@@ -2701,3 +2701,46 @@ not fire.
 **Filed:** DESIGN.md §4 **B-310** (the nudge leaves rings short with room in `arc` and `deep-queue`, and crushes idle
 enemy bodies together in `enemy-press`), against Q0095's deviation `D-δ`; not fixed here. HB is the reference of every
 later harness bar (plan §32.6, S-H91).
+
+### 10.45 Amendment 29 (planning: B-310 traced; rule `D-H13`, the nudge only for allies that need room; the `enemy-press` crush re-attributed to B-311; plan §33)
+
+Planning agent, 2026-12-07/08, base `main` `5acd3df4` (`WP78` merged; harness = §10.44's HB file for file: `arc`,
+`corridor`, `enemy-press` re-run and byte-identical). Development seeds only: harness development 1–1,000 of the 13
+families and the mirror, the matrix's 24 development seeds on the tree's fixture (1,464 runs). XD was not played.
+**No held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016).
+Nothing was tuned: each arm was defined before it was run, run once, and every arm is reported.
+
+- **Scratch** `~/scratch/b310-plan/` (never committed): `wt/` (detached `5acd3df4`), `scripts/` (`build.sh`,
+  `measure.sh`, `matrix.sh`; `mkprobe.py` probe parts `n` (nudge off) and `d` (prints: `TICK`/`E` entity orders,
+  `P` solver stages with the `held`/`held_by_enemy`/`pinned`/`held_by_terrain` flags, `PR` pair contributions, `MB`
+  `move_body` steps, `F` frontier aims); `mkrule.py` arm r, `mkrule2.py` arm s (`D-H13`), `mkrule3.py` arm w
+  (`D-H14`); hashes in `logs/hashes.txt`), `py/` (`parse.py`, `crush.py`, `ring.py`, `mcmp.py`), `PREBARS.md`
+  (sha256 `f55cc0664d30faa0…`, the harness bars written before any rule arm's rows were read), `tr/` (traces),
+  `o/<arm>/` (outputs), `rows-*.md` (`rows.py` of §10.44, unchanged). HB and HBn rows are §10.44's (`o/HBref`,
+  `o/HBnref` are copies of `~/scratch/hz-wp78/o/HB`, `o/B`).
+- **Arms** (one run each, all reported): HB, HBn (§10.44's); **HBr** = HB + `mkrule.py` (`6537289199ab41af…`; a
+  friend keeps an engaged member's nudge only with a `Straight` or `Stand` aim on its target; matrix and six scenes);
+  **HBs** = HB + `mkrule2.py` (`59970d8ad0352887…`; plan §33.5's `D-H13`; matrix, harness 13 families + mirror);
+  **HBw** = HB + `mkrule3.py` (`e2134458d4e3862e…`; the held-pair walk withdrawal of plan §33.3 item 6, without a band
+  guard; matrix, harness 13 families + mirror: only `enemy-press` (88 scenes) and `surround-moving` (1) moved, `rows.py`
+  not worse in any family); **HBt** = HBs + HBw (matrix, harness).
+  Probe builds HBsd, HBtd (prints) reproduce their arms' rows.
+- **Mechanism traces** (`tr/`, plan §33.1): `arc` 856 (`arc856-{Pd,Pnd}.err`, `arc856-pr.err` pairs (15, 21), (14,
+  20), (10, 20) ticks 84–95; `arc856-f.err` aims `Gap` 80–89, `Stand` at 200); `deep-queue` 316 (`dq316-*`, pairs (9,
+  3) and (2, 3) ticks 36–44, aims `Gap` to 44 and `Stand` from 45); `enemy-press` 907 (`ep907-*`: `E` orders `Move`
+  from `flee_from_attacker`; `MB` lines: #6 and #7 refused by `closes_too_far` at every iteration of ticks 432–437),
+  18, 484, 968, 560, 64 (HB) and 874 (HBn) by `py/crush.py` (first friend pair over 0.3, its walks, solver
+  corrections and `held` flags); 554 and 957 on HBs (`ep554-s.err`, `ep957-s.err`), 484 on HBt (`ep484-t.err`: the
+  withdrawal acts, the pair still closes under the engaged attackers' enemy share); `corridor` 314 on HBs (`c314.*`:
+  the fifth attacker's explicit order given up, done = expected).
+- **Rows** (`rows-HB-HBs.md`, `rows-HBn-HBs.md`, `rows-HB-HBt.md`, `rows-HB-HBw.md`; matrix `py/mcmp.py`): the table
+  of plan §33.4. HBs: `arc` 12,380 / 12,633 / 805 (done / stuck / answers), `deep-queue` 3,649 / 89,634 / 709,
+  `corridor` 1,571 / 1 / 718 (done / give-ups / answers), `surround-moving` give-ups 1,178, fill answers 376,
+  `enemy-press` give-ups 2,994, done 205, `fo_move_max` 0.9968 (seed 554; 16 scenes over 0.3); eight families
+  byte-identical to HB; mirror 91 scenes moved (winners 920 / 43 / 37). Matrix: 11 battles moved (9a, 10, 26, 27, 28,
+  29, 33, 36a, 36b, 38a, 38b), misses 2 → 4 (38b seeds 3 and 15, marines win), battle 26 24 of 24 zergling wins with
+  17.4 left (HB 29.8). HBr: 18 battles moved, misses 25 (battle 26: 21; 3 zergling wins). HBw: 3 battles moved (27, 28,
+  29), misses 2, `enemy-press` 0.732 (7 scenes over 0.3), 59 attacker band-leaving ticks; HBt: = HBs in the matrix but
+  battles 28 and 29's survivors, `enemy-press` 0.641 (7), 44 band-leaving ticks.
+- Not run: showcase, clashes, `--permute`, C-0, the bench, XD (plan §33.12, `WP81`/`WP82`). The scratch worktree `wt/`
+  is removed after the hand-back; outputs stay under `~/scratch/b310-plan/`.
