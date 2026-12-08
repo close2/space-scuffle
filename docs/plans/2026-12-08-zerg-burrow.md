@@ -624,7 +624,7 @@ ground class that bypasses the policy (then S-3).
 
 ## 13. Owner question (draft; filed by the orchestrator, not by this plan)
 
-**Draft Q0197 (proposed number): When an unburrow has no `Stats` section, when does the unit come up?**
+**Q0197 (filed 2026-12-08): When an unburrow has no `Stats` section, when does the unit come up?**
 
 - **Asked:** (when filed)
 - **Blocking:** no
