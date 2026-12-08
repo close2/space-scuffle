@@ -21,7 +21,8 @@ use crate::production::construction::Knowledge;
 use crate::SimWorld;
 use rand::Rng;
 use sim_types::{
-    AbilityEffectSpec, AbilitySource, EntityId, SimScalar, SimVec2, UnitModeSpec, UnitTypeId,
+    AbilityEffectSpec, AbilitySource, EntityId, ModeDirection, SimScalar, SimVec2, UnitModeSpec,
+    UnitTypeId,
 };
 
 /// Everything an admitted cast will write, computed without mutation.
@@ -46,6 +47,9 @@ struct PreparedCast {
     /// The structure and site a `PlaceStructure` effect lays (plan `2026-12-02-creep` D-10);
     /// `None` for every other effect.
     site: Option<(UnitTypeId, Footprint)>,
+    /// The admitted direction of a mode switch (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-1); `None` for every other cast.
+    switch: Option<ModeDirection>,
 }
 
 /// What an ability effect's own admission prepared for the commit.
@@ -210,22 +214,30 @@ impl SimWorld {
             Caster::Player,
             entity_id,
             ability_index,
-            target_pos,
-            target_entity,
+            (target_pos, target_entity),
+            None,
         )
     }
 
-    /// Admits and commits a cast by `caster`; `Ok(false)` for an ordinary refusal.
+    /// Admits and commits a cast by `caster`; `Ok(false)` for an ordinary refusal. `switch` is
+    /// the direction of a mode switch, `None` for every other cast: a `SwitchMode` effect is
+    /// cast only with a direction, and a direction only names one (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-1).
     pub(crate) fn try_cast_as(
         &mut self,
         caster: Caster,
         entity_id: EntityId,
         ability_index: u8,
-        target_pos: Option<SimVec2>,
-        target_entity: Option<EntityId>,
+        (target_pos, target_entity): (Option<SimVec2>, Option<EntityId>),
+        switch: Option<ModeDirection>,
     ) -> Result<bool, MovementInvariant> {
-        let Some(cast) =
-            self.admit_cast(caster, entity_id, ability_index, target_pos, target_entity)?
+        let Some(cast) = self.admit_cast(
+            caster,
+            entity_id,
+            ability_index,
+            (target_pos, target_entity),
+            switch,
+        )?
         else {
             return Ok(false);
         };
@@ -240,9 +252,9 @@ impl SimWorld {
     /// locked after a cast, unknown or locked ability, cooldown, energy, range, target or
     /// placement) and also
     /// for malformed authored data,
-    /// which a real cast reports as a tick diagnostic. The client asks this before it submits
-    /// a mode switch, so its admission cannot drift from the tick's (plan
-    /// `2026-11-09-client-mode-commands` D-4).
+    /// which a real cast reports as a tick diagnostic. A mode switch (a `SwitchMode` effect) is
+    /// never admitted here: a mode switch is asked through [`Self::would_admit_switch`] (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-1).
     #[must_use]
     pub fn would_admit_cast(
         &self,
@@ -256,8 +268,34 @@ impl SimWorld {
                 Caster::Player,
                 entity_id,
                 ability_index,
-                target_pos,
-                target_entity
+                (target_pos, target_entity),
+                None,
+            ),
+            Ok(Some(_))
+        )
+    }
+
+    /// Whether a player's switch of the mode of the `ToggleMode` ability at `ability_index` in
+    /// `direction`, with the zone point `target` (world units) of a zoned mode, would be cast
+    /// now: the simulation's own admission, run without mutation and without drawing from the
+    /// generator. On top of [`Self::would_admit_cast`]'s checks, the unit's stance must be the
+    /// default one for [`ModeDirection::Enter`] and the named mode for [`ModeDirection::Leave`]
+    /// (plan `2026-12-08-liberator-defender-viking-landing` D-1).
+    #[must_use]
+    pub fn would_admit_switch(
+        &self,
+        entity_id: EntityId,
+        ability_index: u8,
+        direction: ModeDirection,
+        target: Option<SimVec2>,
+    ) -> bool {
+        matches!(
+            self.admit_cast(
+                Caster::Player,
+                entity_id,
+                ability_index,
+                (target, None),
+                Some(direction),
             ),
             Ok(Some(_))
         )
@@ -267,14 +305,16 @@ impl SimWorld {
     ///
     /// Returns `Ok(None)` for an ordinary refusal (dead, uncompleted, hidden, channeling, unknown
     /// or locked ability, an automatic ability cast by a player, cooldown, spent charges, the
-    /// wrong mode, energy, range or placement) and an error for malformed authored data.
+    /// wrong mode, energy, range or placement; a mode switch (a `SwitchMode` effect) without a
+    /// `switch` direction, a direction for any other ability, or a direction the unit's stance already
+    /// satisfies) and an error for malformed authored data.
     fn admit_cast(
         &self,
         caster: Caster,
         entity_id: EntityId,
         ability_index: u8,
-        target_pos: Option<SimVec2>,
-        target_entity: Option<EntityId>,
+        (target_pos, target_entity): (Option<SimVec2>, Option<EntityId>),
+        switch: Option<ModeDirection>,
     ) -> Result<Option<PreparedCast>, MovementInvariant> {
         let entity = match self.entities.get(&entity_id) {
             Some(e) if e.is_alive() => e,
@@ -306,6 +346,26 @@ impl SimWorld {
             || !entity.ability_ready(arch, ability_index)
         {
             return Ok(None);
+        }
+        // A mode toggle is cast only as a directional switch, in a direction the unit's stance
+        // does not already satisfy (plan `2026-12-08-liberator-defender-viking-landing` D-1).
+        let mode_switch = matches!(ability.effect, AbilityEffectSpec::SwitchMode { .. });
+        match switch {
+            None if mode_switch => return Ok(None),
+            None => {}
+            Some(direction) => {
+                if super::mode_switch::switch_rejection(
+                    entity,
+                    arch,
+                    ability_index,
+                    direction,
+                    target_pos,
+                )
+                .is_some()
+                {
+                    return Ok(None);
+                }
+            }
         }
 
         let admission = |source| MovementInvariant::Admission {
@@ -373,6 +433,7 @@ impl SimWorld {
             origin,
             spends_use: ability.usage.charges.is_some(),
             site: prepared.site,
+            switch,
         }))
     }
 
@@ -508,6 +569,7 @@ impl SimWorld {
             origin,
             spends_use,
             site,
+            switch,
         } = cast;
         let owner = entity.owner;
         entity.cast_lock_ticks = backswing_ticks;
@@ -542,7 +604,15 @@ impl SimWorld {
             }
             AbilityEffectSpec::SwitchMode { ref mode_name } => {
                 if let Some(spec) = arch.get_mode(mode_name) {
-                    let leaving = entity.active_mode.as_deref() == Some(mode_name.as_str());
+                    // Admission passed only for a direction the stance does not satisfy, so the
+                    // order's direction and the toggle at the channel's end agree (plan
+                    // `2026-12-08-liberator-defender-viking-landing` D-1).
+                    let leaving = switch == Some(ModeDirection::Leave);
+                    debug_assert_eq!(
+                        leaving,
+                        entity.active_mode.as_deref() == Some(mode_name.as_str()),
+                        "invariant: an admitted switch leaves exactly the active mode"
+                    );
                     let channel_ticks = mode_channel_ticks(spec, leaving, &mut self.rng);
                     if channel_ticks > 0 {
                         entity.begin_mode_channel(

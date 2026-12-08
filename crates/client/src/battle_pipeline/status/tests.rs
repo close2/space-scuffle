@@ -243,6 +243,13 @@ const fn game_error_slot(error: &GameCommandError) -> usize {
             AutocastRejection::NoAutocast => 71,
         },
         GameCommandError::PassengerTooLarge { .. } => 72,
+        GameCommandError::ModeSwitch(rejection) => match rejection {
+            ModeRejection::UseSwitchMode => 73,
+            ModeRejection::NotAModeSwitch => 74,
+            ModeRejection::StanceRefuses => 75,
+            ModeRejection::PointRequired => 76,
+            ModeRejection::PointNotTaken => 77,
+        },
     }
 }
 
@@ -250,7 +257,7 @@ const fn game_error_slot(error: &GameCommandError) -> usize {
     clippy::too_many_lines,
     reason = "one table entry per game command refusal, in the slot order of `game_error_slot`"
 )]
-fn game_errors() -> [GameCommandError; 73] {
+fn game_errors() -> [GameCommandError; 78] {
     let node = ResourceNodeId(7);
     [
         GameCommandError::MatchOver,
@@ -362,6 +369,11 @@ fn game_errors() -> [GameCommandError; 73] {
             size: 4,
             max: 2,
         },
+        GameCommandError::ModeSwitch(ModeRejection::UseSwitchMode),
+        GameCommandError::ModeSwitch(ModeRejection::NotAModeSwitch),
+        GameCommandError::ModeSwitch(ModeRejection::StanceRefuses),
+        GameCommandError::ModeSwitch(ModeRejection::PointRequired),
+        GameCommandError::ModeSwitch(ModeRejection::PointNotTaken),
     ]
 }
 

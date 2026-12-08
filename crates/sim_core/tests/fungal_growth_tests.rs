@@ -434,7 +434,7 @@ fn a_burrowed_enemy_is_revealed() {
             .expect("a burrowing ability");
         u8::try_from(index).expect("few abilities")
     };
-    assert!(world.execute_ability(burrower, burrow, None, None));
+    assert!(world.switch_mode(burrower, burrow, sim_types::ModeDirection::Enter, None));
     steps(&mut world, 40);
     assert!(world.entities[&burrower].is_concealed(), "burrowed");
     assert!(fungal(&mut world, caster, 16.0, 20.0));

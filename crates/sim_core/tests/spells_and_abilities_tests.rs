@@ -26,9 +26,9 @@ use sim_core::SimWorld;
 use sim_map::{CellFlags, CliffLevel, GameMap, MapCell};
 use sim_types::AttributeBonuses;
 use sim_types::{
-    AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AttributeFlags, EntityId, OverclockSpec,
-    PlayerId, SimAngle, SimScalar, SimVec2, SplashSpec, Tick, TickBundle, UnitOrder, WeaponSpec,
-    WeaponVisualKind,
+    AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AttributeFlags, EntityId, ModeDirection,
+    OverclockSpec, PlayerId, SimAngle, SimScalar, SimVec2, SplashSpec, Tick, TickBundle, UnitOrder,
+    WeaponSpec, WeaponVisualKind,
 };
 
 fn empty_bundle(tick: u32) -> TickBundle {
@@ -374,7 +374,7 @@ fn test_siege_mode_toggle_immobility_and_long_range_splash() {
         .expect("spawn secondary enemy");
 
     // Trigger Siege Mode transformation
-    let cast = world.execute_ability(tank_id, 0, None, None);
+    let cast = world.switch_mode(tank_id, 0, ModeDirection::Enter, None);
     assert!(cast, "Siege Mode cast must succeed");
 
     // Verify unit is channeling and immobile
@@ -429,7 +429,7 @@ fn test_siege_mode_toggle_immobility_and_long_range_splash() {
 
     // Unsiege unit
     world.entities.get_mut(&tank_id).unwrap().ability_cooldowns[0] = 0;
-    world.execute_ability(tank_id, 0, None, None);
+    world.switch_mode(tank_id, 0, ModeDirection::Leave, None);
     for tick in 21..=26 {
         world.step(&empty_bundle(tick));
     }
@@ -786,11 +786,17 @@ fn timed_crawler(seed: u64, cast: u16, leave: u16, extra: f32) -> (SimWorld, Ent
     (world, tank)
 }
 
-/// Casts the mode toggle of `tank` and returns the channel it starts, in ticks.
+/// Switches `tank` out of its mode if it is in one, else into it, and returns the channel the
+/// switch starts, in ticks.
 fn toggle(world: &mut SimWorld, tank: EntityId) -> u16 {
+    let direction = if world.entities[&tank].active_mode.is_some() {
+        ModeDirection::Leave
+    } else {
+        ModeDirection::Enter
+    };
     assert!(
-        world.execute_ability(tank, 0, None, None),
-        "the toggle is admitted"
+        world.switch_mode(tank, 0, direction, None),
+        "the switch is admitted"
     );
     world.entities[&tank].channeling_remaining_ticks
 }
@@ -901,10 +907,11 @@ fn settled(world: &SimWorld, unit: EntityId) -> (Option<String>, bool) {
     )
 }
 
-/// Asserts that the read-only admission and a real cast of ability 0 agree; returns the verdict.
+/// Asserts that the read-only admission and a real switch into the mode of ability 0 agree;
+/// returns the verdict.
 fn admission_agrees(world: &mut SimWorld, unit: EntityId) -> bool {
-    let predicted = world.would_admit_cast(unit, 0, None, None);
-    let cast = world.execute_ability(unit, 0, None, None);
+    let predicted = world.would_admit_switch(unit, 0, ModeDirection::Enter, None);
+    let cast = world.switch_mode(unit, 0, ModeDirection::Enter, None);
     assert_eq!(
         predicted, cast,
         "would_admit_cast agrees with execute_ability"
@@ -1009,7 +1016,7 @@ fn settled_mode_follows_both_channels_of_both_shipped_mode_units() {
             "{slug}: default stance"
         );
 
-        assert!(world.execute_ability(unit, 0, None, None));
+        assert!(world.switch_mode(unit, 0, ModeDirection::Enter, None));
         assert!(world.entities[&unit].channeling_remaining_ticks > 0);
         assert_eq!(world.entities[&unit].active_mode, None);
         assert_eq!(
@@ -1029,7 +1036,7 @@ fn settled_mode_follows_both_channels_of_both_shipped_mode_units() {
             "{slug}: in the mode"
         );
 
-        assert!(world.execute_ability(unit, 0, None, None));
+        assert!(world.switch_mode(unit, 0, ModeDirection::Leave, None));
         assert!(
             world.entities[&unit].is_immobile,
             "anchored while it channels"
@@ -1080,6 +1087,15 @@ fn cast_first() -> UnitOrder {
     }
 }
 
+/// The switch of the mode of ability 0 in `direction`.
+fn switch_first(direction: ModeDirection) -> UnitOrder {
+    UnitOrder::SwitchMode {
+        ability_index: 0,
+        direction,
+        target: None,
+    }
+}
+
 /// A point on the row y = 16 of [`one_unit`]'s world.
 fn row_point(x: i32) -> SimVec2 {
     SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(16))
@@ -1127,7 +1143,12 @@ fn walking_tank_and_target() -> (SimWorld, EntityId, EntityId) {
 fn a_mode_switch_without_shift_drops_the_walk_and_the_anchored_unit_fires() {
     let (mut world, tank, enemy) = walking_tank_and_target();
     let life = world.entities[&enemy].hp;
-    command(&mut world, &[tank], cast_first(), false);
+    command(
+        &mut world,
+        &[tank],
+        switch_first(ModeDirection::Enter),
+        false,
+    );
     let unit = &world.entities[&tank];
     assert!(
         unit.channeling_remaining_ticks > 0,
@@ -1148,7 +1169,12 @@ fn a_mode_switch_without_shift_drops_the_walk_and_the_anchored_unit_fires() {
 fn a_refused_mode_switch_leaves_the_orders() {
     let (mut world, tank, _) = walking_tank_and_target();
     world.entities.get_mut(&tank).unwrap().ability_cooldowns[0] = 50;
-    command(&mut world, &[tank], cast_first(), false);
+    command(
+        &mut world,
+        &[tank],
+        switch_first(ModeDirection::Enter),
+        false,
+    );
     let unit = &world.entities[&tank];
     assert_eq!(unit.channeling_remaining_ticks, 0, "the switch is refused");
     assert!(
@@ -1211,7 +1237,7 @@ fn a_queued_switch_behind_a_focus_order_runs_on_an_anchored_unit() {
         .expect("spawn enemy");
     world.entities.get_mut(&enemy).unwrap().hp = SimScalar::from_num(1);
     world.entities.get_mut(&enemy).unwrap().max_hp = SimScalar::from_num(1);
-    assert!(world.execute_ability(tank, 0, None, None));
+    assert!(world.switch_mode(tank, 0, ModeDirection::Enter, None));
     let enter = u32::from(world.entities[&tank].channeling_remaining_ticks);
     // Keep the target away while the tank sieges, then let the focus order kill it.
     world.entities.get_mut(&enemy).unwrap().position = row_point(36);
@@ -1219,11 +1245,16 @@ fn a_queued_switch_behind_a_focus_order_runs_on_an_anchored_unit() {
     assert!(world.entities[&tank].is_sieged);
     world.entities.get_mut(&enemy).unwrap().position = row_point(20);
     command(&mut world, &[tank], UnitOrder::attack(enemy), false);
-    command(&mut world, &[tank], cast_first(), true);
+    command(
+        &mut world,
+        &[tank],
+        switch_first(ModeDirection::Leave),
+        true,
+    );
     assert!(
         matches!(
             world.entities[&tank].order_queue.back(),
-            Some(UnitOrder::CastAbility { .. })
+            Some(UnitOrder::SwitchMode { .. })
         ),
         "the switch waits behind the focus order"
     );

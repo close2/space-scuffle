@@ -132,7 +132,10 @@ fn a_unit_answers_for_the_stance_it_settles_in_through_both_channels() {
             let authored = arch.modes[mode].orders;
             assert_eq!(settled_orders(&world, unit), default, "{label}: default");
 
-            assert!(world.execute_ability(unit, ability, None, None), "{label}");
+            assert!(
+                world.switch_mode(unit, ability, sim_types::ModeDirection::Enter, None),
+                "{label}"
+            );
             assert!(world.entities[&unit].channeling_remaining_ticks > 0);
             assert_eq!(world.entities[&unit].active_mode, None, "{label}");
             assert_eq!(
@@ -147,7 +150,10 @@ fn a_unit_answers_for_the_stance_it_settles_in_through_both_channels() {
                 "{label}: in the mode"
             );
 
-            assert!(world.execute_ability(unit, ability, None, None), "{label}");
+            assert!(
+                world.switch_mode(unit, ability, sim_types::ModeDirection::Leave, None),
+                "{label}"
+            );
             assert!(world.entities[&unit].channeling_remaining_ticks > 0);
             assert!(world.entities[&unit].active_mode.is_some(), "{label}");
             assert_eq!(
@@ -231,13 +237,28 @@ fn unit_in(
     match stance {
         Stance::Default => {}
         Stance::Entering(mode) => {
-            assert!(world.execute_ability(unit, switch_of(mode)?, None, None));
+            assert!(world.switch_mode(
+                unit,
+                switch_of(mode)?,
+                sim_types::ModeDirection::Enter,
+                None
+            ));
         }
         Stance::Settled(mode) | Stance::Leaving(mode) => {
-            assert!(world.execute_ability(unit, switch_of(mode)?, None, None));
+            assert!(world.switch_mode(
+                unit,
+                switch_of(mode)?,
+                sim_types::ModeDirection::Enter,
+                None
+            ));
             finish_channel(&mut world, unit);
             if matches!(stance, Stance::Leaving(_)) {
-                assert!(world.execute_ability(unit, switch_of(mode)?, None, None));
+                assert!(world.switch_mode(
+                    unit,
+                    switch_of(mode)?,
+                    sim_types::ModeDirection::Leave,
+                    None
+                ));
             }
         }
     }

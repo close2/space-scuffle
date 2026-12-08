@@ -1151,7 +1151,8 @@ fn pending_casts(queue: &BattleCommandQueue) -> Vec<(u8, Vec<EntityId>, bool)> {
     queue
         .pending_commands()
         .filter_map(|(_, command)| match command.order {
-            UnitOrder::CastAbility { ability_index, .. } => {
+            UnitOrder::CastAbility { ability_index, .. }
+            | UnitOrder::SwitchMode { ability_index, .. } => {
                 Some((ability_index, command.entities.clone(), command.queue))
             }
             _ => None,
@@ -1211,7 +1212,7 @@ fn a_mixed_selection_sends_each_direction_only_to_its_units() -> TestResult {
         &mode,
     )
     .ok_or("mode ability")?;
-    assert!(world.execute_ability(sieged, index, None, None));
+    assert!(world.switch_mode(sieged, index, ModeDirection::Enter, None));
     settle(&mut world)?;
     let selection = [sieged, fresh, soldier];
     queue.submit_mode_switch(&world, ME, &selection, &mode, ModeDirection::Enter, false)?;
@@ -1309,7 +1310,7 @@ fn a_unit_that_switched_meanwhile_is_rejected_at_its_tick() -> TestResult {
     .ok_or("mode ability")?;
     queue.submit_mode_switch(&world, ME, &[tank], &mode, ModeDirection::Enter, false)?;
     // The unit enters the mode before the tick takes the press.
-    assert!(world.execute_ability(tank, index, None, None));
+    assert!(world.switch_mode(tank, index, ModeDirection::Enter, None));
     settle(&mut world)?;
     let (mut input, mut sequences, mut rejected) = (bundle(), Vec::new(), Vec::new());
     queue.prepare_tick(&world, &mut input, &mut sequences, &mut rejected)?;
@@ -1462,7 +1463,7 @@ fn a_unit_leaving_its_anchoring_mode_may_be_told_to_move() -> TestResult {
     .ok_or("mode ability")?;
     let target = SimVec2::new(SimScalar::from_i32(30), SimScalar::from_i32(30));
     let walk = UnitOrder::Move { target };
-    assert!(world.execute_ability(tank, index, None, None));
+    assert!(world.switch_mode(tank, index, ModeDirection::Enter, None));
     assert_eq!(
         queue.submit_selection(&world, ME, &[tank], walk.clone(), false),
         Err(SubmissionError::EmptySelection),
@@ -1474,7 +1475,7 @@ fn a_unit_leaving_its_anchoring_mode_may_be_told_to_move() -> TestResult {
         Err(SubmissionError::EmptySelection),
         "anchored: no move"
     );
-    assert!(world.execute_ability(tank, index, None, None));
+    assert!(world.switch_mode(tank, index, ModeDirection::Leave, None));
     assert!(
         world.entities[&tank].is_immobile,
         "anchored while it leaves"
@@ -1584,14 +1585,14 @@ fn stance_members() -> Result<StanceSet, Box<dyn std::error::Error>> {
     for hold in [false, true] {
         for _ in 0..2 {
             let (unit, index) = spawn(&mut world, hold)?;
-            assert!(world.execute_ability(unit, index, None, None));
+            assert!(world.switch_mode(unit, index, ModeDirection::Enter, None));
             settled.push((unit, index));
         }
     }
     settle(&mut world)?;
     for (count, (unit, index)) in settled.into_iter().enumerate() {
         if count % 2 == 1 {
-            assert!(world.execute_ability(unit, index, None, None));
+            assert!(world.switch_mode(unit, index, ModeDirection::Leave, None));
             members.push(("leaving", unit));
         } else {
             members.push(("anchored", unit));
@@ -1599,7 +1600,7 @@ fn stance_members() -> Result<StanceSet, Box<dyn std::error::Error>> {
     }
     for hold in [false, true] {
         let (entering, index) = spawn(&mut world, hold)?;
-        assert!(world.execute_ability(entering, index, None, None));
+        assert!(world.switch_mode(entering, index, ModeDirection::Enter, None));
         members.push(("entering", entering));
         let (fresh, _) = spawn(&mut world, hold)?;
         members.push(("default", fresh));
@@ -1687,8 +1688,8 @@ fn an_anchored_unit_takes_the_plain_orders_of_its_stance() -> TestResult {
     let (mut world, mut queue) = role_fixture()?;
     let (tank, tank_switch) = anchoring(&mut world, 0, false)?;
     let (lurker, lurker_switch) = anchoring(&mut world, 1, true)?;
-    assert!(world.execute_ability(tank, tank_switch, None, None));
-    assert!(world.execute_ability(lurker, lurker_switch, None, None));
+    assert!(world.switch_mode(tank, tank_switch, ModeDirection::Enter, None));
+    assert!(world.switch_mode(lurker, lurker_switch, ModeDirection::Enter, None));
     settle(&mut world)?;
     assert!(world.entities[&tank].is_immobile && world.entities[&lurker].is_immobile);
 
@@ -1732,7 +1733,7 @@ fn a_mixed_hold_goes_only_to_the_members_whose_stance_takes_it() -> TestResult {
     let marine = unit_where(&mut world, 1, |a| {
         is_armed(a) && a.modes.is_empty() && a.capabilities.harvester.is_none()
     })?;
-    assert!(world.execute_ability(tank, index, None, None));
+    assert!(world.switch_mode(tank, index, ModeDirection::Enter, None));
     settle(&mut world)?;
     assert_only_capable_receives(&world, &mut queue, marine, tank, &UnitOrder::HoldPosition)?;
     queue.submit_selection(&world, ME, &[tank, marine], UnitOrder::Stop, false)?;
@@ -1747,7 +1748,7 @@ fn a_unit_that_settles_into_a_stance_without_hold_is_dropped_at_its_tick() -> Te
     let (tank, index) = anchoring(&mut world, 0, false)?;
     queue.submit_selection(&world, ME, &[tank], UnitOrder::HoldPosition, false)?;
     // The unit starts its switch before the tick takes the press.
-    assert!(world.execute_ability(tank, index, None, None));
+    assert!(world.switch_mode(tank, index, ModeDirection::Enter, None));
     let (mut input, mut sequences, mut rejected) = (bundle(), Vec::new(), Vec::new());
     queue.prepare_tick(&world, &mut input, &mut sequences, &mut rejected)?;
     assert_eq!(input.commands, []);
@@ -2038,10 +2039,10 @@ fn an_anchored_unit_or_armed_structure_takes_an_attack_on_a_unit_and_no_attack_m
     let marine = unit_where(&mut world, 4, |a| {
         is_armed(a) && a.modes.is_empty() && a.capabilities.harvester.is_none()
     })?;
-    assert!(world.execute_ability(tank, tank_switch, None, None));
-    assert!(world.execute_ability(lurker, lurker_switch, None, None));
+    assert!(world.switch_mode(tank, tank_switch, ModeDirection::Enter, None));
+    assert!(world.switch_mode(lurker, lurker_switch, ModeDirection::Enter, None));
     settle(&mut world)?;
-    assert!(world.execute_ability(burrowing, lurker_switch, None, None));
+    assert!(world.switch_mode(burrowing, lurker_switch, ModeDirection::Enter, None));
     assert!(world.entities[&burrowing].channeling_remaining_ticks > 0);
     let [ground, _] = enemies(&mut world)?;
     let attack = UnitOrder::attack(ground);

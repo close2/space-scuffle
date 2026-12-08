@@ -26,9 +26,9 @@ use sim_core::{SimCoreError, SimWorld, UpgradeCatalog, WeaponPhase};
 use sim_map::{CliffLevel, GameMap, MapCell};
 use sim_types::AttributeBonuses;
 use sim_types::{
-    AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AttackOrigin, EntityId, PlayerCommand,
-    PlayerId, PlayerSlot, ShapeKind, SimScalar, SimVec2, Tick, TickBundle, UnitModeSpec, UnitOrder,
-    VisibilityState,
+    AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AttackOrigin, EntityId, ModeDirection,
+    PlayerCommand, PlayerId, PlayerSlot, ShapeKind, SimScalar, SimVec2, Tick, TickBundle,
+    UnitModeSpec, UnitOrder, VisibilityState,
 };
 
 const BLUE: PlayerId = PlayerId(0);
@@ -129,10 +129,10 @@ fn siege(arena: &mut Arena, tank: EntityId) {
     arena.order(
         BLUE,
         &[tank],
-        UnitOrder::CastAbility {
+        UnitOrder::SwitchMode {
             ability_index: 0,
-            target_pos: None,
-            target_entity: None,
+            direction: ModeDirection::Enter,
+            target: None,
         },
     );
     arena.run(80);
@@ -666,14 +666,15 @@ fn author_stances(arena: &mut Arena, cast_ticks: u16) -> EntityId {
     unit
 }
 
-fn cast(arena: &mut Arena, unit: EntityId, ability_index: u8) {
+/// Switches `unit`'s mode of the ability at `ability_index` in `direction` and runs 6 ticks.
+fn switch(arena: &mut Arena, unit: EntityId, ability_index: u8, direction: ModeDirection) {
     arena.order(
         BLUE,
         &[unit],
-        UnitOrder::CastAbility {
+        UnitOrder::SwitchMode {
             ability_index,
-            target_pos: None,
-            target_entity: None,
+            direction,
+            target: None,
         },
     );
     arena.run(6);
@@ -685,8 +686,11 @@ fn s18_instant_and_channelled_transitions_agree() {
     let snapshot = |cast_ticks| {
         let mut arena = Arena::new(32);
         let unit = author_stances(&mut arena, cast_ticks);
-        cast(&mut arena, unit, 0);
-        cast(&mut arena, unit, 1);
+        // Each direction is its own ability in 5.0.14: the unit leaves one mode before it
+        // enters the other (plan `2026-12-08-liberator-defender-viking-landing` D-1).
+        switch(&mut arena, unit, 0, ModeDirection::Enter);
+        switch(&mut arena, unit, 0, ModeDirection::Leave);
+        switch(&mut arena, unit, 1, ModeDirection::Enter);
         let entity = &arena.world.entities[&unit];
         (
             entity.active_mode.clone(),
@@ -866,10 +870,10 @@ fn s11_unlock_gates_abilities_by_name() {
     let unit = author_stances(&mut arena, 0);
     arena.world.upgrade_catalog =
         UpgradeCatalog::from_ron_str(&sim_fixtures::shipped_factions(), UPGRADES).unwrap();
-    cast(&mut arena, unit, 0);
+    switch(&mut arena, unit, 0, ModeDirection::Enter);
     assert_eq!(arena.world.entities[&unit].active_mode, None);
     arena.world.research_upgrade(BLUE, "learn").unwrap();
-    cast(&mut arena, unit, 0);
+    switch(&mut arena, unit, 0, ModeDirection::Enter);
     assert_eq!(
         arena.world.entities[&unit].active_mode.as_deref(),
         Some("armed")

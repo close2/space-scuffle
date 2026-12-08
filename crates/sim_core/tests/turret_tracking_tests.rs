@@ -1312,10 +1312,10 @@ fn a_mode_channel_and_a_stance_without_tracking_track_nothing() -> TestResult {
             order(
                 0,
                 unit,
-                UnitOrder::CastAbility {
+                UnitOrder::SwitchMode {
                     ability_index,
-                    target_pos: None,
-                    target_entity: None,
+                    direction: sim_types::ModeDirection::Enter,
+                    target: None,
                 },
             ),
             order(1, enemy, UnitOrder::HoldPosition),

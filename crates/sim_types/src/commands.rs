@@ -33,6 +33,20 @@ pub enum FollowKind {
     AcquireMove,
 }
 
+/// Which way a mode switch goes (plan `2026-12-08-liberator-defender-viking-landing` D-1):
+/// `StarCraft` II 5.0.14 gives each direction its own ability (`SiegeMode` and `Unsiege`,
+/// `AssaultMode` and `FighterMode`, `liberty` AbilData:1308–1453), so a switch names the stance
+/// it leads to and is refused when the unit's settled stance already is that stance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ModeDirection {
+    /// Into the mode the ability names (its `name`: Siege Mode, Burrow, Assault Mode, Defender
+    /// Mode), from the archetype's default stance.
+    Enter,
+    /// Out of it, back to the default stance (its `leave_name`: Tank Mode, Unburrow, Fighter
+    /// Mode).
+    Leave,
+}
+
 /// Concrete order issued to an individual unit or selection group.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum UnitOrder {
@@ -96,6 +110,20 @@ pub enum UnitOrder {
         target_pos: Option<SimVec2>,
         /// Target entity handle (for single-target spells like EMP or Snipe).
         target_entity: Option<EntityId>,
+    },
+    /// Switch into or out of the mode of the `ToggleMode` ability at `ability_index` (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-1). The switch is admitted only when the
+    /// unit's settled stance (the stance a running channel settles in) is the default stance for
+    /// [`ModeDirection::Enter`] and the named mode for [`ModeDirection::Leave`]; a queued switch
+    /// is judged again when it reaches the front of the queue, and dropped if refused. A
+    /// [`Self::CastAbility`] naming a `ToggleMode` ability is refused.
+    SwitchMode {
+        /// Index of the ability in the unit's archetype.
+        ability_index: u8,
+        /// Enter or leave.
+        direction: ModeDirection,
+        /// The point a zoned mode is entered on, world units; `None` for every other switch.
+        target: Option<SimVec2>,
     },
     /// Abandon the selected foundations for a partial refund.
     CancelConstruction,

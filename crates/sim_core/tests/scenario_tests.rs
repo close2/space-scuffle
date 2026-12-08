@@ -1130,15 +1130,15 @@ fn enter_modes_queues_behind_earlier_orders() {
             assert!(
                 !queue
                     .iter()
-                    .any(|order| matches!(order, UnitOrder::CastAbility { .. })),
+                    .any(|order| matches!(order, UnitOrder::SwitchMode { .. })),
                 "a unit without a mode switch is not told to switch: {queue:?}"
             );
             continue;
         };
-        let cast = UnitOrder::CastAbility {
+        let cast = UnitOrder::SwitchMode {
             ability_index: u8::try_from(index).expect("small index"),
-            target_pos: None,
-            target_entity: None,
+            direction: sim_types::ModeDirection::Enter,
+            target: None,
         };
         if let [UnitOrder::AttackMove { .. }, last] = queue.as_slice() {
             assert_eq!(last, &cast);

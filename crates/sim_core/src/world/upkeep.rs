@@ -90,7 +90,13 @@ impl SimWorld {
         // unit casts its automatic ability by itself, both after the per-entity upkeep.
         self.raise_placed_foundations(&raising);
         for &(id, index) in &automatic {
-            if let Err(source) = self.try_cast_as(Caster::Itself, id, index, None, None) {
+            if let Err(source) = self.try_cast_as(
+                Caster::Itself,
+                id,
+                index,
+                (None, None),
+                Some(sim_types::ModeDirection::Enter),
+            ) {
                 self.report_movement_invariant(source);
             }
         }

@@ -804,6 +804,11 @@ pub struct Entity {
     pub channeling_remaining_ticks: u16,
     /// Pending ability queued or being channeled: (`ability_index`, `target_pos`, `target_entity`).
     pub pending_ability: Option<(u8, Option<SimVec2>, Option<EntityId>)>,
+    /// The point of the zone this unit's zoned mode holds, world units (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-3: 5.0.14's Defender Mode circle): set
+    /// when the entering channel of a mode with a `ModeZoneSpec` starts and cleared when the zone
+    /// ends. `None` for every unit not in, or entering, a zoned mode. Hashed.
+    pub mode_zone: Option<SimVec2>,
     /// Independent ability cooldown timers for up to 4 ability slots.
     pub ability_cooldowns: [u16; 4],
     /// Uses so far of each of the first 4 ability slots whose ability has a charge limit
@@ -1060,6 +1065,7 @@ impl Entity {
             active_mode: None,
             channeling_remaining_ticks: 0,
             pending_ability: None,
+            mode_zone: None,
             ability_cooldowns: start_cooldowns(archetype, None),
             ability_uses: [0; 4],
             is_cloaked: false,
@@ -1277,7 +1283,8 @@ impl Entity {
             Some(
                 UnitOrder::Move { .. }
                 | UnitOrder::AttackMove { .. }
-                | UnitOrder::CastAbility { .. },
+                | UnitOrder::CastAbility { .. }
+                | UnitOrder::SwitchMode { .. },
             ) => true,
             Some(UnitOrder::Follow { .. }) => self.movement.follow_rest.is_none(),
             Some(_) => self.has_task_order() && self.task.goal.is_some(),
@@ -1986,6 +1993,7 @@ impl Entity {
         self.is_cloaked = false;
         self.channeling_remaining_ticks = 0;
         self.pending_ability = None;
+        self.mode_zone = None;
         self.ability_cooldowns = [0; 4];
         self.ability_uses = [0; 4];
         self.cast_lock_ticks = 0;
@@ -2234,6 +2242,7 @@ mod order_walks_tests {
             UnitOrder::Move { .. }
             | UnitOrder::AttackMove { .. }
             | UnitOrder::CastAbility { .. }
+            | UnitOrder::SwitchMode { .. }
             | UnitOrder::Follow { .. } => true,
             UnitOrder::Harvest { .. }
             | UnitOrder::ReturnCargo
@@ -2307,6 +2316,11 @@ mod order_walks_tests {
                 ability_index: 0,
                 target_pos: Some(point),
                 target_entity: None,
+            },
+            UnitOrder::SwitchMode {
+                ability_index: 0,
+                direction: sim_types::ModeDirection::Enter,
+                target: None,
             },
             UnitOrder::CancelConstruction,
             UnitOrder::Research { upgrade: 0 },
@@ -2453,6 +2467,11 @@ mod weapon_target_tests {
                 target_pos: Some(point),
                 target_entity: None,
             },
+            UnitOrder::SwitchMode {
+                ability_index: 0,
+                direction: sim_types::ModeDirection::Enter,
+                target: None,
+            },
             UnitOrder::CancelConstruction,
             UnitOrder::Research { upgrade: 0 },
             UnitOrder::CancelProduction { job_index: 0 },
@@ -2504,6 +2523,7 @@ mod weapon_target_tests {
                 | UnitOrder::Build { .. }
                 | UnitOrder::Construct { .. }
                 | UnitOrder::CastAbility { .. }
+                | UnitOrder::SwitchMode { .. }
                 | UnitOrder::CancelConstruction
                 | UnitOrder::Research { .. }
                 | UnitOrder::CancelProduction { .. }

@@ -178,7 +178,10 @@ fn mode_index(world: &SimWorld, id: EntityId, burrowed: bool) -> u8 {
 /// Starts `id`'s mode switch and steps until it has settled.
 fn settle_mode(world: &mut SimWorld, id: EntityId, burrowed: bool) {
     let index = mode_index(world, id, burrowed);
-    assert!(world.execute_ability(id, index, None, None), "mode switch");
+    assert!(
+        world.switch_mode(id, index, sim_types::ModeDirection::Enter, None),
+        "mode switch"
+    );
     let settled = (0..120).any(|_| {
         step(world);
         let entity = &world.entities[&id];
@@ -494,7 +497,7 @@ fn a_sieged_tank_lands_sieged_and_a_siege_in_progress_completes() {
     );
     let index = mode_index(&world, sieging, false);
     assert!(
-        world.execute_ability(sieging, index, None, None),
+        world.switch_mode(sieging, index, sim_types::ModeDirection::Enter, None),
         "siege starts"
     );
     assert!(abduct(&mut world, second, sieging));

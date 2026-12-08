@@ -123,7 +123,12 @@ fn burrowing_publishes_its_progress_and_then_burrowed() {
         Concealment::None
     );
 
-    assert!(world.execute_ability(unit, switch_ability(&arch, &mode), None, None));
+    assert!(world.switch_mode(
+        unit,
+        switch_ability(&arch, &mode),
+        sim_types::ModeDirection::Enter,
+        None
+    ));
     let mut seen = Vec::new();
     let burrowed = loop {
         let snapshot = step(&mut world);
@@ -153,7 +158,12 @@ fn burrowing_publishes_its_progress_and_then_burrowed() {
     assert_eq!(burrowed.stance.mode, index);
     assert_eq!(burrowed.concealment, Concealment::Burrowed);
 
-    assert!(world.execute_ability(unit, switch_ability(&arch, &mode), None, None));
+    assert!(world.switch_mode(
+        unit,
+        switch_ability(&arch, &mode),
+        sim_types::ModeDirection::Leave,
+        None
+    ));
     let leaving = step(&mut world);
     let transition = bubble(&leaving, unit)
         .stance
@@ -180,7 +190,12 @@ fn an_anchoring_mode_is_a_stance_not_a_concealment() {
     let unit = world
         .spawn_unit(arch.unit_type_id, ATTACKER, at(20.0, 20.0))
         .expect("spawn the unit");
-    assert!(world.execute_ability(unit, switch_ability(&arch, &mode), None, None));
+    assert!(world.switch_mode(
+        unit,
+        switch_ability(&arch, &mode),
+        sim_types::ModeDirection::Enter,
+        None
+    ));
     let first = step(&mut world);
     let transition = bubble(&first, unit).stance.transition.expect("a channel");
     assert_eq!(transition.entering, mode_index(&arch, &mode));
@@ -295,7 +310,12 @@ fn fire(shipped: &ShippedWeapon, seed: u64) -> Duel {
         .spawn_unit(shipped.arch.unit_type_id, ATTACKER, at(20.0, 20.0))
         .expect("spawn the attacker");
     if let Some(mode) = &shipped.mode {
-        assert!(world.execute_ability(attacker, switch_ability(&shipped.arch, mode), None, None));
+        assert!(world.switch_mode(
+            attacker,
+            switch_ability(&shipped.arch, mode),
+            sim_types::ModeDirection::Enter,
+            None
+        ));
         for _ in 0..PATIENCE {
             if world.entities[&attacker].channeling_remaining_ticks == 0 {
                 break;
@@ -860,7 +880,12 @@ fn equal_worlds_publish_equal_records() {
         let caster = world
             .spawn_unit(caster_type, DEFENDER, at(26.0, 20.0))
             .expect("spawn");
-        assert!(world.execute_ability(burrower, switch_ability(&arch, &mode), None, None));
+        assert!(world.switch_mode(
+            burrower,
+            switch_ability(&arch, &mode),
+            sim_types::ModeDirection::Enter,
+            None
+        ));
         assert!(world.execute_ability(caster, 0, Some(at(21.0, 20.0)), None));
         world
     };

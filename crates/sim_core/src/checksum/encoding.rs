@@ -449,6 +449,9 @@ fields!(Entity {
     active_mode,
     channeling_remaining_ticks,
     pending_ability,
+    // Plan `2026-12-08-liberator-defender-viking-landing` D-3 (schema 81): the point of a zoned
+    // mode's zone, an option tag then the point.
+    mode_zone,
     ability_cooldowns,
     is_cloaked,
     max_hp,
@@ -1347,6 +1350,20 @@ impl Canonical for UnitOrder {
             Self::SetAutocast { ability, on } => (28_u8, *ability, *on).encode(encoder),
             // Plan `2026-12-07-transport-unload-cadence` §6 (schema 80): Unload All At.
             Self::UnloadAt { target } => (29_u8, *target).encode(encoder),
+            // Plan `2026-12-08-liberator-defender-viking-landing` §6 (schema 81): a directional
+            // mode switch, its ability, its direction (0 `Enter`, 1 `Leave`) and its point.
+            Self::SwitchMode {
+                ability_index,
+                direction,
+                target,
+            } => {
+                let direction: u8 = match direction {
+                    sim_types::ModeDirection::Enter => 0,
+                    sim_types::ModeDirection::Leave => 1,
+                };
+                (30_u8, *ability_index, direction).encode(encoder);
+                target.encode(encoder);
+            }
         }
     }
 }
@@ -1702,11 +1719,63 @@ mod tests {
         Ok(())
     }
 
-    /// Plan `2026-12-07-transport-unload-cadence` §6, P-16: the schema each entity's unload
-    /// countdown and Unload All At are hashed under, after the autocast schema (79).
+    /// Plan `2026-12-08-liberator-defender-viking-landing` §6, P-7: the schema each entity's
+    /// zone point and the directional mode switch are hashed under, after the transport schema
+    /// (80).
     #[test]
-    fn the_schema_is_80() {
-        assert_eq!(super::super::CHECKSUM_SCHEMA_VERSION, 80);
+    fn the_schema_is_81() {
+        assert_eq!(super::super::CHECKSUM_SCHEMA_VERSION, 81);
+    }
+
+    /// Plan `2026-12-08-liberator-defender-viking-landing` §6, P-7: `SwitchMode` encodes the tag
+    /// 30, its ability, its direction and its point; the digests differ by direction and by
+    /// point, and neither digests as a `CastAbility` of the same ability.
+    #[test]
+    fn a_mode_switch_encodes_its_direction_and_point() {
+        use sim_types::{ModeDirection, SimScalar, SimVec2, UnitOrder};
+        let point = |x: i32| SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(3));
+        let order = |direction, target| UnitOrder::SwitchMode {
+            ability_index: 1,
+            direction,
+            target,
+        };
+        let enter = order(ModeDirection::Enter, None);
+        assert_eq!(
+            digest(&enter),
+            digest(&((30_u8, 1_u8, 0_u8), None::<SimVec2>))
+        );
+        assert_eq!(
+            digest(&order(ModeDirection::Leave, Some(point(5)))),
+            digest(&((30_u8, 1_u8, 1_u8), Some(point(5))))
+        );
+        assert_ne!(digest(&enter), digest(&order(ModeDirection::Leave, None)));
+        assert_ne!(
+            digest(&order(ModeDirection::Enter, Some(point(5)))),
+            digest(&order(ModeDirection::Enter, Some(point(6))))
+        );
+        let cast = UnitOrder::CastAbility {
+            ability_index: 1,
+            target_pos: None,
+            target_entity: None,
+        };
+        assert_ne!(digest(&enter), digest(&cast));
+    }
+
+    /// Plan `2026-12-08-liberator-defender-viking-landing` §6, P-7: two entities differing only
+    /// in their zone point digest differently.
+    #[test]
+    fn an_entity_hashes_its_mode_zone() -> Result<(), Box<dyn std::error::Error>> {
+        use sim_types::{EntityId, PlayerId, SimScalar, SimVec2};
+        let catalogs = crate::test_support::shipped_catalogs();
+        let arch = catalogs.units.archetypes().next().ok_or("a row")?;
+        let still = crate::Entity::from_archetype(EntityId(1), PlayerId(0), SimVec2::ZERO, arch);
+        let mut zoned = still.clone();
+        zoned.mode_zone = Some(SimVec2::new(SimScalar::ONE, SimScalar::ONE));
+        assert_ne!(digest(&still), digest(&zoned));
+        let mut elsewhere = still.clone();
+        elsewhere.mode_zone = Some(SimVec2::new(SimScalar::ONE, SimScalar::from_num(2)));
+        assert_ne!(digest(&zoned), digest(&elsewhere));
+        Ok(())
     }
 
     /// Plan `2026-12-07-transport-unload-cadence` P-16, §6: `UnloadAt` encodes the tag 29 and

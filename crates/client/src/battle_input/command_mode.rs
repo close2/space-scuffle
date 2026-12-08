@@ -703,7 +703,12 @@ mod tests {
             .iter()
             .position(|ability| matches!(ability.effect, AbilityEffectSpec::SwitchMode { .. }))
             .ok_or("its switch")?;
-        assert!(world.execute_ability(tank, u8::try_from(switch)?, None, None));
+        assert!(world.switch_mode(
+            tank,
+            u8::try_from(switch)?,
+            sim_types::ModeDirection::Enter,
+            None
+        ));
         while world.entities[&tank].channeling_remaining_ticks > 0 {
             let tick = world.current_tick;
             world.step(&sim_types::TickBundle {

@@ -1367,18 +1367,32 @@ fn mode_states_follow_a_switch_in_and_out_and_hide_the_enemy() -> TestResult {
             .collect()
     };
     assert_eq!(state(&world), [(None, false)]);
-    let cast = UnitOrder::CastAbility {
+    let switch = |direction| UnitOrder::SwitchMode {
         ability_index: 0,
-        target_pos: None,
-        target_entity: None,
+        direction,
+        target: None,
     };
-    step(&mut world, vec![command(HOME, vec![tank], cast.clone())]);
+    step(
+        &mut world,
+        vec![command(
+            HOME,
+            vec![tank],
+            switch(sim_types::ModeDirection::Enter),
+        )],
+    );
     assert_eq!(state(&world), [(Some(0), true)], "entering");
     until(&mut world, 200, |world| {
         world.entities[&tank].channeling_remaining_ticks == 0
     })?;
     assert_eq!(state(&world), [(Some(0), false)], "in the mode");
-    step(&mut world, vec![command(HOME, vec![tank], cast)]);
+    step(
+        &mut world,
+        vec![command(
+            HOME,
+            vec![tank],
+            switch(sim_types::ModeDirection::Leave),
+        )],
+    );
     assert_eq!(state(&world), [(None, true)], "leaving");
     until(&mut world, 200, |world| {
         world.entities[&tank].channeling_remaining_ticks == 0
