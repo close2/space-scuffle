@@ -1,0 +1,43 @@
+        // Plan 2026-12-08-liberator-defender-viking-landing §10; owner answer Q0191 (b), relaxed
+        // review. The clips start on image-model pictures of each unit on the key backdrop
+        // (`generate-pin`), not on the units' older Idle pictures, so they key with the matte.
+        "sky_bastion": {
+            "defender_mode": (
+                look: Some("Sky Bastion: a single heavy armored gunship with two large ring-shaped lift nacelles glowing blue at its sides and a rocket pod under its nose, seen from above at a three-quarter angle, nose toward the lower right, whole in the middle of the frame with wide empty space around it."),
+                enter: "Deploying animation, one static tripod shot: the camera never moves, zooms or pans, and the gunship keeps its place, size and three-quarter facing in frame. It deploys into defender mode while hovering: its two ring nacelles swing up to stand upright on edge and stay upright, and the gatling cannon under its nose extends longer and tilts to point steeply downward; the rocket pod and every other part stay fixed to the hull. Nothing fires. It ends deployed and hovering still.",
+                leave: "Packing-up animation, one static tripod shot: the camera never moves, zooms or pans, and the gunship keeps its place, size and three-quarter facing in frame. The deployed gunship packs up for flight: the long nose cannon shortens and tilts back up level, and its two upright ring nacelles swing back down to their flight angle. Nothing fires. It ends hovering still, ready to fly.",
+                texts: {
+                    Idle: "Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the deployed gunship keeps the same size, pose and place in frame from start to end. It hovers perfectly still, its two ring nacelles upright on edge and its long nose cannon pointing steeply downward; only the nacelles and small hull lights glow softly. Nothing fires. Seamless loop: the last frame matches the first.",
+                    Attack: "Attack animation, one static tripod shot: the camera never moves, zooms or pans, and the deployed gunship keeps its place in frame, hovering. Its long nose cannon stays pointing steeply downward the whole time and never turns. It fires one heavy shot downward: a short recoil, a compact bright blue muzzle flash at the cannon tip that stays inside the frame, a puff of smoke, then the glow settles.",
+                },
+                loops: {
+                    Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
+                    Attack: (pin_end: true, seam: None),
+                },
+                // The deployed and landed poses reach lower than the default frame (R-3 refused
+                // the landed feet at the bottom edge): start on the Idle picture at 70 % with a
+                // margin of its backdrop, and crop back at bake time, as the sieged tank does.
+                reframe: Some((scale_permille: 700, picture_feather_permille: 60)),
+            ),
+        },
+        "vector_interceptor": {
+            "assault_mode": (
+                look: Some("Vector Interceptor: a single sleek swept-wing aerospace fighter drone with twin rear engines and a torpedo pod under each wing, seen from above at a three-quarter angle, nose toward the lower right, whole in the middle of the frame with wide empty space around it."),
+                enter: "Landing animation, one static tripod shot: the camera never moves, zooms or pans, and the fighter keeps its place, size and three-quarter facing in frame. It transforms into a walker: its engines dim, two jointed mechanical legs unfold down from under its hull and plant their feet, it settles onto them, the wings fold up along its back and a twin-barrel gatling cannon swings down under its nose. Nothing fires. It ends standing still on its two legs.",
+                leave: "Lift-off animation, one static tripod shot: the camera never moves, zooms or pans, and the walker keeps its place, size and three-quarter facing in frame. It transforms back into a fighter: the gatling cannon swings up into the hull, the wings unfold flat, its two legs fold up under the hull and its engines glow as it lifts to hover. Nothing fires. It ends hovering still, its legs gone.",
+                texts: {
+                    Idle: "Idle animation, one static tripod shot: the camera never moves, zooms or pans, and the walker keeps the same size, pose and place in frame from start to end. It stands perfectly still on its two mechanical legs, wings folded up, the gatling cannon under its nose; only its small lights glow steadily. Seamless loop: the last frame matches the first.",
+                    Walk: "Walk animation, one static tripod shot: the camera never moves, zooms or pans, and the walker never turns: it keeps facing the lower right at the same place and size. It marches on the spot without travelling: its two mechanical legs take short heavy steps, left, right, left, right, each foot lifting and stamping back in the same footprint at an even pace, wings folded up. Seamless loop: the last frame matches the first.",
+                    Attack: "Attack animation, one static tripod shot: the camera never moves, zooms or pans, and the walker keeps its place in frame on its two legs. It fires the twin-barrel gatling cannon under its nose forward: the barrels spin with a rapid stream of small bright muzzle flashes that stay inside the frame, then it stops and settles back in its starting pose.",
+                },
+                loops: {
+                    Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
+                    Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
+                    Attack: (pin_end: true, seam: None),
+                },
+                // The deployed and landed poses reach lower than the default frame (R-3 refused
+                // the landed feet at the bottom edge): start on the Idle picture at 70 % with a
+                // margin of its backdrop, and crop back at bake time, as the sieged tank does.
+                reframe: Some((scale_permille: 700, picture_feather_permille: 60)),
+            ),
+        },
