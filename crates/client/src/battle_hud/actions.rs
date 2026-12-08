@@ -38,7 +38,7 @@ use super::catalog::ArchetypeCommands;
 use super::model::HudModel;
 use crate::battle_input::command_mode::CommandMode;
 use crate::battle_input::controls_open;
-use crate::battle_pipeline::commands::{BattleCommandQueue, SubmissionError};
+use crate::battle_pipeline::commands::{BattleCommandQueue, CastOrder, SubmissionError};
 use crate::battle_pipeline::session::BattleSession;
 use crate::battle_selection::BattleSelection;
 use crate::input_bindings::{
@@ -167,6 +167,22 @@ pub fn apply_card_action(action: &CardAction, queued: bool, ctx: &mut CardContex
             report(result, queue);
         }
         CardAction::Mode(mode) => *ctx.mode = *mode,
+        CardAction::CastNow(key) => {
+            let (viewer, selection) = (ctx.viewer, ctx.selection);
+            let (world, queue) = ctx.session.world_and_commands();
+            let cast = CastOrder {
+                key: *key,
+                target_pos: None,
+                target_entity: None,
+                queued,
+            };
+            let result = world.ok_or(SubmissionError::NotReady).and_then(|world| {
+                queue
+                    .submit_cast(world, viewer, selection, cast)
+                    .map(|_| ())
+            });
+            report(result, queue);
+        }
         CardAction::SwitchMode { mode, direction } => {
             let (viewer, selection, model) = (ctx.viewer, ctx.selection, ctx.model);
             let (world, queue) = ctx.session.world_and_commands();

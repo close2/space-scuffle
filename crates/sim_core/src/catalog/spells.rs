@@ -320,8 +320,11 @@ pub enum CatalogError {
         /// The ability, as `archetype/ability`.
         ability: String,
     },
-    /// An `Effect` ability is neither `TargetPosition` nor `TargetEntity`.
-    #[error("ability '{ability}' runs an effect but targets neither a point nor a unit")]
+    /// An `Effect` ability is a `ToggleMode` ability: it targets neither a point, a unit nor its
+    /// caster.
+    #[error(
+        "ability '{ability}' runs an effect but targets neither a point, a unit nor its caster"
+    )]
     EffectAbilityNeedsTarget {
         /// The ability, as `archetype/ability`.
         ability: String,
@@ -710,13 +713,30 @@ pub(super) fn check_ability(
             });
         }
     }
+    // A teleport's `TeleportEffect` runs on its caster where it lands (plan
+    // `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-3).
+    if let AbilityEffectSpec::BlinkTeleport {
+        after_effect: Some(key),
+        ..
+    } = &ability.effect
+    {
+        let root = spells
+            .effect_id(key)
+            .ok_or_else(|| CatalogError::UnknownEffect {
+                name: key.clone(),
+                referenced_by: label(),
+            })?;
+        return spells.check_ability_root(root, true, false, &label());
+    }
     let AbilityEffectSpec::Effect(key) = &ability.effect else {
         return Ok(());
     };
+    // An instant ability's tree runs on its caster, a unit (plan
+    // `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-5).
     let unit_target = match ability.target_kind {
         AbilityTargetKind::TargetPosition => false,
-        AbilityTargetKind::TargetEntity => true,
-        AbilityTargetKind::InstantSelf | AbilityTargetKind::ToggleMode => {
+        AbilityTargetKind::TargetEntity | AbilityTargetKind::InstantSelf => true,
+        AbilityTargetKind::ToggleMode => {
             return Err(CatalogError::EffectAbilityNeedsTarget { ability: label() })
         }
     };

@@ -288,6 +288,8 @@ fn blink_rejection_is_before_energy_cooldown_and_all_entity_mutation() -> TestRe
         effect: AbilityEffectSpec::BlinkTeleport {
             max_range: SimScalar::from_num(10),
             cooldown_ticks: 17,
+            placement_range: SimScalar::ZERO,
+            after_effect: None,
         },
         leave_name: None,
         cast_backswing_ticks: 0,
@@ -297,6 +299,7 @@ fn blink_rejection_is_before_energy_cooldown_and_all_entity_mutation() -> TestRe
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        transient: false,
     }];
     f.world.entities.get_mut(&id).ok_or("actor")?.energy = SimScalar::from_num(20);
     f.world.map.place_structure(
@@ -555,6 +558,8 @@ fn registered_foundation_placement_rejects_before_any_actor_or_map_mutation() ->
         effect: AbilityEffectSpec::BlinkTeleport {
             max_range: SimScalar::from_num(20),
             cooldown_ticks: 10,
+            placement_range: SimScalar::ZERO,
+            after_effect: None,
         },
         leave_name: None,
         cast_backswing_ticks: 0,
@@ -564,6 +569,7 @@ fn registered_foundation_placement_rejects_before_any_actor_or_map_mutation() ->
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        transient: false,
     }];
     let id = f.world.spawn_structure(kind, PlayerId(0), 10, 10)?;
     f.world.entities.get_mut(&id).ok_or("foundation")?.energy = SimScalar::from_num(100);

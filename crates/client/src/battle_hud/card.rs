@@ -75,7 +75,7 @@ use sim_types::{
 use super::catalog::{ArchetypeCommands, CastCommand, CastId, HangarCommands, ModeCommand, ModeId};
 use super::model::{HudModel, SelectedFact};
 use crate::battle_input::command_mode::CommandMode;
-use crate::battle_pipeline::commands::{CastTarget, ModeDirection};
+use crate::battle_pipeline::commands::{CastKey, CastTarget, ModeDirection};
 use crate::input_bindings::{
     COMMAND_CARD_KEYS, COMMAND_CARD_KEY_LABELS, COMMAND_CARD_SLOTS, HOLD_POSITION_KEY,
     HOLD_POSITION_KEY_LABEL, STOP_KEY, STOP_KEY_LABEL,
@@ -103,6 +103,10 @@ pub enum CardAction {
     Order(UnitOrder),
     /// Enter a targeted mode.
     Mode(CommandMode),
+    /// Cast an ability that aims at nothing on every selected unit that would take it, at once
+    /// (an `InstantSelf` effect tree, [`CastTarget::Instant`]; plan
+    /// `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-5).
+    CastNow(CastKey),
     /// Switch the selected units that can into or out of a unit mode (Siege Mode, Burrow).
     SwitchMode {
         /// The unit mode.
@@ -993,13 +997,14 @@ fn cast_entry(model: &HudModel, facts: &[SelectedFact], cast: CastId) -> Option<
         CastBlock::Cooldown => CardLock::Cooldown,
         CastBlock::Energy => CardLock::NeedsEnergy,
     });
-    let mode = match labels.target {
-        CastTarget::Point => CommandMode::CastAtPoint(labels.key),
-        CastTarget::Unit => CommandMode::CastOnUnit(labels.key),
+    let action = match labels.target {
+        CastTarget::Point => CardAction::Mode(CommandMode::CastAtPoint(labels.key)),
+        CastTarget::Unit => CardAction::Mode(CommandMode::CastOnUnit(labels.key)),
+        CastTarget::Instant => CardAction::CastNow(labels.key),
     };
     Some(CardEntry {
         lock,
-        ..CardEntry::free(CardAction::Mode(mode), CardLabel::Cast(cast))
+        ..CardEntry::free(action, CardLabel::Cast(cast))
     })
 }
 
@@ -3054,6 +3059,68 @@ mod tests {
             .ability_uses[index] = 1;
         let card = card_for(&world, &[tumor]);
         assert!(casts(&card).is_empty(), "spent");
+        Ok(())
+    }
+
+    /// Plan `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-5: an ability that runs its
+    /// effect tree on its caster (the Hydralisk analogue's Lunge) shows as a cast that acts at
+    /// once, locked by its research until the research completes, then by its cooldown.
+    #[test]
+    fn an_instant_effect_cast_acts_at_once_and_is_locked_until_researched() -> TestResult {
+        let mut world = flat_world()?;
+        let instant = |ability: &sim_types::AbilitySpec| ability.is_self_effect();
+        let unit = unit_where(&mut world, |a| a.abilities.iter().any(instant))?;
+        let casts = |card: &CommandCard| {
+            card.slots
+                .iter()
+                .flatten()
+                .filter(|slot| matches!(slot.label, CardLabel::Cast(_)))
+                .map(|slot| (slot.action.clone(), slot.lock))
+                .collect::<Vec<_>>()
+        };
+        let card = card_for(&world, &[unit]);
+        let [(CardAction::CastNow(_), Some(CardLock::NeedsResearch(Some(_))))] =
+            casts(&card).as_slice()
+        else {
+            return Err(format!("one instant cast, locked by research: {:?}", casts(&card)).into());
+        };
+
+        let unit_type = world.entities[&unit].unit_type_id;
+        let arch = world.catalog.get(unit_type)?;
+        let (index, name) = arch
+            .abilities
+            .iter()
+            .enumerate()
+            .find(|(_, ability)| instant(ability))
+            .map(|(index, ability)| (index, ability.name.clone()))
+            .ok_or("the instant cast")?;
+        let slug = arch.slug.clone();
+        let research = world
+            .upgrade_catalog
+            .upgrades()
+            .find(|upgrade| {
+                upgrade.effects.iter().any(|effect| {
+                    matches!(effect, sim_types::UpgradeEffect::UnlockAbility { target_slug, ability_slug }
+                        if *target_slug == slug && *ability_slug == name)
+                })
+            })
+            .map(|upgrade| upgrade.slug.clone())
+            .ok_or("the research that unlocks it")?;
+        world.research_upgrade(ME, &research)?;
+        let card = card_for(&world, &[unit]);
+        let [(CardAction::CastNow(_), None)] = casts(&card).as_slice() else {
+            return Err(format!("researched, it is free: {:?}", casts(&card)).into());
+        };
+
+        world
+            .entities
+            .get_mut(&unit)
+            .ok_or("the unit")?
+            .ability_cooldowns[index] = 10;
+        let card = card_for(&world, &[unit]);
+        let [(CardAction::CastNow(_), Some(CardLock::Cooldown))] = casts(&card).as_slice() else {
+            return Err(format!("then locked by its cooldown: {:?}", casts(&card)).into());
+        };
         Ok(())
     }
 
