@@ -259,7 +259,13 @@ use std::collections::BTreeMap;
 /// after `pending_ability`; and the `UnitOrder` tag 31, `SwitchMode`, with its ability index, its
 /// direction (0 `Enter`, 1 `Leave`) and its optional point (plan
 /// `2026-12-08-liberator-defender-viking-landing` §6).
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 83;
+/// Schema 86 adds each weapon's uneven strike gaps, `WeaponSpec::uneven_strike_intervals` (an
+/// option tag, then the count of gaps and each gap, a `u16`), after `strike_interval_ticks`,
+/// wherever a weapon is hashed (projectiles and pending shots; plan
+/// `2026-12-09-permanent-cloak-and-thor-modes` §6, D-3). 84 is trial K′'s and 85 the
+/// control-spells plan's, neither on `main` when this was written; the goldens and pins are
+/// re-recorded once both are.
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 86;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.
