@@ -836,8 +836,12 @@
         backdrop_agreement: 6,      // P-3, sRGB steps
         k_far: 3.0,                 // P-5: far means farther than 3 noise floors
         far_min: 0.05,              // P-5: and farther than this (codec ringing lies within)
-        max_far_transparent_ppm: 20000, // P-5
-        max_kept_backdrop_ppm: 20000,   // P-6
+        // P-5 and P-6 (WP0, Amendment 2): over the 12 MatAnyone 2 sets the worst figures are
+        // 607 ppm (P-5) and 6 ppm (P-6); over the 12 BiRefNet sets 1028 and 17330. 2000 leaves
+        // 3.3 times the worst accepted P-5; 1000 refuses the two BiRefNet sets whose matte keeps
+        // a blocky backdrop veil (8041 and 17330) and passes the next (556).
+        max_far_transparent_ppm: 2000, // P-5
+        max_kept_backdrop_ppm: 1000,   // P-6
         coverage_min_permille: 5,   // P-7, as matte v2's R-5
         coverage_max_permille: 800, // P-7, as matte v2's R-5
         // P-8: tools whose plate sets the strict audit accepts. Empty until the repository's

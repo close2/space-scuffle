@@ -813,3 +813,33 @@ glass on `main`) and O-12 (alpha sources pluggable). The owner answers in chat; 
 - *G-1 by capture.* `client --swarm --max-frames 90` on `lavapipe` (200 opaque media bubbles) gives byte-identical
   screenshots with `main`'s `bubble_dome.wgsl` and the new one (sha256 `16f68927…`). `--lab` and `--battle` are not
   reproducible run to run even with one shader (they animate by the wall clock), so they cannot judge G-1.
+
+## Amendment 2 (orchestrator, 2026-12-09): WP0 limits and WP-1 as run
+
+The figures, paths and captures are in
+[the evidence file](../evidence/2026-12-09-grey-pilot-matting.md). No verdict is recorded; Step 1 waits for the
+owner's review.
+
+**Limits (WP0, stop rule S-P4).** `plates.max_far_transparent_ppm` is 2000 and `plates.max_kept_backdrop_ppm` is
+1000, replacing the provisional 20000 and 20000.
+- *P-5.* The worst v4 (MatAnyone 2) figure is 607 ppm, so the limit leaves 3.3 times; every v3 (BiRefNet) set passes
+  (worst 1028).
+- *P-6.* The worst v4 figure is 6 ppm. The limit refuses v3's `dread_gargoyle` walk (17330) and attack (8041), whose
+  mattes keep a blocky backdrop veil; the next v3 set (556) passes.
+- The other limits keep their values; the measured worst cases are within them (P-3 2 of 6 steps, P-7 19..354 ‰).
+
+**WP-1 as run.**
+- *Bake.* v4: 12 of 12 states baked. v3: 10 of 12; its gargoyle walk and attack are refused with their P-6 figures
+  and not worked around.
+- *Scratch catalog fixes.* The structure rows lose `rally`, because only a structure that trains units may have one.
+- *Framing.* The four unit rows are letterboxed through `framing.overrides`: their attack clips and the gargoyle span
+  57 to 99 % of the 16:9 width. A plated letterbox pads with alpha 0, not bars.
+- *Map.* The pilot map moves the second start to (36,4), because `MIN_START_SEPARATION_CELLS` is 16.
+- *Second scenario.* A second scenario puts the damaged rows on the top starts, so they idle in reach of the default
+  camera.
+- *Captures* come from the release client in `--battle` mode on `radv` under Xvfb, with the camera driven by
+  xdotool (`client_diagnostics`' capture profiles cover only the shipped battles):
+  - default zoom: distance 22;
+  - minimum zoom: distance 3;
+  - flying gargoyles: about 11.6, because at 3 they leave the frame.
+- *Not done.* The frame-time comparison was not measured.
