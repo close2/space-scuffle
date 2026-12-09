@@ -904,7 +904,45 @@ impl UnitArchetypeDef {
             mode.validate(&self.slug)?;
         }
         self.validate_stance_orders()?;
+        self.validate_permanent_cloak()?;
         self.validate_mode_abilities()
+    }
+
+    /// A permanently cloaked archetype authors no cloaked mode and no `CloakToggle` (plan
+    /// `2026-12-09-permanent-cloak-and-thor-modes` D-1): either would be a switch that does
+    /// nothing, or one that uncloaks a unit 5.0.14's `Cloaked` unit flag never uncloaks.
+    fn validate_permanent_cloak(&self) -> SimResult<()> {
+        if !self.permanently_cloaked {
+            return Ok(());
+        }
+        if let Some(mode) = self
+            .modes
+            .iter()
+            .chain(&self.capabilities.modes)
+            .find(|mode| mode.is_cloaked)
+        {
+            return Err(CatalogError::PermanentCloakWithCloakedMode {
+                definition: self.slug.clone(),
+                mode: mode.mode_name.clone(),
+            }
+            .into());
+        }
+        for (prefix, abilities) in [
+            ("abilities", &self.abilities),
+            ("capabilities.abilities", &self.capabilities.abilities),
+        ] {
+            if let Some(index) = abilities
+                .iter()
+                .position(|ability| matches!(ability.effect, AbilityEffectSpec::CloakToggle { .. }))
+            {
+                return Err(CatalogError::PermanentCloakWithCloakToggle {
+                    definition: self.slug.clone(),
+                    ability: format!("{prefix}[{index}]"),
+                }
+                .into());
+            }
+        }
+        Ok(())
     }
 
     /// Every authored stance with Scan Move has Hold Position: both are commands of `StarCraft`
@@ -6374,6 +6412,94 @@ mod cast_stopping_flag_tests {
             })?;
             assert_eq!(field, "accepted", "{stops} {moving}");
         }
+        Ok(())
+    }
+}
+
+/// Permanent cloak (plan `2026-12-09-permanent-cloak-and-thor-modes` D-1, P-4): a permanently
+/// cloaked row authors no cloaked mode and no `CloakToggle`, and each refusal is typed and names
+/// the offending mode or ability.
+#[cfg(test)]
+mod permanent_cloak_tests {
+    use super::UnitArchetypeDef;
+    use crate::catalog::{CatalogError, CatalogFile};
+    use crate::error::SimCoreError;
+    use sim_types::AbilityEffectSpec;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// The shipped row `slug` (a test may name a row by slug).
+    fn row(slug: &str) -> Result<UnitArchetypeDef, Box<dyn std::error::Error>> {
+        let file: CatalogFile =
+            ron::from_str(include_str!("../../../../assets/catalog/units.ron"))?;
+        Ok(file
+            .units
+            .into_iter()
+            .find(|unit| unit.slug == slug)
+            .ok_or("a shipped row")?)
+    }
+
+    #[test]
+    fn the_shipped_permanently_cloaked_rows_validate() -> TestResult {
+        for slug in ["shadow_visitor", "stealth_eye_orb"] {
+            let unit = row(slug)?;
+            assert!(unit.permanently_cloaked, "{slug}");
+            unit.validate()?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_permanently_cloaked_row_with_a_cloaked_mode_is_refused() -> TestResult {
+        // The Ghost analogue authors its cloak as the mode `cloaked`.
+        let mut unit = row("specter_android")?;
+        unit.validate()?;
+        unit.permanently_cloaked = true;
+        assert_eq!(
+            unit.validate(),
+            Err(SimCoreError::SpellCatalog(
+                CatalogError::PermanentCloakWithCloakedMode {
+                    definition: "specter_android".into(),
+                    mode: "cloaked".into(),
+                }
+            ))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_permanently_cloaked_row_with_a_cloak_toggle_is_refused() -> TestResult {
+        let ghost = row("specter_android")?;
+        let mut toggle = ghost.abilities.first().ok_or("the Ghost's cloak")?.clone();
+        toggle.effect = AbilityEffectSpec::CloakToggle {
+            energy_cost_per_second: sim_types::SimScalar::ZERO,
+            is_burrow: false,
+        };
+        toggle.leave_name = None;
+        toggle.transient = false;
+        let mut unit = row("shadow_visitor")?;
+        let index = unit.abilities.len();
+        unit.abilities.push(toggle.clone());
+        assert_eq!(
+            unit.validate(),
+            Err(SimCoreError::SpellCatalog(
+                CatalogError::PermanentCloakWithCloakToggle {
+                    definition: "shadow_visitor".into(),
+                    ability: format!("abilities[{index}]"),
+                }
+            ))
+        );
+        let mut unit = row("shadow_visitor")?;
+        unit.capabilities.abilities.push(toggle);
+        assert_eq!(
+            unit.validate(),
+            Err(SimCoreError::SpellCatalog(
+                CatalogError::PermanentCloakWithCloakToggle {
+                    definition: "shadow_visitor".into(),
+                    ability: "capabilities.abilities[0]".into(),
+                }
+            ))
+        );
         Ok(())
     }
 }

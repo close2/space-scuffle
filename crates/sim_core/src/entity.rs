@@ -952,6 +952,20 @@ fn start_cooldowns(archetype: &UnitArchetype, mode: Option<&str>) -> [u16; 4] {
     cooldowns
 }
 
+/// The cloak a unit of `archetype` has in the stance `mode` (`None` for the default stance): its
+/// type's permanent cloak ([`UnitArchetype::permanently_cloaked`]) or the stance's
+/// ([`UnitModeSpec::is_cloaked`]); plan `2026-12-09-permanent-cloak-and-thor-modes` D-2.
+///
+/// Every write of [`Entity::is_cloaked`] but a cloak toggle's derives it here: creation, a
+/// stance change either way and a rebind to another archetype. So a permanently cloaked unit is
+/// cloaked from its first tick to its death, in every stance, and a unit morphing into a type
+/// without the flag loses it on the tick the morph applies. A cloak toggle never meets a
+/// permanently cloaked archetype: load refuses the pair.
+#[must_use]
+pub fn stance_cloak(archetype: &UnitArchetype, mode: Option<&UnitModeSpec>) -> bool {
+    archetype.permanently_cloaked || mode.is_some_and(|m| m.is_cloaked)
+}
+
 impl Entity {
     /// Whether this unit's ability at `index` of `archetype` (this unit's) is ready to use, by
     /// its own state alone: off cooldown, a use left under its charge limit, and the unit in
@@ -1091,7 +1105,7 @@ impl Entity {
             mode_zone: None,
             ability_cooldowns: start_cooldowns(archetype, None),
             ability_uses: [0; 4],
-            is_cloaked: false,
+            is_cloaked: stance_cloak(archetype, None),
             max_hp: archetype.max_hp,
             is_completed: true,
             transport_carrier: None,
@@ -1753,7 +1767,7 @@ impl Entity {
                     self.active_mode = Some(mode_name.clone());
                     self.is_immobile = spec.is_immobile;
                     self.unpushable = spec.unpushable;
-                    self.is_cloaked = spec.is_cloaked;
+                    self.is_cloaked = stance_cloak(arch, Some(spec));
                     self.siege_weapon = spec.ground_weapon_override.clone().flatten().map(Box::new);
                     self.is_sieged = self.siege_weapon.is_some();
                 }
@@ -1796,7 +1810,7 @@ impl Entity {
         self.velocity = SimVec2::ZERO;
     }
 
-    /// Returns to the archetype's default stance.
+    /// Returns to the archetype's default stance, with that stance's cloak ([`stance_cloak`]).
     pub(crate) fn leave_mode(&mut self, arch: &UnitArchetype) {
         let leaves_locomotion = self
             .active_mode
@@ -1810,7 +1824,7 @@ impl Entity {
         self.active_mode = None;
         self.is_immobile = is_immobile_default;
         self.unpushable = is_immobile_default;
-        self.is_cloaked = false;
+        self.is_cloaked = stance_cloak(arch, None);
         self.siege_weapon = None;
         self.is_sieged = false;
     }
@@ -2078,7 +2092,7 @@ impl Entity {
         self.active_mode = None;
         self.is_sieged = false;
         self.siege_weapon = None;
-        self.is_cloaked = false;
+        self.is_cloaked = stance_cloak(to, None);
         self.channeling_remaining_ticks = 0;
         self.pending_ability = None;
         self.mode_zone = None;
@@ -3475,6 +3489,118 @@ mod locomotion_tests {
             arch.default_locomotion(),
             "back in default"
         );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod permanent_cloak_tests {
+    //! Plan `2026-12-09-permanent-cloak-and-thor-modes` P-3 (stance changes) and P-6 (a morph
+    //! out of the flag): every write of `is_cloaked` derives it through [`stance_cloak`], so a
+    //! permanently cloaked unit stays cloaked through a stance change either way and loses the
+    //! cloak only when it is rebound to an archetype without the flag. Scratch archetypes are
+    //! cloned from the shipped Dark Templar analogue.
+    use super::*;
+    use crate::test_support::shipped_catalogs;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// An uncloaked, mobile scratch stance named `name` that changes nothing else.
+    fn plain_mode(name: &str) -> UnitModeSpec {
+        UnitModeSpec {
+            mode_name: name.into(),
+            cast_ticks: 0,
+            leave_cast_ticks: 0,
+            cast_random_delay_max_ticks: SimScalar::ZERO,
+            leave_random_delay_max_ticks: SimScalar::ZERO,
+            is_immobile: false,
+            unpushable: false,
+            is_cloaked: false,
+            burrowed: false,
+            collision_class: None,
+            sight_radius_override: None,
+            ground_weapon_override: None,
+            air_weapon_override: None,
+            zone: None,
+            locomotion: None,
+            landing: None,
+            scan_range_override: None,
+            energy_cost_per_second: SimScalar::ZERO,
+            orders: StanceOrders::ALL,
+        }
+    }
+
+    /// The shipped Dark Templar analogue (a test may name a row by slug).
+    fn dark_templar() -> Result<UnitArchetype, Box<dyn std::error::Error>> {
+        let catalogs = shipped_catalogs();
+        Ok(catalogs
+            .units
+            .get_by_slug("shadow_visitor")
+            .ok_or("the shipped Dark Templar analogue")?
+            .clone())
+    }
+
+    #[test]
+    fn stance_cloak_is_the_type_flag_or_the_stance_flag() -> TestResult {
+        let mut arch = dark_templar()?;
+        let mut cloaked_mode = plain_mode("cloaked");
+        cloaked_mode.is_cloaked = true;
+        let plain = plain_mode("plain");
+        assert!(
+            arch.permanently_cloaked,
+            "premise: the shipped row carries the flag"
+        );
+        assert!(stance_cloak(&arch, None));
+        assert!(stance_cloak(&arch, Some(&plain)));
+        arch.permanently_cloaked = false;
+        assert!(!stance_cloak(&arch, None));
+        assert!(!stance_cloak(&arch, Some(&plain)));
+        assert!(stance_cloak(&arch, Some(&cloaked_mode)));
+        Ok(())
+    }
+
+    /// P-3: an uncloaked stance entered and left keeps a permanently cloaked unit cloaked.
+    #[test]
+    fn a_stance_change_either_way_keeps_the_permanent_cloak() -> TestResult {
+        let mut arch = dark_templar()?;
+        arch.modes.push(plain_mode("scratch_stance"));
+        let mut unit = Entity::from_archetype(EntityId(1), PlayerId(0), SimVec2::ZERO, &arch);
+        assert!(
+            unit.is_cloaked && unit.is_concealed(),
+            "cloaked from creation"
+        );
+        let switch = AbilityEffectSpec::SwitchMode {
+            mode_name: "scratch_stance".into(),
+        };
+        unit.apply_mode_transition(&arch, &switch);
+        assert_eq!(unit.active_mode.as_deref(), Some("scratch_stance"));
+        assert!(unit.is_cloaked, "cloaked in the uncloaked stance");
+        unit.apply_mode_transition(&arch, &switch);
+        assert_eq!(unit.active_mode, None);
+        assert!(unit.is_cloaked, "cloaked back in the default stance");
+        unit.apply_mode_transition(&arch, &switch);
+        unit.leave_mode(&arch);
+        assert!(unit.is_cloaked, "cloaked after leave_mode");
+        Ok(())
+    }
+
+    /// P-6: a rebind out of a permanently cloaked archetype into one without the flag ends the
+    /// cloak at once; a rebind back restores it.
+    #[test]
+    fn a_morph_out_of_the_flag_ends_the_cloak_and_a_morph_into_it_starts_it() -> TestResult {
+        let from = dark_templar()?;
+        let mut to = from.clone();
+        to.permanently_cloaked = false;
+        to.unit_type_id = UnitTypeId(from.unit_type_id.0.wrapping_add(1000));
+        let mut unit = Entity::from_archetype(EntityId(1), PlayerId(0), SimVec2::ZERO, &from);
+        assert!(unit.is_cloaked);
+        unit.rebind_archetype(&from, &to, to.max_hp);
+        assert!(
+            !unit.is_cloaked && !unit.is_concealed(),
+            "no flag, no cloak"
+        );
+        unit.rebind_archetype(&to, &from, from.max_hp);
+        assert!(unit.is_cloaked, "the flag cloaks again");
         Ok(())
     }
 }

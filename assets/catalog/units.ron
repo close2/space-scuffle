@@ -2550,6 +2550,8 @@
             build_time_ticks: 982,
             // GatewayTrain Train5 DarkTemplar Requirements HaveDarkShrine (liberty AbilData:2004-2007), as WarpGateTrain Train5 (liberty AbilData:2966-2969): the Dark Shrine analogue (B-297).
             requires_structures: ["void_sanctuary_dome"],
+            // 5.0.14 DarkTemplar: FlagArray Cloaked 1 (liberty UnitData:3370), card passive PermanentlyCloaked (:3391); no later layer removes the flag (plan 2026-12-09-permanent-cloak-and-thor-modes C1, V-1).
+            permanently_cloaked: true,
             armor_class: Some("enclave_ground_armor"),
             weapon: Some((
                 name: "Warp Blade",
@@ -2880,6 +2882,8 @@
             weapon: None,
             // 5.0.14 Observer: Detector11 (liberty BehaviorData:1175-1178), linked at liberty UnitData:3446; Sight 11 (:3442): detection equals sight (plan 2026-11-23-vision-and-detection D-2).
             detection_radius: Some(11.0),
+            // 5.0.14 Observer: FlagArray Cloaked 1 (liberty UnitData:3435), card passive PermanentlyCloakedObserver (:3454); no later layer removes the flag (plan 2026-12-09-permanent-cloak-and-thor-modes C2, V-1).
+            permanently_cloaked: true,
             capabilities: (
                 overclock: None,
                 harvester: None,
