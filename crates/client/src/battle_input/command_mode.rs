@@ -471,7 +471,7 @@ mod tests {
         let unit_type = world
             .catalog
             .archetypes()
-            .find(|a| a.can_raise(structure) && a.max_speed > SimScalar::ZERO)
+            .find(|a| a.can_raise(structure) && a.default_locomotion.max_speed > SimScalar::ZERO)
             .ok_or("nothing raises this structure")?
             .unit_type_id;
         let at = SimVec2::new(SimScalar::from_i32(8), SimScalar::from_i32(8));

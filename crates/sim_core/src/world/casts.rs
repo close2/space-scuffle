@@ -400,7 +400,7 @@ mod tests {
             .catalog
             .archetypes()
             .find(|arch| {
-                arch.max_speed > SimScalar::ZERO
+                arch.default_locomotion.max_speed > SimScalar::ZERO
                     && !matches!(arch.shape, ShapeKind::BuildingDome { .. })
                     && arch.collision_radius > SimScalar::ZERO
             })

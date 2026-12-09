@@ -288,7 +288,7 @@ fn target_for(world: &SimWorld, weapon: &WeaponSpec, plane: MoverType) -> Option
         .archetypes()
         .find(|arch| {
             !matches!(arch.shape, ShapeKind::BuildingDome { .. })
-                && arch.mover_type == plane
+                && arch.default_locomotion.mover_type == plane
                 && weapon.target_flags.intersects(arch.attributes)
                 && arch.modes.iter().all(|mode| !mode.is_cloaked)
         })
@@ -566,7 +566,7 @@ fn line_splash_emits_one_event_per_offset(period_ticks: u16) {
             arch.weapon.as_ref().is_some_and(|weapon| {
                 weapon.projectile_speed.is_none() && weapon.min_range == SimScalar::ZERO
             }) && arch.ground_weapon == arch.weapon
-                && arch.max_speed > SimScalar::ZERO
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
                 && arch.modes.is_empty()
         })
         .expect("a shipped unit with an instant ground weapon")
@@ -649,7 +649,7 @@ fn register_storm_caster(world: &mut SimWorld) -> UnitTypeId {
     let mut arch = world
         .catalog
         .archetypes()
-        .find(|arch| arch.max_speed > SimScalar::ZERO && arch.modes.is_empty())
+        .find(|arch| arch.default_locomotion.max_speed > SimScalar::ZERO && arch.modes.is_empty())
         .expect("a shipped mobile unit")
         .clone();
     let free = (1..=u16::MAX)
@@ -728,7 +728,9 @@ fn status_flags_follow_buffs() {
     let arch = world
         .catalog
         .archetypes()
-        .find(|arch| arch.max_speed > SimScalar::ZERO && arch.overclock.is_some())
+        .find(|arch| {
+            arch.default_locomotion.max_speed > SimScalar::ZERO && arch.overclock.is_some()
+        })
         .expect("a shipped overclock unit")
         .clone();
     let unit = world
@@ -802,7 +804,7 @@ fn the_barrier_publishes_its_hits_and_what_it_has_left() {
         .catalog
         .archetypes()
         .find(|candidate| {
-            candidate.max_speed > SimScalar::ZERO
+            candidate.default_locomotion.max_speed > SimScalar::ZERO
                 && candidate.modes.is_empty()
                 && candidate.weapon.as_ref().is_some_and(|weapon| {
                     weapon.splash.is_none()

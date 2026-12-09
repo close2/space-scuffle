@@ -88,8 +88,13 @@ impl OverlapMeter {
             let Ok(arch) = world.catalog.get(entity.unit_type_id) else {
                 continue;
             };
-            if arch.mover_type == MoverType::Ground {
-                bodies.push((*id, entity.owner.0, entity.position, arch.terrain_radius));
+            if entity.locomotion(arch).mover_type == MoverType::Ground {
+                bodies.push((
+                    *id,
+                    entity.owner.0,
+                    entity.position,
+                    entity.locomotion(arch).terrain_radius,
+                ));
             }
         }
         let mut seen = BTreeMap::new();
@@ -216,12 +221,15 @@ mod tests {
         let kind = world
             .catalog
             .archetypes()
-            .find(|a| a.mover_type == MoverType::Ground && a.max_speed > SimScalar::ZERO)
+            .find(|a| {
+                a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
+            })
             .map(|a| a.unit_type_id)
             .expect("invariant: the shipped catalog has a mobile ground unit");
         let arch = world.catalog.get_mut(kind).expect("registered");
         arch.collision_radius = SimScalar::from_num(0.5);
-        arch.terrain_radius = SimScalar::from_num(0.3125);
+        arch.default_locomotion.terrain_radius = SimScalar::from_num(0.3125);
         let at = |x: f64, y: f64| SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y));
         world
             .spawn_unit(kind, PlayerId(0), at(9.6, 5.0))

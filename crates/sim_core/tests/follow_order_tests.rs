@@ -91,7 +91,7 @@ fn fixture() -> Result<Fixture, Box<dyn Error>> {
     };
     let soldier = find(&world, |a| {
         mobile(a)
-            && a.mover_type == MoverType::Ground
+            && a.default_locomotion.mover_type == MoverType::Ground
             && a.stance_orders(None).attack == AttackCommand::Attack
     })
     .ok_or("no mobile armed ground unit")?;
@@ -105,9 +105,9 @@ fn fixture() -> Result<Fixture, Box<dyn Error>> {
     .ok_or("no carrier")?;
     let sprinter = find(&world, |a| {
         mobile(a)
-            && a.mover_type == MoverType::Ground
-            && a.acceleration >= a.max_speed
-            && a.deceleration >= a.max_speed
+            && a.default_locomotion.mover_type == MoverType::Ground
+            && a.default_locomotion.acceleration >= a.default_locomotion.max_speed
+            && a.default_locomotion.deceleration >= a.default_locomotion.max_speed
             && a.stance_orders(None).attack == AttackCommand::Attack
     })
     .ok_or("no instant ground unit")?;
@@ -118,7 +118,7 @@ fn fixture() -> Result<Fixture, Box<dyn Error>> {
     let other = find(&world, |a| {
         mobile(a)
             && a.unit_type_id != soldier
-            && a.mover_type == MoverType::Ground
+            && a.default_locomotion.mover_type == MoverType::Ground
             && a.stance_orders(None).attack == AttackCommand::Attack
     })
     .ok_or("no second mobile armed ground unit")?;
@@ -241,7 +241,7 @@ impl Fixture {
         self.world
             .catalog
             .get(kind)
-            .map_or(0, |a| i128::from(a.max_speed.raw()))
+            .map_or(0, |a| i128::from(a.default_locomotion.max_speed.raw()))
     }
 
     /// The edge gap between `a` and `b`: centre distance less both radii, raw Q32.32.
@@ -914,7 +914,7 @@ fn barracks(f: &mut Fixture) -> Result<(EntityId, UnitTypeId), Box<dyn Error>> {
         }
         producer.trains_units.iter().find_map(|slug| {
             let product = f.world.catalog.get_by_slug(slug)?;
-            (product.mover_type == MoverType::Ground
+            (product.default_locomotion.mover_type == MoverType::Ground
                 && !product.is_immobile_by_default()
                 && product.capabilities.harvester.is_none()
                 && product.requires_structures.is_empty())

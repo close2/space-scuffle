@@ -244,8 +244,9 @@ impl SimWorld {
                     unit_type: product,
                 })?;
         let radius = target.collision_radius;
-        let terrain_radius = target.terrain_radius;
-        let layer = crate::movement::MovementLayer::from_mover(target.mover_type);
+        let terrain_radius = target.default_locomotion().terrain_radius;
+        let layer =
+            crate::movement::MovementLayer::from_mover(target.default_locomotion().mover_type);
         let airborne = layer == crate::movement::MovementLayer::Air;
         // A product is never in a mode: its class is its archetype's, else its layer's (plan
         // `2026-11-25-collision-classes` D-6).
@@ -412,7 +413,8 @@ impl SimWorld {
                     unit_type: other.unit_type_id,
                 }
             })?;
-            let layer = crate::movement::MovementLayer::from_mover(arch.mover_type);
+            let layer =
+                crate::movement::MovementLayer::from_mover(other.locomotion(arch).mover_type);
             if !class.touches(crate::movement::collision_class_of(other, arch, layer)) {
                 continue;
             }
@@ -549,7 +551,7 @@ mod tests {
             .archetypes()
             .find(|a| !dome(&a.shape) && a.collision_radius > sim_types::SimScalar::ZERO)
             // The ring keeps the product's terrain radius off the footprint (D-8).
-            .map(|a| (a.unit_type_id, a.terrain_radius))
+            .map(|a| (a.unit_type_id, a.default_locomotion.terrain_radius))
             .ok_or("catalog has no mobile unit")?;
         let producer = world.spawn_structure(producer_type, sim_types::PlayerId(0), 6, 6)?;
         let placed = &world.map.structures()[&producer];
@@ -599,8 +601,8 @@ mod tests {
             .archetypes()
             .filter(|a| {
                 !dome(&a.shape)
-                    && a.mover_type == MoverType::Ground
-                    && a.max_speed > SimScalar::ZERO
+                    && a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
             })
             .map(|a| a.unit_type_id)
             .take(2)
@@ -611,7 +613,7 @@ mod tests {
         for (kind, collision, terrain) in [(product, 0.625, 0.5), (blocker, 0.375, 0.375)] {
             let arch = world.catalog.get_mut(kind)?;
             arch.collision_radius = SimScalar::from_num(collision);
-            arch.terrain_radius = SimScalar::from_num(terrain);
+            arch.default_locomotion.terrain_radius = SimScalar::from_num(terrain);
         }
         // Above and right of the map's centre, so the ring's minimum corner is its cell nearest
         // the centre and the first tried (S-exit-order, Q0140).
@@ -654,6 +656,7 @@ mod tests {
             ground_weapon_override: None,
             air_weapon_override: None,
             zone: None,
+            locomotion: None,
             energy_cost_per_second: SimScalar::ZERO,
             orders: sim_types::StanceOrders::ALL,
         }
@@ -665,6 +668,10 @@ mod tests {
     /// product exits onto a ground or burrowed body and not onto an `x` body; an air product
     /// ignores them all.
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one scene per collision class; tests are exempt from the length rule"
+    )]
     fn an_exit_cell_is_blocked_only_by_the_products_collision_class(
     ) -> Result<(), Box<dyn std::error::Error>> {
         use crate::SimWorld;
@@ -687,7 +694,11 @@ mod tests {
             world
                 .catalog
                 .archetypes()
-                .find(|a| !dome(&a.shape) && a.mover_type == mover && a.max_speed > SimScalar::ZERO)
+                .find(|a| {
+                    !dome(&a.shape)
+                        && a.default_locomotion.mover_type == mover
+                        && a.default_locomotion.max_speed > SimScalar::ZERO
+                })
                 .cloned()
                 .ok_or("a mobile unit of the layer")
         };
@@ -706,7 +717,7 @@ mod tests {
             arch.unit_type_id = free(&world, 200)?;
             arch.slug = format!("exit_class_test_{}", arch.unit_type_id.0);
             arch.collision_radius = SimScalar::HALF;
-            arch.terrain_radius = SimScalar::HALF;
+            arch.default_locomotion.terrain_radius = SimScalar::HALF;
             arch.collision_class = class;
             arch.modes.clear();
             if burrowed {
@@ -802,14 +813,14 @@ mod tests {
             .archetypes()
             .find(|a| {
                 !dome(&a.shape)
-                    && a.mover_type == MoverType::Ground
-                    && a.max_speed > SimScalar::ZERO
+                    && a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
             })
             .map(|a| a.unit_type_id)
             .ok_or("a ground unit")?;
         let arch = world.catalog.get_mut(product)?;
         arch.collision_radius = SimScalar::from_num(0.625);
-        arch.terrain_radius = SimScalar::from_num(0.5);
+        arch.default_locomotion.terrain_radius = SimScalar::from_num(0.5);
         let producer = world.spawn_structure(producer_type, PlayerId(0), 1, 1)?;
         // A rally on the map's left edge makes the ring's cell on column 0 nearest it the first
         // tried (D-9); with no rally the cell nearest the map's centre would be (S-exit-order).
@@ -889,8 +900,8 @@ mod tests {
             .archetypes()
             .filter(|a| {
                 !dome(&a.shape)
-                    && a.mover_type == MoverType::Ground
-                    && a.max_speed > SimScalar::ZERO
+                    && a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
             })
             .map(|a| a.unit_type_id)
             .take(2)
@@ -901,7 +912,7 @@ mod tests {
         for (kind, collision, terrain) in [(product, 0.625, 0.5), (holder, 0.375, 0.375)] {
             let arch = world.catalog.get_mut(kind)?;
             arch.collision_radius = SimScalar::from_num(collision);
-            arch.terrain_radius = SimScalar::from_num(terrain);
+            arch.default_locomotion.terrain_radius = SimScalar::from_num(terrain);
         }
         let producer = world.spawn_structure(producer_type, PlayerId(0), 10, 10)?;
         let (left, bottom) = world.map.structures()[&producer].top_left;
@@ -965,14 +976,14 @@ mod tests {
             .archetypes()
             .find(|a| {
                 !dome(&a.shape)
-                    && a.mover_type == MoverType::Ground
-                    && a.max_speed > SimScalar::ZERO
+                    && a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
             })
             .map(|a| a.unit_type_id)
             .ok_or("a ground unit")?;
         let arch = world.catalog.get_mut(product)?;
         arch.collision_radius = SimScalar::from_num(0.375);
-        arch.terrain_radius = SimScalar::from_num(0.375);
+        arch.default_locomotion.terrain_radius = SimScalar::from_num(0.375);
         let producer = world.spawn_structure(producer_type, PlayerId(0), 3, 4)?;
         for y in 0..SIDE {
             for x in 0..SIDE {

@@ -98,9 +98,9 @@ pub fn smallest_air_unit(harness: &Harness) -> UnitTypeId {
         .catalog
         .archetypes()
         .filter(|a| {
-            a.mover_type == MoverType::Air
+            a.default_locomotion.mover_type == MoverType::Air
                 && a.selectable
-                && a.max_speed > SimScalar::ZERO
+                && a.default_locomotion.max_speed > SimScalar::ZERO
                 && matches!(a.shape, ShapeKind::UnitSphere)
                 && battle_harness::presentable(&assets, &a.slug)
         })

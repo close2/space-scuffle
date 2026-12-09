@@ -268,7 +268,10 @@ fn one_shipped_unit_generates_creep() -> TestResult {
     let [(holder, generation)] = switches.as_slice() else {
         return Err(format!("one switch expected, got {}", switches.len()).into());
     };
-    assert_eq!(holder.mover_type, sim_types::MoverType::Air);
+    assert_eq!(
+        holder.default_locomotion.mover_type,
+        sim_types::MoverType::Air
+    );
     let rule = units
         .creep_rules()
         .source_id(&generation.source)

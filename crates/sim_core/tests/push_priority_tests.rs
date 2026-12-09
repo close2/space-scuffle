@@ -131,6 +131,7 @@ fn a_unit_turning_in_place_is_pushed_like_a_standing_unit() -> Result<(), Box<dy
     let rate = world
         .catalog
         .get(world.catalog.id_by_slug(PIVOT).ok_or("pivot")?)?
+        .default_locomotion
         .turn_rate
         .raw();
     let start = world.entities.get(&pivot).ok_or("pivot")?.position;
@@ -548,8 +549,8 @@ fn pushed_friend_y(stale_swing: bool) -> SimScalar {
         .catalog
         .archetypes()
         .filter(|archetype| {
-            archetype.max_speed > SimScalar::ZERO
-                && archetype.mover_type == sim_types::MoverType::Ground
+            archetype.default_locomotion.max_speed > SimScalar::ZERO
+                && archetype.default_locomotion.mover_type == sim_types::MoverType::Ground
                 && archetype
                     .weapon_against(sim_types::MoverType::Ground, None)
                     .is_some()
@@ -616,9 +617,9 @@ fn horizon_firm_equal_priority_firing_line_and_higher_priority_breakthrough() {
         .catalog
         .archetypes()
         .find(|a| {
-            a.mover_type == sim_types::MoverType::Ground
+            a.default_locomotion.mover_type == sim_types::MoverType::Ground
                 && a.collision_class.is_none()
-                && a.max_speed > SimScalar::ZERO
+                && a.default_locomotion.max_speed > SimScalar::ZERO
                 && a.weapon_against(sim_types::MoverType::Ground, None)
                     .is_some_and(|w| !w.melee && w.max_range >= SimScalar::from_num(4))
         })
@@ -628,9 +629,9 @@ fn horizon_firm_equal_priority_firing_line_and_higher_priority_breakthrough() {
         .catalog
         .archetypes()
         .find(|a| {
-            a.mover_type == sim_types::MoverType::Ground
+            a.default_locomotion.mover_type == sim_types::MoverType::Ground
                 && a.collision_class.is_none()
-                && a.max_speed > SimScalar::ZERO
+                && a.default_locomotion.max_speed > SimScalar::ZERO
                 && a.collision_radius >= SimScalar::from_num(0.75)
         })
         .expect("large ground unit in catalog")

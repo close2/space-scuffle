@@ -591,7 +591,7 @@ impl SimWorld {
         let (radius, mover) = catalog
             .get(entity.unit_type_id)
             .map_or((SimScalar::HALF, MoverType::Ground), |a| {
-                (a.collision_radius, a.mover_type)
+                (a.collision_radius, entity.locomotion(a).mover_type)
             });
         // Retain authored weapon-selection metadata, but never expose cargo
         // coordinates to aim/damage. Air-only windup timing must not silently
@@ -1219,9 +1219,9 @@ impl SimWorld {
         let (target_radius, target_mover) = self
             .entities
             .get(&shot.target)
-            .and_then(|t| self.catalog.get(t.unit_type_id).ok())
-            .map_or((SimScalar::HALF, MoverType::Ground), |a| {
-                (a.collision_radius, a.mover_type)
+            .and_then(|t| self.catalog.get(t.unit_type_id).ok().map(|a| (t, a)))
+            .map_or((SimScalar::HALF, MoverType::Ground), |(t, a)| {
+                (a.collision_radius, t.locomotion(a).mover_type)
             });
 
         let delta = target_pos - shot.origin;
@@ -1464,27 +1464,30 @@ impl SimWorld {
             self.catalog
                 .get(target.unit_type_id)
                 .ok()
-                .map(|arch| (target.position, arch))
+                .map(|arch| (target.position, arch, target.locomotion(arch).mover_type))
         });
         let plane = target.map_or_else(
             || {
                 attacker
-                    .and_then(|attacker| self.catalog.get(attacker.unit_type_id).ok())
-                    .map_or(MoverType::Ground, |arch| arch.mover_type)
+                    .and_then(|attacker| {
+                        let arch = self.catalog.get(attacker.unit_type_id).ok()?;
+                        Some(attacker.locomotion(arch).mover_type)
+                    })
+                    .unwrap_or(MoverType::Ground)
             },
-            |(_, arch)| arch.mover_type,
+            |(_, _, plane)| plane,
         );
         let angle = target.map_or_else(
             || attacker.map_or(SimAngle::ZERO, |attacker| attacker.heading),
-            |(position, _)| hit_angle(shot.origin, position),
+            |(position, _, _)| hit_angle(shot.origin, position),
         );
         let area = ResolvedHit {
             position: shot.origin,
             angle,
             plane,
-            radius: target.map_or(SimScalar::ZERO, |(_, arch)| arch.collision_radius),
+            radius: target.map_or(SimScalar::ZERO, |(_, arch, _)| arch.collision_radius),
         };
-        let aimed = target.map(|(position, arch)| ResolvedHit {
+        let aimed = target.map(|(position, arch, _)| ResolvedHit {
             position,
             angle,
             plane,
@@ -1511,7 +1514,7 @@ impl SimWorld {
         let hit = ResolvedHit {
             position: target.position,
             angle: hit_angle(source.origin, target.position),
-            plane: target_arch.mover_type,
+            plane: target.locomotion(target_arch).mover_type,
             radius: target_arch.collision_radius,
         };
         if !available {
@@ -1863,7 +1866,11 @@ impl SimWorld {
             if same_level {
                 // Only a unit already in reach reads its level, so the map is read once per
                 // unit the area could strike, not once per entity.
-                let own = level_span(&self.map, other.position, other_arch.mover_type);
+                let own = level_span(
+                    &self.map,
+                    other.position,
+                    other.locomotion(other_arch).mover_type,
+                );
                 let Some(on_level) = points
                     .iter()
                     .zip(&levels)
@@ -1876,7 +1883,10 @@ impl SimWorld {
                 };
                 distance = on_level;
             }
-            if let Some(raw) = self.area_raw_damage(source, splash, area, other_arch, distance) {
+            let other_plane = other.locomotion(other_arch).mover_type;
+            if let Some(raw) =
+                self.area_raw_damage(source, splash, area, (other_arch, other_plane), distance)
+            {
                 splash_hits.push((other_id, raw));
             }
         }
@@ -1911,17 +1921,23 @@ impl SimWorld {
             let Ok(target_arch) = self.catalog.get(target.unit_type_id) else {
                 return;
             };
-            if level_span(&self.map, target.position, target_arch.mover_type).overlaps(level_span(
+            if level_span(
                 &self.map,
-                source.origin,
-                area.plane,
-            )) || !Self::area_may_strike(source, splash, area, target_id, target)
+                target.position,
+                target.locomotion(target_arch).mover_type,
+            )
+            .overlaps(level_span(&self.map, source.origin, area.plane))
+                || !Self::area_may_strike(source, splash, area, target_id, target)
             {
                 return;
             }
-            let Some(raw) =
-                self.area_raw_damage(source, splash, area, target_arch, SimScalar::ZERO)
-            else {
+            let Some(raw) = self.area_raw_damage(
+                source,
+                splash,
+                area,
+                (target_arch, target.locomotion(target_arch).mover_type),
+                SimScalar::ZERO,
+            ) else {
                 return;
             };
             let mut splash_hits = std::mem::take(&mut self.combat.splash_hits);
@@ -1949,7 +1965,8 @@ impl SimWorld {
     }
 
     /// The raw damage, before barrier and armour, an area of `source` deals a unit of
-    /// `other_arch` whose edge lies `distance` world units from the search point, or `None`
+    /// `other_arch` on the plane `other_plane` (its stance's) whose edge lies `distance` world units
+    /// from the search point, or `None`
     /// when the unit is off the area's plane, outside the weapon's target flags, or beyond the
     /// last zone.
     fn area_raw_damage(
@@ -1957,10 +1974,10 @@ impl SimWorld {
         source: HitSource<'_>,
         splash: &SplashSpec,
         area: AreaStrike,
-        other_arch: &UnitArchetype,
+        (other_arch, other_plane): (&UnitArchetype, MoverType),
         distance: SimScalar,
     ) -> Option<SimScalar> {
-        if !shares_combat_plane(area.plane, other_arch.mover_type)
+        if !shares_combat_plane(area.plane, other_plane)
             || !source.weapon.target_flags.intersects(other_arch.attributes)
         {
             return None;
@@ -2315,7 +2332,7 @@ impl SimWorld {
                     candidate_id,
                     candidate.position,
                     candidate_arch.collision_radius,
-                    candidate_arch.mover_type,
+                    candidate.locomotion(candidate_arch).mover_type,
                     d2,
                 ));
             }
@@ -2507,7 +2524,7 @@ mod tests {
                 .catalog
                 .archetypes()
                 .find(|arch| {
-                    arch.mover_type == MoverType::Ground
+                    arch.default_locomotion.mover_type == MoverType::Ground
                         && arch
                             .weapon_against(MoverType::Ground, None)
                             .is_some_and(|w| {
@@ -2601,7 +2618,9 @@ mod tests {
         let arch = world
             .catalog
             .archetypes()
-            .find(|arch| arch.mover_type == MoverType::Ground && arch.weapon.is_some())
+            .find(|arch| {
+                arch.default_locomotion.mover_type == MoverType::Ground && arch.weapon.is_some()
+            })
             .cloned()
             .expect("an armed ground unit");
         let shooter = world
@@ -2682,7 +2701,10 @@ mod tests {
         let kind = world
             .catalog
             .archetypes()
-            .find(|arch| arch.mover_type == MoverType::Ground && arch.max_speed > SimScalar::ZERO)
+            .find(|arch| {
+                arch.default_locomotion.mover_type == MoverType::Ground
+                    && arch.default_locomotion.max_speed > SimScalar::ZERO
+            })
             .map(|arch| arch.unit_type_id)
             .expect("the shipped catalog has a mobile ground unit");
         let owner = PlayerId(0);
@@ -2767,7 +2789,7 @@ mod tests {
             .archetypes()
             .find(|arch| {
                 matches!(arch.shape, ShapeKind::UnitSphere)
-                    && arch.mover_type == MoverType::Ground
+                    && arch.default_locomotion.mover_type == MoverType::Ground
                     && arch
                         .weapon_against(MoverType::Ground, None)
                         .is_some_and(|weapon| weapon.projectile_speed.is_some())
@@ -2866,8 +2888,8 @@ mod tests {
                 .catalog
                 .archetypes()
                 .find(|arch| {
-                    arch.mover_type == MoverType::Ground
-                        && arch.max_speed > SimScalar::ZERO
+                    arch.default_locomotion.mover_type == MoverType::Ground
+                        && arch.default_locomotion.max_speed > SimScalar::ZERO
                         && arch.collision_radius <= SimScalar::ONE
                 })
                 .cloned()
@@ -2951,8 +2973,8 @@ mod tests {
                 .catalog
                 .archetypes()
                 .find(|arch| {
-                    arch.mover_type == MoverType::Ground
-                        && arch.max_speed > SimScalar::ZERO
+                    arch.default_locomotion.mover_type == MoverType::Ground
+                        && arch.default_locomotion.max_speed > SimScalar::ZERO
                         && arch.collision_radius <= SimScalar::HALF
                 })
                 .cloned()
@@ -3042,7 +3064,7 @@ mod tests {
             .archetypes()
             .filter(|arch| {
                 matches!(arch.shape, ShapeKind::UnitSphere)
-                    && arch.mover_type == MoverType::Ground
+                    && arch.default_locomotion.mover_type == MoverType::Ground
                     && !arch.is_detector()
             })
             .find_map(|arch| {
@@ -3426,8 +3448,8 @@ mod tests {
             .catalog
             .archetypes()
             .filter(|arch| {
-                arch.mover_type == MoverType::Ground
-                    && arch.max_speed > SimScalar::ZERO
+                arch.default_locomotion.mover_type == MoverType::Ground
+                    && arch.default_locomotion.max_speed > SimScalar::ZERO
                     && arch.weapon_against(MoverType::Ground, None).is_some()
             })
             .min_by_key(|arch| arch.unit_type_id)
@@ -3565,8 +3587,8 @@ mod tests {
             .catalog
             .archetypes()
             .find(|arch| {
-                arch.mover_type == MoverType::Ground
-                    && arch.max_speed > SimScalar::ZERO
+                arch.default_locomotion.mover_type == MoverType::Ground
+                    && arch.default_locomotion.max_speed > SimScalar::ZERO
                     && arch.collision_radius <= SimScalar::HALF
             })
             .cloned()
@@ -3683,7 +3705,7 @@ mod tests {
                 .catalog
                 .archetypes()
                 .find(|arch| {
-                    arch.mover_type == MoverType::Ground
+                    arch.default_locomotion.mover_type == MoverType::Ground
                         && arch.capabilities.barrier.is_some()
                         && arch.collision_radius <= SimScalar::ONE
                 })

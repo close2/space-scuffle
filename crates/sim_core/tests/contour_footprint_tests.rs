@@ -196,8 +196,8 @@ fn register_body(world: &mut SimWorld, slug: &str, collision: f64, terrain: f64)
         .catalog
         .archetypes()
         .find(|a| {
-            a.mover_type == sim_types::MoverType::Ground
-                && a.max_speed > SimScalar::ZERO
+            a.default_locomotion.mover_type == sim_types::MoverType::Ground
+                && a.default_locomotion.max_speed > SimScalar::ZERO
                 && a.shape.footprint().is_none()
         })
         .expect("invariant: the shipped catalog has a mobile ground unit")
@@ -207,13 +207,13 @@ fn register_body(world: &mut SimWorld, slug: &str, collision: f64, terrain: f64)
     slug.clone_into(&mut arch.name);
     arch.collision_radius = s(collision);
     arch.separation_radius = s(collision);
-    arch.terrain_radius = s(terrain);
-    arch.max_speed = s(0.2);
-    arch.acceleration = s(10.0);
-    arch.deceleration = s(10.0);
-    arch.turn_rate = sim_types::SimAngle::from_degrees(180);
-    arch.stationary_turn_rate = sim_types::SimAngle::from_degrees(180);
-    arch.turn_before_move = false;
+    arch.default_locomotion.terrain_radius = s(terrain);
+    arch.default_locomotion.max_speed = s(0.2);
+    arch.default_locomotion.acceleration = s(10.0);
+    arch.default_locomotion.deceleration = s(10.0);
+    arch.default_locomotion.turn_rate = sim_types::SimAngle::from_degrees(180);
+    arch.default_locomotion.stationary_turn_rate = sim_types::SimAngle::from_degrees(180);
+    arch.default_locomotion.turn_before_move = false;
     arch.weapon = None;
     arch.ground_weapon = None;
     arch.air_weapon = None;
@@ -568,10 +568,12 @@ fn every_shipped_ground_archetype_meets_the_corner_gap_by_its_terrain_radius() {
     let (start, goal) = (at(3.5, 18.5), at(18.5, 3.5));
     let mut checked = 0;
     for arch in world.catalog.archetypes() {
-        if arch.mover_type != sim_types::MoverType::Ground || arch.shape.footprint().is_some() {
+        if arch.default_locomotion.mover_type != sim_types::MoverType::Ground
+            || arch.shape.footprint().is_some()
+        {
             continue;
         }
-        let t = arch.terrain_radius;
+        let t = arch.default_locomotion.terrain_radius;
         let request = sim_map::PathRequest {
             start,
             goal,
@@ -639,7 +641,7 @@ fn a_worker_called_from_a_cut_corner_reaches_an_attacker_behind_the_hall() {
         .catalog
         .archetypes()
         .find(|a| {
-            a.mover_type == sim_types::MoverType::Ground
+            a.default_locomotion.mover_type == sim_types::MoverType::Ground
                 && a.shape.footprint().is_none()
                 && a.harvester.is_none()
                 && a.weapon_against(sim_types::MoverType::Ground, None)

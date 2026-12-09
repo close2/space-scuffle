@@ -622,7 +622,11 @@ impl SimWorld {
             };
             let arch = self.catalog.get(ent.unit_type_id).ok();
             let momentum = ent.velocity;
-            let glides = ends_motion && arch.is_some_and(|arch| arch.deceleration < arch.max_speed);
+            let glides = ends_motion
+                && arch.is_some_and(|arch| {
+                    let motion = ent.locomotion(arch);
+                    motion.deceleration < motion.max_speed
+                });
             let issued = ent.issue_order(cmd.order.clone(), cmd.queue);
             if glides && issued.is_ok() {
                 ent.velocity = momentum;

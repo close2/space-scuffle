@@ -61,7 +61,7 @@ impl Kinds {
     pub fn find(world: &mut SimWorld, assets: &Path) -> Self {
         let catalog = &world.catalog;
         let plain = |a: &&sim_core::catalog::UnitArchetype| {
-            a.max_speed > SimScalar::ZERO
+            a.default_locomotion.max_speed > SimScalar::ZERO
                 && a.capabilities.modes.is_empty()
                 && a.modes.is_empty()
                 && a.harvester.is_none()
@@ -72,7 +72,9 @@ impl Kinds {
         let mut ground: Vec<UnitTypeId> = catalog
             .archetypes()
             .filter(plain)
-            .filter(|a| a.mover_type == MoverType::Ground && a.ground_weapon.is_some())
+            .filter(|a| {
+                a.default_locomotion.mover_type == MoverType::Ground && a.ground_weapon.is_some()
+            })
             .filter(|a| {
                 a.ground_weapon
                     .as_ref()
@@ -84,7 +86,9 @@ impl Kinds {
         let mut air: Vec<UnitTypeId> = catalog
             .archetypes()
             .filter(plain)
-            .filter(|a| a.mover_type == MoverType::Air && a.ground_weapon.is_some())
+            .filter(|a| {
+                a.default_locomotion.mover_type == MoverType::Air && a.ground_weapon.is_some()
+            })
             .map(|a| a.unit_type_id)
             .collect();
         air.sort();

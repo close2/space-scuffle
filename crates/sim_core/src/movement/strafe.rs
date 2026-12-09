@@ -132,7 +132,10 @@ impl SimWorld {
             .get(target.unit_type_id)
             .map_err(|_| MovementInvariant::MissingArchetype(target.id))?;
         let strafe = arch
-            .weapon_in_stance(target_arch.mover_type, actor.stance_weapons(arch))
+            .weapon_in_stance(
+                target.locomotion(target_arch).mover_type,
+                actor.stance_weapons(arch),
+            )
             .and_then(|weapon| weapon.strafe);
         let Some(strafe) = strafe else {
             return Ok(None);

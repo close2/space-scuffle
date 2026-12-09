@@ -318,7 +318,7 @@ fn a1_shipped_archetypes_keep_their_built_in_classes() -> TestResult {
                 burrowed_seen = true;
                 2
             } else {
-                u8::from(arch.mover_type == sim_types::MoverType::Air)
+                u8::from(arch.default_locomotion.mover_type == sim_types::MoverType::Air)
             };
             assert_eq!(
                 world.collision_class(id),
@@ -410,6 +410,7 @@ fn melee_free_mode() -> UnitModeSpec {
         ground_weapon_override: None,
         air_weapon_override: None,
         zone: None,
+        locomotion: None,
         energy_cost_per_second: SimScalar::ZERO,
         orders: sim_types::StanceOrders::ALL,
     }
@@ -797,7 +798,7 @@ fn shipped_with_authoring(
         .archetypes()
         .find(|arch| {
             !arch.is_immobile_by_default()
-                && arch.mover_type != sim_types::MoverType::Air
+                && arch.default_locomotion.mover_type != sim_types::MoverType::Air
                 && arch.collision_class.is_some()
         })
         .map(|arch| arch.unit_type_id)
@@ -819,7 +820,7 @@ fn plain_ground(world: &mut SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
         .archetypes()
         .find(|arch| {
             !arch.is_immobile_by_default()
-                && arch.mover_type == sim_types::MoverType::Ground
+                && arch.default_locomotion.mover_type == sim_types::MoverType::Ground
                 && arch.collision_class.is_none()
                 && arch.modes.is_empty()
                 && arch.collision_radius <= SimScalar::HALF

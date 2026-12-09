@@ -397,14 +397,14 @@ impl MotionPolicy {
                 reason: "collision radius must be positive and fit inside the map",
             });
         }
-        let terrain = arch.terrain_radius;
+        let terrain = entity.locomotion(arch).terrain_radius;
         if terrain <= SimScalar::ZERO || terrain > radius {
             return Err(MovementInvariant::InvalidState {
                 entity: entity.id,
                 reason: "terrain radius must be positive and at most the collision radius",
             });
         }
-        let layer = MovementLayer::from_mover(arch.mover_type);
+        let layer = MovementLayer::from_mover(entity.locomotion(arch).mover_type);
         // Terrain does not touch an air body, and its domain (`contains`) reads the terrain
         // radius, so an air body's must be its collision radius (plan D-2).
         if layer == MovementLayer::Air && terrain != radius {
@@ -994,7 +994,7 @@ impl SimWorld {
         Some(collision_class_of(
             entity,
             arch,
-            MovementLayer::from_mover(arch.mover_type),
+            MovementLayer::from_mover(entity.locomotion(arch).mover_type),
         ))
     }
 
@@ -1167,7 +1167,9 @@ mod tests {
         let kind = world
             .catalog
             .archetypes()
-            .find(|a| a.mover_type == MoverType::Air && !a.is_immobile_by_default())
+            .find(|a| {
+                a.default_locomotion.mover_type == MoverType::Air && !a.is_immobile_by_default()
+            })
             .map(|a| a.unit_type_id)
             .ok_or("Air actor")?;
         let id = world.spawn_unit(kind, PlayerId(0), SimVec2::from_i32(10, 10))?;
@@ -1176,7 +1178,11 @@ mod tests {
             MotionPolicy::resolve(&world.catalog, &world.map, &world.entities[&id])
         };
         assert_eq!(resolve(&world)?.terrain_radius(), radius);
-        world.catalog.get_mut(kind)?.terrain_radius = SimScalar::from_raw(radius.raw() / 2);
+        world
+            .catalog
+            .get_mut(kind)?
+            .default_locomotion
+            .terrain_radius = SimScalar::from_raw(radius.raw() / 2);
         assert!(matches!(
             resolve(&world),
             Err(MovementInvariant::InvalidState {
@@ -1202,7 +1208,9 @@ mod tests {
         let kind = world
             .catalog
             .archetypes()
-            .find(|a| a.mover_type == MoverType::Ground && !a.is_immobile_by_default())
+            .find(|a| {
+                a.default_locomotion.mover_type == MoverType::Ground && !a.is_immobile_by_default()
+            })
             .map(|a| a.unit_type_id)
             .ok_or("Ground actor")?;
         let id = world.spawn_unit(kind, PlayerId(0), SimVec2::from_i32(10, 10))?;
@@ -1215,7 +1223,11 @@ mod tests {
             (SimScalar::ZERO, false),
             (-half, false),
         ] {
-            world.catalog.get_mut(kind)?.terrain_radius = terrain;
+            world
+                .catalog
+                .get_mut(kind)?
+                .default_locomotion
+                .terrain_radius = terrain;
             let resolved = MotionPolicy::resolve(&world.catalog, &world.map, &world.entities[&id]);
             if valid {
                 let policy = resolved.map_err(|e| format!("{terrain:?}: {e}"))?;
@@ -1249,13 +1261,17 @@ mod tests {
         let ground = world
             .catalog
             .archetypes()
-            .find(|a| a.mover_type == MoverType::Ground && !a.is_immobile_by_default())
+            .find(|a| {
+                a.default_locomotion.mover_type == MoverType::Ground && !a.is_immobile_by_default()
+            })
             .map(|a| a.unit_type_id)
             .ok_or("Ground actor")?;
         let air = world
             .catalog
             .archetypes()
-            .find(|a| a.mover_type == MoverType::Air && !a.is_immobile_by_default())
+            .find(|a| {
+                a.default_locomotion.mover_type == MoverType::Air && !a.is_immobile_by_default()
+            })
             .map(|a| a.unit_type_id)
             .ok_or("Air actor")?;
         let mut ids = Vec::new();
@@ -1313,9 +1329,9 @@ mod tests {
                 .catalog
                 .archetypes()
                 .find(|a| {
-                    a.mover_type == MoverType::Ground
+                    a.default_locomotion.mover_type == MoverType::Ground
                         && !a.is_immobile_by_default()
-                        && a.max_speed > SimScalar::ZERO
+                        && a.default_locomotion.max_speed > SimScalar::ZERO
                 })
                 .map(|a| a.unit_type_id)
                 .ok_or("Ground actor")?;

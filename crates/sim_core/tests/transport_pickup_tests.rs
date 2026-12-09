@@ -57,8 +57,8 @@ fn kind_where(
 /// A mobile unit that is no carrier and no worker, of `mover`, filling one slot.
 fn soldier_kind(world: &SimWorld, mover: MoverType) -> Result<UnitTypeId, Box<dyn Error>> {
     kind_where(world, |arch| {
-        arch.mover_type == mover
-            && arch.max_speed > SimScalar::ZERO
+        arch.default_locomotion.mover_type == mover
+            && arch.default_locomotion.max_speed > SimScalar::ZERO
             && !arch.is_immobile_by_default()
             && arch.capabilities.transport.is_none()
             && arch.capabilities.harvester.is_none()
@@ -81,7 +81,8 @@ fn fixture() -> Result<Fixture, Box<dyn Error>> {
     let map = GameMap::new(48, 48, MapCell::default_ground(CliffLevel(0)))?;
     let mut world = sim_fixtures::world(map, 47);
     let carrier_type = kind_where(&world, |arch| {
-        arch.capabilities.transport.is_some() && arch.mover_type == MoverType::Air
+        arch.capabilities.transport.is_some()
+            && arch.default_locomotion.mover_type == MoverType::Air
     })?;
     let capacity = world
         .catalog
@@ -515,8 +516,8 @@ fn an_air_carrier_aims_inside_its_domain() -> TestResult {
 fn a_ground_carrier_walks_to_its_passenger() -> TestResult {
     let mut f = fixture()?;
     let walker = kind_where(&f.world, |arch| {
-        arch.mover_type == MoverType::Ground
-            && arch.max_speed > SimScalar::ZERO
+        arch.default_locomotion.mover_type == MoverType::Ground
+            && arch.default_locomotion.max_speed > SimScalar::ZERO
             && arch.capabilities.transport.is_none()
             && arch.capabilities.harvester.is_none()
             && arch.supply_cost >= Supply::whole(2)

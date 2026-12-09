@@ -92,7 +92,7 @@ fn soldier(world: &mut SimWorld, slot: i32) -> Result<EntityId, Box<dyn std::err
             && a.capabilities.harvester.is_none()
             && !a.capabilities.can_construct
             && a.capabilities.transport.is_none()
-            && a.mover_type == MoverType::Ground
+            && a.default_locomotion.mover_type == MoverType::Ground
     })
 }
 
@@ -767,7 +767,9 @@ fn load_needs_a_mobile_ground_unit_other_than_the_carrier() -> TestResult {
     let (mut world, mut queue) = role_fixture()?;
     let carrier = unit_where(&mut world, 0, |a| a.capabilities.transport.is_some())?;
     let passenger = soldier(&mut world, 1)?;
-    let flyer = unit_where(&mut world, 2, |a| a.mover_type == MoverType::Air)?;
+    let flyer = unit_where(&mut world, 2, |a| {
+        a.default_locomotion.mover_type == MoverType::Air
+    })?;
     let order = UnitOrder::Load { carrier };
     assert_only_capable_receives(&world, &mut queue, passenger, flyer, &order)?;
 
@@ -781,7 +783,7 @@ fn load_needs_a_mobile_ground_unit_other_than_the_carrier() -> TestResult {
     // Every shipped carrier flies, so the rule is exercised on a ground copy of one.
     let entity = world.entities.get(&carrier).ok_or("carrier absent")?;
     let mut ground = world.catalog.get(entity.unit_type_id)?.clone();
-    ground.mover_type = MoverType::Ground;
+    ground.default_locomotion.mover_type = MoverType::Ground;
     assert!(!capable(&world, entity, &ground, &order, None));
     assert!(capable(
         &world,
@@ -1117,7 +1119,7 @@ fn moder(
     slot: i32,
 ) -> Result<(EntityId, String), Box<dyn std::error::Error>> {
     let unit = unit_where(world, slot, |a| {
-        has_mode_ability(a) && is_armed(a) && a.max_speed > SimScalar::ZERO
+        has_mode_ability(a) && is_armed(a) && a.default_locomotion.max_speed > SimScalar::ZERO
     })?;
     let archetype = world.catalog.get(world.entities[&unit].unit_type_id)?;
     let mode = archetype
@@ -1430,7 +1432,7 @@ fn install_scratch_cast(
     world.catalog.set_spell_catalog(spells)?;
     let kind = type_where(world, |a| {
         !is_dome(a)
-            && a.max_speed > SimScalar::ZERO
+            && a.default_locomotion.max_speed > SimScalar::ZERO
             && a.abilities.len() <= 3
             && !a.capabilities.can_construct
     })?;
@@ -1607,7 +1609,7 @@ fn an_instant_cast_is_sent_without_a_target_and_runs_on_each_caster() -> TestRes
     world.catalog.set_spell_catalog(spells)?;
     let kind = type_where(&world, |a| {
         !is_dome(a)
-            && a.max_speed > SimScalar::ZERO
+            && a.default_locomotion.max_speed > SimScalar::ZERO
             && a.abilities.len() <= 3
             && !a.capabilities.can_construct
     })?;
@@ -1982,7 +1984,9 @@ fn a_unit_that_settles_into_a_stance_without_hold_is_dropped_at_its_tick() -> Te
 fn enemies(world: &mut SimWorld) -> Result<[EntityId; 2], Box<dyn std::error::Error>> {
     let mut spawned = [EntityId(0); 2];
     for (slot, mover) in [MoverType::Ground, MoverType::Air].into_iter().enumerate() {
-        let unit_type = type_where(world, |a| !is_dome(a) && a.mover_type == mover)?;
+        let unit_type = type_where(world, |a| {
+            !is_dome(a) && a.default_locomotion.mover_type == mover
+        })?;
         let x = SimScalar::from_i32(14 + 3 * i32::try_from(slot)?);
         spawned[slot] =
             world.spawn_unit(unit_type, THEM, SimVec2::new(x, SimScalar::from_i32(14)))?;
@@ -2104,7 +2108,9 @@ fn client_admission_of_an_attack_on_a_unit_equals_the_simulations_delivery() -> 
         let (mut world, members) = attack_members()?;
         let [ground, air] = enemies(&mut world)?;
         let own_type = type_where(&world, |a| {
-            !is_dome(a) && a.mover_type == MoverType::Ground && a.max_speed > SimScalar::ZERO
+            !is_dome(a)
+                && a.default_locomotion.mover_type == MoverType::Ground
+                && a.default_locomotion.max_speed > SimScalar::ZERO
         })?;
         let own = world.spawn_unit(
             own_type,

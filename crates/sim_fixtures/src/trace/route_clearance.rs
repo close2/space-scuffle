@@ -763,7 +763,7 @@ fn ground_bodies(world: &SimWorld) -> Vec<Body> {
         let Ok(arch) = world.catalog.get(entity.unit_type_id) else {
             continue;
         };
-        if arch.mover_type != MoverType::Ground {
+        if entity.locomotion(arch).mover_type != MoverType::Ground {
             continue;
         }
         let task = if matches!(entity.order_queue.front(), Some(UnitOrder::Follow { .. })) {
@@ -782,8 +782,8 @@ fn ground_bodies(world: &SimWorld) -> Vec<Body> {
             position: entity.position,
             step: point(step),
             proposal: world.proposed_step(*id).map(point),
-            radius: arch.terrain_radius,
-            top_speed: to_f64(arch.max_speed),
+            radius: entity.locomotion(arch).terrain_radius,
+            top_speed: to_f64(entity.locomotion(arch).max_speed),
             route: entity.current_funnel_waypoints.clone(),
         });
     }

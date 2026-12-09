@@ -509,7 +509,7 @@ fn spawn_creep_sources(
         .filter(|arch| {
             arch.faction == faction
                 && matches!(arch.shape, sim_types::ShapeKind::UnitSphere)
-                && arch.mover_type == sim_types::MoverType::Ground
+                && arch.default_locomotion.mover_type == sim_types::MoverType::Ground
                 && arch.creep_speed_multiplier > SimScalar::ONE
                 && arch.weapon.is_some()
         })

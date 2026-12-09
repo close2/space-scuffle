@@ -199,7 +199,7 @@ impl Harness {
         self.world()
             .catalog
             .archetypes()
-            .find(|arch| arch.is_detector() && arch.max_speed > SimScalar::ZERO)
+            .find(|arch| arch.is_detector() && arch.default_locomotion.max_speed > SimScalar::ZERO)
             .expect("the shipped catalog has a mobile detector")
             .unit_type_id
     }
@@ -699,8 +699,8 @@ pub fn burrower(world: &mut SimWorld, assets: &Path) -> (UnitTypeId, String) {
         .catalog
         .archetypes()
         .find(|arch| {
-            arch.max_speed > SimScalar::ZERO
-                && arch.mover_type == MoverType::Ground
+            arch.default_locomotion.max_speed > SimScalar::ZERO
+                && arch.default_locomotion.mover_type == MoverType::Ground
                 && arch.modes.is_empty()
                 && !in_use(arch.unit_type_id)
                 && presentable(assets, &arch.slug)

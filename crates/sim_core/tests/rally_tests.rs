@@ -208,7 +208,7 @@ fn first_product(
             .get_by_slug(slug)
             .filter(|p| {
                 !matches!(p.shape, ShapeKind::BuildingDome { .. })
-                    && p.mover_type == sim_types::MoverType::Ground
+                    && p.default_locomotion.mover_type == sim_types::MoverType::Ground
                     && p.capabilities.harvester.is_some() == harvests
             })
             .map(|p| p.unit_type_id)

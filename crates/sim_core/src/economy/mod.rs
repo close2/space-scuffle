@@ -686,7 +686,8 @@ impl SimWorld {
         shape: &PlacedFootprint,
     ) -> Option<SimVec2> {
         let ring = self.approach_edge(actor.position, site)?;
-        let terrain = self.catalog.get(actor.unit_type_id).ok()?.terrain_radius;
+        let arch = self.catalog.get(actor.unit_type_id).ok()?;
+        let terrain = actor.locomotion(arch).terrain_radius;
         let nearest = nearest_on_outline(shape, ring);
         let away = (ring - nearest).normalize_or_zero();
         if away == SimVec2::ZERO {

@@ -1120,7 +1120,10 @@ mod hangar_pick_tests {
         let kind = world
             .catalog
             .archetypes()
-            .find(|arch| arch.mover_type == MoverType::Air && arch.max_speed > SimScalar::ZERO)
+            .find(|arch| {
+                arch.default_locomotion.mover_type == MoverType::Air
+                    && arch.default_locomotion.max_speed > SimScalar::ZERO
+            })
             .map(|arch| arch.unit_type_id)
             .expect("a shipped air unit");
         let (me, foe) = (PlayerId(0), PlayerId(1));
@@ -1158,7 +1161,10 @@ mod hangar_pick_tests {
         let watcher_kind = world
             .catalog
             .archetypes()
-            .find(|arch| arch.mover_type == MoverType::Ground && arch.max_speed > SimScalar::ZERO)
+            .find(|arch| {
+                arch.default_locomotion.mover_type == MoverType::Ground
+                    && arch.default_locomotion.max_speed > SimScalar::ZERO
+            })
             .map(|arch| arch.unit_type_id)
             .expect("a shipped ground unit");
         world

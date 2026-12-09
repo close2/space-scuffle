@@ -125,8 +125,8 @@ impl Fixture {
             .catalog
             .archetypes()
             .find(|a| {
-                a.mover_type == MoverType::Ground
-                    && a.max_speed > SimScalar::ZERO
+                a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
                     && !a.is_immobile_by_default()
                     && a.capabilities.transport.is_none()
                     && a.capabilities.harvester.is_none()

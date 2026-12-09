@@ -117,7 +117,10 @@ fn register_blinker(world: &mut SimWorld) -> Result<UnitTypeId, String> {
     let mut arch = world
         .catalog
         .archetypes()
-        .find(|arch| arch.mover_type == MoverType::Ground && arch.max_speed > SimScalar::ZERO)
+        .find(|arch| {
+            arch.default_locomotion.mover_type == MoverType::Ground
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
+        })
         .cloned()
         .ok_or("the shipped catalog has a mobile ground archetype")?;
     arch.unit_type_id = free_type(world);
@@ -266,7 +269,10 @@ fn missile_archetype(world: &SimWorld) -> Result<UnitArchetype, String> {
     world
         .catalog
         .archetypes()
-        .filter(|arch| arch.mover_type == MoverType::Ground && arch.max_speed > SimScalar::ZERO)
+        .filter(|arch| {
+            arch.default_locomotion.mover_type == MoverType::Ground
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
+        })
         .find(|arch| {
             arch.weapon_against(MoverType::Ground, None)
                 .is_some_and(|w| w.projectile_speed.is_some() && w.splash.is_none())
@@ -522,7 +528,9 @@ fn mobile_detector(world: &SimWorld) -> Option<UnitTypeId> {
     world
         .catalog
         .archetypes()
-        .find(|arch| arch.detection_radius.is_some() && arch.max_speed > SimScalar::ZERO)
+        .find(|arch| {
+            arch.detection_radius.is_some() && arch.default_locomotion.max_speed > SimScalar::ZERO
+        })
         .map(|arch| arch.unit_type_id)
 }
 
@@ -633,8 +641,8 @@ fn instant_archetype(world: &SimWorld) -> Result<(UnitArchetype, WeaponSpec), St
         .catalog
         .archetypes()
         .filter(|arch| {
-            arch.mover_type == MoverType::Ground
-                && arch.max_speed > SimScalar::ZERO
+            arch.default_locomotion.mover_type == MoverType::Ground
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
                 && arch.acquire_level != AcquireLevel::Defensive
         })
         .find_map(|arch| {
@@ -1397,7 +1405,10 @@ fn the_reveals_end_ends_the_answer() -> TestResult {
     let (air, mut strike) = world
         .catalog
         .archetypes()
-        .filter(|arch| arch.mover_type == MoverType::Air && arch.max_speed > SimScalar::ZERO)
+        .filter(|arch| {
+            arch.default_locomotion.mover_type == MoverType::Air
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
+        })
         .find_map(|arch| {
             arch.weapon_against(MoverType::Ground, None)
                 .filter(|w| {
@@ -1413,8 +1424,8 @@ fn the_reveals_end_ends_the_answer() -> TestResult {
         .catalog
         .archetypes()
         .filter(|arch| {
-            arch.mover_type == MoverType::Ground
-                && arch.max_speed > SimScalar::ZERO
+            arch.default_locomotion.mover_type == MoverType::Ground
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
                 && !arch.is_detector()
         })
         .find_map(|arch| {

@@ -33,9 +33,9 @@ use sim_types::{
     OffCreepDamageSpec, OverclockSpec, PhaseEnd, PlacementFlag, PlacementFlags,
     ProjectileTargetLossBehavior, ResourceKind, ResourceKindSet, ShapeKind, SilhouetteClass,
     SimAngle, SimScalar, SimVec2, SpawnOrder, SplashArc, SplashCliff, SplashImpact, SplashLine,
-    SplashLineAxis, SplashLineOrigin, SplashShape, StanceOrders, StrafeSpec, StrikeMagazineSpec,
-    StructureStrike, Supply, ThrowSpec, TimedLifeSpec, TransportSpec, TurretIdle, UnitModeSpec,
-    UnitTypeId, UpgradeEffect, WeaponVisualKind,
+    SplashLineAxis, SplashLineOrigin, SplashShape, StanceLocomotion, StanceOrders, StrafeSpec,
+    StrikeMagazineSpec, StructureStrike, Supply, ThrowSpec, TimedLifeSpec, TransportSpec,
+    TurretIdle, UnitModeSpec, UnitTypeId, UpgradeEffect, WeaponVisualKind,
 };
 pub use sim_types::{SplashSpec, SplashZone, WeaponSpec};
 mod autocasts;
@@ -143,8 +143,14 @@ pub struct UnitArchetype {
     pub shape: ShapeKind,
     /// Rim silhouette collar classification.
     pub silhouette: SilhouetteClass,
-    /// Locomotion classification (Ground, Air, `CliffWalker`).
-    pub mover_type: MoverType,
+    /// The plane and motion of the archetype's default stance (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-7): its mover type, speeds,
+    /// accelerations, turn rates, turn-before-move flag and terrain radius. A live unit's are
+    /// read through `Entity::locomotion`, which a mode with a locomotion of its own replaces;
+    /// only what concerns the archetype in the abstract reads [`Self::default_locomotion`].
+    /// Flattened, so the fields keep their places in a serialized archetype.
+    #[serde(flatten)]
+    pub default_locomotion: StanceLocomotion,
     /// Armor classification and category bitflags. For every catalog that loads, `STRUCTURE`
     /// is set exactly on the archetypes loaded from `structures.ron`, which are exactly those
     /// whose [`Self::shape`] is [`ShapeKind::BuildingDome`] (validation, plan
@@ -188,28 +194,6 @@ pub struct UnitArchetype {
     /// entities and with no delay: neither a cast nor damage pauses it (no 5.0.14 layer sets
     /// `EnergyRegenDelay`). Validation requires 0 when [`Self::max_energy`] is zero.
     pub energy_regen_per_tick: SimScalar,
-    /// Maximum linear translation speed per tick.
-    pub max_speed: SimScalar,
-    /// Speed gained per tick while a unit's own motion speeds up, world units per tick per tick
-    /// (`StarCraft` II `Acceleration` in Normal units per second squared × 1.4² ÷ 25²). A value at
-    /// or above `max_speed` is instant, as the game's `1000`.
-    pub acceleration: SimScalar,
-    /// Speed lost per tick while a walking unit brakes into its destination, world units per
-    /// tick per tick (`StarCraft` II `Deceleration`, converted as `acceleration`). A value at or
-    /// above `max_speed` stops within one tick.
-    pub deceleration: SimScalar,
-    /// Hull turn rate in binary angle units per tick (65 536 units per turn), from the authored
-    /// `turn_rate_deg_per_tick`. Half a turn (32 768) reaches any facing in one tick. Structures
-    /// have 0: they
-    /// never turn their hull, and every structure weapon sits on a turret.
-    pub turn_rate: SimAngle,
-    /// Whether the hull must face a step before the unit takes it. When `true`, on a tick whose
-    /// step direction lies further from the heading than the hull can turn in one moving tick
-    /// ([`Self::turn_rate`]), the unit turns in place and does not translate; once the remaining
-    /// turn fits, it faces the step exactly and takes it. Collision pushes are not gated.
-    /// `StarCraft` II stores this as the `CUnit` flag `TurnBeforeMove`. Structures have `false`.
-    #[serde(default)]
-    pub turn_before_move: bool,
     /// Whether a blocked attacker of this archetype walks round the friends in its way on a side
     /// it keeps until it has a clear way in (the surround walk, plan
     /// `2026-11-09-friendly-blocking` D-2). `StarCraft` II leaves such a unit standing for the
@@ -218,12 +202,6 @@ pub struct UnitArchetype {
     /// the game's stand. Either way a blocked unit never vibrates: it waits (D-1).
     #[serde(default = "surround_walk_default")]
     pub surround_walk: bool,
-    /// Hull turn rate in binary angle units per tick on a tick the unit does not translate by its
-    /// own motion (standing, turning in place before a move, aiming while still), from the
-    /// authored `stationary_turn_rate_deg_per_tick`, which defaults to the hull rate. On a tick
-    /// the unit translates, the hull turns at [`Self::turn_rate`]. `StarCraft` II stores this
-    /// per unit as `StationaryTurningRate`. Structures have 0.
-    pub stationary_turn_rate: SimAngle,
     /// Hard circle-circle collision radius in world units: the body's size against other bodies
     /// (separation, pushes, steering, placement occupancy), in weapon, scan, cast and interaction
     /// reach, and as the drawn bubble ([`Self::drawn_radius`]). `StarCraft` II `Radius`.
@@ -232,21 +210,6 @@ pub struct UnitArchetype {
     /// the 5.0.14 engine radius, authored as `radius` in `structures.ron` (plan
     /// `2026-11-18-structure-radius`). Its dome is drawn at its footprint instead.
     pub collision_radius: SimScalar,
-    /// Radius of the body's disc against terrain and structures, in world units: the contact
-    /// rule, route widths and the radius funnel, group lanes, the Charge path, the map-edge
-    /// domain, placement against terrain and structures, production exit rings and construction
-    /// site occupancy read it. Bodies still meet each other at [`Self::collision_radius`].
-    ///
-    /// `StarCraft` II stores this as `InnerRadius` ("collision with terrain / structures", 5.0.13
-    /// patch notes) and uses `min(InnerRadius, Radius)`. The catalog authors it as the optional
-    /// `terrain_radius`, strictly smaller than `collision_radius` and on ground bodies only;
-    /// omitted, it equals `collision_radius`. Always `0 < terrain_radius <= collision_radius`
-    /// (plan `2026-11-18-inner-radius` D-1).
-    ///
-    /// A structure's is half its footprint's smaller side. No rule reads it (units meet the
-    /// footprint, B-131); it keeps the per-tick map-edge domain check of a structure flush with
-    /// the border true (plan `2026-11-18-structure-radius` D-5).
-    pub terrain_radius: SimScalar,
     /// Soft Boid repulsion boundary radius in world units.
     pub separation_radius: SimScalar,
     /// Integer priority mass used to resolve collision pushes (higher pushes lower).
@@ -451,7 +414,8 @@ impl UnitArchetype {
     #[must_use]
     #[inline]
     pub fn is_immobile_by_default(&self) -> bool {
-        matches!(self.shape, ShapeKind::BuildingDome { .. }) || self.max_speed <= SimScalar::ZERO
+        matches!(self.shape, ShapeKind::BuildingDome { .. })
+            || self.default_locomotion.max_speed <= SimScalar::ZERO
     }
 
     /// The plain orders and the A command a unit of this archetype accepts in `stance`: the
@@ -551,6 +515,27 @@ impl UnitArchetype {
             None => self.air_weapon.is_some(),
         };
         replaced || self.ground_weapon.is_some() || self.weapon.is_some() || air
+    }
+
+    /// The plane and motion of this archetype's default stance (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-7). Read only for what concerns the
+    /// archetype in the abstract (catalog validation, a unit being created, which is always in its
+    /// default stance, catalog cards, test finders); a live unit's is `Entity::locomotion`.
+    #[must_use]
+    #[inline]
+    pub const fn default_locomotion(&self) -> &StanceLocomotion {
+        &self.default_locomotion
+    }
+
+    /// The plane and motion of this archetype in `stance` (`None` is the default stance): the
+    /// mode's own locomotion when it authors one, else the default (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-7).
+    #[must_use]
+    #[inline]
+    pub fn locomotion_in<'a>(&'a self, stance: Option<&'a UnitModeSpec>) -> &'a StanceLocomotion {
+        stance
+            .and_then(|mode| mode.locomotion.as_ref())
+            .unwrap_or(&self.default_locomotion)
     }
 
     /// Looks up a declarative mode specification by canonical mode name.
@@ -1954,6 +1939,7 @@ impl UnitModeSpecDef {
             air_weapon_override: resolve(self.air_weapon_override)?,
             energy_cost_per_second: SimScalar::from_f32_lossy(self.energy_cost_per_second),
             orders: self.orders,
+            locomotion: None,
             zone: self.zone.map(|zone| ModeZoneSpec {
                 radius: SimScalar::from_f32_lossy(zone.radius),
                 filter: zone.filter,
@@ -2979,6 +2965,24 @@ impl UnitArchetypeDef {
         Ok((weapon, ground_weapon, air_weapon))
     }
 
+    /// The plane and motion of this definition's default stance, resolved to fixed point and
+    /// binary angles (plan `2026-12-08-liberator-defender-viking-landing` D-7); the terrain radius
+    /// defaults to the collision radius.
+    fn default_locomotion(&self) -> StanceLocomotion {
+        StanceLocomotion {
+            mover_type: self.mover_type,
+            max_speed: SimScalar::from_f32_lossy(self.max_speed),
+            acceleration: SimScalar::from_f32_lossy(self.acceleration),
+            deceleration: SimScalar::from_f32_lossy(self.deceleration),
+            turn_rate: self.turn_rate(),
+            stationary_turn_rate: binary_angle(self.stationary_turn_rate_deg_per_tick()),
+            turn_before_move: self.turn_before_move,
+            terrain_radius: SimScalar::from_f32_lossy(
+                self.terrain_radius.unwrap_or(self.collision_radius),
+            ),
+        }
+    }
+
     /// Converts this definition, resolving its faction, armor class and weapon classes against
     /// `factions`.
     fn into_archetype(
@@ -3004,8 +3008,7 @@ impl UnitArchetypeDef {
             .into_iter()
             .map(|(state, prompt)| (format!("{state:?}"), prompt))
             .collect();
-        let turn_rate = self.turn_rate();
-        let stationary_turn_rate = binary_angle(self.stationary_turn_rate_deg_per_tick());
+        let default_locomotion = self.default_locomotion();
         let supply_cost = resolve_supply(&self.slug, "supply_cost", self.supply_cost)?;
         let supply_provided = resolve_supply(&self.slug, "supply_provided", self.supply_provided)?;
 
@@ -3026,7 +3029,7 @@ impl UnitArchetypeDef {
             veo_prompts,
             shape: self.shape,
             silhouette: self.silhouette,
-            mover_type: self.mover_type,
+            default_locomotion,
             attributes: self.attributes.into_flags(),
             max_hp: SimScalar::from_f32_lossy(self.max_hp),
             max_shields: SimScalar::from_f32_lossy(self.max_shields),
@@ -3039,17 +3042,8 @@ impl UnitArchetypeDef {
             shield_regen_per_tick: SimScalar::from_f32_lossy(self.shield_regen_per_tick),
             shield_regen_delay_ticks: self.shield_regen_delay_ticks,
             energy_regen_per_tick: SimScalar::from_f32_lossy(self.energy_regen_per_tick),
-            max_speed: SimScalar::from_f32_lossy(self.max_speed),
-            acceleration: SimScalar::from_f32_lossy(self.acceleration),
-            deceleration: SimScalar::from_f32_lossy(self.deceleration),
-            turn_rate,
-            turn_before_move: self.turn_before_move,
             surround_walk: self.surround_walk,
-            stationary_turn_rate,
             collision_radius: SimScalar::from_f32_lossy(self.collision_radius),
-            terrain_radius: SimScalar::from_f32_lossy(
-                self.terrain_radius.unwrap_or(self.collision_radius),
-            ),
             separation_radius: SimScalar::from_f32_lossy(self.separation_radius),
             push_priority: self.push_priority,
             sight_radius: SimScalar::from_f32_lossy(self.sight_radius),
@@ -3531,7 +3525,16 @@ impl StructureArchetypeDef {
                 shape: self.footprint_shape.resolve(),
             },
             silhouette: SilhouetteClass::StructureBase,
-            mover_type: MoverType::Ground,
+            default_locomotion: StanceLocomotion {
+                mover_type: MoverType::Ground,
+                max_speed: SimScalar::ZERO,
+                acceleration: SimScalar::ZERO,
+                deceleration: SimScalar::ZERO,
+                turn_rate: SimAngle::ZERO,
+                stationary_turn_rate: SimAngle::ZERO,
+                turn_before_move: false,
+                terrain_radius,
+            },
             attributes,
             max_hp: SimScalar::from_num(self.max_hp),
             max_shields: SimScalar::from_num(self.max_shields),
@@ -3544,15 +3547,8 @@ impl StructureArchetypeDef {
             shield_regen_per_tick: SimScalar::from_num(self.shield_regen_per_tick),
             shield_regen_delay_ticks: self.shield_regen_delay_ticks,
             energy_regen_per_tick: SimScalar::from_num(self.energy_regen_per_tick),
-            max_speed: SimScalar::ZERO,
-            acceleration: SimScalar::ZERO,
-            deceleration: SimScalar::ZERO,
-            turn_rate: SimAngle::ZERO,
-            turn_before_move: false,
             surround_walk: false,
-            stationary_turn_rate: SimAngle::ZERO,
             collision_radius: radius,
-            terrain_radius,
             separation_radius: radius,
             push_priority: 255,
             sight_radius: SimScalar::from_num(self.sight_radius),
@@ -3751,7 +3747,7 @@ mod tests {
             .clone();
         assert_eq!(walker.stance_orders(None), StanceOrders::ALL);
 
-        walker.max_speed = SimScalar::ZERO;
+        walker.default_locomotion.max_speed = SimScalar::ZERO;
         let armed = walker.stance_armed(None);
         assert_eq!(
             walker.stance_orders(None),
@@ -3824,9 +3820,9 @@ mod tests {
             .find(|arch| !arch.is_immobile_by_default() && arch.default_stance_orders.is_none())
             .expect("invariant: the shipped catalog has a mobile archetype that derives")
             .clone();
-        let speed = arch.max_speed;
+        let speed = arch.default_locomotion.max_speed;
         for mobile in [true, false] {
-            arch.max_speed = if mobile { speed } else { SimScalar::ZERO };
+            arch.default_locomotion.max_speed = if mobile { speed } else { SimScalar::ZERO };
             for slot in 0..4 {
                 arch.weapon = None;
                 arch.ground_weapon = None;

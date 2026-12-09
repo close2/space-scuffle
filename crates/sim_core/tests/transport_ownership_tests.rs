@@ -32,7 +32,7 @@ impl Fixture {
         let kind = catalog
             .archetypes()
             .find(|a| {
-                a.mover_type == MoverType::Ground
+                a.default_locomotion.mover_type == MoverType::Ground
                     && !matches!(a.shape, ShapeKind::BuildingDome { .. })
                     && !a.is_immobile_by_default()
                     && a.weapon.is_some()
@@ -45,7 +45,7 @@ impl Fixture {
         arch.ground_weapon = None;
         arch.air_weapon = None;
         arch.collision_radius = SimScalar::HALF;
-        arch.terrain_radius = SimScalar::HALF;
+        arch.default_locomotion.terrain_radius = SimScalar::HALF;
         arch.max_hp = SimScalar::from_num(100);
         arch.max_shields = SimScalar::ZERO;
         arch.max_energy = SimScalar::from_num(100);
@@ -90,6 +90,7 @@ impl Fixture {
             ground_weapon_override: None,
             air_weapon_override: None,
             zone: None,
+            locomotion: None,
             energy_cost_per_second: SimScalar::ZERO,
             orders: sim_types::StanceOrders::ALL,
         }];
@@ -563,7 +564,7 @@ fn loaded_ground_and_air_targets_preserve_shooter_windup_without_aim_or_damage()
                 .catalog
                 .archetypes()
                 .find(|a| {
-                    a.mover_type == MoverType::Air
+                    a.default_locomotion.mover_type == MoverType::Air
                         && !matches!(a.shape, ShapeKind::BuildingDome { .. })
                 })
                 .ok_or("Air catalog fixture missing")?

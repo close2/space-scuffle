@@ -335,7 +335,7 @@ fn plan(world: &SimWorld, capacity: usize) -> (Vec<Vec<Planned>>, Vec<Family>) {
             let known = |list: &[Family]| list.iter().any(|other| other.label() == family.label());
             let natives: Vec<Family> = native.iter().map(|(_, family)| family.clone()).collect();
             if shows
-                && arch.max_speed > SimScalar::ZERO
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
                 && !known(&natives)
                 && native
                     .iter()
@@ -436,7 +436,7 @@ fn anti_air_shooter_where(
                 && (entry.travel.is_some() || entry.impact.is_some())
         })?;
         let spec = arch.air_weapon.as_ref().filter(|spec| admits(spec))?;
-        (fielded(&assets, arch) && arch.max_speed > SimScalar::ZERO).then(|| {
+        (fielded(&assets, arch) && arch.default_locomotion.max_speed > SimScalar::ZERO).then(|| {
             (
                 Shooter {
                     unit_type: arch.unit_type_id,
@@ -990,8 +990,8 @@ fn target_type(world: &mut SimWorld, wave: &[Planned], air: bool) -> UnitTypeId 
         .catalog
         .archetypes()
         .filter(|arch| {
-            arch.max_speed > SimScalar::ZERO
-                && arch.mover_type == mover
+            arch.default_locomotion.max_speed > SimScalar::ZERO
+                && arch.default_locomotion.mover_type == mover
                 && arch.modes.is_empty()
                 && !shooters.contains(&arch.unit_type_id)
                 && arch.capabilities.hangar.is_none()
@@ -2325,7 +2325,7 @@ fn beam_shooter(
             .is_some_and(|effect| effect.sustain.is_some())
     };
     let own = world.catalog.archetypes().find_map(|arch| {
-        if arch.max_speed <= SimScalar::ZERO || !fielded(&assets(), arch) {
+        if arch.default_locomotion.max_speed <= SimScalar::ZERO || !fielded(&assets(), arch) {
             return None;
         }
         arch.effects.weapons.iter().find_map(|entry| {
@@ -2358,8 +2358,8 @@ fn beam_shooter(
         .catalog
         .archetypes()
         .find(|arch| {
-            arch.max_speed > SimScalar::ZERO
-                && arch.mover_type == MoverType::Ground
+            arch.default_locomotion.max_speed > SimScalar::ZERO
+                && arch.default_locomotion.mover_type == MoverType::Ground
                 && arch.modes.is_empty()
                 && arch.weapon.is_some()
                 && (arch.ground_weapon.is_none() || arch.ground_weapon == arch.weapon)
@@ -3204,7 +3204,10 @@ fn a_crowded_world_makes_the_staging_refuse_with_counts_per_condition() {
         .world()
         .catalog
         .archetypes()
-        .find(|arch| arch.max_speed > SimScalar::ZERO && arch.mover_type == MoverType::Ground)
+        .find(|arch| {
+            arch.default_locomotion.max_speed > SimScalar::ZERO
+                && arch.default_locomotion.mover_type == MoverType::Ground
+        })
         .map(|arch| arch.unit_type_id)
         .expect("the catalog has a ground unit");
     let world = harness.world_mut();

@@ -163,8 +163,8 @@ fn snapshot_ground_attacker(world: &SimWorld) -> Option<(UnitArchetype, WeaponSp
     find(
         world,
         |arch| {
-            arch.mover_type == MoverType::Ground
-                && arch.max_speed > SimScalar::ZERO
+            arch.default_locomotion.mover_type == MoverType::Ground
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
                 && !arch.is_detector()
                 && arch.modes.is_empty()
                 && matches!(arch.shape, ShapeKind::UnitSphere)
@@ -184,7 +184,10 @@ fn air_archetype(world: &SimWorld) -> Option<UnitArchetype> {
     world
         .catalog
         .archetypes()
-        .find(|arch| arch.mover_type == MoverType::Air && arch.max_speed > SimScalar::ZERO)
+        .find(|arch| {
+            arch.default_locomotion.mover_type == MoverType::Air
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
+        })
         .cloned()
 }
 

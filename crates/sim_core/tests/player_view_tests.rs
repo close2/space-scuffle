@@ -1466,7 +1466,7 @@ fn concealment_world() -> Result<(SimWorld, EntityId, UnitTypeId, UnitTypeId), B
         arch.weapon.is_none()
             && arch.ground_weapon.is_none()
             && arch.air_weapon.is_none()
-            && arch.max_speed > SimScalar::ZERO
+            && arch.default_locomotion.max_speed > SimScalar::ZERO
     };
     let plain = world
         .catalog
@@ -1719,8 +1719,8 @@ fn revealed_lists_an_attack_revealed_detected_attacker() -> TestResult {
         .catalog
         .archetypes()
         .find(|arch| {
-            arch.mover_type == sim_types::MoverType::Air
-                && arch.max_speed > SimScalar::ZERO
+            arch.default_locomotion.mover_type == sim_types::MoverType::Air
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
                 && !arch.is_detector()
         })
         .cloned()
@@ -1793,7 +1793,7 @@ fn hidden_attacker_world() -> Result<(SimWorld, EntityId), Box<dyn Error>> {
         .archetypes()
         .filter(|arch| {
             matches!(arch.shape, ShapeKind::UnitSphere)
-                && arch.mover_type == sim_types::MoverType::Ground
+                && arch.default_locomotion.mover_type == sim_types::MoverType::Ground
         })
         .find(|arch| {
             arch.weapon_against(sim_types::MoverType::Ground, None)
@@ -2019,7 +2019,7 @@ fn an_unseen_enemy_waypoint_is_not_published() -> TestResult {
         .archetypes()
         .find(|arch| {
             !matches!(arch.shape, ShapeKind::BuildingDome { .. })
-                && arch.mover_type == sim_types::MoverType::Ground
+                && arch.default_locomotion.mover_type == sim_types::MoverType::Ground
                 && arch.capabilities.harvester.is_none()
                 && arch.weapon.is_some()
         })

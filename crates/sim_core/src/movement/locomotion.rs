@@ -876,7 +876,7 @@ impl SimWorld {
         // Base and upgrades × buffs × creep (plan `2026-12-02-creep` D-7), then statuses.
         let creep = self.creep_speed_factor(arch, actor);
         let speed = self
-            .effective_max_speed(arch, actor.owner)
+            .effective_max_speed((arch, actor.locomotion(arch)), actor.owner)
             .and_then(|base| {
                 base.checked_mul(actor.speed_multiplier()?)
                     .and_then(|speed| speed.checked_mul(creep))
@@ -884,8 +884,9 @@ impl SimWorld {
             })
             .map(|speed| actor.status_modifiers().move_speed(speed))
             .map_err(|e| arithmetic(id, e))?;
-        let step = accelerated_speed(speed, arch.acceleration, arch.max_speed, actor.velocity);
-        let deceleration = (arch.deceleration < arch.max_speed).then_some(arch.deceleration);
+        let motion = actor.locomotion(arch);
+        let step = accelerated_speed(speed, motion.acceleration, motion.max_speed, actor.velocity);
+        let deceleration = (motion.deceleration < motion.max_speed).then_some(motion.deceleration);
         Ok(MotionEntry {
             id,
             policy,
@@ -894,8 +895,8 @@ impl SimWorld {
             deceleration,
             own_velocity: actor.own_velocity,
             push_priority: arch.push_priority,
-            turn_rate: arch.turn_rate.raw(),
-            turn_before_move: arch.turn_before_move,
+            turn_rate: motion.turn_rate.raw(),
+            turn_before_move: motion.turn_before_move,
             surround_walk: arch.surround_walk,
             scan_range: arch.scan_range,
             foundation,
@@ -1026,7 +1027,10 @@ impl SimWorld {
         let arch = self.catalog.get(actor.unit_type_id).ok()?;
         let target_arch = self.catalog.get(target.unit_type_id).ok()?;
         let melee = arch
-            .weapon_in_stance(target_arch.mover_type, actor.stance_weapons(arch))
+            .weapon_in_stance(
+                target.locomotion(target_arch).mover_type,
+                actor.stance_weapons(arch),
+            )
             .is_some_and(|weapon| weapon.melee);
         if !melee {
             return None;
@@ -1713,7 +1717,7 @@ impl SimWorld {
         let plane = self
             .catalog
             .get(target.unit_type_id)
-            .map_or(MoverType::Ground, |target| target.mover_type);
+            .map_or(MoverType::Ground, |arch| target.locomotion(arch).mover_type);
         let Some(weapon) = arch.weapon_in_stance(plane, actor.stance_weapons(arch)) else {
             return Ok(WindUp::Hold);
         };
@@ -2119,9 +2123,10 @@ impl SimWorld {
             .catalog
             .get(target.unit_type_id)
             .map_err(|_| MovementInvariant::MissingArchetype(target_id))?;
-        let Some(weapon) =
-            arch.weapon_in_stance(target_arch.mover_type, actor.stance_weapons(arch))
-        else {
+        let Some(weapon) = arch.weapon_in_stance(
+            target.locomotion(target_arch).mover_type,
+            actor.stance_weapons(arch),
+        ) else {
             return Ok(None);
         };
         let delta = self
@@ -4314,8 +4319,8 @@ mod tests {
             .archetypes()
             .filter(|a| {
                 !matches!(a.shape, ShapeKind::BuildingDome { .. })
-                    && a.mover_type == MoverType::Ground
-                    && a.max_speed > SimScalar::ZERO
+                    && a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
             })
             .map(|a| a.unit_type_id)
             .take(2)
@@ -4326,7 +4331,7 @@ mod tests {
         for (kind, radius) in [(small, 0.375), (large, 0.625)] {
             let arch = world.catalog.get_mut(kind)?;
             arch.collision_radius = SimScalar::from_num(radius);
-            arch.terrain_radius = SimScalar::from_num(radius);
+            arch.default_locomotion.terrain_radius = SimScalar::from_num(radius);
         }
         let structure = world.spawn_structure(structure_type, PlayerId(0), 18, 18)?;
         let at = |x: f64, y: f64| SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y));
@@ -5039,8 +5044,8 @@ mod tests {
             .catalog
             .archetypes()
             .filter(|a| {
-                a.mover_type == MoverType::Ground
-                    && a.max_speed > SimScalar::ZERO
+                a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
                     && a.weapon_against(MoverType::Ground, None).is_some()
             })
             .map(|a| a.unit_type_id)
@@ -5127,8 +5132,8 @@ mod tests {
             .catalog
             .archetypes()
             .filter(|a| {
-                a.mover_type == MoverType::Ground
-                    && a.max_speed > SimScalar::ZERO
+                a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
                     && a.weapon_against(MoverType::Ground, None).is_some()
             })
             .map(|a| a.unit_type_id)
@@ -5325,8 +5330,8 @@ mod tests {
             .catalog
             .archetypes()
             .filter(|a| {
-                a.mover_type == MoverType::Ground
-                    && a.max_speed > SimScalar::ZERO
+                a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
                     && a.weapon_against(MoverType::Ground, None)
                         .is_some_and(|w| !w.melee && w.target_flags.intersects(a.attributes))
             })

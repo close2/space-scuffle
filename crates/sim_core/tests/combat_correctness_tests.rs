@@ -641,6 +641,7 @@ fn author_stances(arena: &mut Arena, cast_ticks: u16) -> EntityId {
         ground_weapon_override,
         air_weapon_override: None,
         zone: None,
+        locomotion: None,
         energy_cost_per_second: SimScalar::ZERO,
         orders: sim_types::StanceOrders::ALL,
     };
@@ -928,7 +929,7 @@ fn b79_an_air_only_weapon_keeps_cycling_after_its_target_is_gone() {
         .catalog
         .archetypes()
         .find(|a| {
-            a.mover_type == Air
+            a.default_locomotion.mover_type == Air
                 && a.weapon_against(Ground, None).is_none()
                 && a.weapon_against(Air, None)
                     .is_some_and(|w| w.period_ticks > 4)

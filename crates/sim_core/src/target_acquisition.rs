@@ -417,13 +417,13 @@ impl SimWorld {
         let attacker_targetable = self.is_attacker_visible_to(victim_owner, attacker);
         let victim_can_hit = attacker_targetable
             && victim_arch
-                .weapon_against(attacker_arch.mover_type, None)
+                .weapon_against(attacker.locomotion(attacker_arch).mover_type, None)
                 .is_some_and(|w| w.target_flags.intersects(attacker_arch.attributes));
         let helpless = !victim_can_hit
             && matches!(victim.order_queue.front(), None | Some(UnitOrder::Idle))
             && !victim.is_holding_position
             && !victim.is_immobile
-            && victim_arch.max_speed > SimScalar::ZERO;
+            && victim.locomotion(victim_arch).max_speed > SimScalar::ZERO;
 
         if helpless {
             self.flee_from_attacker(victim_id, attacker_pos);
@@ -463,7 +463,7 @@ impl SimWorld {
         let can_hit = visible.is_some_and(|(_, a)| {
             self.catalog.get(a.unit_type_id).is_ok_and(|attacker_arch| {
                 victim_arch
-                    .weapon_against(attacker_arch.mover_type, None)
+                    .weapon_against(a.locomotion(attacker_arch).mover_type, None)
                     .is_some_and(|w| w.target_flags.intersects(attacker_arch.attributes))
             })
         });
@@ -471,7 +471,7 @@ impl SimWorld {
             && matches!(victim.order_queue.front(), None | Some(UnitOrder::Idle))
             && !victim.is_holding_position
             && !victim.is_immobile
-            && victim_arch.max_speed > SimScalar::ZERO;
+            && victim.locomotion(victim_arch).max_speed > SimScalar::ZERO;
         let owner = victim.owner;
         let position = victim.position;
         let visible = visible.map(|(id, _)| id);
@@ -562,11 +562,10 @@ impl SimWorld {
         victim_pos: SimVec2,
         attacker_id: EntityId,
     ) {
-        let Some(attacker_arch) = self
-            .entities
-            .get(&attacker_id)
-            .and_then(|a| self.catalog.get(a.unit_type_id).ok())
-        else {
+        let Some((attacker_arch, attacker_plane)) = self.entities.get(&attacker_id).and_then(|a| {
+            let arch = self.catalog.get(a.unit_type_id).ok()?;
+            Some((arch, a.locomotion(arch).mover_type))
+        }) else {
             return;
         };
         let horizon = self
@@ -598,7 +597,7 @@ impl SimWorld {
             };
             let can_answer = called
                 && arch
-                    .weapon_in_stance(attacker_arch.mover_type, entity.stance_weapons(arch))
+                    .weapon_in_stance(attacker_plane, entity.stance_weapons(arch))
                     .is_some_and(|w| w.target_flags.intersects(attacker_arch.attributes));
             if can_answer {
                 answering.push(id);
@@ -875,8 +874,11 @@ impl SimWorld {
         self.catalog
             .get(target.unit_type_id)
             .is_ok_and(|target_arch| {
-                arch.weapon_in_stance(target_arch.mover_type, entity.stance_weapons(arch))
-                    .is_some_and(|weapon| fires_without_attack_order(weapon, walking))
+                arch.weapon_in_stance(
+                    target.locomotion(target_arch).mover_type,
+                    entity.stance_weapons(arch),
+                )
+                .is_some_and(|weapon| fires_without_attack_order(weapon, walking))
             })
     }
 
@@ -891,9 +893,10 @@ impl SimWorld {
         if !self.zone_admits(entity, arch, target) {
             return false;
         }
-        let Some(weapon) =
-            arch.weapon_in_stance(target_arch.mover_type, entity.stance_weapons(arch))
-        else {
+        let Some(weapon) = arch.weapon_in_stance(
+            target.locomotion(target_arch).mover_type,
+            entity.stance_weapons(arch),
+        ) else {
             return false;
         };
         let radii = arch.collision_radius + target_arch.collision_radius;
@@ -948,8 +951,8 @@ impl SimWorld {
                 .get(target.unit_type_id)
                 .is_ok_and(|target_arch| {
                     target_arch.attack_target_priority >= bounds.top_priority
-                        && arch.primary_weapon_reaches(target_arch.mover_type)
-                        && self.threatens(target_arch, target, arch)
+                        && arch.primary_weapon_reaches(target.locomotion(target_arch).mover_type)
+                        && self.threatens(target_arch, target, (arch, entity))
                 })
         });
         if top_threat {
@@ -1077,7 +1080,7 @@ impl SimWorld {
             .into_iter()
             .flatten()
         };
-        let immobile = entity.is_immobile || arch.max_speed <= SimScalar::ZERO;
+        let immobile = entity.is_immobile || entity.locomotion(arch).max_speed <= SimScalar::ZERO;
         if immobile || !weapons().any(|weapon| weapon.fires_at_other_targets) {
             return release;
         }
@@ -1270,9 +1273,10 @@ impl SimWorld {
             let Ok(target_arch) = self.catalog.get(neighbor.unit_type_id) else {
                 continue;
             };
-            let Some(weapon) =
-                arch.weapon_in_stance(target_arch.mover_type, entity.stance_weapons(arch))
-            else {
+            let Some(weapon) = arch.weapon_in_stance(
+                neighbor.locomotion(target_arch).mover_type,
+                entity.stance_weapons(arch),
+            ) else {
                 continue;
             };
             let radii = arch.collision_radius + target_arch.collision_radius;
@@ -1303,9 +1307,9 @@ impl SimWorld {
             }
 
             let key = TargetPriorityKey {
-                threat: self.threatens(target_arch, neighbor, arch),
+                threat: self.threatens(target_arch, neighbor, (arch, entity)),
                 attack_target_priority: target_arch.attack_target_priority,
-                primary: arch.primary_weapon_reaches(target_arch.mover_type),
+                primary: arch.primary_weapon_reaches(neighbor.locomotion(target_arch).mover_type),
                 tie_break: Self::tie_break(
                     entity,
                     arch,
@@ -1401,7 +1405,10 @@ mod weapon_filter_tests {
         let kind = world
             .catalog
             .archetypes()
-            .find(|arch| arch.mover_type == MoverType::Ground && arch.max_speed > SimScalar::ZERO)
+            .find(|arch| {
+                arch.default_locomotion.mover_type == MoverType::Ground
+                    && arch.default_locomotion.max_speed > SimScalar::ZERO
+            })
             .map(|arch| arch.unit_type_id)
             .ok_or("the shipped catalog has a mobile ground archetype")?;
         let target = world.spawn_unit(kind, PlayerId(1), SimVec2::from_i32(28, 28))?;
@@ -1456,7 +1463,10 @@ mod chase_reading_tests {
         world
             .catalog
             .archetypes()
-            .filter(|arch| arch.mover_type == MoverType::Ground && arch.max_speed > SimScalar::ZERO)
+            .filter(|arch| {
+                arch.default_locomotion.mover_type == MoverType::Ground
+                    && arch.default_locomotion.max_speed > SimScalar::ZERO
+            })
             .filter_map(|arch| {
                 let weapon = arch.weapon_against(MoverType::Ground, None)?;
                 (weapon.max_range >= SimScalar::from_i32(4)
@@ -1621,7 +1631,10 @@ mod tracked_target_tests {
         world
             .catalog
             .archetypes()
-            .filter(|arch| arch.mover_type == MoverType::Ground && arch.max_speed > SimScalar::ZERO)
+            .filter(|arch| {
+                arch.default_locomotion.mover_type == MoverType::Ground
+                    && arch.default_locomotion.max_speed > SimScalar::ZERO
+            })
             .filter(|arch| {
                 arch.weapon_against(MoverType::Ground, None)
                     .is_some_and(&pick)
@@ -1721,7 +1734,10 @@ mod call_for_help_tests {
         world
             .catalog
             .archetypes()
-            .filter(|arch| arch.mover_type == MoverType::Ground && arch.max_speed > SimScalar::ZERO)
+            .filter(|arch| {
+                arch.default_locomotion.mover_type == MoverType::Ground
+                    && arch.default_locomotion.max_speed > SimScalar::ZERO
+            })
             .filter(|arch| arch.capabilities.harvester.is_none())
             .filter(|arch| arch.sight_radius >= SimScalar::from_i32(8))
             .filter(|arch| {
@@ -2020,7 +2036,10 @@ mod call_for_help_tests {
             .catalog
             .archetypes()
             .filter(|arch| arch.capabilities.harvester.is_some())
-            .filter(|arch| arch.mover_type == MoverType::Ground && arch.max_speed > SimScalar::ZERO)
+            .filter(|arch| {
+                arch.default_locomotion.mover_type == MoverType::Ground
+                    && arch.default_locomotion.max_speed > SimScalar::ZERO
+            })
             .filter(|arch| arch.weapon_against(MoverType::Air, None).is_none())
             .map(|arch| arch.unit_type_id)
             .min()
@@ -2028,7 +2047,10 @@ mod call_for_help_tests {
         let flyer = probe
             .catalog
             .archetypes()
-            .filter(|arch| arch.mover_type == MoverType::Air && arch.max_speed > SimScalar::ZERO)
+            .filter(|arch| {
+                arch.default_locomotion.mover_type == MoverType::Air
+                    && arch.default_locomotion.max_speed > SimScalar::ZERO
+            })
             .filter(|arch| arch.weapon_against(MoverType::Ground, None).is_some())
             .map(|arch| arch.unit_type_id)
             .min()
