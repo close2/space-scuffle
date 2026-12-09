@@ -1147,18 +1147,17 @@ fn record(
                     staging.report.fog_cut = Some([-1.0, 1.0].map(|side| {
                         project(world, camera, on_cut + axis.perp() * side * area.radius)
                     }));
-                    staging.report.fog_cut_profiles =
-                        cut_profiles(
-                            centre,
-                            area.radius,
-                            axis,
-                            on_cut,
-                            staging
-                                .fog_cut_feather
-                                .expect("the effect vocabulary is loaded before the fog stage"),
-                        )
-                            .map(|ends| ends.map(|end| project(world, camera, end)))
-                            .collect();
+                    staging.report.fog_cut_profiles = cut_profiles(
+                        centre,
+                        area.radius,
+                        axis,
+                        on_cut,
+                        staging
+                            .fog_cut_feather
+                            .expect("the effect vocabulary is loaded before the fog stage"),
+                    )
+                    .map(|ends| ends.map(|end| project(world, camera, end)))
+                    .collect();
                 }
             }
             staging.report.fog_held = looks.held();
@@ -1201,10 +1200,7 @@ fn cut_profiles(
     let after = feather + CUT_PROFILE_PAST_FADE;
     (-half..=half).filter_map(move |step| {
         let across = on_cut + axis.perp() * radius * step as f32 / (half + 1) as f32;
-        let ends = [
-            across - axis * CUT_PROFILE_BEFORE,
-            across + axis * after,
-        ];
+        let ends = [across - axis * CUT_PROFILE_BEFORE, across + axis * after];
         ends.iter()
             .all(|end| end.distance(centre) <= CUT_PROFILE_SHARE * radius)
             .then_some(ends)
