@@ -434,7 +434,7 @@ mod tests {
             // `2026-11-05-sc2-deviation-fixes` Amendment 31) changes nothing a hangar reads.
             .filter(|a| {
                 a.capabilities.modes.iter().all(|mode| {
-                    mode.mover_type_override.is_none()
+                    mode.locomotion.is_none()
                         && !mode.is_immobile
                         && mode.ground_weapon_override.is_none()
                         && mode.air_weapon_override.is_none()

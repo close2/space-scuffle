@@ -102,7 +102,6 @@ fn grant_defence(world: &mut SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
         is_cloaked: false,
         burrowed: false,
         collision_class: None,
-        mover_type_override: None,
         sight_radius_override: None,
         ground_weapon_override: Some(Some(cannon(&air))),
         air_weapon_override: Some(None),
@@ -113,6 +112,8 @@ fn grant_defence(world: &mut SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
             attack: sim_types::AttackCommand::Attack,
         },
         locomotion: None,
+        landing: None,
+        scan_range_override: None,
         zone: Some(ModeZoneSpec {
             radius: SimScalar::from_num(RADIUS),
             filter: TargetFilter {

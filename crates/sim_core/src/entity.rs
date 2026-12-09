@@ -1721,6 +1721,11 @@ impl Entity {
                             *slot = start;
                         }
                     }
+                    // A stance on another plane plans afresh there (plan
+                    // `2026-12-08-liberator-defender-viking-landing` D-6).
+                    if spec.locomotion.is_some() {
+                        self.forget_layer_memory();
+                    }
                     self.active_mode = Some(mode_name.clone());
                     self.is_immobile = spec.is_immobile;
                     self.unpushable = spec.unpushable;
@@ -1758,8 +1763,25 @@ impl Entity {
         self.pending_ability = Some((ability_index, target_pos, target_entity));
     }
 
+    /// Forgets every per-unit movement memory tied to a movement layer (the route, its funnel
+    /// waypoints and the movement memory), so a unit whose stance changes its plane plans afresh
+    /// on the next tick (plan `2026-12-08-liberator-defender-viking-landing` D-6).
+    fn forget_layer_memory(&mut self) {
+        self.movement.restart();
+        self.current_funnel_waypoints.clear();
+        self.velocity = SimVec2::ZERO;
+    }
+
     /// Returns to the archetype's default stance.
     pub(crate) fn leave_mode(&mut self, arch: &UnitArchetype) {
+        let leaves_locomotion = self
+            .active_mode
+            .as_deref()
+            .and_then(|mode| arch.get_mode(mode))
+            .is_some_and(|mode| mode.locomotion.is_some());
+        if leaves_locomotion {
+            self.forget_layer_memory();
+        }
         let is_immobile_default = arch.is_immobile_by_default();
         self.active_mode = None;
         self.is_immobile = is_immobile_default;
@@ -1915,6 +1937,19 @@ impl Entity {
             None => arch.default_locomotion(),
             Some(mode) => arch.locomotion_in(arch.get_mode(mode)),
         }
+    }
+
+    /// The acquisition scan range of this unit's stance, world units: its active mode's
+    /// `scan_range_override` when it sets one (5.0.14 `MinScanRange` of the landed Viking's
+    /// Gatling, plan `2026-12-08-liberator-defender-viking-landing` D-2), else its archetype's.
+    /// `arch` must be this unit's.
+    #[must_use]
+    #[inline]
+    pub fn scan_range(&self, arch: &UnitArchetype) -> SimScalar {
+        self.active_mode
+            .as_deref()
+            .and_then(|mode| arch.get_mode(mode)?.scan_range_override)
+            .unwrap_or(arch.scan_range)
     }
 
     /// The weapons this unit's stance puts in place of its archetype's (plan

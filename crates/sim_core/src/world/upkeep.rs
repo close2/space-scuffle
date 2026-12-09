@@ -65,6 +65,10 @@ impl SimWorld {
         // Unit morphs count down inside production, in `EntityId` order (plan
         // `2026-12-02-morphs-larva-warpin-power` §5).
         self.advance_morphs();
+        // A landing glides and is checked before the channels count down, so its last step and
+        // the check fall on the tick its stance applies (plan
+        // `2026-12-08-liberator-defender-viking-landing` D-6).
+        self.step_landings();
         let catalog = &self.catalog;
 
         // PERFORMANCE RATIONALE:

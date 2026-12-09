@@ -385,7 +385,7 @@ pub(crate) fn fraction(value: SimScalar, max: SimScalar) -> SimScalar {
 /// them, so an image looks like its attacker did (plan `2026-11-24-attacker-snapshot` D-4).
 struct Placed {
     /// `[x, y, altitude]` in world units: an air unit flies [`AIR_UNIT_ALTITUDE`] above the
-    /// ground.
+    /// ground, a unit landing or lifting off its share of it ([`air_share`]).
     world_pos: [f32; 3],
     /// Terrain height under the position, world units.
     ground_z: f32,
@@ -396,18 +396,16 @@ struct Placed {
 }
 
 impl Placed {
+    /// `air` is the share of [`AIR_UNIT_ALTITUDE`] the unit flies at, in `0..=1`: 1 in the air
+    /// plane, 0 on the ground, between them while it lands or lifts off ([`air_share`]).
     fn new(
-        (arch, plane): (&UnitArchetype, MoverType),
+        (arch, air): (&UnitArchetype, f32),
         mode_weapon: Option<&WeaponSpec>,
         position: SimVec2,
         map: &SimMap,
     ) -> Self {
         let ground_z = map.terrain_altitude_at(position);
-        let altitude_z = if matches!(plane, MoverType::Air) {
-            ground_z + AIR_UNIT_ALTITUDE
-        } else {
-            ground_z
-        };
+        let altitude_z = ground_z + AIR_UNIT_ALTITUDE * air;
         Self {
             world_pos: [position.x.to_f32(), position.y.to_f32(), altitude_z],
             ground_z,
@@ -419,6 +417,55 @@ impl Placed {
                 .unwrap_or(WeaponVisualKind::None),
         }
     }
+}
+
+/// The share of the air altitude a unit on `plane` flies at: 1 in the air, 0 on the ground.
+fn plane_share(plane: MoverType) -> f32 {
+    if matches!(plane, MoverType::Air) {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+/// The share of the air altitude `entity` (of archetype `arch`, in `stance`) is drawn at: its
+/// plane's ([`plane_share`]), or, while it channels a switch to a stance on the other plane, the
+/// way from the one to the other its transition has come (plan
+/// `2026-12-08-liberator-defender-viking-landing` C-5). The height moves during the landing's
+/// glide window (its `Mover` section) when the mode switched into or out of lands, else over the
+/// whole nominal channel; the random extra drawn before it reads as a hold. Presentation only:
+/// no tick decision reads it.
+fn air_share(entity: &Entity, arch: &UnitArchetype, stance: StanceView) -> f32 {
+    let now = plane_share(entity.locomotion(arch).mover_type);
+    let Some(transition) = stance.transition else {
+        return now;
+    };
+    let target_mode = transition
+        .entering
+        .and_then(|index| arch.modes.get(usize::from(index)));
+    let target = plane_share(arch.locomotion_in(target_mode).mover_type);
+    if (target - now).abs() < f32::EPSILON {
+        return now;
+    }
+    let nominal = f32::from(transition.nominal_ticks);
+    let window = target_mode
+        .or_else(|| {
+            entity
+                .active_mode
+                .as_deref()
+                .and_then(|name| arch.get_mode(name))
+        })
+        .and_then(|mode| mode.landing.as_ref())
+        .map_or((0.0, nominal), |landing| {
+            (
+                landing.glide_from_ticks.to_f32(),
+                landing.glide_until_ticks.to_f32(),
+            )
+        });
+    let elapsed = nominal - f32::from(transition.remaining_ticks);
+    let span = (window.1 - window.0).max(1.0);
+    let progress = ((elapsed - window.0) / span).clamp(0.0, 1.0);
+    now + (target - now) * progress
 }
 
 /// A share in fixed point as the render record carries it, clamped to `0..=1`.
@@ -447,9 +494,9 @@ fn bubble_instance(
     attack_swing: Option<AttackSwing>,
     barrier_hit: bool,
 ) -> BubbleRenderInstance {
-    let plane = entity.locomotion(arch).mover_type;
+    let stance = presentation::stance(entity, arch);
     let placed = Placed::new(
-        (arch, plane),
+        (arch, air_share(entity, arch, stance)),
         entity.siege_weapon.as_deref(),
         entity.position,
         map,
@@ -491,7 +538,7 @@ fn bubble_instance(
         build_or_queue_progress: SimWorld::published_progress(entity),
         selected: false,
         concealment: presentation::concealment(entity, arch),
-        stance: presentation::stance(entity, arch),
+        stance,
         status: presentation::status(entity, barrier_hit),
         barrier_ratio: presentation::barrier_ratio(entity, arch),
         speed_boosted,
@@ -533,8 +580,8 @@ pub(crate) fn snapshot_bubble(
     let mode_weapon = mode
         .and_then(|mode| mode.ground_weapon_override.as_ref())
         .and_then(Option::as_ref);
-    let plane = arch.locomotion_in(mode).mover_type;
-    let placed = Placed::new((arch, plane), mode_weapon, pose.position, map);
+    let air = plane_share(arch.locomotion_in(mode).mover_type);
+    let placed = Placed::new((arch, air), mode_weapon, pose.position, map);
     BubbleRenderInstance {
         entity_id: attacker,
         shape: arch.shape,

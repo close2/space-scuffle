@@ -50,8 +50,8 @@ pub use autocast::{AutocastKey, AutocastMask, AutocastSource, AutocastSpec, MAX_
 pub use commands::{
     AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AbilityUsage, ArchetypeCapabilities,
     AttackCommand, AttackDashSpec, AttackOrigin, AutoRallySpec, BarrierSpec, DeathSpawnSpec,
-    FollowKind, HangarDeath, HangarSpec, HarvesterSpec, ModeDirection, ModeZoneSpec, OverclockSpec,
-    PlaceStructureSpec, PlayerCommand, StanceOrders, StrikeMagazineSpec, TickBundle,
+    FollowKind, HangarDeath, HangarSpec, HarvesterSpec, LandingSpec, ModeDirection, ModeZoneSpec,
+    OverclockSpec, PlaceStructureSpec, PlayerCommand, StanceOrders, StrikeMagazineSpec, TickBundle,
     TickInputBundle, UnitModeSpec, UnitOrder,
 };
 pub use creep::{CreepGenerationSpec, CreepSourceId, OffCreepDamageSpec};

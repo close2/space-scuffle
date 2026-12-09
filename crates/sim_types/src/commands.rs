@@ -575,6 +575,22 @@ pub struct ModeZoneSpec {
     pub reveal_radius: Option<SimScalar>,
 }
 
+/// How a flyer lands into a ground stance (plan `2026-12-08-liberator-defender-viking-landing`
+/// D-6, 5.0.14 `AssaultMode`: `IgnorePlacement 0`, `CollideRange 3.75`, the `Mover` section).
+/// Catalog data, not hashed. Distances are world units; times are ticks of the entering channel,
+/// counted from the end of its random extra (5.0.14 draws the extra before the sections).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LandingSpec {
+    /// Greatest distance from the unit's position to its landing site (`CollideRange`): the site
+    /// is the first free point of the placement search's rings within it.
+    pub search_range: SimScalar,
+    /// Channel tick at which the glide to the site begins (the `Mover` section's delay).
+    pub glide_from_ticks: SimScalar,
+    /// Channel tick at which the glide reaches the site (the `Mover` section's end).
+    pub glide_until_ticks: SimScalar,
+}
+
 /// Declarative specification of a toggleable unit stance or transformation mode
 /// (e.g., Siege Mode, Burrowed Mode, Fighter/Assault Mode, High-Impact Payload, Surveillance Mode, Cloak).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -629,9 +645,6 @@ pub struct UnitModeSpec {
     /// to `burrowed` and the archetype. Catalog data, not hashed.
     #[serde(default)]
     pub collision_class: Option<crate::ids::CollisionClass>,
-    /// Optional movement type override while in this mode (e.g., Air -> Ground for transforming fighters).
-    #[serde(default)]
-    pub mover_type_override: Option<crate::enums::MoverType>,
     /// Optional sight radius override while in this mode (e.g., Surveillance Mode).
     #[serde(default)]
     pub sight_radius_override: Option<SimScalar>,
@@ -653,6 +666,15 @@ pub struct UnitModeSpec {
     /// ground); `None` keeps the archetype's default locomotion.
     #[serde(default)]
     pub locomotion: Option<crate::locomotion::StanceLocomotion>,
+    /// How a mode with a ground locomotion on an air archetype lands (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-6: 5.0.14's `AssaultMode`); `None` for
+    /// every other mode.
+    #[serde(default)]
+    pub landing: Option<LandingSpec>,
+    /// The acquisition scan range in this stance, world units (5.0.14 `MinScanRange` of the
+    /// stance's weapon: the landed Viking's 6.5); `None` keeps the archetype's.
+    #[serde(default)]
+    pub scan_range_override: Option<SimScalar>,
     /// Continuous energy drain per second (25 ticks) while this mode is active; mode deactivates if energy hits 0.
     #[serde(default)]
     pub energy_cost_per_second: SimScalar,

@@ -60,6 +60,9 @@ struct PreparedCast {
     /// The admitted direction of a mode switch (plan
     /// `2026-12-08-liberator-defender-viking-landing` D-1); `None` for every other cast.
     switch: Option<ModeDirection>,
+    /// The site an entering switch of a mode with a landing lands on (D-6), kept as the
+    /// channel's pending point; `None` for every other cast.
+    landing: Option<SimVec2>,
 }
 
 /// What an ability effect's own admission prepared for the commit.
@@ -530,6 +533,11 @@ impl SimWorld {
         {
             return Ok(None);
         }
+        // An entering switch of a mode that lands needs a site (plan
+        // `2026-12-08-liberator-defender-viking-landing` D-6).
+        let Ok(landing) = self.entering_landing_site(entity, arch, ability_index, switch) else {
+            return Ok(None);
+        };
 
         let admission = |source| MovementInvariant::Admission {
             entity: entity_id,
@@ -601,7 +609,28 @@ impl SimWorld {
             transient: ability.transient,
             self_target: ability.is_self_effect(),
             switch,
+            landing,
         }))
+    }
+
+    /// The landing site of an entering switch (`switch` is `Enter`) of the mode of the ability at
+    /// `ability_index` when that mode lands (plan `2026-12-08-liberator-defender-viking-landing`
+    /// D-6): `Ok(Some(site))`; `Ok(None)` for every other cast; `Err(())` when the mode lands and
+    /// no site fits, which refuses the switch.
+    pub(crate) fn entering_landing_site(
+        &self,
+        entity: &Entity,
+        arch: &UnitArchetype,
+        ability_index: u8,
+        switch: Option<ModeDirection>,
+    ) -> Result<Option<SimVec2>, ()> {
+        if switch != Some(ModeDirection::Enter) {
+            return Ok(None);
+        }
+        match super::mode_switch::switch_parts(arch, ability_index) {
+            Some((_, mode)) => self.switch_landing(entity, arch, mode),
+            None => Ok(None),
+        }
     }
 
     /// Whether an ability outside the targeted cast pipeline reaches `target_pos` (world units)
@@ -806,6 +835,7 @@ impl SimWorld {
             transient,
             self_target: _,
             switch,
+            landing,
         } = cast;
         let owner = entity.owner;
         entity.cast_lock_ticks = backswing_ticks;
@@ -854,7 +884,8 @@ impl SimWorld {
                     switched,
                     (timings, completed),
                     &mut self.rng,
-                    (target_pos, target_entity),
+                    // A landing's site rides in the channel's pending point (D-6).
+                    (landing.or(target_pos), target_entity),
                 );
             }
             AbilityEffectSpec::BlinkTeleport { .. } => {

@@ -960,6 +960,11 @@ impl UnitArchetypeDef {
                 ("abilities", &self.abilities),
                 ("capabilities.abilities", &self.capabilities.abilities),
             ],
+        )?;
+        super::modes::validate_mode_locomotion(
+            &self.slug,
+            (self.mover_type, self.collision_radius),
+            modes,
         )
     }
 }
@@ -1070,7 +1075,9 @@ pub(super) fn transient_abilities(archetype: &super::UnitArchetype) -> SimResult
             ("unpushable", mode.unpushable),
             ("burrowed", mode.burrowed),
             ("collision_class", mode.collision_class.is_some()),
-            ("mover_type_override", mode.mover_type_override.is_some()),
+            ("locomotion", mode.locomotion.is_some()),
+            ("landing", mode.landing.is_some()),
+            ("scan_range_override", mode.scan_range_override.is_some()),
             ("cast_ticks", mode.cast_ticks > 0),
             ("leave_cast_ticks", mode.leave_cast_ticks > 0),
             (
@@ -2097,12 +2104,15 @@ impl StructureArchetypeDef {
                 || mode.sight_radius_override.is_some()
                 || mode.collision_class.is_some()
                 || mode.zone.is_some()
+                || mode.locomotion.is_some()
+                || mode.landing.is_some()
+                || mode.scan_range_override.is_some()
             {
                 return Err(invalid(
                     &self.slug,
                     &format!("modes.{}", mode.mode_name),
-                    "a structure's mode overrides no weapon, mover, sight or collision class and \
-                     has no zone",
+                    "a structure's mode overrides no weapon, locomotion, sight, scan range or \
+                     collision class and has no zone or landing",
                 ));
             }
         }

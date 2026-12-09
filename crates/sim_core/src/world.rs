@@ -31,6 +31,7 @@ pub mod autocast;
 mod casts;
 mod commands;
 pub mod death_spawns;
+pub(crate) mod landing;
 pub mod mode_switch;
 pub(crate) mod mode_zone;
 pub(crate) mod presentation;

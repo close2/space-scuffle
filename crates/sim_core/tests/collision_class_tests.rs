@@ -287,7 +287,8 @@ const PIPELINES: [MovementPipeline; 3] = [
 ];
 
 /// A-1: every shipped archetype and mode that authors no class resolves to the class the
-/// movement code had before collision classes: burrowed 2, else the layer's (ground 0, air 1).
+/// movement code had before collision classes: burrowed 2, else the stance's layer's (ground 0,
+/// air 1).
 #[test]
 fn a1_shipped_archetypes_keep_their_built_in_classes() -> TestResult {
     let map = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0)))?;
@@ -318,7 +319,9 @@ fn a1_shipped_archetypes_keep_their_built_in_classes() -> TestResult {
                 burrowed_seen = true;
                 2
             } else {
-                u8::from(arch.default_locomotion.mover_type == sim_types::MoverType::Air)
+                // The stance's plane (a landed stance is ground, plan
+                // `2026-12-08-liberator-defender-viking-landing` D-2).
+                u8::from(entity.locomotion(arch).mover_type == sim_types::MoverType::Air)
             };
             assert_eq!(
                 world.collision_class(id),
@@ -405,12 +408,13 @@ fn melee_free_mode() -> UnitModeSpec {
         is_cloaked: false,
         burrowed: false,
         collision_class: None,
-        mover_type_override: None,
         sight_radius_override: None,
         ground_weapon_override: None,
         air_weapon_override: None,
         zone: None,
         locomotion: None,
+        landing: None,
+        scan_range_override: None,
         energy_cost_per_second: SimScalar::ZERO,
         orders: sim_types::StanceOrders::ALL,
     }
