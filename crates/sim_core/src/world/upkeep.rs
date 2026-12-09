@@ -299,7 +299,8 @@ fn upkeep_entity(entity: &mut Entity, catalog: &UnitCatalog) {
         // `2026-11-23-regeneration` D-1); energy has no delay (no `EnergyRegenDelay` in 5.0.14).
         if entity.is_completed {
             if entity.ticks_since_last_damage >= arch.hp_regen_delay_ticks {
-                entity.hp = (entity.hp + arch.hp_regen_per_tick).min(entity.max_hp);
+                // A stance may regenerate at its own rate (plan `2026-12-08-zerg-burrow` D-3).
+                entity.hp = (entity.hp + entity.hp_regen_per_tick(arch)).min(entity.max_hp);
             }
             entity.energy = (entity.energy + arch.energy_regen_per_tick).min(arch.max_energy);
         }

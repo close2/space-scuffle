@@ -214,13 +214,16 @@ impl SimWorld {
             .sum()
     }
 
-    /// Whether this entity walks and may therefore board.
+    /// Whether this entity walks on the ground above it and may therefore board: it is not
+    /// immobile, walks on the ground layer and is not burrowed (plan `2026-12-08-zerg-burrow`
+    /// D-9: 5.0.14's burrowed unit types cannot be loaded, whether or not they move).
     fn can_board(&self, id: EntityId) -> bool {
         self.entities.get(&id).is_some_and(|entity| {
             !entity.is_immobile
                 && self.catalog.get(entity.unit_type_id).is_ok_and(|arch| {
                     MovementLayer::from_mover(entity.locomotion(arch).mover_type)
                         == MovementLayer::Ground
+                        && !entity.is_burrowed(arch)
                 })
         })
     }

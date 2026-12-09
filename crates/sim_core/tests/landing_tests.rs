@@ -125,6 +125,8 @@ fn grant_landing(map: GameMap, seed: u64) -> Result<(SimWorld, UnitTypeId), Box<
             glide_until_ticks: SimScalar::from_num(30.946),
         }),
         scan_range_override: Some(SimScalar::from_num(6.5)),
+        abilities: sim_types::StanceAbilities::All,
+        hp_regen_per_tick: None,
     }];
     arch.abilities = vec![AbilitySpec {
         name: "Scratch Assault".to_owned(),
@@ -549,7 +551,7 @@ fn the_walker_has_the_gatling() -> TestResult {
         matches!(weapons.air, Some(None)),
         "no air weapon when landed"
     );
-    let gun = weapons.ground.ok_or("the landed gun")?;
+    let gun = weapons.ground.flatten().ok_or("the landed gun")?;
     assert_eq!(gun.base_damage, SimScalar::from_num(12));
     assert_eq!(
         gun.attribute_bonuses.get(sim_types::Attribute::Mechanical),

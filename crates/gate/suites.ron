@@ -451,6 +451,29 @@ SuiteCatalog(
             ],
         ),
         (
+            // Burrowed stances (plan 2026-12-08-zerg-burrow WP1, D-1 to D-3, D-9): a mode's
+            // removed weapons, sight, regeneration and ability list, the stance's work and boarding
+            // rules, and their checks. The client reads the stance data on its card and feed.
+            name: "burrow",
+            paths: [
+                "crates/sim_types/src/commands.rs",
+                "crates/sim_core/src/catalog/modes.rs",
+                "crates/sim_core/src/world/abilities.rs",
+                "crates/sim_core/src/world/upkeep.rs",
+                "crates/sim_core/src/world/vision.rs",
+                "crates/sim_core/src/world/upgrade_stats.rs",
+                "crates/sim_core/src/transport/orders.rs",
+                "crates/sim_core/src/economy/harvest.rs",
+            ],
+            targets: [
+                "sim_core/burrow_stance_tests",
+                "sim_core/burrow_attack_tests",
+                "sim_core/abduct_tests",
+                "sim_core/lib",
+                "client/lib",
+            ],
+        ),
+        (
             // The autocast switch (plan 2026-12-07-autocast-toggle, B-94): the data, the per-unit
             // switch word, the command's admission and the view; the dash and the automatic
             // morph read the switch, and the client's card and feed show it.
