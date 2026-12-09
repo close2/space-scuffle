@@ -189,3 +189,11 @@ byte-identical (S-H121, S-1). The Phoenix analogue's data adds Graviton Beam as 
 moves. The analogue appears in no matrix battle and no harness family; it appears in both golden replays (never
 casts) and the throughput bench's Salvo row (40, no cast). Predicted: goldens and pins unchanged in state (schema
 re-record only), matrix and harness byte-identical, Salvo within noise. `RUN.sh` needs no extension.
+
+**Latency probe on WP2 (`5fb9f77a`).** §4's probe (`~/scratch/spells-build/probe.py`: schema 83, `Entity::channel`
+unhashed; applied, run, reverted) on the WP2 commit, release: `golden_replay_tests` (both fixtures, every checkpoint),
+`horizon_pocket_tests`, `horizon_wp21_tests`, `horizon_wp23_tests`, `determinism_lockstep_tests`,
+`movement_contact_tests`, `checksum_state_tests` and all of `sim_fixtures` are green (`probe-release.log`,
+`probe-fixtures.log`). So WP2's routing (D-5, D-H18) and the Phoenix analogue's data change no golden or pinned
+state: S-1 and S-H121 do not fire on these worlds. Matrix, harness and bench wait for `RUN.sh` (STATE.md step 3).
+In the workspace run, the only failures are the six schema-85 pins WP1 already listed (§4).
