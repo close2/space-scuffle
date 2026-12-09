@@ -33,9 +33,9 @@ use sim_types::{
     MoverType, OffCreepDamageSpec, OverclockSpec, PhaseEnd, PlacementFlag, PlacementFlags,
     ProjectileTargetLossBehavior, ResourceKind, ResourceKindSet, ShapeKind, SilhouetteClass,
     SimAngle, SimScalar, SimVec2, SpawnOrder, SplashArc, SplashCliff, SplashImpact, SplashLine,
-    SplashLineAxis, SplashLineOrigin, SplashShape, StanceLocomotion, StanceOrders, StrafeSpec,
-    StrikeMagazineSpec, StructureStrike, Supply, ThrowSpec, TimedLifeSpec, TransportSpec,
-    TurretIdle, UnitModeSpec, UnitTypeId, UpgradeEffect, WeaponVisualKind,
+    SplashLineAxis, SplashLineOrigin, SplashShape, StanceAbilities, StanceLocomotion, StanceOrders,
+    StrafeSpec, StrikeMagazineSpec, StructureStrike, Supply, ThrowSpec, TimedLifeSpec,
+    TransportSpec, TurretIdle, UnitModeSpec, UnitTypeId, UpgradeEffect, WeaponVisualKind,
 };
 pub use sim_types::{SplashSpec, SplashZone, WeaponSpec};
 mod autocasts;
@@ -471,7 +471,8 @@ impl UnitArchetype {
 
     /// The weapon a unit of this archetype uses in `stance` (`None` is the default stance)
     /// against a target of locomotion `target_mover`: the mode's replacement ground weapon when
-    /// it sets one, otherwise the archetype's, chosen by [`Self::weapon_against`], the rule
+    /// it sets one, none when it removes it (plan `2026-12-08-zerg-burrow` D-1), otherwise the
+    /// archetype's, with the mode's air override likewise, chosen by [`Self::weapon_in_stance`], the rule
     /// `Entity::apply_mode_transition` and acquisition apply to a live unit (plan
     /// `2026-11-24-attack-orders` D-2). Pure and allocation-free.
     #[must_use]
@@ -480,41 +481,74 @@ impl UnitArchetype {
         stance: Option<&'a UnitModeSpec>,
         target_mover: MoverType,
     ) -> Option<&'a WeaponSpec> {
-        let replaced = stance
+        let ground = stance
             .and_then(|mode| mode.ground_weapon_override.as_ref())
-            .and_then(Option::as_ref);
+            .map(Option::as_ref);
         let air = stance
             .and_then(|mode| mode.air_weapon_override.as_ref())
             .map(Option::as_ref);
-        self.weapon_in_stance(
-            target_mover,
-            StanceWeapons {
-                ground: replaced,
-                air,
-            },
-        )
+        self.weapon_in_stance(target_mover, StanceWeapons { ground, air })
     }
 
     /// Whether a unit of this archetype carries a weapon in `stance` (`None` is the default
-    /// stance): the mode's replacement ground weapon when it sets one, otherwise the
-    /// archetype's ground or single weapon, or the stance's air weapon (the mode's
-    /// `air_weapon_override` when it sets one, else the archetype's), by the rule
-    /// [`Self::weapon_in_stance`] applies to a live unit (plan `2026-11-23-stance-checked-orders`
-    /// D-3; plan `2026-12-08-liberator-defender-viking-landing` D-2). A `Some(None)` ground
-    /// override is refused by catalog validation.
+    /// stance): the stance's ground weapon (the mode's `ground_weapon_override` when it sets
+    /// one, `Some(None)` removing it, else the archetype's ground or single weapon), or the
+    /// stance's air weapon (the mode's `air_weapon_override` likewise, else the archetype's), by
+    /// the rule [`Self::weapon_in_stance`] applies to a live unit (plan
+    /// `2026-11-23-stance-checked-orders` D-3; plan `2026-12-08-liberator-defender-viking-landing`
+    /// D-2). A stance that removes both is disarmed (plan `2026-12-08-zerg-burrow` D-1).
     ///
     /// Pure and allocation-free; the one rule for the default stance's Stop
     /// ([`Self::stance_orders`]), the client's Attack entry and its admission of attacks.
     #[must_use]
     #[inline]
     pub fn stance_armed(&self, stance: Option<&UnitModeSpec>) -> bool {
-        let replaced =
-            stance.is_some_and(|mode| matches!(mode.ground_weapon_override, Some(Some(_))));
+        let ground = match stance.and_then(|mode| mode.ground_weapon_override.as_ref()) {
+            Some(overridden) => overridden.is_some(),
+            None => self.ground_weapon.is_some() || self.weapon.is_some(),
+        };
         let air = match stance.and_then(|mode| mode.air_weapon_override.as_ref()) {
             Some(overridden) => overridden.is_some(),
             None => self.air_weapon.is_some(),
         };
-        replaced || self.ground_weapon.is_some() || self.weapon.is_some() || air
+        ground || air
+    }
+
+    /// Whether a unit of this archetype in `stance` (`None` is the default stance) may use its
+    /// ability at `index` (plan `2026-12-08-zerg-burrow` D-2): always in the default stance and
+    /// in a mode whose `abilities` is [`StanceAbilities::All`]; in a mode with
+    /// [`StanceAbilities::Only`], the named abilities, the `ToggleMode` switch of that mode
+    /// (which leaves it) and any ability whose `usage.in_mode` names it. An index the archetype
+    /// lacks is never admitted. Pure and allocation-free; read by `Entity::ability_ready`, so by
+    /// every cast admission (player casts, queued casts at the front, automatic casts).
+    #[must_use]
+    pub fn stance_admits_ability(&self, stance: Option<&UnitModeSpec>, index: usize) -> bool {
+        let Some(ability) = self.abilities.get(index) else {
+            return false;
+        };
+        let Some(mode) = stance else {
+            return true;
+        };
+        let StanceAbilities::Only(names) = &mode.abilities else {
+            return true;
+        };
+        let leaves_this_mode = matches!(
+            &ability.effect,
+            sim_types::AbilityEffectSpec::SwitchMode { mode_name } if *mode_name == mode.mode_name
+        );
+        leaves_this_mode
+            || ability.usage.in_mode.as_deref() == Some(mode.mode_name.as_str())
+            || names.contains(&ability.name)
+    }
+
+    /// Whether the mode named `active_mode` removes the ground weapon (`ground_weapon_override:
+    /// Some(None)`, plan `2026-12-08-zerg-burrow` D-1); `false` in the default stance.
+    #[must_use]
+    #[inline]
+    pub fn removes_ground_weapon(&self, active_mode: Option<&str>) -> bool {
+        active_mode
+            .and_then(|mode| self.get_mode(mode))
+            .is_some_and(|mode| matches!(mode.ground_weapon_override, Some(None)))
     }
 
     /// The plane and motion of this archetype's default stance (plan
@@ -583,12 +617,14 @@ impl UnitArchetype {
         target_mover: MoverType,
         stance: StanceWeapons<'a>,
     ) -> Option<&'a WeaponSpec> {
-        let Some(air) = stance.air else {
-            return self.weapon_against(target_mover, stance.ground);
+        let ground = match stance.ground {
+            Some(overridden) => overridden,
+            None => self.ground_weapon.as_ref().or(self.weapon.as_ref()),
         };
-        let ground = stance
-            .ground
-            .or_else(|| self.ground_weapon.as_ref().or(self.weapon.as_ref()));
+        let air = match stance.air {
+            Some(overridden) => overridden,
+            None => self.air_weapon.as_ref(),
+        };
         pick_weapon(target_mover, ground, air)
     }
 
@@ -1002,6 +1038,7 @@ impl UnitCatalog {
         for definition in definitions {
             let archetype = definition?;
             validation::transient_abilities(&archetype)?;
+            modes::validate_stances(&archetype)?;
             if !ids.insert(usize::from(archetype.unit_type_id.0)) {
                 return Err(SimCoreError::CatalogDuplicateId {
                     kind: "unit or structure",
@@ -1977,6 +2014,13 @@ pub(crate) struct UnitModeSpecDef {
     /// The stance's acquisition scan range, world units (D-2).
     #[serde(default)]
     scan_range_override: Option<f32>,
+    /// The abilities usable in this stance (plan `2026-12-08-zerg-burrow` D-2); omitted, all.
+    #[serde(default)]
+    abilities: StanceAbilities,
+    /// Life per tick regained in this stance (plan `2026-12-08-zerg-burrow` D-3); omitted, the
+    /// archetype's.
+    #[serde(default)]
+    hp_regen_per_tick: Option<f32>,
 }
 
 /// A mode's plane and motion as authored in RON (plan
@@ -2103,6 +2147,8 @@ impl UnitModeSpecDef {
                 glide_until_ticks: SimScalar::from_f32_lossy(landing.glide_until_ticks),
             }),
             scan_range_override: self.scan_range_override.map(SimScalar::from_f32_lossy),
+            abilities: self.abilities,
+            hp_regen_per_tick: self.hp_regen_per_tick.map(SimScalar::from_f32_lossy),
             zone: self.zone.map(|zone| ModeZoneSpec {
                 radius: SimScalar::from_f32_lossy(zone.radius),
                 filter: zone.filter,
@@ -4260,8 +4306,9 @@ mod tests {
 /// archetype's). Built by `Entity::stance_weapons`; read by [`UnitArchetype::weapon_in_stance`].
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct StanceWeapons<'a> {
-    /// The ground weapon replacing the archetype's, if any.
-    pub ground: Option<&'a WeaponSpec>,
+    /// The ground weapon override, if the stance has one: `Some(Some(w))` replaces the
+    /// archetype's ground weapon, `Some(None)` removes it (plan `2026-12-08-zerg-burrow` D-1).
+    pub ground: Option<Option<&'a WeaponSpec>>,
     /// The air weapon override, if the stance has one.
     pub air: Option<Option<&'a WeaponSpec>>,
 }

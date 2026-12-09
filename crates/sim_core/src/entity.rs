@@ -974,7 +974,12 @@ impl Entity {
             .in_mode
             .as_deref()
             .is_none_or(|mode| self.active_mode.as_deref() == Some(mode));
-        cooled && charged && in_mode
+        // A stance may keep only some abilities (plan `2026-12-08-zerg-burrow` D-2).
+        let stance = self
+            .active_mode
+            .as_deref()
+            .and_then(|mode| archetype.get_mode(mode));
+        cooled && charged && in_mode && archetype.stance_admits_ability(stance, slot)
     }
 
     /// Turns the hull towards `desired` by at most this tick's remaining budget, spends the
@@ -1932,6 +1937,16 @@ impl Entity {
                 .is_some_and(|weapon| weapon.target_flags.intersects(target_archetype.attributes))
     }
 
+    /// Whether this unit's settled stance ([`Self::settled_mode`]) lets it take a harvest, build or
+    /// construct order: the default stance does, and a mode does unless it is burrowed or
+    /// immobile (plan `2026-12-08-zerg-burrow` P-13 and §2.4: the burrowed Drone keeps none of
+    /// its commands). Read-only and allocation-free. `archetype` must be this unit's.
+    #[must_use]
+    pub fn settled_stance_goes_to_work(&self, archetype: &UnitArchetype) -> bool {
+        self.settled_mode(archetype)
+            .is_none_or(|mode| !mode.burrowed && !mode.is_immobile)
+    }
+
     /// Whether this unit is armed in the stance it is in or is switching to
     /// ([`Self::settled_mode`]), by [`UnitArchetype::stance_armed`]. `archetype` must be this
     /// unit's. Read-only and allocation-free, so the client's Attack entry and its admission
@@ -1977,7 +1992,8 @@ impl Entity {
     }
 
     /// The weapons this unit's stance puts in place of its archetype's (plan
-    /// `2026-12-08-liberator-defender-viking-landing` D-2): its active replacement ground weapon
+    /// `2026-12-08-liberator-defender-viking-landing` D-2): its active replacement ground weapon,
+    /// or no ground weapon when its active mode removes it (plan `2026-12-08-zerg-burrow` D-1),
     /// and its active mode's air override. `arch` must be this unit's. A unit in no mode reads
     /// one `Option`.
     #[must_use]
@@ -1986,10 +2002,58 @@ impl Entity {
         &'a self,
         arch: &'a UnitArchetype,
     ) -> crate::catalog::StanceWeapons<'a> {
+        Self::stance_weapons_from(
+            self.active_siege_weapon(),
+            arch,
+            self.active_mode.as_deref(),
+        )
+    }
+
+    /// The stance weapons of a unit of `arch` whose active replacement ground weapon is
+    /// `replacement` (its [`Self::active_siege_weapon`] or a copy of it) and whose active mode is
+    /// `active_mode`: as ground override, the replacement when there is one, `Some(None)` when
+    /// the mode removes the ground weapon (plan `2026-12-08-zerg-burrow` D-1), else `None` (the
+    /// archetype's); as air override, the mode's.
+    #[must_use]
+    #[inline]
+    pub fn stance_weapons_from<'a>(
+        replacement: Option<&'a WeaponSpec>,
+        arch: &'a UnitArchetype,
+        active_mode: Option<&str>,
+    ) -> crate::catalog::StanceWeapons<'a> {
+        let ground = match replacement {
+            Some(weapon) => Some(Some(weapon)),
+            None => arch.removes_ground_weapon(active_mode).then_some(None),
+        };
         crate::catalog::StanceWeapons {
-            ground: self.active_siege_weapon(),
-            air: arch.air_override(self.active_mode.as_deref()),
+            ground,
+            air: arch.air_override(active_mode),
         }
+    }
+
+    /// The life this unit regains per tick (plan `2026-12-08-zerg-burrow` D-3): its active mode's
+    /// `hp_regen_per_tick` when that mode sets one, else its archetype's. The active mode is the
+    /// stance the unit is in, so a channel changes nothing until its stance applies (Q0069).
+    /// `arch` must be this unit's.
+    #[must_use]
+    #[inline]
+    pub fn hp_regen_per_tick(&self, arch: &UnitArchetype) -> SimScalar {
+        self.active_mode
+            .as_deref()
+            .and_then(|mode| arch.get_mode(mode)?.hp_regen_per_tick)
+            .unwrap_or(arch.hp_regen_per_tick)
+    }
+
+    /// The sight radius of this unit's stance before upgrades, world units (plan
+    /// `2026-12-08-zerg-burrow` D-1): its active mode's `sight_radius_override` when that mode
+    /// sets one, else its archetype's `sight_radius`. `arch` must be this unit's.
+    #[must_use]
+    #[inline]
+    pub fn stance_sight_radius(&self, arch: &UnitArchetype) -> SimScalar {
+        self.active_mode
+            .as_deref()
+            .and_then(|mode| arch.get_mode(mode)?.sight_radius_override)
+            .unwrap_or(arch.sight_radius)
     }
 
     /// Whether the front order keeps this unit anchored in place.
