@@ -252,7 +252,12 @@ use std::collections::BTreeMap;
 /// direction (0 `Enter`, 1 `Leave`) and its optional point (plan
 /// `2026-12-08-liberator-defender-viking-landing` §6). The number is provisional, the next free
 /// at merge (80 is the transport plan's, on `main`).
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 81;
+/// Schema 84 adds whether each unit's pursuit stood in its weapon's band of its target last tick,
+/// `MovementMemory::chase_in_reach` (a `bool`), after `strafe_exit` (plan
+/// `2026-11-28-unified-crowd-horizon` Amendment 28, `D-H11′`, re-landed under Q0200 (a)). The
+/// number is provisional, the next free at merge after the transport (81), Baneling switch (82)
+/// and Liberator/Viking (83) schemas.
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 84;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.
