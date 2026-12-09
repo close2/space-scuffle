@@ -460,6 +460,7 @@ SuiteCatalog(
                 "sim_core/transport_pickup_tests",
                 "sim_core/transport_ownership_tests",
                 "sim_core/unload_cadence_tests",
+                "sim_core/structure_transport_tests",
                 "sim_core/runtime_catalog_tests",
                 "sim_core/catalog_reference_values_tests",
                 "client/lib",
@@ -600,6 +601,11 @@ SuiteCatalog(
                 "client/battle_mode_tests",
                 "client/battle_cast_tests",
                 "client/concealment_gpu_tests",
+                // The render pool's reuse stage (`tests/support/reuse_stage.rs`) picks its units
+                // by catalog property: B-68's cloak toggle gave the Banshee analogue modes, the
+                // stage then picked another air unit, and the GPU control went red unseen.
+                "client/render_pool_tests",
+                "client/render_pool_gpu_tests",
                 // `effects.ron` and the units' presentation blocks.
                 "client/effect_catalog_tests",
                 "client/weapon_look_tests",

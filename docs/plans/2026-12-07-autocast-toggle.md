@@ -814,18 +814,21 @@ acquired by itself, does it keep going?**
 ### Amendment 1 as built
 
 Built on branch `b306-build` from `main` `0b3b6c2c` (schema 80; no schema had landed since the amendment was written,
-so it takes **81**, the next free; no `UnitOrder` tag). [Evidence](../evidence/2026-12-07-autocast-toggle.md) §6.
+so it took **81**, the next free; no `UnitOrder` tag). The transport plan's Amendment 1 then landed on `main`
+`d24eefad` with schema 81, so the merge renumbers this change to **82** and re-records goldens and pins once more for
+the schema only. [Evidence](../evidence/2026-12-07-autocast-toggle.md) §6.
 
 | WP | Commit | What |
 |---|---|---|
 | WP-A0 | (none) | B-306's row already pointed here; base records in `~/scratch/b306-build/` |
 | WP-A1 | `51b4396f` | D-A1 to D-A6, §A1.5: the weapon field, the source and key, the toggle captions, validation, the acquisition reader, schema 81; probe, goldens and pins; A-1 to A-13 |
 | WP-A2 | `c5139e85` | D-A7: the card's toggle entry; C-A1 to C-A4 |
-| WP-A3 | this commit | records |
+| WP-A3 | `0d57e5a1` | records |
+| merge | the merge with `main` `d24eefad` | schema 81 -> 82; probe at 81 on the merged tree; goldens and pins re-recorded; evidence §6.4 (SA-4) |
 
 SA-1, SA-2, SA-3, SA-5 and SA-6 did not fire (evidence §6.2, §6.3; no production code names a unit: the reader
-reads `acquire_excludes` and `AutocastSource::AcquireExcluded`; no per-entity state was added). SA-4's callgrind rows
-are measured under the gate lock after hand-back and recorded in evidence §6.4. Decisions taken while building, each
+reads `acquire_excludes` and `AutocastSource::AcquireExcluded`; no per-entity state was added). SA-4 did not fire: no release
+benchmark row is more than 0.5 % above base (largest Δ `64x64, 100`, +0.112 %; evidence §6.4). Decisions taken while building, each
 recorded under Q0002:
 
 - **D-A1, the authored form.** `WeaponSpecDef::acquire_excludes` is an `AttributeFlagsDef` defaulting to no bits

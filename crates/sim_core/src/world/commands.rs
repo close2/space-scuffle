@@ -263,6 +263,7 @@ impl SimWorld {
                 | UnitOrder::UnloadAll
                 | UnitOrder::UnloadAt { .. }
                 | UnitOrder::LoadUnit { .. }
+                | UnitOrder::LoadAll
                 | UnitOrder::SetRally { .. }
                 | UnitOrder::HangarBuild
                 | UnitOrder::HangarCancelLast
@@ -583,6 +584,11 @@ impl SimWorld {
             let issued = ent.issue_order(cmd.order.clone(), cmd.queue);
             if glides && issued.is_ok() {
                 ent.velocity = momentum;
+            }
+            // A non-queued stop ends an unload here, which no other plain order does (plan
+            // `2026-12-07-transport-unload-cadence` Amendment 1, D-A2 rule 2; Q0195 U-4).
+            if !cmd.queue && matches!(cmd.order, UnitOrder::Stop) && issued.is_ok() {
+                ent.unload_here = None;
             }
             if !cmd.queue && issued.is_ok() {
                 self.movement.fresh_command_ids.push(ent_id);

@@ -1371,7 +1371,9 @@ fn only_seen_strikeable_enemies_are_tracked() -> TestResult {
     let carrier_type = world
         .catalog
         .archetypes()
-        .filter(|archetype| archetype.capabilities.transport.is_some())
+        .filter(|archetype| {
+            archetype.capabilities.transport.is_some() && archetype.mover_type == MoverType::Air
+        })
         .min_by_key(|archetype| archetype.unit_type_id)
         .ok_or("a shipped transport")?
         .unit_type_id;

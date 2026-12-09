@@ -127,3 +127,70 @@ row at or above the 25 ticks per second floor (lowest `showcase_canyon`, 400 uni
 per second, below `DESIGN.md` §5's 173 to 177. No benchmark scenario has a carrier and the per-tick addition is one
 saturating decrement per entity; the run was not paired with a base run under the same load, so the gap is not
 attributed here. S-7 (the floor) does not fire.
+
+## 9. Amendment 1 (B-314, B-309's Command Center, Planetary Fortress and Overlord transports)
+
+Built on branch `transport2-build` from `main` `91da0237`; `main` `712b7149` (B-68) merged before the records. Scratch
+material lives under `~/scratch/transport2/` (`mt-base` and `mt-probe` the `matchup_trace` builds, `base-matrix/`,
+`probe-matrix/`, `probe-src/` the probe tree) and `~/scratch/transport2-build/` (test logs); never committed.
+
+### 9.1 WP-A0: research and base records
+
+The research step settled none of Q-A's items (U-4 to U-9): no source in the 5.0.14 chain or the mirrors states what
+ends a self-targeted Unload All, how a queued order behaves behind it, slot reuse, Load SCVs' choice, a death with no
+room, or the period-0 unload. The orchestrator filed Q-A as [Q0195](../questions/open/0195-transport-engine-details-u4-u9.md);
+the build follows its defaults (S-A9 does not fire). The local 5.0.14 copy (`~/scratch/combat_wp3_data/`) gave the
+rows of the two new archetypes: `OverlordTransport` (`liberty` UnitData:906–972; `voidmulti` :2767–2777, `Speed` 0.914,
+`Deceleration` 1.625) and `TransportOverlordCocoon` (`liberty` :1695–1742: `Biological` only, `TurningRate` 719.4726,
+`Radius` 0.625, `Sight` 5, `AttackTargetPriority` 10).
+
+Base on `main` `91da0237`, built from a separate checkout: `matchup_trace --all-battles` (release), 244 runs, 0
+expectation failures; `base-matrix/matrix.csv` md5 `2402acbb0e50e16e727d5cac2e65228b`. The golden checkpoints and
+pinned checksums of the base are the committed fixtures and constants.
+
+### 9.2 The trace-identity probe (A1.8, S-A1, P-A23)
+
+The probe is the amendment's whole simulation (WP-A1 to WP-A3, tree of `de6af1ed`) with the new state left
+unencoded (`Entity::boarding_seq` and `Entity::unload_here` unhashed, `SimWorld::next_boarding_seq` not in the
+clock section) at schema 80; only the `LoadAll` tag is encoded, which no shipped world issues.
+
+| Check (probe, schema 80) | Result |
+|---|---|
+| `golden_replay_tests` (both fixtures), release | green: every checkpoint reproduces |
+| `horizon_pocket_tests`, `horizon_wp21_tests`, `horizon_wp23_tests`, `determinism_lockstep_tests`, release | green: every pinned checksum reproduces |
+| `sim_fixtures` `fixture_tests` (sandbox constant), release | green |
+| Matrix, seeds of record, 244 runs | `probe-matrix/matrix.csv` and `matrix.md` byte-identical to the base (`cmp`), md5 `2402acbb0e50e16e727d5cac2e65228b` |
+
+**S-A1 does not fire.** No world moved, so nothing is restated under Q0190 (a). At schema 81 (`8db743f0`) the goldens
+(`golden_replay.ron` 20 checkpoints, `golden_replay_orders.ron` 60) and the pins (`horizon_pocket_tests` 1,
+`horizon_wp21_tests` 8, `horizon_wp23_tests` 5, `fixture_tests::DEFAULT_SANDBOX_CHECKSUM`) were re-recorded for the
+schema only; the goldens are green on native debug and release and `wasm32-wasip1` (wasmtime) debug and release
+(S-A6 does not fire). The client changes (WP-A4) touch no simulation state, so the probe's matrix is the final tree's
+(P-A23).
+
+### 9.3 Properties
+
+| Property | Test | Result |
+|---|---|---|
+| P-A1, P-A2 | `unload_cadence_tests::passengers_leave_in_load_order`, `::same_tick_boardings_keep_their_commit_order` | green; drops at T, T + 18, T + 36 (S-A2 does not fire) |
+| P-A3, P-A4 | `::a_move_does_not_cancel_unloading_here`, `::a_queued_move_starts_at_once_and_the_drops_continue` | green: drops at 0, 18, 36, 54 while the carrier accelerates, never slowing |
+| P-A5 | `::a_move_still_cancels_unload_at` | green |
+| P-A6 | `::what_ends_unloading_here` | green |
+| P-A7 | `::a_flying_carrier_unloading_here_never_gives_up`; `load_orders_tests::a_carrier_over_nowhere_keeps_its_passengers_and_reports_it` | green |
+| P-A8 | `::re_issuing_does_not_beat_the_period` | green |
+| P-A9 | `::passengers_land_nearest_the_carrier`, `transport::orders` unit tests | green |
+| P-A10, P-A11, P-A12, P-A13, P-A14, P-A15, P-A16, P-A17 | `structure_transport_tests` (new) | green |
+| P-A18 | `catalog_reference_values_tests::transports_follow_starcraft` (five rows), `::neosteel_armor_adds_command_center_slots` | green |
+| P-A19 | `runtime_catalog_tests::an_edited_command_center_capacity_applies` | green |
+| P-A20 | `catalog::transport_validation` unit tests | green |
+| P-A21 | `checksum::encoding` (`the_schema_is_81`, `load_all_encodes_its_tag`), `checksum_state_tests` | green |
+| P-A22 | every scenario of P-A1 to P-A16 under rotations 0, 1 and 7 | one checksum each |
+| P-A23 | §9.2 | byte identity |
+| C-A1 | `battle_hud::card::a_command_hall_offers_load_all_and_a_direct_unload_all`, `::a_carrier_offers_unload_only_with_passengers` | green |
+| C-A2 | `battle_input::context_order::a_worker_never_boards_its_town_hall_by_a_right_click` | green |
+| C-A3 | `unload_cadence_tests::the_view_shows_a_carrier_still_unloading` | green |
+| C-A4 | `battle_card_path_tests::a_town_hall_loads_and_unloads_its_workers_by_card`, `::a_carrier_unloading_on_itself_keeps_dropping_on_the_move` | green |
+| C-A6 | `battle_pipeline::status::every_game_command_error_has_a_presentable_message` | green |
+
+P-A17's morph takes 375 updates, the admitting one counted, as `ticks 375.0` states. No row requires the Overlord
+analogue (`grep requires_structures` names structures only), so `meets_requirement`'s forward morphs change nothing.
