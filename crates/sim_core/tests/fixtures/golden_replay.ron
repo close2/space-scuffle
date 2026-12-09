@@ -699,8 +699,13 @@
 // direction and optional point, replacing the `CastAbility` of a mode switch) are hashed and the schema number is
 // hashed. Behaviour: none. The trace-identity probe (the zone point unencoded and the switch encoded as the
 // `CastAbility` it replaced, at schema 82) reproduces the previous list at every checkpoint, on native release.
+// Re-recorded for checksum schema 84 (plan `2026-11-28-unified-crowd-horizon` Amendment 28, `D-H11′`, re-landed
+// under Q0200 (a), 83 -> 84): each unit's `MovementMemory::chase_in_reach` (a `bool`, after `strafe_exit`) and the
+// schema number are hashed. Behaviour: none. The latent probe (the flag written but unhashed, the rule off, at schema
+// 83) reproduces the previous list at every checkpoint, on native release; this list is the hashed tree's with the
+// rule off.
 (
-    checksum_schema: 83,
+    checksum_schema: 84,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -726,25 +731,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
 checksums: [
-        0xf39d32ce9eeb8f26,
-        0xa92613b2694afacc,
-        0xea818b7ae9bd4b75,
-        0x5dc1217114944fef,
-        0xf3c91b28b4272a80,
-        0x2970e578215d8d6a,
-        0x50e358cd706e4782,
-        0x7e80233099f60162,
-        0x8d7c6eb0d62908dc,
-        0x2e306aeb5fbfde0b,
-        0x25feff9e64a6e8cd,
-        0x0eecbc3955c3b56c,
-        0xbbe5428290c58efc,
-        0x6ebf8e2eabfdb9b6,
-        0x1c6946cf63348051,
-        0x31fa347feab56ef0,
-        0xa8d7b7ece6912664,
-        0x08c8ccc780ab4004,
-        0x6f74ed2274492336,
-        0x5b1d0532963e55be,
+        0x54b39fbdae185029,
+        0xa409f1e205481261,
+        0xe5c7181f003722b5,
+        0x70835b4226329dfc,
+        0x21a9f80d7031e09c,
+        0xc0115613d5dbb427,
+        0x0ff87faddeb96210,
+        0x611907ed27b32fbe,
+        0xec77ecf531d95da7,
+        0x486d4dc0a18659e1,
+        0xd01282b6821313a1,
+        0x44fd5ebda804d7b6,
+        0x74f7ca2bfaea719e,
+        0xe411b0b35f7a0af4,
+        0xbd655080a375b630,
+        0xbd4716efdd2c87e6,
+        0x2d2d84f838df918c,
+        0xdd9f3c3a9d893745,
+        0xc96d8812fe6a9fe7,
+        0x48f9d9af6a0410c4,
     ],
 )
