@@ -11117,3 +11117,288 @@ separate and stays out of scope, as §36.12 has it.
 
 New bugs take numbers from **B-342** (B-329 to B-341 are taken or reserved); the next `Horizon` amendment is
 **Amendment 35** (§39), stop rules from **S-H116**, work packages from **`WP90`**.
+
+## 39. Amendment 35 (planning agent, 2026-12-09) — B-312's Successor Rule: `D-H16′`, a Shut Corner Held by a Friend That Holds Its Ground Is Waited At by an Unengaged Attack-Mover; `D-H16`'s Scope Narrowed to Its Mechanism; One Pre-registered Trial, Trial W′ (`WP90`–`WP91`)
+
+- **Author:** a planning agent for the orchestrator. Charter §6, full plan: the rule moves the showcase after tick 969
+  and may move harness rows, matrix battles and goldens. **Planning base:** `main` `3d0121e5` (schema 83) for the
+  text. The trial's base is `main` once `kprime-land` has landed (`D-H11′`, provisional schema 84; Q0200 (a)), because
+  B-312 exists only with `D-H11′` (§37.1). **Branch:** `b312-plan`.
+- **Inputs:** `DESIGN.md` B-304 and B-312; §26 and §28 (`D-B304′`); §32.8, §32.9 (iii-b), §32.11 (`WP79` as run,
+  and the re-land note on `kprime-land`); §37.1, §37.3–§37.5, §37.13 (`D-H16` and its miss); evidence §10.44 and
+  §10.50; `~/scratch/hz-wp79/logs/verdicts.log`; the traces `~/scratch/a33-plan/tr/show-HBKz.*` and `show-KW.*`; the
+  patch `~/scratch/a33-plan/scripts/mkruleW.py` (`c2b2930d1d6b36cb…`). The owner's rules apply: 2026-11-20 (survey
+  first), Q0162 (no fitting; each arm once; a rule that misses is recorded and stops), Q0190 (a) (movement over
+  matchup claims; restate moved battles with a trace), 2026-11-29 (allies nudge an attacker only within its band;
+  Hold Position never moves; enemies never push), and Q0200 (a) (`D-H11′` lands).
+- **Overfitting guard.** No cargo command was run in planning and no arm exists. The rule and its showcase predictions
+  were written from the existing traces into `~/scratch/b312-plan/PREBARS.md` (sha256 `529ffa3980fc5b15…`) with the
+  prototype patch `mkruleW2.py` (`53ecf6c10f895a9d…`), both hashed before any build. No row, matrix, XD or held-out set
+  was run or read. The planning check was only that the patch applies, as text, to `kprime-land` `20075b88`'s
+  `locomotion.rs`.
+- **Evidence** (scratch, never committed; evidence §10.53; §10.52 is reserved for trial K′'s verdict):
+  `~/scratch/b312-plan/`.
+
+### 39.1 B-312, as it stands for its successor
+
+§37.1 traced the cycle. Read again on `show-HBKz.txt` (HBK′, P0 #7, one row a tick), the walk has a first entry and
+then the 50-tick cycle:
+
+| Ticks | Where #7 is | Route | What happens |
+|---|---|---|---|
+| 945–969 | (45.53, 51.32) → (47.945, 51.004) | `[goal]` | The straight leg; from tick 963 the rank closes the forward half, and the edge slides it 0.6 south-east into the pocket by the block. The stall count restarts at tick 968 and is never reset again |
+| 970 | (47.945, 51.004), zero step | corner route (48.70, 51.48), (48.86, 51.54), goal | The step toward the goal is refused, the route dropped, and the corner route taken. #4 is parked on its corner, and both of #4's sides are shut (§37.1 step 2) |
+| 971–990 | back north-west round #4 to (47.20, 52.46) | corner route | `aim_past_parked_body` (sense −1) walks it round #4's #5 side; at the north end the edges swap every 3 ticks (B-304's cycle 1) |
+| 993 (stall 25) | (47.28, 52.27) | `[goal]` | Stall repath: the straight leg slides it 1.3 back into the pocket (to (47.87, 51.12) at tick 1,005) |
+| 1,007–1,043 | as 970–990 | corner route | the cycle again, every 50 stalled ticks |
+| 1,218 | (47.36, 52.06) | — | `NoProgress` (stall 250) |
+
+Three facts fix the successor's scope:
+
+1. #4, #5 and #8 stand attacking structure #14 in their bands (`AT 14`, zero velocity, weapon phase `Backswing`;
+   read at ticks 968 and 1,000–1,002). They hold their ground in the sense that `D-H7h` already uses to let a friend seal
+   a pocket: `SteeringObstacle::anchored` (hold, immobile or unpushable, or under `Horizon` in its band of a live
+   target and not walking off this tick; `frontier.rs` `seal_tag`).
+2. #7 is an unengaged, unassisted attack-move walk (`AttackWalkMode::LineCap`, `D-H7s′`'s regime) whenever its route
+   has a corner: an assist goal is sought only on a route of at most one point.
+3. The cycle is entered at tick 970, on the first corner-route tick in the pocket. Before it, #7's walk is the first
+   entry, a wall-edge slide that neither `D-B304′` (§28.4, "What it leaves") nor a corner rule judges.
+
+### 39.2 Why `D-H16` missed, firing by firing
+
+`D-H16` (§37.5) admitted any `Horizon` walker and judged O and F by `is_standing` (anchored, **or** moved no more than
+`STANDING_DRIFT` last tick). Each of its 255 firings on KW (`show-KW.txt`, the walker's and occupant's rows at the
+firing tick):
+
+| Tick | Walker (order) | O (order, state) | In the mechanism of §39.1? |
+|---|---|---|---|
+| 0 | #5 (`AM`, no target) | #6 (`AM`, no target, spawned) | No: O walks; zero velocity only because it has not moved yet |
+| 0 | #23, #24 (P1 `AM`) | #22, #23 (`AM`, spawned) | No: as above |
+| 337 | #24 (`AT 11`, a pursuit) | #23 (`AT 10`, chasing) | No: a pursuit, not a walk; a pursuit's reach is the frontier's (`D-H7h`, `D-H17`) |
+| 347 | #26 (`AT 10`, a pursuit) | #23 | No: as above |
+| 880–1,129 (250) | #10 (`AM`, no target) | #4 (`AT 14`, `Backswing`) | **Yes**: B-312's pocket, in a world where the tick-0 firings let #10 survive the lane fight. It stood at (47.419, 50.856) with zero velocity for all 250 ticks until `NoProgress` |
+
+So the miss was one of scope, not of response: every firing outside B-312's mechanism had an O that merely had not
+moved, or a walker in a chase. The one firing inside the mechanism did what the rule meant: a still wait, no
+slide at the stall repaths, no rocking.
+
+### 39.3 Survey (owner, 2026-11-20: survey first; no fitting)
+
+§37.4's survey stands. For this successor:
+
+- **Waiting at a blocked bottleneck** (SC2's behaviour behind a solid rank; `D-H7s`; `D-B304′`'s wait). Taken, as in
+  `D-H16`.
+- **Who counts as the blockage.** Queueing at a bottleneck is sound only behind neighbours that will **not** clear
+  the way on their own: a parked or working agent, not one merely momentarily still (a body that has not yet moved
+  starts walking next tick). The project already has this predicate twice: `D-H7h`'s sealing friend (`anchored`) and D-4's
+  queued-behind-a-friend (`friend_holds_ahead`, also `anchored`). `is_standing` is the wider predicate used for
+  shadows and walls that a step must avoid, not for "wait until it moves". Taken: O and F by `anchored`.
+- **Which walker waits.** `D-H7s` prescribes the wait behind a solid rank for unengaged attack-movers (its
+  half-plane), and `D-B304′` already waits under the same scope. A pursuit's reachability is the frontier's (`D-H7h`,
+  and `D-H17` if trial Y is kept), and a plain `Move` has no prescribed wait (out of scope, §39.12). Taken: the walker
+  by `AttackWalkMode::LineCap`.
+- **Flipping the parked-body sense to the open side** (`D-B304′`'s item 3 form: take the other side if open). It
+  acts whenever one side is shut, which is far more often than both, and it changes rounding in every crowd with a
+  parked corner. Not taken: B-312's corner is shut on both sides, and the narrower rule is enough to test the
+  mechanism.
+- **Blacklisting the corner after a stall** (Spring/Recoil, SC2 give-up). It needs per-unit state (a schema bump), and
+  the walker would then walk to the next route, which here is the straight leg into the same pocket. Not taken.
+
+### 39.4 Rule `D-H16′` (Horizon only; trial W′, for B-312): an unengaged attack-mover waits at a route corner held by a friend that holds its ground and shut on both sides
+
+1. **Scope.** The walker is a ground unit with a navmesh, under `MovementPipeline::Horizon`, whose step context is an
+   unengaged, unassisted attack-move walk (`HorizonContext::attack_walk` = `AttackWalkMode::LineCap`, `D-H7s′`'s
+   regime). Pursuits, plain moves, follows, air units, `Solver` and `Legacy` are untouched.
+2. **Trigger.** In `next_waypoint`'s corner arm, a body O is parked on the route's corner (`parked_on_corner`,
+   unchanged), O is of the walker's own side, and O is `anchored` (§39.1 item 1).
+3. **Judging a side.** Side s of O is the sign of cross(O − walker, P − O). Side s is **shut** when either holds:
+   - (a) a blocking terrain segment's contact point lies on side s strictly within r(O) + r + terrain radius of O's
+     centre (`D-B304′`'s sum and arithmetic);
+   - (b) an `anchored` unit F of the walker's own side (F ≠ O, F ≠ walker) has its centre on side s, or on the line,
+     strictly within r(O) + 2r + r(F) of O's centre (the walker's disc does not fit between the two).
+4. **Response.** When both sides are shut, the step goal is the walker's own position (a zero step, through
+   `horizon_step`'s zero-gap return) and the route is kept. The tick is a non-progress tick like any other: the stall
+   clock, the stall repath and `NoProgress` are `main`'s (as `D-B304′`'s wait). Otherwise `aim_past_parked_body` runs
+   unchanged.
+
+- **The difference from `D-H16`** is items 1 (walker), 2 (O) and 3 (b) (F): `anchored` instead of `is_standing`, and
+  the walker scope. Items 3 (a) and 4 are `D-H16`'s word for word. `mkruleW2.py` is `mkruleW.py` with exactly those
+  three lines and the print tag changed (`A35W`; the diff is in evidence §10.53).
+- **Nothing tuned.** The sums are the horizon's (`D-B304′`'s terrain sum; three discs side by side); the predicates
+  are the project's own (`anchored`, `AttackWalkMode`). No constant is added.
+- **What it forbids.** An unengaged attack-mover walked round a friend that holds a shut corner (B-312's cycle).
+  **What it allows.** Every corner with an open side (`aim_past_parked_body` as today); every corner whose occupant
+  walks, stands idle or merely has not moved; every pursuit.
+- **Owner's rules.** No push changes: the walker stands still, so it neither nudges O nor F. Hold Position units are
+  occupants at most (they are `anchored`) and are never moved. Enemies are never O or F.
+- **Mechanics.** A `corner_shut_both_sides` helper beside `aim_past_parked_body` in `locomotion.rs`, called from
+  `next_waypoint`'s corner arm before the aim. The terrain segments go into a retained buffer in `MovementWorkspace`
+  (the prototype's per-call `Vec` is not built; `// PERFORMANCE RATIONALE:` block). Integer only. No new state
+  (`CHECKSUM_SCHEMA_VERSION` unchanged), no allocation in steady state.
+
+### 39.5 StarCraft II 5.0.14 basis
+
+5.0.14 gives ground units `Radius` against units and `InnerRadius` against the pathing grid (§28.5); a unit does not
+pass between two discs, or a disc and the grid, closer than its own disc allows. Attackers firing in range hold their
+ground and are not pushed by an attack-moving friend (the owner's rule of 2026-11-29 states this for the project). An attack-moving unit behind a solid firing line therefore stands behind it; it does not oscillate along the
+line. The 5.0.14 data carry no field for this behaviour; `D-H16′` is a mechanism of the reimplementation that produces
+it, not a sanctioned deviation (Q0052). Whether such a unit's order should outlast `main`'s stall give-up is a
+separate behaviour, out of scope here (§39.12, proposed Q0204).
+
+### 39.6 What the existing traces predict (information; no arm was run)
+
+- **The showcase.** `D-H16′` fires for #7 first at the tick its corner route is first taken in the pocket (HB 970),
+  with O = #4 and both sides shut (the block corner 1.121 against 1.125; #5 0.766 against 1.5). From there #7 waits,
+  as KW's #10 waited in the same pocket. At stall repaths the search from the pocket returns the corner route (§37.1
+  step 2; KW's #10 never moved), so no slide is expected. `NoProgress` follows when the stall count, running since
+  tick 968 and not reset by a zero step, reaches 250: about tick 1,218, as on HB.
+- **Before #7's first firing**, no firing is expected in the showcase. KW's other firings (§39.2) are outside the
+  scope, and the lane fight is the one where #10 dies.
+- **Elsewhere.** A firing needs a route corner (terrain), an attack-mover with a route, and an occupant holding its
+  ground at that corner with both sides shut. Harness families and matrix battles on open ground have no route
+  corners and are predicted byte-identical. The rest are measured once in `WP90`.
+
+### 39.7 Tests (written in `WP90` red where marked, kept in `WP91`; scenes by properties, no identity, C5)
+
+1. **`locomotion.rs` unit test: a shut corner is waited at.** A block corner; friend O attacking a target beyond, in
+   its band, parked on the route's corner, 1.12 from the block corner (shut by (a)); friend F attacking, 0.77 from O on
+   the other side (shut by (b)); a targetless attack-move walker in the pocket with that corner route. Its step is
+   zero and its route is kept. **Red on HB** (it is aimed round O).
+2. **O merely still is not a holder.** As test 1, but O and F walk orders with zero velocity (spawned): the aim is
+   `aim_past_parked_body`'s. Green before and after (`D-H16`'s miss, as a test).
+3. **A pursuit is not in scope.** As test 1, the walker chasing an acquired target: the aim is unchanged. Green before
+   and after.
+4. **One side open.** As test 1 with F 1.6 from O: the aim is unchanged. Green before and after.
+5. **Hold Position occupant.** As test 1 with O holding position and no target: the walker waits, and O does not move.
+   Red on HB for the wait; O's position green before and after.
+6. **Integration (`crates/sim_core/tests/horizon_shut_corner_tests.rs`): an attack-mover behind a shut firing line
+   does not rock.** A rank of three attackers firing at an enemy structure, the rank's south end at a terrain corner
+   with the shut sums of test 1, the structure beyond the walker's scan from the pocket; a targetless attack-mover
+   whose route turns at that corner. Over the ticks until its order ends, it has no `rock2.py`-class window (30
+   ticks, walked ≥ 0.8, net ≤ 0.3) and its order is not ended later than on HB. **Red on HB**: `WP90` writes it and
+   shows it red before any arm. If the scene built from these properties is not red on HB at the first attempt,
+   `WP90` writes it instead on the showcase skirmish run to tick 1,230 (the scenario the probe runs, read from
+   `assets/scenarios/`), asserting the same on the unit B-312 names, and records why.
+7. **Permutation.** Test 6 under `--permute`-style processing orders gives the same checksum.
+
+### 39.8 Worlds predicted to move
+
+- **Showcase:** from #7's first firing only (§39.6).
+- **Harness:** families with no terrain by a route corner are byte-identical: `cross`, `lanes`, `wedge`,
+  `hold-line`, `stutter`, `surround-moving`, `enemy-press` and the mirror. The others may move only in scenes with an
+  `A35W` firing.
+- **Matrix:** battles on open ground byte-identical; any moved battle attributed by the first `A35W` firing on its
+  first moved seed.
+- **Goldens:** moved only if `golden_replay` has such a corner; `WP91` re-records once, first difference traced.
+- **`Solver` and `Legacy`:** byte-identical.
+
+### 39.9 Bars (registered now, before any build; development seeds and XD only)
+
+- **Arms.** **HB** is `main` at `WP90`'s start, with `D-H11′` landed, re-measured first (S-H116). **HBW′** is HB +
+  `D-H16′` (`mkruleW2.py`, hash above; prints only under `A35F`).
+- **Tools.** §37.11's tools (§36.10's), `kp_detour_probe` for the showcase, and `rock2.py` (`0cdb22a5…`).
+- **Runs.** One run each. XD 7,000,001–7,010,000 only on the built arm (`WP91`).
+- **Forbidden held-out sets:** HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, and seeds 500,001–500,016.
+
+**Trial W′ (HBW′ against HB):**
+
+- **W′1 (the cause; `PREBARS.md` §3, every clause a miss if false).**
+  - `A35W` fires in the showcase for #7 only, occupant #4, first in ticks 969–972 (shifted by HB's own corner-route
+    tick if S-H116 finds it moved, and recorded).
+  - The showcase rows equal HB's through the tick before #7's first firing.
+  - `rock2.py` (defaults) finds no window of #7 starting at or after its first firing.
+  - #7's order ends no later than HB's tick + 25.
+  - Tests 1, 5 and 6 green on HBW′ (red on HB).
+- **W′2 (no new rocking).** Over harness development seeds 1–1,000, every scene with an `A35W` firing is checked with
+  `rock2.py` on the firing walker. A window that HB does not have, lasting 100 contiguous ticks or more, fails the
+  trial. Shorter new windows are traced and reported.
+- **W′3 (rows).** `rows.py`: no family worse than HB's interval in done, deadlocks + give-ups, stuck with room,
+  `fo_move_max` or `attack_left_band_ticks`. A predicted byte-identical family that moves is S-H89.
+- **W′4 (the owner's rules).** `hold_moved_clean_ticks`, `attack_left_band_ticks` and enemy pushes (`shove_e_pair`)
+  equal HB's, in the harness and the matrix.
+- **W′5 (common).**
+  - The `Horizon` matrix: no flag; verdicts and misses as HB, or each moved battle restated under Q0190 (a) with a
+    trace.
+  - Guard 1's battle-26 floor as `main` states it (0.3344 / 28.39 after `D-H11′`'s re-land) and guard 3's known
+    time-outs hold.
+  - The clashes; HBW′ `--permute 7` H-3 0 of 14,000; `Solver` and `Legacy` byte-identical.
+  - In `WP91`: XD with no family worse; C-0 every row at least 54; every bench scenario at least 25.
+- **W′6 (information, not barred).** #7's walked distance after its first firing; the showcase's lane-fight winner and
+  survivors; the number of `A35W` firings per harness family and matrix battle.
+
+### 39.10 Stop rules (fixed in advance)
+
+- **S-H116 (premise, `WP90`).** `WP90` starts only with `D-H11′` on `main`. It re-measures HB on that `main` and
+  confirms B-312 there: #7 targetless from about tick 950, a `rock2.py` window of #7 after tick 970, and `NoProgress`
+  ending its order; and that `mkruleW2.py` applies unchanged with the hash above.
+  - If K′ does not land, or B-312 is absent on HB (the merged base changed the lane fight), the trial does not run:
+    B-312 is recorded as not reproduced on that `main`, with the trace, and the orchestrator decides.
+  - If B-312 is present with shifted ticks, the shift is recorded and W′1's ticks are read relative to HB's.
+  - A patch that does not apply is re-anchored only with an identical diff of its added lines; both hashes recorded.
+- **S-H117 (probe, `WP90`).** `D-H16′` is pre-registered in `WP90`'s `PREREG.md` exactly as §39.4 words it, and the
+  arm runs once. A failed bar is traced and recorded, and trial W′ stops: no new clause, scope, radius or constant,
+  and no second arm. B-312 stays open with the traces, and `WP91` does not run.
+- **S-H118 (build, `WP91`).** The built rule reproduces HBW′'s harness, matrix and showcase rows byte for byte; a
+  difference stops the WP and is traced. If `main` moved after `WP90` (trial Y's `WP89`, `WP87`), `WP91` re-measures HB
+  and HBW′ on that `main` first and reproduces those. A built rule that fails any bar, XD included, is reverted, and
+  B-312 stays open.
+- **S-H119 (owner's rules).** A moved Hold Position unit, a changed enemy push, or an attacker out of its band beyond
+  HB's count stops the WP, which goes to the orchestrator.
+- **S-H120 (order).** §39.11.
+- **S-H89, S-H90, S-H51 and S-H57 carry.** S-H89 reads "a family or battle predicted byte-identical that moves, or a
+  moved scene or battle whose trace shows no `A35W` firing before its first difference".
+
+### 39.11 Ordering with trials K′, Y and V
+
+- **K′ first.** `WP90` waits for `kprime-land` on `main` (its verdict is evidence §10.52).
+- **One heavy measurement at a time.** `WP90` does not run while `WP88` (trial Y) or a `cargo gate` holds the gate
+  lock. Trial Y's `D-H17` changes pursuits only and left the showcase byte-identical (§37.8), so either order of
+  `WP88` and `WP90` is sound; the orchestrator picks.
+- **Builds one at a time.** `WP91` builds after `WP89` has merged or been stopped, and after `WP87` (`D-H15`, which
+  moves no row). Both `WP89` and `WP91` edit `locomotion.rs`: `WP89` only inside `aim_past_parked_body` (the shared
+  `tangent_round`), `WP91` only in `next_waypoint`'s corner arm and a new helper.
+- One `cargo gate` at a time (charter §4, §7).
+
+### 39.12 Work packages
+
+| WP | Scope | Size | Depends on | Done when |
+|---|---|---|---|---|
+| `WP90` | Trial W′ probe. `PREREG.md` with §39.4 verbatim, `PREBARS.md` and `mkruleW2.py` hashed (equal to §39's). S-H116's premise; tests 1, 5 and 6 written and shown red on HB; tests 2–4 and 7 written. Arms HB and HBW′ over harness development 1–1,000 (13 families and the mirror), the `Horizon`, `Solver` and `Legacy` matrices, the clashes, the showcase and HBW′ `--permute 7`. Every bar of §39.9 except XD, C-0 and goldens. Traces of each moved family's first moved scene and each moved battle's first moved seed; `rock2.py` over every firing scene. Evidence §10.53 (the probe's block). The runs exceed 40 minutes, so the agent writes `RUN.sh` and `STATE.md` | M | `D-H11′` on `main`; §39.11 | per-arm table recorded; trial W′ passed, or S-H116/S-H117 reported |
+| `WP91` | Only if `WP90` passed, and after §39.11's order. Build `D-H16′` (§39.4) with the retained segment buffer, rustdoc citing §37.1, §39.1, §39.4, §39.5 and D-9 A3. Tests 1–7 of §39.7. HBW′ reproduced byte for byte (S-H118). Every bar with XD, C-0 and the bench. Goldens and pins once. Matrix restatements under Q0190 (a) with traces. `DESIGN.md` B-312 marked fixed, or left open with the traces | L | `WP90` passed; §39.11 | kept or reverted; records; a verifier's package gate green |
+
+**File ownership.**
+
+- `WP90`: scratch, plus the red tests on a branch merged only with `WP91`
+  (`crates/sim_core/tests/horizon_shut_corner_tests.rs`, and tests 1–5 in `locomotion.rs`'s test module). Also
+  evidence §10.53.
+- `WP91`: `crates/sim_core/src/movement/locomotion.rs` (`next_waypoint`'s corner arm and the helper; nothing inside
+  `aim_past_parked_body`); `crates/sim_core/src/movement/mod.rs` (the retained buffer); the tests of §39.7, the pins
+  and goldens, and `crates/sim_core/tests/fixtures/matchup_matrix.ron` (restatements only); `DESIGN.md` (B-312),
+  this plan's "as built" note and evidence §10.53.
+- **Untouched:** `horizon.rs`, `horizon_pass.rs`, `horizon_primitives.rs`, `frontier.rs`, `frontier/pocket.rs`,
+  `ring.rs`, `target_acquisition.rs`, `collision.rs`, `sim_types` and the catalog.
+
+### 39.13 Records, decisions and out of scope
+
+- **Decided (agent's call, charter §8).**
+  1. `D-H16′` is `D-H16` with its scope narrowed to the mechanism (§39.2), as §37.5 foresaw. It is a new rule for a new
+     amendment, registered before any run; `D-H16`'s record is unchanged.
+  2. The walker scope (`LineCap`) is added beyond §37.5's sketch, because `D-H7s` is the rule that prescribes the
+     wait, and a pursuit's reachability is the frontier's (§39.3).
+  3. The wait keeps `main`'s stall clock, as `D-B304′`'s does; the walker gives its order up at 250 stalled ticks.
+  4. **Numbers.** No new bug: B-312 is the defect. No schema change (no new state). Stop rules S-H116–S-H120, work
+     packages `WP90`–`WP91`, evidence §10.53.
+- **Proposed owner question (drafted, not filed; default followed meanwhile): Q0204** — "An attack-mover waiting
+  behind its own firing rank that it cannot pass (`D-B304′`, `D-H16′`) gives its order up after 250 stalled ticks
+  (10 s), then stands idle. (a) Keep this (default). (b) Count those ticks as queued (as D-4 does for a friend that
+  holds its ground directly ahead), so it waits until the rank moves or its target dies, then walks on." Default (a)
+  until answered; (b) would be its own rule and trial.
+- **Out of scope:**
+  - B-312's first entry (§39.1, ticks 945–969), a wall-edge slide (§28.4 "What it leaves");
+  - B-304's cycle 1 at the rank's north end where no corner is involved;
+  - plain `Move` walkers at a shut corner (no prescribed wait; no trace shows the cycle there);
+  - the one-side-shut corner (§39.3);
+  - Q0204's alternative; B-318 (trial Y); B-311, B-313, B-319 and B-328.
+
+New bugs take numbers from **B-346** (B-342–B-345 are burrow-build's); the next `Horizon` amendment is
+**Amendment 36** (§40), stop rules from **S-H121**, work packages from **`WP92`**, evidence from **§10.54**.
