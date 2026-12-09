@@ -11388,7 +11388,7 @@ separate behaviour, out of scope here (§39.12, proposed Q0204).
   3. The wait keeps `main`'s stall clock, as `D-B304′`'s does; the walker gives its order up at 250 stalled ticks.
   4. **Numbers.** No new bug: B-312 is the defect. No schema change (no new state). Stop rules S-H116–S-H120, work
      packages `WP90`–`WP91`, evidence §10.53.
-- **Proposed owner question (drafted, not filed; default followed meanwhile): Q0204** — "An attack-mover waiting
+- **Owner question (filed: [`Q0204`](../questions/open/0204-attack-mover-gives-up-behind-own-rank.md); default followed meanwhile)** — "An attack-mover waiting
   behind its own firing rank that it cannot pass (`D-B304′`, `D-H16′`) gives its order up after 250 stalled ticks
   (10 s), then stands idle. (a) Keep this (default). (b) Count those ticks as queued (as D-4 does for a friend that
   holds its ground directly ahead), so it waits until the rank moves or its target dies, then walks on." Default (a)
