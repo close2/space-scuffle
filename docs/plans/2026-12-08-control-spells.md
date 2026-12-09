@@ -846,3 +846,11 @@ asked: Swarm spending is stopped (Q0174 (b)). Recommendation: (a) or (c); a sing
 
 `~/scratch/spells-plan/`: nothing beyond this plan; the 5.0.14 data is read in place from `~/scratch/combat_wp3_data/`
 and the wiki mirror from `~/scratch/sc2-wiki/`.
+
+## Amendment 1 (WP0 implementation agent, 2026-12-09; for the orchestrator to confirm): numbers at WP0
+
+WP0 ran on `main` `b7faf1cd`, where the landing plan has taken schema 83 and `UnitOrder` tag 31 (`SwitchMode`) and
+`kprime-land` holds schema 84. This plan takes **checksum schema 85** and **`UnitOrder::CancelChannel` tag 32** (§6,
+§16). B-324 to B-327 were free and are filed as proposed. Every verify item of §2.3 holds its default (evidence §1);
+S-7 does not fire. The landing plan's `Entity::locomotion(arch)` exists on `main`, so D-5's first case applies at
+WP2.
