@@ -138,7 +138,11 @@ fn stances(unit: &UnitArchetypeDef) -> Vec<(&str, MovementLayer, String)> {
         ));
     }
     for mode in authored_modes(unit) {
-        let layer = MovementLayer::from_mover(mode.mover_type_override.unwrap_or(unit.mover_type));
+        let layer = MovementLayer::from_mover(
+            mode.locomotion
+                .as_ref()
+                .map_or(unit.mover_type, |locomotion| locomotion.mover_type),
+        );
         let field = format!("modes.{}.collision_class", mode.mode_name);
         match (mode.collision_class.as_deref(), mode.burrowed, archetype) {
             (Some(name), _, _) => out.push((name, layer, field)),

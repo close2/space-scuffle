@@ -249,6 +249,7 @@ const fn game_error_slot(error: &GameCommandError) -> usize {
             ModeRejection::StanceRefuses => 75,
             ModeRejection::PointRequired => 76,
             ModeRejection::PointNotTaken => 77,
+            ModeRejection::NoLandingSite => 78,
         },
     }
 }
@@ -257,7 +258,7 @@ const fn game_error_slot(error: &GameCommandError) -> usize {
     clippy::too_many_lines,
     reason = "one table entry per game command refusal, in the slot order of `game_error_slot`"
 )]
-fn game_errors() -> [GameCommandError; 78] {
+fn game_errors() -> [GameCommandError; 79] {
     let node = ResourceNodeId(7);
     [
         GameCommandError::MatchOver,
@@ -374,6 +375,7 @@ fn game_errors() -> [GameCommandError; 78] {
         GameCommandError::ModeSwitch(ModeRejection::StanceRefuses),
         GameCommandError::ModeSwitch(ModeRejection::PointRequired),
         GameCommandError::ModeSwitch(ModeRejection::PointNotTaken),
+        GameCommandError::ModeSwitch(ModeRejection::NoLandingSite),
     ]
 }
 

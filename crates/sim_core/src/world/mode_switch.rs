@@ -58,6 +58,10 @@ pub enum ModeRejection {
     /// The switch gives a point, and only entering a zoned mode takes one.
     #[error("the switch takes no point")]
     PointNotTaken,
+    /// The switch lands the unit and no ground within its search range takes its body (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-6).
+    #[error("no ground to land on")]
+    NoLandingSite,
 }
 
 /// The mode toggle at `ability_index` of `arch` and the mode it switches: the ability is a
@@ -221,6 +225,14 @@ impl SimWorld {
         }
         if let Some(rejection) = switch_rejection(entity, arch, ability_index, direction, target) {
             return Err(rejection);
+        }
+        // A landing is judged where the unit stands now; after a running channel, when it runs.
+        if entity.channeling_remaining_ticks == 0
+            && self
+                .entering_landing_site(entity, arch, ability_index, Some(direction))
+                .is_err()
+        {
+            return Err(ModeRejection::NoLandingSite);
         }
         // A switch into a zoned mode walks to its point first; the cast judges readiness there.
         Ok(entity.channeling_remaining_ticks > 0

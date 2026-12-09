@@ -323,6 +323,7 @@ const fn mode_reason(rejection: ModeRejection) -> &'static str {
         ModeRejection::StanceRefuses => "the selected units are already in that stance",
         ModeRejection::PointRequired => "that stance needs a target point",
         ModeRejection::PointNotTaken => "that stance takes no target point",
+        ModeRejection::NoLandingSite => "cannot land here",
     }
 }
 

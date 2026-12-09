@@ -28,9 +28,9 @@ use sim_types::{
     ArchetypeCapabilities, ArmorClassId, AttackCommand, AttackDashSpec, AttackVisibility,
     Attribute, AttributeBonuses, AttributeFlags, AuthoredSupply, AutoRallySpec, AutocastSpec,
     BarrierSpec, BounceSpec, BounceStep, CollisionClass, CreepGenerationSpec, DeathSpawnSpec,
-    FactionId, FootprintShape, HangarDeath, HangarSpec, HarvesterSpec, ImpactSpawn, MagazineLaunch,
-    MissileMover, MissilePhase, MissileValidation, ModeZoneSpec, MorphSpec, MoverType,
-    OffCreepDamageSpec, OverclockSpec, PhaseEnd, PlacementFlag, PlacementFlags,
+    FactionId, FootprintShape, HangarDeath, HangarSpec, HarvesterSpec, ImpactSpawn, LandingSpec,
+    MagazineLaunch, MissileMover, MissilePhase, MissileValidation, ModeZoneSpec, MorphSpec,
+    MoverType, OffCreepDamageSpec, OverclockSpec, PhaseEnd, PlacementFlag, PlacementFlags,
     ProjectileTargetLossBehavior, ResourceKind, ResourceKindSet, ShapeKind, SilhouetteClass,
     SimAngle, SimScalar, SimVec2, SpawnOrder, SplashArc, SplashCliff, SplashImpact, SplashLine,
     SplashLineAxis, SplashLineOrigin, SplashShape, StanceLocomotion, StanceOrders, StrafeSpec,
@@ -1876,6 +1876,55 @@ pub(crate) struct UnitModeSpecDef {
     /// The zone of a zoned mode (plan `2026-12-08-liberator-defender-viking-landing` D-3).
     #[serde(default)]
     zone: Option<ModeZoneDef>,
+    /// The stance's own plane and motion (plan `2026-12-08-liberator-defender-viking-landing`
+    /// D-5).
+    #[serde(default)]
+    locomotion: Option<StanceLocomotionDef>,
+    /// How a flyer lands into this stance (D-6).
+    #[serde(default)]
+    landing: Option<LandingDef>,
+    /// The stance's acquisition scan range, world units (D-2).
+    #[serde(default)]
+    scan_range_override: Option<f32>,
+}
+
+/// A mode's plane and motion as authored in RON (plan
+/// `2026-12-08-liberator-defender-viking-landing` D-5): speeds in world units per tick,
+/// accelerations per tick squared, turn rates in degrees per tick.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct StanceLocomotionDef {
+    /// The plane and terrain rule.
+    mover_type: MoverType,
+    /// Greatest speed.
+    max_speed: f32,
+    /// Speed gained per tick.
+    acceleration: f32,
+    /// Speed lost per tick while braking.
+    deceleration: f32,
+    /// Hull turn per moving tick, degrees.
+    turn_rate_deg_per_tick: f32,
+    /// Hull turn per standing tick, degrees; omitted, the moving rate.
+    #[serde(default)]
+    stationary_turn_rate_deg_per_tick: Option<f32>,
+    /// Whether the hull faces a step before taking it.
+    #[serde(default)]
+    turn_before_move: bool,
+    /// Radius against terrain; omitted, the archetype's collision radius.
+    #[serde(default)]
+    terrain_radius: Option<f32>,
+}
+
+/// A mode's landing as authored in RON (D-6): world units and channel ticks.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LandingDef {
+    /// Greatest distance to the landing site.
+    search_range: f32,
+    /// Channel tick the glide begins.
+    glide_from_ticks: f32,
+    /// Channel tick the glide reaches the site.
+    glide_until_ticks: f32,
 }
 
 /// A mode's zone as authored in RON (plan `2026-12-08-liberator-defender-viking-landing` D-3);
@@ -1895,11 +1944,13 @@ pub(crate) struct ModeZoneDef {
 }
 
 impl UnitModeSpecDef {
+    /// Resolves this mode of the archetype `definition`, whose collision radius (world units)
+    /// is `collision_radius`: the default of a locomotion's terrain radius.
     fn into_mode_spec(
         self,
         factions: &FactionCatalog,
         classes: &CollisionClassTable,
-        definition: &str,
+        (definition, collision_radius): (&str, f32),
         unit_ids: &BTreeMap<String, UnitTypeId>,
     ) -> SimResult<UnitModeSpec> {
         let collision_class = classes.resolve_authored(
@@ -1933,13 +1984,34 @@ impl UnitModeSpecDef {
             is_cloaked: self.is_cloaked,
             burrowed: self.burrowed,
             collision_class,
-            mover_type_override: self.mover_type_override,
             sight_radius_override: self.sight_radius_override.map(SimScalar::from_f32_lossy),
             ground_weapon_override: resolve(self.ground_weapon_override)?,
             air_weapon_override: resolve(self.air_weapon_override)?,
             energy_cost_per_second: SimScalar::from_f32_lossy(self.energy_cost_per_second),
             orders: self.orders,
-            locomotion: None,
+            locomotion: self.locomotion.map(|motion| {
+                let turn_rate = binary_angle(motion.turn_rate_deg_per_tick);
+                StanceLocomotion {
+                    mover_type: motion.mover_type,
+                    max_speed: SimScalar::from_f32_lossy(motion.max_speed),
+                    acceleration: SimScalar::from_f32_lossy(motion.acceleration),
+                    deceleration: SimScalar::from_f32_lossy(motion.deceleration),
+                    turn_rate,
+                    stationary_turn_rate: motion
+                        .stationary_turn_rate_deg_per_tick
+                        .map_or(turn_rate, binary_angle),
+                    turn_before_move: motion.turn_before_move,
+                    terrain_radius: SimScalar::from_f32_lossy(
+                        motion.terrain_radius.unwrap_or(collision_radius),
+                    ),
+                }
+            }),
+            landing: self.landing.map(|landing| LandingSpec {
+                search_range: SimScalar::from_f32_lossy(landing.search_range),
+                glide_from_ticks: SimScalar::from_f32_lossy(landing.glide_from_ticks),
+                glide_until_ticks: SimScalar::from_f32_lossy(landing.glide_until_ticks),
+            }),
+            scan_range_override: self.scan_range_override.map(SimScalar::from_f32_lossy),
             zone: self.zone.map(|zone| ModeZoneSpec {
                 radius: SimScalar::from_f32_lossy(zone.radius),
                 filter: zone.filter,
@@ -2914,7 +2986,14 @@ impl UnitArchetypeDef {
         };
         let modes = authored_modes
             .into_iter()
-            .map(|mode| mode.into_mode_spec(factions, classes, &self.slug, unit_ids))
+            .map(|mode| {
+                mode.into_mode_spec(
+                    factions,
+                    classes,
+                    (&self.slug, self.collision_radius),
+                    unit_ids,
+                )
+            })
             .collect::<SimResult<Vec<_>>>()?;
         let capabilities = ArchetypeCapabilities {
             overclock,
@@ -3442,7 +3521,7 @@ impl StructureArchetypeDef {
                 mode.into_mode_spec(
                     factions,
                     &CollisionClassTable::default(),
-                    &self.slug,
+                    (&self.slug, 0.0),
                     unit_ids,
                 )
             })

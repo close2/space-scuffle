@@ -1223,7 +1223,7 @@ impl SimWorld {
         .into_iter()
         .flatten()
         .map(|weapon| self.entity_weapon_range(entity, weapon, &arch.slug))
-        .fold(arch.scan_range, SimScalar::max)
+        .fold(entity.scan_range(arch), SimScalar::max)
     }
 
     /// Ranks every enemy `entity` could attack, returning the best and the current target.
@@ -1280,8 +1280,8 @@ impl SimWorld {
                 continue;
             };
             let radii = arch.collision_radius + target_arch.collision_radius;
-            let scan_range = arch
-                .scan_range
+            let scan_range = entity
+                .scan_range(arch)
                 .max(self.entity_weapon_range(entity, weapon, &arch.slug));
             if dist > scan_range + radii {
                 continue;

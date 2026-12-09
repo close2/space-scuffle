@@ -19,8 +19,9 @@
 //!   targeted cast's is.
 //! - Every refusal is a typed [`SimCoreError::CatalogInvalidValue`] naming the field.
 
-use super::{ModeZoneDef, UnitModeSpecDef};
+use super::{LandingDef, ModeZoneDef, StanceLocomotionDef, UnitModeSpecDef};
 use crate::error::{SimCoreError, SimResult};
+use sim_types::MoverType;
 use sim_types::{AbilityEffectSpec, AbilitySpec, AbilityTargetKind};
 
 /// A refusal of `field` of `definition` for `reason`.
@@ -100,6 +101,140 @@ pub(super) fn validate_mode_zones(
                 "a zoned mode is entered by a player's switch with a positive cast_range",
             ));
         }
+    }
+    Ok(())
+}
+
+/// Checks the locomotion and landing rules of D-2 for the modes `modes` of a unit archetype
+/// `definition` on the plane `plane` with collision radius `collision_radius` (world units): a
+/// locomotion puts the unit on another plane; a ground locomotion on an air archetype needs a
+/// landing, and a landing needs a ground locomotion; speeds are finite and non-negative, turn
+/// rates finite and positive, a terrain radius positive and at most the collision radius; a
+/// mode with a locomotion is not immobile and has no zone (one stance changes the plane or
+/// anchors, not both). A landing's search range is positive and its glide window ordered.
+///
+/// # Errors
+/// [`SimCoreError::CatalogInvalidValue`] naming the first field that breaks a rule.
+pub(super) fn validate_mode_locomotion(
+    definition: &str,
+    (plane, collision_radius): (MoverType, f32),
+    modes: &[UnitModeSpecDef],
+) -> SimResult<()> {
+    for mode in modes {
+        let prefix = format!("modes.{}", mode.mode_name);
+        if let Some(landing) = &mode.landing {
+            landing_values(definition, &format!("{prefix}.landing"), landing)?;
+            if !mode
+                .locomotion
+                .as_ref()
+                .is_some_and(|motion| motion.mover_type == MoverType::Ground)
+            {
+                return Err(invalid(
+                    definition,
+                    &format!("{prefix}.landing"),
+                    "a landing leads into a ground locomotion",
+                ));
+            }
+        }
+        let Some(motion) = &mode.locomotion else {
+            continue;
+        };
+        let field = format!("{prefix}.locomotion");
+        locomotion_values(definition, &field, motion, collision_radius)?;
+        if motion.mover_type == plane {
+            return Err(invalid(
+                definition,
+                &field,
+                "a stance's locomotion puts the unit on another plane",
+            ));
+        }
+        if plane == MoverType::Air
+            && motion.mover_type == MoverType::Ground
+            && mode.landing.is_none()
+        {
+            return Err(invalid(
+                definition,
+                &field,
+                "a flyer's ground stance lands: it needs a landing",
+            ));
+        }
+        if mode.is_immobile || mode.zone.is_some() {
+            return Err(invalid(
+                definition,
+                &field,
+                "a stance with a locomotion moves: it is not immobile and has no zone",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Checks a locomotion's own values at `field`.
+fn locomotion_values(
+    definition: &str,
+    field: &str,
+    motion: &StanceLocomotionDef,
+    collision_radius: f32,
+) -> SimResult<()> {
+    let check = |name: &str, value: f32, positive: bool| {
+        let ok = value.is_finite() && if positive { value > 0.0 } else { value >= 0.0 };
+        if ok {
+            Ok(())
+        } else {
+            Err(invalid(
+                definition,
+                &format!("{field}.{name}"),
+                if positive {
+                    "must be finite and positive"
+                } else {
+                    "must be finite and not negative"
+                },
+            ))
+        }
+    };
+    check("max_speed", motion.max_speed, false)?;
+    check("acceleration", motion.acceleration, false)?;
+    check("deceleration", motion.deceleration, false)?;
+    check(
+        "turn_rate_deg_per_tick",
+        motion.turn_rate_deg_per_tick,
+        true,
+    )?;
+    if let Some(rate) = motion.stationary_turn_rate_deg_per_tick {
+        check("stationary_turn_rate_deg_per_tick", rate, true)?;
+    }
+    if let Some(radius) = motion.terrain_radius {
+        check("terrain_radius", radius, true)?;
+        if radius > collision_radius {
+            return Err(invalid(
+                definition,
+                &format!("{field}.terrain_radius"),
+                "a terrain radius is at most the collision radius",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Checks a landing's own values at `field`: a positive search range and a glide window
+/// `0 <= glide_from_ticks <= glide_until_ticks`.
+fn landing_values(definition: &str, field: &str, landing: &LandingDef) -> SimResult<()> {
+    let finite = landing.search_range.is_finite()
+        && landing.glide_from_ticks.is_finite()
+        && landing.glide_until_ticks.is_finite();
+    if !finite || landing.search_range <= 0.0 {
+        return Err(invalid(
+            definition,
+            &format!("{field}.search_range"),
+            "must be finite and positive, world units",
+        ));
+    }
+    if landing.glide_from_ticks < 0.0 || landing.glide_until_ticks < landing.glide_from_ticks {
+        return Err(invalid(
+            definition,
+            &format!("{field}.glide_until_ticks"),
+            "the glide window runs forward from tick 0",
+        ));
     }
     Ok(())
 }

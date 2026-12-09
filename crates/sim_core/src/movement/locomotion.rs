@@ -898,7 +898,7 @@ impl SimWorld {
             turn_rate: motion.turn_rate.raw(),
             turn_before_move: motion.turn_before_move,
             surround_walk: arch.surround_walk,
-            scan_range: arch.scan_range,
+            scan_range: actor.scan_range(arch),
             foundation,
         })
     }
