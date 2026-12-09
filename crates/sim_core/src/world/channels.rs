@@ -91,6 +91,28 @@ pub struct SpellChannel {
     pub pending_end: Option<ChannelEnd>,
 }
 
+impl SpellChannel {
+    /// The channel a committed cast of the ability at `ability_index` starts on `target` at
+    /// `tick`: `Some` when the ability has a `channel` and the cast names a unit, which
+    /// validation guarantees for every channelled ability. `commit_cast` sets it before the
+    /// effect tree runs, so every node the tree creates sees it (plan D-0).
+    #[must_use]
+    pub fn of_cast(
+        spec: Option<ChannelSpec>,
+        ability_index: u8,
+        target: Option<EntityId>,
+        tick: u32,
+    ) -> Option<Self> {
+        spec?;
+        Some(Self {
+            ability_index,
+            target: target?,
+            started: Tick(tick),
+            pending_end: None,
+        })
+    }
+}
+
 /// One channel that ended this tick, in the order the channels ended (plan
 /// `2026-12-08-control-spells` D-1). Unhashed: a record of the tick, cleared when the next tick
 /// starts.

@@ -785,11 +785,6 @@ pub struct AbilitySpec {
 /// ends it earlier. Catalog data, not hashed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "three independent authored flags of the 5.0.14 ability (`CancelableArray`, \
-              `UninterruptibleArray`, a `TargetIsVisible` validator), each read by one break rule"
-)]
 pub struct ChannelSpec {
     /// `RangeSlop`: how far, in world units beyond the ability's `cast_range` (both measured
     /// edge to edge), the target may go before the channel ends; at least zero.

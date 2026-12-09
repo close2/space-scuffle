@@ -251,7 +251,7 @@ fn a_death_on_either_end_ends_the_channel() {
     step(&mut w);
     assert_eq!(ended(&w, caster), Some(ChannelEnd::CasterDied));
     assert!(!has(&w, target, "lift"));
-    assert!(w.effects().persistents().is_empty());
+    assert_eq!(w.effects().persistents().len(), 0);
 
     let other = spawn(&mut w, kind, 0, 20, 20);
     let victim = spawn(&mut w, kind, 0, 23, 20);
@@ -541,7 +541,7 @@ fn the_player_view_lists_the_viewers_channels() {
         (state.ability_index, state.target, state.cancelable),
         (slots.beam, target, true)
     );
-    assert!(view(&w, 1).channel_states.is_empty());
+    assert_eq!(view(&w, 1).channel_states.len(), 0);
 }
 
 /// D-2: a status node with `unit: Caster` acts on the context's caster; the target filter's

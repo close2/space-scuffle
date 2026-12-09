@@ -1377,20 +1377,23 @@ impl Canonical for UnitOrder {
             // Plan `2026-12-07-transport-unload-cadence` §6 (schema 80): Unload All At.
             Self::UnloadAt { target } => (29_u8, *target).encode(encoder),
             // Plan `2026-12-08-liberator-defender-viking-landing` §6 (schema 83).
-            Self::SwitchMode { .. } => encode_switch(self, encoder),
+            Self::SwitchMode { .. } | Self::CancelChannel => encode_late_order(self, encoder),
             // Plan `2026-12-07-transport-unload-cadence` Amendment 1, D-A6 (schema 81): Load All.
             Self::LoadAll => 30_u8.encode(encoder),
-            // Plan `2026-12-08-control-spells` §6 (schema 85): the Cancel of a spell channel, an
-            // instant command, encoded for exhaustiveness as `CancelMorph` is.
-            Self::CancelChannel => 32_u8.encode(encoder),
         }
     }
 }
 
-/// Encodes a directional mode switch (plan `2026-12-08-liberator-defender-viking-landing` §6,
-/// schema 83): the tag 31, its ability index, its direction (0 `Enter`, 1 `Leave`) and its
-/// optional point. Any other order encodes nothing here.
-fn encode_switch(order: &UnitOrder, encoder: &mut Encoder) {
+/// Encodes the orders of the latest schemas: a directional mode switch (plan
+/// `2026-12-08-liberator-defender-viking-landing` §6, schema 83), the tag 31, its ability index,
+/// its direction (0 `Enter`, 1 `Leave`) and its optional point; and the Cancel of a spell channel
+/// (plan `2026-12-08-control-spells` §6, schema 85), the tag 32 alone, an instant command encoded
+/// for exhaustiveness as `CancelMorph` is. Any other order encodes nothing here.
+fn encode_late_order(order: &UnitOrder, encoder: &mut Encoder) {
+    if matches!(order, UnitOrder::CancelChannel) {
+        32_u8.encode(encoder);
+        return;
+    }
     let UnitOrder::SwitchMode {
         ability_index,
         direction,
