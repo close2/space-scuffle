@@ -986,6 +986,25 @@ impl SimWorld {
             && (weapon.min_range <= SimScalar::ZERO || distance >= weapon.min_range + radii)
     }
 
+    /// Whether `target`, held in reach by `entity`, is a threat of the catalog's highest attack
+    /// target priority (`bounds.top_priority`) that `entity`'s primary weapon reaches: nothing
+    /// can outrank it, so [`Self::decide_acquisition`] skips the scan.
+    fn is_top_threat(
+        &self,
+        entity: &Entity,
+        arch: &UnitArchetype,
+        bounds: CatalogBounds,
+        target: &Entity,
+    ) -> bool {
+        self.catalog
+            .get(target.unit_type_id)
+            .is_ok_and(|target_arch| {
+                target_arch.attack_target_priority >= bounds.top_priority
+                    && arch.primary_weapon_reaches(target.locomotion(target_arch).mover_type)
+                    && self.threatens(target_arch, target, (arch, entity))
+            })
+    }
+
     /// Scans for a better target and returns what should change, without mutating.
     ///
     // PERFORMANCE RATIONALE:
@@ -1035,16 +1054,8 @@ impl SimWorld {
             let abandoned = entity.is_immobile && reachable_current.is_none();
             return abandoned.then_some(Acquisition::AbandonAttack);
         }
-        let top_threat = reachable_current.is_some_and(|target| {
-            self.catalog
-                .get(target.unit_type_id)
-                .is_ok_and(|target_arch| {
-                    target_arch.attack_target_priority >= bounds.top_priority
-                        && arch.primary_weapon_reaches(target.locomotion(target_arch).mover_type)
-                        && self.threatens(target_arch, target, (arch, entity))
-                })
-        });
-        if top_threat {
+        if reachable_current.is_some_and(|target| self.is_top_threat(entity, arch, bounds, target))
+        {
             return None;
         }
 
