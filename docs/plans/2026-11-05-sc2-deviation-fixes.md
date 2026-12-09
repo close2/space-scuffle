@@ -1940,6 +1940,8 @@ Nuke plus its cloak toggle reach four; any more needs the arrays widened (hashed
   Hellbat analogue the roster lacks, and the Thor's modes are a B-69 ability; both parts stay in B-68 and in the
   draft question below.
 - **R11** Drilling Claws: no Widow Mine analogue. Draft question below.
+  *Resolved (2026-12-09, Q0194 (a)):* the research row left `upgrades.ron` and the Machining Plant analogue's
+  research list (branch `drilling-claws`); the way back is (b), a Widow Mine analogue under a roster plan.
 - **Not reopened:** research costs and times (catalog time audit), Advanced Ballistics (B-311 of the Liberator plan,
   which renumbers at merge), Warp Gate Technology (a morph requirement since plan
   `2026-12-02-morphs-larva-warpin-power` WP6).
