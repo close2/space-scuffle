@@ -9281,6 +9281,27 @@ equal `main`'s), nothing was tuned, XD, C-0 and the bench were not run, and caus
 blocked (S-H88). Whether a 5.0.14-sourced rule may restate guard 1's battle-26 floor under Q0190 (a), as B-18 itself
 restated it, is the orchestrator's and owner's (the hand-back proposes Q0200, default: reverted).
 
+**`WP80` re-landed under Q0200 (a)** (branch `kprime-land`, from `liberator-build` `c678a4b1`; owner's answer
+2026-12-09, §34 item 5). The owner accepted battle 26's shortfall as the colossi's 5.0.14 keep (Q0190 (a)). The rule's
+commits were re-applied, not rebuilt: the latent flag (`3b6162fc` cherry-picked unchanged; the latent proof, both
+goldens, the Horizon and Solver pins and the sandbox constant, reproduces the base again), the hash (`30395cdf`'s
+source half, at **provisional checksum schema 84**, the next free after the transport (81), Baneling switch (82) and
+Liberator/Viking (83) schemas), and the rule with tests 1–3 of §32.7 (`0fc1224e`). One adaptation, by the rule's
+meaning: Liberator's `WP2`/`WP3` read a unit's plane through `Entity::locomotion` and its weapon through its stance,
+so `keeps_non_melee_chase` takes the held target's mover type from `target.locomotion(..)` and the weapon from
+`UnitArchetype::weapon_in_stance(.., entity.stance_weapons(arch))`, as `reaches_from_here` does. Test 3's battle-27
+checksum is the same with the rule on and off on the new tree. On it, guard 1 reproduces `WP80`'s figures exactly
+(`Horizon` 0.33446 engaged, 28.3964 strikes; `Solver` 0.35400 / 30.2086), and the guard is restated as §34 item 5
+orders: `BATTLE_26_ENGAGED_FLOOR = 0.3344`, `BATTLE_26_STRIKES_FLOOR = 28.39`; battle 33's seeds 4, 20 and
+3,203,386,110 join `KNOWN_HORIZON_TIMEOUTS`, each re-traced with `matchup_trace` (both sides still fighting at tick
+500: 2 against 1, 3 against 1, 1 against 1; last marine shots at ticks 493, 493 and 499; no stall), and seed 7, now
+decisive on tick 440 as §32.9 (i) predicted, leaves the list. Both goldens, the 14 Horizon and Solver pins, the sandbox
+constant, test 3's checksum and any pin the base adds are re-recorded once, on a base that carries schemas 81–83; XD (§32.9 (ii), 7,000,001–7,010,000 on
+the built arm only), C-0 (every row ≥ 54 projected ticks per second) and the release bench (every scenario ≥ 25)
+and the rest of §32.9's bars are re-run on that tree against its base (S-H93 carries, except the restated floor).
+`DESIGN.md` B-294: cause 2 fixed; cause 1 stays open. **Trial G (`WP76`, `WP77`) is unblocked under S-H88** once
+this lands, with B′ = this tree.
+
 ### 32.12 If the owner later accepts `D-H9` (Q0187)
 
 `D-H9` acts in the contact pass on friend pairs beside a straight wall; `D-H11′` in `decide_acquisition`. Neither
