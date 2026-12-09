@@ -26,12 +26,14 @@
 //! - A loaded mode that removes a weapon and leaves the unit unarmed has no Attack command;
 //!   every name in a loaded `StanceAbilities::Only` list is an ability of the archetype that is
 //!   not a mode switch.
+//! - A loaded `detection_radius_override` belongs to a detector archetype, lies above zero and
+//!   does not exceed its stance's sight (plan `2026-12-09-permanent-cloak-and-thor-modes` D-6).
 //! - Every refusal is a typed [`SimCoreError::CatalogInvalidValue`] naming the field.
 
 use super::{LandingDef, ModeZoneDef, StanceLocomotionDef, UnitArchetype, UnitModeSpecDef};
 use crate::error::{SimCoreError, SimResult};
 use sim_types::{AbilityEffectSpec, AbilitySpec, AbilityTargetKind};
-use sim_types::{AttackCommand, MoverType, StanceAbilities};
+use sim_types::{AttackCommand, MoverType, SimScalar, StanceAbilities, UnitModeSpec};
 
 /// A refusal of `field` of `definition` for `reason`.
 fn invalid(definition: &str, field: &str, reason: &'static str) -> SimCoreError {
@@ -60,7 +62,7 @@ pub(super) fn validate_mode_zones(
             let Some(mode) = switched_mode(ability, modes) else {
                 continue;
             };
-            if ability.cast_range > sim_types::SimScalar::ZERO && mode.zone.is_none() {
+            if ability.cast_range > SimScalar::ZERO && mode.zone.is_none() {
                 return Err(invalid(
                     definition,
                     &format!("{prefix}[{index}].cast_range"),
@@ -103,7 +105,7 @@ pub(super) fn validate_mode_zones(
                 "exactly one ToggleMode ability enters a zoned mode",
             ));
         };
-        if only.cast_range <= sim_types::SimScalar::ZERO || only.usage.automatic {
+        if only.cast_range <= SimScalar::ZERO || only.usage.automatic {
             return Err(invalid(
                 definition,
                 &field,
@@ -184,7 +186,8 @@ pub(super) fn validate_mode_locomotion(
 /// ([`UnitArchetype::stance_armed`]) offers no Attack command; each name of a
 /// `StanceAbilities::Only` list is the name of one of the archetype's abilities, and not of a
 /// `ToggleMode` switch (the mode's own leave switch is always admitted, and no other switch is
-/// usable from inside a mode).
+/// usable from inside a mode); and a stance's detection radius fits its archetype
+/// ([`stance_detection`]).
 ///
 /// # Errors
 /// [`SimCoreError::CatalogInvalidValue`] naming the first field that breaks a rule.
@@ -203,6 +206,7 @@ pub(super) fn validate_stances(archetype: &UnitArchetype) -> SimResult<()> {
                 "a disarmed stance has no Attack command",
             ));
         }
+        stance_detection(archetype, mode)?;
         let StanceAbilities::Only(names) = &mode.abilities else {
             continue;
         };
@@ -233,6 +237,31 @@ pub(super) fn validate_stances(archetype: &UnitArchetype) -> SimResult<()> {
         }
     }
     Ok(())
+}
+
+/// Checks a mode's `detection_radius_override` against its archetype (plan
+/// `2026-12-09-permanent-cloak-and-thor-modes` D-6): only a detector archetype sets one (a
+/// stance does not make a non-detector detect; no 5.0.14 unit does), and the radius is above
+/// zero and at most the stance's sight (its `sight_radius_override`, else the archetype's).
+///
+/// # Errors
+/// [`SimCoreError::CatalogInvalidValue`] naming the mode's `detection_radius_override`.
+fn stance_detection(archetype: &UnitArchetype, mode: &UnitModeSpec) -> SimResult<()> {
+    let Some(radius) = mode.detection_radius_override else {
+        return Ok(());
+    };
+    let field = || format!("modes.{}.detection_radius_override", mode.mode_name);
+    let sight = mode.sight_radius_override.unwrap_or(archetype.sight_radius);
+    let reason = if archetype.detection_radius.is_none() {
+        "a stance does not make a non-detector detect"
+    } else if radius <= SimScalar::ZERO {
+        "must be above zero"
+    } else if radius > sight {
+        "must not exceed the stance's sight radius"
+    } else {
+        return Ok(());
+    };
+    Err(invalid(&archetype.slug, &field(), reason))
 }
 
 /// Checks a locomotion's own values at `field`.
@@ -470,6 +499,7 @@ mod tests {
             burrowed: true,
             collision_class: None,
             sight_radius_override: Some(SimScalar::from_num(4)),
+            detection_radius_override: None,
             ground_weapon_override: Some(None),
             air_weapon_override: Some(None),
             zone: None,
@@ -594,6 +624,37 @@ mod tests {
             arch.modes[0].abilities = StanceAbilities::Only(vec![kept]);
             assert_eq!(stance_refusal(&arch), None, "an own ability may be kept");
         }
+        Ok(())
+    }
+
+    /// P-15 (plan `2026-12-09-permanent-cloak-and-thor-modes`): a stance's detection radius
+    /// belongs to a detector, lies above zero and stays within the stance's sight (its own when
+    /// it sets one, else the archetype's).
+    #[test]
+    fn a_stance_detection_radius_fits_its_archetype() -> TestResult {
+        let none = StanceOrders {
+            stop: false,
+            hold_position: false,
+            attack: AttackCommand::None,
+        };
+        let field = Some("modes.dug.detection_radius_override");
+        let mut arch = digger(none)?;
+        arch.modes[0].detection_radius_override = Some(SimScalar::from_num(3));
+        arch.detection_radius = None;
+        assert_eq!(stance_refusal(&arch).as_deref(), field, "not a detector");
+        arch.detection_radius = Some(SimScalar::from_num(2));
+        assert_eq!(stance_refusal(&arch), None, "within the stance's sight 4");
+        for radius in [SimScalar::ZERO, SimScalar::from_num(5)] {
+            arch.modes[0].detection_radius_override = Some(radius);
+            assert_eq!(stance_refusal(&arch).as_deref(), field, "{radius:?}");
+        }
+        arch.modes[0].sight_radius_override = None;
+        arch.sight_radius = SimScalar::from_num(6);
+        assert_eq!(
+            stance_refusal(&arch),
+            None,
+            "the archetype's sight 6 bounds it"
+        );
         Ok(())
     }
 

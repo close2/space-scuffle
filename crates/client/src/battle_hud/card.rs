@@ -2328,10 +2328,12 @@ mod tests {
     // --- Mode entries (plan `2026-11-09-client-mode-commands` D-8) ------------------------------
 
     /// A unit of `ME` whose archetype holds a mode command and is armed by default exactly when
-    /// `armed`; found by capability.
+    /// `armed`; an unarmed one is armed in one of its modes (the Lurker analogue, not an unarmed
+    /// detector's stance); found by capability.
     fn mode_unit(world: &mut SimWorld, armed: bool) -> Outcome<EntityId> {
         unit_where(world, |a| {
             crate::battle_pipeline::commands::is_armed(a) == armed
+                && (armed || a.modes.iter().any(|mode| a.stance_armed(Some(mode))))
                 && a.abilities.iter().any(|ability| {
                     crate::battle_pipeline::commands::mode_of_ability(a, ability).is_some()
                 })

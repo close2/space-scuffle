@@ -2000,6 +2000,10 @@ pub(crate) struct UnitModeSpecDef {
     mover_type_override: Option<MoverType>,
     #[serde(default)]
     sight_radius_override: Option<f32>,
+    /// The stance's detection radius in world units (plan `2026-12-09-permanent-cloak-and-thor-modes`
+    /// D-6); omitted keeps the archetype's.
+    #[serde(default)]
+    detection_radius_override: Option<f32>,
     #[serde(default)]
     ground_weapon_override: Option<Option<WeaponSpecDef>>,
     #[serde(default)]
@@ -2128,6 +2132,9 @@ impl UnitModeSpecDef {
             burrowed: self.burrowed,
             collision_class,
             sight_radius_override: self.sight_radius_override.map(SimScalar::from_f32_lossy),
+            detection_radius_override: self
+                .detection_radius_override
+                .map(SimScalar::from_f32_lossy),
             ground_weapon_override: resolve(self.ground_weapon_override)?,
             air_weapon_override: resolve(self.air_weapon_override)?,
             energy_cost_per_second: SimScalar::from_f32_lossy(self.energy_cost_per_second),

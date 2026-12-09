@@ -469,6 +469,9 @@ SuiteCatalog(
                 "sim_core/burrow_stance_tests",
                 "sim_core/burrow_attack_tests",
                 "sim_core/abduct_tests",
+                // A stance's detection radius (plan 2026-12-09-permanent-cloak-and-thor-modes D-6)
+                // is read beside its sight.
+                "sim_core/surveillance_mode_tests",
                 "sim_core/lib",
                 "client/lib",
             ],
