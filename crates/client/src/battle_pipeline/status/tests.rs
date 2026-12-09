@@ -243,6 +243,7 @@ const fn game_error_slot(error: &GameCommandError) -> usize {
             AutocastRejection::NoAutocast => 71,
         },
         GameCommandError::PassengerTooLarge { .. } => 72,
+        GameCommandError::PassengerNotAccepted { .. } => 73,
     }
 }
 
@@ -250,7 +251,7 @@ const fn game_error_slot(error: &GameCommandError) -> usize {
     clippy::too_many_lines,
     reason = "one table entry per game command refusal, in the slot order of `game_error_slot`"
 )]
-fn game_errors() -> [GameCommandError; 73] {
+fn game_errors() -> [GameCommandError; 74] {
     let node = ResourceNodeId(7);
     [
         GameCommandError::MatchOver,
@@ -361,6 +362,10 @@ fn game_errors() -> [GameCommandError; 73] {
             passenger: ID,
             size: 4,
             max: 2,
+        },
+        GameCommandError::PassengerNotAccepted {
+            carrier: ID,
+            passenger: ID,
         },
     ]
 }

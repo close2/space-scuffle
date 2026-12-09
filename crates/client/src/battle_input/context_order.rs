@@ -133,11 +133,11 @@ impl SmartPlan {
 /// |---|---|
 /// | Enemy unit `e` | `AttackTarget { e, Explicit }`; else `Follow { e, Move }` when `e` is mobile; else `Move` to the ground below it |
 /// | Friendly foundation `f` (an extractor only while no builder works at it) | `Construct { f }`; else `Move` to the ground |
-/// | Friendly completed carrier `c` | `Load { c }`; else `Follow { c, Move }`; nothing for `c` itself |
+/// | Friendly completed carrier `c` whose spec allows a smart load | `Load { c }`; else `Follow { c, Move }`; nothing for `c` itself |
 /// | Friendly completed dropoff | `ReturnCargo` (a member holding cargo); else `Move` to the ground |
 /// | Friendly completed extractor on node `n` | `Harvest { n }`; else `Move` to the ground |
 /// | Friendly unfinished extractor on node `n` that a builder worked at on the latest tick | `Harvest { n }` (the worker waits beside it and gathers when it completes); else `Move` to the ground |
-/// | Friendly mobile ground unit `u` | `LoadUnit { u }` (a carrier member); else `Follow { u, Move }`; nothing for `u` itself |
+/// | Friendly mobile ground unit `u` | `LoadUnit { u }` (a carrier member whose spec allows a smart load); else `Follow { u, Move }`; nothing for `u` itself |
 /// | Friendly mobile air unit `u` | `Follow { u, Move }`; nothing for `u` itself |
 /// | Any other friendly structure | `Move` to the ground |
 /// | Node `n` | `Harvest { n }`; else `Move` to the ground |
@@ -148,7 +148,11 @@ impl SmartPlan {
 /// the ground `Move`. A carrier's right click on one of its owner's walkers loads it (5.0.14
 /// `CAbilTransport` `AllowSmartCmd 1`, `core` AbilData:1192-1204; plan
 /// `2026-12-03-movement-work-on-solver` WP-T1, B-247), before the move ability's follow, as
-/// `MedivacTransport` comes before `move` in the Medivac's abilities (rallies plan S5). A right click never attacks one's own unit (5.0.14's attack ability has
+/// `MedivacTransport` comes before `move` in the Medivac's abilities (rallies plan S5). A
+/// carrier whose spec has `smart_load: false` takes part in no right-click load either way
+/// (5.0.14 `AllowSmartCmd 0`, `AllowPassengerSmartCmd 0` on the Command Center, `liberty`
+/// AbilData:1478-1505; plan `2026-12-07-transport-unload-cadence` Amendment 1, D-A5): a worker
+/// right-clicking its own town hall returns cargo or gathers. A right click never attacks one's own unit (5.0.14's attack ability has
 /// `SmartFilters "-;Player,Ally"`, `core` AbilData:115-119). The move ability takes the smart
 /// command on anything (`core` AbilData:533-561): on a unit it follows, on the ground it moves.
 #[must_use]
@@ -295,8 +299,13 @@ fn friendly_rows(world: &SimWorld, friend: EntityId, ground: Vec3) -> Vec<UnitOr
     [
         (entity.construction.is_some() && !(extractor && worked))
             .then_some(UnitOrder::Construct { foundation: friend }),
-        (completed && archetype.capabilities.transport.is_some())
-            .then_some(UnitOrder::Load { carrier: friend }),
+        (completed
+            && archetype
+                .capabilities
+                .transport
+                .as_ref()
+                .is_some_and(|spec| spec.smart_load))
+        .then_some(UnitOrder::Load { carrier: friend }),
         (completed && archetype.is_resource_dropoff).then_some(UnitOrder::ReturnCargo),
         (extractor && (completed || worked))
             .then(|| node_under(world, friend))
@@ -678,6 +687,36 @@ mod tests {
             plan_on(&world, &[builder], PointerTarget::Friendly(depot, POINT)),
             [(UnitOrder::Construct { foundation: depot }, vec![builder])],
             "a load cannot go to an unfinished depot"
+        );
+        Ok(())
+    }
+
+    /// Plan `2026-12-07-transport-unload-cadence` Amendment 1, C-A2 (D-A5): a worker
+    /// right-clicking its own completed town hall, a carrier without a smart load, returns its
+    /// cargo, and an unladen one does not board it either.
+    #[test]
+    fn a_worker_never_boards_its_town_hall_by_a_right_click() -> TestResult {
+        let mut world = flat_world()?;
+        let builder = worker(&mut world, 0)?;
+        let hall = structure_where(&mut world, builder, 20, |a| {
+            a.is_resource_dropoff
+                && a.capabilities
+                    .transport
+                    .as_ref()
+                    .is_some_and(|spec| !spec.smart_load)
+        })?;
+        let target = PointerTarget::Friendly(hall, POINT);
+        let unladen = plan_on(&world, &[builder], target);
+        assert!(
+            unladen
+                .iter()
+                .all(|(order, _)| !matches!(order, UnitOrder::Load { .. })),
+            "{unladen:?}"
+        );
+        load(&mut world, builder)?;
+        assert_eq!(
+            plan_on(&world, &[builder], target),
+            [(UnitOrder::ReturnCargo, vec![builder])]
         );
         Ok(())
     }

@@ -947,7 +947,7 @@ fn would_admit_cast_agrees_with_execute_ability_on_every_refusal() {
     let carrier_type = world
         .catalog
         .archetypes()
-        .find(|a| a.capabilities.transport.is_some())
+        .find(|a| a.capabilities.transport.is_some() && a.mover_type == sim_types::MoverType::Air)
         .map(|a| a.unit_type_id)
         .expect("a carrier in the catalog");
     let carrier = world

@@ -685,8 +685,13 @@
 // countdown (a `u16`) and the `UnitOrder` tag 29 (`UnloadAt`) are hashed and the schema number is hashed. Behaviour:
 // none. The trace-identity probe (the countdown and the tag unencoded, at schema 79) reproduces the previous list at
 // every checkpoint, on native release.
+// Re-recorded for checksum schema 81 (plan `2026-12-07-transport-unload-cadence` Amendment 1, A1.9, 80 -> 81): each
+// entity's boarding place (a `u64`) and unload here (an option), the world's next boarding place (a `u64`) and the
+// `UnitOrder` tag 30 (`LoadAll`) are hashed and the schema number is hashed. Behaviour: none. The trace-identity probe
+// (the amendment's whole simulation with the new state unencoded, at schema 80) reproduces the previous list at every
+// checkpoint, on native release.
 (
-    checksum_schema: 80,
+    checksum_schema: 81,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -712,25 +717,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
 checksums: [
-        0x126ba98a2ab321f7,
-        0xee2a76a6a21f8d99,
-        0x47b8db40cdfca4a3,
-        0xb9cb74f0bae48ac7,
-        0x225b63d79ab831ff,
-        0x463d87b5ebfe487b,
-        0x63e1875558df36c1,
-        0x4f9962268a805e9d,
-        0x797cc357529f982c,
-        0x356208503c07747e,
-        0x6c4de3a5d3ec10d4,
-        0x19876606eb6a2abc,
-        0x1532d4529e3acd95,
-        0x762971d9a2ed7d15,
-        0x756736004b0fa233,
-        0x08b11b604b4fbf59,
-        0x4f8fa281d779e7c8,
-        0x1da08798e66ac860,
-        0xa056039cbb20abf3,
-        0x61a8f9caee264f27,
+        0x7d01ef8fd90fca85,
+        0x7b575b9e9ea55ec3,
+        0x13534eebe04b81f9,
+        0x7b67df436335d098,
+        0xc00ee23eae78f00c,
+        0x76d10c194e1b6762,
+        0x35b3230004a7786d,
+        0x9cfef552902f44b0,
+        0x3928e0a1004955f6,
+        0x3fbcaf95a04ad11a,
+        0xb5f4caf127ba4e96,
+        0xeda4c5877ad27b9c,
+        0x45c7d8000d4249bf,
+        0xf1154f2a5d284e09,
+        0x3256fdb86f7867ad,
+        0x0c21557e90736fd9,
+        0x910ea59fb55e4e72,
+        0x49e950f6c537d8c1,
+        0x129fef79ea620fb9,
+        0xec89491ebe948b4a,
     ],
 )

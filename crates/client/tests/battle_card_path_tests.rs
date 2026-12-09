@@ -466,6 +466,7 @@ fn load_and_unload_through_right_click_and_the_card() {
         .expect("the carrier's archetype")
         .capabilities
         .transport
+        .as_ref()
         .expect("a carrier")
         .unload_period_ticks;
     click_label(&mut harness, CardLabel::Unload);
@@ -521,4 +522,152 @@ fn load_and_unload_through_right_click_and_the_card() {
     assert!(passengers
         .iter()
         .all(|id| !harness.world().entities[id].is_loaded_in_transport()));
+}
+
+/// The Command Center analogue and its worker (plan `2026-12-07-transport-unload-cadence`
+/// Amendment 1).
+const HALL: &str = "foundry_core_dome";
+const HALL_WORKER: &str = "welder_drone";
+
+/// Passengers aboard `carrier` in the world.
+fn aboard(harness: &Harness, carrier: EntityId) -> usize {
+    harness
+        .world()
+        .entities
+        .values()
+        .filter(|entity| entity.transport_carrier() == Some(carrier))
+        .count()
+}
+
+/// Plan `2026-12-07-transport-unload-cadence` Amendment 1, C-4 (C-A4): the town hall's Load entry
+/// is a direct Load All that calls in the workers beside it, and its Unload entry is a direct
+/// Unload All that sets them all down at once.
+#[test]
+fn a_town_hall_loads_and_unloads_its_workers_by_card() {
+    let mut harness = boot();
+    let hall = unit_of(&harness, slug(&harness, HALL));
+    let worker_type = slug(&harness, HALL_WORKER);
+    let hall_at = harness.simulated_position(hall);
+    for offset in [-1.0, 0.0, 1.0] {
+        let spot = harness.open_ground(hall_at + Vec2::new(offset, -4.0), 1.0);
+        harness
+            .world_mut()
+            .spawn_unit(worker_type, LOCAL_PLAYER, sim_position(spot))
+            .expect("open ground");
+    }
+    present(&mut harness);
+    let world = harness.world();
+    let spec = world
+        .catalog
+        .get(world.entities[&hall].unit_type_id)
+        .expect("the hall's archetype")
+        .capabilities
+        .transport
+        .clone()
+        .expect("the hall carries");
+    let reach = spec.load_all_radius.expect("Load All").to_f32() + 2.75 + 0.375;
+    let centre = world.entities[&hall].position;
+    let near = world
+        .entities
+        .values()
+        .filter(|unit| {
+            unit.owner == LOCAL_PLAYER
+                && unit.unit_type_id == worker_type
+                && unit.position.distance(centre).to_f32() <= reach
+        })
+        .count();
+    let expected = near.min(usize::try_from(spec.max_cargo_count).expect("small"));
+    assert!(expected >= 3, "workers beside the hall: {near}");
+
+    harness.look_at_unit(hall);
+    harness.select(hall);
+    click_label(&mut harness, CardLabel::LoadAll);
+    let orders = pending(&harness);
+    assert_eq!(orders.len(), 1, "status: {}", harness.status());
+    assert_eq!(orders[0].order, UnitOrder::LoadAll);
+    assert_eq!(orders[0].entities, [hall]);
+    run_until(&mut harness, "the workers board", |harness| {
+        aboard(harness, hall) == expected
+    });
+
+    harness.select(hall);
+    click_label(&mut harness, CardLabel::Unload);
+    let orders = pending(&harness);
+    assert_eq!(
+        orders.len(),
+        1,
+        "a direct order, no mode: {}",
+        harness.status()
+    );
+    assert_eq!(orders[0].order, UnitOrder::UnloadAll);
+    assert_eq!(
+        *harness.app.world().resource::<CommandMode>(),
+        CommandMode::Normal
+    );
+    harness.resume();
+    for _ in 0..PATIENCE {
+        harness.step(1);
+        let left = aboard(&harness, hall);
+        assert!(
+            left == expected || left == 0,
+            "everyone comes out together: {left} of {expected} left"
+        );
+        if left == 0 {
+            break;
+        }
+    }
+    harness.pause();
+    assert_eq!(aboard(&harness, hall), 0, "status: {}", harness.status());
+}
+
+/// Plan `2026-12-07-transport-unload-cadence` Amendment 1, C-4 (C-A4, B-314): a Medivac analogue
+/// unloads on itself through the card, is then ordered to move by a right click, and keeps
+/// dropping its passengers on the way.
+#[test]
+fn a_carrier_unloading_on_itself_keeps_dropping_on_the_move() {
+    let mut harness = boot();
+    let (carrier, passengers) = spawn_carrier_and_passengers(&mut harness);
+    harness.look_at_unit(carrier);
+    for passenger in passengers {
+        harness.select(passenger);
+        let on_carrier = harness.unit_on_screen(carrier);
+        harness.click(MouseButton::Right, on_carrier);
+        run_until(&mut harness, "boarding", |harness| {
+            harness.world().entities[&passenger].is_loaded_in_transport()
+        });
+    }
+    run_until(&mut harness, "the view shows both aboard", |harness| {
+        slots_used(harness, carrier) == Some(2)
+    });
+
+    harness.select(carrier);
+    click_label(&mut harness, CardLabel::Unload);
+    let on_carrier = harness.unit_on_screen(carrier);
+    harness.click(MouseButton::Left, on_carrier);
+    let orders = pending(&harness);
+    assert_eq!(orders.len(), 1, "status: {}", harness.status());
+    assert_eq!(orders[0].order, UnitOrder::UnloadAll);
+    run_until(&mut harness, "the first drop", |harness| {
+        aboard(harness, carrier) == 1
+    });
+    let first_drop_at = harness.simulated_position(carrier);
+
+    let away = harness.open_ground(first_drop_at + Vec2::new(12.0, 0.0), 3.0);
+    let on_ground = harness.ground_on_screen(away);
+    harness.click(MouseButton::Right, on_ground);
+    let orders = pending(&harness);
+    assert_eq!(orders.len(), 1, "status: {}", harness.status());
+    assert!(
+        matches!(orders[0].order, UnitOrder::Move { .. }),
+        "{:?}",
+        orders[0].order
+    );
+    run_until(&mut harness, "the second drop on the move", |harness| {
+        aboard(harness, carrier) == 0
+    });
+    let second_drop_at = harness.simulated_position(carrier);
+    assert!(
+        second_drop_at.distance(first_drop_at) > 0.5,
+        "the carrier moved between its drops: {first_drop_at} -> {second_drop_at}"
+    );
 }

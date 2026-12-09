@@ -242,8 +242,9 @@ fn shipped_masks_are_point_symmetric_about_their_centre() -> TestResult {
     Ok(())
 }
 
-/// WP6 census: exactly one shipped row has a creep generation switch, an air unit (5.0.14's
-/// Overlord, the only `GenerateCreep` holder in the melee catalog besides its transport form).
+/// WP6 census: exactly two shipped rows have a creep generation switch, both air units with the
+/// same switch (5.0.14's Overlord and its transport form, the only `GenerateCreep` holders in the
+/// melee catalog; the form since plan `2026-12-07-transport-unload-cadence` Amendment 1, A1.7).
 /// Its rule is the only one with a delay, its 2×2 birth mask has four cells, and its switch
 /// requires any of the two upgraded town halls: the structures that name a town hall's source
 /// and are not the first of their line (they have a prerequisite). A required flag is only ever
@@ -265,10 +266,15 @@ fn one_shipped_unit_generates_creep() -> TestResult {
         .archetypes()
         .filter_map(|arch| Some((arch, arch.capabilities.creep_generation.as_ref()?)))
         .collect();
-    let [(holder, generation)] = switches.as_slice() else {
-        return Err(format!("one switch expected, got {}", switches.len()).into());
+    let [(holder, generation), (form, form_generation)] = switches.as_slice() else {
+        return Err(format!("two switches expected, got {}", switches.len()).into());
     };
     assert_eq!(holder.mover_type, sim_types::MoverType::Air);
+    assert_eq!(form.mover_type, sim_types::MoverType::Air);
+    assert_eq!(
+        generation, form_generation,
+        "one switch for the Overlord and its form"
+    );
     let rule = units
         .creep_rules()
         .source_id(&generation.source)

@@ -7,8 +7,10 @@
 //! simulation cannot run:
 //! - no slot, a passenger count of zero, or a size limit of zero or above the slots;
 //! - a negative load range or a unload reach that is not positive;
-//! - an unload period of zero ticks (no 5.0.14 transport unloads with period 0, and a zero would
-//!   make the cadence vanish);
+//! - a Load All radius that is not positive (plan `2026-12-07-transport-unload-cadence`
+//!   Amendment 1, D-A4);
+//! - a passenger slug naming no archetype (refused while the row is converted, before this
+//!   module runs);
 //! - a spec on an archetype that is neither mobile nor a structure (5.0.14 has transports of
 //!   both kinds; an immobile unit has no way to unload anywhere but where it stands and no
 //!   analogue in the game).
@@ -21,7 +23,9 @@
 //!
 //! # Invariants
 //! On a loaded catalog every transport spec satisfies the module's rules, so readers may rely on
-//! `unload_period_ticks ≥ 1`, `max_unload_range > 0` and `1 ≤ max_cargo_size ≤ cargo_space`.
+//! `max_unload_range > 0`, `load_all_radius > 0` when set and `1 ≤ max_cargo_size ≤
+//! cargo_space`. An unload period of 0 is valid: 5.0.14's Command Center and Bunker set no
+//! `UnloadPeriod`, and the period-0 unload sets every passenger with ground down at once (D-A8).
 
 use super::spells::CatalogError;
 use super::{UnitArchetype, UnitCatalog};
@@ -48,9 +52,12 @@ pub enum TransportRefusal {
     /// `max_unload_range` is zero or negative.
     #[error("max_unload_range must be positive")]
     NonPositiveUnloadRange,
-    /// `unload_period_ticks` is zero.
-    #[error("unload_period_ticks must be at least 1")]
-    ZeroUnloadPeriod,
+    /// `load_all_radius` is set and zero or negative.
+    #[error("load_all_radius must be positive when set")]
+    NonPositiveLoadAllRadius,
+    /// A `passenger_types` slug names no archetype.
+    #[error("passenger_types names an unknown archetype")]
+    UnknownPassengerType,
     /// The archetype is an immobile unit, not a structure.
     #[error("only a mobile unit or a structure may carry passengers")]
     ImmobileUnit,
@@ -100,8 +107,9 @@ fn transport_refusal(archetype: &UnitArchetype, spec: &TransportSpec) -> Option<
             TransportRefusal::NonPositiveUnloadRange,
         ),
         (
-            spec.unload_period_ticks >= 1,
-            TransportRefusal::ZeroUnloadPeriod,
+            spec.load_all_radius
+                .is_none_or(|radius| radius > SimScalar::ZERO),
+            TransportRefusal::NonPositiveLoadAllRadius,
         ),
         (structure || mobile, TransportRefusal::ImmobileUnit),
     ];
@@ -139,7 +147,8 @@ mod tests {
             .unit_type_id)
     }
 
-    /// Plan P-13: each D-1 bound is refused with its typed refusal; the shipped specs load.
+    /// Plan P-13 and Amendment 1 P-A20: each D-1 and D-A4 bound is refused with its typed
+    /// refusal; the shipped specs load.
     #[test]
     fn each_bound_is_refused_with_its_typed_refusal() -> TestResult {
         type Edit = fn(&mut TransportSpec);
@@ -162,7 +171,10 @@ mod tests {
                 |s| s.max_unload_range = SimScalar::ZERO,
                 "NonPositiveUnloadRange",
             ),
-            (|s| s.unload_period_ticks = 0, "ZeroUnloadPeriod"),
+            (
+                |s| s.load_all_radius = Some(SimScalar::ZERO),
+                "NonPositiveLoadAllRadius",
+            ),
         ];
         for (edit, expected) in cases {
             let saved = units.get(id)?.clone();
@@ -184,6 +196,8 @@ mod tests {
             .as_mut()
             .ok_or("a spec")?;
         spec.load_range = SimScalar::ZERO;
+        // A zero period is legal too (5.0.14's Command Center sets no `UnloadPeriod`; D-A8).
+        spec.unload_period_ticks = 0;
         assert_eq!(refused(&units), "loaded");
         Ok(())
     }
@@ -196,13 +210,14 @@ mod tests {
             .get(carrier(&units)?)?
             .capabilities
             .transport
+            .clone()
             .ok_or("a spec")?;
         let structure = units
             .archetypes()
             .find(|a| matches!(a.shape, ShapeKind::BuildingDome { .. }))
             .ok_or("a structure")?
             .unit_type_id;
-        units.get_mut(structure)?.capabilities.transport = Some(spec);
+        units.get_mut(structure)?.capabilities.transport = Some(spec.clone());
         assert_eq!(refused(&units), "loaded");
         units.get_mut(structure)?.capabilities.transport = None;
         let walker = units
@@ -217,6 +232,66 @@ mod tests {
         arch.capabilities.transport = Some(spec);
         arch.max_speed = SimScalar::ZERO;
         assert_eq!(refused(&units), "ImmobileUnit");
+        Ok(())
+    }
+
+    /// Amendment 1 P-A20: a passenger slug that names no archetype is refused with
+    /// `UnknownPassengerType` while the row converts; a known slug resolves to its id.
+    #[test]
+    fn an_unknown_passenger_slug_is_refused() -> TestResult {
+        let row = |slug: &str| {
+            format!(
+                "(cargo_space: 5, max_cargo_count: 5, max_cargo_size: 1, load_range: 1.0, \
+                 max_unload_range: 3.0, unload_period_ticks: 0, cargo_death: false, \
+                 smart_load: false, load_all_radius: Some(8.0), passenger_types: [\"{slug}\"], \
+                 targeted_unload: false)"
+            )
+        };
+        let mut ids = std::collections::BTreeMap::new();
+        ids.insert("known".to_owned(), UnitTypeId(7));
+        let known: super::super::TransportSpecDef = ron::from_str(&row("known"))?;
+        let spec = known.into_spec("hall", &ids)?;
+        assert_eq!(&*spec.passenger_types, [UnitTypeId(7)]);
+        let unknown: super::super::TransportSpecDef = ron::from_str(&row("missing"))?;
+        match unknown.into_spec("hall", &ids) {
+            Err(SimCoreError::SpellCatalog(CatalogError::InvalidTransport {
+                definition,
+                refusal: TransportRefusal::UnknownPassengerType,
+            })) => assert_eq!(definition, "hall"),
+            other => return Err(format!("expected the unknown slug refused: {other:?}").into()),
+        }
+        Ok(())
+    }
+
+    /// Amendment 1 P-A20: a `ModifyTransport` on an archetype without a transport, or on no
+    /// archetype, is refused; on a carrier it validates.
+    #[test]
+    fn a_transport_delta_needs_a_carrier() -> TestResult {
+        let units = crate::test_support::shipped_catalogs().units;
+        let carrier = units.get(carrier(&units)?)?.slug.clone();
+        let plain = units
+            .archetypes()
+            .find(|a| a.capabilities.transport.is_none())
+            .ok_or("a non-carrier")?
+            .slug
+            .clone();
+        let effect = |target_slug: &str| sim_types::UpgradeEffect::ModifyTransport {
+            target_slug: target_slug.to_owned(),
+            cargo_space_delta: 5,
+            max_cargo_count_delta: 5,
+        };
+        assert!(units
+            .validate_transport_delta("u", &effect(&carrier))
+            .is_ok());
+        for target in [plain.as_str(), "no_such_archetype"] {
+            assert!(
+                matches!(
+                    units.validate_transport_delta("u", &effect(target)),
+                    Err(SimCoreError::CatalogInvalidValue { .. })
+                ),
+                "{target} refused"
+            );
+        }
         Ok(())
     }
 }
