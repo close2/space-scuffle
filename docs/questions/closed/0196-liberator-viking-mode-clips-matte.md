@@ -28,3 +28,7 @@ Options:
 
 (a) Keep the interim presentation (no further spend) — agreed. Wait for the owner's new media pipeline (Q0174 (b)) rather than spending more on Veo/matte workarounds now.
 
+
+## Resolution (orchestrator, 2026-12-09)
+
+Acted on: the interim presentation stays. The 8 refused clips and the passing walk stay in `~/scratch/liberator-media/`. No further Veo or matte work until the owner's media pipeline (Q0174 (b)) arrives.
