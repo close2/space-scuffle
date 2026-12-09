@@ -3175,3 +3175,127 @@ tuned: both rules were written in `PREBARS.md` before any rule arm was built.
 - **Not run:** any family row, the matrix, `--permute`, C-0, the bench and XD (`WP88`, `WP89`). At hand-back the
   scratch trees `wt`, `wt79` and `wt33` and `/home/spacescuffle/cargo-target/a33-plan` are removed; the binaries stay in
   `bin/` for `WP88`.
+
+### 10.51 Amendment 32 (`WP86`, trials P′ and V: the probe's per-arm rows, verdicts and traces; plan §36.10, §36.11, §38)
+
+Phase 1: measurement agent, 2026-12-08, branch `hz-wp86` from `a32-plan` `0bc0a81e` (crates and assets equal to
+`origin/main` `efcb0728`). Runs: the orchestrator's session, `RUN.sh` then `RUN-rest.sh`, ending "exit 0 at 2026-12-09
+13:47:03", with no `FAIL` or `DIRTY` line. Phase 2 (this verdict): a fresh agent, 2026-12-09, applying `PREREG.md`
+unchanged (sha256 `354b2b1731f4e0dc…`, equal to `PREREG.sha256`). Development seeds only. **No held-out set was played,
+traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016), and XD was not played. No arm was
+added, no rule or patch was changed after a run, and nothing was tuned.
+
+- **Scratch** `~/scratch/hz-wp86/` (never committed): `PREREG.md`; `scripts/` (`mkruleK.py` `13cb322e7196f515…`,
+  `mkruleV.py` `56100add4bb7d437…`, `mkruleJ.py` `9b501355f890f1c1…`, `mkprobe.py`, `mkdbgK.py`, `mkdbgV.py`; hashes in
+  `logs/hashes.txt`, the first three equal to §36.5 and §35.8); `bin/` (arms HB, HBn, HBK, HBV, HBKV, HBP and print
+  builds HBd, HBKd, HBVd, HBKVd); `o/<arm>/` (harness development 1–1,000, 13 families and the mirror; the matrix
+  `--all-battles --seeds 20`, 1,464 runs, on the tree's fixture; HBKV `--permute 7`); `logs/guard-<arm>.log`
+  (`horizon_guard_tests` with each arm's patches); `tr/` (traces; `tr/guardcheck.txt`).
+- **`wschecks`** (the branch's `workspace_checks`): 24 and 80 passed, none failed.
+
+**Per-arm table (harness `enemy-press`, `py/ep.py`).**
+
+| Arm | `fo_move_max` (seed) | scenes over 0.3 | give-ups | done | answers | moving pair-ticks over the bar |
+|---|---:|---:|---:|---:|---:|---:|
+| HB | 0.98887 (907) | 17 | 3,233 | 167 | 0 | 7,875 |
+| HBn | 0.36316 (874) | 4 | 3,059 | 254 | 0 | 5,124 |
+| HBK | 0.49159 (560) | 3 (560, 18 0.4756, 249 0.3563) | 3,225 | 171 | 0 | 1,361 |
+| HBV | 0.98887 (907) | 17 | 3,233 | 167 | 0 | 7,875 |
+| HBKV | 0.49159 (560) | 3 | 3,225 | 171 | 0 | 1,361 |
+
+**Rows against HB (`py/rows.py`, `py/firstmoved.py`, `py/matcmp.py`).**
+
+- **HBK:** moved families `gap` 17, `arc` 7, `cross` 1, `corner` 45, `hold-line` 6, `enemy-press` 172, `deep-queue` 3,
+  `surround-moving` 23 and `lanes` 71 scenes; `corridor`, `wedge`, `hallway`, `stutter` and the mirror are
+  byte-identical, as §36.9 predicted (S-H89 holds). `not-worse failures: ['deep-queue fo_move_max 0.0634->0.0878']`.
+  `corner` 0.1018 → 0.0730 and `lanes` 0.0770 → 0.0731, the two misses §35.8 predicted, are gone. Matrix: 7 battles
+  moved (26: 3 seeds, first 5; 27: 7, first 1; 28: 24, first 1; 29: 24, first 1; 35: 2, first 3; 38a: 4, first 1;
+  38b: 4, first 1), all inside §36.9's predicted set. Expectation misses HB 2 → 3 (new: battle 27 seed 19). Clock ends
+  185 → 187 (new: 27 seed 19, 38b seed 15; none gone).
+- **HBV:** every harness row and every matrix row is byte-identical to HB (0 moved scenes, 0 moved battles).
+- **HBKV:** harness rows byte-identical to HBK's, matrix identical to HBK's comparison (same 7 battles, same misses,
+  same clock ends).
+- **C1** (`py/c1.py`, harness; `matcmp.py`, matrix): `attack_left_band_ticks` and `hold_moved_clean_ticks` 0 on every
+  family of HB, HBn, HBK, HBV and HBKV; matrix `attack_left_band_ticks` 0, `shove_e_pair` 0 and
+  `hold_moved_clean_ticks` 432, equal to HB's on every arm.
+- **C2:** HBKV `--permute 7`: H-3 0 of 14,000 non-identical.
+
+**Guards (`horizon_guard_tests`, release, with each arm's patches).**
+
+| Arm | battle 26 engaged / strikes (floor 0.3372 / 28.70) | battle 27 floors and cap | switch caps 26/28/29 | time-out guard |
+|---|---|---|---|---|
+| HB | 0.33723 / 28.7006, pass | pass | pass | pass |
+| HBK | 0.33553 / 28.5620, **fail** | pass | pass | **fail**: 27 seed 19 |
+| HBV | 0.33723 / 28.7006, pass | pass | pass | pass |
+| HBKV | 0.33553 / 28.5620, **fail** | pass | pass | **fail**: 27 seed 19 |
+
+`Solver` prints 0.35400 (lower 0.34576) and 30.2086 (lower 29.5942) on every arm. The floor in force on this base is
+§34's (0.3372, 28.70): §34 item 5's restated floor (0.3344, 28.39) and battle 33's `KNOWN_HORIZON_TIMEOUTS` entries
+apply only once `D-H11′` re-lands, and it is not on this base. HB and HBV pass on the same base and tree, so neither
+failure comes from the base: both are `D-H14′`'s.
+
+**Traces.**
+
+- **S-H105 (premise).** HBd `enemy-press` 907: `fo_move_max` 0.98887, pair (#6, #7) closing 0.056 per tick from tick
+  384 with both corrections refused (phase 1, `tr/enemy-press907-HBd.*`). Patches applied unchanged (`logs/build-*.diff`).
+- **`enemy-press` 560 (HBK 0.49159): B-328.** Pair (#1, #2), radius sum 1.5. On 105 of the ticks on which it ends
+  overlapping deeper than it began, `D-H14′` leaves it at its tick-start distance (`FRAC 1 1.00000`, `FRAC 2 1.00000`;
+  e.g. tick 658: start 1.0141, `RA` 0.9081, `RL` 1.0141) and Sub-Pass B re-closes it (`SB` 0.9731 = `RB`). On the other
+  13 it ends at or above its want (`RL` ≥ 1.44, inside the moving tolerance). The rollback deepens no pair
+  (`guardcheck.py`: 0). This is the shape §36.12 item 4 registered.
+- **`enemy-press` 18 (HBK 0.47560; HB 0.72996): not B-328; `D-H14′`'s own guard (item 7) freezes the island.**
+  Pair (#1, #3), radius sum 1.75: #1 walks (`m1`), #3 is idle (`i1`). Example, tick 860: start 1.1438, `RA` 0.9177,
+  `RL` = `SB` = `RB` 0.9177 (overlap 0.4756, the scene's maximum). The closure joins #2 (`JOIN 1 2`). At the island's
+  fraction f = 1, #1 and #2 would both return to their tick starts, and pair (#1, #2) would return to its own tick-start
+  distance 1.1622. Sub-Pass A had opened that pair to 1.2757, so 1.1622 lies below item 7's bound
+  min(1.2757, min_d − m) and the guard freezes both (`FREEZE7 1 2`). No body of the island moves, and (#1, #3) stays as
+  Sub-Pass A left it. Of the 146 ticks on which (#1, #3) ends overlapping deeper than it began, 109 carry `FREEZE7` on
+  #1's island; they hold 9.95 of the pair's 10.59 total deepening. The other 37 ticks lie inside the moving tolerance
+  (0.64). Later stages re-close it on 21 ticks by at most 0.004 each. The guard counts a pair's return to its own
+  tick-start distance as "deepened by the rollback" whenever Sub-Pass A had opened that pair. `guardcheck.py` reports
+  0 pairs deepened by the rollback: the rule keeps its guarantee and fails its purpose.
+- **Scene 18's red test on HBK** (§36.8 test 1, `a_walker_does_not_merge_into_a_pinned_idle_friend`, tick 834,
+  1.4733 → 1.0546, the 0.42 failure): the same mechanism. Tick 834: `JOIN 1 2`, `JOIN 3 4`, `FREEZE7 1 2`,
+  `FREEZE7 3 4`. (#1, #2) would return to 1.2643 from 1.3813, and (#3, #4) to 1.6365 from 1.7382, both below their
+  bounds, so both islands freeze. (#1, #3) keeps Sub-Pass A's 1.0546, and no later stage moves it (`RL` = `SB` = `RB`).
+  The rollback does not deepen it (B-328 is not involved). The rollback freezes, and the freeze comes from item 7.
+- **`enemy-press` 249 (HBK 0.35634, under HBn's 0.36316):** pair (#3, #4), tick 630 (start 0.8019, `RA` = `RL` =
+  `RB` 0.7240) with `JOIN 3 6` and `HOLDJ 4 by 3`. Traced, 0 deepened by the rollback.
+- **`deep-queue` 412 (P′4's flag; HB 0.05857 → HBK 0.08779), traced in phase 2** (`tr/deep-queue412-{HBd,HBKd}.*`):
+  pair (#14, #15), radius sum 0.75, tick 88: start 0.7127, `RA` = `RL` = `RB` 0.6842. Pair (#4, #15) would return to
+  its tick-start 0.7121 from 0.7136, below its bound min(0.7136, min_d − m), so `FREEZE7 4 15` fires. #14 is then held
+  by the frozen #15 (`HOLDJ 14 by 15`), so (#14, #15) keeps Sub-Pass A's depth. This is the same item-7 mechanism as
+  scene 18. `guardcheck.py`: 0 deepened.
+- **P′3:** `tr/guardcheck.txt`, all 12 HBK and 12 HBKV traces (each family's first moved scene and the three
+  `enemy-press` scenes over 0.3): `deepened-by-rollback 0`. Phase 1's six single scenes (907, 484, 968, 64, `corner`
+  750, `lanes` 333 on HBKd): 0. `deep-queue` 412: 0.
+- **First moved scenes (P′4, S-H89).** Each moved family's first moved scene shows rollback activity on HBKd
+  (`tr/guardcheck.txt`: 1–4 ticks with rollback motion each). `lanes` 11 shows none at the dumps' four decimals: its
+  first difference (tick 220, body #18, 0.0001) follows the rollback of tick 211 (`JOIN 22 23` … `FREEZE6 29 slid`,
+  `FRAC 22 0.00002` and three more), whose motion is under the print resolution. It is traced to a rollback.
+- **Moved battles (P′5, S-H89), traced in phase 2.** Each battle's first moved seed on HBd and HBKd (`B310=all
+  B311P=1`, `tr/bm-{HBd,HBKd}-<battle>-<seed>.*`): the first tick whose end-of-solve positions differ carries a
+  rollback on HBKd.
+
+  | Battle, seed | first differing tick | bodies differing | rollback lines there |
+  |---|---:|---:|---|
+  | 26, 5 | 65 | 21 | `JOIN 37 46` and others |
+  | 27, 1 | 90 | 2 | `FRAC 67 0.03558`, `FRAC 77 0.03558` |
+  | 28, 1 | 93 | 43 | `JOIN 67 78` and others |
+  | 29, 1 | 112 | 30 | `JOIN 35 44` and others |
+  | 35, 3 | 301 | 3 | `FRAC 3/9/12 0.27133` |
+  | 38a, 1 | 92 | 5 | `JOIN 1 11`, `FRAC 1 0.33974` and others |
+  | 38b, 1 | 92 | 5 | the same island as 38a |
+
+- **Battle 27 seed 19 (the new expectation miss and the time-out guard's flag), HBKd, phase 2** (`tr/b-27-19/`): it
+  ends at the clock, tick 500, with 2 of 100 zerglings and 7 of 8 ultralisks; HB ends at tick 355 with 0 and 8. In
+  ticks 440–500 the zerglings release 17 shots, the ultralisks start 8 swings, and at tick 500 both zerglings are
+  engaged: units still fighting at the clock.
+- **Battle 38b seed 15 (new clock end), HBK, phase 2** (`tr/b-38b-15/`): tick 400, blue 1 of 17 (76.1 health), red 7
+  of 10. From tick 281 the one blue survivor is idle and no unit is engaged; no shot is released in the last 150
+  ticks. This is the fixture's idle caster outliving the clock, as `WP83` traced on HBP (§10.48).
+- **Verdict** (plan §38.1): S-H105 holds. **Trial P′ misses P′1** (scene 18, not B-328), **P′4** (`deep-queue`) and
+  **P′5** (battle 26's floor), so **S-H106 stops it**. P′2, P′3, C1 and C2 pass. **Trial V passes** V1–V3. C4 misses,
+  so `WP87` builds `D-H15` alone (§38.4, S-H115).
+- **Cleanup:** the scratch tree `wt/` and `/home/spacescuffle/cargo-target/hz-wp86-arms` are removed at phase 2's
+  hand-back. The binaries stay in `bin/`, and the red test file of phase 1 is kept in `tests/`.
