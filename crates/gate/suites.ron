@@ -607,6 +607,9 @@ SuiteCatalog(
                 "asset_baker/veo_cli_tests",
                 // The `matte` block of `media_style.ron` (matte v2, WP-M2).
                 "asset_baker/matte_v2_tests",
+                // The `plates` block and the `loops` of `media_style.ron`, which the plates
+                // tests copy into their bundle (plan 2026-12-09-grey-backdrop-ml-matting WP-A).
+                "asset_baker/plates_tests",
                 "asset_baker/effect_texture_tests",
                 "asset_baker/effect_veo_tests",
                 "asset_baker/mode_media_tests",
@@ -667,6 +670,9 @@ SuiteCatalog(
                 // T-1 reads today's clips of the review's hard units and their records; T-2 to
                 // T-8 read every atlas and record, and the contact sheet the dirt albedo.
                 "asset_baker/matte_v2_tests",
+                // The plates tests copy `assets/media` into their bundle and read the dirt
+                // albedo for the contact sheet.
+                "asset_baker/plates_tests",
                 "asset_baker/effect_texture_tests",
                 "asset_baker/image_client_tests",
                 "asset_baker/effect_veo_tests",
