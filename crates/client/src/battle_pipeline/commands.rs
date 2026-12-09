@@ -141,6 +141,9 @@ pub enum CastTarget {
     Point,
     /// A unit: `AbilityTargetKind::TargetEntity`.
     Unit,
+    /// No target: an `AbilityTargetKind::InstantSelf` effect tree, cast at once on each caster
+    /// (plan `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-5).
+    Instant,
 }
 
 /// Names one targeted cast of the catalog by the first archetype that declares it.
@@ -927,11 +930,26 @@ fn capable(
         UnitOrder::UnloadAll | UnitOrder::UnloadAt { .. } => {
             archetype.capabilities.transport.is_some()
         }
+        // Load All goes to every selected carrier with a Load All radius (plan
+        // `2026-12-07-transport-unload-cadence` Amendment 1, D-A6).
+        UnitOrder::LoadAll => archetype
+            .capabilities
+            .transport
+            .as_ref()
+            .is_some_and(|spec| spec.load_all_radius.is_some()),
         // A transport's pickup of a unit (5.0.14 `CAbilTransport` `AllowSmartCmd 1`; plan
         // `2026-12-03-movement-work-on-solver` WP-T1): a mobile carrier other than the unit;
         // whether the unit boards and fits is the simulation's typed answer.
+        // A carrier without a smart load (`AllowSmartCmd 0`) takes no pickup (Amendment 1,
+        // D-A5).
         UnitOrder::LoadUnit { passenger } => {
-            mobile && entity.id != *passenger && archetype.capabilities.transport.is_some()
+            mobile
+                && entity.id != *passenger
+                && archetype
+                    .capabilities
+                    .transport
+                    .as_ref()
+                    .is_some_and(|spec| spec.smart_load)
         }
         // The hangar commands go to every selected hangar unit (plan
         // `2026-12-01-death-spawns-and-hangar-commands` D-6); whether its hangar has room, a
@@ -1090,6 +1108,7 @@ pub(crate) fn order_subject<'w>(
         | UnitOrder::Load { .. }
         | UnitOrder::UnloadAll
         | UnitOrder::UnloadAt { .. }
+        | UnitOrder::LoadAll
         | UnitOrder::SetRally { .. }
         | UnitOrder::Follow { .. }
         | UnitOrder::HangarBuild
@@ -1137,10 +1156,12 @@ pub fn mode_ability_index(archetype: &UnitArchetype, mode_name: &str) -> Option<
         .and_then(|index| u8::try_from(index).ok())
 }
 
-/// What `ability` aims at, if it is a targeted cast: a `TargetPosition` or `TargetEntity`
-/// ability whose effect is `AbilityEffectSpec::Effect`, or a `TargetPosition` ability that lays a
-/// structure (`AbilityEffectSpec::PlaceStructure`, plan `2026-12-02-creep` D-10). The one rule
-/// the command card, the command modes and admission share; it reads mechanics, never a name.
+/// What `ability` aims at, if it is a cast the card offers: a `TargetPosition` or `TargetEntity`
+/// ability whose effect is `AbilityEffectSpec::Effect`, a `TargetPosition` ability that lays a
+/// structure (`AbilityEffectSpec::PlaceStructure`, plan `2026-12-02-creep` D-10) or teleports
+/// (`AbilityEffectSpec::BlinkTeleport`), or an `InstantSelf` effect tree, which aims at nothing ([`CastTarget::Instant`]; plan
+/// `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-5). The one rule the command card, the
+/// command modes and admission share; it reads mechanics, never a name.
 #[must_use]
 pub const fn cast_of_ability(ability: &AbilitySpec) -> Option<CastTarget> {
     match (&ability.target_kind, &ability.effect) {
@@ -1149,6 +1170,10 @@ pub const fn cast_of_ability(ability: &AbilitySpec) -> Option<CastTarget> {
             AbilityEffectSpec::Effect(_) | AbilityEffectSpec::PlaceStructure(_),
         ) => Some(CastTarget::Point),
         (AbilityTargetKind::TargetEntity, AbilityEffectSpec::Effect(_)) => Some(CastTarget::Unit),
+        (AbilityTargetKind::InstantSelf, AbilityEffectSpec::Effect(_)) => Some(CastTarget::Instant),
+        (AbilityTargetKind::TargetPosition, AbilityEffectSpec::BlinkTeleport { .. }) => {
+            Some(CastTarget::Point)
+        }
         _ => None,
     }
 }

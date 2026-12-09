@@ -18,3 +18,9 @@ Options:
 
 ## Answer
 
+(a) No spend (keep Idle interim presentation) — agreed. Do not spend on a single channel clip while Enclave is unplayable and glow-over-key matte issues remain.
+
+
+## Resolution (orchestrator, 2026-12-09)
+
+Acted on: no spend. Graviton Beam's caster plays its Idle clip as the interim (B-327) when plan `2026-12-08-control-spells` is built.

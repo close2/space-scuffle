@@ -126,6 +126,12 @@ pub enum UnitOrder {
         /// The point to unload at, world units.
         target: SimVec2,
     },
+    /// Load All (5.0.14 `CAbilTransport`'s `LoadAll`, the Command Center's Load SCVs button;
+    /// plan `2026-12-07-transport-unload-cadence` Amendment 1, D-A6): when it reaches the front
+    /// of a carrier's queue, the carrier calls in the owner's nearest eligible units within its
+    /// `TransportSpec::load_all_radius`, each given a `Load` toward it, up to its free room, and
+    /// the order ends at once. Admitted only for carriers with a Load All radius.
+    LoadAll,
     /// Set the rally of the selected production structures (plans `2026-11-23-production-queue`
     /// D-3 and `2026-11-25-rallies` D-3); a rally on the structure itself clears the slot's
     /// route. The command's `queue` (Shift) appends a waypoint to the slot's route.
@@ -369,12 +375,30 @@ pub enum AbilityEffectSpec {
         /// the others.
         sieged_weapon: Box<WeaponSpec>,
     },
-    /// Instant tactical teleportation to target coordinate.
+    /// Instant teleport of the caster towards a target point (5.0.14 `CEffectTeleport`: the
+    /// Stalker's Blink, the Dark Templar's Shadow Stride).
+    ///
+    /// The caster lands on the target point when it lies within `max_range` of the caster and
+    /// its body fits there. Otherwise, when `placement_range` is above 0, it lands on the point
+    /// nearest the target, within `placement_range` of the caster, where its body fits
+    /// (`PlacementAround CasterUnit`, `PlacementRange`); with no such point, or with a
+    /// `placement_range` of 0, the cast is refused before payment. Distances are world units
+    /// (plan `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-3).
     BlinkTeleport {
-        /// Maximum Euclidean teleport distance.
+        /// Greatest distance, world units, from the caster to a target point it lands on exactly
+        /// (`Range`).
         max_range: SimScalar,
         /// Cooldown ticks incurred on cast.
         cooldown_ticks: u16,
+        /// Greatest distance, world units, from the caster to the point it lands on when the
+        /// target point is out of `max_range` or does not fit it (`PlacementRange`); 0 refuses
+        /// such a cast.
+        #[serde(default)]
+        placement_range: SimScalar,
+        /// Effect key of `ability_effects.ron` run on the caster, as target unit, after it lands
+        /// (`TeleportEffect`, such as Shadow Stride's attack delay); `None` runs nothing.
+        #[serde(default)]
+        after_effect: Option<String>,
     },
     /// Tactical cloaking or subterranean burrowing.
     CloakToggle {
@@ -389,8 +413,10 @@ pub enum AbilityEffectSpec {
         mode_name: String,
     },
     /// Runs the effect tree whose root is the named entry of `assets/catalog/ability_effects.ron`
-    /// (plan `2026-11-10-spellcaster-mechanics` D-1). Only for `TargetPosition` and
-    /// `TargetEntity` abilities.
+    /// (plan `2026-11-10-spellcaster-mechanics` D-1). On a `TargetPosition` or `TargetEntity`
+    /// ability it is a targeted cast; on an `InstantSelf` ability it runs at once with the caster
+    /// as its target unit (5.0.14 `CAbilEffectInstant`, such as Lunge; plan
+    /// `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-5). Not on a `ToggleMode` ability.
     Effect(String),
     /// Lays a foundation of a structure at the target point, which then raises itself (5.0.14
     /// `CAbilBuild` with `PeonMaintained 0`: the Queen's and the Creep Tumor's Spawn Creep Tumor;
@@ -585,6 +611,11 @@ pub struct UnitModeSpec {
 
 /// Static ability specification in the unit archetype.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent authored facts of one ability (single caster, deceleration, moving \
+              cast, transient), each read by a different rule"
+)]
 pub struct AbilitySpec {
     /// Canonical display/debug name of the ability.
     pub name: String,
@@ -639,15 +670,57 @@ pub struct AbilitySpec {
     /// not hashed.
     #[serde(default)]
     pub casts_while_moving: bool,
+    /// Whether the ability is transient (`StarCraft` II 5.0.14 `Flags Transient`): casting it
+    /// leaves the unit's orders, velocity, target and Hold Position as they were. Catalog
+    /// validation allows it only on a `ToggleMode` ability whose mode keeps the default stance
+    /// (a cloak: the Ghost's and the Banshee's, `liberty` AbilData:1241-1256, :1343-1358), whose
+    /// switch then takes no channel, and whose `energy_cost` is paid on entering the mode only
+    /// (the game's `Off` command is free). Plan `2026-11-05-sc2-deviation-fixes` Amendment 31,
+    /// D-31-2. Catalog data, not hashed.
+    #[serde(default)]
+    pub transient: bool,
 }
 
 impl AbilityEffectSpec {
-    /// Whether a cast of this effect goes through the targeted cast pipeline (edge range, the
-    /// approach walk, target admission and the single caster of a group command; plan
-    /// `2026-11-10-spellcaster-mechanics` D-7): an effect tree or a placed structure.
+    /// Whether this effect is one the targeted cast pipeline runs when its ability aims at a
+    /// point or a unit: an effect tree or a placed structure. Whether a given ability is a
+    /// targeted cast is [`AbilitySpec::is_targeted_cast`], which also reads its target kind.
     #[must_use]
     pub const fn is_targeted_cast(&self) -> bool {
         matches!(self, Self::Effect(_) | Self::PlaceStructure(_))
+    }
+}
+
+impl AbilitySpec {
+    /// Whether a cast of this ability goes through the targeted cast pipeline (edge range, the
+    /// approach walk, target admission and the single caster of a group command; plan
+    /// `2026-11-10-spellcaster-mechanics` D-7): an effect tree or a placed structure aimed at a
+    /// point or a unit. An `InstantSelf` effect tree is cast at once on the caster and is not one
+    /// (plan `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-5).
+    #[must_use]
+    pub const fn is_targeted_cast(&self) -> bool {
+        self.effect.is_targeted_cast()
+            && !matches!(self.target_kind, AbilityTargetKind::InstantSelf)
+    }
+
+    /// Whether the command card offers this ability as a cast (plan
+    /// `2026-11-05-sc2-deviation-fixes` Amendment 31): a targeted cast
+    /// ([`Self::is_targeted_cast`]), an effect tree run on the caster ([`Self::is_self_effect`]),
+    /// or a teleport aimed at a point. Mode toggles and the overclock have entries of their own.
+    #[must_use]
+    pub const fn is_cast_command(&self) -> bool {
+        self.is_targeted_cast()
+            || self.is_self_effect()
+            || (matches!(self.target_kind, AbilityTargetKind::TargetPosition)
+                && matches!(self.effect, AbilityEffectSpec::BlinkTeleport { .. }))
+    }
+
+    /// Whether this ability runs its effect tree at once on its caster: an `InstantSelf` ability
+    /// with an [`AbilityEffectSpec::Effect`] (D-31-5).
+    #[must_use]
+    pub const fn is_self_effect(&self) -> bool {
+        matches!(self.target_kind, AbilityTargetKind::InstantSelf)
+            && matches!(self.effect, AbilityEffectSpec::Effect(_))
     }
 }
 

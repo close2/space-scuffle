@@ -997,6 +997,7 @@ impl UnitCatalog {
             .collect();
         for definition in definitions {
             let archetype = definition?;
+            validation::transient_abilities(&archetype)?;
             if !ids.insert(usize::from(archetype.unit_type_id.0)) {
                 return Err(SimCoreError::CatalogDuplicateId {
                     kind: "unit or structure",
@@ -1259,9 +1260,59 @@ impl UnitCatalog {
             }
             for effect in &upgrade.effects {
                 self.validate_upgrade_effect(&upgrade.slug, effect)?;
+                self.validate_transport_delta(&upgrade.slug, effect)?;
             }
         }
+        self.validate_mode_timings(upgrades)?;
         self.validate_upgraded_sight(upgrades)
+    }
+
+    /// Checks `effect` of `upgrade` if it is a [`UpgradeEffect::ModifyTransport`] (plan
+    /// `2026-12-07-transport-unload-cadence` Amendment 1, D-A9): its target names an archetype
+    /// with a transport, and the target's counts plus the deltas stay within `u32`. Any other
+    /// effect passes.
+    ///
+    /// # Errors
+    /// [`SimCoreError::CatalogInvalidValue`] naming `upgrade` and the broken field.
+    fn validate_transport_delta(&self, upgrade: &str, effect: &UpgradeEffect) -> SimResult<()> {
+        let UpgradeEffect::ModifyTransport {
+            target_slug,
+            cargo_space_delta,
+            max_cargo_count_delta,
+        } = effect
+        else {
+            return Ok(());
+        };
+        let invalid = |field: &str, reason| SimCoreError::CatalogInvalidValue {
+            definition: upgrade.to_owned(),
+            field: field.to_owned(),
+            reason,
+        };
+        let target = self.get_by_slug(target_slug).ok_or_else(|| {
+            invalid(
+                "ModifyTransport.target_slug",
+                "must reference an archetype in the unit catalog",
+            )
+        })?;
+        let spec = target.capabilities.transport.as_ref().ok_or_else(|| {
+            invalid(
+                "ModifyTransport.target_slug",
+                "must reference an archetype with a transport",
+            )
+        })?;
+        let fits = spec.cargo_space.checked_add(*cargo_space_delta).is_some()
+            && spec
+                .max_cargo_count
+                .checked_add(*max_cargo_count_delta)
+                .is_some();
+        if fits {
+            Ok(())
+        } else {
+            Err(invalid(
+                "ModifyTransport",
+                "the deltas must keep the carrier's counts within u32",
+            ))
+        }
     }
 
     /// Rejects an effect the simulation would have nothing to apply to.
@@ -1343,8 +1394,133 @@ impl UnitCatalog {
                 }
                 Ok(())
             }
+            UpgradeEffect::ModifyModeTiming {
+                target_slug,
+                mode_name,
+                ..
+            } => {
+                let target = self.get_by_slug(target_slug).ok_or_else(|| {
+                    unresolved(
+                        "ModifyModeTiming.target_slug",
+                        "must reference an archetype in the unit catalog",
+                    )
+                })?;
+                if target.get_mode(mode_name).is_none() {
+                    return Err(unresolved(
+                        "ModifyModeTiming.mode_name",
+                        "must name a mode the target archetype has",
+                    ));
+                }
+                Ok(())
+            }
             _ => Ok(()),
         }
+    }
+
+    /// Rejects mode re-timings ([`UpgradeEffect::ModifyModeTiming`]) that could take a channel's
+    /// fixed time or random maximum below 0, or its fixed time above `u16::MAX` ticks, under
+    /// any set of completed upgrades: for each target mode, every negative delta summed onto
+    /// the authored value must stay at or above 0, and every positive delta summed must stay
+    /// representable (plan `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-1). The error
+    /// names the upgrade whose delta first crosses the bound, in upgrade-id order. Run after
+    /// [`Self::validate_upgrade_effect`] has resolved every target and mode.
+    fn validate_mode_timings(&self, upgrades: &UpgradeCatalog) -> SimResult<()> {
+        // (least, greatest) fixed time and least random maximum per direction, per target mode.
+        #[derive(Clone, Copy)]
+        struct Reach {
+            ticks: [(i64, i64); 2],
+            max: [SimScalar; 2],
+        }
+        let mut reach: BTreeMap<(&str, &str), Reach> = BTreeMap::new();
+        for upgrade in upgrades.upgrades() {
+            for effect in &upgrade.effects {
+                let UpgradeEffect::ModifyModeTiming {
+                    target_slug,
+                    mode_name,
+                    cast_ticks_delta,
+                    leave_cast_ticks_delta,
+                    cast_random_delay_max_delta,
+                    leave_random_delay_max_delta,
+                } = effect
+                else {
+                    continue;
+                };
+                let Some(mode) = self
+                    .get_by_slug(target_slug)
+                    .and_then(|target| target.get_mode(mode_name))
+                else {
+                    continue;
+                };
+                let entry = reach
+                    .entry((target_slug.as_str(), mode_name.as_str()))
+                    .or_insert_with(|| Reach {
+                        ticks: [
+                            (i64::from(mode.cast_ticks), i64::from(mode.cast_ticks)),
+                            (
+                                i64::from(mode.leave_cast_ticks),
+                                i64::from(mode.leave_cast_ticks),
+                            ),
+                        ],
+                        max: [
+                            mode.cast_random_delay_max_ticks,
+                            mode.leave_random_delay_max_ticks,
+                        ],
+                    });
+                let deltas = [
+                    (*cast_ticks_delta, *cast_random_delay_max_delta),
+                    (*leave_cast_ticks_delta, *leave_random_delay_max_delta),
+                ];
+                for (direction, (ticks_delta, max_delta)) in deltas.into_iter().enumerate() {
+                    let (least, greatest) = &mut entry.ticks[direction];
+                    let delta = i64::from(ticks_delta);
+                    if delta < 0 {
+                        *least += delta;
+                    } else {
+                        *greatest += delta;
+                    }
+                    if max_delta < SimScalar::ZERO {
+                        entry.max[direction] = entry.max[direction].saturating_add(max_delta);
+                    }
+                }
+                let invalid = |field: &str, reason| SimCoreError::CatalogInvalidValue {
+                    definition: upgrade.slug.clone(),
+                    field: field.to_owned(),
+                    reason,
+                };
+                let fields = [
+                    (
+                        "ModifyModeTiming.cast_ticks_delta",
+                        "ModifyModeTiming.cast_random_delay_max_delta",
+                    ),
+                    (
+                        "ModifyModeTiming.leave_cast_ticks_delta",
+                        "ModifyModeTiming.leave_random_delay_max_delta",
+                    ),
+                ];
+                for (direction, (ticks_field, max_field)) in fields.into_iter().enumerate() {
+                    let (least, greatest) = entry.ticks[direction];
+                    if least < 0 {
+                        return Err(invalid(
+                            ticks_field,
+                            "must not take the mode's channel below 0 ticks",
+                        ));
+                    }
+                    if greatest > i64::from(u16::MAX) {
+                        return Err(invalid(
+                            ticks_field,
+                            "must keep the mode's channel within u16::MAX ticks",
+                        ));
+                    }
+                    if entry.max[direction] < SimScalar::ZERO {
+                        return Err(invalid(
+                            max_field,
+                            "must not take the mode's random maximum below 0 ticks",
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Checks that every weapon hit effect of `upgrades` ([`UpgradeEffect::WeaponHitEffect`])
@@ -1480,6 +1656,12 @@ enum AttributeFlagsDef {
 }
 
 impl AttributeFlagsDef {
+    /// No attribute: the default of an omitted mask (plan `2026-12-07-autocast-toggle`
+    /// Amendment 1, D-A1, `acquire_excludes`).
+    pub(super) const fn none() -> Self {
+        Self::Bits { bits: 0 }
+    }
+
     /// The authored bits as written, before any unknown bit is dropped, so validation can refuse
     /// a bit no attribute has.
     pub(super) const fn bits(&self) -> u16 {
@@ -1566,9 +1748,9 @@ struct AttackDashSpecDef {
 
 /// An authored transport ability (`StarCraft` II 5.0.14 `CAbilTransport`; plan
 /// `2026-12-07-transport-unload-cadence` D-1); see [`TransportSpec`]. Distances in world units.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct TransportSpecDef {
+pub(crate) struct TransportSpecDef {
     /// Slots for passengers (`TotalCargoSpace`).
     cargo_space: u32,
     /// Most passengers aboard at once (`MaxCargoCount`).
@@ -1579,22 +1761,58 @@ struct TransportSpecDef {
     load_range: f32,
     /// Reach of an unload (`MaxUnloadRange`), world units.
     max_unload_range: f32,
-    /// Ticks between two passengers set down (`UnloadPeriod`).
+    /// Ticks between two passengers set down (`UnloadPeriod`); 0 sets all down at once.
     unload_period_ticks: u16,
+    /// Whether passengers die with the carrier (`CargoDeath`).
+    cargo_death: bool,
+    /// Whether a right click boards (`AllowSmartCmd`, `AllowPassengerSmartCmd`).
+    smart_load: bool,
+    /// Load All's search radius (`SearchRadius`), world units; `None` without Load All.
+    load_all_radius: Option<f32>,
+    /// Slugs of the only archetypes that may board; empty means any.
+    passenger_types: Vec<String>,
+    /// Whether the card's unload is the targeted Unload All At.
+    targeted_unload: bool,
 }
 
 impl TransportSpecDef {
     /// The spec with its distances converted to fixed point, as the loader converts other
-    /// authored distances.
-    fn into_spec(self) -> TransportSpec {
-        TransportSpec {
+    /// authored distances, and its passenger slugs resolved against `unit_ids` (plan
+    /// `2026-12-07-transport-unload-cadence` Amendment 1, D-A4).
+    ///
+    /// # Errors
+    /// [`CatalogError::InvalidTransport`] with [`TransportRefusal::UnknownPassengerType`] when a
+    /// passenger slug names no archetype of `unit_ids`.
+    fn into_spec(
+        self,
+        definition: &str,
+        unit_ids: &BTreeMap<String, UnitTypeId>,
+    ) -> SimResult<TransportSpec> {
+        let passenger_types = self
+            .passenger_types
+            .iter()
+            .map(|slug| {
+                unit_ids.get(slug).copied().ok_or_else(|| {
+                    SimCoreError::from(CatalogError::InvalidTransport {
+                        definition: definition.to_owned(),
+                        refusal: TransportRefusal::UnknownPassengerType,
+                    })
+                })
+            })
+            .collect::<SimResult<Arc<[_]>>>()?;
+        Ok(TransportSpec {
             cargo_space: self.cargo_space,
             max_cargo_count: self.max_cargo_count,
             max_cargo_size: self.max_cargo_size,
             load_range: SimScalar::from_f32_lossy(self.load_range),
             max_unload_range: SimScalar::from_f32_lossy(self.max_unload_range),
             unload_period_ticks: self.unload_period_ticks,
-        }
+            cargo_death: self.cargo_death,
+            smart_load: self.smart_load,
+            load_all_radius: self.load_all_radius.map(SimScalar::from_f32_lossy),
+            passenger_types,
+            targeted_unload: self.targeted_unload,
+        })
     }
 }
 
@@ -1945,6 +2163,11 @@ struct WeaponSpecDef {
     name: String,
     visual_kind: WeaponVisualKind,
     target_flags: AttributeFlagsDef,
+    /// Attributes the weapon strikes when ordered but never acquires by itself (5.0.14
+    /// `AcquireFilters` exclusions beyond `TargetFilters`); omitted, none. A subset of
+    /// `target_flags`, validated (plan `2026-12-07-autocast-toggle` A1, D-A1).
+    #[serde(default = "AttributeFlagsDef::none")]
+    pub(crate) acquire_excludes: AttributeFlagsDef,
     min_range: f32,
     max_range: f32,
     /// Engaged arc, a half angle in degrees: `Arc` ÷ 2 + `ArcSlop` of the `StarCraft` II weapon;
@@ -2615,6 +2838,7 @@ impl UnitArchetypeDef {
             name: w.name,
             visual_kind: w.visual_kind,
             target_flags: w.target_flags.into_flags(),
+            acquire_excludes: w.acquire_excludes.into_flags(),
             min_range: SimScalar::from_f32_lossy(w.min_range),
             max_range: SimScalar::from_f32_lossy(w.max_range),
             firing_arc: Self::firing_half_angle(w.firing_arc_deg),
@@ -2769,7 +2993,10 @@ impl UnitArchetypeDef {
             is_gas_extractor: false,
             hides_harvesters: false,
             can_construct: authored.can_construct,
-            transport: authored.transport.map(TransportSpecDef::into_spec),
+            transport: authored
+                .transport
+                .map(|spec| spec.into_spec(&self.slug, unit_ids))
+                .transpose()?,
             abilities: abilities.clone(),
             modes: modes.clone(),
             hangar,
@@ -3164,6 +3391,11 @@ struct StructureArchetypeDef {
     /// omitted, it spawns no larva.
     #[serde(default)]
     pub(crate) larva: Option<larva::LarvaSpecDef>,
+    /// The structure's transport ability (plan `2026-12-07-transport-unload-cadence`
+    /// Amendment 1, D-A4: the Command Center's `CommandCenterTransport`); omitted, it carries
+    /// nobody.
+    #[serde(default)]
+    pub(crate) transport: Option<TransportSpecDef>,
     /// Whether this structure is featured in the Visual Lab hero showcase.
     #[serde(default)]
     pub showcase_hero: bool,
@@ -3240,7 +3472,11 @@ impl StructureArchetypeDef {
             is_gas_extractor: self.is_gas_extractor,
             hides_harvesters: self.hides_harvesters,
             can_construct: false,
-            transport: None,
+            transport: self
+                .transport
+                .as_ref()
+                .map(|spec| spec.clone().into_spec(&self.slug, unit_ids))
+                .transpose()?,
             abilities: self.abilities.clone(),
             modes: modes.to_vec(),
             hangar: None,

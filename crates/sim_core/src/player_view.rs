@@ -236,11 +236,15 @@ impl SimWorld {
         }
         self.record_order_paths(entity, out);
         if let Ok(arch) = self.catalog.get(entity.unit_type_id) {
-            if let Some(spec) = arch.capabilities.transport {
+            // The effective spec, with the owner's upgrades' slots (plan
+            // `2026-12-07-transport-unload-cadence` Amendment 1, D-A9).
+            if let Some(spec) = self.transport_spec(entity.id) {
                 out.carriers.push(CarrierView {
                     entity: entity.id,
                     slots_used: self.carrier_slots_used(entity.id),
                     capacity: spec.cargo_space,
+                    unloading: entity.unload_here.is_some()
+                        || matches!(entity.order_queue.front(), Some(UnitOrder::UnloadAt { .. })),
                 });
             }
             if let (Some(state), Some(spec)) = (entity.hangar(), arch.capabilities.hangar) {
@@ -374,8 +378,10 @@ impl SimWorld {
 
     /// Whether `viewer` has the research the ability behind an autocast `source` of `arch`
     /// needs (plan `2026-12-07-autocast-toggle` D-7, D-8): the attack dash's unlock (5.0.14
-    /// Charge's `UseCharge`), or every upgrade the named morph requires (`UseWarpGate`). The
-    /// switch itself is never locked; the card locks its entry by this.
+    /// Charge's `UseCharge`), or every upgrade the named morph requires (`UseWarpGate`); the
+    /// lifted acquisition exclusions need none (5.0.14 `VolatileBurstBuilding` has no
+    /// requirement; plan Amendment 1, D-A5). The switch itself is never locked; the card locks
+    /// its entry by this.
     fn autocast_researched(
         &self,
         arch: &crate::UnitArchetype,
@@ -386,6 +392,7 @@ impl SimWorld {
             AutocastSource::AttackDash => {
                 self.is_ability_unlocked(arch, viewer, ATTACK_DASH_ABILITY_SLUG)
             }
+            AutocastSource::AcquireExcluded => true,
             AutocastSource::Morph(_) => {
                 let researched =
                     &Self::upgrades_of(&self.player_upgrades, viewer).completed_upgrade_slugs;
@@ -479,14 +486,15 @@ impl SimWorld {
         }
     }
 
-    /// Adds the readiness of each targeted ability of `entity` (an effect tree or a placed
-    /// structure) to `out.cast_states`, in ability order (plan `2026-11-10-spellcaster-mechanics`
+    /// Adds the readiness of each cast ability of `entity` (`AbilitySpec::is_cast_command`: a
+    /// targeted effect tree or placed structure, an effect tree on the caster, a teleport) to
+    /// `out.cast_states`, in ability order (plan `2026-11-10-spellcaster-mechanics`
     /// D-10). The cooldown is the one `would_accept_cast_order` reads, and the energy test is
     /// its comparison. An ability whose charges are spent, or whose mode the unit is neither in
     /// nor switching to, is `unavailable` (plan `2026-12-02-creep` D-10).
     fn record_cast_states(entity: &Entity, arch: &crate::UnitArchetype, out: &mut PlayerView) {
         for (ability, index) in arch.abilities.iter().zip(0_u8..) {
-            if !ability.effect.is_targeted_cast() {
+            if !ability.is_cast_command() {
                 continue;
             }
             let slot = usize::from(index);

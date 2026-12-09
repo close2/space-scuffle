@@ -88,6 +88,7 @@ fn fixture() -> Result<Fixture, Box<dyn Error>> {
         .get(carrier_type)?
         .capabilities
         .transport
+        .as_ref()
         .map_or(0, |spec| spec.cargo_space);
     let carrier = world.spawn_unit(carrier_type, ME, at(24, 24))?;
     let soldier = soldier_kind(&world, MoverType::Ground)?;
@@ -528,6 +529,11 @@ fn a_ground_carrier_walks_to_its_passenger() -> TestResult {
         load_range: SimScalar::ONE,
         max_unload_range: SimScalar::from_num(3),
         unload_period_ticks: 18,
+        cargo_death: true,
+        smart_load: true,
+        load_all_radius: None,
+        passenger_types: std::sync::Arc::from([]),
+        targeted_unload: true,
     });
     let carrier = f.world.spawn_unit(walker, ME, at(30, 30))?;
     let soldier = f.world.spawn_unit(f.soldier, ME, at(12, 30))?;

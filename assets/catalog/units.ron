@@ -1021,6 +1021,36 @@
                 is_resource_dropoff: false,
             ),
             // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks.
+            // A transient cloak (plan 2026-11-05-sc2-deviation-fixes Amendment 31, R2, D-31-2):
+            // the toggle GhostCloak (liberty AbilData:1241-1256) costs 25 energy on, nothing off, and its behaviour
+            // GhostCloak (liberty BehaviorData:687-697) cloaks the unit and lowers its energy regeneration by 1.4765 per
+            // Normal s (0.082684 per tick, 2.0671 per 25 ticks) until it is turned off or the energy
+            // runs out. The mode keeps the default stance. Locked until researched.
+            modes: [
+                (
+                    mode_name: "cloaked",
+                    // Transient: no channel either way (CAbilBehavior, no morph).
+                    cast_ticks: 0,
+                    leave_cast_ticks: 0,
+                    cast_random_delay_max_ticks: 0.0,
+                    leave_random_delay_max_ticks: 0.0,
+                    is_cloaked: true,
+                    energy_cost_per_second: 2.0671,
+                    orders: (stop: true, hold_position: true, attack: Attack),
+                ),
+            ],
+            abilities: [
+                (
+                    name: "Cloak",
+                    target_kind: ToggleMode,
+                    energy_cost: 25.0,
+                    cooldown_ticks: 0,
+                    cast_range: 0.0,
+                    effect: SwitchMode(mode_name: "cloaked"),
+                    leave_name: Some("Decloak"),
+                    transient: true,
+                ),
+            ],
             effects: (
                 weapons: [(weapon: Primary, travel: Some("sniper_tracer"), impact: Some("bullet_hit"))],
             ),
@@ -1437,6 +1467,14 @@
                     load_range: 1.0,
                     max_unload_range: 3.0,
                     unload_period_ticks: 18,
+                    // `CargoDeath 1`, `AllowSmartCmd 1`, no `SearchRadius`, no load validator, the
+                    // card's targeted Unload All At (`core` AbilData:1192–1212; plan
+                    // `2026-12-07-transport-unload-cadence` A1.2 S8, S13, D-A4).
+                    cargo_death: true,
+                    smart_load: true,
+                    load_all_radius: None,
+                    passenger_types: [],
+                    targeted_unload: true,
                 )),
             ),
             veo_prompts: {
@@ -1667,6 +1705,36 @@
                 is_resource_dropoff: false,
             ),
             // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks.
+            // A transient cloak (plan 2026-11-05-sc2-deviation-fixes Amendment 31, R3, D-31-2):
+            // the toggle BansheeCloak (liberty AbilData:1343-1358) costs 25 energy on, nothing off, and its behaviour
+            // BansheeCloak (liberty BehaviorData:698-708) cloaks the unit and lowers its energy regeneration by 1.4765 per
+            // Normal s (0.082684 per tick, 2.0671 per 25 ticks) until it is turned off or the energy
+            // runs out. The mode keeps the default stance. Locked until researched.
+            modes: [
+                (
+                    mode_name: "cloaked",
+                    // Transient: no channel either way (CAbilBehavior, no morph).
+                    cast_ticks: 0,
+                    leave_cast_ticks: 0,
+                    cast_random_delay_max_ticks: 0.0,
+                    leave_random_delay_max_ticks: 0.0,
+                    is_cloaked: true,
+                    energy_cost_per_second: 2.0671,
+                    orders: (stop: true, hold_position: true, attack: Attack),
+                ),
+            ],
+            abilities: [
+                (
+                    name: "Cloak",
+                    target_kind: ToggleMode,
+                    energy_cost: 25.0,
+                    cooldown_ticks: 0,
+                    cast_range: 0.0,
+                    effect: SwitchMode(mode_name: "cloaked"),
+                    leave_name: Some("Decloak"),
+                    transient: true,
+                ),
+            ],
             effects: (
                 weapons: [(weapon: Primary, travel: Some("rocket_trail"), impact: Some("rocket_hit"))],
             ),
@@ -1932,6 +2000,22 @@
                 harvester: None,
                 is_resource_dropoff: false,
             ),
+            abilities: [
+                (
+                    // Blink (liberty AbilData:3050-3063): order range 500, so any point (cast range 0
+                    // asks none), cooldown 10 Normal s = 178.57, 179 ticks; its CEffectTeleport
+                    // (liberty EffectData:2347-2356) lands within Range 8 or, placed around the
+                    // caster, within PlacementRange 8; Fungal Growth refuses it (suppress_blink).
+                    // Unlocked by Phase Blink (BlinkTech; plan 2026-11-05-sc2-deviation-fixes
+                    // Amendment 31, R4, D-31-3). TestCliff is not modelled (B-315).
+                    name: "Blink",
+                    target_kind: TargetPosition,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 179,
+                    cast_range: 0.0,
+                    effect: BlinkTeleport(max_range: 8.0, cooldown_ticks: 179, placement_range: 8.0),
+                ),
+            ],
             // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks.
             effects: (
                 weapons: [
@@ -2303,6 +2387,27 @@
                 harvester: None,
                 is_resource_dropoff: false,
             ),
+            abilities: [
+                (
+                    // Shadow Stride: DarkTemplarBlink (voidmulti AbilData:1301-1315): order range 500,
+                    // cooldown 20 Normal s = 357.14, 357 ticks; its teleport (voidmulti
+                    // EffectData:1474-1485) has Blink's range and placement 8 and then runs
+                    // DarkTemplarBlinkAB (:231-235), the attack delay. Unlocked by Shadow Stride
+                    // (DarkTemplarBlinkUpgrade; plan 2026-11-05-sc2-deviation-fixes Amendment 31, R5,
+                    // D-31-3). TestCliff is not modelled (B-315).
+                    name: "Shadow Stride",
+                    target_kind: TargetPosition,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 357,
+                    cast_range: 0.0,
+                    effect: BlinkTeleport(
+                        max_range: 8.0,
+                        cooldown_ticks: 357,
+                        placement_range: 8.0,
+                        after_effect: Some("shadow_stride_attack_delay"),
+                    ),
+                ),
+            ],
             // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks.
             effects: (
                 weapons: [(weapon: Primary, impact: Some("psi_slash"))],
@@ -2647,6 +2752,14 @@
                     load_range: 5.0,
                     max_unload_range: 3.0,
                     unload_period_ticks: 18,
+                    // `CargoDeath 1`, `AllowSmartCmd 1`, no `SearchRadius`, no load validator, the
+                    // card's targeted Unload All At (`core` AbilData:1192–1212; plan
+                    // `2026-12-07-transport-unload-cadence` A1.2 S8, S13, D-A4).
+                    cargo_death: true,
+                    smart_load: true,
+                    load_all_radius: None,
+                    passenger_types: [],
+                    targeted_unload: true,
                 )),
             ),
             veo_prompts: {
@@ -3360,6 +3473,10 @@
                 // an area at the caster with no delivery; its splash is its whole picture.
                 visual_kind: None,
                 target_flags: (bits: 255),
+                // B-306 (plan 2026-12-07-autocast-toggle A1, D-A1): VolatileBurst's AcquireFilters
+                // exclude Structure (liberty WeaponData:474) while its TargetFilters admit it (:466):
+                // structures are struck when ordered, never acquired while Building Attack is off.
+                acquire_excludes: (bits: 64),
                 min_range: 0.0,
                 max_range: 0.25,
                 firing_arc_deg: 11.25,
@@ -3411,6 +3528,16 @@
             capabilities: (
                 overclock: None,
                 harvester: None,
+                // 5.0.14 VolatileBurstBuilding: CAbilBehavior Flags Toggle (libertymulti
+                // AbilData:269-284), off at creation (no BehaviorArray applies it, voidmulti
+                // UnitData:2191); on, the behaviour swaps in the weapon without the Structure
+                // exclusion (libertymulti BehaviorData:22-29); plan 2026-12-07-autocast-toggle A1.
+                autocasts: [(
+                    source: AcquireExcluded,
+                    name: "Building Attack",
+                    on_at_creation: false,
+                    toggle: Some((enable: "Enable Building Attack", disable: "Disable Building Attack")),
+                )],
                 is_resource_dropoff: false,
             ),
             // Presentation (plan 2026-11-09-effect-visualization §5.3): the detonation's acid splash
@@ -3626,6 +3753,21 @@
                     heal_on_finish: true,
                 )],
             ),
+            abilities: [
+                (
+                    // Lunge: HydraliskFrenzy, a Transient CAbilEffectInstant without cost but its
+                    // cooldown, 14 Normal s = 250 ticks (voidmulti AbilData:560-568), unlocked by
+                    // Nanomuscular Swell (UseFrenzy). Its effect applies the lunge status to the
+                    // caster (HydraliskFrenzyApplyBehavior, voidmulti EffectData:2484-2488; plan
+                    // 2026-11-05-sc2-deviation-fixes Amendment 31, R6).
+                    name: "Lunge",
+                    target_kind: InstantSelf,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 250,
+                    cast_range: 0.0,
+                    effect: Effect("lunge"),
+                ),
+            ],
             // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks.
             effects: (
                 weapons: [
@@ -4739,6 +4881,19 @@
                     source: "make_creep_2x2_overlord",
                     requires_any_structure: ["canopy_grove_dome", "primal_world_tree_dome"],
                 )),
+                // MorphToTransportOverlord (voidmulti AbilData:1192-1218; plan
+                // 2026-12-07-transport-unload-cadence A1.7, S18): each balloon morphs on its own into the
+                // transport form for the target's totals less this row's (25/25), via its cocoon, for the
+                // Stats delay of 21 Normal s = 375 ticks exactly, HaveLair (a Hive analogue meets it
+                // through its forward morphs); the cocoon may move and stop (AbilClassEnableArray
+                // CAbilMove, CAbilStop). Refund and cancel as the Brood Lord's CAbilMorph (defaults).
+                morphs: [(
+                    into: "amber_ferry_dome",
+                    via: Some("amber_ferry_cocoon"),
+                    ticks: 375.0,
+                    requires_structures: ["canopy_grove_dome"],
+                    mobile_while_morphing: true,
+                )],
             ),
             veo_prompts: {
                 Idle: "Amber Spore Balloon: one huge round seed-pod creature, an opaque leathery amber-orange gas sac with dark brown ribbing, a small brown chitin head plate at its front, a fringe of short root-like tendrils below, seen from above at a three-quarter angle looking down on its top, whole and centred.",
@@ -5085,6 +5240,144 @@
             build_time_ticks: 0,
             // ZergGroundArmors raises it (plan D-7: the Zergling's and the Baneling's ground carapace).
             armor_class: Some("swarm_ground_carapace"),
+            weapon: None,
+            capabilities: (
+                overclock: None,
+                harvester: None,
+                is_resource_dropoff: false,
+            ),
+        ),
+        // OverlordTransport: liberty UnitData:906-972, voidmulti UnitData:2767-2777 (plan
+        // 2026-12-07-transport-unload-cadence A1.7, S17, S19; B-309). The balloon's transport form, reached only
+        // by its morph (MorphToTransportOverlord); the balloon's row with S19's differences. No media, as every
+        // Swarm-only row (no Swarm start is playable, Q-C).
+        (
+            slug: "amber_ferry_dome",
+            unit_type_id: 55,
+            faction: "sylvan_swarm",
+            display_name: "Amber Ferry Balloon",
+            lore: "A swollen spore balloon whose ventral sacs carry a brood of ground creatures over cliffs and water.",
+            sc2_analogue: "Overlord Transport (Overlord with Ventral Sacs)",
+            showcase_hero: false,
+            showcase_order: None,
+            shape: UnitSphere,
+            silhouette: CasterHalo,
+            mover_type: Air,
+            attributes: (bits: 6),
+            // LifeMax 200 (liberty UnitData:906-972), as the balloon.
+            max_hp: 200.0,
+            max_shields: 0.0,
+            max_energy: 0.0,
+            start_energy: 0.0,
+            life_armor: 0.0,
+            shield_armor: 0.0,
+            hp_regen_per_tick: 0.01531,
+            shield_regen_per_tick: 0.00,
+            energy_regen_per_tick: 0.000,
+            // Speed 0.914 x 0.056 and Deceleration 1.625 x 0.003136 (voidmulti UnitData:2767-2777); the
+            // balloon's acceleration and turning.
+            max_speed: 0.05118,
+            acceleration: 0.003332,
+            deceleration: 0.005096,
+            turn_rate_deg_per_tick: 55.99,
+            // Radius 1, SeparationRadius 0.75 (liberty UnitData:906-972).
+            collision_radius: 1.0,
+            separation_radius: 0.75,
+            // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
+            push_priority: 10,
+            sight_radius: 11.0,
+            scan_range: 11.0,
+            attack_target_priority: 20,
+            primary_weapon: Either,
+            acquire_tie_break: Closest,
+            // The balloon's totals plus the morph's 25/25 (voidmulti AbilData:1192-1218).
+            mineral_cost: 125,
+            gas_cost: 25,
+            supply_cost: 0,
+            supply_provided: 8,
+            // Never built: it exists only by a morph.
+            build_time_ticks: 0,
+            armor_class: Some("swarm_flyer_carapace"),
+            weapon: None,
+            capabilities: (
+                overclock: None,
+                harvester: None,
+                is_resource_dropoff: false,
+                // 5.0.14 `OverlordTransport` (liberty AbilData:2922-2943; voidmulti :822-826): 8/8/8,
+                // `UnloadPeriod` 1 Normal s = 18 ticks, `CargoDeath 1`, load `Range` 1 and `MaxUnloadRange` 3
+                // (`core` AbilData:1200-1201), `AllowSmartCmd 1`, the card's targeted Unload All At.
+                transport: Some((
+                    cargo_space: 8,
+                    max_cargo_count: 8,
+                    max_cargo_size: 8,
+                    load_range: 1.0,
+                    max_unload_range: 3.0,
+                    unload_period_ticks: 18,
+                    cargo_death: true,
+                    smart_load: true,
+                    load_all_radius: None,
+                    passenger_types: [],
+                    targeted_unload: true,
+                )),
+                // GenerateCreep on its card too (liberty UnitData:906-972), as the balloon's.
+                creep_generation: Some((
+                    source: "make_creep_2x2_overlord",
+                    requires_any_structure: ["canopy_grove_dome", "primal_world_tree_dome"],
+                )),
+            ),
+        ),
+        // TransportOverlordCocoon: liberty UnitData:1695-1742 (plan 2026-12-07-transport-unload-cadence A1.7, S19).
+        // As the cocoons above: it exists only by a morph, costs nothing, authors no supply, carries no weapon
+        // and no transport, and has no media.
+        (
+            slug: "amber_ferry_cocoon",
+            unit_type_id: 56,
+            faction: "sylvan_swarm",
+            display_name: "Amber Ferry Balloon Cocoon",
+            lore: "A sagging amber husk in which a spore balloon grows the ventral sacs of a ferry.",
+            sc2_analogue: "Transport Overlord Cocoon (Overlord-to-Transport Morph)",
+            showcase_hero: false,
+            showcase_order: None,
+            shape: UnitSphere,
+            silhouette: HeavyHex,
+            mover_type: Air,
+            // Biological (liberty UnitData:1704).
+            attributes: (bits: 4),
+            // LifeMax 200, LifeArmor 2 (liberty UnitData:1706-1707).
+            max_hp: 200.0,
+            max_shields: 0.0,
+            max_energy: 0.0,
+            start_energy: 0.0,
+            life_armor: 2.0,
+            shield_armor: 0.0,
+            hp_regen_per_tick: 0.01531,
+            shield_regen_per_tick: 0.00,
+            energy_regen_per_tick: 0.000,
+            // Speed 1.875 x 0.056 (liberty UnitData:1711): it may move and stop while it morphs. No
+            // Acceleration authored: instant, as the game's 1000. TurningRate 719.4726 x 0.056 (:1713).
+            max_speed: 0.105,
+            acceleration: 3.136,
+            deceleration: 3.136,
+            turn_rate_deg_per_tick: 40.29,
+            // Radius and SeparationRadius 0.625 (liberty UnitData:1734-1735).
+            collision_radius: 0.625,
+            separation_radius: 0.625,
+            // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
+            push_priority: 10,
+            // Sight 5 (liberty UnitData:1714); no weapon, so its scan range is its sight.
+            sight_radius: 5.0,
+            scan_range: 5.0,
+            // AttackTargetPriority 10 (liberty UnitData:1720).
+            attack_target_priority: 10,
+            primary_weapon: Either,
+            acquire_tie_break: Closest,
+            mineral_cost: 0,
+            gas_cost: 0,
+            supply_cost: 0,
+            supply_provided: 0,
+            // Never built: it exists only by a morph.
+            build_time_ticks: 0,
+            armor_class: Some("swarm_flyer_carapace"),
             weapon: None,
             capabilities: (
                 overclock: None,

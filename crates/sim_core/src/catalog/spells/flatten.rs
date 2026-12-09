@@ -147,8 +147,10 @@ fn resolve_status(
     if spec.duration_ticks <= SimScalar::ZERO {
         return Err(invalid("duration_ticks must be positive"));
     }
-    if spec.move_speed_factor < SimScalar::ZERO || spec.move_speed_factor > SimScalar::ONE {
-        return Err(invalid("move_speed_factor must be between 0 and 1"));
+    // A factor above 1 speeds the unit up (5.0.14 `MoveSpeedMultiplier` 2 of Lunge; plan
+    // `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-5).
+    if spec.move_speed_factor < SimScalar::ZERO {
+        return Err(invalid("move_speed_factor must not be negative"));
     }
     if spec.range_floor < SimScalar::ZERO {
         return Err(invalid("range_floor must not be negative"));

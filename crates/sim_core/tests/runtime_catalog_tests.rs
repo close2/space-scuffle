@@ -1205,8 +1205,8 @@ fn an_edited_status_changes_a_fungal_slow_without_recompiling() -> TestResult {
     let statuses = std::fs::read_to_string(bundle.directory.join(FILES[4]))?;
     assert_eq!(
         statuses.matches("move_speed_factor:").count(),
-        2,
-        "Fungal Growth's slow, first in the file, and the concussive slow change speed"
+        3,
+        "Fungal Growth's slow, first in the file, the concussive slow and Lunge change speed"
     );
     std::fs::write(
         bundle.directory.join(FILES[4]),
@@ -1822,7 +1822,11 @@ fn edited_stance_orders_change_the_loaded_rule() -> TestResult {
             both,
             "orders: (stop: false, hold_position: true, attack: Attack)",
         )
-        .replace(stop_only, both);
+        .replace(stop_only, both)
+        // A transient mode must keep the default stance's orders (plan
+        // `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-2); the edited copy's cloaks are
+        // plain toggles, so their flipped orders load.
+        .replace("transient: true,", "");
     std::fs::write(&path, edited_text)?;
     let edited = bundle.load()?;
     let mut flipped = 0;
@@ -1872,6 +1876,22 @@ fn edited_stance_orders_change_the_loaded_rule() -> TestResult {
                     PlayerId(0),
                     SimVec2::new(SimScalar::from_num(12), SimScalar::from_num(12)),
                 )?;
+                // A switch some research unlocks (a cloak, Amendment 31) is researched first.
+                let name = &loaded.abilities[ability].name;
+                let unlocks: Vec<String> = edited
+                    .upgrades
+                    .upgrades()
+                    .filter(|upgrade| {
+                        upgrade.effects.iter().any(|effect| {
+                            matches!(effect, sim_types::UpgradeEffect::UnlockAbility { target_slug, ability_slug }
+                                if *target_slug == loaded.slug && ability_slug == name)
+                        })
+                    })
+                    .map(|upgrade| upgrade.slug.clone())
+                    .collect();
+                for upgrade in &unlocks {
+                    world.research_upgrade(PlayerId(0), upgrade)?;
+                }
                 assert!(world.execute_ability(unit, u8::try_from(ability)?, None, None));
                 let entity = &world.entities[&unit];
                 assert_eq!(entity.settled_stance_orders(loaded), expected);
@@ -3380,6 +3400,8 @@ fn blinker_struck(catalogs: RuntimeCatalogs) -> Result<bool, Box<dyn std::error:
         effect: sim_types::AbilityEffectSpec::BlinkTeleport {
             max_range: SimScalar::from_i32(30),
             cooldown_ticks: 0,
+            placement_range: SimScalar::ZERO,
+            after_effect: None,
         },
         leave_name: None,
         cast_backswing_ticks: 0,
@@ -3389,6 +3411,7 @@ fn blinker_struck(catalogs: RuntimeCatalogs) -> Result<bool, Box<dyn std::error:
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        transient: false,
     }];
     let blinker_type = blinker.unit_type_id;
     units.register(blinker);
@@ -5383,6 +5406,91 @@ fn an_edited_autocast_default_changes_the_dash() -> TestResult {
     Ok(())
 }
 
+/// A-10 (plan `2026-12-07-autocast-toggle` Amendment 1, charter §3.3, C6): an edited
+/// `units.ron` whose Building Attack switch (the `AcquireExcluded` autocast) is on at creation
+/// loads in the same binary, and in a world built from it the switch's unit acquires an enemy
+/// structure beside it without a command; with the shipped file (off) it never does.
+#[test]
+fn an_edited_building_attack_default_acquires_structures() -> TestResult {
+    use sim_types::{AutocastSource, Tick, TickBundle, UnitOrder};
+    let bundle = Bundle::new("building-attack-default")?;
+    let units = std::fs::read_to_string(bundle.directory.join(FILES[0]))?;
+    let source = units
+        .find("source: AcquireExcluded")
+        .ok_or("the shipped AcquireExcluded autocast")?;
+    let flag = "on_at_creation: false";
+    let at = source + units[source..].find(flag).ok_or("its default")?;
+    let edited = format!(
+        "{}on_at_creation: true{}",
+        &units[..at],
+        &units[at + flag.len()..]
+    );
+    std::fs::write(bundle.directory.join(FILES[0]), edited)?;
+    for (catalogs, edited) in [
+        (
+            RuntimeCatalogs::load_from_directory(catalog_directory())?,
+            false,
+        ),
+        (bundle.load()?, true),
+    ] {
+        let map = GameMap::new(48, 48, MapCell::default_ground(CliffLevel(0)))?;
+        let mut world = SimWorld::with_catalogs(map, 7, catalogs.units, catalogs.upgrades)?;
+        let (kind, on) = world
+            .catalog
+            .archetypes()
+            .find_map(|archetype| {
+                let spec = archetype
+                    .capabilities
+                    .autocasts
+                    .iter()
+                    .find(|spec| spec.source == AutocastSource::AcquireExcluded)?;
+                Some((archetype.unit_type_id, spec.on_at_creation))
+            })
+            .ok_or("a shipped Building Attack switch")?;
+        assert_eq!(on, edited, "the edited file's default is read");
+        let wall_kind = world
+            .catalog
+            .archetypes()
+            .find(|archetype| {
+                matches!(archetype.shape, ShapeKind::BuildingDome { .. })
+                    && archetype.capabilities.power_user.is_none()
+                    && archetype.ground_weapon.is_none()
+                    && archetype.air_weapon.is_none()
+                    && archetype.weapon.is_none()
+            })
+            .ok_or("an unarmed structure needing no power")?
+            .unit_type_id;
+        let wall = world.spawn_structure(wall_kind, PlayerId(1), 24, 22)?;
+        let wall_at = world.entities[&wall].position;
+        let wall_radius = world.catalog.get(wall_kind)?.collision_radius;
+        let unit = world.spawn_unit(
+            kind,
+            PlayerId(0),
+            SimVec2::new(wall_at.x - wall_radius - SimScalar::from_num(2), wall_at.y),
+        )?;
+        let mut acquired = false;
+        for _ in 0..50 {
+            world.step(&TickBundle {
+                tick: Tick(world.current_tick + 1),
+                commands: Vec::new(),
+                state_checksum: None,
+            });
+            acquired |= world.entities.get(&unit).is_some_and(|entity| {
+                matches!(
+                    entity.order_queue.front(),
+                    Some(UnitOrder::AttackTarget { target, .. }) if *target == wall
+                )
+            });
+        }
+        assert_eq!(
+            acquired, edited,
+            "edited {edited}: the structure is acquired only when on"
+        );
+    }
+    bundle.finish()?;
+    Ok(())
+}
+
 /// The steps, from an `UnloadAll` at step 0, on which a carrier of `catalogs` (the first air
 /// carrier) sets down each of its three passengers on an open map.
 fn unload_steps(catalogs: RuntimeCatalogs) -> Result<Vec<u32>, Box<dyn std::error::Error>> {
@@ -5461,7 +5569,8 @@ fn an_edited_unload_period_changes_the_cadence() -> TestResult {
     let period = shipped
         .units
         .archetypes()
-        .find_map(|arch| arch.capabilities.transport)
+        .filter(|arch| arch.mover_type == sim_types::MoverType::Air)
+        .find_map(|arch| arch.capabilities.transport.clone())
         .ok_or("a shipped carrier")?
         .unload_period_ticks;
     assert_ne!(period, 5, "the edit differs from the shipped period");
@@ -5475,5 +5584,232 @@ fn an_edited_unload_period_changes_the_cadence() -> TestResult {
     let p = u32::from(period);
     assert_eq!(unload_steps(shipped)?, [0, p, 2 * p]);
     assert_eq!(unload_steps(edited)?, [0, 5, 10]);
+    Ok(())
+}
+
+/// The outcome of a `Load` of four of the owner's workers into a fresh command hall, in a world
+/// of `catalogs`: the hall and the workers found by capability (the carrier with a passenger
+/// list, and its first listed type).
+fn load_four_into_a_hall(
+    catalogs: RuntimeCatalogs,
+) -> Result<
+    Result<sim_core::economy::GameCommandReceipt, sim_core::economy::GameCommandError>,
+    Box<dyn std::error::Error>,
+> {
+    let map = GameMap::new(40, 40, MapCell::default_ground(CliffLevel(0)))?;
+    let mut world = SimWorld::with_catalogs(map, 9, catalogs.units, catalogs.upgrades)?;
+    let (hall_type, worker_type) = world
+        .catalog
+        .archetypes()
+        .find_map(|arch| {
+            let spec = arch.capabilities.transport.as_ref()?;
+            Some((arch.unit_type_id, *spec.passenger_types.first()?))
+        })
+        .ok_or("a carrier with a passenger list")?;
+    let hall = world.spawn_structure(hall_type, PlayerId(0), 10, 10)?;
+    let workers = (0..4)
+        .map(|index| {
+            world.spawn_unit(
+                worker_type,
+                PlayerId(0),
+                SimVec2::new(
+                    SimScalar::from_num(10.5 + f64::from(index)),
+                    SimScalar::from_num(7.5),
+                ),
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    world.step(&sim_types::TickBundle {
+        tick: sim_types::Tick(world.current_tick),
+        commands: vec![sim_types::PlayerCommand {
+            player_id: PlayerId(0),
+            entities: workers,
+            order: sim_types::UnitOrder::Load { carrier: hall },
+            queue: false,
+        }],
+        state_checksum: None,
+    });
+    let outcome = world
+        .game_command_outcomes()
+        .first()
+        .ok_or("an outcome")?
+        .result
+        .clone();
+    Ok(outcome)
+}
+
+/// Plan `2026-12-07-transport-unload-cadence` Amendment 1, P-A19 (charter §3.3, C6): the command
+/// hall's capacity is read from `structures.ron` at run time. An edited `max_cargo_count` of 3 on
+/// the first structure carrier loads in the same binary and refuses a fourth worker.
+#[test]
+fn an_edited_command_center_capacity_applies() -> TestResult {
+    let bundle = Bundle::new("hall-capacity")?;
+    let shipped = bundle.load()?;
+    let path = bundle.directory.join(FILES[1]);
+    let text = std::fs::read_to_string(&path)?;
+    let marker = "max_cargo_count: 5,";
+    assert!(text.contains(marker), "the shipped hall authors its count");
+    std::fs::write(&path, text.replacen(marker, "max_cargo_count: 3,", 1))?;
+    let edited = bundle.load()?;
+    bundle.finish()?;
+    assert_eq!(
+        load_four_into_a_hall(shipped)?,
+        Ok(sim_core::economy::GameCommandReceipt::Accepted { recipients: 4 })
+    );
+    let refused = load_four_into_a_hall(edited)?;
+    assert!(
+        matches!(
+            refused,
+            Err(sim_core::economy::GameCommandError::CarrierFull {
+                free: 3,
+                needed: 4,
+                ..
+            })
+        ),
+        "a fourth worker is refused: {refused:?}"
+    );
+    Ok(())
+}
+
+/// The archetype of the shipped catalogs `catalogs` whose `StarCraft` II analogue is `analogue`
+/// (its `sc2_analogue` before the parenthesised role).
+fn by_analogue<'a>(
+    catalogs: &'a RuntimeCatalogs,
+    analogue: &str,
+) -> Result<&'a sim_core::UnitArchetype, Box<dyn std::error::Error>> {
+    catalogs
+        .units
+        .archetypes()
+        .find(|archetype| {
+            archetype
+                .sc2_analogue()
+                .and_then(|text| text.split(" (").next())
+                == Some(analogue)
+        })
+        .ok_or_else(|| format!("no {analogue} analogue").into())
+}
+
+/// The ability `name` of `archetype` and the upgrade of `catalogs` whose `UnlockAbility` gates it.
+fn gated<'a>(
+    catalogs: &'a RuntimeCatalogs,
+    archetype: &'a sim_core::UnitArchetype,
+    name: &str,
+) -> Result<(&'a sim_types::AbilitySpec, &'a str), Box<dyn std::error::Error>> {
+    let ability = archetype
+        .abilities
+        .iter()
+        .find(|ability| ability.name == name)
+        .ok_or_else(|| format!("{name}: no such ability"))?;
+    let upgrade = catalogs
+        .upgrades
+        .upgrades()
+        .find(|upgrade| {
+            upgrade.effects.iter().any(|effect| {
+                matches!(effect, sim_types::UpgradeEffect::UnlockAbility { target_slug, ability_slug }
+                    if *target_slug == archetype.slug && ability_slug == name)
+            })
+        })
+        .ok_or_else(|| format!("{name}: no research unlocks it"))?;
+    Ok((ability, upgrade.slug.as_str()))
+}
+
+/// `value` within 0.00001 of `expected`.
+fn near(value: SimScalar, expected: f64) -> bool {
+    (f64::from(value.to_f32()) - expected).abs() < 1e-5
+}
+
+/// Plan `2026-11-05-sc2-deviation-fixes` Amendment 31, P-15: each of the researches R1 to R6
+/// loads, through the runtime path, with its 5.0.14 values (A31.2) and gated by its research.
+#[test]
+fn amendment_31_researches_load_with_their_5_0_14_values() -> TestResult {
+    let catalogs = RuntimeCatalogs::load_from_directory(catalog_directory())?;
+    let spells = catalogs.units.spells();
+
+    // R1: Adaptive Talons re-times the Lurker analogue's burrow, 33 → 21 ticks, 4.4643 → 2.232143.
+    let lurker = by_analogue(&catalogs, "Lurker")?;
+    let burrow = lurker.modes.first().ok_or("the burrow")?;
+    let retimes: Vec<_> = catalogs.upgrades.mode_timings(&lurker.slug).to_vec();
+    assert_eq!(retimes.len(), 1, "one research re-times it");
+    let retime = &retimes[0];
+    assert_eq!(retime.upgrade_slug, "adaptive_talons");
+    assert_eq!(retime.mode_name, burrow.mode_name);
+    assert_eq!(i32::from(burrow.cast_ticks) + retime.cast_ticks_delta, 21);
+    assert!(near(
+        burrow.cast_random_delay_max_ticks + retime.cast_random_delay_max_delta,
+        2.232_143
+    ));
+    assert_eq!(retime.leave_cast_ticks_delta, 0, "unburrowing unchanged");
+    assert_eq!(retime.leave_random_delay_max_delta, SimScalar::ZERO);
+
+    // R2, R3: the transient cloaks, 25 energy on, a drain of 2.0671 per 25 ticks.
+    for (analogue, research) in [
+        ("Ghost", "personal_cloaking"),
+        ("Banshee", "cloaking_field"),
+    ] {
+        let unit = by_analogue(&catalogs, analogue)?;
+        let (cloak, gate) = gated(&catalogs, unit, "Cloak")?;
+        assert_eq!(gate, research);
+        assert!(cloak.transient, "{analogue}: transient");
+        assert_eq!(cloak.energy_cost, SimScalar::from_i32(25));
+        assert_eq!(cloak.leave_name.as_deref(), Some("Decloak"));
+        let sim_types::AbilityEffectSpec::SwitchMode { mode_name } = &cloak.effect else {
+            return Err(format!("{analogue}: the cloak switches a mode").into());
+        };
+        let mode = unit.get_mode(mode_name).ok_or("the cloak mode")?;
+        assert!(mode.is_cloaked);
+        assert!(near(mode.energy_cost_per_second, 2.0671));
+        assert!(near(unit.energy_regen_per_tick, 0.0315));
+    }
+
+    // R4, R5: Blink and Shadow Stride, 179 and 357 ticks, range and placement 8; Shadow
+    // Stride's attack delay suppresses attacks for 17.857143 ticks.
+    for (analogue, name, research, cooldown, after) in [
+        ("Stalker", "Blink", "phase_blink", 179, None),
+        (
+            "Dark Templar",
+            "Shadow Stride",
+            "shadow_stride",
+            357,
+            Some("shadow_stride_attack_delay"),
+        ),
+    ] {
+        let unit = by_analogue(&catalogs, analogue)?;
+        let (ability, gate) = gated(&catalogs, unit, name)?;
+        assert_eq!(gate, research);
+        assert_eq!(ability.cooldown_ticks, cooldown, "{name}");
+        assert_eq!(ability.cast_range, SimScalar::ZERO, "{name}: any distance");
+        let sim_types::AbilityEffectSpec::BlinkTeleport {
+            max_range,
+            placement_range,
+            after_effect,
+            ..
+        } = &ability.effect
+        else {
+            return Err(format!("{name}: a teleport").into());
+        };
+        assert_eq!(*max_range, SimScalar::from_i32(8));
+        assert_eq!(*placement_range, SimScalar::from_i32(8));
+        assert_eq!(after_effect.as_deref(), after, "{name}");
+    }
+    let delay = spells
+        .status_id("shadow_stride_attack_delay")
+        .and_then(|id| spells.status(id))
+        .ok_or("the attack delay")?;
+    assert!(delay.spec.suppress_attack && !delay.spec.stun);
+    assert!(near(delay.spec.duration_ticks, 17.857_143));
+
+    // R6: Lunge, 250 ticks, a factor 2 for 17.857143 ticks, on the caster.
+    let hydralisk = by_analogue(&catalogs, "Hydralisk")?;
+    let (lunge, gate) = gated(&catalogs, hydralisk, "Lunge")?;
+    assert_eq!(gate, "nanomuscular_swell");
+    assert_eq!(lunge.cooldown_ticks, 250);
+    assert_eq!(lunge.energy_cost, SimScalar::ZERO);
+    assert!(lunge.is_self_effect());
+    let status = spells
+        .status_id("lunge")
+        .and_then(|id| spells.status(id))
+        .ok_or("the lunge status")?;
+    assert_eq!(status.spec.move_speed_factor, SimScalar::from_i32(2));
+    assert!(near(status.spec.duration_ticks, 17.857_143));
     Ok(())
 }

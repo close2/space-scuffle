@@ -55,7 +55,7 @@ impl SimWorld {
         let Some((entity, arch, ability)) = self.cast_parts(entity_id, ability_index) else {
             return false;
         };
-        if !ability.effect.is_targeted_cast() {
+        if !ability.is_targeted_cast() {
             return self.would_admit_cast(entity_id, ability_index, target_pos, target_entity);
         }
         let targets = (target_pos, target_entity);
@@ -113,7 +113,7 @@ impl SimWorld {
     /// effect tree or a placed structure), the abilities this pipeline governs.
     pub(super) fn is_targeted_cast_ability(&self, entity_id: EntityId, ability_index: u8) -> bool {
         self.cast_parts(entity_id, ability_index)
-            .is_some_and(|(_, _, ability)| ability.effect.is_targeted_cast())
+            .is_some_and(|(_, _, ability)| ability.is_targeted_cast())
     }
 
     /// Whether `entity_id`'s archetype cannot walk (a structure, or a unit without speed), so a
@@ -245,7 +245,7 @@ impl SimWorld {
         target_pos: Option<SimVec2>,
         target_entity: Option<EntityId>,
     ) -> Option<(SimVec2, SimScalar)> {
-        if !ability.effect.is_targeted_cast() {
+        if !ability.is_targeted_cast() {
             return None;
         }
         let targets = (target_pos, target_entity);
@@ -301,7 +301,7 @@ impl SimWorld {
                     self.cast_target_body(ability, target_pos, target_entity)?;
                 let single = entity.owner == cmd.player_id
                     && ability.single_caster
-                    && ability.effect.is_targeted_cast()
+                    && ability.is_targeted_cast()
                     && self.would_accept_cast_order(id, ability_index, target_pos, target_entity);
                 single.then(|| {
                     let edge = entity

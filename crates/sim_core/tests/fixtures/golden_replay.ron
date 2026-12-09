@@ -685,8 +685,17 @@
 // countdown (a `u16`) and the `UnitOrder` tag 29 (`UnloadAt`) are hashed and the schema number is hashed. Behaviour:
 // none. The trace-identity probe (the countdown and the tag unencoded, at schema 79) reproduces the previous list at
 // every checkpoint, on native release.
+// Re-recorded for checksum schema 81 (plan `2026-12-07-transport-unload-cadence` Amendment 1, A1.9, 80 -> 81): each
+// entity's boarding place (a `u64`) and unload here (an option), the world's next boarding place (a `u64`) and the
+// `UnitOrder` tag 30 (`LoadAll`) are hashed and the schema number is hashed. Behaviour: none. The trace-identity probe
+// (the amendment's whole simulation with the new state unencoded, at schema 80) reproduces the previous list at every
+// checkpoint, on native release.
+// Re-recorded for checksum schema 82 (plan `2026-12-07-autocast-toggle` Amendment 1, §A1.5, 81 -> 82): each weapon's
+// acquisition exclusions (a `u16`, after `target_flags`) and the `AutocastKey` tag 2 (`AcquireExcluded`) are hashed and
+// the schema number is hashed. Behaviour: none. The trace-identity probe (the exclusions unencoded, at schema 81)
+// reproduces the previous list at every checkpoint, on native release.
 (
-    checksum_schema: 80,
+    checksum_schema: 82,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -712,25 +721,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
 checksums: [
-        0x126ba98a2ab321f7,
-        0xee2a76a6a21f8d99,
-        0x47b8db40cdfca4a3,
-        0xb9cb74f0bae48ac7,
-        0x225b63d79ab831ff,
-        0x463d87b5ebfe487b,
-        0x63e1875558df36c1,
-        0x4f9962268a805e9d,
-        0x797cc357529f982c,
-        0x356208503c07747e,
-        0x6c4de3a5d3ec10d4,
-        0x19876606eb6a2abc,
-        0x1532d4529e3acd95,
-        0x762971d9a2ed7d15,
-        0x756736004b0fa233,
-        0x08b11b604b4fbf59,
-        0x4f8fa281d779e7c8,
-        0x1da08798e66ac860,
-        0xa056039cbb20abf3,
-        0x61a8f9caee264f27,
+        0x26a852e18a4bb8f5,
+        0x6738030bc6759962,
+        0x3d1203d90abe8552,
+        0x349567f6e3a30315,
+        0x6a7f0868af04d9f6,
+        0xbb1372e7d4a8668c,
+        0xc0bb207be71e5b15,
+        0x628ae4b79ef71088,
+        0x5b2125437bd0e9ec,
+        0x0975e32d0bdb1919,
+        0x8562bd1702c91a2c,
+        0xd02fc347322fd411,
+        0xbd1632f64ffd442f,
+        0x471817247364cc0f,
+        0x6dd5d304a422a5ae,
+        0xc1512fca266ad3f1,
+        0x896d4f317ba1c97a,
+        0xa2b6c1ad6bf4178e,
+        0x1975d69618ef419e,
+        0x7f6fd92471ab82f8,
     ],
 )

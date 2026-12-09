@@ -415,6 +415,23 @@ mod tests {
         }
     }
 
+    /// A small transport for a member that must carry nobody.
+    fn member_transport() -> sim_types::TransportSpec {
+        sim_types::TransportSpec {
+            cargo_space: 4,
+            max_cargo_count: 4,
+            max_cargo_size: 4,
+            load_range: sim_types::SimScalar::ONE,
+            max_unload_range: sim_types::SimScalar::from_num(3),
+            unload_period_ticks: 18,
+            cargo_death: true,
+            smart_load: true,
+            load_all_radius: None,
+            passenger_types: std::sync::Arc::from([]),
+            targeted_unload: true,
+        }
+    }
+
     /// D-2, D-8: a hangar's member, in the complete shipped catalog, must be a mobile, armed,
     /// supply-free, unselectable, order-untargetable unit no structure trains; and the hangar
     /// unit flies. Each broken rule is refused at the member field.
@@ -427,7 +444,16 @@ mod tests {
             .units
             .archetypes()
             .filter(|a| a.mover_type == MoverType::Air && a.weapon.is_some())
-            .filter(|a| a.capabilities.modes.is_empty() && a.harvester.is_none())
+            // A mode that keeps the default stance (a transient cloak, plan
+            // `2026-11-05-sc2-deviation-fixes` Amendment 31) changes nothing a hangar reads.
+            .filter(|a| {
+                a.capabilities.modes.iter().all(|mode| {
+                    mode.mover_type_override.is_none()
+                        && !mode.is_immobile
+                        && mode.ground_weapon_override.is_none()
+                        && mode.air_weapon_override.is_none()
+                }) && a.harvester.is_none()
+            })
             .filter(|a| a.capabilities.transport.is_none())
             .map(|a| a.unit_type_id)
             .collect();
@@ -471,14 +497,7 @@ mod tests {
             |a| a.order_targetable = true,
             |a| a.max_speed = sim_types::SimScalar::ZERO,
             |a| {
-                a.capabilities.transport = Some(sim_types::TransportSpec {
-                    cargo_space: 4,
-                    max_cargo_count: 4,
-                    max_cargo_size: 4,
-                    load_range: sim_types::SimScalar::ONE,
-                    max_unload_range: sim_types::SimScalar::from_num(3),
-                    unload_period_ticks: 18,
-                });
+                a.capabilities.transport = Some(member_transport());
             },
             |a| {
                 a.weapon = None;

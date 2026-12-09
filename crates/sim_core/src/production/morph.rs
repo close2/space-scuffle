@@ -84,7 +84,10 @@ pub enum MorphAdmissionError {
     /// The first eligible source is already morphing, or its queue already ends in a morph.
     #[error("{0:?} is already morphing")]
     AlreadyMorphing(EntityId),
-    /// The first eligible source carries passengers (5.0.14 `HasNoCargo`).
+    /// The first eligible source carries passengers that the target's transport would not hold
+    /// (5.0.14 `HasNoCargo` on morphs into a non-carrier; a carrier into a carrier that holds
+    /// them keeps them: plan `2026-12-07-transport-unload-cadence` Amendment 1, D-A10, Q0195
+    /// U-7).
     #[error("{0:?} carries passengers")]
     CarriesPassengers(EntityId),
     /// The first eligible source is in a mode (sieged, burrowed) or changing into one.
@@ -212,6 +215,11 @@ impl SimWorld {
             self.begin_unit_morph(id, into, increment)?;
         }
         self.player_resources[slot] = economy;
+        // A morph ends an unload here (plan `2026-12-07-transport-unload-cadence` Amendment 1,
+        // D-A10).
+        if let Some(entity) = self.entities.get_mut(&id) {
+            entity.unload_here = None;
+        }
         Ok(GameCommandReceipt::Accepted { recipients: 1 })
     }
 
@@ -243,7 +251,7 @@ impl SimWorld {
             if !entity.is_completed {
                 continue;
             }
-            match self.morph_busy(entity) {
+            match self.morph_busy(entity, target) {
                 Some(refusal) => {
                     first_refusal.get_or_insert(refusal);
                 }
@@ -262,8 +270,13 @@ impl SimWorld {
             .into())
     }
 
-    /// Why the completed, eligible `entity` cannot start a morph now, if it cannot.
-    fn morph_busy(&self, entity: &crate::Entity) -> Option<MorphAdmissionError> {
+    /// Why the completed, eligible `entity` cannot start a morph into `target` now, if it
+    /// cannot.
+    fn morph_busy(
+        &self,
+        entity: &crate::Entity,
+        target: &UnitArchetype,
+    ) -> Option<MorphAdmissionError> {
         let id = entity.id;
         let queue_closed = matches!(
             entity.production_queue.back(),
@@ -274,7 +287,9 @@ impl SimWorld {
         );
         if entity.is_morphing() || queue_closed {
             Some(MorphAdmissionError::AlreadyMorphing(id))
-        } else if self.has_transport_passengers_prevalidated(id) {
+        } else if self.has_transport_passengers_prevalidated(id)
+            && !self.target_holds_cargo(id, target)
+        {
             Some(MorphAdmissionError::CarriesPassengers(id))
         } else if entity.active_mode.is_some()
             || entity.is_sieged

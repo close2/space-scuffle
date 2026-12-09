@@ -84,7 +84,7 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog.rs",
-        count: 102,
+        count: 103,
         reason: "authoring: catalog RON fields are decimal and converted to fixed-point at load \
                  (the two detection radii: plan `2026-11-23-vision-and-detection` D-2; a missile \
                  mover's bound and phases: plan `2026-11-27-weapon-delivery` D-2; a hangar's \
@@ -99,7 +99,8 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
                  width, `SplashShapeDef::Arc`: plan `2026-11-05-sc2-deviation-fixes` WP8c; a \
                  bounce chain's radius and damages, `BounceDef`, `BounceStepDef`: the same \
                  plan's WP8d; a transport's load range and unload reach, `TransportSpecDef`: \
-                 plan `2026-12-07-transport-unload-cadence` D-1)",
+                 plan `2026-12-07-transport-unload-cadence` D-1); a transport's Load All search radius, `TransportSpecDef::load_all_radius`: plan \
+                 `2026-12-07-transport-unload-cadence` Amendment 1, D-A4",
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog/strike_validation.rs",
