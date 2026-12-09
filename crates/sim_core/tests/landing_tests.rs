@@ -104,6 +104,7 @@ fn grant_landing(map: GameMap, seed: u64) -> Result<(SimWorld, UnitTypeId), Box<
         burrowed: false,
         collision_class: None,
         sight_radius_override: None,
+        detection_radius_override: None,
         ground_weapon_override: Some(Some(gun)),
         air_weapon_override: Some(None),
         energy_cost_per_second: SimScalar::ZERO,

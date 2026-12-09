@@ -171,6 +171,7 @@ fn dug_mode(mobile: bool) -> UnitModeSpec {
         burrowed: true,
         collision_class: None,
         sight_radius_override: Some(SimScalar::from_num(4)),
+        detection_radius_override: None,
         ground_weapon_override: Some(None),
         air_weapon_override: Some(None),
         zone: None,

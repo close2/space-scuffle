@@ -2070,6 +2070,19 @@ impl Entity {
             .unwrap_or(arch.sight_radius)
     }
 
+    /// The detection radius of this unit's stance, world units, before the completion,
+    /// suppression and power filters (plan `2026-12-09-permanent-cloak-and-thor-modes` D-6): its
+    /// active mode's `detection_radius_override` when that mode sets one, else its archetype's
+    /// `detection_radius`; `None` for a unit that is not a detector. `arch` must be this unit's.
+    #[must_use]
+    #[inline]
+    pub fn stance_detection_radius(&self, arch: &UnitArchetype) -> Option<SimScalar> {
+        self.active_mode
+            .as_deref()
+            .and_then(|mode| arch.get_mode(mode)?.detection_radius_override)
+            .or(arch.detection_radius)
+    }
+
     /// Whether the front order keeps this unit anchored in place.
     #[must_use]
     #[inline]
@@ -3583,6 +3596,7 @@ mod permanent_cloak_tests {
             burrowed: false,
             collision_class: None,
             sight_radius_override: None,
+            detection_radius_override: None,
             ground_weapon_override: None,
             air_weapon_override: None,
             zone: None,
@@ -3591,6 +3605,8 @@ mod permanent_cloak_tests {
             scan_range_override: None,
             energy_cost_per_second: SimScalar::ZERO,
             orders: StanceOrders::ALL,
+            abilities: sim_types::StanceAbilities::All,
+            hp_regen_per_tick: None,
         }
     }
 

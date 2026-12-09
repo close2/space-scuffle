@@ -89,3 +89,40 @@ passenger keeps `is_cloaked`, and leaves the transport cloaked (`permanent_cloak
   `~/scratch/cloak-thor-build/mirror-dt-seeds.txt`): 4, 21, 22, 28, 39, 79, 82, 86, 98, 110, 151, 173, 176, 177, 186, 194, 210, 216, 221, 223, 224, 242, 244, 246, 261, 282, 283, 298, 315, 317, 330, 342, 352, 367, 368, 398, 420, 480, 481, 482, 488, 521, 530, 534, 538, 540, 553, 571, 582, 591, 592, 615, 621, 643, 654, 671, 685, 691, 700, 713, 715, 717, 730, 751, 771, 774, 795, 806, 840, 842, 856, 860, 868, 871, 888, 908, 918, 935, 941, 960, 969, 979, 982, 993. The mirror rows that differ must be among
   these; a row outside them, or any other family's, is S-1.
 - **Measured:** pending; `RUN.sh` records the base and the WP1 head together (§1.3).
+
+## 3. WP4: Surveillance Mode
+
+### 3.1 What was built (D-6)
+
+- The stance sight is zerg-burrow WP1's (`Entity::stance_sight_radius`, read by `collect_sights`), merged from
+  `burrow-build` (`8ae12a09`) before WP4; nothing of it was rebuilt.
+- `UnitModeSpec::detection_radius_override: Option<SimScalar>` (catalog data, not hashed; `#[serde(default)]`),
+  read through the new `Entity::stance_detection_radius` by `collect_sights` under the unchanged completion,
+  suppression and power filters. Load checks: the mode's own range check (`sight`, at most the vision maximum), then
+  `catalog/modes.rs`'s `stance_detection` on the resolved archetype (a detector only, above zero, at most the stance's
+  sight). A structure's mode and a transient ability's mode refuse the field, as they refuse `sight_radius_override`.
+- `stealth_eye_orb` gains the `surveillance` mode (13/13 ticks, no random extra, immobile, unpushable, sight and
+  detection 13.75) and the `Surveillance Mode` / `Observer Mode` switch.
+- **Decision (recorded, not an owner question):** the stance's `orders` are `(stop: true, hold_position: true,
+  attack: None)`. The plan expected the default stance's A command (`ScanMove`), but the catalog rule of plan
+  `2026-11-24-attack-orders` D-1 (pinned by `catalog_reference_values_tests.rs`'s
+  `the_a_command_is_derived_for_every_archetype_but_the_lurker_analogue`) gives an unarmed anchored stance no A
+  command; an unarmed scan move by an immobile unit would do nothing anyway. Stop and Hold Position stay (V-2).
+
+### 3.2 Tests (P-14, P-15, P-3's Observer half)
+
+- `crates/sim_core/tests/surveillance_mode_tests.rs` (new): both switches change the stance on the 13th tick and the
+  unit stays concealed throughout (P-3); in the stance a move order leaves it in place and an ally flying through
+  does not push it (the same ally pushes it in the default stance); a cloaked enemy 13 away is revealed to the owner
+  only in the stance; a detection-suppressing scratch status silences it in both stances; an incomplete detector
+  detects nothing in the stance; the loader refuses the override on a non-detector, at 0, above the stance's sight
+  (13.8) and negative, naming `modes.surveillance.detection_radius_override`. Without the `collect_sights` change the
+  three detection tests fail (checked).
+- `catalog/modes.rs` unit test `a_stance_detection_radius_fits_its_archetype` (P-15 on a scratch stance).
+- Gate: `sim_core/surveillance_mode_tests` joins the `burrow` rule's targets (same paths).
+
+### 3.3 Worlds predicted to move (S-1)
+
+- **None.** The Observer analogue is in no matrix battle, scenario, loadout, golden or throughput row, and it is
+  outside the mirror pool (air, unarmed); no AI or fixture issues its switch. A spawned Observer analogue behaves
+  as before WP4 until the switch is ordered. The `mirror` prediction of §2.3 is unchanged by WP4.

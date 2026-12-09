@@ -1719,8 +1719,8 @@ fn a_unit_leaving_its_anchoring_mode_may_be_told_to_move() -> TestResult {
 
 // --- Stop and Hold by stance (plan `2026-11-23-anchored-commands` D-3, D-4, P-1) --------------
 
-/// A unit of `ME` at `slot` whose archetype anchors in a mode that accepts Stop and accepts Hold
-/// Position exactly when `hold`, and the index of the ability that switches it; found by the
+/// A unit of `ME` at `slot` whose archetype anchors in an armed mode that accepts Stop and accepts
+/// Hold Position exactly when `hold`, and the index of the ability that switches it; found by the
 /// mode's data, never by name.
 fn anchoring(
     world: &mut SimWorld,
@@ -1729,7 +1729,10 @@ fn anchoring(
 ) -> Result<(EntityId, u8), Box<dyn std::error::Error>> {
     let anchors = |archetype: &UnitArchetype, mode: &str| {
         archetype.get_mode(mode).is_some_and(|mode| {
-            mode.is_immobile && mode.orders.stop && mode.orders.hold_position == hold
+            mode.is_immobile
+                && mode.orders.stop
+                && mode.orders.hold_position == hold
+                && archetype.stance_armed(Some(mode))
         })
     };
     let unit = unit_where(world, slot, |a| {

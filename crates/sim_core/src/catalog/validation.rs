@@ -1120,6 +1120,10 @@ pub(super) fn transient_abilities(archetype: &super::UnitArchetype) -> SimResult
                 "sight_radius_override",
                 mode.sight_radius_override.is_some(),
             ),
+            (
+                "detection_radius_override",
+                mode.detection_radius_override.is_some(),
+            ),
             ("hp_regen_per_tick", mode.hp_regen_per_tick.is_some()),
             (
                 "abilities",
@@ -1842,6 +1846,13 @@ impl UnitModeSpecDef {
                 f64::from(radius),
             )?;
         }
+        if let Some(radius) = self.detection_radius_override {
+            sight(
+                definition,
+                &format!("{prefix}.detection_radius_override"),
+                f64::from(radius),
+            )?;
+        }
         if let Some(rate) = self.hp_regen_per_tick {
             nonnegative(
                 definition,
@@ -2158,6 +2169,7 @@ impl StructureArchetypeDef {
                 || mode.air_weapon_override.is_some()
                 || mode.mover_type_override.is_some()
                 || mode.sight_radius_override.is_some()
+                || mode.detection_radius_override.is_some()
                 || mode.collision_class.is_some()
                 || mode.zone.is_some()
                 || mode.locomotion.is_some()

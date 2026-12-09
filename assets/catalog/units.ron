@@ -2884,6 +2884,45 @@
             detection_radius: Some(11.0),
             // 5.0.14 Observer: FlagArray Cloaked 1 (liberty UnitData:3435), card passive PermanentlyCloakedObserver (:3454); no later layer removes the flag (plan 2026-12-09-permanent-cloak-and-thor-modes C2, V-1).
             permanently_cloaked: true,
+            // Surveillance Mode (plan 2026-12-09-permanent-cloak-and-thor-modes D-6, rule 2): 5.0.14's
+            // ObserverSiegeMode, entered by ObserverMorphtoObserverSiege and left by ObserverSiegeMorphtoObserver.
+            modes: [
+                (
+                    mode_name: "surveillance",
+                    // Every morph section 0.75 Normal s = 13.39 -> 13 ticks each way, no RandomDelayMax
+                    // (balancemulti AbilData:1199-1248; voidmulti AbilData:1362-1384).
+                    cast_ticks: 13,
+                    leave_cast_ticks: 13,
+                    cast_random_delay_max_ticks: 0.0,
+                    leave_random_delay_max_ticks: 0.0,
+                    // ObserverSiegeMode: Speed 0, Acceleration 0, turning 0 (voidmulti UnitData:1139-1154).
+                    is_immobile: true,
+                    unpushable: true,
+                    // Sight 13.75 (voidmulti UnitData:1144; the wiki's 17 is not the data, evidence V-6) and
+                    // Detector13p75 in place of Detector11 (:1146; balancemulti BehaviorData:613-617).
+                    sight_radius_override: Some(13.75),
+                    detection_radius_override: Some(13.75),
+                    // The morphed type keeps the Observer's stop and move (evidence V-2): Stop and Hold Position;
+                    // movement is refused by immobility, and an unarmed anchored stance has no A command (plan
+                    // 2026-11-24-attack-orders D-1, as the burrowed Creep Tumor's).
+                    orders: (stop: true, hold_position: true, attack: None),
+                ),
+            ],
+            abilities: [
+                (
+                    // ObserverMorphtoObserverSiege: ToSelection, no cast range (balancemulti AbilData:1223-1248);
+                    // its way back is ObserverSiegeMorphtoObserver (voidmulti UnitData:1150).
+                    name: "Surveillance Mode",
+                    target_kind: ToggleMode,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 0,
+                    cast_range: 0.0,
+                    effect: SwitchMode(
+                        mode_name: "surveillance",
+                    ),
+                    leave_name: Some("Observer Mode"),
+                ),
+            ],
             capabilities: (
                 overclock: None,
                 harvester: None,

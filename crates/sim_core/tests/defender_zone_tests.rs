@@ -103,6 +103,7 @@ fn grant_defence(world: &mut SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
         burrowed: false,
         collision_class: None,
         sight_radius_override: None,
+        detection_radius_override: None,
         ground_weapon_override: Some(Some(cannon(&air))),
         air_weapon_override: Some(None),
         energy_cost_per_second: SimScalar::ZERO,
