@@ -364,8 +364,8 @@ mod tests {
             .archetypes()
             .filter(|a| {
                 !matches!(a.shape, sim_types::ShapeKind::BuildingDome { .. })
-                    && a.mover_type == MoverType::Ground
-                    && a.max_speed > SimScalar::ZERO
+                    && a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
                     && a.weapon_against(MoverType::Ground, None)
                         .is_some_and(|w| !w.melee && w.max_range >= SimScalar::from_i32(4))
             })
@@ -376,7 +376,7 @@ mod tests {
         let radius = s(RING_TEST_RADIUS.0, RING_TEST_RADIUS.1);
         arch.collision_radius = radius;
         arch.separation_radius = radius;
-        arch.terrain_radius = radius;
+        arch.default_locomotion.terrain_radius = radius;
         for weapon in [arch.weapon.as_mut(), arch.ground_weapon.as_mut()]
             .into_iter()
             .flatten()

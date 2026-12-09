@@ -87,8 +87,8 @@ fn a_unit_in_a_blocker_edge_is_not_acquired_from_outside() -> TestResult {
         .catalog
         .archetypes()
         .find(|arch| {
-            arch.mover_type == MoverType::Ground
-                && arch.max_speed > SimScalar::ZERO
+            arch.default_locomotion.mover_type == MoverType::Ground
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
                 && !arch.is_detector()
                 && arch.sight_radius > SimScalar::from_i32(5)
                 && arch
@@ -100,7 +100,10 @@ fn a_unit_in_a_blocker_edge_is_not_acquired_from_outside() -> TestResult {
     let air_arch = world
         .catalog
         .archetypes()
-        .find(|arch| arch.mover_type == MoverType::Air && arch.max_speed > SimScalar::ZERO)
+        .find(|arch| {
+            arch.default_locomotion.mover_type == MoverType::Air
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
+        })
         .cloned()
         .ok_or("an air archetype")?;
     let dummy = unarmed_copy(&mut world, &attacker_arch, "scratch_unarmed_target");

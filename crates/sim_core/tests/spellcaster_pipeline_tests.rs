@@ -58,7 +58,9 @@ fn pick(world: &SimWorld, accept: impl Fn(&UnitArchetype) -> bool) -> UnitTypeId
         .catalog
         .archetypes()
         .filter(|a| !matches!(a.shape, ShapeKind::BuildingDome { .. }))
-        .filter(|a| a.max_speed > SimScalar::ZERO && a.max_hp >= SimScalar::from_i32(40))
+        .filter(|a| {
+            a.default_locomotion.max_speed > SimScalar::ZERO && a.max_hp >= SimScalar::from_i32(40)
+        })
         .find(|a| accept(a))
         .map(|a| a.unit_type_id)
         .expect("invariant: the shipped catalog has such a unit")
@@ -70,14 +72,14 @@ fn unarmed(world: &SimWorld) -> UnitTypeId {
             && a.ground_weapon.is_none()
             && a.air_weapon.is_none()
             && !a.is_detector()
-            && a.mover_type == MoverType::Ground
+            && a.default_locomotion.mover_type == MoverType::Ground
     })
 }
 
 /// A mobile ground archetype armed with a ranged ground weapon of at least 4.
 fn ranged(world: &SimWorld) -> UnitTypeId {
     pick(world, |a| {
-        a.mover_type == MoverType::Ground
+        a.default_locomotion.mover_type == MoverType::Ground
             && a.ground_weapon
                 .as_ref()
                 .or(a.weapon.as_ref())
@@ -546,7 +548,7 @@ fn origin_placement_without_a_valid_point_refuses_the_cast_without_payment() {
         }
     }
     let mut w = world_on(map);
-    let flier = pick(&w, |a| a.mover_type == MoverType::Air);
+    let flier = pick(&w, |a| a.default_locomotion.mover_type == MoverType::Air);
     let walker = unarmed(&w);
     let index = grant(
         &mut w,

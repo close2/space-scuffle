@@ -29,7 +29,7 @@ const TICKS: u32 = 1_150;
 
 fn is_plain_unit(arch: &UnitArchetype) -> bool {
     !arch.attributes.contains(AttributeFlags::STRUCTURE)
-        && arch.max_speed > SimScalar::ZERO
+        && arch.default_locomotion.max_speed > SimScalar::ZERO
         && arch.capabilities.transport.is_none()
         && arch.harvester.is_none()
         && arch.capabilities.modes.is_empty()
@@ -128,7 +128,7 @@ fn scene(edit: impl Fn(&mut SimWorld, UnitTypeId)) -> Result<Scene, Box<dyn Erro
     let mut air: Vec<&UnitArchetype> = world
         .catalog
         .archetypes()
-        .filter(|a| is_plain_unit(a) && a.mover_type == MoverType::Air)
+        .filter(|a| is_plain_unit(a) && a.default_locomotion.mover_type == MoverType::Air)
         .filter(|a| a.weapon.is_some() || a.air_weapon.is_some())
         .filter(|a| a.unit_type_id != host && a.unit_type_id != spec.member)
         .collect();
@@ -152,9 +152,9 @@ fn scene(edit: impl Fn(&mut SimWorld, UnitTypeId)) -> Result<Scene, Box<dyn Erro
         inner,
         member_radius: f(member.collision_radius),
         target_radius,
-        speed: f(member.max_speed),
+        speed: f(member.default_locomotion.max_speed),
         leash: f(spec.leash),
-        turn_rate: member.turn_rate,
+        turn_rate: member.default_locomotion.turn_rate,
         beam,
     };
     let slot = ME.slot().ok_or("slot")?;

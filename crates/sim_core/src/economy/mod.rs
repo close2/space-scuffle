@@ -205,6 +205,10 @@ pub enum GameCommandError {
     /// An autocast switch changed nothing (plan `2026-12-07-autocast-toggle` D-6).
     #[error(transparent)]
     Autocast(#[from] crate::world::autocast::AutocastRejection),
+    /// A mode switch, or a cast naming a mode toggle, changed nothing (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-1).
+    #[error(transparent)]
+    ModeSwitch(#[from] crate::world::mode_switch::ModeRejection),
     /// A morph or morph cancel changed nothing (plan `2026-12-02-morphs-larva-warpin-power`
     /// D-5, D-6).
     #[error(transparent)]
@@ -694,7 +698,8 @@ impl SimWorld {
         shape: &PlacedFootprint,
     ) -> Option<SimVec2> {
         let ring = self.approach_edge(actor.position, site)?;
-        let terrain = self.catalog.get(actor.unit_type_id).ok()?.terrain_radius;
+        let arch = self.catalog.get(actor.unit_type_id).ok()?;
+        let terrain = actor.locomotion(arch).terrain_radius;
         let nearest = nearest_on_outline(shape, ring);
         let away = (ring - nearest).normalize_or_zero();
         if away == SimVec2::ZERO {

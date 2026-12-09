@@ -207,6 +207,7 @@ fn review_poses(harness: &mut Harness, wall: Wall, directory: &Path) {
         .catalog
         .get(brink_type)
         .expect("the brink unit's archetype")
+        .default_locomotion
         .terrain_radius;
     let at = wall.high_brink(radius);
     let id = harness
@@ -247,6 +248,7 @@ fn run_child() {
         .catalog
         .get(unit_type)
         .expect("the contact unit's archetype")
+        .default_locomotion
         .terrain_radius;
     let at = wall.low_contact(radius);
     let id = harness

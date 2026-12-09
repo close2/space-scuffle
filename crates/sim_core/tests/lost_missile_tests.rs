@@ -50,7 +50,10 @@ fn missile_archetype(world: &SimWorld) -> Result<UnitArchetype, String> {
     world
         .catalog
         .archetypes()
-        .filter(|arch| arch.mover_type == MoverType::Ground && arch.max_speed > SimScalar::ZERO)
+        .filter(|arch| {
+            arch.default_locomotion.mover_type == MoverType::Ground
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
+        })
         .find(|arch| {
             arch.weapon_against(MoverType::Ground, None)
                 .is_some_and(|w| w.projectile_speed.is_some() && w.splash.is_none())

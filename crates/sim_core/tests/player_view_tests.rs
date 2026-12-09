@@ -567,7 +567,8 @@ fn no_enemy_data_reaches_the_view() -> TestResult {
         .catalog
         .archetypes()
         .find(|arch| {
-            arch.capabilities.transport.is_some() && arch.mover_type == sim_types::MoverType::Air
+            arch.capabilities.transport.is_some()
+                && arch.default_locomotion.mover_type == sim_types::MoverType::Air
         })
         .ok_or("no carrier in the catalog")?
         .unit_type_id;
@@ -630,7 +631,8 @@ fn the_view_reports_the_viewers_own_queue_cargo_and_carrier() -> TestResult {
         .catalog
         .archetypes()
         .find(|arch| {
-            arch.capabilities.transport.is_some() && arch.mover_type == sim_types::MoverType::Air
+            arch.capabilities.transport.is_some()
+                && arch.default_locomotion.mover_type == sim_types::MoverType::Air
         })
         .ok_or("no carrier in the catalog")?;
     let capacity = carrier_type
@@ -1383,18 +1385,32 @@ fn mode_states_follow_a_switch_in_and_out_and_hide_the_enemy() -> TestResult {
             .collect()
     };
     assert_eq!(state(&world), [(None, false)]);
-    let cast = UnitOrder::CastAbility {
+    let switch = |direction| UnitOrder::SwitchMode {
         ability_index: 0,
-        target_pos: None,
-        target_entity: None,
+        direction,
+        target: None,
     };
-    step(&mut world, vec![command(HOME, vec![tank], cast.clone())]);
+    step(
+        &mut world,
+        vec![command(
+            HOME,
+            vec![tank],
+            switch(sim_types::ModeDirection::Enter),
+        )],
+    );
     assert_eq!(state(&world), [(Some(0), true)], "entering");
     until(&mut world, 200, |world| {
         world.entities[&tank].channeling_remaining_ticks == 0
     })?;
     assert_eq!(state(&world), [(Some(0), false)], "in the mode");
-    step(&mut world, vec![command(HOME, vec![tank], cast)]);
+    step(
+        &mut world,
+        vec![command(
+            HOME,
+            vec![tank],
+            switch(sim_types::ModeDirection::Leave),
+        )],
+    );
     assert_eq!(state(&world), [(None, true)], "leaving");
     until(&mut world, 200, |world| {
         world.entities[&tank].channeling_remaining_ticks == 0
@@ -1468,7 +1484,7 @@ fn concealment_world() -> Result<(SimWorld, EntityId, UnitTypeId, UnitTypeId), B
         arch.weapon.is_none()
             && arch.ground_weapon.is_none()
             && arch.air_weapon.is_none()
-            && arch.max_speed > SimScalar::ZERO
+            && arch.default_locomotion.max_speed > SimScalar::ZERO
     };
     let plain = world
         .catalog
@@ -1721,8 +1737,8 @@ fn revealed_lists_an_attack_revealed_detected_attacker() -> TestResult {
         .catalog
         .archetypes()
         .find(|arch| {
-            arch.mover_type == sim_types::MoverType::Air
-                && arch.max_speed > SimScalar::ZERO
+            arch.default_locomotion.mover_type == sim_types::MoverType::Air
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
                 && !arch.is_detector()
         })
         .cloned()
@@ -1795,7 +1811,7 @@ fn hidden_attacker_world() -> Result<(SimWorld, EntityId), Box<dyn Error>> {
         .archetypes()
         .filter(|arch| {
             matches!(arch.shape, ShapeKind::UnitSphere)
-                && arch.mover_type == sim_types::MoverType::Ground
+                && arch.default_locomotion.mover_type == sim_types::MoverType::Ground
         })
         .find(|arch| {
             arch.weapon_against(sim_types::MoverType::Ground, None)
@@ -2021,7 +2037,7 @@ fn an_unseen_enemy_waypoint_is_not_published() -> TestResult {
         .archetypes()
         .find(|arch| {
             !matches!(arch.shape, ShapeKind::BuildingDome { .. })
-                && arch.mover_type == sim_types::MoverType::Ground
+                && arch.default_locomotion.mover_type == sim_types::MoverType::Ground
                 && arch.capabilities.harvester.is_none()
                 && arch.weapon.is_some()
         })

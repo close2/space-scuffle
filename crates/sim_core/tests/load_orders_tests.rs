@@ -40,7 +40,9 @@ fn fixture() -> Result<Fixture, Box<dyn Error>> {
     let (carrier_type, capacity) = world
         .catalog
         .archetypes()
-        .find(|a| a.capabilities.transport.is_some() && a.mover_type == MoverType::Air)
+        .find(|a| {
+            a.capabilities.transport.is_some() && a.default_locomotion.mover_type == MoverType::Air
+        })
         .map(|a| {
             (
                 a.unit_type_id,
@@ -128,8 +130,8 @@ impl Fixture {
             .catalog
             .archetypes()
             .find(|a| {
-                a.mover_type == MoverType::Ground
-                    && a.max_speed > SimScalar::ZERO
+                a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
                     && !a.is_immobile_by_default()
                     && a.capabilities.transport.is_none()
                     && a.capabilities.harvester.is_none()

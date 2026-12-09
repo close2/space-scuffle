@@ -142,7 +142,7 @@ impl TransportState {
                 .catalog
                 .get(actor.unit_type_id)
                 .map_err(|error| failure(error.to_string()))?;
-            if arch.max_speed <= sim_types::SimScalar::ZERO {
+            if actor.locomotion(arch).max_speed <= sim_types::SimScalar::ZERO {
                 return Err(failure(format!(
                     "selected transport actor {id:?} has no positive authored movement speed"
                 )));

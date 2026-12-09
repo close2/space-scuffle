@@ -338,12 +338,19 @@ fn the_shipped_larva_rows_follow_starcraft() -> TestResult {
         "Radius 0.125"
     );
     assert!(
-        near(larva.max_speed, SimScalar::from_num(0.0315)),
+        near(
+            larva.default_locomotion.max_speed,
+            SimScalar::from_num(0.0315)
+        ),
         "Speed 0.5625 x 0.056"
     );
     assert_eq!(egg.max_hp, SimScalar::from_i32(200), "Egg LifeMax 200");
     assert_eq!(egg.life_armor, SimScalar::from_i32(10), "Egg LifeArmor 10");
-    assert_eq!(egg.max_speed, SimScalar::ZERO, "an egg never walks");
+    assert_eq!(
+        egg.default_locomotion.max_speed,
+        SimScalar::ZERO,
+        "an egg never walks"
+    );
     assert_eq!(
         larva.collision_class, egg.collision_class,
         "the egg touches only larva"

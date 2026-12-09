@@ -100,7 +100,10 @@ fn find(
 fn visible_air_attacker(world: &SimWorld) -> Option<(UnitArchetype, WeaponSpec)> {
     find(
         world,
-        |arch| arch.mover_type == MoverType::Air && arch.max_speed > SimScalar::ZERO,
+        |arch| {
+            arch.default_locomotion.mover_type == MoverType::Air
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
+        },
         |arch| {
             arch.weapon_against(MoverType::Ground, None).filter(|w| {
                 matches!(w.attack_visibility, AttackVisibility::Visible { .. })
@@ -115,8 +118,8 @@ fn ground_anti_air(world: &SimWorld) -> Option<(UnitArchetype, WeaponSpec)> {
     find(
         world,
         |arch| {
-            arch.mover_type == MoverType::Ground
-                && arch.max_speed > SimScalar::ZERO
+            arch.default_locomotion.mover_type == MoverType::Ground
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
                 && !arch.is_detector()
         },
         |arch| {
@@ -606,8 +609,8 @@ fn a_ground_attacker_above_stays_unseen() -> TestResult {
         find(
             world,
             |arch| {
-                arch.mover_type == MoverType::Ground
-                    && arch.max_speed > SimScalar::ZERO
+                arch.default_locomotion.mover_type == MoverType::Ground
+                    && arch.default_locomotion.max_speed > SimScalar::ZERO
                     && !arch.is_detector()
             },
             |arch| {

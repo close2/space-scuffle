@@ -186,9 +186,9 @@ fn ground_units<'w>(
     assets: &'w Path,
 ) -> impl Iterator<Item = &'w sim_core::catalog::UnitArchetype> + 'w {
     world.catalog.archetypes().filter(move |a| {
-        a.mover_type == MoverType::Ground
+        a.default_locomotion.mover_type == MoverType::Ground
             && a.selectable
-            && a.max_speed > SimScalar::ZERO
+            && a.default_locomotion.max_speed > SimScalar::ZERO
             && matches!(a.shape, ShapeKind::UnitSphere)
             && presentable(assets, &a.slug)
     })
@@ -198,7 +198,7 @@ fn ground_units<'w>(
 /// terrain radius, so the simulation holds its drawn sphere exactly tangent to a wall.
 pub fn contact_unit(world: &SimWorld, assets: &Path) -> UnitTypeId {
     ground_units(world, assets)
-        .filter(|a| a.drawn_radius() == a.terrain_radius)
+        .filter(|a| a.drawn_radius() == a.default_locomotion.terrain_radius)
         .min_by_key(|a| (a.drawn_radius(), a.unit_type_id))
         .expect("the catalog ships a ground unit drawn at its terrain radius, with media")
         .unit_type_id
@@ -208,7 +208,7 @@ pub fn contact_unit(world: &SimWorld, assets: &Path) -> UnitTypeId {
 /// brink on the high side (plan D-4).
 pub fn brink_unit(world: &SimWorld, assets: &Path) -> UnitTypeId {
     ground_units(world, assets)
-        .min_by_key(|a| (a.terrain_radius, a.unit_type_id))
+        .min_by_key(|a| (a.default_locomotion.terrain_radius, a.unit_type_id))
         .expect("the catalog ships a ground unit with media")
         .unit_type_id
 }

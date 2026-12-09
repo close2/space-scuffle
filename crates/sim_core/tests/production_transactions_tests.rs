@@ -43,7 +43,7 @@ impl Fixture {
         a.supply_provided = Supply::ZERO;
         a.build_time_ticks = 1;
         a.collision_radius = SimScalar::from_num(0.375);
-        a.terrain_radius = SimScalar::from_num(0.375);
+        a.default_locomotion.terrain_radius = SimScalar::from_num(0.375);
         a.weapon = None;
         a.ground_weapon = None;
         a.air_weapon = None;
@@ -477,7 +477,7 @@ fn mutated_producer_definition_fails_before_countdown_changes() -> TestResult {
             2 => {
                 let arch = f.world.catalog.get_mut(f.producer_type)?;
                 arch.collision_radius = SimScalar::ZERO;
-                arch.terrain_radius = SimScalar::ZERO;
+                arch.default_locomotion.terrain_radius = SimScalar::ZERO;
             }
             _ => {
                 f.world.catalog.get_mut(f.producer_type)?.shape = ShapeKind::BuildingDome {
@@ -519,7 +519,7 @@ fn two_mobile_producers_take_exits_in_stable_id_order() -> TestResult {
     let slug = f.world.catalog.get(f.product)?.slug.clone();
     let source = f.world.catalog.get_mut(source_type)?;
     source.collision_radius = SimScalar::from_num(0.1);
-    source.terrain_radius = SimScalar::from_num(0.1);
+    source.default_locomotion.terrain_radius = SimScalar::from_num(0.1);
     source.supply_provided = Supply::whole(20);
     source.supply_cost = Supply::ZERO;
     source.trains_units = vec![slug];
@@ -571,7 +571,11 @@ fn two_mobile_producers_take_exits_in_stable_id_order() -> TestResult {
 #[test]
 fn air_training_ignores_ground_walls_but_respects_air_occupants() -> TestResult {
     let mut f = Fixture::new()?;
-    f.world.catalog.get_mut(f.product)?.mover_type = sim_types::MoverType::Air;
+    f.world
+        .catalog
+        .get_mut(f.product)?
+        .default_locomotion
+        .mover_type = sim_types::MoverType::Air;
     let placed = f.world.map.structures()[&f.producer].clone();
     let mut blockers = Vec::new();
     for y in placed.top_left.1 - 1..=placed.top_left.1 + u32::from(placed.height) {
@@ -810,7 +814,7 @@ fn fractional_mobile_producer_walled_at_ring_zero_places_on_ring_one() -> TestRe
     let slug = f.world.catalog.get(f.product)?.slug.clone();
     let source = f.world.catalog.get_mut(source_type)?;
     source.collision_radius = SimScalar::from_num(0.1);
-    source.terrain_radius = SimScalar::from_num(0.1);
+    source.default_locomotion.terrain_radius = SimScalar::from_num(0.1);
     source.supply_cost = Supply::ZERO;
     source.supply_provided = Supply::whole(10);
     source.trains_units = vec![slug];
@@ -822,7 +826,7 @@ fn fractional_mobile_producer_walled_at_ring_zero_places_on_ring_one() -> TestRe
     };
     wall.supply_provided = Supply::ZERO;
     wall.collision_radius = SimScalar::from_num(0.4);
-    wall.terrain_radius = SimScalar::from_num(0.4);
+    wall.default_locomotion.terrain_radius = SimScalar::from_num(0.4);
     let blocker = f.world.spawn_structure(wall_type, PlayerId(0), 2, 2)?;
     let origin = SimVec2::new(SimScalar::from_num(3.1), SimScalar::from_num(2.5));
     let producer = f.world.spawn_unit(source_type, PlayerId(0), origin)?;
@@ -864,7 +868,7 @@ fn extreme_mobile_source_radius_rejects_before_perimeter_enumeration() -> TestRe
     let slug = f.world.catalog.get(f.product)?.slug.clone();
     let source = f.world.catalog.get_mut(source_type)?;
     source.collision_radius = SimScalar::from_num(0.1);
-    source.terrain_radius = SimScalar::from_num(0.1);
+    source.default_locomotion.terrain_radius = SimScalar::from_num(0.1);
     source.supply_cost = Supply::ZERO;
     source.supply_provided = Supply::whole(10);
     source.trains_units = vec![slug];
@@ -872,7 +876,7 @@ fn extreme_mobile_source_radius_rejects_before_perimeter_enumeration() -> TestRe
     {
         let arch = f.world.catalog.get_mut(source_type)?;
         arch.collision_radius = SimScalar::from_raw(i64::MAX);
-        arch.terrain_radius = SimScalar::from_raw(i64::MAX);
+        arch.default_locomotion.terrain_radius = SimScalar::from_raw(i64::MAX);
     }
     let before = f.world.compute_checksum();
     assert!(matches!(
@@ -887,7 +891,7 @@ fn extreme_mobile_source_radius_rejects_before_perimeter_enumeration() -> TestRe
     {
         let arch = f.world.catalog.get_mut(source_type)?;
         arch.collision_radius = SimScalar::from_num(0.1);
-        arch.terrain_radius = SimScalar::from_num(0.1);
+        arch.default_locomotion.terrain_radius = SimScalar::from_num(0.1);
     }
     f.world.catalog.get_mut(f.product)?.build_time_ticks = 10;
     f.world
@@ -895,7 +899,7 @@ fn extreme_mobile_source_radius_rejects_before_perimeter_enumeration() -> TestRe
     {
         let arch = f.world.catalog.get_mut(source_type)?;
         arch.collision_radius = SimScalar::from_raw(i64::MAX);
-        arch.terrain_radius = SimScalar::from_raw(i64::MAX);
+        arch.default_locomotion.terrain_radius = SimScalar::from_raw(i64::MAX);
     }
     let next = f.world.next_entity_id;
     let economy = f.world.player_resources[PlayerSlot::ALL[0]];
@@ -919,7 +923,13 @@ fn extreme_mobile_source_radius_rejects_before_perimeter_enumeration() -> TestRe
 /// D-8), and `step` cells more for outer ring `step`.
 fn ring_bounds(f: &Fixture, step: i64) -> Result<(i64, i64, i64, i64), Box<dyn std::error::Error>> {
     let placed = &f.world.map.structures()[&f.producer];
-    let radius = f.world.catalog.get(f.product)?.terrain_radius.raw();
+    let radius = f
+        .world
+        .catalog
+        .get(f.product)?
+        .default_locomotion
+        .terrain_radius
+        .raw();
     let margin = (radius + (1_i64 << 31) + (1_i64 << 32) - 1) >> 32;
     let (left, bottom) = (i64::from(placed.top_left.0), i64::from(placed.top_left.1));
     Ok((
@@ -973,7 +983,7 @@ fn a_ringed_producer_places_its_unit_on_the_next_ring() -> TestResult {
         {
             let arch = f.world.catalog.get_mut(f.product)?;
             arch.collision_radius = radius;
-            arch.terrain_radius = radius;
+            arch.default_locomotion.terrain_radius = radius;
         }
         let blocker_type = f
             .world
@@ -993,7 +1003,7 @@ fn a_ringed_producer_places_its_unit_on_the_next_ring() -> TestResult {
         };
         arch.supply_provided = Supply::ZERO;
         arch.collision_radius = SimScalar::from_num(0.4);
-        arch.terrain_radius = SimScalar::from_num(0.4);
+        arch.default_locomotion.terrain_radius = SimScalar::from_num(0.4);
         let placed = f.world.map.structures()[&f.producer].clone();
         let min_x = placed.top_left.0 - 1;
         let min_y = placed.top_left.1 - 1;

@@ -1206,7 +1206,7 @@ fn render_unit_combat_rows(ui: &mut egui::Ui, lab_state: &LabState, arch: &UnitA
     }
 
     ui.horizontal_wrapped(|ui| {
-        ui.label(format!("Mover: {:?}", arch.mover_type));
+        ui.label(format!("Mover: {:?}", arch.default_locomotion().mover_type));
         ui.label(format!("Life Armor: {:.0}", arch.life_armor.to_f32()));
         ui.label(format!("Shield Armor: {:.0}", arch.shield_armor.to_f32()));
         ui.label(format!("Aim Angle: {:.1}°", lab_state.aim_angle_deg));

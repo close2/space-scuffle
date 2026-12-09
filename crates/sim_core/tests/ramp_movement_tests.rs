@@ -68,7 +68,9 @@ fn loaded_world() -> Result<(SimWorld, EntityId), Box<dyn std::error::Error>> {
     let archetype = world
         .catalog
         .archetypes()
-        .find(|a| a.mover_type == MoverType::Ground && !a.is_immobile_by_default())
+        .find(|a| {
+            a.default_locomotion.mover_type == MoverType::Ground && !a.is_immobile_by_default()
+        })
         .ok_or("catalog must supply a mobile ground archetype")?
         .unit_type_id;
     world.vision_aware_pathfinding = false;
@@ -143,10 +145,13 @@ fn arrival_snaps_cannot_cross_a_ramp_side_wall() -> TestResult {
     let archetype = world
         .catalog
         .archetypes()
-        .find(|a| a.mover_type == MoverType::Ground && !a.is_immobile_by_default())
+        .find(|a| {
+            a.default_locomotion.mover_type == MoverType::Ground && !a.is_immobile_by_default()
+        })
         .ok_or("catalog must supply a mobile ground archetype")?;
     let unit_type = archetype.unit_type_id;
-    let epsilon = archetype.max_speed.min(SimScalar::ONE) / SimScalar::from_num(8);
+    let epsilon =
+        archetype.default_locomotion.max_speed.min(SimScalar::ONE) / SimScalar::from_num(8);
     let start = SimVec2::new(
         SimScalar::from_num(8) - epsilon,
         SimScalar::from_num(6) + SimScalar::HALF,

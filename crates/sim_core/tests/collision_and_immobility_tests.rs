@@ -239,14 +239,14 @@ fn test_converging_units_respect_speed_cap_and_do_not_vibrate() {
         .archetypes()
         .into_iter()
         .find(|a| {
-            a.max_speed > SimScalar::ZERO
+            a.default_locomotion.max_speed > SimScalar::ZERO
                 && a.weapon
                     .as_ref()
                     .is_some_and(|w| w.max_range <= SimScalar::from_num(2))
         })
         .expect("must find a melee archetype in catalog");
     let melee_type_id = melee_archetype.unit_type_id;
-    let max_speed = melee_archetype.max_speed;
+    let max_speed = melee_archetype.default_locomotion.max_speed;
 
     let target_pos = SimVec2::new(SimScalar::from_num(20), SimScalar::from_num(20));
     let target_id = world
@@ -391,7 +391,7 @@ fn test_squad_move_across_ramp_settles_and_auto_acquires() {
         .catalog
         .archetypes()
         .find(|arch| {
-            arch.mover_type == sim_types::MoverType::Ground
+            arch.default_locomotion.mover_type == sim_types::MoverType::Ground
                 && arch
                     .weapon
                     .as_ref()
@@ -405,7 +405,7 @@ fn test_squad_move_across_ramp_settles_and_auto_acquires() {
         .catalog
         .archetypes()
         .find(|arch| {
-            arch.mover_type == sim_types::MoverType::Ground
+            arch.default_locomotion.mover_type == sim_types::MoverType::Ground
                 && arch
                     .weapon
                     .as_ref()
@@ -526,7 +526,7 @@ fn test_higher_priority_melee_slides_around_engaged_ranged_ally() {
                 .catalog
                 .archetypes()
                 .filter(|a| {
-                    a.mover_type == sim_types::MoverType::Ground
+                    a.default_locomotion.mover_type == sim_types::MoverType::Ground
                         && a.weapon
                             .as_ref()
                             .or(a.ground_weapon.as_ref())
@@ -547,11 +547,12 @@ fn test_higher_priority_melee_slides_around_engaged_ranged_ally() {
                 .catalog
                 .archetypes()
                 .find(|a| {
-                    a.mover_type == sim_types::MoverType::Ground
+                    a.default_locomotion.mover_type == sim_types::MoverType::Ground
                         && if check_higher_priority {
                             a.push_priority > p_ranged
                         } else {
-                            a.push_priority == p_ranged && a.max_speed > SimScalar::ZERO
+                            a.push_priority == p_ranged
+                                && a.default_locomotion.max_speed > SimScalar::ZERO
                         }
                         && a.weapon
                             .as_ref()
@@ -680,9 +681,9 @@ fn test_live_battle_10_unit_squad_ramp_traversal() {
         .catalog
         .archetypes()
         .find(|a| {
-            a.mover_type == sim_types::MoverType::Ground
+            a.default_locomotion.mover_type == sim_types::MoverType::Ground
                 && a.collision_radius <= SimScalar::from_num(0.4)
-                && a.max_speed > SimScalar::ZERO
+                && a.default_locomotion.max_speed > SimScalar::ZERO
         })
         .expect("small ground unit");
     let small_type = small_arch.unit_type_id;
@@ -691,10 +692,10 @@ fn test_live_battle_10_unit_squad_ramp_traversal() {
         .catalog
         .archetypes()
         .find(|a| {
-            a.mover_type == sim_types::MoverType::Ground
+            a.default_locomotion.mover_type == sim_types::MoverType::Ground
                 && a.collision_radius > SimScalar::from_num(0.4)
                 && a.collision_radius <= SimScalar::from_num(0.8)
-                && a.max_speed > SimScalar::ZERO
+                && a.default_locomotion.max_speed > SimScalar::ZERO
         })
         .expect("medium ground unit");
     let medium_type = medium_arch.unit_type_id;
@@ -986,7 +987,7 @@ fn jitter_window_ticks(
     let mut fastest = SimScalar::ZERO;
     for &id in units {
         let kind = world.entities.get(&id).ok_or("unit exists")?.unit_type_id;
-        fastest = fastest.max(world.catalog.get(kind)?.max_speed);
+        fastest = fastest.max(world.catalog.get(kind)?.default_locomotion.max_speed);
     }
     let ticks = SimScalar::from_f32_lossy(JITTER_MARCH_DISTANCE)
         .checked_div(fastest)
@@ -1204,9 +1205,9 @@ fn test_sc2_moving_units_never_push_each_other_laterally() -> Result<(), Box<dyn
         .catalog
         .archetypes()
         .find(|a| {
-            a.mover_type == sim_types::MoverType::Ground
+            a.default_locomotion.mover_type == sim_types::MoverType::Ground
                 && !a.is_immobile_by_default()
-                && a.max_speed > SimScalar::ZERO
+                && a.default_locomotion.max_speed > SimScalar::ZERO
         })
         .ok_or("ground unit")?
         .unit_type_id;

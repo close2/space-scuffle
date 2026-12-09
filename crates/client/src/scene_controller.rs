@@ -266,6 +266,7 @@ fn preview_instance(
         construction_hp_ratio: None,
         barrier_ratio: 0.0,
         housed: false,
+        mode_zone: None,
     }
 }
 
@@ -343,6 +344,7 @@ fn swarm_instance(
         construction_hp_ratio: None,
         barrier_ratio: 0.0,
         housed: false,
+        mode_zone: None,
     }
 }
 
@@ -1596,6 +1598,7 @@ mod tests {
             construction_hp_ratio: None,
             barrier_ratio: 0.0,
             housed: false,
+            mode_zone: None,
         };
         (instance, Transform::from_xyz(x, 0.5, SWARM_MIN_Z))
     }

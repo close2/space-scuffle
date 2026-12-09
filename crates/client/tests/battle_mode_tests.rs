@@ -128,7 +128,7 @@ fn find_mode_type(harness: &Harness, armed: bool) -> Option<UnitTypeId> {
         .catalog
         .archetypes()
         .find(|archetype| {
-            archetype.max_speed > SimScalar::ZERO
+            archetype.default_locomotion.max_speed > SimScalar::ZERO
                 && is_armed(archetype) == armed
                 && mode_of(archetype).is_some()
                 && (armed || mode_arms(archetype))
@@ -154,7 +154,7 @@ fn armed_only_in_mode_type(harness: &mut Harness) -> UnitTypeId {
         .catalog
         .archetypes()
         .find(|archetype| {
-            archetype.max_speed > SimScalar::ZERO
+            archetype.default_locomotion.max_speed > SimScalar::ZERO
                 && mode_arms(archetype)
                 && presentable(harness, archetype.unit_type_id)
         })
@@ -317,7 +317,7 @@ fn in_mode(harness: &Harness, unit: EntityId) -> bool {
 }
 
 fn is_cast(command: &PlayerCommand, index: u8) -> bool {
-    matches!(command.order, UnitOrder::CastAbility { ability_index, .. } if ability_index == index)
+    matches!(command.order, UnitOrder::SwitchMode { ability_index, .. } if ability_index == index)
 }
 
 fn point(rect: egui::Rect) -> Vec2 {
@@ -588,7 +588,7 @@ fn anchoring_type(harness: &Harness, hold: bool) -> UnitTypeId {
         .catalog
         .archetypes()
         .find(|archetype| {
-            archetype.max_speed > SimScalar::ZERO
+            archetype.default_locomotion.max_speed > SimScalar::ZERO
                 && mode_arms(archetype)
                 && mode_of(archetype)
                     .and_then(|mode| archetype.get_mode(mode))
@@ -735,8 +735,8 @@ fn hold_keeps_a_burrowed_unit_fighting_an_enemy_that_walks_into_range() {
         .catalog
         .archetypes()
         .find(|archetype| {
-            archetype.max_speed > SimScalar::ZERO
-                && archetype.mover_type == sim_types::MoverType::Ground
+            archetype.default_locomotion.max_speed > SimScalar::ZERO
+                && archetype.default_locomotion.mover_type == sim_types::MoverType::Ground
                 && archetype.modes.is_empty()
                 && !archetype.is_detector()
                 && presentable(&harness, archetype.unit_type_id)
@@ -799,7 +799,7 @@ fn hold_on_a_sieged_tank_beside_a_walker_reaches_the_walker_only() {
         .catalog
         .archetypes()
         .find(|archetype| {
-            archetype.max_speed > SimScalar::ZERO
+            archetype.default_locomotion.max_speed > SimScalar::ZERO
                 && is_armed(archetype)
                 && archetype.modes.is_empty()
                 && archetype.capabilities.harvester.is_none()
@@ -945,7 +945,7 @@ fn attack_on_the_ground_with_a_sieged_tank_and_a_walker_moves_the_walker_only() 
         .catalog
         .archetypes()
         .find(|archetype| {
-            archetype.max_speed > SimScalar::ZERO
+            archetype.default_locomotion.max_speed > SimScalar::ZERO
                 && is_armed(archetype)
                 && archetype.modes.is_empty()
                 && archetype.capabilities.harvester.is_none()
@@ -1010,11 +1010,11 @@ fn marine_type(harness: &Harness) -> UnitTypeId {
         .catalog
         .archetypes()
         .find(|archetype| {
-            archetype.max_speed > SimScalar::ZERO
+            archetype.default_locomotion.max_speed > SimScalar::ZERO
                 && is_armed(archetype)
                 && archetype.modes.is_empty()
                 && archetype.capabilities.harvester.is_none()
-                && archetype.mover_type == sim_types::MoverType::Ground
+                && archetype.default_locomotion.mover_type == sim_types::MoverType::Ground
                 && presentable(harness, archetype.unit_type_id)
         })
         .expect("a presentable armed walker without modes")
@@ -1118,7 +1118,7 @@ fn a_mixed_army_a_clicked_on_an_air_unit_follows_attacks_and_walks() {
         .catalog
         .archetypes()
         .find(|archetype| {
-            archetype.mover_type == sim_types::MoverType::Air
+            archetype.default_locomotion.mover_type == sim_types::MoverType::Air
                 && !archetype.is_immobile_by_default()
                 && presentable(&harness, archetype.unit_type_id)
         })

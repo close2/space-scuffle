@@ -670,6 +670,7 @@ fn beam_bubble(id: u32, unit: UnitTypeId, x: f32, y: f32) -> BubbleRenderInstanc
         construction_hp_ratio: None,
         barrier_ratio: 1.0,
         housed: false,
+        mode_zone: None,
     }
 }
 

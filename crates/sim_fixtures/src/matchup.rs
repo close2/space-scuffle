@@ -32,8 +32,8 @@ use sim_map::{
     MapValidationError, RampDir,
 };
 use sim_types::{
-    AbilityEffectSpec, AbilityTargetKind, EntityId, PlayerCommand, PlayerId, SimAngle, SimScalar,
-    SimVec2, Tick, TickBundle, UnitOrder,
+    AbilityEffectSpec, AbilityTargetKind, EntityId, ModeDirection, PlayerCommand, PlayerId,
+    SimAngle, SimScalar, SimVec2, Tick, TickBundle, UnitOrder,
 };
 
 /// The shipped matchup matrix, `crates/sim_core/tests/fixtures/matchup_matrix.ron`.
@@ -687,10 +687,10 @@ pub fn mode_commands(
             Some(PlayerCommand {
                 player_id: owner,
                 entities: vec![*unit],
-                order: UnitOrder::CastAbility {
+                order: UnitOrder::SwitchMode {
                     ability_index: u8::try_from(index).ok()?,
-                    target_pos: None,
-                    target_entity: None,
+                    direction: ModeDirection::Enter,
+                    target: None,
                 },
                 queue: false,
             })
@@ -1291,7 +1291,7 @@ mod tests {
         let casts: Vec<_> = run
             .commands
             .iter()
-            .filter(|command| matches!(command.order, UnitOrder::CastAbility { .. }))
+            .filter(|command| matches!(command.order, UnitOrder::SwitchMode { .. }))
             .collect();
         assert_eq!(casts.len(), 2, "one cast a unit");
         run.step();
@@ -1341,13 +1341,13 @@ mod tests {
         let first_side_order = run
             .commands
             .iter()
-            .position(|command| !matches!(command.order, UnitOrder::CastAbility { .. }))
+            .position(|command| !matches!(command.order, UnitOrder::SwitchMode { .. }))
             .ok_or("the side has a standing order")?;
         assert!(first_side_order > 0, "the side casts its switch");
         assert!(
             run.commands[first_side_order..]
                 .iter()
-                .all(|command| !matches!(command.order, UnitOrder::CastAbility { .. })),
+                .all(|command| !matches!(command.order, UnitOrder::SwitchMode { .. })),
             "every cast comes before every standing order"
         );
         run.step();
@@ -1568,7 +1568,7 @@ mod tests {
         let casts = run
             .commands
             .iter()
-            .filter(|command| matches!(command.order, UnitOrder::CastAbility { .. }))
+            .filter(|command| matches!(command.order, UnitOrder::SwitchMode { .. }))
             .count();
         assert_eq!(casts, 2, "the two tanks, not the two workers");
         Ok(())

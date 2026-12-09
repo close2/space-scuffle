@@ -219,7 +219,8 @@ impl SimWorld {
         self.entities.get(&id).is_some_and(|entity| {
             !entity.is_immobile
                 && self.catalog.get(entity.unit_type_id).is_ok_and(|arch| {
-                    MovementLayer::from_mover(arch.mover_type) == MovementLayer::Ground
+                    MovementLayer::from_mover(entity.locomotion(arch).mover_type)
+                        == MovementLayer::Ground
                 })
         })
     }
@@ -402,7 +403,7 @@ impl SimWorld {
             && self
                 .catalog
                 .get(entity.unit_type_id)
-                .is_ok_and(|arch| arch.max_speed > SimScalar::ZERO);
+                .is_ok_and(|arch| entity.locomotion(arch).max_speed > SimScalar::ZERO);
         if !mobile {
             return Some(GameCommandError::NotACarrier(carrier));
         }
@@ -584,10 +585,13 @@ impl SimWorld {
     fn unload_target_for(&self, id: EntityId, target: SimVec2) -> SimVec2 {
         self.entities
             .get(&id)
-            .and_then(|entity| self.catalog.get(entity.unit_type_id).ok())
-            .filter(|arch| MovementLayer::from_mover(arch.mover_type) == MovementLayer::Air)
-            .map_or(target, |arch| {
-                self.clamp_into_map(target, arch.terrain_radius)
+            .and_then(|entity| {
+                let arch = self.catalog.get(entity.unit_type_id).ok()?;
+                Some(*entity.locomotion(arch))
+            })
+            .filter(|motion| MovementLayer::from_mover(motion.mover_type) == MovementLayer::Air)
+            .map_or(target, |motion| {
+                self.clamp_into_map(target, motion.terrain_radius)
             })
     }
 
@@ -758,8 +762,8 @@ impl SimWorld {
     /// around it, as a worker approaches a one-cell target ([`Self::approach_cell`]).
     fn pursuit_goal(&self, actor: &Entity, target_at: SimVec2) -> Option<SimVec2> {
         let arch = self.catalog.get(actor.unit_type_id).ok()?;
-        if MovementLayer::from_mover(arch.mover_type) == MovementLayer::Air {
-            return Some(self.clamp_into_map(target_at, arch.terrain_radius));
+        if MovementLayer::from_mover(actor.locomotion(arch).mover_type) == MovementLayer::Air {
+            return Some(self.clamp_into_map(target_at, actor.locomotion(arch).terrain_radius));
         }
         let cell = self.map.world_to_cell(target_at).ok()?;
         self.approach_cell(actor.position, Footprint::cell(cell))
@@ -1000,7 +1004,7 @@ impl SimWorld {
         let arch = self.catalog.get(actor.unit_type_id).ok()?;
         let reach = spec.max_unload_range.saturating_add(arch.collision_radius);
         let in_reach = within_distance(actor.position, point, i128::from(reach.raw()));
-        let mobile = !actor.is_immobile && arch.max_speed > SimScalar::ZERO;
+        let mobile = !actor.is_immobile && actor.locomotion(arch).max_speed > SimScalar::ZERO;
         if !mobile {
             return in_reach.then_some(true);
         }
@@ -1277,11 +1281,11 @@ mod tests {
                 .ok_or("the shipped catalog has the role")
         };
         let carrier_type = find(&world, &|a| {
-            a.capabilities.transport.is_some() && a.mover_type == MoverType::Air
+            a.capabilities.transport.is_some() && a.default_locomotion.mover_type == MoverType::Air
         })?;
         let walker_type = find(&world, &|a| {
-            a.mover_type == MoverType::Ground
-                && a.max_speed > SimScalar::ZERO
+            a.default_locomotion.mover_type == MoverType::Ground
+                && a.default_locomotion.max_speed > SimScalar::ZERO
                 && !a.is_immobile_by_default()
                 && a.capabilities.transport.is_none()
                 && a.collision_radius <= SimScalar::HALF
@@ -1339,8 +1343,11 @@ mod tests {
             world
                 .catalog
                 .archetypes()
-                .find(|a| a.mover_type == mover && a.max_speed > SimScalar::ZERO)
-                .map(|a| (a.unit_type_id, a.terrain_radius))
+                .find(|a| {
+                    a.default_locomotion.mover_type == mover
+                        && a.default_locomotion.max_speed > SimScalar::ZERO
+                })
+                .map(|a| (a.unit_type_id, a.default_locomotion.terrain_radius))
                 .ok_or("the shipped catalog has a mobile unit of each layer")
         };
         let (flyer, terrain) = kind(&world, MoverType::Air)?;

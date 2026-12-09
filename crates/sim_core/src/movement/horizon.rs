@@ -2100,7 +2100,10 @@ mod tests {
         let (kind, range, radius) = world
             .catalog
             .archetypes()
-            .filter(|a| a.mover_type == MoverType::Ground && a.max_speed > SimScalar::ZERO)
+            .filter(|a| {
+                a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
+            })
             .filter(|a| a.capabilities.harvester.is_none())
             .filter_map(|a| {
                 let w = a.weapon_against(MoverType::Ground, None)?;
@@ -2119,7 +2122,10 @@ mod tests {
         let (target, target_radius) = world
             .catalog
             .archetypes()
-            .filter(|a| a.mover_type == MoverType::Ground && a.max_speed > SimScalar::ZERO)
+            .filter(|a| {
+                a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
+            })
             .filter(|a| a.ground_weapon.is_none() && a.air_weapon.is_none() && a.weapon.is_none())
             .filter(|a| a.capabilities.harvester.is_none() && flags.intersects(a.attributes))
             .max_by_key(|a| (a.max_hp + a.max_shields, std::cmp::Reverse(a.unit_type_id)))

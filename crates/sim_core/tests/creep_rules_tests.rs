@@ -269,8 +269,14 @@ fn one_shipped_unit_generates_creep() -> TestResult {
     let [(holder, generation), (form, form_generation)] = switches.as_slice() else {
         return Err(format!("two switches expected, got {}", switches.len()).into());
     };
-    assert_eq!(holder.mover_type, sim_types::MoverType::Air);
-    assert_eq!(form.mover_type, sim_types::MoverType::Air);
+    assert_eq!(
+        holder.default_locomotion.mover_type,
+        sim_types::MoverType::Air
+    );
+    assert_eq!(
+        form.default_locomotion.mover_type,
+        sim_types::MoverType::Air
+    );
     assert_eq!(
         generation, form_generation,
         "one switch for the Overlord and its form"

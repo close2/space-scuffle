@@ -56,6 +56,13 @@ type FleeEntity =
     fn(&SimWorld, EntityId, SimVec2, SimScalar) -> Result<Option<SimVec2>, MovementInvariant>;
 
 /// Every public method of `SimWorld`, coerced to its full function-pointer type.
+/// The signature of `SimWorld::effective_max_speed`: a stance's speed with upgrades.
+type SpeedOf = fn(
+    &SimWorld,
+    (&UnitArchetype, &sim_types::StanceLocomotion),
+    PlayerId,
+) -> Result<SimScalar, MovementMathError>;
+
 #[test]
 fn sim_world_public_methods_keep_their_signatures() {
     // Construction and spawning.
@@ -73,8 +80,7 @@ fn sim_world_public_methods_keep_their_signatures() {
     let _: fn(&mut SimWorld, PlayerId, &str) -> SimResult<()> = SimWorld::research_upgrade;
     let _: fn(&SimWorld, PlayerId, &str) -> SimResult<()> = SimWorld::can_construct_structure;
     let _: fn(&SimWorld, PlayerId, &str) -> SimResult<()> = SimWorld::can_research_upgrade;
-    let _: fn(&SimWorld, &UnitArchetype, PlayerId) -> Result<SimScalar, MovementMathError> =
-        SimWorld::effective_max_speed;
+    let _: SpeedOf = SimWorld::effective_max_speed;
     let _: fn(&SimWorld, &WeaponSpec, &str, PlayerId) -> SimScalar =
         SimWorld::effective_weapon_range;
     let _: fn(&SimWorld, &WeaponSpec, &str, PlayerId) -> u16 = SimWorld::effective_attack_period;

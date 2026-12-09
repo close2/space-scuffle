@@ -205,7 +205,12 @@ fn the_shipped_multipliers_are_the_game_values() -> TestResult {
     let queen = SimScalar::from_num(2.6665);
     assert_eq!(values, [vec![low; 8], vec![queen]].concat());
     for arch in rows {
-        assert_eq!(arch.mover_type, MoverType::Ground, "{}", arch.slug);
+        assert_eq!(
+            arch.default_locomotion.mover_type,
+            MoverType::Ground,
+            "{}",
+            arch.slug
+        );
         assert_eq!(arch.faction, faction, "{}", arch.slug);
         assert!(matches!(arch.shape, ShapeKind::UnitSphere), "{}", arch.slug);
     }
@@ -243,10 +248,10 @@ fn air_units_and_rows_without_a_multiplier_are_unchanged() -> TestResult {
         .archetypes()
         .find(|arch| {
             arch.faction == faction
-                && arch.mover_type == MoverType::Ground
+                && arch.default_locomotion.mover_type == MoverType::Ground
                 && matches!(arch.shape, ShapeKind::UnitSphere)
                 && arch.creep_speed_multiplier == SimScalar::ONE
-                && arch.max_speed > SimScalar::ZERO
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
         })
         .ok_or("no plain ground unit of the creep faction")?
         .unit_type_id;
@@ -254,7 +259,10 @@ fn air_units_and_rows_without_a_multiplier_are_unchanged() -> TestResult {
     let air = world
         .catalog
         .archetypes()
-        .find(|arch| arch.mover_type == MoverType::Air && arch.max_speed > SimScalar::ZERO)
+        .find(|arch| {
+            arch.default_locomotion.mover_type == MoverType::Air
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
+        })
         .ok_or("no air unit")?
         .unit_type_id;
     let faster_air = |world: &mut SimWorld, _: EntityId| -> TestResult {
@@ -274,7 +282,10 @@ fn overclock_and_creep_multiply() -> TestResult {
     let kind = world
         .catalog
         .archetypes()
-        .find(|arch| arch.mover_type == MoverType::Ground && arch.max_speed > SimScalar::ZERO)
+        .find(|arch| {
+            arch.default_locomotion.mover_type == MoverType::Ground
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
+        })
         .ok_or("no ground unit")?
         .unit_type_id;
     let creep = SimScalar::from_num(1.3);

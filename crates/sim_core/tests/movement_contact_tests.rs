@@ -79,10 +79,10 @@ fn ground_unit(world: &SimWorld, fits: impl Fn(SimScalar) -> bool) -> Option<Uni
         .catalog
         .archetypes()
         .filter(|a| {
-            a.mover_type == MoverType::Ground
+            a.default_locomotion.mover_type == MoverType::Ground
                 && !a.is_immobile_by_default()
                 && !matches!(a.shape, ShapeKind::BuildingDome { .. })
-                && a.max_speed > SimScalar::ZERO
+                && a.default_locomotion.max_speed > SimScalar::ZERO
                 && a.weapon.is_some()
                 && fits(a.collision_radius)
         })
@@ -917,8 +917,8 @@ fn melee_pursuit_takes_the_ramp_and_reaches_the_enemy() -> TestResult {
         .catalog
         .archetypes()
         .find(|a| {
-            a.mover_type == MoverType::Ground
-                && a.max_speed > SimScalar::ZERO
+            a.default_locomotion.mover_type == MoverType::Ground
+                && a.default_locomotion.max_speed > SimScalar::ZERO
                 && !a.is_immobile_by_default()
                 && a.weapon
                     .as_ref()
@@ -952,9 +952,9 @@ fn acquired_attack_without_a_short_route_is_dropped() -> TestResult {
         .catalog
         .archetypes()
         .find(|a| {
-            a.mover_type == MoverType::Ground
+            a.default_locomotion.mover_type == MoverType::Ground
                 && !a.is_immobile_by_default()
-                && a.max_speed > SimScalar::ZERO
+                && a.default_locomotion.max_speed > SimScalar::ZERO
                 && a.weapon
                     .as_ref()
                     .is_some_and(|w| w.max_range <= SimScalar::ONE && w.projectile_speed.is_none())
@@ -1108,10 +1108,10 @@ fn buffed_unit_keeps_its_speed_through_friendly_contact() -> TestResult {
     // Instant acceleration, so the first tick shows the buffed speed (acceleration itself is
     // pinned in `acceleration_tests.rs`).
     let archetype = world.catalog.get_mut(kind)?;
-    archetype.acceleration = archetype.max_speed;
+    archetype.default_locomotion.acceleration = archetype.default_locomotion.max_speed;
     let fast = spawn(&mut world, kind, BLUE, at(10.0, 30.0))?;
     let beside = spawn(&mut world, kind, BLUE, at(10.0, 30.6))?;
-    let base = world.catalog.get(kind)?.max_speed;
+    let base = world.catalog.get(kind)?.default_locomotion.max_speed;
     world
         .entities
         .get_mut(&fast)
@@ -1218,9 +1218,9 @@ fn pursuit_rounds_a_single_blocked_cell_promptly() -> TestResult {
         .catalog
         .archetypes()
         .find(|a| {
-            a.mover_type == MoverType::Ground
+            a.default_locomotion.mover_type == MoverType::Ground
                 && !a.is_immobile_by_default()
-                && a.max_speed > SimScalar::ZERO
+                && a.default_locomotion.max_speed > SimScalar::ZERO
                 && a.weapon
                     .as_ref()
                     .is_some_and(|w| w.max_range <= SimScalar::ONE && w.projectile_speed.is_none())
@@ -1233,7 +1233,7 @@ fn pursuit_rounds_a_single_blocked_cell_promptly() -> TestResult {
     run(&mut world, 1);
     let hp = world.entities[&target].hp;
     order(&mut world, BLUE, &[attacker], UnitOrder::attack(target));
-    let speed = world.catalog.get(kind)?.max_speed;
+    let speed = world.catalog.get(kind)?.default_locomotion.max_speed;
     let allowed = (SimScalar::from_num(12) / speed).saturating_to_u32();
     run_until(&mut world, allowed, |w| {
         w.entities.get(&target).is_none_or(|t| t.hp < hp)
@@ -1355,9 +1355,9 @@ fn an_automatic_chase_is_given_up_beyond_its_leash() -> TestResult {
         .catalog
         .archetypes()
         .find(|a| {
-            a.mover_type == MoverType::Ground
+            a.default_locomotion.mover_type == MoverType::Ground
                 && !a.is_immobile_by_default()
-                && a.max_speed > SimScalar::ZERO
+                && a.default_locomotion.max_speed > SimScalar::ZERO
                 && a.harvester.is_none()
                 && a.weapon_against(MoverType::Ground, None)
                     .is_some_and(|w| w.melee)
@@ -1376,7 +1376,7 @@ fn an_automatic_chase_is_given_up_beyond_its_leash() -> TestResult {
         },
     );
     let leash = 21.0;
-    let step = f64::from(kind.max_speed.to_f32());
+    let step = f64::from(kind.default_locomotion.max_speed.to_f32());
     let mut farthest: f64 = 0.0;
     let mut gave_up = false;
     for _ in 0..900 {

@@ -1773,9 +1773,9 @@ impl SimWorld {
             .get(target.unit_type_id)
             .map_err(|_| MovementInvariant::MissingArchetype(target_id))?;
         let rank = (
-            self.threatens(target_arch, target, actor_arch),
+            self.threatens(target_arch, target, (actor_arch, actor)),
             target_arch.attack_target_priority,
-            actor_arch.primary_weapon_reaches(target_arch.mover_type),
+            actor_arch.primary_weapon_reaches(target.locomotion(target_arch).mover_type),
         );
         let r_eng = engagement_ring_radius(
             query.entry.policy.radius,
@@ -2199,8 +2199,8 @@ mod tests {
             .catalog
             .archetypes()
             .filter(|a| {
-                a.mover_type == MoverType::Ground
-                    && a.max_speed > SimScalar::ZERO
+                a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
                     && a.weapon_against(MoverType::Ground, None)
                         .is_some_and(|w| w.melee)
             })
@@ -2258,8 +2258,8 @@ mod tests {
                 .catalog
                 .archetypes()
                 .filter(|a| {
-                    a.mover_type == MoverType::Ground
-                        && a.max_speed > SimScalar::ZERO
+                    a.default_locomotion.mover_type == MoverType::Ground
+                        && a.default_locomotion.max_speed > SimScalar::ZERO
                         && a.weapon_against(MoverType::Ground, None)
                             .is_some_and(|w| w.melee)
                 })
@@ -2670,8 +2670,8 @@ mod tests {
             .catalog
             .archetypes()
             .filter(|a| {
-                a.mover_type == MoverType::Ground
-                    && a.max_speed > SimScalar::ZERO
+                a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
                     && !a.is_detector()
                     && ranged(a.weapon_against(MoverType::Air, None))
                     && ranged(a.weapon_against(MoverType::Ground, None))
@@ -2683,8 +2683,8 @@ mod tests {
             .catalog
             .archetypes()
             .filter(|a| {
-                a.mover_type == MoverType::Air
-                    && a.max_speed > SimScalar::ZERO
+                a.default_locomotion.mover_type == MoverType::Air
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
                     && a.weapon_against(MoverType::Ground, None).is_some()
             })
             .map(|a| a.unit_type_id)

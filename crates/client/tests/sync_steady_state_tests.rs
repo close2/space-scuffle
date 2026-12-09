@@ -2478,7 +2478,7 @@ struct MixedGroup {
 fn stage_mixed_group(harness: &mut Harness) -> MixedGroup {
     let origin = harness.simulated_position(local_workers(harness)[0]);
     let soldier_type = presentable_type(harness, |a| {
-        a.mover_type == sim_types::MoverType::Ground
+        a.default_locomotion.mover_type == sim_types::MoverType::Ground
             && a.capabilities.harvester.is_none()
             && !a.capabilities.can_construct
             && a.capabilities.transport.is_none()
@@ -2486,10 +2486,11 @@ fn stage_mixed_group(harness: &mut Harness) -> MixedGroup {
     // A unit carrier: the town halls carry too (plan `2026-12-07-transport-unload-cadence`
     // Amendment 1).
     let carrier_type = presentable_type(harness, |a| {
-        a.capabilities.transport.is_some() && a.mover_type == sim_types::MoverType::Air
+        a.capabilities.transport.is_some()
+            && a.default_locomotion.mover_type == sim_types::MoverType::Air
     });
     let flyer_type = presentable_type(harness, |a| {
-        a.mover_type == sim_types::MoverType::Air
+        a.default_locomotion.mover_type == sim_types::MoverType::Air
             && a.capabilities.transport.is_none()
             && client::battle_pipeline::commands::is_armed(a)
     });
