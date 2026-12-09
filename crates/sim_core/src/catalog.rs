@@ -34,8 +34,9 @@ use sim_types::{
     ProjectileTargetLossBehavior, ResourceKind, ResourceKindSet, ShapeKind, SilhouetteClass,
     SimAngle, SimScalar, SimVec2, SpawnOrder, SplashArc, SplashCliff, SplashImpact, SplashLine,
     SplashLineAxis, SplashLineOrigin, SplashShape, StanceAbilities, StanceLocomotion, StanceOrders,
-    StrafeSpec, StrikeMagazineSpec, StructureStrike, Supply, ThrowSpec, TimedLifeSpec,
-    TransportSpec, TurretIdle, UnitModeSpec, UnitTypeId, UpgradeEffect, WeaponVisualKind,
+    StrafeSpec, StrikeIntervals, StrikeMagazineSpec, StructureStrike, Supply, ThrowSpec,
+    TimedLifeSpec, TransportSpec, TurretIdle, UnitModeSpec, UnitTypeId, UpgradeEffect,
+    WeaponVisualKind,
 };
 pub use sim_types::{SplashSpec, SplashZone, WeaponSpec};
 mod autocasts;
@@ -2389,6 +2390,10 @@ struct WeaponSpecDef {
     /// Ticks between consecutive strikes of one attack; required, 0 for a single strike or a
     /// volley that lands at once (see [`WeaponSpec::strike_interval_ticks`]).
     strike_interval_ticks: u16,
+    /// The uneven gaps between strikes, in ticks (see [`WeaponSpec::uneven_strike_intervals`]).
+    /// Omitted or empty reads as `None`: the strikes are spaced by `strike_interval_ticks`.
+    #[serde(default)]
+    pub(crate) uneven_strike_intervals_ticks: Vec<u16>,
     /// Greatest centre-to-centre distance at which a strike after the first lands. Omitted
     /// reads as `None`, the engine default: a strike effect carries no range validator unless
     /// its data adds one.
@@ -3001,6 +3006,19 @@ impl UnitArchetypeDef {
             .as_ref()
             .map(|spawn| spawn.resolve(definition, &w.name, unit_ids))
             .transpose()?;
+        let uneven_strike_intervals = if w.uneven_strike_intervals_ticks.is_empty() {
+            None
+        } else {
+            Some(
+                StrikeIntervals::from_ticks(&w.uneven_strike_intervals_ticks).ok_or_else(|| {
+                    validation::invalid(
+                        definition,
+                        &format!("{}.uneven_strike_intervals_ticks", w.name),
+                        "at most MAX_UNEVEN_STRIKE_GAPS (7) gaps",
+                    )
+                })?,
+            )
+        };
         Ok(WeaponSpec {
             name: w.name,
             visual_kind: w.visual_kind,
@@ -3034,6 +3052,7 @@ impl UnitArchetypeDef {
             attacks_count: w.attacks_count,
             first_strike_delay_ticks: w.first_strike_delay_ticks,
             strike_interval_ticks: w.strike_interval_ticks,
+            uneven_strike_intervals,
             followup_max_distance: w.followup_max_distance.map(SimScalar::from_f32_lossy),
             channeled: w.channeled,
             period_ticks: w.period_ticks,

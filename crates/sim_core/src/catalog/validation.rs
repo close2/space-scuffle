@@ -24,6 +24,7 @@ use sim_types::{
     AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AttackCommand, AttackVisibility, Attribute,
     AttributeFlags, MissileValidation, MoverType, PlacementFlag, ProjectileTargetLossBehavior,
     ResourceKind, ShapeKind, SimAngle, SimScalar, SplashCliff, SplashImpact, WeaponVisualKind,
+    MAX_UNEVEN_STRIKE_GAPS,
 };
 
 /// Most movers a weapon's missile may choose from, and most phases a mover may have (plan
@@ -1303,6 +1304,7 @@ impl WeaponSpecDef {
     fn validate_strikes(&self, definition: &str, prefix: &str) -> SimResult<()> {
         let interval = &format!("{prefix}.strike_interval_ticks");
         let delay = &format!("{prefix}.first_strike_delay_ticks");
+        let gaps = &format!("{prefix}.uneven_strike_intervals_ticks");
         if self.strike_interval_ticks > 0 && self.attacks_count < 2 {
             return Err(invalid(
                 definition,
@@ -1310,19 +1312,28 @@ impl WeaponSpecDef {
                 "a single-strike weapon has no interval between strikes; author 0",
             ));
         }
-        // The last strike lands `delay + (attacks_count - 1) × interval` ticks after the release;
-        // the next release comes a whole period later at the earliest, so a burst never overlaps
-        // the next one.
-        let burst = u32::from(self.first_strike_delay_ticks)
-            + u32::from(self.attacks_count.saturating_sub(1))
-                * u32::from(self.strike_interval_ticks);
+        self.validate_uneven_gaps(definition, prefix)?;
+        // The last strike lands `delay + (attacks_count - 1) × interval` (or the uneven gaps'
+        // sum) ticks after the release; the next release comes a whole period later at the
+        // earliest, so a burst never overlaps the next one.
+        let span = if self.uneven_strike_intervals_ticks.is_empty() {
+            u32::from(self.attacks_count.saturating_sub(1)) * u32::from(self.strike_interval_ticks)
+        } else {
+            self.uneven_strike_intervals_ticks
+                .iter()
+                .map(|&gap| u32::from(gap))
+                .sum()
+        };
+        let burst = u32::from(self.first_strike_delay_ticks) + span;
         if burst >= u32::from(self.period_ticks) {
             return Err(invalid(
                 definition,
                 if self.first_strike_delay_ticks > 0 {
                     delay
-                } else {
+                } else if self.uneven_strike_intervals_ticks.is_empty() {
                     interval
+                } else {
+                    gaps
                 },
                 "the last strike must land before the attack period ends",
             ));
@@ -1345,7 +1356,10 @@ impl WeaponSpecDef {
         }
         if let Some(distance) = self.followup_max_distance {
             let field = &format!("{prefix}.followup_max_distance");
-            if self.strike_interval_ticks == 0 && self.first_strike_delay_ticks == 0 {
+            if self.strike_interval_ticks == 0
+                && self.uneven_strike_intervals_ticks.is_empty()
+                && self.first_strike_delay_ticks == 0
+            {
                 return Err(invalid(
                     definition,
                     field,
@@ -1355,6 +1369,44 @@ impl WeaponSpecDef {
             positive(definition, field, distance)?;
         }
         Ok(())
+    }
+
+    /// Checks the uneven gaps between strikes, when any are authored (plan
+    /// `2026-12-09-permanent-cloak-and-thor-modes` D-3, P-9): at least two strikes, exactly
+    /// `attacks_count − 1` gaps and at most [`MAX_UNEVEN_STRIKE_GAPS`], each at least one tick,
+    /// and no even `strike_interval_ticks` beside them (one way to say it).
+    fn validate_uneven_gaps(&self, definition: &str, prefix: &str) -> SimResult<()> {
+        let gaps = &self.uneven_strike_intervals_ticks;
+        if gaps.is_empty() {
+            return Ok(());
+        }
+        let field = &format!("{prefix}.uneven_strike_intervals_ticks");
+        let rules: [(bool, &'static str); 5] = [
+            (
+                self.attacks_count >= 2,
+                "a single-strike weapon has no gaps between strikes",
+            ),
+            (
+                gaps.len() <= MAX_UNEVEN_STRIKE_GAPS,
+                "at most MAX_UNEVEN_STRIKE_GAPS (7) gaps",
+            ),
+            (
+                gaps.len() == usize::from(self.attacks_count.saturating_sub(1)),
+                "exactly one gap fewer than attacks_count",
+            ),
+            (
+                gaps.iter().all(|&gap| gap >= 1),
+                "every gap is at least one tick",
+            ),
+            (
+                self.strike_interval_ticks == 0,
+                "uneven gaps replace strike_interval_ticks, which must be 0 beside them",
+            ),
+        ];
+        match rules.into_iter().find(|(holds, _)| !holds) {
+            Some((_, reason)) => Err(invalid(definition, field, reason)),
+            None => Ok(()),
+        }
     }
 
     /// Checks the attribute bonuses: each finite and nonnegative, at most one per attribute.
