@@ -9301,6 +9301,14 @@ the built arm only), C-0 (every row ≥ 54 projected ticks per second) and the r
 and the rest of §32.9's bars are re-run on that tree against its base (S-H93 carries, except the restated floor).
 `DESIGN.md` B-294: cause 2 fixed; cause 1 stays open. **Trial G (`WP76`, `WP77`) is unblocked under S-H88** once
 this lands, with B′ = this tree.
+*Phase A (re-recording on the merged base).* `kprime-land` merged `origin/main` `b7faf1cd`, which carries schemas 81,
+82 and 83, so the schema stays **84**. The latent proof on the merged tree (flag unhashed, rule off, schema 83)
+reproduces both goldens, the 14 Horizon and Solver pins and the sandbox constant of `main` in release. The 14 pins,
+the sandbox constant, test 3's battle-27 checksum and both golden lists were re-pinned from the hashed tree with the
+rule off; with the rule on, every pin and `golden_replay_orders` stay as recorded, and `golden_replay` changes from
+checkpoint 4: per-tick checksums are equal through world tick 165, and at tick 166 `blue_infantry` #13 keeps
+`red_siege` #34 where the rule-off tree switched it to `red_psi` #21, both out of reach (`WP80`'s first difference
+on schema 81). The trial's bars are read in evidence §10.52.
 
 ### 32.12 If the owner later accepts `D-H9` (Q0187)
 
