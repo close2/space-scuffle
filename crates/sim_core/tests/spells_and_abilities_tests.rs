@@ -268,6 +268,7 @@ fn test_siege_mode_toggle_immobility_and_long_range_splash() {
         name: "Shock Cannon".to_string(),
         visual_kind: WeaponVisualKind::Hitscan,
         target_flags: AttributeFlags::all(),
+        acquire_excludes: AttributeFlags::empty(),
         min_range: SimScalar::from_num(2),
         max_range: SimScalar::from_num(13),
         firing_arc: SimAngle::from_degrees(360),

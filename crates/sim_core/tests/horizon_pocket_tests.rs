@@ -73,7 +73,10 @@ const POCKET_TOLERANCE: f64 = 0.1;
 /// place and the schema number are hashed; behaviour unchanged (the trace-identity probe at
 /// schema 80, the amendment's whole simulation with that state unencoded, reproduces the
 /// previous value).
-const SOLVER_CHECKSUM: u64 = 17_057_644_572_987_409_707;
+/// Re-pinned for checksum schema 82 (plan `2026-12-07-autocast-toggle` Amendment 1, §A1.5,
+/// 81 -> 82): each weapon's acquisition exclusions and the schema number are hashed; behaviour
+/// unchanged (the trace-identity probe at schema 81 reproduces the previous value).
+const SOLVER_CHECKSUM: u64 = 12_073_389_062_840_865_366;
 
 /// The attacker of the scene: radius 0.375, speed 0.1875, range 0.75, push priority 10.
 const ATTACKER: ScratchArchetype = ScratchArchetype {

@@ -6697,8 +6697,9 @@ fn cast_stopping_flags_follow_starcraft() {
 
 /// `StarCraft` II 5.0.14's autocast abilities that have a modelled analogue (plan
 /// `2026-12-07-autocast-toggle` §2.1, §2.3): analogue, source (`None` for the attack dash, else
-/// the morph target's analogue), button name, `AutoCastOn`, source.
-const SC2_AUTOCASTS: [(&str, Option<&str>, &str, bool, &str); 2] = [
+/// the morph target's analogue), button name, `AutoCastOn`, source. Amendment 1 adds the
+/// Baneling's Enable Building Attack toggle, a switch of the same kind (no target; off).
+const SC2_AUTOCASTS: [(&str, Option<&str>, &str, bool, &str); 3] = [
     (
         "Zealot",
         None,
@@ -6712,6 +6713,14 @@ const SC2_AUTOCASTS: [(&str, Option<&str>, &str, bool, &str); 2] = [
         "Transform to Warp Gate",
         true,
         "UpgradeToWarpGate: voidmulti AbilData:1134, :1135; balancemulti AbilData:976, :977",
+    ),
+    (
+        "Baneling",
+        None,
+        "Building Attack",
+        false,
+        "VolatileBurstBuilding: libertymulti AbilData:269-284 (Toggle :277); off at creation, \
+         voidmulti UnitData:2191",
     ),
 ];
 
@@ -6744,7 +6753,9 @@ fn autocasts_follow_starcraft() {
         );
         let spec = &archetype.capabilities.autocasts[0];
         let authored_target = match &spec.source {
-            sim_types::AutocastSource::AttackDash => None,
+            sim_types::AutocastSource::AttackDash | sim_types::AutocastSource::AcquireExcluded => {
+                None
+            }
             sim_types::AutocastSource::Morph(slug) => catalog.get_by_slug(slug).map(analogue),
         };
         assert_eq!(
@@ -6759,6 +6770,79 @@ fn autocasts_follow_starcraft() {
     let mut expected: Vec<String> = SC2_AUTOCASTS.iter().map(|r| r.0.to_owned()).collect();
     expected.sort();
     assert_eq!(seen, expected, "every row's analogue declares its autocast");
+}
+
+/// A-8 (plan `2026-12-07-autocast-toggle` Amendment 1, B-306): the Baneling analogue's weapon
+/// excludes exactly `Structure` from acquisition (5.0.14 `VolatileBurst` `AcquireFilters`,
+/// `liberty` WeaponData:474, while its `TargetFilters` admit structures, :466), and the row
+/// declares the `AcquireExcluded` switch named "Building Attack", off at creation, as a toggle
+/// with 5.0.14's two command names (`EnableBuildingAttack`, `DisableBuildingAttack`,
+/// `libertymulti` AbilData:269-284); no other row declares an exclusion or the key.
+#[test]
+fn the_building_attack_switch_follows_starcraft() {
+    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalog = &catalogs.units;
+    let mut excluders = Vec::new();
+    for archetype in catalog.archetypes() {
+        let mode_weapons = archetype.modes.iter().flat_map(|mode| {
+            [&mode.ground_weapon_override, &mode.air_weapon_override]
+                .into_iter()
+                .flatten()
+                .flatten()
+        });
+        let excluding: Vec<AttributeFlags> = [
+            &archetype.weapon,
+            &archetype.ground_weapon,
+            &archetype.air_weapon,
+        ]
+        .into_iter()
+        .flatten()
+        .chain(mode_weapons)
+        .map(|weapon| weapon.acquire_excludes)
+        .filter(|excludes| !excludes.is_empty())
+        .collect();
+        let keyed = archetype
+            .capabilities
+            .autocasts
+            .iter()
+            .any(|spec| spec.source == sim_types::AutocastSource::AcquireExcluded);
+        if excluding.is_empty() && !keyed {
+            continue;
+        }
+        excluders.push(analogue(archetype).to_owned());
+        // The loader copies `weapon` into `ground_weapon`, so the one authored weapon may be
+        // read twice.
+        assert!(
+            !excluding.is_empty()
+                && excluding
+                    .iter()
+                    .all(|excludes| *excludes == AttributeFlags::STRUCTURE),
+            "{}: its weapon excludes exactly Structure: {excluding:?}",
+            archetype.slug
+        );
+        assert!(
+            archetype
+                .weapon
+                .as_ref()
+                .is_some_and(|weapon| weapon.target_flags.contains(AttributeFlags::STRUCTURE)),
+            "an ordered attack may strike a structure (TargetFilters)"
+        );
+        assert_eq!(
+            archetype.capabilities.autocasts,
+            [sim_types::AutocastSpec {
+                source: sim_types::AutocastSource::AcquireExcluded,
+                name: "Building Attack".to_owned(),
+                on_at_creation: false,
+                toggle: Some(sim_types::ToggleNames {
+                    enable: "Enable Building Attack".to_owned(),
+                    disable: "Disable Building Attack".to_owned(),
+                }),
+            }],
+            "{}",
+            archetype.slug
+        );
+    }
+    assert_eq!(excluders, ["Baneling"], "only the Baneling analogue");
 }
 
 /// A `StarCraft` II 5.0.14 transport that has a modelled analogue (plan
