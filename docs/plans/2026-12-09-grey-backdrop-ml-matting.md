@@ -739,3 +739,77 @@ Each item has the default this plan follows until the owner says otherwise.
   limit, not a defect.
 - **Projectile media** (`pilot_v2/MISSILE_SPEC.md`) is not covered here. When it comes, it uses the same plates route.
 - **The bug register:** no new bug. B-261 is re-pointed to WP-X by WP-R1.
+
+---
+
+## Amendment 1 (orchestrator, 2026-12-09): owner defaults, changed pilot inputs, and WP-A/WP-C deviations
+
+**Owner decisions.** Owner, 2026-12-09: defaults accepted for O-1 (scratch-only rows under the pilot's own slugs),
+O-2 (damaged clips as separate `<slug>_damaged` scratch rows, no mechanic), O-3 (the tool writes alpha only, Rust
+computes colour), O-4 (plate sets outside git in a hash-keyed store, one committed fixture), O-9 (judged in today's
+glass on `main`) and O-12 (alpha sources pluggable). The owner answers in chat; no file goes under `docs/questions/`.
+
+**Changed inputs.**
+- **Primary pilot: `~/scratch/video-qa/pilot_v4_alpha/`.** Ten Nano Banana 3 keyframes with real transparency
+  (`keyframes_alpha/`), flattened on exact `#808080` (`keyframes_grey/`), and 12 Omni 1.2 Flash clips (`videos/`,
+  1280×720, 24 fps, 96 frames, start frame = end frame). The prompts are in its `BRIEF.md` (keyframe and clip
+  prompts, each with its fixed ending), the per-file log in `log.md`. The damaged clips contain real fire and
+  grey/black smoke on purpose (owner: this round is a test), so §13's smoke exclusion does not apply to them.
+- **Alpha source for v4: MatAnyone 2 hybrid "C2"** (`matanyone2_haze`): MatAnyone 2 subject alpha, two passes round
+  the loop, plus the pilot's haze pass and decontamination (trial report
+  `~/scratch/video-qa/matanyone2/REPORT.md`). Code `pq-yang/MatAnyone2` at `0079197a…`, weights
+  `matanyone2.pth` sha256 `5e9821e4…af5914`. **Licence: S-Lab License 1.0, non-commercial use only**, acceptable
+  because the game is non-commercial (owner, 2026-12-09); the licence is recorded in every plate set's
+  `alpha_source.models[].licence`. If the game ever becomes commercial, this dependency and the assets baked with
+  it must be revisited.
+- **Comparison set: `pilot_v3_grey/`** with BiRefNet (`birefnet_haze`) plates from `matting_v3/out_grey/`. **The v3
+  prompts are lost** (§5 step 1 cannot be done for v3); the v3 rows carry `prompt_sha256: None`.
+- The import accepts plate sets from either source and records which (`alpha_source.id`); nothing hard-wires one.
+
+**Deviations in WP-A (as built, to be confirmed in `## As built`).**
+- *No divisor floor in the unmixing.* D-5's `max(α, 0.05)` floor biased the premultiplied colour `α·F` of every pixel
+  below α = 0.05 (U-P1 failed on it). The exact division is kept; the clamp to [0, 1] bounds the result. The
+  `min_unmix_alpha` parameter does not exist.
+- *U-P1 bounds are quantisation bounds.* 2/255 straight and 1/255 premultiplied cannot hold for 8-bit input and
+  8-bit alpha at small α. The test asserts the bounds the 8-bit inputs allow: premultiplied ≤ 0.0046·(1 + α),
+  straight linear ≤ 0.0046/α + 0.0046 for α ≥ 26/255.
+- *P-5's far distance has a floor.* `far = max(k_far · noise, far_min)`, with `far_min = 0.05` (OKLab) in data:
+  codec ringing near a subject sits 0.005 to 0.03 from the backdrop while the band noise is 0.002, so 3 × noise
+  flagged 4.5 % of a clean clip's transparent pixels.
+- *Limits in ppm.* P-5 and P-6 limits are parts per million (`max_far_transparent_ppm`, `max_kept_backdrop_ppm`),
+  coverage in per mille. Their values follow WP0 (Amendment 2).
+- *A plated state refuses a scale lock* (`PlatesError::ScaleLock`): plates are matted on the clip's unmoved frames,
+  and the lock would move them. `media_style.ron`'s default loop seam asks for `scale_lock: true`, so a plated state
+  needs a `loops` override with `scale_lock: false` (the pilot's scratch rows and the tests have one). Whether
+  production keeps this or WP-H adds a scale lock that moves colour and alpha together is for the owner at WP-H.
+- *The backdrop band uses only α = 0 pixels*, and the silhouette dilation of P-6 is a square (separable) one.
+- *Format 4 only when needed.* A record is written as format 4 only if a state is plated or has an `ExternalClip`
+  origin; every other record stays format 3, so no existing provenance file changes. `PROVENANCE_FORMAT_VERSION`
+  stays 3, the new constant is `PLATES_PROVENANCE_FORMAT_VERSION = 4`.
+- *The committed fixture* is the v4 `aether_automaton_idle` clip (1.8 MB) and its MatAnyone 2 plate set
+  `1895980a9adadc8a` (2.3 MB), not the v3 BiRefNet one; its record has `decoded_sha256: None` until WP-T regenerates
+  it from the canonical decode. T-P9's committed hash is of a 128 px, 12 fps bake.
+- *T-P5 checks P-8 through the audit's verification* (`verify_provenance`, filtered to `PlatesNotAccepted`): a
+  scratch `ExternalClip` with no ledger line stays unverified for its origin until hand-in v2 (WP-H).
+- *T-P7 judges the wrap* (`wrap ≥ step − LOOP_STEP_MARGIN`), not the whole loop check: the fixture's own mid-cycle
+  gesture fails the loop check's worst-step and zoom terms with or without plates.
+- *The plated contact sheet* shows ground, black, checker, alpha, and the frame composited back on the fitted
+  backdrop (which must look like the clip as shot). The tool's own preview is not in a plate set; WP-1 places it
+  beside the baked frame in a scratch sheet.
+
+**Deviations in WP-C.**
+- `AlphaMode::Blend` is straight-alpha blending in Bevy 0.15 (`BlendState::ALPHA_BLENDING`, no `PREMULTIPLY_ALPHA`
+  def; verified in `bevy_pbr-0.15.3/src/render/mesh.rs`), so the alpha path computes premultiplied light and returns
+  it divided by its opacity. Where the media is transparent, the glass's glare and signals keep a coverage of their
+  own peak (× shell alpha), so they stay visible there; at full coverage the result equals the opaque path's.
+- This machine (the owner's notebook) has no `with-gpu-lock` on `PATH` and `/run/lock` is not writable, so the GPU
+  test harness runs on `lavapipe` with no lock; physical-GPU runs (Radeon 890M, `radv`) are made by hand outside the
+  harness, the only GPU user on this machine. There is no RX 580 here.
+- *G-2's reference ground has no shadow.* The test sphere carries `NotShadowCaster`: with its shadow, half of the
+  transparent texels showed the shadowed ground (about 30 levels darker), which the sphere-less `empty` shot cannot
+  contain. On `lavapipe`: 0 % of the transparent texels beyond 12 levels of the ground (opaque path 99.6 %), opaque
+  texels 0.000 levels apart, 0 % dark edge pixels. The harness takes `/run/lock/gpu.lock` itself, so `radv` cannot
+  run under it on this machine.
+- *G-1 by capture.* `client --swarm --max-frames 90` on `lavapipe` (200 opaque media bubbles) gives byte-identical
+  screenshots with `main`'s `bubble_dome.wgsl` and the new one (sha256 `16f68927…`). `--lab` and `--battle` are not
+  reproducible run to run even with one shader (they animate by the wall clock), so they cannot judge G-1.

@@ -61,6 +61,11 @@ pub const FLAG_ATTACK_APERTURE: u32 = 1 << 9;
 /// (plan D-6). A bubble blends only when its `anim_mode` also carries
 /// [`ANIM_BLEND_BIT`](crate::flipbook_clock::ANIM_BLEND_BIT).
 pub const FLAG_FRAME_BLEND: u32 = 1 << 10;
+/// Feature bitflag: the bubble's atlas carries straight alpha (manifest `alpha: Straight`,
+/// plan `2026-12-09-grey-backdrop-ml-matting.md` D-8). The shader premultiplies the media,
+/// blends frames premultiplied and lets the media's coverage scale the disc's opacity. Set from
+/// the atlas by [`BubbleUniformGpu::with_media_alpha`], never by a look toggle.
+pub const FLAG_MEDIA_ALPHA: u32 = 1 << 11;
 
 /// Default active optical features.
 pub const DEFAULT_FEATURE_FLAGS: u32 = FLAG_GLARE
@@ -365,6 +370,18 @@ impl BubbleUniformGpu {
             mode: self.anim_mode,
             offset: self.anim_offset,
         }
+    }
+
+    /// Returns this uniform with [`FLAG_MEDIA_ALPHA`] set when `meta` (the atlas the bubble
+    /// shows) carries straight alpha, and cleared otherwise (no atlas, or an opaque one).
+    #[must_use]
+    pub fn with_media_alpha(mut self, meta: Option<&FlipbookAtlasMeta>) -> Self {
+        if meta.is_some_and(|meta| meta.alpha == asset_baker::manifest::AtlasAlpha::Straight) {
+            self.feature_flags |= FLAG_MEDIA_ALPHA;
+        } else {
+            self.feature_flags &= !FLAG_MEDIA_ALPHA;
+        }
+        self
     }
 
     /// Returns this uniform with its flipbook lanes set to `lanes`.

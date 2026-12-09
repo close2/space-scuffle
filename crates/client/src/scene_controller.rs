@@ -431,6 +431,7 @@ impl PreviewFrame<'_> {
         )?;
         let mut uniform = BubbleUniformGpu::from_instance(&instance, style, lanes);
         uniform.feature_flags = preview_feature_flags(self.lab, &instance, is_selected);
+        let uniform = uniform.with_media_alpha(meta);
         Ok(PreviewActor {
             instance,
             uniform,
@@ -1348,7 +1349,8 @@ fn swarm_group_materials(
     })?;
     let mut material = |speed_x: f32| {
         let instance = instance_at(speed_x);
-        let uniform = BubbleUniformGpu::from_instance(&instance, style, lanes);
+        let uniform =
+            BubbleUniformGpu::from_instance(&instance, style, lanes).with_media_alpha(meta);
         bubble_materials.add(BubbleDomeMaterial::new(uniform, texture.clone()))
     };
     Ok(SwarmHeadingMaterials {
