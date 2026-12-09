@@ -85,7 +85,7 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog.rs",
-        count: 105,
+        count: 116,
         reason: "authoring: catalog RON fields are decimal and converted to fixed-point at load \
                  (the two detection radii: plan `2026-11-23-vision-and-detection` D-2; a missile \
                  mover's bound and phases: plan `2026-11-27-weapon-delivery` D-2; a hangar's \
@@ -101,13 +101,17 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
                  bounce chain's radius and damages, `BounceDef`, `BounceStepDef`: the same \
                  plan's WP8d; a transport's load range and unload reach, `TransportSpecDef`: \
                  plan `2026-12-07-transport-unload-cadence` D-1; a mode's zone radii, \
-                 `ModeZoneDef`: plan `2026-12-08-liberator-defender-viking-landing` D-3)",
+                 `ModeZoneDef`: plan `2026-12-08-liberator-defender-viking-landing` D-3; a mode's \
+                 locomotion, landing and scan range, `StanceLocomotionDef`, `LandingDef`: the \
+                 same plan's D-2 and D-6)",
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog/modes.rs",
-        count: 1,
-        reason: "authoring: the positivity check of a mode zone's decimal radii before their \
-                 fixed-point conversion (plan `2026-12-08-liberator-defender-viking-landing` D-2)",
+        count: 4,
+        reason: "authoring: the positivity checks of a mode zone's decimal radii and of a \
+                 mode's decimal locomotion, landing and scan range, and the unit's collision \
+                 radius they are checked against, before their fixed-point conversion (plan \
+                 `2026-12-08-liberator-defender-viking-landing` D-2, D-6)",
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog/strike_validation.rs",
@@ -172,11 +176,12 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     },
     FloatAllowance {
         path: "crates/sim_core/src/world/snapshot.rs",
-        count: 8,
+        count: 14,
         reason: "presentation: progress and hit-flash ratios written into `RenderSnapshot`, a \
-                 foundation's damage-look ratio (B-210), and the placement and share conversions \
+                 foundation's damage-look ratio (B-210), the placement and share conversions \
                  a live record and an attack snapshot share (plan 2026-11-24-attacker-snapshot \
-                 D-4)",
+                 D-4), and the drawn altitude share of a landing or lifting unit (plan \
+                 2026-12-08-liberator-defender-viking-landing C-5)",
     },
 ];
 
