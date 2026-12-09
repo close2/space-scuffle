@@ -603,17 +603,20 @@ pub fn bake_mode_with_provenance(
         output_dir,
         spec,
         (seams, reframe),
-        None,
+        (None, None),
     )
 }
 
 /// [`bake_mode_with_provenance`] with matte v2, as [`bake_with_provenance_with_matte`]; a
-/// `per_clip` entry may name the mode atlas or a clip's stem. The seam repairs and the reframe
-/// record come as one pair.
+/// `per_clip` entry may name the mode atlas or a clip's stem; the slices `plates` names are
+/// baked from their pre-matted alpha plates instead (plan
+/// `2026-12-09-grey-backdrop-ml-matting.md`, D-4). The seam repairs and the reframe record
+/// come as one pair, and so do the matte spec and the plates.
 ///
 /// # Errors
 /// As [`bake_mode_with_provenance`], and [`BakerError::Matte`] (through
-/// [`ProvenanceError::Bake`]) for an invalid spec or a refused clip.
+/// [`ProvenanceError::Bake`]) for an invalid spec or a refused clip; [`BakerError::Plates`]
+/// for a refused plate set.
 pub fn bake_mode_with_provenance_with_matte(
     atlas: &str,
     clips: &[SliceClip],
@@ -621,7 +624,7 @@ pub fn bake_mode_with_provenance_with_matte(
     output_dir: &Path,
     spec: FrameSpec,
     (seams, reframe): (&BTreeMap<AnimState, SeamRepair>, Option<ReframeRecord>),
-    matte: Option<&MatteSpec>,
+    (matte, plates): (Option<&MatteSpec>, Option<PlatesInputs<'_>>),
 ) -> Result<MediaProvenance, ProvenanceError> {
     let videos = canonical(videos_dir)?;
     let names = clips
@@ -643,7 +646,7 @@ pub fn bake_mode_with_provenance_with_matte(
         output_dir,
         spec,
         (seams, reframe),
-        (matte, None),
+        (matte, plates),
     )
 }
 

@@ -445,6 +445,21 @@ pub fn measure_plates(
         if failure.is_some() {
             return;
         }
+        let expected = 3 * size.0 as usize * size.1 as usize;
+        if rgb.len() != expected {
+            // Checked here, before the fit indexes the frame by the plates' geometry; the
+            // whole stream is compared with the record after the decode (`check_stream`).
+            failure = Some(identity(
+                label,
+                format!(
+                    "frame {index} decodes to {} bytes, the plates' {}x{} need {expected}",
+                    rgb.len(),
+                    size.0,
+                    size.1
+                ),
+            ));
+            return;
+        }
         match plates.planes.get(index) {
             Some(plane) => match backdrop::fit_frame(rgb, plane, size, spec, index) {
                 Ok(fit) => fits.push(fit),

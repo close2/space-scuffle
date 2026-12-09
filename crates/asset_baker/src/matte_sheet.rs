@@ -16,9 +16,18 @@
 //! 5. the reference minus the matte: red where the matte is more transparent than the
 //!    reference, blue where it is more opaque.
 //!
-//! One PNG per atlas, and `summary.txt` with the T-2 to T-7 numbers of every keyed state and
-//! the list of every state that is not keyed, with its reason. Nothing is written into the
-//! asset bundle.
+//! A state baked from pre-matted alpha plates (plan `2026-12-09-grey-backdrop-ml-matting.md`,
+//! §5 step 5) has no keyer to compare with, and no clip is decoded for it: its rows show
+//! frame 0 and the middle frame as
+//! 1. to 3. the same composites on ground, black and checkerboard;
+//! 4. its alpha channel, white for opaque;
+//! 5. the frame composited back on the backdrop the baker fitted to the clip (the record's
+//!    `backdrop_srgb8`): it must look like the clip as shot, so a colour the unmixing invented
+//!    or lost shows here.
+//!
+//! One PNG per atlas, and `summary.txt` with the T-2 to T-7 numbers of every keyed state, the
+//! P-figures of every plated state, and the list of every state that is not keyed, with its
+//! reason. Nothing is written into the asset bundle.
 //!
 //! # How it fits
 //! The `matte-sheet` command of the baker binary calls [`write_contact_sheet`]; the tests of
@@ -30,10 +39,11 @@
 
 use crate::canonical_decode::colour::{linear_to_srgb, srgb_to_linear};
 use crate::manifest::SliceKey;
+use crate::matte::StateMatte;
 use crate::matte_check::{
     check_state, load_atlas, load_keyed_state, reference_key, survey, CheckError, Finding,
-    FrameCheck, KeyedState, StateCheck, StateSource, Survey, T11_KEYWARD_TOLERANCE,
-    T2_MIN_INTERIOR_OPAQUE_SHARE,
+    FrameCheck, KeyedState, NotKeyedReason, StateCheck, StateSource, Survey, SurveyStatus,
+    T11_KEYWARD_TOLERANCE, T2_MIN_INTERIOR_OPAQUE_SHARE,
 };
 use crate::matte_reference::ReferenceFrame;
 use crate::prompts::MediaStyle;
@@ -209,16 +219,24 @@ pub fn write_contact_sheet(request: SheetRequest<'_>) -> Result<SheetSummary, Sh
             .entries
             .retain(|entry| request.atlases.contains(&entry.atlas));
     }
-    let mut by_atlas: BTreeMap<&str, Vec<SliceKey>> = BTreeMap::new();
+    let mut by_atlas: BTreeMap<&str, AtlasSlots> = BTreeMap::new();
     for entry in surveyed.keyed() {
         if let Some(slot) = entry.slot {
-            by_atlas.entry(&entry.atlas).or_default().push(slot);
+            by_atlas.entry(&entry.atlas).or_default().keyed.push(slot);
+        }
+    }
+    for entry in surveyed.not_keyed() {
+        if let (Some(slot), SurveyStatus::NotKeyed(NotKeyedReason::Plates)) =
+            (entry.slot, &entry.status)
+        {
+            by_atlas.entry(&entry.atlas).or_default().plated.push(slot);
         }
     }
     let mut checks = Vec::new();
+    let mut plated = Vec::new();
     let mut pages = Vec::new();
     for (atlas, slots) in &by_atlas {
-        let (page, atlas_checks) = atlas_page(&request, atlas, slots)?;
+        let (page, atlas_checks, atlas_plated) = atlas_page(&request, atlas, slots)?;
         let path = out.join(format!("{atlas}.png"));
         page.save(&path).map_err(|source| SheetError::Image {
             path: path.clone(),
@@ -226,9 +244,18 @@ pub fn write_contact_sheet(request: SheetRequest<'_>) -> Result<SheetSummary, Sh
         })?;
         pages.push(path);
         checks.extend(atlas_checks);
+        plated.extend(atlas_plated);
     }
     let summary = out.join(SUMMARY_FILE);
-    std::fs::write(&summary, summary_text(&surveyed, &checks)).map_err(io(&summary))?;
+    let mut text = summary_text(&surveyed, &checks);
+    if !plated.is_empty() {
+        let lines: Vec<String> = std::iter::once(format!("Plated states ({}):", plated.len()))
+            .chain(plated)
+            .collect();
+        text.push_str(&lines.join("\n"));
+        text.push('\n');
+    }
+    std::fs::write(&summary, text).map_err(io(&summary))?;
     Ok(SheetSummary {
         survey: surveyed,
         checks,
@@ -260,18 +287,53 @@ fn resolved(path: &Path) -> std::io::Result<PathBuf> {
     Ok(resolved)
 }
 
-/// The page of one keyed atlas and the measures of its keyed states.
+/// The slices of one atlas the sheet draws.
+#[derive(Debug, Default)]
+struct AtlasSlots {
+    /// Keyed slices, checked against the reference.
+    keyed: Vec<SliceKey>,
+    /// Slices baked from alpha plates.
+    plated: Vec<SliceKey>,
+}
+
+/// The page of one atlas, the measures of its keyed states and the summary lines of its plated
+/// states.
 fn atlas_page(
     request: &SheetRequest<'_>,
     atlas: &str,
-    slots: &[SliceKey],
-) -> Result<(RgbaImage, Vec<StateCheck>), SheetError> {
+    slots: &AtlasSlots,
+) -> Result<(RgbaImage, Vec<StateCheck>, Vec<String>), SheetError> {
     let record_path = request.textures_dir.join(format!("{atlas}.provenance.ron"));
     let record = MediaProvenance::load(&record_path).map_err(CheckError::from)?;
     let png = load_atlas(request.textures_dir, atlas)?;
     let mut rows = Vec::new();
     let mut checks = Vec::new();
-    for slot in slots {
+    let mut plated = Vec::new();
+    for slot in &slots.plated {
+        let Some((state, backdrop, line)) = plated_state(&record, *slot) else {
+            continue;
+        };
+        plated.push(format!("{atlas} {slot}: {line}"));
+        let size = record.bake.frame_size;
+        let middle = state.frame_count / 2;
+        for frame in [0, middle] {
+            let top = (state.start_frame + frame) * size;
+            if top + size > png.height() || size > png.width() {
+                return Err(SheetError::Check(CheckError::AtlasTooSmall {
+                    atlas: atlas.to_string(),
+                    slot: *slot,
+                    width: png.width(),
+                    height: png.height(),
+                }));
+            }
+            let tile = image::imageops::crop_imm(&png, 0, top, size, size).to_image();
+            rows.push(plated_row(&tile, request.ground_rgb, backdrop));
+            if middle == 0 {
+                break;
+            }
+        }
+    }
+    for slot in &slots.keyed {
         let state = load_keyed_state(StateSource {
             record: &record,
             slot: *slot,
@@ -288,7 +350,68 @@ fn atlas_page(
             }
         }
     }
-    Ok((stack_rows(&rows), checks))
+    Ok((stack_rows(&rows), checks, plated))
+}
+
+/// The record of a plated slice, its fitted backdrop and its summary line (the P-figures).
+fn plated_state(
+    record: &MediaProvenance,
+    slot: SliceKey,
+) -> Option<(&crate::provenance::StateProvenance, [u8; 3], String)> {
+    let state = match slot {
+        SliceKey::Action(state) => record.states.get(&state),
+        SliceKey::Morph(morph) => record.morphs.get(&morph),
+    }?;
+    let Some(StateMatte::Plates {
+        plate_set_id,
+        tool,
+        alpha_source,
+        backdrop_srgb8,
+        checks,
+        ..
+    }) = &state.matte
+    else {
+        return None;
+    };
+    let line = format!(
+        "plate set {plate_set_id} from {} {} ({}), backdrop {backdrop_srgb8:?}, P-3 delta {} \
+         noise {} milli, P-5 {} ppm, P-6 {} ppm, P-7 coverage {}..{} per mille",
+        tool.id,
+        tool.version,
+        alpha_source.id,
+        checks.backdrop_delta_srgb8,
+        checks.noise_milli,
+        checks.far_transparent_ppm,
+        checks.kept_backdrop_ppm,
+        checks.coverage_min_permille,
+        checks.coverage_max_permille,
+    );
+    Some((state, *backdrop_srgb8, line))
+}
+
+/// One row of five tiles for a plated frame (see the module docs).
+fn plated_row(frame: &RgbaImage, ground: [u8; 3], backdrop: [u8; 3]) -> RgbaImage {
+    let (width, height) = frame.dimensions();
+    let mut row = RgbaImage::new(width * TILES_PER_ROW, height);
+    for (x, y, pixel) in frame.enumerate_pixels() {
+        let checker = if (x / CHECKER_CELL_PX + y / CHECKER_CELL_PX).is_multiple_of(2) {
+            CHECKER_LIGHT
+        } else {
+            CHECKER_DARK
+        };
+        let alpha = pixel[3];
+        let tiles = [
+            over(*pixel, ground),
+            over(*pixel, [0, 0, 0]),
+            over(*pixel, [checker; 3]),
+            Rgba([alpha, alpha, alpha, u8::MAX]),
+            over(*pixel, backdrop),
+        ];
+        for (tile, colour) in (0..TILES_PER_ROW).zip(tiles) {
+            row.put_pixel(tile * width + x, y, colour);
+        }
+    }
+    row
 }
 
 /// One row of five tiles for frame `frame` of `state`.
@@ -462,7 +585,7 @@ fn state_line(check: &StateCheck) -> String {
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
-    use crate::matte_check::{NotKeyedReason, SurveyEntry, SurveyStatus};
+    use crate::matte_check::SurveyEntry;
 
     #[test]
     fn compositing_is_straight_alpha_over_the_background() {

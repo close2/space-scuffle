@@ -332,6 +332,34 @@ fn a_manifest_with_a_duration_round_trips() {
     assert_eq!(loaded.actions[&AnimState::Attack].duration_ms, None);
 }
 
+/// The atlas alpha (plan `2026-12-09-grey-backdrop-ml-matting.md`, D-8): `Straight` is written
+/// and read back; `Opaque`, the default, is not written, so every manifest from before the
+/// field keeps its exact text and reads as opaque.
+#[test]
+fn the_atlas_alpha_round_trips_and_opaque_is_not_written() {
+    use asset_baker::manifest::AtlasAlpha;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("alpha.flipbook.ron");
+    let straight = FlipbookAtlasMeta {
+        alpha: AtlasAlpha::Straight,
+        ..timed_meta(None)
+    };
+    straight.save_to_ron(&path).expect("save");
+    let text = std::fs::read_to_string(&path).expect("text");
+    assert!(text.contains("alpha: Straight"), "{text}");
+    assert_eq!(
+        FlipbookAtlasMeta::load_from_ron(&path).expect("load"),
+        straight
+    );
+
+    let opaque = timed_meta(None);
+    opaque.save_to_ron(&path).expect("save");
+    let text = std::fs::read_to_string(&path).expect("text");
+    assert!(!text.contains("alpha"), "{text}");
+    let loaded = FlipbookAtlasMeta::load_from_ron(&path).expect("load");
+    assert_eq!(loaded.alpha, AtlasAlpha::Opaque);
+}
+
 #[test]
 fn a_zero_duration_is_refused() {
     match timed_meta(Some(0)).validate() {
