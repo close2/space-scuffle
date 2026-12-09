@@ -1256,6 +1256,7 @@ mod tests {
                 (AnimState::Constructing, slice(30, false, true)),
             ]),
             morphs: BTreeMap::new(),
+            alpha: asset_baker::manifest::AtlasAlpha::Opaque,
         }
     }
 
@@ -1283,6 +1284,7 @@ mod tests {
                 (Morph::Enter, slice(20, false, true)),
                 (Morph::Leave, slice(30, false, true)),
             ]),
+            alpha: asset_baker::manifest::AtlasAlpha::Opaque,
         }
     }
 

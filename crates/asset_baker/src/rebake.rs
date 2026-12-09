@@ -17,15 +17,21 @@
 //! The `rebake` command of the baker binary loads every `*.provenance.ron`, derives each
 //! atlas's seam repairs from `media_style.ron` as the bakes do, and calls these functions.
 //!
+//! - A plated state (plan `2026-12-09-grey-backdrop-ml-matting.md`) is re-baked from its plate
+//!   set in the content-addressed store `<store>/<clip stem>/<plate-set id>/` ([`RebakeAlpha`]);
+//!   its matte has changed when the `plates` parameters' hash differs from the recorded one.
+//!
 //! # Invariants
 //! - A re-bake keeps what the record says about the clips and never invents an origin.
 //! - Nothing is written for an atlas whose re-bake fails (a refused clip keeps its old atlas).
 
-use crate::ffmpeg_importer::{frames_per_state, FrameSpec};
+use crate::error::BakerError;
+use crate::ffmpeg_importer::{frames_per_state, FrameSpec, PlatesInputs};
 use crate::loop_metrics::SeamRepair;
 use crate::manifest::SliceKey;
 use crate::matte::{ClipMatte, MatteSpec, StateMatte};
 use crate::mode_media::{ModeAtlasId, MODE_ATLAS_SEPARATOR};
+use crate::plates::PlatesSpec;
 use crate::prompts::MediaStyle;
 use crate::provenance::{
     bake_named_slices, canonical, file_name_inside, file_sha256, MediaProvenance, ProvenanceError,
@@ -34,6 +40,18 @@ use crate::provenance::{
 use sim_types::enums::AnimState;
 use std::collections::BTreeMap;
 use std::path::Path;
+
+/// What a re-bake keys or unmixes with: matte v4's spec, the `plates` spec, and the store of
+/// plate sets a plated state is re-baked from.
+#[derive(Debug, Clone, Copy)]
+pub struct RebakeAlpha<'a> {
+    /// The `matte` block of `media_style.ron`.
+    pub matte: &'a MatteSpec,
+    /// The `plates` block of `media_style.ron`.
+    pub plates: &'a PlatesSpec,
+    /// The plate-set store; `None` refuses an atlas with a plated state.
+    pub plates_store: Option<&'a Path>,
+}
 
 /// Why an atlas needs a re-bake.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,12 +147,16 @@ fn matte_matches(
     recorded: Option<&StateMatte>,
     atlas: &str,
     clip: &str,
-    matte: &MatteSpec,
+    alpha: RebakeAlpha<'_>,
 ) -> bool {
     let stem = Path::new(clip)
         .file_stem()
         .and_then(|stem| stem.to_str())
         .unwrap_or_default();
+    let matte = alpha.matte;
+    if let Some(StateMatte::Plates { params_sha256, .. }) = recorded {
+        return *params_sha256 == alpha.plates.params_sha256();
+    }
     match (matte.treatment(atlas, stem), recorded) {
         (ClipMatte::Key(key), Some(StateMatte::Keyed { spec_sha256, .. })) => {
             *spec_sha256 == matte.clip_sha256(&key)
@@ -165,7 +187,7 @@ pub fn rebake_reasons(
     prior: &MediaProvenance,
     videos_dir: &Path,
     seams: &BTreeMap<AnimState, SeamRepair>,
-    matte: &MatteSpec,
+    alpha: RebakeAlpha<'_>,
 ) -> Result<Vec<RebakeReason>, ProvenanceError> {
     let mut reasons = Vec::new();
     let ordered = slices(prior);
@@ -178,7 +200,7 @@ pub fn rebake_reasons(
                 clip: record.clip.clone(),
             });
         }
-        if !matte_matches(record.matte.as_ref(), &prior.name, &record.clip, matte) {
+        if !matte_matches(record.matte.as_ref(), &prior.name, &record.clip, alpha) {
             reasons.push(RebakeReason::MatteChanged { slot: *slot });
         }
         if let SliceKey::Action(state) = slot {
@@ -212,12 +234,28 @@ pub fn rebake_from_provenance(
     videos_dir: &Path,
     output_dir: &Path,
     seams: &BTreeMap<AnimState, SeamRepair>,
-    matte: &MatteSpec,
+    alpha: RebakeAlpha<'_>,
 ) -> Result<MediaProvenance, ProvenanceError> {
     let videos = canonical(videos_dir)?;
     let mut clips = Vec::new();
     let mut names = Vec::new();
+    let mut plate_sets = BTreeMap::new();
     for (slot, record) in slices(prior) {
+        if let Some(StateMatte::Plates { plate_set_id, .. }) = &record.matte {
+            let store = alpha
+                .plates_store
+                .ok_or_else(|| BakerError::ValidationFailed {
+                    name: prior.name.clone(),
+                    reason: format!(
+                        "the {slot} slice is plated; re-baking it needs --plates-store"
+                    ),
+                })?;
+            let stem = Path::new(&record.clip)
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or_default();
+            plate_sets.insert(slot, store.join(stem).join(plate_set_id));
+        }
         let path = videos_dir.join(&record.clip);
         let name = file_name_inside(&videos, &path).ok_or_else(|| {
             ProvenanceError::SliceOutsideVideos {
@@ -245,6 +283,12 @@ pub fn rebake_from_provenance(
         output_dir,
         spec,
         (seams, prior.bake.reframe.clone()),
-        Some(matte),
+        (
+            Some(alpha.matte),
+            (!plate_sets.is_empty()).then_some(PlatesInputs {
+                spec: alpha.plates,
+                sets: &plate_sets,
+            }),
+        ),
     )
 }

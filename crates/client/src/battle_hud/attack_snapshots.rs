@@ -495,6 +495,7 @@ mod tests {
                 ),
             ]),
             morphs: BTreeMap::new(),
+            alpha: asset_baker::manifest::AtlasAlpha::Opaque,
         }
     }
 

@@ -299,6 +299,9 @@ pub struct AuditInputs<'a> {
     /// checked against it (plan `2026-12-03-swarm-media` A1.3); without them such a clip is
     /// reported unverified. A clip whose origin names none is checked as before.
     pub styles: Option<&'a crate::style_generations::StyleGenerations>,
+    /// The `plates` block of `media_style.ron`, against whose accepted tools a plated state is
+    /// checked (P-8); without it a plated state is reported unverified.
+    pub plates: Option<&'a crate::plates::PlatesSpec>,
 }
 
 /// Audits `assets_root/textures` (and the clips in `assets_root/videos`) against the catalog.
@@ -335,6 +338,7 @@ pub fn audit_media(
                         ledger: inputs.ledger,
                         concept_frames: &concept_frames,
                         styles: inputs.styles,
+                        plates: inputs.plates,
                     };
                     let record = MediaAuditRecord::loaded(slug, &media, concept_digest);
                     if record.status == MediaAuditStatus::KnownConceptDuplicate {
