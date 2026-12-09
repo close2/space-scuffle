@@ -66,8 +66,8 @@ fn find(
         .catalog
         .archetypes()
         .filter(|archetype| {
-            archetype.mover_type == mover
-                && archetype.max_speed > SimScalar::ZERO
+            archetype.default_locomotion.mover_type == mover
+                && archetype.default_locomotion.max_speed > SimScalar::ZERO
                 && weapons(archetype).any(&pick)
         })
         .min_by_key(|archetype| archetype.unit_type_id)
@@ -282,7 +282,7 @@ fn chase_frames(
     let mut world = shipped_world()?;
     let archetype = world.catalog.get(unit_type)?;
     let range = archetype
-        .weapon_against(archetype.mover_type, None)
+        .weapon_against(archetype.default_locomotion.mover_type, None)
         .ok_or("the unit's weapon against its own kind")?
         .max_range;
     let unit = world.spawn_unit(unit_type, PlayerId(0), point(10, 32))?;
@@ -511,8 +511,8 @@ fn between_shots_a_holding_hull_faces_its_target() -> TestResult {
         .catalog
         .archetypes()
         .filter(|archetype| {
-            archetype.mover_type == MoverType::Ground
-                && archetype.max_speed > SimScalar::ZERO
+            archetype.default_locomotion.mover_type == MoverType::Ground
+                && archetype.default_locomotion.max_speed > SimScalar::ZERO
                 && weapons(archetype).any(|weapon| {
                     !weapon.has_turret
                         && weapon.max_range >= SimScalar::from_i32(5)
@@ -522,7 +522,11 @@ fn between_shots_a_holding_hull_faces_its_target() -> TestResult {
         .min_by_key(|archetype| archetype.unit_type_id)
         .ok_or("a shipped ranged hull weapon")?
         .unit_type_id;
-    let rate = world.catalog.get(unit_type)?.stationary_turn_rate;
+    let rate = world
+        .catalog
+        .get(unit_type)?
+        .default_locomotion
+        .stationary_turn_rate;
     let frames = between_shots_scene(unit_type, true, 80)?;
     let mut between = 0;
     let mut turned = 0;
@@ -615,8 +619,8 @@ fn worker(
         .catalog
         .archetypes()
         .filter(|archetype| {
-            archetype.mover_type == MoverType::Ground
-                && archetype.max_speed > SimScalar::ZERO
+            archetype.default_locomotion.mover_type == MoverType::Ground
+                && archetype.default_locomotion.max_speed > SimScalar::ZERO
                 && archetype.harvester.is_some()
                 && archetype.acquire_level == sim_core::catalog::AcquireLevel::Defensive
                 && flags.intersects(archetype.attributes)
@@ -943,8 +947,8 @@ fn a_tracked_threat_outranks_a_nearer_worker() -> TestResult {
         .catalog
         .archetypes()
         .filter(|archetype| {
-            archetype.mover_type == MoverType::Ground
-                && archetype.max_speed > SimScalar::ZERO
+            archetype.default_locomotion.mover_type == MoverType::Ground
+                && archetype.default_locomotion.max_speed > SimScalar::ZERO
                 && archetype.acquire_level != sim_core::catalog::AcquireLevel::Defensive
                 && weapon.target_flags.intersects(archetype.attributes)
                 && archetype
@@ -1593,8 +1597,8 @@ fn walking_carriers(world: &SimWorld) -> Result<Vec<UnitTypeId>, Box<dyn std::er
         .catalog
         .archetypes()
         .filter(|archetype| {
-            archetype.mover_type != MoverType::Air
-                && archetype.max_speed > SimScalar::ZERO
+            archetype.default_locomotion.mover_type != MoverType::Air
+                && archetype.default_locomotion.max_speed > SimScalar::ZERO
                 && archetype
                     .weapon_against(MoverType::Ground, None)
                     .is_some_and(aims_only_while_walking)

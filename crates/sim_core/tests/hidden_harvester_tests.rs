@@ -107,7 +107,7 @@ fn rifle_kind(world: &SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
         world,
         |a| {
             !is_structure(a)
-                && a.mover_type == MoverType::Ground
+                && a.default_locomotion.mover_type == MoverType::Ground
                 && a.capabilities.harvester.is_none()
                 && a.ground_weapon
                     .as_ref()
@@ -122,7 +122,7 @@ fn splash_kind(world: &SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
     world
         .catalog
         .archetypes()
-        .filter(|a| !is_structure(a) && a.mover_type == MoverType::Ground)
+        .filter(|a| !is_structure(a) && a.default_locomotion.mover_type == MoverType::Ground)
         .filter_map(|a| {
             let splash = a.ground_weapon.as_ref()?.splash.as_ref()?;
             let widest = splash.zones.iter().map(|zone| zone.radius).max()?;

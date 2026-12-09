@@ -94,7 +94,7 @@ fn register(world: &mut SimWorld, slug: &str, edit: impl FnOnce(&mut UnitArchety
     let base = world
         .catalog
         .archetypes()
-        .find(|arch| arch.weapon.is_some() && arch.max_speed > SimScalar::ZERO)
+        .find(|arch| arch.weapon.is_some() && arch.default_locomotion.max_speed > SimScalar::ZERO)
         .expect("a shipped armed unit")
         .clone();
     let free = (1..=u16::MAX)
@@ -135,6 +135,7 @@ fn register_burrower(world: &mut SimWorld, cast: u16, leave: u16) -> UnitTypeId 
             ground_weapon_override: Some(Some(spines())),
             air_weapon_override: None,
             zone: None,
+            locomotion: None,
             energy_cost_per_second: SimScalar::ZERO,
             orders: sim_types::StanceOrders::ALL,
         }];
@@ -402,6 +403,7 @@ fn register_burrow_body(
             ground_weapon_override: None,
             air_weapon_override: None,
             zone: None,
+            locomotion: None,
             energy_cost_per_second: SimScalar::ZERO,
             orders: sim_types::StanceOrders::ALL,
         }];

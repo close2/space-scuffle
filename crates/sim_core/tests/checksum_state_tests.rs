@@ -58,7 +58,9 @@ fn world() -> SimWorld {
     let unit_type = world
         .catalog
         .archetypes()
-        .find(|archetype| archetype.max_speed > SimScalar::ZERO && archetype.weapon.is_some())
+        .find(|archetype| {
+            archetype.default_locomotion.max_speed > SimScalar::ZERO && archetype.weapon.is_some()
+        })
         .expect("catalog contains a mobile armed archetype")
         .unit_type_id;
     world

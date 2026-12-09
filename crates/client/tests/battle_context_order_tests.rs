@@ -243,6 +243,7 @@ fn blocker_in_front_of(
         .catalog
         .get(unit_type)
         .expect("the catalog ships this unit")
+        .default_locomotion
         .terrain_radius;
     let clear = |world: &sim_core::SimWorld, at: sim_types::SimVec2| {
         world.map.resources().iter().all(|node| {
@@ -499,14 +500,14 @@ fn a_mixed_selection_right_clicking_its_transport_boards_and_follows_it() {
     let mut harness = skirmish();
     let origin = harness.simulated_position(workers(&harness)[0]);
     let soldier_type = presentable_type(&harness, |a| {
-        a.mover_type == sim_types::MoverType::Ground
+        a.default_locomotion.mover_type == sim_types::MoverType::Ground
             && a.capabilities.harvester.is_none()
             && !a.capabilities.can_construct
             && a.capabilities.transport.is_none()
     });
     let carrier_type = presentable_type(&harness, |a| a.capabilities.transport.is_some());
     let flyer_type = presentable_type(&harness, |a| {
-        a.mover_type == sim_types::MoverType::Air
+        a.default_locomotion.mover_type == sim_types::MoverType::Air
             && a.capabilities.transport.is_none()
             && client::battle_pipeline::commands::is_armed(a)
     });
@@ -597,7 +598,7 @@ fn a_transport_right_clicking_an_own_soldier_picks_it_up() {
     let mut harness = skirmish();
     let origin = harness.simulated_position(workers(&harness)[0]);
     let soldier_type = presentable_type(&harness, |a| {
-        a.mover_type == sim_types::MoverType::Ground
+        a.default_locomotion.mover_type == sim_types::MoverType::Ground
             && a.capabilities.harvester.is_none()
             && !a.capabilities.can_construct
             && a.capabilities.transport.is_none()
@@ -726,6 +727,7 @@ fn a_worker_and_a_soldier_right_clicking_a_mineral_harvest_and_walk() {
         .catalog
         .get(soldier_now.unit_type_id)
         .expect("the soldier's archetype")
+        .default_locomotion
         .terrain_radius
         .to_f32();
     let field = node_position(&harness, node);

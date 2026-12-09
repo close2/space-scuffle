@@ -31,7 +31,7 @@ impl Fixture {
             catalog
                 .archetypes()
                 .find(|a| {
-                    a.mover_type == mover
+                    a.default_locomotion.mover_type == mover
                         && !matches!(a.shape, ShapeKind::BuildingDome { .. })
                         && !a.is_immobile_by_default()
                 })
@@ -41,9 +41,9 @@ impl Fixture {
         let air = select(MoverType::Air).ok_or("no Air actor")?;
         for id in [ground, air] {
             let a = catalog.get_mut(id)?;
-            a.max_speed = SimScalar::from_num(0.25);
+            a.default_locomotion.max_speed = SimScalar::from_num(0.25);
             a.collision_radius = SimScalar::from_num(0.375);
-            a.terrain_radius = SimScalar::from_num(0.375);
+            a.default_locomotion.terrain_radius = SimScalar::from_num(0.375);
             a.weapon = None;
             a.ground_weapon = None;
             a.air_weapon = None;
@@ -127,7 +127,7 @@ fn command_rejection_is_atomic_and_duplicate_queue_recipients_commit_once() -> T
     {
         let arch = f.world.catalog.get_mut(f.air)?;
         arch.collision_radius = SimScalar::from_num(2);
-        arch.terrain_radius = SimScalar::from_num(2);
+        arch.default_locomotion.terrain_radius = SimScalar::from_num(2);
     }
     let before = f.world.entities.clone();
     let checksum = f.world.compute_checksum();
@@ -201,13 +201,17 @@ fn different_layers_overlap_without_push_but_unequal_same_layer_radii_are_found(
         {
             let arch = f.world.catalog.get_mut(f.ground)?;
             arch.collision_radius = SimScalar::from_num(0.2);
-            arch.terrain_radius = SimScalar::from_num(0.2);
+            arch.default_locomotion.terrain_radius = SimScalar::from_num(0.2);
         }
-        f.world.catalog.get_mut(f.air)?.mover_type = MoverType::Ground;
+        f.world
+            .catalog
+            .get_mut(f.air)?
+            .default_locomotion
+            .mover_type = MoverType::Ground;
         {
             let arch = f.world.catalog.get_mut(f.air)?;
             arch.collision_radius = SimScalar::from_num(2.1);
-            arch.terrain_radius = SimScalar::from_num(2.1);
+            arch.default_locomotion.terrain_radius = SimScalar::from_num(2.1);
         }
         f.world.entities.get_mut(&ground).ok_or("ground")?.position =
             point(if reverse { 8.01 } else { 5.99 }, 8.0);
@@ -314,7 +318,11 @@ fn blink_rejection_is_before_energy_cooldown_and_all_entity_mutation() -> TestRe
         .execute_ability(id, 0, Some(point(11.25, 5.5)), None));
     assert_eq!(f.world.entities[&id], before);
     assert_eq!(f.world.compute_checksum(), checksum);
-    f.world.catalog.get_mut(f.ground)?.mover_type = MoverType::Air;
+    f.world
+        .catalog
+        .get_mut(f.ground)?
+        .default_locomotion
+        .mover_type = MoverType::Air;
     assert!(f.world.execute_ability(id, 0, Some(point(10.5, 5.5)), None));
     assert_eq!(f.world.entities[&id].energy, SimScalar::from_num(17));
     assert_eq!(f.world.entities[&id].ability_cooldowns[0], 17);
@@ -339,7 +347,11 @@ fn policy_mutation_clears_air_routes_and_invalid_radius_is_diagnosed() -> TestRe
         .push_back(UnitOrder::Move {
             target: point(10.0, 5.0),
         });
-    f.world.catalog.get_mut(f.ground)?.mover_type = MoverType::Air;
+    f.world
+        .catalog
+        .get_mut(f.ground)?
+        .default_locomotion
+        .mover_type = MoverType::Air;
     f.world.step_movement_and_steering();
     assert_eq!(f.world.entities[&id].current_funnel_waypoints, []);
     assert!(f.world.entities[&id].position.x > SimScalar::from_num(5));
@@ -347,7 +359,7 @@ fn policy_mutation_clears_air_routes_and_invalid_radius_is_diagnosed() -> TestRe
     {
         let arch = f.world.catalog.get_mut(f.ground)?;
         arch.collision_radius = SimScalar::ZERO;
-        arch.terrain_radius = SimScalar::ZERO;
+        arch.default_locomotion.terrain_radius = SimScalar::ZERO;
     }
     let position = f.world.entities[&id].position;
     f.world.step_movement_and_steering();
@@ -367,14 +379,18 @@ fn ground_origin_domain_mutation_is_diagnosed_before_move_or_flee() -> TestResul
             },
             false,
         )?;
-        f.world.catalog.get_mut(f.air)?.mover_type = MoverType::Ground;
+        f.world
+            .catalog
+            .get_mut(f.air)?
+            .default_locomotion
+            .mover_type = MoverType::Ground;
         if terrain {
             f.world.map.cell_mut(1, 5)?.flags = CellFlags::UNPASSABLE_CLIFF;
         } else {
             {
                 let arch = f.world.catalog.get_mut(f.air)?;
                 arch.collision_radius = SimScalar::from_num(2);
-                arch.terrain_radius = SimScalar::from_num(2);
+                arch.default_locomotion.terrain_radius = SimScalar::from_num(2);
             }
         }
         let before = f.world.entities[&id].position;
@@ -393,7 +409,11 @@ fn ground_origin_domain_mutation_is_diagnosed_before_move_or_flee() -> TestResul
 fn specialized_cliff_movers_do_not_acquire_air_traversal() -> TestResult {
     for mover in [MoverType::CliffJumper, MoverType::CliffWalker] {
         let mut f = Fixture::new()?;
-        f.world.catalog.get_mut(f.ground)?.mover_type = mover;
+        f.world
+            .catalog
+            .get_mut(f.ground)?
+            .default_locomotion
+            .mover_type = mover;
         for y in 0..32 {
             f.world.map.cell_mut(12, y)?.flags = CellFlags::UNPASSABLE_CLIFF;
         }
@@ -422,7 +442,7 @@ fn air_foundation_collision_preserves_registered_footprint_position() -> TestRes
         .find(|a| matches!(a.shape, ShapeKind::BuildingDome { .. }))
         .map(|a| a.unit_type_id)
         .ok_or("no foundation")?;
-    f.world.catalog.get_mut(kind)?.mover_type = MoverType::Air;
+    f.world.catalog.get_mut(kind)?.default_locomotion.mover_type = MoverType::Air;
     let building = f.world.spawn_structure(kind, PlayerId(0), 15, 15)?;
     let center = f.world.entities[&building].position;
     f.world
@@ -548,7 +568,7 @@ fn registered_foundation_placement_rejects_before_any_actor_or_map_mutation() ->
         .find(|a| matches!(a.shape, ShapeKind::BuildingDome { .. }))
         .map(|a| a.unit_type_id)
         .ok_or("foundation")?;
-    f.world.catalog.get_mut(kind)?.mover_type = MoverType::Air;
+    f.world.catalog.get_mut(kind)?.default_locomotion.mover_type = MoverType::Air;
     f.world.catalog.get_mut(kind)?.abilities = vec![AbilitySpec {
         name: "foundation placement rejection".into(),
         target_kind: AbilityTargetKind::TargetPosition,

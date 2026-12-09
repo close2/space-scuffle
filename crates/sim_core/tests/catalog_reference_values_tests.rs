@@ -2836,9 +2836,9 @@ fn b116_unit_terrain_radii_follow_starcraft() -> TestResult {
         if is_structure(archetype) {
             continue;
         }
-        if archetype.mover_type == sim_types::MoverType::Air {
+        if archetype.default_locomotion.mover_type == sim_types::MoverType::Air {
             assert_eq!(
-                archetype.terrain_radius,
+                archetype.default_locomotion.terrain_radius,
                 archetype.collision_radius,
                 "{} ({}): an air unit's terrain radius is its radius",
                 archetype.slug,
@@ -2853,7 +2853,7 @@ fn b116_unit_terrain_radii_follow_starcraft() -> TestResult {
         else {
             return Err(format!("{} ({name}): no terrain radius row", archetype.slug).into());
         };
-        let got = f(archetype.terrain_radius);
+        let got = f(archetype.default_locomotion.terrain_radius);
         assert!(
             (got - want).abs() < 0.001,
             "{} ({name}): terrain radius is {got}, StarCraft II {want} ({source})",
@@ -2882,14 +2882,16 @@ fn only_ground_units_with_a_smaller_inner_radius_author_one() -> TestResult {
     for archetype in catalogs.units.archetypes() {
         if let sim_types::ShapeKind::BuildingDome { shape, .. } = archetype.shape {
             assert!(
-                (f(archetype.terrain_radius) - f(shape.inscribed_half_extent())).abs() < 0.001
-                    && archetype.terrain_radius <= archetype.collision_radius,
+                (f(archetype.default_locomotion.terrain_radius) - f(shape.inscribed_half_extent()))
+                    .abs()
+                    < 0.001
+                    && archetype.default_locomotion.terrain_radius <= archetype.collision_radius,
                 "{}: a structure's terrain radius is its shape's smaller half-extent",
                 archetype.slug
             );
             continue;
         }
-        if archetype.terrain_radius >= archetype.collision_radius {
+        if archetype.default_locomotion.terrain_radius >= archetype.collision_radius {
             continue;
         }
         let name = analogue(archetype);
@@ -3881,7 +3883,7 @@ fn check_rates(
 #[test]
 fn b39_acceleration_follows_starcraft() -> TestResult {
     check_rates("acceleration", &SC2_ACCELERATION, |arch| {
-        f(arch.acceleration)
+        f(arch.default_locomotion.acceleration)
     })
 }
 
@@ -3902,11 +3904,15 @@ fn b39_deceleration_follows_starcraft() {
         let (got, want, source) = match SC2_DECELERATION.iter().find(|(unit, ..)| *unit == name) {
             Some(&(_, normal, source)) => {
                 seen += 1;
-                (f(arch.deceleration), per_tick_squared(normal), source)
+                (
+                    f(arch.default_locomotion.deceleration),
+                    per_tick_squared(normal),
+                    source,
+                )
             }
             None => (
-                f(arch.deceleration),
-                f(arch.acceleration),
+                f(arch.default_locomotion.deceleration),
+                f(arch.default_locomotion.acceleration),
                 "unset: the Acceleration (Q0067)",
             ),
         };

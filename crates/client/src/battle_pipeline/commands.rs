@@ -901,7 +901,8 @@ fn capable(
 ) -> bool {
     // A unit leaving an anchoring mode counts as mobile: the simulation keeps a move given
     // during the channel and walks when it ends (plan `2026-11-09-client-mode-commands` D-7).
-    let mobile = !entity.immobile_after_channel(archetype) && archetype.max_speed > SimScalar::ZERO;
+    let mobile = !entity.immobile_after_channel(archetype)
+        && entity.locomotion(archetype).max_speed > SimScalar::ZERO;
     // The A command of the stance the unit is in or is switching to, as Stop, Hold and the mode
     // entries ask (plans `2026-11-23-stance-checked-orders` D-4 and `2026-11-24-attack-orders`
     // D-4).
@@ -948,7 +949,8 @@ fn capable(
         UnitOrder::Load { carrier } => {
             mobile
                 && entity.id != *carrier
-                && MovementLayer::from_mover(archetype.mover_type) == MovementLayer::Ground
+                && MovementLayer::from_mover(entity.locomotion(archetype).mover_type)
+                    == MovementLayer::Ground
         }
         // Both unload orders go to every selected carrier (plan
         // `2026-12-07-transport-unload-cadence` D-8); whether it holds passengers is the

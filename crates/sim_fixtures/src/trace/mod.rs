@@ -65,7 +65,7 @@ use sim_core::{
     WeaponSpec, RELEASE_RANGE_SLOP,
 };
 use sim_types::{
-    EntityId, PlayerId, PlayerUpgradeState, SimScalar, SimVec2, UnitOrder, UnitTypeId,
+    EntityId, MoverType, PlayerId, PlayerUpgradeState, SimScalar, SimVec2, UnitOrder, UnitTypeId,
 };
 use std::collections::BTreeMap;
 
@@ -314,7 +314,7 @@ impl BattleTrace {
             if sample.activity == Activity::Engaged {
                 let moved = length(sample.velocity);
                 side.pushed_distance += moved;
-                let max_speed = to_f64(archetype(world, id, entity)?.max_speed);
+                let max_speed = to_f64(entity.locomotion(archetype(world, id, entity)?).max_speed);
                 if moved >= activity::STALLED_SPEED_FRACTION * max_speed {
                     side.pushed_engaged += 1;
                 }
@@ -367,7 +367,7 @@ impl BattleTrace {
             enemy_in_band,
             to_target,
             step: (to_f64(entity.velocity.x), to_f64(entity.velocity.y)),
-            max_speed: to_f64(arch.max_speed),
+            max_speed: to_f64(entity.locomotion(arch).max_speed),
         });
         Ok(UnitSample {
             id,
@@ -480,7 +480,8 @@ impl BattleTrace {
             };
             let arch = archetype_of(world, before)?;
             let enemy_arch = archetype_of(world, target)?;
-            let Some(weapon) = arch.weapon_against(enemy_arch.mover_type, None) else {
+            let Some(weapon) = arch.weapon_against(sample_plane(world, target, enemy_arch), None)
+            else {
                 continue;
             };
             let distance = before.position.distance(target.position);
@@ -570,7 +571,8 @@ impl BattleTrace {
                 .entities
                 .get(attacker_id)
                 .and_then(Entity::active_siege_weapon);
-            let Some(weapon) = arch.weapon_against(target_arch.mover_type, siege) else {
+            let Some(weapon) = arch.weapon_against(sample_plane(world, victim, target_arch), siege)
+            else {
                 return Ok(None);
             };
             if weapon.projectile_speed.is_some() {
@@ -665,13 +667,26 @@ fn archetype_of<'w>(
         })
 }
 
-/// The weapon `attacker` (of archetype `arch`) uses against a unit of archetype `target`.
+/// The plane of the unit `sample` records, of archetype `arch`: its stance's while it still lives
+/// in `world` (`Entity::locomotion`), the archetype's default once it is reaped.
+fn sample_plane(world: &SimWorld, sample: &UnitSample, arch: &UnitArchetype) -> MoverType {
+    world.entities.get(&sample.id).map_or_else(
+        || arch.default_locomotion().mover_type,
+        |entity| entity.locomotion(arch).mover_type,
+    )
+}
+
+/// The weapon `attacker` (of archetype `arch`) uses against `target` (of archetype `target_arch`),
+/// by its stance's plane.
 fn weapon_against<'a>(
     arch: &'a UnitArchetype,
     attacker: &'a Entity,
-    target: &UnitArchetype,
+    (target_arch, target): (&UnitArchetype, &Entity),
 ) -> Option<&'a WeaponSpec> {
-    arch.weapon_against(target.mover_type, attacker.active_siege_weapon())
+    arch.weapon_against(
+        target.locomotion(target_arch).mover_type,
+        attacker.active_siege_weapon(),
+    )
 }
 
 /// The enemy `entity` is attacking: its front attack order's target, otherwise its
@@ -695,7 +710,7 @@ pub(crate) fn in_band(
     let Ok(enemy_arch) = world.catalog.get(enemy.unit_type_id) else {
         return false;
     };
-    let Some(weapon) = weapon_against(arch, entity, enemy_arch) else {
+    let Some(weapon) = weapon_against(arch, entity, (enemy_arch, enemy)) else {
         return false;
     };
     within_band(
@@ -717,7 +732,7 @@ pub(crate) fn in_band_at(
     let Ok(enemy_arch) = world.catalog.get(enemy.unit_type_id) else {
         return false;
     };
-    let Some(weapon) = weapon_against(arch, entity, enemy_arch) else {
+    let Some(weapon) = weapon_against(arch, entity, (enemy_arch, enemy)) else {
         return false;
     };
     within_band(

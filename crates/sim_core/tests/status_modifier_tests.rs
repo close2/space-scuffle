@@ -64,14 +64,14 @@ fn unarmed(world: &SimWorld) -> UnitTypeId {
             && a.ground_weapon.is_none()
             && a.air_weapon.is_none()
             && !a.is_detector()
-            && a.mover_type == MoverType::Ground
+            && a.default_locomotion.mover_type == MoverType::Ground
     })
 }
 
 /// A mobile ground archetype whose ground weapon reaches at least 4 world units.
 fn ranged(world: &SimWorld) -> UnitTypeId {
     pick(world, |a| {
-        a.mover_type == MoverType::Ground
+        a.default_locomotion.mover_type == MoverType::Ground
             && a.ground_weapon
                 .as_ref()
                 .or(a.weapon.as_ref())
@@ -84,7 +84,9 @@ fn pick(world: &SimWorld, accept: impl Fn(&UnitArchetype) -> bool) -> UnitTypeId
         .catalog
         .archetypes()
         .filter(|a| !matches!(a.shape, ShapeKind::BuildingDome { .. }))
-        .filter(|a| a.max_speed > SimScalar::ZERO && a.max_hp >= SimScalar::from_i32(40))
+        .filter(|a| {
+            a.default_locomotion.max_speed > SimScalar::ZERO && a.max_hp >= SimScalar::from_i32(40)
+        })
         .find(|a| accept(a))
         .map(|a| a.unit_type_id)
         .expect("invariant: the shipped catalog has such a unit")

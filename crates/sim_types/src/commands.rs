@@ -648,6 +648,11 @@ pub struct UnitModeSpec {
     /// zoned mode is entered only with a target point, which its switch approaches first.
     #[serde(default)]
     pub zone: Option<ModeZoneSpec>,
+    /// The plane and motion of this stance when it differs from the archetype's (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-5: 5.0.14's landed Viking walks on the
+    /// ground); `None` keeps the archetype's default locomotion.
+    #[serde(default)]
+    pub locomotion: Option<crate::locomotion::StanceLocomotion>,
     /// Continuous energy drain per second (25 ticks) while this mode is active; mode deactivates if energy hits 0.
     #[serde(default)]
     pub energy_cost_per_second: SimScalar,

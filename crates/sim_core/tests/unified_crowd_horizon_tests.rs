@@ -159,8 +159,8 @@ fn find_small_melee(world: &SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
         .archetypes()
         .find(|a| {
             !matches!(a.shape, ShapeKind::BuildingDome { .. })
-                && a.mover_type == MoverType::Ground
-                && a.max_speed >= s_frac(4, 25)
+                && a.default_locomotion.mover_type == MoverType::Ground
+                && a.default_locomotion.max_speed >= s_frac(4, 25)
                 && a.collision_radius <= s_frac(9, 20)
                 && a.weapon.as_ref().is_some_and(|w| w.melee)
         })
@@ -174,8 +174,8 @@ fn find_ground_ranged(world: &SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
         .archetypes()
         .find(|a| {
             !matches!(a.shape, ShapeKind::BuildingDome { .. })
-                && a.mover_type == MoverType::Ground
-                && a.max_speed > SimScalar::ZERO
+                && a.default_locomotion.mover_type == MoverType::Ground
+                && a.default_locomotion.max_speed > SimScalar::ZERO
                 && a.collision_radius <= s_frac(1, 2)
                 && a.weapon
                     .as_ref()
@@ -191,11 +191,11 @@ fn find_large_ground(world: &SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
         .archetypes()
         .find(|a| {
             !matches!(a.shape, ShapeKind::BuildingDome { .. })
-                && a.mover_type == MoverType::Ground
-                && a.max_speed > SimScalar::ZERO
-                && a.max_speed <= s_frac(7, 50)
+                && a.default_locomotion.mover_type == MoverType::Ground
+                && a.default_locomotion.max_speed > SimScalar::ZERO
+                && a.default_locomotion.max_speed <= s_frac(7, 50)
                 && a.collision_radius >= SimScalar::ONE
-                && a.terrain_radius >= s_frac(3, 5)
+                && a.default_locomotion.terrain_radius >= s_frac(3, 5)
                 && a.weapon.is_some()
         })
         .map(|a| a.unit_type_id)
@@ -208,10 +208,10 @@ fn find_medium_ground(world: &SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
         .archetypes()
         .find(|a| {
             !matches!(a.shape, ShapeKind::BuildingDome { .. })
-                && a.mover_type == MoverType::Ground
-                && a.max_speed > SimScalar::ZERO
+                && a.default_locomotion.mover_type == MoverType::Ground
+                && a.default_locomotion.max_speed > SimScalar::ZERO
                 && a.collision_radius == SimScalar::HALF
-                && a.terrain_radius == SimScalar::HALF
+                && a.default_locomotion.terrain_radius == SimScalar::HALF
                 && a.weapon.is_some()
         })
         .map(|a| a.unit_type_id)
@@ -1269,8 +1269,8 @@ fn stutter_step_kiting_and_turn_before_move_and_air_and_collision_classes_hold()
         .archetypes()
         .find(|a| {
             !matches!(a.shape, ShapeKind::BuildingDome { .. })
-                && a.mover_type == MoverType::Air
-                && a.max_speed > SimScalar::ZERO
+                && a.default_locomotion.mover_type == MoverType::Air
+                && a.default_locomotion.max_speed > SimScalar::ZERO
         })
         .map(|a| a.unit_type_id)
         .ok_or("no mobile air archetype")?;
@@ -1279,9 +1279,9 @@ fn stutter_step_kiting_and_turn_before_move_and_air_and_collision_classes_hold()
         .archetypes()
         .find(|a| {
             !matches!(a.shape, ShapeKind::BuildingDome { .. })
-                && a.mover_type == MoverType::Ground
-                && a.turn_before_move
-                && a.max_speed > SimScalar::ZERO
+                && a.default_locomotion.mover_type == MoverType::Ground
+                && a.default_locomotion.turn_before_move
+                && a.default_locomotion.max_speed > SimScalar::ZERO
         })
         .map(|a| a.unit_type_id)
         .ok_or("no turn_before_move archetype")?;

@@ -28,6 +28,7 @@ pub mod errors;
 pub mod footprint;
 pub mod ids;
 pub mod larva;
+pub mod locomotion;
 pub mod math;
 pub mod morph;
 pub mod placement;
@@ -74,6 +75,7 @@ pub use ids::{
     PlayerSlotError, ResourceNodeId, TeamId, Tick, UnitTypeId, WeaponClassId, MAX_PLAYERS,
 };
 pub use larva::{LarvaBodySpec, LarvaSpec};
+pub use locomotion::StanceLocomotion;
 pub use math::{SimAngle, SimScalar, SimVec2};
 pub use morph::{MorphSpec, DEFAULT_MORPH_REFUND_PERCENT};
 pub use placement::{PlacementFlag, PlacementFlags};

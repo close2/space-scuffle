@@ -303,8 +303,11 @@ impl SimWorld {
         };
         let target_mover = target
             .and_then(|id| self.entities.get(&id))
-            .and_then(|target| self.catalog.get(target.unit_type_id).ok())
-            .map_or(MoverType::Ground, |target| target.mover_type);
+            .and_then(|target| {
+                let arch = self.catalog.get(target.unit_type_id).ok()?;
+                Some(target.locomotion(arch).mover_type)
+            })
+            .unwrap_or(MoverType::Ground);
         let other_plane = if target_mover == MoverType::Air {
             MoverType::Ground
         } else {
@@ -394,13 +397,13 @@ struct Placed {
 
 impl Placed {
     fn new(
-        arch: &UnitArchetype,
+        (arch, plane): (&UnitArchetype, MoverType),
         mode_weapon: Option<&WeaponSpec>,
         position: SimVec2,
         map: &SimMap,
     ) -> Self {
         let ground_z = map.terrain_altitude_at(position);
-        let altitude_z = if matches!(arch.mover_type, MoverType::Air) {
+        let altitude_z = if matches!(plane, MoverType::Air) {
             ground_z + AIR_UNIT_ALTITUDE
         } else {
             ground_z
@@ -444,7 +447,13 @@ fn bubble_instance(
     attack_swing: Option<AttackSwing>,
     barrier_hit: bool,
 ) -> BubbleRenderInstance {
-    let placed = Placed::new(arch, entity.siege_weapon.as_deref(), entity.position, map);
+    let plane = entity.locomotion(arch).mover_type;
+    let placed = Placed::new(
+        (arch, plane),
+        entity.siege_weapon.as_deref(),
+        entity.position,
+        map,
+    );
     let is_attacking = matches!(
         entity.weapon_phase,
         WeaponPhase::Windup { .. } | WeaponPhase::Backswing { .. }
@@ -518,12 +527,14 @@ pub(crate) fn snapshot_bubble(
     map: &SimMap,
     construction: Option<(SimScalar, SimScalar)>,
 ) -> BubbleRenderInstance {
-    let mode_weapon = pose
+    let mode = pose
         .mode
-        .and_then(|index| arch.modes.get(usize::from(index)))
+        .and_then(|index| arch.modes.get(usize::from(index)));
+    let mode_weapon = mode
         .and_then(|mode| mode.ground_weapon_override.as_ref())
         .and_then(Option::as_ref);
-    let placed = Placed::new(arch, mode_weapon, pose.position, map);
+    let plane = arch.locomotion_in(mode).mover_type;
+    let placed = Placed::new((arch, plane), mode_weapon, pose.position, map);
     BubbleRenderInstance {
         entity_id: attacker,
         shape: arch.shape,
@@ -1017,7 +1028,7 @@ mod tests {
                 .archetypes()
                 .filter(|arch| {
                     matches!(arch.shape, ShapeKind::UnitSphere)
-                        && arch.mover_type == MoverType::Ground
+                        && arch.default_locomotion.mover_type == MoverType::Ground
                 })
                 .find(|arch| {
                     arch.weapon_against(MoverType::Ground, None)
@@ -1091,8 +1102,8 @@ mod tests {
                 .archetypes()
                 .find(|arch| {
                     matches!(arch.shape, ShapeKind::UnitSphere)
-                        && arch.mover_type == MoverType::Ground
-                        && arch.max_speed > SimScalar::ZERO
+                        && arch.default_locomotion.mover_type == MoverType::Ground
+                        && arch.default_locomotion.max_speed > SimScalar::ZERO
                         && !arch.is_detector()
                 })
                 .map(|arch| arch.unit_type_id)
@@ -1169,7 +1180,8 @@ mod tests {
             .catalog
             .archetypes()
             .filter(|arch| {
-                matches!(arch.shape, ShapeKind::UnitSphere) && arch.mover_type == MoverType::Ground
+                matches!(arch.shape, ShapeKind::UnitSphere)
+                    && arch.default_locomotion.mover_type == MoverType::Ground
             })
             .find(|arch| {
                 arch.weapon_against(MoverType::Ground, None)

@@ -271,7 +271,10 @@ mod tests {
         let mut ground: Vec<_> = world
             .catalog
             .archetypes()
-            .filter(|a| a.mover_type == MoverType::Ground && a.max_speed > SimScalar::ZERO)
+            .filter(|a| {
+                a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
+            })
             .map(|a| a.unit_type_id)
             .collect();
         ground.sort();
@@ -398,8 +401,8 @@ mod tests {
             .catalog
             .archetypes()
             .filter(|a| {
-                a.mover_type == MoverType::Ground
-                    && a.max_speed > SimScalar::ZERO
+                a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
                     && a.collision_class.is_none()
                     && a.modes.is_empty()
                     && a.capabilities.modes.is_empty()
@@ -410,7 +413,9 @@ mod tests {
         let mut air: Vec<_> = world
             .catalog
             .archetypes()
-            .filter(|a| a.mover_type == MoverType::Air && a.collision_class.is_none())
+            .filter(|a| {
+                a.default_locomotion.mover_type == MoverType::Air && a.collision_class.is_none()
+            })
             .map(|a| a.unit_type_id)
             .collect();
         air.sort();

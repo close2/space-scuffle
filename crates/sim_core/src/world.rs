@@ -565,10 +565,13 @@ impl SimWorld {
     // entity, which would go stale if an entity ever changed archetype.
     fn reset_hull_turn_budgets(&mut self) {
         for entity in self.entities.values_mut() {
-            entity.hull_turn_budget = self
+            let rate = self
                 .catalog
                 .get(entity.unit_type_id)
-                .map_or(0, |archetype| archetype.stationary_turn_rate.raw());
+                .map_or(0, |archetype| {
+                    entity.locomotion(archetype).stationary_turn_rate.raw()
+                });
+            entity.hull_turn_budget = rate;
         }
     }
 

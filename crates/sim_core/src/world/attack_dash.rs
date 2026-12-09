@@ -148,7 +148,7 @@ impl SimWorld {
         let Ok(arch) = self.catalog.get(entity.unit_type_id) else {
             return false;
         };
-        if MovementLayer::from_mover(arch.mover_type) != MovementLayer::Ground
+        if MovementLayer::from_mover(entity.locomotion(arch).mover_type) != MovementLayer::Ground
             || self.pathfinder.navmesh().is_none()
         {
             return true;
@@ -161,7 +161,7 @@ impl SimWorld {
         let request = PathRequestWithVision {
             start: entity.position,
             goal,
-            radius: arch.terrain_radius,
+            radius: entity.locomotion(arch).terrain_radius,
             vision: knowledge.map(|(vision, _)| vision),
             block_unexplored_ramps: false,
             known_structures: knowledge.map(|(_, known)| known.as_slice()),

@@ -74,7 +74,7 @@ fn duellist(world: &SimWorld) -> UnitArchetype {
         .archetypes()
         .find(|arch| {
             arch.overclock.is_some()
-                && arch.mover_type == MoverType::Ground
+                && arch.default_locomotion.mover_type == MoverType::Ground
                 && matches!(arch.shape, ShapeKind::UnitSphere)
                 && ground_weapon(arch).is_some_and(|weapon| {
                     weapon.damage_point_ticks >= 1
@@ -523,8 +523,8 @@ fn a_tracking_turret_publishes_its_yaw_and_no_swing() {
         .catalog
         .archetypes()
         .filter(|arch| {
-            arch.mover_type != MoverType::Air
-                && arch.max_speed > SimScalar::ZERO
+            arch.default_locomotion.mover_type != MoverType::Air
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
                 && ground_weapon(arch).is_some_and(|w| w.turret_tracks_any_enemy && w.has_turret)
         })
         .cloned()
@@ -544,7 +544,7 @@ fn a_tracker_publishes_its_yaw_and_no_swing(tracker: &UnitArchetype) {
         .catalog
         .archetypes()
         .filter(|arch| {
-            arch.mover_type == MoverType::Ground
+            arch.default_locomotion.mover_type == MoverType::Ground
                 && arch.harvester.is_some()
                 && arch.acquire_level == sim_core::catalog::AcquireLevel::Defensive
                 && flags.intersects(arch.attributes)

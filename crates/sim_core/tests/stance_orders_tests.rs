@@ -651,7 +651,7 @@ fn target_archetypes(
         .archetypes()
         .find(|arch| {
             !arch.is_immobile_by_default()
-                && arch.mover_type == MoverType::Ground
+                && arch.default_locomotion.mover_type == MoverType::Ground
                 && arch.modes.is_empty()
         })
         .ok_or("a mobile ground archetype without modes")?
@@ -659,7 +659,7 @@ fn target_archetypes(
     let air = catalogs
         .units
         .archetypes()
-        .find(|arch| arch.mover_type == MoverType::Air)
+        .find(|arch| arch.default_locomotion.mover_type == MoverType::Air)
         .ok_or("an air archetype")?
         .clone();
     Ok((ground, air))
@@ -798,7 +798,7 @@ fn ground_gunner_and_unarmed(
         .archetypes()
         .find(|arch| {
             !arch.is_immobile_by_default()
-                && arch.mover_type == MoverType::Ground
+                && arch.default_locomotion.mover_type == MoverType::Ground
                 && arch.modes.is_empty()
                 && arch.weapon_against(MoverType::Ground, None).is_some()
                 && arch.weapon_against(MoverType::Air, None).is_none()
@@ -882,7 +882,7 @@ fn an_unarmed_attack_mover_walks_past_enemies_and_acquires_nothing(
         .archetypes()
         .find(|arch| {
             !arch.is_immobile_by_default()
-                && arch.mover_type == MoverType::Ground
+                && arch.default_locomotion.mover_type == MoverType::Ground
                 && !arch.stance_armed(None)
         })
         .ok_or("an unarmed ground walker")?;

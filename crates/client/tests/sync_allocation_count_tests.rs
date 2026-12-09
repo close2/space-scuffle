@@ -832,7 +832,7 @@ fn stage_mixed_group(
     };
     let soldier = find(
         &|a| {
-            a.mover_type == sim_types::MoverType::Ground
+            a.default_locomotion.mover_type == sim_types::MoverType::Ground
                 && a.capabilities.harvester.is_none()
                 && !a.capabilities.can_construct
                 && a.capabilities.transport.is_none()
@@ -845,7 +845,7 @@ fn stage_mixed_group(
     )?;
     let flyer = find(
         &|a| {
-            a.mover_type == sim_types::MoverType::Air
+            a.default_locomotion.mover_type == sim_types::MoverType::Air
                 && a.capabilities.transport.is_none()
                 && client::battle_pipeline::commands::is_armed(a)
         },

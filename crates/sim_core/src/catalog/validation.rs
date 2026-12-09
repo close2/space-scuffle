@@ -3064,7 +3064,7 @@ mod tests {
         let mut count = 0;
         for unit in catalog.archetypes() {
             assert_eq!(
-                unit.stationary_turn_rate, unit.turn_rate,
+                unit.default_locomotion.stationary_turn_rate, unit.default_locomotion.turn_rate,
                 "unit {}",
                 unit.slug
             );
@@ -3599,12 +3599,19 @@ mod tests {
         let mut others = 0;
         for unit in catalog.archetypes() {
             if unit.slug == slug {
-                assert_eq!(unit.terrain_radius, SimScalar::from_f32_lossy(0.3125));
+                assert_eq!(
+                    unit.default_locomotion.terrain_radius,
+                    SimScalar::from_f32_lossy(0.3125)
+                );
                 assert_eq!(unit.collision_radius, SimScalar::from_f32_lossy(radius));
             } else {
                 // Every other authored value was removed, so every other unit reads its
                 // collision radius.
-                assert_eq!(unit.terrain_radius, unit.collision_radius, "{}", unit.slug);
+                assert_eq!(
+                    unit.default_locomotion.terrain_radius, unit.collision_radius,
+                    "{}",
+                    unit.slug
+                );
                 others += 1;
             }
         }
@@ -3753,7 +3760,10 @@ mod structure_radius_tests {
         let catalog = load(&text)?;
         let structure = archetype(&catalog, &slug)?;
         assert_eq!(structure.collision_radius, SimScalar::from_num(2.75));
-        assert_eq!(structure.terrain_radius, SimScalar::from_num(2.5));
+        assert_eq!(
+            structure.default_locomotion.terrain_radius,
+            SimScalar::from_num(2.5)
+        );
         Ok(())
     }
 

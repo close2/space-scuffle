@@ -357,7 +357,7 @@ impl SimWorld {
             .get(actor.unit_type_id)
             .map_err(|_| MovementInvariant::MissingArchetype(id))?;
         // With the creep factor at its largest (plan `2026-12-02-creep` D-7).
-        self.effective_max_speed(arch, actor.owner)
+        self.effective_max_speed((arch, actor.locomotion(arch)), actor.owner)
             .and_then(|speed| {
                 speed
                     .checked_mul(prepared.multiplier)
@@ -693,7 +693,7 @@ impl SimWorld {
                     return Ok(EffectAdmission::Refused);
                 };
                 // With the creep factor at its largest (plan `2026-12-02-creep` D-7).
-                self.effective_max_speed(arch, entity.owner)
+                self.effective_max_speed((arch, entity.locomotion(arch)), entity.owner)
                     .and_then(|base| {
                         base.checked_mul(overclock.multiplier)
                             .and_then(|speed| speed.checked_mul(arch.creep_speed_multiplier))

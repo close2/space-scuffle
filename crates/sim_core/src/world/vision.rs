@@ -90,7 +90,7 @@ impl SimWorld {
             }
             let occupies = self.catalog.get(entity.unit_type_id).is_ok_and(|arch| {
                 matches!(
-                    arch.mover_type,
+                    entity.locomotion(arch).mover_type,
                     sim_types::MoverType::Ground | sim_types::MoverType::CliffJumper
                 ) && !arch.is_immobile_by_default()
             });
@@ -133,7 +133,7 @@ impl SimWorld {
                     owner,
                     source: VisionSource {
                         pos: entity.position,
-                        mover_type: arch.mover_type,
+                        mover_type: entity.locomotion(arch).mover_type,
                         sight_radius: Self::sight_radius_from_upgrades(
                             &self.player_upgrades,
                             arch,
@@ -484,9 +484,9 @@ mod tests {
             .archetypes()
             .find(|arch| {
                 matches!(arch.shape, ShapeKind::UnitSphere)
-                    && arch.mover_type == MoverType::Ground
+                    && arch.default_locomotion.mover_type == MoverType::Ground
                     && !arch.is_detector()
-                    && arch.max_speed > SimScalar::ZERO
+                    && arch.default_locomotion.max_speed > SimScalar::ZERO
             })
             .map(|arch| arch.unit_type_id)
             .expect("the shipped catalog has a mobile ground unit");
@@ -598,8 +598,8 @@ mod tests {
             .archetypes()
             .find(|arch| {
                 matches!(arch.shape, ShapeKind::UnitSphere)
-                    && arch.mover_type == MoverType::Ground
-                    && arch.max_speed > SimScalar::ZERO
+                    && arch.default_locomotion.mover_type == MoverType::Ground
+                    && arch.default_locomotion.max_speed > SimScalar::ZERO
                     && !arch.is_detector()
             })
             .map(|arch| arch.unit_type_id)

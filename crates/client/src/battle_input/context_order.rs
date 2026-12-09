@@ -285,7 +285,8 @@ fn friendly_rows(world: &SimWorld, friend: EntityId, ground: Vec3) -> Vec<UnitOr
     };
     let completed = entity.is_completed;
     let mobile = !archetype.is_immobile_by_default();
-    let walker = MovementLayer::from_mover(archetype.mover_type) == MovementLayer::Ground;
+    let walker =
+        MovementLayer::from_mover(entity.locomotion(archetype).mover_type) == MovementLayer::Ground;
     let extractor = archetype.capabilities.is_gas_extractor;
     // An unfinished extractor a builder works at offers the wait for its gas instead of more
     // hands (plan `2026-12-03-worker-to-unfinished-extractor` D-6); a paused one is resumed.
@@ -419,7 +420,7 @@ mod tests {
             a.capabilities.harvester.is_none()
                 && !a.capabilities.can_construct
                 && a.capabilities.transport.is_none()
-                && a.mover_type == MoverType::Ground
+                && a.default_locomotion.mover_type == MoverType::Ground
         })
     }
 
@@ -472,7 +473,11 @@ mod tests {
     ) -> Result<EntityId, Box<dyn std::error::Error>> {
         let carrier = unit_where(world, slot, |a| a.capabilities.transport.is_some())?;
         let carrier_type = world.entities.get(&carrier).ok_or("absent")?.unit_type_id;
-        world.catalog.get_mut(carrier_type)?.mover_type = MoverType::Ground;
+        world
+            .catalog
+            .get_mut(carrier_type)?
+            .default_locomotion
+            .mover_type = MoverType::Ground;
         Ok(carrier)
     }
 
@@ -555,7 +560,7 @@ mod tests {
     fn hits(attacker: &UnitArchetype, target: &UnitArchetype) -> bool {
         attacker.stance_orders(None).attack == AttackCommand::Attack
             && attacker
-                .stance_weapon_against(None, target.mover_type)
+                .stance_weapon_against(None, target.default_locomotion.mover_type)
                 .is_some_and(|weapon| weapon.target_flags.intersects(target.attributes))
     }
 
@@ -576,16 +581,20 @@ mod tests {
     fn an_enemy_is_attacked_by_those_that_can_and_followed_by_the_rest() -> TestResult {
         let mut world = flat_world()?;
         let enemy = enemy_where(&mut world, |a| {
-            !is_dome(a) && a.mover_type == MoverType::Air && !a.is_immobile_by_default()
+            !is_dome(a)
+                && a.default_locomotion.mover_type == MoverType::Air
+                && !a.is_immobile_by_default()
         })?;
         let air = world
             .catalog
             .get(world.entities[&enemy].unit_type_id)?
             .clone();
-        let ground = |a: &UnitArchetype| a.mover_type == MoverType::Ground;
+        let ground = |a: &UnitArchetype| a.default_locomotion.mover_type == MoverType::Ground;
         let armed = unit_where(&mut world, 0, |a| ground(a) && hits(a, &air))?;
         let unarmed = unit_where(&mut world, 1, |a| {
-            a.mover_type == MoverType::Air && !is_armed(a) && a.max_speed > SimScalar::ZERO
+            a.default_locomotion.mover_type == MoverType::Air
+                && !is_armed(a)
+                && a.default_locomotion.max_speed > SimScalar::ZERO
         })?;
         let ground_only = unit_where(&mut world, 2, |a| {
             ground(a) && is_armed(a) && !hits(a, &air)
@@ -622,7 +631,7 @@ mod tests {
         let dome = world.catalog.get(structure)?.clone();
         let armed = unit_where(&mut world, 1, |a| hits(a, &dome))?;
         let unarmed = unit_where(&mut world, 2, |a| {
-            !is_armed(a) && a.max_speed > SimScalar::ZERO
+            !is_armed(a) && a.default_locomotion.max_speed > SimScalar::ZERO
         })?;
         let target = PointerTarget::Enemy(enemy, POINT);
 
@@ -690,9 +699,9 @@ mod tests {
         let carrier = unit_where(&mut world, 0, |a| a.capabilities.transport.is_some())?;
         let passenger = soldier(&mut world, 1)?;
         let flyer = unit_where(&mut world, 2, |a| {
-            a.mover_type == MoverType::Air
+            a.default_locomotion.mover_type == MoverType::Air
                 && a.capabilities.transport.is_none()
-                && a.max_speed > SimScalar::ZERO
+                && a.default_locomotion.max_speed > SimScalar::ZERO
         })?;
         let target = PointerTarget::Friendly(carrier, POINT);
 
@@ -735,9 +744,9 @@ mod tests {
         let friend = soldier(&mut world, 1)?;
         let walker = soldier(&mut world, 2)?;
         let flyer = unit_where(&mut world, 3, |a| {
-            a.mover_type == MoverType::Air
+            a.default_locomotion.mover_type == MoverType::Air
                 && a.capabilities.transport.is_none()
-                && a.max_speed > SimScalar::ZERO
+                && a.default_locomotion.max_speed > SimScalar::ZERO
         })?;
 
         assert_eq!(
@@ -1066,7 +1075,7 @@ mod tests {
             [(ground_move(), both.to_vec())]
         );
         let enemy = enemy_where(&mut world, |a| {
-            !is_dome(a) && a.mover_type == MoverType::Ground
+            !is_dome(a) && a.default_locomotion.mover_type == MoverType::Ground
         })?;
         let target = world
             .catalog

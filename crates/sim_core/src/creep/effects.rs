@@ -53,7 +53,8 @@ impl SimWorld {
     #[must_use]
     pub fn creep_speed_factor(&self, arch: &UnitArchetype, entity: &Entity) -> SimScalar {
         if arch.creep_speed_multiplier == SimScalar::ONE
-            || MovementLayer::from_mover(arch.mover_type) != MovementLayer::Ground
+            || MovementLayer::from_mover(entity.locomotion(arch).mover_type)
+                != MovementLayer::Ground
             || !self.creep.field.has_creep_at(entity.position)
         {
             return SimScalar::ONE;

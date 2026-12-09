@@ -51,12 +51,12 @@ fn flyer_kind(world: &SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
         .catalog
         .archetypes()
         .find(|arch| {
-            arch.mover_type == MoverType::Air
+            arch.default_locomotion.mover_type == MoverType::Air
                 && arch.air_weapon.is_some()
                 && arch.ground_weapon.is_none()
                 && arch.weapon.is_none()
                 && arch.modes.is_empty()
-                && arch.max_speed > SimScalar::ZERO
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
         })
         .map(|arch| arch.unit_type_id)
         .ok_or_else(|| "a flyer armed only against air".into())
@@ -112,6 +112,7 @@ fn grant_defence(world: &mut SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
             hold_position: false,
             attack: sim_types::AttackCommand::Attack,
         },
+        locomotion: None,
         zone: Some(ModeZoneSpec {
             radius: SimScalar::from_num(RADIUS),
             filter: TargetFilter {
@@ -151,9 +152,9 @@ fn ground_kind(world: &SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
         .catalog
         .archetypes()
         .find(|arch| {
-            arch.mover_type == MoverType::Ground
+            arch.default_locomotion.mover_type == MoverType::Ground
                 && matches!(arch.shape, ShapeKind::UnitSphere)
-                && arch.max_speed > SimScalar::ZERO
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
                 && arch.modes.is_empty()
                 && arch.capabilities.harvester.is_none()
                 && arch.max_shields == SimScalar::ZERO
@@ -168,9 +169,9 @@ fn unarmed_kind(world: &SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
         .catalog
         .archetypes()
         .find(|arch| {
-            arch.mover_type == MoverType::Ground
+            arch.default_locomotion.mover_type == MoverType::Ground
                 && matches!(arch.shape, ShapeKind::UnitSphere)
-                && arch.max_speed > SimScalar::ZERO
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
                 && !arch.stance_armed(None)
         })
         .map(|arch| arch.unit_type_id)
@@ -394,7 +395,10 @@ fn the_cannon_reaches_the_whole_circle() -> TestResult {
     let radii: Vec<SimScalar> = world
         .catalog
         .archetypes()
-        .filter(|a| a.mover_type == MoverType::Ground && matches!(a.shape, ShapeKind::UnitSphere))
+        .filter(|a| {
+            a.default_locomotion.mover_type == MoverType::Ground
+                && matches!(a.shape, ShapeKind::UnitSphere)
+        })
         .map(|a| a.collision_radius)
         .collect();
     let smallest = radii.iter().copied().min().ok_or("radii")?;

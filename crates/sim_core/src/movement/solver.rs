@@ -1851,7 +1851,10 @@ mod tests {
         let ground: Vec<(f64, f64)> = catalogs
             .units
             .archetypes()
-            .filter(|a| a.mover_type == sim_types::MoverType::Ground && !a.is_immobile_by_default())
+            .filter(|a| {
+                a.default_locomotion.mover_type == sim_types::MoverType::Ground
+                    && !a.is_immobile_by_default()
+            })
             .map(|a| {
                 let multiplier = [
                     a.overclock.map(|o| o.speed_multiplier),
@@ -1862,7 +1865,7 @@ mod tests {
                 .map(|m| f64::from(m.to_f32()))
                 .fold(1.0_f64, f64::max);
                 (
-                    f64::from(a.max_speed.to_f32()) * multiplier,
+                    f64::from(a.default_locomotion.max_speed.to_f32()) * multiplier,
                     f64::from(a.collision_radius.to_f32()),
                 )
             })

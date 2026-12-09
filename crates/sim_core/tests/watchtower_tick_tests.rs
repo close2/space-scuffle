@@ -147,7 +147,7 @@ fn f2_air_units_do_not_capture_towers() -> TestResult {
     let air = world
         .catalog
         .archetypes()
-        .find(|archetype| archetype.mover_type == MoverType::Air)
+        .find(|archetype| archetype.default_locomotion.mover_type == MoverType::Air)
         .map(|archetype| archetype.slug.clone())
         .ok_or("catalog has no air unit")?;
     spawn(&mut world, &air, 0, tower)?;

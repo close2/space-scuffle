@@ -752,8 +752,8 @@ fn caster_type(world: &mut SimWorld) -> (UnitTypeId, Vec<(String, u8, AbilityTar
         .catalog
         .archetypes()
         .filter(|arch| {
-            arch.max_speed > SimScalar::ZERO
-                && arch.mover_type == MoverType::Ground
+            arch.default_locomotion.max_speed > SimScalar::ZERO
+                && arch.default_locomotion.mover_type == MoverType::Ground
                 && arch.modes.is_empty()
                 && arch.abilities.is_empty()
                 && presentable(&assets(), &arch.slug)
@@ -2840,8 +2840,8 @@ fn missile_caster_type(world: &mut SimWorld) -> (UnitTypeId, Vec<u8>, u8) {
         .catalog
         .archetypes()
         .filter(|arch| {
-            arch.max_speed > SimScalar::ZERO
-                && arch.mover_type == MoverType::Ground
+            arch.default_locomotion.max_speed > SimScalar::ZERO
+                && arch.default_locomotion.mover_type == MoverType::Ground
                 && arch.modes.is_empty()
                 && arch.abilities.is_empty()
                 && presentable(&assets(), &arch.slug)

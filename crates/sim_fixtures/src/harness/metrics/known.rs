@@ -307,7 +307,7 @@ impl KnownMeter {
                     owner: spawn.owner,
                     role: spawn.role,
                     radius: to_f64(arch.collision_radius),
-                    speed: to_f64(arch.max_speed),
+                    speed: to_f64(arch.default_locomotion().max_speed),
                     rank,
                     at: point(entity.position),
                     step: None,

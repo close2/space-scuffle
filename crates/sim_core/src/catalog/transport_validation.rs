@@ -83,7 +83,7 @@ impl UnitCatalog {
 /// order the module docs list them.
 fn transport_refusal(archetype: &UnitArchetype, spec: &TransportSpec) -> Option<TransportRefusal> {
     let structure = matches!(archetype.shape, ShapeKind::BuildingDome { .. });
-    let mobile = !structure && archetype.max_speed > SimScalar::ZERO;
+    let mobile = !structure && archetype.default_locomotion().max_speed > SimScalar::ZERO;
     let rules = [
         (spec.cargo_space >= 1, TransportRefusal::NoCargoSpace),
         (spec.max_cargo_count >= 1, TransportRefusal::NoCargoCount),
@@ -215,7 +215,7 @@ mod tests {
             .unit_type_id;
         let arch = units.get_mut(walker)?;
         arch.capabilities.transport = Some(spec);
-        arch.max_speed = SimScalar::ZERO;
+        arch.default_locomotion.max_speed = SimScalar::ZERO;
         assert_eq!(refused(&units), "ImmobileUnit");
         Ok(())
     }

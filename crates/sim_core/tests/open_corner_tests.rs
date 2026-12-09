@@ -81,11 +81,11 @@ fn walker(world: &SimWorld) -> TestResult<UnitArchetype> {
         .catalog
         .archetypes()
         .filter(|a| {
-            a.mover_type == MoverType::Ground
-                && a.max_speed > SimScalar::ZERO
+            a.default_locomotion.mover_type == MoverType::Ground
+                && a.default_locomotion.max_speed > SimScalar::ZERO
                 && a.weapon_against(MoverType::Ground, None).is_some()
         })
-        .min_by_key(|a| (a.terrain_radius, a.unit_type_id))
+        .min_by_key(|a| (a.default_locomotion.terrain_radius, a.unit_type_id))
         .cloned()
         .ok_or("an armed mobile ground archetype")?)
 }
@@ -211,7 +211,11 @@ fn a_column_rounds_an_open_corner_on_the_wider_margin() -> TestResult {
             if !walking {
                 continue;
             }
-            let terrain = world.catalog.get(entity.unit_type_id)?.terrain_radius;
+            let terrain = world
+                .catalog
+                .get(entity.unit_type_id)?
+                .default_locomotion
+                .terrain_radius;
             let rounded = terrain + terrain / 2;
             for waypoint in &entity.current_funnel_waypoints {
                 let off = waypoint.distance(corner);

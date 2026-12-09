@@ -51,6 +51,7 @@ fn scratch_world(seed: u64) -> Result<(SimWorld, EntityId), Box<dyn Error>> {
         ground_weapon_override: None,
         air_weapon_override: None,
         zone: None,
+        locomotion: None,
         energy_cost_per_second: SimScalar::ZERO,
         orders: StanceOrders::ALL,
     }];
@@ -83,12 +84,12 @@ fn mobile_ground_kind(world: &SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
         .catalog
         .archetypes()
         .find(|arch| {
-            arch.mover_type == MoverType::Ground
+            arch.default_locomotion.mover_type == MoverType::Ground
                 && !arch.is_immobile_by_default()
                 && arch.modes.is_empty()
                 && arch.abilities.is_empty()
                 && arch.capabilities.harvester.is_none()
-                && arch.max_speed > SimScalar::ZERO
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
         })
         .map(|arch| arch.unit_type_id)
         .ok_or_else(|| "a mobile ground unit without modes".into())

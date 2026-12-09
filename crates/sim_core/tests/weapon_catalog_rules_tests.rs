@@ -112,7 +112,8 @@ fn s3_air_only_structure_still_shoots_air_units() -> TestResult {
         .catalog
         .archetypes()
         .find(|archetype| {
-            archetype.mover_type == MoverType::Air && archetype.max_hp > SimScalar::ZERO
+            archetype.default_locomotion.mover_type == MoverType::Air
+                && archetype.max_hp > SimScalar::ZERO
         })
         .map(|archetype| archetype.slug.clone())
         .ok_or("catalog has no air unit")?;
@@ -201,7 +202,7 @@ fn b25_to_b27_air_only_units_leave_a_ground_unit_unharmed() -> TestResult {
         .catalog
         .archetypes()
         .find(|archetype| {
-            archetype.mover_type == MoverType::Ground
+            archetype.default_locomotion.mover_type == MoverType::Ground
                 && archetype.max_hp > SimScalar::ZERO
                 && archetype.air_weapon.is_none()
                 && !archetype
@@ -2185,10 +2186,12 @@ fn attack_visibility_follows_starcraft() -> TestResult {
         let own = [&arch.weapon, &arch.ground_weapon, &arch.air_weapon]
             .into_iter()
             .flatten()
-            .map(|weapon| (arch.mover_type, weapon));
+            .map(|weapon| (arch.default_locomotion.mover_type, weapon));
         // A mode's weapons fire on the plane the mode puts the unit on.
         let modes = arch.modes.iter().flat_map(|mode| {
-            let mover = mode.mover_type_override.unwrap_or(arch.mover_type);
+            let mover = mode
+                .mover_type_override
+                .unwrap_or(arch.default_locomotion.mover_type);
             [&mode.ground_weapon_override, &mode.air_weapon_override]
                 .into_iter()
                 .filter_map(|weapon| weapon.as_ref().and_then(Option::as_ref))
