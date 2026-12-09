@@ -762,15 +762,12 @@ impl SimWorld {
             // A mode weapon lives in the entity the step mutates, so a unit in such a mode steps
             // a copy of it; every other weapon is borrowed from the catalog.
             let mode_weapon = entity.active_siege_weapon().cloned();
-            let stance = crate::catalog::StanceWeapons {
-                ground: mode_weapon.as_ref(),
-                air: arch.air_override(entity.active_mode.as_deref()),
-            };
+            let mode = entity.active_mode.as_deref();
             let Some(weapon) = Self::resolve_weapon(
                 &self.player_upgrades,
                 entity,
                 arch,
-                stance,
+                Entity::stance_weapons_from(mode_weapon.as_ref(), arch, mode),
                 target_mover,
                 attack_mult,
             ) else {

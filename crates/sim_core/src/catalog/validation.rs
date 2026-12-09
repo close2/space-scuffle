@@ -1116,6 +1116,15 @@ pub(super) fn transient_abilities(archetype: &super::UnitArchetype) -> SimResult
             ("locomotion", mode.locomotion.is_some()),
             ("landing", mode.landing.is_some()),
             ("scan_range_override", mode.scan_range_override.is_some()),
+            (
+                "sight_radius_override",
+                mode.sight_radius_override.is_some(),
+            ),
+            ("hp_regen_per_tick", mode.hp_regen_per_tick.is_some()),
+            (
+                "abilities",
+                mode.abilities != sim_types::StanceAbilities::All,
+            ),
             ("cast_ticks", mode.cast_ticks > 0),
             ("leave_cast_ticks", mode.leave_cast_ticks > 0),
             (
@@ -1833,6 +1842,13 @@ impl UnitModeSpecDef {
                 f64::from(radius),
             )?;
         }
+        if let Some(rate) = self.hp_regen_per_tick {
+            nonnegative(
+                definition,
+                &format!("{prefix}.hp_regen_per_tick"),
+                f64::from(rate),
+            )?;
+        }
         for (name, weapon) in [
             ("ground_weapon_override", &self.ground_weapon_override),
             ("air_weapon_override", &self.air_weapon_override),
@@ -1841,28 +1857,16 @@ impl UnitModeSpecDef {
                 weapon.validate(definition, &format!("{prefix}.{name}"))?;
             }
         }
-        // The simulation applies a mode's stance flags, zone and replacement weapons (plan
-        // `2026-12-08-liberator-defender-viking-landing` D-2). Data asking for anything else must
-        // fail here rather than silently do nothing in a match.
-        let unsupported = [
-            ("mover_type_override", self.mover_type_override.is_some()),
-            (
-                "sight_radius_override",
-                self.sight_radius_override.is_some(),
-            ),
-            (
-                "ground_weapon_override",
-                matches!(self.ground_weapon_override, Some(None)),
-            ),
-        ];
-        for (name, authored) in unsupported {
-            if authored {
-                return Err(invalid(
-                    definition,
-                    &format!("{prefix}.{name}"),
-                    "this mode override has no simulation effect",
-                ));
-            }
+        // The simulation applies a mode's stance flags, zone, weapons (replaced or removed), sight,
+        // regeneration and ability list (plans `2026-12-08-liberator-defender-viking-landing`
+        // D-2, `2026-12-08-zerg-burrow` D-1 to D-3). Data asking for anything else must fail
+        // here rather than silently do nothing in a match.
+        if self.mover_type_override.is_some() {
+            return Err(invalid(
+                definition,
+                &format!("{prefix}.mover_type_override"),
+                "this mode override has no simulation effect",
+            ));
         }
         Ok(())
     }
@@ -2159,12 +2163,13 @@ impl StructureArchetypeDef {
                 || mode.locomotion.is_some()
                 || mode.landing.is_some()
                 || mode.scan_range_override.is_some()
+                || mode.hp_regen_per_tick.is_some()
             {
                 return Err(invalid(
                     &self.slug,
                     &format!("modes.{}", mode.mode_name),
-                    "a structure's mode overrides no weapon, locomotion, sight, scan range or \
-                     collision class and has no zone or landing",
+                    "a structure's mode overrides no weapon, locomotion, sight, scan range, \
+                     regeneration or collision class and has no zone or landing",
                 ));
             }
         }

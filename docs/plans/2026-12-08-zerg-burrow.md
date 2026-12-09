@@ -35,15 +35,15 @@ A full plan is required (charter §6): a new mechanic for many units, new catalo
 | Q0173 (a), Q0175 (a): Swarm media and walkable burrowed tumors, scheduled with Swarm media (WP-S) | Read | §14 F-6 (the tumor is a structure footprint, not this plan's mode) |
 | Q0002: scoping is the agent's call if written down | Standing rule | §14 |
 | Q0061: implementation agents hand back after `cargo gate quick`; a verifier runs `cargo gate package` | Standing rule | §11 |
-| Q0069: each `CAbilMorph` section drives its own subsystem; a mode's `cast_ticks` is the `Stats` section's end | Followed | §2.3, D-7; the sections not modelled are a registered minor deviation (B-320) |
+| Q0069: each `CAbilMorph` section drives its own subsystem; a mode's `cast_ticks` is the `Stats` section's end | Followed | §2.3, D-7; the sections not modelled are a registered minor deviation (B-342) |
 | Q0190 (a): a genuine 5.0.14 fix may restate a matrix battle, each with a trace | Standing rule | §8: no world is predicted to move; any that does is a stop first (S-2) |
 | Owner rules on movement (allies nudge only within the weapon band; Hold Position never moves; enemies never push) | Standing rule | D-5, P-10, P-11 |
 | Q0162: no fitting to the test set; held-out sets are forbidden | Followed | §7: every bar is a property fixed here; no constant is tuned |
 | Q0052 (sanctioned deviations) | Read; nothing there touches burrow | — |
 | Open questions (0144, 0173, 0175, 0187, 0194, 0195, 0196) | Read 2026-12-08; only 0173 and 0175 touch Swarm units (above) | — |
-| Plan `2026-12-08-liberator-defender-viking-landing` (Proposed) | **This plan builds on it** (§3.4, §11): its WP1 (directional `SwitchMode`), WP2 (`catalog/modes.rs`, `air_weapon_override: Some(None)`), WP3 (stance view) and WP4 (`StanceLocomotion` on a mode) come first | §3.4, §11 |
-| Register numbers | B-313 to B-319 are taken or reserved; new rows take **B-320 onward**, verified by WP0 | WP0 |
-| New owner question | One draft (Q0197 proposed: unburrow timing when a morph has no `Stats` section) | §13 |
+| Plan `2026-12-08-liberator-defender-viking-landing` (WP1 to WP5 on `main`, `cd523e16`, schema 83) | **This plan builds on it** (§3.4, §11): its WP1 (directional `SwitchMode`), WP2 (`catalog/modes.rs`, `air_weapon_override: Some(None)`), WP3 (stance view) and WP4 (`StanceLocomotion` on a mode) come first | §3.4, §11 |
+| Register numbers | B-320 was taken (B-68's); WP0 renumbered this plan's four rows to **B-342 to B-345** (Amendment 1) | WP0 |
+| Owner question Q0197 (unburrow timing when a morph has no `Stats` section) | **Answered (a)**: the Lurker's precedent for all four (`docs/questions/closed/0197-unburrow-without-stats-section.md`) | §13, D-7, Amendment 1 |
 
 ---
 
@@ -139,7 +139,7 @@ as the Lurker row's 4.4643.
 |---|---|---|---|---|---|---|
 | `nectar_worker` | 4 | archetype | none | (false, false, None) | none | immobile; `BURROWED` |
 | `razor_mantis` | 4 | archetype | none | (false, false, None) | none | immobile; `BURROWED` |
-| `volatile_tick` | 8 (= archetype, no override) | archetype | none | (false, false, None) | none (no `Explode` exists, B-322) | immobile; `BURROWED` |
+| `volatile_tick` | 8 (= archetype, no override) | archetype | none | (false, false, None) | none (no `Explode` exists, B-344) | immobile; `BURROWED` |
 | `rhino_beetle` | 5 | **0.28** | none | (true, true, ScanMove) once mobile | none | speed 0, acceleration 0, turn 40.32°/tick; `BURROWED`; Tunneling Claws: +0.078747, +3.136, `burrow_mover`; Glial: +0.04704 |
 | `mortar_stag` | 5 | archetype | none | (false, false, None) | none (bile is not on `RavagerBurrowed` in the chain) | immobile; `BURROWED` |
 | `thorn_viper` | 5 | archetype | none | (false, false, None) | none | immobile; `BURROWED` |
@@ -252,7 +252,7 @@ that machinery; nothing here is specific to a unit.
   change at a transition recasts the source exactly as a sight upgrade does (`sees_the_same` compares
   `sight_radius`). Detection radius stays the archetype's (no burrowed detector exists).
 
-The stance's weapons, sight and everything below switch together at the channel's end (Q0069; B-320).
+The stance's weapons, sight and everything below switch together at the channel's end (Q0069; B-342).
 
 ### D-2. A stance ability list
 
@@ -362,8 +362,8 @@ authors none.
   `frontier.rs`, `ring.rs`, `locomotion.rs`, `follow.rs`, the solver). Ally nudges, stall rules and press rules apply
   among `burrow_mover` bodies only. **P-9** proves the separation as identity: a ground crowd's trace is byte-equal
   with and without burrowed movers crossing it. If a pass turns out to read the ground class directly, it is a
-  Horizon defect, not a burrow rule: stop rule S-3 and a Horizon amendment (numbers at the time: Amendment 31, §35,
-  WP83, S-H100, evidence §10.46).
+  Horizon defect, not a burrow rule: stop rule S-3 and a Horizon amendment (numbers at WP0, 2026-12-09: Amendment 35,
+  §39, WP90, S-H116, evidence §10.52; verify at the time).
 - **Zero speed (rule M).** A unit whose settled stance is not `is_immobile` but whose effective `max_speed` is zero
   (the burrowed Roach before Tunneling Claws) is treated as anchored for movement: it takes no Move, Patrol, Scan
   Move, smart move or Stop (typed refusal `OrderRejection::StanceCannotMove`, **verify** the enum; 5.0.14 gates the
@@ -403,15 +403,17 @@ authors none.
 Weapons, sight, cloak, collision, regeneration, orders and abilities switch together at the channel's end (Q0069).
 5.0.14 switches collision earlier on several down morphs (`Collide` 0.5556 s against `Stats` 1 s for the Zergling:
 a ground unit may walk through a burrowing Zergling 8 ticks sooner) and lets the Roach, Ravager and Infestor keep moving
-into their burrow (no `SuppressMovement`); ours halt at the channel's start. Registered as one minor deviation (B-320).
-The up morphs without a `Stats` section follow the Lurker's precedent (the `Actor` end) until Q0197 is answered.
+into their burrow (no `SuppressMovement`); ours halt at the channel's start. Registered as one minor deviation (B-342).
+The up morphs without a `Stats` section follow the Lurker's precedent (the `Actor` end), as the owner answered Q0197
+(a): an unburrowing Zergling, Baneling or Ultralisk stays hidden until its unburrow animation ends, which keeps
+unburrow stealth (Baneling mines, for example).
 
 ### D-8. Media
 
 - No clip is generated or requested (Q0174 (b)). A burrowed stance without its own atlas is drawn from the unit's
   default atlas with the stance looks (`burrow_dig`, `burrow_mound`, `burrow_emerge`) through the existing mode
   fallback (`client/src/media.rs`); a moving burrowed unit also draws `burrow_trail`. This is the interim
-  presentation the owner allows under Q0182's clarification, recorded here and in the register (B-323), not hidden.
+  presentation the owner allows under Q0182's clarification, recorded here and in the register (B-345), not hidden.
 - Of the nine analogues only `rhino_beetle` has media today, so only its burrow is visible in a match; the others
   are built and tested in the simulation and stay unplayable in the client (`CardLock::NoMedia`) until Swarm media
   exists (Q0182 (a)).
@@ -446,9 +448,9 @@ The up morphs without a `Stats` section follow the Lurker's precedent (the `Acto
   set; the stance's sight, regeneration, abilities, motion and class are derived from the catalog and those. The
   random extras use the existing draw (`mode_channel_ticks`), one per channel.
 - **No schema step and no order tag** are planned: the switches are `SwitchMode` (liberator WP1). If a package finds
-  it must hash a field (stop rule S-5), the schema is the **next free at merge** (81 provisionally, as the brief
-  states; the liberator plan's WP1 also claims 81, so whichever merges second takes the next), with a trace-identity
-  probe before re-recording, as the liberator plan §6.
+  it must hash a field (stop rule S-5), the schema is the **next free at merge** (at WP0: `main` is at 83, the
+  liberator plan's; 84 and 85 are claimed by other branches, so 86 provisionally), with a trace-identity probe before
+  re-recording, as the liberator plan §6.
 - **Goldens and pinned checksums pass unchanged**: no shipped world researches Burrow; appended abilities do not
   move existing indices; catalog data is not hashed. A changed byte is stop rule S-2.
 - **Order independence:** `stance_motion`, the stance predicates and the regeneration read only the unit, its owner's
@@ -545,20 +547,20 @@ only when no Horizon trial is running.
 
 ### WP0: records and base (XS; docs and scratch)
 
-- `DESIGN.md` §4: B-38 and B-68's R9 point to this plan. Register, numbers provisional (B-320 onward, verified at
-  the time):
-  - **B-320** (minor deviation, kept): "Burrow morphs switch collision, weapons, sight, cloak, regeneration, orders
+- `DESIGN.md` §4: B-38 and B-68's R9 point to this plan. Register (renumbered at WP0 from the draft's B-320
+  to B-323, Amendment 1):
+  - **B-342** (minor deviation, kept): "Burrow morphs switch collision, weapons, sight, cloak, regeneration, orders
     and abilities together at the `Stats` section's end; 5.0.14 switches collision at the `Collide` section
     (earlier on the Drone, Zergling, Baneling, Hydralisk, Queen and Ultralisk analogues' burrow, `liberty`
     AbilData:2554–3232, `voidmulti` :218–260) and lets the Roach, Ravager and Infestor analogues move into their burrow (no
     `SuppressMovement`, `liberty` :2688–2710, :3064–3086, `void` :337–359); ours halt at the channel's start."
-  - **B-321** (open): "No unburrow autocast: 5.0.14's `BurrowBanelingUp`, `…HydraliskUp`, `…RoachUp`,
+  - **B-343** (open): "No unburrow autocast: 5.0.14's `BurrowBanelingUp`, `…HydraliskUp`, `…RoachUp`,
     `…ZerglingUp`, `…QueenUp`, `…UltraliskUp` and `…RavagerUp` can be set to unburrow by themselves near an enemy
     (`Flags AutoCast`, off by default; `liberty` AbilData:2578–3232, `void` :360–382). The default behaviour is the
     same; the toggle is missing (plan `2026-12-07-autocast-toggle` F-4)."
-  - **B-322** (open): "The Baneling analogue has no Explode command: 5.0.14 carries `Explode` on `Baneling` and
+  - **B-344** (open): "The Baneling analogue has no Explode command: 5.0.14 carries `Explode` on `Baneling` and
     `BanelingBurrowed` (`liberty` UnitData:9411), so a burrowed Baneling analogue cannot detonate."
-  - **B-323** (interim, Q0182): "Burrowed stances have no clips of their own; they are drawn from the unit's clips
+  - **B-345** (interim, Q0182): "Burrowed stances have no clips of their own; they are drawn from the unit's clips
     with the burrow looks. Swarm media is on hold (Q0174 (b))."
   - B-97 gains a sentence: the new burrows are `Interruptible` with a Cancel button too, except the Ultralisk's.
 - Base records in `~/scratch/burrow/`: matrix results at the seeds of record, harness family digests for seeds 1 to
@@ -593,9 +595,9 @@ P-22; the catalog tests §8 names, updated with their new counts.
 
 - `DESIGN.md`: B-38 **fixed** (commits, evidence); B-68's R9 **fixed**; the "Abilities and spells" subsystem row
   gains one clause (a mode may disarm, set sight, regeneration and abilities, and move burrowed under research);
-  B-320 to B-323 as registered.
+  B-342 to B-345 as registered.
 - Pointers: plan `2026-11-23-regeneration` §14 F-1 and plan `2026-11-05-sc2-deviation-fixes` A31.10 (B-38, R9) →
-  this plan; plan `2026-12-07-autocast-toggle` F-4 → B-321.
+  this plan; plan `2026-12-07-autocast-toggle` F-4 → B-343.
 - This plan's `## As built`; `docs/plans/README.md` row → `Done`.
 - Evidence `docs/evidence/2026-12-08-zerg-burrow.md`: the WP0 base, the P-20 and P-22 comparisons, P-9's traces,
   the radv picture of C-3.
@@ -622,7 +624,7 @@ ground class that bypasses the policy (then S-3).
 
 ---
 
-## 13. Owner question (draft; filed by the orchestrator, not by this plan)
+## 13. Owner question (filed as Q0197; answered (a), see Amendment 1)
 
 **Q0197 (filed 2026-12-08): When an unburrow has no `Stats` section, when does the unit come up?**
 
@@ -649,7 +651,7 @@ animation ends.
 Recommendation: (b), which follows Q0069's rule; (c) if you want the Zergling's `Abils` section honoured too. Each is
 a data and one-rule change, so the default is cheap to change later.
 
-Not owner questions: every other value is 5.0.14 data (§2) or a registered minor deviation (B-320); media is decided
+Not owner questions: every other value is 5.0.14 data (§2) or a registered minor deviation (B-342); media is decided
 by Q0174 (b) and Q0182.
 
 ---
@@ -659,14 +661,14 @@ by Q0174 (b) and Q0182.
 | # | Item | Why | Brought back by |
 |---|---|---|---|
 | F-1 | Cancelling a running burrow (B-97, now for ten units) | A new cancel command (and probably a hashed field); the liberator plan's F-5 keeps it out too | B-97 |
-| F-2 | The unburrow autocast toggle | Off by default in 5.0.14, so default play is identical; needs `AutocastSource::Mode` and hashed toggle state | B-321; plan `2026-12-07-autocast-toggle` F-4 |
-| F-3 | A burrowed Baneling's detonation | The Baneling analogue has no `Explode` at all | B-322 |
+| F-2 | The unburrow autocast toggle | Off by default in 5.0.14, so default play is identical; needs `AutocastSource::Mode` and hashed toggle state | B-343; plan `2026-12-07-autocast-toggle` F-4 |
+| F-3 | A burrowed Baneling's detonation | The Baneling analogue has no `Explode` at all | B-344 |
 | F-4 | Neural Parasite while burrowed | R8 (deferred); the Infestor analogue's burrowed `Only` list gains it then | R8 |
-| F-5 | Separate `Collide` and `Actor` timings; moving into a Roach, Ravager or Infestor burrow | A few ticks each; per-unit section timers | B-320 |
+| F-5 | Separate `Collide` and `Actor` timings; moving into a Roach, Ravager or Infestor burrow | A few ticks each; per-unit section timers | B-342 |
 | F-6 | A walkable burrowed Creep Tumor (Q0175 (a)) | A structure footprint, not a unit mode; scheduled with Swarm media | Q0175's package |
 | F-7 | Production exits blocked by burrowed bodies | Pre-existing (B-212) | B-212 |
 | F-8 | Swarm Host, Infested Terran and Widow Mine burrows | No analogue in the roster (Q0194) | A roster plan |
-| F-9 | Burrowed clips | Q0174 (b); interim per Q0182 | B-323; the Swarm media batch |
+| F-9 | Burrowed clips | Q0174 (b); interim per Q0182 | B-345; the Swarm media batch |
 | F-10 | Corrosive Bile while burrowed | Not on `RavagerBurrowed` in the 5.0.14 chain (only in `balancemulti`, which is not 5.0.14): not a deviation | — |
 | F-11 | Any trace a moving burrowed unit shows an enemy | Not in the data read; nothing drawn for an undetected enemy (today's fog rule) | A **verify** note if a source is found |
 | F-12 | A matrix battle with burrowed Roaches | The matrix squads cannot order a burrow; §7's properties cover the mechanics | A matrix harness note that lets a side burrow at a tick |
@@ -687,7 +689,7 @@ by Q0174 (b) and Q0182.
 - **Ability slots.** The four-slot arrays hold today's rows; a fifth ability on a burrowing unit needs a schema step
   first (S-8).
 - **Interim media.** Until Swarm media resumes, burrowed stances are drawn from the units' own clips; this is
-  recorded (B-323, Q0182), not hidden.
+  recorded (B-345, Q0182), not hidden.
 
 ---
 
@@ -697,3 +699,100 @@ by Q0174 (b) and Q0182.
 - `~/scratch/burrow-plan/resolve.sh`, `burrowed_units.txt`: the layer resolver and the burrowed unit fields
   extracted while planning.
 - `~/scratch/burrow/` (WP0 onward): base records, comparisons, bench rows.
+
+---
+
+## Amendment 1 (orchestrator's brief, WP0 and WP1, 2026-12-09): register numbers, Q0197, the liberator names, the verify items and WP1 as built
+
+Written by the implementation package of branch `burrow-build` on `main` `b7faf1cd` (checksum schema 83, the
+liberator plan's WP1 to WP5 merged at `cd523e16`), as the orchestrator's brief for WP0 and WP1 asked.
+
+**A1.1 Register numbers.** B-320 was taken (B-68's row). This plan's four rows are renumbered B-320 → **B-342**,
+B-321 → **B-343**, B-322 → **B-344** and B-323 → **B-345** everywhere above, and registered in `DESIGN.md` §4 with
+this plan as their home. B-38 and B-68's Tunneling Claws (R9) point to this plan; B-97 gains the sentence of WP0.
+B-344 (no Explode) is still needed: no `Explode` ability exists in the catalog.
+
+**A1.2 Q0197 answered (a).** The owner kept the Lurker's precedent for all four unburrows without a `Stats` section:
+the unit stays burrowed (hidden, unarmed, in its burrowed class) until the unburrow animation's end, because an
+unburrowing Zergling, Baneling or Ultralisk stays hidden until then in StarCraft II and an earlier swap would break
+unburrow stealth (Baneling mines, for example). §2.3's `leave_cast_ticks` stand as written; D-7 records it.
+
+**A1.3 The liberator plan's names, checked on `main`.** The burrow switches are `UnitOrder::SwitchMode
+{ ability_index, direction, target }` with `ModeDirection::{Enter, Leave}` (tag 31); mode validation lives in
+`catalog/modes.rs` (`validate_mode_zones`, `validate_mode_locomotion`); the stance view is `Entity::locomotion(arch)`
+over `UnitModeSpec::locomotion: Option<StanceLocomotion>` (`sim_types/src/locomotion.rs`); the layer memory reset is
+`Entity::forget_layer_memory`, run by `apply_mode_transition` and `leave_mode` only for a mode that authors a
+locomotion. One difference from §3.4: `Entity::siege_weapon` was not generalised to both overrides; the air override
+is read from the mode (`UnitArchetype::air_override`) into `StanceWeapons::air`. WP1 follows that split (A1.5).
+
+**A1.4 The verify items of WP0.**
+
+1. **§3.3 shipped use: confirmed.** No `burrow` upgrade exists (upgrade ids run to 82, so 83 is the next free on
+   `main`; WP3 verifies it again, since other branches add upgrades). `EnterModes` appears only in
+   `assets/scenarios/showcase_effects.ron`. Of the nine analogues only `rhino_beetle` has clips under
+   `assets/videos/`.
+2. **The Lurker's transition today** changes the class (`collision_class_of` reads `is_burrowed`) but resets no
+   movement memory: `forget_layer_memory` runs only for a mode with a locomotion. WP2 widens the reset to every
+   transition that changes the class (D-5), and to the class change a completed research causes.
+3. **The overlap rule for a newcomer:** the transport's unload places the passenger by a placement search
+   (`unload_spot`: the nearest legal cell centre within a bound, judged by
+   `validate_displacement_destination_prevalidated`), so the newcomer is placed and nothing is moved. A burrow
+   transition has no such search: the body takes its new class where it stands. P-10 and P-11 (WP2) measure what the
+   contact rules then do; S-4 applies.
+4. **The transport admission** (`can_board`, `transport/orders.rs`) refused immobile units and units off the ground
+   layer only. WP1 adds "not burrowed" (`Entity::is_burrowed`), refused with the existing typed
+   `GameCommandError::NotACarrier(carrier)`, as for an immobile unit (no new variant).
+5. **Enum names.** No `CastRejection` exists: a cast is refused untyped (`admit_cast` returns `Ok(None)`,
+   `would_admit_cast` false), as an `in_mode` ability outside its mode already is. WP1's stance refusal is that same
+   refusal, inside `Entity::ability_ready` beside the `in_mode` test, so player casts, casts at the front of the
+   queue and automatic casts (upkeep → `try_cast_as(Caster::Itself)` → `admit_cast`) share it; the autocast switch
+   (`UnitOrder::SetAutocast`) drives only morph and acquisition autocasts, never an ability index, so nothing
+   bypasses it. No `OrderRejection::StanceCannotMove` exists either: a plain order a stance lacks is not taken, with
+   no diagnostic (`issue_plain_order`, plan `2026-11-23-stance-checked-orders` D-1); WP2 applies rule M through that
+   rule, and the feed text of C-5 follows the existing refusal path.
+6. **The research site.** Research is admitted at a structure whose archetype lists the slug in
+   `researches_upgrades` (`structures.ron`); `researched_at` is only checked to name a structure. Pneumatized
+   Carapace is listed by the three hall analogues (`ancient_tree_dome` and the two it morphs into). WP3 adds
+   `"burrow"` to the same three lists, so §12 gains `assets/catalog/structures.ron` for WP3.
+7. **Tests §8 expects to change in WP3**, found by grep (WP3 confirms each): `sim_core/runtime_catalog_tests`,
+   `sim_core/catalog_reference_values_tests`, `sim_core/research_unlocks_tests` (P-14's list of upgrades without an
+   effect drops Tunneling Claws), `sim_core/upgrades_and_tech_tree_tests`, `client/effect_catalog_tests` and
+   `client/editor_app_tests` (they name Swarm slugs) and `client/tests/data/flipbook_coverage.ron` (mode media).
+   The card tests of `client/src/battle_hud/card.rs` use scratch catalogs and are WP4's.
+
+**A1.5 WP1 as built.**
+
+- `sim_types::StanceAbilities` (`All` by default, `Only(names)`) and `UnitModeSpec::{abilities, hp_regen_per_tick}`,
+  both `#[serde(default)]`; the RON mirror reads them. Catalog data, not hashed; no schema step.
+- **D-1.** `ground_weapon_override: Some(None)` and `sight_radius_override` load (only `mover_type_override` is still
+  refused as having no effect). `StanceWeapons::ground` became `Option<Option<&WeaponSpec>>`, as `air` is, built by
+  `Entity::stance_weapons_from` (the active replacement weapon, else `Some(None)` when the active mode removes the
+  ground weapon, `UnitArchetype::removes_ground_weapon`); `weapon_in_stance`, `stance_weapon_against` and
+  `stance_armed` read a removed ground weapon as none. The readers that list every archetype weapon for side rules
+  (turret tracking, the scan extent, `acquire_lifted`) are unchanged: every weapon choice passes through
+  `weapon_in_stance`, which yields none in a disarmed stance (P-1). Sight: `Entity::stance_sight_radius` (the active
+  mode's override, else the archetype's) is the base of `sight_radius_from_upgrades` in `collect_sights`;
+  `effective_sight_radius` (public) stays the default stance's.
+- **D-2.** `UnitArchetype::stance_admits_ability(stance, index)`, read by `Entity::ability_ready` with the active
+  mode. The client's card is WP4's.
+- **D-3.** `Entity::hp_regen_per_tick(arch)` (the active mode's rate, else the archetype's) in `upkeep_entity`.
+- **D-9 and P-13.** Boarding as A1.4 item 4. A harvest or build order is not taken by a unit whose settled stance is a
+  burrowed or immobile mode (`Entity::settled_stance_goes_to_work`, read by `admit_harvest` and by
+  `nearest_recipient`, so by Build and Construct; Return Cargo likewise): refused with the existing typed
+  `NoCapableHarvester`, `NoCargo` and `NoCapableBuilder`. The burrow switch itself already drops the harvest task and keeps the cargo
+  (`replace_orders_after_mode_switch`).
+- **Validation (P-5's WP1 rows).** `UnitModeSpecDef::validate`: `hp_regen_per_tick` finite and not negative. A
+  structure's mode authors no regeneration; a transient ability's mode authors no sight, regeneration or ability
+  list. On the resolved archetype, `catalog/modes.rs::validate_stances`: a mode that removes a weapon and leaves the
+  unit unarmed has no Attack command; each `Only` name is an ability of the archetype that is not a `ToggleMode`.
+  All are typed `SimCoreError::CatalogInvalidValue` naming the field.
+- **Tests.** `sim_core/tests/burrow_stance_tests.rs` (P-1 to P-4, P-12 with Abduct on a scratch burrowed unit, P-13)
+  and `catalog/modes.rs` unit tests (P-5). The S-11 test of `weapon_catalog_rules_tests.rs` now proves a stance sight
+  loads. Gate catalog: path rule `burrow` in `crates/gate/suites.ron`; `burrowed_motion_tests` and
+  `burrow_research_tests` join it when WP2 and WP3 create them (the catalog check refuses a target that does not
+  exist).
+- **Base records** (P-20, P-22) are scripted, not run by the package: `~/scratch/burrow-build/RUN.sh` records
+  `main` `b7faf1cd` and the WP1 head (matrix at the seeds of record, harness families for seeds 1 to 1,000, the clash
+  digests, the showcase scenario tests, callgrind instructions per tick of every throughput row) into
+  `~/scratch/burrow-build/run/` (the brief's scratch folder, in place of §11's `~/scratch/burrow/`), with
+  `STATE.md` saying how to read it.
