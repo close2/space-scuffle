@@ -60,8 +60,8 @@ fn find(
         .catalog
         .archetypes()
         .filter(|archetype| {
-            archetype.mover_type == mover
-                && archetype.max_speed > SimScalar::ZERO
+            archetype.default_locomotion.mover_type == mover
+                && archetype.default_locomotion.max_speed > SimScalar::ZERO
                 && weapons(archetype).any(&pick)
         })
         .min_by_key(|archetype| archetype.unit_type_id)
@@ -81,8 +81,8 @@ fn target_for(
         .catalog
         .archetypes()
         .filter(|archetype| {
-            archetype.mover_type == mover
-                && archetype.max_speed > SimScalar::ZERO
+            archetype.default_locomotion.mover_type == mover
+                && archetype.default_locomotion.max_speed > SimScalar::ZERO
                 && weapon.target_flags.intersects(archetype.attributes)
                 && archetype.max_hp + archetype.max_shields >= SimScalar::from_i32(life)
         })
@@ -359,7 +359,10 @@ fn scratch_dummy(
     let mut arch = world
         .catalog
         .archetypes()
-        .filter(|arch| arch.mover_type == mover && arch.max_speed > SimScalar::ZERO)
+        .filter(|arch| {
+            arch.default_locomotion.mover_type == mover
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
+        })
         .min_by_key(|arch| arch.unit_type_id)
         .cloned()
         .ok_or("the shipped catalog has a mobile archetype on the plane")?;
@@ -371,8 +374,8 @@ fn scratch_dummy(
     arch.abilities.clear();
     arch.max_hp = SimScalar::from_i32(5000);
     arch.attack_target_priority = priority;
-    arch.max_speed *= SimScalar::from_i32(speed);
-    arch.acceleration *= SimScalar::from_i32(speed);
+    arch.default_locomotion.max_speed *= SimScalar::from_i32(speed);
+    arch.default_locomotion.acceleration *= SimScalar::from_i32(speed);
     let id = arch.unit_type_id;
     world.catalog.register(arch);
     Ok(id)
@@ -978,10 +981,10 @@ fn glide_scene(
     let mut arch = world.catalog.get(source)?.clone();
     arch.unit_type_id = free_type(&world);
     "scratch_glide_shooter".clone_into(&mut arch.slug);
-    arch.max_speed = SimScalar::from_num(0.1);
-    arch.acceleration = SimScalar::from_num(0.1);
-    arch.deceleration = SimScalar::from_num(0.01);
-    arch.turn_before_move = false;
+    arch.default_locomotion.max_speed = SimScalar::from_num(0.1);
+    arch.default_locomotion.acceleration = SimScalar::from_num(0.1);
+    arch.default_locomotion.deceleration = SimScalar::from_num(0.01);
+    arch.default_locomotion.turn_before_move = false;
     arch.capabilities.attack_dash = None;
     for weapon in weapons_mut(&mut arch) {
         weapon.max_range = SimScalar::from_i32(3);
@@ -1002,7 +1005,11 @@ fn glide_scene(
         SimVec2::new(SimScalar::from_num(13), SimScalar::from_num(22.5)),
     )?;
     hold(&mut world, enemy)?;
-    let deceleration = world.catalog.get(shooter_type)?.deceleration;
+    let deceleration = world
+        .catalog
+        .get(shooter_type)?
+        .default_locomotion
+        .deceleration;
     let mut frames = Vec::new();
     for tick in 0..90 {
         let commands = match tick {

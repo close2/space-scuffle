@@ -757,3 +757,67 @@ remaining **verify** items are research in WP0 and the WPs.
 
 - `~/scratch/combat_wp3_data/<layer>/`: the 5.0.14 layers read for §2.
 - `~/scratch/libviking/` (WP0 onward): base records, the probe's build and its comparisons, the bench rows.
+
+---
+
+## As built (branch `liberator-build`)
+
+Built from `main` `efcb0728`. Evidence: [`docs/evidence/2026-12-08-liberator-defender-viking-landing.md`](../evidence/2026-12-08-liberator-defender-viking-landing.md).
+
+- **Numbers.** Checksum schema **83** and `UnitOrder::SwitchMode` tag **31**: built as 81 and 30, renumbered at the
+  merge with `main` (`ade1e013`) after the transport plan Amendment 1 took 81 and tag 30 (`LoadAll`) and the autocast
+  plan Amendment 1 took 82; a trace-identity probe at 82 reproduced `main`'s goldens and pins, then they were
+  re-recorded at 83 (evidence §6.1). Register rows **B-330 to B-333** stand for the plan's B-311 to B-314 (B-311 to
+  B-327 were taken on `main`, and B-328 and B-329 by Horizon Amendment 32).
+- **WP0, WP1, WP2** as written, with these decisions recorded (Q0002):
+  - The refusal of `CastAbility` (D-1) applies to a `SwitchMode` effect; the legacy `SiegeModeToggle` and
+    `CloakToggle` effects, which no shipped row uses, stay casts (F-7). `execute_ability` refuses a mode switch too,
+    and `SimWorld::switch_mode` is its directional counterpart; `would_admit_switch` and `switch_order_admission`
+    are the read-only admissions the client shares.
+  - A queued switch is judged when it reaches the front, after any running channel; a switch joining a non-empty
+    queue is judged then, not when given. A non-queued switch given during a channel replaces the orders and runs
+    when the channel ends (P-4).
+  - Refusals are typed `ModeRejection` (`UseSwitchMode`, `NotAModeSwitch`, `StanceRefuses`, `PointRequired`,
+    `PointNotTaken`) wrapped by `GameCommandError::ModeSwitch`, reported as the command's outcome when no
+    recipient takes it. Catalog refusals use the existing typed `SimCoreError::CatalogInvalidValue` with the field.
+  - The zone's launch check ends a swing bound to a target outside the circle before the weapon cycles of each tick
+    (a launched missile lands); the reveal is the unit's second vision source, keyed by `(id, slot)` (S-7 did not
+    fire).
+  - Stance weapons: `StanceWeapons` (replacement ground weapon, air override) and
+    `UnitArchetype::weapon_in_stance`; `weapon_against` is unchanged for units without an air override.
+- **WP3** (`eaf4159a`) as written: `StanceLocomotion` (`sim_types/src/locomotion.rs`) holds the eight motion fields
+  (`turn_before_move` with a serde default); `UnitArchetype::default_locomotion` stays a public field next to the
+  accessors `default_locomotion()` and `locomotion_in(stance)`, because the catalog's RON flattens it and the
+  scratch archetypes of tests build it literally. 82 readers outside test code (`sim_core`, `sim_fixtures`, `client`, `client_diagnostics`) were classified (63 stance readers moved to
+  `Entity::locomotion(arch)`, 17 kept `default_locomotion()` as archetype-in-the-abstract readers, 2 read both); the
+  list is in the evidence (§4). Signatures that judged a plane by archetype now take the plane or the entity:
+  `is_threat_to(…, chooser_plane)`, `threatens(candidate_arch, candidate, (chooser_arch, chooser))`,
+  `area_raw_damage(…, (other_arch, other_plane), …)`, the snapshot's `Placed::new`. P-23 is
+  `entity::locomotion_tests::a_unit_moves_as_its_stance`. Goldens, pins and the sandbox constant reproduce unchanged.
+- **WP4** in two commits as planned: the mechanism with a scratch lander (`4280b447`) and the data row
+  (`4c35df69`). Decisions:
+  - `UnitModeSpec` loses `mover_type_override`; the catalog's `UnitModeSpecDef` keeps it only to refuse it, so an
+    old row fails loudly. A mode's `locomotion` is a whole `StanceLocomotion`, validated as a unit's
+    (`catalog/modes.rs`, `validate_mode_locomotion`); a structure's mode may carry none.
+  - The site search reuses the placement rings of `world/spawns.rs` (`RING_STEP`, `RING_DIRECTIONS`,
+    `discs_overlap`, made `pub(crate)`). The glide runs in upkeep before the channel countdown
+    (`SimWorld::step_landings`), over whole channel ticks 10 to 31 (9.518 and 30.946 rounded half up), counted from
+    the end of the random extra; on the tick the stance applies the site is searched again from itself, and with no
+    site the channel is cancelled and the unit stays in the air.
+  - The site rides in the hashed `pending_ability` point, so no new hashed field: the schema change is WP1's only.
+  - Entering or leaving a stance with its own locomotion clears the unit's layer-bound movement memory
+    (`Entity::forget_layer_memory`: the movement record restarts, funnel waypoints and velocity clear).
+  - `Entity::scan_range(arch)` reads `scan_range_override`; acquisition and the locomotion's scan read it.
+  - The scenario's mode spawn (D-6) issues the ordinary `SwitchMode` order, so the admission's site search applies;
+    no direct spawn in a mode exists.
+  - C-5 is built in `world/snapshot.rs` (WP4's file): the record's altitude is the air altitude times a share that
+    moves from the old plane to the new across the landing's glide window (the whole channel for a switch without a
+    landing); the switch's random extra reads as a hold. Presentation only.
+  - P-27 covers movement, a ground-only weapon hitting the landed unit and an air-only weapon not, and the drawn
+    height; transport boarding, vision height and effect filters read `Entity::locomotion` through WP3's readers and
+    are covered by WP3's census (P-22) rather than one assertion each (scoping, recorded here).
+- **WP5**: Defender parts as above; C-1 is `card::tests::a_landing_mode_shows_assault_in_the_air_and_fighter_on_the_ground`
+  (no production change: the card reads data); C-5 as in WP4; C-7 is the existing warm-card test, which covers mode
+  entries generically. The Gatling uses the interim tracer (Q0196 (a)); no mode media were installed.
+- **Measured runs:** S-2 and P-33 hold (matrix and harness byte-identical to the base; evidence §6). S-6 does
+  not fire: callgrind per row puts WP3's largest rise at +0.189 % (evidence §6.2).

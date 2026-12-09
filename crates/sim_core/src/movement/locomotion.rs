@@ -72,8 +72,8 @@ use crate::steering::{
 use crate::{SimWorld, WeaponPhase};
 use sim_map::{MapError, PathRequestWithVision, PathResult, Pathfinder, PlayerVisionMap, SimMap};
 use sim_types::{
-    AbilitySpec, AllowedMovement, AnimState, AttackOrigin, EntityId, MoverType, PerPlayer,
-    PlayerSlot, SimAngle, SimScalar, SimVec2, Tick, UnitOrder, MAX_PLAYERS,
+    AbilitySpec, AllowedMovement, AnimState, AttackOrigin, EntityId, ModeDirection, MoverType,
+    PerPlayer, PlayerSlot, SimAngle, SimScalar, SimVec2, Tick, UnitOrder, MAX_PLAYERS,
 };
 use std::ops::ControlFlow;
 
@@ -331,6 +331,9 @@ pub(crate) type CastRequest = (EntityId, u8, Option<SimVec2>, Option<EntityId>);
 pub(crate) struct PreparedCast {
     /// The caster, the ability index and the cast's targets.
     request: CastRequest,
+    /// The direction of a mode switch (plan `2026-12-08-liberator-defender-viking-landing`
+    /// D-1); `None` for every other cast.
+    switch: Option<ModeDirection>,
     /// The caster's glide this tick, or `None` when it halts.
     glide: Option<MotionProposal>,
 }
@@ -363,6 +366,10 @@ struct WalkGoal {
 
 enum MotionAction {
     Commit(MotionProposal),
+    /// The front order is a mode switch the unit's settled stance refuses: it is dropped and the
+    /// next order is prepared on the same tick (plan `2026-12-08-liberator-defender-viking-landing`
+    /// D-1).
+    DropSwitch,
     Pursue(EntityId, AttackOrigin),
     Cast(PreparedCast),
     /// The unit follows its front order's target ([`follow`]); prepared in entity order.
@@ -869,7 +876,7 @@ impl SimWorld {
         // Base and upgrades × buffs × creep (plan `2026-12-02-creep` D-7), then statuses.
         let creep = self.creep_speed_factor(arch, actor);
         let speed = self
-            .effective_max_speed(arch, actor.owner)
+            .effective_max_speed((arch, actor.locomotion(arch)), actor.owner)
             .and_then(|base| {
                 base.checked_mul(actor.speed_multiplier()?)
                     .and_then(|speed| speed.checked_mul(creep))
@@ -877,8 +884,9 @@ impl SimWorld {
             })
             .map(|speed| actor.status_modifiers().move_speed(speed))
             .map_err(|e| arithmetic(id, e))?;
-        let step = accelerated_speed(speed, arch.acceleration, arch.max_speed, actor.velocity);
-        let deceleration = (arch.deceleration < arch.max_speed).then_some(arch.deceleration);
+        let motion = actor.locomotion(arch);
+        let step = accelerated_speed(speed, motion.acceleration, motion.max_speed, actor.velocity);
+        let deceleration = (motion.deceleration < motion.max_speed).then_some(motion.deceleration);
         Ok(MotionEntry {
             id,
             policy,
@@ -887,10 +895,10 @@ impl SimWorld {
             deceleration,
             own_velocity: actor.own_velocity,
             push_priority: arch.push_priority,
-            turn_rate: arch.turn_rate.raw(),
-            turn_before_move: arch.turn_before_move,
+            turn_rate: motion.turn_rate.raw(),
+            turn_before_move: motion.turn_before_move,
             surround_walk: arch.surround_walk,
-            scan_range: arch.scan_range,
+            scan_range: actor.scan_range(arch),
             foundation,
         })
     }
@@ -1018,12 +1026,11 @@ impl SimWorld {
         let target = self.entities.get(&target_id)?;
         let arch = self.catalog.get(actor.unit_type_id).ok()?;
         let target_arch = self.catalog.get(target.unit_type_id).ok()?;
-        let siege = actor
-            .is_sieged
-            .then_some(actor.siege_weapon.as_deref())
-            .flatten();
         let melee = arch
-            .weapon_against(target_arch.mover_type, siege)
+            .weapon_in_stance(
+                target.locomotion(target_arch).mover_type,
+                actor.stance_weapons(arch),
+            )
             .is_some_and(|weapon| weapon.melee);
         if !melee {
             return None;
@@ -1209,7 +1216,16 @@ impl SimWorld {
         // The determinism probe (`set_movement_order_rotation`): the visit starts `offset` places
         // in and wraps round; offset 0 visits in entity order, as shipped.
         for &entry in super::rotated(&entries, self.movement.order_rotation) {
-            match self.prepare_actor_motion(entry) {
+            let mut action = self.prepare_actor_motion(entry);
+            // Each drop shortens the queue, so this ends.
+            while matches!(action, Ok(MotionAction::DropSwitch)) {
+                if let Some(actor) = self.entities.get_mut(&entry.id) {
+                    actor.order_queue.pop_front();
+                }
+                action = self.prepare_actor_motion(entry);
+            }
+            match action {
+                Ok(MotionAction::DropSwitch) => {}
                 Ok(MotionAction::Commit(proposal)) => self.commit_motion(entry, proposal),
                 Ok(MotionAction::Pursue(target, origin)) => {
                     pursuits.push((entry, target, origin));
@@ -1224,6 +1240,7 @@ impl SimWorld {
         }
         for (entry, cast) in casts.drain(..) {
             let (_, ability, pos, target) = cast.request;
+            let switch = cast.switch;
             let Some(origin) = self.entities.get(&entry.id).map(|actor| actor.position) else {
                 self.report_movement_invariant(MovementInvariant::InvalidState {
                     entity: entry.id,
@@ -1231,7 +1248,11 @@ impl SimWorld {
                 });
                 continue;
             };
-            match self.try_execute_ability_prevalidated(entry.id, ability, pos, target) {
+            let attempt = match switch {
+                Some(direction) => self.try_switch_prevalidated(entry.id, ability, direction, pos),
+                None => self.try_execute_ability_prevalidated(entry.id, ability, pos, target),
+            };
+            match attempt {
                 Ok(_) => {
                     if let Some(actor) = self.entities.get_mut(&entry.id) {
                         actor.pos_at_tick_start = origin;
@@ -1436,18 +1457,8 @@ impl SimWorld {
             // (plan `2026-11-09-client-mode-commands` D-6b): a sieged tank told to focus and
             // then, with Shift, to unsiege, unsieges once the target is gone. A channelling unit
             // finishes its channel first, as the cast's own admission requires.
-            if actor.channeling_remaining_ticks == 0 {
-                if let Some(&UnitOrder::CastAbility {
-                    ability_index,
-                    target_pos,
-                    target_entity,
-                }) = actor.order_queue.front()
-                {
-                    return Ok(ControlFlow::Break(MotionAction::Cast(PreparedCast {
-                        request: (id, ability_index, target_pos, target_entity),
-                        glide: None,
-                    })));
-                }
+            if let Some(action) = self.anchored_front_cast(id, actor) {
+                return Ok(ControlFlow::Break(action));
             }
             proposal.clear_route = false;
             if actor.is_immobile || actor.channeling_remaining_ticks > 0 {
@@ -1502,6 +1513,7 @@ impl SimWorld {
                 let Some(ability) = self.cast_ability(actor, ability_index) else {
                     return Ok(ControlFlow::Break(MotionAction::Cast(PreparedCast {
                         request,
+                        switch: None,
                         glide: None,
                     })));
                 };
@@ -1509,10 +1521,22 @@ impl SimWorld {
                     self.cast_approach_goal(actor, ability, target_pos, target_entity)
                 else {
                     let start = cast_start(entry, ability).map_err(|e| arithmetic(id, e))?;
-                    return self.start_cast(entry, actor, request, start, proposal);
+                    return self.start_cast(entry, actor, (request, None), start, proposal);
                 };
                 brake_short = (!ability.stops_without_deceleration).then_some(reach);
                 clamp_into_domain(entry.policy, &self.map, goal)
+            }
+            Some(&UnitOrder::SwitchMode {
+                ability_index,
+                direction,
+                target,
+            }) => {
+                return self.switch_motion(
+                    entry,
+                    actor,
+                    (ability_index, direction, target),
+                    proposal,
+                )
             }
             _ => {
                 self.coast(entry, actor, &mut proposal)?;
@@ -1531,6 +1555,82 @@ impl SimWorld {
         )))
     }
 
+    /// The cast an anchored unit (holding, immobile or channelling) makes of its front order
+    /// (plan `2026-11-09-client-mode-commands` D-6b: a sieged tank told to focus and then, with
+    /// Shift, to unsiege, unsieges once the target is gone): a cast or a mode switch, once no
+    /// channel runs; a switch its settled stance refuses is dropped (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-1). `None` for any other front order.
+    fn anchored_front_cast(&self, id: EntityId, actor: &Entity) -> Option<MotionAction> {
+        if actor.channeling_remaining_ticks > 0 {
+            return None;
+        }
+        if self.front_switch_refused(actor) {
+            return Some(MotionAction::DropSwitch);
+        }
+        let (request, switch) = match actor.order_queue.front() {
+            Some(&UnitOrder::CastAbility {
+                ability_index,
+                target_pos,
+                target_entity,
+            }) => ((id, ability_index, target_pos, target_entity), None),
+            Some(&UnitOrder::SwitchMode {
+                ability_index,
+                direction,
+                target,
+            }) => ((id, ability_index, target, None), Some(direction)),
+            _ => return None,
+        };
+        Some(MotionAction::Cast(PreparedCast {
+            request,
+            switch,
+            glide: None,
+        }))
+    }
+
+    /// The motion of a mobile unit whose front order is a mode switch (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-1, D-3): dropped when its settled stance
+    /// refuses it; a switch into a zoned mode first walks until its point is in reach, as a
+    /// targeted cast does; any other waits for rest and is cast where the unit stands, as a mode
+    /// toggle always has.
+    fn switch_motion(
+        &self,
+        entry: MotionEntry,
+        actor: &Entity,
+        (ability_index, direction, target): (u8, ModeDirection, Option<SimVec2>),
+        proposal: MotionProposal,
+    ) -> Result<ControlFlow<MotionAction, (MotionProposal, WalkGoal)>, MovementInvariant> {
+        let id = entry.id;
+        if self.front_switch_refused(actor) {
+            return Ok(ControlFlow::Break(MotionAction::DropSwitch));
+        }
+        let request = (id, ability_index, target, None);
+        let Some(ability) = self.cast_ability(actor, ability_index) else {
+            return Ok(ControlFlow::Break(MotionAction::Cast(PreparedCast {
+                request,
+                switch: Some(direction),
+                glide: None,
+            })));
+        };
+        let approach = target
+            .filter(|_| {
+                self.catalog.get(actor.unit_type_id).is_ok_and(|arch| {
+                    crate::world::mode_switch::approaches_point(arch, ability_index, direction)
+                })
+            })
+            .and_then(|point| self.switch_approach_goal(actor, ability, point));
+        let Some((goal, reach)) = approach else {
+            let start = cast_start(entry, ability).map_err(|e| arithmetic(id, e))?;
+            return self.start_cast(entry, actor, (request, Some(direction)), start, proposal);
+        };
+        Ok(ControlFlow::Continue((
+            proposal,
+            WalkGoal {
+                point: clamp_into_domain(entry.policy, &self.map, goal),
+                brake_short: (!ability.stops_without_deceleration).then_some(reach),
+            },
+        )))
+    }
+
     /// The action of a caster on the tick its targeted cast comes in range, by its
     /// [`CastStart`] (plan `2026-12-07-ability-no-deceleration` D-3): a halt casts with no step;
     /// a cast while gliding casts and carries the glide, committed after the attempt; a wait for
@@ -1540,13 +1640,14 @@ impl SimWorld {
         &self,
         entry: MotionEntry,
         actor: &Entity,
-        request: CastRequest,
+        (request, switch): (CastRequest, Option<ModeDirection>),
         start: CastStart,
         mut proposal: MotionProposal,
     ) -> Result<ControlFlow<MotionAction, (MotionProposal, WalkGoal)>, MovementInvariant> {
         if start == CastStart::Halt {
             return Ok(ControlFlow::Break(MotionAction::Cast(PreparedCast {
                 request,
+                switch,
                 glide: None,
             })));
         }
@@ -1557,6 +1658,7 @@ impl SimWorld {
         Ok(ControlFlow::Break(match start {
             CastStart::CastGliding => MotionAction::Cast(PreparedCast {
                 request,
+                switch,
                 glide: Some(proposal),
             }),
             CastStart::Halt | CastStart::WaitForRest => MotionAction::Commit(proposal),
@@ -1615,8 +1717,8 @@ impl SimWorld {
         let plane = self
             .catalog
             .get(target.unit_type_id)
-            .map_or(MoverType::Ground, |target| target.mover_type);
-        let Some(weapon) = arch.weapon_against(plane, actor.active_siege_weapon()) else {
+            .map_or(MoverType::Ground, |arch| target.locomotion(arch).mover_type);
+        let Some(weapon) = arch.weapon_in_stance(plane, actor.stance_weapons(arch)) else {
             return Ok(WindUp::Hold);
         };
         Ok(match weapon.allowed_movement {
@@ -2021,12 +2123,9 @@ impl SimWorld {
             .catalog
             .get(target.unit_type_id)
             .map_err(|_| MovementInvariant::MissingArchetype(target_id))?;
-        let Some(weapon) = arch.weapon_against(
-            target_arch.mover_type,
-            actor
-                .is_sieged
-                .then_some(actor.siege_weapon.as_deref())
-                .flatten(),
+        let Some(weapon) = arch.weapon_in_stance(
+            target.locomotion(target_arch).mover_type,
+            actor.stance_weapons(arch),
         ) else {
             return Ok(None);
         };
@@ -4220,8 +4319,8 @@ mod tests {
             .archetypes()
             .filter(|a| {
                 !matches!(a.shape, ShapeKind::BuildingDome { .. })
-                    && a.mover_type == MoverType::Ground
-                    && a.max_speed > SimScalar::ZERO
+                    && a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
             })
             .map(|a| a.unit_type_id)
             .take(2)
@@ -4232,7 +4331,7 @@ mod tests {
         for (kind, radius) in [(small, 0.375), (large, 0.625)] {
             let arch = world.catalog.get_mut(kind)?;
             arch.collision_radius = SimScalar::from_num(radius);
-            arch.terrain_radius = SimScalar::from_num(radius);
+            arch.default_locomotion.terrain_radius = SimScalar::from_num(radius);
         }
         let structure = world.spawn_structure(structure_type, PlayerId(0), 18, 18)?;
         let at = |x: f64, y: f64| SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y));
@@ -4945,8 +5044,8 @@ mod tests {
             .catalog
             .archetypes()
             .filter(|a| {
-                a.mover_type == MoverType::Ground
-                    && a.max_speed > SimScalar::ZERO
+                a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
                     && a.weapon_against(MoverType::Ground, None).is_some()
             })
             .map(|a| a.unit_type_id)
@@ -5033,8 +5132,8 @@ mod tests {
             .catalog
             .archetypes()
             .filter(|a| {
-                a.mover_type == MoverType::Ground
-                    && a.max_speed > SimScalar::ZERO
+                a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
                     && a.weapon_against(MoverType::Ground, None).is_some()
             })
             .map(|a| a.unit_type_id)
@@ -5231,8 +5330,8 @@ mod tests {
             .catalog
             .archetypes()
             .filter(|a| {
-                a.mover_type == MoverType::Ground
-                    && a.max_speed > SimScalar::ZERO
+                a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
                     && a.weapon_against(MoverType::Ground, None)
                         .is_some_and(|w| !w.melee && w.target_flags.intersects(a.attributes))
             })

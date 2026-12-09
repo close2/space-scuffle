@@ -278,8 +278,8 @@ fn projectile_attacker(world: &SimWorld) -> sim_types::UnitTypeId {
         .catalog
         .archetypes()
         .find(|arch| {
-            arch.mover_type == sim_types::MoverType::Ground
-                && arch.max_speed > SimScalar::ZERO
+            arch.default_locomotion.mover_type == sim_types::MoverType::Ground
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
                 && arch.modes.is_empty()
                 && arch
                     .weapon_against(sim_types::MoverType::Ground, None)

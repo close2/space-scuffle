@@ -77,10 +77,11 @@ fn small_body(world: &SimWorld, body: Body) -> UnitTypeId {
         .archetypes()
         .filter(|a| !matches!(a.shape, ShapeKind::BuildingDome { .. }))
         .find(|a| {
-            a.mover_type == MoverType::Ground
-                && a.max_speed > SimScalar::ZERO
+            a.default_locomotion.mover_type == MoverType::Ground
+                && a.default_locomotion.max_speed > SimScalar::ZERO
                 && a.collision_radius == s(0.375)
-                && (a.terrain_radius == a.collision_radius) == (body == Body::Equal)
+                && (a.default_locomotion.terrain_radius == a.collision_radius)
+                    == (body == Body::Equal)
         })
         .map(|a| a.unit_type_id)
         .expect("invariant: the shipped catalog has both 0.375 ground bodies")
@@ -130,6 +131,7 @@ fn small_terrain_radius(world: &SimWorld, body: Body) -> f64 {
             .catalog
             .get(kind)
             .expect("registered")
+            .default_locomotion
             .terrain_radius
             .to_f32(),
     )
@@ -142,6 +144,7 @@ fn depth(world: &mut SimWorld, id: EntityId) -> f64 {
         .catalog
         .get(entity.unit_type_id)
         .expect("registered")
+        .default_locomotion
         .terrain_radius;
     let p = entity.position;
     let request = PathRequestWithVision {
@@ -271,7 +274,12 @@ fn a_body_passing_a_wall_end_is_never_thrown_with(body: Body) {
     let x = 9.98;
     let body = spawn(&mut world, body, 0, at(x, 6.0));
     let kind = world.entities[&body].unit_type_id;
-    let speed = world.catalog.get(kind).expect("registered").max_speed;
+    let speed = world
+        .catalog
+        .get(kind)
+        .expect("registered")
+        .default_locomotion
+        .max_speed;
     order(
         &mut world,
         0,
@@ -382,6 +390,7 @@ fn showcase_crowd_rounds_the_ramp_e_corner_without_wedging_with(body: Body) {
                 .catalog
                 .get(entity.unit_type_id)
                 .expect("registered")
+                .default_locomotion
                 .terrain_radius;
             let gap = entity.position.distance(corner);
             assert!(
@@ -428,6 +437,7 @@ fn a_body_heading_past_a_wall_end_walks_round_it_without_stalling_with(body: Bod
             .catalog
             .get(kind)
             .expect("registered")
+            .default_locomotion
             .max_speed
             .to_f32(),
     );

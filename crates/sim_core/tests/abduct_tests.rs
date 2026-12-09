@@ -178,7 +178,10 @@ fn mode_index(world: &SimWorld, id: EntityId, burrowed: bool) -> u8 {
 /// Starts `id`'s mode switch and steps until it has settled.
 fn settle_mode(world: &mut SimWorld, id: EntityId, burrowed: bool) {
     let index = mode_index(world, id, burrowed);
-    assert!(world.execute_ability(id, index, None, None), "mode switch");
+    assert!(
+        world.switch_mode(id, index, sim_types::ModeDirection::Enter, None),
+        "mode switch"
+    );
     let settled = (0..120).any(|_| {
         step(world);
         let entity = &world.entities[&id];
@@ -358,6 +361,7 @@ fn an_air_unit_is_pulled_and_stays_air_and_a_massive_unit_is_pulled() {
             .catalog
             .get(flier_kind)
             .expect("registered")
+            .default_locomotion
             .mover_type,
         sim_types::MoverType::Air
     );
@@ -494,7 +498,7 @@ fn a_sieged_tank_lands_sieged_and_a_siege_in_progress_completes() {
     );
     let index = mode_index(&world, sieging, false);
     assert!(
-        world.execute_ability(sieging, index, None, None),
+        world.switch_mode(sieging, index, sim_types::ModeDirection::Enter, None),
         "siege starts"
     );
     assert!(abduct(&mut world, second, sieging));
@@ -921,7 +925,12 @@ fn walk_east(world: &mut SimWorld, owner: PlayerId, id: EntityId) -> SimScalar {
     );
     steps(world, 10);
     let kind = world.entities[&id].unit_type_id;
-    world.catalog.get(kind).expect("registered").max_speed
+    world
+        .catalog
+        .get(kind)
+        .expect("registered")
+        .default_locomotion
+        .max_speed
 }
 
 /// T-M2 (plan `2026-11-11-contact-and-missiles` WP1), the reproduction of B-115: a tongue

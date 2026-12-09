@@ -43,7 +43,7 @@ fn plain_gunner(world: &SimWorld) -> Result<UnitArchetype, Box<dyn std::error::E
         .archetypes()
         .find(|arch| {
             !arch.is_immobile_by_default()
-                && arch.mover_type == MoverType::Ground
+                && arch.default_locomotion.mover_type == MoverType::Ground
                 && arch.modes.is_empty()
                 && arch.capabilities.harvester.is_none()
                 && arch

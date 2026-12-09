@@ -49,7 +49,7 @@ use sim_core::SimWorld;
 use sim_types::enums::ShapeKind;
 use sim_types::{BubbleRenderInstance, EntityId, PlayerId, ResourceNodeId, SimVec2, UnitOrder};
 
-use crate::battle_pipeline::commands::{any_recipient, CastOrder, SubmissionError};
+use crate::battle_pipeline::commands::{any_recipient, CastOrder, ModeDirection, SubmissionError};
 use crate::battle_pipeline::fog::{presence_of, BattleFog};
 use crate::battle_pipeline::session::BattleSession;
 use crate::battle_pipeline::BattleSet;
@@ -752,6 +752,21 @@ pub(crate) fn targeting_press(
             queue.submit_cast(world, frame.owner, selection.ids(), cast)?;
             return Ok((OrderMarkerKind::Attack, target.marker));
         }
+        // In the zone mode a click enters the selected holders into their zoned mode on the
+        // ground point (plan `2026-12-08-liberator-defender-viking-landing` C-2).
+        if let Some(key) = mode.zone_key() {
+            let ground = ground.ok_or(SubmissionError::NoDestination)?;
+            let (mode_name, _) = key.mode(world).ok_or(SubmissionError::UnsupportedOrder)?;
+            queue.submit_mode_switch(
+                world,
+                frame.owner,
+                selection.ids(),
+                mode_name,
+                (ModeDirection::Enter, Some(context_order::sim_point(ground))),
+                frame.shift,
+            )?;
+            return Ok((OrderMarkerKind::Move, ground));
+        }
         // In the A mode a click on any unit the viewer may pick, with the same fog rules as
         // selection and one's own units included, attacks it with the members that can attack
         // it and has the others follow it with Scan Move, or walk to the ground under a structure
@@ -1105,7 +1120,10 @@ mod hangar_pick_tests {
         let kind = world
             .catalog
             .archetypes()
-            .find(|arch| arch.mover_type == MoverType::Air && arch.max_speed > SimScalar::ZERO)
+            .find(|arch| {
+                arch.default_locomotion.mover_type == MoverType::Air
+                    && arch.default_locomotion.max_speed > SimScalar::ZERO
+            })
             .map(|arch| arch.unit_type_id)
             .expect("a shipped air unit");
         let (me, foe) = (PlayerId(0), PlayerId(1));
@@ -1143,7 +1161,10 @@ mod hangar_pick_tests {
         let watcher_kind = world
             .catalog
             .archetypes()
-            .find(|arch| arch.mover_type == MoverType::Ground && arch.max_speed > SimScalar::ZERO)
+            .find(|arch| {
+                arch.default_locomotion.mover_type == MoverType::Ground
+                    && arch.default_locomotion.max_speed > SimScalar::ZERO
+            })
             .map(|arch| arch.unit_type_id)
             .expect("a shipped ground unit");
         world
@@ -1241,6 +1262,7 @@ mod raised_pick_tests {
             construction_hp_ratio: None,
             barrier_ratio: 0.0,
             housed: false,
+            mode_zone: None,
         };
         let center = Vec3::new(x, altitude + radius, y);
         (center, instance)

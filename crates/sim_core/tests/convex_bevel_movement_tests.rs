@@ -87,10 +87,12 @@ fn ground_bodies(world: &SimWorld) -> BTreeMap<SimScalar, UnitTypeId> {
     let mut bodies = BTreeMap::new();
     for a in world.catalog.archetypes() {
         if matches!(a.shape, ShapeKind::UnitSphere)
-            && a.mover_type != MoverType::Air
-            && a.max_speed > SimScalar::ZERO
+            && a.default_locomotion.mover_type != MoverType::Air
+            && a.default_locomotion.max_speed > SimScalar::ZERO
         {
-            let slot = bodies.entry(a.terrain_radius).or_insert(a.unit_type_id);
+            let slot = bodies
+                .entry(a.default_locomotion.terrain_radius)
+                .or_insert(a.unit_type_id);
             if a.unit_type_id < *slot {
                 *slot = a.unit_type_id;
             }
@@ -105,6 +107,7 @@ fn terrain_radius(world: &SimWorld, kind: UnitTypeId) -> SimScalar {
         .catalog
         .get(kind)
         .expect("invariant: a registered archetype")
+        .default_locomotion
         .terrain_radius
 }
 
@@ -497,7 +500,7 @@ fn producer_and_product(world: &SimWorld) -> Option<(UnitTypeId, UnitTypeId, (u3
         for slug in &producer.trains_units {
             if let Some(product) = world.catalog.get_by_slug(slug).filter(|p| {
                 matches!(p.shape, ShapeKind::UnitSphere)
-                    && p.mover_type == MoverType::Ground
+                    && p.default_locomotion.mover_type == MoverType::Ground
                     && p.capabilities.harvester.is_none()
             }) {
                 found.push((

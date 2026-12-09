@@ -152,7 +152,7 @@ fn ticks_to_contact(distance: f64) -> Result<u32, Box<dyn Error>> {
     let weapon = melee.weapon.as_ref().ok_or("melee weapon")?;
     let band =
         f64::from((weapon.max_range + melee.collision_radius + ranged.collision_radius).to_f32());
-    let speed = f64::from(melee.max_speed.to_f32());
+    let speed = f64::from(melee.default_locomotion.max_speed.to_f32());
     let mut ticks = 0_u32;
     while distance - speed * f64::from(ticks) > band {
         ticks += 1;
@@ -1100,12 +1100,15 @@ fn clearance_world() -> Result<(sim_core::SimWorld, sim_types::UnitTypeId, f64, 
     let arch = world
         .catalog
         .archetypes()
-        .find(|a| a.mover_type == MoverType::Ground && a.max_speed > SimScalar::ZERO)
+        .find(|a| {
+            a.default_locomotion.mover_type == MoverType::Ground
+                && a.default_locomotion.max_speed > SimScalar::ZERO
+        })
         .ok_or("the shipped catalog has a mobile ground unit")?;
     let (kind, radius, speed) = (
         arch.unit_type_id,
-        f64::from(arch.terrain_radius.to_f32()),
-        f64::from(arch.max_speed.to_f32()),
+        f64::from(arch.default_locomotion.terrain_radius.to_f32()),
+        f64::from(arch.default_locomotion.max_speed.to_f32()),
     );
     Ok((world, kind, radius, speed))
 }

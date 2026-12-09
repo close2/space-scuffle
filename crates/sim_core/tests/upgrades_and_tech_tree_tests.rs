@@ -226,10 +226,10 @@ fn test_metabolic_boost_speed() {
     let mantis_arch = catalog.get(mantis_id).expect("mantis arch");
 
     // Base speed is 0.1652
-    let base_speed = mantis_arch.max_speed;
+    let base_speed = mantis_arch.default_locomotion.max_speed;
     assert_eq!(
         world
-            .effective_max_speed(mantis_arch, p3)
+            .effective_max_speed((mantis_arch, mantis_arch.default_locomotion()), p3)
             .expect("valid fixture effective speed"),
         base_speed
     );
@@ -256,7 +256,7 @@ fn test_metabolic_boost_speed() {
         .expect("research metabolic_boost");
 
     let effective_speed = world
-        .effective_max_speed(mantis_arch, p3)
+        .effective_max_speed((mantis_arch, mantis_arch.default_locomotion()), p3)
         .expect("valid fixture effective speed");
     let expected_speed = base_speed + boost;
     assert_eq!(effective_speed, expected_speed);

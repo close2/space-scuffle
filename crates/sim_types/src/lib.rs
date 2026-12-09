@@ -28,6 +28,7 @@ pub mod errors;
 pub mod footprint;
 pub mod ids;
 pub mod larva;
+pub mod locomotion;
 pub mod math;
 pub mod morph;
 pub mod placement;
@@ -51,9 +52,9 @@ pub use autocast::{
 pub use commands::{
     AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AbilityUsage, ArchetypeCapabilities,
     AttackCommand, AttackDashSpec, AttackOrigin, AutoRallySpec, BarrierSpec, DeathSpawnSpec,
-    FollowKind, HangarDeath, HangarSpec, HarvesterSpec, OverclockSpec, PlaceStructureSpec,
-    PlayerCommand, StanceOrders, StrikeMagazineSpec, TickBundle, TickInputBundle, UnitModeSpec,
-    UnitOrder,
+    FollowKind, HangarDeath, HangarSpec, HarvesterSpec, LandingSpec, ModeDirection, ModeZoneSpec,
+    OverclockSpec, PlaceStructureSpec, PlayerCommand, StanceOrders, StrikeMagazineSpec, TickBundle,
+    TickInputBundle, UnitModeSpec, UnitOrder,
 };
 pub use creep::{CreepGenerationSpec, CreepSourceId, OffCreepDamageSpec};
 pub use effects::{
@@ -76,6 +77,7 @@ pub use ids::{
     PlayerSlotError, ResourceNodeId, TeamId, Tick, UnitTypeId, WeaponClassId, MAX_PLAYERS,
 };
 pub use larva::{LarvaBodySpec, LarvaSpec};
+pub use locomotion::StanceLocomotion;
 pub use math::{SimAngle, SimScalar, SimVec2};
 pub use morph::{MorphSpec, DEFAULT_MORPH_REFUND_PERCENT};
 pub use placement::{PlacementFlag, PlacementFlags};

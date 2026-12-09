@@ -812,7 +812,7 @@ fn test_railgun_crawler_declarative_modes_and_siege_splash() {
     );
 
     // 3. Mode Transformation into Siege Mode
-    let cast = world.execute_ability(tank_id, 0, None, None);
+    let cast = world.switch_mode(tank_id, 0, sim_types::ModeDirection::Enter, None);
     assert!(cast, "Must cast Siege Mode ability successfully");
 
     // Advance through the transformation channel: its time plus the seeded random extra

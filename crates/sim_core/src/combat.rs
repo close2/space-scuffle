@@ -467,7 +467,9 @@ impl PartialOrd for TargetPriorityKey {
 }
 
 /// Whether `candidate`, an entity of archetype `candidate_archetype`, threatens a unit of
-/// archetype `chooser_archetype` (criterion 1 of `StarCraft` II's automatic targeting).
+/// archetype `chooser_archetype` on the plane `chooser_plane` (its stance's, plan
+/// `2026-12-08-liberator-defender-viking-landing` D-7; criterion 1 of `StarCraft` II's automatic
+/// targeting).
 ///
 /// A candidate is a threat if its archetype is flagged always a threat (`AlwaysThreatens`), or
 /// if it has a weapon for which the chooser is a legal target: a weapon against the chooser's
@@ -480,6 +482,7 @@ pub fn is_threat_to(
     candidate_archetype: &UnitArchetype,
     candidate: &Entity,
     chooser_archetype: &UnitArchetype,
+    chooser_plane: MoverType,
 ) -> bool {
     if candidate_archetype.always_a_threat {
         return true;
@@ -489,10 +492,7 @@ pub fn is_threat_to(
         return false;
     }
     candidate_archetype
-        .weapon_against(
-            chooser_archetype.mover_type,
-            candidate.active_siege_weapon(),
-        )
+        .weapon_in_stance(chooser_plane, candidate.stance_weapons(candidate_archetype))
         .is_some_and(|weapon| weapon.target_flags.intersects(chooser_archetype.attributes))
 }
 
@@ -895,9 +895,9 @@ fn may_start_swing(entity: &Entity, weapon: ResolvedWeapon<'_>) -> bool {
 pub(crate) fn at_rest(entity: &Entity, arch: &UnitArchetype, weapon: &WeaponSpec) -> bool {
     let own = entity.own_velocity;
     own == SimVec2::ZERO
-        || arch.deceleration >= arch.max_speed
+        || entity.locomotion(arch).deceleration >= entity.locomotion(arch).max_speed
         || weapon.stops_without_deceleration
-        || own.length() <= arch.deceleration
+        || own.length() <= entity.locomotion(arch).deceleration
 }
 
 /// Whether `entity`'s own motion lets `weapon` start a swing (plan
@@ -1223,11 +1223,13 @@ mod tests {
         let mut arch = catalogs
             .units
             .archetypes()
-            .find(|arch| arch.weapon.is_some() && arch.max_speed > SimScalar::ZERO)
+            .find(|arch| {
+                arch.weapon.is_some() && arch.default_locomotion.max_speed > SimScalar::ZERO
+            })
             .ok_or("a shipped armed unit")?
             .clone();
-        arch.max_speed = SimScalar::from_num(0.1);
-        arch.deceleration = SimScalar::from_num(0.01);
+        arch.default_locomotion.max_speed = SimScalar::from_num(0.1);
+        arch.default_locomotion.deceleration = SimScalar::from_num(0.01);
         let mut weapon = arch.weapon.clone().ok_or("its weapon")?;
         weapon.allowed_movement = movement;
         weapon.stops_without_deceleration = false;
@@ -1252,7 +1254,7 @@ mod tests {
         halting.stops_without_deceleration = true;
         assert!(at_rest(&moving(&arch, 0.05), &arch, &halting));
         let mut instant = arch.clone();
-        instant.deceleration = instant.max_speed;
+        instant.default_locomotion.deceleration = instant.default_locomotion.max_speed;
         assert!(at_rest(&moving(&instant, 0.05), &instant, &weapon));
         Ok(())
     }

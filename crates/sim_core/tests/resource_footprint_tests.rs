@@ -155,7 +155,9 @@ fn nothing_spawns_on_a_node() -> TestResult {
                 let radius = world
                     .catalog
                     .get(entity.unit_type_id)
-                    .map_or(SimScalar::ZERO, |arch| arch.terrain_radius);
+                    .map_or(SimScalar::ZERO, |arch| {
+                        arch.default_locomotion.terrain_radius
+                    });
                 (entity.id, entity.position, radius)
             })
             .collect()
@@ -255,14 +257,14 @@ fn a_blinked_or_unloaded_unit_is_never_placed_on_a_field() -> TestResult {
         .catalog
         .archetypes()
         .find(|arch| {
-            arch.mover_type == sim_types::MoverType::Ground
-                && arch.max_speed > SimScalar::ZERO
+            arch.default_locomotion.mover_type == sim_types::MoverType::Ground
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
                 && !matches!(arch.shape, ShapeKind::BuildingDome { .. })
         })
         .ok_or("a ground walker")?
         .unit_type_id;
     let id = world.spawn_unit(walker, PlayerId(0), at16(64, 64))?;
-    let radius = world.catalog.get(walker)?.terrain_radius;
+    let radius = world.catalog.get(walker)?.default_locomotion.terrain_radius;
     // On the field, and a disc that overlaps its east face: both refused (C2, as blink and unload
     // place).
     assert!(world

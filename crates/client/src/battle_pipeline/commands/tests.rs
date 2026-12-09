@@ -92,7 +92,7 @@ fn soldier(world: &mut SimWorld, slot: i32) -> Result<EntityId, Box<dyn std::err
             && a.capabilities.harvester.is_none()
             && !a.capabilities.can_construct
             && a.capabilities.transport.is_none()
-            && a.mover_type == MoverType::Ground
+            && a.default_locomotion.mover_type == MoverType::Ground
     })
 }
 
@@ -767,7 +767,9 @@ fn load_needs_a_mobile_ground_unit_other_than_the_carrier() -> TestResult {
     let (mut world, mut queue) = role_fixture()?;
     let carrier = unit_where(&mut world, 0, |a| a.capabilities.transport.is_some())?;
     let passenger = soldier(&mut world, 1)?;
-    let flyer = unit_where(&mut world, 2, |a| a.mover_type == MoverType::Air)?;
+    let flyer = unit_where(&mut world, 2, |a| {
+        a.default_locomotion.mover_type == MoverType::Air
+    })?;
     let order = UnitOrder::Load { carrier };
     assert_only_capable_receives(&world, &mut queue, passenger, flyer, &order)?;
 
@@ -781,7 +783,7 @@ fn load_needs_a_mobile_ground_unit_other_than_the_carrier() -> TestResult {
     // Every shipped carrier flies, so the rule is exercised on a ground copy of one.
     let entity = world.entities.get(&carrier).ok_or("carrier absent")?;
     let mut ground = world.catalog.get(entity.unit_type_id)?.clone();
-    ground.mover_type = MoverType::Ground;
+    ground.default_locomotion.mover_type = MoverType::Ground;
     assert!(!capable(&world, entity, &ground, &order, None));
     assert!(capable(
         &world,
@@ -1117,7 +1119,7 @@ fn moder(
     slot: i32,
 ) -> Result<(EntityId, String), Box<dyn std::error::Error>> {
     let unit = unit_where(world, slot, |a| {
-        has_mode_ability(a) && is_armed(a) && a.max_speed > SimScalar::ZERO
+        has_mode_ability(a) && is_armed(a) && a.default_locomotion.max_speed > SimScalar::ZERO
     })?;
     let archetype = world.catalog.get(world.entities[&unit].unit_type_id)?;
     let mode = archetype
@@ -1151,7 +1153,8 @@ fn pending_casts(queue: &BattleCommandQueue) -> Vec<(u8, Vec<EntityId>, bool)> {
     queue
         .pending_commands()
         .filter_map(|(_, command)| match command.order {
-            UnitOrder::CastAbility { ability_index, .. } => {
+            UnitOrder::CastAbility { ability_index, .. }
+            | UnitOrder::SwitchMode { ability_index, .. } => {
                 Some((ability_index, command.entities.clone(), command.queue))
             }
             _ => None,
@@ -1170,11 +1173,25 @@ fn a_mode_switch_goes_each_way_by_the_settled_mode() -> TestResult {
     .ok_or("mode ability")?;
     let selection = [tank];
     assert_eq!(
-        queue.submit_mode_switch(&world, ME, &selection, &mode, ModeDirection::Leave, false),
+        queue.submit_mode_switch(
+            &world,
+            ME,
+            &selection,
+            &mode,
+            (ModeDirection::Leave, None),
+            false
+        ),
         Err(SubmissionError::EmptySelection),
         "a unit in its default stance cannot leave the mode"
     );
-    queue.submit_mode_switch(&world, ME, &selection, &mode, ModeDirection::Enter, true)?;
+    queue.submit_mode_switch(
+        &world,
+        ME,
+        &selection,
+        &mode,
+        (ModeDirection::Enter, None),
+        true,
+    )?;
     assert_eq!(
         pending_casts(&queue),
         [(index, vec![tank], true)],
@@ -1183,17 +1200,38 @@ fn a_mode_switch_goes_each_way_by_the_settled_mode() -> TestResult {
     run_tick(&mut world, &mut queue)?;
     assert!(world.entities[&tank].channeling_remaining_ticks > 0);
     assert_eq!(
-        queue.submit_mode_switch(&world, ME, &selection, &mode, ModeDirection::Enter, false),
+        queue.submit_mode_switch(
+            &world,
+            ME,
+            &selection,
+            &mode,
+            (ModeDirection::Enter, None),
+            false
+        ),
         Err(SubmissionError::EmptySelection),
         "a channelling unit is no recipient"
     );
     settle(&mut world)?;
     assert_eq!(
-        queue.submit_mode_switch(&world, ME, &selection, &mode, ModeDirection::Enter, false),
+        queue.submit_mode_switch(
+            &world,
+            ME,
+            &selection,
+            &mode,
+            (ModeDirection::Enter, None),
+            false
+        ),
         Err(SubmissionError::EmptySelection),
         "a unit in the mode cannot enter it"
     );
-    queue.submit_mode_switch(&world, ME, &selection, &mode, ModeDirection::Leave, false)?;
+    queue.submit_mode_switch(
+        &world,
+        ME,
+        &selection,
+        &mode,
+        (ModeDirection::Leave, None),
+        false,
+    )?;
     run_tick(&mut world, &mut queue)?;
     settle(&mut world)?;
     assert_eq!(world.entities[&tank].active_mode, None, "left the mode");
@@ -1211,11 +1249,25 @@ fn a_mixed_selection_sends_each_direction_only_to_its_units() -> TestResult {
         &mode,
     )
     .ok_or("mode ability")?;
-    assert!(world.execute_ability(sieged, index, None, None));
+    assert!(world.switch_mode(sieged, index, ModeDirection::Enter, None));
     settle(&mut world)?;
     let selection = [sieged, fresh, soldier];
-    queue.submit_mode_switch(&world, ME, &selection, &mode, ModeDirection::Enter, false)?;
-    queue.submit_mode_switch(&world, ME, &selection, &mode, ModeDirection::Leave, false)?;
+    queue.submit_mode_switch(
+        &world,
+        ME,
+        &selection,
+        &mode,
+        (ModeDirection::Enter, None),
+        false,
+    )?;
+    queue.submit_mode_switch(
+        &world,
+        ME,
+        &selection,
+        &mode,
+        (ModeDirection::Leave, None),
+        false,
+    )?;
     assert_eq!(
         pending_casts(&queue),
         [(index, vec![fresh], false), (index, vec![sieged], false)]
@@ -1245,7 +1297,14 @@ fn recipients_are_grouped_by_their_own_ability_index() -> TestResult {
         other_arch.modes.clone_from(&tank_arch.modes);
     }
     let selection = [other, tank];
-    queue.submit_mode_switch(&world, ME, &selection, &mode, ModeDirection::Enter, false)?;
+    queue.submit_mode_switch(
+        &world,
+        ME,
+        &selection,
+        &mode,
+        (ModeDirection::Enter, None),
+        false,
+    )?;
     assert_eq!(
         pending_casts(&queue),
         [(index, vec![tank], false), (index + 1, vec![other], false)],
@@ -1289,11 +1348,25 @@ fn a_locked_mode_ability_has_no_recipient() -> TestResult {
     world.upgrade_catalog =
         sim_core::UpgradeCatalog::from_ron_str(&sim_fixtures::shipped_factions(), &upgrades)?;
     assert_eq!(
-        queue.submit_mode_switch(&world, ME, &[tank], &mode, ModeDirection::Enter, false),
+        queue.submit_mode_switch(
+            &world,
+            ME,
+            &[tank],
+            &mode,
+            (ModeDirection::Enter, None),
+            false
+        ),
         Err(SubmissionError::EmptySelection)
     );
     world.research_upgrade(ME, "learn_mode")?;
-    queue.submit_mode_switch(&world, ME, &[tank], &mode, ModeDirection::Enter, false)?;
+    queue.submit_mode_switch(
+        &world,
+        ME,
+        &[tank],
+        &mode,
+        (ModeDirection::Enter, None),
+        false,
+    )?;
     assert_eq!(queue.pending_len(), 1);
     Ok(())
 }
@@ -1307,9 +1380,16 @@ fn a_unit_that_switched_meanwhile_is_rejected_at_its_tick() -> TestResult {
         &mode,
     )
     .ok_or("mode ability")?;
-    queue.submit_mode_switch(&world, ME, &[tank], &mode, ModeDirection::Enter, false)?;
+    queue.submit_mode_switch(
+        &world,
+        ME,
+        &[tank],
+        &mode,
+        (ModeDirection::Enter, None),
+        false,
+    )?;
     // The unit enters the mode before the tick takes the press.
-    assert!(world.execute_ability(tank, index, None, None));
+    assert!(world.switch_mode(tank, index, ModeDirection::Enter, None));
     settle(&mut world)?;
     let (mut input, mut sequences, mut rejected) = (bundle(), Vec::new(), Vec::new());
     queue.prepare_tick(&world, &mut input, &mut sequences, &mut rejected)?;
@@ -1352,7 +1432,7 @@ fn install_scratch_cast(
     world.catalog.set_spell_catalog(spells)?;
     let kind = type_where(world, |a| {
         !is_dome(a)
-            && a.max_speed > SimScalar::ZERO
+            && a.default_locomotion.max_speed > SimScalar::ZERO
             && a.abilities.len() <= 3
             && !a.capabilities.can_construct
     })?;
@@ -1529,7 +1609,7 @@ fn an_instant_cast_is_sent_without_a_target_and_runs_on_each_caster() -> TestRes
     world.catalog.set_spell_catalog(spells)?;
     let kind = type_where(&world, |a| {
         !is_dome(a)
-            && a.max_speed > SimScalar::ZERO
+            && a.default_locomotion.max_speed > SimScalar::ZERO
             && a.abilities.len() <= 3
             && !a.capabilities.can_construct
     })?;
@@ -1604,7 +1684,7 @@ fn a_unit_leaving_its_anchoring_mode_may_be_told_to_move() -> TestResult {
     .ok_or("mode ability")?;
     let target = SimVec2::new(SimScalar::from_i32(30), SimScalar::from_i32(30));
     let walk = UnitOrder::Move { target };
-    assert!(world.execute_ability(tank, index, None, None));
+    assert!(world.switch_mode(tank, index, ModeDirection::Enter, None));
     assert_eq!(
         queue.submit_selection(&world, ME, &[tank], walk.clone(), false),
         Err(SubmissionError::EmptySelection),
@@ -1616,7 +1696,7 @@ fn a_unit_leaving_its_anchoring_mode_may_be_told_to_move() -> TestResult {
         Err(SubmissionError::EmptySelection),
         "anchored: no move"
     );
-    assert!(world.execute_ability(tank, index, None, None));
+    assert!(world.switch_mode(tank, index, ModeDirection::Leave, None));
     assert!(
         world.entities[&tank].is_immobile,
         "anchored while it leaves"
@@ -1726,14 +1806,14 @@ fn stance_members() -> Result<StanceSet, Box<dyn std::error::Error>> {
     for hold in [false, true] {
         for _ in 0..2 {
             let (unit, index) = spawn(&mut world, hold)?;
-            assert!(world.execute_ability(unit, index, None, None));
+            assert!(world.switch_mode(unit, index, ModeDirection::Enter, None));
             settled.push((unit, index));
         }
     }
     settle(&mut world)?;
     for (count, (unit, index)) in settled.into_iter().enumerate() {
         if count % 2 == 1 {
-            assert!(world.execute_ability(unit, index, None, None));
+            assert!(world.switch_mode(unit, index, ModeDirection::Leave, None));
             members.push(("leaving", unit));
         } else {
             members.push(("anchored", unit));
@@ -1741,7 +1821,7 @@ fn stance_members() -> Result<StanceSet, Box<dyn std::error::Error>> {
     }
     for hold in [false, true] {
         let (entering, index) = spawn(&mut world, hold)?;
-        assert!(world.execute_ability(entering, index, None, None));
+        assert!(world.switch_mode(entering, index, ModeDirection::Enter, None));
         members.push(("entering", entering));
         let (fresh, _) = spawn(&mut world, hold)?;
         members.push(("default", fresh));
@@ -1829,8 +1909,8 @@ fn an_anchored_unit_takes_the_plain_orders_of_its_stance() -> TestResult {
     let (mut world, mut queue) = role_fixture()?;
     let (tank, tank_switch) = anchoring(&mut world, 0, false)?;
     let (lurker, lurker_switch) = anchoring(&mut world, 1, true)?;
-    assert!(world.execute_ability(tank, tank_switch, None, None));
-    assert!(world.execute_ability(lurker, lurker_switch, None, None));
+    assert!(world.switch_mode(tank, tank_switch, ModeDirection::Enter, None));
+    assert!(world.switch_mode(lurker, lurker_switch, ModeDirection::Enter, None));
     settle(&mut world)?;
     assert!(world.entities[&tank].is_immobile && world.entities[&lurker].is_immobile);
 
@@ -1874,7 +1954,7 @@ fn a_mixed_hold_goes_only_to_the_members_whose_stance_takes_it() -> TestResult {
     let marine = unit_where(&mut world, 1, |a| {
         is_armed(a) && a.modes.is_empty() && a.capabilities.harvester.is_none()
     })?;
-    assert!(world.execute_ability(tank, index, None, None));
+    assert!(world.switch_mode(tank, index, ModeDirection::Enter, None));
     settle(&mut world)?;
     assert_only_capable_receives(&world, &mut queue, marine, tank, &UnitOrder::HoldPosition)?;
     queue.submit_selection(&world, ME, &[tank, marine], UnitOrder::Stop, false)?;
@@ -1889,7 +1969,7 @@ fn a_unit_that_settles_into_a_stance_without_hold_is_dropped_at_its_tick() -> Te
     let (tank, index) = anchoring(&mut world, 0, false)?;
     queue.submit_selection(&world, ME, &[tank], UnitOrder::HoldPosition, false)?;
     // The unit starts its switch before the tick takes the press.
-    assert!(world.execute_ability(tank, index, None, None));
+    assert!(world.switch_mode(tank, index, ModeDirection::Enter, None));
     let (mut input, mut sequences, mut rejected) = (bundle(), Vec::new(), Vec::new());
     queue.prepare_tick(&world, &mut input, &mut sequences, &mut rejected)?;
     assert_eq!(input.commands, []);
@@ -1904,7 +1984,9 @@ fn a_unit_that_settles_into_a_stance_without_hold_is_dropped_at_its_tick() -> Te
 fn enemies(world: &mut SimWorld) -> Result<[EntityId; 2], Box<dyn std::error::Error>> {
     let mut spawned = [EntityId(0); 2];
     for (slot, mover) in [MoverType::Ground, MoverType::Air].into_iter().enumerate() {
-        let unit_type = type_where(world, |a| !is_dome(a) && a.mover_type == mover)?;
+        let unit_type = type_where(world, |a| {
+            !is_dome(a) && a.default_locomotion.mover_type == mover
+        })?;
         let x = SimScalar::from_i32(14 + 3 * i32::try_from(slot)?);
         spawned[slot] =
             world.spawn_unit(unit_type, THEM, SimVec2::new(x, SimScalar::from_i32(14)))?;
@@ -2026,7 +2108,9 @@ fn client_admission_of_an_attack_on_a_unit_equals_the_simulations_delivery() -> 
         let (mut world, members) = attack_members()?;
         let [ground, air] = enemies(&mut world)?;
         let own_type = type_where(&world, |a| {
-            !is_dome(a) && a.mover_type == MoverType::Ground && a.max_speed > SimScalar::ZERO
+            !is_dome(a)
+                && a.default_locomotion.mover_type == MoverType::Ground
+                && a.default_locomotion.max_speed > SimScalar::ZERO
         })?;
         let own = world.spawn_unit(
             own_type,
@@ -2180,10 +2264,10 @@ fn an_anchored_unit_or_armed_structure_takes_an_attack_on_a_unit_and_no_attack_m
     let marine = unit_where(&mut world, 4, |a| {
         is_armed(a) && a.modes.is_empty() && a.capabilities.harvester.is_none()
     })?;
-    assert!(world.execute_ability(tank, tank_switch, None, None));
-    assert!(world.execute_ability(lurker, lurker_switch, None, None));
+    assert!(world.switch_mode(tank, tank_switch, ModeDirection::Enter, None));
+    assert!(world.switch_mode(lurker, lurker_switch, ModeDirection::Enter, None));
     settle(&mut world)?;
-    assert!(world.execute_ability(burrowing, lurker_switch, None, None));
+    assert!(world.switch_mode(burrowing, lurker_switch, ModeDirection::Enter, None));
     assert!(world.entities[&burrowing].channeling_remaining_ticks > 0);
     let [ground, _] = enemies(&mut world)?;
     let attack = UnitOrder::attack(ground);
@@ -2306,5 +2390,70 @@ fn a_larva_takes_only_its_morphs() -> TestResult {
             .unit_type_id,
         egg
     );
+    Ok(())
+}
+
+/// C-2 and C-3 of plan `2026-12-08-liberator-defender-viking-landing`: a zone switch carries its
+/// direction and its point to every selected holder (none is a single caster), a switch into a
+/// zoned mode without a point is sent to nobody, and Shift queues it.
+#[test]
+fn a_zone_switch_sends_its_point_to_every_holder() -> TestResult {
+    let (mut world, mut queue) = role_fixture()?;
+    let zoned = world
+        .catalog
+        .archetypes()
+        .find(|a| a.modes.iter().any(|mode| mode.zone.is_some()))
+        .map(|a| {
+            (
+                a.unit_type_id,
+                a.modes
+                    .iter()
+                    .find(|m| m.zone.is_some())
+                    .map(|m| m.mode_name.clone()),
+            )
+        })
+        .ok_or("a zoned archetype")?;
+    let (kind, mode) = (zoned.0, zoned.1.ok_or("its mode")?);
+    let group: Vec<EntityId> = (0..3)
+        .map(|i| world.spawn_unit(kind, ME, SimVec2::from_i32(6, 6 + 2 * i)))
+        .collect::<Result<_, _>>()?;
+    let point = SimVec2::from_i32(30, 30);
+    assert_eq!(
+        queue.submit_mode_switch(
+            &world,
+            ME,
+            &group,
+            &mode,
+            (ModeDirection::Enter, None),
+            false
+        ),
+        Err(SubmissionError::EmptySelection),
+        "no point, no switch"
+    );
+    queue.submit_mode_switch(
+        &world,
+        ME,
+        &group,
+        &mode,
+        (ModeDirection::Enter, Some(point)),
+        true,
+    )?;
+    let sent: Vec<_> = queue
+        .pending_commands()
+        .map(|(_, command)| command.clone())
+        .collect();
+    let [command] = sent.as_slice() else {
+        return Err("one command".into());
+    };
+    assert_eq!(command.entities, group, "every selected holder");
+    assert!(command.queue, "Shift queues");
+    assert!(matches!(
+        command.order,
+        UnitOrder::SwitchMode {
+            direction: ModeDirection::Enter,
+            target: Some(at),
+            ..
+        } if at == point
+    ));
     Ok(())
 }

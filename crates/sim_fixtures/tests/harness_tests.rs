@@ -1110,7 +1110,10 @@ fn first_contact_pairs_hold_a_spawn_overlap_until_it_parts() -> Result<(), Box<d
     let kind = world
         .catalog
         .archetypes()
-        .find(|a| a.mover_type == sim_types::MoverType::Ground && !a.is_immobile_by_default())
+        .find(|a| {
+            a.default_locomotion.mover_type == sim_types::MoverType::Ground
+                && !a.is_immobile_by_default()
+        })
         .map(|a| (a.unit_type_id, a.collision_radius))
         .ok_or("a mobile ground archetype")?;
     let r = kind.1;
@@ -1158,7 +1161,7 @@ fn left_band_blames_the_push_and_not_the_target() -> Result<(), Box<dyn Error>> 
         .catalog
         .archetypes()
         .find(|a| {
-            a.mover_type == sim_types::MoverType::Ground
+            a.default_locomotion.mover_type == sim_types::MoverType::Ground
                 && !a.is_immobile_by_default()
                 && a.weapon
                     .as_ref()

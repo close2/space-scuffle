@@ -43,7 +43,7 @@ struct Bay {
 
 fn is_plain_unit(arch: &UnitArchetype) -> bool {
     !arch.attributes.contains(AttributeFlags::STRUCTURE)
-        && arch.max_speed > SimScalar::ZERO
+        && arch.default_locomotion.max_speed > SimScalar::ZERO
         && arch.capabilities.transport.is_none()
         && arch.harvester.is_none()
         && arch
@@ -73,11 +73,11 @@ fn pick(world: &SimWorld) -> Result<[UnitTypeId; 4], Box<dyn Error>> {
     ids.sort_by_key(|arch| arch.unit_type_id);
     let air: Vec<_> = ids
         .iter()
-        .filter(|a| a.mover_type == MoverType::Air)
+        .filter(|a| a.default_locomotion.mover_type == MoverType::Air)
         .collect();
     let ground: Vec<_> = ids
         .iter()
-        .filter(|a| a.mover_type == MoverType::Ground)
+        .filter(|a| a.default_locomotion.mover_type == MoverType::Ground)
         .collect();
     match (air.as_slice(), ground.as_slice()) {
         ([host, member, ..], [dummy, killer, ..]) => Ok([
@@ -666,7 +666,7 @@ fn shipped_fight(
     let mut air: Vec<&UnitArchetype> = world
         .catalog
         .archetypes()
-        .filter(|a| is_plain_unit(a) && a.mover_type == MoverType::Air)
+        .filter(|a| is_plain_unit(a) && a.default_locomotion.mover_type == MoverType::Air)
         // An armed one, so no permanently cloaked detector-only unit is picked.
         .filter(|a| a.weapon.is_some() || a.air_weapon.is_some())
         .filter(|a| a.unit_type_id != host && a.unit_type_id != spec.member)

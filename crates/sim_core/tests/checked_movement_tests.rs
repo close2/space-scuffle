@@ -30,7 +30,7 @@ impl Fixture {
             catalog
                 .archetypes()
                 .find(|a| {
-                    a.mover_type == layer
+                    a.default_locomotion.mover_type == layer
                         && !a.is_immobile_by_default()
                         && !matches!(a.shape, ShapeKind::BuildingDome { .. })
                 })
@@ -41,13 +41,13 @@ impl Fixture {
         let ground = select(MoverType::Ground)?;
         for id in [air, ground] {
             let a = catalog.get_mut(id)?;
-            a.max_speed = SimScalar::from_num(0.125);
+            a.default_locomotion.max_speed = SimScalar::from_num(0.125);
             // Instant, so a first tick covers the whole speed (acceleration is pinned in
             // `acceleration_tests.rs`).
-            a.acceleration = a.max_speed;
-            a.deceleration = a.max_speed;
+            a.default_locomotion.acceleration = a.default_locomotion.max_speed;
+            a.default_locomotion.deceleration = a.default_locomotion.max_speed;
             a.collision_radius = SimScalar::from_num(0.375);
-            a.terrain_radius = SimScalar::from_num(0.375);
+            a.default_locomotion.terrain_radius = SimScalar::from_num(0.375);
             a.weapon = None;
             a.ground_weapon = None;
             a.air_weapon = None;
@@ -149,8 +149,8 @@ fn corrupted_registered_air_foundation_never_authors_motion_or_flee() -> TestRes
             .map(|a| a.unit_type_id)
             .ok_or("foundation capability")?;
         let a = f.world.catalog.get_mut(dome)?;
-        a.mover_type = MoverType::Air;
-        a.max_speed = SimScalar::from_num(0.25);
+        a.default_locomotion.mover_type = MoverType::Air;
+        a.default_locomotion.max_speed = SimScalar::from_num(0.25);
         let id = f.world.spawn_structure(dome, PlayerId(0), 10, 10)?;
         let target = f.spawn(f.ground, point(30, 30))?;
         let actor = f.world.entities.get_mut(&id).ok_or("foundation")?;
@@ -201,7 +201,7 @@ fn invalid_ingress_preserves_every_movement_field_and_other_valid_actors_progres
         actor.current_funnel_waypoints = vec![point(12, 12)];
         actor.pos_at_tick_start = point(3, 3);
         match case {
-            0 => f.world.catalog.get_mut(f.air)?.max_speed = -SimScalar::ONE,
+            0 => f.world.catalog.get_mut(f.air)?.default_locomotion.max_speed = -SimScalar::ONE,
             1 => actor.active_buffs.push(buff(9, -SimScalar::ONE)),
             2 => {
                 actor.active_buffs = vec![buff(8, SimScalar::MAX), buff(9, SimScalar::from_num(2))];
@@ -279,7 +279,7 @@ fn ordinary_queued_cast_rejection_is_consumed_but_malformed_request_is_preserved
             energy_cost = -SimScalar::ONE;
         }
         if case == 6 {
-            f.world.catalog.get_mut(f.air)?.max_speed = SimScalar::MAX;
+            f.world.catalog.get_mut(f.air)?.default_locomotion.max_speed = SimScalar::MAX;
             spec.speed_multiplier = SimScalar::from_num(2);
         }
         f.ability(spec, energy_cost)?;

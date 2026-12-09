@@ -726,12 +726,12 @@ impl SimWorld {
             return false;
         }
         self.catalog.get(entity.unit_type_id).is_ok_and(|arch| {
-            crate::movement::MovementLayer::from_mover(arch.mover_type)
+            crate::movement::MovementLayer::from_mover(entity.locomotion(arch).mover_type)
                 == crate::movement::MovementLayer::Ground
                 && !matches!(arch.shape, ShapeKind::BuildingDome { .. })
                 && site
                     .gap(entity.position)
-                    .is_some_and(|gap| gap < arch.terrain_radius)
+                    .is_some_and(|gap| gap < entity.locomotion(arch).terrain_radius)
         })
     }
 

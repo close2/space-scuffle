@@ -1116,7 +1116,7 @@ fn an_edited_effect_value_changes_a_storm_without_recompiling() -> TestResult {
             .find(|archetype| {
                 archetype.max_hp > SimScalar::from_i32(30)
                     && archetype.max_shields == SimScalar::ZERO
-                    && archetype.max_speed > SimScalar::ZERO
+                    && archetype.default_locomotion.max_speed > SimScalar::ZERO
             })
             .ok_or("a unit without shields")?
             .unit_type_id;
@@ -1168,7 +1168,7 @@ fn an_edited_flight_changes_an_abduct_without_recompiling() -> TestResult {
             .archetypes()
             .find(|archetype| {
                 archetype.max_hp > SimScalar::from_i32(30)
-                    && archetype.max_speed > SimScalar::ZERO
+                    && archetype.default_locomotion.max_speed > SimScalar::ZERO
                     && archetype.weapon.is_none()
                     && !matches!(archetype.shape, ShapeKind::BuildingDome { .. })
             })
@@ -1234,7 +1234,7 @@ fn an_edited_status_changes_a_fungal_slow_without_recompiling() -> TestResult {
             .archetypes()
             .find(|archetype| {
                 archetype.max_hp > SimScalar::from_i32(30)
-                    && archetype.max_speed > SimScalar::ZERO
+                    && archetype.default_locomotion.max_speed > SimScalar::ZERO
                     && !matches!(archetype.shape, ShapeKind::BuildingDome { .. })
             })
             .ok_or("a mobile unit")?
@@ -1299,8 +1299,8 @@ fn an_edited_status_changes_a_blinding_cloud_range_without_recompiling() -> Test
             .catalog
             .archetypes()
             .find(|archetype| {
-                archetype.mover_type == sim_types::MoverType::Ground
-                    && archetype.max_speed > SimScalar::ZERO
+                archetype.default_locomotion.mover_type == sim_types::MoverType::Ground
+                    && archetype.default_locomotion.max_speed > SimScalar::ZERO
                     && archetype.weapon.as_ref().is_some_and(|weapon| {
                         !weapon.melee && weapon.max_range == SimScalar::from_i32(5)
                     })
@@ -1598,8 +1598,8 @@ fn an_edited_splash_impact_moves_the_burst() -> TestResult {
             .archetypes()
             .find(|arch| {
                 arch.unit_type_id != burst
-                    && arch.mover_type == sim_types::MoverType::Ground
-                    && arch.max_speed > SimScalar::ZERO
+                    && arch.default_locomotion.mover_type == sim_types::MoverType::Ground
+                    && arch.default_locomotion.max_speed > SimScalar::ZERO
                     && matches!(arch.shape, ShapeKind::UnitSphere)
                     && arch.collision_radius <= SimScalar::HALF
             })
@@ -1892,7 +1892,17 @@ fn edited_stance_orders_change_the_loaded_rule() -> TestResult {
                 for upgrade in &unlocks {
                     world.research_upgrade(PlayerId(0), upgrade)?;
                 }
-                assert!(world.execute_ability(unit, u8::try_from(ability)?, None, None));
+                // A zoned mode is entered on a point: the unit's own.
+                let point = after
+                    .zone
+                    .as_ref()
+                    .map(|_| SimVec2::new(SimScalar::from_num(12), SimScalar::from_num(12)));
+                assert!(world.switch_mode(
+                    unit,
+                    u8::try_from(ability)?,
+                    sim_types::ModeDirection::Enter,
+                    point
+                ));
                 let entity = &world.entities[&unit];
                 assert_eq!(entity.settled_stance_orders(loaded), expected);
             }
@@ -1927,8 +1937,8 @@ fn small_infantry(
         .archetypes()
         .find(|arch| {
             arch.unit_type_id != except
-                && arch.mover_type == sim_types::MoverType::Ground
-                && arch.max_speed > SimScalar::ZERO
+                && arch.default_locomotion.mover_type == sim_types::MoverType::Ground
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
                 && matches!(arch.shape, ShapeKind::UnitSphere)
                 && arch.collision_radius <= SimScalar::HALF
         })
@@ -2234,7 +2244,12 @@ fn settled_in(
         PlayerId(0),
         SimVec2::new(SimScalar::from_num(12), SimScalar::from_num(12)),
     )?;
-    assert!(world.execute_ability(unit, switch_of(arch, mode)?, None, None));
+    assert!(world.switch_mode(
+        unit,
+        switch_of(arch, mode)?,
+        sim_types::ModeDirection::Enter,
+        None
+    ));
     for _ in 0..400 {
         if world.entities[&unit].channeling_remaining_ticks == 0 {
             return Ok(unit);
@@ -2415,7 +2430,7 @@ fn an_edited_first_strike_delay_moves_the_first_missile_without_recompiling() ->
         .units
         .archetypes()
         .filter(|archetype| {
-            archetype.mover_type == sim_types::MoverType::Air
+            archetype.default_locomotion.mover_type == sim_types::MoverType::Air
                 && archetype.faction != faction
                 && archetype.max_hp >= SimScalar::from_i32(100)
         })
@@ -2520,7 +2535,7 @@ fn an_edited_movement_rule_makes_a_unit_hold_fire_while_moving_without_recompili
         .units
         .archetypes()
         .find(|archetype| {
-            archetype.mover_type == sim_types::MoverType::Air
+            archetype.default_locomotion.mover_type == sim_types::MoverType::Air
                 && archetype
                     .air_weapon
                     .as_ref()
@@ -2532,7 +2547,7 @@ fn an_edited_movement_rule_makes_a_unit_hold_fire_while_moving_without_recompili
         .units
         .archetypes()
         .filter(|archetype| {
-            archetype.mover_type == sim_types::MoverType::Air
+            archetype.default_locomotion.mover_type == sim_types::MoverType::Air
                 && archetype.faction != faction
                 && archetype.max_hp >= SimScalar::from_i32(100)
         })
@@ -2690,7 +2705,9 @@ fn a_stance_with_scan_move_and_no_hold_position_is_refused() -> TestResult {
     let units = std::fs::read_to_string(catalog_directory().join(FILES[0]))?;
     let factions = sim_fixtures::shipped_factions();
     let mode = "orders: (stop: true, hold_position: false, attack: Attack)";
-    assert_eq!(units.matches(mode).count(), 1, "the shipped anchoring set");
+    // The sieged tank's and the defending Liberator's stances (plan
+    // `2026-12-08-liberator-defender-viking-landing` D-4).
+    assert_eq!(units.matches(mode).count(), 2, "the shipped anchoring sets");
     let authored = "default_stance_orders: Some((stop: true, hold_position: true, attack: Attack))";
     assert_eq!(
         units.matches(authored).count(),
@@ -2758,7 +2775,7 @@ fn an_anchoring_mode_authored_without_attack_refuses_an_attack() -> TestResult {
         .archetypes()
         .find(|other| {
             !other.is_immobile_by_default()
-                && other.mover_type == sim_types::MoverType::Ground
+                && other.default_locomotion.mover_type == sim_types::MoverType::Ground
                 && other.modes.is_empty()
         })
         .ok_or("a ground walker")?
@@ -2827,8 +2844,8 @@ fn lost_splash_strikes(catalogs: RuntimeCatalogs) -> Result<bool, Box<dyn std::e
         .units
         .archetypes()
         .find(|arch| {
-            arch.mover_type == plane
-                && arch.max_speed > SimScalar::ZERO
+            arch.default_locomotion.mover_type == plane
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
                 && weapon.target_flags.intersects(arch.attributes)
         })
         .cloned()
@@ -2969,8 +2986,8 @@ fn detector_reveals_at_eight(
         .units
         .archetypes()
         .find(|arch| {
-            arch.mover_type == sim_types::MoverType::Ground
-                && arch.max_speed > SimScalar::ZERO
+            arch.default_locomotion.mover_type == sim_types::MoverType::Ground
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
                 && !arch.is_detector()
         })
         .map(|arch| arch.unit_type_id)
@@ -3002,7 +3019,7 @@ fn an_edited_detection_radius_loses_a_cloaked_enemy() -> TestResult {
     let detector = shipped
         .units
         .archetypes()
-        .find(|arch| arch.is_detector() && arch.max_speed > SimScalar::ZERO)
+        .find(|arch| arch.is_detector() && arch.default_locomotion.max_speed > SimScalar::ZERO)
         .cloned()
         .ok_or("a mobile detector is shipped")?;
     let units = std::fs::read_to_string(bundle.directory.join(FILES[0]))?;
@@ -3037,8 +3054,8 @@ fn victim_answers_from_below(
         .units
         .archetypes()
         .find(|arch| {
-            arch.mover_type == sim_types::MoverType::Ground
-                && arch.max_speed > SimScalar::ZERO
+            arch.default_locomotion.mover_type == sim_types::MoverType::Ground
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
                 && !arch.is_detector()
                 && arch
                     .weapon_against(sim_types::MoverType::Air, None)
@@ -3116,8 +3133,8 @@ fn an_edited_attack_visibility_hides_an_air_attacker() -> TestResult {
         .units
         .archetypes()
         .find(|arch| {
-            arch.mover_type == sim_types::MoverType::Air
-                && arch.max_speed > SimScalar::ZERO
+            arch.default_locomotion.mover_type == sim_types::MoverType::Air
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
                 && arch
                     .weapon_against(sim_types::MoverType::Ground, None)
                     .is_some_and(|w| {
@@ -3341,7 +3358,8 @@ fn ground_missile_archetype(
         .units
         .archetypes()
         .filter(|arch| {
-            arch.mover_type == sim_types::MoverType::Ground && arch.max_speed > SimScalar::ZERO
+            arch.default_locomotion.mover_type == sim_types::MoverType::Ground
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
         })
         .find_map(|arch| {
             arch.weapon_against(sim_types::MoverType::Ground, None)
@@ -3649,7 +3667,7 @@ fn an_authored_lock_off_turns_the_turret() -> TestResult {
         .units
         .archetypes()
         .find(|archetype| {
-            archetype.mover_type == sim_types::MoverType::Ground
+            archetype.default_locomotion.mover_type == sim_types::MoverType::Ground
                 && archetype
                     .weapon
                     .as_ref()
@@ -3666,9 +3684,9 @@ fn an_authored_lock_off_turns_the_turret() -> TestResult {
         .units
         .archetypes()
         .filter(|archetype| {
-            archetype.mover_type == sim_types::MoverType::Ground
+            archetype.default_locomotion.mover_type == sim_types::MoverType::Ground
                 && archetype.faction != faction
-                && archetype.max_speed > SimScalar::ZERO
+                && archetype.default_locomotion.max_speed > SimScalar::ZERO
                 && flags.intersects(archetype.attributes)
                 && archetype.max_hp >= SimScalar::from_i32(100)
         })
@@ -3717,7 +3735,11 @@ fn damage_dealt_in_a_chase(
 ) -> Result<SimScalar, Box<dyn std::error::Error>> {
     let map = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0)))?;
     let mut world = SimWorld::with_catalogs(map, 7, catalogs.units, catalogs.upgrades)?;
-    let speed = world.catalog.get(shooter_type)?.max_speed;
+    let speed = world
+        .catalog
+        .get(shooter_type)?
+        .default_locomotion
+        .max_speed;
     let mut fleeing_arch = world.catalog.get(enemy_type)?.clone();
     fleeing_arch.unit_type_id = UnitTypeId(
         world
@@ -3729,8 +3751,8 @@ fn damage_dealt_in_a_chase(
             + 1,
     );
     "scratch_fleeing".clone_into(&mut fleeing_arch.slug);
-    fleeing_arch.max_speed = speed * SimScalar::from_i32(2);
-    fleeing_arch.acceleration *= SimScalar::from_i32(4);
+    fleeing_arch.default_locomotion.max_speed = speed * SimScalar::from_i32(2);
+    fleeing_arch.default_locomotion.acceleration *= SimScalar::from_i32(4);
     let fleeing_type = fleeing_arch.unit_type_id;
     world.catalog.register(fleeing_arch);
     let shooter = world.spawn_unit(shooter_type, PlayerId(0), SimVec2::from_i32(10, 30))?;
@@ -3788,7 +3810,7 @@ fn an_authored_order_target_only_weapon_holds_in_a_chase() -> TestResult {
         .units
         .archetypes()
         .filter(|archetype| {
-            archetype.mover_type == sim_types::MoverType::Air
+            archetype.default_locomotion.mover_type == sim_types::MoverType::Air
                 && archetype.air_weapon.as_ref().is_some_and(|weapon| {
                     weapon.fires_at_other_targets
                         && weapon.allowed_movement == sim_types::AllowedMovement::Moving
@@ -3801,9 +3823,9 @@ fn an_authored_order_target_only_weapon_holds_in_a_chase() -> TestResult {
         .units
         .archetypes()
         .filter(|archetype| {
-            archetype.mover_type == sim_types::MoverType::Air
+            archetype.default_locomotion.mover_type == sim_types::MoverType::Air
                 && archetype.faction != faction
-                && archetype.max_speed > SimScalar::ZERO
+                && archetype.default_locomotion.max_speed > SimScalar::ZERO
                 && archetype.max_hp >= SimScalar::from_i32(100)
         })
         .min_by_key(|archetype| archetype.unit_type_id)
@@ -4034,7 +4056,8 @@ fn turret_tracking_follows_the_data() -> TestResult {
             .cloned()
     };
     let mobile_ground = |archetype: &sim_core::UnitArchetype| {
-        archetype.mover_type != sim_types::MoverType::Air && archetype.max_speed > SimScalar::ZERO
+        archetype.default_locomotion.mover_type != sim_types::MoverType::Air
+            && archetype.default_locomotion.max_speed > SimScalar::ZERO
     };
     let trackers: Vec<(UnitTypeId, String, sim_types::AttributeFlags)> = shipped
         .units
@@ -4063,8 +4086,8 @@ fn turret_tracking_follows_the_data() -> TestResult {
         .units
         .archetypes()
         .filter(|archetype| {
-            archetype.mover_type == sim_types::MoverType::Ground
-                && archetype.max_speed > SimScalar::ZERO
+            archetype.default_locomotion.mover_type == sim_types::MoverType::Ground
+                && archetype.default_locomotion.max_speed > SimScalar::ZERO
                 && ground_weapon(archetype).is_some_and(|weapon| {
                     weapon.has_turret
                         && !weapon.turret_tracks_any_enemy
@@ -4079,8 +4102,8 @@ fn turret_tracking_follows_the_data() -> TestResult {
         .units
         .archetypes()
         .filter(|archetype| {
-            archetype.mover_type == sim_types::MoverType::Ground
-                && archetype.max_speed > SimScalar::ZERO
+            archetype.default_locomotion.mover_type == sim_types::MoverType::Ground
+                && archetype.default_locomotion.max_speed > SimScalar::ZERO
                 && archetype.harvester.is_some()
                 && archetype.acquire_level == sim_core::catalog::AcquireLevel::Defensive
                 && trackers
@@ -4202,7 +4225,7 @@ fn an_edited_spell_visibility_changes_the_storms_image_without_recompiling() -> 
             .archetypes()
             .find(|archetype| {
                 archetype.max_hp > SimScalar::from_i32(30)
-                    && archetype.max_speed > SimScalar::ZERO
+                    && archetype.default_locomotion.max_speed > SimScalar::ZERO
                     && archetype.weapon.is_none()
                     && archetype.ground_weapon.is_none()
                     && archetype.air_weapon.is_none()
@@ -4269,9 +4292,9 @@ fn mover_structure_flight(
         .archetypes()
         .find(|archetype| {
             archetype.max_hp > SimScalar::from_i32(30)
-                && archetype.max_speed > SimScalar::ZERO
+                && archetype.default_locomotion.max_speed > SimScalar::ZERO
                 && archetype.weapon.is_none()
-                && archetype.mover_type == sim_types::MoverType::Ground
+                && archetype.default_locomotion.mover_type == sim_types::MoverType::Ground
                 && !matches!(archetype.shape, ShapeKind::BuildingDome { .. })
         })
         .ok_or("an unarmed mobile ground unit")?
@@ -4382,8 +4405,8 @@ fn mover_flight(
         .catalog
         .archetypes()
         .find(|archetype| {
-            archetype.max_speed > SimScalar::ZERO
-                && archetype.mover_type == victim_layer
+            archetype.default_locomotion.max_speed > SimScalar::ZERO
+                && archetype.default_locomotion.mover_type == victim_layer
                 && archetype.weapon.is_none()
                 && archetype.ground_weapon.is_none()
                 && archetype.air_weapon.is_none()
@@ -4436,8 +4459,8 @@ fn mover_flight(
 
 /// The Viking analogue: the mobile air unit whose air weapon flies movers and reaches 9.
 fn is_viking(archetype: &sim_core::catalog::UnitArchetype) -> bool {
-    archetype.mover_type == sim_types::MoverType::Air
-        && archetype.max_speed > SimScalar::ZERO
+    archetype.default_locomotion.mover_type == sim_types::MoverType::Air
+        && archetype.default_locomotion.max_speed > SimScalar::ZERO
         && archetype.air_weapon.as_ref().is_some_and(|weapon| {
             !weapon.missile_movers.is_empty() && weapon.max_range == SimScalar::from_i32(9)
         })
@@ -4548,7 +4571,10 @@ fn brood_volley(
     let mut ground: Vec<_> = world
         .catalog
         .archetypes()
-        .filter(|a| a.mover_type == sim_types::MoverType::Ground && a.max_speed > SimScalar::ZERO)
+        .filter(|a| {
+            a.default_locomotion.mover_type == sim_types::MoverType::Ground
+                && a.default_locomotion.max_speed > SimScalar::ZERO
+        })
         .filter(|a| a.unit_type_id != spawned && a.weapon.is_some())
         .map(|a| a.unit_type_id)
         .collect();
@@ -4714,7 +4740,10 @@ fn strafe_reach(catalogs: RuntimeCatalogs) -> Result<f64, Box<dyn std::error::Er
     let target_type = world
         .catalog
         .archetypes()
-        .filter(|a| a.mover_type == sim_types::MoverType::Air && a.max_speed > SimScalar::ZERO)
+        .filter(|a| {
+            a.default_locomotion.mover_type == sim_types::MoverType::Air
+                && a.default_locomotion.max_speed > SimScalar::ZERO
+        })
         .filter(|a| a.capabilities.hangar.is_none() && a.unit_type_id != member)
         .filter(|a| a.weapon.is_some() || a.air_weapon.is_some())
         .map(|a| a.unit_type_id)
@@ -5220,7 +5249,7 @@ fn an_edited_cast_flag_changes_the_approach() -> TestResult {
             .archetypes()
             .find(|archetype| {
                 archetype.max_hp > SimScalar::from_i32(30)
-                    && archetype.max_speed > SimScalar::ZERO
+                    && archetype.default_locomotion.max_speed > SimScalar::ZERO
                     && archetype.weapon.is_none()
                     && !matches!(archetype.shape, ShapeKind::BuildingDome { .. })
             })
@@ -5346,9 +5375,9 @@ fn an_edited_autocast_default_changes_the_dash() -> TestResult {
             .catalog
             .archetypes()
             .find(|archetype| {
-                archetype.max_speed > SimScalar::ZERO
+                archetype.default_locomotion.max_speed > SimScalar::ZERO
                     && archetype.weapon.is_none()
-                    && archetype.mover_type == sim_types::MoverType::Ground
+                    && archetype.default_locomotion.mover_type == sim_types::MoverType::Ground
                     && archetype.collision_radius < SimScalar::ONE
                     && !matches!(archetype.shape, ShapeKind::BuildingDome { .. })
             })
@@ -5503,12 +5532,13 @@ fn unload_steps(catalogs: RuntimeCatalogs) -> Result<Vec<u32>, Box<dyn std::erro
             .map(|arch| arch.unit_type_id)
     };
     let carrier_type = find(&|arch| {
-        arch.capabilities.transport.is_some() && arch.mover_type == sim_types::MoverType::Air
+        arch.capabilities.transport.is_some()
+            && arch.default_locomotion.mover_type == sim_types::MoverType::Air
     })
     .ok_or("an air carrier")?;
     let walker_type = find(&|arch| {
-        arch.mover_type == sim_types::MoverType::Ground
-            && arch.max_speed > SimScalar::ZERO
+        arch.default_locomotion.mover_type == sim_types::MoverType::Ground
+            && arch.default_locomotion.max_speed > SimScalar::ZERO
             && !arch.is_immobile_by_default()
             && arch.capabilities.transport.is_none()
             && arch.supply_cost == Supply::whole(1)
@@ -5569,7 +5599,7 @@ fn an_edited_unload_period_changes_the_cadence() -> TestResult {
     let period = shipped
         .units
         .archetypes()
-        .filter(|arch| arch.mover_type == sim_types::MoverType::Air)
+        .filter(|arch| arch.default_locomotion.mover_type == sim_types::MoverType::Air)
         .find_map(|arch| arch.capabilities.transport.clone())
         .ok_or("a shipped carrier")?
         .unload_period_ticks;
@@ -5811,5 +5841,183 @@ fn amendment_31_researches_load_with_their_5_0_14_values() -> TestResult {
         .ok_or("the lunge status")?;
     assert_eq!(status.spec.move_speed_factor, SimScalar::from_i32(2));
     assert!(near(status.spec.duration_ticks, 17.857_143));
+    Ok(())
+}
+
+/// P-20 of plan `2026-12-08-liberator-defender-viking-landing` (charter §3.3, C6): an edited
+/// `units.ron` whose Defender Mode zone has radius 3 loads in the same binary, and an enemy 4 from
+/// the point is then never shot, while the shipped radius 5 shoots it.
+#[test]
+fn an_edited_zone_radius_changes_targets() -> TestResult {
+    use sim_types::{ModeDirection, PlayerCommand, Tick, TickBundle, UnitOrder};
+    let bundle = Bundle::new("zone-radius")?;
+    let units = std::fs::read_to_string(bundle.directory.join(FILES[0]))?;
+    let zone = units.find("zone: Some((").ok_or("the shipped zone")?;
+    let radius = "radius: 5.0,";
+    let at = zone + units[zone..].find(radius).ok_or("its radius")?;
+    let edited = format!(
+        "{}radius: 3.0,{}",
+        &units[..at],
+        &units[at + radius.len()..]
+    );
+    std::fs::write(bundle.directory.join(FILES[0]), edited)?;
+    for (catalogs, edited) in [
+        (
+            RuntimeCatalogs::load_from_directory(catalog_directory())?,
+            false,
+        ),
+        (bundle.load()?, true),
+    ] {
+        let map = GameMap::new(48, 48, MapCell::default_ground(CliffLevel(0)))?;
+        let mut world = SimWorld::with_catalogs(map, 7, catalogs.units, catalogs.upgrades)?;
+        let (kind, index) = world
+            .catalog
+            .archetypes()
+            .find_map(|archetype| {
+                let index = archetype.abilities.iter().position(|ability| {
+                    matches!(&ability.effect, sim_types::AbilityEffectSpec::SwitchMode { mode_name }
+                        if archetype.get_mode(mode_name).is_some_and(|mode| mode.zone.is_some()))
+                })?;
+                Some((archetype.unit_type_id, u8::try_from(index).ok()?))
+            })
+            .ok_or("a shipped zoned mode")?;
+        let target_kind = world
+            .catalog
+            .archetypes()
+            .find(|archetype| {
+                archetype.default_locomotion.max_speed > SimScalar::ZERO
+                    && archetype.default_locomotion.mover_type == sim_types::MoverType::Ground
+                    && !matches!(archetype.shape, ShapeKind::BuildingDome { .. })
+                    && archetype.modes.is_empty()
+            })
+            .ok_or("a ground unit")?
+            .unit_type_id;
+        let point = SimVec2::from_i32(24, 24);
+        let defender = world.spawn_unit(kind, PlayerId(0), SimVec2::from_i32(20, 24))?;
+        let target = world.spawn_unit(target_kind, PlayerId(1), SimVec2::from_i32(24, 28))?;
+        let entity = world.entities.get_mut(&target).ok_or("target")?;
+        entity.issue_order(UnitOrder::HoldPosition, false)?;
+        entity.max_hp = SimScalar::from_num(10_000);
+        entity.hp = entity.max_hp;
+        let life = entity.hp;
+        world.step(&TickBundle {
+            tick: Tick(world.current_tick),
+            commands: vec![PlayerCommand {
+                player_id: PlayerId(0),
+                entities: vec![defender],
+                order: UnitOrder::SwitchMode {
+                    ability_index: index,
+                    direction: ModeDirection::Enter,
+                    target: Some(point),
+                },
+                queue: false,
+            }],
+            state_checksum: None,
+        });
+        for _ in 0..200 {
+            world.step(&TickBundle {
+                tick: Tick(world.current_tick),
+                commands: Vec::new(),
+                state_checksum: None,
+            });
+        }
+        assert_eq!(world.entities[&defender].mode_zone, Some(point));
+        let shot = world
+            .entities
+            .get(&target)
+            .is_none_or(|target| target.hp < life);
+        assert_eq!(shot, !edited, "edited {edited}: a unit 4 from the point");
+    }
+    Ok(())
+}
+
+/// How far the shipped unit whose mode lands walks in its landed stance over ten ticks of a
+/// long walk, world units, under `catalogs`.
+fn landed_walk(catalogs: RuntimeCatalogs) -> Result<SimScalar, Box<dyn std::error::Error>> {
+    let map = GameMap::new(48, 48, MapCell::default_ground(CliffLevel(0)))?;
+    let mut world = SimWorld::with_catalogs(map, 11, catalogs.units, catalogs.upgrades)?;
+    let (kind, ability) = world
+        .catalog
+        .archetypes()
+        .find_map(|archetype| {
+            let mode = archetype.modes.iter().find(|mode| mode.landing.is_some())?;
+            let index = archetype.abilities.iter().position(|ability| {
+                matches!(&ability.effect, sim_types::AbilityEffectSpec::SwitchMode { mode_name } if *mode_name == mode.mode_name)
+            })?;
+            Some((archetype.unit_type_id, u8::try_from(index).ok()?))
+        })
+        .ok_or("a shipped unit whose mode lands")?;
+    let unit = world.spawn_unit(kind, PlayerId(0), SimVec2::from_i32(10, 10))?;
+    let order = |world: &mut SimWorld, order: Option<sim_types::UnitOrder>| {
+        let commands = order
+            .into_iter()
+            .map(|order| sim_types::PlayerCommand {
+                player_id: PlayerId(0),
+                entities: vec![unit],
+                order,
+                queue: false,
+            })
+            .collect();
+        world.step(&sim_types::TickBundle {
+            tick: sim_types::Tick(world.current_tick),
+            commands,
+            state_checksum: None,
+        });
+    };
+    order(
+        &mut world,
+        Some(sim_types::UnitOrder::SwitchMode {
+            ability_index: ability,
+            direction: sim_types::ModeDirection::Enter,
+            target: None,
+        }),
+    );
+    for _ in 0..60 {
+        order(&mut world, None);
+    }
+    assert!(world.entities[&unit].active_mode.is_some(), "landed");
+    order(
+        &mut world,
+        Some(sim_types::UnitOrder::Move {
+            target: SimVec2::from_i32(40, 10),
+        }),
+    );
+    for _ in 0..10 {
+        order(&mut world, None);
+    }
+    let from = world.entities[&unit].position;
+    for _ in 0..10 {
+        order(&mut world, None);
+    }
+    Ok(world.entities[&unit].position.distance(from))
+}
+
+/// Plan `2026-12-08-liberator-defender-viking-landing` P-31: a landed speed of 0.2 in a copied
+/// `units.ron` makes the landed unit walk at 0.2 per tick, with no recompilation.
+#[test]
+fn an_edited_landed_speed_changes_the_walk() -> TestResult {
+    let bundle = Bundle::new("landed-speed")?;
+    let units = std::fs::read_to_string(bundle.directory.join(FILES[0]))?;
+    // The landed body is the only locomotion authored inside a mode.
+    let mode_body = units
+        .find("landing: Some(")
+        .and_then(|landing| units[..landing].rfind("locomotion: Some(("))
+        .ok_or("the landed body")?;
+    let edited = format!(
+        "{}{}",
+        &units[..mode_body],
+        replace_first_field(&units[mode_body..], "max_speed", "0.2")
+    );
+    std::fs::write(bundle.directory.join(FILES[0]), edited)?;
+    let shipped = landed_walk(RuntimeCatalogs::load_from_directory(catalog_directory())?)?;
+    let walked = landed_walk(bundle.load()?)?;
+    for (distance, speed) in [(shipped, 0.126), (walked, 0.2)] {
+        assert!(
+            (distance.to_f32() - speed * 10.0).abs() < 0.01,
+            "ten ticks walk {distance}, expected {}",
+            speed * 10.0
+        );
+    }
+    bundle.finish()?;
     Ok(())
 }
