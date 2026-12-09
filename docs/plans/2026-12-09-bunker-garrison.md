@@ -38,7 +38,7 @@ garrisons or loads, so no battle, golden replay or pinned checksum is expected t
 | Q0052 (sanctioned deviations) | Read; nothing touches transports or garrisons | — |
 | Open questions in `docs/questions/open/` (0144, 0173, 0175, 0187) | Read 2026-12-09; none touches this plan | — |
 | Plans landing first: liberator-build (schema 83, `UnitOrder` tag 31 `SwitchMode`), kprime-land (schema 84) | This plan takes **no schema number and no order tag** (§6); it is built on their merged tree (§11 ordering) | §6, §11 |
-| New owner questions | [Q0201](../questions/open/0201-bunker-garrison-engine-details.md) (engine details of garrison fire), [Q0202](../questions/open/0202-bunker-garrison-media.md) (media); the plan proceeds on their defaults | §13 |
+| New owner questions | [Q0201](../questions/closed/0201-bunker-garrison-engine-details.md) (engine details of garrison fire), [Q0202](../questions/closed/0202-bunker-garrison-media.md) (media); the plan proceeds on their defaults | §13 |
 
 ---
 
@@ -272,7 +272,7 @@ pub garrison: Option<GarrisonSpec>,
   garrisoned passenger engages only targets its weapon reaches from the Bunker's centre, abandons an automatic or
   redirected attack it cannot reach, and never chases. Movement never steps it (it does not `take_part_in_movement`).
 - Range and band are measured as for any unit: centre distance against weapon range + the passenger's radius + the
-  target's radius (Q0201 U-10 default). A Marine analogue (range 5 + 1, radius 0.375) aboard reaches a target whose
+  target's radius (Q0201 U-10 default; **superseded by Amendment 1**: the owner chose option (b), the Bunker's edge). A Marine analogue (range 5 + 1, radius 0.375) aboard reaches a target whose
   edge is 6.375 from the Bunker's centre, 4.56 beyond the Bunker's 1.8125 engine radius.
 - **Facing.** A garrisoned passenger turns toward its swing target at its own turn rate in the movement phase's
   standing-attacker facing step, which today skips units that do not take part in movement; the step admits
@@ -335,7 +335,7 @@ pub garrison: Option<GarrisonSpec>,
 - **Retaliation:** in `apply_combat_retaliation_prevalidated` and `apply_spell_responses`, an attacker that
   `fires_from_cargo` is replaced by its carrier: the victim flees from, and calls help against, the Bunker (Q0201
   U-12 default). Kill credit and the strike's source stay the passenger's.
-- **Threat ranking:** unchanged; the Bunker has no weapon and does not threaten (Q0201 U-14 default).
+- **Threat ranking:** unchanged; the Bunker has no weapon and does not threaten (Q0201 U-14 default). **Superseded by Amendment 1:** the owner chose U-14 (b), a loaded Bunker threatens.
 
 ### D-10. Admission rules that change
 
@@ -536,7 +536,7 @@ commits, and hands back; a verifier runs `cargo gate package` once on the packag
 
 ## 13. Owner questions (filed)
 
-- **[Q0201](../questions/open/0201-bunker-garrison-engine-details.md): five engine details of garrison fire that no
+- **[Q0201](../questions/closed/0201-bunker-garrison-engine-details.md): five engine details of garrison fire that no
   data field states** (U-10 to U-14). Blocking: no; each default is one rule with its own test.
   - U-10: range measured from the passenger at the Bunker's centre with its own radius (default), or from the
     Bunker's edge.
@@ -544,7 +544,7 @@ commits, and hands back; a verifier runs `cargo gate package` once on the packag
   - U-12: a unit hit by Bunker fire answers the Bunker (default), or nothing.
   - U-13: a Bunker attack on something out of reach is dropped and the passengers pick their own targets (default).
   - U-14: a loaded Bunker does not rank as a threat (default: it has no weapon).
-- **[Q0202](../questions/open/0202-bunker-garrison-media.md): an attack clip for the Bunker analogue?** Blocking: no.
+- **[Q0202](../questions/closed/0202-bunker-garrison-media.md): an attack clip for the Bunker analogue?** Blocking: no.
   Default: no new media; the passengers' tracers and missiles leave the dome's rim.
 
 ---
@@ -596,3 +596,28 @@ commits, and hands back; a verifier runs `cargo gate package` once on the packag
 
 - `~/scratch/bunker-plan/`: planning notes; WP0 adds `probe.sh`, `census.sh` and their outputs.
 - `~/scratch/bunker-build/`: build logs and the WP5 capture.
+
+## Amendment 1 (orchestrator, 2026-12-09): the owner's answers to Q0201 and Q0202
+
+The owner answered Q0201 (`docs/questions/closed/0201-bunker-garrison-engine-details.md`): U-10 and U-14 take option
+(b) to match 5.0.14; U-11, U-12 and U-13 keep their defaults. Q0202 (a): no paid media. This amendment changes D-5 and
+D-9's threat line; everything else stands.
+
+- **A1.1 Range from the Bunker's edge (U-10 (b)).** A garrisoned passenger's reach is measured as if its body were
+  the carrier's: centre distance from the Bunker's centre against weapon range + the garrison's range bonus + the
+  **carrier's** radius + the target's radius. A Marine analogue (5 + 1) aboard a Bunker of radius 1.8125 reaches a
+  target whose edge is 7.8125 from the Bunker's centre. The passenger's own radius is not used while it fires from
+  cargo. The same radius serves every reader of a fire-from-cargo unit's reach: acquisition's stationary rule
+  (`stands_fast`), the weapon band, the swing's range check and the follow-up bound (the Reaper analogue's 7 → 8
+  bound is measured the same way). One helper returns that radius (`fires_from_cargo` → the carrier's radius), so
+  no reader computes it by hand. §14's out-of-scope line "Measuring from the Bunker's edge" is withdrawn.
+- **A1.2 A loaded Bunker threatens (U-14 (b)).** In enemy target priority, a Bunker carrying at least one passenger
+  that `fires_from_cargo` ranks as a threat, as an armed unit does. An empty Bunker, or one whose passengers cannot
+  fire out (melee only), does not. The test reads the carrier's cargo at ranking time; no new hashed state.
+- **A1.3 Tests.** WP3's range property (P- rows on reach) is restated to the edge: a target at 7.8125 − ε from the
+  centre is engaged and one at 7.8125 + ε is not, for the Marine analogue. WP4 adds the threat rows: a loaded Bunker
+  outranks an unarmed structure for an enemy choosing among them; an empty one does not; a Bunker holding only an
+  SCV analogue does not.
+- **A1.4 Media (Q0202 (a)).** Unchanged from §10: each passenger's own tracer or missile leaves the dome's rim; no
+  new clip.
+
