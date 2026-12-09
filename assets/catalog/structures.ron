@@ -635,7 +635,7 @@
             // Rally (liberty AbilData:859; core AbilData:671-701): one InfoArray entry, no filter.
             // Waypoints: "up to four" (TeamLiquid 2011, plan 2026-11-25-rallies S10, verify).
             rally: Some((max_waypoints: 32, slots: [(label: "Set Rally Point")])),
-            researches_upgrades: ["infernal_preigniter", "drilling_claws", "smart_servos"],
+            researches_upgrades: ["infernal_preigniter", "smart_servos"],
             ground_weapon: None,
             air_weapon: None,
             abilities: [],
