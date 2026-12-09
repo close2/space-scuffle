@@ -11117,3 +11117,37 @@ separate and stays out of scope, as §36.12 has it.
 
 New bugs take numbers from **B-342** (B-329 to B-341 are taken or reserved); the next `Horizon` amendment is
 **Amendment 35** (§39), stop rules from **S-H116**, work packages from **`WP90`**.
+
+### 38.7 `WP87` as built (phase 1)
+
+Charter §6, short note: this records the build of `D-H15` alone as §38.4 scopes it. It adds no rule and changes no
+bar. **Branch:** `wp87-build`, from `main` `b7faf1cd`. Scratch: `~/scratch/wp87-build/`.
+
+- **Built.** `restore_round` (`horizon_primitives.rs`) snapshots each ringed body's band centre (its target's
+  position) at the round's start, after `bound_enemy_steps` and before any body of the round moves. It then takes a
+  restore point only when `band_admits(position, next, centre, ring)`. The snapshot reuses the solver's retained
+  `centres` buffer, which `move_planned` also fills, so it allocates nothing. The rings come from `rings`, which the
+  round does not change. The rule is meaning-equal to `mkruleV.py` (sha256 `56100add…`): the same centre, the same
+  test, applied to the same point and only when the probe returned a point. The patch built its snapshot in a new
+  `Vec` instead of the retained buffer. `restore_bands`' rustdoc states the rule and cites §36.2, §36.4 item 3 and
+  B-319. Nothing of `D-H14′` is built: no `horizon_rollback.rs`, no change to `solve_horizon`, and no rollback buffers.
+- **Tests.** §36.8 test 8, in unit form in `horizon_primitives.rs`:
+  - `restore_bands_never_takes_a_point_its_band_refuses` (outward case) is red with the rule disabled (1.5100 →
+    1.5487, as `WP86` recorded) and green with it (logs `logs/unit8-off.log`, `logs/unit8-on.log`).
+  - `restore_bands_takes_an_inward_step_that_e2_projected` (inward case) is green on both.
+  - `horizon_band_restore_tests.rs` is not written (`WP86`'s decision 3).
+- **S-H115, the cheap part (release, on the build).** These pass unchanged, with no pin restated (`logs/pins-phase1.log`):
+  - `golden_replay_tests` (4);
+  - `horizon_pocket_tests` (2);
+  - `horizon_wp21_tests` (5);
+  - `horizon_wp23_tests` (2);
+  - `sim_fixtures` `fixture_tests` (3).
+- **Phase 2 (pending).** The heavy reproduction is `~/scratch/wp87-build/RUN.sh`, with `STATE.md` beside it. It runs
+  once trial K′ has landed on `main` and this branch has merged that `main`. It builds:
+  - HB, the merged `main`;
+  - HBV, HB with `mkruleV.py`;
+  - B, the build.
+
+  It plays harness development 1–1,000 and the matrix on all three. On B alone it plays XD, C-0, the bench, and the
+  pins and goldens. `scripts/compare.sh` then prints the verdict: B byte-identical to HBV (S-H115), C1 and C3.
+  B-319 stays open in `DESIGN.md` until `WP87` lands.
