@@ -10,7 +10,7 @@ use crate::effects::{
 };
 use crate::entity::{
     ActiveBuff, ActiveProjectile, BarrierState, Entity, LastSeen, MovementMemory, PendingLine,
-    PendingStrikes, SlotClaim, StrikeMagazineState, ThrowDraw, WeaponPhase,
+    PendingStrikes, SlotClaim, StrikeMagazineState, ThrowDraw, UnloadHere, WeaponPhase,
 };
 use crate::entity::{Cargo, UnitTask};
 use crate::hangar::{DockedMember, HangarLink, HangarState, LaunchChannel};
@@ -258,7 +258,8 @@ impl Canonical for sim_types::AutocastMask {
     }
 }
 // Plan `2026-12-07-autocast-toggle` §5 (schema 79): an autocast's key, tag 0 the attack dash, tag
-// 1 a morph followed by its target.
+// 1 a morph followed by its target; Amendment 1, §A1.5 (schema 82): tag 2 the lifted acquisition
+// exclusions, no payload.
 impl Canonical for sim_types::AutocastKey {
     fn encode(&self, encoder: &mut Encoder) {
         match self {
@@ -267,6 +268,7 @@ impl Canonical for sim_types::AutocastKey {
                 1_u8.encode(encoder);
                 into.encode(encoder);
             }
+            Self::AcquireExcluded => 2_u8.encode(encoder),
         }
     }
 }
@@ -351,6 +353,7 @@ fields!(ActiveBuff {
     speed_multiplier,
     attack_rate_multiplier
 });
+fields!(UnloadHere { idle_ticks });
 fields!(BarrierState {
     raised_ticks,
     absorb_left,
@@ -425,6 +428,10 @@ fields!(Entity {
     attack_dash_cooldown,
     // Plan `2026-12-07-transport-unload-cadence` D-3 (schema 80): the carrier's unload period.
     unload_cooldown,
+    // Its Amendment 1, D-A1 and D-A2 (schema 81): the passenger's place in the boarding order,
+    // and the carrier's unload here (an option tag, then its idle ticks).
+    boarding_seq,
+    unload_here,
     production_queue,
     captured_supply_used,
     captured_supply_provided,
@@ -714,6 +721,9 @@ fields!(WeaponSpec {
     name,
     visual_kind,
     target_flags,
+    // Plan `2026-12-07-autocast-toggle` Amendment 1, §A1.5 (schema 82): the acquisition
+    // exclusions, a `u16` like `target_flags`.
+    acquire_excludes,
     min_range,
     max_range,
     firing_arc,
@@ -1351,14 +1361,16 @@ impl Canonical for UnitOrder {
             Self::SetAutocast { ability, on } => (28_u8, *ability, *on).encode(encoder),
             // Plan `2026-12-07-transport-unload-cadence` §6 (schema 80): Unload All At.
             Self::UnloadAt { target } => (29_u8, *target).encode(encoder),
-            // Plan `2026-12-08-liberator-defender-viking-landing` §6 (schema 81).
+            // Plan `2026-12-08-liberator-defender-viking-landing` §6 (schema 83).
             Self::SwitchMode { .. } => encode_switch(self, encoder),
+            // Plan `2026-12-07-transport-unload-cadence` Amendment 1, D-A6 (schema 81): Load All.
+            Self::LoadAll => 30_u8.encode(encoder),
         }
     }
 }
 
 /// Encodes a directional mode switch (plan `2026-12-08-liberator-defender-viking-landing` §6,
-/// schema 81): the tag 30, its ability index, its direction (0 `Enter`, 1 `Leave`) and its
+/// schema 83): the tag 31, its ability index, its direction (0 `Enter`, 1 `Leave`) and its
 /// optional point. Any other order encodes nothing here.
 fn encode_switch(order: &UnitOrder, encoder: &mut Encoder) {
     let UnitOrder::SwitchMode {
@@ -1373,7 +1385,7 @@ fn encode_switch(order: &UnitOrder, encoder: &mut Encoder) {
         sim_types::ModeDirection::Enter => 0,
         sim_types::ModeDirection::Leave => 1,
     };
-    (30_u8, *ability_index, direction).encode(encoder);
+    (31_u8, *ability_index, direction).encode(encoder);
     target.encode(encoder);
 }
 
@@ -1737,7 +1749,7 @@ mod tests {
     }
 
     /// Plan `2026-12-08-liberator-defender-viking-landing` §6, P-7: `SwitchMode` encodes the tag
-    /// 30, its ability, its direction and its point; the digests differ by direction and by
+    /// 31, its ability, its direction and its point; the digests differ by direction and by
     /// point, and neither digests as a `CastAbility` of the same ability.
     #[test]
     fn a_mode_switch_encodes_its_direction_and_point() {
@@ -1751,11 +1763,11 @@ mod tests {
         let enter = order(ModeDirection::Enter, None);
         assert_eq!(
             digest(&enter),
-            digest(&((30_u8, 1_u8, 0_u8), None::<SimVec2>))
+            digest(&((31_u8, 1_u8, 0_u8), None::<SimVec2>))
         );
         assert_eq!(
             digest(&order(ModeDirection::Leave, Some(point(5)))),
-            digest(&((30_u8, 1_u8, 1_u8), Some(point(5))))
+            digest(&((31_u8, 1_u8, 1_u8), Some(point(5))))
         );
         assert_ne!(digest(&enter), digest(&order(ModeDirection::Leave, None)));
         assert_ne!(
@@ -1785,6 +1797,78 @@ mod tests {
         elsewhere.mode_zone = Some(SimVec2::new(SimScalar::ONE, SimScalar::from_num(2)));
         assert_ne!(digest(&zoned), digest(&elsewhere));
         Ok(())
+    }
+
+    /// Plan `2026-12-07-autocast-toggle` Amendment 1, A-11, §A1.5: `SetAutocast` with the
+    /// `AcquireExcluded` key encodes the tag 28, the key's tag 2 (no payload) and the state's
+    /// byte; both states differ from each other and from tags 0 and 1 in the same state.
+    #[test]
+    fn the_acquisition_switch_encodes_its_key_tag() {
+        use sim_types::{AutocastKey, UnitOrder, UnitTypeId};
+        let mut digests = Vec::new();
+        for on in [false, true] {
+            let order = UnitOrder::SetAutocast {
+                ability: AutocastKey::AcquireExcluded,
+                on,
+            };
+            let mut bytes = header();
+            bytes.extend([28, 2, u8::from(on)]);
+            assert_eq!(digest(&order), xxh64(&bytes, 0), "{order:?}");
+            digests.push(digest(&order));
+            for other in [
+                AutocastKey::AttackDash,
+                AutocastKey::Morph {
+                    into: UnitTypeId(2),
+                },
+            ] {
+                let other = UnitOrder::SetAutocast { ability: other, on };
+                assert_ne!(digest(&order), digest(&other), "{order:?} {other:?}");
+            }
+        }
+        assert_ne!(digests[0], digests[1]);
+    }
+
+    /// Plan `2026-12-07-autocast-toggle` Amendment 1, A-11, §A1.5: a weapon's acquisition
+    /// exclusions are hashed, so two weapons, and two sieged entities carrying them, that differ
+    /// only in `acquire_excludes` differ in the checksum.
+    #[test]
+    fn a_weapon_hashes_its_acquisition_exclusions() -> Result<(), Box<dyn std::error::Error>> {
+        use sim_types::{AttributeFlags, EntityId, PlayerId, SimVec2};
+        let catalogs = crate::test_support::shipped_catalogs();
+        let arch = catalogs
+            .units
+            .archetypes()
+            .find(|arch| arch.weapon.is_some())
+            .ok_or("an armed row")?;
+        let plain = arch.weapon.clone().ok_or("the weapon")?;
+        let mut excluding = plain.clone();
+        excluding.acquire_excludes = AttributeFlags::STRUCTURE;
+        assert_ne!(digest(&plain), digest(&excluding));
+        let mut first =
+            crate::Entity::from_archetype(EntityId(1), PlayerId(0), SimVec2::ZERO, arch);
+        let mut second = first.clone();
+        first.siege_weapon = Some(Box::new(plain));
+        second.siege_weapon = Some(Box::new(excluding));
+        assert_ne!(digest(&first), digest(&second));
+        Ok(())
+    }
+
+    /// Amendment 1, P-A21: `LoadAll` encodes the tag 30 alone, and digests unlike every other
+    /// payload-free order.
+    #[test]
+    fn load_all_encodes_its_tag() {
+        use sim_types::UnitOrder;
+        let mut bytes = header();
+        bytes.push(30);
+        assert_eq!(digest(&UnitOrder::LoadAll), xxh64(&bytes, 0));
+        for other in [
+            UnitOrder::UnloadAll,
+            UnitOrder::CancelMorph,
+            UnitOrder::HangarBuild,
+            UnitOrder::Stop,
+        ] {
+            assert_ne!(digest(&UnitOrder::LoadAll), digest(&other));
+        }
     }
 
     /// Plan `2026-12-07-transport-unload-cadence` P-16, §6: `UnloadAt` encodes the tag 29 and

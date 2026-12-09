@@ -300,6 +300,11 @@ fn every_public_entity_field_changes_the_world_checksum() {
             teleport_count => 1,
             // Plan `2026-12-07-transport-unload-cadence` D-3, P-16: the carrier's unload period.
             unload_cooldown => 18,
+            // Its Amendment 1, P-A21: the boarding place and the unload here, its presence and
+            // its idle ticks.
+            boarding_seq => 3,
+            unload_here => Some(sim_core::UnloadHere { idle_ticks: 0 }),
+            unload_here => Some(sim_core::UnloadHere { idle_ticks: 7 }),
             // Plan `2026-12-07-transport-unload-cadence` P-16: the Unload All At point.
             order_queue => [UnitOrder::UnloadAt { target: point(6, 2) }].into(),
         },
@@ -1120,6 +1125,8 @@ fn player_world_map_and_rng_state_are_observable() {
         }),
         ("entity generator", |w| w.next_entity_id += 1),
         ("projectile generator", |w| w.next_projectile_id += 1),
+        // Plan `2026-12-07-transport-unload-cadence` Amendment 1, P-A21.
+        ("boarding generator", |w| w.next_boarding_seq += 1),
         ("vision pathfinding", |w| w.vision_aware_pathfinding = false),
         ("minerals", |w| w.player_resources[P0].minerals += 1),
         ("gas", |w| w.player_resources[P0].gas += 1),

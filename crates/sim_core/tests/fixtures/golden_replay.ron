@@ -685,12 +685,22 @@
 // countdown (a `u16`) and the `UnitOrder` tag 29 (`UnloadAt`) are hashed and the schema number is hashed. Behaviour:
 // none. The trace-identity probe (the countdown and the tag unencoded, at schema 79) reproduces the previous list at
 // every checkpoint, on native release.
-// Re-recorded for checksum schema 81 (plan `2026-12-08-liberator-defender-viking-landing` §6, 80 -> 81): each
-// entity's zone point (`Entity::mode_zone`, an option tag) and the `UnitOrder` tag 30 (`SwitchMode`) are hashed and
-// the schema number is hashed. Behaviour: none. The trace-identity probe (the point unhashed, a switch encoded as the
-// `CastAbility` it replaced, at schema 80) reproduces the previous list at every checkpoint, on native release.
+// Re-recorded for checksum schema 81 (plan `2026-12-07-transport-unload-cadence` Amendment 1, A1.9, 80 -> 81): each
+// entity's boarding place (a `u64`) and unload here (an option), the world's next boarding place (a `u64`) and the
+// `UnitOrder` tag 30 (`LoadAll`) are hashed and the schema number is hashed. Behaviour: none. The trace-identity probe
+// (the amendment's whole simulation with the new state unencoded, at schema 80) reproduces the previous list at every
+// checkpoint, on native release.
+// Re-recorded for checksum schema 82 (plan `2026-12-07-autocast-toggle` Amendment 1, §A1.5, 81 -> 82): each weapon's
+// acquisition exclusions (a `u16`, after `target_flags`) and the `AutocastKey` tag 2 (`AcquireExcluded`) are hashed and
+// the schema number is hashed. Behaviour: none. The trace-identity probe (the exclusions unencoded, at schema 81)
+// reproduces the previous list at every checkpoint, on native release.
+// Re-recorded for checksum schema 83 (plan `2026-12-08-liberator-defender-viking-landing` §6, 82 -> 83): each
+// entity's zone point (an option, after `pending_ability`) and the `UnitOrder` tag 31 (`SwitchMode`, with its ability,
+// direction and optional point, replacing the `CastAbility` of a mode switch) are hashed and the schema number is
+// hashed. Behaviour: none. The trace-identity probe (the zone point unencoded and the switch encoded as the
+// `CastAbility` it replaced, at schema 82) reproduces the previous list at every checkpoint, on native release.
 (
-    checksum_schema: 81,
+    checksum_schema: 83,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -716,25 +726,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
 checksums: [
-        0x301c3658defb0749,
-        0xc418484103ee8093,
-        0x2dfc49a63164b7a4,
-        0x975bdbce52c1e606,
-        0x8bdbd434f4638e71,
-        0x769ebafad8f34735,
-        0xee2fe2d7eed1a4d0,
-        0xed85088b2d975cb9,
-        0xe6b19c83f98ed9fc,
-        0x2bb846f4ae91790e,
-        0x314ab53e65ca135c,
-        0x35866a9cf4aee914,
-        0x99a92cfcf4510b0c,
-        0x671a9899d2154d64,
-        0xae1b06afa4592f03,
-        0x2ddb543ce0c5c0e4,
-        0x388dd39aee7e6756,
-        0xf58ecac5b429c9ed,
-        0x2a8fd4054d5aefab,
-        0x6bdda3d0f167b4ad,
+        0xf39d32ce9eeb8f26,
+        0xa92613b2694afacc,
+        0xea818b7ae9bd4b75,
+        0x5dc1217114944fef,
+        0xf3c91b28b4272a80,
+        0x2970e578215d8d6a,
+        0x50e358cd706e4782,
+        0x7e80233099f60162,
+        0x8d7c6eb0d62908dc,
+        0x2e306aeb5fbfde0b,
+        0x25feff9e64a6e8cd,
+        0x0eecbc3955c3b56c,
+        0xbbe5428290c58efc,
+        0x6ebf8e2eabfdb9b6,
+        0x1c6946cf63348051,
+        0x31fa347feab56ef0,
+        0xa8d7b7ece6912664,
+        0x08c8ccc780ab4004,
+        0x6f74ed2274492336,
+        0x5b1d0532963e55be,
     ],
 )

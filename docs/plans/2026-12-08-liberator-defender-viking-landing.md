@@ -764,10 +764,11 @@ remaining **verify** items are research in WP0 and the WPs.
 
 Built from `main` `efcb0728`. Evidence: [`docs/evidence/2026-12-08-liberator-defender-viking-landing.md`](../evidence/2026-12-08-liberator-defender-viking-landing.md).
 
-- **Numbers.** Checksum schema **81** and `UnitOrder` tag **30**, provisional: the next free on `main` at build time;
-  the transport build in flight may take them first, in which case this branch renumbers at its merge. Register rows
-  **B-330 to B-333** stand for the plan's B-311 to B-314 (B-311 to B-327 were taken on `main`, and B-328 and B-329 by
-  Horizon Amendment 32 in flight).
+- **Numbers.** Checksum schema **83** and `UnitOrder::SwitchMode` tag **31**: built as 81 and 30, renumbered at the
+  merge with `main` (`ade1e013`) after the transport plan Amendment 1 took 81 and tag 30 (`LoadAll`) and the autocast
+  plan Amendment 1 took 82; a trace-identity probe at 82 reproduced `main`'s goldens and pins, then they were
+  re-recorded at 83 (evidence §6.1). Register rows **B-330 to B-333** stand for the plan's B-311 to B-314 (B-311 to
+  B-327 were taken on `main`, and B-328 and B-329 by Horizon Amendment 32).
 - **WP0, WP1, WP2** as written, with these decisions recorded (Q0002):
   - The refusal of `CastAbility` (D-1) applies to a `SwitchMode` effect; the legacy `SiegeModeToggle` and
     `CloakToggle` effects, which no shipped row uses, stay casts (F-7). `execute_ability` refuses a mode switch too,
@@ -818,5 +819,5 @@ Built from `main` `efcb0728`. Evidence: [`docs/evidence/2026-12-08-liberator-def
 - **WP5**: Defender parts as above; C-1 is `card::tests::a_landing_mode_shows_assault_in_the_air_and_fighter_on_the_ground`
   (no production change: the card reads data); C-5 as in WP4; C-7 is the existing warm-card test, which covers mode
   entries generically. The Gatling uses the interim tracer (Q0196 (a)); no mode media were installed.
-- **Measured runs** (S-2 for WP3 and WP4, S-6, P-33) are in `~/scratch/liberator-build/RUN.sh`; their results go
-  into the evidence (§6) when the run ends.
+- **Measured runs:** S-2 and P-33 hold (matrix and harness byte-identical to the base; evidence §6). S-6 does
+  not fire: callgrind per row puts WP3's largest rise at +0.189 % (evidence §6.2).

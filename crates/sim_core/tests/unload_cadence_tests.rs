@@ -1,13 +1,16 @@
 //! The transport's unload cadence and Unload All At (plan `2026-12-07-transport-unload-cadence`
-//! §7, P-1 to P-9, P-12, P-17; B-65).
+//! §7, P-1 to P-9, P-12, P-17; B-65), and its Amendment 1's load order and unloading here while
+//! flying (A1.10, P-A1 to P-A8, P-A22; B-314).
 //!
 //! # Responsibility
 //! Checks, through `PlayerCommand`, that a carrier sets down one passenger per
-//! `TransportSpec::unload_period_ticks`, in ascending id, on the legal point nearest itself; that
-//! an unload in place glides to rest instead of stopping dead; that `UnitOrder::UnloadAt` flies to
-//! its point and drops from the first tick the point is in reach; that blocked ground, a new
-//! order, a queued order and an anchored carrier behave as D-4 to D-6 say; and that the period
-//! belongs to the carrier, not to the order.
+//! `TransportSpec::unload_period_ticks`, in load order, on the legal point nearest itself; that
+//! an unload in place glides to rest instead of stopping dead; that a self-targeted `UnloadAll`
+//! is carrier state that a later `Move` does not end, while `Stop`, an `UnloadAt`, a load order
+//! and emptying do; that `UnitOrder::UnloadAt` flies to its point and drops from the first tick
+//! the point is in reach, and a new order still ends it; that blocked ground, a queued order and
+//! an anchored carrier behave as D-4 to D-6 say; and that the period belongs to the carrier, not
+//! to the order.
 //!
 //! # How it fits
 //! `load_orders_tests` covers boarding, `transport_ownership_tests` the carrier transaction and
@@ -126,7 +129,7 @@ impl Drop {
             .as_mut()
             .ok_or("a carrier")?;
         edit(spec);
-        Ok(*spec)
+        Ok(spec.clone())
     }
 
     fn spec(&mut self) -> Result<TransportSpec, Box<dyn Error>> {
@@ -141,14 +144,36 @@ impl Drop {
     /// Boards `count` passengers of `kind` at once, through the carrier transaction; their ids
     /// ascending.
     fn board(&mut self, kind: UnitTypeId, count: u32) -> Result<Vec<EntityId>, Box<dyn Error>> {
+        let ids = self.spawn_walkers(kind, count)?;
+        for &id in &ids {
+            self.world.try_load_unit_into_transport(id, self.carrier)?;
+        }
+        Ok(ids)
+    }
+
+    /// Spawns `count` units of `kind` in a row near the map's corner, not aboard; their ids
+    /// ascending.
+    fn spawn_walkers(
+        &mut self,
+        kind: UnitTypeId,
+        count: u32,
+    ) -> Result<Vec<EntityId>, Box<dyn Error>> {
         let mut ids = Vec::new();
         for index in 0..count {
             let spot = at(2.5 + f64::from(index) * 2.0, 2.5);
-            let id = self.world.spawn_unit(kind, ME, spot)?;
-            self.world.try_load_unit_into_transport(id, self.carrier)?;
-            ids.push(id);
+            ids.push(self.world.spawn_unit(kind, ME, spot)?);
         }
         Ok(ids)
+    }
+
+    /// The carrier's edge bound for a landing: `max_unload_range` plus its radius (D-A7).
+    fn edge_bound(&mut self) -> Result<SimScalar, Box<dyn Error>> {
+        Ok(self.spec()?.max_unload_range + self.carrier_arch()?.collision_radius)
+    }
+
+    /// Whether the carrier is unloading here.
+    fn unloading_here(&self) -> bool {
+        self.world.entities[&self.carrier].unload_here.is_some()
     }
 
     /// Steps one tick with `commands`, checking for diagnostics.
@@ -272,7 +297,8 @@ fn under_rotations(scenario: impl Fn(u32) -> Result<u64, Box<dyn Error>>) -> Tes
 }
 
 /// P-1 (S-2): a carrier at rest with four passengers given `UnloadAll` at step 0 sets one down at
-/// 0, P, 2P and 3P and on no other step; the order ends at 3P.
+/// 0, P, 2P and 3P and on no other step; the order itself ends at once and the unload here ends
+/// at 3P (Amendment 1, D-A2).
 #[test]
 fn unload_all_sets_one_passenger_down_per_period() -> TestResult {
     under_rotations(|rotation| {
@@ -290,11 +316,15 @@ fn unload_all_sets_one_passenger_down_per_period() -> TestResult {
             let dropped = drop.step_dropping(commands);
             assert!(dropped.len() <= 1, "one passenger per step (S-2)");
             landings.extend(dropped.into_iter().map(|_| step));
-            let ended = drop.world.entities[&drop.carrier].order_queue.is_empty();
+            let carrier = &drop.world.entities[&drop.carrier];
+            assert!(
+                carrier.order_queue.is_empty(),
+                "step {step}: the order ended"
+            );
             assert_eq!(
-                ended,
+                carrier.unload_here.is_none(),
                 step == 3 * period,
-                "step {step}: the order ends at 3P"
+                "step {step}: the unload here ends at 3P"
             );
         }
         assert_eq!(landings, [0, period, 2 * period, 3 * period]);
@@ -302,17 +332,51 @@ fn unload_all_sets_one_passenger_down_per_period() -> TestResult {
     })
 }
 
-/// P-2: passengers leave in ascending `EntityId`.
+/// P-A1 (replaces P-2): passengers boarded in the order C, A, B (ids A < B < C) leave C, A, B,
+/// at T, T + P and T + 2P (Amendment 1, D-A1).
 #[test]
-fn passengers_leave_in_id_order() -> TestResult {
+fn passengers_leave_in_load_order() -> TestResult {
     under_rotations(|rotation| {
         let mut drop = Drop::open(rotation)?;
         let period = u32::from(drop.spec()?.unload_period_ticks);
         let soldier = drop.soldier;
-        let ids = drop.board(soldier, 3)?;
+        let ids = drop.spawn_walkers(soldier, 3)?;
+        let order = [ids[2], ids[0], ids[1]];
+        for id in order {
+            drop.world.try_load_unit_into_transport(id, drop.carrier)?;
+        }
         let landings = record(&mut drop, &UnitOrder::UnloadAll, 2 * period + 1);
-        let order: Vec<EntityId> = landings.iter().map(|l| l.passenger).collect();
-        assert_eq!(order, ids);
+        let left: Vec<EntityId> = landings.iter().map(|l| l.passenger).collect();
+        assert_eq!(left, order, "first aboard, first out");
+        assert_eq!(steps_of(&landings), [0, period, 2 * period]);
+        Ok(drop.world.compute_checksum())
+    })
+}
+
+/// P-A2: boardings committed on one tick leave in the order they were committed, and a
+/// passenger's `boarding_seq` is 0 again once it has landed.
+#[test]
+fn same_tick_boardings_keep_their_commit_order() -> TestResult {
+    under_rotations(|rotation| {
+        let mut drop = Drop::open(rotation)?;
+        let period = u32::from(drop.spec()?.unload_period_ticks);
+        let soldier = drop.soldier;
+        let ids = drop.spawn_walkers(soldier, 2)?;
+        let tick = drop.world.current_tick;
+        drop.world
+            .try_load_unit_into_transport(ids[1], drop.carrier)?;
+        drop.world
+            .try_load_unit_into_transport(ids[0], drop.carrier)?;
+        assert_eq!(drop.world.current_tick, tick, "both on one tick");
+        let seq = |drop: &Drop, id: EntityId| drop.world.entities[&id].boarding_seq;
+        assert!(
+            seq(&drop, ids[1]) < seq(&drop, ids[0]),
+            "stamped in commit order"
+        );
+        let landings = record(&mut drop, &UnitOrder::UnloadAll, period + 1);
+        let left: Vec<EntityId> = landings.iter().map(|l| l.passenger).collect();
+        assert_eq!(left, [ids[1], ids[0]]);
+        assert_eq!((seq(&drop, ids[0]), seq(&drop, ids[1])), (0, 0));
         Ok(drop.world.compute_checksum())
     })
 }
@@ -575,8 +639,9 @@ fn a_carrier_flying_in_does_not_give_up() -> TestResult {
     Ok(())
 }
 
-/// P-8: the period outlives the order: `UnloadAll`, one drop, `Stop`, `UnloadAll` again on the
-/// next step: the second drop is exactly one period after the first.
+/// P-8, P-A8: the period outlives the order and the unload here: `UnloadAll`, one drop, `Stop`
+/// (which ends the unload here), `UnloadAll` again on the next step: the second drop is exactly
+/// one period after the first.
 #[test]
 fn re_issuing_does_not_beat_the_period() -> TestResult {
     let mut drop = Drop::open(0)?;
@@ -598,26 +663,303 @@ fn re_issuing_does_not_beat_the_period() -> TestResult {
     Ok(())
 }
 
-/// P-9 (U-1 default): a non-queued `Move` after the first drop ends the unload and the rest stay
-/// aboard.
+/// P-A5 (S24; the old P-9 narrowed to `UnloadAt`): a non-queued `Move` after an `UnloadAt`'s
+/// first drop ends it, and the rest stay aboard.
 #[test]
-fn a_new_order_ends_the_unload() -> TestResult {
+fn a_move_still_cancels_unload_at() -> TestResult {
+    under_rotations(|rotation| {
+        let mut drop = Drop::open(rotation)?;
+        let soldier = drop.soldier;
+        drop.board(soldier, 3)?;
+        drop.order(
+            UnitOrder::UnloadAt {
+                target: at(20.5, 20.5),
+            },
+            false,
+        );
+        assert_eq!(drop.aboard().len(), 2);
+        drop.order(
+            UnitOrder::Move {
+                target: at(30.5, 20.5),
+            },
+            false,
+        );
+        for _ in 0..200 {
+            drop.step(Vec::new());
+        }
+        assert_eq!(drop.aboard().len(), 2, "the rest stay aboard");
+        assert!(drop.position().distance(at(30.5, 20.5)) < SimScalar::ONE);
+        Ok(drop.world.compute_checksum())
+    })
+}
+
+/// P-A3 (S24, S-A2): a carrier given `UnloadAll`, then after its first drop a non-queued `Move`
+/// 20 away, keeps dropping one per period along its path; each passenger lands within the edge
+/// bound of where the carrier was on its drop step, and the carrier never slows for a drop.
+#[test]
+fn a_move_does_not_cancel_unloading_here() -> TestResult {
+    under_rotations(|rotation| {
+        let mut drop = Drop::with_map(rotation, 64, |_, _| false, at(12.5, 32.5))?;
+        let period = u32::from(drop.spec()?.unload_period_ticks);
+        let bound = drop.edge_bound()?;
+        let soldier = drop.soldier;
+        drop.board(soldier, 4)?;
+        let mut landings = record(&mut drop, &UnitOrder::UnloadAll, 1);
+        let goal = at(32.5, 32.5);
+        let mut speeds = vec![drop.speed()];
+        for step in 1..=3 * period {
+            let commands = if step == 1 {
+                drop.command(UnitOrder::Move { target: goal }, false)
+            } else {
+                Vec::new()
+            };
+            let (carrier_at, carrier_speed) = (drop.position(), drop.speed());
+            let dropped = drop.step_dropping(commands);
+            assert!(dropped.len() <= 1, "step {step}: one at most (S-A2)");
+            speeds.push(drop.speed());
+            for passenger in dropped {
+                landings.push(Landing {
+                    step,
+                    passenger,
+                    carrier_at,
+                    carrier_speed,
+                    landed_at: drop.world.entities[&passenger].position,
+                });
+            }
+        }
+        assert_eq!(steps_of(&landings), [0, period, 2 * period, 3 * period]);
+        for landing in &landings[1..] {
+            assert!(
+                landing.carrier_speed > SimScalar::ZERO,
+                "{landing:?}: in flight"
+            );
+            assert!(
+                landing.landed_at.distance(landing.carrier_at) <= bound,
+                "{landing:?}: within the edge bound"
+            );
+        }
+        assert!(
+            speeds.windows(2).all(|pair| pair[1] >= pair[0]),
+            "the carrier never slows while it drops: {speeds:?}"
+        );
+        assert!(
+            !drop.unloading_here(),
+            "the stream ends when the hold is empty"
+        );
+        assert_eq!(drop.aboard(), []);
+        Ok(drop.world.compute_checksum())
+    })
+}
+
+/// P-A4 (Q0195 U-5 default): `UnloadAll` then a Shift-queued `Move`: the move starts on the next
+/// step and the drops continue along it.
+#[test]
+fn a_queued_move_starts_at_once_and_the_drops_continue() -> TestResult {
+    under_rotations(|rotation| {
+        let mut drop = Drop::with_map(rotation, 64, |_, _| false, at(12.5, 32.5))?;
+        let period = u32::from(drop.spec()?.unload_period_ticks);
+        let soldier = drop.soldier;
+        drop.board(soldier, 3)?;
+        let goal = at(40.5, 32.5);
+        let mut commands = drop.command(UnitOrder::UnloadAll, false);
+        commands.extend(drop.command(UnitOrder::Move { target: goal }, true));
+        let start = drop.position();
+        let mut drop_steps = Vec::new();
+        for step in 0..=2 * period {
+            let issued = if step == 0 {
+                std::mem::take(&mut commands)
+            } else {
+                Vec::new()
+            };
+            if !drop.step_dropping(issued).is_empty() {
+                drop_steps.push(step);
+            }
+            if step == 0 {
+                let front = drop.world.entities[&drop.carrier]
+                    .order_queue
+                    .front()
+                    .cloned();
+                assert_eq!(front, Some(UnitOrder::Move { target: goal }), "moving next");
+            }
+        }
+        assert_eq!(drop_steps, [0, period, 2 * period]);
+        assert!(
+            drop.position().distance(start) > SimScalar::ONE,
+            "it flew on"
+        );
+        Ok(drop.world.compute_checksum())
+    })
+}
+
+/// P-A6 (Q0195 U-4 default): `Stop`, an `UnloadAt` (which then drops at its point, the period
+/// unbroken), a `Load` targeting the carrier and emptying each end an unload here; after the
+/// first three nobody else is dropped by it.
+#[test]
+fn what_ends_unloading_here() -> TestResult {
+    under_rotations(|rotation| {
+        let mut sums = 0_u64;
+        // Stop and Load: nothing more is dropped.
+        for ender in 0..2 {
+            let mut drop = Drop::open(rotation)?;
+            let period = u32::from(drop.spec()?.unload_period_ticks);
+            let soldier = drop.soldier;
+            drop.board(soldier, 3)?;
+            drop.order(UnitOrder::UnloadAll, false);
+            assert!(drop.unloading_here());
+            if ender == 0 {
+                drop.order(UnitOrder::Stop, false);
+            } else {
+                let walker = drop.spawn_walkers(soldier, 1)?[0];
+                let commands = vec![PlayerCommand {
+                    player_id: ME,
+                    entities: vec![walker],
+                    order: UnitOrder::Load {
+                        carrier: drop.carrier,
+                    },
+                    queue: false,
+                }];
+                drop.step(commands);
+            }
+            assert!(!drop.unloading_here(), "case {ender}: ended");
+            for _ in 0..3 * period {
+                drop.step(Vec::new());
+            }
+            assert!(
+                drop.aboard().len() >= 2,
+                "case {ender}: nobody else dropped"
+            );
+            sums ^= drop.world.compute_checksum();
+        }
+        // UnloadAt takes over, and its first drop keeps the period.
+        let mut drop = Drop::open(rotation)?;
+        let period = u32::from(drop.spec()?.unload_period_ticks);
+        let soldier = drop.soldier;
+        drop.board(soldier, 3)?;
+        let mut drops = Vec::new();
+        for step in 0..=2 * period {
+            let commands = match step {
+                0 => drop.command(UnitOrder::UnloadAll, false),
+                1 => drop.command(
+                    UnitOrder::UnloadAt {
+                        target: at(20.5, 20.5),
+                    },
+                    false,
+                ),
+                _ => Vec::new(),
+            };
+            if !drop.step_dropping(commands).is_empty() {
+                drops.push(step);
+            }
+            if step >= 1 {
+                assert!(
+                    !drop.unloading_here(),
+                    "step {step}: the UnloadAt owns the drops"
+                );
+            }
+        }
+        assert_eq!(drops, [0, period, 2 * period], "the period unbroken");
+        sums ^= drop.world.compute_checksum();
+        // Emptying.
+        let mut drop = Drop::open(rotation)?;
+        let soldier = drop.soldier;
+        drop.board(soldier, 1)?;
+        drop.order(UnitOrder::UnloadAll, false);
+        assert_eq!(drop.aboard(), []);
+        assert!(!drop.unloading_here(), "emptied, it ends");
+        Ok(sums ^ drop.world.compute_checksum())
+    })
+}
+
+/// P-A7: a carrier unloading here while flying over nowhere toward ground never gives up, and
+/// drops once over ground; one resting over nowhere gives up with `NoUnloadSpace` after the
+/// patience.
+#[test]
+fn a_flying_carrier_unloading_here_never_gives_up() -> TestResult {
+    under_rotations(|rotation| {
+        // Only the right part of the map is ground.
+        let mut drop = Drop::with_map(rotation, 64, |x, _| x < 40, at(8.5, 32.5))?;
+        let soldier = drop.soldier;
+        drop.board(soldier, 2)?;
+        drop.order(UnitOrder::UnloadAll, false);
+        drop.order(
+            UnitOrder::Move {
+                target: at(56.5, 32.5),
+            },
+            false,
+        );
+        let mut first_drop = None;
+        for step in 0..600 {
+            let dropped = drop.step_dropping(Vec::new());
+            let gave_up = drop
+                .world
+                .task_events()
+                .iter()
+                .any(|event| event.kind == TaskEventKind::NoUnloadSpace);
+            assert!(!gave_up, "step {step}: a moving carrier never gives up");
+            if first_drop.is_none() && !dropped.is_empty() {
+                first_drop = Some(drop.position());
+            }
+        }
+        let first = first_drop.ok_or("it drops once over ground")?;
+        assert!(first.x > SimScalar::from_num(36), "over ground: {first:?}");
+        assert_eq!(drop.aboard(), []);
+        Ok(drop.world.compute_checksum())
+    })?;
+    // At rest over nowhere: the patience runs out.
+    let mut drop = Drop::with_map(0, 64, |x, _| x < 40, at(8.5, 32.5))?;
+    let soldier = drop.soldier;
+    drop.board(soldier, 2)?;
+    drop.order(UnitOrder::UnloadAll, false);
+    let mut gave_up = None;
+    for step in 1..200 {
+        drop.step(Vec::new());
+        if drop
+            .world
+            .task_events()
+            .iter()
+            .any(|event| event.kind == TaskEventKind::NoUnloadSpace)
+        {
+            gave_up = Some(step);
+            break;
+        }
+    }
+    let gave_up = gave_up.ok_or("a resting carrier gives up")?;
+    assert!(gave_up >= 50, "after the patience: {gave_up}");
+    assert!(!drop.unloading_here());
+    assert_eq!(drop.aboard().len(), 2, "the passengers stay aboard");
+    Ok(())
+}
+
+/// C-A3 (simulation side): the view's `unloading` is true while a carrier drops after a `Move`
+/// replaced its order, and false once it is empty.
+#[test]
+fn the_view_shows_a_carrier_still_unloading() -> TestResult {
     let mut drop = Drop::open(0)?;
     let soldier = drop.soldier;
-    drop.board(soldier, 3)?;
+    drop.board(soldier, 2)?;
+    let carrier = drop.carrier;
+    let unloading = |drop: &Drop| {
+        let mut view = sim_types::PlayerView::default();
+        drop.world.write_player_view(ME, &mut view);
+        view.carriers
+            .iter()
+            .find(|seen| seen.entity == carrier)
+            .map(|seen| seen.unloading)
+    };
+    assert_eq!(unloading(&drop), Some(false));
     drop.order(UnitOrder::UnloadAll, false);
-    assert_eq!(drop.aboard().len(), 2);
     drop.order(
         UnitOrder::Move {
             target: at(30.5, 20.5),
         },
         false,
     );
-    for _ in 0..200 {
+    assert_eq!(unloading(&drop), Some(true), "still dropping on the move");
+    for _ in 0..100 {
         drop.step(Vec::new());
     }
-    assert_eq!(drop.aboard().len(), 2, "the rest stay aboard");
-    assert!(drop.position().distance(at(30.5, 20.5)) < SimScalar::ONE);
+    assert_eq!(drop.aboard(), []);
+    assert_eq!(unloading(&drop), Some(false));
     Ok(())
 }
 

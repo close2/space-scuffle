@@ -46,7 +46,9 @@ pub mod warp;
 pub mod weapon;
 
 // Flat convenient re-exports
-pub use autocast::{AutocastKey, AutocastMask, AutocastSource, AutocastSpec, MAX_AUTOCASTS};
+pub use autocast::{
+    AutocastKey, AutocastMask, AutocastSource, AutocastSpec, ToggleNames, MAX_AUTOCASTS,
+};
 pub use commands::{
     AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AbilityUsage, ArchetypeCapabilities,
     AttackCommand, AttackDashSpec, AttackOrigin, AutoRallySpec, BarrierSpec, DeathSpawnSpec,
