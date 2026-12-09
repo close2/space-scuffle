@@ -585,6 +585,9 @@ the verifier runs `cargo gate package` on the final tree (charter §4.3). Builds
 the gate. WP-T may start in parallel with WP-C, because it only needs WP-A's record format and `decode-frames`. At most
 two building agents run at once (charter §4.3).
 
+Amendment 3 (A3.10) adds WP-K, WP-GS, WP-P, WP-L, WP-Q and WP-O9, splits WP-T into WP-T1 and WP-T2, and gives
+the order after Step 1's approval.
+
 ---
 
 ## 8. Re-sequencing of the landing plan and the Swarm media plan
@@ -719,6 +722,24 @@ Each item has the default this plan follows until the owner says otherwise.
 | **O-11** | Where matting runs | (a) this 24-core machine (measured figures); (b) the shared server under the memory rules | **(a)** for throughput; (b) is possible with two jobs if WP-T's memory figure fits |
 | **O-12** | Alpha sources in production | `birefnet_haze` first; MatAnyone 2 (S-Lab, non-commercial, acceptable because the game is non-commercial, recorded) and a Nano Banana–seeded source join by data after their experiments' evidence | **As stated.** The winner of the running experiment becomes the default source by one data change |
 
+**State after Amendment 3 (owner, chat, 2026-12-09).**
+
+| # | State |
+|---|---|
+| O-1 | Answered (a) (Amendment 1). Step 1 is **approved**: MatAnyone 2 with haze (C2) is the production default alpha source |
+| O-2 | Answered (a) for the pilot (Amendment 1). Damaged loops are **wanted for units and buildings**; the mechanic gets its own later plan |
+| O-3 | Answered (a) (Amendment 1) |
+| O-4 | Answered **(a): plate sets are committed in git**, under `assets/plates/` (Amendment 3, A3.9). This replaces Amendment 1's default (b) |
+| O-5 | Answered: allowed, and the tool runs **contained in a `uv`-managed environment**; nothing is installed into the owner's user environment (A3.9) |
+| O-6 | Open; default (a) |
+| O-7 | Open; default (a) |
+| O-8 | Answered (a) in effect: the magenta scratch clips are **discarded** (deleted by WP-R1), not re-matted |
+| O-9 | Answered (a) (Amendment 1), and **(b) is requested too**: WP-O9 (A3.8) |
+| O-10 | Open; default: confirmed |
+| O-11 | Open; default (a) |
+| O-12 | Answered as stated (Amendment 1); the winner is `matanyone2_haze` |
+| O-13 to O-16 | New and open, with defaults in Amendment 3, A3.11 |
+
 ---
 
 ## 13. Out of scope and recorded decisions
@@ -843,3 +864,641 @@ owner's review.
   - minimum zoom: distance 3;
   - flying gargoyles: about 11.6, because at 3 they leave the frame.
 - *Not done.* The frame-time comparison was not measured.
+
+## Amendment 3 (orchestrator, 2026-12-09): Step 1 approved; glass shadow, mist pillar, plated scale lock, looser P-5/P-6, GPU lock fallback
+
+The owner reviewed Step 1 in chat on 2026-12-09. This amendment turns the review into decisions (A3.1) and work
+packages (A3.2 to A3.9), and gives their order (A3.10). Each package is sized for one implementation agent and hands
+back as §7 says: after `cargo gate quick` and its own tests, with `cargo gate package` run by a verifier.
+
+### A3.1 Owner decisions (2026-12-09, chat, binding)
+
+- **Step 1 approved (the O-1 gate).** MatAnyone 2 with the haze pass ("C2", `matanyone2_haze`) is good enough and
+  becomes the **production default alpha source**. WP-T, WP-H and WP-R1 are released. WP-X waits as before (WP-H
+  and the first production plates atlas on `main`).
+- **Glass shadow.** Today each bubble casts the shadow of a solid sphere whatever its media shows, so the ground
+  under a building's dome reads dark. Port the glass shadow of branch `feat/raised-bubble-mist-pillar-rebased`
+  (`9bbf6775`: a faint darkening disc and a caustic ring, `NotShadowCaster` on the sphere) onto today's renderer.
+  Keep the burrow and cloak fades working, and improve it where it does not fit: the shadow follows the media's alpha.
+  This is Q0156's answer (c), closed 2026-11-30, which the landing plan's WP-G2 would have built after WP-G1. It now
+  lands without waiting for WP-G1 (A3.3).
+- **Mist pillar.** Port the raised-bubble mist pillar (`e40ef757` on the same branch, plan
+  `2026-11-28-raised-bubble-mist-pillar`) so it can be judged in game and replaced later if it does not work out.
+  This supersedes the landing plan's rule §7 (d) that WP-P lands only with a production user. The code lands on
+  `main`, inert while no shipped archetype carries `raised_body`, and is judged in a scratch bundle (A3.4).
+- **Seam repair on plated loops.** A plated looping state must not refuse the scale lock. The lock moves colour and
+  alpha together (A3.5). The `loops.overrides` with `scale_lock: false` that the pilot needed then go away.
+- **P-5 and P-6 must not be too strict.** These must still pass:
+  - smoke rising high;
+  - a projectile or effect touching the frame border;
+  - large fire and smoke.
+
+  They can look good. The checks refuse only backdrop residue and junk far from the subject (A3.6). The two v3
+  gargoyle veils stay the negative examples that must be refused, and the 12 v4 clips are positives.
+- **GPU lock fallback.** On a host where `/run/lock` is not writable (the owner's notebook, which has no shared
+  GPU), `with-gpu-lock` falls back to a lock in `$XDG_RUNTIME_DIR`. The harness, the test
+  `the_host_lock_tool_uses_the_harness_lock_file` and `docs/guides/gpu-and-disk.md` agree with that fallback (A3.7).
+- **O-9 (b) is requested:** a scratch capture of the pilot through the soap-film shader of the branch, beside
+  today's glass (A3.8).
+- **O-2:** damaged loops are wanted for **units and buildings**. The mechanic gets its own later plan (§13 stays).
+- **O-4 changed to (a):** plate sets are **committed in git** (A3.9).
+- **O-5, restated:** the matting tool runs contained in a `uv`-managed environment. Nothing is installed into the
+  owner's user environment (A3.9).
+- **O-8:** the magenta scratch clips (Liberator and Viking mode clips of Q0196, the Swarm ant of Q0174) are
+  **discarded**. They are not re-matted. WP-R1 deletes them (A3.9).
+
+§12 lists every O item with its state after this amendment.
+
+### A3.2 What exists, checked for this amendment
+
+**Shadows on today's renderer** (this branch, `59f1addd`).
+- `assets/shaders/bubble_shadow.wgsl` is the bubble material's prepass **vertex** shader
+  (`BubbleDomeMaterial::prepass_vertex_shader`). The blended bubble skips the depth prepass, so in practice it runs
+  only in the shadow maps. It binds only the shell (`@binding(4)`).
+- **The shadow lane** is `shell.driven.z`, the share of the shadow taken away. As it rises, the caster shrinks
+  toward the sphere's foot by `1 − fade` and sinks by `shape.x`.
+  - `effects/stance.rs` drives the lane (`ShellSum.shadow`), written by `present_stances`, so burrow and cloak fade
+    the shadow without popping.
+  - `casts_own_shadow` adds `NoAutomaticBatching` only while the shell moves the caster. Bevy 0.15 bins shadow
+    draws by pipeline and mesh, so a batch casts with one representative material.
+- **Tests of the lane:**
+  - `stance.rs::only_a_shell_that_moves_the_shadow_caster_casts_unbatched`;
+  - `stance_gpu_tests.rs::concealment_and_stance_poses_read_as_the_plan_asks` (`SHADOW_LEFT_SHARE`, a neutral
+    neighbour's shadow unchanged);
+  - `battle_fog_tests.rs` (cloak, burrow and emerge frame counts);
+  - `concealment_gpu_tests::an_undetected_burrowed_enemy_changes_no_pixel`.
+- **The render entity pool** (`render_pool.rs`) parks bubbles with their materials and indicator children.
+  `reuse_live_instance` and `rebind_live_instance` re-dress a parked entity through `IndicatorWriter::restyle`.
+
+**The branch's glass shadow** (`9bbf6775`, 947 lines changed in 12 files).
+- **Shader.** `glass_shadow.wgsl` takes one `vec4` (strength, decal scale 1.2, caustic gain 0.22). It draws a
+  darkening of at most 0.35 over the disc and a ring at 0.6 R, output premultiplied, and discards at zero strength.
+  It does not read the media.
+- **Strength** is `1 − shell.driven.z`.
+- **Placement.** `GlassShadowPose::of` puts the decal on the ground along the light, at `centre − L·(h/L_up)` with
+  `L_up ≥ 0.15`. It hides the decal on domes and when fog hides the bubble.
+- **Spawning and materials.** One child per bubble is spawned in `spawn_bubble`, with its own
+  `GlassShadowMaterial` (premultiplied, `depth_bias` −6). `NotShadowCaster` is switched by shape on spawn and reuse.
+- **Writes** compare before they write, so nothing allocates per frame.
+- **Tests:**
+  - the unit test `glass_shadow_pose_projects_along_light_onto_ground_and_hides_domes`;
+  - `render_pool_tests::c5_…`;
+  - the steady-state test `c6_…`;
+  - G-5 `glass_shadow_matches_spec`: centre ratio in [0.63, 0.92), ring ratio > 1.03.
+- **Divergence from `main`.**
+  - `IndicatorWriter` now has only `assets` and `parts`, and `restyle` replaces the branch's sync method.
+  - `GlassStyleGpu` and `soap_film_gpu_tests.rs` do not exist.
+  - The branch's long `Without<…>` filters name pillar markers that do not exist.
+  - `support/reuse_stage.rs` has no `Arrival::Dome`.
+
+**The branch's mist pillar** (`e40ef757`, +3,903/−48 lines in 21 files).
+- **New files:**
+  - `mist_pillar.wgsl` (421 lines);
+  - `raised/pillar.rs` (986);
+  - `raised_body_gpu_tests.rs` (1,416);
+  - `support/raised_fixture.rs` (155).
+- **The volume.** A ray-marched fbm mist on two cylinder proxies, a column and a ground sheet: 24 and 16 jittered
+  steps, clipped by the depth prepass. The ground comes from a 9×9 height grid. A foot hit runs a ripple up the
+  column.
+- **The material.** `MistPillarMaterial` has a 448-byte uniform. It uses front-face culling, no depth write and
+  premultiplied blending.
+- **The shell hook.** `ShellUniformGpu` gains a `body` row (64 → 80 bytes) for `lower_glass_hit_glow`.
+- **Review findings** (`docs/reviews/2026-11-29-raised-bubble-mist-pillar-review.md`, `4b6e9c93`):
+  - **F-6:** two children with their own materials for **every** bubble, structures too, which makes about 800
+    hidden materials in a 400-unit battle.
+  - **F-3:** no production user.
+  - **About 35 shader constants** cannot be tuned without a recompile.
+  - **On `radv`:** "reads mostly as a grey, shadow-like disc … hard to see at game zoom".
+- **Divergence from `main`.**
+  - `ShellUniform.driven.w` is now fog darkening, not the branch's `flat` share, and the shell has no `body` row.
+  - `stance.rs` lost its clip and flat layers.
+  - `bubble_shader.rs` gained `FLAG_MEDIA_ALPHA` and the fog buffer at binding 5.
+  - `scene_controller.rs` gained the `rebind_live_instance` path.
+  - `effects/struck.rs` and `effects/systems.rs` changed.
+  - The fixture `crates/client/tests/data/raised_body_fixture.ron` has a different shape: `host_slug:
+    "tripod_annihilator"` and an inline block.
+- **Performance.** The branch plan's budget is ≤ 1.5 ms for 12 raised units at 1920×1080. It has never been
+  measured.
+
+**The plated bake** (`plates.rs::bake_plated_clip`).
+- The order is: refuse a scale lock, measure, check, unmix the kept frames at the clip's own size
+  (`decode_native`), scale premultiplied to the decode geometry, pad, then cross-fade
+  (`keyed_crossfade`).
+- The opaque path's lock (`decode_repaired_source`) runs on a twice-size decode:
+  - `plan_scale_lock` measures luma zoom against frame 0;
+  - `apply_scale_lock` resamples bilinear in **straight sRGB bytes**, repeating edge pixels;
+  - `downsample_half` brings the frames back to size.
+
+**P-5 and P-6** (`plates/checks.rs`) are whole-clip shares.
+- **P-5** counts transparent pixels farther than `max(k_far·noise, far_min)` from the backdrop, **anywhere** in the
+  frame.
+- **P-6** counts kept pixels within the noise outside the silhouette (`α ≥ 128`) dilated by `haze_reach_px = 40`.
+- Neither knows about the border, about effects or about where the residue lies. Smoke higher than 40 px above the
+  silhouette, with a colour near the backdrop, is counted by P-6 like a veil. Effects the matte dropped at the border
+  are counted by P-5 like a cut-away subject.
+
+**The GPU lock.** `gpu_run.rs` names `/run/lock/gpu.lock`, `/run/lock/gpu.queue` and `/run/lock/gpu-lock.log` as
+constants (`GPU_LOCK_PATH`, `GPU_QUEUE_DIR`, `LOCK_TOOL_LOG`).
+- The test passes when `with-gpu-lock` is not on `PATH` (it prints and returns). Otherwise it asserts that the script
+  contains `flock` and the literal `/run/lock/gpu.lock`.
+- On the notebook the harness therefore cannot run `radv` under a fallback lock: it would take `/run/lock/gpu.lock`,
+  which it cannot create.
+- The hand-run copy `~/scratch/grey-pilot/bin/with-gpu-lock` hard-codes `/run/user/1000/gpu-lock/`.
+
+### A3.3 WP-GS: the glass shadow that follows the media (D-14 ported, Q0156 (c))
+
+**The design.** A bubble whose atlas is `Straight` stops casting a shadow-map shadow and draws one ground decal. The
+decal holds three terms, darkening and light added in one premultiplied output:
+1. **The glass disc.** The branch's faint darkening of the bubble's projected disc. It keeps the branch's shape
+   (`smoothstep` over the disc, at most `glass_darkening`), but the value is data, not 0.35 in the shader.
+2. **The caustic ring.** The branch's focusing ring (`caustic_gain`, ring radius and width as data). It is
+   premultiplied light, added to the ground.
+3. **The media's contact shadow (new).** This term is the media's coverage cast along the light.
+   - The media is modelled as a vertical plane through the bubble's centre, facing the camera's yaw, which is the
+     plane the bubble shows it on (**verify** against `lens_uv` in `bubble_dome.wgsl`; if the media is mapped
+     otherwise, the plane follows that mapping).
+   - For a ground point `p`, the light ray from `p` is intersected with that plane. The hit gives an atlas `uv` in the
+     bubble's frame layout.
+   - The atlas alpha of the current flipbook frame is sampled there, through the same layer and frame arithmetic as
+     `flipbook_sample` and with a mip bias (`contact_softness`, data), so the edge is soft and needs no extra pass.
+   - That alpha darkens the ground by up to `contact_darkening` (data), stronger than the glass disc.
+
+   The unit, not the glass, casts the dark part of the shadow: Q0156 (c). Where the media is transparent, only the
+   faint disc and the ring remain, so the ground under a dome stays light.
+
+**Which bubbles get it.**
+- **`Straight` atlases, spheres and domes alike.** The owner's complaint is about domes, so the branch's "hide on
+  domes" is dropped. A dome is a hemisphere on the ground: its disc term is the footprint plus its light-side
+  stretch, and its contact term uses the same plane construction.
+- **`Opaque` atlases keep today's shadow-map shadow, unchanged.** The opaque path stays byte-identical (G-1, S-P7).
+  Their media fills the disc, so a solid shadow matches what is drawn. Whether opaque bubbles also get the glass
+  shadow is O-13 (default: no).
+- **Raised bubbles** (A3.4) project from the lifted centre, as air units do, and their pillar casts no shadow.
+- **Air units** keep the air shadow they have today, if their atlas is opaque. With a `Straight` atlas they get the
+  decal at the ground under them, projected the same way.
+
+**The shadow lane stays the source of truth.** The decal reads the same shell values as the shadow caster.
+- **Strength** is `1 − driven.z`.
+- **The burrow sink:** the decal's disc and contact terms shrink toward the foot by `1 − fade` and move with
+  `shape.x`, as `bubble_shadow.wgsl` does for the caster. A burrowing matted unit's shadow then fades exactly as an
+  opaque unit's does.
+- **Fog:** the decal is hidden when `presence_of(fog).draws_bubble()` is false, as in the branch.
+
+**Data, not constants.** `assets/catalog/bubble_optics.ron` gains a `glass_shadow` block:
+- `glass_darkening`;
+- `caustic_gain`, `ring_radius` and `ring_width`;
+- `contact_darkening` and `contact_softness`;
+- `decal_scale`;
+- `min_light_up` (the branch's 0.15).
+
+The starting values are the branch's (0.35, 0.22, 0.6 R, 0.15, 1.2). `contact_darkening` and `contact_softness` are
+chosen from captures on sand and metal and stated in the evidence. Every value is parsed with a typed error and a
+range check.
+
+**Entities, materials and batching.**
+- **One decal child per bubble**, spawned in `spawn_bubble` and re-dressed in `IndicatorWriter::restyle`. It is
+  hidden, never despawned, for `Opaque` atlases, so every pooled child set stays the same shape across reuse.
+- **`NotShadowCaster`** is switched in the same places (`spawn_bubble`, `reuse_live_instance`,
+  `rebind_live_instance`, `spawn_swarm`) by the atlas's alpha mode, not by shape.
+- **The material.** `GlassShadowMaterial` binds the bubble's atlas, its flipbook clock and a small uniform, which
+  holds the strength, the burrow sink, the light-side plane and the `glass_shadow` block.
+  - The uniform is per bubble, because strength and frame are per bubble.
+  - The atlas handle and the clock buffer are the ones the bubble material already holds, so a reuse or a morph
+    that swaps the bubble's texture swaps the decal's in the same `restyle`.
+- **Writes compare before they write** (`set_if_neq`, `get_mut` only on a changed uniform). The steady state writes
+  nothing.
+- **The shadow pass gets lighter, not heavier.** `NotShadowCaster` spheres leave it, and `casts_own_shadow` stays
+  for opaque bubbles.
+
+**What is not done.**
+- No discard or dither in the shadow pass by the media alpha. The light's `view` would project `lens_uv` from the
+  light, each bubble's texture would force `NoAutomaticBatching` on every matted unit (one shadow draw per cascade
+  per unit, which `stance.rs` avoids for 400 units), and a dithered silhouette is not soft.
+- No change to `bubble_dome.wgsl`'s colour path. No soap-film glass (WP-G1).
+
+**Tests.**
+
+| Test | Where | What it checks |
+|---|---|---|
+| U-GS1 | `indicators.rs` `#[cfg(test)]` | The pose: the decal lies on the ground along L for spheres, domes and lifted bubbles; it is hidden for `Opaque` atlases and when fog hides the bubble; the uniform's size and alignment match the WGSL struct (naga reflection) |
+| U-GS2 | `stance.rs` `#[cfg(test)]` | The decal's strength and sink follow `driven.z` and `shape.x` exactly as the caster's do, frame for frame, over a burrow, unburrow, cloak and decloak sequence |
+| U-GS3 | `bubble_optics` loader tests | The `glass_shadow` block: each field outside its range is refused with its typed error; the shipped values parse |
+| I-GS1 | `render_pool_tests.rs` | Reuse across `Straight` → `Opaque` → `Straight` and across sphere ↔ dome: decal visibility, `NotShadowCaster` and the decal's texture follow the atlas. Needs `Arrival::Dome` in `support/reuse_stage.rs` |
+| S-GS1 | `sync_steady_state_tests.rs` | The new material is in `watched()`; a 300-frame steady window adds no asset or entity and writes no decal uniform after the first frame |
+| S-GS2 | `sync_allocation_count_tests.rs` | The decal system allocates nothing in the steady battle window (Valgrind) |
+| G-GS1 | `glass_shadow_gpu_tests.rs` (new, through `gpu_run.rs`) | On a sand ground, a `Straight` sphere over the plates fixture atlas: the ground at the disc centre, where the media is transparent, is darkened by at most `glass_darkening` plus 0.03; the ground under the media's projected silhouette is darker than that by at least half of `contact_darkening`; the ring is brighter than the bare ground; at zero strength no pixel changes |
+| G-GS2 | same file | A `Straight` **dome**: the ground seen through the dome where the media is transparent is within 12 levels of the same ground without the dome (the owner's complaint, as a test) |
+| G-GS3 | `stance_gpu_tests.rs` | Today's burrow assertions (`SHADOW_LEFT_SHARE`, the neutral neighbour) still hold for opaque units, and gain a `Straight` twin judged on the decal: at the burrowed pose the shadow left is within the same share |
+| G-GS4 | `gpu_validation_tests.rs` | `glass_shadow.wgsl` composes and validates, single-sampled and multisampled |
+
+The G-1 capture of D-8 (`--swarm`, 200 opaque bubbles, byte-identical on `lavapipe`) is repeated after WP-GS
+(S-P7).
+
+**Acceptance.**
+- All the tests above are green, with the G tests on `lavapipe` and on `radv` under the lock.
+- `crates/gate/suites.ron` selects `glass_shadow_gpu_tests` (tier `gpu`) for `glass_shadow.wgsl`, `indicators.rs`
+  and `bubble_optics.ron`. `docs/guides/test-gates.md`'s `client` row names the subject "glass shadow from media
+  alpha".
+- In the 400-unit battle, frame time p50 is within +0.3 ms of the tree before WP-GS, under `with-gpu-lock`. The
+  battle's atlases are opaque, so this measures the hidden decals' cost.
+- On the grey-pilot bundle (all `Straight`) the cost is measured too and stated.
+- **Scratch captures** go to `~/scratch/grey-pilot/captures/glass-shadow/`. They are the §4 views of the evidence on
+  sand and metal at the default and minimum zoom, beside the earlier captures, for the owner's judgement.
+- **Size:** about 650 production lines (WGSL 120, Rust 530) and 900 test lines. Files:
+  - `assets/shaders/glass_shadow.wgsl` (new);
+  - `assets/catalog/bubble_optics.ron`;
+  - `crates/client/src/{indicators.rs, scene_controller.rs, bubble_optics.rs, lib.rs, effects/stance.rs}`;
+  - the tests above;
+  - `crates/gate/suites.ron` and `docs/guides/test-gates.md`.
+
+**Stop rules.**
+- **S-GS1.** If the decal cannot match the shadow lane's fade frame for frame (U-GS2), stop and bring the
+  difference. Never fade the decal by its own timer.
+- **S-GS2.** If p50 rises by more than 0.3 ms in the opaque 400-unit battle, stop and bring the profile. The hidden
+  decals must cost close to nothing.
+
+### A3.4 WP-P: the mist pillar, ported, inert in production, judged in a scratch bundle
+
+**The port.** The branch's WP4 is rewritten onto today's renderer, following the review.
+- **F-6, children only where needed.** Pillar children (column and sheet) are spawned only for archetypes present in
+  `RaisedLooks`, when a bubble first takes a raised identity (spawn, reuse or rebind). A bubble that takes a
+  non-raised identity hides them.
+  - Pool reuse keeps the child set of a parked raised entity. A parked raised entity is preferred for a raised
+    arrival, so a 400-unit battle with no raised archetype has **zero** pillar entities and materials.
+  - The entity-count test below pins that.
+- **F-6, shared materials.** One `MistPillarMaterial` per raised archetype and part holds what is per look. What
+  varies per unit (centre, lean, height grid, ripple, tint) moves into a per-instance storage buffer indexed by a
+  per-entity slot.
+  - If that indexing does not fit Bevy 0.15's material binning, it falls back to one material per raised unit,
+    which is bounded by the number of raised units, not of bubbles. The package records which one it built.
+- **Constants become data.** The about 35 shaping constants of `mist_pillar.wgsl` move into a `mist_pillar` block
+  of `assets/catalog/bubble_optics.ron`, typed and range-checked. Per-archetype values stay in `raised_body`'s
+  `PillarLook`. The shader receives them in the uniform, and each value cites its `proto.wgsl` line in a `//`
+  comment of the RON file.
+- **Readable at battle zoom.** The review saw "a grey, shadow-like disc". The column's density and the sheet's
+  extent get a zoom-dependent term:
+  - `battle_zoom_density_gain`, data, applied with the camera distance the bubble material already receives;
+  - chosen from captures at distance 22, so the column reads as a column. Whether the bubble material already
+    receives the camera distance is **verify**; if not, the uniform gains it.
+- **The shell `body` row** (64 → 80 bytes) is added after today's rows. `driven.w` stays fog darkening.
+  - `lower_glass_hit_glow` drops the branch's `(1 − flat)` factor, which has no source on `main`.
+  - The stance writer writes its rows only, so it never overwrites `body`.
+- **The glass shadow** (A3.3) of a raised bubble projects from the lifted centre. The pillar casts no shadow.
+- **Hooks re-fitted.** The struck and beam hooks (`effects/struck.rs`, `effects/systems.rs`) are re-fitted to
+  today's code, and the pillar state is reset in `rebind_live_instance` as in `reuse_live_instance`.
+
+**The fixture.** `crates/client/tests/support/raised_fixture.rs` is rebuilt on today's
+`raised_body_fixture.ron` shape (`host_slug` plus the inline block). The hosts are units with media; the branch used
+`shock_golem`, `brood_mite` and `rhino_beetle`. The fixture authors the block on a temporary catalog copy, as
+`runtime_assets_tests::stage_raised_catalog` does. No shipped archetype gains `raised_body`, and U-1's test of its
+absence stays.
+
+**Tests.** The branch's tests are taken and re-fitted, with their plan names:
+- **Unit:** U-4 (lean), U-11 (height grid), U-12 (uniform and material layout, naga reflection);
+- **Integration:** I-2 (shader variants, 80-byte shell, glow hook), I-3 (smog goldens unchanged), I-4
+  (determinism unchanged), I-5 (pool reuse hides the pillar and resets its state, now also through
+  `rebind_live_instance`);
+- **Steady state:** S-1 (300 frames, no new asset or entity, a standing pillar writes nothing after frame 1), S-2
+  (Valgrind, no allocation);
+- **GPU:** G-1 to G-8 (`raised_body_end_to_end_g1_to_g8`).
+
+New:
+
+| Test | Where | What it checks |
+|---|---|---|
+| E-P1 | `render_pool_tests.rs` or `sync_steady_state_tests.rs` | A 400-unit battle with no raised archetype has zero pillar entities and zero `MistPillarMaterial` assets; with 12 raised units, exactly 24 pillar children and at most 2 materials per raised archetype (or 24 under the fallback) |
+| U-PL1 | loader tests | The `mist_pillar` block: refusals per field; shipped values parse and equal the branch's constants |
+| G-P9 | `raised_body_gpu_tests.rs` | At battle zoom (distance 22), the column's pixels differ from the ground behind it by at least the ΔE of a selection ring, over sand and metal |
+
+**Judged in game (scratch).**
+- `~/scratch/grey-pilot/bundle/` gains a scratch row `aether_automaton_raised`. It copies the pilot's
+  `aether_automaton` row with the fixture's `raised_body` block, and the bundle gets a scenario `grey_pilot_raised`
+  where four of them fight the gargoyles.
+- The pilot's media is framed whole-body, not for a raised bubble (F-8). The captures say so in their captions. The
+  owner judges the pillar, not the framing.
+- Which host to raise is O-14.
+- Captures at distances 22 and 3 and a 10 s recording go to `~/scratch/grey-pilot/captures/pillar/`.
+- Nothing of this is committed (D-10, S-P6).
+
+**Acceptance.**
+- The tests above are green, with G on `lavapipe` and on `radv` under the lock.
+- The 12-raised-unit budget is ≤ 1.5 ms at 1920×1080 on `radv`, **measured** with `with-gpu-lock` and stated.
+- `crates/gate/suites.ron` gets `client/raised_body_gpu_tests` (tier `gpu`) for `mist_pillar.wgsl`, `raised/**` and
+  `bubble_optics.ron`'s rule. `test-gates.md`'s `client` row names the subject "raised bubble and mist pillar".
+- The plan `2026-11-28-raised-bubble-mist-pillar` gets its `## As built` for WP4 and its README row.
+- **Size:** about 1,200 production lines (WGSL 430, Rust 770) and 1,700 test lines. Files:
+  - `assets/shaders/{mist_pillar.wgsl (new), bubble_dome.wgsl, bubble_shadow.wgsl}`;
+  - `assets/catalog/bubble_optics.ron`;
+  - `crates/client/src/{raised/pillar.rs (new), raised/{mod,ground}.rs, bubble_shader.rs, effects/{stance,struck,systems}.rs, indicators.rs, scene_controller.rs, lib.rs}`;
+  - the tests;
+  - `crates/gate/suites.ron`.
+
+**Stop rules.**
+- **S-PP1.** If the budget is over 1.5 ms, stop and bring the profile. Do not cut the march steps silently; a step
+  count is data, changed by amendment.
+- **S-PP2.** Any diff that adds `raised_body` to a shipped archetype stops the package.
+
+### A3.5 WP-L: a scale lock that moves colour and alpha together
+
+**The order in `bake_plated_clip` becomes:**
+1. Measure and check the plates on the clip's unmoved frames (P-1 to P-8), as today. The plates are matted on those
+   frames, and the P-checks stay on them.
+2. Unmix the kept frames at the clip's own size, as today. P-4 is checked there.
+3. **The lock (new).** When the seam asks for `scale_lock`:
+   - `plan_scale_lock` runs on the **decoded** kept frames at the clip's own size, the same luma zoom measure as the
+     opaque path. The flat grey backdrop gives it nothing to track, so the subject drives it.
+   - The plan is applied to the unmixed frames **premultiplied in linear light**. One resampling moves colour and
+     alpha by the same map, so they stay registered.
+   - It uses the same bilinear map as `apply_scale_lock` (`c + (M_k/M_t)(q − c − D_t) + D_k`).
+   - A sample beyond the frame repeats the edge pixel, as for opaque frames. A subject or effect touching the border
+     extends at the edge, as in an opaque lock.
+4. Scale premultiplied to the decode geometry, pad and cross-fade, as today.
+
+**The code.**
+- `PlatesError::ScaleLock` is removed.
+- `loop_metrics.rs` gains `apply_scale_lock_premultiplied` beside `apply_scale_lock`. It shares the per-frame column
+  table, and its `// PERFORMANCE RATIONALE:` block is extended.
+- The supersampled decode is not needed. The plated path already resamples from the clip's full 1280×720 frames,
+  which are larger than any decode geometry, so the lock loses no detail.
+- `SeamRecord.scale_permille` records the enlargement, as for opaque states.
+- `rebake.rs::seam_matches` needs no change: it already compares `scale_lock` with the recorded `scale_permille`.
+- The pilot bundle's `loops.overrides` with `scale_lock: false` are dropped in scratch. The plated rows then use
+  `media_style.ron`'s default seam.
+
+**Tests.**
+
+| Test | Where | What it checks |
+|---|---|---|
+| U-L1 | `loop_metrics.rs` `#[cfg(test)]` | A synthetic push-in (a disc of colour F and alpha ramp over transparent, magnified 4 % over 16 frames): after the premultiplied lock, the alpha centroid and the colour centroid coincide within 0.25 px in every frame, and the disc's radius is constant within 0.5 px |
+| U-L2 | same | Premultiplied resampling: an edge between an opaque red subject and α = 0 shows no pixel whose straight colour is darker than the subject (no dark fringe), unlike the straight-byte resample |
+| U-L3 | same | A plan that applies nothing leaves the frames byte-identical |
+| T-L1 | `plates_tests.rs` | The fixture bakes with `scale_lock: true`: no refusal; provenance records `scale_permille`; P-figures equal those of the `scale_lock: false` bake (the checks run before the lock) |
+| T-L2 | same | A synthetic zooming clip made from the fixture (an ffmpeg `zoompan` push-in of the fixture clip into a temporary directory, with the plate set warped by the same map in the test) bakes, and its wrap passes as T-P7 asks |
+| T-L3 | `rebake` tests | `rebake --changed-only` re-bakes a plated state whose seam changes from `scale_lock: false` to `true`, and leaves it untouched when nothing changed |
+
+T-P9's committed hash is of a `scale_lock: false` bake and stays. If the fixture's measured zoom is under
+`SCALE_LOCK_MIN_GROWTH`, T-L1 asserts `scale_permille = 0`, and T-L2 carries the zoom case.
+
+**Acceptance and size.**
+- Tests green.
+- The 12 v4 pilot states re-bake in scratch with the default seam, and the evidence gets their `scale_permille`.
+- **Size:** about 200 production lines and 450 test lines. Files:
+  - `crates/asset_baker/src/{plates.rs, loop_metrics.rs, error.rs}`;
+  - `tests/plates_tests.rs` and the rebake tests.
+
+### A3.6 WP-Q: P-5 and P-6 refuse only residue and junk far from the subject
+
+**What each check is for.**
+- **P-5** guards against a matte that **cut away the subject**.
+- **P-6** guards against a matte that **kept backdrop**: a veil, floor, vignette or shadow with no subject or
+  effect behind it.
+
+Neither is meant to judge effects or border contact. The owner's sheet judges those (S-4).
+
+**P-5′, cut subject.** Count only transparent far pixels (as today: `α = 0`, distance > `max(k_far·noise,
+far_min)`) that lie inside the **subject's neighbourhood**: the silhouette (`α ≥ silhouette_alpha`) dilated by
+`cut_reach_px` (data, starting at 6 px).
+- The share is taken over the pixels of that neighbourhood, not of the whole frame.
+- The refused figure is the **worst frame's** share. A hole in a limb in one frame is caught, which a whole-clip
+  average would dilute.
+- Dropped effects are **recorded, not refused**: sparks, smoke rising beyond the neighbourhood, an effect clipped at
+  the border. The whole-frame figure of today stays in provenance as `far_transparent_ppm`.
+
+**P-6′, stray veil.** A kept pixel is **unexplained** when `α > 0` and its colour lies within the noise of the
+backdrop. Such a pixel carries no colour evidence of anything. Real smoke and fire carry evidence in most of their
+pixels; a model veil over pure backdrop carries none.
+- **The excuse zone.** It is the silhouette together with every **evidenced** kept pixel (`α > 0`, distance >
+  noise), dilated by `evidence_reach_px` (data, starting at 12 px). Unexplained pixels inside it are the faint parts
+  of real smoke, fire or edges, and are never counted.
+- **Components.** Unexplained pixels outside the zone are grouped into 8-connected components per frame. A union-find
+  in scan order keeps it deterministic.
+- **The figure.** A component's weight is its summed alpha (in pixel-equivalents). The refused figure is the
+  **largest component weight in any frame**, in ppm of the frame's area.
+- **Border contact excuses nothing and condemns nothing.** Components are not treated differently at the frame
+  edge, and the backdrop band already ignores `α > 0`.
+- Today's whole-clip `kept_backdrop_ppm` stays in provenance, recorded and not refused.
+
+**Why this separates the examples.**
+- A veil beside the gargoyle's wing is a block of low alpha over pure backdrop. It is one large component with no
+  evidence near its far side.
+- Smoke rising high is mostly evidenced: grey-black smoke over mid-grey differs from it, and fire does too. Its
+  faint parts lie within `evidence_reach_px` of evidenced ones, so they are excused.
+- A projectile at the border is evidenced.
+
+Mid-grey smoke at the backdrop's own luminance stays unrecoverable (§13). If a matte keeps such smoke as a large
+evidence-free block far from anything, P-6′ refuses it like a veil. The sheet then decides, by regeneration
+(S-P5).
+
+**Setting the limits (S-P4 applies).** The package measures before it writes any value:
+- **The 24 pilot plate sets.** v4's 12 must pass. v3's gargoyle walk (frame 86) and attack must be refused. v3's
+  other 10 are reported.
+- **Synthetic positives** in unit tests, built from real backdrop statistics (the fixture's fitted backdrop and
+  noise):
+  - a plume of grey-black smoke from the subject to the top edge, its faint tail at `α` 0.02 to 0.1;
+  - a projectile streak crossing the left border;
+  - a fire covering 60 % of the frame;
+  - sparks that the matte dropped, 200 px from the subject.
+- **Synthetic negatives:**
+  - a 120×80 block at `α` 0.1 over pure backdrop, 60 px from the silhouette;
+  - a vignette ring at `α` 0.05;
+  - a hole of 30×30 px inside the silhouette.
+
+The limits `max_cut_subject_ppm` and `max_stray_veil_ppm` are placed between the worst positive and the best
+negative. The evidence table states both margins. If no value separates them, stop (S-Q1).
+
+**Records.**
+- `PlatesChecks` gains `cut_subject_ppm` and `stray_veil_ppm`. The two old figures stay as recorded diagnostics.
+- Only format-4 records change: those of the scratch bundles and the committed fixture, which is re-baked. No shipped
+  record is format 4.
+- `media_style.ron` replaces `max_far_transparent_ppm` and `max_kept_backdrop_ppm` with the two new limits and adds
+  `cut_reach_px` and `evidence_reach_px`. Its comment cites the measurements.
+- `PlatesError` gains `CutSubject` and `StrayVeil` with their figures, frame and the component's bounding box, and
+  loses the two old variants.
+
+**Tests.**
+
+| Test | Where | What it checks |
+|---|---|---|
+| U-Q1 | `plates/checks.rs` | Each synthetic positive passes, and each negative is refused with its variant, frame and bounding box |
+| U-Q2 | same | The component labelling is order-independent: the same frame flipped horizontally gives the same figures |
+| U-Q3 | same | The excuse zone: an unexplained pixel 11 px from an evidenced one is excused, at 13 px it counts (with `evidence_reach_px = 12`) |
+| T-Q1 | `plates_tests.rs` | The committed fixture passes with recorded figures; a fixture plate set with a pasted 120×80 veil at `α` 26 (in a temporary copy, re-hashed) is refused by P-6′ |
+| T-Q2 | same | Border contact: the fixture's plate set with its alpha extended to the frame's left edge over a 40-px band of real subject colour copied from its interior (temporary copy) passes P-5′ and P-6′ |
+
+The figures of the 24 sets go into the evidence file as a new table beside §2's.
+
+**Acceptance and size.**
+- Tests green.
+- The 24 sets measured, with the v3 gargoyle walk and attack refused and all 12 v4 states passing.
+- The scratch bundles re-baked.
+- **Size:** about 350 production lines and 600 test lines. Files:
+  - `crates/asset_baker/src/plates/{checks.rs, mod or plates.rs}`, `error.rs`;
+  - `assets/catalog/media_style.ron`;
+  - `tests/plates_tests.rs`;
+  - `docs/evidence/2026-12-09-grey-pilot-matting.md`.
+
+**Stop rule S-Q1.** If no pair of limits passes every positive and refuses both gargoyle veils, stop and bring the
+figures. Do not keep a check that refuses real effects.
+
+**g3's prompt sentence (WP-H)** keeps "effects fading before the frame edge" as a wish, not a rule. A clip whose
+effect touches the border is accepted.
+
+### A3.7 WP-K: the GPU lock's fallback directory
+
+**One resolution for the harness, the test and the guide.** `gpu_run.rs` replaces the three `/run/lock` constants
+with a resolved `GpuLockPaths { lock, queue, log }`:
+1. If `/run/lock` is a writable directory, use `/run/lock/gpu.lock`, `/run/lock/gpu.queue` and
+   `/run/lock/gpu-lock.log`, as today. The shared server keeps exactly its current lock.
+2. Otherwise, if `$XDG_RUNTIME_DIR` is set to an existing directory, use `$XDG_RUNTIME_DIR/gpu-lock/` with the same
+   three names. The directory is created with mode 0700, because it is per user and the notebook has one GPU user.
+3. Otherwise there is no lock directory. A `radv` child fails loudly, naming both places, and never runs unlocked.
+   `lavapipe` needs no lock, as today.
+
+**Where the paths are read.** The lock, the fair queue, the log scan that detects a run wrapped in `with-gpu-lock`,
+and every message read the resolved paths. `GpuLockPaths::resolve` is a pure function of `(is_writable(/run/lock),
+XDG_RUNTIME_DIR)`, so tests can drive it.
+
+**The test `the_host_lock_tool_uses_the_harness_lock_file`.**
+- When `with-gpu-lock` is on `PATH`, the script must use `flock` and must name the lock file the harness resolves on
+  this host.
+- On the fallback, the script may name it as the expanded path or as `$XDG_RUNTIME_DIR/gpu-lock/gpu.lock` (or
+  `${XDG_RUNTIME_DIR}/…`). Both spellings are listed as constants beside the resolver.
+- When the tool is absent, the test still prints and passes, as today. The harness then runs `lavapipe` as on CI.
+- A new unit test `the_lock_paths_follow_the_host` covers the three cases of the resolver.
+
+**`docs/guides/gpu-and-disk.md`.** The lock bullet states:
+- the fallback;
+- that it is meant only for a single-user host without a shared GPU;
+- that the shared server's `/run/lock` is writable and keeps the shared lock.
+
+The command lines stay the same.
+
+**The script itself is not in the repository.** It is deployed on the server by the host's own configuration, and on
+the notebook the owner installs it (O-15). This package does not install it and does not touch the owner's `PATH`.
+
+**Acceptance and size.**
+- The unit tests are green.
+- On the notebook, with a fallback-capable `with-gpu-lock` on `PATH`, `cargo test -p client --test
+  media_alpha_gpu_tests` runs on `radv` under the fallback lock. Without one, it runs on `lavapipe`, as today.
+- **Size:** about 120 production lines and 150 test lines. Files:
+  - `crates/client/tests/support/gpu_run.rs`;
+  - `crates/client/tests/gpu_validation_tests.rs`;
+  - `docs/guides/gpu-and-disk.md`.
+
+### A3.8 WP-O9: the pilot through the soap-film shader (scratch)
+
+**The set-up.**
+- A throwaway worktree is made from this branch, `scratch/soap-film-pilot`, and is never pushed or merged.
+- `e0beb95f`'s soap-film shader and `GlassStyleGpu` are ported into it by hand onto `FLAG_MEDIA_ALPHA`: its
+  premultiplied composite replaces D-8's for `Straight` atlases.
+- The branch's glass shadow is left as `9bbf6775` built it, unless WP-GS has landed, in which case WP-GS's is used.
+
+**The captures.**
+- The client runs on the grey-pilot bundle with the §4 views of the evidence, at the default and minimum zoom, on
+  `radv` under the lock.
+- The output goes to `~/scratch/grey-pilot/captures/soap-film/`: each view beside its `captures/` twin from today's
+  glass, as one side-by-side sheet per view.
+
+**Acceptance.**
+- The sheets exist.
+- The evidence file gets a §7 "Soap-film comparison (scratch)" with the paths and with the port's divergences from
+  `e0beb95f`.
+- No commit outside the evidence, and the worktree and its target directory are removed afterwards.
+
+**Size.** S (scratch code, not reviewed for `main`). The landing plan's WP-G1 remains the production route.
+
+### A3.9 Changes to WP-T, WP-H, WP-R1 and the decisions
+
+**WP-T is split in two (it grew with C2).**
+- **WP-T1: the tool's frame.** Size M, about 700 Python lines and 450 test lines.
+  - `tools/matting/` with `pyproject.toml` and `uv.lock` (hashes), `decode.py` (through `asset_baker decode-frames`),
+    `backdrop.py`, `haze.py`, `plates.py`, the plugin registry, the previews, the pytest suite with a stub source and
+    the `plates verify` round trip.
+  - The README states licences, time and memory.
+  - **The contained environment (O-5).** A wrapper `tools/matting/run` (shell) sets everything to live under one root,
+    `MATTING_HOME` (default `~/scratch/matting-env/`):
+    - `UV_PROJECT_ENVIRONMENT`, `UV_CACHE_DIR`, `UV_PYTHON_INSTALL_DIR` and `UV_PYTHON_PREFERENCE=only-managed`;
+    - `HF_HOME` and `TORCH_HOME`;
+    - `PIP_NO_INPUT`.
+
+    It then runs `uv run --locked --no-config`.
+  - **Nothing is installed elsewhere:** no `pip --user`, no `uv tool install`, no change to shell profiles or
+    `PATH`. A test asserts the wrapper's variables point under `MATTING_HOME`.
+  - `uv` itself is the system one (`/usr/bin/uv` 0.13.13 on the notebook). If it is missing, the tool fails loudly
+    and asks.
+- **WP-T2: the production source `matanyone2_haze`.** Size M, about 500 Python lines and 300 test lines.
+  - The MatAnyone 2 model code vendored from `pq-yang/MatAnyone2` at `0079197a…`, with its S-Lab licence file. The
+    weights `matanyone2.pth` are checked against `5e9821e4…af5914` before loading.
+  - The two-pass loop of the trial (`~/scratch/video-qa/matanyone2/scripts/ma2_run.py`).
+  - **The first-frame mask** is the keyframe's real alpha when the hand-in has one (`seed_mask_sha256`, Nano Banana 3
+    keyframes). Otherwise it is BiRefNet's frame-0 alpha above 0.5, as in the trial. `birefnet_haze`'s model code is
+    therefore vendored too, as the seeder, and stays selectable as a source.
+  - The opt-in model test `test_model_e2e.py`. The fixture's plate set is regenerated through the canonical decode
+    (S-P3).
+  - **`accepted_tools`** lists the tool with `matanyone2_haze` as the source that WP-H's `current` route uses.
+
+**WP-H with committed plates (O-4 (a)).**
+- **Where they live.** Plate sets are committed under `assets/plates/<clip-stem>/<plate-set-id>/`, beside the clips
+  in `assets/videos/` they were matted from. They are bake inputs, as the clips are.
+  - The client never reads them. Whether a release bundle copies them is **verify** in the packaging. If it does,
+    WP-H excludes them.
+  - Charter §1.2's rule on procedural assets is not touched: plates are real tool output.
+- **The re-bake test.** The strict audit verifies every plate set against provenance. A `rebake` byte-identity test
+  over every plates atlas joins the `package` tier, as D-13 foresaw.
+- **Size per commit.** It is about 5 MiB per clip, about 1.5 GB per roster generation. Hand-ins are committed per
+  identity batch so that each commit stays under the landing plan's 300 MB line (S-5).
+- **Replacing a plate set.** A re-matte replaces it in the same commit as its re-bake, and history keeps the old
+  one.
+- **The scratch store** `~/scratch/media-plates/` stays the working area of scratch bakes only.
+
+**WP-R1 additions.**
+- **The landing plan's Amendment 8** also records:
+  - WP-G2 is delivered by this plan's WP-GS ahead of WP-G1, for `Straight` atlases only;
+  - WP-P is delivered by this plan's WP-P without a production user (owner, 2026-12-09), while §7 (d)'s production
+    rule still governs when a shipped archetype is raised;
+  - WP-G1 builds on WP-GS's decal.
+- **The raised-bubble plan** gets an amendment pointing at A3.4.
+- **O-8: the magenta scratch clips are deleted.** The package first lists every path and size in the evidence file:
+  - `~/scratch/liberator-media/` (Q0196);
+  - the Swarm ant clips of Q0174, whose path the package finds and states;
+  - the magenta comparison of the pilot.
+
+  It then deletes them. Q0174 and Q0196 are closed questions and are not edited. D-12's last bullet now reads
+  "discarded (owner, 2026-12-09)".
+
+**§13 changes.**
+- **A damaged presentation mechanic:** wanted for units and buildings (O-2). It gets its own plan, which states that
+  StarCraft II shows burning only on structures, so a units' damaged loop is a presentation addition, not a mechanic
+  deviation.
+- **Smoke on damaged buildings** is no longer out of scope for clips: P-5′ and P-6′ accept it. Generator smoke cut
+  at the frame edge (K-4) is judged on the sheet.
+
+### A3.10 Order and parallelism
+
+1. **WP-K first.** It is small, and it lets this notebook run the G tests on `radv` for the packages after it.
+2. **Then two lanes, one building agent each** (charter §4.3):
+   - **Baker lane:** WP-Q, then WP-L. Both touch `plates.rs`, `media_style.ron` and `plates_tests.rs`, so they never
+     run at once. Then WP-T1, WP-T2, WP-H, the production hand-ins and WP-X, as in §7.
+   - **Client lane:** WP-GS, then WP-P. Both touch `indicators.rs`, `scene_controller.rs`, `lib.rs` and the pool and
+     sync tests.
+3. **WP-O9** is scratch only. It runs when the GPU is free, after WP-GS if the owner wants the new shadow in it.
+4. **WP-R1** may run at any time after this amendment. The O-8 deletion is in it.
+
+**Owner gates.** Before each package's merge, the owner sees:
+- WP-GS's captures;
+- WP-P's captures and recording;
+- WP-Q's figures table;
+- WP-O9's sheets.
+
+### A3.11 Decisions still open
+
+| # | Decision | Default followed meanwhile |
+|---|---|---|
+| O-6 | A light Python CI job for the tool's model-free tests | (a) yes, added by WP-T1 |
+| O-7 | Matte v4 frozen now, removed by WP-X | (a) |
+| O-10 | The Swarm clips come from your Flow pipeline; the Swarm plan's paid parts are superseded | Confirmed as Q0174 (b) implies |
+| O-11 | Where matting runs | (a) this notebook |
+| **O-13** (new) | Glass shadow for **opaque** atlases too | **No.** Only `Straight` atlases get it; opaque bubbles keep today's shadow (their media fills the disc) |
+| **O-14** (new) | Which unit to raise in the scratch bundle for judging the pillar | A raised copy of the pilot's `aether_automaton` (whole-body framing, captioned as such) |
+| **O-15** (new) | The fallback-capable `with-gpu-lock` on the notebook | You install it (for example the scratch copy, changed to resolve `/run/lock` first, then `$XDG_RUNTIME_DIR/gpu-lock/`); the repository does not carry the script |
+| **O-16** (new) | Real clips with smoke reaching the border or a projectile crossing it, as P-5′/P-6′ positives | Synthetic positives plus the 12 v4 clips; any real clip you hand in is added to WP-Q's measurement |
