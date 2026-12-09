@@ -227,6 +227,58 @@ fn switch_admitted(
     }
 }
 
+/// An admitted switch as [`commit_switch`] carries it out.
+#[derive(Debug, Clone, Copy)]
+struct Switched {
+    /// Index of the switch in the archetype's abilities.
+    ability_index: u8,
+    /// Whether it leaves the mode (the order's direction, plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-1).
+    leaving: bool,
+    /// Whether the switch is transient (plan `2026-11-05-sc2-deviation-fixes` Amendment 31,
+    /// D-31-2).
+    transient: bool,
+}
+
+/// Commits an admitted switch of `entity` (of archetype `arch`) of the `SwitchMode` `effect`
+/// naming `mode_name`. Admission passed only for a direction the stance does not satisfy, so the
+/// order's direction and the toggle at the channel's end agree (D-1). A zoned mode's point is set
+/// when the entering channel starts and cleared when the leaving one starts (D-3, 5.0.14 L3 and
+/// L13). The channel is the mode's, re-timed by the owner's `completed` researches of `timings`
+/// and drawn from `rng`, the world's generator; a transient switch has none and keeps the unit's
+/// orders, velocity and target (D-31-2).
+fn commit_switch(
+    entity: &mut Entity,
+    arch: &UnitArchetype,
+    (effect, mode_name): (&AbilityEffectSpec, &str),
+    switched: Switched,
+    (timings, completed): (&[ModeTimingUnlock], &BTreeSet<String>),
+    rng: &mut impl Rng,
+    (target_pos, target_entity): (Option<SimVec2>, Option<EntityId>),
+) {
+    let Some(spec) = arch.get_mode(mode_name) else {
+        return;
+    };
+    debug_assert_eq!(
+        switched.leaving,
+        entity.active_mode.as_deref() == Some(mode_name),
+        "invariant: an admitted switch leaves exactly the active mode"
+    );
+    entity.mode_zone = if switched.leaving {
+        None
+    } else {
+        spec.zone.as_ref().and(target_pos)
+    };
+    let timing = mode_channel_timing(spec, switched.leaving, timings, completed);
+    let channel_ticks = mode_channel_ticks(timing, rng);
+    if switched.transient {
+        entity.apply_mode_transition(arch, effect);
+    } else {
+        let pending = (switched.ability_index, target_pos, target_entity);
+        start_mode_switch(entity, arch, effect, channel_ticks, pending);
+    }
+}
+
 /// Toggles `entity`'s cloak; a burrowing cloak also anchors it while hidden and stops it.
 fn toggle_cloak(entity: &mut Entity, is_burrow: bool) {
     entity.is_cloaked = !entity.is_cloaked;
@@ -787,39 +839,23 @@ impl SimWorld {
                 entity.current_funnel_waypoints.clear();
             }
             AbilityEffectSpec::SwitchMode { ref mode_name } => {
-                if let Some(spec) = arch.get_mode(mode_name) {
-                    // Admission passed only for a direction the stance does not satisfy, so the
-                    // order's direction and the toggle at the channel's end agree (plan
-                    // `2026-12-08-liberator-defender-viking-landing` D-1). A zoned mode's point
-                    // is set when the entering channel starts and cleared when the leaving one
-                    // starts (D-3, 5.0.14 L3 and L13).
-                    let leaving = switch == Some(ModeDirection::Leave);
-                    debug_assert_eq!(
-                        leaving,
-                        entity.active_mode.as_deref() == Some(mode_name.as_str()),
-                        "invariant: an admitted switch leaves exactly the active mode"
-                    );
-                    entity.mode_zone = if leaving {
-                        None
-                    } else {
-                        spec.zone.as_ref().and(target_pos)
-                    };
-                    let timing = mode_channel_timing(
-                        spec,
-                        leaving,
-                        self.upgrade_catalog.mode_timings(&arch.slug),
-                        &Self::upgrades_of(&self.player_upgrades, owner).completed_upgrade_slugs,
-                    );
-                    let channel_ticks = mode_channel_ticks(timing, &mut self.rng);
-                    if transient {
-                        // Validation gives a transient mode no channel, and the unit keeps its
-                        // orders, velocity and target (D-31-2).
-                        entity.apply_mode_transition(arch, &effect);
-                    } else {
-                        let pending = (ability_index, target_pos, target_entity);
-                        start_mode_switch(entity, arch, &effect, channel_ticks, pending);
-                    }
-                }
+                let timings = self.upgrade_catalog.mode_timings(&arch.slug);
+                let completed =
+                    &Self::upgrades_of(&self.player_upgrades, owner).completed_upgrade_slugs;
+                let switched = Switched {
+                    ability_index,
+                    leaving: switch == Some(ModeDirection::Leave),
+                    transient,
+                };
+                commit_switch(
+                    entity,
+                    arch,
+                    (&effect, mode_name),
+                    switched,
+                    (timings, completed),
+                    &mut self.rng,
+                    (target_pos, target_entity),
+                );
             }
             AbilityEffectSpec::BlinkTeleport { .. } => {
                 if let Some(dest) = destination {
