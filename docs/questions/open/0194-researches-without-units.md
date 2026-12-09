@@ -21,3 +21,5 @@ Options:
 
 ## Answer
 
+(a) Delete Drilling Claws until a Widow Mine analogue exists, and keep Smart Servos for its Viking part — agreed. A research that can never act should not sit in the catalog as a placeholder.
+
