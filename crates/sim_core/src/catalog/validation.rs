@@ -2439,6 +2439,7 @@ mod tests {
                 stops_without_deceleration: false,
                 casts_while_moving: false,
                 transient: false,
+                channel: None,
             };
             for capability_list in [false, true] {
                 let mut file: CatalogFile = ron::from_str(units)?;
@@ -6344,6 +6345,7 @@ mod cast_stopping_flag_tests {
             stops_without_deceleration: false,
             casts_while_moving: false,
             transient: false,
+            channel: None,
         });
         Ok(unit)
     }

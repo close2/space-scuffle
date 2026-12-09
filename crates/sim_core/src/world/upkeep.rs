@@ -118,6 +118,10 @@ impl SimWorld {
 
         self.step_effects();
 
+        // Channels end after the effect sub-steps and before the unit tasks, movement and
+        // acquisition read the caster (plan `2026-12-08-control-spells` D-1).
+        self.end_broken_channels();
+
         // A zone ends on the tick its unit is carried, displaced (Abduct, cast this tick or
         // earlier) or leashed away (plan `2026-12-08-liberator-defender-viking-landing` D-3).
         self.hold_mode_zones();

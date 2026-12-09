@@ -81,6 +81,7 @@ pub(super) fn flatten(
 const PLACEHOLDER: FlatNode = FlatNode {
     kind: EffectNode::CancelOrders {
         force_unburrow: false,
+        stop_channel: false,
     },
     require: None,
 };
@@ -267,6 +268,8 @@ impl Builder {
                 .transpose()?,
             without_attributes: super::attribute_flags(&filter.without_attributes),
             spawns_larva: filter.spawns_larva,
+            without_cargo: filter.without_cargo,
+            not_warping: filter.not_warping,
         })
     }
 
@@ -316,6 +319,7 @@ impl Builder {
                         view: missile.view,
                         impact,
                         visibility,
+                        channelled: missile.channelled,
                     },
                     require,
                 }
@@ -324,12 +328,14 @@ impl Builder {
             EffectNodeDef::ApplyStatus(apply) => FlatNode {
                 kind: EffectNode::ApplyStatus {
                     status: self.status(&apply.status, &label)?,
+                    unit: apply.unit,
                 },
                 require: self.require(apply.require.as_ref(), &label)?,
             },
             EffectNodeDef::RemoveStatus(remove) => FlatNode {
                 kind: EffectNode::RemoveStatus {
                     status: self.status(&remove.status, &label)?,
+                    unit: remove.unit,
                 },
                 require: self.require(remove.require.as_ref(), &label)?,
             },
@@ -337,6 +343,7 @@ impl Builder {
             EffectNodeDef::CancelOrders(cancel) => FlatNode {
                 kind: EffectNode::CancelOrders {
                     force_unburrow: cancel.force_unburrow,
+                    stop_channel: cancel.stop_channel,
                 },
                 require: self.require(cancel.require.as_ref(), &label)?,
             },
@@ -479,6 +486,7 @@ impl Builder {
                 periodic,
                 period_ticks: persistent.period_ticks,
                 count: persistent.count,
+                channelled: persistent.channelled,
             },
             require,
         })

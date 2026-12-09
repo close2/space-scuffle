@@ -29,6 +29,7 @@ mod abilities;
 mod attack_dash;
 pub mod autocast;
 mod casts;
+pub mod channels;
 mod commands;
 pub mod death_spawns;
 pub(crate) mod landing;
@@ -464,6 +465,7 @@ impl SimWorld {
         self.clear_economy_outcomes();
         self.movement.outcomes.clear();
         self.movement.route_outcomes.clear();
+        self.effect_scratch.channel_ends.clear();
         self.current_tick = self.current_tick.wrapping_add(1);
         self.sync_corner_rule();
 
@@ -589,6 +591,9 @@ impl SimWorld {
     /// Phase 8: Reap destroyed entities and emit death shatter visuals. A gatherer inside a
     /// structure that died comes out first (plan `2026-11-24-hidden-harvesters` D-5).
     pub fn reap_dead_and_emit_shatter(&mut self) {
+        // A caster or target that died after the channel pass of the upkeep ends its channel
+        // before the reap takes it (plan `2026-12-08-control-spells` D-1).
+        self.end_broken_channels();
         // Launched members die with their hangar unit (plan `2026-11-28-carrier-interceptors`
         // D-9), before the reap takes either.
         self.reap_hangar_members();

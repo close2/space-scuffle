@@ -31,7 +31,7 @@ use crate::error::{SimCoreError, SimResult};
 use serde::Deserialize;
 use sim_types::{
     AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AttackVisibility, AttributeBonuses,
-    AttributeFlags, DamageResponses, EffectAnchor, EffectDef, EffectId, FilterAlliance,
+    AttributeFlags, DamageResponses, EffectAnchor, EffectDef, EffectId, EffectUnit, FilterAlliance,
     MissileView, SimScalar, StatusId, StatusSpec, StructureRule, VitalChange,
 };
 use std::collections::BTreeMap;
@@ -329,6 +329,15 @@ pub enum CatalogError {
         /// The ability, as `archetype/ability`.
         ability: String,
     },
+    /// An ability's spell channel, or an ability without one, breaks a rule of plan
+    /// `2026-12-08-control-spells` D-0 and D-2.
+    #[error("ability '{ability}': {reason}")]
+    InvalidChannel {
+        /// The ability, as `archetype/ability`.
+        ability: String,
+        /// The violated rule.
+        reason: &'static str,
+    },
     /// An archetype's autocast list breaks a rule (plan `2026-12-07-autocast-toggle` D-1).
     #[error("'{definition}' autocasts[{entry}]: {refusal}")]
     InvalidAutocast {
@@ -367,6 +376,10 @@ pub struct ResolvedFilter {
     pub without_attributes: AttributeFlags,
     /// Whether only a completed unit whose archetype spawns larva passes.
     pub spawns_larva: bool,
+    /// Whether only a unit carrying no passengers passes (`HasNoCargo`).
+    pub without_cargo: bool,
+    /// Whether a unit warping in is refused (`NotWarpingIn`).
+    pub not_warping: bool,
 }
 
 /// One flattened node kind (D-1, D-18). Children are ids into the same arena.
@@ -402,6 +415,8 @@ pub enum EffectNode {
         period_ticks: SimScalar,
         /// Number of pulses.
         count: u16,
+        /// Whether it is its ability's channel (plan `2026-12-08-control-spells` D-2).
+        channelled: bool,
     },
     /// Launches a missile.
     LaunchMissile {
@@ -415,6 +430,8 @@ pub enum EffectNode {
         impact: EffectId,
         /// What the launch shows of the caster to the owner of the unit it is aimed at.
         visibility: AttackVisibility,
+        /// Whether it belongs to its ability's channel (plan `2026-12-08-control-spells` D-2).
+        channelled: bool,
     },
     /// Deals spell damage.
     Damage {
@@ -431,11 +448,15 @@ pub enum EffectNode {
     ApplyStatus {
         /// The status.
         status: StatusId,
+        /// The unit of the context it acts on (plan `2026-12-08-control-spells` D-2).
+        unit: EffectUnit,
     },
     /// Removes a status.
     RemoveStatus {
         /// The status.
         status: StatusId,
+        /// The unit of the context it acts on.
+        unit: EffectUnit,
     },
     /// Changes vitals.
     ModifyVitals {
@@ -450,6 +471,8 @@ pub enum EffectNode {
     CancelOrders {
         /// Leave a burrowed mode at once.
         force_unburrow: bool,
+        /// End the target's own spell channel too (plan `2026-12-08-control-spells` D-2).
+        stop_channel: bool,
     },
     /// Queues a larva inject on the target spawner (plan `2026-12-02-morphs-larva-warpin-power`
     /// D-10).
@@ -499,6 +522,13 @@ pub struct EffectFacts {
     /// Whether the node's synchronous walk reaches a tethered displacement (a unit-anchored
     /// persistent presents a link while it waits, D-19).
     pub reaches_tether: bool,
+    /// Channelled persistents reachable through any edge, status effects included, counted
+    /// once per path and saturating (plan `2026-12-08-control-spells` D-2): an ability with a
+    /// `channel` needs exactly one.
+    pub channelled_persistents: u8,
+    /// Whether a channelled persistent, missile or status is reachable through any edge (plan
+    /// `2026-12-08-control-spells` D-2): only an ability with a `channel` may reach one.
+    pub reaches_channelled: bool,
 }
 
 /// A status with its effect keys resolved.
@@ -653,6 +683,8 @@ impl SpellCatalog {
             without_status,
             without_attributes: attribute_flags(&filter.without_attributes),
             spawns_larva: filter.spawns_larva,
+            without_cargo: filter.without_cargo,
+            not_warping: filter.not_warping,
         })
     }
 
@@ -726,10 +758,11 @@ pub(super) fn check_ability(
                 name: key.clone(),
                 referenced_by: label(),
             })?;
-        return spells.check_ability_root(root, true, false, &label());
+        spells.check_ability_root(root, true, false, &label())?;
+        return check_channel(spells, ability, Some(root), &label());
     }
     let AbilityEffectSpec::Effect(key) = &ability.effect else {
-        return Ok(());
+        return check_channel(spells, ability, None, &label());
     };
     // An instant ability's tree runs on its caster, a unit (plan
     // `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-5).
@@ -746,7 +779,49 @@ pub(super) fn check_ability(
             name: key.clone(),
             referenced_by: label(),
         })?;
-    spells.check_ability_root(root, unit_target, ability.origin.is_some(), &label())
+    spells.check_ability_root(root, unit_target, ability.origin.is_some(), &label())?;
+    check_channel(spells, ability, Some(root), &label())
+}
+
+/// Checks `ability`'s spell channel against the tree `root` it runs (plan
+/// `2026-12-08-control-spells` D-0, D-2): a channel only on a `TargetEntity` effect-tree ability
+/// whose tree holds exactly one channelled persistent, with a non-negative `range_slop`; an
+/// ability without a channel reaches no channelled persistent, missile or status.
+fn check_channel(
+    spells: &SpellCatalog,
+    ability: &AbilitySpec,
+    root: Option<EffectId>,
+    label: &str,
+) -> Result<(), CatalogError> {
+    let invalid = |reason| CatalogError::InvalidChannel {
+        ability: label.to_owned(),
+        reason,
+    };
+    let facts = root.and_then(|root| spells.facts(root)).unwrap_or_default();
+    let Some(channel) = ability.channel else {
+        if facts.reaches_channelled {
+            return Err(invalid(
+                "reaches a channelled persistent, missile or status but holds no channel",
+            ));
+        }
+        return Ok(());
+    };
+    if !matches!(ability.effect, AbilityEffectSpec::Effect(_))
+        || ability.target_kind != AbilityTargetKind::TargetEntity
+    {
+        return Err(invalid(
+            "a channel needs a TargetEntity ability that runs an effect tree",
+        ));
+    }
+    if channel.range_slop < SimScalar::ZERO {
+        return Err(invalid("a channel's range_slop must be at least zero"));
+    }
+    if facts.channelled_persistents != 1 {
+        return Err(invalid(
+            "a channel's tree must hold exactly one channelled persistent",
+        ));
+    }
+    Ok(())
 }
 
 /// The union of `attributes`' flags.

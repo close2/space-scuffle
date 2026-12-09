@@ -48,7 +48,7 @@ fn edges(catalog: &SpellCatalog, id: EffectId) -> Vec<Edge> {
         }
         EffectNode::LaunchMissile { impact, .. } => push(Some(impact), false),
         EffectNode::Displace { on_land, .. } => push(on_land, false),
-        EffectNode::ApplyStatus { status } => {
+        EffectNode::ApplyStatus { status, .. } => {
             if let Some(status) = catalog.status(status) {
                 push(status.initial_effect, true);
                 push(status.periodic_effect, false);
@@ -272,10 +272,15 @@ fn fact(
     let mut radius = None;
     let mut needs_origin = false;
     let mut tether = false;
+    let mut channelled_persistents = 0_u8;
+    let mut reaches_channelled = false;
     for edge in &adjacency[node] {
         let to = index(edge.to);
         fact(catalog, adjacency, to, done, facts, sync_radius);
         needs_origin |= facts[to].needs_origin;
+        channelled_persistents =
+            channelled_persistents.saturating_add(facts[to].channelled_persistents);
+        reaches_channelled |= facts[to].reaches_channelled;
         if edge.sync {
             depth = depth.max(facts[to].sync_depth);
             radius = max_radius(radius, sync_radius[to]);
@@ -283,6 +288,24 @@ fn fact(
         }
     }
     let kind = catalog.nodes[node].kind;
+    // Plan `2026-12-08-control-spells` D-2: what of a channel this node holds itself.
+    match kind {
+        EffectNode::Persistent {
+            channelled: true, ..
+        } => {
+            channelled_persistents = channelled_persistents.saturating_add(1);
+            reaches_channelled = true;
+        }
+        EffectNode::LaunchMissile {
+            channelled: true, ..
+        } => reaches_channelled = true,
+        EffectNode::ApplyStatus { status, .. } => {
+            reaches_channelled |= catalog
+                .status(status)
+                .is_some_and(|status| status.spec.channelled);
+        }
+        _ => {}
+    }
     let mut area_radius = None;
     let targeting_radius = match kind {
         EffectNode::Search { radius: own, .. } => {
@@ -329,6 +352,8 @@ fn fact(
         targeting_radius,
         needs_origin,
         reaches_tether: tether,
+        channelled_persistents,
+        reaches_channelled,
     };
     done[node] = true;
 }

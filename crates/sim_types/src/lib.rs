@@ -51,15 +51,15 @@ pub use autocast::{
 };
 pub use commands::{
     AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AbilityUsage, ArchetypeCapabilities,
-    AttackCommand, AttackDashSpec, AttackOrigin, AutoRallySpec, BarrierSpec, DeathSpawnSpec,
-    FollowKind, HangarDeath, HangarSpec, HarvesterSpec, LandingSpec, ModeDirection, ModeZoneSpec,
-    OverclockSpec, PlaceStructureSpec, PlayerCommand, StanceOrders, StrikeMagazineSpec, TickBundle,
-    TickInputBundle, UnitModeSpec, UnitOrder,
+    AttackCommand, AttackDashSpec, AttackOrigin, AutoRallySpec, BarrierSpec, ChannelSpec,
+    DeathSpawnSpec, FollowKind, HangarDeath, HangarSpec, HarvesterSpec, LandingSpec, ModeDirection,
+    ModeZoneSpec, OverclockSpec, PlaceStructureSpec, PlayerCommand, StanceOrders,
+    StrikeMagazineSpec, TickBundle, TickInputBundle, UnitModeSpec, UnitOrder,
 };
 pub use creep::{CreepGenerationSpec, CreepSourceId, OffCreepDamageSpec};
 pub use effects::{
     CancelOrdersDef, DamageDef, DamageResponses, DisplaceDef, DisplaceDestination, EffectAnchor,
-    EffectContext, EffectDef, EffectId, EffectNodeDef, EffectTarget, FilterAlliance,
+    EffectContext, EffectDef, EffectId, EffectNodeDef, EffectTarget, EffectUnit, FilterAlliance,
     LaunchMissileDef, MissileView, ModifyVitalsDef, OriginPlacement, PersistentDef,
     QueueLarvaInjectDef, SearchDef, SetDef, StatusId, StatusRefDef, StatusSpec, StructureRule,
     TargetFilter, TargetPlane, VitalChange,
@@ -83,10 +83,10 @@ pub use morph::{MorphSpec, DEFAULT_MORPH_REFUND_PERCENT};
 pub use placement::{PlacementFlag, PlacementFlags};
 pub use player_view::{
     AbilityLockView, AttackSnapshotView, AutocastView, CarrierView, CastStateView,
-    CommandOptionView, CommandSubject, CreepGenerationView, HangarView, LarvaSpawnerView,
-    ModeStateView, OptionLock, OrderPathKind, OrderPathView, PlayerView, PowerFieldView,
-    QueuedItem, QueuedJobView, RallyView, RememberedStructureView, SiteRefusal, StructureQueueView,
-    UnitMorphView, VisibleNodeView, WarpGateView,
+    ChannelStateView, CommandOptionView, CommandSubject, CreepGenerationView, HangarView,
+    LarvaSpawnerView, ModeStateView, OptionLock, OrderPathKind, OrderPathView, PlayerView,
+    PowerFieldView, QueuedItem, QueuedJobView, RallyView, RememberedStructureView, SiteRefusal,
+    StructureQueueView, UnitMorphView, VisibleNodeView, WarpGateView,
 };
 pub use power::{CliffReach, PowerNetworkId, PowerRequirement, PowerSourceSpec, PowerUserSpec};
 pub use presentation::{

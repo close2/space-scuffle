@@ -256,6 +256,12 @@ pub enum UnitOrder {
         /// Where the unit's centre appears, world units.
         point: SimVec2,
     },
+    /// End the spell channel of each selected unit that channels a cancelable ability (5.0.14's
+    /// `Cancel` button in a `CancelableArray Channel` stage; plan `2026-12-08-control-spells`
+    /// D-3). A unit that is not channelling, or channels an ability that is not cancelable, is
+    /// left exactly as it was. An instant command: it never enters an order queue, cancels no
+    /// queued order, and Shift is ignored.
+    CancelChannel,
 }
 
 impl UnitOrder {
@@ -764,6 +770,40 @@ pub struct AbilitySpec {
     /// D-31-2. Catalog data, not hashed.
     #[serde(default)]
     pub transient: bool,
+    /// The spell channel this ability holds while its effect lasts (5.0.14 `CAbilEffect` with a
+    /// `Channeled` effect; plan `2026-12-08-control-spells` D-0); `None` (the default) for every
+    /// ability that holds none. Catalog validation allows it only on a `TargetEntity` ability
+    /// whose effect is an effect tree with exactly one channelled persistent. Catalog data, not
+    /// hashed.
+    #[serde(default)]
+    pub channel: Option<ChannelSpec>,
+}
+
+/// A channelled ability (5.0.14 `CAbilEffect` with a `Channeled` effect; plan
+/// `2026-12-08-control-spells` D-0): the caster holds the channel from the tick the cast commits
+/// until its channelled persistent has made its last pulse, or until one of the breaks of D-1
+/// ends it earlier. Catalog data, not hashed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "three independent authored flags of the 5.0.14 ability (`CancelableArray`, \
+              `UninterruptibleArray`, a `TargetIsVisible` validator), each read by one break rule"
+)]
+pub struct ChannelSpec {
+    /// `RangeSlop`: how far, in world units beyond the ability's `cast_range` (both measured
+    /// edge to edge), the target may go before the channel ends; at least zero.
+    pub range_slop: SimScalar,
+    /// `CancelableArray Channel`: the `UnitOrder::CancelChannel` command ends it.
+    #[serde(default)]
+    pub cancelable: bool,
+    /// `UninterruptibleArray Channel`: a stun on the caster does not end it.
+    #[serde(default)]
+    pub uninterruptible: bool,
+    /// The channel also ends when the target is not visible to the caster's player (a
+    /// `TargetIsVisible` periodic validator).
+    #[serde(default)]
+    pub requires_target_visible: bool,
 }
 
 impl AbilityEffectSpec {

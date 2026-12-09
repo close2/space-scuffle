@@ -637,7 +637,7 @@ fn missile_extent(spells: &SpellCatalog, spec: &sim_types::AbilityEffectSpec) ->
             continue;
         };
         push_children(spells, node.kind, &mut stack);
-        if let EffectNode::ApplyStatus { status } = node.kind {
+        if let EffectNode::ApplyStatus { status, .. } = node.kind {
             if let Some(status) = spells.status(status) {
                 ticks = ticks.max(status.spec.duration_ticks.to_f32());
             }

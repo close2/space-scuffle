@@ -112,6 +112,14 @@ pub struct TargetFilter {
     /// capability, never by name; omitted, `false`.
     #[serde(default)]
     pub spawns_larva: bool,
+    /// Whether only a unit that carries no passengers passes (5.0.14 validator `HasNoCargo`;
+    /// plan `2026-12-08-control-spells` D-2); omitted, `false`.
+    #[serde(default)]
+    pub without_cargo: bool,
+    /// Whether a unit still warping in is refused (5.0.14 validator `NotWarpingIn`; plan
+    /// `2026-12-08-control-spells` D-2); omitted, `false`.
+    #[serde(default)]
+    pub not_warping: bool,
 }
 
 impl Default for TargetFilter {
@@ -123,6 +131,8 @@ impl Default for TargetFilter {
             without_status: None,
             without_attributes: Vec::new(),
             spawns_larva: false,
+            without_cargo: false,
+            not_warping: false,
         }
     }
 }
@@ -134,6 +144,18 @@ pub enum EffectAnchor {
     TargetPoint,
     /// The context's unit, followed while it lives.
     TargetUnit,
+}
+
+/// Which unit of an effect's context a status node acts on (5.0.14 `CEffectApplyBehavior`
+/// `WhichUnit`; plan `2026-12-08-control-spells` D-2).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum EffectUnit {
+    /// The context's target unit (the engine default).
+    #[default]
+    Target,
+    /// The context's caster (`WhichUnit Caster`), such as the Phoenix's own weapon and energy
+    /// statuses while it channels Graviton Beam.
+    Caster,
 }
 
 /// How a missile is presented; the simulation treats both alike.
@@ -216,6 +238,12 @@ pub struct PersistentDef {
     /// Number of periodic pulses, `0..=1024`.
     #[serde(default)]
     pub count: u16,
+    /// Whether the persistent is the channel of the ability that created it (5.0.14 `Flags
+    /// Channeled`; plan `2026-12-08-control-spells` D-2): the caster's channel lasts until this
+    /// persistent's last pulse, and ending the channel removes it. Allowed only in the tree of
+    /// an ability with a `channel`, at most one per tree.
+    #[serde(default)]
+    pub channelled: bool,
     /// Unit validator checked before the node runs.
     #[serde(default)]
     pub require: Option<TargetFilter>,
@@ -240,6 +268,11 @@ pub struct LaunchMissileDef {
     /// EffectData:102). A missile aimed at a point is aimed at no unit and shows nothing.
     #[serde(default)]
     pub visibility: AttackVisibility,
+    /// Whether the missile belongs to the channel of the ability that launched it (5.0.14 `Flags
+    /// Channeled`; plan `2026-12-08-control-spells` D-2): ending the channel removes it in
+    /// flight. Allowed only in the tree of an ability with a `channel`.
+    #[serde(default)]
+    pub channelled: bool,
     /// Unit validator checked before the node runs.
     #[serde(default)]
     pub require: Option<TargetFilter>,
@@ -273,6 +306,10 @@ pub struct DamageDef {
 pub struct StatusRefDef {
     /// The status key.
     pub status: String,
+    /// The unit it acts on: the context's target (default) or its caster (plan
+    /// `2026-12-08-control-spells` D-2).
+    #[serde(default)]
+    pub unit: EffectUnit,
     /// Unit validator checked before the node runs.
     #[serde(default)]
     pub require: Option<TargetFilter>,
@@ -317,6 +354,11 @@ pub struct CancelOrdersDef {
     /// Whether a burrowed mode is left at once, with no channel (`InstantUnburrow`).
     #[serde(default)]
     pub force_unburrow: bool,
+    /// Whether the target's own spell channel ends too (`ChannelEnd::Stopped`), as 5.0.14's
+    /// `IssueOrder stop` does; `false` (the default) keeps it, as `CEffectCancelOrder` without
+    /// its `Uninterruptible` flag does (plan `2026-12-08-control-spells` D-2, V-2).
+    #[serde(default)]
+    pub stop_channel: bool,
     /// Unit validator checked before the node runs.
     #[serde(default)]
     pub require: Option<TargetFilter>,
@@ -472,6 +514,12 @@ pub struct StatusSpec {
     /// `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-4).
     #[serde(default)]
     pub suppress_attack: bool,
+    /// Whether the status belongs to the channel of the ability whose walk applied it (5.0.14
+    /// `BuffFlags Channeled` / `Channeling`; plan `2026-12-08-control-spells` D-1 rule 2):
+    /// ending that caster's channel removes it from every unit. Applied outside a channel, it
+    /// runs its duration as any status does.
+    #[serde(default)]
+    pub channelled: bool,
     /// Presentation flags the status raises.
     #[serde(default)]
     pub presentation: Vec<StatusKind>,

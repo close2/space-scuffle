@@ -205,6 +205,10 @@ pub enum GameCommandError {
     /// An autocast switch changed nothing (plan `2026-12-07-autocast-toggle` D-6).
     #[error(transparent)]
     Autocast(#[from] crate::world::autocast::AutocastRejection),
+    /// A Cancel reached no unit that channels a cancelable ability (plan
+    /// `2026-12-08-control-spells` D-3).
+    #[error("no selected unit channels a cancelable ability")]
+    NoCancelableChannel,
     /// A mode switch, or a cast naming a mode toggle, changed nothing (plan
     /// `2026-12-08-liberator-defender-viking-landing` D-1).
     #[error(transparent)]
@@ -514,6 +518,7 @@ impl SimWorld {
             UnitOrder::SetAutocast { ability, on } => {
                 self.admit_autocast_command(player, recipients, ability, on)
             }
+            UnitOrder::CancelChannel => self.admit_cancel_channel(player, recipients),
             _ => Err(GameCommandError::UnsupportedOrder),
         }
     }
