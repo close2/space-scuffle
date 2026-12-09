@@ -222,6 +222,12 @@ tick at every seed of record. Then, at schema 81, the goldens (`golden_replay.ro
 are green on native debug and release and `wasm32-wasip1` (wasmtime) debug and release, and the simulation crates
 check for `wasm32-unknown-unknown`.
 
+**Renumbered at the merge with `main` `d24eefad`** (the transport plan's Amendment 1, schema 81, `UnitOrder` tag 30):
+this change becomes schema **82**. The probe repeated on the merged tree (the exclusions unhashed, at schema 81)
+reproduces `main`'s goldens, Horizon pins and sandbox constant (release; `probe81-release.log`); then the goldens
+and the same 15 pins were re-recorded once at 82 for the schema only (`schema82-*.log`), and the goldens are green on
+native and `wasm32-wasip1`, debug and release (`golden82-4.log`).
+
 ### 6.3 Properties
 
 | Property | Test | Result |
@@ -236,7 +242,7 @@ check for `wasm32-unknown-unknown`.
 | A-8 | `catalog_reference_values_tests::the_building_attack_switch_follows_starcraft`; `autocasts_follow_starcraft` gains the Baneling row | green |
 | A-9 | `swarm_morph_tests::a_morphed_baneling_starts_off` | green |
 | A-10 | `runtime_catalog_tests::an_edited_building_attack_default_acquires_structures` | green |
-| A-11 | `checksum::encoding` tests `the_acquisition_switch_encodes_its_key_tag`, `a_weapon_hashes_its_acquisition_exclusions`, `the_schema_is_81` | green |
+| A-11 | `checksum::encoding` tests `the_acquisition_switch_encodes_its_key_tag`, `a_weapon_hashes_its_acquisition_exclusions`, `the_schema_is_81` (`the_schema_is_82` after the merge) | green |
 | A-12, SA-6 | A-1 to A-6 under movement order rotations 0, 1 and 7 | green: one checksum each |
 | A-13 | §6.2 | identical |
 | C-A1, C-A4 | `battle_hud::card::tests::ca1_a_toggle_names_its_action` | green |
@@ -244,3 +250,30 @@ check for `wasm32-unknown-unknown`.
 | C-A3 | `…::ca3_a_warm_card_with_a_toggle_allocates_no_new_text` | green |
 
 A mutation check (not committed): with `SimWorld::acquire_lifted` forced to `true`, A-1, A-2, A-5 and A-6 fail.
+
+### 6.4 Throughput (SA-4)
+
+Callgrind on scratch copies of the release benchmark (`benches/throughput.rs`, its only edit reading the table from a
+file, `cg/patch_bench.py`), built in release on the base `0b3b6c2c` and on the branch, each reading its own tree's
+assets. Every row of `throughput_scenarios.ron` ran alone (one-row tables `cg/rowNN-t{0,100}.ron`, repeats 1, warm
+ticks as authored): instructions at 100 measured ticks less those at 0, over 100. Run under the gate lock in the
+orchestrator's session (`cg/results.txt`).
+
+| Row | base Ir/tick | branch Ir/tick | Δ |
+|---|---:|---:|---:|
+| `64x64, 0` | 2.116 M | 2.116 M | −0.001 % |
+| `64x64, 100` | 7.773 M | 7.782 M | +0.112 % |
+| `64x64, 400` | 36.397 M | 36.430 M | +0.092 % |
+| `128x128, 400` | 37.687 M | 37.722 M | +0.093 % |
+| `256x256, 0` | 33.577 M | 33.577 M | −0.000 % |
+| `showcase_canyon, 400` | 71.562 M | 71.592 M | +0.042 % |
+| `64x64, 400`, spells | 74.507 M | 74.521 M | +0.018 % |
+| `64x64, 200`, 12 hangar units | 30.930 M | 30.937 M | +0.022 % |
+| `64x64, 200`, 12 spawner units | 28.569 M | 28.574 M | +0.019 % |
+| `64x64, 100`, 12 razed structures | 28.615 M | 28.626 M | +0.038 % |
+| `64x64, 80`, air squads | 26.902 M | 26.911 M | +0.032 % |
+| `64x64, 400`, 6 creep sources | 107.516 M | 107.527 M | +0.010 % |
+| `64x64, 100`, 20 power sources, 30 users | 40.973 M | 40.984 M | +0.027 % |
+| `64x64, 0`, 4 larva spawners, 30 eggs | 4.719 M | 4.724 M | +0.103 % |
+
+Every row is within +0.112 % of base, far inside SA-4's 0.5 %. No stop rule fired: SA-1 to SA-6.

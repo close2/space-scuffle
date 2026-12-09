@@ -1240,7 +1240,7 @@ fn switched_on_it_acquires_structures() {
     );
 }
 
-/// A-5 (Q0199 default (a)): switched off while running at a structure under an automatic
+/// A-5 (Q0199 (a), answered): switched off while running at a structure under an automatic
 /// attack, the next acquisition drops the attack (an attack-move resumes) or engages the best
 /// unit candidate; an explicit attack in the same state continues and detonates.
 #[test]

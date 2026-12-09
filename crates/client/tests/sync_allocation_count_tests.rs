@@ -840,7 +840,7 @@ fn stage_mixed_group(
         "a presentable ground soldier",
     )?;
     let carrier = find(
-        &|a| a.capabilities.transport.is_some(),
+        &|a| a.capabilities.transport.is_some() && a.mover_type == sim_types::MoverType::Air,
         "a presentable transport",
     )?;
     let flyer = find(

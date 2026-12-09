@@ -67,6 +67,12 @@ pub struct ArchetypeCommands {
     pub casts: Vec<CastCommand>,
     /// Whether it can transport other units.
     pub carrier: bool,
+    /// Whether its card's unload is the targeted Unload All At (`TransportSpec::targeted_unload`)
+    /// rather than an untargeted Unload All (plan `2026-12-07-transport-unload-cadence`
+    /// Amendment 1, D-A11).
+    pub targeted_unload: bool,
+    /// Whether it has Load All (`TransportSpec::load_all_radius`; D-A6, D-A11).
+    pub load_all: bool,
     /// Whether it is a structure.
     pub structure: bool,
     /// Whether it has a shield to show.
@@ -347,6 +353,16 @@ fn commands_of(
         modes: Vec::new(),
         casts: Vec::new(),
         carrier: archetype.capabilities.transport.is_some(),
+        targeted_unload: archetype
+            .capabilities
+            .transport
+            .as_ref()
+            .is_some_and(|spec| spec.targeted_unload),
+        load_all: archetype
+            .capabilities
+            .transport
+            .as_ref()
+            .is_some_and(|spec| spec.load_all_radius.is_some()),
         structure: is_structure(archetype),
         shielded: archetype.max_shields > SimScalar::ZERO,
         // Structures in a production list are raised by builders, not trained.

@@ -5569,7 +5569,8 @@ fn an_edited_unload_period_changes_the_cadence() -> TestResult {
     let period = shipped
         .units
         .archetypes()
-        .find_map(|arch| arch.capabilities.transport)
+        .filter(|arch| arch.mover_type == sim_types::MoverType::Air)
+        .find_map(|arch| arch.capabilities.transport.clone())
         .ok_or("a shipped carrier")?
         .unload_period_ticks;
     assert_ne!(period, 5, "the edit differs from the shipped period");
@@ -5583,6 +5584,90 @@ fn an_edited_unload_period_changes_the_cadence() -> TestResult {
     let p = u32::from(period);
     assert_eq!(unload_steps(shipped)?, [0, p, 2 * p]);
     assert_eq!(unload_steps(edited)?, [0, 5, 10]);
+    Ok(())
+}
+
+/// The outcome of a `Load` of four of the owner's workers into a fresh command hall, in a world
+/// of `catalogs`: the hall and the workers found by capability (the carrier with a passenger
+/// list, and its first listed type).
+fn load_four_into_a_hall(
+    catalogs: RuntimeCatalogs,
+) -> Result<
+    Result<sim_core::economy::GameCommandReceipt, sim_core::economy::GameCommandError>,
+    Box<dyn std::error::Error>,
+> {
+    let map = GameMap::new(40, 40, MapCell::default_ground(CliffLevel(0)))?;
+    let mut world = SimWorld::with_catalogs(map, 9, catalogs.units, catalogs.upgrades)?;
+    let (hall_type, worker_type) = world
+        .catalog
+        .archetypes()
+        .find_map(|arch| {
+            let spec = arch.capabilities.transport.as_ref()?;
+            Some((arch.unit_type_id, *spec.passenger_types.first()?))
+        })
+        .ok_or("a carrier with a passenger list")?;
+    let hall = world.spawn_structure(hall_type, PlayerId(0), 10, 10)?;
+    let workers = (0..4)
+        .map(|index| {
+            world.spawn_unit(
+                worker_type,
+                PlayerId(0),
+                SimVec2::new(
+                    SimScalar::from_num(10.5 + f64::from(index)),
+                    SimScalar::from_num(7.5),
+                ),
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    world.step(&sim_types::TickBundle {
+        tick: sim_types::Tick(world.current_tick),
+        commands: vec![sim_types::PlayerCommand {
+            player_id: PlayerId(0),
+            entities: workers,
+            order: sim_types::UnitOrder::Load { carrier: hall },
+            queue: false,
+        }],
+        state_checksum: None,
+    });
+    let outcome = world
+        .game_command_outcomes()
+        .first()
+        .ok_or("an outcome")?
+        .result
+        .clone();
+    Ok(outcome)
+}
+
+/// Plan `2026-12-07-transport-unload-cadence` Amendment 1, P-A19 (charter §3.3, C6): the command
+/// hall's capacity is read from `structures.ron` at run time. An edited `max_cargo_count` of 3 on
+/// the first structure carrier loads in the same binary and refuses a fourth worker.
+#[test]
+fn an_edited_command_center_capacity_applies() -> TestResult {
+    let bundle = Bundle::new("hall-capacity")?;
+    let shipped = bundle.load()?;
+    let path = bundle.directory.join(FILES[1]);
+    let text = std::fs::read_to_string(&path)?;
+    let marker = "max_cargo_count: 5,";
+    assert!(text.contains(marker), "the shipped hall authors its count");
+    std::fs::write(&path, text.replacen(marker, "max_cargo_count: 3,", 1))?;
+    let edited = bundle.load()?;
+    bundle.finish()?;
+    assert_eq!(
+        load_four_into_a_hall(shipped)?,
+        Ok(sim_core::economy::GameCommandReceipt::Accepted { recipients: 4 })
+    );
+    let refused = load_four_into_a_hall(edited)?;
+    assert!(
+        matches!(
+            refused,
+            Err(sim_core::economy::GameCommandError::CarrierFull {
+                free: 3,
+                needed: 4,
+                ..
+            })
+        ),
+        "a fourth worker is refused: {refused:?}"
+    );
     Ok(())
 }
 

@@ -35,3 +35,9 @@ Options:
 
 ## Answer
 
+(a) Land `D-H11′` and restate the battle-26 floor (0.3344, 28.39) and battle-33 time-outs with traces — agreed. Removing ~2,000 non-melee target switches is a genuine 5.0.14 fix allowed to restate affected battle guards under Q0190 (a).
+
+
+## Resolution (orchestrator, 2026-12-09)
+
+Acted on: rule `D-H11′` is re-landed from its commits on `main`'s history (hz-wp80: the flag `3b6162fc`, schema `30395cdf`, the rule `0fc1224e`, golden `ba7f0657`). Guard 1's battle-26 floor is restated to 0.3344 / 28.39, and battle 33's three predicted clock ends are restated, each with its trace, under Q0190 (a). XD, C-0 and the bench run before the merge. It takes the next free checksum schema at its merge, after the transport, Baneling-switch and Liberator/Viking builds now in the merge queue. A Horizon plan note (§34 item 5) records the restatement.

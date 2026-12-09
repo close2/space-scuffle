@@ -48,7 +48,7 @@
 //!    excludes from acquisition (`WeaponSpec::acquire_excludes`, 5.0.14 `AcquireFilters`) while
 //!    no exclusion is lifted for the unit ([`SimWorld::acquire_lifted`]); an automatic attack on
 //!    such a target is dropped at the next acquisition. A player's attack order is never touched
-//!    (plan `2026-12-07-autocast-toggle` Amendment 1, D-A4; Q0199 default (a)).
+//!    (plan `2026-12-07-autocast-toggle` Amendment 1, D-A4; Q0199 (a), answered).
 
 use crate::catalog::{AcquireLevel, AcquireTieBreak, UnitArchetype, WeaponSpec};
 use crate::combat::{fires_without_attack_order, weapon_aim, TargetPriorityKey};
@@ -1088,8 +1088,8 @@ impl SimWorld {
     /// reach): a holding or tracking unit releases a target it cannot reach; an automatic attack
     /// ends when its unit is immobile and cannot reach the target, or when the target is lost
     /// to fog (plan `2026-11-24-weapon-validation` D-5), or when its weapon may no longer acquire
-    /// the target (`excluded`; plan `2026-12-07-autocast-toggle` Amendment 1, D-A4, Q0199 default
-    /// (a)): the order below it resumes, and an idle unit stays idle. A target merely out of
+    /// the target (`excluded`; plan `2026-12-07-autocast-toggle` Amendment 1, D-A4, Q0199 (a),
+    /// answered): the order below it resumes, and an idle unit stays idle. A target merely out of
     /// reach and seen is still chased.
     fn without_candidate(
         &self,

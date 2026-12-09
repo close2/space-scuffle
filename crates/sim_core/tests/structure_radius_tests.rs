@@ -833,6 +833,11 @@ fn boards_at_once(radius: f64, distance: impl Fn(SimScalar) -> SimScalar) -> boo
         load_range: SimScalar::ONE,
         max_unload_range: SimScalar::from_num(3),
         unload_period_ticks: 18,
+        cargo_death: true,
+        smart_load: true,
+        load_all_radius: None,
+        passenger_types: std::sync::Arc::from([]),
+        targeted_unload: true,
     });
     let carrier = world
         .spawn_structure(kind, PlayerId(0), CELL, CELL)
