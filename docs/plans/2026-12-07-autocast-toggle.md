@@ -838,7 +838,7 @@ recorded under Q0002:
   the unit's weapons (its own, or its active siege weapon) excludes anything, which is every unit but the Baneling
   analogue; otherwise the switch bit (`UnitCatalog::autocast_index`, `Entity::autocast`). Each scan's `ScanScope`
   carries it as `lifted`. The kept-target test sits beside `licensed` in `decide_acquisition` as
-  `current_excluded` (computed once and also handed to `without_candidate`, whose new arm drops the automatic
+  `current_excluded` (from `automatic_target_excluded`, computed once and also handed to `without_candidate`, whose new arm drops the automatic
   attack) rather than inside `licensed`, which keeps its one-engagement meaning.
 - **Test placement.** A-9 is `swarm_morph_tests::a_morphed_baneling_starts_off`, not in `autocast_tests`: it plays the
   shipped morph and reuses that file's field (rows found by their analogue, the nest built). A-8's

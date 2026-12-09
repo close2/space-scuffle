@@ -934,6 +934,26 @@ impl SimWorld {
             })
     }
 
+    /// Whether `current`, the target of `entity`'s automatic engagement (`Acquired`, `Hold` or
+    /// `Track`), is one its weapon may not acquire (plan `2026-12-07-autocast-toggle`
+    /// Amendment 1, D-A4): such a target is never kept, and the attack is dropped when no
+    /// candidate replaces it. A player's attack order is never excluded (A1.2 rule 3). The
+    /// caller asks only while no exclusion is lifted ([`Self::acquire_lifted`]).
+    fn automatic_target_excluded(
+        &self,
+        engagement: Engagement,
+        entity: &Entity,
+        arch: &UnitArchetype,
+        current: Option<EntityId>,
+    ) -> bool {
+        matches!(
+            engagement,
+            Engagement::Acquired(_) | Engagement::Hold | Engagement::Track { .. }
+        ) && current
+            .and_then(|id| self.entities.get(&id))
+            .is_some_and(|target| self.acquire_excluded(entity, arch, target))
+    }
+
     /// Whether `entity`'s weapon can engage `target` from where it stands right now.
     fn reaches_from_here(&self, entity: &Entity, arch: &UnitArchetype, target: &Entity) -> bool {
         let Ok(target_arch) = self.catalog.get(target.unit_type_id) else {
@@ -980,17 +1000,8 @@ impl SimWorld {
             Engagement::Acquired(target) | Engagement::Explicit(target) => Some(target),
         };
         let lifted = self.acquire_lifted(entity, arch);
-        // An automatic engagement's target its weapon may no longer acquire (plan
-        // `2026-12-07-autocast-toggle` Amendment 1, D-A4): never kept, and dropped when no
-        // candidate replaces it. A player's attack order is never excluded (A1.2 rule 3).
-        let current_excluded = !lifted
-            && matches!(
-                engagement,
-                Engagement::Acquired(_) | Engagement::Hold | Engagement::Track { .. }
-            )
-            && current
-                .and_then(|id| self.entities.get(&id))
-                .is_some_and(|target| self.acquire_excluded(entity, arch, target));
+        let current_excluded =
+            !lifted && self.automatic_target_excluded(engagement, entity, arch, current);
         let reachable_current = current
             .and_then(|id| self.entities.get(&id))
             .filter(|target| {
