@@ -690,8 +690,12 @@
 // `UnitOrder` tag 30 (`LoadAll`) are hashed and the schema number is hashed. Behaviour: none. The trace-identity probe
 // (the amendment's whole simulation with the new state unencoded, at schema 80) reproduces the previous list at every
 // checkpoint, on native release.
+// Re-recorded for checksum schema 82 (plan `2026-12-07-autocast-toggle` Amendment 1, §A1.5, 81 -> 82): each weapon's
+// acquisition exclusions (a `u16`, after `target_flags`) and the `AutocastKey` tag 2 (`AcquireExcluded`) are hashed and
+// the schema number is hashed. Behaviour: none. The trace-identity probe (the exclusions unencoded, at schema 81)
+// reproduces the previous list at every checkpoint, on native release.
 (
-    checksum_schema: 81,
+    checksum_schema: 82,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -717,25 +721,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
 checksums: [
-        0x7d01ef8fd90fca85,
-        0x7b575b9e9ea55ec3,
-        0x13534eebe04b81f9,
-        0x7b67df436335d098,
-        0xc00ee23eae78f00c,
-        0x76d10c194e1b6762,
-        0x35b3230004a7786d,
-        0x9cfef552902f44b0,
-        0x3928e0a1004955f6,
-        0x3fbcaf95a04ad11a,
-        0xb5f4caf127ba4e96,
-        0xeda4c5877ad27b9c,
-        0x45c7d8000d4249bf,
-        0xf1154f2a5d284e09,
-        0x3256fdb86f7867ad,
-        0x0c21557e90736fd9,
-        0x910ea59fb55e4e72,
-        0x49e950f6c537d8c1,
-        0x129fef79ea620fb9,
-        0xec89491ebe948b4a,
+        0x26a852e18a4bb8f5,
+        0x6738030bc6759962,
+        0x3d1203d90abe8552,
+        0x349567f6e3a30315,
+        0x6a7f0868af04d9f6,
+        0xbb1372e7d4a8668c,
+        0xc0bb207be71e5b15,
+        0x628ae4b79ef71088,
+        0x5b2125437bd0e9ec,
+        0x0975e32d0bdb1919,
+        0x8562bd1702c91a2c,
+        0xd02fc347322fd411,
+        0xbd1632f64ffd442f,
+        0x471817247364cc0f,
+        0x6dd5d304a422a5ae,
+        0xc1512fca266ad3f1,
+        0x896d4f317ba1c97a,
+        0xa2b6c1ad6bf4178e,
+        0x1975d69618ef419e,
+        0x7f6fd92471ab82f8,
     ],
 )

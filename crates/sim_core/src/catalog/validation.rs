@@ -1379,6 +1379,20 @@ impl WeaponSpecDef {
                 "a weapon that removes its attacker when it fires fires only at its order's target",
             ));
         }
+        self.validate_acquire_excludes(definition, prefix)
+    }
+
+    /// Checks the acquisition exclusions (plan `2026-12-07-autocast-toggle` A1, D-A1): every
+    /// authored bit is one `target_flags` also authors, since excluding from acquisition what
+    /// the weapon cannot strike at all is meaningless (and an unknown bit is refused with it).
+    fn validate_acquire_excludes(&self, definition: &str, prefix: &str) -> SimResult<()> {
+        if self.acquire_excludes.bits() & !self.target_flags.bits() != 0 {
+            return Err(invalid(
+                definition,
+                &format!("{prefix}.acquire_excludes"),
+                "must be a subset of target_flags: a weapon never acquires what it cannot strike",
+            ));
+        }
         Ok(())
     }
 
@@ -5603,6 +5617,55 @@ mod fire_rule_tests {
             }
         }
         assert!(checked > 0, "premise: the catalog has weapons");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod acquire_exclusion_tests {
+    //! A-7 of plan `2026-12-07-autocast-toggle` Amendment 1 (D-A1): a weapon's acquisition
+    //! exclusions are a subset of what it may strike; a subset loads, anything else is refused
+    //! with the field named.
+    use super::strike_delay_tests::refused_field;
+    use crate::catalog::{AttributeFlagsDef, WeaponSpecDef};
+    use sim_types::AttributeFlags;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn exclusions_must_be_a_subset_of_the_target_flags() -> TestResult {
+        let strikes_structures = |weapon: &WeaponSpecDef| {
+            weapon.target_flags.bits() & AttributeFlags::STRUCTURE.bits() != 0
+        };
+        let field = refused_field(strikes_structures, |weapon| {
+            weapon.acquire_excludes = AttributeFlagsDef::Bits {
+                bits: AttributeFlags::STRUCTURE.bits(),
+            };
+        })?;
+        assert_eq!(field, "accepted", "a subset of target_flags loads");
+        let field = refused_field(strikes_structures, |weapon| {
+            weapon.acquire_excludes = AttributeFlagsDef::Bits {
+                bits: weapon.target_flags.bits(),
+            };
+        })?;
+        assert_eq!(field, "accepted", "target_flags itself is a subset");
+        let field = refused_field(strikes_structures, |weapon| {
+            let outside = !weapon.target_flags.bits() & AttributeFlags::all().bits();
+            // An attribute the weapon cannot strike, or, if it strikes every one, a bit no
+            // attribute has.
+            let bits = if outside == 0 { 1 << 15 } else { outside };
+            weapon.acquire_excludes = AttributeFlagsDef::Bits { bits };
+        })?;
+        assert!(field.ends_with(".acquire_excludes"), "{field}");
+        let field = refused_field(strikes_structures, |weapon| {
+            weapon.target_flags = AttributeFlagsDef::Bits {
+                bits: AttributeFlags::LIGHT.bits(),
+            };
+            weapon.acquire_excludes = AttributeFlagsDef::Bits {
+                bits: AttributeFlags::STRUCTURE.bits(),
+            };
+        })?;
+        assert!(field.ends_with(".acquire_excludes"), "{field}");
         Ok(())
     }
 }

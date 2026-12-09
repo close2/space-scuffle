@@ -45,6 +45,25 @@ pub struct AutocastSpec {
     pub name: String,
     /// Whether the switch is on when the unit is created (5.0.14 `Flags AutoCastOn`).
     pub on_at_creation: bool,
+    /// The look of a toggle: `Some` for an ability the player switches with a left click on a
+    /// button that names the action (5.0.14 `CAbilBehavior` with `Flags Toggle` and `On`/`Off`
+    /// command buttons), `None` for a right click on an `AutoCast` button (plan
+    /// `2026-12-07-autocast-toggle` A1, D-A3). Presentation data only: the simulation reads the
+    /// source and the bit, never this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toggle: Option<ToggleNames>,
+}
+
+/// The two captions of a toggle's button (plan `2026-12-07-autocast-toggle` A1, D-A3): the
+/// action shown while the switch is off and the one shown while it is on. Neither is empty
+/// (catalog validation).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToggleNames {
+    /// The caption that switches the ability on (5.0.14 the `On` command's button name).
+    pub enable: String,
+    /// The caption that switches the ability off (5.0.14 the `Off` command's button name).
+    pub disable: String,
 }
 
 /// The capability an autocast gates, as authored (RON). Resolved by the catalog into an
@@ -57,17 +76,24 @@ pub enum AutocastSource {
     /// The archetype's queued morph into the archetype with this slug (5.0.14
     /// `UpgradeToWarpGate`): the morph an idle structure starts by itself.
     Morph(String),
+    /// The acquisition exclusions of the archetype's weapons (`WeaponSpec::acquire_excludes`;
+    /// 5.0.14 `VolatileBurstBuilding`, a `CAbilBehavior` toggle): while the switch is on, the
+    /// unit's weapons also acquire by themselves the targets their exclusions name (plan
+    /// `2026-12-07-autocast-toggle` A1, D-A2).
+    AcquireExcluded,
 }
 
 impl AutocastSource {
-    /// Whether `self` and `other` gate the same capability: both the attack dash, or morphs into
+    /// Whether `self` and `other` gate the same capability: both the attack dash, both the
+    /// acquisition exclusions, or morphs into
     /// the same slug under the catalog's lookup semantics (ASCII case ignored). On a loaded
     /// catalog this is exactly "they resolve to the same [`AutocastKey`]", so an archetype switch
     /// can compare two archetypes' lists without the catalog.
     #[must_use]
     pub fn same_capability(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::AttackDash, Self::AttackDash) => true,
+            (Self::AttackDash, Self::AttackDash)
+            | (Self::AcquireExcluded, Self::AcquireExcluded) => true,
             (Self::Morph(left), Self::Morph(right)) => left.eq_ignore_ascii_case(right),
             _ => false,
         }
@@ -91,6 +117,8 @@ pub enum AutocastKey {
         /// The morph's target archetype.
         into: UnitTypeId,
     },
+    /// The lifted acquisition exclusions ([`AutocastSource::AcquireExcluded`]).
+    AcquireExcluded,
 }
 
 /// One unit's autocast switches: bit `i` is its archetype's `i`-th autocast, on when set (plan
@@ -197,6 +225,7 @@ mod tests {
             source,
             name: "Name".to_owned(),
             on_at_creation,
+            toggle: None,
         }
     }
 
@@ -281,6 +310,10 @@ mod tests {
         assert!(morph("Gate").same_capability(&morph("gate")));
         assert!(!morph("gate").same_capability(&morph("other")));
         assert!(!morph("gate").same_capability(&AutocastSource::AttackDash));
+        assert!(AutocastSource::AcquireExcluded.same_capability(&AutocastSource::AcquireExcluded));
+        assert!(!AutocastSource::AcquireExcluded.same_capability(&AutocastSource::AttackDash));
+        assert!(!AutocastSource::AcquireExcluded.same_capability(&morph("gate")));
+        assert!(!AutocastSource::AcquireExcluded.is_morph_into("gate"));
         assert!(morph("Gate").is_morph_into("GATE"));
         assert!(!AutocastSource::AttackDash.is_morph_into("gate"));
     }
@@ -297,7 +330,25 @@ mod tests {
                 source: morph("phase"),
                 name: "Transform".to_owned(),
                 on_at_creation: true,
+                toggle: None,
             }
+        );
+        // Plan A1, D-A2, D-A3: the toggle's authored form, with its two captions.
+        let toggle: AutocastSpec = ron::from_str(
+            "(source: AcquireExcluded, name: \"B\", on_at_creation: false, \
+             toggle: Some((enable: \"On\", disable: \"Off\")))",
+        )?;
+        assert_eq!(toggle.source, AutocastSource::AcquireExcluded);
+        assert_eq!(
+            toggle.toggle,
+            Some(ToggleNames {
+                enable: "On".to_owned(),
+                disable: "Off".to_owned(),
+            })
+        );
+        assert_eq!(
+            ron::from_str::<AutocastSpec>(&ron::to_string(&toggle)?)?,
+            toggle
         );
         assert!(ron::from_str::<AutocastSpec>(
             "(source: AttackDash, name: \"C\", on_at_creation: true, extra: 1)"

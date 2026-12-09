@@ -114,7 +114,10 @@ fn solver_is_unaffected_by_wp23() {
 /// place and the schema number are hashed; behaviour unchanged (the trace-identity probe at
 /// schema 80, the amendment's whole simulation with that state unencoded, reproduces the
 /// previous value).
-const SOLVER_GAP_A_CHECKSUM: u64 = 3_590_507_868_941_009_348;
+/// Re-pinned for checksum schema 82 (plan `2026-12-07-autocast-toggle` Amendment 1, §A1.5,
+/// 81 -> 82): each weapon's acquisition exclusions and the schema number are hashed; behaviour
+/// unchanged (the trace-identity probe at schema 81 reproduces the previous value).
+const SOLVER_GAP_A_CHECKSUM: u64 = 17_950_521_980_114_291_430;
 /// `Solver`'s world checksum after `gap` XD 7,065,557, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -137,7 +140,10 @@ const SOLVER_GAP_A_CHECKSUM: u64 = 3_590_507_868_941_009_348;
 /// place and the schema number are hashed; behaviour unchanged (the trace-identity probe at
 /// schema 80, the amendment's whole simulation with that state unencoded, reproduces the
 /// previous value).
-const SOLVER_GAP_B_CHECKSUM: u64 = 16_037_840_881_427_373_716;
+/// Re-pinned for checksum schema 82 (plan `2026-12-07-autocast-toggle` Amendment 1, §A1.5,
+/// 81 -> 82): each weapon's acquisition exclusions and the schema number are hashed; behaviour
+/// unchanged (the trace-identity probe at schema 81 reproduces the previous value).
+const SOLVER_GAP_B_CHECKSUM: u64 = 16_373_229_006_752_787_497;
 /// `Solver`'s world checksum after `gap` development seed 759, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -160,7 +166,10 @@ const SOLVER_GAP_B_CHECKSUM: u64 = 16_037_840_881_427_373_716;
 /// place and the schema number are hashed; behaviour unchanged (the trace-identity probe at
 /// schema 80, the amendment's whole simulation with that state unencoded, reproduces the
 /// previous value).
-const SOLVER_GAP_DEV_CHECKSUM: u64 = 2_091_498_138_289_243_766;
+/// Re-pinned for checksum schema 82 (plan `2026-12-07-autocast-toggle` Amendment 1, §A1.5,
+/// 81 -> 82): each weapon's acquisition exclusions and the schema number are hashed; behaviour
+/// unchanged (the trace-identity probe at schema 81 reproduces the previous value).
+const SOLVER_GAP_DEV_CHECKSUM: u64 = 4_409_703_569_977_543_183;
 /// `Solver`'s world checksum after `cross` development seed 1, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -183,7 +192,10 @@ const SOLVER_GAP_DEV_CHECKSUM: u64 = 2_091_498_138_289_243_766;
 /// place and the schema number are hashed; behaviour unchanged (the trace-identity probe at
 /// schema 80, the amendment's whole simulation with that state unencoded, reproduces the
 /// previous value).
-const SOLVER_CROSS_CHECKSUM: u64 = 7_922_229_200_964_977_305;
+/// Re-pinned for checksum schema 82 (plan `2026-12-07-autocast-toggle` Amendment 1, §A1.5,
+/// 81 -> 82): each weapon's acquisition exclusions and the schema number are hashed; behaviour
+/// unchanged (the trace-identity probe at schema 81 reproduces the previous value).
+const SOLVER_CROSS_CHECKSUM: u64 = 5_549_507_597_813_760_144;
 /// `Solver`'s world checksum after `enemy-press` development seed 311, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -212,4 +224,7 @@ const SOLVER_CROSS_CHECKSUM: u64 = 7_922_229_200_964_977_305;
 /// place and the schema number are hashed; behaviour unchanged (the trace-identity probe at
 /// schema 80, the amendment's whole simulation with that state unencoded, reproduces the
 /// previous value).
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 1_738_834_435_190_144_254;
+/// Re-pinned for checksum schema 82 (plan `2026-12-07-autocast-toggle` Amendment 1, §A1.5,
+/// 81 -> 82): each weapon's acquisition exclusions and the schema number are hashed; behaviour
+/// unchanged (the trace-identity probe at schema 81 reproduces the previous value).
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 4_070_776_214_178_621_467;
