@@ -193,7 +193,7 @@ impl UnitCatalog {
             let fail = |reason| -> SimCoreError {
                 invalid(&archetype.slug, "capabilities.hangar.member", reason)
             };
-            if archetype.mover_type != MoverType::Air {
+            if archetype.default_locomotion().mover_type != MoverType::Air {
                 return Err(invalid(
                     &archetype.slug,
                     "mover_type",
@@ -215,7 +215,10 @@ impl UnitCatalog {
                     !matches!(member.shape, ShapeKind::BuildingDome { .. }),
                     "the member is a unit, not a structure",
                 ),
-                (member.max_speed > SimScalar::ZERO, "the member moves"),
+                (
+                    member.default_locomotion().max_speed > SimScalar::ZERO,
+                    "the member moves",
+                ),
                 (
                     member.capabilities.hangar.is_none(),
                     "the member has no hangar of its own",
@@ -443,12 +446,12 @@ mod tests {
         let mut air: Vec<_> = catalogs
             .units
             .archetypes()
-            .filter(|a| a.mover_type == MoverType::Air && a.weapon.is_some())
+            .filter(|a| a.default_locomotion.mover_type == MoverType::Air && a.weapon.is_some())
             // A mode that keeps the default stance (a transient cloak, plan
             // `2026-11-05-sc2-deviation-fixes` Amendment 31) changes nothing a hangar reads.
             .filter(|a| {
                 a.capabilities.modes.iter().all(|mode| {
-                    mode.mover_type_override.is_none()
+                    mode.locomotion.is_none()
                         && !mode.is_immobile
                         && mode.ground_weapon_override.is_none()
                         && mode.air_weapon_override.is_none()
@@ -495,7 +498,7 @@ mod tests {
             |a| a.supply_cost = Supply::whole(2),
             |a| a.selectable = true,
             |a| a.order_targetable = true,
-            |a| a.max_speed = sim_types::SimScalar::ZERO,
+            |a| a.default_locomotion.max_speed = sim_types::SimScalar::ZERO,
             |a| {
                 a.capabilities.transport = Some(member_transport());
             },
@@ -526,7 +529,7 @@ mod tests {
             "capabilities.hangar.member"
         );
         units.get_mut(trainer)?.trains_units.pop();
-        units.get_mut(host)?.mover_type = MoverType::Ground;
+        units.get_mut(host)?.default_locomotion.mover_type = MoverType::Ground;
         assert_eq!(field(units.validate_hangar_members()), "mover_type");
         Ok(())
     }

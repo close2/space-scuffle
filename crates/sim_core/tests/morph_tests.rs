@@ -73,8 +73,8 @@ struct Field {
 /// ground, selectable, and free of the capabilities a morph refuses or that act by themselves.
 fn plain_ground_unit(arch: &sim_core::UnitArchetype) -> bool {
     !matches!(arch.shape, ShapeKind::BuildingDome { .. })
-        && arch.mover_type == MoverType::Ground
-        && arch.max_speed > SimScalar::ZERO
+        && arch.default_locomotion.mover_type == MoverType::Ground
+        && arch.default_locomotion.max_speed > SimScalar::ZERO
         && arch.ground_weapon.is_some()
         && arch.selectable
         && arch.order_targetable

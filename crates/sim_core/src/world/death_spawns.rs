@@ -205,7 +205,10 @@ mod tests {
         let mut ground: Vec<_> = world
             .catalog
             .archetypes()
-            .filter(|a| a.mover_type == MoverType::Ground && a.max_speed > SimScalar::ZERO)
+            .filter(|a| {
+                a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
+            })
             .map(|a| a.unit_type_id)
             .collect();
         ground.sort();

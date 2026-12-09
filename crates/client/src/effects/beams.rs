@@ -726,6 +726,7 @@ mod tests {
             construction_hp_ratio: None,
             barrier_ratio: 1.0,
             housed: false,
+            mode_zone: None,
         }
     }
 

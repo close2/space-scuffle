@@ -105,7 +105,7 @@ fn scout_type(world: &SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
         .catalog
         .archetypes()
         .find(|arch| {
-            arch.mover_type == MoverType::Ground
+            arch.default_locomotion.mover_type == MoverType::Ground
                 && !matches!(arch.shape, ShapeKind::BuildingDome { .. })
                 && arch.sight_radius > SimScalar::from_i32(5)
         })

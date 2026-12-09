@@ -143,7 +143,7 @@ fn install_caster(harness: &mut Harness) -> (UnitTypeId, u8, u8) {
         .archetypes()
         .find(|archetype| {
             !matches!(archetype.shape, ShapeKind::BuildingDome { .. })
-                && archetype.max_speed > SimScalar::ZERO
+                && archetype.default_locomotion.max_speed > SimScalar::ZERO
                 && archetype.abilities.len() <= 2
                 && !archetype.capabilities.can_construct
                 && presentable(harness, archetype.unit_type_id)

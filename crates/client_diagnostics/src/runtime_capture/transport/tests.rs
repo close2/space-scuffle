@@ -143,7 +143,11 @@ fn rejected_real_transaction_and_missing_selector_cannot_create_capture_evidence
 fn selected_zero_speed_or_missing_definition_fails_without_ordinal_replacement() -> TestResult {
     let (mut simulation, state, _) = fixture()?;
     let kind = simulation.entities[&state.passenger].unit_type_id;
-    simulation.catalog.get_mut(kind)?.max_speed = sim_types::SimScalar::ZERO;
+    simulation
+        .catalog
+        .get_mut(kind)?
+        .default_locomotion
+        .max_speed = sim_types::SimScalar::ZERO;
     let spec = TransportCaptureSpec {
         owner: 0,
         passenger_ordinal: 2,

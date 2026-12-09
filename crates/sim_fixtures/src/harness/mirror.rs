@@ -114,7 +114,7 @@ pub fn eligible(catalog: &UnitCatalog) -> Vec<UnitTypeId> {
     let mut ids: Vec<UnitTypeId> = catalog
         .archetypes()
         .filter(|a| {
-            a.mover_type == MoverType::Ground
+            a.default_locomotion().mover_type == MoverType::Ground
                 && !a.is_immobile_by_default()
                 && !matches!(a.shape, ShapeKind::BuildingDome { .. })
                 && a.harvester.is_none()
@@ -284,7 +284,9 @@ fn play(world: &mut SimWorld, sides: &[Vec<EntityId>; 2], seed: u64) -> MirrorRo
         .flatten()
         .filter_map(|id| {
             let entity = world.entities.get(id)?;
-            let speed = world.catalog.get(entity.unit_type_id).ok()?.max_speed;
+            let speed = entity
+                .locomotion(world.catalog.get(entity.unit_type_id).ok()?)
+                .max_speed;
             Some((*id, point(entity.position), None, to_f64(speed)))
         })
         .collect();

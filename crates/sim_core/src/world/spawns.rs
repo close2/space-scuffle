@@ -44,10 +44,10 @@ use rand::Rng;
 use sim_types::{CollisionClass, EntityId, SimAngle, SimScalar, SimVec2, TimedLifeSpec};
 
 /// Step between the rings of the placement search, world units (the effect engine's ring step).
-const RING_STEP: SimScalar = SimScalar::HALF;
+pub(crate) const RING_STEP: SimScalar = SimScalar::HALF;
 
 /// Directions searched on each ring, counter-clockwise from +x.
-const RING_DIRECTIONS: i32 = 8;
+pub(crate) const RING_DIRECTIONS: i32 = 8;
 
 /// Whether one batch of created units (one tick's impact spawns, or one tick's death spawns) has
 /// rebuilt the unit occupancy its placement reads (plan `2026-11-27-missile-throws-and-escorts`
@@ -66,7 +66,12 @@ pub(crate) struct SpawnOccupancy {
 /// Whether discs of radius `a_radius` at `a` and `b_radius` at `b` overlap; touching discs do
 /// not. Exact: the axis differences and the squares are taken in 128-bit integers of the raw
 /// Q32.32 values, as the production occupancy's test does.
-fn discs_overlap(a: SimVec2, a_radius: SimScalar, b: SimVec2, b_radius: SimScalar) -> bool {
+pub(crate) fn discs_overlap(
+    a: SimVec2,
+    a_radius: SimScalar,
+    b: SimVec2,
+    b_radius: SimScalar,
+) -> bool {
     let dx = (i128::from(a.x.raw()) - i128::from(b.x.raw())).unsigned_abs();
     let dy = (i128::from(a.y.raw()) - i128::from(b.y.raw())).unsigned_abs();
     let sum = (i128::from(a_radius.raw()) + i128::from(b_radius.raw())).unsigned_abs();
@@ -271,7 +276,10 @@ mod tests {
         let mut ground: Vec<_> = world
             .catalog
             .archetypes()
-            .filter(|a| a.mover_type == MoverType::Ground && a.max_speed > SimScalar::ZERO)
+            .filter(|a| {
+                a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
+            })
             .map(|a| a.unit_type_id)
             .collect();
         ground.sort();
@@ -398,8 +406,8 @@ mod tests {
             .catalog
             .archetypes()
             .filter(|a| {
-                a.mover_type == MoverType::Ground
-                    && a.max_speed > SimScalar::ZERO
+                a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
                     && a.collision_class.is_none()
                     && a.modes.is_empty()
                     && a.capabilities.modes.is_empty()
@@ -410,7 +418,9 @@ mod tests {
         let mut air: Vec<_> = world
             .catalog
             .archetypes()
-            .filter(|a| a.mover_type == MoverType::Air && a.collision_class.is_none())
+            .filter(|a| {
+                a.default_locomotion.mover_type == MoverType::Air && a.collision_class.is_none()
+            })
             .map(|a| a.unit_type_id)
             .collect();
         air.sort();

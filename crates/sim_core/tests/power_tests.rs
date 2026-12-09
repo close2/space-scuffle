@@ -487,7 +487,7 @@ fn plain_armed_unit(catalog: &UnitCatalog) -> Result<UnitTypeId, Box<dyn Error>>
         .archetypes()
         .find(|a| {
             !matches!(a.shape, ShapeKind::BuildingDome { .. })
-                && a.mover_type == MoverType::Ground
+                && a.default_locomotion.mover_type == MoverType::Ground
                 && a.ground_weapon.is_some()
                 && a.selectable
                 && a.capabilities.hangar.is_none()

@@ -55,7 +55,7 @@ fn world(
         .units
         .archetypes()
         .find(|a| {
-            a.mover_type == layer
+            a.default_locomotion.mover_type == layer
                 && !a.is_immobile_by_default()
                 && !matches!(a.shape, ShapeKind::BuildingDome { .. })
         })
@@ -504,7 +504,9 @@ fn g7_g9_replans_and_resumed_attack_moves_keep_the_lane() -> TestResult {
         let air_kind = catalogs
             .units
             .archetypes()
-            .find(|a| a.mover_type == MoverType::Air && !a.is_immobile_by_default())
+            .find(|a| {
+                a.default_locomotion.mover_type == MoverType::Air && !a.is_immobile_by_default()
+            })
             .ok_or("an air archetype")?
             .unit_type_id;
         (
@@ -595,7 +597,7 @@ fn g8_a_member_too_large_for_the_lane_keeps_its_own_route() -> TestResult {
         .units
         .archetypes()
         .filter(|a| {
-            a.mover_type == MoverType::Ground
+            a.default_locomotion.mover_type == MoverType::Ground
                 && !a.is_immobile_by_default()
                 && !matches!(a.shape, ShapeKind::BuildingDome { .. })
         })
@@ -611,7 +613,7 @@ fn g8_a_member_too_large_for_the_lane_keeps_its_own_route() -> TestResult {
     ] {
         let arch = catalogs.units.get_mut(kind)?;
         arch.collision_radius = radius;
-        arch.terrain_radius = radius;
+        arch.default_locomotion.terrain_radius = radius;
         arch.weapon = None;
         arch.ground_weapon = None;
         arch.air_weapon = None;

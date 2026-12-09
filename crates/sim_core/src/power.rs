@@ -402,7 +402,7 @@ impl SimWorld {
         self.power_level_at(owner, user.network, centre) >= user.place_level
     }
 
-    /// Whether `candidate` (of archetype `candidate_arch`) is a threat to a unit of
+    /// Whether `candidate` (of archetype `candidate_arch`) is a threat to `chooser` of
     /// `chooser_arch` (see [`crate::is_threat_to`]); an unpowered structure never is (5.0.14
     /// `PowerUserQueue` `SuppressThreat`).
     #[must_use]
@@ -410,10 +410,15 @@ impl SimWorld {
         &self,
         candidate_arch: &crate::UnitArchetype,
         candidate: &Entity,
-        chooser_arch: &crate::UnitArchetype,
+        (chooser_arch, chooser): (&crate::UnitArchetype, &Entity),
     ) -> bool {
         !self.is_unpowered(candidate.id)
-            && crate::is_threat_to(candidate_arch, candidate, chooser_arch)
+            && crate::is_threat_to(
+                candidate_arch,
+                candidate,
+                chooser_arch,
+                chooser.locomotion(chooser_arch).mover_type,
+            )
     }
 }
 

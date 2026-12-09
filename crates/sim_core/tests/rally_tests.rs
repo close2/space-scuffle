@@ -208,7 +208,7 @@ fn first_product(
             .get_by_slug(slug)
             .filter(|p| {
                 !matches!(p.shape, ShapeKind::BuildingDome { .. })
-                    && p.mover_type == sim_types::MoverType::Ground
+                    && p.default_locomotion.mover_type == sim_types::MoverType::Ground
                     && p.capabilities.harvester.is_some() == harvests
             })
             .map(|p| p.unit_type_id)
@@ -610,7 +610,8 @@ fn a_unit_rallied_to_its_carrier_boards_it() -> TestResult {
         .catalog
         .archetypes()
         .find(|arch| {
-            arch.capabilities.transport.is_some() && arch.mover_type == sim_types::MoverType::Air
+            arch.capabilities.transport.is_some()
+                && arch.default_locomotion.mover_type == sim_types::MoverType::Air
         })
         .ok_or("no carrier in the catalog")?
         .unit_type_id;
@@ -1757,7 +1758,8 @@ fn the_rally_order_table_is_as_documented() -> TestResult {
         .catalog
         .archetypes()
         .find(|arch| {
-            arch.capabilities.transport.is_some() && arch.mover_type == sim_types::MoverType::Air
+            arch.capabilities.transport.is_some()
+                && arch.default_locomotion.mover_type == sim_types::MoverType::Air
         })
         .ok_or("no carrier in the catalog")?
         .unit_type_id;

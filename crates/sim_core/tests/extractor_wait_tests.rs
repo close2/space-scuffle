@@ -124,7 +124,7 @@ fn soldier_kind(world: &SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
         .archetypes()
         .find(|a| {
             !is_structure(a)
-                && a.mover_type == MoverType::Ground
+                && a.default_locomotion.mover_type == MoverType::Ground
                 && a.capabilities.harvester.is_none()
                 && !a.capabilities.can_construct
                 && a.ground_weapon.is_some()

@@ -180,6 +180,7 @@ fn test_stutter_step_backswing_cancellation() {
             .catalog
             .get(marine.unit_type_id)
             .expect("pulse_bot archetype")
+            .default_locomotion
             .max_speed;
         // Backswing must be cancelled, weapon in Cooldown, and Marine moved west by speed
         assert!(
@@ -204,6 +205,7 @@ fn test_stutter_step_backswing_cancellation() {
             .catalog
             .get(marine.unit_type_id)
             .expect("pulse_bot archetype")
+            .default_locomotion
             .max_speed;
         let expected_x = SimScalar::from_num(10) - speed * 3;
         assert_eq!(
@@ -339,8 +341,8 @@ fn ranged_ground_unit(world: &SimWorld) -> UnitTypeId {
         .catalog
         .archetypes()
         .filter(|archetype| {
-            archetype.mover_type == MoverType::Ground
-                && archetype.max_speed > SimScalar::ZERO
+            archetype.default_locomotion.mover_type == MoverType::Ground
+                && archetype.default_locomotion.max_speed > SimScalar::ZERO
                 && archetype
                     .weapon_against(MoverType::Ground, None)
                     .is_some_and(|weapon| {

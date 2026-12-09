@@ -255,7 +255,7 @@ fn cloaked_and_burrowed_units_are_hit_without_detection() {
             .expect("a burrowing ability");
         u8::try_from(index).expect("few abilities")
     };
-    assert!(world.execute_ability(burrower, burrow, None, None));
+    assert!(world.switch_mode(burrower, burrow, sim_types::ModeDirection::Enter, None));
     for _ in 0..40 {
         step(&mut world);
     }
