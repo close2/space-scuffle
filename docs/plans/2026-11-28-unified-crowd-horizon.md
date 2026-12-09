@@ -11402,3 +11402,37 @@ separate behaviour, out of scope here (§39.12, proposed Q0204).
 
 New bugs take numbers from **B-346** (B-342–B-345 are burrow-build's); the next `Horizon` amendment is
 **Amendment 36** (§40), stop rules from **S-H121**, work packages from **`WP92`**, evidence from **§10.54**.
+
+## 40. Amendment 36 (orchestrator, 2026-12-09) — Weapon Choice in `movement/` Reads the Target's Combat Plane (Control-Spells WP2's S-3)
+
+**Short note (charter §6).** Plan `2026-12-08-control-spells` D-4 held that `Horizon` is unchanged by a lifted unit.
+Its WP2 census (control-spells evidence §5, branch `spells-build` `e5ce8d3c`) fired its stop rule S-3: a lifted unit
+moves as an abducted one does (stunned ghost body; nothing in `movement/` reads the lift), but five readers in
+`movement/` choose the **attacker's weapon** from the target's body plane, and a sixth does through
+`Entity::can_attack`:
+
+- `locomotion.rs` `pursuit_band` (:2127), `wind_up_motion` (:1720) and the melee engagement rule (:1031);
+- `strafe.rs` (:136);
+- the `Horizon` frontier rank (`frontier.rs` :1778);
+- `follow.rs` (:150), through `Entity::can_attack` (routed by control-spells D-5).
+
+Left on the body plane, combat and movement disagree about a lifted ground unit: an anti-air-only attacker acquires it
+(combat reads `Entity::combat_plane`), then `pursuit_band` finds no weapon against Ground and ends the attack in the
+same tick (control-spells P-11 cannot pass).
+
+- **D-H17 decision.** These six readers pick the weapon against the target's **combat plane**
+  (`Entity::combat_plane`, control-spells D-5), the same reader combat uses. They pick a weapon, not a body's layer:
+  no unit's own motion, collision class, contact, crowd membership or `Horizon` pair gathering reads the combat
+  plane, and none changes here. The control-spells WP2 builder makes the change, with D-5's routing.
+- **Prediction.** No shipped world applies a status that changes a combat plane before control-spells WP2's Phoenix
+  analogue data, and that analogue casts in no measured world. So `Entity::combat_plane` equals the body plane in
+  every measured world, and every harness row, matrix row, checksum pin and golden is byte-identical to the base for
+  these readers.
+- **S-H121 (stop).** Any harness, matrix, pin or golden difference attributable to these six readers (with the
+  rest of control-spells WP2 accounted for by its own predictions) stops control-spells WP2; trace it, do not
+  restate.
+- **Test.** Control-spells P-11 (an anti-air-only attacker engages and pursues a lifted ground unit and keeps its
+  attack) is the red-to-green test; one unit test per reader family (`pursuit_band`, the frontier rank) shows the
+  weapon chosen against a lifted target.
+
+The next `Horizon` amendment is **Amendment 37** (§41), stop rules from **S-H122**; `WP92` and §10.54 stay next free.
