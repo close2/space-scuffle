@@ -82,6 +82,7 @@ fn test_overclock_stim_hp_cost_and_stat_multipliers() {
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        transient: false,
     };
 
     world.catalog.get_mut(pulse_bot_id).unwrap().abilities = vec![ability];
@@ -187,6 +188,7 @@ fn stim_is_refused_unless_life_exceeds_its_cost() {
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        transient: false,
     }];
 
     for (life, admitted) in [(9, false), (10, false), (11, true)] {
@@ -266,6 +268,7 @@ fn test_siege_mode_toggle_immobility_and_long_range_splash() {
         name: "Shock Cannon".to_string(),
         visual_kind: WeaponVisualKind::Hitscan,
         target_flags: AttributeFlags::all(),
+        acquire_excludes: AttributeFlags::empty(),
         min_range: SimScalar::from_num(2),
         max_range: SimScalar::from_num(13),
         firing_arc: SimAngle::from_degrees(360),
@@ -351,6 +354,7 @@ fn test_siege_mode_toggle_immobility_and_long_range_splash() {
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        transient: false,
     };
 
     world.catalog.get_mut(crawler_id).unwrap().abilities = vec![ability];
@@ -492,6 +496,8 @@ fn test_blink_teleport_across_cliff_chasm() {
         effect: AbilityEffectSpec::BlinkTeleport {
             max_range: SimScalar::from_num(8),
             cooldown_ticks: 175,
+            placement_range: SimScalar::ZERO,
+            after_effect: None,
         },
         leave_name: None,
         cast_backswing_ticks: 0,
@@ -501,6 +507,7 @@ fn test_blink_teleport_across_cliff_chasm() {
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        transient: false,
     };
 
     world.catalog.get_mut(crawler_id).unwrap().abilities = vec![ability];
@@ -614,6 +621,7 @@ fn test_psionic_storm_area_damage_and_non_stacking() {
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        transient: false,
     };
 
     world.catalog.get_mut(caster_type_id).unwrap().abilities = vec![storm_ability];
@@ -714,6 +722,7 @@ fn test_cloak_invisibility_and_detector_reveal() {
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        transient: false,
     };
 
     world.catalog.get_mut(pulse_bot_id).unwrap().abilities = vec![cloak_ability];
@@ -939,7 +948,7 @@ fn would_admit_cast_agrees_with_execute_ability_on_every_refusal() {
     let carrier_type = world
         .catalog
         .archetypes()
-        .find(|a| a.capabilities.transport.is_some())
+        .find(|a| a.capabilities.transport.is_some() && a.mover_type == sim_types::MoverType::Air)
         .map(|a| a.unit_type_id)
         .expect("a carrier in the catalog");
     let carrier = world
@@ -1181,6 +1190,7 @@ fn a_transient_ability_leaves_the_orders() {
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        transient: false,
     }];
     command(
         &mut world,

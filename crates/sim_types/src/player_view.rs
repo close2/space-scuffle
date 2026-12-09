@@ -82,10 +82,11 @@ pub struct PlayerView {
     /// own entities.
     #[serde(default)]
     pub revealed: Vec<EntityId>,
-    /// Readiness of every effect-tree ability (`AbilityEffectSpec::Effect`) of the viewer's
-    /// living, uncarried, completed units, sorted by entity ID and then ability index (plan
-    /// `2026-11-10-spellcaster-mechanics` D-10). The command card reads its cooldown and energy
-    /// locks here.
+    /// Readiness of every cast the command card offers (`AbilitySpec::is_cast_command`: a
+    /// targeted effect tree or placed structure, an effect tree on the caster, a teleport) of the
+    /// viewer's living, uncarried, completed units, sorted by entity ID and then ability index
+    /// (plan `2026-11-10-spellcaster-mechanics` D-10). The command card reads its cooldown and
+    /// energy locks here.
     #[serde(default)]
     pub cast_states: Vec<CastStateView>,
     /// The viewer's production structures' rally waypoints that resolve to a point, one entry
@@ -412,6 +413,10 @@ pub struct CarrierView {
     pub slots_used: u32,
     /// Passenger slots in all.
     pub capacity: u32,
+    /// Whether the carrier is setting passengers down: an unload here, which outlives a later
+    /// order, or an `UnloadAt` at the front of its queue (plan
+    /// `2026-12-07-transport-unload-cadence` Amendment 1, D-A2). Presentation only.
+    pub unloading: bool,
 }
 
 /// One of the viewer's units with autocast switches (plan `2026-12-07-autocast-toggle` D-7;
@@ -589,8 +594,9 @@ pub struct AbilityLockView {
     pub ability_index: u8,
 }
 
-/// Whether one of the viewer's units could pay for and repeat one of its targeted abilities (an
-/// effect tree or a placed structure).
+/// Whether one of the viewer's units could pay for and repeat one of the casts its command card
+/// offers (a targeted effect tree or placed structure, an effect tree on the caster, a
+/// teleport).
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct CastStateView {
     /// The unit.
@@ -775,6 +781,7 @@ mod tests {
                 entity: EntityId(9),
                 slots_used: 2,
                 capacity: 8,
+                unloading: false,
             }],
             laden: vec![EntityId(11)],
             completed_types: vec![UnitTypeId(4), UnitTypeId(6)],

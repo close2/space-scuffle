@@ -132,6 +132,7 @@ fn ability(effect: AbilityEffectSpec) -> AbilitySpec {
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        transient: false,
     }
 }
 fn command(actor: EntityId, order: UnitOrder) -> PlayerCommand {
@@ -505,6 +506,13 @@ fn carrier_identity_changes_checksum_and_schedule_replays_for_two_thousand_ticks
     right
         .world
         .try_load_unit_into_transport(ids[1][0], ids[1][1])?;
+    // The boarding order is hashed (plan `2026-12-07-transport-unload-cadence` Amendment 1,
+    // D-A1, schema 81): the left world boards as often, to the same carrier, so the two
+    // differ in nothing.
+    left.world
+        .try_unload_unit_from_transport(ids[0][0], point(4, 4))?;
+    left.world
+        .try_load_unit_into_transport(ids[0][0], ids[0][1])?;
     for tick in 0..2000 {
         for (f, ids) in [(&mut left, ids[0]), (&mut right, ids[1])] {
             if tick % 100 == 25 {
@@ -667,7 +675,11 @@ fn local_foundation_failure_keeps_live_cargo_and_allows_unrelated_group_reap() -
         .world
         .catalog
         .archetypes()
-        .find(|a| matches!(a.shape, ShapeKind::BuildingDome { .. }))
+        // A foundation whose death takes its cargo (no transport of its own, so no release by
+        // plan `2026-12-07-transport-unload-cadence` Amendment 1, D-A10).
+        .find(|a| {
+            matches!(a.shape, ShapeKind::BuildingDome { .. }) && a.capabilities.transport.is_none()
+        })
         .ok_or("foundation catalog fixture missing")?
         .unit_type_id;
     let carrier = f.world.spawn_structure(dome_kind, PlayerId(0), 20, 20)?;
@@ -895,6 +907,11 @@ fn carrier_death_mid_unload_kills_only_those_aboard() -> TestResult {
         load_range: SimScalar::ONE,
         max_unload_range: SimScalar::from_num(3),
         unload_period_ticks: period,
+        cargo_death: true,
+        smart_load: true,
+        load_all_radius: None,
+        passenger_types: std::sync::Arc::from([]),
+        targeted_unload: true,
     });
     let carrier = f.spawn(0, 20, 20)?;
     let mut passengers = Vec::new();

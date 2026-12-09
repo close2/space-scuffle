@@ -95,5 +95,20 @@
             move_speed_factor: 0.5,                             // MoveSpeedMultiplier, :1261
             presentation: [Slowed],
         ),
+        (
+            // DarkTemplarBlinkAttackDelay buff, voidmulti BehaviorData:40-48 (hidden): applied by
+            // Shadow Stride after its teleport (plan 2026-11-05-sc2-deviation-fixes Amendment 31, R5).
+            name: "shadow_stride_attack_delay",
+            duration_ticks: 17.857143,                          // Duration 1 Normal s, :43
+            suppress_attack: true,                              // StateFlags SuppressAttack, :45
+        ),
+        (
+            // HydraliskFrenzy buff, voidmulti BehaviorData:1070-1076, applied to the Hydralisk
+            // analogue by its Lunge (plan 2026-11-05-sc2-deviation-fixes Amendment 31, R6). No mark
+            // is presented (B-317).
+            name: "lunge",
+            duration_ticks: 17.857143,                          // Duration 1 Normal s, :1074
+            move_speed_factor: 2.0,                             // MoveSpeedMultiplier, :1075
+        ),
     ],
 )

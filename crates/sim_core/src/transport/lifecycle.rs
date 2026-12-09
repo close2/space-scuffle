@@ -1,5 +1,9 @@
 //! Atomic death groups for carriers and their direct passengers.
 //!
+//! A dead carrier whose transport has no `CargoDeath` first sets its living passengers down
+//! around it (plan `2026-12-07-transport-unload-cadence` Amendment 1, D-A10); only those with
+//! no ground join its death group.
+//!
 //! Topology and captured supply validate before any group. A group stages every
 //! member's release through the production ledger formula, removes its sole possible
 //! foundation, then commits membership/economy without another fallible operation.
@@ -32,6 +36,9 @@ impl SimWorld {
             self.report_production_failure(source);
             return;
         }
+        // A carrier without `CargoDeath` sets its cargo down before its death group forms
+        // (plan `2026-12-07-transport-unload-cadence` Amendment 1, D-A10).
+        self.release_cargo_of_dead_carriers();
 
         // PERFORMANCE RATIONALE:
         // Why: An inverse scan for each dead carrier makes a crowded reap quadratic.

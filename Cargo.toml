@@ -55,7 +55,7 @@ too_many_lines = "warn"
 fixed = { version = "=1.31.0", features = ["serde"] }
 
 # Serialization
-serde = { version = "1.0.218", features = ["derive"] }
+serde = { version = "1.0.218", features = ["derive", "rc"] }
 ron = "0.8.0"
 
 # Error handling

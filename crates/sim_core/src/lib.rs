@@ -55,7 +55,7 @@ pub use combat::{
 pub use entity::{
     ActiveBuff, ActiveProjectile, BarrierState, Cargo, Entity, LastSeen, MovementMemory,
     PendingLine, PendingLineView, PendingStrikes, SlotClaim, StrikeMagazineState, ThrowDraw,
-    UnitTask, WeaponPhase,
+    UnitTask, UnloadHere, WeaponPhase,
 };
 pub use error::{CollisionClassLayersFault, CollisionClassNameFault, SimCoreError, SimResult};
 pub use published_actions::ActionSet;
@@ -65,7 +65,7 @@ pub use steering::{
     SpatialHashGrid, SteeringObstacle, GRID_HEIGHT, GRID_WIDTH, SPATIAL_CELL_SIZE,
 };
 pub use tech_tree::TechTreeValidator;
-pub use upgrades::{UpgradeCatalog, UpgradeDef, UpgradeId, WeaponHitUnlock};
+pub use upgrades::{ModeTimingUnlock, UpgradeCatalog, UpgradeDef, UpgradeId, WeaponHitUnlock};
 pub use weapon_timing::{
     AttackRate, InvalidAttackRate, InvalidBuffAttackRate, SimulationDiagnostic,
 };

@@ -543,13 +543,23 @@ fn ability_rates(definition: &str, prefix: &str, abilities: &[AbilitySpec]) -> S
                 ));
             }
         }
-        if let AbilityEffectSpec::BlinkTeleport { max_range, .. } = &ability.effect {
-            if *max_range < SimScalar::ZERO {
-                return Err(invalid(
-                    definition,
-                    &format!("{prefix}[{index}].effect.max_range"),
-                    "must be nonnegative",
-                ));
+        if let AbilityEffectSpec::BlinkTeleport {
+            max_range,
+            placement_range,
+            ..
+        } = &ability.effect
+        {
+            for (field, value) in [
+                ("max_range", max_range),
+                ("placement_range", placement_range),
+            ] {
+                if *value < SimScalar::ZERO {
+                    return Err(invalid(
+                        definition,
+                        &format!("{prefix}[{index}].effect.{field}"),
+                        "must be nonnegative",
+                    ));
+                }
             }
         }
         if let AbilityEffectSpec::Overclock(spec) = &ability.effect {
@@ -1009,12 +1019,80 @@ fn mode_ability(
     Ok(())
 }
 
+/// Checks every transient ability of the resolved `archetype` (plan
+/// `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-2): a transient ability is a `ToggleMode`
+/// switch, and its mode keeps the default stance, so a switch that leaves the unit's orders,
+/// velocity and target as they were cannot leave it in a stance that refuses them. The mode
+/// replaces no weapon, does not anchor, root, burrow or re-class the body, changes no mover,
+/// takes no channel in either direction, and accepts exactly the default stance's orders.
+///
+/// # Errors
+/// [`SimCoreError::CatalogInvalidValue`] naming the ability's `transient` field for a transient
+/// ability that is not a mode toggle, or the mode's first field that changes the stance.
+pub(super) fn transient_abilities(archetype: &super::UnitArchetype) -> SimResult<()> {
+    let slug = &archetype.slug;
+    for (index, ability) in archetype.abilities.iter().enumerate() {
+        if !ability.transient {
+            continue;
+        }
+        let AbilityEffectSpec::SwitchMode { mode_name } = &ability.effect else {
+            return Err(invalid(
+                slug,
+                &format!("abilities[{index}].transient"),
+                "only a ToggleMode ability is transient",
+            ));
+        };
+        if !matches!(ability.target_kind, AbilityTargetKind::ToggleMode) {
+            return Err(invalid(
+                slug,
+                &format!("abilities[{index}].transient"),
+                "only a ToggleMode ability is transient",
+            ));
+        }
+        let Some(mode) = archetype.get_mode(mode_name) else {
+            // `mode_ability` refuses a toggle of a mode the archetype lacks.
+            continue;
+        };
+        let changes = [
+            (
+                "ground_weapon_override",
+                mode.ground_weapon_override.is_some(),
+            ),
+            ("air_weapon_override", mode.air_weapon_override.is_some()),
+            ("is_immobile", mode.is_immobile),
+            ("unpushable", mode.unpushable),
+            ("burrowed", mode.burrowed),
+            ("collision_class", mode.collision_class.is_some()),
+            ("mover_type_override", mode.mover_type_override.is_some()),
+            ("cast_ticks", mode.cast_ticks > 0),
+            ("leave_cast_ticks", mode.leave_cast_ticks > 0),
+            (
+                "cast_random_delay_max_ticks",
+                mode.cast_random_delay_max_ticks > SimScalar::ZERO,
+            ),
+            (
+                "leave_random_delay_max_ticks",
+                mode.leave_random_delay_max_ticks > SimScalar::ZERO,
+            ),
+            ("orders", mode.orders != archetype.stance_orders(None)),
+        ];
+        if let Some((field, _)) = changes.into_iter().find(|&(_, changes)| changes) {
+            return Err(invalid(
+                slug,
+                &format!("modes.{mode_name}.{field}"),
+                "the mode of a transient ability keeps the default stance",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Refuses a cast-stopping flag (`stops_without_deceleration`, `casts_while_moving`; plan
 /// `2026-12-07-ability-no-deceleration` D-1) on an ability at `field` of `definition` that is not
 /// a targeted cast ([`AbilityEffectSpec::is_targeted_cast`]): only a targeted cast approaches its
 /// target, so on any other ability the flag would claim an effect it does not have.
 fn cast_stopping_flags(definition: &str, field: &str, ability: &AbilitySpec) -> SimResult<()> {
-    if ability.effect.is_targeted_cast() {
+    if ability.is_targeted_cast() {
         return Ok(());
     }
     let flags = [
@@ -1299,6 +1377,20 @@ impl WeaponSpecDef {
                 definition,
                 &format!("{prefix}.fires_at_other_targets"),
                 "a weapon that removes its attacker when it fires fires only at its order's target",
+            ));
+        }
+        self.validate_acquire_excludes(definition, prefix)
+    }
+
+    /// Checks the acquisition exclusions (plan `2026-12-07-autocast-toggle` A1, D-A1): every
+    /// authored bit is one `target_flags` also authors, since excluding from acquisition what
+    /// the weapon cannot strike at all is meaningless (and an unknown bit is refused with it).
+    fn validate_acquire_excludes(&self, definition: &str, prefix: &str) -> SimResult<()> {
+        if self.acquire_excludes.bits() & !self.target_flags.bits() != 0 {
+            return Err(invalid(
+                definition,
+                &format!("{prefix}.acquire_excludes"),
+                "must be a subset of target_flags: a weapon never acquires what it cannot strike",
             ));
         }
         Ok(())
@@ -2327,6 +2419,7 @@ mod tests {
                 usage: sim_types::AbilityUsage::default(),
                 stops_without_deceleration: false,
                 casts_while_moving: false,
+                transient: false,
             };
             for capability_list in [false, true] {
                 let mut file: CatalogFile = ron::from_str(units)?;
@@ -5529,6 +5622,55 @@ mod fire_rule_tests {
 }
 
 #[cfg(test)]
+mod acquire_exclusion_tests {
+    //! A-7 of plan `2026-12-07-autocast-toggle` Amendment 1 (D-A1): a weapon's acquisition
+    //! exclusions are a subset of what it may strike; a subset loads, anything else is refused
+    //! with the field named.
+    use super::strike_delay_tests::refused_field;
+    use crate::catalog::{AttributeFlagsDef, WeaponSpecDef};
+    use sim_types::AttributeFlags;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn exclusions_must_be_a_subset_of_the_target_flags() -> TestResult {
+        let strikes_structures = |weapon: &WeaponSpecDef| {
+            weapon.target_flags.bits() & AttributeFlags::STRUCTURE.bits() != 0
+        };
+        let field = refused_field(strikes_structures, |weapon| {
+            weapon.acquire_excludes = AttributeFlagsDef::Bits {
+                bits: AttributeFlags::STRUCTURE.bits(),
+            };
+        })?;
+        assert_eq!(field, "accepted", "a subset of target_flags loads");
+        let field = refused_field(strikes_structures, |weapon| {
+            weapon.acquire_excludes = AttributeFlagsDef::Bits {
+                bits: weapon.target_flags.bits(),
+            };
+        })?;
+        assert_eq!(field, "accepted", "target_flags itself is a subset");
+        let field = refused_field(strikes_structures, |weapon| {
+            let outside = !weapon.target_flags.bits() & AttributeFlags::all().bits();
+            // An attribute the weapon cannot strike, or, if it strikes every one, a bit no
+            // attribute has.
+            let bits = if outside == 0 { 1 << 15 } else { outside };
+            weapon.acquire_excludes = AttributeFlagsDef::Bits { bits };
+        })?;
+        assert!(field.ends_with(".acquire_excludes"), "{field}");
+        let field = refused_field(strikes_structures, |weapon| {
+            weapon.target_flags = AttributeFlagsDef::Bits {
+                bits: AttributeFlags::LIGHT.bits(),
+            };
+            weapon.acquire_excludes = AttributeFlagsDef::Bits {
+                bits: AttributeFlags::STRUCTURE.bits(),
+            };
+        })?;
+        assert!(field.ends_with(".acquire_excludes"), "{field}");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
 mod turret_tracking_tests {
     //! D-7 of plan `2026-11-26-turret-tracking-weapon` (T-12): a weapon whose turret tracks any
     //! enemy needs a turret, since a tracking hull would turn the hull, which belongs to
@@ -6172,6 +6314,7 @@ mod cast_stopping_flag_tests {
             usage: sim_types::AbilityUsage::default(),
             stops_without_deceleration: false,
             casts_while_moving: false,
+            transient: false,
         });
         Ok(unit)
     }
@@ -6194,7 +6337,7 @@ mod cast_stopping_flag_tests {
 
     #[test]
     fn either_flag_on_a_targeted_cast_is_accepted() -> TestResult {
-        let targeted = |a: &AbilitySpec| a.effect.is_targeted_cast();
+        let targeted = |a: &AbilitySpec| a.is_targeted_cast();
         for (stops, moving) in [(true, false), (false, true), (true, true), (false, false)] {
             let field = refused_field(shipped_with(targeted)?, targeted, |a| {
                 a.stops_without_deceleration = stops;

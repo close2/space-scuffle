@@ -48,7 +48,10 @@
 //! either click. The hangar's build entry switches automatic builds by a right click (D-9). An
 //! autocast that is on is drawn with the accent stroke and "(auto)" after its caption; the
 //! state shown is on only when every selected unit declaring it has it on, and a click sends the
-//! opposite to the whole selection. A locked entry issues nothing by either button.
+//! opposite to the whole selection. A locked entry issues nothing by either button. A toggle
+//! (an autocast whose catalog entry names two captions, 5.0.14 `CAbilBehavior` `Flags Toggle`:
+//! Enable Building Attack; Amendment 1, D-A7) gets one entry captioned with the action it takes,
+//! switched by its left click alone, without the stroke or "(auto)".
 //!
 //! A selection holding production structures ends its root list with one rally entry per rally
 //! slot of their abilities, named by data, each arming [`CommandMode::Rally`] (plan
@@ -75,7 +78,7 @@ use sim_types::{
 use super::catalog::{ArchetypeCommands, CastCommand, CastId, HangarCommands, ModeCommand, ModeId};
 use super::model::{HudModel, SelectedFact};
 use crate::battle_input::command_mode::CommandMode;
-use crate::battle_pipeline::commands::{CastTarget, ModeDirection};
+use crate::battle_pipeline::commands::{CastKey, CastTarget, ModeDirection};
 use crate::input_bindings::{
     COMMAND_CARD_KEYS, COMMAND_CARD_KEY_LABELS, COMMAND_CARD_SLOTS, HOLD_POSITION_KEY,
     HOLD_POSITION_KEY_LABEL, STOP_KEY, STOP_KEY_LABEL,
@@ -103,6 +106,10 @@ pub enum CardAction {
     Order(UnitOrder),
     /// Enter a targeted mode.
     Mode(CommandMode),
+    /// Cast an ability that aims at nothing on every selected unit that would take it, at once
+    /// (an `InstantSelf` effect tree, [`CastTarget::Instant`]; plan
+    /// `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-5).
+    CastNow(CastKey),
     /// Switch the selected units that can into or out of a unit mode (Siege Mode, Burrow).
     SwitchMode {
         /// The unit mode.
@@ -211,6 +218,9 @@ pub enum CardLabel {
     Overclock,
     /// Empty a carrier.
     Unload,
+    /// Call units into a carrier with Load All (plan `2026-12-07-transport-unload-cadence`
+    /// Amendment 1, D-A11).
+    LoadAll,
     /// Cancel a foundation.
     CancelBuild,
     /// Cancel the morph of every selected structure whose queue ends in one (plan
@@ -270,6 +280,15 @@ pub enum CardLabel {
     /// An autocast with no entry of its own, named by the catalog (plan
     /// `2026-12-07-autocast-toggle` D-8: Charge).
     Autocast(AutocastKey),
+    /// A toggle autocast, captioned by the catalog with the action it takes: its `enable`
+    /// caption when `on` is false, its `disable` caption when it is true (plan
+    /// `2026-12-07-autocast-toggle` Amendment 1, D-A7: Enable Building Attack).
+    Toggle {
+        /// The autocast's key.
+        key: AutocastKey,
+        /// Whether every selected unit declaring it has it on, so the entry turns it off.
+        on: bool,
+    },
     /// The creep generation switch (5.0.14 `GenerateCreep`; plan `2026-12-02-creep` WP6):
     /// "Generate Creep" when `on` is false, "Stop Generating Creep" when it is true.
     CreepGeneration {
@@ -993,29 +1012,41 @@ fn cast_entry(model: &HudModel, facts: &[SelectedFact], cast: CastId) -> Option<
         CastBlock::Cooldown => CardLock::Cooldown,
         CastBlock::Energy => CardLock::NeedsEnergy,
     });
-    let mode = match labels.target {
-        CastTarget::Point => CommandMode::CastAtPoint(labels.key),
-        CastTarget::Unit => CommandMode::CastOnUnit(labels.key),
+    let action = match labels.target {
+        CastTarget::Point => CardAction::Mode(CommandMode::CastAtPoint(labels.key)),
+        CastTarget::Unit => CardAction::Mode(CommandMode::CastOnUnit(labels.key)),
+        CastTarget::Instant => CardAction::CastNow(labels.key),
     };
     Some(CardEntry {
         lock,
-        ..CardEntry::free(CardAction::Mode(mode), CardLabel::Cast(cast))
+        ..CardEntry::free(action, CardLabel::Cast(cast))
     })
 }
 
 /// The entry of the autocast `key`, if it has no entry of its own and a selected unit declares
 /// it (plan `2026-12-07-autocast-toggle` D-8): either click switches it, since the ability has
-/// no manual use (F-5); locked by research while every declaring unit lacks it.
+/// no manual use (F-5); locked by research while every declaring unit lacks it. A toggle
+/// (Amendment 1, D-A7) is switched by its left click alone, which names the action: no right
+/// click and no "(auto)" look, since 5.0.14 shows it as two command buttons, not an `AutoCast`
+/// button.
 fn autocast_entry(model: &HudModel, facts: &[SelectedFact], key: AutocastKey) -> Option<CardEntry> {
     if matches!(key, AutocastKey::Morph { .. }) {
         return None;
     }
     let state = autocast_state(model, facts, key)?;
     let action = state.action(key);
+    let lock = state
+        .locked
+        .then_some(CardLock::NeedsResearch(state.unlock));
+    if model.catalog.autocast_toggle(key).is_some() {
+        let label = CardLabel::Toggle { key, on: state.on };
+        return Some(CardEntry {
+            lock,
+            ..CardEntry::free(action, label)
+        });
+    }
     Some(CardEntry {
-        lock: state
-            .locked
-            .then_some(CardLock::NeedsResearch(state.unlock)),
+        lock,
         ..CardEntry::free(action, CardLabel::Autocast(key)).with_switch(key, state)
     })
 }
@@ -1092,8 +1123,11 @@ fn root_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(C
     if let Some(entry) = overclock_entry(model, facts) {
         emit(entry);
     }
-    if facts.iter().any(|fact| carries_passengers(view, fact.id)) {
-        // 5.0.14's carriers have one unload button, the targeted Unload All At (plan
+    if facts
+        .iter()
+        .any(|fact| carries_passengers(view, fact.id) && unloads_targeted(model, fact, true))
+    {
+        // 5.0.14's unit carriers have one unload button, the targeted Unload All At (plan
         // `2026-12-07-transport-unload-cadence` D-8).
         emit(CardEntry::free(
             CardAction::Mode(CommandMode::UnloadAt),
@@ -1117,7 +1151,46 @@ fn root_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(C
         emit(entry);
     }
     production_entries(model, facts, &mut emit);
-    rally_entries(model, facts, emit);
+    rally_entries(model, facts, &mut emit);
+    structure_carrier_entries(model, facts, emit);
+}
+
+/// Whether the selected `fact`'s card unload is the targeted Unload All At (`targeted`) or the
+/// untargeted Unload All (`!targeted`), by its archetype's transport.
+fn unloads_targeted(model: &HudModel, fact: &SelectedFact, targeted: bool) -> bool {
+    model
+        .catalog
+        .archetype(fact.unit_type)
+        .is_some_and(|archetype| archetype.carrier && archetype.targeted_unload == targeted)
+}
+
+/// Calls `emit` with the entries of a carrier whose card shows Load All and an untargeted
+/// Unload All (5.0.14's `CommandCenterTransport`, `LoadAll` and `UnloadAll` with `ToSelection`;
+/// plan `2026-12-07-transport-unload-cadence` Amendment 1, D-A11): Load All for every selection
+/// holding such a carrier, and Unload All, a direct order, while one holds passengers. They come
+/// last, after the rally entries, so the train, morph and rally entries keep their positions
+/// (stop rule S-A8); 5.0.14's row 2 has no counterpart in a card filled in order.
+fn structure_carrier_entries(
+    model: &HudModel,
+    facts: &[SelectedFact],
+    mut emit: impl FnMut(CardEntry),
+) {
+    if producing(model, facts).any(|archetype| archetype.load_all) {
+        emit(CardEntry::free(
+            CardAction::Order(UnitOrder::LoadAll),
+            CardLabel::LoadAll,
+        ));
+    }
+    if facts.iter().any(|fact| {
+        !fact.foundation
+            && carries_passengers(&model.view, fact.id)
+            && unloads_targeted(model, fact, false)
+    }) {
+        emit(CardEntry::free(
+            CardAction::Order(UnitOrder::UnloadAll),
+            CardLabel::Unload,
+        ));
+    }
 }
 
 /// Calls `emit` with the train, research and morph entries of the selection's producing
@@ -1280,6 +1353,7 @@ fn label_text(label: CardLabel, model: &HudModel) -> &str {
         CardLabel::ReturnCargo => "Return cargo",
         CardLabel::Overclock => "Overclock",
         CardLabel::Unload => "Unload",
+        CardLabel::LoadAll => "Load",
         CardLabel::CancelBuild => "Cancel build",
         CardLabel::CancelMorph => "Cancel morph",
         CardLabel::Mode { mode, direction } => {
@@ -1314,6 +1388,13 @@ fn label_text(label: CardLabel, model: &HudModel) -> &str {
             .map_or("", String::as_str),
         CardLabel::HangarBuild(member) => model.catalog.label(member),
         CardLabel::Autocast(key) => model.catalog.autocast_name(key),
+        CardLabel::Toggle { key, on } => model.catalog.autocast_toggle(key).map_or("", |toggle| {
+            if on {
+                toggle.disable.as_str()
+            } else {
+                toggle.enable.as_str()
+            }
+        }),
         CardLabel::HangarCancel { .. } => "Cancel last build",
         CardLabel::HangarAutoBuild { on: true } => "Auto-build: On",
         CardLabel::HangarAutoBuild { on: false } => "Auto-build: Off",
@@ -1724,6 +1805,16 @@ mod tests {
         card.slots.iter().flatten().map(|slot| slot.label).collect()
     }
 
+    /// `labels` without a trailing Load All: the command hall analogue's last entry (plan
+    /// `2026-12-07-transport-unload-cadence` Amendment 1, D-A11), after its rally.
+    fn labels_before_load_all(card: &CommandCard) -> Vec<CardLabel> {
+        let mut shown = labels(card);
+        if shown.last() == Some(&CardLabel::LoadAll) {
+            shown.pop();
+        }
+        shown
+    }
+
     fn slot_with(card: &CommandCard, label: CardLabel) -> Option<&CardSlot> {
         card.slots.iter().flatten().find(|slot| slot.label == label)
     }
@@ -1827,7 +1918,7 @@ mod tests {
         let other = worker(&mut world)?;
         let structure = factory(&mut world, 30)?;
         let card = card_for(&world, &[unit, other, structure]);
-        let shown = labels(&card);
+        let shown = labels_before_load_all(&card);
         assert_eq!(shown[..2], [CardLabel::Attack, CardLabel::Build]);
         // The structure's trains, then its one rally entry last (plan `2026-11-25-rallies` D-8).
         let (rally, trains) = shown[2..].split_last().ok_or("entries")?;
@@ -1917,6 +2008,43 @@ mod tests {
         derive_card(&model, &[fact(&world, carrier)], &mut card);
         let slot = slot_with(&card, CardLabel::Unload).ok_or("no entry")?;
         assert_eq!(slot.action, CardAction::Mode(CommandMode::UnloadAt));
+        Ok(())
+    }
+
+    /// Plan `2026-12-07-transport-unload-cadence` Amendment 1, C-A1, S-A8: a command hall shows
+    /// Load as a direct `LoadAll`, and, while it holds passengers, Unload as a direct
+    /// `UnloadAll` (no mode), both after its rally, so its train entries keep their positions; a
+    /// unit carrier keeps the targeted mode (above).
+    #[test]
+    fn a_command_hall_offers_load_all_and_a_direct_unload_all() -> TestResult {
+        let mut world = flat_world()?;
+        let hall = factory(&mut world, 30)?;
+        let card = card_for(&world, &[hall]);
+        let empty = labels(&card);
+        assert_eq!(empty.last(), Some(&CardLabel::LoadAll), "{empty:?}");
+        let load = slot_with(&card, CardLabel::LoadAll).ok_or("a Load entry")?;
+        assert_eq!(load.action, CardAction::Order(UnitOrder::LoadAll));
+        assert_eq!(slot_with(&card, CardLabel::Unload), None, "nobody aboard");
+
+        let mut model = model_of(&world, &[]);
+        model
+            .view
+            .carriers
+            .iter_mut()
+            .find(|carrier| carrier.entity == hall)
+            .ok_or("the hall is a carrier")?
+            .slots_used = 2;
+        let mut loaded = CommandCard::default();
+        derive_card(&model, &[fact(&world, hall)], &mut loaded);
+        let shown = labels(&loaded);
+        assert_eq!(
+            shown[..empty.len()],
+            empty[..],
+            "the earlier entries keep their positions"
+        );
+        assert_eq!(shown.last(), Some(&CardLabel::Unload));
+        let unload = slot_with(&loaded, CardLabel::Unload).ok_or("an Unload entry")?;
+        assert_eq!(unload.action, CardAction::Order(UnitOrder::UnloadAll));
         Ok(())
     }
 
@@ -3057,6 +3185,68 @@ mod tests {
         Ok(())
     }
 
+    /// Plan `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-5: an ability that runs its
+    /// effect tree on its caster (the Hydralisk analogue's Lunge) shows as a cast that acts at
+    /// once, locked by its research until the research completes, then by its cooldown.
+    #[test]
+    fn an_instant_effect_cast_acts_at_once_and_is_locked_until_researched() -> TestResult {
+        let mut world = flat_world()?;
+        let instant = |ability: &sim_types::AbilitySpec| ability.is_self_effect();
+        let unit = unit_where(&mut world, |a| a.abilities.iter().any(instant))?;
+        let casts = |card: &CommandCard| {
+            card.slots
+                .iter()
+                .flatten()
+                .filter(|slot| matches!(slot.label, CardLabel::Cast(_)))
+                .map(|slot| (slot.action.clone(), slot.lock))
+                .collect::<Vec<_>>()
+        };
+        let card = card_for(&world, &[unit]);
+        let [(CardAction::CastNow(_), Some(CardLock::NeedsResearch(Some(_))))] =
+            casts(&card).as_slice()
+        else {
+            return Err(format!("one instant cast, locked by research: {:?}", casts(&card)).into());
+        };
+
+        let unit_type = world.entities[&unit].unit_type_id;
+        let arch = world.catalog.get(unit_type)?;
+        let (index, name) = arch
+            .abilities
+            .iter()
+            .enumerate()
+            .find(|(_, ability)| instant(ability))
+            .map(|(index, ability)| (index, ability.name.clone()))
+            .ok_or("the instant cast")?;
+        let slug = arch.slug.clone();
+        let research = world
+            .upgrade_catalog
+            .upgrades()
+            .find(|upgrade| {
+                upgrade.effects.iter().any(|effect| {
+                    matches!(effect, sim_types::UpgradeEffect::UnlockAbility { target_slug, ability_slug }
+                        if *target_slug == slug && *ability_slug == name)
+                })
+            })
+            .map(|upgrade| upgrade.slug.clone())
+            .ok_or("the research that unlocks it")?;
+        world.research_upgrade(ME, &research)?;
+        let card = card_for(&world, &[unit]);
+        let [(CardAction::CastNow(_), None)] = casts(&card).as_slice() else {
+            return Err(format!("researched, it is free: {:?}", casts(&card)).into());
+        };
+
+        world
+            .entities
+            .get_mut(&unit)
+            .ok_or("the unit")?
+            .ability_cooldowns[index] = 10;
+        let card = card_for(&world, &[unit]);
+        let [(CardAction::CastNow(_), Some(CardLock::Cooldown))] = casts(&card).as_slice() else {
+            return Err(format!("then locked by its cooldown: {:?}", casts(&card)).into());
+        };
+        Ok(())
+    }
+
     /// HC-13: a hangar unit with other units shows the hangar entries once, at the positions
     /// that follow; a selection without a hangar unit shows none.
     #[test]
@@ -3183,7 +3373,7 @@ mod tests {
         let morphs = morphs_of(&world, source)?;
         assert_ne!(morphs.len(), 0);
         let card = card_for(&world, &[source]);
-        let shown = labels(&card);
+        let shown = labels_before_load_all(&card);
         let first = shown
             .iter()
             .position(|label| matches!(label, CardLabel::Morph(_)))
@@ -3629,14 +3819,29 @@ mod tests {
 
     // --- Autocast switches (plan `2026-12-07-autocast-toggle` D-8, D-9) -------------------------
 
-    /// The first archetype with an autocast of `wanted` kind, by capability.
-    fn autocaster(world: &SimWorld, dash: bool) -> Outcome<UnitTypeId> {
+    /// The first archetype with an autocast whose source `wanted` accepts, by capability.
+    fn autocaster(
+        world: &SimWorld,
+        wanted: fn(&sim_types::AutocastSource) -> bool,
+    ) -> Outcome<UnitTypeId> {
         type_where(world, |a| {
             a.capabilities
                 .autocasts
                 .iter()
-                .any(|spec| matches!(spec.source, sim_types::AutocastSource::AttackDash) == dash)
+                .any(|spec| wanted(&spec.source))
         })
+    }
+
+    fn dash_source(source: &sim_types::AutocastSource) -> bool {
+        matches!(source, sim_types::AutocastSource::AttackDash)
+    }
+
+    fn morph_autocast(source: &sim_types::AutocastSource) -> bool {
+        matches!(source, sim_types::AutocastSource::Morph(_))
+    }
+
+    fn toggle_source(source: &sim_types::AutocastSource) -> bool {
+        matches!(source, sim_types::AutocastSource::AcquireExcluded)
     }
 
     /// Researches every upgrade that unlocks an ability of `unit_type` for `ME`.
@@ -3664,7 +3869,7 @@ mod tests {
     #[test]
     fn c1_a_dasher_shows_its_autocast_entry() -> TestResult {
         let mut world = flat_world()?;
-        let dasher = autocaster(&world, true)?;
+        let dasher = autocaster(&world, dash_source)?;
         let at = SimVec2::new(SimScalar::from_i32(30), SimScalar::from_i32(30));
         let unit = world.spawn_unit(dasher, ME, at)?;
         let key = AutocastKey::AttackDash;
@@ -3703,7 +3908,7 @@ mod tests {
     #[test]
     fn c2_a_mixed_selection_shows_off_and_switches_all_on() -> TestResult {
         let mut world = flat_world()?;
-        let dasher = autocaster(&world, true)?;
+        let dasher = autocaster(&world, dash_source)?;
         research_unlocks(&mut world, dasher)?;
         let a = world.spawn_unit(dasher, ME, SimVec2::from_i32(30, 30))?;
         let b = world.spawn_unit(dasher, ME, SimVec2::from_i32(34, 30))?;
@@ -3739,7 +3944,7 @@ mod tests {
     #[test]
     fn c3_a_morph_entry_carries_its_switch() -> TestResult {
         let mut world = flat_world()?;
-        let gate = autocaster(&world, false)?;
+        let gate = autocaster(&world, morph_autocast)?;
         let structure = world.spawn_structure(gate, ME, 20, 20)?;
         order(&mut world, Vec::new());
         let into = world
@@ -3747,7 +3952,7 @@ mod tests {
             .autocast_key(&world.catalog.get(gate)?.capabilities.autocasts[0])
             .and_then(|key| match key {
                 AutocastKey::Morph { into } => Some(into),
-                AutocastKey::AttackDash => None,
+                AutocastKey::AttackDash | AutocastKey::AcquireExcluded => None,
             })
             .ok_or("a morph autocast")?;
         let card = card_for(&world, &[structure]);
@@ -3828,7 +4033,7 @@ mod tests {
     #[test]
     fn c6_a_warm_card_with_autocast_entries_allocates_no_new_text() -> TestResult {
         let mut world = flat_world()?;
-        let dasher = autocaster(&world, true)?;
+        let dasher = autocaster(&world, dash_source)?;
         research_unlocks(&mut world, dasher)?;
         let unit = world.spawn_unit(dasher, ME, SimVec2::from_i32(30, 30))?;
         let model = model_of(&world, &[]);
@@ -3839,6 +4044,140 @@ mod tests {
             .iter()
             .position(|label| matches!(label, CardLabel::Autocast(_)))
             .ok_or("an autocast entry")?;
+        let pointer = card.text[index].caption.as_ptr();
+        derive_card(&model, &facts, &mut card);
+        assert_eq!(card.text[index].caption.as_ptr(), pointer);
+        Ok(())
+    }
+
+    // --- Toggles (plan `2026-12-07-autocast-toggle` Amendment 1, D-A7) ------------------------
+
+    /// The first archetype with a toggle autocast, its key and its captions.
+    fn toggler(world: &SimWorld) -> Outcome<(UnitTypeId, AutocastKey, sim_types::ToggleNames)> {
+        let kind = autocaster(world, toggle_source)?;
+        let spec = world
+            .catalog
+            .get(kind)?
+            .capabilities
+            .autocasts
+            .iter()
+            .find(|spec| toggle_source(&spec.source))
+            .ok_or("the toggle")?
+            .clone();
+        let key = world.catalog.autocast_key(&spec).ok_or("its key")?;
+        Ok((kind, key, spec.toggle.ok_or("toggle captions")?))
+    }
+
+    /// The toggle entry of `card` and its caption.
+    fn toggle_entry(card: &CommandCard, key: AutocastKey) -> Outcome<(&CardSlot, &str)> {
+        let index = labels(card)
+            .iter()
+            .position(|label| matches!(label, CardLabel::Toggle { key: k, .. } if *k == key))
+            .ok_or("the toggle entry")?;
+        let slot = card.slots[index].as_ref().ok_or("slot")?;
+        Ok((slot, card.text[index].caption.as_str()))
+    }
+
+    /// C-A1, C-A4: a selection of the toggle's units shows the enable caption with the primary
+    /// action switching on and no secondary action (a right click asks nothing); switched on, the
+    /// disable caption switching off. No "(auto)" look either way.
+    #[test]
+    fn ca1_a_toggle_names_its_action() -> TestResult {
+        let mut world = flat_world()?;
+        let (kind, key, names) = toggler(&world)?;
+        let unit = world.spawn_unit(kind, ME, SimVec2::from_i32(30, 30))?;
+        order(&mut world, Vec::new());
+        let card = card_for(&world, &[unit]);
+        let (slot, caption) = toggle_entry(&card, key)?;
+        assert_eq!(slot.label, CardLabel::Toggle { key, on: false });
+        assert_eq!(
+            slot.action,
+            CardAction::Order(UnitOrder::SetAutocast {
+                ability: key,
+                on: true
+            })
+        );
+        assert_eq!(slot.secondary, None, "C-A4: a right click issues nothing");
+        assert_eq!(slot.autocast, None);
+        assert!(slot.enabled);
+        assert!(caption.ends_with(&names.enable), "{caption}");
+        assert!(!caption.ends_with(AUTOCAST_SUFFIX));
+        order(
+            &mut world,
+            vec![(
+                vec![unit],
+                UnitOrder::SetAutocast {
+                    ability: key,
+                    on: true,
+                },
+            )],
+        );
+        let card = card_for(&world, &[unit]);
+        let (slot, caption) = toggle_entry(&card, key)?;
+        assert_eq!(slot.label, CardLabel::Toggle { key, on: true });
+        assert_eq!(
+            slot.action,
+            CardAction::Order(UnitOrder::SetAutocast {
+                ability: key,
+                on: false
+            })
+        );
+        assert_eq!(slot.secondary, None);
+        assert!(caption.ends_with(&names.disable), "{caption}");
+        assert!(
+            slot_with(&card, CardLabel::Autocast(key)).is_none(),
+            "no autocast-style entry"
+        );
+        Ok(())
+    }
+
+    /// C-A2: a mixed selection (one unit on) shows the enable caption and sends `on: true` to
+    /// all.
+    #[test]
+    fn ca2_a_mixed_toggle_selection_enables_all() -> TestResult {
+        let mut world = flat_world()?;
+        let (kind, key, names) = toggler(&world)?;
+        let a = world.spawn_unit(kind, ME, SimVec2::from_i32(30, 30))?;
+        let b = world.spawn_unit(kind, ME, SimVec2::from_i32(34, 30))?;
+        order(
+            &mut world,
+            vec![(
+                vec![b],
+                UnitOrder::SetAutocast {
+                    ability: key,
+                    on: true,
+                },
+            )],
+        );
+        let card = card_for(&world, &[a, b]);
+        let (slot, caption) = toggle_entry(&card, key)?;
+        assert_eq!(slot.label, CardLabel::Toggle { key, on: false });
+        assert_eq!(
+            slot.action,
+            CardAction::Order(UnitOrder::SetAutocast {
+                ability: key,
+                on: true
+            })
+        );
+        assert!(caption.ends_with(&names.enable), "{caption}");
+        Ok(())
+    }
+
+    /// C-A3: a warm card with the toggle entry rewrites no text when nothing changed.
+    #[test]
+    fn ca3_a_warm_card_with_a_toggle_allocates_no_new_text() -> TestResult {
+        let mut world = flat_world()?;
+        let (kind, key, _) = toggler(&world)?;
+        let unit = world.spawn_unit(kind, ME, SimVec2::from_i32(30, 30))?;
+        order(&mut world, Vec::new());
+        let model = model_of(&world, &[]);
+        let facts = [fact(&world, unit)];
+        let mut card = CommandCard::default();
+        derive_card(&model, &facts, &mut card);
+        let index = labels(&card)
+            .iter()
+            .position(|label| matches!(label, CardLabel::Toggle { key: k, .. } if *k == key))
+            .ok_or("the toggle entry")?;
         let pointer = card.text[index].caption.as_ptr();
         derive_card(&model, &facts, &mut card);
         assert_eq!(card.text[index].caption.as_ptr(), pointer);

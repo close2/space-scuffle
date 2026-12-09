@@ -114,6 +114,11 @@ pub struct SimWorld {
     pub next_entity_id: u32,
     /// Monotonically increasing projectile ID generator.
     pub next_projectile_id: u32,
+    /// The next boarding's place in the world's boarding order (plan
+    /// `2026-12-07-transport-unload-cadence` Amendment 1, D-A1): every boarding stamps its
+    /// passenger's `Entity::boarding_seq` with it and increments it. Starts at 1, so 0 means
+    /// "not aboard".
+    pub next_boarding_seq: u64,
     /// Static terrain grid, cliffs, and placed building footprint blocks.
     pub map: SimMap,
     /// Dynamic clearance A* pathfinder and Simple Stupid Funnel string-puller.
@@ -246,6 +251,7 @@ impl SimWorld {
             projectiles: Vec::new(),
             next_entity_id: 1,
             next_projectile_id: 1,
+            next_boarding_seq: 1,
             map,
             pathfinder,
             vision_maps,
@@ -479,6 +485,10 @@ impl SimWorld {
         // `2026-12-02-morphs-larva-warpin-power` §5).
         self.update_larva();
         self.update_unit_tasks();
+        // Carriers unloading here drop after their orders have run and before movement, so a
+        // carrier flying a new order drops along its path (plan
+        // `2026-12-07-transport-unload-cadence` Amendment 1, D-A2).
+        self.step_unload_here();
         self.update_vision();
         // Launched members are directed, docked and launched before acquisition reads them
         // (plan `2026-11-28-carrier-interceptors` D-5).

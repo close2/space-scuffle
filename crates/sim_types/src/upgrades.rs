@@ -111,6 +111,46 @@ pub enum UpgradeEffect {
         /// Effect key of `ability_effects.ron`, run with the struck unit as its target.
         effect: String,
     },
+    /// Adds slots and places to a carrier archetype's transport, once the owner has completed
+    /// the upgrade (5.0.14 Neosteel Armor's `Abil,CommandCenterTransport,MaxCargoCount` and
+    /// `TotalCargoSpace` deltas; plan `2026-12-07-transport-unload-cadence` Amendment 1, D-A9).
+    ///
+    /// Adds no per-player state: the completed upgrade slug is the unlock, read by the
+    /// carrier's spec query.
+    ModifyTransport {
+        /// Target carrier archetype slug.
+        target_slug: String,
+        /// Slots added to `TransportSpec::cargo_space`.
+        cargo_space_delta: u32,
+        /// Places added to `TransportSpec::max_cargo_count`.
+        max_cargo_count_delta: u32,
+    },
+    /// Changes the channel of a mode switch of a specific unit archetype once the owner has
+    /// completed the upgrade (`StarCraft` II's `EffectArray` on a morph's `InfoArray` sections,
+    /// such as Adaptive Talons on the Lurker's burrow; plan `2026-11-05-sc2-deviation-fixes`
+    /// Amendment 31, D-31-1).
+    ///
+    /// Adds no per-player state: the completed upgrade slug is the unlock, read when a channel
+    /// of the mode starts. Each delta is added to the mode's authored value of the same name;
+    /// catalog validation keeps every adjusted value non-negative.
+    ModifyModeTiming {
+        /// Target unit archetype slug whose mode is re-timed.
+        target_slug: String,
+        /// Name of the target's mode (`UnitModeSpec::mode_name`) whose channels change.
+        mode_name: String,
+        /// Change of the entering channel's fixed time, in ticks (negative is faster).
+        #[serde(default)]
+        cast_ticks_delta: i32,
+        /// Change of the leaving channel's fixed time, in ticks.
+        #[serde(default)]
+        leave_cast_ticks_delta: i32,
+        /// Change of the entering channel's greatest random extra, in ticks.
+        #[serde(default)]
+        cast_random_delay_max_delta: SimScalar,
+        /// Change of the leaving channel's greatest random extra, in ticks.
+        #[serde(default)]
+        leave_random_delay_max_delta: SimScalar,
+    },
 }
 
 /// Cumulative stat modifications applied to a specific unit type for a player.
@@ -251,8 +291,11 @@ impl PlayerUpgradeState {
                         .or_default()
                         .insert(ability_slug.clone());
                 }
-                // The completed slug inserted above is the whole unlock; the hit reads it.
-                UpgradeEffect::WeaponHitEffect { .. } => {}
+                // The completed slug inserted above is the whole unlock; the hit, the channel or
+                // the carrier's spec query (plan `2026-12-07-transport-unload-cadence` D-A9) reads it.
+                UpgradeEffect::WeaponHitEffect { .. }
+                | UpgradeEffect::ModifyModeTiming { .. }
+                | UpgradeEffect::ModifyTransport { .. } => {}
             }
         }
         *self = staged;
