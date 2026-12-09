@@ -137,5 +137,34 @@ first compared hit points only, and the scratch lander's shields took the hit.
 
 ## 6. Measured runs (S-2, S-6, P-33)
 
-Run by `~/scratch/liberator-build/RUN.sh` (gate lock held) on release tools built from the exported trees: the base
-`3f95c0c5` (before WP3) and the final tree. Results: pending (filled in when the run ends).
+`~/scratch/liberator-build/RUN.sh` ran with the gate lock held, 2026-12-09 07:56 to 08:30, on release tools built from
+the exported trees of the base `3f95c0c5` (after WP1, WP2 and the Defender parts of WP5, before WP3) and the final
+tree `c678a4b1` (WP3 to WP6). An earlier attempt at 06:11 died when its systemd scope stopped.
+
+| Check | Result |
+|---|---|
+| S-2 (WP3 and WP4): matrix at the seeds of record (`matchup_trace --all-battles`, 244 runs, 0 expectation failures) | `matrix.csv` and `matrix.md` byte-identical to the base (`cmp`); `matrix.csv` also identical to the WP0 base `efcb0728` (md5 `2402acbb0e50e16e727d5cac2e65228b`) |
+| S-2: harness, seeds 1 to 1,000, 14 families | all 14 CSVs byte-identical to the base and to the WP0 base |
+| P-33: the matrix's three Viking analogue battles (`12c_viking_vs_colossus`, `19_viking_vs_brood_lord`, `35_12_vikings_vs_6_colossi`) | identical winners, survivors and end ticks (inside the byte-identical matrix) |
+| S-6: release benchmark rows, instructions per tick | not measured by RUN.sh: the per-row bench build found no binary, so every row read "missing". Re-run with callgrind per row (`RUN2.sh`, below) |
+
+**S-2 does not fire; P-33 holds.**
+
+### 6.1 The merge with `main` (schema 83, tag 31)
+
+`main` took schema 81 (transport Amendment 1, `LoadAll` tag 30) and 82 (the Baneling switch, `eeee930e`). The merge
+`ade1e013` renumbers this plan to **schema 83** and **`SwitchMode` tag 31**. The Baneling switch's new readers
+(the acquisition exclusion of an answering unit and of a candidate) read the stance (`weapon_in_stance`,
+`Entity::locomotion`); `main`'s new test finders read `default_locomotion`.
+
+Trace-identity probe on the merged tree (`probe83.py`: `Entity::mode_zone` unhashed, `SwitchMode` encoded as the
+`CastAbility` it replaced, schema 82): `golden_replay_tests` (both fixtures), `horizon_pocket_tests`,
+`horizon_wp21_tests`, `horizon_wp23_tests`, `determinism_lockstep_tests`, `movement_contact_tests` and `sim_fixtures`
+(the sandbox constant, the harness pins), release, all green against `main`'s schema-82 values. **S-1 does not
+fire.** Goldens (20 and 60 checkpoints) and pins (pocket 1, WP21 8, WP23 5, sandbox 1) were then re-recorded at 83
+for the schema only.
+
+### 6.2 S-6
+
+Pending: `~/scratch/liberator-build/RUN2.sh` (callgrind per row, ticks 100 minus ticks 0, for `3f95c0c5` against
+`eaf4159a` (WP3) and for `main` `eeee930e` against the final tree).

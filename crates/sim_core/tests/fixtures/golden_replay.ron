@@ -694,8 +694,13 @@
 // acquisition exclusions (a `u16`, after `target_flags`) and the `AutocastKey` tag 2 (`AcquireExcluded`) are hashed and
 // the schema number is hashed. Behaviour: none. The trace-identity probe (the exclusions unencoded, at schema 81)
 // reproduces the previous list at every checkpoint, on native release.
+// Re-recorded for checksum schema 83 (plan `2026-12-08-liberator-defender-viking-landing` §6, 82 -> 83): each
+// entity's zone point (an option, after `pending_ability`) and the `UnitOrder` tag 31 (`SwitchMode`, with its ability,
+// direction and optional point, replacing the `CastAbility` of a mode switch) are hashed and the schema number is
+// hashed. Behaviour: none. The trace-identity probe (the zone point unencoded and the switch encoded as the
+// `CastAbility` it replaced, at schema 82) reproduces the previous list at every checkpoint, on native release.
 (
-    checksum_schema: 82,
+    checksum_schema: 83,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -721,25 +726,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
 checksums: [
-        0x26a852e18a4bb8f5,
-        0x6738030bc6759962,
-        0x3d1203d90abe8552,
-        0x349567f6e3a30315,
-        0x6a7f0868af04d9f6,
-        0xbb1372e7d4a8668c,
-        0xc0bb207be71e5b15,
-        0x628ae4b79ef71088,
-        0x5b2125437bd0e9ec,
-        0x0975e32d0bdb1919,
-        0x8562bd1702c91a2c,
-        0xd02fc347322fd411,
-        0xbd1632f64ffd442f,
-        0x471817247364cc0f,
-        0x6dd5d304a422a5ae,
-        0xc1512fca266ad3f1,
-        0x896d4f317ba1c97a,
-        0xa2b6c1ad6bf4178e,
-        0x1975d69618ef419e,
-        0x7f6fd92471ab82f8,
+        0xf39d32ce9eeb8f26,
+        0xa92613b2694afacc,
+        0xea818b7ae9bd4b75,
+        0x5dc1217114944fef,
+        0xf3c91b28b4272a80,
+        0x2970e578215d8d6a,
+        0x50e358cd706e4782,
+        0x7e80233099f60162,
+        0x8d7c6eb0d62908dc,
+        0x2e306aeb5fbfde0b,
+        0x25feff9e64a6e8cd,
+        0x0eecbc3955c3b56c,
+        0xbbe5428290c58efc,
+        0x6ebf8e2eabfdb9b6,
+        0x1c6946cf63348051,
+        0x31fa347feab56ef0,
+        0xa8d7b7ece6912664,
+        0x08c8ccc780ab4004,
+        0x6f74ed2274492336,
+        0x5b1d0532963e55be,
     ],
 )
