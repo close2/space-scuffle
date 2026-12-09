@@ -2390,9 +2390,9 @@ mod melee_scope_tests {
     }
 
     /// Test 3's world checksum after [`SMALL_BATTLE_27_TICKS`] ticks, recorded on the tree
-    /// before `D-H11′` (branch `hz-wp80`, checksum schema 81, the flag hashed and read by no
+    /// before `D-H11′` (branch `kprime-land`, checksum schema 84, the flag hashed and read by no
     /// rule): the rule leaves the scene's every switch as it was.
-    const SMALL_BATTLE_27_CHECKSUM: u64 = 14_661_745_974_711_998_972;
+    const SMALL_BATTLE_27_CHECKSUM: u64 = 9_165_040_103_141_276_038;
 
     /// Ticks test 3 plays.
     const SMALL_BATTLE_27_TICKS: u32 = 200;
