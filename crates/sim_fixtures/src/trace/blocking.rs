@@ -396,7 +396,10 @@ mod tests {
         let kind = world
             .catalog
             .archetypes()
-            .find(|a| a.mover_type == MoverType::Ground && a.max_speed > SimScalar::ZERO)
+            .find(|a| {
+                a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
+            })
             .map(|a| a.unit_type_id)
             .ok_or("a mobile ground unit")?;
         let at = |x: f64, y: f64| SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y));
@@ -443,8 +446,8 @@ mod tests {
             .catalog
             .archetypes()
             .find(|a| {
-                a.mover_type == MoverType::Ground
-                    && a.max_speed > SimScalar::ZERO
+                a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
                     && !a.is_immobile_by_default()
             })
             .map(|a| a.unit_type_id)

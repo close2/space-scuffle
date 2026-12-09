@@ -681,7 +681,7 @@ fn the_batching_marker_follows_the_shell_on_every_frame() {
                 LOCAL_PLAYER,
                 &[id],
                 &mode,
-                direction,
+                (direction, None),
                 false,
             )
             .expect("the unit can switch now");
@@ -1506,8 +1506,8 @@ fn missile_caster(harness: &mut Harness) -> (UnitTypeId, u8) {
         .catalog
         .archetypes()
         .filter(|arch| {
-            arch.max_speed > SimScalar::ZERO
-                && arch.mover_type == sim_types::MoverType::Ground
+            arch.default_locomotion.max_speed > SimScalar::ZERO
+                && arch.default_locomotion.mover_type == sim_types::MoverType::Ground
                 && arch.modes.is_empty()
                 && arch.abilities.is_empty()
                 && !arch.is_detector()
@@ -1938,7 +1938,8 @@ fn a_snapshot_is_hidden_on_the_frame_the_view_drops_it() {
         .archetypes()
         .filter(|arch| registry.get_meta(arch.unit_type_id).is_some())
         .find(|arch| {
-            arch.mover_type == sim_types::MoverType::Air && arch.max_speed > SimScalar::ZERO
+            arch.default_locomotion.mover_type == sim_types::MoverType::Air
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
         })
         .map(|arch| arch.unit_type_id)
         .expect("the catalog ships an air unit with media");

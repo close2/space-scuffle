@@ -272,10 +272,17 @@ fn retime(target: &str, enter: i32, leave: i32, enter_max: f32, leave_max: f32) 
     )
 }
 
-/// Casts `unit`'s ability 0 and returns the channel it starts, in ticks.
+/// Switches the mode of `unit`'s ability 0 (out of it when the unit is in it, else into it;
+/// plan `2026-12-08-liberator-defender-viking-landing` D-1) and returns the channel it starts,
+/// in ticks.
 fn channel(world: &mut SimWorld, unit: EntityId) -> u16 {
+    let direction = if world.entities[&unit].active_mode.is_some() {
+        sim_types::ModeDirection::Leave
+    } else {
+        sim_types::ModeDirection::Enter
+    };
     assert!(
-        world.execute_ability(unit, 0, None, None),
+        world.switch_mode(unit, 0, direction, None),
         "the switch is admitted"
     );
     world.entities[&unit].channeling_remaining_ticks
@@ -703,6 +710,12 @@ fn p13_every_unlocked_ability_is_refused_and_shown_locked_until_researched() -> 
             else {
                 continue; // a capability unlock (overclock, attack dash), not an ability
             };
+            // A mode is ordered by its directional switch (plan
+            // `2026-12-08-liberator-defender-viking-landing` D-1).
+            let switch = matches!(
+                archetype.abilities[index].effect,
+                sim_types::AbilityEffectSpec::SwitchMode { .. }
+            );
             let index = u8::try_from(index)?;
             let kind = archetype.unit_type_id;
             let max_energy = archetype.max_energy;
@@ -720,8 +733,21 @@ fn p13_every_unlocked_ability_is_refused_and_shown_locked_until_researched() -> 
                 view.ability_locks.contains(&lock),
                 "{ability_slug} of {target_slug} is shown locked"
             );
+            let accepts = |world: &SimWorld, unit: EntityId| {
+                if switch {
+                    world.switch_order_admission(
+                        unit,
+                        index,
+                        sim_types::ModeDirection::Enter,
+                        None,
+                        false,
+                    ) == Ok(true)
+                } else {
+                    world.would_accept_cast_order(unit, index, point, None)
+                }
+            };
             assert!(
-                !world.would_accept_cast_order(early, index, point, None),
+                !accepts(&world, early),
                 "{ability_slug} of {target_slug} is refused before {}",
                 upgrade.slug
             );
@@ -735,7 +761,7 @@ fn p13_every_unlocked_ability_is_refused_and_shown_locked_until_researched() -> 
             );
             for unit in [early, late] {
                 assert!(
-                    world.would_accept_cast_order(unit, index, point, None),
+                    accepts(&world, unit),
                     "{ability_slug} of {target_slug} is admitted after {}",
                     upgrade.slug
                 );
@@ -856,9 +882,19 @@ fn cloak_world() -> Result<SimWorld, Box<dyn std::error::Error>> {
     world_with(9, &[cloaker("", ""), watcher(), seer()], &[])
 }
 
-/// A non-queued switch of `unit`'s veil.
-fn veil(unit: EntityId) -> PlayerCommand {
-    cast_now(unit, 0)
+/// A non-queued switch of `unit` into its veil or out of it (plan
+/// `2026-12-08-liberator-defender-viking-landing` D-1).
+fn veil(unit: EntityId, direction: sim_types::ModeDirection) -> PlayerCommand {
+    PlayerCommand {
+        player_id: PlayerId(0),
+        entities: vec![unit],
+        order: sim_types::UnitOrder::SwitchMode {
+            ability_index: 0,
+            direction,
+            target: None,
+        },
+        queue: false,
+    }
 }
 
 /// What a transient switch must leave as it was.
@@ -899,7 +935,11 @@ fn p4_a_transient_cloak_leaves_a_walking_units_orders_and_speed() -> TestResult 
     run(&mut world, 3);
     let before = kept(&world, unit);
     let energy = world.entities[&unit].energy;
-    let walked = stride(&mut world, unit, vec![veil(unit)]);
+    let walked = stride(
+        &mut world,
+        unit,
+        vec![veil(unit, sim_types::ModeDirection::Enter)],
+    );
     assert!(
         (walked - 0.2).abs() < 1e-4,
         "it walks on at full speed: {walked}"
@@ -914,7 +954,11 @@ fn p4_a_transient_cloak_leaves_a_walking_units_orders_and_speed() -> TestResult 
         "25 on entering, then one tick of regeneration less drain"
     );
     let energy = entity.energy;
-    let walked = stride(&mut world, unit, vec![veil(unit)]);
+    let walked = stride(
+        &mut world,
+        unit,
+        vec![veil(unit, sim_types::ModeDirection::Leave)],
+    );
     assert!(
         (walked - 0.2).abs() < 1e-4,
         "leaving stops nothing: {walked}"
@@ -944,7 +988,10 @@ fn p4_a_transient_cloak_leaves_an_attack_and_hold_position() -> TestResult {
     run(&mut world, 5);
     let before = kept(&world, unit);
     assert_eq!(before.target, Some(enemy), "attacking");
-    step(&mut world, vec![veil(unit)]);
+    step(
+        &mut world,
+        vec![veil(unit, sim_types::ModeDirection::Enter)],
+    );
     assert!(world.entities[&unit].is_cloaked);
     assert_eq!(kept(&world, unit), before, "the attack is kept");
 
@@ -960,7 +1007,10 @@ fn p4_a_transient_cloak_leaves_an_attack_and_hold_position() -> TestResult {
     let holding = kept(&world, unit);
     assert!(holding.holding, "holding position");
     let at = world.entities[&unit].position;
-    step(&mut world, vec![veil(unit)]);
+    step(
+        &mut world,
+        vec![veil(unit, sim_types::ModeDirection::Leave)],
+    );
     assert!(!world.entities[&unit].is_cloaked);
     assert_eq!(kept(&world, unit), holding, "Hold Position is kept");
     assert_eq!(
@@ -976,7 +1026,10 @@ fn p5_cloaked_energy_falls_by_regeneration_less_drain_and_runs_out_into_view() -
     let unit = spawn(&mut world, "cloaker", 0, 10.0, 20.0);
     let watcher = spawn(&mut world, "watcher", 1, 20.0, 20.0);
     let _ = watcher;
-    step(&mut world, vec![veil(unit)]);
+    step(
+        &mut world,
+        vec![veil(unit, sim_types::ModeDirection::Enter)],
+    );
     let (regen, drain) = regen_and_drain(&world);
     let mut energy = world.entities[&unit].energy;
     for _ in 0..10 {
@@ -1015,7 +1068,10 @@ fn p6_an_enemy_without_detection_neither_sees_nor_targets_the_cloaked_unit() -> 
     let mut world = cloak_world()?;
     let unit = spawn(&mut world, "cloaker", 0, 10.0, 20.0);
     let full = world.entities[&unit].hp;
-    step(&mut world, vec![veil(unit)]);
+    step(
+        &mut world,
+        vec![veil(unit, sim_types::ModeDirection::Enter)],
+    );
     let watcher = spawn(&mut world, "watcher", 1, 13.0, 20.0);
     run(&mut world, 30);
     assert_eq!(

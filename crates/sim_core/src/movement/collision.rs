@@ -677,8 +677,8 @@ mod tests {
             .archetypes()
             .filter(|a| {
                 !matches!(a.shape, ShapeKind::BuildingDome { .. })
-                    && a.mover_type == MoverType::Ground
-                    && a.max_speed > SimScalar::ZERO
+                    && a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
             })
             .map(|a| a.unit_type_id)
             .take(2)
@@ -689,7 +689,7 @@ mod tests {
         for (kind, radius) in [(small, 0.375), (large, 0.625)] {
             let arch = world.catalog.get_mut(kind)?;
             arch.collision_radius = SimScalar::from_num(radius);
-            arch.terrain_radius = SimScalar::from_num(radius);
+            arch.default_locomotion.terrain_radius = SimScalar::from_num(radius);
         }
         let structure = world.spawn_structure(structure_type, PlayerId(0), 18, 18)?;
         let at = |x: f64, y: f64| SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y));

@@ -142,18 +142,18 @@ fn register_mobile(
     let base = world
         .catalog
         .archetypes()
-        .find(|arch| arch.weapon.is_some() && arch.max_speed > SimScalar::ZERO)
+        .find(|arch| arch.weapon.is_some() && arch.default_locomotion.max_speed > SimScalar::ZERO)
         .expect("a shipped armed unit")
         .clone();
     register_clone(world, &base, slug, |arch| {
         arch.collision_radius = SimScalar::from_num(0.5);
-        arch.terrain_radius = SimScalar::from_num(0.5);
-        arch.max_speed = SimScalar::from_num(0.2);
-        arch.acceleration = SimScalar::from_num(10);
-        arch.deceleration = SimScalar::from_num(10);
-        arch.turn_rate = SimAngle::from_degrees(180);
-        arch.stationary_turn_rate = SimAngle::from_degrees(180);
-        arch.turn_before_move = false;
+        arch.default_locomotion.terrain_radius = SimScalar::from_num(0.5);
+        arch.default_locomotion.max_speed = SimScalar::from_num(0.2);
+        arch.default_locomotion.acceleration = SimScalar::from_num(10);
+        arch.default_locomotion.deceleration = SimScalar::from_num(10);
+        arch.default_locomotion.turn_rate = SimAngle::from_degrees(180);
+        arch.default_locomotion.stationary_turn_rate = SimAngle::from_degrees(180);
+        arch.default_locomotion.turn_before_move = false;
         arch.capabilities.overclock = None;
         arch.capabilities.barrier = None;
         arch.capabilities.attack_dash = None;

@@ -114,7 +114,7 @@ fn battle(
     let unit_type = world
         .catalog
         .archetypes()
-        .find(|a| a.weapon.is_some() && a.max_speed > SimScalar::ZERO)
+        .find(|a| a.weapon.is_some() && a.default_locomotion.max_speed > SimScalar::ZERO)
         .ok_or("real catalog has no mobile weapon")?
         .unit_type_id;
     let arch = world.catalog.get_mut(unit_type)?;

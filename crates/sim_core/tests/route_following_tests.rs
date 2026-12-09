@@ -983,7 +983,7 @@ fn scratch_structure(world: &mut SimWorld, cells: u8) -> Result<UnitTypeId, Box<
     let radius = SimScalar::from_num(cells) * SimScalar::HALF;
     arch.collision_radius = radius;
     arch.separation_radius = radius;
-    arch.terrain_radius = radius;
+    arch.default_locomotion.terrain_radius = radius;
     arch.shape = ShapeKind::BuildingDome {
         footprint_w: cells,
         footprint_h: cells,

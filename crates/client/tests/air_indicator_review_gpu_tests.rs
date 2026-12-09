@@ -154,7 +154,7 @@ fn line_up(harness: &mut Harness, crossing: Crossing, directory: &std::path::Pat
         .catalog
         .archetypes()
         .filter(|a| {
-            a.mover_type == MoverType::Air
+            a.default_locomotion.mover_type == MoverType::Air
                 && a.selectable
                 && matches!(a.shape, ShapeKind::UnitSphere)
                 && battle_harness::presentable(&assets, &a.slug)

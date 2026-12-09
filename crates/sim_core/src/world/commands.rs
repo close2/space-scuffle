@@ -36,7 +36,8 @@ use crate::upgrades::OVERCLOCK_ABILITY_SLUG;
 use crate::weapon_timing::SimulationDiagnostic;
 use crate::SimWorld;
 use sim_types::{
-    AbilityTargetKind, EntityId, PlayerCommand, PlayerId, SimVec2, Tick, TickBundle, UnitOrder,
+    AbilityEffectSpec, AbilityTargetKind, EntityId, PlayerCommand, PlayerId, SimVec2, Tick,
+    TickBundle, UnitOrder,
 };
 
 impl SimWorld {
@@ -298,7 +299,17 @@ impl SimWorld {
                 ability_index,
                 target_pos,
                 target_entity,
-            } => self.dispatch_cast(cmd, *ability_index, *target_pos, *target_entity),
+            } => self.dispatch_cast(
+                command_index,
+                cmd,
+                *ability_index,
+                (*target_pos, *target_entity),
+            ),
+            UnitOrder::SwitchMode {
+                ability_index,
+                direction,
+                target,
+            } => self.dispatch_switch(command_index, cmd, *ability_index, *direction, *target),
             _ => self.issue_plain_order(cmd),
         }
     }
@@ -394,17 +405,37 @@ impl SimWorld {
     /// `2026-11-10-spellcaster-mechanics` D-7.6).
     fn dispatch_cast(
         &mut self,
+        command_index: usize,
         cmd: &PlayerCommand,
         ability_index: u8,
-        target_pos: Option<SimVec2>,
-        target_entity: Option<EntityId>,
+        (target_pos, target_entity): (Option<SimVec2>, Option<EntityId>),
     ) {
+        // A mode toggle is switched only by a directional `SwitchMode` order (plan
+        // `2026-12-08-liberator-defender-viking-landing` D-1): its recipients take nothing, and a
+        // command that reaches no other recipient is refused.
+        if cmd
+            .entities
+            .iter()
+            .all(|&id| self.is_mode_switch(id, ability_index))
+        {
+            if !cmd.entities.is_empty() {
+                self.refuse_mode_command(
+                    command_index,
+                    cmd,
+                    crate::world::mode_switch::ModeRejection::UseSwitchMode,
+                );
+            }
+            return;
+        }
         let picked = if cmd.queue {
             None
         } else {
             self.pick_single_caster(cmd, ability_index, target_pos, target_entity)
         };
         for &ent_id in &cmd.entities {
+            if self.is_mode_switch(ent_id, ability_index) {
+                continue;
+            }
             if self.is_targeted_cast_ability(ent_id, ability_index) {
                 let single = self.is_single_caster_ability(ent_id, ability_index);
                 if cmd.queue || !single || picked == Some(ent_id) {
@@ -533,11 +564,23 @@ impl SimWorld {
             .is_some_and(|ability| ability.single_caster)
     }
 
-    /// Whether the ability at `ability_index` of `entity`'s archetype toggles a mode
-    /// (`AbilityTargetKind::ToggleMode`) and is not transient. An admitted non-queued cast of
-    /// one replaces the unit's orders, because `StarCraft` II's morphs are not transient (plan
-    /// `2026-11-09-client-mode-commands` D-6a); every other ability, a transient cloak toggle
-    /// included (plan `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-2), leaves them.
+    /// Whether the ability at `ability_index` of `entity`'s archetype switches a mode (a
+    /// `SwitchMode` effect), which a `CastAbility` order never casts (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-1).
+    fn is_mode_switch(&self, entity: EntityId, ability_index: u8) -> bool {
+        self.entities
+            .get(&entity)
+            .and_then(|ent| self.catalog.get(ent.unit_type_id).ok())
+            .and_then(|arch| arch.abilities.get(usize::from(ability_index)))
+            .is_some_and(|ability| matches!(ability.effect, AbilityEffectSpec::SwitchMode { .. }))
+    }
+
+    /// Whether the ability at `ability_index` of `entity`'s archetype is a legacy stance toggle
+    /// (`AbilityTargetKind::ToggleMode` with a `SiegeModeToggle` or `CloakToggle` effect, which no
+    /// shipped row uses; plan `2026-12-08-liberator-defender-viking-landing` F-7) and is not
+    /// transient. An admitted non-queued cast of one replaces the unit's orders, because
+    /// `StarCraft` II's morphs are not transient (plan `2026-11-09-client-mode-commands` D-6a);
+    /// every other ability leaves them.
     fn is_mode_toggle(&self, entity: EntityId, ability_index: u8) -> bool {
         self.entities
             .get(&entity)
@@ -580,7 +623,11 @@ impl SimWorld {
             };
             let arch = self.catalog.get(ent.unit_type_id).ok();
             let momentum = ent.velocity;
-            let glides = ends_motion && arch.is_some_and(|arch| arch.deceleration < arch.max_speed);
+            let glides = ends_motion
+                && arch.is_some_and(|arch| {
+                    let motion = ent.locomotion(arch);
+                    motion.deceleration < motion.max_speed
+                });
             let issued = ent.issue_order(cmd.order.clone(), cmd.queue);
             if glides && issued.is_ok() {
                 ent.velocity = momentum;

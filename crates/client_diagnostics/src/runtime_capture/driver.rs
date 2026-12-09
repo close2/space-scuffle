@@ -788,8 +788,8 @@ fn condition(
                     .catalog
                     .get(entity.unit_type_id)
                     .map_err(|error| failure(error.to_string()))?;
-                if archetype.mover_type != sim_types::MoverType::Ground
-                    || archetype.max_speed <= SimScalar::ZERO
+                if entity.locomotion(archetype).mover_type != sim_types::MoverType::Ground
+                    || entity.locomotion(archetype).max_speed <= SimScalar::ZERO
                     || archetype.weapon.is_none() && archetype.ground_weapon.is_none()
                 {
                     continue;

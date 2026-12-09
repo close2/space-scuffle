@@ -155,8 +155,8 @@ fn register(
         .catalog
         .archetypes()
         .find(|arch| {
-            arch.mover_type == MoverType::Ground
-                && arch.max_speed > SimScalar::ZERO
+            arch.default_locomotion.mover_type == MoverType::Ground
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
                 && !matches!(arch.shape, ShapeKind::BuildingDome { .. })
         })
         .expect("invariant: the shipped catalog has a mobile ground unit")
@@ -166,7 +166,7 @@ fn register(
     slug.clone_into(&mut arch.slug);
     slug.clone_into(&mut arch.name);
     arch.collision_radius = radius;
-    arch.terrain_radius = radius.min(s(BODY));
+    arch.default_locomotion.terrain_radius = radius.min(s(BODY));
     arch.separation_radius = radius;
     arch.max_hp = SimScalar::from_i32(1000);
     arch.max_shields = SimScalar::ZERO;
@@ -650,8 +650,8 @@ fn shipped_infantry(world: &SimWorld, except: UnitTypeId) -> UnitTypeId {
         .archetypes()
         .find(|arch| {
             arch.unit_type_id != except
-                && arch.mover_type == MoverType::Ground
-                && arch.max_speed > SimScalar::ZERO
+                && arch.default_locomotion.mover_type == MoverType::Ground
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
                 && matches!(arch.shape, ShapeKind::UnitSphere)
                 && arch.max_shields == SimScalar::ZERO
                 && arch.collision_radius <= SimScalar::HALF
@@ -895,7 +895,7 @@ fn no_shipped_ground_unit_is_too_large_for_the_sieged_area() {
     let world = world();
     let limit = sieged_limit(&world);
     for arch in world.catalog.archetypes() {
-        if arch.mover_type == MoverType::Ground
+        if arch.default_locomotion.mover_type == MoverType::Ground
             && !matches!(arch.shape, ShapeKind::BuildingDome { .. })
         {
             assert!(arch.collision_radius < limit, "{} is too large", arch.slug);

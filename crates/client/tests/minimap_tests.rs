@@ -1180,8 +1180,8 @@ fn soldier_type(harness: &Harness) -> sim_types::UnitTypeId {
         .find(|arch| {
             arch.ground_weapon.is_some()
                 && arch.capabilities.harvester.is_none()
-                && arch.max_speed > sim_types::SimScalar::ZERO
-                && arch.mover_type == sim_types::MoverType::Ground
+                && arch.default_locomotion.max_speed > sim_types::SimScalar::ZERO
+                && arch.default_locomotion.mover_type == sim_types::MoverType::Ground
                 && arch.selectable
                 && arch.order_targetable
                 && battle_harness::presentable(&assets(), &arch.slug)
@@ -1747,8 +1747,8 @@ fn m9_the_attacker_snapshot_is_listed_while_the_view_lists_it_and_never_picked()
             .archetypes()
             .filter(|arch| registry.get_meta(arch.unit_type_id).is_some())
             .find(|arch| {
-                arch.mover_type == sim_types::MoverType::Air
-                    && arch.max_speed > sim_types::SimScalar::ZERO
+                arch.default_locomotion.mover_type == sim_types::MoverType::Air
+                    && arch.default_locomotion.max_speed > sim_types::SimScalar::ZERO
             })
             .map(|arch| arch.unit_type_id)
             .expect("the catalog ships an air unit with media")

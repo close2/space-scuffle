@@ -267,6 +267,8 @@ press returns the sequence of the last command. Allocation happens on the user a
 
 ### D-5. Revalidation keeps the direction
 
+**Later:** the simulation now carries the direction itself (`UnitOrder::SwitchMode`, B-95), fixed by plan [`2026-12-08-liberator-defender-viking-landing`](2026-12-08-liberator-defender-viking-landing.md) WP1 (D-1); the client sends it with every switch.
+
 `PendingCommand` gains `mode: Option<PendingMode { direction: ModeDirection }>`. `prepare_tick` validates a pending
 command with `mode: Some(_)` by `validate_mode_switch`, which repeats D-4's member test for every listed entity
 against the tick's world (the mode name is recovered from the recipient's ability at `ability_index`), and fails the

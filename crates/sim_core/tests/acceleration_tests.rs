@@ -418,7 +418,7 @@ fn pursuit_world(
     let base = world
         .catalog
         .archetypes()
-        .find(|arch| arch.weapon.is_some() && arch.max_speed > SimScalar::ZERO)
+        .find(|arch| arch.weapon.is_some() && arch.default_locomotion.max_speed > SimScalar::ZERO)
         .ok_or("a shipped armed unit")?
         .clone();
     let mut free = (1..=u16::MAX)
@@ -429,11 +429,11 @@ fn pursuit_world(
     chaser.unit_type_id = chaser_type;
     chaser.slug = "braking_chaser".to_string();
     chaser.collision_radius = SimScalar::from_num(0.5);
-    chaser.terrain_radius = SimScalar::from_num(0.5);
-    chaser.max_speed = SimScalar::from_num(0.1);
-    chaser.acceleration = SimScalar::from_num(0.1);
-    chaser.deceleration = SimScalar::from_f32_lossy(deceleration);
-    chaser.turn_before_move = false;
+    chaser.default_locomotion.terrain_radius = SimScalar::from_num(0.5);
+    chaser.default_locomotion.max_speed = SimScalar::from_num(0.1);
+    chaser.default_locomotion.acceleration = SimScalar::from_num(0.1);
+    chaser.default_locomotion.deceleration = SimScalar::from_f32_lossy(deceleration);
+    chaser.default_locomotion.turn_before_move = false;
     chaser.capabilities.attack_dash = None;
     for weapon in [
         &mut chaser.weapon,
@@ -454,7 +454,7 @@ fn pursuit_world(
     target.unit_type_id = target_type;
     target.slug = "braking_target".to_string();
     target.collision_radius = SimScalar::from_num(0.5);
-    target.terrain_radius = SimScalar::from_num(0.5);
+    target.default_locomotion.terrain_radius = SimScalar::from_num(0.5);
     target.weapon = None;
     target.ground_weapon = None;
     target.air_weapon = None;

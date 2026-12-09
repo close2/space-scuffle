@@ -97,6 +97,12 @@ pub struct BubbleRenderInstance {
     /// as `false`.
     #[serde(default)]
     pub housed: bool,
+    /// The point of the zone this unit's zoned mode holds, world units `[x, y]` (plan
+    /// `2026-12-08-liberator-defender-viking-landing` §5: the Defender Mode circle, drawn for
+    /// every player shown the unit); `None` for every other unit. Older records read it as
+    /// `None`.
+    #[serde(default)]
+    pub mode_zone: Option<[f32; 2]>,
 }
 
 impl BubbleRenderInstance {
@@ -601,6 +607,7 @@ mod tests {
             construction_hp_ratio: None,
             barrier_ratio: 0.0,
             housed: false,
+            mode_zone: None,
         };
 
         let event = CombatEventVisual::HitscanTracer {

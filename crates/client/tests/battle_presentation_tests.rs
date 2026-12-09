@@ -368,7 +368,10 @@ fn a_docking_member_draws_no_death_and_a_killed_one_does() -> TestResult {
     let mut air: Vec<_> = world
         .catalog
         .archetypes()
-        .filter(|arch| arch.mover_type == MoverType::Air && arch.max_speed > SimScalar::ZERO)
+        .filter(|arch| {
+            arch.default_locomotion.mover_type == MoverType::Air
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
+        })
         .filter(|arch| arch.capabilities.hangar.is_none() && arch.selectable)
         .filter(|arch| arch.weapon.is_some() || arch.air_weapon.is_some())
         .map(|arch| arch.unit_type_id)
@@ -481,7 +484,10 @@ fn a_spawned_units_expiry_draws_its_death() -> TestResult {
     let mut ground: Vec<_> = world
         .catalog
         .archetypes()
-        .filter(|arch| arch.mover_type == MoverType::Ground && arch.max_speed > SimScalar::ZERO)
+        .filter(|arch| {
+            arch.default_locomotion.mover_type == MoverType::Ground
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
+        })
         .filter(|arch| arch.unit_type_id != spawned && arch.weapon.is_some())
         .map(|arch| arch.unit_type_id)
         .collect();

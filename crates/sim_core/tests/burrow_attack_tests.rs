@@ -95,7 +95,7 @@ fn register(world: &mut SimWorld, slug: &str, edit: impl FnOnce(&mut UnitArchety
     let base = world
         .catalog
         .archetypes()
-        .find(|arch| arch.weapon.is_some() && arch.max_speed > SimScalar::ZERO)
+        .find(|arch| arch.weapon.is_some() && arch.default_locomotion.max_speed > SimScalar::ZERO)
         .expect("a shipped armed unit")
         .clone();
     let free = (1..=u16::MAX)
@@ -131,10 +131,13 @@ fn register_burrower(world: &mut SimWorld, cast: u16, leave: u16) -> UnitTypeId 
             is_cloaked: true,
             burrowed: false,
             collision_class: None,
-            mover_type_override: None,
             sight_radius_override: None,
             ground_weapon_override: Some(Some(spines())),
             air_weapon_override: None,
+            zone: None,
+            locomotion: None,
+            landing: None,
+            scan_range_override: None,
             energy_cost_per_second: SimScalar::ZERO,
             orders: sim_types::StanceOrders::ALL,
         }];
@@ -246,7 +249,7 @@ fn an_attack_order_on_an_unburrowed_unit_without_a_weapon_deals_nothing() {
 fn burrowing_arms_the_unit_only_after_its_cast_time() {
     let (mut world, shooter, victim) = duel(10, 4);
     assert!(
-        world.execute_ability(shooter, 0, None, None),
+        world.switch_mode(shooter, 0, sim_types::ModeDirection::Enter, None),
         "burrow admitted"
     );
     let hits = losses(&mut world, victim, 0, 60);
@@ -268,13 +271,13 @@ fn burrowing_arms_the_unit_only_after_its_cast_time() {
 fn unburrowing_disarms_the_unit_and_frees_it_to_move() {
     let (mut world, shooter, victim) = duel(10, 4);
     assert!(
-        world.execute_ability(shooter, 0, None, None),
+        world.switch_mode(shooter, 0, sim_types::ModeDirection::Enter, None),
         "burrow admitted"
     );
     let armed = losses(&mut world, victim, 0, 40);
     assert!(!armed.is_empty(), "burrowed, it attacks");
     assert!(
-        world.execute_ability(shooter, 0, None, None),
+        world.switch_mode(shooter, 0, sim_types::ModeDirection::Leave, None),
         "unburrow admitted"
     );
     let after = losses(&mut world, victim, 40, 60);
@@ -397,10 +400,13 @@ fn register_burrow_body(
             is_cloaked: true,
             burrowed,
             collision_class: None,
-            mover_type_override: None,
             sight_radius_override: None,
             ground_weapon_override: None,
             air_weapon_override: None,
+            zone: None,
+            locomotion: None,
+            landing: None,
+            scan_range_override: None,
             energy_cost_per_second: SimScalar::ZERO,
             orders: sim_types::StanceOrders::ALL,
         }];
@@ -439,7 +445,7 @@ fn burrow_at(
         .spawn_unit(unit_type, owner, position)
         .expect("spawn body");
     assert!(
-        world.execute_ability(body, 0, None, None),
+        world.switch_mode(body, 0, sim_types::ModeDirection::Enter, None),
         "burrow admitted"
     );
     while world.entities[&body].active_mode.is_none() {
@@ -633,7 +639,7 @@ fn b93_a_burrowing_cloak_toggle_burrows_and_a_mode_burrows_only_once_entered() {
         "toggle admitted"
     );
     assert!(
-        world.execute_ability(channelling, 0, None, None),
+        world.switch_mode(channelling, 0, sim_types::ModeDirection::Enter, None),
         "burrow admitted"
     );
     world.step(&empty(0));

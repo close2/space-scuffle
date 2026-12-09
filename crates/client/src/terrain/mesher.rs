@@ -228,10 +228,10 @@ impl CliffShape {
         catalog
             .archetypes()
             .filter(|archetype| {
-                archetype.mover_type != sim_types::MoverType::Air
+                archetype.default_locomotion().mover_type != sim_types::MoverType::Air
                     && matches!(archetype.shape, sim_types::ShapeKind::UnitSphere)
             })
-            .map(|archetype| archetype.terrain_radius.to_f32())
+            .map(|archetype| archetype.default_locomotion().terrain_radius.to_f32())
             .reduce(f32::min)
             .map_or(Self::WIDEST, Self::for_bodies)
     }

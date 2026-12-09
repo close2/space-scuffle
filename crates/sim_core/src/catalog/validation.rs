@@ -953,7 +953,19 @@ impl UnitArchetypeDef {
                 mode_ability(&self.slug, &format!("{prefix}[{index}]"), ability, modes)?;
             }
         }
-        Ok(())
+        super::modes::validate_mode_zones(
+            &self.slug,
+            modes,
+            &[
+                ("abilities", &self.abilities),
+                ("capabilities.abilities", &self.capabilities.abilities),
+            ],
+        )?;
+        super::modes::validate_mode_locomotion(
+            &self.slug,
+            (self.mover_type, self.collision_radius),
+            modes,
+        )
     }
 }
 
@@ -1063,7 +1075,9 @@ pub(super) fn transient_abilities(archetype: &super::UnitArchetype) -> SimResult
             ("unpushable", mode.unpushable),
             ("burrowed", mode.burrowed),
             ("collision_class", mode.collision_class.is_some()),
-            ("mover_type_override", mode.mover_type_override.is_some()),
+            ("locomotion", mode.locomotion.is_some()),
+            ("landing", mode.landing.is_some()),
+            ("scan_range_override", mode.scan_range_override.is_some()),
             ("cast_ticks", mode.cast_ticks > 0),
             ("leave_cast_ticks", mode.leave_cast_ticks > 0),
             (
@@ -1789,15 +1803,15 @@ impl UnitModeSpecDef {
                 weapon.validate(definition, &format!("{prefix}.{name}"))?;
             }
         }
-        // The simulation applies a mode's stance flags and a replacement ground weapon. Data
-        // asking for anything else must fail here rather than silently do nothing in a match.
+        // The simulation applies a mode's stance flags, zone and replacement weapons (plan
+        // `2026-12-08-liberator-defender-viking-landing` D-2). Data asking for anything else must
+        // fail here rather than silently do nothing in a match.
         let unsupported = [
             ("mover_type_override", self.mover_type_override.is_some()),
             (
                 "sight_radius_override",
                 self.sight_radius_override.is_some(),
             ),
-            ("air_weapon_override", self.air_weapon_override.is_some()),
             (
                 "ground_weapon_override",
                 matches!(self.ground_weapon_override, Some(None)),
@@ -2103,11 +2117,16 @@ impl StructureArchetypeDef {
                 || mode.mover_type_override.is_some()
                 || mode.sight_radius_override.is_some()
                 || mode.collision_class.is_some()
+                || mode.zone.is_some()
+                || mode.locomotion.is_some()
+                || mode.landing.is_some()
+                || mode.scan_range_override.is_some()
             {
                 return Err(invalid(
                     &self.slug,
                     &format!("modes.{}", mode.mode_name),
-                    "a structure's mode overrides no weapon, mover, sight or collision class",
+                    "a structure's mode overrides no weapon, locomotion, sight, scan range or \
+                     collision class and has no zone or landing",
                 ));
             }
         }
@@ -3069,7 +3088,7 @@ mod tests {
         let mut count = 0;
         for unit in catalog.archetypes() {
             assert_eq!(
-                unit.stationary_turn_rate, unit.turn_rate,
+                unit.default_locomotion.stationary_turn_rate, unit.default_locomotion.turn_rate,
                 "unit {}",
                 unit.slug
             );
@@ -3604,12 +3623,19 @@ mod tests {
         let mut others = 0;
         for unit in catalog.archetypes() {
             if unit.slug == slug {
-                assert_eq!(unit.terrain_radius, SimScalar::from_f32_lossy(0.3125));
+                assert_eq!(
+                    unit.default_locomotion.terrain_radius,
+                    SimScalar::from_f32_lossy(0.3125)
+                );
                 assert_eq!(unit.collision_radius, SimScalar::from_f32_lossy(radius));
             } else {
                 // Every other authored value was removed, so every other unit reads its
                 // collision radius.
-                assert_eq!(unit.terrain_radius, unit.collision_radius, "{}", unit.slug);
+                assert_eq!(
+                    unit.default_locomotion.terrain_radius, unit.collision_radius,
+                    "{}",
+                    unit.slug
+                );
                 others += 1;
             }
         }
@@ -3758,7 +3784,10 @@ mod structure_radius_tests {
         let catalog = load(&text)?;
         let structure = archetype(&catalog, &slug)?;
         assert_eq!(structure.collision_radius, SimScalar::from_num(2.75));
-        assert_eq!(structure.terrain_radius, SimScalar::from_num(2.5));
+        assert_eq!(
+            structure.default_locomotion.terrain_radius,
+            SimScalar::from_num(2.5)
+        );
         Ok(())
     }
 

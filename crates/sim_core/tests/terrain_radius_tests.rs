@@ -92,8 +92,8 @@ fn register(
         .catalog
         .archetypes()
         .find(|arch| {
-            arch.mover_type == MoverType::Ground
-                && arch.max_speed > SimScalar::ZERO
+            arch.default_locomotion.mover_type == MoverType::Ground
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
                 && !matches!(arch.shape, ShapeKind::BuildingDome { .. })
         })
         .expect("invariant: the shipped catalog has a mobile ground unit")
@@ -107,13 +107,13 @@ fn register(
     slug.clone_into(&mut arch.slug);
     slug.clone_into(&mut arch.name);
     arch.collision_radius = s(collision);
-    arch.terrain_radius = s(terrain);
-    arch.max_speed = s(0.2);
-    arch.acceleration = s(10.0);
-    arch.deceleration = s(10.0);
-    arch.turn_rate = sim_types::SimAngle::from_degrees(180);
-    arch.stationary_turn_rate = sim_types::SimAngle::from_degrees(180);
-    arch.turn_before_move = false;
+    arch.default_locomotion.terrain_radius = s(terrain);
+    arch.default_locomotion.max_speed = s(0.2);
+    arch.default_locomotion.acceleration = s(10.0);
+    arch.default_locomotion.deceleration = s(10.0);
+    arch.default_locomotion.turn_rate = sim_types::SimAngle::from_degrees(180);
+    arch.default_locomotion.stationary_turn_rate = sim_types::SimAngle::from_degrees(180);
+    arch.default_locomotion.turn_before_move = false;
     arch.weapon = None;
     arch.ground_weapon = None;
     arch.air_weapon = None;
@@ -366,7 +366,10 @@ fn the_map_edge_admits_the_terrain_disc() {
     let air = world
         .catalog
         .archetypes()
-        .find(|a| a.mover_type == MoverType::Air && a.max_speed > SimScalar::ZERO)
+        .find(|a| {
+            a.default_locomotion.mover_type == MoverType::Air
+                && a.default_locomotion.max_speed > SimScalar::ZERO
+        })
         .map(|a| (a.unit_type_id, f64::from(a.collision_radius.to_f32())))
         .expect("invariant: the shipped catalog has a mobile air unit");
     let flyer = world
@@ -634,8 +637,8 @@ fn a_mobile_producer_is_bounded_by_its_terrain_radius() {
         .catalog
         .archetypes()
         .find(|a| {
-            a.mover_type == MoverType::Ground
-                && a.max_speed > SimScalar::ZERO
+            a.default_locomotion.mover_type == MoverType::Ground
+                && a.default_locomotion.max_speed > SimScalar::ZERO
                 && !matches!(a.shape, ShapeKind::BuildingDome { .. })
                 && !a.supply_cost.is_zero()
         })

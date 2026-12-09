@@ -1383,7 +1383,7 @@ fn mode_unit(harness: &Harness, kind: ModeKind) -> (UnitTypeId, u8) {
         .catalog
         .archetypes()
         .filter(|archetype| {
-            archetype.max_speed > SimScalar::ZERO
+            archetype.default_locomotion.max_speed > SimScalar::ZERO
                 && presentable_type(harness, archetype.unit_type_id)
         })
         .find_map(|archetype| {
@@ -1416,8 +1416,8 @@ fn spotter_type(harness: &Harness) -> UnitTypeId {
         .catalog
         .archetypes()
         .find(|archetype| {
-            archetype.max_speed > SimScalar::ZERO
-                && archetype.mover_type == MoverType::Air
+            archetype.default_locomotion.max_speed > SimScalar::ZERO
+                && archetype.default_locomotion.mover_type == MoverType::Air
                 && !archetype.is_detector()
                 && !is_armed(archetype)
                 && presentable_type(harness, archetype.unit_type_id)
@@ -1433,7 +1433,7 @@ fn detector_type(harness: &Harness) -> UnitTypeId {
         .catalog
         .archetypes()
         .find(|archetype| {
-            archetype.max_speed > SimScalar::ZERO
+            archetype.default_locomotion.max_speed > SimScalar::ZERO
                 && archetype.is_detector()
                 && presentable_type(harness, archetype.unit_type_id)
         })

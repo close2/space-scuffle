@@ -231,7 +231,7 @@ fn kind(world: &SimWorld) -> Result<sim_types::UnitTypeId, Box<dyn std::error::E
         .catalog
         .archetypes()
         .filter(|a| {
-            a.mover_type == sim_types::MoverType::Ground
+            a.default_locomotion.mover_type == sim_types::MoverType::Ground
                 && !a.is_immobile_by_default()
                 && a.harvester.is_none()
                 // A larva walks only on creep and touches only larva (plan
@@ -395,7 +395,14 @@ fn converging_units_do_not_vibrate() -> TestResult {
     let unit = kind(&world)?;
     let a = world.spawn_unit(unit, PlayerId(0), at(10.0, 10.0))?;
     let b = world.spawn_unit(unit, PlayerId(0), at(14.0, 10.0))?;
-    let speed = f64::from(world.catalog.get(unit)?.max_speed.to_f32());
+    let speed = f64::from(
+        world
+            .catalog
+            .get(unit)?
+            .default_locomotion
+            .max_speed
+            .to_f32(),
+    );
     step(
         &mut world,
         vec![move_to(a, 12.0, 10.0), move_to(b, 12.0, 10.0)],
@@ -593,7 +600,7 @@ fn assert_canyon_march_has_no_zig_zag(pipeline: MovementPipeline) -> TestResult 
             && armed
         {
             marchers.push(id);
-            fastest = fastest.max(arch.max_speed);
+            fastest = fastest.max(arch.default_locomotion.max_speed);
         }
     }
     // The kept test's window: 16.2 world units at the fastest marcher's speed.

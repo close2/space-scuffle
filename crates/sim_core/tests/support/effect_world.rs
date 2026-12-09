@@ -37,8 +37,12 @@ pub fn archetype(world: &SimWorld, mover: MoverType, shields: bool) -> UnitTypeI
         .catalog
         .archetypes()
         .filter(|a| !matches!(a.shape, ShapeKind::BuildingDome { .. }))
-        .filter(|a| a.mover_type == mover && (a.max_shields > SimScalar::ZERO) == shields)
-        .filter(|a| a.max_hp >= SimScalar::from_i32(40) && a.max_speed > SimScalar::ZERO)
+        .filter(|a| {
+            a.default_locomotion.mover_type == mover && (a.max_shields > SimScalar::ZERO) == shields
+        })
+        .filter(|a| {
+            a.max_hp >= SimScalar::from_i32(40) && a.default_locomotion.max_speed > SimScalar::ZERO
+        })
         .map(|a| a.unit_type_id)
         .next()
         .expect("invariant: the shipped catalog has such a unit")

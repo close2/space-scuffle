@@ -145,8 +145,8 @@ fn register(
         .catalog
         .archetypes()
         .find(|arch| {
-            arch.mover_type == MoverType::Ground
-                && arch.max_speed > SimScalar::ZERO
+            arch.default_locomotion.mover_type == MoverType::Ground
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
                 && !matches!(arch.shape, ShapeKind::BuildingDome { .. })
         })
         .expect("invariant: the shipped catalog has a mobile ground unit")
@@ -156,7 +156,7 @@ fn register(
     slug.clone_into(&mut arch.slug);
     slug.clone_into(&mut arch.name);
     arch.collision_radius = s(BODY);
-    arch.terrain_radius = s(BODY);
+    arch.default_locomotion.terrain_radius = s(BODY);
     arch.separation_radius = s(BODY);
     arch.max_hp = SimScalar::from_i32(LIFE);
     arch.max_shields = SimScalar::ZERO;

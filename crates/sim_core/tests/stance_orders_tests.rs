@@ -136,7 +136,16 @@ fn a_unit_answers_for_the_stance_it_settles_in_through_both_channels() {
             let authored = arch.modes[mode].orders;
             assert_eq!(settled_orders(&world, unit), default, "{label}: default");
 
-            assert!(world.execute_ability(unit, ability, None, None), "{label}");
+            // A zoned mode is entered on a point: the unit's own (plan
+            // `2026-12-08-liberator-defender-viking-landing` D-3).
+            let point = arch.modes[mode]
+                .zone
+                .as_ref()
+                .map(|_| SimVec2::new(SimScalar::from_num(20), SimScalar::from_num(20)));
+            assert!(
+                world.switch_mode(unit, ability, sim_types::ModeDirection::Enter, point),
+                "{label}"
+            );
             assert!(world.entities[&unit].channeling_remaining_ticks > 0);
             assert_eq!(world.entities[&unit].active_mode, None, "{label}");
             assert_eq!(
@@ -151,7 +160,10 @@ fn a_unit_answers_for_the_stance_it_settles_in_through_both_channels() {
                 "{label}: in the mode"
             );
 
-            assert!(world.execute_ability(unit, ability, None, None), "{label}");
+            assert!(
+                world.switch_mode(unit, ability, sim_types::ModeDirection::Leave, None),
+                "{label}"
+            );
             assert!(world.entities[&unit].channeling_remaining_ticks > 0);
             assert!(world.entities[&unit].active_mode.is_some(), "{label}");
             assert_eq!(
@@ -225,6 +237,9 @@ fn unit_in(
     } else {
         world.spawn_unit(arch.unit_type_id, ME, at(20, 20))?
     };
+    // A zoned mode is entered on a point: the unit's own (plan
+    // `2026-12-08-liberator-defender-viking-landing` D-3).
+    let point = |mode: usize| arch.modes[mode].zone.as_ref().map(|_| at(20, 20));
     let switch_of = |mode: usize| {
         switches
             .iter()
@@ -235,13 +250,28 @@ fn unit_in(
     match stance {
         Stance::Default => {}
         Stance::Entering(mode) => {
-            assert!(world.execute_ability(unit, switch_of(mode)?, None, None));
+            assert!(world.switch_mode(
+                unit,
+                switch_of(mode)?,
+                sim_types::ModeDirection::Enter,
+                point(mode)
+            ));
         }
         Stance::Settled(mode) | Stance::Leaving(mode) => {
-            assert!(world.execute_ability(unit, switch_of(mode)?, None, None));
+            assert!(world.switch_mode(
+                unit,
+                switch_of(mode)?,
+                sim_types::ModeDirection::Enter,
+                point(mode)
+            ));
             finish_channel(&mut world, unit);
             if matches!(stance, Stance::Leaving(_)) {
-                assert!(world.execute_ability(unit, switch_of(mode)?, None, None));
+                assert!(world.switch_mode(
+                    unit,
+                    switch_of(mode)?,
+                    sim_types::ModeDirection::Leave,
+                    None
+                ));
             }
         }
     }
@@ -621,7 +651,7 @@ fn target_archetypes(
         .archetypes()
         .find(|arch| {
             !arch.is_immobile_by_default()
-                && arch.mover_type == MoverType::Ground
+                && arch.default_locomotion.mover_type == MoverType::Ground
                 && arch.modes.is_empty()
         })
         .ok_or("a mobile ground archetype without modes")?
@@ -629,7 +659,7 @@ fn target_archetypes(
     let air = catalogs
         .units
         .archetypes()
-        .find(|arch| arch.mover_type == MoverType::Air)
+        .find(|arch| arch.default_locomotion.mover_type == MoverType::Air)
         .ok_or("an air archetype")?
         .clone();
     Ok((ground, air))
@@ -768,7 +798,7 @@ fn ground_gunner_and_unarmed(
         .archetypes()
         .find(|arch| {
             !arch.is_immobile_by_default()
-                && arch.mover_type == MoverType::Ground
+                && arch.default_locomotion.mover_type == MoverType::Ground
                 && arch.modes.is_empty()
                 && arch.weapon_against(MoverType::Ground, None).is_some()
                 && arch.weapon_against(MoverType::Air, None).is_none()
@@ -852,7 +882,7 @@ fn an_unarmed_attack_mover_walks_past_enemies_and_acquires_nothing(
         .archetypes()
         .find(|arch| {
             !arch.is_immobile_by_default()
-                && arch.mover_type == MoverType::Ground
+                && arch.default_locomotion.mover_type == MoverType::Ground
                 && !arch.stance_armed(None)
         })
         .ok_or("an unarmed ground walker")?;

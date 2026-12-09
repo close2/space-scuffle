@@ -94,8 +94,8 @@ fn scout_type(world: &SimWorld) -> Option<UnitTypeId> {
         .archetypes()
         .find(|arch| {
             matches!(arch.shape, ShapeKind::UnitSphere)
-                && arch.mover_type == MoverType::Ground
-                && arch.max_speed > SimScalar::ZERO
+                && arch.default_locomotion.mover_type == MoverType::Ground
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
                 && !arch.is_detector()
                 && arch.sight_radius >= SimScalar::from_i32(5)
         })

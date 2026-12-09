@@ -265,7 +265,7 @@ fn test_high_ground_vision_occlusion_and_ramp_elevation() {
         .catalog
         .archetypes()
         .find(|a| {
-            a.mover_type == MoverType::Ground
+            a.default_locomotion.mover_type == MoverType::Ground
                 && !a.is_immobile_by_default()
                 && a.weapon_against(MoverType::Ground, None)
                     .is_some_and(|weapon| weapon.max_range < SimScalar::ONE)
