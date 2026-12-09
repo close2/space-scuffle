@@ -1687,7 +1687,12 @@
             ),
             // Presentation (plan 2026-11-09-effect-visualization §5.3): the anti-air rockets' burst among air units (accepted by the scale-out review in round 1).
             effects: (
-                weapons: [(weapon: Air, travel: Some("rocket_trail"), splash: Some("flak_burst"))],
+                weapons: [
+                    (weapon: Air, travel: Some("rocket_trail"), splash: Some("flak_burst")),
+                    // Defender Mode's cannon (plan 2026-12-08-liberator-defender-viking-landing D-4): its missile
+                    // trail and hit, under the interim presentation of Q0196 (a).
+                    (weapon: Primary, mode: Some("defender_mode"), travel: Some("rocket_trail"), impact: Some("cannon_hit")),
+                ],
             ),
             veo_prompts: {
                 Idle: "Sky Bastion: a single heavy armored gunship with two large fixed ring-shaped lift nacelles glowing steady blue at its sides and a rocket launcher under its nose, hovering steady in mid-air, seen from above at a three-quarter angle, nose toward the lower right, whole in the middle of the frame with wide empty space around it, no other aircraft.",
