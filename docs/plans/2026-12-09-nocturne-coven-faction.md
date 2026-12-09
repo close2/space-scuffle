@@ -988,3 +988,22 @@ Each has the default this plan follows until the owner says otherwise.
 - **Deleting or changing any Swarm row:** none. Mechanical source rows are read, not edited.
 - **Bug register:** no new bug. Every Zerg bug in `DESIGN.md` §4 applies to the Coven through its twin, and is fixed
   for both by one fix.
+
+---
+
+## Amendment 1 (orchestrator, 2026-12-09): the owner's answers to O-1 to O-11
+
+The owner answered §15 in chat on 2026-12-09:
+
+- **O-1: (a).** The Coven is in the shipped catalog now and becomes selectable in match setup only when all its media
+  are complete, the rule that holds back the Swarm and the Enclave (Q0182).
+- **O-2: (a).** Every Coven game value is derived from its Swarm twin (D-1).
+- **O-3 and O-4: as proposed.** The names of §4, "Grave Wyrm" and the themed upgrade, ability and weapon names
+  included, and the looks of the nine new identities (§4.3) are accepted.
+- **O-5: (b), changed from the default.** Experiment E-1 is skipped and **WP-M0 is dropped**. Every Coven clip is
+  regenerated on the grey pipeline from new keyframes, which the owner is generating outside the repository. Route
+  (b) of D-7 and the branch-clip intake of §7.4 step 1 no longer apply; every identity takes route (c). D-8, S-3 and
+  R-4 lapse with E-1.
+- **O-6 to O-11: the defaults as written.**
+
+WP0 to WP3 are unaffected by O-5: they need no media.
