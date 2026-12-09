@@ -21,7 +21,8 @@
 //!   change the ground it sees, and the child that no tether look is held (both ends hidden).
 //!   The cut fades out on the seen side (note N-2 of plan `2026-12-02-small-fixes-round`,
 //!   B-132): the look's change of the floor, averaged along the cut, steps by at most
-//!   [`CUT_STEP_LEVELS`] between neighbouring pixels across it.
+//!   [`CUT_STEP_LEVELS`] between neighbouring pixels across it, from before the cut to the end
+//!   of its fade (B-329: past the fade the steps are the look's own texture, not the cut).
 //! - **Sequences** (evidence only): the looks cast again and pictured every other frame at the
 //!   default zoom, assembled by the parent into contact sheets.
 //!
@@ -46,6 +47,9 @@
 //! # Invariants verified
 //! - The staging published what it claims (the areas, the tether, their owners).
 //! - Each world change is published by a tick before the clock stops for its shot.
+//! - Each measured shot pictures the looks at a fixed age: `Time<Virtual>` runs
+//!   [`SETTLE_SECONDS`] after the battle pauses (or the shot's layers change), then stops while
+//!   the GPU goes idle and the picture is written (B-329).
 
 #![allow(
     clippy::single_match_else,
@@ -120,10 +124,11 @@ const VIEWER: PlayerId = PlayerId(0);
 const ENEMY: PlayerId = PlayerId(1);
 /// Frames the camera's look height must hold still before the staging starts.
 const STILL_CAMERA_FRAMES: u32 = 3;
-/// Rendered frames, at least, between a stopped clock and its capture.
+/// Rendered frames, at least, between stopping `Time<Virtual>` and a capture.
 const SETTLE_FRAMES: u32 = 3;
-/// Seconds of `Time<Virtual>`, at least, between a stopped clock and its first capture: every
-/// held layer is in.
+/// Seconds of `Time<Virtual>` between a paused battle (or a shot's change of layers) and its
+/// capture: every held layer is in. The clock then stops, so each shot pictures the looks at
+/// the same age however many frames the GPU takes to go idle (B-329).
 const SETTLE_SECONDS: f64 = 0.6;
 /// Presentation time each frame advances: one simulation tick.
 const FRAME_STEP: Duration = Duration::from_millis(40);
@@ -287,7 +292,8 @@ struct Report {
     /// The cut's line across the enemy area, window pixels, if it is seen in part.
     fog_cut: Option<[[f32; 2]; 2]>,
     /// Paths across the cut of the enemy area, window pixels from [`CUT_PROFILE_BEFORE`]
-    /// world units on the unseen side of the cut to [`CUT_PROFILE_AFTER`] on the seen side,
+    /// world units on the unseen side of the cut to [`CUT_PROFILE_PAST_FADE`] past the end of
+    /// its fade on the seen side,
     /// each within [`CUT_PROFILE_SHARE`] of the radius of the centre (note N-2 of plan
     /// `2026-12-02-small-fixes-round`, B-132).
     #[serde(default)]
@@ -476,6 +482,9 @@ struct Staging {
     /// The Fungal Growth child's sequence frame and start, kept while its impact is pictured
     /// with the clock stopped (WP6).
     resume: Option<(u32, f64)>,
+    /// The shipped `fog_cut_feather` (`effects.ron`, world units), read from the effect
+    /// vocabulary once it is loaded: the fade an enemy area's fog cut runs over (N-2).
+    fog_cut_feather: Option<f32>,
 }
 
 /// An area or the tether the evidence child pictures (V1-1).
@@ -1139,7 +1148,15 @@ fn record(
                         project(world, camera, on_cut + axis.perp() * side * area.radius)
                     }));
                     staging.report.fog_cut_profiles =
-                        cut_profiles(centre, area.radius, axis, on_cut)
+                        cut_profiles(
+                            centre,
+                            area.radius,
+                            axis,
+                            on_cut,
+                            staging
+                                .fog_cut_feather
+                                .expect("the effect vocabulary is loaded before the fog stage"),
+                        )
                             .map(|ends| ends.map(|end| project(world, camera, end)))
                             .collect();
                 }
@@ -1158,9 +1175,11 @@ fn record(
 
 /// World units on the unseen side of an area's fog cut at which a cut profile starts (N-2).
 const CUT_PROFILE_BEFORE: f32 = 0.3;
-/// World units on the seen side of an area's fog cut at which a cut profile ends (N-2): past
-/// the drawn end and the whole fade of the shipped `fog_cut_feather` (0.6, drawn end 0.36 in).
-const CUT_PROFILE_AFTER: f32 = 1.2;
+/// World units past the end of the fade of the shipped `fog_cut_feather` at which a cut profile
+/// ends (N-2, B-329): the cut's own margin (`CUT_MARGIN`, 0.05) and a few pixels of the
+/// rasteriser's anti-aliasing. The profile judges the cut, so it ends where the look reaches
+/// its whole strength; beyond, its steps are the look's own texture, not the cut.
+const CUT_PROFILE_PAST_FADE: f32 = 0.15;
 /// Share of an area's radius within which both ends of a cut profile lie, clear of its rim.
 const CUT_PROFILE_SHARE: f32 = 0.85;
 /// Paths across the cut, `CUT_PROFILE_PATHS` evenly along it.
@@ -1168,20 +1187,23 @@ const CUT_PROFILE_PATHS: i32 = 13;
 
 /// Paths across the fog cut of the area of `radius` round `centre` (map `x, y`): the cut runs
 /// through `on_cut` across `axis`, the seen side along `axis`. Each path runs along `axis`
-/// from [`CUT_PROFILE_BEFORE`] before the cut to [`CUT_PROFILE_AFTER`] after it, and is kept
-/// when both ends lie within [`CUT_PROFILE_SHARE`] of the radius.
+/// from [`CUT_PROFILE_BEFORE`] before the cut to [`CUT_PROFILE_PAST_FADE`] past the end of
+/// the cut's fade of `feather` world units, and is kept when both ends lie within
+/// [`CUT_PROFILE_SHARE`] of the radius.
 fn cut_profiles(
     centre: Vec2,
     radius: f32,
     axis: Vec2,
     on_cut: Vec2,
+    feather: f32,
 ) -> impl Iterator<Item = [Vec2; 2]> {
     let half = CUT_PROFILE_PATHS / 2;
+    let after = feather + CUT_PROFILE_PAST_FADE;
     (-half..=half).filter_map(move |step| {
         let across = on_cut + axis.perp() * radius * step as f32 / (half + 1) as f32;
         let ends = [
             across - axis * CUT_PROFILE_BEFORE,
-            across + axis * CUT_PROFILE_AFTER,
+            across + axis * after,
         ];
         ends.iter()
             .all(|end| end.distance(centre) <= CUT_PROFILE_SHARE * radius)
@@ -1264,6 +1286,7 @@ fn capture_crops(
 /// Moves to the next shot once shot `shot` is written, or ends the shots.
 fn after_shot(world: &mut World, shot: usize) {
     let next = shot + 1;
+    world.resource_mut::<Time<Virtual>>().unpause();
     world.resource_scope(|world, mut staging: Mut<'_, Staging>| {
         world.resource_mut::<EffectView>().bare = false;
         if let Some(mut runtime) = world.get_resource_mut::<EffectRuntime>() {
@@ -1475,6 +1498,9 @@ fn stage(
     ),
 ) {
     let fog = fog.expect("the skirmish presents a player, so it keeps a fog");
+    if let Some(catalog) = effects.1.as_deref() {
+        staging.fog_cut_feather = Some(catalog.fog_cut_feather);
+    }
     if !session.is_ready() {
         return;
     }
@@ -1577,11 +1603,30 @@ fn stage(
                 at,
             }
         }
+        // B-329: the clock runs for SETTLE_SECONDS, then stops; the shot waits for the GPU
+        // with the clock stopped, so the looks are pictured at the same age under any load.
+        Phase::Settling { shot, frames, at }
+            if shot_at(shot).1 != Shot::TetherLater && now - at < SETTLE_SECONDS =>
+        {
+            Phase::Settling {
+                shot,
+                frames: frames + 1,
+                at,
+            }
+        }
+        Phase::Settling { shot, at, .. }
+            if shot_at(shot).1 != Shot::TetherLater && !time.is_paused() =>
+        {
+            commands.queue(|world: &mut World| world.resource_mut::<Time<Virtual>>().pause());
+            Phase::Settling {
+                shot,
+                frames: 0,
+                at,
+            }
+        }
         Phase::Settling { shot, frames, at }
             if shot_at(shot).1 != Shot::TetherLater
-                && (frames < SETTLE_FRAMES
-                    || now - at < SETTLE_SECONDS
-                    || idle.0.load(Ordering::Acquire) < IDLE_FRAMES) =>
+                && (frames < SETTLE_FRAMES || idle.0.load(Ordering::Acquire) < IDLE_FRAMES) =>
         {
             Phase::Settling {
                 shot,
@@ -1590,6 +1635,8 @@ fn stage(
             }
         }
         Phase::Settling { shot, .. } => {
+            // The clock stays stopped until the picture is written (`after_shot`).
+            commands.queue(|world: &mut World| world.resource_mut::<Time<Virtual>>().pause());
             let (_, which) = shot_at(shot);
             record(
                 &mut staging,
