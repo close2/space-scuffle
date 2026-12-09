@@ -2529,6 +2529,82 @@ fn b47_unit_vitals_follow_starcraft() -> TestResult {
     )
 }
 
+/// Unit cargo size (`CUnit` `CargoSize`, resolved through the layer chain; plan
+/// `2026-12-09-bunker-garrison` D-2, P-15, B-64). "none set" means no layer gives the counterpart
+/// one (the `CUnit` default sets none), so it is no cargo and authors 0. The Viking's and the
+/// Lurker's are their walking forms' (`VikingAssault`, `LurkerMP`); a form that flies, burrows
+/// or sieges cannot board whatever it authors.
+const SC2_UNIT_CARGO_SIZE: [(&str, [f32; 1], &str); 52] = [
+    ("SCV", [1.0], "liberty UnitData:4746"),
+    ("Marine", [1.0], "liberty UnitData:4840"),
+    ("Roach", [2.0], "liberty UnitData:7198"),
+    ("Zealot", [2.0], "liberty UnitData:3188"),
+    ("Siege Tank", [4.0], "liberty UnitData:5097"),
+    ("Phoenix", [0.0], "none set"),
+    ("Marauder", [2.0], "liberty UnitData:10983"),
+    ("Reaper", [1.0], "liberty UnitData:4913"),
+    ("Ghost", [2.0], "liberty UnitData:5008"),
+    ("Hellion", [2.0], "liberty UnitData:11571"),
+    ("Thor", [8.0], "liberty UnitData:5269"),
+    ("Viking", [2.0], "VikingAssault, liberty UnitData:6789"),
+    ("Medivac", [0.0], "none set"),
+    ("Liberator", [0.0], "none set"),
+    ("Banshee", [0.0], "none set"),
+    ("Raven", [0.0], "none set"),
+    ("Probe", [1.0], "liberty UnitData:3086"),
+    ("Stalker", [2.0], "liberty UnitData:3976"),
+    ("Sentry", [2.0], "liberty UnitData:11312"),
+    ("Adept", [2.0], "void UnitData:3234"),
+    ("High Templar", [2.0], "liberty UnitData:3269"),
+    ("Dark Templar", [2.0], "liberty UnitData:3363"),
+    ("Immortal", [4.0], "liberty UnitData:10747"),
+    ("Colossus", [8.0], "liberty UnitData:4050"),
+    ("Observer", [0.0], "none set"),
+    ("Warp Prism", [0.0], "none set"),
+    ("Void Ray", [0.0], "none set"),
+    ("Carrier", [0.0], "none set"),
+    ("Interceptor", [0.0], "none set"),
+    ("Drone", [1.0], "liberty UnitData:7051"),
+    ("Zergling", [1.0], "liberty UnitData:7565"),
+    ("Baneling", [2.0], "liberty UnitData:9323"),
+    ("Ravager", [4.0], "liberty UnitData:1020"),
+    ("Hydralisk", [2.0], "liberty UnitData:7686"),
+    ("Lurker", [4.0], "LurkerMP, liberty UnitData:742"),
+    ("Mutalisk", [0.0], "none set"),
+    ("Corruptor", [0.0], "none set"),
+    ("Brood Lord", [0.0], "none set"),
+    ("Ultralisk", [8.0], "liberty UnitData:8025"),
+    ("Queen", [2.0], "liberty UnitData:11430"),
+    ("Infestor", [2.0], "liberty UnitData:10072"),
+    ("Viper", [0.0], "none set"),
+    ("Overlord", [0.0], "none set"),
+    ("Broodling", [0.0], "none set, BroodlingDefault included"),
+    ("Ravager Cocoon", [0.0], "none set"),
+    ("Baneling Cocoon", [0.0], "none set"),
+    ("Lurker Egg", [0.0], "none set"),
+    ("Brood Lord Cocoon", [0.0], "none set"),
+    ("Overlord Transport", [0.0], "none set"),
+    ("Transport Overlord Cocoon", [0.0], "none set"),
+    ("Larva", [0.0], "none set"),
+    ("Egg", [0.0], "none set"),
+];
+
+#[test]
+fn b64_unit_cargo_sizes_follow_starcraft() -> TestResult {
+    check_table("cargo size", false, &SC2_UNIT_CARGO_SIZE, &[], |a| {
+        [f32::from(u16::try_from(a.cargo_size).unwrap_or(u16::MAX))]
+    })
+}
+
+/// No structure is cargo (plan `2026-12-09-bunker-garrison` D-2).
+#[test]
+fn no_structure_is_cargo() {
+    let catalogs = sim_fixtures::shipped_catalogs();
+    for archetype in catalogs.units.archetypes().filter(|a| is_structure(a)) {
+        assert_eq!(archetype.cargo_size, 0, "{}", archetype.slug);
+    }
+}
+
 /// Unit sight (`CUnit` `Sight`).
 const SC2_UNIT_SIGHT: [(&str, [f32; 1], &str); 51] = [
     ("SCV", [8.0], "liberty UnitData:4759"),

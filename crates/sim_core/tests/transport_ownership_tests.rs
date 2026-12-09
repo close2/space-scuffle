@@ -55,6 +55,7 @@ impl Fixture {
         arch.detection_radius = Some(arch.sight_radius);
         arch.scan_range = SimScalar::ZERO;
         arch.supply_cost = Supply::whole(2);
+        arch.cargo_size = 2;
         arch.supply_provided = Supply::whole(80);
         arch.mineral_cost = 7;
         arch.gas_cost = 3;
