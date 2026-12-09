@@ -63,6 +63,9 @@ struct PreparedCast {
     /// The site an entering switch of a mode with a landing lands on (D-6), kept as the
     /// channel's pending point; `None` for every other cast.
     landing: Option<SimVec2>,
+    /// Whether the ability holds a spell channel (`AbilitySpec::channel`; plan
+    /// `2026-12-08-control-spells` D-0).
+    channel: bool,
 }
 
 /// What an ability effect's own admission prepared for the commit.
@@ -610,6 +613,7 @@ impl SimWorld {
             self_target: ability.is_self_effect(),
             switch,
             landing,
+            channel: ability.channel.is_some(),
         }))
     }
 
@@ -836,8 +840,20 @@ impl SimWorld {
             self_target: _,
             switch,
             landing,
+            channel,
         } = cast;
         let owner = entity.owner;
+        // The channel is set before the effect tree runs, so every node the tree creates sees it
+        // (plan `2026-12-08-control-spells` D-0). Validation allows a channel only on a
+        // `TargetEntity` effect tree, whose admitted cast names its unit.
+        if let (true, Some(target)) = (channel, target_entity) {
+            entity.channel = Some(crate::world::channels::SpellChannel {
+                ability_index,
+                target,
+                started: sim_types::Tick(self.current_tick),
+                pending_end: None,
+            });
+        }
         entity.cast_lock_ticks = backswing_ticks;
         if let Some(prepared) = overclock {
             entity.commit_overclock(prepared);

@@ -19,6 +19,7 @@ use crate::match_state::MatchState;
 use crate::movement::groups::{GroupLane, LaneState, RouteGroup, RouteGroupId, RouteGroupKind};
 use crate::production::construction::Construction;
 use crate::production::{MorphProgress, ProductionItem, ProductionJob, WarpCharge, WarpProgress};
+use crate::world::channels::{ChannelEnd, SpellChannel};
 use crate::world::death_spawns::PendingDeathSpawn;
 use crate::world::PlayerResources;
 use sim_map::navmesh::lanes::LaneWord;
@@ -459,6 +460,9 @@ fields!(Entity {
     // Plan `2026-12-08-liberator-defender-viking-landing` D-3 (schema 81): the point of a zoned
     // mode's zone, an option tag then the point.
     mode_zone,
+    // Plan `2026-12-08-control-spells` §6 (schema 85): the spell channel the unit holds, an
+    // option tag then its fields.
+    channel,
     ability_cooldowns,
     is_cloaked,
     max_hp,
@@ -499,6 +503,18 @@ fields!(Entity {
 } unhashed {
     hull_turn_budget,
     status_modifiers,
+});
+// Plan `2026-12-08-control-spells` §6 (schema 85): a spell channel's reason to end, by tag.
+impl Canonical for ChannelEnd {
+    fn encode(&self, encoder: &mut Encoder) {
+        self.tag().encode(encoder);
+    }
+}
+fields!(SpellChannel {
+    ability_index,
+    target,
+    started,
+    pending_end,
 });
 fields!(HangarState {
     docked,
@@ -1364,6 +1380,9 @@ impl Canonical for UnitOrder {
             Self::SwitchMode { .. } => encode_switch(self, encoder),
             // Plan `2026-12-07-transport-unload-cadence` Amendment 1, D-A6 (schema 81): Load All.
             Self::LoadAll => 30_u8.encode(encoder),
+            // Plan `2026-12-08-control-spells` §6 (schema 85): the Cancel of a spell channel, an
+            // instant command, encoded for exhaustiveness as `CancelMorph` is.
+            Self::CancelChannel => 32_u8.encode(encoder),
         }
     }
 }
@@ -1404,7 +1423,7 @@ mod tests {
         // Domain length, UTF-8 domain, schema u32, u16, i32, option tags/payload,
         // then UTF-8 string byte length and its two encoded bytes.
         let bytes = [
-            4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 83, 0, 0, 0, 0x34, 0x12, 0xfe, 0xff,
+            4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 85, 0, 0, 0, 0x34, 0x12, 0xfe, 0xff,
             0xff, 0xff, 1, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0xc3, 0xa9,
         ];
         assert_eq!(encoder.finish(), xxh64(&bytes, 0));
@@ -1480,7 +1499,7 @@ mod tests {
             let mut encoder = Encoder::new("test");
             7_u32.encode(&mut encoder);
             text.as_str().encode(&mut encoder);
-            let mut bytes = vec![4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 83, 0, 0, 0];
+            let mut bytes = vec![4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 85, 0, 0, 0];
             bytes.extend([7, 0, 0, 0]);
             bytes.extend((length as u64).to_le_bytes());
             bytes.extend(text.as_bytes());
@@ -1505,7 +1524,7 @@ mod tests {
         // then the full remaining duration u32 (0x0001_0001), total, supply (its half count), the
         // started flag and payments.
         let bytes = [
-            4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 83, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+            4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 85, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0,
             0x34, 0x12, 1, 0, 1, 0, 2, 0, 0, 0, 0x78, 0x56, 0x34, 0x12, 1, 3, 0, 0, 0, 4, 0, 0, 0,
         ];
         assert_eq!(digest(&queue), xxh64(&bytes, 0));
@@ -1516,7 +1535,7 @@ mod tests {
     #[test]
     fn rally_targets_encode_their_tag_and_payload() {
         use sim_types::{EntityId, RallyTarget, ResourceNodeId, SimScalar, SimVec2};
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 83, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 85, 0, 0, 0];
         let point = SimVec2::new(SimScalar::from_raw(0x0102), SimScalar::from_raw(-1));
         let mut bytes = header.to_vec();
         bytes.push(0);
@@ -1543,7 +1562,7 @@ mod tests {
     #[test]
     fn rally_routes_encode_their_count_slot_and_waypoints() {
         use sim_types::{EntityId, RallyRoute, RallyTarget, ResourceNodeId};
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 83, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 85, 0, 0, 0];
         let count = |n: u64| n.to_le_bytes();
         // No route.
         let mut bytes = header.to_vec();
@@ -1739,12 +1758,12 @@ mod tests {
         Ok(())
     }
 
-    /// Plan `2026-12-08-liberator-defender-viking-landing` §6, P-7: the schema each entity's
-    /// zone point and the directional mode switch are hashed under, after the transport plan
-    /// Amendment 1's (81) and the autocast plan Amendment 1's (82).
+    /// Plan `2026-12-08-control-spells` §6, P-7: the schema each entity's spell channel and the
+    /// `CancelChannel` order are hashed under, after the landing plan's (83) and `kprime-land`'s
+    /// (84).
     #[test]
-    fn the_schema_is_83() {
-        assert_eq!(super::super::CHECKSUM_SCHEMA_VERSION, 83);
+    fn the_schema_is_85() {
+        assert_eq!(super::super::CHECKSUM_SCHEMA_VERSION, 85);
     }
 
     /// Plan `2026-12-08-liberator-defender-viking-landing` §6, P-7: `SwitchMode` encodes the tag
@@ -1868,6 +1887,96 @@ mod tests {
         ] {
             assert_ne!(digest(&UnitOrder::LoadAll), digest(&other));
         }
+    }
+
+    /// Plan `2026-12-08-control-spells` §6: `CancelChannel` encodes the tag 32 alone, and
+    /// digests unlike every other payload-free order.
+    #[test]
+    fn cancel_channel_encodes_its_tag() {
+        use sim_types::UnitOrder;
+        let mut bytes = header();
+        bytes.push(32);
+        assert_eq!(digest(&UnitOrder::CancelChannel), xxh64(&bytes, 0));
+        for other in [
+            UnitOrder::LoadAll,
+            UnitOrder::CancelMorph,
+            UnitOrder::HangarBuild,
+            UnitOrder::Stop,
+        ] {
+            assert_ne!(digest(&UnitOrder::CancelChannel), digest(&other));
+        }
+    }
+
+    /// Plan `2026-12-08-control-spells` P-7: every field of an entity's spell channel moves its
+    /// digest, as does the channel's presence; each pending reason digests apart.
+    #[test]
+    fn an_entity_hashes_its_spell_channel() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::world::channels::{ChannelEnd, SpellChannel};
+        use sim_types::{EntityId, PlayerId, SimVec2, Tick};
+        let catalogs = crate::test_support::shipped_catalogs();
+        let arch = catalogs.units.archetypes().next().ok_or("a row")?;
+        let idle = crate::Entity::from_archetype(EntityId(1), PlayerId(0), SimVec2::ZERO, arch);
+        let channel = SpellChannel {
+            ability_index: 1,
+            target: EntityId(2),
+            started: Tick(5),
+            pending_end: None,
+        };
+        let with = |channel: SpellChannel| {
+            let mut entity = idle.clone();
+            entity.channel = Some(channel);
+            digest(&entity)
+        };
+        let base = with(channel);
+        assert_ne!(digest(&idle), base, "presence");
+        let edits: [(&str, SpellChannel); 4] = [
+            (
+                "ability index",
+                SpellChannel {
+                    ability_index: 2,
+                    ..channel
+                },
+            ),
+            (
+                "target",
+                SpellChannel {
+                    target: EntityId(3),
+                    ..channel
+                },
+            ),
+            (
+                "started",
+                SpellChannel {
+                    started: Tick(6),
+                    ..channel
+                },
+            ),
+            (
+                "pending end",
+                SpellChannel {
+                    pending_end: Some(ChannelEnd::Finished),
+                    ..channel
+                },
+            ),
+        ];
+        for (name, edited) in edits {
+            assert_ne!(with(edited), base, "{name}");
+        }
+        let reasons = [
+            ChannelEnd::Finished,
+            ChannelEnd::CasterDied,
+            ChannelEnd::TargetLost,
+            ChannelEnd::OutOfReach,
+            ChannelEnd::OutOfSight,
+            ChannelEnd::Stunned,
+            ChannelEnd::Ordered,
+            ChannelEnd::Cancelled,
+            ChannelEnd::Stopped,
+        ];
+        for (tag, reason) in (0_u8..).zip(reasons) {
+            assert_eq!(digest(&reason), digest(&tag), "{reason:?}");
+        }
+        Ok(())
     }
 
     /// Plan `2026-12-07-transport-unload-cadence` P-16, §6: `UnloadAt` encodes the tag 29 and
@@ -2040,7 +2149,7 @@ mod tests {
     fn the_creep_encodes_its_cells_sources_and_patches() {
         use crate::creep::{CreepPhase, CreepSourceState, CreepWorld, RecessionPatch};
         use sim_types::{CreepSourceId, EntityId, SimScalar};
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 83, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 85, 0, 0, 0];
         let mut creep = CreepWorld::new(3, 2);
         creep.field.cells[0] = 0b101;
         creep.sources.push(CreepSourceState {
@@ -2092,7 +2201,7 @@ mod tests {
     #[test]
     fn a_bounce_chain_encodes_its_tag_radius_and_steps() {
         use sim_types::{BounceSpec, BounceStep, SimScalar};
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 83, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 85, 0, 0, 0];
         let mut bytes = header.to_vec();
         bytes.push(0);
         assert_eq!(digest(&None::<BounceSpec>), xxh64(&bytes, 0));
@@ -2117,7 +2226,7 @@ mod tests {
     #[test]
     fn a_splash_arc_encodes_its_tag_then_its_half_angle() {
         use sim_types::{SimAngle, SplashArc, SplashShape};
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 83, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 85, 0, 0, 0];
         let mut bytes = header.to_vec();
         bytes.push(0);
         assert_eq!(digest(&SplashShape::Circle), xxh64(&bytes, 0));
@@ -2137,7 +2246,7 @@ mod tests {
     fn a_throw_and_a_turn_rate_encode_their_tags_and_values() {
         use crate::entity::ThrowDraw;
         use sim_types::{AngleBand, SimAngle, SimScalar, ThrowSpec};
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 83, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 85, 0, 0, 0];
         let raw = |value: SimScalar| value.raw().to_le_bytes();
         let throw = ThrowSpec {
             yaw: SimAngle::from_raw(0x0102),
@@ -2175,7 +2284,7 @@ mod tests {
     #[test]
     fn the_pickup_encodes_its_tag_and_passenger() {
         use sim_types::{EntityId, UnitOrder};
-        let mut bytes = vec![4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 83, 0, 0, 0];
+        let mut bytes = vec![4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 85, 0, 0, 0];
         bytes.extend([23, 0x78, 0x56, 0x34, 0x12]);
         let order = UnitOrder::LoadUnit {
             passenger: EntityId(0x1234_5678),
@@ -2188,7 +2297,7 @@ mod tests {
     #[test]
     fn the_hangar_commands_encode_their_tags() {
         use sim_types::UnitOrder;
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 83, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 85, 0, 0, 0];
         for (order, tail) in [
             (UnitOrder::HangarBuild, vec![20]),
             (UnitOrder::HangarCancelLast, vec![21]),
@@ -2209,7 +2318,7 @@ mod tests {
     #[test]
     fn the_creep_generation_switch_encodes_its_tag() {
         use sim_types::UnitOrder;
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 83, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 85, 0, 0, 0];
         for (on, byte) in [(false, 0_u8), (true, 1)] {
             let mut bytes = header.to_vec();
             bytes.extend([24, byte]);
@@ -2225,7 +2334,7 @@ mod tests {
     #[test]
     fn a_hangar_state_encodes_its_switch_last() {
         use crate::hangar::HangarState;
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 83, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 85, 0, 0, 0];
         for (auto_build, byte) in [(false, 0), (true, 1)] {
             let state = HangarState {
                 docked: Vec::new(),
@@ -2249,7 +2358,7 @@ mod tests {
     #[test]
     fn a_strike_magazine_and_a_timed_life_encode_their_tags_and_counts() {
         use crate::entity::StrikeMagazineState;
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 83, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 85, 0, 0, 0];
         let mut bytes = header.to_vec();
         bytes.push(0);
         assert_eq!(digest(&None::<StrikeMagazineState>), xxh64(&bytes, 0));
@@ -2272,7 +2381,7 @@ mod tests {
     #[test]
     fn an_impact_spawn_encodes_its_unit_count_range_life_and_order() {
         use sim_types::{ImpactSpawn, SimScalar, SpawnOrder, TimedLifeSpec, UnitTypeId};
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 83, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 85, 0, 0, 0];
         let spawn = ImpactSpawn {
             unit: UnitTypeId(48),
             per_strike: 1,
@@ -2301,7 +2410,7 @@ mod tests {
     fn pending_death_spawns_encode_their_length_then_each_field() {
         use crate::world::death_spawns::PendingDeathSpawn;
         use sim_types::{PlayerId, SimAngle, SimScalar, SimVec2, UnitTypeId};
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 83, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 85, 0, 0, 0];
         let entry = PendingDeathSpawn {
             due_in: 0x0109,
             host: UnitTypeId(0x0203),
@@ -2326,7 +2435,7 @@ mod tests {
     #[test]
     fn a_phase_end_encodes_its_variant_tag_and_distance() {
         use sim_types::{PhaseEnd, SimScalar};
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 83, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 85, 0, 0, 0];
         let one = SimScalar::ONE.raw().to_le_bytes();
         for (end, tag) in [
             (PhaseEnd::Flown(SimScalar::ONE), 0),
@@ -2344,7 +2453,7 @@ mod tests {
     #[test]
     fn a_magazine_launch_encodes_its_tag_tries_and_interval() {
         use sim_types::MagazineLaunch;
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 83, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 85, 0, 0, 0];
         let mut bytes = header.to_vec();
         bytes.push(0);
         assert_eq!(digest(&None::<MagazineLaunch>), xxh64(&bytes, 0));
@@ -2362,7 +2471,7 @@ mod tests {
     #[test]
     fn a_follow_encodes_its_tag_target_and_kind() {
         use sim_types::{EntityId, FollowKind, UnitOrder};
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 83, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 85, 0, 0, 0];
         for (kind, byte) in [(FollowKind::Move, 0), (FollowKind::AcquireMove, 1)] {
             let order = UnitOrder::Follow {
                 target: EntityId(0x1234_5678),
@@ -2488,7 +2597,7 @@ mod tests {
 
     #[test]
     fn carrier_identity_has_explicit_option_tag_and_all_id_bytes() {
-        let mut bytes = vec![4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 83, 0, 0, 0];
+        let mut bytes = vec![4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 85, 0, 0, 0];
         bytes.push(0);
         assert_eq!(digest(&None::<sim_types::EntityId>), xxh64(&bytes, 0));
         bytes.pop();

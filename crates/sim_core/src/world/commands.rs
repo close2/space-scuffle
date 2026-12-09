@@ -169,7 +169,7 @@ impl SimWorld {
         }
         for id in &cmd.entities {
             let replaces = self.entities.get(id).is_some_and(|entity| {
-                entity.owner == cmd.player_id && (!cmd.queue || entity.order_queue.is_empty())
+                entity.owner == cmd.player_id && (!cmd.queue || !entity.queues_behind())
             });
             if replaces {
                 self.tracked_targets.release(*id);
@@ -274,6 +274,7 @@ impl SimWorld {
                 | UnitOrder::CancelMorph
                 | UnitOrder::WarpIn { .. }
                 | UnitOrder::SetAutocast { .. }
+                | UnitOrder::CancelChannel
         ) {
             self.dispatch_game_command(command_index, cmd);
             return;
@@ -445,7 +446,7 @@ impl SimWorld {
             }
             if let Some(ent) = self.entities.get_mut(&ent_id) {
                 if ent.owner == cmd.player_id {
-                    if cmd.queue && !ent.order_queue.is_empty() {
+                    if cmd.queue && ent.queues_behind() {
                         if let Err(source) = ent.issue_order(cmd.order.clone(), true) {
                             self.tick_diagnostics
                                 .push(SimulationDiagnostic::MovementInvariant {
@@ -503,7 +504,7 @@ impl SimWorld {
         let Some(ent) = self.entities.get_mut(&ent_id) else {
             return;
         };
-        let queued = cmd.queue && !ent.order_queue.is_empty();
+        let queued = cmd.queue && ent.queues_behind();
         if let Err(source) = ent.issue_order(cmd.order.clone(), queued) {
             self.tick_diagnostics
                 .push(SimulationDiagnostic::MovementInvariant {

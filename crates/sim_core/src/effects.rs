@@ -64,6 +64,14 @@ pub(crate) struct EffectScratch {
     /// Nodes entered by every walk so far: a diagnostic counter for the work-bound tests,
     /// never read by the simulation.
     pub(crate) visits: u64,
+    /// The channelling casters of the current channel pass, in id order (plan
+    /// `2026-12-08-control-spells` D-1).
+    pub(crate) channelling: Vec<EntityId>,
+    /// The bearers of the statuses one channel teardown removed, in id order.
+    pub(crate) bearers: Vec<EntityId>,
+    /// The channels that ended in the current tick (unhashed record; cleared at the tick's
+    /// start).
+    pub(crate) channel_ends: Vec<crate::world::channels::ChannelEndRecord>,
 }
 
 impl Default for EffectScratch {
@@ -73,6 +81,9 @@ impl Default for EffectScratch {
             finished: Vec::with_capacity(SEARCH_CAPACITY),
             landed: Vec::with_capacity(SEARCH_CAPACITY),
             visits: 0,
+            channelling: Vec::new(),
+            bearers: Vec::new(),
+            channel_ends: Vec::new(),
         }
     }
 }

@@ -140,6 +140,7 @@ fn ability(effect: AbilityEffectSpec) -> AbilitySpec {
         stops_without_deceleration: false,
         casts_while_moving: false,
         transient: false,
+        channel: None,
     }
 }
 fn command(actor: EntityId, order: UnitOrder) -> PlayerCommand {

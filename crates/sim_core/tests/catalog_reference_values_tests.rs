@@ -24,7 +24,8 @@ use sim_core::catalog::UnitArchetype;
 use sim_core::WeaponSpec;
 use sim_types::upgrades::UpgradeEffect;
 use sim_types::{
-    AttackCommand, AttackVisibility, AttributeFlags, PhaseEnd, SimAngle, SimScalar, TurretIdle,
+    AttackCommand, AttackVisibility, AttributeFlags, EffectUnit, PhaseEnd, SimAngle, SimScalar,
+    TurretIdle,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -4065,6 +4066,7 @@ fn psionic_storm_values_follow_starcraft() -> TestResult {
     let node = |id| spells.node(id).map(|node| node.kind).ok_or("a node");
     let root = spells.effect_id(root).ok_or("the root")?;
     let EffectNode::Persistent {
+        channelled: false,
         anchor: EffectAnchor::TargetPoint,
         initial: Some(initial),
         periodic: Some(periodic),
@@ -4096,7 +4098,11 @@ fn psionic_storm_values_follow_starcraft() -> TestResult {
     assert!(filter.ground && filter.air, "liberty EffectData:2079");
     assert_eq!(filter.structures, StructureRule::Exclude);
     assert_eq!(filter.alliance, sim_types::FilterAlliance::Any);
-    let EffectNode::ApplyStatus { status } = node(child)? else {
+    let EffectNode::ApplyStatus {
+        status,
+        unit: EffectUnit::Target,
+    } = node(child)?
+    else {
         return Err("the search applies a status".into());
     };
     let status = spells.status(status).ok_or("the status")?;
@@ -4246,7 +4252,8 @@ fn abduct_values_follow_starcraft() -> TestResult {
     assert_eq!(
         node(start(0)?)?,
         EffectNode::ApplyStatus {
-            status: mark_status
+            status: mark_status,
+            unit: EffectUnit::Target,
         },
         "YoinkMarkerBehavior, swarm EffectData:1475, :1482-1485"
     );
@@ -4261,6 +4268,7 @@ fn abduct_values_follow_starcraft() -> TestResult {
         "hidden, no modification, swarm BehaviorData:1089-1096"
     );
     let EffectNode::LaunchMissile {
+        channelled: false,
         to: EffectAnchor::TargetUnit,
         speed,
         view: MissileView::Tether,
@@ -4283,14 +4291,20 @@ fn abduct_values_follow_starcraft() -> TestResult {
     assert_eq!(
         node(child(0)?)?,
         EffectNode::CancelOrders {
-            force_unburrow: true
+            force_unburrow: true,
+            stop_channel: false,
         },
         "YoinkCancelOrders and InstantUnburrow, swarm EffectData:1503-1504"
     );
-    let EffectNode::ApplyStatus { status: applied } = node(child(1)?)? else {
+    let EffectNode::ApplyStatus {
+        status: applied,
+        unit: EffectUnit::Target,
+    } = node(child(1)?)?
+    else {
         return Err("the contact applies the status".into());
     };
     let EffectNode::Persistent {
+        channelled: false,
         anchor: EffectAnchor::TargetUnit,
         initial: None,
         periodic: Some(flight),
@@ -4315,7 +4329,10 @@ fn abduct_values_follow_starcraft() -> TestResult {
     };
     assert_eq!(
         node(on_land)?,
-        EffectNode::RemoveStatus { status: applied },
+        EffectNode::RemoveStatus {
+            status: applied,
+            unit: EffectUnit::Target
+        },
         "YoinkRemoveBehavior, swarm EffectData:1601-1605"
     );
 
@@ -4377,6 +4394,7 @@ fn fungal_growth_values_follow_starcraft() -> TestResult {
     let spells = catalogs.units.spells();
     let node = |id| spells.node(id).map(|node| node.kind).ok_or("a node");
     let EffectNode::LaunchMissile {
+        channelled: false,
         to: EffectAnchor::TargetPoint,
         speed,
         view: MissileView::Projectile,
@@ -4413,10 +4431,18 @@ fn fungal_growth_values_follow_starcraft() -> TestResult {
         return Err("FungalGrowthSet and the search dummy, liberty EffectData:714-741".into());
     };
     let child = |index| spells.set_child(first, index).ok_or("a child");
-    let EffectNode::ApplyStatus { status: damage } = node(child(0)?)? else {
+    let EffectNode::ApplyStatus {
+        status: damage,
+        unit: EffectUnit::Target,
+    } = node(child(0)?)?
+    else {
         return Err("FungalGrowthApplyBehavior, liberty EffectData:720-723".into());
     };
-    let EffectNode::ApplyStatus { status: slow } = node(child(1)?)? else {
+    let EffectNode::ApplyStatus {
+        status: slow,
+        unit: EffectUnit::Target,
+    } = node(child(1)?)?
+    else {
         return Err("FungalGrowthSlowMovementApplyBehavior, voidmulti EffectData:1562".into());
     };
     let EffectNode::Damage {
@@ -4548,6 +4574,7 @@ fn blinding_cloud_values_follow_starcraft() -> TestResult {
     let flat = |id| spells.node(id).ok_or("a node");
     let node = |id| flat(id).map(|node| node.kind);
     let EffectNode::Persistent {
+        channelled: false,
         anchor: EffectAnchor::TargetPoint,
         initial: Some(initial),
         periodic: Some(periodic),
@@ -4589,7 +4616,11 @@ fn blinding_cloud_values_follow_starcraft() -> TestResult {
     let mut seen = Vec::new();
     for index in 0..2 {
         let branch = flat(spells.set_child(first, index).ok_or("a child")?)?;
-        let EffectNode::ApplyStatus { status } = branch.kind else {
+        let EffectNode::ApplyStatus {
+            status,
+            unit: EffectUnit::Target,
+        } = branch.kind
+        else {
             return Err("an ApplyStatus branch".into());
         };
         let rule = branch.require.ok_or("a filtered branch")?.structures;

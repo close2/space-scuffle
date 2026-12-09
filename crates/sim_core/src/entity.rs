@@ -830,6 +830,10 @@ pub struct Entity {
     /// when the entering channel of a mode with a `ModeZoneSpec` starts and cleared when the zone
     /// ends. `None` for every unit not in, or entering, a zoned mode. Hashed.
     pub mode_zone: Option<SimVec2>,
+    /// The spell channel this unit holds (plan `2026-12-08-control-spells` D-0): set when a cast
+    /// of an ability with a `ChannelSpec` commits, cleared when the channel ends
+    /// (`world/channels.rs`). While set the unit is action-locked. Hashed.
+    pub channel: Option<crate::world::channels::SpellChannel>,
     /// Independent ability cooldown timers for up to 4 ability slots.
     pub ability_cooldowns: [u16; 4],
     /// Uses so far of each of the first 4 ability slots whose ability has a charge limit
@@ -1089,6 +1093,7 @@ impl Entity {
             channeling_remaining_ticks: 0,
             pending_ability: None,
             mode_zone: None,
+            channel: None,
             ability_cooldowns: start_cooldowns(archetype, None),
             ability_uses: [0; 4],
             is_cloaked: false,
@@ -1144,11 +1149,23 @@ impl Entity {
     }
 
     /// Whether the unit may not act of its own accord this tick: stunned by a status, locked
-    /// after a cast (`cast_lock_ticks`, D-7.4) or flown by a displacement (D-8). Such a unit
-    /// does not walk, attack, acquire or cast; its orders wait.
+    /// after a cast (`cast_lock_ticks`, D-7.4), flown by a displacement (D-8) or holding a spell
+    /// channel (plan `2026-12-08-control-spells` D-1). Such a unit does not walk, attack, acquire
+    /// or cast; its orders wait.
     #[must_use]
     pub const fn is_action_locked(&self) -> bool {
-        self.status_modifiers.stun || self.cast_lock_ticks > 0 || self.displacement.is_some()
+        self.status_modifiers.stun
+            || self.cast_lock_ticks > 0
+            || self.displacement.is_some()
+            || self.channel.is_some()
+    }
+
+    /// Whether a queued (Shift) command joins this unit's queue rather than replacing its
+    /// orders: it has orders, or it holds a spell channel, which a queued order waits for (plan
+    /// `2026-12-08-control-spells` D-3).
+    #[must_use]
+    pub fn queues_behind(&self) -> bool {
+        !self.order_queue.is_empty() || self.channel.is_some()
     }
 
     /// Relocates the unit to `destination` (world units) by a teleport: sets the position,
@@ -1461,6 +1478,13 @@ impl Entity {
         if queue {
             self.enqueue_order(order);
             return;
+        }
+        // A non-queued order ends the unit's spell channel this tick (plan
+        // `2026-12-08-control-spells` D-3, V-1); the channel pass tears it down.
+        if let Some(channel) = self.channel.as_mut() {
+            channel
+                .pending_end
+                .get_or_insert(crate::world::channels::ChannelEnd::Ordered);
         }
 
         self.hold_through_return_wait();
@@ -2358,7 +2382,8 @@ mod order_walks_tests {
             | UnitOrder::Morph { .. }
             | UnitOrder::CancelMorph
             | UnitOrder::WarpIn { .. }
-            | UnitOrder::SetAutocast { .. } => false,
+            | UnitOrder::SetAutocast { .. }
+            | UnitOrder::CancelChannel => false,
         }
     }
 
@@ -2602,6 +2627,7 @@ mod weapon_target_tests {
                 ability: sim_types::AutocastKey::AttackDash,
                 on: false,
             },
+            UnitOrder::CancelChannel,
         ];
         for order in &orders {
             match order {
@@ -2636,7 +2662,8 @@ mod weapon_target_tests {
                 | UnitOrder::Morph { .. }
                 | UnitOrder::CancelMorph
                 | UnitOrder::WarpIn { .. }
-                | UnitOrder::SetAutocast { .. } => {}
+                | UnitOrder::SetAutocast { .. }
+                | UnitOrder::CancelChannel => {}
             }
         }
         orders

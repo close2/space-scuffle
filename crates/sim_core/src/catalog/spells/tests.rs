@@ -697,3 +697,94 @@ fn spell_visibility_resolves_and_a_zero_reveal_is_refused() {
         }
     );
 }
+
+/// Plan `2026-12-08-control-spells` D-0, D-2: a channel only on a `TargetEntity` effect tree
+/// with exactly one channelled persistent and a non-negative slop; no channelled node, missile
+/// or status reached by an ability without one.
+#[test]
+fn channels_are_checked_against_their_trees() {
+    let spells = load(
+        r#"(name: "held", duration_ticks: 10.0, channelled: true)"#,
+        r#"(name: "beam", node: Persistent((anchor: TargetUnit, channelled: true,
+              periodic: Some(Damage((amount: 1.0))), period_ticks: 2.0, count: 3))),
+           (name: "two", node: Set((children: [Use("beam"), Use("beam")]))),
+           (name: "missile", node: LaunchMissile((to: TargetUnit, speed: 1.0, channelled: true,
+              impact: Use("beam")))),
+           (name: "bare_missile", node: LaunchMissile((to: TargetUnit, speed: 1.0,
+              channelled: true, impact: Damage((amount: 1.0))))),
+           (name: "hold", node: ApplyStatus((status: "held", unit: Caster))),
+           (name: "plain", node: Damage((amount: 1.0)))"#,
+    )
+    .expect("invariant: valid tables");
+    let facts = |name: &str| {
+        spells
+            .effect_id(name)
+            .and_then(|id| spells.facts(id))
+            .expect("named")
+    };
+    assert_eq!(facts("beam").channelled_persistents, 1);
+    assert_eq!(facts("two").channelled_persistents, 2);
+    assert_eq!(facts("missile").channelled_persistents, 1);
+    assert!(facts("bare_missile").reaches_channelled && facts("hold").reaches_channelled);
+    assert!(!facts("plain").reaches_channelled);
+    let spec = sim_types::ChannelSpec {
+        range_slop: SimScalar::from_num(4),
+        cancelable: true,
+        uninterruptible: true,
+        requires_target_visible: false,
+    };
+    let ability = |effect: &str, kind, channel| AbilitySpec {
+        name: "Channel".into(),
+        target_kind: kind,
+        energy_cost: SimScalar::ZERO,
+        cooldown_ticks: 0,
+        cast_range: SimScalar::from_num(4),
+        effect: AbilityEffectSpec::Effect(effect.into()),
+        leave_name: None,
+        cast_backswing_ticks: 0,
+        single_caster: true,
+        target_filter: None,
+        origin: None,
+        usage: sim_types::AbilityUsage::default(),
+        stops_without_deceleration: false,
+        casts_while_moving: false,
+        transient: false,
+        channel,
+    };
+    let check =
+        |effect, kind, channel| check_ability(&spells, "unit", &ability(effect, kind, channel));
+    let entity = AbilityTargetKind::TargetEntity;
+    assert_eq!(check("beam", entity, Some(spec)), Ok(()));
+    assert_eq!(check("missile", entity, Some(spec)), Ok(()));
+    assert_eq!(check("plain", entity, None), Ok(()));
+    let refused = |result: Result<(), CatalogError>| {
+        matches!(result, Err(CatalogError::InvalidChannel { .. }))
+    };
+    assert!(refused(check(
+        "beam",
+        AbilityTargetKind::InstantSelf,
+        Some(spec)
+    )));
+    assert!(
+        refused(check("two", entity, Some(spec))),
+        "two channelled persistents"
+    );
+    assert!(
+        refused(check("bare_missile", entity, Some(spec))),
+        "none at all"
+    );
+    assert!(refused(check("plain", entity, Some(spec))), "none at all");
+    assert!(
+        refused(check("beam", entity, None)),
+        "a channelled tree without a channel"
+    );
+    assert!(
+        refused(check("hold", entity, None)),
+        "a channelled status without a channel"
+    );
+    let negative = sim_types::ChannelSpec {
+        range_slop: -SimScalar::ONE,
+        ..spec
+    };
+    assert!(refused(check("beam", entity, Some(negative))));
+}

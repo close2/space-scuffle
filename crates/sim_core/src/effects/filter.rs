@@ -36,13 +36,26 @@ pub(crate) fn is_structure(entity: &Entity, catalog: &UnitCatalog) -> bool {
         .is_ok_and(|arch| matches!(arch.shape, ShapeKind::BuildingDome { .. }))
 }
 
-/// Whether `entity` passes `filter` for a node running with `context`.
+/// Whether the unit `carrier` carries passengers (5.0.14 `HasNoCargo` refuses it).
+// PERFORMANCE RATIONALE:
+// Why: A passenger knows its carrier (`Entity::transport_carrier`), but a carrier keeps no list
+// of its passengers; the transport subsystem asks the same inverse question the same way.
+// What: One scan of the entity map in id order, run only for a filter that sets
+// `without_cargo`, which only single-target validators do.
+// Trade-off: O(N) per such test instead of a carrier-side count that every load and unload
+// would have to keep in step.
+fn carries_passengers(entities: &BTreeMap<EntityId, Entity>, carrier: EntityId) -> bool {
+    entities
+        .values()
+        .any(|unit| unit.transport_carrier() == Some(carrier))
+}
+
+/// Whether `entity`, one of `entities`, passes `filter` for a node running with `context`.
 pub(crate) fn passes_filter(
     filter: ResolvedFilter,
     context: &EffectContext,
     entity: &Entity,
-    catalog: &UnitCatalog,
-    effects: &EffectWorld,
+    (catalog, effects, entities): (&UnitCatalog, &EffectWorld, &BTreeMap<EntityId, Entity>),
 ) -> bool {
     if !entity.is_alive() || entity.is_hidden() || entity.is_invulnerable {
         return false;
@@ -81,9 +94,14 @@ pub(crate) fn passes_filter(
             && catalog
                 .get(entity.unit_type_id)
                 .is_ok_and(|arch| arch.capabilities.larva.is_some()));
+    // 5.0.14's `NotWarpingIn` and `HasNoCargo` (plan `2026-12-08-control-spells` D-2).
+    let warping = filter.not_warping && entity.is_warping();
+    let cargo = filter.without_cargo && carries_passengers(entities, entity.id);
     structures
         && attributes
         && spawner
+        && !warping
+        && !cargo
         && filter
             .without_status
             .is_none_or(|status| !effects.has_status(entity.id, status))

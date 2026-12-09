@@ -259,7 +259,12 @@ use std::collections::BTreeMap;
 /// after `pending_ability`; and the `UnitOrder` tag 31, `SwitchMode`, with its ability index, its
 /// direction (0 `Enter`, 1 `Leave`) and its optional point (plan
 /// `2026-12-08-liberator-defender-viking-landing` §6).
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 83;
+/// Schema 85 adds each entity's spell channel, `Entity::channel` (an option tag, then its
+/// ability index, its target, its start tick and its pending end as an option tag then the
+/// reason's tag), after `mode_zone`; and the `UnitOrder` tag 32, `CancelChannel`, with no payload
+/// (plan `2026-12-08-control-spells` §6). Schema 84 is reserved for the branch `kprime-land`,
+/// which lands first.
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 85;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

@@ -2784,7 +2784,7 @@ fn applied_statuses(
             } => stack.extend(initial.into_iter().chain(periodic)),
             EffectNode::LaunchMissile { impact, .. } => stack.push(impact),
             EffectNode::Displace { on_land, .. } => stack.extend(on_land),
-            EffectNode::ApplyStatus { status } => statuses.push(status),
+            EffectNode::ApplyStatus { status, .. } => statuses.push(status),
             _ => {}
         }
     }

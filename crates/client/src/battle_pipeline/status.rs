@@ -432,6 +432,9 @@ pub fn write_game_reason(output: &mut String, error: &GameCommandError) {
         GameCommandError::CreepGeneration(rejection) => creep_generation_reason(*rejection),
         GameCommandError::Autocast(rejection) => autocast_reason(*rejection),
         GameCommandError::ModeSwitch(rejection) => mode_reason(*rejection),
+        GameCommandError::NoCancelableChannel => {
+            "no selected unit is channelling a spell to cancel"
+        }
         GameCommandError::Morph(rejection) => morph_reason(*rejection),
         GameCommandError::MorphingRecipient(_) => "a selected unit is morphing",
         GameCommandError::WarpIn(rejection) => warp_in_reason(*rejection),
