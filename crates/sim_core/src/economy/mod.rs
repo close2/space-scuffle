@@ -162,6 +162,16 @@ pub enum GameCommandError {
         /// The carrier's largest passenger, in slots.
         max: u32,
     },
+    /// The passenger is no cargo at all: its archetype authors `cargo_size` 0 (5.0.14 sets no
+    /// `CargoSize` on its counterpart), so no carrier takes it (plan `2026-12-09-bunker-garrison`
+    /// D-2, B-64). Checked after the passenger list and before the size rule.
+    #[error("{passenger:?} cannot board {carrier:?} or any carrier")]
+    NotCargo {
+        /// Requested carrier.
+        carrier: EntityId,
+        /// The passenger refused.
+        passenger: EntityId,
+    },
     /// The carrier takes only the archetypes its passenger list names, and this passenger's is
     /// not one (5.0.14's `CValidatorUnitType` load validator; plan
     /// `2026-12-07-transport-unload-cadence` Amendment 1, D-A5).

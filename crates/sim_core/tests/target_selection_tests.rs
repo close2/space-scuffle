@@ -156,6 +156,7 @@ impl Scratch<'_> {
             gas_cost: 0,
             supply_cost: 1,
             supply_provided: 0,
+            cargo_size: 1,
             build_time_ticks: 100,
             ground_weapon: {ground},
             air_weapon: {air},

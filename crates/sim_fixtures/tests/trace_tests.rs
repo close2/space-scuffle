@@ -81,6 +81,7 @@ const WINDUP_MELEE_RON: &str = r#"(
             gas_cost: 0,
             supply_cost: 2,
             supply_provided: 0,
+            cargo_size: 1,
             build_time_ticks: 100,
             weapon: Some((
                 name: "Wind-Up Blades",
@@ -905,7 +906,7 @@ fn meter_body(slug: &str, id: u16, class: Option<&str>) -> String {
             collision_radius: 0.5, separation_radius: 0.5, push_priority: 10, sight_radius: 8.0,
             scan_range: 8.0, attack_target_priority: 20, primary_weapon: Either,
             acquire_tie_break: Closest, mineral_cost: 50, gas_cost: 0, supply_cost: 1,
-            supply_provided: 0, build_time_ticks: 100, weapon: None,
+            supply_provided: 0, cargo_size: 1, build_time_ticks: 100, weapon: None,
             {class}
         ),"#
     )

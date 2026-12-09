@@ -11,6 +11,8 @@
 //!   Amendment 1, D-A4);
 //! - a passenger slug naming no archetype (refused while the row is converted, before this
 //!   module runs);
+//! - a unit's `cargo_size` above [`MAX_CARGO_SIZE`] (checked on the authored row, with the
+//!   rule that no structure row authors one; plan `2026-12-09-bunker-garrison` D-2);
 //! - a spec on an archetype that is neither mobile nor a structure (5.0.14 has transports of
 //!   both kinds; an immobile unit has no way to unload anywhere but where it stands and no
 //!   analogue in the game).
@@ -32,6 +34,12 @@ use super::{UnitArchetype, UnitCatalog};
 use crate::error::SimResult;
 use sim_types::{ShapeKind, SimScalar, TransportSpec};
 use thiserror::Error;
+
+/// The most transport slots one unit may fill (`cargo_size`): 5.0.14's largest `CargoSize`, the
+/// Thor's, Colossus's and Ultralisk's 8 (`liberty` UnitData:5269, :4050, :8025), which is also
+/// the largest carrier's whole hold (plan `2026-12-09-bunker-garrison` D-2). A larger value could
+/// never board anything, so validation refuses it as an authoring mistake.
+pub const MAX_CARGO_SIZE: u32 = 8;
 
 /// The rule an archetype's transport spec breaks (plan `2026-12-07-transport-unload-cadence`
 /// D-1), carried by [`CatalogError::InvalidTransport`].

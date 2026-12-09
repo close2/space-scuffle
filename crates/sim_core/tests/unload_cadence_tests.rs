@@ -25,7 +25,7 @@ use sim_core::economy::{GameCommandReceipt, TaskEventKind};
 use sim_core::{SimWorld, UnitArchetype};
 use sim_map::{CellFlags, CliffLevel, GameMap, MapCell};
 use sim_types::{
-    EntityId, MoverType, PlayerCommand, PlayerId, SimScalar, SimVec2, Supply, Tick, TickBundle,
+    EntityId, MoverType, PlayerCommand, PlayerId, SimScalar, SimVec2, Tick, TickBundle,
     TransportSpec, UnitOrder, UnitTypeId,
 };
 use std::error::Error;
@@ -62,7 +62,7 @@ fn soldier_kind(world: &SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
             && arch.capabilities.transport.is_none()
             && arch.capabilities.harvester.is_none()
             && arch.capabilities.hangar.is_none()
-            && arch.supply_cost == Supply::whole(1)
+            && arch.cargo_size == 1
             && arch.selectable
             && arch.order_targetable
     })
@@ -557,7 +557,7 @@ fn large_kind(world: &SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
             && !arch.is_immobile_by_default()
             && arch.capabilities.transport.is_none()
             && arch.capabilities.harvester.is_none()
-            && arch.supply_cost >= Supply::whole(2)
+            && arch.cargo_size >= 2
             && arch.selectable
     })
 }

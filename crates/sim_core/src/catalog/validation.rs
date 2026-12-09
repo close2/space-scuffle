@@ -10,6 +10,7 @@
 use super::placement_rules::{
     PlacementRulesFile, ResourceFootprintDef, MAX_REACH_SIDE, MAX_RESOURCE_SIDE,
 };
+use super::transport_validation::MAX_CARGO_SIZE;
 use super::CatalogError;
 use super::{
     MissilePhaseDef, PhaseEndDef, PrimaryWeapon, SplashShapeDef, SplashSpecDef,
@@ -874,6 +875,13 @@ impl UnitArchetypeDef {
             f64::from(self.max_energy),
             f64::from(self.energy_regen_per_tick),
         )?;
+        if self.cargo_size > MAX_CARGO_SIZE {
+            return Err(invalid(
+                &self.slug,
+                "cargo_size",
+                "must be at most MAX_CARGO_SIZE (8, the largest 5.0.14 CargoSize)",
+            ));
+        }
         self.validate_terrain_radius()?;
         self.validate_hull_turning()?;
         self.validate_regeneration_delays()?;
@@ -1997,6 +2005,19 @@ impl StructureArchetypeDef {
     /// Checks that only a gas extractor hides its harvesters (plan `2026-11-24-hidden-harvesters`
     /// D-1): in 5.0.14 `HideHarvesters` is a flag of a resource behaviour, which only a structure
     /// holding a resource carries.
+    /// A structure is never cargo, so its row authors no `cargo_size` (plan
+    /// `2026-12-09-bunker-garrison` D-2); the conversion sets it to 0.
+    fn validate_not_cargo(&self) -> SimResult<()> {
+        if self.cargo_size.is_some() {
+            return Err(invalid(
+                &self.slug,
+                "cargo_size",
+                "a structure is never cargo; omit cargo_size on a structure row",
+            ));
+        }
+        Ok(())
+    }
+
     fn validate_hidden_harvesters(&self) -> SimResult<()> {
         if self.hides_harvesters && !self.is_gas_extractor {
             return Err(CatalogError::HidesHarvestersWithoutExtractor {
@@ -2009,6 +2030,7 @@ impl StructureArchetypeDef {
 
     pub(super) fn validate(&self) -> SimResult<()> {
         validate_slug(&self.slug)?;
+        self.validate_not_cargo()?;
         if self.raised_body.is_present() {
             return Err(CatalogError::RaisedBodyRequiresUnitSphere {
                 definition: self.slug.clone(),

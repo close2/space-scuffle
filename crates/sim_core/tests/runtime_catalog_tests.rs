@@ -6021,3 +6021,103 @@ fn an_edited_landed_speed_changes_the_walk() -> TestResult {
     bundle.finish()?;
     Ok(())
 }
+
+/// Plan `2026-12-09-bunker-garrison` D-2, P-2 (B-64): `cargo_size` is read at run time. The first
+/// unit row authored as 0 loads and is refused `NotCargo` by every carrier of the catalog, mobile
+/// or structure, with no recompilation; a size above 8 and a `cargo_size` on a structure row are
+/// refused at load naming the field.
+#[test]
+fn cargo_size_is_read_at_run_time() -> TestResult {
+    use sim_core::economy::GameCommandError;
+    use sim_types::{PlayerCommand, Tick, TickBundle, UnitOrder};
+
+    let bundle = Bundle::new("cargo-size")?;
+    let units_path = bundle.directory.join(FILES[0]);
+    let structures_path = bundle.directory.join(FILES[1]);
+    let units = std::fs::read_to_string(&units_path)?;
+    let structures = std::fs::read_to_string(&structures_path)?;
+    let unit = first_slug(&units)?;
+
+    std::fs::write(&units_path, replace_first_field(&units, "cargo_size", "9"))?;
+    assert!(matches!(
+        bundle.load(),
+        Err(CatalogLoadError::Invalid {
+            source: SimCoreError::CatalogInvalidValue { field, .. },
+            ..
+        }) if field == "cargo_size"
+    ));
+    std::fs::write(&units_path, &units)?;
+    let marker = "supply_provided:";
+    let at = structures
+        .find(marker)
+        .ok_or("a structure's supply_provided")?;
+    std::fs::write(
+        &structures_path,
+        format!("{}cargo_size: 1, {}", &structures[..at], &structures[at..]),
+    )?;
+    assert!(matches!(
+        bundle.load(),
+        Err(CatalogLoadError::Invalid {
+            source: SimCoreError::CatalogInvalidValue { field, .. },
+            ..
+        }) if field == "cargo_size"
+    ));
+    std::fs::write(&structures_path, &structures)?;
+
+    std::fs::write(&units_path, replace_first_field(&units, "cargo_size", "0"))?;
+    let catalogs = bundle.load()?;
+    let passenger_type = catalogs.units.get_by_slug(&unit).ok_or("the edited unit")?;
+    assert_eq!(passenger_type.cargo_size, 0);
+    let passenger_type = passenger_type.unit_type_id;
+    let carriers: Vec<(UnitTypeId, bool)> = catalogs
+        .units
+        .archetypes()
+        .filter(|a| a.capabilities.transport.is_some())
+        .map(|a| {
+            (
+                a.unit_type_id,
+                matches!(a.shape, ShapeKind::BuildingDome { .. }),
+            )
+        })
+        .collect();
+    assert!(carriers.len() >= 2, "the shipped catalog has carriers");
+    for (carrier_type, structure) in carriers {
+        let mut world = SimWorld::with_catalogs(
+            GameMap::new(32, 32, MapCell::default_ground(CliffLevel(0)))?,
+            7,
+            catalogs.units.clone(),
+            catalogs.upgrades.clone(),
+        )?;
+        let carrier = if structure {
+            world.spawn_structure(carrier_type, PlayerId(0), 8, 8)?
+        } else {
+            world.spawn_unit(
+                carrier_type,
+                PlayerId(0),
+                SimVec2::new(SimScalar::from_num(8), SimScalar::from_num(8)),
+            )?
+        };
+        let passenger = world.spawn_unit(
+            passenger_type,
+            PlayerId(0),
+            SimVec2::new(SimScalar::from_num(20), SimScalar::from_num(20)),
+        )?;
+        world.step(&TickBundle {
+            tick: Tick(world.current_tick),
+            commands: vec![PlayerCommand {
+                player_id: PlayerId(0),
+                entities: vec![passenger],
+                order: UnitOrder::Load { carrier },
+                queue: false,
+            }],
+            state_checksum: None,
+        });
+        assert_eq!(
+            world.game_command_outcomes()[0].result,
+            Err(GameCommandError::NotCargo { carrier, passenger }),
+            "{carrier_type:?}"
+        );
+    }
+    bundle.finish()?;
+    Ok(())
+}

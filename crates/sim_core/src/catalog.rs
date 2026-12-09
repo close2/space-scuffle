@@ -79,7 +79,7 @@ pub use spells::{
     MAX_TREE_NODES,
 };
 pub use targeting::{AcquireLevel, AcquireTieBreak, PrimaryWeapon};
-pub use transport_validation::TransportRefusal;
+pub use transport_validation::{TransportRefusal, MAX_CARGO_SIZE};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
@@ -239,6 +239,12 @@ pub struct UnitArchetype {
     pub supply_cost: Supply,
     /// Supply capacity provided, exact in half units.
     pub supply_provided: Supply,
+    /// Transport slots this unit fills aboard a carrier (`StarCraft` II 5.0.14 `CargoSize`; plan
+    /// `2026-12-09-bunker-garrison` D-2, B-64), at most [`MAX_CARGO_SIZE`]. 0 means it is no
+    /// cargo: every carrier refuses it with [`crate::economy::GameCommandError::NotCargo`]. Always 0 on a
+    /// structure. Read only while the unit walks, so one value serves every stance: a form that
+    /// flies, burrows or sieges cannot board whatever it authors.
+    pub cargo_size: u32,
     /// Construction / training duration in ticks (at 25 Hz).
     pub build_time_ticks: u32,
     /// Primary ground-engagement weapon configuration.
@@ -2814,6 +2820,8 @@ struct UnitArchetypeDef {
     /// field (plan `2026-12-05-half-unit-supply` D-2).
     supply_cost: AuthoredSupply,
     supply_provided: AuthoredSupply,
+    /// `CargoSize`; required, so a catalog written before the field fails to load.
+    cargo_size: u32,
     build_time_ticks: u32,
     #[serde(default)]
     ground_weapon: Option<WeaponSpecDef>,
@@ -3236,6 +3244,7 @@ impl UnitArchetypeDef {
             gas_cost: self.gas_cost,
             supply_cost,
             supply_provided,
+            cargo_size: self.cargo_size,
             build_time_ticks: self.build_time_ticks,
             ground_weapon,
             air_weapon,
@@ -3311,6 +3320,15 @@ where
 {
     Option::<RaisedBody>::deserialize(deserializer)?;
     Ok(RefusedRaisedBody::Present)
+}
+
+/// Reads a structure row's refused `cargo_size` written as a unit row writes it (a bare number),
+/// so validation can name the field instead of the parser failing on an `Option`.
+fn deserialize_present_cargo_size<'de, D>(deserializer: D) -> Result<Option<u32>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    u32::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Deserialize)]
@@ -3526,6 +3544,11 @@ struct StructureArchetypeDef {
     /// data, empty when omitted.
     #[serde(default)]
     pub effects: ArchetypeEffects,
+    /// Refused: a structure is never cargo, so it authors no `cargo_size` (plan
+    /// `2026-12-09-bunker-garrison` D-2). Authored as a unit row authors it (`cargo_size: 1`);
+    /// `Some` marks it present.
+    #[serde(default, deserialize_with = "deserialize_present_cargo_size")]
+    pub(crate) cargo_size: Option<u32>,
     /// Refused: structures cannot carry `raised_body` (plan
     /// `2026-11-28-raised-bubble-mist-pillar` D-1). Any authored key (`Some` or `None`) becomes
     /// [`RefusedRaisedBody::Present`] here so `validate()` refuses it with [`CatalogError`];
@@ -3755,6 +3778,8 @@ impl StructureArchetypeDef {
             gas_cost: self.gas_cost,
             supply_cost: Supply::ZERO,
             supply_provided,
+            // A structure is never cargo (validation refuses an authored `cargo_size`).
+            cargo_size: 0,
             build_time_ticks: self.build_time_ticks,
             ground_weapon,
             air_weapon,
