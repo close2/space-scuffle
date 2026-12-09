@@ -18,3 +18,5 @@ Read by Q0069's rule, a missing `Stats` section swaps the type at once. The unit
 
 ## Answer
 
+(a) Keep the Lurker's precedent for all four (stay burrowed/hidden until the unburrow animation ends) — agreed. In StarCraft II, an unburrowing Zergling, Baneling, or Ultralisk remains hidden/cloaked without detection until the unburrow animation completes; swapping stance/visibility at animation start would break unburrow stealth (e.g. Baneling mines).
+
