@@ -788,6 +788,61 @@ fn a_zergling_at_the_cap_morphs_into_a_baneling() -> TestResult {
     Ok(())
 }
 
+/// A-9 (plan `2026-12-07-autocast-toggle` Amendment 1, D-A6; B-306): a Zergling analogue
+/// morphed into the Baneling analogue starts with Building Attack off (5.0.14: no
+/// `BehaviorArray` applies `VolatileBurstBuilding`, `voidmulti` UnitData:2191), as one spawned
+/// does; `SetAutocast` on switches the selection's declaring units, and the receipt counts
+/// only them.
+#[test]
+fn a_morphed_baneling_starts_off() -> TestResult {
+    let mut f = Field::new()?;
+    f.structure("Baneling Nest")?;
+    let baneling = f.id("Baneling")?;
+    let zergling = f.unit("Zergling")?;
+    let other = f.unit("Zergling")?;
+    f.idle(1)?;
+    assert_eq!(
+        f.order(zergling, UnitOrder::Morph { into: baneling })?,
+        Ok(GameCommandReceipt::Accepted { recipients: 1 })
+    );
+    for _ in 0..400 {
+        if f.kind(zergling) == baneling {
+            break;
+        }
+        f.idle(1)?;
+    }
+    assert_eq!(f.kind(zergling), baneling, "the morph finished");
+    let row = f.world.catalog.get(baneling)?;
+    let index = f
+        .world
+        .catalog
+        .autocast_index(row, sim_types::AutocastKey::AcquireExcluded)
+        .ok_or("the Building Attack switch")?;
+    assert!(
+        !f.world.entities[&zergling].autocast().is_on(index),
+        "the morphed unit starts off"
+    );
+    let spawned = f.unit("Baneling")?;
+    assert!(!f.world.entities[&spawned].autocast().is_on(index));
+    let outcome = f.step(vec![PlayerCommand {
+        player_id: ME,
+        entities: vec![zergling, other, spawned],
+        order: UnitOrder::SetAutocast {
+            ability: sim_types::AutocastKey::AcquireExcluded,
+            on: true,
+        },
+        queue: false,
+    }])?;
+    assert_eq!(
+        outcome,
+        Some(Ok(GameCommandReceipt::Accepted { recipients: 2 })),
+        "the two declaring units take it; the Zergling analogue does not"
+    );
+    assert!(f.world.entities[&zergling].autocast().is_on(index));
+    assert!(f.world.entities[&spawned].autocast().is_on(index));
+    Ok(())
+}
+
 /// WP3: without the Baneling Nest analogue the morph is refused, changing nothing; a cancel
 /// returns 75 % rounded down (18 minerals, 18 gas) and reverts at the same life fraction; one
 /// command to three Zergling analogues morphs one (Q0176 (a)).

@@ -38,6 +38,7 @@ fn weapon(damage: i32, period: u16) -> WeaponSpec {
         name: "BarrierTestGun".to_string(),
         visual_kind: WeaponVisualKind::Hitscan,
         target_flags: AttributeFlags::all(),
+        acquire_excludes: AttributeFlags::empty(),
         min_range: SimScalar::ZERO,
         max_range: SimScalar::from_num(5),
         firing_arc: SimAngle::from_degrees(360),

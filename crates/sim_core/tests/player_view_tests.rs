@@ -566,7 +566,10 @@ fn no_enemy_data_reaches_the_view() -> TestResult {
     let carrier_type = world
         .catalog
         .archetypes()
-        .find(|arch| arch.capabilities.transport.is_some())
+        .find(|arch| {
+            arch.capabilities.transport.is_some()
+                && arch.default_locomotion.mover_type == sim_types::MoverType::Air
+        })
         .ok_or("no carrier in the catalog")?
         .unit_type_id;
     let hall = world.entities[&enemy_base].position;
@@ -592,12 +595,18 @@ fn no_enemy_data_reaches_the_view() -> TestResult {
 
     let enemy = view_of(&world, AWAY);
     assert_ne!(enemy.laden.len(), 0);
-    assert_eq!(enemy.carriers[0].entity, carrier);
+    // The town halls carry too (plan `2026-12-07-transport-unload-cadence` Amendment 1).
+    assert!(enemy.carriers.iter().any(|seen| seen.entity == carrier));
 
     let home = view_of(&world, HOME);
     assert!(home.queues.iter().all(|q| q.entity != enemy_base));
     assert!(home.laden.iter().all(|id| world.entities[id].owner == HOME));
-    assert_eq!(home.carriers.len(), 0);
+    assert!(
+        home.carriers
+            .iter()
+            .all(|seen| world.entities[&seen.entity].owner == HOME),
+        "only the viewer's own carriers"
+    );
     assert_eq!(
         home.status.minerals,
         world.player_resources[PlayerSlot::ALL[0]].minerals,
@@ -621,11 +630,15 @@ fn the_view_reports_the_viewers_own_queue_cargo_and_carrier() -> TestResult {
     let carrier_type = world
         .catalog
         .archetypes()
-        .find(|arch| arch.capabilities.transport.is_some())
+        .find(|arch| {
+            arch.capabilities.transport.is_some()
+                && arch.default_locomotion.mover_type == sim_types::MoverType::Air
+        })
         .ok_or("no carrier in the catalog")?;
     let capacity = carrier_type
         .capabilities
         .transport
+        .as_ref()
         .map_or(0, |spec| spec.cargo_space);
     let carrier_type = carrier_type.unit_type_id;
     let passenger = crew[1];
@@ -664,10 +677,15 @@ fn the_view_reports_the_viewers_own_queue_cargo_and_carrier() -> TestResult {
     })?;
     let view = view_of(&world, HOME);
     assert_eq!(view.laden, vec![crew[0]]);
-    assert_eq!(view.carriers.len(), 1);
-    assert_eq!(view.carriers[0].entity, carrier);
-    assert_eq!(view.carriers[0].capacity, capacity);
-    assert!(view.carriers[0].slots_used > 0);
+    // The town hall carries too (plan `2026-12-07-transport-unload-cadence` Amendment 1), so
+    // the carrier is found by its id.
+    let seen = view
+        .carriers
+        .iter()
+        .find(|seen| seen.entity == carrier)
+        .ok_or("the carrier is in the view")?;
+    assert_eq!(seen.capacity, capacity);
+    assert!(seen.slots_used > 0);
     Ok(())
 }
 

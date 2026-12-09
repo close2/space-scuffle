@@ -109,6 +109,10 @@ pub struct TransportReceipt {
 pub(crate) struct TransportWorkspace {
     // Sorted (death root, member) pairs; rebuilt before each lifecycle operation.
     death_members: Vec<(EntityId, EntityId)>,
+    // Carriers unloading here, ascending; rebuilt by each unload-here pass.
+    pub(crate) unloading: Vec<EntityId>,
+    // Load All candidates as (squared centre distance, id); rebuilt by each Load All order.
+    pub(crate) load_all_candidates: Vec<((u128, u128), EntityId)>,
 }
 
 impl SimWorld {
@@ -248,6 +252,14 @@ impl SimWorld {
         if passenger_busy(actor) || actor.status_modifiers().suppress_boarding {
             return Err(TransportAdmissionError::Busy(passenger));
         }
+        // Every boarding is stamped with the world's next place in the boarding order, so
+        // passengers leave first aboard first out (plan `2026-12-07-transport-unload-cadence`
+        // Amendment 1, D-A1).
+        let seq = self.next_boarding_seq;
+        let next = seq.checked_add(1).ok_or(TransportInvariant::Entity {
+            entity: passenger,
+            reason: "the boarding order is exhausted",
+        })?;
         let actor = self
             .entities
             .get_mut(&passenger)
@@ -256,12 +268,14 @@ impl SimWorld {
                 reason: "prepared passenger disappeared before commit",
             })?;
         actor.transport_carrier = Some(carrier);
+        actor.boarding_seq = seq;
         actor.order_queue.clear();
         actor.abandon_task_leg();
         actor.velocity = SimVec2::ZERO;
         actor.current_target = None;
         actor.weapon_target = None;
         actor.current_funnel_waypoints.clear();
+        self.next_boarding_seq = next;
         // A carried unit's turret tracks nothing (plan `2026-11-26-turret-tracking-weapon` D-2).
         self.tracked_targets.release(passenger);
         Ok(TransportReceipt {
@@ -318,6 +332,18 @@ impl SimWorld {
             }
         }
         self.validate_displacement_destination_prevalidated(passenger, destination)?;
+        self.commit_unload(passenger, carrier, destination)
+    }
+
+    /// Sets the validated `passenger` of `carrier` down at `destination`: the commit shared by
+    /// an unload and the release of a dead carrier's cargo (plan
+    /// `2026-12-07-transport-unload-cadence` Amendment 1, D-A10).
+    fn commit_unload(
+        &mut self,
+        passenger: EntityId,
+        carrier: EntityId,
+        destination: SimVec2,
+    ) -> Result<TransportReceipt, TransportAdmissionError> {
         let actor = self
             .entities
             .get_mut(&passenger)
@@ -326,6 +352,7 @@ impl SimWorld {
                 reason: "prepared passenger disappeared before unload commit",
             })?;
         actor.transport_carrier = None;
+        actor.boarding_seq = 0;
         actor.position = destination;
         actor.velocity = SimVec2::ZERO;
         actor.order_queue.clear();

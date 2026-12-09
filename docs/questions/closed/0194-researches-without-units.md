@@ -23,3 +23,7 @@ Options:
 
 (a) Delete Drilling Claws until a Widow Mine analogue exists, and keep Smart Servos for its Viking part — agreed. A research that can never act should not sit in the catalog as a placeholder.
 
+
+## Resolution (orchestrator, 2026-12-09)
+
+Acted on: a short-note build deletes the Drilling Claws research row (and any reference to it) from `assets/catalog/upgrades.ron`, narrows B-68 to Smart Servos' Hellbat and Thor parts, Tunneling Claws and Neural Parasite, and records (b) (a Widow Mine analogue under a roster plan) as the way back. Smart Servos stays for its Viking part, which the Liberator/Viking build (`liberator-build`) wires up.

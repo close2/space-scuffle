@@ -20,3 +20,7 @@ Read by Q0069's rule, a missing `Stats` section swaps the type at once. The unit
 
 (a) Keep the Lurker's precedent for all four (stay burrowed/hidden until the unburrow animation ends) — agreed. In StarCraft II, an unburrowing Zergling, Baneling, or Ultralisk remains hidden/cloaked without detection until the unburrow animation completes; swapping stance/visibility at animation start would break unburrow stealth (e.g. Baneling mines).
 
+
+## Resolution (orchestrator, 2026-12-09)
+
+Acted on: plan `2026-12-08-zerg-burrow` builds the Lurker precedent for all four unburrows. The owner's reason (unburrow stealth, for example Baneling mines) is recorded in the plan when it is built.
