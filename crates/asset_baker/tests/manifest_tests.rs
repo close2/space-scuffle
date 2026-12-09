@@ -45,6 +45,7 @@ fn test_manifest_validation_success() {
         layout: FlipbookLayout::VerticalStrip,
         morphs: BTreeMap::new(),
         actions,
+        alpha: asset_baker::manifest::AtlasAlpha::Opaque,
     };
 
     assert!(meta.validate().is_ok());
@@ -73,6 +74,7 @@ fn test_manifest_validation_zero_dimensions() {
         layout: FlipbookLayout::VerticalStrip,
         morphs: BTreeMap::new(),
         actions: actions.clone(),
+        alpha: asset_baker::manifest::AtlasAlpha::Opaque,
     };
     match meta_zero_width.validate() {
         Err(BakerError::ValidationFailed { reason, .. }) => {
@@ -90,6 +92,7 @@ fn test_manifest_validation_zero_dimensions() {
         layout: FlipbookLayout::VerticalStrip,
         morphs: BTreeMap::new(),
         actions,
+        alpha: asset_baker::manifest::AtlasAlpha::Opaque,
     };
     match meta_zero_fps.validate() {
         Err(BakerError::ValidationFailed { reason, .. }) => {
@@ -122,6 +125,7 @@ fn test_manifest_validation_frame_range_overflow() {
         layout: FlipbookLayout::VerticalStrip,
         morphs: BTreeMap::new(),
         actions,
+        alpha: asset_baker::manifest::AtlasAlpha::Opaque,
     };
 
     match meta.validate() {
@@ -155,6 +159,7 @@ fn test_manifest_validation_zero_frame_count() {
         layout: FlipbookLayout::VerticalStrip,
         morphs: BTreeMap::new(),
         actions,
+        alpha: asset_baker::manifest::AtlasAlpha::Opaque,
     };
 
     match meta.validate() {
@@ -221,6 +226,7 @@ fn test_manifest_ron_roundtrip() {
         layout: FlipbookLayout::VerticalStrip,
         morphs: BTreeMap::new(),
         actions,
+        alpha: asset_baker::manifest::AtlasAlpha::Opaque,
     };
 
     meta.save_to_ron(&ron_path).expect("save_to_ron failed");
@@ -303,6 +309,7 @@ fn timed_meta(duration_ms: Option<u32>) -> FlipbookAtlasMeta {
             (AnimState::Idle, slice(0, true, duration_ms)),
             (AnimState::Attack, slice(10, false, None)),
         ]),
+        alpha: asset_baker::manifest::AtlasAlpha::Opaque,
     }
 }
 

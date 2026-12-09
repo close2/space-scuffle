@@ -41,7 +41,7 @@
 //!   the padding of a visible pixel (D-7).
 
 pub mod alpha;
-mod grid;
+pub(crate) mod grid;
 pub mod measure;
 pub mod record;
 pub mod refine;

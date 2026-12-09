@@ -46,7 +46,7 @@
 
 use crate::canonical_decode::DecodeRecord;
 use crate::error::BakerError;
-use crate::ffmpeg_importer::{bake_slices_with_matte, FrameSpec};
+use crate::ffmpeg_importer::{bake_slices_with_plates, FrameSpec, PlatesInputs};
 use crate::framing::BakeFraming;
 use crate::ledger::{sha256_hex, LedgerEvent, LedgerRecord, NumberedRecord};
 use crate::loop_metrics::SeamRepair;
@@ -66,6 +66,11 @@ use std::process::Command;
 /// Format 1 is the original; 2 was the reviewed branch's matte (read only); 3 adds matte v2
 /// (plan `2026-11-30-unit-matte-v2-and-glass-landing.md`, D-10).
 pub const PROVENANCE_FORMAT_VERSION: u32 = 3;
+
+/// The provenance format of a record that holds a plated state ([`StateMatte::Plates`]) or an
+/// [`ClipOrigin::ExternalClip`] (plan `2026-12-09-grey-backdrop-ml-matting.md`, D-9). Every
+/// other record is still written as [`PROVENANCE_FORMAT_VERSION`], so its bytes do not change.
+pub const PLATES_PROVENANCE_FORMAT_VERSION: u32 = 4;
 
 /// The oldest provenance format this module still reads and verifies.
 pub const OLDEST_PROVENANCE_FORMAT_VERSION: u32 = 1;
@@ -226,6 +231,29 @@ pub enum ClipOrigin {
         /// generations existed, and then not written, so such records keep their exact text.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         style_version: Option<String>,
+    },
+    /// A clip made outside this pipeline by a generator other than Veo's API (for example
+    /// Google Flow with Omni), handed in by the owner (plan
+    /// `2026-12-09-grey-backdrop-ml-matting.md`, D-9). The strict audit requires its ledger
+    /// line and prompt; a non-strict scratch bake may leave both `None`, and the record then
+    /// says "unrecorded".
+    ExternalClip {
+        /// The generator, for example the service and mode.
+        generator: String,
+        /// The model the generator showed.
+        model: String,
+        /// SHA-256 of the prompt text, lowercase hex, when recorded.
+        prompt_sha256: Option<String>,
+        /// Why the prompt differs from the catalog's, for a documented variant.
+        prompt_variant: Option<String>,
+        /// SHA-256 of the start picture, if any.
+        keyframe_sha256: Option<String>,
+        /// SHA-256 of the end picture, if any.
+        last_frame_sha256: Option<String>,
+        /// The style generation the prompt was composed on, if recorded.
+        style_version: Option<String>,
+        /// One-based line of the ledger's hand-in record of this clip, when recorded.
+        ledger_line: Option<usize>,
     },
     /// A clip committed by the original Veo work (plan 06), for which no operation was kept.
     LegacyVeo {
@@ -489,7 +517,52 @@ pub fn bake_with_provenance_with_matte(
             origin: clip.origin.clone(),
         })
         .collect();
-    bake_named_slices(slug, &slices, names, output_dir, spec, (seams, None), matte)
+    bake_named_slices(
+        slug,
+        &slices,
+        names,
+        output_dir,
+        spec,
+        (seams, None),
+        (matte, None),
+    )
+}
+
+/// [`bake_with_provenance_with_matte`] with pre-matted alpha plates (plan
+/// `2026-12-09-grey-backdrop-ml-matting.md`, D-4): each state `plates` names skips the keyer and
+/// is baked from its plate set ([`crate::plates::bake_plated_clip`]); its record holds a
+/// [`StateMatte::Plates`], and a record with one is written as
+/// [`PLATES_PROVENANCE_FORMAT_VERSION`].
+///
+/// # Errors
+/// As [`bake_with_provenance_with_matte`], and [`BakerError::Plates`] (through
+/// [`ProvenanceError::Bake`]) for a refused plate set. Nothing is written then.
+pub fn bake_with_provenance_with_plates(
+    slug: &str,
+    clips: &[BakeClip],
+    (videos_dir, output_dir): (&Path, &Path),
+    spec: FrameSpec,
+    seams: &BTreeMap<AnimState, SeamRepair>,
+    (matte, plates): (Option<&MatteSpec>, Option<PlatesInputs<'_>>),
+) -> Result<MediaProvenance, ProvenanceError> {
+    let names = clip_names(clips, videos_dir)?;
+    let slices: Vec<SliceClip> = clips
+        .iter()
+        .map(|clip| SliceClip {
+            slot: SliceKey::Action(clip.state),
+            path: clip.path.clone(),
+            origin: clip.origin.clone(),
+        })
+        .collect();
+    bake_named_slices(
+        slug,
+        &slices,
+        names,
+        output_dir,
+        spec,
+        (seams, None),
+        (matte, plates),
+    )
 }
 
 /// One clip of a mode atlas to bake, with its slice and origin.
@@ -570,7 +643,7 @@ pub fn bake_mode_with_provenance_with_matte(
         output_dir,
         spec,
         (seams, reframe),
-        matte,
+        (matte, None),
     )
 }
 
@@ -585,7 +658,7 @@ pub(crate) fn bake_named_slices(
     output_dir: &Path,
     spec: FrameSpec,
     (seams, reframe): (&BTreeMap<AnimState, SeamRepair>, Option<ReframeRecord>),
-    matte_spec: Option<&MatteSpec>,
+    (matte_spec, plates): (Option<&MatteSpec>, Option<PlatesInputs<'_>>),
 ) -> Result<MediaProvenance, ProvenanceError> {
     let ffmpeg_version = ffmpeg_version(Path::new(FFMPEG_PATH))?;
     let pairs: Vec<(SliceKey, &Path)> = clips
@@ -598,7 +671,7 @@ pub(crate) fn bake_named_slices(
         seam,
         decode,
         matte,
-    } = bake_slices_with_matte(name, &pairs, output_dir, spec, seams, matte_spec)?;
+    } = bake_slices_with_plates(name, &pairs, output_dir, spec, seams, (matte_spec, plates))?;
     let frame_size = spec.size;
     let (png, manifest) =
         media_paths(output_dir, name).map_err(|_| ProvenanceError::InvalidSlug {
@@ -632,8 +705,19 @@ pub(crate) fn bake_named_slices(
         };
     }
     let state_count = u32::try_from(clips.len()).unwrap_or(u32::MAX).max(1);
+    let plated = states
+        .values()
+        .chain(morphs.values())
+        .any(|record: &StateProvenance| {
+            matches!(record.matte, Some(StateMatte::Plates { .. }))
+                || matches!(record.origin, ClipOrigin::ExternalClip { .. })
+        });
     let provenance = MediaProvenance {
-        format_version: PROVENANCE_FORMAT_VERSION,
+        format_version: if plated {
+            PLATES_PROVENANCE_FORMAT_VERSION
+        } else {
+            PROVENANCE_FORMAT_VERSION
+        },
         name: name.to_string(),
         atlas_sha256: file_sha256(&png)?,
         manifest_sha256: file_sha256(&manifest)?,
@@ -1216,6 +1300,23 @@ pub enum UnverifiedReason {
         /// What differs.
         message: String,
     },
+    /// An `ExternalClip` origin that cannot be verified (plan
+    /// `2026-12-09-grey-backdrop-ml-matting.md`, D-9): unrecorded, or recorded before hand-in v2
+    /// can check it.
+    ExternalClipUnverified {
+        /// The state.
+        state: AnimState,
+        /// Why.
+        message: String,
+    },
+    /// A plated state's tool or alpha source is not accepted, or its parameters are not
+    /// today's (P-8).
+    PlatesNotAccepted {
+        /// The state.
+        state: AnimState,
+        /// Why.
+        message: String,
+    },
 }
 
 impl std::fmt::Display for UnverifiedReason {
@@ -1292,6 +1393,12 @@ impl std::fmt::Display for UnverifiedReason {
                 style_version,
                 message,
             } => write!(f, "{slice}: style generation '{style_version}': {message}"),
+            Self::ExternalClipUnverified { state, message } => {
+                write!(f, "{state:?}: external clip unverified: {message}")
+            }
+            Self::PlatesNotAccepted { state, message } => {
+                write!(f, "{state:?}: P-8: {message}")
+            }
         }
     }
 }
@@ -1312,6 +1419,9 @@ pub struct VerifyContext<'a> {
     /// The registered style generations (`media_style.ron`), which a clip whose origin names
     /// one is checked against; without them such a clip is unverified.
     pub styles: Option<&'a StyleGenerations>,
+    /// The `plates` block of `media_style.ron`, whose accepted tools a plated state's tool and
+    /// alpha source must be among (P-8); without it a plated state is unverified.
+    pub plates: Option<&'a crate::plates::PlatesSpec>,
 }
 
 /// Every reason why `media` of `slug` is not verified; empty when it is. See the module docs.
@@ -1354,6 +1464,7 @@ pub fn verify_provenance(
     for (state, record) in &provenance.states {
         check_clip(*state, record, context.videos_dir, &mut reasons);
         check_origin(slug, *state, record, context.ledger, &mut reasons);
+        check_plates(*state, record, context.plates, &mut reasons);
         if let Some(ledger) = context.ledger {
             if let Some((style_version, message)) =
                 style_problem(ledger, &record.origin, context.styles)
@@ -1412,7 +1523,7 @@ fn sent_texts<'a>(
                 )),
                 _ => None,
             }),
-        ClipOrigin::LegacyVeo { .. } => None,
+        ClipOrigin::LegacyVeo { .. } | ClipOrigin::ExternalClip { .. } => None,
     }
 }
 
@@ -1425,9 +1536,9 @@ fn style_problem(
     styles: Option<&StyleGenerations>,
 ) -> Option<(String, String)> {
     let named = match origin {
-        ClipOrigin::Veo { style_version, .. } | ClipOrigin::ExternalVeo { style_version, .. } => {
-            style_version.as_deref()?
-        }
+        ClipOrigin::Veo { style_version, .. }
+        | ClipOrigin::ExternalVeo { style_version, .. }
+        | ClipOrigin::ExternalClip { style_version, .. } => style_version.as_deref()?,
         ClipOrigin::LegacyVeo { .. } => return None,
     };
     let problem = |message: String| Some((named.to_string(), message));
@@ -1452,7 +1563,7 @@ fn check_identity(slug: &str, provenance: &MediaProvenance, reasons: &mut Vec<Un
             message: format!("it is for '{}'", provenance.name),
         });
     }
-    if !(OLDEST_PROVENANCE_FORMAT_VERSION..=PROVENANCE_FORMAT_VERSION)
+    if !(OLDEST_PROVENANCE_FORMAT_VERSION..=PLATES_PROVENANCE_FORMAT_VERSION)
         .contains(&provenance.format_version)
     {
         reasons.push(UnverifiedReason::ProvenanceMismatch {
@@ -1623,6 +1734,48 @@ fn check_clip(
     }
 }
 
+/// P-8 (plan `2026-12-09-grey-backdrop-ml-matting.md`, D-4): a plated state's tool and alpha
+/// source must be accepted by the `plates` spec, and its parameters must be today's.
+fn check_plates(
+    state: AnimState,
+    record: &StateProvenance,
+    spec: Option<&crate::plates::PlatesSpec>,
+    reasons: &mut Vec<UnverifiedReason>,
+) {
+    let Some(StateMatte::Plates {
+        tool,
+        alpha_source,
+        params_sha256,
+        ..
+    }) = &record.matte
+    else {
+        return;
+    };
+    let Some(spec) = spec else {
+        reasons.push(UnverifiedReason::PlatesNotAccepted {
+            state,
+            message: "no plates spec was supplied to check the tool against".into(),
+        });
+        return;
+    };
+    if !spec.accepts(tool, alpha_source) {
+        reasons.push(UnverifiedReason::PlatesNotAccepted {
+            state,
+            message: format!(
+                "tool {} {} with alpha source {} is not in plates.accepted_tools",
+                tool.id, tool.version, alpha_source.id
+            ),
+        });
+    }
+    let now = spec.params_sha256();
+    if *params_sha256 != now {
+        reasons.push(UnverifiedReason::PlatesNotAccepted {
+            state,
+            message: format!("baked with plates parameters {params_sha256}, today's are {now}"),
+        });
+    }
+}
+
 fn check_origin(
     slug: &str,
     state: AnimState,
@@ -1645,6 +1798,22 @@ fn check_origin(
         }
         ClipOrigin::ExternalVeo { ledger_line, .. } => {
             check_external_origin(slug, state, record, *ledger_line, ledger, reasons);
+        }
+        ClipOrigin::ExternalClip {
+            prompt_sha256,
+            ledger_line,
+            ..
+        } => {
+            // Hand-in v2 (WP-H of plan 2026-12-09-grey-backdrop-ml-matting) records these
+            // clips in the ledger; until it lands, none can be verified.
+            let message = match (ledger_line, prompt_sha256) {
+                (None, _) => "no ledger line records the hand-in".to_string(),
+                (_, None) => "the prompt was not recorded".to_string(),
+                (Some(line), Some(_)) => format!(
+                    "ledger line {line} cannot be checked before hand-in v2 records external clips"
+                ),
+            };
+            reasons.push(UnverifiedReason::ExternalClipUnverified { state, message });
         }
         ClipOrigin::Veo {
             operation,
@@ -2040,6 +2209,7 @@ mod tests {
             layout: crate::FlipbookLayout::VerticalStrip,
             morphs: BTreeMap::new(),
             actions: BTreeMap::from([(AnimState::Idle, slice(0, 2)), (AnimState::Walk, walk)]),
+            alpha: crate::manifest::AtlasAlpha::Opaque,
         };
         let provenance = MediaProvenance {
             format_version: PROVENANCE_FORMAT_VERSION,

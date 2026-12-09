@@ -96,6 +96,7 @@ impl Fixture {
                 layout: FlipbookLayout::VerticalStrip,
                 morphs: BTreeMap::new(),
                 actions,
+                alpha: asset_baker::manifest::AtlasAlpha::Opaque,
             },
             origins: STATES
                 .iter()
@@ -226,6 +227,7 @@ impl Fixture {
                 required,
                 ledger,
                 styles,
+                plates: None,
             },
         )
     }
@@ -1075,6 +1077,7 @@ fn a_bake_writes_provenance_that_the_audit_verifies() {
             required: &required,
             ledger: None,
             styles: None,
+            plates: None,
         },
     );
     let entry = report.entries.iter().find(|e| e.slug == slug).unwrap();
@@ -1179,6 +1182,7 @@ fn a_repaired_state_records_its_seam_and_the_audit_still_verifies() {
             required: &required,
             ledger: None,
             styles: None,
+            plates: None,
         },
     );
     let entry = report.entries.iter().find(|e| e.slug == slug).unwrap();
@@ -1404,6 +1408,7 @@ fn every_shipped_provenance_file_verifies() {
             required: &required,
             ledger: Some(&ledger),
             styles: Some(&shipped_style.style),
+            plates: None,
         },
     );
     let textures = shipped_assets().join("textures");

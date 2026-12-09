@@ -809,6 +809,49 @@
         },
     ),
 
+    // Pre-matted alpha plates (docs/plans/2026-12-09-grey-backdrop-ml-matting.md, D-4 to D-6).
+    // A matting tool outside the Rust build writes each clip's final 8-bit alpha; the baker
+    // fits the backdrop on the border band (quadratic per linear channel, robust inliers,
+    // temporal median), unmixes F = (C - (1 - a)B) / a in linear light, clamps the edge ring's
+    // hue on a chromatic backdrop only, and refuses a plate set that fails P-1 to P-7. Pixel
+    // sizes are pixels of the clip's own frame; distances are OKLab Euclidean distances. The
+    // limits come from the measurements of the plan's WP0 (evidence
+    // docs/evidence/2026-12-09-grey-pilot-matting.md) and change only by an amendment that cites
+    // measurements (stop rule S-P4).
+    plates: (
+        border_px: 40,              // border band of the backdrop fit (the pilot's strip)
+        band_stride: 3,             // every third pixel of the band along each axis
+        fit_rounds: 3,              // inlier selection and refit rounds
+        inlier_k: 5.0,              // inliers within median + 5 sigma(MAD) of the surface
+        inlier_floor: 0.004,        // the inlier limit is at least this
+        backdrop_median_frames: 9,  // temporal median window of the fit
+        opaque_alpha: 254,          // alpha from which a pixel keeps its decoded colour
+        ring_px: 3,                 // edge ring of the hue clamp
+        ring_chroma_limit: 0.01,    // the clamp's allowance beyond the core's chroma
+        ring_min_backdrop_chroma: 0.02, // the clamp runs only on a chromatic backdrop
+        pad_px: 4,                  // edge-colour padding into alpha 0 (landing plan D-7)
+        noise_k: 5.0,               // noise floor: median + 5 sigma(MAD) of the band distances
+        silhouette_alpha: 128,      // the silhouette of P-6
+        haze_reach_px: 40,          // haze reach from the silhouette (the pilot's haze_reach)
+        backdrop_agreement: 6,      // P-3, sRGB steps
+        k_far: 3.0,                 // P-5: far means farther than 3 noise floors
+        far_min: 0.05,              // P-5: and farther than this (codec ringing lies within)
+        max_far_transparent_ppm: 20000, // P-5
+        max_kept_backdrop_ppm: 20000,   // P-6
+        coverage_min_permille: 5,   // P-7, as matte v2's R-5
+        coverage_max_permille: 800, // P-7, as matte v2's R-5
+        // P-8: tools whose plate sets the strict audit accepts. Empty until the repository's
+        // tool (plan WP-T) is reviewed; a non-strict bake records an unlisted tool.
+        accepted_tools: [],
+    ),
+
+    // The alpha route of each style generation (D-6): g1's slate clips are opaque, g2's
+    // magenta clips are keyed by matte v4. The grey generation (Plates) is registered by WP-H.
+    routes: {
+        "g1": Opaque,
+        "g2": Keyed,
+    },
+
     // Media of units' catalog modes (docs/plans/2026-11-09-effect-visualization.md WP13,
     // Amendment 10; owner answer Q0075). Exact catalog slug, then the catalog `mode_name`, then:
     // - look: the unit's look for these prompts, replacing its Idle `veo_prompts` entry (optional);

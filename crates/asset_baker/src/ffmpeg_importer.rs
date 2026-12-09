@@ -61,6 +61,7 @@ use crate::matte::refine::pad_frame;
 use crate::matte::{
     key_clip, ClipMatte, KeyInputs, MatteSpec, OpaqueReason, StateMatte, PER_MILLE,
 };
+use crate::plates::{bake_plated_clip, PlatedRequest, PlatesSpec};
 use crate::prompts::{atlas_loops, MAX_ATLAS_STRIP_HEIGHT};
 use crate::provenance::{FrameSampling, SeamRecord};
 use image::RgbaImage;
@@ -240,7 +241,7 @@ pub fn evenly_spaced_loop_indices(available: usize, wanted: usize) -> Vec<usize>
 
 /// The indices of the frames a clip of `available` output frames keeps within `budget`,
 /// spread over its whole duration ([`evenly_spaced_indices`]). See the module docs.
-fn span_indices(available: usize, budget: usize, label: &str, fps: u32) -> Vec<usize> {
+pub(crate) fn span_indices(available: usize, budget: usize, label: &str, fps: u32) -> Vec<usize> {
     if available > budget {
         eprintln!(
             "    Note: '{label}' has {available} frames at {fps} fps but the texture budget allows {budget}. \
@@ -384,6 +385,7 @@ pub fn extract_and_pack_video(
         layout: FlipbookLayout::VerticalStrip,
         actions,
         morphs: BTreeMap::new(),
+        alpha: crate::manifest::AtlasAlpha::Opaque,
     };
 
     meta.save_to_ron(output_meta_path)?;
@@ -643,9 +645,44 @@ pub fn bake_slices_with_matte(
     seams: &BTreeMap<AnimState, SeamRepair>,
     matte_spec: Option<&MatteSpec>,
 ) -> Result<SliceBake, BakerError> {
-    if let Some(matte_spec) = matte_spec {
-        matte_spec.validate()?;
-    }
+    bake_slices_with_plates(
+        unit_name,
+        clips,
+        output_dir,
+        spec,
+        seams,
+        (matte_spec, None),
+    )
+}
+
+/// The pre-matted alpha plates of a bake (plan `2026-12-09-grey-backdrop-ml-matting.md`, D-4):
+/// the `plates` spec and the plate-set directory of each plated slice.
+#[derive(Debug, Clone, Copy)]
+pub struct PlatesInputs<'a> {
+    /// The `plates` block of `media_style.ron`.
+    pub spec: &'a PlatesSpec,
+    /// Slice → plate-set directory; a slice not named here is baked as without plates.
+    pub sets: &'a BTreeMap<SliceKey, PathBuf>,
+}
+
+/// [`bake_slices_with_matte`] with pre-matted alpha plates for the slices `plates` names: such a
+/// slice skips the keyer, its plates are checked (P-1 to P-7) and its colour unmixed
+/// ([`bake_plated_clip`]); the others bake as [`bake_slices_with_matte`] bakes them. The
+/// manifest says `alpha: Straight` when any slice is keyed or plated.
+///
+/// # Errors
+/// As [`bake_slices_with_matte`]; [`BakerError::Plates`] for a refused plate set, and
+/// [`BakerError::ValidationFailed`] for plates of a slice no clip shows. Nothing is written on
+/// error.
+pub fn bake_slices_with_plates(
+    unit_name: &str,
+    clips: &[(SliceKey, &Path)],
+    output_dir: &Path,
+    spec: FrameSpec,
+    seams: &BTreeMap<AnimState, SeamRepair>,
+    (matte_spec, plates): (Option<&MatteSpec>, Option<PlatesInputs<'_>>),
+) -> Result<SliceBake, BakerError> {
+    check_alpha_inputs(unit_name, clips, (matte_spec, plates))?;
     let (output_png_path, output_meta_path) = atlas_output_paths(output_dir, unit_name)?;
     let ffmpeg_path = PathBuf::from("/usr/bin/ffmpeg");
     if !ffmpeg_path.exists() {
@@ -689,12 +726,18 @@ pub fn bake_slices_with_matte(
         // What: We keep max_frames_per_clip = (16384 / frame_size) / K frames, sampled across each clip.
         // Trade-off: Guarantees total strip height <= 16384 px across any number of action clips,
         // at the cost of temporal resolution in clips that exceed their share.
+        let plated = plates.and_then(|plates| {
+            plates
+                .sets
+                .get(slot)
+                .map(|dir| (plates.spec, dir.as_path()))
+        });
         let prepared = prepare_slice(
             &ffmpeg_path,
             (unit_name, *slot, video_path),
             spec,
             (max_frames_per_clip, repair),
-            matte_spec,
+            (matte_spec, plated),
         )?;
         bar_rgb.insert(*slot, prepared.bar_rgb);
         seam.insert(*slot, prepared.seam);
@@ -725,6 +768,7 @@ pub fn bake_slices_with_matte(
         layout: FlipbookLayout::VerticalStrip,
         actions,
         morphs,
+        alpha: atlas_alpha(&matte),
     };
     write_atlas(
         &meta,
@@ -740,6 +784,47 @@ pub fn bake_slices_with_matte(
         decode,
         matte,
     })
+}
+
+/// The atlas's alpha: straight when any slice is keyed or plated (its frames carry real
+/// transparency), opaque otherwise.
+fn atlas_alpha(matte: &BTreeMap<SliceKey, Option<StateMatte>>) -> crate::manifest::AtlasAlpha {
+    let carries_alpha = matte.values().any(|record| {
+        matches!(
+            record,
+            Some(StateMatte::Keyed { .. } | StateMatte::Plates { .. })
+        )
+    });
+    if carries_alpha {
+        crate::manifest::AtlasAlpha::Straight
+    } else {
+        crate::manifest::AtlasAlpha::Opaque
+    }
+}
+
+/// Validates the matte spec and the plates spec, and refuses plates for a slice no clip shows.
+fn check_alpha_inputs(
+    unit_name: &str,
+    clips: &[(SliceKey, &Path)],
+    (matte_spec, plates): (Option<&MatteSpec>, Option<PlatesInputs<'_>>),
+) -> Result<(), BakerError> {
+    if let Some(matte_spec) = matte_spec {
+        matte_spec.validate()?;
+    }
+    if let Some(plates) = plates {
+        plates.spec.validate()?;
+        if let Some(slot) = plates
+            .sets
+            .keys()
+            .find(|slot| !clips.iter().any(|(s, _)| s == *slot))
+        {
+            return Err(BakerError::ValidationFailed {
+                name: unit_name.to_string(),
+                reason: format!("plates are given for the {slot} slice, which no clip shows"),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// One slice's square frames and what was done to them.
@@ -760,9 +845,29 @@ fn prepare_slice(
     (atlas, slot, video_path): (&str, SliceKey, &Path),
     spec: FrameSpec,
     (budget, repair): (usize, Option<SeamRepair>),
-    matte_spec: Option<&MatteSpec>,
+    (matte_spec, plated): (Option<&MatteSpec>, Option<(&PlatesSpec, &Path)>),
 ) -> Result<PreparedSlice, BakerError> {
     let label = format!("{atlas} {slot}");
+    if let Some((plates_spec, plates_dir)) = plated {
+        let request = PlatedRequest {
+            ffmpeg: ffmpeg_path,
+            clip: video_path,
+            plates: plates_dir,
+            spec: plates_spec,
+            label: &label,
+            budget,
+            seam: repair,
+        };
+        let plated = bake_plated_clip(request, spec)?;
+        return Ok(PreparedSlice {
+            frames: keyed_to_square(plated.frames, spec.size)?,
+            bar_rgb: None,
+            seam: plated.seam,
+            decode: plated.decode,
+            matte: Some(plated.matte),
+            duration_ms: plated.duration_ms,
+        });
+    }
     let mut content =
         decode_repaired_source(ffmpeg_path, video_path, spec, budget, &label, repair)?;
     let crossfade = content
@@ -1144,7 +1249,7 @@ fn content_size_of(frames: &[RgbaImage], frame_size: u32) -> (u32, u32) {
 /// The indices of the frames a looping clip of `available` output frames keeps within
 /// `budget` ([`evenly_spaced_loop_indices`]), noting on stderr when frames are dropped beyond
 /// the final one.
-fn loop_indices(available: usize, budget: usize, label: &str, fps: u32) -> Vec<usize> {
+pub(crate) fn loop_indices(available: usize, budget: usize, label: &str, fps: u32) -> Vec<usize> {
     let period = available.saturating_sub(1);
     if period > budget {
         eprintln!(
