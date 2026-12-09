@@ -854,3 +854,38 @@ WP0 ran on `main` `b7faf1cd`, where the landing plan has taken schema 83 and `Un
 §16). B-324 to B-327 were free and are filed as proposed. Every verify item of §2.3 holds its default (evidence §1);
 S-7 does not fire. The landing plan's `Entity::locomotion(arch)` exists on `main`, so D-5's first case applies at
 WP2.
+
+## Amendment 2 (WP1 implementation agent, 2026-12-09; for the orchestrator to confirm): WP1 as built
+
+Decisions taken while building WP1, each recorded under Q0002 so it can be brought back:
+
+1. **`StatusSpec::channelled: bool`** (5.0.14 `BuffFlags Channeled` / `Channeling`) is added in WP1. D-1's teardown and
+   D-7's validation read "a status whose spec is `channelled`", which §4 D-2 did not list. Catalog validation refuses
+   an ability without a `channel` whose tree reaches a channelled status, persistent or missile.
+2. **`SpellChannel::pending_end: Option<ChannelEnd>`** (hashed) is a fourth field of D-0's struct. A non-queued order
+   (`Entity::commit_order`), the Cancel command and an effect's `stop_channel` note their reason on the channel, and
+   the pass ends it; teardown never runs inside a command dispatch or an effect walk, whose effect world it would
+   change under the walk. The first reason noted in a tick wins.
+3. **The pass runs twice a tick**: after the effect sub-steps (D-1's place) and again at the start of the reap
+   phase, so a caster or target that died in the weapons phase ends its channel before the reap removes the entity
+   (otherwise the channel would vanish with its caster and its channelled statuses would outlive it). Both runs are a
+   flag scan over entities when nobody channels.
+4. **When the next order runs.** D-1's pass precedes the unit tasks and movement, so a caster's queued or new order
+   runs in the tick its channel ends (P-1's "next tick" is read as the next phase); a non-queued order given in tick
+   T ends the channel in T and moves the caster in T, as any order does.
+5. **A Shift order to a channelling unit with an empty queue** waits for the channel (`Entity::queues_behind`), at
+   every place a command tests "queued onto a busy unit" (casts, mode switches, the tracked-target release); before,
+   an empty queue made Shift act as non-queued, which would have ended the channel against V-1.
+6. **`ChannelEnd` order of tests**: caster dead, a noted reason, target lost, stunned, out of reach, out of sight,
+   finished. `OutOfSight` applies to a target of another player only (own units are always seen).
+7. **`Finished`** is read from the effect world: the channel ends when no channelled persistent or channelled missile
+   whose context's caster is the channelling unit remains. A tree that leaves nothing channelled (its validator
+   refused the persistent) ends its channel in the tick of the cast.
+8. **`TargetFilter::without_status` → `without_statuses`** (D-2's last item) is left to WP3 with the innate statuses
+   (D-9), which it serves; WP1 adds `without_cargo` and `not_warping` only.
+9. **`ChannelEndRecord`** (`SimWorld::channel_ends`, unhashed, cleared each tick) publishes each end for tests and the
+   feed. **`GameCommandError::NoCancelableChannel`** refuses a Cancel that reaches no cancelable channel; the client's
+   status line and its submission rule (`CancelChannel` goes to units with a channel) gained the arm their exhaustive
+   matches need; WP5 builds the card.
+10. **Schema 85, `CancelChannel` tag 32** (Amendment 1). The goldens and pins are not re-recorded on this branch until
+    its base carries `kprime-land`'s schema 84; the latency probe (evidence §4) shows the state is unchanged.
