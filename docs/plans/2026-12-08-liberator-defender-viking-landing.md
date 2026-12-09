@@ -760,7 +760,7 @@ remaining **verify** items are research in WP0 and the WPs.
 
 ---
 
-## As built (in progress; branch `liberator-build`)
+## As built (branch `liberator-build`)
 
 Built from `main` `efcb0728`. Evidence: [`docs/evidence/2026-12-08-liberator-defender-viking-landing.md`](../evidence/2026-12-08-liberator-defender-viking-landing.md).
 
@@ -784,7 +784,39 @@ Built from `main` `efcb0728`. Evidence: [`docs/evidence/2026-12-08-liberator-def
     fire).
   - Stance weapons: `StanceWeapons` (replacement ground weapon, air override) and
     `UnitArchetype::weapon_in_stance`; `weapon_against` is unchanged for units without an air override.
-- **WP3 and WP4 not yet built**: Horizon Amendment 32's trial (WP86, `hz-wp86`) began building `movement/` during
-  this build, and WP3 must not run beside a movement trial (§11). WP4 needs WP3.
-- **WP5**: the Defender Mode parts (C-2, C-3, C-4, C-6) are built: `CommandMode::ZoneAtPoint`, the card's targeted
-  entry, the point carried by `submit_mode_switch`, `battle_hud/zone_rings.rs`. C-1 and C-5 wait for WP4.
+- **WP3** (`eaf4159a`) as written: `StanceLocomotion` (`sim_types/src/locomotion.rs`) holds the eight motion fields
+  (`turn_before_move` with a serde default); `UnitArchetype::default_locomotion` stays a public field next to the
+  accessors `default_locomotion()` and `locomotion_in(stance)`, because the catalog's RON flattens it and the
+  scratch archetypes of tests build it literally. 82 readers outside test code (`sim_core`, `sim_fixtures`, `client`, `client_diagnostics`) were classified (63 stance readers moved to
+  `Entity::locomotion(arch)`, 17 kept `default_locomotion()` as archetype-in-the-abstract readers, 2 read both); the
+  list is in the evidence (§4). Signatures that judged a plane by archetype now take the plane or the entity:
+  `is_threat_to(…, chooser_plane)`, `threatens(candidate_arch, candidate, (chooser_arch, chooser))`,
+  `area_raw_damage(…, (other_arch, other_plane), …)`, the snapshot's `Placed::new`. P-23 is
+  `entity::locomotion_tests::a_unit_moves_as_its_stance`. Goldens, pins and the sandbox constant reproduce unchanged.
+- **WP4** in two commits as planned: the mechanism with a scratch lander (`4280b447`) and the data row
+  (`4c35df69`). Decisions:
+  - `UnitModeSpec` loses `mover_type_override`; the catalog's `UnitModeSpecDef` keeps it only to refuse it, so an
+    old row fails loudly. A mode's `locomotion` is a whole `StanceLocomotion`, validated as a unit's
+    (`catalog/modes.rs`, `validate_mode_locomotion`); a structure's mode may carry none.
+  - The site search reuses the placement rings of `world/spawns.rs` (`RING_STEP`, `RING_DIRECTIONS`,
+    `discs_overlap`, made `pub(crate)`). The glide runs in upkeep before the channel countdown
+    (`SimWorld::step_landings`), over whole channel ticks 10 to 31 (9.518 and 30.946 rounded half up), counted from
+    the end of the random extra; on the tick the stance applies the site is searched again from itself, and with no
+    site the channel is cancelled and the unit stays in the air.
+  - The site rides in the hashed `pending_ability` point, so no new hashed field: the schema change is WP1's only.
+  - Entering or leaving a stance with its own locomotion clears the unit's layer-bound movement memory
+    (`Entity::forget_layer_memory`: the movement record restarts, funnel waypoints and velocity clear).
+  - `Entity::scan_range(arch)` reads `scan_range_override`; acquisition and the locomotion's scan read it.
+  - The scenario's mode spawn (D-6) issues the ordinary `SwitchMode` order, so the admission's site search applies;
+    no direct spawn in a mode exists.
+  - C-5 is built in `world/snapshot.rs` (WP4's file): the record's altitude is the air altitude times a share that
+    moves from the old plane to the new across the landing's glide window (the whole channel for a switch without a
+    landing); the switch's random extra reads as a hold. Presentation only.
+  - P-27 covers movement, a ground-only weapon hitting the landed unit and an air-only weapon not, and the drawn
+    height; transport boarding, vision height and effect filters read `Entity::locomotion` through WP3's readers and
+    are covered by WP3's census (P-22) rather than one assertion each (scoping, recorded here).
+- **WP5**: Defender parts as above; C-1 is `card::tests::a_landing_mode_shows_assault_in_the_air_and_fighter_on_the_ground`
+  (no production change: the card reads data); C-5 as in WP4; C-7 is the existing warm-card test, which covers mode
+  entries generically. The Gatling uses the interim tracer (Q0196 (a)); no mode media were installed.
+- **Measured runs** (S-2 for WP3 and WP4, S-6, P-33) are in `~/scratch/liberator-build/RUN.sh`; their results go
+  into the evidence (§6) when the run ends.
