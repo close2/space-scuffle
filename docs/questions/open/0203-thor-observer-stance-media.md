@@ -33,3 +33,5 @@ applies to the Thor.
 
 ## Answer
 
+(a) Keep the interim presentation (no spend) — agreed. Wait for the owner's media pipeline (Q0174 (b)), matching Q0196 (a).
+

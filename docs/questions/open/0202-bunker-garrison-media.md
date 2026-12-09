@@ -18,3 +18,5 @@ passenger's own tracer or missile starts on the dome's rim and flies to its targ
 
 ## Answer
 
+(a) No new media — agreed. Keep passengers' shot effects starting at the dome rim until the owner's media pipeline (Q0174 (b)) provides dedicated media.
+
