@@ -15,3 +15,5 @@ In 5.0.14 the Baneling only attacks structures by itself while its Enable Buildi
 
 ## Answer
 
+(a) It stops at the next acquisition — agreed. Player-ordered attacks on structures are unaffected, while automatic target acquisition reflects the weapon switch immediately.
+

@@ -31,3 +31,5 @@ Options:
 
 ## Answer
 
+(a) Keep the defaults (U-4 to U-9) — agreed. The defaults match SC2 transport behaviour closely, and refusing Orbital Command upgrade while SCVs are aboard (U-7) avoids accidental unit loss.
+

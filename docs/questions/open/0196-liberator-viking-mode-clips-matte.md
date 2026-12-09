@@ -26,3 +26,5 @@ Options:
 
 ## Answer
 
+(a) Keep the interim presentation (no further spend) — agreed. Wait for the owner's new media pipeline (Q0174 (b)) rather than spending more on Veo/matte workarounds now.
+
