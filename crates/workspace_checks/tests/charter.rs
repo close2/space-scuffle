@@ -58,10 +58,11 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     },
     FloatAllowance {
         path: "crates/sim_types/src/snapshot.rs",
-        count: 34,
+        count: 35,
         reason: "presentation: `RenderSnapshot` is the documented fixed-point to GPU boundary, \
-                 including a foundation's damage-look ratio (B-210) and a thrown missile's \
-                 drawn bend (plan `2026-11-27-missile-throws-and-escorts` D-6)",
+                 including a foundation's damage-look ratio (B-210), a thrown missile's drawn \
+                 bend (plan `2026-11-27-missile-throws-and-escorts` D-6) and a zoned mode's \
+                 point (plan `2026-12-08-liberator-defender-viking-landing` §5)",
     },
     FloatAllowance {
         path: "crates/sim_types/src/player_view.rs",
@@ -84,7 +85,7 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog.rs",
-        count: 102,
+        count: 105,
         reason: "authoring: catalog RON fields are decimal and converted to fixed-point at load \
                  (the two detection radii: plan `2026-11-23-vision-and-detection` D-2; a missile \
                  mover's bound and phases: plan `2026-11-27-weapon-delivery` D-2; a hangar's \
@@ -99,7 +100,14 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
                  width, `SplashShapeDef::Arc`: plan `2026-11-05-sc2-deviation-fixes` WP8c; a \
                  bounce chain's radius and damages, `BounceDef`, `BounceStepDef`: the same \
                  plan's WP8d; a transport's load range and unload reach, `TransportSpecDef`: \
-                 plan `2026-12-07-transport-unload-cadence` D-1)",
+                 plan `2026-12-07-transport-unload-cadence` D-1; a mode's zone radii, \
+                 `ModeZoneDef`: plan `2026-12-08-liberator-defender-viking-landing` D-3)",
+    },
+    FloatAllowance {
+        path: "crates/sim_core/src/catalog/modes.rs",
+        count: 1,
+        reason: "authoring: the positivity check of a mode zone's decimal radii before their \
+                 fixed-point conversion (plan `2026-12-08-liberator-defender-viking-landing` D-2)",
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog/strike_validation.rs",
