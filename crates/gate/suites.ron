@@ -143,6 +143,14 @@ SuiteCatalog(
         "client/capture_path_gpu_tests": (class: Gpu, shard: Some(1)),
         "client/combat_fx_slot_gpu_tests": (class: Gpu),
         "client/concealment_gpu_tests": (class: Gpu),
+        // A matted atlas in the glass bubble (plan 2026-12-09-grey-backdrop-ml-matting WP-C, G-2 and
+        // G-3): one Visual Lab child and three shots of one sphere; the parent bakes the plated
+        // fixture first, so the plates import selects it too.
+        "client/media_alpha_gpu_tests": (class: Gpu, test_threads: Some(1), triggers: [
+            "crates/client/src/{bubble_shader.rs,media.rs,flipbook_clock.rs}",
+            "crates/asset_baker/src/{plates.rs,plates/**,ffmpeg_importer.rs,manifest.rs}",
+            "crates/asset_baker/tests/fixtures/plates/**",
+        ]),
         // The attack snapshot on real shaders (plan 2026-11-24-attacker-snapshot WP3): two children,
         // three shots and a sandbox watch. Each child is a whole skirmish client; on lavapipe (CI)
         // the two ran at once and left 2.4 GB of the 16 GB runner (run 46074381310): one thread.

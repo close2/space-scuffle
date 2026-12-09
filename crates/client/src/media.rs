@@ -406,8 +406,10 @@ fn register(
     }
 }
 
-/// The texture array of an atlas: one layer per frame of the vertical strip `rgba`.
-fn texture_array(metadata: &FlipbookAtlasMeta, rgba: Vec<u8>) -> Image {
+/// The texture array of an atlas: one layer per frame of the vertical strip `rgba`, sRGB
+/// colour with the atlas's own alpha (straight for a matted atlas, 255 for an opaque one).
+#[must_use]
+pub fn texture_array(metadata: &FlipbookAtlasMeta, rgba: Vec<u8>) -> Image {
     let mut array = Image::new(
         Extent3d {
             width: metadata.frame_width,
