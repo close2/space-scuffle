@@ -55,7 +55,7 @@ pub use combat::{
 pub use entity::{
     ActiveBuff, ActiveProjectile, BarrierState, Cargo, Entity, LastSeen, MovementMemory,
     PendingLine, PendingLineView, PendingStrikes, SlotClaim, StrikeMagazineState, ThrowDraw,
-    UnitTask, WeaponPhase,
+    UnitTask, UnloadHere, WeaponPhase,
 };
 pub use error::{CollisionClassLayersFault, CollisionClassNameFault, SimCoreError, SimResult};
 pub use published_actions::ActionSet;

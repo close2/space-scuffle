@@ -162,6 +162,16 @@ pub enum GameCommandError {
         /// The carrier's largest passenger, in slots.
         max: u32,
     },
+    /// The carrier takes only the archetypes its passenger list names, and this passenger's is
+    /// not one (5.0.14's `CValidatorUnitType` load validator; plan
+    /// `2026-12-07-transport-unload-cadence` Amendment 1, D-A5).
+    #[error("{carrier:?} does not take {passenger:?} aboard")]
+    PassengerNotAccepted {
+        /// Requested carrier.
+        carrier: EntityId,
+        /// The passenger refused.
+        passenger: EntityId,
+    },
     /// The carrier holds nobody to unload.
     #[error("no selected carrier holds passengers")]
     NothingToUnload,
@@ -484,6 +494,7 @@ impl SimWorld {
             UnitOrder::LoadUnit { passenger } => {
                 self.admit_load_unit(player, recipients, passenger, cmd.queue)
             }
+            UnitOrder::LoadAll => self.admit_load_all(player, recipients, cmd.queue),
             UnitOrder::SetRally { target, slot } => {
                 self.admit_set_rally(player, recipients, target, slot, cmd.queue)
             }
@@ -637,6 +648,7 @@ impl SimWorld {
                 Some(UnitOrder::UnloadAll) => self.step_unload(id),
                 Some(UnitOrder::UnloadAt { target }) => self.step_unload_at(id, target),
                 Some(UnitOrder::LoadUnit { passenger }) => self.step_load_unit(id, passenger),
+                Some(UnitOrder::LoadAll) => self.step_load_all(id),
                 _ => {}
             }
         }

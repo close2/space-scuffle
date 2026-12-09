@@ -202,7 +202,18 @@ fn solver_is_unaffected_by_wp21() {
 /// Re-pinned for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80):
 /// each entity's unload countdown and the schema number are hashed; behaviour unchanged (the
 /// trace-identity probe at schema 79 reproduces the previous value).
-const SOLVER_STUTTER_CHECKSUM: u64 = 10_388_830_820_182_135_680;
+/// Re-pinned for checksum schema 81 (plan `2026-12-07-transport-unload-cadence` Amendment 1,
+/// A1.9, 80 -> 81): each entity's boarding place and unload here, the world's next boarding
+/// place and the schema number are hashed; behaviour unchanged (the trace-identity probe at
+/// schema 80, the amendment's whole simulation with that state unencoded, reproduces the
+/// previous value).
+/// Re-pinned for checksum schema 82 (plan `2026-12-07-autocast-toggle` Amendment 1, §A1.5,
+/// 81 -> 82): each weapon's acquisition exclusions and the schema number are hashed; behaviour
+/// unchanged (the trace-identity probe at schema 81 reproduces the previous value).
+/// Re-pinned for checksum schema 83 (plan `2026-12-08-liberator-defender-viking-landing` §6,
+/// 82 -> 83): each entity's zone point, the `SwitchMode` tag 31 and the schema number are hashed;
+/// behaviour unchanged (the trace-identity probe at schema 82 reproduces the previous value).
+const SOLVER_STUTTER_CHECKSUM: u64 = 10_776_032_450_911_349_241;
 /// `Solver`'s world checksum after `corner` XD 7,013,232, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -220,7 +231,18 @@ const SOLVER_STUTTER_CHECKSUM: u64 = 10_388_830_820_182_135_680;
 /// Re-pinned for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80):
 /// each entity's unload countdown and the schema number are hashed; behaviour unchanged (the
 /// trace-identity probe at schema 79 reproduces the previous value).
-const SOLVER_CORNER_CHECKSUM: u64 = 11_988_469_243_583_508_464;
+/// Re-pinned for checksum schema 81 (plan `2026-12-07-transport-unload-cadence` Amendment 1,
+/// A1.9, 80 -> 81): each entity's boarding place and unload here, the world's next boarding
+/// place and the schema number are hashed; behaviour unchanged (the trace-identity probe at
+/// schema 80, the amendment's whole simulation with that state unencoded, reproduces the
+/// previous value).
+/// Re-pinned for checksum schema 82 (plan `2026-12-07-autocast-toggle` Amendment 1, §A1.5,
+/// 81 -> 82): each weapon's acquisition exclusions and the schema number are hashed; behaviour
+/// unchanged (the trace-identity probe at schema 81 reproduces the previous value).
+/// Re-pinned for checksum schema 83 (plan `2026-12-08-liberator-defender-viking-landing` §6,
+/// 82 -> 83): each entity's zone point, the `SwitchMode` tag 31 and the schema number are hashed;
+/// behaviour unchanged (the trace-identity probe at schema 82 reproduces the previous value).
+const SOLVER_CORNER_CHECKSUM: u64 = 17_193_802_496_177_553_146;
 /// `Solver`'s world checksum after `enemy-press` development seed 311, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -244,7 +266,18 @@ const SOLVER_CORNER_CHECKSUM: u64 = 11_988_469_243_583_508_464;
 /// Re-pinned for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80):
 /// each entity's unload countdown and the schema number are hashed; behaviour unchanged (the
 /// trace-identity probe at schema 79 reproduces the previous value).
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 5_151_081_210_307_853_473;
+/// Re-pinned for checksum schema 81 (plan `2026-12-07-transport-unload-cadence` Amendment 1,
+/// A1.9, 80 -> 81): each entity's boarding place and unload here, the world's next boarding
+/// place and the schema number are hashed; behaviour unchanged (the trace-identity probe at
+/// schema 80, the amendment's whole simulation with that state unencoded, reproduces the
+/// previous value).
+/// Re-pinned for checksum schema 82 (plan `2026-12-07-autocast-toggle` Amendment 1, §A1.5,
+/// 81 -> 82): each weapon's acquisition exclusions and the schema number are hashed; behaviour
+/// unchanged (the trace-identity probe at schema 81 reproduces the previous value).
+/// Re-pinned for checksum schema 83 (plan `2026-12-08-liberator-defender-viking-landing` §6,
+/// 82 -> 83): each entity's zone point, the `SwitchMode` tag 31 and the schema number are hashed;
+/// behaviour unchanged (the trace-identity probe at schema 82 reproduces the previous value).
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 11_452_561_433_143_088_130;
 /// `Solver`'s world checksum after `deep-queue` XD 7,002,909, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -266,7 +299,18 @@ const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 5_151_081_210_307_853_473;
 /// Re-pinned for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80):
 /// each entity's unload countdown and the schema number are hashed; behaviour unchanged (the
 /// trace-identity probe at schema 79 reproduces the previous value).
-const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 10_535_939_204_608_310_185;
+/// Re-pinned for checksum schema 81 (plan `2026-12-07-transport-unload-cadence` Amendment 1,
+/// A1.9, 80 -> 81): each entity's boarding place and unload here, the world's next boarding
+/// place and the schema number are hashed; behaviour unchanged (the trace-identity probe at
+/// schema 80, the amendment's whole simulation with that state unencoded, reproduces the
+/// previous value).
+/// Re-pinned for checksum schema 82 (plan `2026-12-07-autocast-toggle` Amendment 1, §A1.5,
+/// 81 -> 82): each weapon's acquisition exclusions and the schema number are hashed; behaviour
+/// unchanged (the trace-identity probe at schema 81 reproduces the previous value).
+/// Re-pinned for checksum schema 83 (plan `2026-12-08-liberator-defender-viking-landing` §6,
+/// 82 -> 83): each entity's zone point, the `SwitchMode` tag 31 and the schema number are hashed;
+/// behaviour unchanged (the trace-identity probe at schema 82 reproduces the previous value).
+const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 10_499_385_816_844_345_761;
 
 /// §14.10 test 5.8: the exact speed-up built with `D-H7j` (an uncached pair farther apart than
 /// its radius sum is rejected before the dead band is computed) changes no result. Each scene
@@ -320,7 +364,18 @@ fn the_extension_speed_up_is_bit_identical() {
 /// Re-pinned for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80):
 /// each entity's unload countdown and the schema number are hashed; behaviour unchanged (the
 /// trace-identity probe at schema 79 reproduces the previous value).
-const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 15_067_306_777_393_982_455;
+/// Re-pinned for checksum schema 81 (plan `2026-12-07-transport-unload-cadence` Amendment 1,
+/// A1.9, 80 -> 81): each entity's boarding place and unload here, the world's next boarding
+/// place and the schema number are hashed; behaviour unchanged (the trace-identity probe at
+/// schema 80, the amendment's whole simulation with that state unencoded, reproduces the
+/// previous value).
+/// Re-pinned for checksum schema 82 (plan `2026-12-07-autocast-toggle` Amendment 1, §A1.5,
+/// 81 -> 82): each weapon's acquisition exclusions and the schema number are hashed; behaviour
+/// unchanged (the trace-identity probe at schema 81 reproduces the previous value).
+/// Re-pinned for checksum schema 83 (plan `2026-12-08-liberator-defender-viking-landing` §6,
+/// 82 -> 83): each entity's zone point, the `SwitchMode` tag 31 and the schema number are hashed;
+/// behaviour unchanged (the trace-identity probe at schema 82 reproduces the previous value).
+const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 5_257_270_442_401_060_179;
 /// The same after `stutter` XD 7,003,623.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -344,7 +399,18 @@ const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 15_067_306_777_393_982_455;
 /// Re-pinned for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80):
 /// each entity's unload countdown and the schema number are hashed; behaviour unchanged (the
 /// trace-identity probe at schema 79 reproduces the previous value).
-const HORIZON_STUTTER_CHECKSUM: u64 = 10_498_614_878_181_564_752;
+/// Re-pinned for checksum schema 81 (plan `2026-12-07-transport-unload-cadence` Amendment 1,
+/// A1.9, 80 -> 81): each entity's boarding place and unload here, the world's next boarding
+/// place and the schema number are hashed; behaviour unchanged (the trace-identity probe at
+/// schema 80, the amendment's whole simulation with that state unencoded, reproduces the
+/// previous value).
+/// Re-pinned for checksum schema 82 (plan `2026-12-07-autocast-toggle` Amendment 1, §A1.5,
+/// 81 -> 82): each weapon's acquisition exclusions and the schema number are hashed; behaviour
+/// unchanged (the trace-identity probe at schema 81 reproduces the previous value).
+/// Re-pinned for checksum schema 83 (plan `2026-12-08-liberator-defender-viking-landing` §6,
+/// 82 -> 83): each entity's zone point, the `SwitchMode` tag 31 and the schema number are hashed;
+/// behaviour unchanged (the trace-identity probe at schema 82 reproduces the previous value).
+const HORIZON_STUTTER_CHECKSUM: u64 = 16_770_828_717_955_721_818;
 /// The same after `corner` XD 7,013,232.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -362,7 +428,18 @@ const HORIZON_STUTTER_CHECKSUM: u64 = 10_498_614_878_181_564_752;
 /// Re-pinned for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80):
 /// each entity's unload countdown and the schema number are hashed; behaviour unchanged (the
 /// trace-identity probe at schema 79 reproduces the previous value).
-const HORIZON_CORNER_CHECKSUM: u64 = 13_161_064_609_523_349_524;
+/// Re-pinned for checksum schema 81 (plan `2026-12-07-transport-unload-cadence` Amendment 1,
+/// A1.9, 80 -> 81): each entity's boarding place and unload here, the world's next boarding
+/// place and the schema number are hashed; behaviour unchanged (the trace-identity probe at
+/// schema 80, the amendment's whole simulation with that state unencoded, reproduces the
+/// previous value).
+/// Re-pinned for checksum schema 82 (plan `2026-12-07-autocast-toggle` Amendment 1, §A1.5,
+/// 81 -> 82): each weapon's acquisition exclusions and the schema number are hashed; behaviour
+/// unchanged (the trace-identity probe at schema 81 reproduces the previous value).
+/// Re-pinned for checksum schema 83 (plan `2026-12-08-liberator-defender-viking-landing` §6,
+/// 82 -> 83): each entity's zone point, the `SwitchMode` tag 31 and the schema number are hashed;
+/// behaviour unchanged (the trace-identity probe at schema 82 reproduces the previous value).
+const HORIZON_CORNER_CHECKSUM: u64 = 16_373_317_764_943_174_456;
 /// The same after `enemy-press` development seed 311.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -391,4 +468,15 @@ const HORIZON_CORNER_CHECKSUM: u64 = 13_161_064_609_523_349_524;
 /// Re-pinned for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80):
 /// each entity's unload countdown and the schema number are hashed; behaviour unchanged (the
 /// trace-identity probe at schema 79 reproduces the previous value).
-const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 16_032_523_892_054_666_687;
+/// Re-pinned for checksum schema 81 (plan `2026-12-07-transport-unload-cadence` Amendment 1,
+/// A1.9, 80 -> 81): each entity's boarding place and unload here, the world's next boarding
+/// place and the schema number are hashed; behaviour unchanged (the trace-identity probe at
+/// schema 80, the amendment's whole simulation with that state unencoded, reproduces the
+/// previous value).
+/// Re-pinned for checksum schema 82 (plan `2026-12-07-autocast-toggle` Amendment 1, §A1.5,
+/// 81 -> 82): each weapon's acquisition exclusions and the schema number are hashed; behaviour
+/// unchanged (the trace-identity probe at schema 81 reproduces the previous value).
+/// Re-pinned for checksum schema 83 (plan `2026-12-08-liberator-defender-viking-landing` §6,
+/// 82 -> 83): each entity's zone point, the `SwitchMode` tag 31 and the schema number are hashed;
+/// behaviour unchanged (the trace-identity probe at schema 82 reproduces the previous value).
+const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 18_308_137_072_059_036_768;

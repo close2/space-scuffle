@@ -810,6 +810,10 @@ const PICKUP_DISTANCE: i32 = 24;
 
 /// Spawns the [`MixedGroup`] near the local base of `simulation`, on ground cells both bodies
 /// can stand on; unit types are chosen by capability and by shipped media under `assets`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "test staging: one finder per member of the mixed group, then its placement"
+)]
 fn stage_mixed_group(
     simulation: &mut sim_core::SimWorld,
     assets: &Path,
@@ -840,7 +844,10 @@ fn stage_mixed_group(
         "a presentable ground soldier",
     )?;
     let carrier = find(
-        &|a| a.capabilities.transport.is_some(),
+        &|a| {
+            a.capabilities.transport.is_some()
+                && a.default_locomotion.mover_type == sim_types::MoverType::Air
+        },
         "a presentable transport",
     )?;
     let flyer = find(

@@ -9797,6 +9797,12 @@ withholds the nudge. B-319 is a band-guard tolerance defect of HB itself.
 
 New bugs take numbers from **B-314**; the next `Horizon` amendment is **Amendment 31** (§35).
 
+5. **Owner, Q0200 (a), 2026-12-09.** Trial K′ (`D-H11′`, §32) missed this floor by 0.0027 engaged share and 0.30
+   strikes (evidence §10.47). The trace shows the colossi keeping out-of-reach chases as 5.0.14 does, not a zergling
+   stall. The owner accepted it as a genuine 5.0.14 fix under Q0190 (a). When `D-H11′` is re-landed, the floor is
+   restated to `BATTLE_26_ENGAGED_FLOOR = 0.3344` and `BATTLE_26_STRIKES_FLOOR = 28.39`, and battle 33's three
+   predicted clock ends join `KNOWN_HORIZON_TIMEOUTS`, each with its trace. B-313 stays open.
+
 ## 35. Amendment 31 (planning agent, 2026-12-08) — B-311 Traced: a Friend Pair the Contact Pass Cannot Part Is Deepened Every Tick by Its Own Tick's Motion; Rule `D-H14`, a Contact Island the Pass Leaves Deeper Than Its Tick Start Is Rolled Back Towards It Together (Conservative Advancement); One Pre-registered Trial, Trial P (`WP83`–`WP85`)
 
 - **Author:** a planning agent for the orchestrator. Charter §6, full plan: the rule moves harness rows, golden
@@ -10613,6 +10619,13 @@ fixture), plus `guardcheck.py` and `crush.py`. Held-out sets are forbidden (HZ-A
 New bugs take numbers from **B-329**; the next `Horizon` amendment is **Amendment 33** (§37), stop rules from **S-H110**,
 work packages from **`WP88`**.
 
+**`WP86` as run** (2026-12-08 to 2026-12-09; branch `hz-wp86` on `a32-plan` `0bc0a81e`; evidence §10.51; verdict
+and `WP87`'s new scope in §38). S-H105 held. Trial P′ missed P′1 (`enemy-press` 18, 0.4756, not B-328), P′4
+(`deep-queue` `fo_move_max` 0.0634 → 0.0878) and P′5 (battle 26 0.33553 / 28.5620 under its floor), so S-H106 stops
+it: `D-H14′`'s item 7 freezes an island whose pair would only return to its own tick-start distance. P′2, P′3 (no
+pair deepened by the rollback on any trace), C1 and C2 pass. Trial V passed V1–V3, with HBV byte-identical to HB, so
+`WP87` builds `D-H15` alone (C4).
+
 ## 37. Amendment 33 (planning agent, 2026-12-09) — B-312 and B-318 Traced: Two Rocking Cycles With Two Different Offerers, Not One Mechanism; Rule `D-H16` (a Parked Corner Shut on Both Sides Is Waited At) Missed in Planning and Is Stopped; Rule `D-H17` (a Pocket Reachable Only Past Its Friend Is Aimed At Round That Friend); One Pre-registered Trial, Trial Y (`WP88`–`WP89`)
 
 - **Author:** a planning agent for the orchestrator. Charter §6, full plan: `D-H17` moves harness rows and may move
@@ -10997,3 +11010,131 @@ Each arm was built once (`scripts/build2.sh`) and run once on the registered sin
 
 New bugs take numbers from **B-329**; the next `Horizon` amendment is **Amendment 34** (§38), stop rules from
 **S-H115**, work packages from **`WP90`**.
+
+## 38. Amendment 34 (measurement agent for the orchestrator, 2026-12-09) — `WP86`'s Verdict: Trial P′ Stopped Under S-H106, Because `D-H14′`'s Non-Deepening Guard Freezes an Island Whose Pair Would Only Return to Its Own Tick Start; Trial V Passed; `WP87` Builds `D-H15` Alone
+
+- **Author:** the `WP86` phase-2 agent, for the orchestrator. Charter §6, short note: this amendment records a probe's
+  pre-registered verdict and narrows `WP87`'s scope to the trial that passed (§36.10 C4). It adds no rule and changes
+  no bar. **Base:** `WP86`'s, `a32-plan` `0bc0a81e` (crates and assets equal to `main` `efcb0728`).
+  **Branch:** `hz-wp86`.
+- **Inputs:** §36 (Amendment 32) and its bars and stop rules (§36.10, §36.11), applied as `WP86`'s `PREREG.md`
+  registered them (sha256 `354b2b1731f4e0dc…`, unchanged); §34 item 5 (Q0200 (a)); evidence §10.51 (the per-arm
+  table, guard logs and traces); `~/scratch/hz-wp86/`.
+
+### 38.1 Verdict per bar
+
+| Bar | Reading | Verdict |
+|---|---|---|
+| S-H105 (premise) | HB `enemy-press` 907 0.98887, pair (#6, #7) refused; patches applied unchanged, hashes equal to §36.5 | holds |
+| P′1 (the defect) | HBn: max 0.36316 (874), 4 scenes over 0.3 (the planning figure 0.3632 reproduces). HBK: 3 over 0.3, so the count holds. Raw max 0.49159 (560), as predicted. Above HBn's max: 560, which is B-328 (§10.51), and **18 (0.47560), which is not B-328**: `D-H14′`'s item 7 freezes the island (§38.2) | **miss** |
+| P′2 (no cost) | `enemy-press` give-ups 3,233 → 3,225, done 167 → 171, answers 0 → 0 | pass |
+| P′3 (invariant) | `guardcheck.py`: 0 pairs deepened by the rollback on all 12 HBK traces, phase 1's six scenes and `deep-queue` 412 | pass |
+| P′4 (reach) | `rows.py`: **`deep-queue` `fo_move_max` 0.0634 → 0.0878 worse** (scene 412, the same item-7 freeze, §38.2). Every other family not worse; `corner` 0.1018 → 0.0730 and `lanes` 0.0770 → 0.0731. The predicted byte-identical families stay identical (S-H89 holds). Each moved family's first moved scene traced to a rollback | **miss** |
+| P′5 (matrix) | 7 battles moved, inside §36.9's set, each first moved seed traced to a rollback. Expectation misses 2 → 3: battle 27 seed 19, a clock end with units still fighting (restatable under Q0190). New clock end 38b seed 15: the fixture's idle caster. Switch caps and battle 27's floors pass. **Battle 26's floor fails: 0.33553 / 28.5620 against 0.3372 / 28.70** (HB 0.33723 / 28.7006 on the same tree) | **miss** |
+| V1 (the defect) | §36.8 test 8 red on HB (1.5100 → 1.5487), green on HBV; `attack_left_band_ticks` 0 in every family of every arm | pass |
+| V2 (reach) | HBV's harness and matrix rows are byte-identical to HB's | pass |
+| V3 (matrix) | As P′5 on HBV: identical to HB; every guard test passes (battle 26 0.33723 / 28.7006) | pass |
+| C1 (owner's rules) | `attack_left_band_ticks`, `hold_moved_clean_ticks` 0 in every family of every arm; matrix sums equal to HB's (`attack_left_band_ticks` 0, `shove_e_pair` 0, `hold_moved_clean_ticks` 432 as on HB) | pass |
+| C2 (permutation) | HBKV `--permute 7`: H-3 0 of 14,000 | pass |
+| C4 (HBKV) | HBKV's rows equal HBK's in the harness and its matrix comparison equals HBK's, so it misses P′1, P′4 and P′5 with them | **miss** |
+
+**S-H106 fires for trial P′** (a failed bar other than P′1's reported raw maximum). `D-H14′` is recorded as missed
+and is not built. There is no further arm, no new clause and no other constant; B-311 stays open with the traces of
+§10.51. **Trial V passed.** C4's clause applies: "If only one trial passes, `WP87` builds that rule alone, and its arm's
+rows are the ones reproduced." No owner rule was broken on any arm (S-H108 does not fire).
+
+### 38.2 Why trial P′ missed: item 7's bound refuses a pair's return to its own tick start
+
+The two harness misses, `enemy-press` 18 (P′1) and `deep-queue` 412 (P′4), share one traced mechanism. Battle 26's
+floor (P′5) is traced only to a rollback at its first moved tick (§38.3). Its seeds were not attributed tick by tick,
+because the stop does not depend on them. None of these is a pair the rollback deepens: P′3 holds everywhere.
+
+1. A walker (#1 in scene 18) closes on an idle or slower friend (#3) in Sub-Pass A: the pair is deepened.
+2. The closure (§35.5 item 5) joins a second friend (#2) whom #1's rollback would close on. Island {#1, #2} takes
+   f = 1.
+3. In the same Sub-Pass A, #1 and #2 had moved apart (scene 18, tick 860: 1.1622 at the tick start → 1.2757). At
+   f = 1 both return to their tick starts, so pair (#1, #2) returns exactly to its own tick-start distance.
+4. Item 7 compares that distance with min(its distance before the rollback, min_d − m) = 1.2757 and finds it closer.
+   So it freezes both (`FREEZE7 1 2`). The island cannot move, and the deepened pair (#1, #3) keeps Sub-Pass A's depth
+   (0.9177, overlap 0.4756). Next tick starts there.
+
+The guard was written to stop the rollback moving a body into a pair deeper than it stood (§36.1, `corner` 750). As
+worded, it also stops the rollback restoring a pair to a state the tick itself started from, whenever Sub-Pass A had
+opened that pair. In scene 18 the freeze holds 9.95 of the pair's 10.59 total deepening (109 of 146 deepening ticks).
+In `deep-queue` 412 a 0.0015 return of pair (#4, #15) to its tick start freezes #15, and #14, held by it, keeps a
+0.0285 deepening. The red test `a_walker_does_not_merge_into_a_pinned_idle_friend` fails on HBK (tick 834,
+1.4733 → 1.0546) for this reason: two islands freeze on (#1, #2) and (#3, #4), and no later stage is involved.
+
+**For a successor (information, not a clause; S-H106 forbids one here).** A successor amendment that revisits B-311
+starts from this trace. The question it must answer from its own survey: should a rollback that returns every body of
+a pair to its tick start count as deepening that pair? Here it cannot deepen the tick as a whole. B-328 (560) is
+separate and stays out of scope, as §36.12 has it.
+
+### 38.3 The two guard failures on HBK and HBKV, classified
+
+- **`battle_26_zerglings_keep_the_restated_floor`: a P′5 miss caused by `D-H14′`, not expected from the base.** HBK
+  0.33553 / 28.5620 against the floor in force on this base, §34's 0.3372 / 28.70. HB and HBV pass on the same tree
+  (0.33723 / 28.7006). §34 item 5's restated floor (0.3344 / 28.39) belongs to `D-H11′`'s re-land, which is not on this
+  base, so it is not the bar here. HBK's figure is not compared with it. Battle 26's first moved seed (5) first
+  differs at tick 65, a rollback (`JOIN 37 46` and others; 21 bodies). §36.10 recorded this as a risk (trial K′ missed
+  the same floor by 0.0027), and it is realised. It is part of S-H106's stop, not a separate stop rule. S-H108 does not
+  fire, because no owner rule is involved.
+- **`no_battle_times_out_under_horizon_where_solver_resolves_it`: the predicted clock end, not a stop.** It flags
+  battle 27 seed 19 only. HBK ends at the clock (tick 500) with 2 zerglings and 7 ultralisks; HB ends at tick 355. In
+  ticks 440–500 the two zerglings stay engaged (2 engaged at tick 500), release 17 shots and take ultralisk swings
+  (`tr/b-27-19/`): units still fighting at the clock. This is the case P′5 allows and the case §36.10 predicted
+  ("restated under Q0190 with `WP83`'s trace, or gone"). Had P′ passed, `WP87` would have restated it in
+  `KNOWN_HORIZON_TIMEOUTS` with this trace. It does not come from the base (HB passes). Battle 33's entries of §34
+  item 5 are not involved.
+
+### 38.4 `WP87` re-scoped: `D-H15` alone
+
+- **Build** `D-H15` only (§36.7) in `horizon_primitives.rs`: `restore_round`'s band test, and the (centre, ring)
+  snapshot retained in the solver's scratch, with rustdoc as §36.7 says. Nothing of `D-H14′` is built:
+  - no `horizon_rollback.rs`;
+  - no change to `solve_horizon`'s call order;
+  - no rollback buffers in `HorizonSolverScratch`.
+- **Tests:** §36.8 test 8 as the unit form in `horizon_primitives.rs`, both cases (outward refused, inward taken),
+  moved from `WP86`'s scratch `tests/unit8.rs`. `WP86`'s decision 3 stands: no world scene is red on HB, so
+  `horizon_band_restore_tests.rs` is not written. Tests 4 and 5 stay green. Test 9 applies only if a pin moves, and
+  none should (S-H115).
+- **The red file `crates/sim_core/tests/horizon_contact_rollback_tests.rs`** (`WP86` phase 1, `c9a0273f`) tests
+  `D-H14′`'s target and stays red without it. It is removed from `hz-wp86`'s tip, so the branch can merge its records.
+  It is kept in the branch history and in `~/scratch/hz-wp86/tests/`, for B-311's successor. Its state on HBK is in §10.51 and
+  `~/scratch/hz-wp86/STATE.md`:
+  - test 1 (907): red by 6e-6, within the bisection's resolution;
+  - test 1 (18): red by 0.42, §38.2;
+  - test 1 (64): red by 0.016;
+  - test 7: green.
+- **Reproduction:** HBV's rows are HB's byte for byte. The built rule must therefore leave every harness row, matrix row,
+  checksum pin and golden replay of `main` unchanged. XD, C-0 and the bench run as §36.14 says.
+
+### 38.5 Stop rule (fixed now, before `WP87`)
+
+- **S-H115 (build, `WP87`, `D-H15` alone).** HBV moved no harness scene and no matrix seed on `WP86`'s base. The built
+  `D-H15` therefore reproduces `main`'s rows byte for byte: harness development 1–1,000, the matrix, the checksum pins
+  and the golden replays. Any difference stops `WP87`. The difference is traced: a `D-H15` refusal (`RS`), or a build
+  that differs from `mkruleV.py`. It is not restated. If `main` has moved since `WP86` (for example, by a re-land of
+  `D-H11′`), `WP87` re-measures HB and HBV on that `main` first (S-H105's form). The reproduction is then against that
+  HBV. S-H107's other clauses (XD; revert on a failed bar; B-319 stays open) carry.
+
+### 38.6 Records, decisions and out of scope
+
+- **Decided (agent's call, charter §8).**
+  1. The verdict applies `PREREG.md` as registered. P′1's exception covers only B-328. Scene 18's trace is not B-328,
+     so P′1 is missed, as §36.12 item 4 says ("A scene over HBn's maximum whose trace is not B-328 still fails").
+  2. The phase-2 traces beyond `RUN.sh` were each run once on development seeds, after the rows, to trace a failed bar
+     or a moved battle's first seed:
+     - `deep-queue` 412 on HBd and HBKd;
+     - battle 27 seed 19 on HBKd;
+     - the first moved seed of each moved battle on HBd and HBKd.
+     None changes a reading.
+  3. No new bug is filed. Item 7's behaviour is a defect of a rule that is not built. It is recorded under B-311
+     (`DESIGN.md`), whose fix stays open. B-319's row records trial V's pass. It is marked fixed only when `WP87` lands.
+  4. No owner question is needed. C4 already decides the single-rule build.
+- **Out of scope:** `D-H14′`'s successor (a new amendment, §38.2); B-328; B-313; `D-H11′` (Q0200 (a), its own
+  re-land).
+- **Ordering:** §37.13 is unchanged: `WP88` starts after `WP87` has merged or been stopped.
+
+New bugs take numbers from **B-342** (B-329 to B-341 are taken or reserved); the next `Horizon` amendment is
+**Amendment 35** (§39), stop rules from **S-H116**, work packages from **`WP90`**.

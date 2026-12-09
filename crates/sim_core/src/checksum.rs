@@ -247,16 +247,22 @@ use std::collections::BTreeMap;
 /// Schema 80 adds each entity's unload countdown, `Entity::unload_cooldown` (a `u16`), after
 /// `attack_dash_cooldown`; and the `UnitOrder` tag 29, `UnloadAt`, with its target point (plan
 /// `2026-12-07-transport-unload-cadence` §6).
-/// Schema 81 adds each entity's zone point, `Entity::mode_zone` (an option tag, then the point),
-/// after `pending_ability`; and the `UnitOrder` tag 30, `SwitchMode`, with its ability index, its
+/// Schema 81 adds each entity's place in the boarding order, `Entity::boarding_seq` (a `u64`),
+/// and its unload here, `Entity::unload_here` (an option tag, then the idle ticks, a `u16`),
+/// after `unload_cooldown`; the world's next boarding place, `SimWorld::next_boarding_seq` (a
+/// `u64`), after `next_projectile_id` in the clock section; and the `UnitOrder` tag 30,
+/// `LoadAll`, with no payload (plan `2026-12-07-transport-unload-cadence` Amendment 1, A1.9).
+/// Schema 82 adds each weapon's acquisition exclusions, `WeaponSpec::acquire_excludes` (a `u16`,
+/// like `target_flags`), after `target_flags`; and the `AutocastKey` tag 2, `AcquireExcluded`,
+/// with no payload (plan `2026-12-07-autocast-toggle` Amendment 1, §A1.5).
+/// Schema 83 adds each entity's zone point, `Entity::mode_zone` (an option tag, then the point),
+/// after `pending_ability`; and the `UnitOrder` tag 31, `SwitchMode`, with its ability index, its
 /// direction (0 `Enter`, 1 `Leave`) and its optional point (plan
-/// `2026-12-08-liberator-defender-viking-landing` §6). The number is provisional, the next free
-/// at merge (80 is the transport plan's, on `main`).
+/// `2026-12-08-liberator-defender-viking-landing` §6).
 /// Schema 84 adds whether each unit's pursuit stood in its weapon's band of its target last tick,
 /// `MovementMemory::chase_in_reach` (a `bool`), after `strafe_exit` (plan
-/// `2026-11-28-unified-crowd-horizon` Amendment 28, `D-H11′`, re-landed under Q0200 (a)). The
-/// number is provisional, the next free at merge after the transport (81), Baneling switch (82)
-/// and Liberator/Viking (83) schemas.
+/// `2026-11-28-unified-crowd-horizon` Amendment 28, `D-H11′`, re-landed under Q0200 (a)), after
+/// the transport (81), Baneling switch (82) and Liberator/Viking (83) schemas.
 pub const CHECKSUM_SCHEMA_VERSION: u32 = 84;
 
 // PERFORMANCE RATIONALE:
@@ -337,6 +343,7 @@ pub fn compute_simulation_checksum(world: &SimWorld) -> u64 {
     world.rng.get_word_pos().encode(&mut encoder);
     world.next_entity_id.encode(&mut encoder);
     world.next_projectile_id.encode(&mut encoder);
+    world.next_boarding_seq.encode(&mut encoder);
     world.vision_aware_pathfinding.encode(&mut encoder);
 
     "entities".encode(&mut encoder);

@@ -396,20 +396,6 @@
             ],
         ),
         (
-            upgrade_id: 20,
-            slug: "drilling_claws",
-            name: "drilling_claws",
-            display_name: "Drilling Claws",
-            faction: "automaton_directorate",
-            level: 1,
-            mineral_cost: 75,
-            gas_cost: 75,
-            research_ticks: 1964,
-            researched_at: "machining_plant_dome",
-            requires_structures: ["weapons_arsenal_dome"],
-            effects: [],
-        ),
-        (
             upgrade_id: 21,
             slug: "smart_servos",
             name: "smart_servos",
@@ -480,6 +466,20 @@
             researched_at: "mechanics_lab_dome",
             requires_structures: [],
             effects: [
+                // 5.0.14 `TerranBuildingArmor` (voidmulti UpgradeData:254-271): the Command
+                // Center's transport `MaxCargoCount` and `TotalCargoSpace` +5 (plan
+                // `2026-12-07-transport-unload-cadence` A1.2 S16, D-A9). The Bunker's +2 waits for
+                // the Bunker (F-A1).
+                ModifyTransport(
+                    target_slug: "foundry_core_dome",
+                    cargo_space_delta: 5,
+                    max_cargo_count_delta: 5,
+                ),
+                ModifyTransport(
+                    target_slug: "planetary_bulwark_dome",
+                    cargo_space_delta: 5,
+                    max_cargo_count_delta: 5,
+                ),
                 ModifyUnitStat(
                     target_slug: "foundry_core_dome",
                     max_hp_delta: 0.0,
@@ -1803,6 +1803,18 @@
                     target_slug: "amber_pollen_dome",
                     max_hp_delta: 0.0,
                     move_speed_delta: 0.0691,
+                    sight_delta: 0.0,
+                    weapon_range_delta: 0.0,
+                    armor_delta: 0.0,
+                    attack_cooldown_delta: 0,
+                    bonus_damage_delta: 0.0,
+                ),
+                // The transport form's Speed 0.914 becomes 2.1445 (voidmulti UpgradeData:564-568; plan
+                // 2026-12-07-transport-unload-cadence A1.7, S19): (2.1445 - 0.914) x 0.056.
+                ModifyUnitStat(
+                    target_slug: "amber_ferry_dome",
+                    max_hp_delta: 0.0,
+                    move_speed_delta: 0.0689,
                     sight_delta: 0.0,
                     weapon_range_delta: 0.0,
                     armor_delta: 0.0,

@@ -71,6 +71,26 @@
                     queue: true,
                 ),
             ],
+            // 5.0.14 `CommandCenterTransport` (plan `2026-12-07-transport-unload-cadence` A1.2
+            // S13-S15, D-A4): 5/5/1 (`liberty` AbilData:1478-1505; +5/+5 with Neosteel Armor,
+            // `upgrades.ron`), load `Range` 1 and `MaxUnloadRange` 3 (`core` AbilData:1200-1201),
+            // no `UnloadPeriod` (everyone down at once, D-A8), no `CargoDeath` (a landed Command
+            // Center's SCVs survive it, `liberty` EffectData:1593-1598), `AllowSmartCmd 0`,
+            // `SearchRadius 8` for Load SCVs, `CValidatorUnitType SCV` (ValidatorData:1267-1272),
+            // an untargeted Unload All on the card.
+            transport: Some((
+                cargo_space: 5,
+                max_cargo_count: 5,
+                max_cargo_size: 1,
+                load_range: 1.0,
+                max_unload_range: 3.0,
+                unload_period_ticks: 0,
+                cargo_death: false,
+                smart_load: false,
+                load_all_radius: Some(8.0),
+                passenger_types: ["welder_drone"],
+                targeted_unload: false,
+            )),
             showcase_hero: true,
             showcase_order: Some(3),
             veo_prompts: {
@@ -230,6 +250,26 @@
             effects: (
                 weapons: [(weapon: Ground, travel: Some("cannon_tracer"), impact: Some("cannon_hit"), splash: Some("shell_impact"))],
             ),
+            // 5.0.14 `CommandCenterTransport` (plan `2026-12-07-transport-unload-cadence` A1.2
+            // S13-S15, D-A4): 5/5/1 (`liberty` AbilData:1478-1505; +5/+5 with Neosteel Armor,
+            // `upgrades.ron`), load `Range` 1 and `MaxUnloadRange` 3 (`core` AbilData:1200-1201),
+            // no `UnloadPeriod` (everyone down at once, D-A8), no `CargoDeath` (a landed Command
+            // Center's SCVs survive it, `liberty` EffectData:1593-1598), `AllowSmartCmd 0`,
+            // `SearchRadius 8` for Load SCVs, `CValidatorUnitType SCV` (ValidatorData:1267-1272),
+            // an untargeted Unload All on the card.
+            transport: Some((
+                cargo_space: 5,
+                max_cargo_count: 5,
+                max_cargo_size: 1,
+                load_range: 1.0,
+                max_unload_range: 3.0,
+                unload_period_ticks: 0,
+                cargo_death: false,
+                smart_load: false,
+                load_all_radius: Some(8.0),
+                passenger_types: ["welder_drone"],
+                targeted_unload: false,
+            )),
             veo_prompts: {
                 "Idle": "Planetary Bulwark Dome: a single massive fortified command dome with a broad octagonal base and sloped armor, two long heavy cannon barrels mounted side by side on its top, aimed forward, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles. The cannon vents glow steadily and heat vapour rises gently.",
                 "Constructing": "Planetary Bulwark Dome: a single massive fortified command dome with a broad octagonal base and sloped armor, two long heavy cannon barrels mounted side by side on its top, aimed forward, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
@@ -635,7 +675,7 @@
             // Rally (liberty AbilData:859; core AbilData:671-701): one InfoArray entry, no filter.
             // Waypoints: "up to four" (TeamLiquid 2011, plan 2026-11-25-rallies S10, verify).
             rally: Some((max_waypoints: 32, slots: [(label: "Set Rally Point")])),
-            researches_upgrades: ["infernal_preigniter", "drilling_claws", "smart_servos"],
+            researches_upgrades: ["infernal_preigniter", "smart_servos"],
             ground_weapon: None,
             air_weapon: None,
             abilities: [],

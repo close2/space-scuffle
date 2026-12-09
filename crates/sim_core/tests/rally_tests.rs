@@ -609,7 +609,10 @@ fn a_unit_rallied_to_its_carrier_boards_it() -> TestResult {
         .world
         .catalog
         .archetypes()
-        .find(|arch| arch.capabilities.transport.is_some())
+        .find(|arch| {
+            arch.capabilities.transport.is_some()
+                && arch.default_locomotion.mover_type == sim_types::MoverType::Air
+        })
         .ok_or("no carrier in the catalog")?
         .unit_type_id;
     let at = SimVec2::new(SimScalar::from_num(12.5), SimScalar::from_num(22.5));
@@ -1754,7 +1757,10 @@ fn the_rally_order_table_is_as_documented() -> TestResult {
         .world
         .catalog
         .archetypes()
-        .find(|arch| arch.capabilities.transport.is_some())
+        .find(|arch| {
+            arch.capabilities.transport.is_some()
+                && arch.default_locomotion.mover_type == sim_types::MoverType::Air
+        })
         .ok_or("no carrier in the catalog")?
         .unit_type_id;
     let carrier = b

@@ -137,5 +137,58 @@ first compared hit points only, and the scratch lander's shields took the hit.
 
 ## 6. Measured runs (S-2, S-6, P-33)
 
-Run by `~/scratch/liberator-build/RUN.sh` (gate lock held) on release tools built from the exported trees: the base
-`3f95c0c5` (before WP3) and the final tree. Results: pending (filled in when the run ends).
+`~/scratch/liberator-build/RUN.sh` ran with the gate lock held, 2026-12-09 07:56 to 08:30, on release tools built from
+the exported trees of the base `3f95c0c5` (after WP1, WP2 and the Defender parts of WP5, before WP3) and the final
+tree `c678a4b1` (WP3 to WP6). An earlier attempt at 06:11 died when its systemd scope stopped.
+
+| Check | Result |
+|---|---|
+| S-2 (WP3 and WP4): matrix at the seeds of record (`matchup_trace --all-battles`, 244 runs, 0 expectation failures) | `matrix.csv` and `matrix.md` byte-identical to the base (`cmp`); `matrix.csv` also identical to the WP0 base `efcb0728` (md5 `2402acbb0e50e16e727d5cac2e65228b`) |
+| S-2: harness, seeds 1 to 1,000, 14 families | all 14 CSVs byte-identical to the base and to the WP0 base |
+| P-33: the matrix's three Viking analogue battles (`12c_viking_vs_colossus`, `19_viking_vs_brood_lord`, `35_12_vikings_vs_6_colossi`) | identical winners, survivors and end ticks (inside the byte-identical matrix) |
+| S-6: release benchmark rows, instructions per tick | not measured by RUN.sh: the per-row bench build found no binary, so every row read "missing". Re-run with callgrind per row (`RUN2.sh`, below) |
+
+**S-2 does not fire; P-33 holds.**
+
+### 6.1 The merge with `main` (schema 83, tag 31)
+
+`main` took schema 81 (transport Amendment 1, `LoadAll` tag 30) and 82 (the Baneling switch, `eeee930e`). The merge
+`ade1e013` renumbers this plan to **schema 83** and **`SwitchMode` tag 31**. The Baneling switch's new readers
+(the acquisition exclusion of an answering unit and of a candidate) read the stance (`weapon_in_stance`,
+`Entity::locomotion`); `main`'s new test finders read `default_locomotion`.
+
+Trace-identity probe on the merged tree (`probe83.py`: `Entity::mode_zone` unhashed, `SwitchMode` encoded as the
+`CastAbility` it replaced, schema 82): `golden_replay_tests` (both fixtures), `horizon_pocket_tests`,
+`horizon_wp21_tests`, `horizon_wp23_tests`, `determinism_lockstep_tests`, `movement_contact_tests` and `sim_fixtures`
+(the sandbox constant, the harness pins), release, all green against `main`'s schema-82 values. **S-1 does not
+fire.** Goldens (20 and 60 checkpoints) and pins (pocket 1, WP21 8, WP23 5, sandbox 1) were then re-recorded at 83
+for the schema only.
+
+### 6.2 S-6
+
+`~/scratch/liberator-build/RUN2.sh cb3cf04a` ran under the gate lock as a systemd unit on 2026-12-09, finishing at about
+10:09. It counts callgrind instructions for every row of the release benchmark table, at ticks 100 and at ticks 0,
+and reports (Ir100 − Ir0) / 100, so setup cost cancels. The rows are taken from the final tree's table.
+
+| Row | Scenario | WP3: `3f95c0c5` → `eaf4159a` (M instr/tick) | Change | Branch: `main` `eeee930e` → `cb3cf04a` (M instr/tick) | Change |
+|---|---|---|---|---|---|
+| 0 | `map_cells: 64, units: 0` | 2.116 → 2.116 | -0.025 % | 2.115 → 2.116 | +0.023 % |
+| 1 | `map_cells: 64, units: 100` | 7.785 → 7.790 | +0.067 % | 7.789 → 7.819 | +0.382 % |
+| 2 | `map_cells: 64, units: 400` | 36.453 → 36.480 | +0.073 % | 36.598 → 36.587 | -0.032 % |
+| 3 | `map_cells: 128, units: 400` | 37.734 → 37.757 | +0.060 % | 37.778 → 37.876 | +0.259 % |
+| 4 | `map_cells: 256, units: 0` | 33.577 → 33.576 | -0.002 % | 33.576 → 33.576 | +0.001 % |
+| 5 | `map_cells: 64, units: 400, map_file: Some("showcase_canyon.scmap.ron")` | 71.600 → 71.626 | +0.036 % | 71.731 → 71.517 | -0.299 % |
+| 6 | 64 cells, 400 units, spells (`tongue_chameleon` …) | 74.849 → 74.967 | +0.159 % | 74.564 → 74.986 | +0.565 % |
+| 7 | `map_cells: 64, units: 200, warm_ticks: 250, hangar_units: 12` | 31.064 → 31.116 | +0.166 % | 30.947 → 31.165 | +0.703 % |
+| 8 | `map_cells: 64, units: 200, warm_ticks: 250, spawner_units: 12` | 28.709 → 28.760 | +0.180 % | 28.569 → 28.799 | +0.806 % |
+| 9 | `map_cells: 64, units: 100, warm_ticks: 250, razed_structures: 12` | 28.654 → 28.672 | +0.063 % | 28.594 → 28.689 | +0.333 % |
+| 10 | 64 cells, 80 units, squads (`sky_bastion` …) | 27.029 → 27.080 | +0.189 % | 26.919 → 27.106 | +0.694 % |
+| 11 | `map_cells: 64, units: 400, warm_ticks: 250, creep_sources: 6` | 107.816 → 107.918 | +0.095 % | 107.820 → 107.956 | +0.126 % |
+| 12 | 64 cells, 100 units, 20 power sources, 30 power users | 41.007 → 41.024 | +0.040 % | 40.933 → 41.045 | +0.273 % |
+| 13 | 64 cells, 0 units, 4 larva spawners, 30 larva eggs | 4.732 → 4.735 | +0.062 % | 4.720 → 4.756 | +0.742 % |
+
+WP3's largest rise is **+0.189 %** (row 10), under the 1 % bar, so **S-6 does not fire**. The whole branch against
+`main` rises at most **+0.806 %** (row 8). That comparison is for information; S-6's bar applies only to WP3's.
+The release benchmark's 25-ticks-per-second floor is checked by CI's throughput job on the merged tree.
+
+_Filled by the orchestrator from `cg/report.txt`._
