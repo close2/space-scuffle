@@ -3473,6 +3473,10 @@
                 // an area at the caster with no delivery; its splash is its whole picture.
                 visual_kind: None,
                 target_flags: (bits: 255),
+                // B-306 (plan 2026-12-07-autocast-toggle A1, D-A1): VolatileBurst's AcquireFilters
+                // exclude Structure (liberty WeaponData:474) while its TargetFilters admit it (:466):
+                // structures are struck when ordered, never acquired while Building Attack is off.
+                acquire_excludes: (bits: 64),
                 min_range: 0.0,
                 max_range: 0.25,
                 firing_arc_deg: 11.25,
@@ -3524,6 +3528,16 @@
             capabilities: (
                 overclock: None,
                 harvester: None,
+                // 5.0.14 VolatileBurstBuilding: CAbilBehavior Flags Toggle (libertymulti
+                // AbilData:269-284), off at creation (no BehaviorArray applies it, voidmulti
+                // UnitData:2191); on, the behaviour swaps in the weapon without the Structure
+                // exclusion (libertymulti BehaviorData:22-29); plan 2026-12-07-autocast-toggle A1.
+                autocasts: [(
+                    source: AcquireExcluded,
+                    name: "Building Attack",
+                    on_at_creation: false,
+                    toggle: Some((enable: "Enable Building Attack", disable: "Disable Building Attack")),
+                )],
                 is_resource_dropoff: false,
             ),
             // Presentation (plan 2026-11-09-effect-visualization §5.3): the detonation's acid splash
