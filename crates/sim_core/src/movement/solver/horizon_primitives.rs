@@ -538,6 +538,21 @@ impl ContactSolver {
     /// End-of-tick pass (`H-1b == 0`): pulls any ringed attacker whose target moved away from its
     /// band boundary back inside `[ring.min, ring.max]` toward `Walk::committed`, subject to `E-2`
     /// and `terrain`.
+    ///
+    /// Each round plans one [`restore_step`] per attacker that stands outside its band while its
+    /// committed point lies inside, projects the steps against `E-2` ([`Self::bound_enemy_steps`])
+    /// and probes `terrain`. Rule `D-H15` (plan `2026-11-28-unified-crowd-horizon` §36.7, B-319):
+    /// the attacker then takes that point only when [`band_admits`] it from where the attacker
+    /// stands, round its target's position at the round's start (the centre its step was planned
+    /// against); otherwise it stays where it is for that round. `E-2`'s projection can turn a step
+    /// that the band construction aimed inwards into one that points out of the band (§36.2): one
+    /// projection does not preserve the previous constraint, the known failure of sequential
+    /// projection onto several constraint sets (Bauschke and Borwein, *SIAM Review* 38, 1996;
+    /// §36.4 item 3). The remedy adopted is the feasibility re-test of the point actually taken,
+    /// the test `move_body` applies in Sub-Pass A and B, rather than cyclic projection, which
+    /// would need an iteration count and a tolerance. So no round moves an attacker further out of
+    /// its band than it stood, or into the band's near side. A refused step is simply not taken:
+    /// no holder moves and no enemy push changes.
     pub(super) fn restore_bands(
         &mut self,
         (map_size, settings, done): ((u32, u32), SolverSettings, &mut SolveReport),
@@ -597,7 +612,19 @@ impl ContactSolver {
         if !self.enemy_pairs.is_empty() {
             self.bound_enemy_steps(report);
         }
-        let limits = &self.limits[..];
+        // `D-H15`: each ringed body's band centre at the round's start, before any body of the
+        // round moves, so a target stepped earlier in the loop does not shift a later attacker's
+        // test. The buffer is the one `move_planned` snapshots into; the round reuses it.
+        self.centres.clear();
+        self.centres.resize(self.bodies.len(), SimVec2::ZERO);
+        for (slot, ring) in self.rings.iter().enumerate() {
+            if let Some(ring) = ring {
+                if let Some(centre) = self.centres.get_mut(slot) {
+                    *centre = self.bodies[ring.target as usize].position;
+                }
+            }
+        }
+        let (limits, rings, centres) = (&self.limits[..], &self.rings[..], &self.centres[..]);
         for (slot, (body, planned)) in self.bodies.iter_mut().zip(&self.planned).enumerate() {
             let Some(step) = *planned else {
                 continue;
@@ -609,7 +636,13 @@ impl ContactSolver {
                     Some(pos) if pos != target => closes_too_far(limits, slot, body.position, pos)?,
                     _ => false,
                 };
-                Ok(next.filter(|_| !over))
+                let banded = match (next, rings.get(slot).copied().flatten(), centres.get(slot)) {
+                    (Some(pos), Some(ring), Some(&centre)) => {
+                        band_admits(body.position, pos, centre, ring)
+                    }
+                    _ => true,
+                };
+                Ok(next.filter(|_| !over && banded))
             });
             match step_res {
                 Ok(Some(next)) => body.position = next,
@@ -1304,6 +1337,103 @@ mod tests {
             in_band(solver.bodies[1].position, centre, ring),
             "restored inside weapon band: {:?}",
             solver.bodies[1].position
+        );
+    }
+
+    /// Plays `restore_bands` on plan §36.8 test 8's scene and returns the attacker's distance from
+    /// its target before and after, its end position and where it entered.
+    ///
+    /// The target stands at `(10, 10)` with a band `[0, 1.5]` round it. The attacker entered the
+    /// restore just outside the band edge, at `(11.51, 10)`, with its committed point
+    /// `(11.49, 10.10)` inside. An enemy of the same radius stands `0.99` world units from the
+    /// attacker along `enemy_dir` `(x, y, denominator)`, so the pair overlaps and `E-2` limits
+    /// the attacker's approach to it. Every pair is connected and terrain admits every point.
+    fn restore_beside_an_enemy(
+        enemy_dir: (i32, i32, i32),
+    ) -> (SimScalar, SimScalar, SimVec2, SimVec2) {
+        let mut solver = ContactSolver::default();
+        let centre = pt(10, 1, 10, 1);
+        let committed = pt(1_149, 100, 1_010, 100);
+        let entered = pt(1_151, 100, 10, 1);
+        let (ex, ey, den) = enemy_dir;
+        let gap = s(99, 100);
+        let enemy = SimVec2::new(entered.x + gap * s(ex, den), entered.y + gap * s(ey, den));
+        let ring = Ring {
+            target: 0,
+            min: SimScalar::ZERO,
+            max: s(3, 2),
+        };
+        solver
+            .bodies
+            .push(make_body((1, 1), (true, false), (centre, centre), s(1, 2)));
+        solver.bodies.push(make_body(
+            (2, 0),
+            (false, true),
+            (committed, entered),
+            s(1, 2),
+        ));
+        solver
+            .bodies
+            .push(make_body((3, 1), (false, false), (enemy, enemy), s(1, 2)));
+        solver.rings = vec![None, Some(ring), None];
+        solver.walks = vec![
+            Walk {
+                from: centre,
+                committed: centre,
+            },
+            Walk {
+                from: committed,
+                committed,
+            },
+            Walk {
+                from: enemy,
+                committed: enemy,
+            },
+        ];
+        let mut done = SolveReport::default();
+        let mut faults = Vec::new();
+        solver.rebuild_horizon_pairs(
+            ((24, 24), test_settings()),
+            SimScalar::ZERO,
+            true,
+            &mut |_, _| true,
+            &mut |f| faults.push(f),
+        );
+        let before = distance(solver.bodies[1].position, centre)
+            .expect("invariant: the scene's points lie a few world units apart");
+        solver.restore_bands(
+            ((24, 24), test_settings(), &mut done),
+            (&mut |_, _| true, &mut |_, target| Ok(Some(target))),
+            &mut |f| faults.push(f),
+        );
+        assert!(faults.is_empty(), "{faults:?}");
+        let after = distance(solver.bodies[1].position, centre)
+            .expect("invariant: the scene's points lie a few world units apart");
+        (before, after, solver.bodies[1].position, entered)
+    }
+
+    /// Plan §36.8 test 8, outward case (`D-H15`, B-319): the enemy stands up and to the left of
+    /// the attacker, so `E-2`'s projection of the restore step towards the committed point leaves
+    /// a step that points out of the band. Without `D-H15` the four rounds walk the attacker out
+    /// (1.5100 to 1.5487); with it the attacker ends no farther from its target than it entered.
+    #[test]
+    fn restore_bands_never_takes_a_point_its_band_refuses() {
+        let (before, after, _, _) = restore_beside_an_enemy((-3, 4, 5));
+        assert!(
+            after <= before,
+            "the restore walked the attacker out of its band: {before:?} -> {after:?}"
+        );
+    }
+
+    /// Plan §36.8 test 8, inward case: with the enemy straight above the attacker, `E-2` removes
+    /// only the step's upward part and the projected step still points into the band, so
+    /// `D-H15` admits it and the attacker moves closer to its target.
+    #[test]
+    fn restore_bands_takes_an_inward_step_that_e2_projected() {
+        let (before, after, at, entered) = restore_beside_an_enemy((0, 1, 1));
+        assert!(
+            after < before && at != entered,
+            "an inward restore step was refused: {before:?} -> {after:?}"
         );
     }
 
