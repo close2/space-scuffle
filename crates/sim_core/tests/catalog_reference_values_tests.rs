@@ -831,7 +831,7 @@ const SC2_CORRECTED_COSTS: [(&str, [u32; 2], &str); 5] = [
 
 /// Research cost of every upgrade: `(upgrade slug, [minerals, gas], source)`, the research ability's
 /// `InfoArray` `Resource` entries.
-const SC2_RESEARCH_COSTS: [(&str, [u32; 2], &str); 81] = [
+const SC2_RESEARCH_COSTS: [(&str, [u32; 2], &str); 80] = [
     (
         "infantry_weapons_1",
         [100, 100],
@@ -926,11 +926,6 @@ const SC2_RESEARCH_COSTS: [(&str, [u32; 2], &str); 81] = [
         "infernal_preigniter",
         [100, 100],
         "voidmulti AbilData:319 (FactoryTechLabResearch Research2)",
-    ),
-    (
-        "drilling_claws",
-        [75, 75],
-        "voidmulti AbilData:323 (FactoryTechLabResearch Research5)",
     ),
     (
         "smart_servos",
