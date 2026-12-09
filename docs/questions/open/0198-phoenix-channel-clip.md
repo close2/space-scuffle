@@ -18,3 +18,5 @@ Options:
 
 ## Answer
 
+(a) No spend (keep Idle interim presentation) — agreed. Do not spend on a single channel clip while Enclave is unplayable and glow-over-key matte issues remain.
+

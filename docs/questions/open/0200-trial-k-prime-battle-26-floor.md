@@ -35,3 +35,5 @@ Options:
 
 ## Answer
 
+(a) Land `D-H11′` and restate the battle-26 floor (0.3344, 28.39) and battle-33 time-outs with traces — agreed. Removing ~2,000 non-melee target switches is a genuine 5.0.14 fix allowed to restate affected battle guards under Q0190 (a).
+
