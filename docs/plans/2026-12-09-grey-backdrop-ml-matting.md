@@ -731,12 +731,12 @@ Each item has the default this plan follows until the owner says otherwise.
 | O-3 | Answered (a) (Amendment 1) |
 | O-4 | Answered **(a): plate sets are committed in git**, under `assets/plates/` (Amendment 3, A3.9). This replaces Amendment 1's default (b) |
 | O-5 | Answered: allowed, and the tool runs **contained in a `uv`-managed environment**; nothing is installed into the owner's user environment (A3.9) |
-| O-6 | Open; default (a) |
-| O-7 | Open; default (a) |
+| O-6 | Answered **(a)** (owner, chat, 2026-12-09): the light Python CI job for the tool's model-free tests, added by WP-T1 |
+| O-7 | Answered **(a)** (owner, chat, 2026-12-09): the magenta keyer (matte v4) is frozen now and removed by WP-X after the first production plates atlas |
 | O-8 | Answered (a) in effect: the magenta scratch clips are **discarded** (deleted by WP-R1), not re-matted |
 | O-9 | Answered (a) (Amendment 1), and **(b) is requested too**: WP-O9 (A3.8) |
-| O-10 | Open; default: confirmed |
-| O-11 | Open; default (a) |
+| O-10 | Answered: **confirmed** (owner, chat, 2026-12-09); the Swarm clips come from the owner's Flow pipeline |
+| O-11 | Answered **(a)** (owner, chat, 2026-12-09): matting runs on this notebook |
 | O-12 | Answered as stated (Amendment 1); the winner is `matanyone2_haze` |
 | O-13 to O-16 | New and open, with defaults in Amendment 3, A3.11 |
 
@@ -1492,12 +1492,11 @@ the notebook the owner installs it (O-15). This package does not install it and 
 
 ### A3.11 Decisions still open
 
+O-6, O-7, O-10 and O-11 were answered by the owner in chat on 2026-12-09 as their defaults; §12's state table
+records them. The decisions below remain open.
+
 | # | Decision | Default followed meanwhile |
 |---|---|---|
-| O-6 | A light Python CI job for the tool's model-free tests | (a) yes, added by WP-T1 |
-| O-7 | Matte v4 frozen now, removed by WP-X | (a) |
-| O-10 | The Swarm clips come from your Flow pipeline; the Swarm plan's paid parts are superseded | Confirmed as Q0174 (b) implies |
-| O-11 | Where matting runs | (a) this notebook |
 | **O-13** (new) | Glass shadow for **opaque** atlases too | **No.** Only `Straight` atlases get it; opaque bubbles keep today's shadow (their media fills the disc) |
 | **O-14** (new) | Which unit to raise in the scratch bundle for judging the pillar | A raised copy of the pilot's `aether_automaton` (whole-body framing, captioned as such) |
 | **O-15** (new) | The fallback-capable `with-gpu-lock` on the notebook | You install it (for example the scratch copy, changed to resolve `/run/lock` first, then `$XDG_RUNTIME_DIR/gpu-lock/`); the repository does not carry the script |
