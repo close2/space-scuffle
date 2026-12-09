@@ -11420,7 +11420,7 @@ Left on the body plane, combat and movement disagree about a lifted ground unit:
 (combat reads `Entity::combat_plane`), then `pursuit_band` finds no weapon against Ground and ends the attack in the
 same tick (control-spells P-11 cannot pass).
 
-- **D-H17 decision.** These six readers pick the weapon against the target's **combat plane**
+- **D-H18 (decision).** These six readers pick the weapon against the target's **combat plane**
   (`Entity::combat_plane`, control-spells D-5), the same reader combat uses. They pick a weapon, not a body's layer:
   no unit's own motion, collision class, contact, crowd membership or `Horizon` pair gathering reads the combat
   plane, and none changes here. The control-spells WP2 builder makes the change, with D-5's routing.
