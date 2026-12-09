@@ -1341,7 +1341,8 @@ mod tests {
     }
 
     /// Plays `restore_bands` on plan §36.8 test 8's scene and returns the attacker's distance from
-    /// its target before and after, its end position and where it entered.
+    /// its target before and after, its end position and where it entered; `Err` only if a
+    /// distance is unrepresentable.
     ///
     /// The target stands at `(10, 10)` with a band `[0, 1.5]` round it. The attacker entered the
     /// restore just outside the band edge, at `(11.51, 10)`, with its committed point
@@ -1350,7 +1351,7 @@ mod tests {
     /// the attacker's approach to it. Every pair is connected and terrain admits every point.
     fn restore_beside_an_enemy(
         enemy_dir: (i32, i32, i32),
-    ) -> (SimScalar, SimScalar, SimVec2, SimVec2) {
+    ) -> Result<(SimScalar, SimScalar, SimVec2, SimVec2), MovementMathError> {
         let mut solver = ContactSolver::default();
         let centre = pt(10, 1, 10, 1);
         let committed = pt(1_149, 100, 1_010, 100);
@@ -1399,17 +1400,15 @@ mod tests {
             &mut |_, _| true,
             &mut |f| faults.push(f),
         );
-        let before = distance(solver.bodies[1].position, centre)
-            .expect("invariant: the scene's points lie a few world units apart");
+        let before = distance(solver.bodies[1].position, centre)?;
         solver.restore_bands(
             ((24, 24), test_settings(), &mut done),
             (&mut |_, _| true, &mut |_, target| Ok(Some(target))),
             &mut |f| faults.push(f),
         );
         assert!(faults.is_empty(), "{faults:?}");
-        let after = distance(solver.bodies[1].position, centre)
-            .expect("invariant: the scene's points lie a few world units apart");
-        (before, after, solver.bodies[1].position, entered)
+        let after = distance(solver.bodies[1].position, centre)?;
+        Ok((before, after, solver.bodies[1].position, entered))
     }
 
     /// Plan §36.8 test 8, outward case (`D-H15`, B-319): the enemy stands up and to the left of
@@ -1417,24 +1416,26 @@ mod tests {
     /// a step that points out of the band. Without `D-H15` the four rounds walk the attacker out
     /// (1.5100 to 1.5487); with it the attacker ends no farther from its target than it entered.
     #[test]
-    fn restore_bands_never_takes_a_point_its_band_refuses() {
-        let (before, after, _, _) = restore_beside_an_enemy((-3, 4, 5));
+    fn restore_bands_never_takes_a_point_its_band_refuses() -> Result<(), MovementMathError> {
+        let (before, after, _, _) = restore_beside_an_enemy((-3, 4, 5))?;
         assert!(
             after <= before,
             "the restore walked the attacker out of its band: {before:?} -> {after:?}"
         );
+        Ok(())
     }
 
     /// Plan §36.8 test 8, inward case: with the enemy straight above the attacker, `E-2` removes
     /// only the step's upward part and the projected step still points into the band, so
     /// `D-H15` admits it and the attacker moves closer to its target.
     #[test]
-    fn restore_bands_takes_an_inward_step_that_e2_projected() {
-        let (before, after, at, entered) = restore_beside_an_enemy((0, 1, 1));
+    fn restore_bands_takes_an_inward_step_that_e2_projected() -> Result<(), MovementMathError> {
+        let (before, after, at, entered) = restore_beside_an_enemy((0, 1, 1))?;
         assert!(
             after < before && at != entered,
             "an inward restore step was refused: {before:?} -> {after:?}"
         );
+        Ok(())
     }
 
     /// Runs `move_body` on a mover at `(10, 10)` beside a holding enemy at `(14, 10)` and returns
