@@ -256,5 +256,51 @@
             name: "lunge",
             node: ApplyStatus((status: "lunge")),
         ),
+
+        // ---- Graviton Beam: liberty EffectData:797-805, :1259-1307 (plan 2026-12-08-control-spells D-6) ----
+        (
+            // GravitonBeam, :1295-1307: a channelled persistent on the target unit (Flags
+            // Channeled, :1301) of 80 pulses 0.125 Normal s apart (:1302-1304). Its validator
+            // NoGravitonBeamInProgress (:1297) refuses a unit still under the lingering disable;
+            // NotFrenzied (:1296) is covered by the ability's Massive exclusion. The periodic
+            // validator GravitonBeamValidators (:1303; libertymulti ValidatorData:8-14) is the
+            // channel's own end rules (plan D-1).
+            name: "graviton_beam",
+            node: Persistent((
+                anchor: TargetUnit,                             // WhichLocation TargetUnit, :1299
+                channelled: true,
+                require: Some((without_status: Some("graviton_beam"))),
+                initial: Some(Use("graviton_beam_initial")),    // InitialEffect, :1301
+                periodic: Some(Use("graviton_beam_pulse")),     // PeriodicEffectArray, :1305
+                period_ticks: 2.232143,                         // PeriodicPeriodArray 0.125 Normal s, :1304
+                count: 80,                                      // PeriodCount, :1302
+            )),
+        ),
+        (
+            // GravitonBeamInitialSet, :1259-1268. InstantUnburrow (:1263) and AttackCancel, a
+            // stop order (:1266-1267), are one CancelOrders that also ends the target's own
+            // spell channel (plan D-2, G8). GravitonBeamHaltTerranBuild (:1265, :1282-1286)
+            // halts a building SCV, which the stop covers for the roster's builders.
+            name: "graviton_beam_initial",
+            node: Set((children: [
+                ApplyStatus((status: "graviton_caster", unit: Caster)),   // :1261-1262, :1287-1294
+                CancelOrders((force_unburrow: true, stop_channel: true)),
+                ApplyStatus((status: "graviton_lift")),         // GravitonBeamHeightBehavior, :1264, :1278-1281
+            ])),
+        ),
+        (
+            // GravitonBeamPeriodicSet, :1269-1273: the dummy damage, then the refreshed disable.
+            name: "graviton_beam_pulse",
+            node: Set((children: [
+                Damage((
+                    amount: 0.0,                                // GravitonBeamDummy, :797-805: no Amount
+                    responses: (acquire: true, flee: true),     // ResponseFlags Acquire, Flee, :799-800
+                    // Visibility Visible, :801: AttackReveal, 3 Normal s (core BehaviorData:237-240),
+                    // 53.6 ticks rounded half up (Q0052 S-5).
+                    visibility: Visible(reveal_ticks: 54),
+                )),
+                ApplyStatus((status: "graviton_beam")),         // GravitonBeamBehavior, :1274-1277
+            ])),
+        ),
     ],
 )

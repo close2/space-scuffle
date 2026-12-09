@@ -3298,6 +3298,7 @@ mod tests {
                 absorb_limit,
                 duration_ticks,
                 cooldown_ticks,
+                disabled_by_statuses: Vec::new(),
             });
             let result = unit.validate();
             match rejected {

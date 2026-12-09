@@ -348,7 +348,7 @@ pub struct AutoRallySpec {
 /// `cooldown_ticks`; while raised it absorbs incoming damage, before armour, until
 /// `absorb_limit` hit points have been absorbed. Times are simulation ticks (25 per Faster
 /// second); the limit is in hit points.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct BarrierSpec {
     /// Total damage, in hit points, one raised barrier absorbs before it is spent.
     pub absorb_limit: SimScalar,
@@ -356,6 +356,12 @@ pub struct BarrierSpec {
     pub duration_ticks: u16,
     /// Ticks from raising the barrier until it can be raised again.
     pub cooldown_ticks: u16,
+    /// Statuses of `statuses.ron` under any of which the barrier neither raises nor absorbs;
+    /// its cooldown and a raised barrier's window run on (5.0.14's `DisableValidatorArray` on
+    /// the barrier's behaviour, e.g. Graviton Beam's; plan `2026-12-08-control-spells` D-6,
+    /// G11). Empty: nothing disables it.
+    #[serde(default)]
+    pub disabled_by_statuses: Vec<String>,
 }
 
 /// A dash an attack order triggers by itself (`StarCraft` II's Charge: the `Charge` autocast

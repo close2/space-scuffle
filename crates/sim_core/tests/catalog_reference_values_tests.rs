@@ -4352,6 +4352,164 @@ fn abduct_values_follow_starcraft() -> TestResult {
     Ok(())
 }
 
+/// Graviton Beam as authored (plan `2026-12-08-control-spells` §2.1, D-6): the Phoenix
+/// analogue's ability and channel, its persistent, and the three statuses, each value cited from
+/// `SC2GameData` 5.0.14 in the RON files; and the Immortal analogue's barrier disable (G11).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn graviton_beam_values_follow_starcraft() -> TestResult {
+    use sim_core::catalog::EffectNode;
+    use sim_types::{
+        AbilityEffectSpec, AbilityTargetKind, Attribute, EffectAnchor, FilterAlliance,
+        StructureRule, TargetPlane,
+    };
+
+    let catalogs = sim_fixtures::shipped_catalogs();
+    let caster = catalogs
+        .units
+        .archetypes()
+        .find(|archetype| analogue(archetype) == "Phoenix")
+        .ok_or("the Phoenix analogue")?;
+    let ability = caster
+        .abilities
+        .iter()
+        .find(|ability| ability.name == "Graviton Beam")
+        .ok_or("Graviton Beam")?;
+    assert_eq!(ability.target_kind, AbilityTargetKind::TargetEntity);
+    assert_close(ability.energy_cost, 50.0, "liberty AbilData:750");
+    assert_eq!(
+        ability.cooldown_ticks, 0,
+        "no cooldown, liberty AbilData:743-763"
+    );
+    assert_close(ability.cast_range, 4.0, "liberty AbilData:752");
+    assert!(
+        ability.stops_without_deceleration && ability.casts_while_moving,
+        "NoDeceleration, AllowMovement, liberty AbilData:746-747"
+    );
+    let filter = ability.target_filter.as_ref().ok_or("a target filter")?;
+    assert_eq!(
+        filter.alliance,
+        FilterAlliance::AnyButSelf,
+        "liberty AbilData:751"
+    );
+    assert_eq!(
+        filter.planes,
+        vec![TargetPlane::Ground],
+        "liberty AbilData:751"
+    );
+    assert_eq!(filter.structures, StructureRule::Exclude);
+    assert_eq!(filter.without_attributes, vec![Attribute::Massive]);
+    let channel = ability.channel.ok_or("a channel")?;
+    assert_close(channel.range_slop, 4.0, "RangeSlop, liberty AbilData:762");
+    assert!(
+        channel.cancelable,
+        "CancelableArray Channel, liberty AbilData:752"
+    );
+    assert!(
+        channel.uninterruptible,
+        "UninterruptibleArray Channel, liberty AbilData:753"
+    );
+    assert!(
+        channel.requires_target_visible,
+        "TargetIsVisible, libertymulti ValidatorData:8-14"
+    );
+    let AbilityEffectSpec::Effect(root) = &ability.effect else {
+        return Err("Graviton Beam runs an effect tree".into());
+    };
+
+    let spells = catalogs.units.spells();
+    let node = |id| spells.node(id).map(|node| node.kind).ok_or("a node");
+    let root = spells.effect_id(root).ok_or("the root")?;
+    let EffectNode::Persistent {
+        anchor: EffectAnchor::TargetUnit,
+        period_ticks,
+        count: 80,
+        channelled: true,
+        ..
+    } = node(root)?
+    else {
+        return Err("a channelled persistent of 80 pulses, liberty EffectData:1295-1307".into());
+    };
+    assert_close(
+        period_ticks,
+        2.232_143,
+        "0.125 Normal s, liberty EffectData:1304",
+    );
+
+    let status = |name: &str| {
+        spells
+            .status_id(name)
+            .and_then(|id| spells.status(id))
+            .map(|status| status.spec.clone())
+            .ok_or("a Graviton Beam status")
+    };
+    let lift = status("graviton_lift")?;
+    assert!(
+        lift.channelled,
+        "BuffFlags Channeling, liberty BehaviorData:528"
+    );
+    assert_eq!(
+        lift.plane,
+        Some(TargetPlane::Air),
+        "PlaneDelta, liberty BehaviorData:533-534"
+    );
+    let height = lift.lift.ok_or("a drawn lift")?;
+    assert_close(height.height, 3.75, "Height, liberty BehaviorData:530");
+    assert_close(
+        height.rise_ticks,
+        17.857_143,
+        "HeightTime Start 1, liberty BehaviorData:531",
+    );
+    assert_close(
+        height.fall_ticks,
+        4.464_286,
+        "HeightTime Stop 0.25, liberty BehaviorData:532",
+    );
+    let beam = status("graviton_beam")?;
+    assert_close(
+        beam.duration_ticks,
+        8.928_571,
+        "0.5 Normal s, liberty BehaviorData:496",
+    );
+    assert!(
+        beam.stun
+            && beam.suppress_attack
+            && beam.reveal
+            && beam.suppress_collision
+            && beam.suppress_detection
+            && beam.suppress_boarding
+            && beam.uncommandable,
+        "StateFlags Stun to Uncommandable, liberty BehaviorData:500-507"
+    );
+    let held = status("graviton_caster")?;
+    assert!(
+        held.channelled && held.suppress_attack,
+        "liberty BehaviorData:468-481"
+    );
+    assert_close(
+        held.energy_regen_delta_per_tick,
+        -0.0315,
+        "VitalRegenArray Energy -0.5625 per Normal s, liberty BehaviorData:470",
+    );
+    assert_eq!(
+        held.energy_regen_delta_per_tick, -caster.energy_regen_per_tick,
+        "the caster's regeneration is cancelled exactly"
+    );
+
+    let immortal = catalogs
+        .units
+        .archetypes()
+        .find(|archetype| analogue(archetype) == "Immortal")
+        .ok_or("the Immortal analogue")?;
+    let barrier = immortal.capabilities.barrier.as_ref().ok_or("a barrier")?;
+    assert_eq!(
+        barrier.disabled_by_statuses,
+        vec!["graviton_beam".to_owned()],
+        "DisableValidatorArray NotGravitonBeamd, voidmulti BehaviorData:580"
+    );
+    Ok(())
+}
+
 /// Fungal Growth as authored (plan `2026-11-10-spellcaster-mechanics` §3.3, §5): the Infestor
 /// analogue's ability, its missile, search and set, and the two statuses, each value cited from
 /// `SC2GameData` 5.0.14 in the RON files.
@@ -6050,8 +6208,10 @@ fn no_shipped_product_is_taken_by_two_rally_slots() {
 
 /// V-19 (plan `2026-11-27-launch-and-spell-visibility` §2.1 S4, S5, D-1): of every shipped spell
 /// damage and missile node, only Psionic Storm's periodic pulse shows nothing of its caster
-/// (`PsiStormDamage` `Visibility Hidden`, `liberty` EffectData:2099); every other one keeps the
-/// engine default, a snapshot (`core` EffectData:62, :102), and none is visible.
+/// (`PsiStormDamage` `Visibility Hidden`, `liberty` EffectData:2099), and only Graviton Beam's
+/// dummy pulse shows it (`GravitonBeamDummy` `Visibility Visible`, `liberty` EffectData:801; plan
+/// `2026-12-08-control-spells` Amendment 3 item 6, `AttackReveal` 3 Normal s = 54 ticks); every
+/// other one keeps the engine default, a snapshot (`core` EffectData:62, :102).
 #[test]
 fn shipped_spell_visibility_follows_starcraft() -> TestResult {
     let catalogs = sim_fixtures::shipped_catalogs();
@@ -6067,16 +6227,17 @@ fn shipped_spell_visibility_follows_starcraft() -> TestResult {
             continue;
         };
         nodes += 1;
-        let expected = if label == "psionic_storm_damage" {
-            AttackVisibility::Hidden
-        } else {
-            AttackVisibility::Snapshot
+        let expected = match label {
+            "psionic_storm_damage" => AttackVisibility::Hidden,
+            "graviton_beam_pulse/1" => AttackVisibility::Visible { reveal_ticks: 54 },
+            _ => AttackVisibility::Snapshot,
         };
         assert_eq!(visibility, expected, "{label}");
     }
     assert_eq!(
-        nodes, 6,
-        "the storm's two damages, Abduct's tongue, Fungal's missile and two damages"
+        nodes, 7,
+        "the storm's two damages, Abduct's tongue, Fungal's missile and two damages, \
+         Graviton Beam's dummy pulse"
     );
     Ok(())
 }
@@ -6694,7 +6855,14 @@ fn stopping_options_follow_starcraft() {
 /// ability, `stops_without_deceleration`, `casts_while_moving`, source. The last writer of each
 /// flag along the layer chain `core → liberty → libertymulti → swarm → swarmmulti → void →
 /// voidmulti → balancemulti`.
-const SC2_CAST_STOPPING: [(&str, &str, bool, bool, &str); 6] = [
+const SC2_CAST_STOPPING: [(&str, &str, bool, bool, &str); 7] = [
+    (
+        "Phoenix",
+        "Graviton Beam",
+        true,
+        true,
+        "GravitonBeam: liberty AbilData:747, :746",
+    ),
     (
         "Viper",
         "Abduct",

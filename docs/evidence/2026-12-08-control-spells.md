@@ -127,3 +127,65 @@ units from its own corpus catalog), so `RUN.sh`'s matrix and harness records nee
 golden replays (`golden_replay.ron`, `golden_replay_orders.ron`; it never casts) and the throughput bench's Salvo row
 (40 of them, no AI cast). Predicted: goldens unchanged in state apart from any per-slot ability or cast-state field
 the checksum and `PlayerView` carry (to be read when WP2 builds); Salvo within noise.
+
+## 6. WP2: the combat plane and Graviton Beam (as built)
+
+Built on `spells-build` after merging branch `b312-plan` (`Horizon` plan Amendment 36, D-H18); decisions in plan
+Amendment 3. Schema stays 85; the goldens and pins are still un-re-recorded (they wait for `kprime-land`'s schema 84,
+`~/scratch/spells-build/STATE.md`).
+
+**Readers routed through `Entity::combat_plane`** (line numbers at the WP2 commit; D-5 census completed):
+
+| File | Lines | What reads the target's (or attacker's) plane |
+|---|---|---|
+| `entity.rs` | 1956 | `can_attack` (admission, the client's Attack entry, `follow.rs:150`) |
+| `effects/filter.rs` | 31 | `is_air`: searches, validators and every ability's target filter |
+| `target_acquisition.rs` | 430, 476, 577, 894, 933, 972, 1038, 1373, 1419 | the victim's response to its attacker, call for help, licensed and excluded weapons, reach from here, the top threat, scan candidates and their primary-weapon rank |
+| `combat_resolution.rs` | 612, 1242, 1485, 1492, 1535, 1888, 1901, 1939, 1949, 2347 | the weapon phase's target snapshot, the projectile's target, the area's plane (the attacker's when the target is gone), the hit plane, splash levels and planes, the guided retarget |
+| `combat_resolution/bounce.rs` | 195 | a bounce's next target |
+| `world/vision.rs` | 136 | the sight source's plane (V-6: a lifted unit sees as an air unit) |
+| `world/snapshot.rs` | 308 | the drawn weapon aim's target plane (presentation) |
+| `movement/locomotion.rs` | 1030, 1717, 2124 | D-H18: melee engagement, `wind_up_motion`, `pursuit_band` |
+| `movement/strafe.rs` | 135 | D-H18: `strafe_against` |
+| `movement/frontier.rs` | 1778 | D-H18: the frontier rank's primary-weapon reach |
+
+Left on the body's layer, each with its reason in Amendment 3 item 2: `power.rs:420` `threatens` (the chooser's
+plane), `world/vision.rs:93` (watchtower occupancy), `world/snapshot.rs` `air_share`, and the movement, collision,
+landing, transport, creep, production and attack-dash readers of the census (§2).
+
+**D-H18's red-to-green.** With `pursuit_band` alone reverted to the body plane (scratch edit, reverted),
+`graviton_beam_tests::p11_the_lifted_unit_is_in_the_air_plane` fails: movement keeps the melee attacker's engagement on
+the lifted unit (`current_target` stays on it). With the routing it is green. The two reader-family unit tests are
+`movement::frontier::tests::the_target_spec_and_rank_read_a_lifted_targets_combat_plane` and
+`movement::locomotion::tests::the_pursuit_band_reads_a_lifted_targets_combat_plane`.
+
+**Properties.**
+
+| Property | Test (`graviton_beam_tests::…`) | Result |
+|---|---|---|
+| P-10 | `p10_cost_range_and_targets` (own and enemy ground allowed; caster, structure, massive, air, lifted refused; 4 edge to edge; 50 paid) | green |
+| P-11 | `p11_the_lifted_unit_is_in_the_air_plane` | green |
+| P-12 | `p12_the_disable_runs_from_the_first_pulse_to_its_linger`: disabled ticks 2 to **187** without a gap (Amendment 3 item 5), every flag, moves refused as `Uncommandable`, the lift ends at 179 | green |
+| P-13 | `p13_the_caster_holds_its_fire_and_energy` | green |
+| P-14 | `p14_a_burrowed_unit_is_unburrowed_and_a_sieged_tank_stays_sieged` | green |
+| P-15 | `p15_the_barrier_is_disabled` | green |
+| P-16 | `p16_walkers_pass_under_a_lifted_unit` (no deflection and no displacement to tick 187; separated by the contact solver after) | green |
+| P-17 | `p17_an_order_or_the_reach_ends_the_channel` (`Ordered`; exactly 8 holds, 8.01 ends `OutOfReach`) | green |
+| P-18 | `p18_a_lifted_channeller_stops_and_an_abducted_one_holds` (`Stopped`; abducted within reach holds, beyond ends `OutOfReach`) | green |
+| D-6 verify | `a_lifted_builder_stops_raising_its_foundation` (`GravitonBeamHaltTerranBuild` covered) | green |
+| Catalog | `catalog_reference_values_tests::graviton_beam_values_follow_starcraft` | green |
+| Load rules | `catalog::spells::tests::{the_graviton_tree_lifts_once_and_disables_its_caster, an_archetype_breaking_a_status_use_rule_is_refused, a_lift_needs_positive_values}` | green |
+| Regeneration | `effects::modifiers::tests::an_energy_delta_adds_to_regeneration_and_stops_at_zero` | green |
+
+**G7 census** (no ground mobile source of a creep, power, resource or spawn behaviour): among the shipped units that
+are not air, only the Queen analogue (`spawns_larva` is a target filter of its Inject, not a behaviour) and the larva
+(its `larva_body`, not a spawn source) match a capability search for creep, power, larva, spawn, hangar or resource.
+No bug is filed.
+
+**Worlds WP2 can move (predicted).** Every world: no shipped world applies a plane-setting status, so `combat_plane`
+equals `locomotion(arch).mover_type` everywhere measured, and D-H18's six readers and the routed combat readers are
+byte-identical (S-H121, S-1). The Phoenix analogue's data adds Graviton Beam as its slot 0 (cooldown 0, so
+`ability_cooldowns` stays `[0; 4]`); the new statuses and effects are appended to their tables, so no existing id
+moves. The analogue appears in no matrix battle and no harness family; it appears in both golden replays (never
+casts) and the throughput bench's Salvo row (40, no cast). Predicted: goldens and pins unchanged in state (schema
+re-record only), matrix and harness byte-identical, Salvo within noise. `RUN.sh` needs no extension.

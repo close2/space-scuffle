@@ -192,7 +192,7 @@ impl SimWorld {
                     id,
                     position: unit.position,
                     radius: arch.collision_radius,
-                    mover: unit.locomotion(arch).mover_type,
+                    mover: unit.combat_plane(arch),
                 },
             ));
         }

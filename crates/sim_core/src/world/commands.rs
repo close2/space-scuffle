@@ -29,6 +29,9 @@
 //!   B-298: the larva) takes only `Morph` and `CancelMorph`: it is dropped from any other
 //!   command like a housed unit (`GameCommandError::MorphOrdersOnlyRecipient` when none is
 //!   left). The larva's own wander is admitted by the larva phase directly, never as a command.
+//! - A unit under an `uncommandable` status (plan `2026-12-08-control-spells` D-6: Graviton
+//!   Beam's target) takes no command: it is dropped like a housed unit
+//!   (`GameCommandError::Uncommandable` when none is left).
 
 use crate::economy::{GameCommandError, GameCommandOutcome};
 use crate::movement::{MovementInvariant, MovementOutcome};
@@ -114,11 +117,13 @@ impl SimWorld {
     /// structure (plan `2026-11-24-hidden-harvesters` D-8), a unit whose archetype is not
     /// `selectable` (plan `2026-11-28-carrier-interceptors` D-8), a morphing unit the order
     /// does not reach ([`Self::morph_refuses`]), a unit warping in, which no order reaches
-    /// (plan `2026-12-02-morphs-larva-warpin-power` D-13), or a unit that takes only morph
-    /// orders and `order` is none ([`Self::morph_orders_refuse`], B-298).
+    /// (plan `2026-12-02-morphs-larva-warpin-power` D-13), a unit that takes only morph
+    /// orders and `order` is none ([`Self::morph_orders_refuse`], B-298), or a unit under an
+    /// `uncommandable` status (plan `2026-12-08-control-spells` D-6).
     fn is_dropped_recipient(&self, id: EntityId, order: &UnitOrder) -> bool {
         self.entities.get(&id).is_some_and(|entity| {
             entity.is_housed()
+                || entity.status_modifiers().uncommandable
                 || Self::morph_refuses(entity, order)
                 || entity.is_warping()
                 || self.morph_orders_refuse(entity, order)
@@ -220,8 +225,14 @@ impl SimWorld {
                     .entities
                     .get(&first)
                     .is_some_and(|entity| self.morph_orders_refuse(entity, &cmd.order));
+                let uncommandable = self
+                    .entities
+                    .get(&first)
+                    .is_some_and(|entity| entity.status_modifiers().uncommandable);
                 let error = if self.is_housed_unit(first) {
                     GameCommandError::HousedRecipient(first)
+                } else if uncommandable {
+                    GameCommandError::Uncommandable(first)
                 } else if warping {
                     GameCommandError::WarpingRecipient(first)
                 } else if morphing {
