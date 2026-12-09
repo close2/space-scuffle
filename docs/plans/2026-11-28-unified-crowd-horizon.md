@@ -10591,3 +10591,388 @@ fixture), plus `guardcheck.py` and `crush.py`. Held-out sets are forbidden (HZ-A
 
 New bugs take numbers from **B-329**; the next `Horizon` amendment is **Amendment 33** (§37), stop rules from **S-H110**,
 work packages from **`WP88`**.
+
+## 37. Amendment 33 (planning agent, 2026-12-09) — B-312 and B-318 Traced: Two Rocking Cycles With Two Different Offerers, Not One Mechanism; Rule `D-H16` (a Parked Corner Shut on Both Sides Is Waited At) Missed in Planning and Is Stopped; Rule `D-H17` (a Pocket Reachable Only Past Its Friend Is Aimed At Round That Friend); One Pre-registered Trial, Trial Y (`WP88`–`WP89`)
+
+- **Author:** a planning agent for the orchestrator. Charter §6, full plan: `D-H17` moves harness rows and may move
+  matrix battles and goldens. **Planning base:** `main` `0b3b6c2c`, at checksum schema 80. `D-H11′`'s schema 81 was
+  reverted with trial K′, so neither rule here bumps the schema. **Branch:** `a33-plan`.
+- **Inputs:** §32.8–§32.9 (iii-b) and `WP79` as run (B-312); §33.12, `WP81` as run (B-318); §26 and §28
+  (`D-B304`, `D-B304′`: B-312 is B-304's second half); `DESIGN.md` B-304, B-312 and B-318; evidence §10.44 and
+  §10.45; the traces `~/scratch/hz-wp79/o/HBK/probe.txt` and `~/scratch/hz-wp81/tr/c314-*`. The brief named
+  `~/scratch/hz-wp79/tr/`, which does not exist; the showcase probe in `o/HBK/` is the trace. The owner's rules apply:
+  2026-11-20 (survey first), Q0162 (no fitting; each arm once; a rule that misses is recorded and stops),
+  2026-11-24 and Q0190 (a) (movement over matchup claims; restate moved battles with a trace), and 2026-11-29 (allies
+  nudge an attacker only within its band; Hold Position never moves; enemies never push).
+- **Overfitting guard.** The rules were written from the traces and general geometry. They are in
+  `~/scratch/a33-plan/PREBARS.md` (first sha256 `cb8ba2635505c35b…`). That file was hashed before any rule arm was
+  built, and it was extended once, after the runs, by an addendum of records only (final `4ccad2c8a1c3c8c0…`).
+  Planning ran only the single-scene checks registered there, each arm once. No family row, matrix, XD or held-out set
+  was run. No arm was defined from rows, and no rule was changed after a run.
+- **Evidence** (scratch, never committed; evidence §10.50): `~/scratch/a33-plan/`.
+
+### 37.1 B-312, traced (development seed: the showcase on trial K′'s arm)
+
+B-312 exists only on arm HBK′ (`5acd3df4` + `D-H11′`). On `main`, P0 pulse bot #7 reaches structure #14 and fires.
+The print-only arm `HBKz` reproduces `WP79`'s HBK′ `probe.txt` byte for byte. Its `horizon_step` dump for #7
+(`tr/show-HBKz.err`) shows the 50-tick cycle as four steps:
+
+1. **The straight leg slides into the pocket.** At a stall repath (stall 25, 75, …; `check_progress`), the walker
+   stands at the north end of the rank: #4 (48.320, 51.913), #5 (47.965, 52.592) and #8 (47.695, 53.428), all
+   firing at #14. From there the new search is the straight leg to (52.5, 52.5). The half-plane free arc is
+   21,109–54,727 (≈ 116°–300°), so the rank closes the forward half. The walker takes the clockwise edge (≈ 298°,
+   side −1,023) and slides 1.4 into the pocket by the mineral block, ending at (47.92, 51.03) at tick 1,006.
+2. **The corner route sends it round #4 on a shut side.**
+   - In the pocket, the next search (tick 1,007) is the corner route: (48.72, 51.49), (48.86, 51.54), then the
+     goal.
+   - #4 is parked on that corner (`parked_on_corner`), so `aim_past_parked_body` aims at the tangent point round #4
+     on its #5 side (sense −1; (47.64, 51.41) at tick 1,007).
+   - Both sides of #4 are shut. On the block's side, the corner (49, 51) is 1.121 from #4, against
+     r(#4) + r + terrain radius = 1.125: `D-B304′`'s test, which `WP65` already measured there. On the other side,
+     #5 is 0.766 from #4, against the 1.5 a third disc needs between two.
+3. **At the north end the edges swap.** The aim walks the walker back round #4 to (47.20, 52.47). The aim point
+   (≈ 48.08, 52.73) now lies behind the rank: the free arc is ≈ 107°–292° and the desired bearing 16°–31°. The two
+   edges swap every 3 ticks (a zero step, then side ±114 → ±569 → ±796), which is B-304's cycle 1, until the next
+   stall repath, which is step 1 again.
+4. `NoProgress` ends the order at tick 1,218.
+
+So the point offered that the walker cannot enter is **a route corner held by a standing friend whose passage is shut
+on both sides**. The route is unit-blind, as in 5.0.14, and the parked-body aim sends the walker round a side that is
+itself shut.
+
+### 37.2 B-318, traced (development seed: `corridor` 314 on trial N's arm)
+
+The print-only arms `HBz` and `HBNz` reproduce `WP81`'s HB and HBN rows for `corridor` 314. Their dumps
+(`tr/c314-HBNz.err`) show the following.
+
+- **The offer never changes.** The frontier offers #3 `Gap` at (46.90, 6.45) for 922 ticks, with one constant aim.
+  There is no route and no aim alternation.
+- **The point is reachable by exact geometry.** Ring member #2 (46.579, 7.211) stands 1.211 from the south wall
+  (y = 6), against r(#2) + r + terrain radius = 1.125, a slack of 0.085. `D-H7h` keeps the pocket open by clause 3:
+  a ring walk round #2 at ρ = 0.75 − 0.03 stays on the walker's ground.
+- **The horizon never shows a bearing toward it.** #3 is a pursuer, so its turn limit is 160°, and it stands at
+  (45.1–45.7, 7.1–7.7).
+  - #2's shadow covers the direct bearing.
+  - The south wall's shadow covers every descending bearing (≈ 226°–313°). The wall is cast out to the wall
+    lookahead, which is capped only by the distance to the far goal (1.6–1.9).
+  - The walk's first leg (down behind #2 to the wall, then along it) therefore never appears.
+- **The cycle.** The only openings are slivers 16–514 binary units wide (below twice the clearance margin, 522)
+  between the two shadows.
+  - The walker steps into one (ticks 440–442: (0.070, −0.070) a tick), and it closes.
+  - The heading-continuity stop then zeroes the step (tick 443), the side flips, and the walker takes a back edge:
+    226° at ticks 444–452, or 62° at ticks 455–458.
+  - That closes a 40-tick cycle in place, until `STALL_ABANDON_TICKS`.
+- **Why HB is shorter.** On HB, #3's own push slides #2 into the passage, which ends the rocking after 28
+  stuck-with-room ticks. `D-H13` withholds that push.
+
+So the point offered that the walker cannot enter is **a ring point reachable only along a walk round a settled
+friend, aimed at directly**. A polar view toward a far goal cannot find that walk.
+
+### 37.3 One mechanism or two: two
+
+The two cycles have the same shape: an offered point that the steering never enters, and no progress until a stall
+rule fires. They share neither mechanism:
+
+- **The offerers differ.** In B-312 it is the unit-blind route plus `aim_past_parked_body`; in B-318 it is the
+  frontier's pocket test.
+- **The cycles differ.** B-312's is a 50-tick route and aim alternation, driven by the stall repath. B-318's is a
+  40-tick alternation of horizon edges under one constant aim, with no repath at all: a chase has none, only
+  `check_pursuit_progress`'s abandon.
+- **The truths differ.** B-312's corner cannot be entered while #4 stands; the right response is to wait, as `D-H7s`
+  prescribes behind a solid rank. B-318's point can be entered, by 0.085; the right response is to be steered in,
+  because a 5.0.14 unit fits.
+
+So there are two rules, each in its own trial, each kept or reverted on its own (the brief).
+
+### 37.4 Survey (owner, 2026-11-20: survey first; no fitting)
+
+- **Hysteresis in frontier and target selection** (stickiness bonuses; the frontier already has
+  `FRONTIER_STICKINESS_BONUS`). It damps alternation between offers. In B-318 the offer never alternates, and in B-312
+  the alternation is the stall rule's repath, not a choice between scores. Not taken.
+- **Reachability checks before a point is offered** (the frontier's `D-H7h`; flow-field and portal planners that
+  certify a goal cell against the agent's clearance). This is the correct place for B-318, and `D-H7h` already
+  certifies the walk. What is missing is that the walker is never given the walk. Taken in the form "offer the walk's
+  aim, not the bare point" (`D-H17`).
+- **Progress-based commitment and blacklisting** (the classic RTS "stuck: mark the goal unreachable for this unit and
+  choose another", as in Spring/Recoil and the Warcraft III and SC2 "give up" behaviour). It is general, but for B-318
+  it would make a walker give up a point a 5.0.14 unit reaches, so the meter still counts it stuck with room. It also
+  adds per-unit state (a schema bump). Not taken here.
+- **Waiting at a blocked bottleneck** (SC2's unit behaviour behind a solid rank; `D-H7s`, `D-B304′`'s wait). Taken
+  for B-312 (`D-H16`).
+- **Way-point following round an obstacle on the waypoint** (the project's own D-9 A3, `aim_past_parked_body`). This is
+  the construction `D-H17` reuses for a ring pocket's friend.
+
+### 37.5 Rule `D-H16` (Horizon only; trial W, for B-312): a parked corner shut on both sides is waited at, and it missed in planning
+
+As registered (`PREBARS.md` §2):
+
+- **Trigger.** In `next_waypoint`'s corner arm, a body O is parked on the route's corner (`parked_on_corner`,
+  unchanged), and O is a standing (`is_standing`) unit of the walker's own side.
+- **Judging a side.** Side s of O is the sign of cross(O − walker, P − O). Side s is shut when either holds:
+  - (a) terrain lies strictly within r(O) + r + terrain radius of O's centre on side s (`D-B304′`'s sum);
+  - (b) a standing own-side unit F lies strictly within r(O) + 2r + r(F) of O's centre on side s.
+- **Response.** When both sides are shut, the step goal is the walker's own position (a zero step) and the route is
+  kept; the stall clock is `main`'s. Otherwise `aim_past_parked_body` runs unchanged.
+
+**Planning check (arm KW = HBK′ + `mkruleW.py` `c2b2930d1d6b36cb…`, the showcase, run once): a miss under §5 item
+6.**
+
+- **Where it fired.** `A33W` fired 255 times on five units, and #7 was not among them: the world had already diverged
+  at tick 0.
+  - At tick 0, #5, #23 and #24 fired: spawned bodies have zero velocity, so a spawn column reads `is_standing` and
+    shuts both sides.
+  - #24 fired again at tick 337, and #26 at tick 347, during the march.
+  - In the lane fight, #10 survived this time, reached B-312's pocket and waited 250 ticks behind #4
+    (ticks 880–1,129) until `NoProgress`: the designed wait.
+- **What held.** `rock2.py` (900–1,400) finds no window at all, so the rocking is gone.
+- **What failed.** The two registered predictions, "fires for #7 only" and "rows equal HBK′ until #7's first firing",
+  are false. The rule's scope (`is_standing` for O and F) is wider than its mechanism (friends that hold their ground
+  at a corner).
+
+**Trial W is stopped (Q0162).** Nothing was re-worded. MW (the showcase on `main`) was not run. B-312 stays open with
+these traces. A successor would scope O and F by `D-H7h`'s "settled friend" (anchored at the tick start: attacking in
+its band, holding position, or immobile) instead of `is_standing`. That is a new rule for a new amendment, written
+before its run and not tested here. B-312 occurs only on trial K′'s arm, so its successor waits for Q0200 (§37.12).
+
+### 37.6 Rule `D-H17` (Horizon only; trial Y, for B-318): a pocket reachable only past its friend is aimed at round that friend
+
+1. **Scope.** The walker is a ground pursuer under `MovementPipeline::Horizon` whose frontier offers an open
+   candidate. `Solver`, `Legacy`, air units and walks are untouched.
+2. **The pocket.** `close_unreachable_pockets` (`D-H7h`) keeps a pocket open for this pursuer **by clause 3 alone**:
+   clause 1 (`walks_straight_in` from the pursuer) is false and clause 2 (`opens_from_outside`) is false. B is the
+   pocket's settled friend, and ρ is `D-H7h`'s own passing distance for B (their radius sum less
+   `friend_moving_bound`).
+3. **The aim.** When the chosen candidate's ring point lies in that pocket's arc, the `Gap` aim point is the tangent
+   point, seen from the pursuer, of the circle of radius ρ round B. It is taken on the side of the line from the
+   pursuer to B on which the ring point lies, and constructed as `aim_past_parked_body` constructs its aim: the
+   tangent point outside the circle, or inside it a point along the circle's tangent at the pursuer, one radius
+   away. A candidate that would have been `Straight` is offered as `Gap` with this aim.
+4. **Fallback.** If `probe_permits` refuses the step to that point, or the geometry is degenerate (the pursuer on B,
+   or the ring point on the line), the aim stays the ring point, as today.
+5. **What does not change.** The ring point, the slot claim, `D-H7h`'s verdicts, the candidates' scores, the stall
+   rules and every pocket opened by clause 1 or 2.
+
+- **Why it follows from the mechanism, not from the scene.** `D-H7h` certifies a pocket as reachable by a walk round B
+  at ρ, but the walker is then aimed at the pocket's middle, which only clause 1 (a straight walk) makes a sound aim.
+  `D-H17` gives the walker the first point of the walk the verdict relied on.
+  - The tangent point is near, so the horizon's wall lookahead, capped by the distance to the aim, shrinks with it.
+    The walker follows the circle as the tangent point moves round B, until clause 1 holds and the aim is the ring
+    point again.
+  - Nothing is tuned: ρ is `D-H7h`'s, the construction is D-9 A3's, and no constant is added.
+- **What it forbids.** A pursuer aimed straight at a pocket it can only enter round its friend (B-318's cycle).
+  **What it allows.** Every pocket clause 1 or 2 opens (the walker already stands in the mouth, or the queue stands
+  outside it), and every closed pocket (the ring still reads full).
+- **Owner's rules.** No push changes. The walker passes B at ρ, which the horizon pass already admits between
+  friends, and B is never moved by the aim. Hold Position units are never walkers here; enemies are never B
+  (`D-H7h`).
+- **Mechanics.**
+  - `close_unreachable_pockets` records each clause-3-only pocket (arc, B's position, ρ, B's id) for the current query
+    in a retained `Vec` in `MovementWorkspace`, cleared at each call. A `// PERFORMANCE RATIONALE:` block covers the
+    retained buffer and the extra clause-1 and clause-2 evaluations, made only for pockets already found open.
+  - `eval_single_frontier_target` rewrites the outer candidate's aim; an inner ring's candidate is handled the same
+    way after its own call.
+  - The tangent construction moves into `ring.rs` (`tangent_round`) and is shared with `aim_past_parked_body`, whose
+    output stays bit-identical.
+  - Integer only. There is no new state (`CHECKSUM_SCHEMA_VERSION` stays 80), and no allocation in steady state.
+
+### 37.7 StarCraft II 5.0.14 basis
+
+5.0.14 gives ground units `Radius` against units and `InnerRadius` against the pathing grid (§28.5). A unit passes
+between a unit and the grid wherever the gap admits its disc, and the attackers of a full ring hold their ground. So a
+fifth melee attacker enters a corner slot with 0.085 to spare; it neither rocks beside it nor gives the order up. The
+5.0.14 data carry no field for local avoidance's aim, and the movement survey SC-2 (plan `2026-11-09-sc2-pathfinding`)
+describes units steering round a blocker toward a gap. `D-H17` is a mechanism of the reimplementation that produces
+that outcome. It is not a sanctioned deviation (Q0052).
+
+### 37.8 Planning measurement (the registered checks only; information)
+
+Each arm was built once (`scripts/build2.sh`) and run once on the registered single scenes, with prints only
+(`mkdbg33.py`). Patches: `mkruleY.py` `20ea47ef0f73f3c0…`, and trial N's `mkrule2.py` `59970d8a…` unchanged. Trees:
+`wt` = `0fc96ef8` (`WP81`'s base), `wt33` = `0b3b6c2c` (today's `main`).
+
+| `corridor` scene | Arm | done | give-ups | stuck with room | `path` | `A33Y` firings |
+|---|---|---|---|---|---|---|
+| 314 | HB (`HBz`) = M0 (`main`) | 4 | 0 | 28 | 213.32 | — |
+| 314 | HBN (`D-H13`) | 4 | 1 | 547 | — | — |
+| 314 | NY (HBN + `D-H17`) | 4 | 0 | **0** | 180.35 | 39 (#3; B = #5, #6) |
+| 314 | BY (HB + `D-H17`) = MY (`main` + `D-H17`) | 4 | 0 | **0** | 180.40 | 39 |
+| 96 | HB = M0 | 4 | 0 | 0 | 182.84 | — |
+| 96 | HBN | 4 | 0 | 546 | — | — |
+| 96 | NY | **5** | 0 | **0** | 182.33 | 57 |
+| 96 | BY = MY | **5** | 0 | 0 | 182.50 | 59 |
+
+- **The rocking is gone under `D-H13` too.** In 314, under NY, #3 walks the tangent aims round #5 and then #6
+  (ticks 347–376). Its last horizon step is at tick 380. #2 settles at (46.53, 6.95), the ring reads full, and #3
+  stands queued with no reachable point: 0 stuck ticks, against HBN's 547.
+- **One prediction was wrong.** `PREBARS.md` predicted that #3 would take the point (done 5) in 314. It did not:
+  the ring filled. The registered pass/miss reading (stuck with room at most HB's, no give-up) holds. In 96 the fifth
+  attacker does take the corner (done 4 → 5).
+- **The showcase on `main`:** MY is byte-identical to M0, with 0 `A33Y` firings. M0 itself has no `rock2.py` window
+  after tick 900 (B-312 is absent on `main`).
+- **What is not known.** The family and matrix effect is not measured here. It is predicted in §37.10 and measured
+  once in `WP88`.
+
+### 37.9 Tests (written in `WP88` red where marked, kept in `WP89`; scenes chosen by properties, no identity, C5)
+
+1. **`frontier/pocket.rs` unit test: a clause-3-only pocket is aimed at round its friend.** A target by a straight
+   wall; a settled friend B in its band at a ring place beside the wall, its centre 1.21 from the wall (slack 0.085);
+   the pursuer behind B at about 1.3, the free corner place beyond B. The `Gap` aim is the tangent point of the
+   circle of radius ρ round B on the wall side, not the ring point. **Red on `main`.**
+2. **Clause 1 keeps the ring point.** As test 1, with the pursuer in the pocket's mouth (a straight walk keeps ρ from
+   B): the aim is the ring point. Green before and after.
+3. **Clause 2 keeps the ring point.** A pocket open from outside (the standby line sweeps): the aim is the ring point.
+   Green before and after.
+4. **Terrain refuses the tangent point.** A tangent point inside terrain: the aim is the ring point. Green before and
+   after.
+5. **Integration (`crates/sim_core/tests/horizon_pocket_walk_tests.rs`): a fifth attacker enters a corner slot past a
+   friend that holds.**
+   - The scene is a corridor four wide, a large target and a ring of capacity four.
+   - The friend by the wall holds position (Hold Position never moves), so the passage stays open on `main` without
+     `D-H13`.
+   - The fifth attacker reaches its band within `STALL_ABANDON_TICKS`, its order is not given up, and it has no
+     `rock2.py`-class window (30 ticks with at least 0.8 walked and at most 0.3 net).
+   - **Red on `main`** (B-318's cycle). `WP88` writes it and shows it red before any rule arm.
+6. **`tangent_round` is shared bit-identically.** `aim_past_parked_body`'s existing tests and the `corner` and
+   `hallway` known answers are unchanged.
+7. **Permutation.** Test 5 under `--permute`-style processing orders gives the same checksum.
+
+### 37.10 Worlds predicted to move
+
+- **Scope.** `D-H17` acts only on a pursuer whose chosen ring point lies in a pocket that `D-H7h` keeps open by
+  clause 3 alone. Such a pocket needs a ring arc bounded by terrain at one end and a settled friend at the other.
+- **Harness.** The families whose rings meet terrain may move. `corridor` is predicted to move (314 and 96 measured);
+  `deep-queue`, `corner`, `hallway`, `arc` and `gap` may move, each scene with `A33Y` firings.
+  - Predicted byte-identical: the families with no terrain by a ring, namely `cross`, `lanes`, `wedge`,
+    `hold-line`, `stutter`, `surround-moving`, `enemy-press` and the mirror.
+  - A family predicted byte-identical that moves without a firing stops the trial (S-H89).
+- **Matrix.** Battles on open ground are predicted byte-identical. Battles with terrain beside a melee ring may move.
+  Each moved battle is attributed by the first `A33Y` firing on its first moved seed.
+- **Showcase.** Byte-identical, measured on MY.
+- **Goldens.** They move only if `golden_replay` has such a pocket; `WP89` re-records them once, with the first
+  difference traced.
+- **`Solver` and `Legacy`.** Byte-identical.
+
+### 37.11 Bars (registered now, before any build; development seeds and XD only)
+
+- **Arms.** **HB** is `main` at `WP88`'s start, re-measured first (S-H110). **HBY** is HB + `D-H17` (`mkruleY.py`,
+  hash as §37.8).
+- **Tools.** §36.10's tools and `rock2.py` (`0cdb22a5…`).
+- **Runs.** One run each. XD 7,000,001–7,010,000 only on the built arm (`WP89`).
+- **Forbidden held-out sets:** HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, and seeds 500,001–500,016.
+
+**Trial Y (HBY against HB):**
+
+- **Y1 (the cause).**
+  - `corridor` 314 and 96: stuck with room 0, give-ups 0.
+  - `corridor`'s stuck-with-room total at most HB's, and its give-ups at most HB's.
+  - Test 5 green.
+- **Y2 (no new rocking).** Over the harness development seeds 1–1,000:
+  - every scene with an `A33Y` firing is checked with `rock2.py`, run on the walker's positions;
+  - a firing walker with a window that HB does not have, lasting 100 contiguous ticks or more, fails the trial;
+  - shorter new windows are traced and reported.
+- **Y3 (rows).** `rows.py`: no family worse than HB's interval in done, deadlocks + give-ups, stuck with room,
+  `fo_move_max` or `attack_left_band_ticks`.
+  - **Predicted:** `corridor` improves in stuck with room, and every other family is inside its interval.
+  - A predicted-identical family that moves is S-H89.
+- **Y4 (the owner's rules).**
+  - No Hold Position unit moves (`hold_moved_clean_ticks` = HB's).
+  - No attacker leaves its band beyond HB's count.
+  - No enemy push changes.
+- **Y5 (common).**
+  - The `Horizon` matrix: no flag; verdicts and misses as HB, or each moved battle restated under Q0190 (a) with a
+    trace.
+  - The clashes; `--permute 7` H-3 0 of 14,000.
+  - `Solver` and `Legacy` byte-identical.
+  - The showcase byte-identical, as measured.
+  - Battle 26's floor (§34) holds.
+  - In `WP89`: XD with no family worse; C-0 every row at least 54; every bench scenario at least 25.
+- **Y6 (for trial N's successor, information).** HBNY (HB + `D-H13` + `D-H17`), `corridor` only: stuck with room
+  and give-ups, against HBN's. It is reported and not barred: it is the input §33.12 asks for before `D-H13` is
+  planned again.
+
+### 37.12 Stop rules (fixed in advance)
+
+- **S-H110 (premise, `WP88`).** `WP88` re-measures HB on `main` as it then stands. It confirms `corridor` 314 at 28
+  stuck-with-room ticks (or B-318's cycle, traced, at whatever HB gives) and test 5 red, and it re-applies
+  `mkruleY.py` unchanged, with the hash of §37.8.
+  - A premise that fails stops and reports.
+  - A patch that does not apply is re-anchored only with an identical diff of its added lines, and both hashes are
+    recorded.
+- **S-H111 (probe, `WP88`).** `D-H17` is pre-registered in `WP88`'s `PREREG.md` exactly as §37.6 words it, and the
+  arm runs once.
+  - A failed bar is traced and recorded, and trial Y stops. There is no new clause, scope, radius or constant, and
+    no second arm.
+  - B-318 stays open with the traces, and `WP89` does not run.
+- **S-H112 (build, `WP89`).** The built rule reproduces HBY's harness and matrix rows byte for byte; a difference stops
+  the WP and is traced. A built rule that fails any bar, XD included, is reverted, and B-318 stays open.
+- **S-H113 (owner's rules).** A moved Hold Position unit, a changed enemy push, an attacker out of its band beyond HB's
+  count, or test 5 failing on a give-up stops the WP, which goes to the orchestrator.
+- **S-H114 (order).** §37.13.
+- **S-H89, S-H90, S-H51 and S-H57 carry.** S-H89 reads "a family or battle predicted byte-identical that moves, or a
+  moved scene or battle whose trace shows no `A33Y` firing".
+- **Trial W** was stopped in planning (§37.5) under Q0162. It needs no stop rule of its own.
+
+### 37.13 Ordering with trials P′, K′ and N
+
+- **Trial P′ and trial V.** `WP86` is measuring now, and `WP87` builds after it. `D-H17` touches
+  `frontier.rs`, `frontier/pocket.rs`, `ring.rs`, `locomotion.rs` (the shared tangent only) and `movement/mod.rs`,
+  none of which `WP86` or `WP87` owns (§36.14). The two share only the goldens and the matrix fixture.
+  - `WP88` starts after `WP87` has merged or has been stopped. Its HB is that `main` (S-H110). This avoids two heavy
+    measurements competing for the gate lock, and `WP87`'s re-recorded goldens would invalidate an earlier HB.
+  - If `WP87` builds neither rule, `WP88` starts once `WP86`'s stop is recorded.
+- **Trial K′ awaits Q0200** (default: it stays reverted). The harness is K′-invariant (§33.11), but the matrix,
+  battle 26's floor and B-312 are not.
+  - If Q0200 re-lands K′ before `WP89` starts, K′ merges first, and `WP89` re-measures HB and HBY on that `main`
+    before reproducing.
+  - If it re-lands later, the re-land re-records the goldens itself.
+  - B-312's successor to `D-H16` (§37.5) is planned only after K′ is decided, because B-312 exists only with
+    `D-H11′`.
+- **Trial N is stopped, and its successor must handle B-318 first.** Trial Y is that handling.
+  - A successor of `D-H13` is planned only once trial Y is kept on `main`, with Y6's figures as its premise.
+  - If trial Y stops, B-318 stays open, and the successor needs another way to keep the corner from being offered.
+- One building agent per rule, never two merging at once; one `cargo gate` at a time (charter §4, §7).
+
+### 37.14 Work packages
+
+| WP | Scope | Size | Depends on | Done when |
+|---|---|---|---|---|
+| `WP88` | Trial Y probe. `PREREG.md` with §37.6 verbatim and the patch hashed (equal to §37.8's). S-H110's premise; test 5 written and shown red on HB; tests 1 and 7 written. Arms HB and HBY over harness development 1–1,000 (13 families and the mirror), the `Horizon`, `Solver` and `Legacy` matrices, the clashes, the showcase and HBY `--permute 7`; HBNY `corridor` (Y6). Every bar of §37.11 except XD, C-0 and goldens. Traces of each family's first moved scene and each battle's first moved seed; `rock2.py` over every firing scene. Evidence §10.50 (the probe's block). The runs exceed 40 minutes, so the agent writes `RUN.sh` and `STATE.md` | M | this amendment on `main`; §37.13 | per-arm table recorded; trial Y passed, or S-H111 reported |
+| `WP89` | Only if `WP88` passed, and only after §37.13's order. Build `D-H17` (§37.6): the clause-3-only pocket record, the aim rewrite, and `tangent_round` shared with `aim_past_parked_body`, with rustdoc citing §37.2, §37.6, §37.7 and D-9 A3. Tests 1–7 of §37.9. HBY reproduced byte for byte (S-H112). Every bar with XD, C-0 and the bench. Goldens and pins once. Matrix restatements under Q0190 (a) with traces. `DESIGN.md` B-318 marked fixed, or left open with the traces | L | `WP88` passed; §37.13 | kept or reverted; records; a verifier's package gate green |
+
+**File ownership.**
+
+- `WP88`: scratch, plus the red tests on a branch merged only with `WP89`
+  (`crates/sim_core/tests/horizon_pocket_walk_tests.rs`, and test 1 in `frontier/pocket.rs`'s test module). Also
+  evidence §10.50.
+- `WP89`:
+  - `crates/sim_core/src/movement/frontier.rs` (`eval_single_frontier_target`'s aim rewrite);
+  - `crates/sim_core/src/movement/frontier/pocket.rs` (the clause-3-only record);
+  - `crates/sim_core/src/movement/ring.rs` (`tangent_round`);
+  - `crates/sim_core/src/movement/locomotion.rs` (`aim_past_parked_body` calls `tangent_round`; nothing else);
+  - `crates/sim_core/src/movement/mod.rs` (the retained buffer);
+  - the tests of §37.9, the pins and goldens, and `crates/sim_core/tests/fixtures/matchup_matrix.ron`
+    (restatements only);
+  - `DESIGN.md` (B-318), this plan's "as built" note and evidence §10.50.
+- **Untouched:** `horizon.rs`, `horizon_pass.rs`, `horizon_primitives.rs`, `horizon_rollback.rs` (`WP87`'s),
+  `target_acquisition.rs`, `collision.rs`, `sim_types` and the catalog.
+
+### 37.15 Records, decisions and out of scope
+
+- **Decided (agent's call, charter §8).**
+  1. B-312 and B-318 are two mechanisms (§37.3) with two rules and two trials.
+  2. `D-H16` missed in planning (§37.5). It is recorded and stopped, not re-worded. B-312 stays open, and its
+     successor waits for Q0200.
+  3. `D-H17` gives the walker the walk that `D-H7h` certified, rather than withdrawing the point: withdrawing would
+     leave a 5.0.14-reachable point unreached (§37.4).
+  4. **Numbers.** No new bug is filed. The schema on `main` is 80, so neither rule bumps it. No owner question is
+     needed: Q0200 already decides K′, and with it B-312's successor.
+- **Out of scope:**
+  - B-312's successor rule (after Q0200);
+  - `D-H13`'s successor (after trial Y);
+  - the horizon's sub-margin slivers (§37.2): narrow free arcs admitted under the 7/20 margin. They are a symptom
+    here, and changing them moves every crowded world;
+  - the wall lookahead's cap;
+  - B-319, B-328 and B-313.
+
+New bugs take numbers from **B-329**; the next `Horizon` amendment is **Amendment 34** (§38), stop rules from
+**S-H115**, work packages from **`WP90`**.

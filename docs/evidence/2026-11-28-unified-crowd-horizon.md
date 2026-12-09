@@ -3129,3 +3129,49 @@ before anything was built, and every planning run was listed there before it ran
 - **Not run:** any family row, the matrix, the showcase, `--permute`, C-0, the bench and XD (plan §36.14, `WP86` and
   `WP87`). The scratch tree `wt/` and `/home/spacescuffle/cargo-target/a32-plan` are removed at hand-back; the binaries
   stay in `bin/` for `WP86`.
+
+### 10.50 Amendment 33 (planning: B-312 and B-318 traced as two mechanisms; rule `D-H16` missed in planning; rule `D-H17`, trial Y; plan §37)
+
+Planning agent, 2026-12-09, base `main` `0b3b6c2c` (checksum schema 80). Development seeds only: the showcase's own
+seed and `corridor` 314 and 96, one run per arm. **No held-out set was played, traced, replayed or read** (HZ-A, HZ-H,
+HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016). XD was not played, and no family row or matrix was run. Nothing was
+tuned: both rules were written in `PREBARS.md` before any rule arm was built.
+
+- **Scratch** `~/scratch/a33-plan/` (never committed):
+  - `wt/` (copy of `hz-wp81`'s tree of `0fc96ef8`), `wt79/` (`git archive 5acd3df4`), `wt33/` (`git archive
+    0b3b6c2c`): throwaway git trees;
+  - `scripts/`:
+    - `mkdbg33.py` `ba3d21020de826b9…` (print-only: `TICK`, and `HZ`/`HR` per `horizon_step` of the ids in `A33`);
+    - `mkruleW.py` `c2b2930d1d6b36cb…` (`D-H16`, print `A33W`);
+    - `mkruleY.py` `20ea47ef0f73f3c0…` (`D-H17`, print `A33Y`);
+    - `build.sh`, `build79.sh` (the trace arms) and `build2.sh` `8c52c20acd3d8eab…` (the rule arms). `build2.sh`
+      gained a `touch` of the tree's sources after the KW build: three trees share one target directory. The touch
+      was not needed for KW, since it reused the tree it was built after;
+    - `hz-wp79/scripts/mkKp.py` `a5fe8b82…` and `hz-wp81/scripts/mkrule2.py` `59970d8a…`, applied unchanged;
+  - `PREBARS.md`: first sha256 `cb8ba2635505c35b…` (2026-12-09 00:15 UTC, before any rule arm), final
+    `4ccad2c8a1c3c8c0…` (an addendum of records after the runs);
+  - `logs/verdicts.log`, `logs/hashes.txt`, `logs/build-*.diff`, and the traces in `tr/`.
+- **Trace arms** (before `PREBARS.md`):
+  - `HBz`, `HBNz` (`wt`, ± `mkrule2`): `corridor` 314's row equals `hz-wp81/tr/c314-HBNd.csv`.
+  - `HBKz` (`wt79` + `mkKp flag K Kf`): the showcase's `kp_detour_probe` output is byte-identical to
+    `hz-wp79/o/HBK/probe.txt`.
+  - `tr/show-HBKz.err` and `tr/c314-HBNz.err` carry the horizon dumps that plan §37.1–§37.2 cite.
+- **Rule arms** (one run each):
+  - **KW** (`wt79` + K′ + `D-H16`), showcase: **a miss**.
+    - `A33W` fired 255 times: #5, #23 and #24 at tick 0 (spawned bodies have zero velocity); #24 at t337; #26 at t347;
+      #10 at t880–1,129 (250 ticks, behind #4 in B-312's pocket, until `NoProgress`).
+    - Rows differ from HBK′ from tick 0, and #10 survives the lane fight.
+    - `rock2.py` 900–1,400: no window.
+    - Trial W stopped; MW not run.
+  - **NY** (`wt` + `D-H13` + `D-H17`):
+    - `corridor` 314: done 4, give-ups 0, stuck with room 0 (HBN 547), `path` 180.35. `A33Y` 39 times (#3; B = #5,
+      then #6); #3's last step at t380, after which #2 settles at (46.528, 6.949) and the ring reads full.
+    - `corridor` 96: done 5 (HBN 4), stuck with room 0 (HBN 546), `A33Y` 57.
+    - `tr/c314-NYall.*` re-traces the same arm with more ids printed; its CSV is identical.
+  - **BY** (`wt` + `D-H17`) and **MY** (`wt33` + `D-H17`): identical on both scenes. 314: done 4, give-ups 0, stuck 0
+    (HB = M0: 28), `path` 180.40 (213.32). 96: done 5 (4), stuck 0.
+  - **M0** (`wt33`): `corridor` equals HB. The showcase has no `rock2.py` window after tick 900.
+  - **MY's showcase:** byte-identical to M0's, `A33Y` 0.
+- **Not run:** any family row, the matrix, `--permute`, C-0, the bench and XD (`WP88`, `WP89`). At hand-back the
+  scratch trees `wt`, `wt79` and `wt33` and `/home/spacescuffle/cargo-target/a33-plan` are removed; the binaries stay in
+  `bin/` for `WP88`.
