@@ -15,7 +15,8 @@
 //! other stages do; no order under test is issued here.
 //!
 //! # Invariants
-//! - Every unit is found by property, never by slug.
+//! - Every unit is found by property, never by slug. A mode entered only through a transient
+//!   toggle (a cloak) does not exclude a unit: the stage never enters it.
 //! - The decoy and the arrival are of different owners and different archetypes.
 
 #![allow(clippy::expect_used)]
@@ -24,7 +25,8 @@ use std::path::Path;
 
 use sim_core::SimWorld;
 use sim_types::{
-    EntityId, MoverType, PlayerId, ShapeKind, SimScalar, SimVec2, UnitOrder, UnitTypeId,
+    AbilityEffectSpec, AbilitySpec, EntityId, MoverType, PlayerId, ShapeKind, SimScalar, SimVec2,
+    UnitOrder, UnitTypeId,
 };
 
 /// The local player.
@@ -47,6 +49,16 @@ pub struct Kinds {
     pub structure: UnitTypeId,
 }
 
+/// Whether archetype `a` enters mode `mode_name` only through a transient toggle (a cloak, which
+/// keeps the default stance and is locked until researched; plan `2026-11-05-sc2-deviation-fixes`
+/// Amendment 31, D-31-2). Such a mode is never entered in a stage, so it does not make the unit
+/// a stance-switching one.
+fn transient_mode(a: &sim_core::catalog::UnitArchetype, mode_name: &str) -> bool {
+    let switches = |ability: &&AbilitySpec| matches!(&ability.effect, AbilityEffectSpec::SwitchMode { mode_name: m } if m == mode_name);
+    let mut entering = a.abilities.iter().filter(switches).peekable();
+    entering.peek().is_some() && entering.all(|ability| ability.transient)
+}
+
 /// Whether the client ships the media of unit `slug`.
 fn presentable(assets: &Path, slug: &str) -> bool {
     assets
@@ -62,8 +74,11 @@ impl Kinds {
         let catalog = &world.catalog;
         let plain = |a: &&sim_core::catalog::UnitArchetype| {
             a.max_speed > SimScalar::ZERO
-                && a.capabilities.modes.is_empty()
-                && a.modes.is_empty()
+                && a.capabilities
+                    .modes
+                    .iter()
+                    .chain(&a.modes)
+                    .all(|mode| transient_mode(a, &mode.mode_name))
                 && a.harvester.is_none()
                 && a.capabilities.hangar.is_none()
                 && a.capabilities.strike_magazine.is_none()
