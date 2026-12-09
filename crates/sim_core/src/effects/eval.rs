@@ -221,13 +221,7 @@ impl SimWorld {
                 force_unburrow,
                 stop_channel,
             } => {
-                let unit = unit?;
-                self.cancel_orders_by_effect(unit, force_unburrow);
-                // 5.0.14's `IssueOrder stop` ends the unit's own channel too (plan
-                // `2026-12-08-control-spells` D-2); the channel pass of this tick tears it down.
-                if stop_channel {
-                    self.note_channel_end(unit, crate::world::channels::ChannelEnd::Stopped);
-                }
+                self.cancel_orders_by_effect(unit?, force_unburrow, stop_channel);
                 None
             }
             EffectNode::QueueLarvaInject {
@@ -239,20 +233,28 @@ impl SimWorld {
                 None
             }
             EffectNode::Displace { .. } => {
-                let entity = self.entities.get_mut(&unit?)?;
-                if entity.displacement.is_none() {
-                    entity.displacement = Some(Displacement {
-                        node: id,
-                        context,
-                        from: entity.position,
-                        to: context.origin,
-                        start_tick: Tick(self.current_tick),
-                    });
-                    entity.velocity = SimVec2::ZERO;
-                    entity.current_funnel_waypoints.clear();
-                }
+                self.start_displacement(id, unit?, context);
                 None
             }
+        }
+    }
+
+    /// Starts the flight of `unit` by the `Displace` node `id` to the context's origin, unless
+    /// it is already flying (D-8).
+    fn start_displacement(&mut self, id: EffectId, unit: EntityId, context: EffectContext) {
+        let Some(entity) = self.entities.get_mut(&unit) else {
+            return;
+        };
+        if entity.displacement.is_none() {
+            entity.displacement = Some(Displacement {
+                node: id,
+                context,
+                from: entity.position,
+                to: context.origin,
+                start_tick: Tick(self.current_tick),
+            });
+            entity.velocity = SimVec2::ZERO;
+            entity.current_funnel_waypoints.clear();
         }
     }
 

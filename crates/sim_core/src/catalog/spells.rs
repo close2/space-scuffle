@@ -361,6 +361,11 @@ pub enum CatalogError {
 
 /// A [`sim_types::TargetFilter`] with its status key resolved and its planes as flags.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent validator flags of the 5.0.14 filter (planes, larva spawner, \
+              `HasNoCargo`, `NotWarpingIn`), each tested by one clause of `passes_filter`"
+)]
 pub struct ResolvedFilter {
     /// Owners admitted, relative to the context's owner.
     pub alliance: FilterAlliance,
@@ -506,6 +511,10 @@ pub struct FlatNode {
 
 /// Facts about a node computed once at load (D-18, D-19).
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts of one node, each read by a different load rule or presentation"
+)]
 pub struct EffectFacts {
     /// Whether the node acts on a unit (a point target is a load error).
     pub needs_unit: bool,
