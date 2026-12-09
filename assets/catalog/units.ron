@@ -1396,14 +1396,109 @@
                 bonus_upgrade_per_level: 0.0,
             )),
             weapon: None,
+            // Assault Mode (plan 2026-12-08-liberator-defender-viking-landing D-5, D-6; B-46): 5.0.14's
+            // VikingAssault stance, entered by AssaultMode and left by FighterMode. SC2GameData 5444e12f13;
+            // times x 25 / 1.4 rounded up to whole ticks for channels and half up for weapon times.
+            modes: [
+                (
+                    mode_name: "assault_mode",
+                    // AssaultMode: Stats Duration 2.34 Normal s = 41.79 -> 42 ticks (liberty AbilData:1410-1430).
+                    cast_ticks: 42,
+                    // FighterMode: Stats Duration 2.333 s = 41.66 -> 42 ticks (liberty AbilData:1431-1453).
+                    leave_cast_ticks: 42,
+                    // RandomDelayMax 0.5 s = 8.9286 ticks each way (liberty AbilData:1410-1453).
+                    cast_random_delay_max_ticks: 8.9286,
+                    leave_random_delay_max_ticks: 8.9286,
+                    // VikingAssault's card: Move, Stop, Hold Position, Patrol, Attack (liberty UnitData:6802-6809).
+                    orders: (stop: true, hold_position: true, attack: Attack),
+                    // VikingAssault: ground plane and collision, Speed 2.25 x 0.056 = 0.126, Acceleration 1000
+                    // x 0.056^2 = 3.136 (instant), StationaryTurningRate 999.8437 x 0.056 = 55.99, no
+                    // TurningRate (CUnit 720: 40.32), InnerRadius 0.375 (liberty UnitData:6757-6826; core
+                    // UnitData:39-40). Deceleration copies acceleration (Q0067).
+                    locomotion: Some((
+                        mover_type: Ground,
+                        max_speed: 0.126,
+                        acceleration: 3.136,
+                        deceleration: 3.136,
+                        turn_rate_deg_per_tick: 40.32,
+                        stationary_turn_rate_deg_per_tick: Some(55.99),
+                        terrain_radius: Some(0.375),
+                    )),
+                    // AssaultMode IgnorePlacement 0 within CollideRange 3.75; the Mover section's Delay 0.533
+                    // and Duration 1.2 s: the glide from 9.518 to 30.946 ticks (liberty AbilData:1410-1430).
+                    landing: Some((search_range: 3.75, glide_from_ticks: 9.518, glide_until_ticks: 30.946)),
+                    // TwinGatlingCannon MinScanRange 6.5 (voidmulti WeaponData:262-264; balancemulti
+                    // WeaponData:235-237).
+                    scan_range_override: Some(6.5),
+                    // VikingAssault carries no LanzerTorpedoes (liberty UnitData:6757-6826).
+                    air_weapon_override: Some(None),
+                    ground_weapon_override: Some(Some((
+                        name: "Twin Gatling Cannons",
+                        // TwinGatlingCannons sets no Visibility: the engine default, a snapshot (liberty
+                        // EffectData:2306-2310; core EffectData:121-130).
+                        visual_kind: Hitscan,
+                        // TargetFilters Ground,Visible;Missile,... : structures included (liberty
+                        // WeaponData:453-462).
+                        target_flags: (bits: 255),
+                        min_range: 0.0,
+                        // Range 6 (liberty WeaponData:459).
+                        max_range: 6.0,
+                        // Arc 5.625: half 2.8125, plus the CWeapon ArcSlop 11.25 when engaged (liberty
+                        // WeaponData:457; core WeaponData:15).
+                        firing_arc_deg: 14.0625,
+                        acquire_arc_deg: 2.8125,
+                        has_turret: false,
+                        turret_turn_rate_deg_per_tick: 0.0,
+                        turret_idle: Hold,
+                        // TwinGatlingCannons Amount 12 (libertymulti EffectData:230-232), +8 Mechanical
+                        // (balancemulti EffectData:878-880).
+                        base_damage: 12.0,
+                        attribute_bonuses: [(Mechanical, 8.0)],
+                        attacks_count: 1,
+                        strike_interval_ticks: 0,
+                        // Period 1 s = 17.86 -> 18; DamagePoint 0.167 s = 2.98 -> 3, Backswing 0.5 s = 8.93 -> 9
+                        // and RandomDelay the CWeapon defaults (liberty WeaponData:458; core WeaponData:16-18).
+                        period_ticks: 18,
+                        damage_point_ticks: 3,
+                        backswing_ticks: 9,
+                        random_delay_ticks: (-1.1161, 2.2321),
+                        splash: None,
+                        projectile_speed: None,
+                        weapon_class: Some("directorate_ship_weapons"),
+                        // Ship weapon upgrades add 1 and 1 Mechanical per level (void UpgradeData:44;
+                        // balancemulti UpgradeData:262-268).
+                        upgrade_bonus_per_level: 1.0,
+                        bonus_upgrade_per_level: 1.0,
+                    ))),
+                ),
+            ],
+            abilities: [
+                (
+                    // AssaultMode: ToSelection, no cast range (liberty AbilData:1410-1430); its card names
+                    // FighterMode the way back (liberty UnitData:6870, :6893).
+                    name: "Assault Mode",
+                    target_kind: ToggleMode,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 0,
+                    cast_range: 0.0,
+                    effect: SwitchMode(
+                        mode_name: "assault_mode",
+                    ),
+                    leave_name: Some("Fighter Mode"),
+                ),
+            ],
             capabilities: (
                 overclock: None,
                 harvester: None,
                 is_resource_dropoff: false,
             ),
-            // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks.
+            // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks; the
+            // Gatling's tracer under the interim presentation of Q0196 (a).
             effects: (
-                weapons: [(weapon: Air, travel: Some("rocket_trail"), impact: Some("rocket_hit"))],
+                weapons: [
+                    (weapon: Air, travel: Some("rocket_trail"), impact: Some("rocket_hit")),
+                    (weapon: Primary, mode: Some("assault_mode"), travel: Some("cannon_tracer"), impact: Some("cannon_hit")),
+                ],
             ),
             veo_prompts: {
                 Idle: "Vector Interceptor: a single sleek swept-wing aerospace fighter drone with twin rear engines and a torpedo pod under each wing, hovering steady in mid-air, seen from above at a three-quarter angle, nose toward the lower right, whole in the middle of the frame with wide empty space around it, no other aircraft.",

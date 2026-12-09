@@ -5760,3 +5760,94 @@ fn an_edited_zone_radius_changes_targets() -> TestResult {
     }
     Ok(())
 }
+
+/// How far the shipped unit whose mode lands walks in its landed stance over ten ticks of a
+/// long walk, world units, under `catalogs`.
+fn landed_walk(catalogs: RuntimeCatalogs) -> Result<SimScalar, Box<dyn std::error::Error>> {
+    let map = GameMap::new(48, 48, MapCell::default_ground(CliffLevel(0)))?;
+    let mut world = SimWorld::with_catalogs(map, 11, catalogs.units, catalogs.upgrades)?;
+    let (kind, ability) = world
+        .catalog
+        .archetypes()
+        .find_map(|archetype| {
+            let mode = archetype.modes.iter().find(|mode| mode.landing.is_some())?;
+            let index = archetype.abilities.iter().position(|ability| {
+                matches!(&ability.effect, sim_types::AbilityEffectSpec::SwitchMode { mode_name } if *mode_name == mode.mode_name)
+            })?;
+            Some((archetype.unit_type_id, u8::try_from(index).ok()?))
+        })
+        .ok_or("a shipped unit whose mode lands")?;
+    let unit = world.spawn_unit(kind, PlayerId(0), SimVec2::from_i32(10, 10))?;
+    let order = |world: &mut SimWorld, order: Option<sim_types::UnitOrder>| {
+        let commands = order
+            .into_iter()
+            .map(|order| sim_types::PlayerCommand {
+                player_id: PlayerId(0),
+                entities: vec![unit],
+                order,
+                queue: false,
+            })
+            .collect();
+        world.step(&sim_types::TickBundle {
+            tick: sim_types::Tick(world.current_tick),
+            commands,
+            state_checksum: None,
+        });
+    };
+    order(
+        &mut world,
+        Some(sim_types::UnitOrder::SwitchMode {
+            ability_index: ability,
+            direction: sim_types::ModeDirection::Enter,
+            target: None,
+        }),
+    );
+    for _ in 0..60 {
+        order(&mut world, None);
+    }
+    assert!(world.entities[&unit].active_mode.is_some(), "landed");
+    order(
+        &mut world,
+        Some(sim_types::UnitOrder::Move {
+            target: SimVec2::from_i32(40, 10),
+        }),
+    );
+    for _ in 0..10 {
+        order(&mut world, None);
+    }
+    let from = world.entities[&unit].position;
+    for _ in 0..10 {
+        order(&mut world, None);
+    }
+    Ok(world.entities[&unit].position.distance(from))
+}
+
+/// Plan `2026-12-08-liberator-defender-viking-landing` P-31: a landed speed of 0.2 in a copied
+/// `units.ron` makes the landed unit walk at 0.2 per tick, with no recompilation.
+#[test]
+fn an_edited_landed_speed_changes_the_walk() -> TestResult {
+    let bundle = Bundle::new("landed-speed")?;
+    let units = std::fs::read_to_string(bundle.directory.join(FILES[0]))?;
+    // The landed body is the only locomotion authored inside a mode.
+    let mode_body = units
+        .find("landing: Some(")
+        .and_then(|landing| units[..landing].rfind("locomotion: Some(("))
+        .ok_or("the landed body")?;
+    let edited = format!(
+        "{}{}",
+        &units[..mode_body],
+        replace_first_field(&units[mode_body..], "max_speed", "0.2")
+    );
+    std::fs::write(bundle.directory.join(FILES[0]), edited)?;
+    let shipped = landed_walk(RuntimeCatalogs::load_from_directory(catalog_directory())?)?;
+    let walked = landed_walk(bundle.load()?)?;
+    for (distance, speed) in [(shipped, 0.126), (walked, 0.2)] {
+        assert!(
+            (distance.to_f32() - speed * 10.0).abs() < 0.01,
+            "ten ticks walk {distance}, expected {}",
+            speed * 10.0
+        );
+    }
+    bundle.finish()?;
+    Ok(())
+}

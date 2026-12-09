@@ -1816,7 +1816,7 @@ fn b47_unit_attributes_follow_starcraft() -> TestResult {
 
 /// Damage per strike of every armed unit (the weapon's first `CEffectDamage` `Amount`). The Brood
 /// Lord deals its damage through Broodlings (B-21) and has no row.
-const SC2_UNIT_DAMAGE: [WeaponRow; 47] = [
+const SC2_UNIT_DAMAGE: [WeaponRow; 48] = [
     (
         "SCV",
         "weapon",
@@ -1900,6 +1900,12 @@ const SC2_UNIT_DAMAGE: [WeaponRow; 47] = [
         "air_weapon",
         10.0,
         "LanzerTorpedoesDamage, liberty EffectData:1717",
+    ),
+    (
+        "Viking",
+        "weapon",
+        12.0,
+        "TwinGatlingCannons, libertymulti EffectData:230-232 (Assault Mode's Gatling)",
     ),
     (
         "Liberator",
@@ -2124,7 +2130,7 @@ fn b47_unit_weapon_damage_follows_starcraft() -> TestResult {
 
 /// Bonus damage gained per upgrade level by each attribute bonus (`Effect,<damage>,AttributeBonus[…]`
 /// of the weapon's `…Level1` upgrade; none for the Viking and the Void Ray).
-const SC2_BONUS_PER_LEVEL: [WeaponRow; 16] = [
+const SC2_BONUS_PER_LEVEL: [WeaponRow; 17] = [
     (
         "Siege Tank",
         "weapon",
@@ -2160,6 +2166,12 @@ const SC2_BONUS_PER_LEVEL: [WeaponRow; 16] = [
         "air_weapon",
         0.0,
         "LanzerTorpedoesDamage, no upgrade entry",
+    ),
+    (
+        "Viking",
+        "weapon",
+        1.0,
+        "TwinGatlingCannons +1 Mechanical per ship weapon level, balancemulti UpgradeData:262-268",
     ),
     (
         "Stalker",
@@ -2564,7 +2576,7 @@ fn b47_unit_sight_follows_starcraft() -> TestResult {
 
 /// Maximum range of every armed unit's weapon (`CWeapon` `Range`; `core` WeaponData:12 is the class
 /// default 5).
-const SC2_UNIT_RANGE: [WeaponRow; 49] = [
+const SC2_UNIT_RANGE: [WeaponRow; 50] = [
     ("SCV", "weapon", 0.2, "voidmulti WeaponData:105"),
     ("Marine", "weapon", 5.0, "core WeaponData:12"),
     ("Marine", "air_weapon", 5.0, "core WeaponData:12"),
@@ -2579,6 +2591,12 @@ const SC2_UNIT_RANGE: [WeaponRow; 49] = [
     ("Thor", "ground_weapon", 7.0, "liberty WeaponData:231"),
     ("Thor", "air_weapon", 11.0, "voidmulti WeaponData:130"),
     ("Viking", "air_weapon", 9.0, "liberty WeaponData:272"),
+    (
+        "Viking",
+        "weapon",
+        6.0,
+        "TwinGatlingCannon, liberty WeaponData:459",
+    ),
     ("Liberator", "air_weapon", 5.0, "core WeaponData:12"),
     (
         "Liberator",
@@ -3008,7 +3026,7 @@ const ARC_UNSET: &str = "Arc not set: engine 0 (core WeaponData:3-31)";
 /// in binary angle units (65 536 a turn; 32 768 is 180°, every direction). Plan
 /// `2026-11-05-sc2-deviation-fixes` WP10, B-29; weapons per catalog-time audit §10.3. The row
 /// with block `siege_mode` is the Siege Tank's Siege Mode cannon, checked through its mode.
-const SC2_UNIT_ACQUIRE_ARC: [WeaponRow; 45] = [
+const SC2_UNIT_ACQUIRE_ARC: [WeaponRow; 46] = [
     ("SCV", "weapon", 0.0, ARC_UNSET),
     ("Marine", "weapon", 0.0, ARC_UNSET),
     ("Marine", "air_weapon", 0.0, ARC_UNSET),
@@ -3033,6 +3051,12 @@ const SC2_UNIT_ACQUIRE_ARC: [WeaponRow; 45] = [
         "LanceMissileLaunchers Arc 5.625, void WeaponData:82",
     ),
     ("Viking", "air_weapon", 0.0, ARC_UNSET),
+    (
+        "Viking",
+        "weapon",
+        512.0,
+        "TwinGatlingCannon Arc 5.625, liberty WeaponData:457",
+    ),
     ("Liberator", "air_weapon", 0.0, ARC_UNSET),
     (
         "Liberator",
@@ -6920,5 +6944,84 @@ fn defender_mode_follows_starcraft() -> TestResult {
     assert!(
         matches!(&switch.effect, AbilityEffectSpec::SwitchMode { mode_name } if *mode_name == mode.mode_name)
     );
+    Ok(())
+}
+
+/// B-46: the Viking analogue's landed stance follows 5.0.14's `AssaultMode` and `FighterMode`
+/// (plan `2026-12-08-liberator-defender-viking-landing` §2.1, P-30). Channels: `Stats`
+/// Duration 2.34 and 2.333 Normal s, 42 ticks each, `RandomDelayMax` 0.5 s = 8.9286 ticks
+/// (`liberty` AbilData:1410-1453). The `VikingAssault` body: ground plane, Speed 2.25 x 0.056 =
+/// 0.126, Acceleration 1000 x 0.056² = 3.136, no `TurningRate` (the `CUnit` 720 = 40.32),
+/// `StationaryTurningRate` 999.8437 x 0.056 = 55.99, `InnerRadius` 0.375 (`liberty`
+/// UnitData:6757-6826; `core` UnitData:39-40). The landing: `CollideRange` 3.75 and the `Mover`
+/// section from 0.533 s for 1.2 s, ticks 9.518 to 30.946 (`liberty` AbilData:1410-1430). The
+/// Gatling's `MinScanRange` 6.5 (`voidmulti` WeaponData:262-264); no `LanzerTorpedoes`; its
+/// card Move, Stop, Hold Position, Patrol, Attack (`liberty` UnitData:6802-6809).
+#[test]
+fn assault_mode_follows_starcraft() -> TestResult {
+    let catalogs = sim_fixtures::shipped_catalogs();
+    let viking = catalogs
+        .units
+        .archetypes()
+        .find(|archetype| analogue(archetype) == "Viking")
+        .ok_or("the Viking analogue")?;
+    let mode = viking
+        .modes
+        .iter()
+        .find(|mode| mode.landing.is_some())
+        .ok_or("the Viking analogue's landing mode")?;
+    assert_eq!((mode.cast_ticks, mode.leave_cast_ticks), (42, 42));
+    for extra in [
+        mode.cast_random_delay_max_ticks,
+        mode.leave_random_delay_max_ticks,
+    ] {
+        assert!((f(extra) - 8.9286).abs() < 0.001, "random extra {extra}");
+    }
+    let body = mode.locomotion.as_ref().ok_or("the landed body")?;
+    assert_eq!(body.mover_type, sim_types::MoverType::Ground);
+    let got = [
+        f(body.max_speed),
+        f(body.acceleration),
+        f(body.deceleration),
+        body.turn_rate.to_degrees_f32(),
+        body.stationary_turn_rate.to_degrees_f32(),
+        f(body.terrain_radius),
+    ];
+    let want = [0.126, 3.136, 3.136, 40.32, 55.99, 0.375];
+    for (index, (got, want)) in got.iter().zip(want).enumerate() {
+        assert!(
+            (got - want).abs() < 0.01,
+            "locomotion[{index}] is {got}, StarCraft II {want}"
+        );
+    }
+    let landing = mode.landing.as_ref().ok_or("the landing")?;
+    let got = [
+        f(landing.search_range),
+        f(landing.glide_from_ticks),
+        f(landing.glide_until_ticks),
+    ];
+    for (index, (got, want)) in got.iter().zip([3.75, 9.518, 30.946]).enumerate() {
+        assert!(
+            (got - want).abs() < 0.001,
+            "landing[{index}] is {got}, StarCraft II {want}"
+        );
+    }
+    let scan = mode.scan_range_override.ok_or("the Gatling's scan range")?;
+    assert!((f(scan) - 6.5).abs() < 0.001, "scan range {scan}");
+    assert!(
+        matches!(mode.air_weapon_override, Some(None)),
+        "no torpedoes when landed"
+    );
+    let gun = mode
+        .ground_weapon_override
+        .as_ref()
+        .and_then(Option::as_ref)
+        .ok_or("the Gatling")?;
+    assert!(
+        gun.target_flags.contains(AttributeFlags::STRUCTURE),
+        "it shoots structures"
+    );
+    assert!(mode.orders.stop && mode.orders.hold_position);
+    assert_eq!(mode.orders.attack, AttackCommand::Attack);
     Ok(())
 }

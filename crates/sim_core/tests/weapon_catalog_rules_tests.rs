@@ -454,7 +454,7 @@ const fn row(
 }
 
 /// Every shipped weapon, unit and structure, mode overrides included (W-10).
-const DELIVERY_CENSUS: [DeliveryRow; 47] = [
+const DELIVERY_CENSUS: [DeliveryRow; 48] = [
     row("welder_drone", "Drill Slash", "FusionCutter, liberty WeaponData:195", Delivery::Instant),
     row("pulse_bot", "Pulse Carbine", "GuassRifle, liberty WeaponData:203", Delivery::Instant),
     row("rhino_beetle", "Acid Saliva", "AcidSaliva -> AcidSalivaLM, liberty EffectData:2136", Delivery::Missile),
@@ -484,6 +484,12 @@ const DELIVERY_CENSUS: [DeliveryRow; 47] = [
         "Lexington Rockets",
         "LiberatorMissileLaunchers -> LiberatorDamageMissileLM, void EffectData:2979",
         Delivery::Missile,
+    ),
+    row(
+        "vector_interceptor",
+        "Twin Gatling Cannons",
+        "TwinGatlingCannon, liberty WeaponData:453-462",
+        Delivery::Instant,
     ),
     row(
         "sky_bastion",
@@ -2189,9 +2195,7 @@ fn attack_visibility_follows_starcraft() -> TestResult {
             .map(|weapon| (arch.default_locomotion.mover_type, weapon));
         // A mode's weapons fire on the plane the mode puts the unit on.
         let modes = arch.modes.iter().flat_map(|mode| {
-            let mover = mode
-                .mover_type_override
-                .unwrap_or(arch.default_locomotion.mover_type);
+            let mover = arch.locomotion_in(Some(mode)).mover_type;
             [&mode.ground_weapon_override, &mode.air_weapon_override]
                 .into_iter()
                 .filter_map(|weapon| weapon.as_ref().and_then(Option::as_ref))
