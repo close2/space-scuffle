@@ -262,22 +262,32 @@ impl SimWorld {
         Self::effective_period_from_upgrades(&self.player_upgrades, weapon, unit_slug, owner)
     }
 
-    /// Computes the sight radius in world units, including upgrades.
+    /// Computes the sight radius in world units of `archetype`'s default stance, including
+    /// upgrades.
     #[must_use]
     pub fn effective_sight_radius(&self, archetype: &UnitArchetype, owner: PlayerId) -> SimScalar {
-        Self::sight_radius_from_upgrades(&self.player_upgrades, archetype, owner)
+        Self::sight_radius_from_upgrades(
+            &self.player_upgrades,
+            archetype,
+            owner,
+            archetype.sight_radius,
+        )
     }
 
+    /// The sight radius in world units of a unit of `archetype` owned by `owner` whose stance
+    /// sees `base` before upgrades (the archetype's or its mode's, plan `2026-12-08-zerg-burrow`
+    /// D-1): `base` plus the owner's researched sight delta for the archetype, never negative.
     pub(super) fn sight_radius_from_upgrades(
         upgrades: &PerPlayer<PlayerUpgradeState>,
         archetype: &UnitArchetype,
         owner: PlayerId,
+        base: SimScalar,
     ) -> SimScalar {
         let delta = Self::upgrades_of(upgrades, owner)
             .unit_stat_modifiers
             .get(&archetype.slug)
             .map_or(SimScalar::ZERO, |m| m.sight_delta);
-        (archetype.sight_radius + delta).max(SimScalar::ZERO)
+        (base + delta).max(SimScalar::ZERO)
     }
 
     /// Whether `owner` may use `ability_slug` of `archetype`.
