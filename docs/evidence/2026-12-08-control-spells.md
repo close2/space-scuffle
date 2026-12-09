@@ -52,3 +52,33 @@ re-derivation routine at the transfer, or stops (S-5).
 Filed in `DESIGN.md` §4: **B-324** (Graviton Beam's `ReExecutable` re-cast, minor), **B-325** (the tentacle's single
 guidance phase, minor), **B-326** (a controlled unit cannot build, warp or morph), **B-327** (casters channel with
 their Idle clip; interim under Q0182, Q0198 (a)). The numbers were re-checked on `b7faf1cd`: free.
+
+## 4. WP1: channels, the Cancel command and the schema
+
+Built on `spells-build` from `b7faf1cd`; decisions in plan Amendment 2.
+
+**Latency probe (plan §6, S-2).** The WP1 tree with `~/scratch/spells-build/probe.py`'s scratch edits (applied, run,
+reverted; never committed): schema 83 and `Entity::channel` moved to the unhashed fields. No shipped ability has a
+`channel`, so no shipped world holds one and `CancelChannel` appears in no recorded script.
+
+| Check (probe, schema 83), release | Result |
+|---|---|
+| `golden_replay_tests` (both fixtures) | green: every checkpoint reproduces |
+| `horizon_pocket_tests`, `horizon_wp21_tests`, `horizon_wp23_tests`, `determinism_lockstep_tests`, `movement_contact_tests`, `checksum_state_tests` | green: every pinned checksum reproduces |
+| `sim_fixtures` (the sandbox constant and the harness pins) | green |
+
+**S-2 does not fire**: an absent `channel` changes no hashed value. The goldens and pins are re-recorded at schema 85
+once the branch's base carries schema 84 (`~/scratch/spells-build/STATE.md`).
+
+| Property | Test | Result |
+|---|---|---|
+| P-1 | `spell_channel_tests::a_channel_starts_at_the_commit_and_ends_on_the_last_pulse` | green |
+| P-2 | `…::a_death_on_either_end_ends_the_channel`, `…::a_loaded_target_is_lost`, `…::the_channel_breaks_on_the_first_tick_beyond_its_reach`, `…::an_unseen_target_ends_a_channel_that_needs_sight`, `…::cancel_an_order_and_a_stop_each_end_the_channel` | green |
+| V-2 | `…::an_order_cancel_without_stop_keeps_the_channel` | green |
+| P-3 | `…::a_stun_ends_only_an_interruptible_channel` | green |
+| P-4 | `…::teardown_removes_only_the_cancelled_casters_channel` (two persistents and a channelled missile in flight) | green |
+| P-5 | `…::a_channelling_caster_is_held` | green |
+| P-6 | `…::cancel_on_a_unit_not_channelling_changes_nothing` (byte-identical checksum; refused with `NoCancelableChannel`) | green |
+| P-7 | `checksum::encoding` tests `the_schema_is_85`, `an_entity_hashes_its_spell_channel`, `cancel_channel_encodes_its_tag` | green |
+| D-2 | `…::caster_status_nodes_and_the_new_filters`; `catalog::spells::tests::channels_are_checked_against_their_trees` | green |
+| D-10 | `…::the_player_view_lists_the_viewers_channels`; `sim_types` `player_view::tests::a_view_without_channels_keeps_its_bytes` | green |
