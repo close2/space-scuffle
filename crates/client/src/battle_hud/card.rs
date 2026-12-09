@@ -2484,6 +2484,64 @@ mod tests {
         Ok(())
     }
 
+    /// C-1 of plan `2026-12-08-liberator-defender-viking-landing`: a unit whose mode lands shows
+    /// its enter entry in the air ("Assault Mode", sent at once with no aim); landed, the leave
+    /// entry ("Fighter Mode") with Attack, Stop and Hold Position (Move and Patrol are the
+    /// card's implicit orders).
+    #[test]
+    fn a_landing_mode_shows_assault_in_the_air_and_fighter_on_the_ground() -> TestResult {
+        let mut world = flat_world()?;
+        let viking = unit_where(&mut world, |a| a.modes.iter().any(|m| m.landing.is_some()))?;
+        let model = model_of(&world, &[]);
+        let command = command_of(&model, &world, viking)?;
+        assert!(command.zone.is_none(), "no aim");
+        let ability = world
+            .catalog
+            .get(world.entities[&viking].unit_type_id)?
+            .abilities[usize::from(command.ability_index)]
+        .clone();
+        let card = card_for(&world, &[viking]);
+        let enter =
+            slot_with(&card, mode_label(command.mode, ModeDirection::Enter)).ok_or("enter")?;
+        assert_eq!(
+            enter.action,
+            CardAction::SwitchMode {
+                mode: command.mode,
+                direction: ModeDirection::Enter
+            }
+        );
+        assert!(slot_with(&card, mode_label(command.mode, ModeDirection::Leave)).is_none());
+        assert!(slot_with(&card, CardLabel::Attack).is_some(), "air Attack");
+        assert!(card
+            .text
+            .iter()
+            .any(|text| text.caption.ends_with(ability.name.as_str())));
+        switch(&mut world, viking);
+        assert!(world.entities[&viking].active_mode.is_some(), "landed");
+        let card = card_for(&world, &[viking]);
+        let leave =
+            slot_with(&card, mode_label(command.mode, ModeDirection::Leave)).ok_or("leave")?;
+        assert_eq!(
+            leave.action,
+            CardAction::SwitchMode {
+                mode: command.mode,
+                direction: ModeDirection::Leave
+            }
+        );
+        assert!(slot_with(&card, mode_label(command.mode, ModeDirection::Enter)).is_none());
+        assert!(
+            slot_with(&card, CardLabel::Attack).is_some(),
+            "landed Attack"
+        );
+        assert_eq!(fixed_shown(&card), (true, true), "Stop and Hold Position");
+        let leave_name = ability.leave_name.ok_or("a leave name")?;
+        assert!(card
+            .text
+            .iter()
+            .any(|text| text.caption.ends_with(leave_name.as_str())));
+        Ok(())
+    }
+
     #[test]
     fn a_sieged_tank_shows_stop_and_no_hold() -> TestResult {
         let mut world = flat_world()?;
