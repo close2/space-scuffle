@@ -112,7 +112,10 @@ fn template(
         .catalog
         .archetypes()
         .filter(|a| !matches!(a.shape, ShapeKind::BuildingDome { .. }))
-        .find(|a| a.mover_type == mover && a.max_speed > SimScalar::ZERO)
+        .find(|a| {
+            a.default_locomotion.mover_type == mover
+                && a.default_locomotion.max_speed > SimScalar::ZERO
+        })
         .ok_or("a shipped mobile unit")?
         .clone())
 }
@@ -188,11 +191,12 @@ impl Arena {
         arch.unit_type_id = kind;
         arch.slug = "b283_scratch_caster".to_string();
         arch.collision_radius = SimScalar::from_num(0.5);
-        arch.terrain_radius = SimScalar::from_num(0.5);
-        arch.max_speed = SimScalar::from_num(TOP);
-        arch.acceleration = SimScalar::from_num(ACCELERATION);
-        arch.deceleration = SimScalar::from_num(if caster.finite { DECELERATION } else { TOP });
-        arch.turn_before_move = false;
+        arch.default_locomotion.terrain_radius = SimScalar::from_num(0.5);
+        arch.default_locomotion.max_speed = SimScalar::from_num(TOP);
+        arch.default_locomotion.acceleration = SimScalar::from_num(ACCELERATION);
+        arch.default_locomotion.deceleration =
+            SimScalar::from_num(if caster.finite { DECELERATION } else { TOP });
+        arch.default_locomotion.turn_before_move = false;
         arch.weapon = None;
         arch.ground_weapon = None;
         arch.air_weapon = None;
@@ -202,7 +206,7 @@ impl Arena {
         arch.modes.clear();
         arch.capabilities.attack_dash = None;
         let reach = SimScalar::from_i32(CAST_RANGE) + arch.collision_radius;
-        let deceleration = arch.deceleration;
+        let deceleration = arch.default_locomotion.deceleration;
         world.catalog.register(arch);
         let mut casters = [EntityId(0); 2];
         for (slot, row) in casters.iter_mut().zip(ROWS) {

@@ -111,8 +111,8 @@ fn boxed_below_cliff_top_target() -> TestResult<Scene> {
         .catalog
         .archetypes()
         .filter(|a| {
-            a.mover_type == MoverType::Ground
-                && a.max_speed > SimScalar::ZERO
+            a.default_locomotion.mover_type == MoverType::Ground
+                && a.default_locomotion.max_speed > SimScalar::ZERO
                 && !a.is_detector()
                 && ranged_against(a, MoverType::Air)
         })
@@ -123,8 +123,8 @@ fn boxed_below_cliff_top_target() -> TestResult<Scene> {
         .catalog
         .archetypes()
         .filter(|a| {
-            a.mover_type == MoverType::Air
-                && a.max_speed > SimScalar::ZERO
+            a.default_locomotion.mover_type == MoverType::Air
+                && a.default_locomotion.max_speed > SimScalar::ZERO
                 && a.weapon_against(MoverType::Ground, None).is_some()
         })
         .min_by_key(|a| a.unit_type_id)

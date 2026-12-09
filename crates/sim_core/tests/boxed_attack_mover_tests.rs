@@ -108,7 +108,10 @@ fn walker_kind(world: &SimWorld, target_radius: f64) -> UnitTypeId {
     world
         .catalog
         .archetypes()
-        .filter(|a| a.mover_type == MoverType::Ground && a.max_speed > SimScalar::ZERO)
+        .filter(|a| {
+            a.default_locomotion.mover_type == MoverType::Ground
+                && a.default_locomotion.max_speed > SimScalar::ZERO
+        })
         .filter(|a| a.capabilities.harvester.is_none() && a.collision_radius == body)
         .filter(|a| {
             a.weapon_against(MoverType::Ground, None).is_some_and(|w| {

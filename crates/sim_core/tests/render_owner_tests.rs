@@ -23,7 +23,7 @@ fn fixture(
         .archetypes()
         .find(|arch| {
             matches!(arch.shape, ShapeKind::UnitSphere)
-                && arch.mover_type == MoverType::Ground
+                && arch.default_locomotion.mover_type == MoverType::Ground
                 && arch
                     .weapon_against(MoverType::Ground, None)
                     .is_some_and(|weapon| {
@@ -38,7 +38,7 @@ fn fixture(
         .archetypes()
         .find(|arch| {
             matches!(arch.shape, ShapeKind::UnitSphere)
-                && arch.mover_type == MoverType::Ground
+                && arch.default_locomotion.mover_type == MoverType::Ground
                 && arch.unit_type_id != source
         })
         .ok_or("authored separate target")?

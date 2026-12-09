@@ -956,7 +956,7 @@ fn stop_on_an_armed_structure_drops_its_attack_and_keeps_production_and_rally() 
             .archetypes()
             .filter(|archetype| {
                 !archetype.is_immobile_by_default()
-                    && archetype.mover_type == sim_types::MoverType::Ground
+                    && archetype.default_locomotion.mover_type == sim_types::MoverType::Ground
                     && shows(&harness, archetype.unit_type_id)
             })
             .max_by_key(|archetype| archetype.max_hp)

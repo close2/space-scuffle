@@ -400,7 +400,10 @@ mod tests {
         let (kind, radius) = world
             .catalog
             .archetypes()
-            .find(|arch| arch.mover_type == MoverType::Ground && arch.max_speed > SimScalar::ZERO)
+            .find(|arch| {
+                arch.default_locomotion.mover_type == MoverType::Ground
+                    && arch.default_locomotion.max_speed > SimScalar::ZERO
+            })
             .map(|arch| (arch.unit_type_id, arch.collision_radius))
             .expect("the shipped catalog has a mobile ground unit");
         let id = world

@@ -195,8 +195,8 @@ fn ground_missile(world: &SimWorld) -> Option<(UnitArchetype, WeaponSpec)> {
         .catalog
         .archetypes()
         .filter(|arch| {
-            arch.mover_type == MoverType::Ground
-                && arch.max_speed > SimScalar::ZERO
+            arch.default_locomotion.mover_type == MoverType::Ground
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
                 && !arch.is_detector()
                 && arch.modes.is_empty()
                 && matches!(arch.shape, ShapeKind::UnitSphere)
@@ -220,8 +220,8 @@ fn ground_instant(world: &SimWorld) -> Option<(UnitArchetype, WeaponSpec)> {
         .catalog
         .archetypes()
         .filter(|arch| {
-            arch.mover_type == MoverType::Ground
-                && arch.max_speed > SimScalar::ZERO
+            arch.default_locomotion.mover_type == MoverType::Ground
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
                 && !arch.is_detector()
                 && arch.modes.is_empty()
                 && matches!(arch.shape, ShapeKind::UnitSphere)
@@ -244,7 +244,10 @@ fn air_missile(world: &SimWorld) -> Option<(UnitArchetype, WeaponSpec)> {
     world
         .catalog
         .archetypes()
-        .filter(|arch| arch.mover_type == MoverType::Air && arch.max_speed > SimScalar::ZERO)
+        .filter(|arch| {
+            arch.default_locomotion.mover_type == MoverType::Air
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
+        })
         .find_map(|arch| {
             arch.weapon_against(MoverType::Ground, None)
                 .filter(|w| {

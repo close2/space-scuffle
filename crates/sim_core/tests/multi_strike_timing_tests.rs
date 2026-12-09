@@ -573,7 +573,11 @@ impl Bench {
     /// it to walk.
     fn let_shooter_walk(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         let shooter_type = self.world.entities[&self.shooter].unit_type_id;
-        self.world.catalog.get_mut(shooter_type)?.max_speed = SimScalar::from_num(0.1);
+        self.world
+            .catalog
+            .get_mut(shooter_type)?
+            .default_locomotion
+            .max_speed = SimScalar::from_num(0.1);
         // The shooter was spawned without a speed, so it was anchored at spawn; an anchored
         // unit takes no attack-move (plan 2026-11-24-attack-orders D-9), so it is freed too.
         self.world
@@ -965,7 +969,7 @@ fn shipped_delayed_volley() -> Result<ShippedVolley, Box<dyn std::error::Error>>
         .catalog
         .archetypes()
         .filter(|archetype| {
-            archetype.mover_type == MoverType::Air
+            archetype.default_locomotion.mover_type == MoverType::Air
                 && archetype.faction != faction
                 && archetype.max_hp >= SimScalar::from_i32(100)
         })

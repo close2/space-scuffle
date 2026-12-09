@@ -197,7 +197,7 @@ pub fn apply_card_action(action: &CardAction, queued: bool, ctx: &mut CardContex
                         viewer,
                         selection,
                         &labels.mode_name,
-                        *direction,
+                        (*direction, None),
                         queued,
                     )
                     .map(|_| ())

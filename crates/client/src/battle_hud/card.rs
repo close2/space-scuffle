@@ -915,12 +915,15 @@ fn mode_entry(
     } else {
         None
     };
+    // Entering a zoned mode aims at a point first (plan
+    // `2026-12-08-liberator-defender-viking-landing` C-2); every other switch is sent at once.
+    let action = match (direction, first.zone) {
+        (ModeDirection::Enter, Some(key)) => CardAction::Mode(CommandMode::ZoneAtPoint(key)),
+        _ => CardAction::SwitchMode { mode, direction },
+    };
     Some(CardEntry {
         lock,
-        ..CardEntry::free(
-            CardAction::SwitchMode { mode, direction },
-            CardLabel::Mode { mode, direction },
-        )
+        ..CardEntry::free(action, CardLabel::Mode { mode, direction })
     })
 }
 
@@ -2347,7 +2350,12 @@ mod tests {
     /// Switches `unit` with its ability 0 (the shipped mode units' only ability) and steps until
     /// the channel ends.
     fn switch(world: &mut SimWorld, unit: EntityId) {
-        assert!(world.execute_ability(unit, 0, None, None));
+        let direction = if world.entities[&unit].active_mode.is_some() {
+            sim_types::ModeDirection::Leave
+        } else {
+            sim_types::ModeDirection::Enter
+        };
+        assert!(world.switch_mode(unit, 0, direction, None));
         while world.entities[&unit].channeling_remaining_ticks > 0 {
             let tick = world.current_tick;
             world.step(&sim_types::TickBundle {
@@ -2460,7 +2468,7 @@ mod tests {
     fn a_switching_unit_shows_its_entry_locked_as_transforming() -> TestResult {
         let mut world = flat_world()?;
         let tank = mode_unit(&mut world, true)?;
-        assert!(world.execute_ability(tank, 0, None, None));
+        assert!(world.switch_mode(tank, 0, sim_types::ModeDirection::Enter, None));
         let model = model_of(&world, &[]);
         let mode = command_of(&model, &world, tank)?.mode;
         let mut card = CommandCard::default();
@@ -2551,6 +2559,112 @@ mod tests {
         (card.fixed[0].is_some(), card.fixed[1].is_some())
     }
 
+    /// C-2 of plan `2026-12-08-liberator-defender-viking-landing`: a unit holding a zoned mode
+    /// shows its enter entry as a targeted entry (the zone command mode, which aims a point);
+    /// defending, it shows the leave entry, sent at once, with Stop, Attack and no Hold Position.
+    #[test]
+    fn a_zoned_mode_is_entered_by_aiming_and_left_at_once() -> TestResult {
+        let mut world = flat_world()?;
+        let defender = unit_where(&mut world, |a| a.modes.iter().any(|m| m.zone.is_some()))?;
+        let model = model_of(&world, &[]);
+        let command = command_of(&model, &world, defender)?;
+        let key = command.zone.ok_or("a zone key")?;
+        let card = card_for(&world, &[defender]);
+        let enter =
+            slot_with(&card, mode_label(command.mode, ModeDirection::Enter)).ok_or("enter")?;
+        assert_eq!(
+            enter.action,
+            CardAction::Mode(CommandMode::ZoneAtPoint(key))
+        );
+        let point = world.entities[&defender].position;
+        assert!(world.switch_mode(
+            defender,
+            command.ability_index,
+            sim_types::ModeDirection::Enter,
+            Some(point)
+        ));
+        while world.entities[&defender].channeling_remaining_ticks > 0 {
+            let tick = world.current_tick;
+            world.step(&sim_types::TickBundle {
+                tick: Tick(tick),
+                commands: Vec::new(),
+                state_checksum: None,
+            });
+        }
+        let card = card_for(&world, &[defender]);
+        let leave =
+            slot_with(&card, mode_label(command.mode, ModeDirection::Leave)).ok_or("leave")?;
+        assert_eq!(
+            leave.action,
+            CardAction::SwitchMode {
+                mode: command.mode,
+                direction: ModeDirection::Leave
+            }
+        );
+        assert!(slot_with(&card, mode_label(command.mode, ModeDirection::Enter)).is_none());
+        assert!(slot_with(&card, CardLabel::Attack).is_some(), "Attack");
+        assert_eq!(fixed_shown(&card), (true, false), "Stop and no Hold");
+        Ok(())
+    }
+
+    /// C-1 of plan `2026-12-08-liberator-defender-viking-landing`: a unit whose mode lands shows
+    /// its enter entry in the air ("Assault Mode", sent at once with no aim); landed, the leave
+    /// entry ("Fighter Mode") with Attack, Stop and Hold Position (Move and Patrol are the
+    /// card's implicit orders).
+    #[test]
+    fn a_landing_mode_shows_assault_in_the_air_and_fighter_on_the_ground() -> TestResult {
+        let mut world = flat_world()?;
+        let viking = unit_where(&mut world, |a| a.modes.iter().any(|m| m.landing.is_some()))?;
+        let model = model_of(&world, &[]);
+        let command = command_of(&model, &world, viking)?;
+        assert!(command.zone.is_none(), "no aim");
+        let ability = world
+            .catalog
+            .get(world.entities[&viking].unit_type_id)?
+            .abilities[usize::from(command.ability_index)]
+        .clone();
+        let card = card_for(&world, &[viking]);
+        let enter =
+            slot_with(&card, mode_label(command.mode, ModeDirection::Enter)).ok_or("enter")?;
+        assert_eq!(
+            enter.action,
+            CardAction::SwitchMode {
+                mode: command.mode,
+                direction: ModeDirection::Enter
+            }
+        );
+        assert!(slot_with(&card, mode_label(command.mode, ModeDirection::Leave)).is_none());
+        assert!(slot_with(&card, CardLabel::Attack).is_some(), "air Attack");
+        assert!(card
+            .text
+            .iter()
+            .any(|text| text.caption.ends_with(ability.name.as_str())));
+        switch(&mut world, viking);
+        assert!(world.entities[&viking].active_mode.is_some(), "landed");
+        let card = card_for(&world, &[viking]);
+        let leave =
+            slot_with(&card, mode_label(command.mode, ModeDirection::Leave)).ok_or("leave")?;
+        assert_eq!(
+            leave.action,
+            CardAction::SwitchMode {
+                mode: command.mode,
+                direction: ModeDirection::Leave
+            }
+        );
+        assert!(slot_with(&card, mode_label(command.mode, ModeDirection::Enter)).is_none());
+        assert!(
+            slot_with(&card, CardLabel::Attack).is_some(),
+            "landed Attack"
+        );
+        assert_eq!(fixed_shown(&card), (true, true), "Stop and Hold Position");
+        let leave_name = ability.leave_name.ok_or("a leave name")?;
+        assert!(card
+            .text
+            .iter()
+            .any(|text| text.caption.ends_with(leave_name.as_str())));
+        Ok(())
+    }
+
     #[test]
     fn a_sieged_tank_shows_stop_and_no_hold() -> TestResult {
         let mut world = flat_world()?;
@@ -2578,7 +2692,7 @@ mod tests {
     fn a_sieging_tank_answers_for_the_stance_it_settles_in() -> TestResult {
         let mut world = flat_world()?;
         let tank = anchoring_unit(&mut world, false)?;
-        assert!(world.execute_ability(tank, 0, None, None));
+        assert!(world.switch_mode(tank, 0, sim_types::ModeDirection::Enter, None));
         assert!(world.entities[&tank].channeling_remaining_ticks > 0);
         assert_eq!(fixed_shown(&card_for(&world, &[tank])), (true, false));
         Ok(())
@@ -2589,7 +2703,7 @@ mod tests {
         let mut world = flat_world()?;
         let tank = anchoring_unit(&mut world, false)?;
         switch(&mut world, tank);
-        assert!(world.execute_ability(tank, 0, None, None));
+        assert!(world.switch_mode(tank, 0, sim_types::ModeDirection::Leave, None));
         assert!(
             world.entities[&tank].is_immobile,
             "anchored while it leaves"
@@ -2666,7 +2780,7 @@ mod tests {
             shows_attack(&card_for(&world, &[lurker])),
             "unburrowed: Attack without a weapon"
         );
-        assert!(world.execute_ability(lurker, 0, None, None));
+        assert!(world.switch_mode(lurker, 0, sim_types::ModeDirection::Enter, None));
         assert!(
             shows_attack(&card_for(&world, &[lurker])),
             "burrowing: armed in the stance it settles in"
@@ -2681,7 +2795,7 @@ mod tests {
         }
         assert!(world.entities[&lurker].active_mode.is_some());
         assert!(shows_attack(&card_for(&world, &[lurker])), "burrowed");
-        assert!(world.execute_ability(lurker, 0, None, None));
+        assert!(world.switch_mode(lurker, 0, sim_types::ModeDirection::Leave, None));
         assert!(world.entities[&lurker].channeling_remaining_ticks > 0);
         assert!(
             shows_attack(&card_for(&world, &[lurker])),

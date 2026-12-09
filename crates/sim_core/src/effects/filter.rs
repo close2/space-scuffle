@@ -20,18 +20,13 @@ pub(crate) fn unit_target(entities: &BTreeMap<EntityId, Entity>, id: EntityId) -
         .filter(|entity| entity.is_alive() && !entity.is_hidden())
 }
 
-/// Whether `entity` is in the air plane now (its mode's override, else its archetype's).
+/// Whether `entity` is in the air plane now: its stance's locomotion (`Entity::locomotion`, plan
+/// `2026-12-08-liberator-defender-viking-landing` D-7).
 pub(crate) fn is_air(entity: &Entity, catalog: &UnitCatalog) -> bool {
     let Ok(arch) = catalog.get(entity.unit_type_id) else {
         return false;
     };
-    let mover = entity
-        .active_mode
-        .as_deref()
-        .and_then(|mode| arch.get_mode(mode))
-        .and_then(|mode| mode.mover_type_override)
-        .unwrap_or(arch.mover_type);
-    mover == MoverType::Air
+    entity.locomotion(arch).mover_type == MoverType::Air
 }
 
 /// Whether `entity` is a structure (a dome footprint).

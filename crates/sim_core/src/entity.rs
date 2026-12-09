@@ -825,6 +825,11 @@ pub struct Entity {
     pub channeling_remaining_ticks: u16,
     /// Pending ability queued or being channeled: (`ability_index`, `target_pos`, `target_entity`).
     pub pending_ability: Option<(u8, Option<SimVec2>, Option<EntityId>)>,
+    /// The point of the zone this unit's zoned mode holds, world units (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-3: 5.0.14's Defender Mode circle): set
+    /// when the entering channel of a mode with a `ModeZoneSpec` starts and cleared when the zone
+    /// ends. `None` for every unit not in, or entering, a zoned mode. Hashed.
+    pub mode_zone: Option<SimVec2>,
     /// Independent ability cooldown timers for up to 4 ability slots.
     pub ability_cooldowns: [u16; 4],
     /// Uses so far of each of the first 4 ability slots whose ability has a charge limit
@@ -1023,7 +1028,7 @@ impl Entity {
         archetype: &UnitArchetype,
     ) -> Self {
         let is_immobile_archetype = matches!(archetype.shape, ShapeKind::BuildingDome { .. })
-            || archetype.max_speed <= SimScalar::ZERO;
+            || archetype.default_locomotion().max_speed <= SimScalar::ZERO;
 
         Self {
             id,
@@ -1083,6 +1088,7 @@ impl Entity {
             active_mode: None,
             channeling_remaining_ticks: 0,
             pending_ability: None,
+            mode_zone: None,
             ability_cooldowns: start_cooldowns(archetype, None),
             ability_uses: [0; 4],
             is_cloaked: false,
@@ -1096,7 +1102,7 @@ impl Entity {
             attack_reveal_ticks: PerPlayer::default(),
             teleport_count: 0,
             status_modifiers: crate::effects::StatusModifiers::NEUTRAL,
-            hull_turn_budget: archetype.turn_rate.raw(),
+            hull_turn_budget: archetype.default_locomotion().turn_rate.raw(),
             // The spawn stocks the free start members (`SimWorld::prepare_spawn`), which needs
             // the member's archetype (plan `2026-11-28-carrier-interceptors` D-3).
             hangar: archetype
@@ -1301,7 +1307,8 @@ impl Entity {
             Some(
                 UnitOrder::Move { .. }
                 | UnitOrder::AttackMove { .. }
-                | UnitOrder::CastAbility { .. },
+                | UnitOrder::CastAbility { .. }
+                | UnitOrder::SwitchMode { .. },
             ) => true,
             Some(UnitOrder::Follow { .. }) => self.movement.follow_rest.is_none(),
             Some(_) => self.has_task_order() && self.task.goal.is_some(),
@@ -1738,6 +1745,11 @@ impl Entity {
                             *slot = start;
                         }
                     }
+                    // A stance on another plane plans afresh there (plan
+                    // `2026-12-08-liberator-defender-viking-landing` D-6).
+                    if spec.locomotion.is_some() {
+                        self.forget_layer_memory();
+                    }
                     self.active_mode = Some(mode_name.clone());
                     self.is_immobile = spec.is_immobile;
                     self.unpushable = spec.unpushable;
@@ -1775,8 +1787,25 @@ impl Entity {
         self.pending_ability = Some((ability_index, target_pos, target_entity));
     }
 
+    /// Forgets every per-unit movement memory tied to a movement layer (the route, its funnel
+    /// waypoints and the movement memory), so a unit whose stance changes its plane plans afresh
+    /// on the next tick (plan `2026-12-08-liberator-defender-viking-landing` D-6).
+    fn forget_layer_memory(&mut self) {
+        self.movement.restart();
+        self.current_funnel_waypoints.clear();
+        self.velocity = SimVec2::ZERO;
+    }
+
     /// Returns to the archetype's default stance.
     pub(crate) fn leave_mode(&mut self, arch: &UnitArchetype) {
+        let leaves_locomotion = self
+            .active_mode
+            .as_deref()
+            .and_then(|mode| arch.get_mode(mode))
+            .is_some_and(|mode| mode.locomotion.is_some());
+        if leaves_locomotion {
+            self.forget_layer_memory();
+        }
         let is_immobile_default = arch.is_immobile_by_default();
         self.active_mode = None;
         self.is_immobile = is_immobile_default;
@@ -1899,7 +1928,7 @@ impl Entity {
         target.id != self.id
             && archetype.stance_orders(stance).attack == AttackCommand::Attack
             && archetype
-                .stance_weapon_against(stance, target_archetype.mover_type)
+                .stance_weapon_against(stance, target.locomotion(target_archetype).mover_type)
                 .is_some_and(|weapon| weapon.target_flags.intersects(target_archetype.attributes))
     }
 
@@ -1919,6 +1948,48 @@ impl Entity {
         self.is_sieged
             .then_some(self.siege_weapon.as_deref())
             .flatten()
+    }
+
+    /// The plane and motion of this unit now (plan `2026-12-08-liberator-defender-viking-landing`
+    /// D-7): its active mode's locomotion when that mode authors one, else its archetype's
+    /// default. `arch` must be this unit's. A unit in no mode reads one `Option`; a channel
+    /// changes nothing until its stance applies (Q0069: the `Stats` section swaps the unit type).
+    #[must_use]
+    #[inline]
+    pub fn locomotion<'a>(&self, arch: &'a UnitArchetype) -> &'a sim_types::StanceLocomotion {
+        match self.active_mode.as_deref() {
+            None => arch.default_locomotion(),
+            Some(mode) => arch.locomotion_in(arch.get_mode(mode)),
+        }
+    }
+
+    /// The acquisition scan range of this unit's stance, world units: its active mode's
+    /// `scan_range_override` when it sets one (5.0.14 `MinScanRange` of the landed Viking's
+    /// Gatling, plan `2026-12-08-liberator-defender-viking-landing` D-2), else its archetype's.
+    /// `arch` must be this unit's.
+    #[must_use]
+    #[inline]
+    pub fn scan_range(&self, arch: &UnitArchetype) -> SimScalar {
+        self.active_mode
+            .as_deref()
+            .and_then(|mode| arch.get_mode(mode)?.scan_range_override)
+            .unwrap_or(arch.scan_range)
+    }
+
+    /// The weapons this unit's stance puts in place of its archetype's (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-2): its active replacement ground weapon
+    /// and its active mode's air override. `arch` must be this unit's. A unit in no mode reads
+    /// one `Option`.
+    #[must_use]
+    #[inline]
+    pub fn stance_weapons<'a>(
+        &'a self,
+        arch: &'a UnitArchetype,
+    ) -> crate::catalog::StanceWeapons<'a> {
+        crate::catalog::StanceWeapons {
+            ground: self.active_siege_weapon(),
+            air: arch.air_override(self.active_mode.as_deref()),
+        }
     }
 
     /// Whether the front order keeps this unit anchored in place.
@@ -2010,6 +2081,7 @@ impl Entity {
         self.is_cloaked = false;
         self.channeling_remaining_ticks = 0;
         self.pending_ability = None;
+        self.mode_zone = None;
         self.ability_cooldowns = [0; 4];
         self.ability_uses = [0; 4];
         self.cast_lock_ticks = 0;
@@ -2026,7 +2098,7 @@ impl Entity {
             .capabilities
             .strike_magazine
             .map(StrikeMagazineState::stocked);
-        self.hull_turn_budget = to.turn_rate.raw();
+        self.hull_turn_budget = to.default_locomotion().turn_rate.raw();
         self.current_anim = AnimState::Idle;
         self.generating_creep &= to.capabilities.creep_generation.is_some();
         // A gate holds a ready charge when its morph finishes (plan Amendment 1, D-13).
@@ -2258,6 +2330,7 @@ mod order_walks_tests {
             UnitOrder::Move { .. }
             | UnitOrder::AttackMove { .. }
             | UnitOrder::CastAbility { .. }
+            | UnitOrder::SwitchMode { .. }
             | UnitOrder::Follow { .. } => true,
             UnitOrder::Harvest { .. }
             | UnitOrder::ReturnCargo
@@ -2297,7 +2370,10 @@ mod order_walks_tests {
         let kind = world
             .catalog
             .archetypes()
-            .find(|arch| arch.mover_type == MoverType::Ground && arch.max_speed > SimScalar::ZERO)
+            .find(|arch| {
+                arch.default_locomotion.mover_type == MoverType::Ground
+                    && arch.default_locomotion.max_speed > SimScalar::ZERO
+            })
             .map(|arch| arch.unit_type_id)
             .ok_or("the shipped catalog has a mobile ground unit")?;
         let unit = world.spawn_unit(kind, PlayerId(0), SimVec2::from_i32(8, 8))?;
@@ -2332,6 +2408,11 @@ mod order_walks_tests {
                 ability_index: 0,
                 target_pos: Some(point),
                 target_entity: None,
+            },
+            UnitOrder::SwitchMode {
+                ability_index: 0,
+                direction: sim_types::ModeDirection::Enter,
+                target: None,
             },
             UnitOrder::CancelConstruction,
             UnitOrder::Research { upgrade: 0 },
@@ -2386,7 +2467,10 @@ mod order_walks_tests {
         let kind = world
             .catalog
             .archetypes()
-            .find(|arch| arch.mover_type == MoverType::Ground && arch.max_speed > SimScalar::ZERO)
+            .find(|arch| {
+                arch.default_locomotion.mover_type == MoverType::Ground
+                    && arch.default_locomotion.max_speed > SimScalar::ZERO
+            })
             .map(|arch| arch.unit_type_id)
             .ok_or("the shipped catalog has a mobile ground unit")?;
         let unit = world.spawn_unit(kind, PlayerId(0), SimVec2::from_i32(8, 8))?;
@@ -2478,6 +2562,11 @@ mod weapon_target_tests {
                 target_pos: Some(point),
                 target_entity: None,
             },
+            UnitOrder::SwitchMode {
+                ability_index: 0,
+                direction: sim_types::ModeDirection::Enter,
+                target: None,
+            },
             UnitOrder::CancelConstruction,
             UnitOrder::Research { upgrade: 0 },
             UnitOrder::CancelProduction { job_index: 0 },
@@ -2529,6 +2618,7 @@ mod weapon_target_tests {
                 | UnitOrder::Build { .. }
                 | UnitOrder::Construct { .. }
                 | UnitOrder::CastAbility { .. }
+                | UnitOrder::SwitchMode { .. }
                 | UnitOrder::CancelConstruction
                 | UnitOrder::Research { .. }
                 | UnitOrder::CancelProduction { .. }
@@ -2560,7 +2650,10 @@ mod weapon_target_tests {
         let kind = world
             .catalog
             .archetypes()
-            .find(|arch| arch.mover_type == MoverType::Ground && arch.max_speed > SimScalar::ZERO)
+            .find(|arch| {
+                arch.default_locomotion.mover_type == MoverType::Ground
+                    && arch.default_locomotion.max_speed > SimScalar::ZERO
+            })
             .map(|arch| arch.unit_type_id)
             .ok_or("the shipped catalog has a mobile ground unit")?;
         let unit = world.spawn_unit(kind, PlayerId(0), SimVec2::from_i32(8, 8))?;
@@ -2595,7 +2688,10 @@ mod weapon_target_tests {
         let kind = world
             .catalog
             .archetypes()
-            .find(|arch| arch.mover_type == MoverType::Ground && arch.max_speed > SimScalar::ZERO)
+            .find(|arch| {
+                arch.default_locomotion.mover_type == MoverType::Ground
+                    && arch.default_locomotion.max_speed > SimScalar::ZERO
+            })
             .map(|arch| arch.unit_type_id)
             .ok_or("the shipped catalog has a mobile ground unit")?;
         let unit = world.spawn_unit(kind, PlayerId(0), SimVec2::from_i32(8, 8))?;
@@ -2673,7 +2769,10 @@ mod teleport_tests {
         let kind = world
             .catalog
             .archetypes()
-            .find(|arch| arch.mover_type == MoverType::Ground && arch.max_speed > SimScalar::ZERO)
+            .find(|arch| {
+                arch.default_locomotion.mover_type == MoverType::Ground
+                    && arch.default_locomotion.max_speed > SimScalar::ZERO
+            })
             .map(|arch| arch.unit_type_id)
             .ok_or("the shipped catalog has a mobile ground archetype")?;
         let id = world.spawn_unit(kind, PlayerId(0), SimVec2::from_i32(4, 4))?;
@@ -2758,13 +2857,16 @@ mod can_attack_tests {
         let mut world = bare()?;
         let gunner = find(&world, |arch| {
             !arch.is_immobile_by_default()
-                && arch.mover_type == MoverType::Ground
+                && arch.default_locomotion.mover_type == MoverType::Ground
                 && arch.air_weapon.is_none()
                 && arch.weapon_against(MoverType::Ground, None).is_some()
                 && arch.modes.is_empty()
         })
         .ok_or("a ground-only armed walker")?;
-        let flyer = find(&world, |arch| arch.mover_type == MoverType::Air).ok_or("an air unit")?;
+        let flyer = find(&world, |arch| {
+            arch.default_locomotion.mover_type == MoverType::Air
+        })
+        .ok_or("an air unit")?;
         let at = |x: i32| SimVec2::from_i32(x, 10);
         let unit = world.spawn_unit(gunner.unit_type_id, PlayerId(0), at(8))?;
         let own = world.spawn_unit(gunner.unit_type_id, PlayerId(0), at(10))?;
@@ -2825,7 +2927,8 @@ mod can_attack_tests {
         })
         .ok_or("a unit armed only in its mode")?;
         let ground = find(&world, |arch| {
-            !arch.is_immobile_by_default() && arch.mover_type == MoverType::Ground
+            !arch.is_immobile_by_default()
+                && arch.default_locomotion.mover_type == MoverType::Ground
         })
         .ok_or("a ground walker")?;
         let switch = burrower
@@ -2857,7 +2960,12 @@ mod can_attack_tests {
         assert!(burrower
             .stance_weapon_against(None, MoverType::Ground)
             .is_none());
-        assert!(world.execute_ability(unit, u8::try_from(switch)?, None, None));
+        assert!(world.switch_mode(
+            unit,
+            u8::try_from(switch)?,
+            sim_types::ModeDirection::Enter,
+            None
+        ));
         assert!(
             world.entities[&unit].channeling_remaining_ticks > 0,
             "switching"
@@ -3072,6 +3180,10 @@ mod rebind_tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one assertion per rebound field; tests are exempt from the length rule"
+    )]
     fn rebind_keeps_scales_and_resets_each_field() -> TestResult {
         let catalogs = shipped_catalogs();
         let (mut from, mut to) = pair(&catalogs.units)?;
@@ -3163,7 +3275,10 @@ mod rebind_tests {
         assert_eq!(entity.unpushable, to.is_immobile_by_default());
         assert_eq!(entity.barrier, BarrierState::default());
         assert_eq!(entity.attack_dash_cooldown, 0);
-        assert_eq!(entity.hull_turn_budget, to.turn_rate.raw());
+        assert_eq!(
+            entity.hull_turn_budget,
+            to.default_locomotion.turn_rate.raw()
+        );
         assert_eq!(entity.current_anim, AnimState::Idle);
         assert_eq!(entity.velocity, SimVec2::ZERO);
         assert_eq!(
@@ -3309,5 +3424,57 @@ mod rebind_tests {
             ),
             SimScalar::from_i32(80)
         );
+    }
+}
+
+#[cfg(test)]
+mod locomotion_tests {
+    use super::Entity;
+    use crate::test_support::shipped_catalogs;
+    use sim_types::{EntityId, MoverType, PlayerId, SimScalar, SimVec2, StanceLocomotion};
+
+    /// P-23 of plan `2026-12-08-liberator-defender-viking-landing` (D-7): a unit in no mode
+    /// moves as its archetype's default stance, every shipped archetype checked; a unit in a mode
+    /// that authors a locomotion moves as that mode, and one in a mode that authors none still
+    /// moves as its archetype.
+    #[test]
+    fn a_unit_moves_as_its_stance() -> Result<(), Box<dyn std::error::Error>> {
+        let catalogs = shipped_catalogs();
+        for arch in catalogs.units.archetypes() {
+            let unit = Entity::from_archetype(EntityId(1), PlayerId(0), SimVec2::ZERO, arch);
+            assert_eq!(
+                unit.locomotion(arch),
+                arch.default_locomotion(),
+                "{}",
+                arch.slug
+            );
+        }
+        let mut arch = catalogs
+            .units
+            .archetypes()
+            .find(|arch| !arch.modes.is_empty())
+            .ok_or("a shipped archetype with a mode")?
+            .clone();
+        let walker = StanceLocomotion {
+            mover_type: MoverType::Ground,
+            max_speed: SimScalar::from_num(0.126),
+            ..*arch.default_locomotion()
+        };
+        let mut unit = Entity::from_archetype(EntityId(2), PlayerId(0), SimVec2::ZERO, &arch);
+        unit.active_mode = Some(arch.modes[0].mode_name.clone());
+        assert_eq!(
+            unit.locomotion(&arch),
+            arch.default_locomotion(),
+            "no locomotion of its own"
+        );
+        arch.modes[0].locomotion = Some(walker);
+        assert_eq!(unit.locomotion(&arch), &walker, "the mode's own");
+        unit.active_mode = None;
+        assert_eq!(
+            unit.locomotion(&arch),
+            arch.default_locomotion(),
+            "back in default"
+        );
+        Ok(())
     }
 }

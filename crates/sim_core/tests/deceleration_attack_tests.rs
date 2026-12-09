@@ -86,7 +86,7 @@ fn template(world: &SimWorld) -> Result<UnitArchetype, Box<dyn std::error::Error
     Ok(world
         .catalog
         .archetypes()
-        .find(|arch| arch.weapon.is_some() && arch.max_speed > SimScalar::ZERO)
+        .find(|arch| arch.weapon.is_some() && arch.default_locomotion.max_speed > SimScalar::ZERO)
         .ok_or("a shipped armed unit")?
         .clone())
 }
@@ -107,15 +107,15 @@ fn body(base: &UnitArchetype, id: UnitTypeId, slug: &str) -> UnitArchetype {
     arch.unit_type_id = id;
     arch.slug = slug.to_string();
     arch.collision_radius = SimScalar::from_num(0.5);
-    arch.terrain_radius = SimScalar::from_num(0.5);
+    arch.default_locomotion.terrain_radius = SimScalar::from_num(0.5);
     arch.weapon = None;
     arch.ground_weapon = None;
     arch.air_weapon = None;
     arch.max_hp = SimScalar::from_num(100_000);
-    arch.max_speed = SimScalar::from_num(TOP);
-    arch.acceleration = SimScalar::from_num(TOP);
-    arch.deceleration = SimScalar::from_num(TOP);
-    arch.turn_before_move = false;
+    arch.default_locomotion.max_speed = SimScalar::from_num(TOP);
+    arch.default_locomotion.acceleration = SimScalar::from_num(TOP);
+    arch.default_locomotion.deceleration = SimScalar::from_num(TOP);
+    arch.default_locomotion.turn_before_move = false;
     arch.capabilities.attack_dash = None;
     arch
 }
@@ -135,11 +135,11 @@ impl Arena {
         arch.unit_type_id = ids[0];
         arch.slug = "stopping_chaser".to_string();
         arch.collision_radius = SimScalar::from_num(0.5);
-        arch.terrain_radius = SimScalar::from_num(0.5);
-        arch.max_speed = SimScalar::from_num(TOP);
-        arch.acceleration = SimScalar::from_num(TOP);
-        arch.deceleration = SimScalar::from_num(chaser.deceleration);
-        arch.turn_before_move = false;
+        arch.default_locomotion.terrain_radius = SimScalar::from_num(0.5);
+        arch.default_locomotion.max_speed = SimScalar::from_num(TOP);
+        arch.default_locomotion.acceleration = SimScalar::from_num(TOP);
+        arch.default_locomotion.deceleration = SimScalar::from_num(chaser.deceleration);
+        arch.default_locomotion.turn_before_move = false;
         arch.capabilities.attack_dash = None;
         for weapon in [
             &mut arch.weapon,
@@ -246,7 +246,7 @@ impl Arena {
     fn at_rest(&self) -> Result<bool, Box<dyn std::error::Error>> {
         let chaser = self.world.entities.get(&self.chaser).ok_or("chaser")?;
         let arch = self.world.catalog.get(chaser.unit_type_id)?;
-        Ok(chaser.own_velocity.length() <= arch.deceleration)
+        Ok(chaser.own_velocity.length() <= arch.default_locomotion.deceleration)
     }
 
     /// Whether the chaser's weapon is in a swing (wind-up or backswing).

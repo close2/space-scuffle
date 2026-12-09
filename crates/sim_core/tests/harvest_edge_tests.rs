@@ -109,7 +109,10 @@ fn within(shape: &PlacedFootprint, at: SimVec2, radius: SimScalar) -> bool {
 /// The worker's collision and terrain radii.
 fn radii(world: &SimWorld, worker: UnitTypeId) -> Result<(SimScalar, SimScalar), Box<dyn Error>> {
     let arch = world.catalog.get(worker)?;
-    Ok((arch.collision_radius, arch.terrain_radius))
+    Ok((
+        arch.collision_radius,
+        arch.default_locomotion.terrain_radius,
+    ))
 }
 
 /// Steps until `done`, at most `limit` ticks; returns whether it happened.

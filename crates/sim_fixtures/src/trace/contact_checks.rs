@@ -864,9 +864,9 @@ fn returns_with_reason(
         let candidate = world.entities.get(&id)?;
         let candidate_arch = world.catalog.get(candidate.unit_type_id).ok()?;
         Some((
-            world.threatens(candidate_arch, candidate, arch),
+            world.threatens(candidate_arch, candidate, (arch, entity)),
             candidate_arch.attack_target_priority,
-            arch.primary_weapon_reaches(candidate_arch.mover_type),
+            arch.primary_weapon_reaches(candidate.locomotion(candidate_arch).mover_type),
         ))
     };
     if rank(to) > rank(from) {
@@ -917,13 +917,13 @@ fn seen(
         at: point(entity.position),
         radius: to_f64(arch.collision_radius),
         class,
-        layer: MovementLayer::from_mover(arch.mover_type),
+        layer: MovementLayer::from_mover(entity.locomotion(arch).mover_type),
         body: !entity.passes_through_units() && !arch.is_immobile_by_default(),
         engaged: standing.engaged,
         proposed_none: standing.proposed_none,
         holding: standing.holding,
         held: standing.held,
-        speed: to_f64(arch.max_speed),
+        speed: to_f64(entity.locomotion(arch).max_speed),
         target,
         cooldown: entity.weapon_cooldown_remaining,
         heading: entity.heading,
@@ -957,7 +957,7 @@ fn is_blocked(world: &SimWorld, entity: &Entity, arch: &UnitArchetype) -> bool {
         enemy_in_band,
         to_target: Some((to_f64(offset.x), to_f64(offset.y))),
         step: (to_f64(entity.velocity.x), to_f64(entity.velocity.y)),
-        max_speed: to_f64(arch.max_speed),
+        max_speed: to_f64(entity.locomotion(arch).max_speed),
     }) == Activity::Blocked
 }
 
@@ -974,7 +974,10 @@ fn leash_of(world: &SimWorld, entity: &Entity, before: &Seen) -> (Point, f64) {
 fn band_against(world: &SimWorld, entity: &Entity, enemy: &Entity) -> Option<f64> {
     let arch = world.catalog.get(entity.unit_type_id).ok()?;
     let enemy_arch = world.catalog.get(enemy.unit_type_id).ok()?;
-    let weapon = arch.weapon_against(enemy_arch.mover_type, entity.active_siege_weapon())?;
+    let weapon = arch.weapon_against(
+        enemy.locomotion(enemy_arch).mover_type,
+        entity.active_siege_weapon(),
+    )?;
     Some(to_f64(
         weapon.max_range + arch.collision_radius + enemy_arch.collision_radius,
     ))

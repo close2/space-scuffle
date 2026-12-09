@@ -421,7 +421,7 @@ fn order_modes(staging: &Staging, session: &mut BattleSession) {
                 VIEWER,
                 &[id],
                 &unit.mode_name,
-                ModeDirection::Enter,
+                (ModeDirection::Enter, None),
                 false,
             )
             .expect("the client admits the mode switch for a fresh unit of the viewer");

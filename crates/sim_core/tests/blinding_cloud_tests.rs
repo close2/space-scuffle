@@ -207,7 +207,10 @@ fn siege_index(world: &SimWorld, id: EntityId) -> u8 {
 /// Sieges `id` and steps until the mode has settled.
 fn siege(world: &mut SimWorld, id: EntityId) {
     let index = siege_index(world, id);
-    assert!(world.execute_ability(id, index, None, None), "mode switch");
+    assert!(
+        world.switch_mode(id, index, sim_types::ModeDirection::Enter, None),
+        "mode switch"
+    );
     let settled = (0..120).any(|_| {
         step(world);
         let entity = &world.entities[&id];

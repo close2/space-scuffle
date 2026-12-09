@@ -31,7 +31,7 @@ use sim_types::{
 };
 
 use crate::battle_pipeline::commands::{
-    cast_of_ability, is_armed, mode_of_ability, CastKey, CastTarget,
+    cast_of_ability, is_armed, mode_of_ability, CastKey, CastTarget, ZoneKey,
 };
 
 /// What one catalog identity is called and can do.
@@ -157,6 +157,9 @@ pub struct ModeCommand {
     pub mode_index: u8,
     /// Catalog ID of the upgrade that unlocks the ability, if one must be researched.
     pub unlock: Option<u32>,
+    /// The switch's key when the mode has a zone, entered on a point (plan
+    /// `2026-12-08-liberator-defender-viking-landing` C-2); `None` for every other mode.
+    pub zone: Option<ZoneKey>,
 }
 
 /// A targeted cast of the catalog, interned in catalog order (by archetype, then by ability).
@@ -552,11 +555,18 @@ fn mode_commands(
         if commands.iter().any(|command| command.mode == ModeId(id)) {
             continue;
         }
+        let zoned = archetype
+            .get_mode(mode_name)
+            .is_some_and(|mode| mode.zone.is_some());
         commands.push(ModeCommand {
             mode: ModeId(id),
             ability_index,
             mode_index,
             unlock: unlock_of(archetype, &ability.name, upgrades),
+            zone: zoned.then_some(ZoneKey {
+                holder: archetype.unit_type_id,
+                ability_index,
+            }),
         });
     }
     commands.sort_unstable_by_key(|command| command.mode);

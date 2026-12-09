@@ -242,9 +242,9 @@ mod tests {
             .catalog
             .archetypes()
             .filter(|arch| {
-                arch.mover_type == MoverType::Air
+                arch.default_locomotion.mover_type == MoverType::Air
                     && arch.weapon.is_some()
-                    && arch.max_speed > SimScalar::ZERO
+                    && arch.default_locomotion.max_speed > SimScalar::ZERO
             })
             .map(|arch| arch.unit_type_id)
             .collect();
