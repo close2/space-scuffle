@@ -237,10 +237,24 @@ fn lands_where_it_stands() -> TestResult {
 }
 
 /// P-25: over a ground body the site is the first free point of the rings within 3.75; the unit
-/// glides to it only during channel ticks 10 to 31 and reaches it exactly.
+/// glides to it only during channel ticks 10 to 31 and reaches it exactly. Rotations agree (P-32).
 #[test]
 fn glides_to_the_nearest_site() -> TestResult {
+    let checksums = [0, 1, 7]
+        .into_iter()
+        .map(glide_beside_a_blocker)
+        .collect::<Result<Vec<_>, _>>()?;
+    assert!(
+        checksums.windows(2).all(|pair| pair[0] == pair[1]),
+        "rotations agree"
+    );
+    Ok(())
+}
+
+/// P-25's world under movement order rotation `rotation`; its checksum once landed.
+fn glide_beside_a_blocker(rotation: u32) -> Result<u64, Box<dyn Error>> {
     let (mut world, kind) = grant_landing(map(false)?, 25)?;
+    world.set_movement_order_rotation(rotation);
     let blocker = world.spawn_unit(walker_kind(&world)?, ME, at(20.0, 20.0))?;
     hold(&mut world, blocker)?;
     let unit = world.spawn_unit(kind, ME, at(20.0, 20.0))?;
@@ -271,7 +285,7 @@ fn glides_to_the_nearest_site() -> TestResult {
     }
     assert_eq!(world.entities[&unit].active_mode.as_deref(), Some(MODE));
     assert_eq!(plane(&world, unit)?, MoverType::Ground);
-    Ok(())
+    Ok(world.compute_checksum())
 }
 
 /// P-25: over ground with no free point within 3.75 the switch is refused, with a typed reason
@@ -435,10 +449,24 @@ fn the_landed_stance_is_ground_everywhere() -> TestResult {
 }
 
 /// P-29: lift-off keeps the position; after 42 updates the unit is air with its own weapon; a
-/// second queued Assault Mode is refused when it reaches the front.
+/// second queued Assault Mode is refused when it reaches the front. Rotations agree (P-32).
 #[test]
 fn lifts_where_it_stands() -> TestResult {
+    let checksums = [0, 1, 7]
+        .into_iter()
+        .map(land_and_lift)
+        .collect::<Result<Vec<_>, _>>()?;
+    assert!(
+        checksums.windows(2).all(|pair| pair[0] == pair[1]),
+        "rotations agree"
+    );
+    Ok(())
+}
+
+/// P-29's world under movement order rotation `rotation`; its checksum once lifted.
+fn land_and_lift(rotation: u32) -> Result<u64, Box<dyn Error>> {
     let (mut world, kind) = grant_landing(map(false)?, 29)?;
+    world.set_movement_order_rotation(rotation);
     let unit = world.spawn_unit(kind, ME, at(20.0, 20.0))?;
     step(
         &mut world,
@@ -474,7 +502,7 @@ fn lifts_where_it_stands() -> TestResult {
         entity.stance_weapons(arch).air.is_none(),
         "its own air weapon is back"
     );
-    Ok(())
+    Ok(world.compute_checksum())
 }
 
 /// The shipped unit whose mode lands, with that mode's name and its ability's index.
