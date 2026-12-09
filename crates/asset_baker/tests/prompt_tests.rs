@@ -464,6 +464,10 @@ fn actions_every_unit_prompt_matches_the_golden_list() {
     // 2026-11-30-unit-matte-v2-and-glass-landing, WP-M0), which changes every prompt.
     // Re-taken on 2026-12-03 for style generation g2 (plan 2026-12-03-swarm-media A1.3): every
     // line moves; composed on g1, the prompts still give the previous list exactly.
+    // Extended on 2026-12-08 by the Overlord analogue's transport form and its cocoon (plan
+    // 2026-12-07-transport-unload-cadence A1.7): four new lines, every other line unchanged. The
+    // rows author no `veo_prompts` and no clip is planned or paid (Swarm media stays on hold, Q0174
+    // (b)); these are the prompts the style would compose for them.
     let golden = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unit_prompts_golden.txt"),
     )

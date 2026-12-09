@@ -1635,7 +1635,7 @@ fn b87_advanced_ballistics_leaves_the_anti_air_range() -> TestResult {
 
 /// Unit attributes as `AttributeFlags` bits (`CUnit` `Attributes`, every layer; the citation is the
 /// unit's element). Attributes the catalog does not model (Robotic, Hover, Summoned) are not listed.
-const SC2_UNIT_ATTRIBUTES: [(&str, [f32; 1], &str); 49] = [
+const SC2_UNIT_ATTRIBUTES: [(&str, [f32; 1], &str); 51] = [
     (
         "SCV",
         [13.0],
@@ -1794,6 +1794,16 @@ const SC2_UNIT_ATTRIBUTES: [(&str, [f32; 1], &str); 49] = [
         "Brood Lord Cocoon",
         [36.0],
         "Biological+Massive, liberty UnitData:7994; libertymulti UnitData:669",
+    ),
+    (
+        "Overlord Transport",
+        [6.0],
+        "Armored+Biological, liberty UnitData:918-919",
+    ),
+    (
+        "Transport Overlord Cocoon",
+        [4.0],
+        "Biological, liberty UnitData:1704",
     ),
     (
         "Larva",
@@ -2257,7 +2267,7 @@ fn b47_bonus_damage_per_level_follows_starcraft() -> TestResult {
 /// Unit life, shields and life armour (`CUnit` `LifeMax`, `ShieldsMax`, `LifeArmor`). The
 /// saucer without one analogue is class E (evidence §10.1); the Carrier takes the Carrier's
 /// (Q0129 (a); plan `2026-11-28-carrier-interceptors` D-1, B-228).
-const SC2_UNIT_VITALS: [(&str, [f32; 3], &str); 49] = [
+const SC2_UNIT_VITALS: [(&str, [f32; 3], &str); 51] = [
     ("SCV", [45.0, 0.0, 0.0], "liberty UnitData:4729; default 0"),
     (
         "Thor",
@@ -2481,6 +2491,16 @@ const SC2_UNIT_VITALS: [(&str, [f32; 3], &str); 49] = [
         [200.0, 0.0, 2.0],
         "liberty UnitData:7962, :7998",
     ),
+    (
+        "Overlord Transport",
+        [200.0, 0.0, 0.0],
+        "liberty UnitData:921; default 0",
+    ),
+    (
+        "Transport Overlord Cocoon",
+        [200.0, 0.0, 2.0],
+        "liberty UnitData:1706-1707",
+    ),
     ("Larva", [25.0, 0.0, 10.0], "liberty UnitData:6935-6936"),
     ("Egg", [200.0, 0.0, 10.0], "liberty UnitData:6998-6999"),
 ];
@@ -2497,7 +2517,7 @@ fn b47_unit_vitals_follow_starcraft() -> TestResult {
 }
 
 /// Unit sight (`CUnit` `Sight`).
-const SC2_UNIT_SIGHT: [(&str, [f32; 1], &str); 49] = [
+const SC2_UNIT_SIGHT: [(&str, [f32; 1], &str); 51] = [
     ("SCV", [8.0], "liberty UnitData:4759"),
     ("Marine", [9.0], "liberty UnitData:4850"),
     ("Roach", [9.0], "liberty UnitData:7210"),
@@ -2545,6 +2565,8 @@ const SC2_UNIT_SIGHT: [(&str, [f32; 1], &str); 49] = [
     ("Baneling Cocoon", [5.0], "liberty UnitData:7334"),
     ("Lurker Egg", [5.0], "liberty UnitData:839"),
     ("Brood Lord Cocoon", [5.0], "liberty UnitData:7983"),
+    ("Overlord Transport", [11.0], "liberty UnitData:930"),
+    ("Transport Overlord Cocoon", [5.0], "liberty UnitData:1714"),
     ("Larva", [5.0], "liberty UnitData:6959"),
     ("Egg", [5.0], "liberty UnitData:7016"),
 ];
@@ -2652,7 +2674,7 @@ fn b47_unit_weapon_ranges_follow_starcraft() -> TestResult {
 }
 
 /// Unit collision radius (`CUnit` `Radius`; `core` UnitData:41 is the class default 0.5).
-const SC2_UNIT_RADIUS: [(&str, [f32; 1], &str); 49] = [
+const SC2_UNIT_RADIUS: [(&str, [f32; 1], &str); 51] = [
     ("SCV", [0.375], "liberty UnitData:4743"),
     ("Marine", [0.375], "liberty UnitData:4837"),
     ("Roach", [0.5], "class default, core UnitData:41"),
@@ -2704,6 +2726,12 @@ const SC2_UNIT_RADIUS: [(&str, [f32; 1], &str); 49] = [
     ("Baneling Cocoon", [0.375], "liberty UnitData:7327"),
     ("Lurker Egg", [0.5], "unset: core CUnit default Radius 0.5"),
     ("Brood Lord Cocoon", [0.625], "liberty UnitData:7973"),
+    ("Overlord Transport", [1.0], "liberty UnitData:960"),
+    (
+        "Transport Overlord Cocoon",
+        [0.625],
+        "liberty UnitData:1734",
+    ),
     ("Larva", [0.125], "liberty UnitData:6946"),
     ("Egg", [0.125], "voidmulti UnitData:528"),
 ];
@@ -3734,7 +3762,7 @@ fn the_a_command_is_derived_for_every_archetype_but_the_lurker_analogue() {
 
 /// Unit `Acceleration` (`CUnit`, Normal units per second squared) at 5.0.14, plan
 /// `2026-11-05-sc2-deviation-fixes` WP12 (B-39). `1000` is instant.
-const SC2_ACCELERATION: [(&str, f32, &str); 50] = [
+const SC2_ACCELERATION: [(&str, f32, &str); 52] = [
     ("SCV", 2.5, "liberty UnitData:4732"),
     ("Marine", 1000.0, "liberty UnitData:4822"),
     ("Roach", 1000.0, "liberty UnitData:7188"),
@@ -3807,6 +3835,12 @@ const SC2_ACCELERATION: [(&str, f32, &str); 50] = [
         1000.0,
         "unset (liberty UnitData:7958-8003): instant",
     ),
+    ("Overlord Transport", 1.0625, "liberty UnitData:926"),
+    (
+        "Transport Overlord Cocoon",
+        1000.0,
+        "unset (liberty UnitData:1695-1742): instant",
+    ),
     (
         "Larva",
         1000.0,
@@ -3864,9 +3898,10 @@ fn b39_acceleration_follows_starcraft() -> TestResult {
 /// The analogues whose data sets `Deceleration` (Normal units per second squared). Every other
 /// analogue's is unset, which the engine reads as its `Acceleration` (owner answer to Q0067): its
 /// catalog value copies the converted `acceleration`.
-const SC2_DECELERATION: [(&str, f32, &str); 2] = [
+const SC2_DECELERATION: [(&str, f32, &str); 3] = [
     ("High Templar", 1000.0, "liberty UnitData:3259"),
     ("Overlord", 1.625, "voidmulti UnitData:1199"),
+    ("Overlord Transport", 1.625, "voidmulti UnitData:2770"),
 ];
 
 #[test]
@@ -6727,7 +6762,7 @@ fn autocasts_follow_starcraft() {
 }
 
 /// A `StarCraft` II 5.0.14 transport that has a modelled analogue (plan
-/// `2026-12-07-transport-unload-cadence` §2.1, §2.3).
+/// `2026-12-07-transport-unload-cadence` §2.1, §2.3, Amendment 1 A1.2).
 struct Sc2Transport {
     /// The analogue's name.
     analogue: &'static str,
@@ -6735,40 +6770,84 @@ struct Sc2Transport {
     counts: (u32, u32, u32),
     /// Load `Range` and `MaxUnloadRange`, world units.
     ranges: (f64, f64),
-    /// `UnloadPeriod` in ticks (1 Normal s × 25 / 1.4 = 17.857, rounded half up).
+    /// `UnloadPeriod` in ticks (1 Normal s × 25 / 1.4 = 17.857, rounded half up; 0 unset).
     period: u16,
+    /// `CargoDeath`, `AllowSmartCmd`, the targeted unload button.
+    flags: (bool, bool, bool),
+    /// `SearchRadius` of Load All, world units, if the transport has Load All.
+    load_all_radius: Option<f64>,
+    /// The analogues of the only unit types that may board; empty means any.
+    passengers: &'static [&'static str],
     /// Where the values are.
     source: &'static str,
 }
 
 /// The shipped transports' 5.0.14 values.
-const SC2_TRANSPORTS: [Sc2Transport; 2] = [
+const SC2_TRANSPORTS: [Sc2Transport; 5] = [
     Sc2Transport {
         analogue: "Medivac",
         counts: (8, 8, 8),
         ranges: (1.0, 3.0),
         period: 18,
+        flags: (true, true, true),
+        load_all_radius: None,
+        passengers: &[],
         source: "MedivacTransport: liberty AbilData:1361-1364; Range core :1200; \
-                 MaxUnloadRange core :1201",
+                 MaxUnloadRange core :1201; CargoDeath, AllowSmartCmd core :1192-1212 and S8",
     },
     Sc2Transport {
         analogue: "Warp Prism",
         counts: (8, 8, 8),
         ranges: (5.0, 3.0),
         period: 18,
+        flags: (true, true, true),
+        load_all_radius: None,
+        passengers: &[],
         source: "WarpPrismTransport: liberty AbilData:1972-1975; Range voidmulti :1166 (B-308); \
                  MaxUnloadRange core :1201",
     },
+    Sc2Transport {
+        analogue: "Command Center",
+        counts: (5, 5, 1),
+        ranges: (1.0, 3.0),
+        period: 0,
+        flags: (false, false, false),
+        load_all_radius: Some(8.0),
+        passengers: &["SCV"],
+        source: "CommandCenterTransport: liberty AbilData:1478-1505; CValidatorUnitType SCV \
+                 liberty ValidatorData:1267-1272; Range, MaxUnloadRange core :1200-1201",
+    },
+    Sc2Transport {
+        analogue: "Planetary Fortress",
+        counts: (5, 5, 1),
+        ranges: (1.0, 3.0),
+        period: 0,
+        flags: (false, false, false),
+        load_all_radius: Some(8.0),
+        passengers: &["SCV"],
+        source: "CommandCenterTransport on the Planetary Fortress: liberty UnitData:10701, \
+                 AbilData:1478-1505",
+    },
+    Sc2Transport {
+        analogue: "Overlord Transport",
+        counts: (8, 8, 8),
+        ranges: (1.0, 3.0),
+        period: 18,
+        flags: (true, true, true),
+        load_all_radius: None,
+        passengers: &[],
+        source: "OverlordTransport: liberty AbilData:2922-2943, voidmulti :822-826",
+    },
 ];
 
-/// P-14 (plan `2026-12-07-transport-unload-cadence` §7): the Medivac and Warp Prism analogues'
-/// transport specs equal 5.0.14's, and no other row has one.
+/// P-14 (plan `2026-12-07-transport-unload-cadence` §7) and Amendment 1 P-A18: the shipped
+/// transports' specs equal 5.0.14's, and no other row has one.
 #[test]
 fn transports_follow_starcraft() {
     let catalogs = sim_fixtures::shipped_catalogs();
     let mut seen = Vec::new();
     for archetype in catalogs.units.archetypes() {
-        let Some(spec) = archetype.capabilities.transport else {
+        let Some(spec) = archetype.capabilities.transport.as_ref() else {
             continue;
         };
         let name = analogue(archetype);
@@ -6784,13 +6863,27 @@ fn transports_follow_starcraft() {
         assert_eq!(
             (
                 (spec.cargo_space, spec.max_cargo_count, spec.max_cargo_size),
-                spec.unload_period_ticks
+                spec.unload_period_ticks,
+                (spec.cargo_death, spec.smart_load, spec.targeted_unload),
             ),
-            (row.counts, row.period),
+            (row.counts, row.period, row.flags),
             "{}: as {}",
             archetype.slug,
             row.source
         );
+        assert_eq!(
+            spec.load_all_radius.map(|radius| f64::from(f(radius))),
+            row.load_all_radius,
+            "{}: Load All radius, as {}",
+            archetype.slug,
+            row.source
+        );
+        let passengers: Vec<&str> = spec
+            .passenger_types
+            .iter()
+            .map(|&kind| catalogs.units.get(kind).map_or_default(analogue))
+            .collect();
+        assert_eq!(passengers, row.passengers, "{}: passengers", archetype.slug);
         for (value, expected, field) in [
             (spec.load_range, row.ranges.0, "load_range"),
             (spec.max_unload_range, row.ranges.1, "max_unload_range"),
@@ -6811,4 +6904,43 @@ fn transports_follow_starcraft() {
         .collect();
     expected.sort();
     assert_eq!(seen, expected, "every row's analogue carries its transport");
+}
+
+/// Amendment 1 P-A18 (S16): Neosteel Armor's analogue adds five slots and five places to the
+/// Command Center and Planetary Fortress analogues' transports, and to nothing else.
+#[test]
+fn neosteel_armor_adds_command_center_slots() {
+    let catalogs = sim_fixtures::shipped_catalogs();
+    let mut targets = Vec::new();
+    for upgrade in catalogs.upgrades.upgrades() {
+        for effect in &upgrade.effects {
+            if let UpgradeEffect::ModifyTransport {
+                target_slug,
+                cargo_space_delta,
+                max_cargo_count_delta,
+            } = effect
+            {
+                let target = catalogs
+                    .units
+                    .get_by_slug(target_slug)
+                    .map_or_default(analogue);
+                targets.push((
+                    upgrade.display_name.clone(),
+                    target.to_owned(),
+                    *cargo_space_delta,
+                    *max_cargo_count_delta,
+                ));
+            }
+        }
+    }
+    targets.sort();
+    let neosteel = "Neosteel Armor".to_owned();
+    assert_eq!(
+        targets,
+        [
+            (neosteel.clone(), "Command Center".to_owned(), 5, 5),
+            (neosteel, "Planetary Fortress".to_owned(), 5, 5),
+        ],
+        "voidmulti UpgradeData:254-271"
+    );
 }

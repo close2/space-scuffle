@@ -68,7 +68,12 @@ const POCKET_TOLERANCE: f64 = 0.1;
 /// Re-pinned for checksum schema 80 (plan `2026-12-07-transport-unload-cadence` §6, 79 -> 80):
 /// each entity's unload countdown and the schema number are hashed; behaviour unchanged (the
 /// trace-identity probe at schema 79 reproduces the previous value).
-const SOLVER_CHECKSUM: u64 = 8_711_203_268_880_673_167;
+/// Re-pinned for checksum schema 81 (plan `2026-12-07-transport-unload-cadence` Amendment 1,
+/// A1.9, 80 -> 81): each entity's boarding place and unload here, the world's next boarding
+/// place and the schema number are hashed; behaviour unchanged (the trace-identity probe at
+/// schema 80, the amendment's whole simulation with that state unencoded, reproduces the
+/// previous value).
+const SOLVER_CHECKSUM: u64 = 17_057_644_572_987_409_707;
 
 /// The attacker of the scene: radius 0.375, speed 0.1875, range 0.75, push priority 10.
 const ATTACKER: ScratchArchetype = ScratchArchetype {

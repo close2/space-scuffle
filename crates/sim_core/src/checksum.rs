@@ -247,7 +247,12 @@ use std::collections::BTreeMap;
 /// Schema 80 adds each entity's unload countdown, `Entity::unload_cooldown` (a `u16`), after
 /// `attack_dash_cooldown`; and the `UnitOrder` tag 29, `UnloadAt`, with its target point (plan
 /// `2026-12-07-transport-unload-cadence` §6).
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 80;
+/// Schema 81 adds each entity's place in the boarding order, `Entity::boarding_seq` (a `u64`),
+/// and its unload here, `Entity::unload_here` (an option tag, then the idle ticks, a `u16`),
+/// after `unload_cooldown`; the world's next boarding place, `SimWorld::next_boarding_seq` (a
+/// `u64`), after `next_projectile_id` in the clock section; and the `UnitOrder` tag 30,
+/// `LoadAll`, with no payload (plan `2026-12-07-transport-unload-cadence` Amendment 1, A1.9).
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 81;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.
@@ -327,6 +332,7 @@ pub fn compute_simulation_checksum(world: &SimWorld) -> u64 {
     world.rng.get_word_pos().encode(&mut encoder);
     world.next_entity_id.encode(&mut encoder);
     world.next_projectile_id.encode(&mut encoder);
+    world.next_boarding_seq.encode(&mut encoder);
     world.vision_aware_pathfinding.encode(&mut encoder);
 
     "entities".encode(&mut encoder);

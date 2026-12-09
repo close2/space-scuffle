@@ -930,11 +930,26 @@ fn capable(
         UnitOrder::UnloadAll | UnitOrder::UnloadAt { .. } => {
             archetype.capabilities.transport.is_some()
         }
+        // Load All goes to every selected carrier with a Load All radius (plan
+        // `2026-12-07-transport-unload-cadence` Amendment 1, D-A6).
+        UnitOrder::LoadAll => archetype
+            .capabilities
+            .transport
+            .as_ref()
+            .is_some_and(|spec| spec.load_all_radius.is_some()),
         // A transport's pickup of a unit (5.0.14 `CAbilTransport` `AllowSmartCmd 1`; plan
         // `2026-12-03-movement-work-on-solver` WP-T1): a mobile carrier other than the unit;
         // whether the unit boards and fits is the simulation's typed answer.
+        // A carrier without a smart load (`AllowSmartCmd 0`) takes no pickup (Amendment 1,
+        // D-A5).
         UnitOrder::LoadUnit { passenger } => {
-            mobile && entity.id != *passenger && archetype.capabilities.transport.is_some()
+            mobile
+                && entity.id != *passenger
+                && archetype
+                    .capabilities
+                    .transport
+                    .as_ref()
+                    .is_some_and(|spec| spec.smart_load)
         }
         // The hangar commands go to every selected hangar unit (plan
         // `2026-12-01-death-spawns-and-hangar-commands` D-6); whether its hangar has room, a
@@ -1093,6 +1108,7 @@ pub(crate) fn order_subject<'w>(
         | UnitOrder::Load { .. }
         | UnitOrder::UnloadAll
         | UnitOrder::UnloadAt { .. }
+        | UnitOrder::LoadAll
         | UnitOrder::SetRally { .. }
         | UnitOrder::Follow { .. }
         | UnitOrder::HangarBuild
