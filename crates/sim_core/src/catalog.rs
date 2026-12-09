@@ -1656,6 +1656,12 @@ enum AttributeFlagsDef {
 }
 
 impl AttributeFlagsDef {
+    /// No attribute: the default of an omitted mask (plan `2026-12-07-autocast-toggle`
+    /// Amendment 1, D-A1, `acquire_excludes`).
+    pub(super) const fn none() -> Self {
+        Self::Bits { bits: 0 }
+    }
+
     /// The authored bits as written, before any unknown bit is dropped, so validation can refuse
     /// a bit no attribute has.
     pub(super) const fn bits(&self) -> u16 {
@@ -2157,6 +2163,11 @@ struct WeaponSpecDef {
     name: String,
     visual_kind: WeaponVisualKind,
     target_flags: AttributeFlagsDef,
+    /// Attributes the weapon strikes when ordered but never acquires by itself (5.0.14
+    /// `AcquireFilters` exclusions beyond `TargetFilters`); omitted, none. A subset of
+    /// `target_flags`, validated (plan `2026-12-07-autocast-toggle` A1, D-A1).
+    #[serde(default = "AttributeFlagsDef::none")]
+    pub(crate) acquire_excludes: AttributeFlagsDef,
     min_range: f32,
     max_range: f32,
     /// Engaged arc, a half angle in degrees: `Arc` ÷ 2 + `ArcSlop` of the `StarCraft` II weapon;
@@ -2827,6 +2838,7 @@ impl UnitArchetypeDef {
             name: w.name,
             visual_kind: w.visual_kind,
             target_flags: w.target_flags.into_flags(),
+            acquire_excludes: w.acquire_excludes.into_flags(),
             min_range: SimScalar::from_f32_lossy(w.min_range),
             max_range: SimScalar::from_f32_lossy(w.max_range),
             firing_arc: Self::firing_half_angle(w.firing_arc_deg),

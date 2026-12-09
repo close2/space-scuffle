@@ -378,8 +378,10 @@ impl SimWorld {
 
     /// Whether `viewer` has the research the ability behind an autocast `source` of `arch`
     /// needs (plan `2026-12-07-autocast-toggle` D-7, D-8): the attack dash's unlock (5.0.14
-    /// Charge's `UseCharge`), or every upgrade the named morph requires (`UseWarpGate`). The
-    /// switch itself is never locked; the card locks its entry by this.
+    /// Charge's `UseCharge`), or every upgrade the named morph requires (`UseWarpGate`); the
+    /// lifted acquisition exclusions need none (5.0.14 `VolatileBurstBuilding` has no
+    /// requirement; plan Amendment 1, D-A5). The switch itself is never locked; the card locks
+    /// its entry by this.
     fn autocast_researched(
         &self,
         arch: &crate::UnitArchetype,
@@ -390,6 +392,7 @@ impl SimWorld {
             AutocastSource::AttackDash => {
                 self.is_ability_unlocked(arch, viewer, ATTACK_DASH_ABILITY_SLUG)
             }
+            AutocastSource::AcquireExcluded => true,
             AutocastSource::Morph(_) => {
                 let researched =
                     &Self::upgrades_of(&self.player_upgrades, viewer).completed_upgrade_slugs;

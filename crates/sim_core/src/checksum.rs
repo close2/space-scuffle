@@ -252,7 +252,11 @@ use std::collections::BTreeMap;
 /// after `unload_cooldown`; the world's next boarding place, `SimWorld::next_boarding_seq` (a
 /// `u64`), after `next_projectile_id` in the clock section; and the `UnitOrder` tag 30,
 /// `LoadAll`, with no payload (plan `2026-12-07-transport-unload-cadence` Amendment 1, A1.9).
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 81;
+/// Schema 82 adds each weapon's acquisition exclusions, `WeaponSpec::acquire_excludes` (a `u16`,
+/// like `target_flags`), after `target_flags`; and the `AutocastKey` tag 2, `AcquireExcluded`,
+/// with no payload (plan `2026-12-07-autocast-toggle` Amendment 1, §A1.5). The number is
+/// provisional, the next free at merge (81 is the transport plan Amendment 1's, on `main`).
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 82;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

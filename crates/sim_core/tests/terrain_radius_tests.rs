@@ -534,6 +534,7 @@ fn a_charge_dash_path_is_tested_at_the_terrain_radius() {
                     source: sim_types::AutocastSource::AttackDash,
                     name: "Charge".to_owned(),
                     on_at_creation: true,
+                    toggle: None,
                 }];
             },
         );

@@ -895,6 +895,7 @@ fn dashes(radius: f64, distance: impl Fn(SimScalar) -> SimScalar) -> bool {
             source: sim_types::AutocastSource::AttackDash,
             name: "Charge".to_owned(),
             on_at_creation: true,
+            toggle: None,
         }];
     });
     let start = SimVec2::new(s(CENTRE) - distance(spec.min_gap), s(CENTRE));
