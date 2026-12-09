@@ -1158,8 +1158,8 @@ fn plain_burrower(world: &mut SimWorld) -> (UnitTypeId, String) {
         .catalog
         .archetypes()
         .find(|arch| {
-            arch.max_speed > SimScalar::ZERO
-                && arch.mover_type == MoverType::Ground
+            arch.default_locomotion.max_speed > SimScalar::ZERO
+                && arch.default_locomotion.mover_type == MoverType::Ground
                 && arch.modes.is_empty()
                 && !in_use(world, arch.unit_type_id)
                 && presentable(&assets(), &arch.slug)
@@ -1190,8 +1190,8 @@ fn anchoring_unit(world: &SimWorld) -> (UnitTypeId, String) {
                 .modes
                 .iter()
                 .find(|mode| mode.is_immobile && !mode.burrowed)?;
-            (arch.max_speed > SimScalar::ZERO
-                && arch.mover_type == MoverType::Ground
+            (arch.default_locomotion.max_speed > SimScalar::ZERO
+                && arch.default_locomotion.mover_type == MoverType::Ground
                 && presentable(&assets(), &arch.slug))
             .then(|| (arch.unit_type_id, mode.mode_name.clone()))
         })
@@ -1230,7 +1230,7 @@ fn switch_mode(session: &mut BattleSession, id: EntityId, mode: &str, direction:
             VIEWER,
             &[id],
             mode,
-            direction,
+            (direction, None),
             false,
         )
         .expect("the unit can switch now");
@@ -2060,7 +2060,7 @@ fn detect_in_tableau(world: &mut World) {
         .archetypes()
         .find(|arch| {
             arch.is_detector()
-                && arch.max_speed > SimScalar::ZERO
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
                 && presentable(&assets(), &arch.slug)
         })
         .expect("the shipped catalog has a presentable mobile detector")

@@ -45,6 +45,16 @@ citation is from SC2GameData `5444e12f13` under `~/scratch/combat_wp3_data/<laye
   evens out: 18.4 levels at most on radv, 28 with a near-zero feather (the ruled cut). Edge width set independently of
   `fog-wp1`'s 1.0-cell soft edge (not on `main` yet); the look review may match it. Capture:
   `~/scratch/small-fixes-1/fog_cut_hard_vs_soft_radv.png`.
+- **Amendment (B-329, branch `al-flake`).** The measure above was ill-posed in two ways, and the subject failed
+  under load with a step of 25 levels. (1) The paths ran 1.2 world units onto the seen side, past the fade's end
+  (about 0.65), so the step limit also judged the look's own texture at full strength: the failing step lay 0.91 units
+  in, not at the cut. (2) Each shot settled for 0.6 s of `Time<Virtual>` and then waited, with the clock still
+  running, for the GPU to go idle, so under load the storm was pictured later, at another texture phase. Change:
+  each path now ends 0.15 world units (the cut's 0.05 margin and anti-aliasing) past the end of the shipped
+  `fog_cut_feather`'s fade, read from the effect vocabulary; and every measured shot stops `Time<Virtual>` once
+  its 0.6 s are up, waits for the GPU with the clock stopped, and restarts it once the picture is written. The bar
+  (24 levels) is unchanged. On radv: 9.6 levels with the shipped feather, 26.3 with a feather of 0.02 (the ruled
+  cut still fails).
 
 ## N-3. B-248: attack alert raised by the visual event, not by damage (plan `2026-12-01-minimap`, D-11/D-13)
 

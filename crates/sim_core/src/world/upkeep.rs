@@ -65,6 +65,10 @@ impl SimWorld {
         // Unit morphs count down inside production, in `EntityId` order (plan
         // `2026-12-02-morphs-larva-warpin-power` §5).
         self.advance_morphs();
+        // A landing glides and is checked before the channels count down, so its last step and
+        // the check fall on the tick its stance applies (plan
+        // `2026-12-08-liberator-defender-viking-landing` D-6).
+        self.step_landings();
         let catalog = &self.catalog;
 
         // PERFORMANCE RATIONALE:
@@ -90,7 +94,13 @@ impl SimWorld {
         // unit casts its automatic ability by itself, both after the per-entity upkeep.
         self.raise_placed_foundations(&raising);
         for &(id, index) in &automatic {
-            if let Err(source) = self.try_cast_as(Caster::Itself, id, index, None, None) {
+            if let Err(source) = self.try_cast_as(
+                Caster::Itself,
+                id,
+                index,
+                (None, None),
+                Some(sim_types::ModeDirection::Enter),
+            ) {
                 self.report_movement_invariant(source);
             }
         }
@@ -107,6 +117,10 @@ impl SimWorld {
         self.step_death_spawns();
 
         self.step_effects();
+
+        // A zone ends on the tick its unit is carried, displaced (Abduct, cast this tick or
+        // earlier) or leashed away (plan `2026-12-08-liberator-defender-viking-landing` D-3).
+        self.hold_mode_zones();
 
         // Effects may have killed a ready producer; completion rechecks its life.
         self.complete_production();

@@ -115,8 +115,8 @@ fn air_unit(world: &SimWorld) -> Option<UnitArchetype> {
         .catalog
         .archetypes()
         .find(|arch| {
-            arch.mover_type == MoverType::Air
-                && arch.max_speed > SimScalar::ZERO
+            arch.default_locomotion.mover_type == MoverType::Air
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
                 && !arch.is_detector()
         })
         .cloned()

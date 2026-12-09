@@ -21,7 +21,7 @@ use crate::error::{SimCoreError, SimResult};
 use crate::movement::MovementMathError;
 use crate::weapon_timing::{resolve_attack_period, AttackRate};
 use crate::SimWorld;
-use sim_types::{PerPlayer, PlayerId, PlayerUpgradeState, SimScalar};
+use sim_types::{PerPlayer, PlayerId, PlayerUpgradeState, SimScalar, StanceLocomotion};
 
 /// The upgrade state of every owner without a player slot (neutral and out-of-range IDs).
 static NO_UPGRADES: PlayerUpgradeState = PlayerUpgradeState::new();
@@ -73,7 +73,10 @@ impl SimWorld {
         }
         staged_player.apply_upgrade(upgrade_slug, &upgrade.effects)?;
         for archetype in self.catalog.archetypes() {
-            Self::effective_speed_with_state(archetype, &staged_player)?;
+            Self::effective_speed_with_state(
+                (archetype, archetype.default_locomotion()),
+                &staged_player,
+            )?;
         }
 
         // Stage live vitals as well as research state: a late overflow must not
@@ -86,10 +89,13 @@ impl SimWorld {
             let archetype = self.catalog.get(entity.unit_type_id)?;
             // The creep factor at its largest (plan `2026-12-02-creep` D-7): the unit may step
             // onto creep after the upgrade lands.
-            Self::effective_speed_with_state(archetype, &staged_player)?
-                .checked_mul(entity.speed_multiplier()?)
-                .and_then(|speed| speed.checked_mul(archetype.creep_speed_multiplier))
-                .ok_or(MovementMathError::Unrepresentable)?;
+            Self::effective_speed_with_state(
+                (archetype, entity.locomotion(archetype)),
+                &staged_player,
+            )?
+            .checked_mul(entity.speed_multiplier()?)
+            .and_then(|speed| speed.checked_mul(archetype.creep_speed_multiplier))
+            .ok_or(MovementMathError::Unrepresentable)?;
             let mut hp = entity.hp;
             let mut max_hp = entity.max_hp;
             for effect in &upgrade.effects {
@@ -146,27 +152,29 @@ impl SimWorld {
 
     pub(crate) fn effective_speed_from_upgrades(
         upgrades: &PerPlayer<PlayerUpgradeState>,
-        archetype: &UnitArchetype,
+        stance: (&UnitArchetype, &StanceLocomotion),
         owner: PlayerId,
     ) -> Result<SimScalar, MovementMathError> {
         let state = upgrades
             .get(owner)
             .ok_or(MovementMathError::InvalidOwner(owner))?;
-        Self::effective_speed_with_state(archetype, state)
+        Self::effective_speed_with_state(stance, state)
     }
 
+    /// The speed of a unit of `archetype` whose stance moves as `locomotion` (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-7) under the research `state`.
     fn effective_speed_with_state(
-        archetype: &UnitArchetype,
+        (archetype, locomotion): (&UnitArchetype, &StanceLocomotion),
         state: &PlayerUpgradeState,
     ) -> Result<SimScalar, MovementMathError> {
-        if archetype.max_speed < SimScalar::ZERO {
+        if locomotion.max_speed < SimScalar::ZERO {
             return Err(MovementMathError::NegativeSpeed);
         }
         let delta = state
             .unit_stat_modifiers
             .get(&archetype.slug)
             .map_or(SimScalar::ZERO, |m| m.move_speed_delta);
-        let speed = archetype
+        let speed = locomotion
             .max_speed
             .checked_add(delta)
             .ok_or(MovementMathError::Unrepresentable)?;
@@ -202,16 +210,18 @@ impl SimWorld {
         resolve_attack_period(weapon.period_ticks, cd_delta, AttackRate::ONE)
     }
 
-    /// Computes nonnegative movement speed in world units per25Hz tick, including upgrades.
+    /// Computes nonnegative movement speed in world units per 25 Hz tick, including upgrades, of a
+    /// unit of `archetype` whose stance moves as `locomotion` (`Entity::locomotion`; plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-7).
     ///
     /// # Errors
     /// Rejects an invalid owner, negative authored/effective speed or numeric overflow.
     pub fn effective_max_speed(
         &self,
-        archetype: &UnitArchetype,
+        stance: (&UnitArchetype, &StanceLocomotion),
         owner: PlayerId,
     ) -> Result<SimScalar, MovementMathError> {
-        Self::effective_speed_from_upgrades(&self.player_upgrades, archetype, owner)
+        Self::effective_speed_from_upgrades(&self.player_upgrades, stance, owner)
     }
 
     /// Computes the effective weapon range taking into account active upgrades.

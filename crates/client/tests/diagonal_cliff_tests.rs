@@ -606,11 +606,17 @@ fn ground_radii() -> BTreeMap<u32, usize> {
     let catalog = &definition.catalogs.units;
     let mut radii = BTreeMap::new();
     for archetype in catalog.archetypes() {
-        if archetype.mover_type != MoverType::Air
+        if archetype.default_locomotion.mover_type != MoverType::Air
             && matches!(archetype.shape, ShapeKind::UnitSphere)
         {
             *radii
-                .entry(archetype.terrain_radius.to_f32().to_bits())
+                .entry(
+                    archetype
+                        .default_locomotion
+                        .terrain_radius
+                        .to_f32()
+                        .to_bits(),
+                )
                 .or_insert(0) += 1;
         }
     }

@@ -379,7 +379,16 @@ fn test_dual_weapon_ground_air_and_cliffwalker_selection() {
         veo_prompts: BTreeMap::default(),
         shape: ShapeKind::UnitSphere,
         silhouette: SilhouetteClass::HeavyHex,
-        mover_type: MoverType::Ground,
+        default_locomotion: sim_types::StanceLocomotion {
+            mover_type: MoverType::Ground,
+            max_speed: SimScalar::from_num(0.1),
+            acceleration: SimScalar::from_num(0.1),
+            deceleration: SimScalar::from_num(0.1),
+            turn_rate: SimAngle::from_degrees(360),
+            turn_before_move: false,
+            stationary_turn_rate: SimAngle::from_degrees(360),
+            terrain_radius: SimScalar::from_num(0.6),
+        },
         attributes: AttributeFlags::ARMORED,
         max_hp: SimScalar::from_num(150),
         max_shields: SimScalar::ZERO,
@@ -392,15 +401,8 @@ fn test_dual_weapon_ground_air_and_cliffwalker_selection() {
         shield_regen_per_tick: SimScalar::ZERO,
         shield_regen_delay_ticks: None,
         energy_regen_per_tick: SimScalar::ZERO,
-        max_speed: SimScalar::from_num(0.1),
-        acceleration: SimScalar::from_num(0.1),
-        deceleration: SimScalar::from_num(0.1),
-        turn_rate: SimAngle::from_degrees(360),
-        turn_before_move: false,
         surround_walk: true,
-        stationary_turn_rate: SimAngle::from_degrees(360),
         collision_radius: SimScalar::from_num(0.6),
-        terrain_radius: SimScalar::from_num(0.6),
         separation_radius: SimScalar::from_num(0.7),
         push_priority: 30,
         sight_radius: SimScalar::from_num(9),
@@ -871,7 +873,14 @@ fn test_move_command_units_fan_out_and_surround_target_point() {
     }
 
     // Long enough to settle: the march, then as long again.
-    let march_ticks = march_ticks_for(world.catalog.get(pulse_id).unwrap().max_speed);
+    let march_ticks = march_ticks_for(
+        world
+            .catalog
+            .get(pulse_id)
+            .unwrap()
+            .default_locomotion
+            .max_speed,
+    );
     for tick in 1..=2 * march_ticks + 100 {
         world.step(&empty_bundle(tick));
     }
@@ -942,8 +951,8 @@ fn plain_ground_fighter(world: &sim_core::SimWorld) -> UnitTypeId {
         .catalog
         .archetypes()
         .filter(|a| {
-            a.mover_type == MoverType::Ground
-                && a.max_speed > SimScalar::ZERO
+            a.default_locomotion.mover_type == MoverType::Ground
+                && a.default_locomotion.max_speed > SimScalar::ZERO
                 && !a.is_detector()
                 && a.weapon_against(MoverType::Ground, None).is_some()
         })

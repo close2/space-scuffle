@@ -31,8 +31,8 @@ use sim_map::{
     MapStartLocation, MapValidationError, TerrainKind,
 };
 use sim_types::{
-    AbilityTargetKind, AttackCommand, PlayerId, PlayerSlot, ShapeKind, SimScalar, SimVec2,
-    UnitOrder, UnitTypeId,
+    AbilityTargetKind, AttackCommand, ModeDirection, PlayerId, PlayerSlot, ShapeKind, SimScalar,
+    SimVec2, UnitOrder, UnitTypeId,
 };
 
 use crate::catalog::{RuntimeCatalogs, UnitCatalog};
@@ -465,8 +465,10 @@ fn standable_cell_centre(
     ))
 }
 
-/// Queues, for every unit of `player_slot` whose archetype has a mode-switch ability, a cast of
-/// its first such ability behind the orders it already has ([`InitialOrder::EnterModes`]).
+/// Queues, for every unit of `player_slot` whose archetype has a mode-switch ability, a switch
+/// into the mode of its first such ability (`SwitchMode` with [`ModeDirection::Enter`], plan
+/// `2026-12-08-liberator-defender-viking-landing` D-1) behind the orders it already has
+/// ([`InitialOrder::EnterModes`]). A zoned mode, entered on a point, is skipped.
 fn enter_modes(world: &mut SimWorld, player_slot: u8) -> Result<(), ScenarioError> {
     let mut ordered = 0_usize;
     for entity in world.entities.values_mut() {
@@ -477,15 +479,25 @@ fn enter_modes(world: &mut SimWorld, player_slot: u8) -> Result<(), ScenarioErro
         let Some(ability_index) = archetype
             .abilities
             .iter()
-            .position(|ability| matches!(ability.target_kind, AbilityTargetKind::ToggleMode))
+            .position(|ability| {
+                // A zoned mode is entered on a point, which the scenario does not give (plan
+                // `2026-12-08-liberator-defender-viking-landing` D-1).
+                let zoned = match &ability.effect {
+                    sim_types::AbilityEffectSpec::SwitchMode { mode_name } => archetype
+                        .get_mode(mode_name)
+                        .is_some_and(|mode| mode.zone.is_some()),
+                    _ => false,
+                };
+                matches!(ability.target_kind, AbilityTargetKind::ToggleMode) && !zoned
+            })
             .and_then(|index| u8::try_from(index).ok())
         else {
             continue;
         };
-        let order = UnitOrder::CastAbility {
+        let order = UnitOrder::SwitchMode {
             ability_index,
-            target_pos: None,
-            target_entity: None,
+            direction: ModeDirection::Enter,
+            target: None,
         };
         let queued = !entity.order_queue.is_empty();
         entity

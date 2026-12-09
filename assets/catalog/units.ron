@@ -1396,14 +1396,109 @@
                 bonus_upgrade_per_level: 0.0,
             )),
             weapon: None,
+            // Assault Mode (plan 2026-12-08-liberator-defender-viking-landing D-5, D-6; B-46): 5.0.14's
+            // VikingAssault stance, entered by AssaultMode and left by FighterMode. SC2GameData 5444e12f13;
+            // times x 25 / 1.4 rounded up to whole ticks for channels and half up for weapon times.
+            modes: [
+                (
+                    mode_name: "assault_mode",
+                    // AssaultMode: Stats Duration 2.34 Normal s = 41.79 -> 42 ticks (liberty AbilData:1410-1430).
+                    cast_ticks: 42,
+                    // FighterMode: Stats Duration 2.333 s = 41.66 -> 42 ticks (liberty AbilData:1431-1453).
+                    leave_cast_ticks: 42,
+                    // RandomDelayMax 0.5 s = 8.9286 ticks each way (liberty AbilData:1410-1453).
+                    cast_random_delay_max_ticks: 8.9286,
+                    leave_random_delay_max_ticks: 8.9286,
+                    // VikingAssault's card: Move, Stop, Hold Position, Patrol, Attack (liberty UnitData:6802-6809).
+                    orders: (stop: true, hold_position: true, attack: Attack),
+                    // VikingAssault: ground plane and collision, Speed 2.25 x 0.056 = 0.126, Acceleration 1000
+                    // x 0.056^2 = 3.136 (instant), StationaryTurningRate 999.8437 x 0.056 = 55.99, no
+                    // TurningRate (CUnit 720: 40.32), InnerRadius 0.375 (liberty UnitData:6757-6826; core
+                    // UnitData:39-40). Deceleration copies acceleration (Q0067).
+                    locomotion: Some((
+                        mover_type: Ground,
+                        max_speed: 0.126,
+                        acceleration: 3.136,
+                        deceleration: 3.136,
+                        turn_rate_deg_per_tick: 40.32,
+                        stationary_turn_rate_deg_per_tick: Some(55.99),
+                        terrain_radius: Some(0.375),
+                    )),
+                    // AssaultMode IgnorePlacement 0 within CollideRange 3.75; the Mover section's Delay 0.533
+                    // and Duration 1.2 s: the glide from 9.518 to 30.946 ticks (liberty AbilData:1410-1430).
+                    landing: Some((search_range: 3.75, glide_from_ticks: 9.518, glide_until_ticks: 30.946)),
+                    // TwinGatlingCannon MinScanRange 6.5 (voidmulti WeaponData:262-264; balancemulti
+                    // WeaponData:235-237).
+                    scan_range_override: Some(6.5),
+                    // VikingAssault carries no LanzerTorpedoes (liberty UnitData:6757-6826).
+                    air_weapon_override: Some(None),
+                    ground_weapon_override: Some(Some((
+                        name: "Twin Gatling Cannons",
+                        // TwinGatlingCannons sets no Visibility: the engine default, a snapshot (liberty
+                        // EffectData:2306-2310; core EffectData:121-130).
+                        visual_kind: Hitscan,
+                        // TargetFilters Ground,Visible;Missile,... : structures included (liberty
+                        // WeaponData:453-462).
+                        target_flags: (bits: 255),
+                        min_range: 0.0,
+                        // Range 6 (liberty WeaponData:459).
+                        max_range: 6.0,
+                        // Arc 5.625: half 2.8125, plus the CWeapon ArcSlop 11.25 when engaged (liberty
+                        // WeaponData:457; core WeaponData:15).
+                        firing_arc_deg: 14.0625,
+                        acquire_arc_deg: 2.8125,
+                        has_turret: false,
+                        turret_turn_rate_deg_per_tick: 0.0,
+                        turret_idle: Hold,
+                        // TwinGatlingCannons Amount 12 (libertymulti EffectData:230-232), +8 Mechanical
+                        // (balancemulti EffectData:878-880).
+                        base_damage: 12.0,
+                        attribute_bonuses: [(Mechanical, 8.0)],
+                        attacks_count: 1,
+                        strike_interval_ticks: 0,
+                        // Period 1 s = 17.86 -> 18; DamagePoint 0.167 s = 2.98 -> 3, Backswing 0.5 s = 8.93 -> 9
+                        // and RandomDelay the CWeapon defaults (liberty WeaponData:458; core WeaponData:16-18).
+                        period_ticks: 18,
+                        damage_point_ticks: 3,
+                        backswing_ticks: 9,
+                        random_delay_ticks: (-1.1161, 2.2321),
+                        splash: None,
+                        projectile_speed: None,
+                        weapon_class: Some("directorate_ship_weapons"),
+                        // Ship weapon upgrades add 1 and 1 Mechanical per level (void UpgradeData:44;
+                        // balancemulti UpgradeData:262-268).
+                        upgrade_bonus_per_level: 1.0,
+                        bonus_upgrade_per_level: 1.0,
+                    ))),
+                ),
+            ],
+            abilities: [
+                (
+                    // AssaultMode: ToSelection, no cast range (liberty AbilData:1410-1430); its card names
+                    // FighterMode the way back (liberty UnitData:6870, :6893).
+                    name: "Assault Mode",
+                    target_kind: ToggleMode,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 0,
+                    cast_range: 0.0,
+                    effect: SwitchMode(
+                        mode_name: "assault_mode",
+                    ),
+                    leave_name: Some("Fighter Mode"),
+                ),
+            ],
             capabilities: (
                 overclock: None,
                 harvester: None,
                 is_resource_dropoff: false,
             ),
-            // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks.
+            // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks; the
+            // Gatling's tracer under the interim presentation of Q0196 (a).
             effects: (
-                weapons: [(weapon: Air, travel: Some("rocket_trail"), impact: Some("rocket_hit"))],
+                weapons: [
+                    (weapon: Air, travel: Some("rocket_trail"), impact: Some("rocket_hit")),
+                    (weapon: Primary, mode: Some("assault_mode"), travel: Some("cannon_tracer"), impact: Some("cannon_hit")),
+                ],
             ),
             veo_prompts: {
                 Idle: "Vector Interceptor: a single sleek swept-wing aerospace fighter drone with twin rear engines and a torpedo pod under each wing, hovering steady in mid-air, seen from above at a three-quarter angle, nose toward the lower right, whole in the middle of the frame with wide empty space around it, no other aircraft.",
@@ -1592,6 +1687,102 @@
                 bonus_upgrade_per_level: 0.0,
             )),
             weapon: None,
+            // Defender Mode (plan 2026-12-08-liberator-defender-viking-landing D-3, D-4; B-27): 5.0.14's
+            // LiberatorAG stance. SC2GameData 5444e12f13; times x 25 / 1.4 rounded up to whole ticks for
+            // channels and half up for weapon times.
+            modes: [
+                (
+                    mode_name: "defender_mode",
+                    // LiberatorMorphtoAG: Stats Delay 0.5 + Duration 3.5417 = 4.0417 Normal s = 72.17 ->
+                    // 73 ticks (void AbilData:1647-1669; voidmulti AbilData:647-653 zeroes only Abils).
+                    cast_ticks: 73,
+                    // LiberatorMorphtoAA: Stats Duration 1.5417 s = 27.53 -> 28 ticks (void
+                    // AbilData:1670-1694; voidmulti AbilData:634-646 zeroes its delays).
+                    leave_cast_ticks: 28,
+                    // Neither morph has a RandomDelayMax (L7, L8).
+                    cast_random_delay_max_ticks: 0.0,
+                    leave_random_delay_max_ticks: 0.0,
+                    // LiberatorAG: no Speed (immobile), Turnable 0 (void UnitData:3347-3415).
+                    is_immobile: true,
+                    unpushable: true,
+                    // LiberatorAG's card: Stop, Fighter Mode, Attack; no move (void UnitData:3347-3415).
+                    orders: (stop: true, hold_position: false, attack: Attack),
+                    // LiberatorAG carries no LiberatorMissileLaunchers (void UnitData:3347-3415).
+                    air_weapon_override: Some(None),
+                    // LiberatorTargetMorphPersistent: SearchArea radius 5, SearchFilters
+                    // Ground,Visible;Structure,Missile,Stasis,Dead,Hidden,Invulnerable (void
+                    // EffectData:3020-3053); LiberatorAGNotOutOfRange LE 9 (void ValidatorData:630-664);
+                    // RevealRadius 5.5, Unfog (voidmulti EffectData:278-281, :1732-1735).
+                    zone: Some((
+                        radius: 5.0,
+                        filter: (planes: [Ground], structures: Exclude),
+                        leash: 9.0,
+                        reveal_radius: Some(5.5),
+                    )),
+                    ground_weapon_override: Some(Some((
+                        name: "Concord Cannon",
+                        // LiberatorAGDamage: Visibility Visible (void EffectData:3004-3012); AttackReveal
+                        // 3 Normal s -> 54 ticks, as every visible attack (Q0052 S-5).
+                        attack_visibility: Visible(reveal_ticks: 54),
+                        visual_kind: Projectile,
+                        // LiberatorAGWeapon TargetFilters Ground,Visible;Structure,... (void
+                        // WeaponData:331-341); the zone's filter keeps structures out.
+                        target_flags: (bits: 255),
+                        min_range: 0.0,
+                        // Range 10, RangeSlop 0 (balancemulti WeaponData:123-126).
+                        max_range: 10.0,
+                        // Arc 360 (void WeaponData:331-341).
+                        firing_arc_deg: 360.0,
+                        acquire_arc_deg: 360.0,
+                        // Turret LiberatorAG: FreeRotate, 720 degrees per Normal s x 0.056 = 40.32 per
+                        // tick (liberty TurretData:22-27; void TurretData:28-35).
+                        has_turret: true,
+                        turret_turn_rate_deg_per_tick: 40.32,
+                        turret_idle: ResetIfMoving(40.32),
+                        // LiberatorAGDamage Amount 75 (balancemulti EffectData:352-355).
+                        base_damage: 75.0,
+                        attribute_bonuses: [],
+                        attacks_count: 1,
+                        strike_interval_ticks: 0,
+                        // Period 1.6 s = 28.57 -> 29; DamagePoint 0.125 s = 2.23 -> 2 (void
+                        // WeaponData:331-341); Backswing and RandomDelay the CWeapon defaults (core
+                        // WeaponData:16-18).
+                        period_ticks: 29,
+                        damage_point_ticks: 2,
+                        backswing_ticks: 9,
+                        random_delay_ticks: (-1.1161, 2.2321),
+                        // LiberatorAGMissile: one Guidance phase, Acceleration 3200 to MaxSpeed 40 x
+                        // 0.056 = 2.24 per tick, reached within the first tick (void MoverData:423-434).
+                        projectile_speed: Some(2.24),
+                        missile_movers: [
+                            (up_to_range: None, phases: [
+                                (speed: Some(2.24), acceleration: 0.0, max_speed: 2.24, ends: None),
+                            ]),
+                        ],
+                        weapon_class: Some("directorate_ship_weapons"),
+                        // Ship weapon upgrades add 5 per level (void UpgradeData:206, :214, :222).
+                        upgrade_bonus_per_level: 5.0,
+                        bonus_upgrade_per_level: 0.0,
+                    ))),
+                ),
+            ],
+            abilities: [
+                (
+                    // LiberatorAGTarget: Range 5, Arc 0 (voidmulti AbilData:630-633; balancemulti
+                    // AbilData:556-559); no ToSelection or BestUnit flag, so every selected Liberator
+                    // takes the order (void AbilData:1695-1700).
+                    name: "Defender Mode",
+                    target_kind: ToggleMode,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 0,
+                    cast_range: 5.0,
+                    effect: SwitchMode(
+                        mode_name: "defender_mode",
+                    ),
+                    leave_name: Some("Fighter Mode"),
+                    single_caster: false,
+                ),
+            ],
             capabilities: (
                 overclock: None,
                 harvester: None,
@@ -1599,7 +1790,12 @@
             ),
             // Presentation (plan 2026-11-09-effect-visualization §5.3): the anti-air rockets' burst among air units (accepted by the scale-out review in round 1).
             effects: (
-                weapons: [(weapon: Air, travel: Some("rocket_trail"), splash: Some("flak_burst"))],
+                weapons: [
+                    (weapon: Air, travel: Some("rocket_trail"), splash: Some("flak_burst")),
+                    // Defender Mode's cannon (plan 2026-12-08-liberator-defender-viking-landing D-4): its missile
+                    // trail and hit, under the interim presentation of Q0196 (a).
+                    (weapon: Primary, mode: Some("defender_mode"), travel: Some("rocket_trail"), impact: Some("cannon_hit")),
+                ],
             ),
             veo_prompts: {
                 Idle: "Sky Bastion: a single heavy armored gunship with two large fixed ring-shaped lift nacelles glowing steady blue at its sides and a rocket launcher under its nose, hovering steady in mid-air, seen from above at a three-quarter angle, nose toward the lower right, whole in the middle of the frame with wide empty space around it, no other aircraft.",

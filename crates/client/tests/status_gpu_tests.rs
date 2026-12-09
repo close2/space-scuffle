@@ -628,8 +628,8 @@ fn presentable_ground(
         .catalog
         .archetypes()
         .filter(|arch| {
-            arch.max_speed > SimScalar::ZERO
-                && arch.mover_type == MoverType::Ground
+            arch.default_locomotion.max_speed > SimScalar::ZERO
+                && arch.default_locomotion.mover_type == MoverType::Ground
                 && arch.modes.is_empty()
                 && !taken.contains(&arch.unit_type_id)
                 && presentable(&assets(), &arch.slug)
@@ -1016,7 +1016,7 @@ fn spawn_beside(world: &mut SimWorld, (centre, size): (Vec3, f32)) -> Option<Ent
         .archetypes()
         .filter(|arch| {
             arch.effects.death.is_some()
-                && arch.mover_type == MoverType::Ground
+                && arch.default_locomotion.mover_type == MoverType::Ground
                 && presentable(&assets(), &arch.slug)
         })
         .map(|arch| arch.unit_type_id)
@@ -1478,7 +1478,8 @@ fn stage_deaths(
     taken: &[UnitTypeId],
 ) -> Vec<(EntityId, Option<String>, [f32; 2])> {
     let ground = |arch: &sim_core::UnitArchetype| {
-        arch.mover_type == MoverType::Ground && presentable(&assets(), &arch.slug)
+        arch.default_locomotion.mover_type == MoverType::Ground
+            && presentable(&assets(), &arch.slug)
     };
     let mut dying: Vec<(UnitTypeId, Option<String>)> = world
         .catalog

@@ -174,8 +174,8 @@ fn register(
         .catalog
         .archetypes()
         .find(|arch| {
-            arch.mover_type == MoverType::Ground
-                && arch.max_speed > SimScalar::ZERO
+            arch.default_locomotion.mover_type == MoverType::Ground
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
                 && !matches!(arch.shape, ShapeKind::BuildingDome { .. })
         })
         .expect("invariant: the shipped catalog has a mobile ground unit")
@@ -186,13 +186,13 @@ fn register(
     slug.clone_into(&mut arch.slug);
     slug.clone_into(&mut arch.name);
     arch.collision_radius = s(collision);
-    arch.terrain_radius = s(terrain);
-    arch.max_speed = s(0.2);
-    arch.acceleration = s(10.0);
-    arch.deceleration = s(10.0);
-    arch.turn_rate = sim_types::SimAngle::from_degrees(180);
-    arch.stationary_turn_rate = sim_types::SimAngle::from_degrees(180);
-    arch.turn_before_move = false;
+    arch.default_locomotion.terrain_radius = s(terrain);
+    arch.default_locomotion.max_speed = s(0.2);
+    arch.default_locomotion.acceleration = s(10.0);
+    arch.default_locomotion.deceleration = s(10.0);
+    arch.default_locomotion.turn_rate = sim_types::SimAngle::from_degrees(180);
+    arch.default_locomotion.stationary_turn_rate = sim_types::SimAngle::from_degrees(180);
+    arch.default_locomotion.turn_before_move = false;
     arch.weapon = None;
     arch.ground_weapon = None;
     arch.air_weapon = None;
@@ -246,7 +246,7 @@ fn a_structure_flush_with_the_map_edge_keeps_a_valid_motion_entry() {
     let kind = scratch_structure(&mut world, 5, 2.75, "structure_radius_flush", unarmed);
     let arch = world.catalog.get(kind).expect("loaded");
     assert_eq!(arch.collision_radius, s(2.75));
-    assert_eq!(arch.terrain_radius, s(2.5));
+    assert_eq!(arch.default_locomotion.terrain_radius, s(2.5));
     world
         .spawn_structure(kind, PlayerId(0), 0, 0)
         .expect("open ground at the corner");
@@ -312,8 +312,8 @@ fn ranged_unit(
         .archetypes()
         .find_map(|arch| {
             if !matches!(arch.shape, ShapeKind::UnitSphere)
-                || arch.mover_type != MoverType::Ground
-                || arch.max_speed <= SimScalar::ZERO
+                || arch.default_locomotion.mover_type != MoverType::Ground
+                || arch.default_locomotion.max_speed <= SimScalar::ZERO
             {
                 return None;
             }
@@ -613,14 +613,15 @@ fn every_shipped_structure_contour_is_in_melee_reach() {
             else {
                 continue;
             };
-            if unit.mover_type != MoverType::Ground {
+            if unit.default_locomotion.mover_type != MoverType::Ground {
                 continue;
             }
             let reach = f64::from(
                 (structure.collision_radius + unit.collision_radius + weapon.max_range).to_f32(),
             );
             assert!(
-                bounding + f64::from(unit.terrain_radius.to_f32()) <= reach + 1e-6,
+                bounding + f64::from(unit.default_locomotion.terrain_radius.to_f32())
+                    <= reach + 1e-6,
                 "{} against {}",
                 unit.slug,
                 structure.slug

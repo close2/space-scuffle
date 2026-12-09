@@ -279,7 +279,7 @@ impl UnitCatalog {
                         "a strafe's loiter radius is at least its inner loiter radius",
                     ),
                     (
-                        archetype.mover_type == MoverType::Air,
+                        archetype.default_locomotion().mover_type == MoverType::Air,
                         "mover",
                         "only an air unit strafes; a ground strafe would need routes",
                     ),
@@ -310,7 +310,10 @@ impl UnitCatalog {
                 !matches!(unit.shape, ShapeKind::BuildingDome { .. }),
                 "the spawned unit is a unit, not a structure",
             ),
-            (unit.max_speed > SimScalar::ZERO, "the spawned unit moves"),
+            (
+                unit.default_locomotion().max_speed > SimScalar::ZERO,
+                "the spawned unit moves",
+            ),
             (
                 striking || !armed,
                 "the spawned unit has a weapon of its own",
@@ -564,7 +567,7 @@ mod tests {
         let units = &mut catalogs.units;
         let mut ground: Vec<_> = units
             .archetypes()
-            .filter(|a| a.mover_type == MoverType::Ground && a.weapon.is_some())
+            .filter(|a| a.default_locomotion.mover_type == MoverType::Ground && a.weapon.is_some())
             .filter(|a| a.capabilities.modes.is_empty() && a.harvester.is_none())
             .filter(|a| a.capabilities.transport.is_none())
             .map(|a| a.unit_type_id)
@@ -599,7 +602,7 @@ mod tests {
         assert_eq!(field(units.validate_impact_spawns()), "accepted");
         let cases: [Edit; 5] = [
             |a| a.supply_cost = Supply::whole(2),
-            |a| a.max_speed = sim_types::SimScalar::ZERO,
+            |a| a.default_locomotion.max_speed = sim_types::SimScalar::ZERO,
             |a| {
                 a.weapon = None;
                 a.ground_weapon = None;
@@ -748,7 +751,7 @@ mod tests {
         let units = &mut catalogs.units;
         let mut ground: Vec<_> = units
             .archetypes()
-            .filter(|a| a.mover_type == MoverType::Ground && a.weapon.is_some())
+            .filter(|a| a.default_locomotion.mover_type == MoverType::Ground && a.weapon.is_some())
             .filter(|a| a.capabilities.modes.is_empty() && a.harvester.is_none())
             .filter(|a| a.capabilities.transport.is_none())
             .map(|a| a.unit_type_id)
@@ -794,7 +797,10 @@ mod tests {
                 "accepted",
             ),
             (|a| a.supply_cost = Supply::whole(2), "rejected"),
-            (|a| a.max_speed = sim_types::SimScalar::ZERO, "rejected"),
+            (
+                |a| a.default_locomotion.max_speed = sim_types::SimScalar::ZERO,
+                "rejected",
+            ),
             (
                 |a| {
                     a.capabilities.strike_magazine = Some(StrikeMagazineSpec {
@@ -945,7 +951,7 @@ mod tests {
         }
         let ground = units
             .archetypes()
-            .filter(|a| a.mover_type == MoverType::Ground && a.weapon.is_some())
+            .filter(|a| a.default_locomotion.mover_type == MoverType::Ground && a.weapon.is_some())
             .map(|a| a.unit_type_id)
             .min()
             .ok_or("a shipped armed ground unit")?;

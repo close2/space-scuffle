@@ -33,6 +33,20 @@ pub enum FollowKind {
     AcquireMove,
 }
 
+/// Which way a mode switch goes (plan `2026-12-08-liberator-defender-viking-landing` D-1):
+/// `StarCraft` II 5.0.14 gives each direction its own ability (`SiegeMode` and `Unsiege`,
+/// `AssaultMode` and `FighterMode`, `liberty` AbilData:1308–1453), so a switch names the stance
+/// it leads to and is refused when the unit's settled stance already is that stance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ModeDirection {
+    /// Into the mode the ability names (its `name`: Siege Mode, Burrow, Assault Mode, Defender
+    /// Mode), from the archetype's default stance.
+    Enter,
+    /// Out of it, back to the default stance (its `leave_name`: Tank Mode, Unburrow, Fighter
+    /// Mode).
+    Leave,
+}
+
 /// Concrete order issued to an individual unit or selection group.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum UnitOrder {
@@ -96,6 +110,20 @@ pub enum UnitOrder {
         target_pos: Option<SimVec2>,
         /// Target entity handle (for single-target spells like EMP or Snipe).
         target_entity: Option<EntityId>,
+    },
+    /// Switch into or out of the mode of the `ToggleMode` ability at `ability_index` (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-1). The switch is admitted only when the
+    /// unit's settled stance (the stance a running channel settles in) is the default stance for
+    /// [`ModeDirection::Enter`] and the named mode for [`ModeDirection::Leave`]; a queued switch
+    /// is judged again when it reaches the front of the queue, and dropped if refused. A
+    /// [`Self::CastAbility`] naming a `ToggleMode` ability is refused.
+    SwitchMode {
+        /// Index of the ability in the unit's archetype.
+        ability_index: u8,
+        /// Enter or leave.
+        direction: ModeDirection,
+        /// The point a zoned mode is entered on, world units; `None` for every other switch.
+        target: Option<SimVec2>,
     },
     /// Abandon the selected foundations for a partial refund.
     CancelConstruction,
@@ -530,6 +558,45 @@ impl StanceOrders {
     };
 }
 
+/// A circle on the ground a mode is entered on and confined to (5.0.14 Defender Mode: the
+/// Liberator's `LiberatorTargetMorphPersistent`, `void` EffectData:3020–3053; plan
+/// `2026-12-08-liberator-defender-viking-landing` D-3). The point is the switch's target,
+/// remembered in the hashed `Entity::mode_zone`. Catalog data, not hashed. Distances are world
+/// units between centres.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModeZoneSpec {
+    /// Radius of the circle around the point (`LiberatorTargetMorphSearchArea`, 5): a target's
+    /// centre must lie within it.
+    pub radius: SimScalar,
+    /// Which units inside the circle the mode's weapons may target (`SearchFilters`): the
+    /// effect engine's filter (owners, planes, structures, statuses), judged against the
+    /// target's stance plane.
+    pub filter: crate::effects::TargetFilter,
+    /// Greatest distance from the unit's centre to the point at which the zone holds
+    /// (`LiberatorAGNotOutOfRange`, 9); beyond it the zone ends and the unit leaves the mode.
+    pub leash: SimScalar,
+    /// Radius revealed to the unit's owner around the point from the entering channel's start
+    /// to the zone's end (`RevealRadius 5.5`, `Unfog`); `None` reveals nothing.
+    pub reveal_radius: Option<SimScalar>,
+}
+
+/// How a flyer lands into a ground stance (plan `2026-12-08-liberator-defender-viking-landing`
+/// D-6, 5.0.14 `AssaultMode`: `IgnorePlacement 0`, `CollideRange 3.75`, the `Mover` section).
+/// Catalog data, not hashed. Distances are world units; times are ticks of the entering channel,
+/// counted from the end of its random extra (5.0.14 draws the extra before the sections).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LandingSpec {
+    /// Greatest distance from the unit's position to its landing site (`CollideRange`): the site
+    /// is the first free point of the placement search's rings within it.
+    pub search_range: SimScalar,
+    /// Channel tick at which the glide to the site begins (the `Mover` section's delay).
+    pub glide_from_ticks: SimScalar,
+    /// Channel tick at which the glide reaches the site (the `Mover` section's end).
+    pub glide_until_ticks: SimScalar,
+}
+
 /// Declarative specification of a toggleable unit stance or transformation mode
 /// (e.g., Siege Mode, Burrowed Mode, Fighter/Assault Mode, High-Impact Payload, Surveillance Mode, Cloak).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -584,18 +651,36 @@ pub struct UnitModeSpec {
     /// to `burrowed` and the archetype. Catalog data, not hashed.
     #[serde(default)]
     pub collision_class: Option<crate::ids::CollisionClass>,
-    /// Optional movement type override while in this mode (e.g., Air -> Ground for transforming fighters).
-    #[serde(default)]
-    pub mover_type_override: Option<crate::enums::MoverType>,
     /// Optional sight radius override while in this mode (e.g., Surveillance Mode).
     #[serde(default)]
     pub sight_radius_override: Option<SimScalar>,
     /// Optional replacement ground weapon while in this mode (`Some(Some(w))` replaces weapon, `Some(None)` disables ground weapon e.g. when burrowed without spines, `None` keeps default weapon).
     #[serde(default)]
     pub ground_weapon_override: Option<Option<WeaponSpec>>,
-    /// Optional replacement air weapon while in this mode.
+    /// Optional replacement air weapon while in this mode: `Some(None)` removes the air weapon,
+    /// `Some(Some(w))` replaces it, `None` keeps the archetype's (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-2).
     #[serde(default)]
     pub air_weapon_override: Option<Option<WeaponSpec>>,
+    /// The circle on the ground this mode is entered on and confined to (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-3); `None` for every unzoned mode. A
+    /// zoned mode is entered only with a target point, which its switch approaches first.
+    #[serde(default)]
+    pub zone: Option<ModeZoneSpec>,
+    /// The plane and motion of this stance when it differs from the archetype's (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-5: 5.0.14's landed Viking walks on the
+    /// ground); `None` keeps the archetype's default locomotion.
+    #[serde(default)]
+    pub locomotion: Option<crate::locomotion::StanceLocomotion>,
+    /// How a mode with a ground locomotion on an air archetype lands (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-6: 5.0.14's `AssaultMode`); `None` for
+    /// every other mode.
+    #[serde(default)]
+    pub landing: Option<LandingSpec>,
+    /// The acquisition scan range in this stance, world units (5.0.14 `MinScanRange` of the
+    /// stance's weapon: the landed Viking's 6.5); `None` keeps the archetype's.
+    #[serde(default)]
+    pub scan_range_override: Option<SimScalar>,
     /// Continuous energy drain per second (25 ticks) while this mode is active; mode deactivates if energy hits 0.
     #[serde(default)]
     pub energy_cost_per_second: SimScalar,

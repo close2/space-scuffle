@@ -254,9 +254,12 @@ use std::collections::BTreeMap;
 /// `LoadAll`, with no payload (plan `2026-12-07-transport-unload-cadence` Amendment 1, A1.9).
 /// Schema 82 adds each weapon's acquisition exclusions, `WeaponSpec::acquire_excludes` (a `u16`,
 /// like `target_flags`), after `target_flags`; and the `AutocastKey` tag 2, `AcquireExcluded`,
-/// with no payload (plan `2026-12-07-autocast-toggle` Amendment 1, §A1.5). The number is
-/// provisional, the next free at merge (81 is the transport plan Amendment 1's, on `main`).
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 82;
+/// with no payload (plan `2026-12-07-autocast-toggle` Amendment 1, §A1.5).
+/// Schema 83 adds each entity's zone point, `Entity::mode_zone` (an option tag, then the point),
+/// after `pending_ability`; and the `UnitOrder` tag 31, `SwitchMode`, with its ability index, its
+/// direction (0 `Enter`, 1 `Leave`) and its optional point (plan
+/// `2026-12-08-liberator-defender-viking-landing` §6).
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 83;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

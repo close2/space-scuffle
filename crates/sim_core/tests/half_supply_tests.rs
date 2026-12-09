@@ -168,7 +168,7 @@ impl Field {
             .archetypes()
             .filter(|a| {
                 !matches!(a.shape, ShapeKind::BuildingDome { .. })
-                    && a.mover_type == MoverType::Ground
+                    && a.default_locomotion.mover_type == MoverType::Ground
                     && a.supply_cost.is_whole()
                     && !a.supply_cost.is_zero()
                     && a.capabilities.larva.is_none()

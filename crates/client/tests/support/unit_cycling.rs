@@ -62,7 +62,7 @@ pub fn kill_mobile_units(world: &mut SimWorld) {
             world
                 .catalog
                 .get(e.unit_type_id)
-                .is_ok_and(|a| a.max_speed > SimScalar::ZERO)
+                .is_ok_and(|a| a.default_locomotion.max_speed > SimScalar::ZERO)
         })
         .map(|e| e.id)
         .collect();
@@ -132,8 +132,10 @@ pub fn stage_brood(world: &mut SimWorld) -> BroodStage {
         let mut ground: Vec<_> = world
             .catalog
             .archetypes()
-            .filter(|a| a.mover_type == MoverType::Ground)
-            .filter(|a| a.max_speed > SimScalar::ZERO && a.unit_type_id != spawn.unit)
+            .filter(|a| a.default_locomotion.mover_type == MoverType::Ground)
+            .filter(|a| {
+                a.default_locomotion.max_speed > SimScalar::ZERO && a.unit_type_id != spawn.unit
+            })
             .filter(|a| a.capabilities.modes.is_empty() && a.harvester.is_none())
             .map(|a| a.unit_type_id)
             .collect();
@@ -226,7 +228,10 @@ pub fn stage_air_cycle(world: &mut SimWorld, assets: &Path) -> AirCycle {
         let mut kinds: Vec<UnitTypeId> = world
             .catalog
             .archetypes()
-            .filter(|a| a.mover_type == mover && a.max_speed > SimScalar::ZERO)
+            .filter(|a| {
+                a.default_locomotion.mover_type == mover
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
+            })
             .filter(|a| a.capabilities.modes.is_empty() && a.harvester.is_none())
             .filter(|a| a.capabilities.hangar.is_none() && a.capabilities.strike_magazine.is_none())
             .filter(|a| presentable(&a.slug))
@@ -405,7 +410,10 @@ pub fn stage_hangars(world: &mut SimWorld, assets: &Path) -> HangarCycle {
     let mut air: Vec<UnitTypeId> = world
         .catalog
         .archetypes()
-        .filter(|a| a.mover_type == MoverType::Air && a.max_speed > SimScalar::ZERO)
+        .filter(|a| {
+            a.default_locomotion.mover_type == MoverType::Air
+                && a.default_locomotion.max_speed > SimScalar::ZERO
+        })
         .filter(|a| a.capabilities.hangar.is_none() && a.selectable && a.unit_type_id != member)
         .filter(|a| presentable(&a.slug))
         .map(|a| a.unit_type_id)

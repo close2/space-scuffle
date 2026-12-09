@@ -90,7 +90,7 @@ fn register(world: &mut SimWorld, slug: &str, edit: impl FnOnce(&mut UnitArchety
     let base = world
         .catalog
         .archetypes()
-        .find(|arch| arch.weapon.is_some() && arch.max_speed > SimScalar::ZERO)
+        .find(|arch| arch.weapon.is_some() && arch.default_locomotion.max_speed > SimScalar::ZERO)
         .expect("a shipped armed unit")
         .clone();
     let free = (1..=u16::MAX)

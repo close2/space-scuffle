@@ -295,13 +295,19 @@ impl Bench {
     /// The shooter's speed in world units per tick, as the catalog read it.
     fn speed(&self) -> Result<SimScalar, Box<dyn std::error::Error>> {
         let id = self.world.catalog.id_by_slug(SHOOTER).ok_or("shooter")?;
-        Ok(self.world.catalog.get(id)?.max_speed)
+        Ok(self.world.catalog.get(id)?.default_locomotion.max_speed)
     }
 
     /// The shooter's hull rate in binary units per tick, as the catalog read it.
     fn rate(&self) -> Result<u16, Box<dyn std::error::Error>> {
         let id = self.world.catalog.id_by_slug(SHOOTER).ok_or("shooter")?;
-        Ok(self.world.catalog.get(id)?.turn_rate.raw())
+        Ok(self
+            .world
+            .catalog
+            .get(id)?
+            .default_locomotion
+            .turn_rate
+            .raw())
     }
 }
 
@@ -764,7 +770,7 @@ fn shipped_turn_before_move_units_turn_in_place_on_a_reversal() -> TestResult {
     .catalog;
     let flagged: Vec<_> = catalog
         .archetypes()
-        .filter(|archetype| archetype.turn_before_move)
+        .filter(|archetype| archetype.default_locomotion.turn_before_move)
         .map(|archetype| (archetype.slug.clone(), archetype.unit_type_id))
         .collect();
     assert!(!flagged.is_empty(), "the shipped catalog flags no unit");
@@ -772,8 +778,8 @@ fn shipped_turn_before_move_units_turn_in_place_on_a_reversal() -> TestResult {
         let map = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0)))?;
         let mut world = sim_fixtures::world(map, 7);
         let archetype = world.catalog.get(unit_type)?;
-        let rate = u32::from(archetype.turn_rate.raw());
-        let stationary = u32::from(archetype.stationary_turn_rate.raw());
+        let rate = u32::from(archetype.default_locomotion.turn_rate.raw());
+        let stationary = u32::from(archetype.default_locomotion.stationary_turn_rate.raw());
         let in_place = u32::from(SimAngle::DEG_180.raw())
             .saturating_sub(rate)
             .div_ceil(stationary);
@@ -819,12 +825,15 @@ fn shipped_units_with_a_stationary_rate_turn_faster_standing_than_moving() -> Te
     .catalog;
     let differing: Vec<_> = catalog
         .archetypes()
-        .filter(|archetype| archetype.stationary_turn_rate != archetype.turn_rate)
+        .filter(|archetype| {
+            archetype.default_locomotion.stationary_turn_rate
+                != archetype.default_locomotion.turn_rate
+        })
         .map(|archetype| {
             (
                 archetype.slug.clone(),
-                archetype.turn_rate.raw(),
-                archetype.stationary_turn_rate.raw(),
+                archetype.default_locomotion.turn_rate.raw(),
+                archetype.default_locomotion.stationary_turn_rate.raw(),
             )
         })
         .collect();

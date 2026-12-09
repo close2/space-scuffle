@@ -453,9 +453,13 @@ fn the_cocoons_follow_starcraft() -> TestResult {
             cocoon.radius,
             "{name}: Radius"
         );
-        assert_eq!(row.mover_type == MoverType::Air, cocoon.flying, "{name}");
+        assert_eq!(
+            row.default_locomotion.mover_type == MoverType::Air,
+            cocoon.flying,
+            "{name}"
+        );
         assert!(
-            (row.max_speed.to_f32() - cocoon.speed).abs() < 0.0001,
+            (row.default_locomotion.max_speed.to_f32() - cocoon.speed).abs() < 0.0001,
             "{name}: Speed"
         );
         assert_eq!(row.attack_target_priority, 10, "{name}: priority 10 (S3)");
@@ -711,7 +715,11 @@ fn each_cocoon_keeps_its_sources_layer() -> TestResult {
     for reference in &UNITS {
         let cocoon = catalog.get(by_analogue(&catalog, reference.cocoon.ok_or("a cocoon")?)?)?;
         let source = catalog.get(by_analogue(&catalog, reference.source)?)?;
-        assert_eq!(cocoon.mover_type, source.mover_type, "{}", reference.target);
+        assert_eq!(
+            cocoon.default_locomotion.mover_type, source.default_locomotion.mover_type,
+            "{}",
+            reference.target
+        );
     }
     Ok(())
 }

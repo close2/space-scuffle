@@ -95,11 +95,11 @@ fn unit_of_radius(harness: &Harness, radius: SimScalar) -> UnitTypeId {
         .catalog
         .archetypes()
         .filter(|a| {
-            a.mover_type == MoverType::Ground
+            a.default_locomotion.mover_type == MoverType::Ground
                 && a.selectable
-                && a.max_speed > SimScalar::ZERO
+                && a.default_locomotion.max_speed > SimScalar::ZERO
                 && matches!(a.shape, ShapeKind::UnitSphere)
-                && a.terrain_radius == radius
+                && a.default_locomotion.terrain_radius == radius
                 && battle_harness::presentable(&assets, &a.slug)
         })
         .min_by_key(|a| (a.drawn_radius(), a.unit_type_id))

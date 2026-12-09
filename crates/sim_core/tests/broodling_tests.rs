@@ -66,7 +66,7 @@ struct Release {
 
 fn is_plain_unit(arch: &UnitArchetype) -> bool {
     !arch.attributes.contains(AttributeFlags::STRUCTURE)
-        && arch.max_speed > SimScalar::ZERO
+        && arch.default_locomotion.max_speed > SimScalar::ZERO
         && arch.capabilities.transport.is_none()
         && arch.capabilities.hangar.is_none()
         && arch.harvester.is_none()
@@ -82,8 +82,12 @@ fn pick(world: &SimWorld) -> Result<[UnitTypeId; 3], Box<dyn Error>> {
         .filter(|arch| is_plain_unit(arch) && arch.weapon.is_some())
         .collect();
     armed.sort_by_key(|arch| arch.unit_type_id);
-    let air = armed.iter().find(|a| a.mover_type == MoverType::Air);
-    let mut ground = armed.iter().filter(|a| a.mover_type == MoverType::Ground);
+    let air = armed
+        .iter()
+        .find(|a| a.default_locomotion.mover_type == MoverType::Air);
+    let mut ground = armed
+        .iter()
+        .filter(|a| a.default_locomotion.mover_type == MoverType::Ground);
     match (air, ground.next(), ground.next()) {
         (Some(lord), Some(dummy), Some(mite)) => {
             Ok([lord.unit_type_id, dummy.unit_type_id, mite.unit_type_id])
@@ -1074,7 +1078,7 @@ fn overlaps_a_unit(world: &SimWorld, mite: EntityId) -> Result<Option<EntityId>,
             continue;
         }
         let other_arch = world.catalog.get(other.unit_type_id)?;
-        if other_arch.mover_type != MoverType::Ground
+        if other_arch.default_locomotion.mover_type != MoverType::Ground
             || other_arch.attributes.contains(AttributeFlags::STRUCTURE)
         {
             continue;

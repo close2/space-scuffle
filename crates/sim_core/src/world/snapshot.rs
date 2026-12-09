@@ -303,8 +303,11 @@ impl SimWorld {
         };
         let target_mover = target
             .and_then(|id| self.entities.get(&id))
-            .and_then(|target| self.catalog.get(target.unit_type_id).ok())
-            .map_or(MoverType::Ground, |target| target.mover_type);
+            .and_then(|target| {
+                let arch = self.catalog.get(target.unit_type_id).ok()?;
+                Some(target.locomotion(arch).mover_type)
+            })
+            .unwrap_or(MoverType::Ground);
         let other_plane = if target_mover == MoverType::Air {
             MoverType::Ground
         } else {
@@ -382,7 +385,7 @@ pub(crate) fn fraction(value: SimScalar, max: SimScalar) -> SimScalar {
 /// them, so an image looks like its attacker did (plan `2026-11-24-attacker-snapshot` D-4).
 struct Placed {
     /// `[x, y, altitude]` in world units: an air unit flies [`AIR_UNIT_ALTITUDE`] above the
-    /// ground.
+    /// ground, a unit landing or lifting off its share of it ([`air_share`]).
     world_pos: [f32; 3],
     /// Terrain height under the position, world units.
     ground_z: f32,
@@ -393,18 +396,16 @@ struct Placed {
 }
 
 impl Placed {
+    /// `air` is the share of [`AIR_UNIT_ALTITUDE`] the unit flies at, in `0..=1`: 1 in the air
+    /// plane, 0 on the ground, between them while it lands or lifts off ([`air_share`]).
     fn new(
-        arch: &UnitArchetype,
+        (arch, air): (&UnitArchetype, f32),
         mode_weapon: Option<&WeaponSpec>,
         position: SimVec2,
         map: &SimMap,
     ) -> Self {
         let ground_z = map.terrain_altitude_at(position);
-        let altitude_z = if matches!(arch.mover_type, MoverType::Air) {
-            ground_z + AIR_UNIT_ALTITUDE
-        } else {
-            ground_z
-        };
+        let altitude_z = ground_z + AIR_UNIT_ALTITUDE * air;
         Self {
             world_pos: [position.x.to_f32(), position.y.to_f32(), altitude_z],
             ground_z,
@@ -416,6 +417,55 @@ impl Placed {
                 .unwrap_or(WeaponVisualKind::None),
         }
     }
+}
+
+/// The share of the air altitude a unit on `plane` flies at: 1 in the air, 0 on the ground.
+fn plane_share(plane: MoverType) -> f32 {
+    if matches!(plane, MoverType::Air) {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+/// The share of the air altitude `entity` (of archetype `arch`, in `stance`) is drawn at: its
+/// plane's ([`plane_share`]), or, while it channels a switch to a stance on the other plane, the
+/// way from the one to the other its transition has come (plan
+/// `2026-12-08-liberator-defender-viking-landing` C-5). The height moves during the landing's
+/// glide window (its `Mover` section) when the mode switched into or out of lands, else over the
+/// whole nominal channel; the random extra drawn before it reads as a hold. Presentation only:
+/// no tick decision reads it.
+fn air_share(entity: &Entity, arch: &UnitArchetype, stance: StanceView) -> f32 {
+    let now = plane_share(entity.locomotion(arch).mover_type);
+    let Some(transition) = stance.transition else {
+        return now;
+    };
+    let target_mode = transition
+        .entering
+        .and_then(|index| arch.modes.get(usize::from(index)));
+    let target = plane_share(arch.locomotion_in(target_mode).mover_type);
+    if (target - now).abs() < f32::EPSILON {
+        return now;
+    }
+    let nominal = f32::from(transition.nominal_ticks);
+    let window = target_mode
+        .or_else(|| {
+            entity
+                .active_mode
+                .as_deref()
+                .and_then(|name| arch.get_mode(name))
+        })
+        .and_then(|mode| mode.landing.as_ref())
+        .map_or((0.0, nominal), |landing| {
+            (
+                landing.glide_from_ticks.to_f32(),
+                landing.glide_until_ticks.to_f32(),
+            )
+        });
+    let elapsed = nominal - f32::from(transition.remaining_ticks);
+    let span = (window.1 - window.0).max(1.0);
+    let progress = ((elapsed - window.0) / span).clamp(0.0, 1.0);
+    now + (target - now) * progress
 }
 
 /// A share in fixed point as the render record carries it, clamped to `0..=1`.
@@ -444,7 +494,13 @@ fn bubble_instance(
     attack_swing: Option<AttackSwing>,
     barrier_hit: bool,
 ) -> BubbleRenderInstance {
-    let placed = Placed::new(arch, entity.siege_weapon.as_deref(), entity.position, map);
+    let stance = presentation::stance(entity, arch);
+    let placed = Placed::new(
+        (arch, air_share(entity, arch, stance)),
+        entity.siege_weapon.as_deref(),
+        entity.position,
+        map,
+    );
     let is_attacking = matches!(
         entity.weapon_phase,
         WeaponPhase::Windup { .. } | WeaponPhase::Backswing { .. }
@@ -482,11 +538,12 @@ fn bubble_instance(
         build_or_queue_progress: SimWorld::published_progress(entity),
         selected: false,
         concealment: presentation::concealment(entity, arch),
-        stance: presentation::stance(entity, arch),
+        stance,
         status: presentation::status(entity, barrier_hit),
         barrier_ratio: presentation::barrier_ratio(entity, arch),
         speed_boosted,
         housed: entity.is_housed(),
+        mode_zone: entity.mode_zone.map(SimVec2::to_f32_array),
     }
 }
 
@@ -517,12 +574,14 @@ pub(crate) fn snapshot_bubble(
     map: &SimMap,
     construction: Option<(SimScalar, SimScalar)>,
 ) -> BubbleRenderInstance {
-    let mode_weapon = pose
+    let mode = pose
         .mode
-        .and_then(|index| arch.modes.get(usize::from(index)))
+        .and_then(|index| arch.modes.get(usize::from(index)));
+    let mode_weapon = mode
         .and_then(|mode| mode.ground_weapon_override.as_ref())
         .and_then(Option::as_ref);
-    let placed = Placed::new(arch, mode_weapon, pose.position, map);
+    let air = plane_share(arch.locomotion_in(mode).mover_type);
+    let placed = Placed::new((arch, air), mode_weapon, pose.position, map);
     BubbleRenderInstance {
         entity_id: attacker,
         shape: arch.shape,
@@ -561,6 +620,7 @@ pub(crate) fn snapshot_bubble(
         barrier_ratio: 0.0,
         speed_boosted: false,
         housed: false,
+        mode_zone: None,
     }
 }
 
@@ -959,6 +1019,79 @@ mod tests {
         assert_eq!(snapshot_bubble(id, &pose, &arch, &world.map, None), live);
     }
 
+    /// Plan `2026-12-08-liberator-defender-viking-landing` C-5: a unit whose mode lands is drawn
+    /// at the air altitude until its glide window opens, descends steadily through it and stands
+    /// on the ground once landed; lifting off, it rises the same way back to the air altitude.
+    #[test]
+    fn a_landing_unit_descends_through_its_glide_window() {
+        use sim_types::{AbilityEffectSpec, ModeDirection, TickBundle};
+        let map = GameMap::new(32, 32, MapCell::default_ground(CliffLevel(0)))
+            .expect("invariant: a flat 32x32 map is valid");
+        let mut world = crate::test_support::world(map, 13);
+        let (arch, ability) = world
+            .catalog
+            .archetypes()
+            .find_map(|arch| {
+                let index = arch.abilities.iter().position(|ability| {
+                    matches!(&ability.effect, AbilityEffectSpec::SwitchMode { mode_name }
+                        if arch.get_mode(mode_name).is_some_and(|mode| mode.landing.is_some()))
+                })?;
+                Some((arch.clone(), u8::try_from(index).ok()?))
+            })
+            .expect("the shipped catalog has a mode that lands");
+        let id = world
+            .spawn_unit(arch.unit_type_id, PlayerId(0), SimVec2::from_i32(16, 16))
+            .expect("the unit spawns");
+        let height = |world: &SimWorld| {
+            let record = bubble_instance(&world.entities[&id], &arch, &world.map, None, false);
+            record.world_pos[2] - record.ground_z
+        };
+        let climb = |world: &mut SimWorld, direction| {
+            assert!(
+                world.switch_mode(id, ability, direction, None),
+                "the switch starts"
+            );
+            let mut heights = vec![height(world)];
+            while world.entities[&id].channeling_remaining_ticks > 0 {
+                world.step(&TickBundle {
+                    tick: Tick(world.current_tick),
+                    commands: Vec::new(),
+                    state_checksum: None,
+                });
+                heights.push(height(world));
+            }
+            heights
+        };
+        let down = climb(&mut world, ModeDirection::Enter);
+        assert!(
+            (down[0] - AIR_UNIT_ALTITUDE).abs() < 1e-6,
+            "starts in the air"
+        );
+        assert!(
+            down.windows(2).all(|pair| pair[1] <= pair[0]),
+            "never climbs: {down:?}"
+        );
+        assert!(
+            down.iter().any(|h| *h > 0.0 && *h < AIR_UNIT_ALTITUDE),
+            "glides: {down:?}"
+        );
+        assert!(
+            down.last().is_some_and(|h| h.abs() < 1e-6),
+            "landed on the ground"
+        );
+        let up = climb(&mut world, ModeDirection::Leave);
+        assert!(up[0].abs() < 1e-6, "starts on the ground");
+        assert!(
+            up.windows(2).all(|pair| pair[1] >= pair[0]),
+            "never sinks: {up:?}"
+        );
+        assert!(
+            up.last()
+                .is_some_and(|h| (h - AIR_UNIT_ALTITUDE).abs() < 1e-6),
+            "flies again"
+        );
+    }
+
     /// D-4: in a settled mode whose weapon replaces the archetype's, the image keeps the mode's
     /// stance and weapon visual, as the live record does.
     #[test]
@@ -1015,7 +1148,7 @@ mod tests {
                 .archetypes()
                 .filter(|arch| {
                     matches!(arch.shape, ShapeKind::UnitSphere)
-                        && arch.mover_type == MoverType::Ground
+                        && arch.default_locomotion.mover_type == MoverType::Ground
                 })
                 .find(|arch| {
                     arch.weapon_against(MoverType::Ground, None)
@@ -1089,8 +1222,8 @@ mod tests {
                 .archetypes()
                 .find(|arch| {
                     matches!(arch.shape, ShapeKind::UnitSphere)
-                        && arch.mover_type == MoverType::Ground
-                        && arch.max_speed > SimScalar::ZERO
+                        && arch.default_locomotion.mover_type == MoverType::Ground
+                        && arch.default_locomotion.max_speed > SimScalar::ZERO
                         && !arch.is_detector()
                 })
                 .map(|arch| arch.unit_type_id)
@@ -1167,7 +1300,8 @@ mod tests {
             .catalog
             .archetypes()
             .filter(|arch| {
-                matches!(arch.shape, ShapeKind::UnitSphere) && arch.mover_type == MoverType::Ground
+                matches!(arch.shape, ShapeKind::UnitSphere)
+                    && arch.default_locomotion.mover_type == MoverType::Ground
             })
             .find(|arch| {
                 arch.weapon_against(MoverType::Ground, None)

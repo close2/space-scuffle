@@ -112,7 +112,8 @@ fn s3_air_only_structure_still_shoots_air_units() -> TestResult {
         .catalog
         .archetypes()
         .find(|archetype| {
-            archetype.mover_type == MoverType::Air && archetype.max_hp > SimScalar::ZERO
+            archetype.default_locomotion.mover_type == MoverType::Air
+                && archetype.max_hp > SimScalar::ZERO
         })
         .map(|archetype| archetype.slug.clone())
         .ok_or("catalog has no air unit")?;
@@ -201,7 +202,7 @@ fn b25_to_b27_air_only_units_leave_a_ground_unit_unharmed() -> TestResult {
         .catalog
         .archetypes()
         .find(|archetype| {
-            archetype.mover_type == MoverType::Ground
+            archetype.default_locomotion.mover_type == MoverType::Ground
                 && archetype.max_hp > SimScalar::ZERO
                 && archetype.air_weapon.is_none()
                 && !archetype
@@ -235,7 +236,12 @@ fn shipped_weapons(world: &SimWorld) -> impl Iterator<Item = &WeaponSpec> {
 /// The weapon a unit without one of its own carries only in a mode (the Lurker analogue, armed
 /// only burrowed as `StarCraft` II's `LurkerMPBurrowed`, B-42).
 fn mode_only_weapon(archetype: &UnitArchetype) -> Option<&WeaponSpec> {
-    if archetype.weapon.is_some() || archetype.ground_weapon.is_some() {
+    // A unit with any weapon of its own (the Liberator analogue's rockets) carries its mode's
+    // weapon as another 5.0.14 weapon, checked through `mode_weapons`.
+    if archetype.weapon.is_some()
+        || archetype.ground_weapon.is_some()
+        || archetype.air_weapon.is_some()
+    {
         return None;
     }
     archetype
@@ -448,7 +454,7 @@ const fn row(
 }
 
 /// Every shipped weapon, unit and structure, mode overrides included (W-10).
-const DELIVERY_CENSUS: [DeliveryRow; 46] = [
+const DELIVERY_CENSUS: [DeliveryRow; 48] = [
     row("welder_drone", "Drill Slash", "FusionCutter, liberty WeaponData:195", Delivery::Instant),
     row("pulse_bot", "Pulse Carbine", "GuassRifle, liberty WeaponData:203", Delivery::Instant),
     row("rhino_beetle", "Acid Saliva", "AcidSaliva -> AcidSalivaLM, liberty EffectData:2136", Delivery::Missile),
@@ -477,6 +483,18 @@ const DELIVERY_CENSUS: [DeliveryRow; 46] = [
         "sky_bastion",
         "Lexington Rockets",
         "LiberatorMissileLaunchers -> LiberatorDamageMissileLM, void EffectData:2979",
+        Delivery::Missile,
+    ),
+    row(
+        "vector_interceptor",
+        "Twin Gatling Cannons",
+        "TwinGatlingCannon, liberty WeaponData:453-462",
+        Delivery::Instant,
+    ),
+    row(
+        "sky_bastion",
+        "Concord Cannon",
+        "LiberatorAGWeapon -> LiberatorAGMissileLMSet -> LiberatorAGMissileLM, void EffectData:2985-2994",
         Delivery::Missile,
     ),
     row("cloak_gunship", "Backlash Thermite Rockets", "BacklashRockets -> BacklashRocketsLM, liberty EffectData:2558", Delivery::Missile),
@@ -884,7 +902,8 @@ fn s11_upgrade_effects_must_resolve() -> TestResult {
     Ok(())
 }
 
-/// S-11: a mode override nothing applies is a load error, not a silent no-op.
+/// S-11: a mode override nothing applies is a load error, not a silent no-op. The air weapon
+/// override is applied since plan `2026-12-08-liberator-defender-viking-landing` D-2.
 #[test]
 fn s11_mode_overrides_without_effect_are_rejected() {
     let mode = "mode_name: \"siege_mode\",";
@@ -894,7 +913,6 @@ fn s11_mode_overrides_without_effect_are_rejected() {
             "sight_radius_override: Some(12.0),",
             "sight_radius_override",
         ),
-        ("air_weapon_override: Some(None),", "air_weapon_override"),
     ] {
         let edited: &'static str = Box::leak(
             UNITS
@@ -2175,10 +2193,10 @@ fn attack_visibility_follows_starcraft() -> TestResult {
         let own = [&arch.weapon, &arch.ground_weapon, &arch.air_weapon]
             .into_iter()
             .flatten()
-            .map(|weapon| (arch.mover_type, weapon));
+            .map(|weapon| (arch.default_locomotion.mover_type, weapon));
         // A mode's weapons fire on the plane the mode puts the unit on.
         let modes = arch.modes.iter().flat_map(|mode| {
-            let mover = mode.mover_type_override.unwrap_or(arch.mover_type);
+            let mover = arch.locomotion_in(Some(mode)).mover_type;
             [&mode.ground_weapon_override, &mode.air_weapon_override]
                 .into_iter()
                 .filter_map(|weapon| weapon.as_ref().and_then(Option::as_ref))

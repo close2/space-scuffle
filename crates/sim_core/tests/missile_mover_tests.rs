@@ -107,7 +107,10 @@ fn missile_archetype(world: &SimWorld) -> Result<UnitArchetype, String> {
     world
         .catalog
         .archetypes()
-        .filter(|arch| arch.mover_type == MoverType::Ground && arch.max_speed > SimScalar::ZERO)
+        .filter(|arch| {
+            arch.default_locomotion.mover_type == MoverType::Ground
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
+        })
         .find(|arch| {
             arch.weapon_against(MoverType::Ground, None)
                 .is_some_and(|w| {
@@ -814,8 +817,8 @@ fn unarmed(sight: SimScalar) -> impl FnOnce(&mut UnitArchetype) {
 /// `MissileDefault` up to 1): the Phoenix analogue.
 fn air_mover_unit(world: &SimWorld) -> Result<UnitArchetype, String> {
     one_archetype(world, "the Phoenix analogue", |arch| {
-        arch.mover_type == MoverType::Air
-            && arch.max_speed > SimScalar::ZERO
+        arch.default_locomotion.mover_type == MoverType::Air
+            && arch.default_locomotion.max_speed > SimScalar::ZERO
             && movers_of(arch.air_weapon.as_ref())
                 .first()
                 .is_some_and(|mover| mover.up_to_range.is_some())
@@ -870,7 +873,7 @@ fn shipped_duel(
         .issue_order(UnitOrder::HoldPosition, false)
         .map_err(|error| format!("{error:?}"))?;
     let speed = attacker
-        .weapon_against(victim.mover_type, None)
+        .weapon_against(victim.default_locomotion.mover_type, None)
         .and_then(|w| w.projectile_speed)
         .ok_or("the attacker's weapon against the victim is a missile")?;
     Ok(Bench {
@@ -1121,7 +1124,7 @@ fn a_mover_weapons_cooldown_runs_from_the_release() -> TestResult {
     {
         let mut bench = shipped_duel(seed, attacker, target, scalar(10.0), scalar(edge), no_delay)?;
         let period = attacker
-            .weapon_against(target.mover_type, None)
+            .weapon_against(target.default_locomotion.mover_type, None)
             .map(|w| u32::from(w.period_ticks))
             .ok_or("armed")?;
         bench
@@ -1247,8 +1250,8 @@ fn a_mover_weapons_release_shows_its_attacker() -> TestResult {
 /// analogue's bile costs no energy and the Queen analogue has an air weapon block.
 fn bolt_caster(world: &SimWorld) -> Result<UnitArchetype, String> {
     one_archetype(world, "the High Templar analogue", |arch| {
-        arch.mover_type == MoverType::Ground
-            && arch.max_speed > SimScalar::ZERO
+        arch.default_locomotion.mover_type == MoverType::Ground
+            && arch.default_locomotion.max_speed > SimScalar::ZERO
             && arch.air_weapon.is_none()
             && arch
                 .weapon
@@ -1305,8 +1308,8 @@ fn the_bolt_flies_missile_defaults_speed() -> TestResult {
 /// Viking analogue.
 fn viking(world: &SimWorld) -> Result<UnitArchetype, String> {
     one_archetype(world, "the Viking analogue", |arch| {
-        arch.mover_type == MoverType::Air
-            && arch.max_speed > SimScalar::ZERO
+        arch.default_locomotion.mover_type == MoverType::Air
+            && arch.default_locomotion.max_speed > SimScalar::ZERO
             && arch.air_weapon.as_ref().is_some_and(|w| {
                 !w.missile_movers.is_empty() && w.max_range == SimScalar::from_i32(9)
             })
@@ -1316,7 +1319,7 @@ fn viking(world: &SimWorld) -> Result<UnitArchetype, String> {
 /// The shipped air unit whose air weapon flies movers and splashes: the Liberator analogue.
 fn liberator(world: &SimWorld) -> Result<UnitArchetype, String> {
     one_archetype(world, "the Liberator analogue", |arch| {
-        arch.mover_type == MoverType::Air
+        arch.default_locomotion.mover_type == MoverType::Air
             && arch
                 .air_weapon
                 .as_ref()
@@ -1489,7 +1492,7 @@ fn volleys_land_on_the_table(
     table: &[(f64, u32)],
 ) -> TestResult {
     let interval = attacker
-        .weapon_against(victim.mover_type, None)
+        .weapon_against(victim.default_locomotion.mover_type, None)
         .map(|w| u32::from(w.strike_interval_ticks))
         .ok_or("armed against the victim")?;
     for (seed, &(edge, expected)) in (seed..).zip(table) {
@@ -1770,8 +1773,8 @@ fn every_finder_matches_exactly_one_shipped_archetype() -> TestResult {
 /// Brood Lord analogue.
 fn brood_lord(world: &SimWorld) -> Result<UnitArchetype, String> {
     one_archetype(world, "the Brood Lord analogue", |arch| {
-        arch.mover_type == MoverType::Air
-            && arch.max_speed > SimScalar::ZERO
+        arch.default_locomotion.mover_type == MoverType::Air
+            && arch.default_locomotion.max_speed > SimScalar::ZERO
             && arch.ground_weapon.as_ref().is_some_and(|w| {
                 !w.missile_movers.is_empty() && w.max_range == SimScalar::from_i32(10)
             })
@@ -2233,7 +2236,10 @@ fn reference_victim(world: &SimWorld, plane: MoverType) -> Result<UnitArchetype,
     world
         .catalog
         .archetypes()
-        .filter(|arch| arch.mover_type == plane && arch.max_speed > SimScalar::ZERO)
+        .filter(|arch| {
+            arch.default_locomotion.mover_type == plane
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
+        })
         .min_by_key(|arch| arch.unit_type_id)
         .cloned()
         .ok_or_else(|| format!("a shipped mobile {plane:?} unit"))
@@ -2766,7 +2772,7 @@ fn each_unbanded_throw_row_lands_on_the_oracles_tick() -> TestResult {
     let real = |x: SimScalar| value(x);
     for (seed, (attacker, victim, phases, edges)) in (0x900_u64..).zip(rows) {
         let mover = attacker
-            .weapon_against(victim.mover_type, None)
+            .weapon_against(victim.default_locomotion.mover_type, None)
             .and_then(|w| {
                 w.missile_movers
                     .iter()
@@ -3037,7 +3043,7 @@ fn the_liberator_row_never_circles_its_target() -> TestResult {
     let victim = viking(&world)?;
     liberator_banded_mover(&liberator)?;
     let weapon = liberator
-        .weapon_against(victim.mover_type, None)
+        .weapon_against(victim.default_locomotion.mover_type, None)
         .ok_or("the Liberator analogue strikes air")?;
     let (range, lifetime) = (
         value(weapon.max_range),

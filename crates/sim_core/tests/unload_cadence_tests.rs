@@ -56,8 +56,8 @@ fn kind_where(
 /// A mobile walker that is no carrier and no worker, filling one slot.
 fn soldier_kind(world: &SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
     kind_where(world, |arch| {
-        arch.mover_type == MoverType::Ground
-            && arch.max_speed > SimScalar::ZERO
+        arch.default_locomotion.mover_type == MoverType::Ground
+            && arch.default_locomotion.max_speed > SimScalar::ZERO
             && !arch.is_immobile_by_default()
             && arch.capabilities.transport.is_none()
             && arch.capabilities.harvester.is_none()
@@ -97,7 +97,8 @@ impl Drop {
         let mut world = sim_fixtures::world(map, 65);
         world.set_movement_order_rotation(rotation);
         let carrier_type = kind_where(&world, |arch| {
-            arch.capabilities.transport.is_some() && arch.mover_type == MoverType::Air
+            arch.capabilities.transport.is_some()
+                && arch.default_locomotion.mover_type == MoverType::Air
         })?;
         let carrier = world.spawn_unit(carrier_type, ME, carrier_at)?;
         let soldier = soldier_kind(&world)?;
@@ -392,8 +393,8 @@ fn unloading_in_place_glides_to_rest() -> TestResult {
         let period = u32::from(spec.unload_period_ticks);
         let soldier = drop.soldier;
         drop.board(soldier, 2)?;
-        let deceleration = drop.carrier_arch()?.deceleration;
-        let top = drop.carrier_arch()?.max_speed;
+        let deceleration = drop.carrier_arch()?.default_locomotion.deceleration;
+        let top = drop.carrier_arch()?.default_locomotion.max_speed;
         drop.order(
             UnitOrder::Move {
                 target: at(60.5, 32.5),
@@ -551,8 +552,8 @@ fn passengers_land_nearest_the_carrier() -> TestResult {
 /// A large walker: one filling at least two slots, no carrier or worker.
 fn large_kind(world: &SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
     kind_where(world, |arch| {
-        arch.mover_type == MoverType::Ground
-            && arch.max_speed > SimScalar::ZERO
+        arch.default_locomotion.mover_type == MoverType::Ground
+            && arch.default_locomotion.max_speed > SimScalar::ZERO
             && !arch.is_immobile_by_default()
             && arch.capabilities.transport.is_none()
             && arch.capabilities.harvester.is_none()
@@ -572,7 +573,7 @@ fn a_blocked_passenger_does_not_hold_back_the_next() -> TestResult {
         let large = large_kind(&drop.world)?;
         let body = drop.world.catalog.get_mut(large)?;
         body.collision_radius = SimScalar::from_num(1);
-        body.terrain_radius = SimScalar::from_num(1);
+        body.default_locomotion.terrain_radius = SimScalar::from_num(1);
         let soldier = drop.soldier;
         let big = drop.board(large, 1)?;
         let small = drop.board(soldier, 1)?;
@@ -1003,7 +1004,11 @@ fn an_anchored_carrier_unloads_only_in_reach() -> TestResult {
     let soldier = drop.soldier;
     drop.board(soldier, 1)?;
     let kind = drop.world.entities[&drop.carrier].unit_type_id;
-    drop.world.catalog.get_mut(kind)?.max_speed = SimScalar::ZERO;
+    drop.world
+        .catalog
+        .get_mut(kind)?
+        .default_locomotion
+        .max_speed = SimScalar::ZERO;
     let far = at(20.5 + f64::from(reach.to_f32()) + 2.0, 20.5);
     drop.order(UnitOrder::UnloadAt { target: far }, false);
     let unreachable = drop
