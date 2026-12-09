@@ -476,3 +476,86 @@ fn lifts_where_it_stands() -> TestResult {
     );
     Ok(())
 }
+
+/// The shipped unit whose mode lands, with that mode's name and its ability's index.
+fn shipped_lander(world: &SimWorld) -> Result<(UnitTypeId, String, u8), Box<dyn Error>> {
+    world
+        .catalog
+        .archetypes()
+        .find_map(|arch| {
+            let mode = arch.modes.iter().find(|mode| mode.landing.is_some())?;
+            let ability = arch.abilities.iter().position(|ability| {
+                matches!(&ability.effect, AbilityEffectSpec::SwitchMode { mode_name } if *mode_name == mode.mode_name)
+            })?;
+            Some((arch.unit_type_id, mode.mode_name.clone(), u8::try_from(ability).ok()?))
+        })
+        .ok_or_else(|| "a shipped unit whose mode lands".into())
+}
+
+/// P-28: the shipped landed stance carries the Gatling (12, +8 Mechanical, every 18 ticks,
+/// range 6, +1 and +1 Mechanical per ship weapon level), scans 6.5 and has no air weapon; landed
+/// and holding, it shoots a ground unit in range and never the flyer beside it.
+#[test]
+fn the_walker_has_the_gatling() -> TestResult {
+    let mut world = sim_fixtures::world(map(false)?, 31);
+    let (kind, mode, ability) = shipped_lander(&world)?;
+    let unit = world.spawn_unit(kind, ME, at(10.0, 10.0))?;
+    step(
+        &mut world,
+        Some((
+            unit,
+            UnitOrder::SwitchMode {
+                ability_index: ability,
+                direction: ModeDirection::Enter,
+                target: None,
+            },
+            false,
+        )),
+    );
+    run(&mut world, 60);
+    let entity = &world.entities[&unit];
+    assert_eq!(entity.active_mode.as_deref(), Some(mode.as_str()), "landed");
+    let arch = world.catalog.get(kind)?;
+    let weapons = entity.stance_weapons(arch);
+    assert!(
+        matches!(weapons.air, Some(None)),
+        "no air weapon when landed"
+    );
+    let gun = weapons.ground.ok_or("the landed gun")?;
+    assert_eq!(gun.base_damage, SimScalar::from_num(12));
+    assert_eq!(
+        gun.attribute_bonuses.get(sim_types::Attribute::Mechanical),
+        SimScalar::from_num(8)
+    );
+    assert_eq!(gun.period_ticks, 18);
+    assert_eq!(gun.max_range, SimScalar::from_num(6));
+    assert_eq!(gun.upgrade_bonus_per_level, SimScalar::ONE);
+    assert_eq!(gun.bonus_upgrade_per_level, SimScalar::ONE);
+    assert_eq!(entity.scan_range(arch), SimScalar::from_num(6.5));
+    hold(&mut world, unit)?;
+    let here = world.entities[&unit].position;
+    let walker = walker_kind(&world)?;
+    let flyer = flyer_kind(&world)?;
+    let target = world.spawn_unit(walker, THEM, here + at(4.0, 0.0))?;
+    hold(&mut world, target)?;
+    let above = world.spawn_unit(flyer, THEM, here + at(0.0, 1.5))?;
+    hold(&mut world, above)?;
+    let life = |world: &SimWorld, id: EntityId| {
+        world
+            .entities
+            .get(&id)
+            .map_or(SimScalar::ZERO, |entity| entity.hp + entity.shields)
+    };
+    let (walker_life, flyer_life) = (life(&world, target), life(&world, above));
+    run(&mut world, 60);
+    assert!(
+        life(&world, target) < walker_life,
+        "the Gatling hits the ground unit"
+    );
+    assert_eq!(
+        life(&world, above),
+        flyer_life,
+        "the Gatling never hits the flyer"
+    );
+    Ok(())
+}

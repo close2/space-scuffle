@@ -1019,6 +1019,79 @@ mod tests {
         assert_eq!(snapshot_bubble(id, &pose, &arch, &world.map, None), live);
     }
 
+    /// Plan `2026-12-08-liberator-defender-viking-landing` C-5: a unit whose mode lands is drawn
+    /// at the air altitude until its glide window opens, descends steadily through it and stands
+    /// on the ground once landed; lifting off, it rises the same way back to the air altitude.
+    #[test]
+    fn a_landing_unit_descends_through_its_glide_window() {
+        use sim_types::{AbilityEffectSpec, ModeDirection, TickBundle};
+        let map = GameMap::new(32, 32, MapCell::default_ground(CliffLevel(0)))
+            .expect("invariant: a flat 32x32 map is valid");
+        let mut world = crate::test_support::world(map, 13);
+        let (arch, ability) = world
+            .catalog
+            .archetypes()
+            .find_map(|arch| {
+                let index = arch.abilities.iter().position(|ability| {
+                    matches!(&ability.effect, AbilityEffectSpec::SwitchMode { mode_name }
+                        if arch.get_mode(mode_name).is_some_and(|mode| mode.landing.is_some()))
+                })?;
+                Some((arch.clone(), u8::try_from(index).ok()?))
+            })
+            .expect("the shipped catalog has a mode that lands");
+        let id = world
+            .spawn_unit(arch.unit_type_id, PlayerId(0), SimVec2::from_i32(16, 16))
+            .expect("the unit spawns");
+        let height = |world: &SimWorld| {
+            let record = bubble_instance(&world.entities[&id], &arch, &world.map, None, false);
+            record.world_pos[2] - record.ground_z
+        };
+        let climb = |world: &mut SimWorld, direction| {
+            assert!(
+                world.switch_mode(id, ability, direction, None),
+                "the switch starts"
+            );
+            let mut heights = vec![height(world)];
+            while world.entities[&id].channeling_remaining_ticks > 0 {
+                world.step(&TickBundle {
+                    tick: Tick(world.current_tick),
+                    commands: Vec::new(),
+                    state_checksum: None,
+                });
+                heights.push(height(world));
+            }
+            heights
+        };
+        let down = climb(&mut world, ModeDirection::Enter);
+        assert!(
+            (down[0] - AIR_UNIT_ALTITUDE).abs() < 1e-6,
+            "starts in the air"
+        );
+        assert!(
+            down.windows(2).all(|pair| pair[1] <= pair[0]),
+            "never climbs: {down:?}"
+        );
+        assert!(
+            down.iter().any(|h| *h > 0.0 && *h < AIR_UNIT_ALTITUDE),
+            "glides: {down:?}"
+        );
+        assert!(
+            down.last().is_some_and(|h| h.abs() < 1e-6),
+            "landed on the ground"
+        );
+        let up = climb(&mut world, ModeDirection::Leave);
+        assert!(up[0].abs() < 1e-6, "starts on the ground");
+        assert!(
+            up.windows(2).all(|pair| pair[1] >= pair[0]),
+            "never sinks: {up:?}"
+        );
+        assert!(
+            up.last()
+                .is_some_and(|h| (h - AIR_UNIT_ALTITUDE).abs() < 1e-6),
+            "flies again"
+        );
+    }
+
     /// D-4: in a settled mode whose weapon replaces the archetype's, the image keeps the mode's
     /// stance and weapon visual, as the live record does.
     #[test]
