@@ -452,6 +452,8 @@ fn with_action_overrides(text: &str, overrides: &str) -> String {
 #[test]
 fn actions_every_unit_prompt_matches_the_golden_list() {
     // Taken on the code before the action policy existed (WP1 step 1): units are unchanged.
+    // Re-taken on 2026-11-30 for the rose-magenta backdrop of `style` (plan
+    // 2026-11-30-unit-matte-v2-and-glass-landing, WP-M0), which changes every prompt.
     let golden = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unit_prompts_golden.txt"),
     )
