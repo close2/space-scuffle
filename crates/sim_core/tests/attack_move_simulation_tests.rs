@@ -434,6 +434,7 @@ fn test_dual_weapon_ground_air_and_cliffwalker_selection() {
         placement_requires: sim_types::PlacementFlags::empty(),
         creep_speed_multiplier: SimScalar::ONE,
         placed_by_ability: false,
+        permanently_cloaked: false,
         default_stance_orders: None,
         collision_class: None,
         selectable: true,

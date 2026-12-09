@@ -255,6 +255,14 @@ pub struct UnitArchetype {
     /// `2026-11-23-vision-and-detection` D-2). Cast along the unit's line of sight; sight
     /// upgrades do not change it.
     pub detection_radius: Option<SimScalar>,
+    /// Whether every unit of this type is cloaked for its whole life, in every stance, at no cost
+    /// (5.0.14's unit flag `Cloaked`: the Dark Templar, `liberty` UnitData:3370, and the Observer,
+    /// :3435; plan `2026-12-09-permanent-cloak-and-thor-modes` D-1). A cloaked unit is concealed
+    /// from enemies without detection ([`crate::Entity::is_concealed`]); the cloak a unit has in
+    /// a stance is [`crate::entity::stance_cloak`]'s. Always `false` for a structure. Catalog
+    /// data, not hashed.
+    #[serde(default)]
+    pub permanently_cloaked: bool,
     /// Active tactical abilities and spells.
     #[serde(default)]
     pub abilities: Vec<AbilitySpec>,
@@ -2824,6 +2832,10 @@ struct UnitArchetypeDef {
     /// Detection radius in world units; omitted for a unit that detects nothing.
     #[serde(default)]
     detection_radius: Option<f32>,
+    /// Whether the unit type is cloaked for its whole life (plan
+    /// `2026-12-09-permanent-cloak-and-thor-modes` D-1); omitted, `false`.
+    #[serde(default)]
+    permanently_cloaked: bool,
     #[serde(default)]
     capabilities: CapabilitiesDef,
     #[serde(default)]
@@ -3241,6 +3253,7 @@ impl UnitArchetypeDef {
             air_weapon,
             weapon,
             detection_radius: self.detection_radius.map(SimScalar::from_f32_lossy),
+            permanently_cloaked: self.permanently_cloaked,
             abilities,
             requires_structures: self.requires_structures,
             trains_units: self.trains_units,
@@ -3760,6 +3773,9 @@ impl StructureArchetypeDef {
             air_weapon,
             weapon,
             detection_radius: self.detection_radius.map(SimScalar::from_num),
+            // No 5.0.14 structure the roster models carries the `Cloaked` unit flag (plan
+            // `2026-12-09-permanent-cloak-and-thor-modes` D-1).
+            permanently_cloaked: false,
             abilities: self.abilities,
             requires_structures: self.requires_structures,
             trains_units: self.trains_units,
