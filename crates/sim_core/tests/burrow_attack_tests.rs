@@ -43,6 +43,7 @@ fn spines() -> WeaponSpec {
         name: "BurrowTestSpines".to_string(),
         visual_kind: WeaponVisualKind::Hitscan,
         target_flags: AttributeFlags::all(),
+        acquire_excludes: AttributeFlags::empty(),
         min_range: SimScalar::ZERO,
         max_range: SimScalar::from_num(6),
         firing_arc: SimAngle::from_degrees(360),

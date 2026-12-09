@@ -413,6 +413,10 @@ pub struct CarrierView {
     pub slots_used: u32,
     /// Passenger slots in all.
     pub capacity: u32,
+    /// Whether the carrier is setting passengers down: an unload here, which outlives a later
+    /// order, or an `UnloadAt` at the front of its queue (plan
+    /// `2026-12-07-transport-unload-cadence` Amendment 1, D-A2). Presentation only.
+    pub unloading: bool,
 }
 
 /// One of the viewer's units with autocast switches (plan `2026-12-07-autocast-toggle` D-7;
@@ -777,6 +781,7 @@ mod tests {
                 entity: EntityId(9),
                 slots_used: 2,
                 capacity: 8,
+                unloading: false,
             }],
             laden: vec![EntityId(11)],
             completed_types: vec![UnitTypeId(4), UnitTypeId(6)],

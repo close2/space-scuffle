@@ -43,6 +43,12 @@
 //!    (`MovementMemory::last_seen`), written here from this tick's vision before movement reads
 //!    it: movement walks a unit whose target is lost to fog to that point, where the order ends
 //!    (plan `2026-11-24-weapon-validation` Amendment 2, B-195, Q0106 part 1 (a)).
+//! 8. An automatic choice (seek, hold, track, a weapon's own target, a tracked turret target, an
+//!    answer to a call for help) never takes a target whose attributes the weapon it would use
+//!    excludes from acquisition (`WeaponSpec::acquire_excludes`, 5.0.14 `AcquireFilters`) while
+//!    no exclusion is lifted for the unit ([`SimWorld::acquire_lifted`]); an automatic attack on
+//!    such a target is dropped at the next acquisition. A player's attack order is never touched
+//!    (plan `2026-12-07-autocast-toggle` Amendment 1, D-A4; Q0199 (a), answered).
 
 use crate::catalog::{AcquireLevel, AcquireTieBreak, UnitArchetype, WeaponSpec};
 use crate::combat::{fires_without_attack_order, weapon_aim, TargetPriorityKey};
@@ -51,8 +57,8 @@ use crate::weapon_timing::SimulationDiagnostic;
 use crate::world::SimWorld;
 use sim_map::{PlayerVisionMap, SimMap};
 use sim_types::{
-    AllowedMovement, AttackOrigin, EntityId, FollowKind, PerPlayer, PlayerId, SimAngle, SimScalar,
-    SimVec2, Tick, UnitOrder, VisibilityState,
+    AllowedMovement, AttackOrigin, AutocastKey, EntityId, FollowKind, PerPlayer, PlayerId,
+    SimAngle, SimScalar, SimVec2, Tick, UnitOrder, VisibilityState,
 };
 use std::collections::BTreeMap;
 
@@ -142,6 +148,10 @@ struct ScanScope {
     /// weapon whose turret tracks any enemy qualify (plan `2026-11-26-turret-tracking-weapon`
     /// D-3).
     tracked: bool,
+    /// Whether no acquisition exclusion is in force for the unit ([`SimWorld::acquire_lifted`]):
+    /// when `false`, an enemy whose attributes the chosen weapon's `acquire_excludes` names does
+    /// not qualify (plan `2026-12-07-autocast-toggle` Amendment 1, D-A4).
+    lifted: bool,
     /// The catalog's largest collision radius in world units ([`CatalogBounds::largest_radius`]).
     largest_radius: SimScalar,
 }
@@ -595,10 +605,16 @@ impl SimWorld {
                 matches!(Self::engagement_of(entity, arch), Engagement::Seek)
                     && entity.position.distance_sq(victim_pos) <= call_radius_sq
             };
+            // Plan `2026-12-07-autocast-toggle` Amendment 1, D-A4: an answer is an automatic
+            // attack, so a weapon that excludes the attacker from acquisition does not answer.
             let can_answer = called
                 && arch
                     .weapon_in_stance(attacker_plane, entity.stance_weapons(arch))
-                    .is_some_and(|w| w.target_flags.intersects(attacker_arch.attributes));
+                    .is_some_and(|w| {
+                        w.target_flags.intersects(attacker_arch.attributes)
+                            && (!w.acquire_excludes.intersects(attacker_arch.attributes)
+                                || self.acquire_lifted(entity, arch))
+                    });
             if can_answer {
                 answering.push(id);
             }
@@ -882,6 +898,65 @@ impl SimWorld {
             })
     }
 
+    /// Whether no acquisition exclusion is in force for `entity` (of archetype `arch`): none of
+    /// its weapons (its own, or its active siege weapon) excludes anything from acquisition
+    /// (`WeaponSpec::acquire_excludes`), or its archetype declares the
+    /// [`AutocastKey::AcquireExcluded`] autocast and the unit's switch for it is on (5.0.14's
+    /// `VolatileBurstBuilding` behaviour swaps in the weapon without the exclusion; plan
+    /// `2026-12-07-autocast-toggle` Amendment 1, D-A2, D-A4). Read once per scanning unit.
+    #[must_use]
+    pub(crate) fn acquire_lifted(&self, entity: &Entity, arch: &UnitArchetype) -> bool {
+        let excludes = [
+            arch.ground_weapon.as_ref(),
+            arch.air_weapon.as_ref(),
+            arch.weapon.as_ref(),
+            entity.active_siege_weapon(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|weapon| !weapon.acquire_excludes.is_empty());
+        !excludes
+            || self
+                .catalog
+                .autocast_index(arch, AutocastKey::AcquireExcluded)
+                .is_some_and(|index| entity.autocast().is_on(index))
+    }
+
+    /// Whether the weapon `entity` would use against `target` excludes `target`'s attributes
+    /// from acquisition (`WeaponSpec::acquire_excludes`), regardless of the switch: the caller
+    /// asks only while no exclusion is lifted ([`Self::acquire_lifted`]).
+    fn acquire_excluded(&self, entity: &Entity, arch: &UnitArchetype, target: &Entity) -> bool {
+        self.catalog
+            .get(target.unit_type_id)
+            .is_ok_and(|target_arch| {
+                arch.weapon_in_stance(
+                    target.locomotion(target_arch).mover_type,
+                    entity.stance_weapons(arch),
+                )
+                .is_some_and(|weapon| weapon.acquire_excludes.intersects(target_arch.attributes))
+            })
+    }
+
+    /// Whether `current`, the target of `entity`'s automatic engagement (`Acquired`, `Hold` or
+    /// `Track`), is one its weapon may not acquire (plan `2026-12-07-autocast-toggle`
+    /// Amendment 1, D-A4): such a target is never kept, and the attack is dropped when no
+    /// candidate replaces it. A player's attack order is never excluded (A1.2 rule 3). The
+    /// caller asks only while no exclusion is lifted ([`Self::acquire_lifted`]).
+    fn automatic_target_excluded(
+        &self,
+        engagement: Engagement,
+        entity: &Entity,
+        arch: &UnitArchetype,
+        current: Option<EntityId>,
+    ) -> bool {
+        matches!(
+            engagement,
+            Engagement::Acquired(_) | Engagement::Hold | Engagement::Track { .. }
+        ) && current
+            .and_then(|id| self.entities.get(&id))
+            .is_some_and(|target| self.acquire_excluded(entity, arch, target))
+    }
+
     /// Whether `entity`'s weapon can engage `target` from where it stands right now: in reach
     /// and, for a unit in a zoned mode, inside its zone ([`SimWorld::zone_admits`], plan
     /// `2026-12-08-liberator-defender-viking-landing` D-3: an anchored unit's attack on a unit
@@ -934,10 +1009,19 @@ impl SimWorld {
             Engagement::Hold | Engagement::Track { .. } => entity.current_target,
             Engagement::Acquired(target) | Engagement::Explicit(target) => Some(target),
         };
+        let lifted = self.acquire_lifted(entity, arch);
+        let current_excluded =
+            !lifted && self.automatic_target_excluded(engagement, entity, arch, current);
         let reachable_current = current
             .and_then(|id| self.entities.get(&id))
             .filter(|target| {
-                Self::passes_weapon_filters(target, &self.map, &self.vision_maps, entity.owner)
+                !current_excluded
+                    && Self::passes_weapon_filters(
+                        target,
+                        &self.map,
+                        &self.vision_maps,
+                        entity.owner,
+                    )
                     && self.reaches_from_here(entity, arch, target)
                     && self.licensed(engagement, entity, arch, target)
             });
@@ -974,13 +1058,19 @@ impl SimWorld {
                 tracking,
                 own_target: None,
                 tracked: false,
+                lifted,
                 largest_radius: bounds.largest_radius,
             },
             neighbors,
             candidates,
         );
         let Some(best) = scan.best else {
-            return self.without_candidate(engagement, entity, reachable_current.is_some());
+            return self.without_candidate(
+                engagement,
+                entity,
+                reachable_current.is_some(),
+                current_excluded,
+            );
         };
         if current == Some(best.entity_id) {
             return None;
@@ -1018,13 +1108,16 @@ impl SimWorld {
     /// whether its current target is still `reachable` (passes the weapon filter and is in
     /// reach): a holding or tracking unit releases a target it cannot reach; an automatic attack
     /// ends when its unit is immobile and cannot reach the target, or when the target is lost
-    /// to fog (plan `2026-11-24-weapon-validation` D-5): the order below it resumes, and an idle
-    /// unit stays idle. A target merely out of reach and seen is still chased.
+    /// to fog (plan `2026-11-24-weapon-validation` D-5), or when its weapon may no longer acquire
+    /// the target (`excluded`; plan `2026-12-07-autocast-toggle` Amendment 1, D-A4, Q0199 (a),
+    /// answered): the order below it resumes, and an idle unit stays idle. A target merely out of
+    /// reach and seen is still chased.
     fn without_candidate(
         &self,
         engagement: Engagement,
         entity: &Entity,
         reachable: bool,
+        excluded: bool,
     ) -> Option<Acquisition> {
         match engagement {
             Engagement::Hold | Engagement::Track { .. }
@@ -1032,6 +1125,7 @@ impl SimWorld {
             {
                 Some(Acquisition::ReleaseHoldTarget)
             }
+            Engagement::Acquired(_) if excluded => Some(Acquisition::AbandonAttack),
             Engagement::Acquired(_) if entity.is_immobile && !reachable => {
                 Some(Acquisition::AbandonAttack)
             }
@@ -1110,6 +1204,7 @@ impl SimWorld {
                     tracking: None,
                     own_target: Some(scan),
                     tracked: false,
+                    lifted: self.acquire_lifted(entity, arch),
                     largest_radius,
                 },
                 neighbors,
@@ -1179,6 +1274,7 @@ impl SimWorld {
                     tracking: None,
                     own_target: None,
                     tracked: true,
+                    lifted: self.acquire_lifted(entity, arch),
                     largest_radius,
                 },
                 neighbors,
@@ -1289,6 +1385,17 @@ impl SimWorld {
             if !weapon.target_flags.intersects(target_arch.attributes)
                 || !self.zone_admits(entity, arch, neighbor)
             {
+                continue;
+            }
+            // PERFORMANCE RATIONALE:
+            // Why: this is the hottest loop of acquisition, and the acquisition exclusion (plan
+            // `2026-12-07-autocast-toggle` Amendment 1, D-A4) applies to every candidate.
+            // What: whether an exclusion is in force is read once per scanning unit
+            // (`scope.lifted`); per candidate the test is one flag test and one `AttributeFlags`
+            // intersection, on a field that is empty for every shipped weapon but one.
+            // Trade-off: the result is threaded through `ScanScope` rather than re-derived per
+            // candidate, so every scan's scope must carry it.
+            if !scope.lifted && weapon.acquire_excludes.intersects(target_arch.attributes) {
                 continue;
             }
             if scope

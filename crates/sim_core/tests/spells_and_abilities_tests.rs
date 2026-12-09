@@ -268,6 +268,7 @@ fn test_siege_mode_toggle_immobility_and_long_range_splash() {
         name: "Shock Cannon".to_string(),
         visual_kind: WeaponVisualKind::Hitscan,
         target_flags: AttributeFlags::all(),
+        acquire_excludes: AttributeFlags::empty(),
         min_range: SimScalar::from_num(2),
         max_range: SimScalar::from_num(13),
         firing_arc: SimAngle::from_degrees(360),
@@ -954,7 +955,10 @@ fn would_admit_cast_agrees_with_execute_ability_on_every_refusal() {
     let carrier_type = world
         .catalog
         .archetypes()
-        .find(|a| a.capabilities.transport.is_some())
+        .find(|a| {
+            a.capabilities.transport.is_some()
+                && a.default_locomotion.mover_type == sim_types::MoverType::Air
+        })
         .map(|a| a.unit_type_id)
         .expect("a carrier in the catalog");
     let carrier = world

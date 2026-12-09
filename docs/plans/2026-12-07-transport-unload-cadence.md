@@ -1113,3 +1113,45 @@ against a wall.
 
 - `~/scratch/transport2-plan/probe.sh` and `probe.out`: A1.8's static probe on `d618564b`.
 - `~/scratch/transport2/` (WP-A0, WP-A1): base records and the trace-identity probe.
+
+## As built (Amendment 1)
+
+Built on branch `transport2-build` from `main` `91da0237`, `main` `712b7149` merged. Evidence:
+[`docs/evidence/2026-12-07-transport-unload-cadence.md`](../evidence/2026-12-07-transport-unload-cadence.md) §9.
+
+- **Numbers.** Checksum schema **81** and `UnitOrder` tag **30** (`LoadAll`), both free on `main` `712b7149` (trial
+  K′'s 81 was reverted); unit ids **55** (`amber_ferry_dome`) and **56** (`amber_ferry_cocoon`), the next free. Q-A is
+  [Q0195](../questions/open/0195-transport-engine-details-u4-u9.md); its defaults are built.
+- **WP-A0** (`854767b1`): B-314 and B-309 restated in `DESIGN.md`; research settled none of U-4 to U-9 (S-A9 does not
+  fire); base matrix recorded.
+- **WP-A1** (`ea76d4aa`): D-A1 and D-A2 as written. Commit order differs from A1.12: the new state was committed
+  unhashed (the probe form), every simulation package was built on it, the trace-identity probe ran on the whole
+  amendment at schema 80 (a stronger probe than one per package), and the schema-81 commit (`8db743f0`) then hashed
+  the state and re-recorded the goldens once. `step_unload_here` runs right after `update_unit_tasks`, so an
+  `UnloadAll` that reaches the front drops on its own tick, as before. "At rest" for D-A2 rule 6 is zero velocity and
+  a front order that does not walk (`Entity::order_walks`).
+- **WP-A2 and WP-A3** (`027a3e54`, one commit; the data rows share `units.ron`):
+  - `passenger_types` is an `Arc<[UnitTypeId]>` rather than a `Vec` (serde's `rc` feature), so the effective spec
+    that `transport_spec` returns by value every tick and the view reads every frame never allocates (PERFORMANCE
+    RATIONALE on the field).
+  - A walker answering `Load` to a structure carrier approaches it as a worker approaches a depot
+    (`approach_shape`, touching its contour), since the carrier's centre cell lies under its footprint; touching the
+    chamfered 5×5 contour is within the boarding reach.
+  - D-A10 death: a dead structure's footprint stays registered until the reap (verified), so its passengers land
+    around it, never on its cells; the chamfered contour leaves its corner cells legal ground.
+  - D-A10 morph: the existing `MorphAdmissionError::CarriesPassengers` (5.0.14 `HasNoCargo`) is narrowed to a target
+    whose effective transport would not hold the cargo, instead of adding a second refusal `MorphWithCargo`; a
+    carrier with a queued morph into a non-carrier takes nobody aboard at the door, so a structure morph admitted
+    empty never completes with passengers it cannot hold.
+  - The transport form's morph keeps `heal_on_finish` off: S18 names no `PostMorphHeal`. Its cocoon is `Biological`
+    only and turns at 719.4726 (the local 5.0.14 copy, evidence §9.1).
+  - Tests that picked "any carrier" to spawn as a unit now pick an air carrier; the town halls are carriers too.
+- **WP-A4** (`de6af1ed`): D-A5's `smart_load` rule and D-A11's card. The card fills positions in order, so Load All
+  and the untargeted Unload All come after the rally entries: the train, morph and rally entries keep their
+  positions (S-A8 does not fire; 5.0.14's row 2 has no counterpart). Load All is hidden while the structure morphs.
+- **Stop rules.** None fired: no world moved (S-A1), no structure carrier drops two per tick at a period ≥ 1 (S-A2),
+  no movement file changed (S-A3), no rule names a unit (S-A4: the Command Center reads `passenger_types`, the
+  Overlord's form is a morph row), the Swarm rows need no media (S-A5), the four builds and the rotations agree
+  (S-A6), the card's existing entries do not move (S-A8), no source contradicts Q-A (S-A9). S-A7: evidence §9.4.
+- **WP-A5:** this section, `DESIGN.md` (B-314 fixed, B-309 narrowed to the Bunker and the Nydus, the Transport row),
+  `docs/plans/README.md`, evidence §9.

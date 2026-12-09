@@ -1006,7 +1006,7 @@ fn b7_threat_flags_and_acquire_levels_follow_starcraft() -> TestResult {
 /// 10 (plan `2026-12-02-morphs-larva-warpin-power` S3, WP4). The Bunker's 19 is the
 /// empty Bunker's: the catalog's Bunker carries no passengers, so it is never the filled
 /// Bunker of 20. The Spine Crawler's 20 is the rooted one's: the catalog's cannot uproot.
-const SC2_STRUCTURE_PRIORITY: [(&str, u8, &str); 13] = [
+const SC2_STRUCTURE_PRIORITY: [(&str, u8, &str); 14] = [
     // The burrowed tumor's priority, the form it holds after its first 16 seconds (plan
     // 2026-12-02-creep AB-36; the unburrowed CreepTumor's is 11, liberty UnitData:8519).
     (
@@ -1024,6 +1024,7 @@ const SC2_STRUCTURE_PRIORITY: [(&str, u8, &str); 13] = [
     ("Baneling Cocoon", 10, "liberty UnitData:7338"),
     ("Lurker Egg", 10, "liberty UnitData:842"),
     ("Brood Lord Cocoon", 10, "liberty UnitData:7969"),
+    ("Transport Overlord Cocoon", 10, "liberty UnitData:1720"),
     ("Larva", 10, "liberty UnitData:6942"),
     ("Egg", 10, "liberty UnitData:7003"),
 ];

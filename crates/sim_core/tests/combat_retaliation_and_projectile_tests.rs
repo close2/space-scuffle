@@ -70,6 +70,7 @@ fn custom_projectile_weapon(
         name: "Test Missile Battery".to_string(),
         visual_kind: WeaponVisualKind::Projectile,
         target_flags: AttributeFlags::all(),
+        acquire_excludes: AttributeFlags::empty(),
         min_range: SimScalar::ZERO,
         max_range: SimScalar::from_num(20),
         firing_arc: SimAngle::from_degrees(360),

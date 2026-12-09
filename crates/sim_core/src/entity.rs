@@ -569,6 +569,17 @@ pub struct UnitTask {
     pub housed_in: Option<EntityId>,
 }
 
+/// A carrier's self-targeted Unload All in progress (plan `2026-12-07-transport-unload-cadence`
+/// Amendment 1, D-A2): the carrier sets its passengers down at its own position, one per period,
+/// while it flies whatever order it holds, until it is empty, stopped, given an `UnloadAt` or a
+/// load order, dies or morphs, or rests over no ground for `UNLOAD_PATIENCE_TICKS`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct UnloadHere {
+    /// Consecutive ticks the carrier has rested (zero velocity, no goal) with the period elapsed
+    /// and found ground for nobody; reset by any drop and by any tick it moves.
+    pub idle_ticks: u16,
+}
+
 /// The state of a unit's damage-absorbing barrier ([`BarrierSpec`], B-41).
 ///
 /// All zero for a unit without the capability and for one whose barrier is ready. It decides
@@ -724,6 +735,16 @@ pub struct Entity {
     /// nobody. It belongs to the carrier, not to an unload order, so re-issuing the order does not
     /// reset it.
     pub unload_cooldown: u16,
+    /// This passenger's place in the world's boarding order
+    /// ([`crate::SimWorld::next_boarding_seq`] when it boarded; plan
+    /// `2026-12-07-transport-unload-cadence` Amendment 1, D-A1): passengers leave in ascending
+    /// order, first aboard first out. 0 while not aboard.
+    pub boarding_seq: u64,
+    /// This carrier's self-targeted Unload All (plan `2026-12-07-transport-unload-cadence`
+    /// Amendment 1, D-A2): while set, the carrier sets passengers down where it is, one per
+    /// period, whatever its order queue holds. `None` for a carrier not unloading here and for
+    /// every other unit.
+    pub unload_here: Option<UnloadHere>,
     /// FIFO production jobs: archetype, remaining 25 Hz updates and reserved supply.
     /// Only the front job advances per update, preserving the authored `u32` duration.
     pub production_queue: VecDeque<crate::production::ProductionJob>,
@@ -1038,6 +1059,8 @@ impl Entity {
             barrier: BarrierState::default(),
             attack_dash_cooldown: 0,
             unload_cooldown: 0,
+            boarding_seq: 0,
+            unload_here: None,
             pending_strikes: None,
             pending_line: None,
             active_buffs: Vec::new(),
@@ -1267,6 +1290,7 @@ impl Entity {
                     | UnitOrder::UnloadAll
                     | UnitOrder::UnloadAt { .. }
                     | UnitOrder::LoadUnit { .. }
+                    | UnitOrder::LoadAll
             )
         )
     }
@@ -2315,7 +2339,8 @@ mod order_walks_tests {
             | UnitOrder::Load { .. }
             | UnitOrder::UnloadAll
             | UnitOrder::UnloadAt { .. }
-            | UnitOrder::LoadUnit { .. } => task_goal,
+            | UnitOrder::LoadUnit { .. }
+            | UnitOrder::LoadAll => task_goal,
             UnitOrder::Idle
             | UnitOrder::AttackTarget { .. }
             | UnitOrder::HoldPosition
@@ -2600,6 +2625,7 @@ mod weapon_target_tests {
                 | UnitOrder::Load { .. }
                 | UnitOrder::UnloadAll
                 | UnitOrder::UnloadAt { .. }
+                | UnitOrder::LoadAll
                 | UnitOrder::SetRally { .. }
                 | UnitOrder::Follow { .. }
                 | UnitOrder::HangarBuild
@@ -3294,6 +3320,7 @@ mod rebind_tests {
             source,
             name: "Switch".to_owned(),
             on_at_creation,
+            toggle: None,
         };
         let catalogs = shipped_catalogs();
         let (mut from, mut to) = pair(&catalogs.units)?;

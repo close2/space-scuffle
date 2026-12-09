@@ -9776,6 +9776,12 @@ withholds the nudge. B-319 is a band-guard tolerance defect of HB itself.
 
 New bugs take numbers from **B-314**; the next `Horizon` amendment is **Amendment 31** (§35).
 
+5. **Owner, Q0200 (a), 2026-12-09.** Trial K′ (`D-H11′`, §32) missed this floor by 0.0027 engaged share and 0.30
+   strikes (evidence §10.47). The trace shows the colossi keeping out-of-reach chases as 5.0.14 does, not a zergling
+   stall. The owner accepted it as a genuine 5.0.14 fix under Q0190 (a). When `D-H11′` is re-landed, the floor is
+   restated to `BATTLE_26_ENGAGED_FLOOR = 0.3344` and `BATTLE_26_STRIKES_FLOOR = 28.39`, and battle 33's three
+   predicted clock ends join `KNOWN_HORIZON_TIMEOUTS`, each with its trace. B-313 stays open.
+
 ## 35. Amendment 31 (planning agent, 2026-12-08) — B-311 Traced: a Friend Pair the Contact Pass Cannot Part Is Deepened Every Tick by Its Own Tick's Motion; Rule `D-H14`, a Contact Island the Pass Leaves Deeper Than Its Tick Start Is Rolled Back Towards It Together (Conservative Advancement); One Pre-registered Trial, Trial P (`WP83`–`WP85`)
 
 - **Author:** a planning agent for the orchestrator. Charter §6, full plan: the rule moves harness rows, golden

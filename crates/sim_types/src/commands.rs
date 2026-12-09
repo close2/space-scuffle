@@ -154,6 +154,12 @@ pub enum UnitOrder {
         /// The point to unload at, world units.
         target: SimVec2,
     },
+    /// Load All (5.0.14 `CAbilTransport`'s `LoadAll`, the Command Center's Load SCVs button;
+    /// plan `2026-12-07-transport-unload-cadence` Amendment 1, D-A6): when it reaches the front
+    /// of a carrier's queue, the carrier calls in the owner's nearest eligible units within its
+    /// `TransportSpec::load_all_radius`, each given a `Load` toward it, up to its free room, and
+    /// the order ends at once. Admitted only for carriers with a Load All radius.
+    LoadAll,
     /// Set the rally of the selected production structures (plans `2026-11-23-production-queue`
     /// D-3 and `2026-11-25-rallies` D-3); a rally on the structure itself clears the slot's
     /// route. The command's `queue` (Shift) appends a waypoint to the slot's route.
