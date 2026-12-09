@@ -819,5 +819,5 @@ Built from `main` `efcb0728`. Evidence: [`docs/evidence/2026-12-08-liberator-def
 - **WP5**: Defender parts as above; C-1 is `card::tests::a_landing_mode_shows_assault_in_the_air_and_fighter_on_the_ground`
   (no production change: the card reads data); C-5 as in WP4; C-7 is the existing warm-card test, which covers mode
   entries generically. The Gatling uses the interim tracer (Q0196 (a)); no mode media were installed.
-- **Measured runs:** S-2 and P-33 hold (matrix and harness byte-identical to the base; evidence §6). S-6 is
-  measured by callgrind per row (`RUN2.sh`, evidence §6.2).
+- **Measured runs:** S-2 and P-33 hold (matrix and harness byte-identical to the base; evidence §6). S-6 does
+  not fire: callgrind per row puts WP3's largest rise at +0.189 % (evidence §6.2).

@@ -166,5 +166,29 @@ for the schema only.
 
 ### 6.2 S-6
 
-Pending: `~/scratch/liberator-build/RUN2.sh` (callgrind per row, ticks 100 minus ticks 0, for `3f95c0c5` against
-`eaf4159a` (WP3) and for `main` `eeee930e` against the final tree).
+`~/scratch/liberator-build/RUN2.sh cb3cf04a` ran under the gate lock as a systemd unit on 2026-12-09, finishing at about
+10:09. It counts callgrind instructions for every row of the release benchmark table, at ticks 100 and at ticks 0,
+and reports (Ir100 − Ir0) / 100, so setup cost cancels. The rows are taken from the final tree's table.
+
+| Row | Scenario | WP3: `3f95c0c5` → `eaf4159a` (M instr/tick) | Change | Branch: `main` `eeee930e` → `cb3cf04a` (M instr/tick) | Change |
+|---|---|---|---|---|---|
+| 0 | `map_cells: 64, units: 0` | 2.116 → 2.116 | -0.025 % | 2.115 → 2.116 | +0.023 % |
+| 1 | `map_cells: 64, units: 100` | 7.785 → 7.790 | +0.067 % | 7.789 → 7.819 | +0.382 % |
+| 2 | `map_cells: 64, units: 400` | 36.453 → 36.480 | +0.073 % | 36.598 → 36.587 | -0.032 % |
+| 3 | `map_cells: 128, units: 400` | 37.734 → 37.757 | +0.060 % | 37.778 → 37.876 | +0.259 % |
+| 4 | `map_cells: 256, units: 0` | 33.577 → 33.576 | -0.002 % | 33.576 → 33.576 | +0.001 % |
+| 5 | `map_cells: 64, units: 400, map_file: Some("showcase_canyon.scmap.ron")` | 71.600 → 71.626 | +0.036 % | 71.731 → 71.517 | -0.299 % |
+| 6 | 64 cells, 400 units, spells (`tongue_chameleon` …) | 74.849 → 74.967 | +0.159 % | 74.564 → 74.986 | +0.565 % |
+| 7 | `map_cells: 64, units: 200, warm_ticks: 250, hangar_units: 12` | 31.064 → 31.116 | +0.166 % | 30.947 → 31.165 | +0.703 % |
+| 8 | `map_cells: 64, units: 200, warm_ticks: 250, spawner_units: 12` | 28.709 → 28.760 | +0.180 % | 28.569 → 28.799 | +0.806 % |
+| 9 | `map_cells: 64, units: 100, warm_ticks: 250, razed_structures: 12` | 28.654 → 28.672 | +0.063 % | 28.594 → 28.689 | +0.333 % |
+| 10 | 64 cells, 80 units, squads (`sky_bastion` …) | 27.029 → 27.080 | +0.189 % | 26.919 → 27.106 | +0.694 % |
+| 11 | `map_cells: 64, units: 400, warm_ticks: 250, creep_sources: 6` | 107.816 → 107.918 | +0.095 % | 107.820 → 107.956 | +0.126 % |
+| 12 | 64 cells, 100 units, 20 power sources, 30 power users | 41.007 → 41.024 | +0.040 % | 40.933 → 41.045 | +0.273 % |
+| 13 | 64 cells, 0 units, 4 larva spawners, 30 larva eggs | 4.732 → 4.735 | +0.062 % | 4.720 → 4.756 | +0.742 % |
+
+WP3's largest rise is **+0.189 %** (row 10), under the 1 % bar, so **S-6 does not fire**. The whole branch against
+`main` rises at most **+0.806 %** (row 8). That comparison is for information; S-6's bar applies only to WP3's.
+The release benchmark's 25-ticks-per-second floor is checked by CI's throughput job on the merged tree.
+
+_Filled by the orchestrator from `cg/report.txt`._
