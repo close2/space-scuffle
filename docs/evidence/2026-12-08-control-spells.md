@@ -82,3 +82,48 @@ once the branch's base carries schema 84 (`~/scratch/spells-build/STATE.md`).
 | P-7 | `checksum::encoding` tests `the_schema_is_85`, `an_entity_hashes_its_spell_channel`, `cancel_channel_encodes_its_tag` | green |
 | D-2 | `…::caster_status_nodes_and_the_new_filters`; `catalog::spells::tests::channels_are_checked_against_their_trees` | green |
 | D-10 | `…::the_player_view_lists_the_viewers_channels`; `sim_types` `player_view::tests::a_view_without_channels_keeps_its_bytes` | green |
+
+## 5. WP2: the D-4 census; stop rule S-3 fires
+
+Census on `spells-build` `d5c18bf9` (base `b7faf1cd`), production code of `crates/sim_core/src` (test modules
+excluded), before any WP2 code was written.
+
+**The lifted unit's own movement: identical to an abducted ghost's.** `movement/` reads a unit's statuses only
+through `is_action_locked` (stun), `cannot_be_pushed` (`suppress_collision`), `move_speed` and `weapon_range`
+(`locomotion.rs:885, :1020, :1089, :1155, :1445, :2142`; `collision.rs:169, :629`). `graviton_beam` sets the same stun
+and collision flags as `abducted`; its other flags (`suppress_detection`, `uncommandable`, `suppress_attack`) and
+`graviton_lift`'s plane are read by nothing in `movement/`. On this side D-4 holds.
+
+**Readers of another unit's plane in `movement/`: five, all weapon choices against a target.** Each picks the
+actor's weapon from the *target's* `locomotion(arch).mover_type`:
+
+| Reader | What it decides |
+|---|---|
+| `movement/locomotion.rs:2127` `pursuit_band` | the weapon, hence the band, an attacker chases its target to; `None` ends the attack (`proposal.end_attack()`, `:1988`) |
+| `movement/locomotion.rs:1720` `wind_up_motion` | the weapon whose `allowed_movement` governs the windup; `None` holds the unit |
+| `movement/locomotion.rs:1031` (melee engagement rule) | whether the engaged weapon is melee |
+| `movement/strafe.rs:136` `strafe_against` | the strafing weapon of the pass |
+| `movement/frontier.rs:1778` (Horizon frontier rank) | `primary_weapon_reaches` in the target rank |
+
+Further, `Entity::can_attack` (one of D-5's routed readers) is read by `movement/locomotion/follow.rs:150`.
+
+D-5 routes every combat reader of the target's plane through `combat_plane`; if these five stay on the body's layer,
+combat and movement disagree about a lifted target. Concretely, P-11's anti-air attacker (a second `flying_saucer`,
+which has no ground weapon) would acquire the lifted unit through the routed acquisition, and then `pursuit_band`
+would find no weapon against `Ground` and end the attack the same tick, so the property cannot hold. Routing them
+instead changes movement and Horizon (`frontier.rs`) code, which D-4 excludes.
+
+**S-3 fires** (plan §9: "WP2's census finds movement, steering or Horizon code that treats a stunned ghost
+differently from an abducted one"; the brief: "a movement, steering or Horizon reader of a ghost's plane that would
+change"). WP2 stopped here; no WP2 code was written. Proposed resolution (for the orchestrator, as a Horizon plan
+amendment, next free: Amendment 36 (§40), WP92, S-H121, evidence §10.54): the five readers and `follow.rs:150` read
+`Entity::combat_plane` like the combat readers, since each chooses a weapon, not a body's layer; nothing a body's
+own motion reads changes, and with no lifting status in any shipped world `combat_plane` equals
+`locomotion(arch).mover_type`, so every measured world is predicted byte-identical.
+
+**Worlds WP2's Phoenix analogue data can move.** `flying_saucer` has no ability today; Graviton Beam becomes its
+slot 0. It appears in no matrix battle (`matchup_matrix.ron`) and in no harness family (the harness builds its mirror
+units from its own corpus catalog), so `RUN.sh`'s matrix and harness records need no extension. It appears in both
+golden replays (`golden_replay.ron`, `golden_replay_orders.ron`; it never casts) and the throughput bench's Salvo row
+(40 of them, no AI cast). Predicted: goldens unchanged in state apart from any per-slot ability or cast-state field
+the checksum and `PlayerView` carry (to be read when WP2 builds); Salvo within noise.
