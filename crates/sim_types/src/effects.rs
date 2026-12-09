@@ -520,9 +520,42 @@ pub struct StatusSpec {
     /// runs its duration as any status does.
     #[serde(default)]
     pub channelled: bool,
+    /// The plane the bearer is in for targeting, hits, splash, searches and sight while the
+    /// status lasts (5.0.14 `PlaneDelta`, e.g. Graviton Beam's lift to the air; plan
+    /// `2026-12-08-control-spells` D-5). `None` leaves the bearer's own plane. Its body, motion,
+    /// collision, pathing and transport keep the body's layer.
+    #[serde(default)]
+    pub plane: Option<TargetPlane>,
+    /// The bearer's owner cannot command it: every order naming it is dropped from the command
+    /// (5.0.14 `StateFlags Uncommandable`; plan `2026-12-08-control-spells` D-6).
+    #[serde(default)]
+    pub uncommandable: bool,
+    /// Energy per tick added to the bearer's archetype regeneration; the sum is clamped at
+    /// zero, so a negative delta equal to the rate stops regeneration (5.0.14
+    /// `VitalRegenArray`; plan `2026-12-08-control-spells` D-6). Read as the unit catalog
+    /// reads `energy_regen_per_tick`, so a delta of the same magnitude cancels a rate exactly.
+    #[serde(default, deserialize_with = "SimScalar::deserialize_as_f32_rate")]
+    pub energy_regen_delta_per_tick: SimScalar,
+    /// How the bearer is drawn raised (presentation only: no tick decision reads it, and it is
+    /// neither folded nor hashed; plan `2026-12-08-control-spells` D-6, D-11).
+    #[serde(default)]
+    pub lift: Option<LiftSpec>,
     /// Presentation flags the status raises.
     #[serde(default)]
     pub presentation: Vec<StatusKind>,
+}
+
+/// How a status draws its bearer raised off the ground (5.0.14 `CBehaviorBuff` `Height` and
+/// `HeightTime`; plan `2026-12-08-control-spells` D-6, D-11). Presentation only.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LiftSpec {
+    /// The height the bearer is drawn at once risen, world units, positive.
+    pub height: SimScalar,
+    /// Ticks the rise takes from the tick the status first appears, positive.
+    pub rise_ticks: SimScalar,
+    /// Ticks the fall takes after the status goes, positive.
+    pub fall_ticks: SimScalar,
 }
 
 /// Placement of an ability's origin near the caster (plan D-6; `StarCraft` II's placeholder

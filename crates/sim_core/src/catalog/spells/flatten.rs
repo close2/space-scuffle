@@ -156,6 +156,17 @@ fn resolve_status(
     if spec.range_floor < SimScalar::ZERO {
         return Err(invalid("range_floor must not be negative"));
     }
+    // Plan `2026-12-08-control-spells` D-6: a lift is drawn over positive times to a positive
+    // height.
+    if spec.lift.is_some_and(|lift| {
+        lift.height <= SimScalar::ZERO
+            || lift.rise_ticks <= SimScalar::ZERO
+            || lift.fall_ticks <= SimScalar::ZERO
+    }) {
+        return Err(invalid(
+            "a lift needs a positive height, rise_ticks and fall_ticks",
+        ));
+    }
     match (spec.period_ticks, &spec.periodic_effect) {
         (Some(period), Some(_)) if period < SimScalar::ONE => {
             return Err(CatalogError::InvalidPeriod {

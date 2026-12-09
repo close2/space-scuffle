@@ -71,10 +71,10 @@ fn the_shipped_files_load_with_the_four_spells() {
     assert!(!cloud.needs_origin);
     assert_eq!(
         spells.status_count(),
-        10,
+        13,
         "psionic_storm, abducted, abduct_mark, fungal_growth, fungal_growth_slow, \
          blinding_cloud, blinding_cloud_structure, concussive_shells_slow, \
-         shadow_stride_attack_delay and lunge"
+         shadow_stride_attack_delay, lunge, graviton_lift, graviton_beam and graviton_caster"
     );
 }
 
@@ -441,10 +441,14 @@ fn a_displacement_needs_an_origin_placing_ability() {
 #[test]
 fn an_effect_ability_must_target_a_point_or_a_unit() {
     let mut units = shipped_catalogs().units;
-    // The shipped spells' casters name shipped effects the scratch tables lack.
+    // The shipped spells' casters name shipped effects, and the shipped barrier a shipped
+    // status, that the scratch tables lack.
     let ids: Vec<_> = units.archetypes().map(|a| a.unit_type_id).collect();
     for id in ids {
         let archetype = units.get_mut(id).expect("invariant: listed");
+        if let Some(barrier) = archetype.capabilities.barrier.as_mut() {
+            barrier.disabled_by_statuses.clear();
+        }
         archetype.abilities.retain(|ability| {
             !matches!(
                 ability.effect,
@@ -787,4 +791,112 @@ fn channels_are_checked_against_their_trees() {
         ..spec
     };
     assert!(refused(check("beam", entity, Some(negative))));
+}
+
+/// Plan `2026-12-08-control-spells` D-5, D-6: the shipped Graviton Beam tree holds one channelled
+/// persistent, applies one plane-setting status and suppresses its caster's attack.
+#[test]
+fn the_graviton_tree_lifts_once_and_disables_its_caster() {
+    let catalogs = shipped_catalogs();
+    let spells = catalogs.units.spells();
+    let facts = spells
+        .effect_id("graviton_beam")
+        .and_then(|root| spells.facts(root))
+        .expect("invariant: the shipped Graviton Beam tree");
+    assert_eq!(facts.channelled_persistents, 1);
+    assert_eq!(facts.plane_statuses, 1);
+    assert!(facts.suppresses_caster_attack);
+    let lift = spells
+        .status_id("graviton_lift")
+        .and_then(|id| spells.status(id))
+        .expect("invariant: the shipped lift");
+    assert_eq!(lift.spec.plane, Some(sim_types::TargetPlane::Air));
+}
+
+/// Plan `2026-12-08-control-spells` D-5, D-6: an archetype is refused when an ability's tree
+/// applies two plane-setting statuses, when a two-weapon caster's tree suppresses its own
+/// attack, or when its barrier names a status the catalog lacks.
+#[test]
+fn an_archetype_breaking_a_status_use_rule_is_refused() {
+    let catalogs = shipped_catalogs();
+    let shipped = catalogs.units.spells();
+    let caster = catalogs
+        .units
+        .archetypes()
+        .find(|a| {
+            a.abilities.iter().any(|ability| match &ability.effect {
+                AbilityEffectSpec::Effect(key) => shipped
+                    .effect_id(key)
+                    .and_then(|root| shipped.facts(root))
+                    .is_some_and(|facts| facts.suppresses_caster_attack),
+                _ => false,
+            })
+        })
+        .expect("invariant: the shipped catalog has a caster that suppresses its attack")
+        .clone();
+    check_archetype(shipped, &caster).expect("invariant: the shipped caster is valid");
+    let mut armed = caster.clone();
+    armed.ground_weapon.clone_from(&armed.air_weapon);
+    assert!(matches!(
+        check_archetype(shipped, &armed),
+        Err(CatalogError::InvalidStatusUse { .. })
+    ));
+
+    let scratch = load(
+        r#"(name: "up", duration_ticks: 5.0, plane: Some(Air)),
+           (name: "down", duration_ticks: 5.0, plane: Some(Ground))"#,
+        r#"(name: "two", node: Set((children: [ApplyStatus((status: "up")),
+               ApplyStatus((status: "down"))]))),
+           (name: "one", node: ApplyStatus((status: "up")))"#,
+    )
+    .expect("invariant: valid");
+    let mut twice = caster.clone();
+    twice.abilities.truncate(1);
+    twice.abilities[0].effect = AbilityEffectSpec::Effect("one".into());
+    twice.abilities[0].channel = None;
+    check_archetype(&scratch, &twice).expect("invariant: one plane status is allowed");
+    twice.abilities[0].effect = AbilityEffectSpec::Effect("two".into());
+    assert!(matches!(
+        check_archetype(&scratch, &twice),
+        Err(CatalogError::InvalidStatusUse { .. })
+    ));
+
+    let mut barrier = catalogs
+        .units
+        .archetypes()
+        .find(|a| a.capabilities.barrier.is_some())
+        .expect("invariant: the shipped catalog has a barrier")
+        .clone();
+    check_archetype(shipped, &barrier).expect("invariant: the shipped barrier is valid");
+    if let Some(spec) = barrier.capabilities.barrier.as_mut() {
+        spec.disabled_by_statuses.push("absent".into());
+    }
+    assert!(matches!(
+        check_archetype(shipped, &barrier),
+        Err(CatalogError::UnknownStatus { .. })
+    ));
+}
+
+/// Plan `2026-12-08-control-spells` D-6: a lift needs a positive height and positive times.
+#[test]
+fn a_lift_needs_positive_values() {
+    for lift in [
+        "(height: 0.0, rise_ticks: 1.0, fall_ticks: 1.0)",
+        "(height: 1.0, rise_ticks: 0.0, fall_ticks: 1.0)",
+        "(height: 1.0, rise_ticks: 1.0, fall_ticks: -1.0)",
+    ] {
+        assert!(matches!(
+            error(
+                &format!(r#"(name: "s", duration_ticks: 5.0, lift: Some({lift}))"#),
+                ""
+            ),
+            CatalogError::InvalidStatus { .. }
+        ));
+    }
+    load(
+        r#"(name: "s", duration_ticks: 5.0,
+            lift: Some((height: 3.75, rise_ticks: 17.857143, fall_ticks: 4.464286)))"#,
+        "",
+    )
+    .expect("invariant: a positive lift is valid");
 }

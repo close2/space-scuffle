@@ -232,6 +232,10 @@ pub enum GameCommandError {
     /// takes no order but `LarvaTrain`).
     #[error("selected entity {0:?} takes no order but its morphs")]
     MorphOrdersOnlyRecipient(EntityId),
+    /// A command named only units a status makes uncommandable (5.0.14 `StateFlags
+    /// Uncommandable`, Graviton Beam's target; plan `2026-12-08-control-spells` D-6).
+    #[error("selected entity {0:?} cannot be commanded now")]
+    Uncommandable(EntityId),
     /// The transport lifecycle refused the operation.
     #[error(transparent)]
     Transport(#[from] TransportAdmissionError),

@@ -1027,10 +1027,7 @@ impl SimWorld {
         let arch = self.catalog.get(actor.unit_type_id).ok()?;
         let target_arch = self.catalog.get(target.unit_type_id).ok()?;
         let melee = arch
-            .weapon_in_stance(
-                target.locomotion(target_arch).mover_type,
-                actor.stance_weapons(arch),
-            )
+            .weapon_in_stance(target.combat_plane(target_arch), actor.stance_weapons(arch))
             .is_some_and(|weapon| weapon.melee);
         if !melee {
             return None;
@@ -1717,7 +1714,7 @@ impl SimWorld {
         let plane = self
             .catalog
             .get(target.unit_type_id)
-            .map_or(MoverType::Ground, |arch| target.locomotion(arch).mover_type);
+            .map_or(MoverType::Ground, |arch| target.combat_plane(arch));
         let Some(weapon) = arch.weapon_in_stance(plane, actor.stance_weapons(arch)) else {
             return Ok(WindUp::Hold);
         };
@@ -2123,10 +2120,9 @@ impl SimWorld {
             .catalog
             .get(target.unit_type_id)
             .map_err(|_| MovementInvariant::MissingArchetype(target_id))?;
-        let Some(weapon) = arch.weapon_in_stance(
-            target.locomotion(target_arch).mover_type,
-            actor.stance_weapons(arch),
-        ) else {
+        let Some(weapon) =
+            arch.weapon_in_stance(target.combat_plane(target_arch), actor.stance_weapons(arch))
+        else {
             return Ok(None);
         };
         let delta = self
@@ -5270,6 +5266,47 @@ mod tests {
             "the stale name B-295 left engages the walker"
         );
         assert!(!world.engaged(entry, &actor));
+        Ok(())
+    }
+
+    /// Horizon plan Amendment 36 (D-H18): `pursuit_band` chooses the attacker's weapon against
+    /// the target's combat plane, so an attacker armed only against the air has no band against
+    /// a ground target (its attack would end) and its air weapon's band once a status lifts the
+    /// target into the air plane (control-spells P-11).
+    #[test]
+    fn the_pursuit_band_reads_a_lifted_targets_combat_plane(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use crate::test_support::{air_only_and_ground_kinds, lift_into_air};
+        use sim_map::{CliffLevel, GameMap, MapCell};
+        let map = GameMap::new(48, 48, MapCell::default_ground(CliffLevel(0)))?;
+        let mut world = crate::test_support::world(map, 0xD_4818);
+        let (air_only, ground) = air_only_and_ground_kinds(&world);
+        let target = world.spawn_unit(ground, sim_types::PlayerId(1), SimVec2::from_i32(24, 24))?;
+        let attacker =
+            world.spawn_unit(air_only, sim_types::PlayerId(0), SimVec2::from_i32(18, 24))?;
+        world.prepare_movement_snapshot_for_tests();
+        let band = |world: &crate::SimWorld| {
+            let entry = world.motion_entry(attacker)?;
+            world.pursuit_band(
+                entry,
+                &world.entities[&attacker],
+                &world.entities[&target],
+                target,
+                sim_types::AttackOrigin::Explicit,
+            )
+        };
+        assert!(
+            band(&world)?.is_none(),
+            "premise: no weapon against the ground"
+        );
+        lift_into_air(&mut world, target);
+        let lifted = band(&world)?.ok_or("a band against the lifted target")?;
+        let arch = world.catalog.get(air_only)?;
+        let reach = arch.air_weapon.as_ref().ok_or("an air weapon")?.max_range;
+        assert!(
+            lifted.max >= i128::from(reach.raw()),
+            "the band is the air weapon's reach plus both radii"
+        );
         Ok(())
     }
 

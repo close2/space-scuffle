@@ -16,7 +16,7 @@ use sim_types::{
     AbilityEffectSpec, AnimState, AttackCommand, AttackDashSpec, AttackOrigin, BarrierSpec,
     EffectSource, EntityId, FollowKind, MoverType, OverclockSpec, PerPlayer, PlayerId,
     ResourceKind, ResourceNodeId, ShapeKind, SimAngle, SimScalar, SimVec2, StanceOrders,
-    UnitModeSpec, UnitOrder, UnitTypeId,
+    TargetPlane, UnitModeSpec, UnitOrder, UnitTypeId,
 };
 use std::collections::VecDeque;
 
@@ -1933,7 +1933,8 @@ impl Entity {
     /// Whether an attack order on `target` reaches this unit (`StarCraft` II's `ToSelection`,
     /// `core` AbilData:127-129; plan `2026-11-24-attack-orders` D-2): the stance it is in or is
     /// switching to has [`AttackCommand::Attack`], `target` is another unit, and that stance's
-    /// weapon against `target`'s plane ([`UnitArchetype::stance_weapon_against`]) exists and its
+    /// weapon against `target`'s combat plane ([`Self::combat_plane`],
+    /// [`UnitArchetype::stance_weapon_against`]) exists and its
     /// `target_flags` meet `target`'s attributes, as automatic acquisition requires.
     ///
     /// The target's owner is not read: 5.0.14's attack ability leaves out own and allied units
@@ -1952,7 +1953,7 @@ impl Entity {
         target.id != self.id
             && archetype.stance_orders(stance).attack == AttackCommand::Attack
             && archetype
-                .stance_weapon_against(stance, target.locomotion(target_archetype).mover_type)
+                .stance_weapon_against(stance, target.combat_plane(target_archetype))
                 .is_some_and(|weapon| weapon.target_flags.intersects(target_archetype.attributes))
     }
 
@@ -1984,6 +1985,28 @@ impl Entity {
         match self.active_mode.as_deref() {
             None => arch.default_locomotion(),
             Some(mode) => arch.locomotion_in(arch.get_mode(mode)),
+        }
+    }
+
+    /// The plane weapons, hits, splash, searches and sight see this unit in now (plan
+    /// `2026-12-08-control-spells` D-5): the plane a status puts it in (5.0.14 `PlaneDelta`,
+    /// e.g. Graviton Beam's lift: [`TargetPlane::Air`] reads as [`MoverType::Air`],
+    /// [`TargetPlane::Ground`] as [`MoverType::Ground`]), else its stance's
+    /// ([`Self::locomotion`]), so a cliff walker stays in both planes unless a status sets one.
+    /// `arch` must be this unit's.
+    ///
+    /// Movement, collision, pathing, transport, creep and production read the body's own
+    /// [`Self::locomotion`]; only a choice of weapon against this unit, a hit or a search on
+    /// it, or its sight reads this (and, by `Horizon` plan Amendment 36, D-H18, movement's
+    /// six weapon choices against a target). With no plane-setting status it is
+    /// `locomotion(arch).mover_type` exactly.
+    #[must_use]
+    #[inline]
+    pub fn combat_plane(&self, arch: &UnitArchetype) -> MoverType {
+        match self.status_modifiers.plane {
+            None => self.locomotion(arch).mover_type,
+            Some(TargetPlane::Air) => MoverType::Air,
+            Some(TargetPlane::Ground) => MoverType::Ground,
         }
     }
 
@@ -2271,6 +2294,7 @@ mod barrier_state_tests {
             absorb_limit: SimScalar::from_num(100),
             duration_ticks: 3,
             cooldown_ticks: 5,
+            disabled_by_statuses: Vec::new(),
         }
     }
 

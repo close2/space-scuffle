@@ -110,5 +110,47 @@
             duration_ticks: 17.857143,                          // Duration 1 Normal s, :1074
             move_speed_factor: 2.0,                             // MoveSpeedMultiplier, :1075
         ),
+        (
+            // GravitonBeamHeight buff, liberty BehaviorData:526-535 (BuffFlags Channeling, :528):
+            // the lifted unit is in the air plane (PlaneDelta Ground -1, Air +1, :533-534) for
+            // targeting, hits, searches and sight while the channel lasts; its body, motion and
+            // collision class stay ground (plan 2026-12-08-control-spells D-4, D-5). The buff
+            // has no Duration: the channel ends it, so its duration is the channel's length
+            // (PeriodCount 80 x PeriodicPeriodArray 0.125 = 10 Normal s, EffectData:1302-1304).
+            name: "graviton_lift",
+            duration_ticks: 178.571429,
+            channelled: true,
+            plane: Some(Air),
+            // Height 3.75, HeightTime Start 1 and Stop 0.25 Normal s (:530-532); drawn only.
+            lift: Some((height: 3.75, rise_ticks: 17.857143, fall_ticks: 4.464286)),
+        ),
+        (
+            // GravitonBeam buff, liberty BehaviorData:491-525, refreshed on each pulse of the
+            // channel (GravitonBeamBehavior, EffectData:1274-1277), so it lingers one Duration
+            // after the last. DisableAbils, SuppressMoving and SuppressTurning (:497-499) are
+            // covered by the stun; SuppressRadar (:508) has no counterpart.
+            name: "graviton_beam",
+            duration_ticks: 8.928571,                           // Duration 0.5 Normal s, :496
+            stun: true,                                         // StateFlags Stun, :500
+            suppress_attack: true,                              // StateFlags SuppressAttack, :501
+            reveal: true,                                       // StateFlags SuppressCloak, :502
+            suppress_collision: true,                           // StateFlags SuppressCollision, :503
+            suppress_detection: true,                           // StateFlags SuppressDetection, :504
+            suppress_boarding: true,                            // StateFlags SuppressPassenger, :505
+            uncommandable: true,                                // StateFlags Uncommandable, :507
+            presentation: [Stunned],
+        ),
+        (
+            // DisablePhoenixWeapons and DisableEnergyRegen buffs, liberty BehaviorData:468-481
+            // (BuffFlags Channeling), on the caster (WhichUnit Caster, EffectData:1287-1294):
+            // WeaponDisableArray IonCannons is the caster's one weapon, so the attack
+            // suppression is the same; VitalRegenArray Energy -0.5625 per Normal s
+            // (x 1.4 / 25 = 0.0315 per tick) cancels its regeneration (plan D-6).
+            name: "graviton_caster",
+            duration_ticks: 178.571429,
+            channelled: true,
+            suppress_attack: true,
+            energy_regen_delta_per_tick: -0.0315,
+        ),
     ],
 )

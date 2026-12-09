@@ -889,3 +889,55 @@ Decisions taken while building WP1, each recorded under Q0002 so it can be broug
    matches need; WP5 builds the card.
 10. **Schema 85, `CancelChannel` tag 32** (Amendment 1). The goldens and pins are not re-recorded on this branch until
     its base carries `kprime-land`'s schema 84; the latency probe (evidence §4) shows the state is unchanged.
+
+## Amendment 3 (WP2 implementation agent, 2026-12-09; for the orchestrator to confirm): WP2 as built
+
+WP2 restarted after the census's S-3 under `Horizon` plan Amendment 36 (§40, D-H18), merged from branch `b312-plan`.
+Decisions taken while building it, each recorded under Q0002 so it can be brought back:
+
+1. **`Entity::combat_plane(arch)` returns a `MoverType`**, not D-5's `TargetPlane`: a status's `TargetPlane::Air`
+   reads as `MoverType::Air` and `Ground` as `Ground`; without one it is `locomotion(arch).mover_type` exactly. Every
+   reader it replaces passes a `MoverType` to the weapon choice (`weapon_against`, `pick_weapon`,
+   `primary_weapon_reaches`) or the hit plane, and D-5's own rule "a `CliffWalker` stays in both planes unless a status
+   sets one" needs the `MoverType`. `StatusModifiers::plane` folds to the plane of the bearer's plane-setting status
+   listed last in `statuses.ron` (the table is sorted by status id), independent of application order; validation
+   lets an ability's tree apply at most one.
+2. **Readers routed** (evidence §6 lists them by line): `can_attack`; `is_air` (`effects/filter.rs`, so searches,
+   validators and the cast filter); acquisition's nine weapon choices and ranks (`target_acquisition.rs`, the victim's
+   and helpers' view of an attacker's plane included); the weapon phase's target snapshot, the projectile's target,
+   the hit plane, the area and splash planes and levels, the guided-missile retarget (`combat_resolution.rs`) and the
+   bounce's (`combat_resolution/bounce.rs`); the sight source's plane (`world/vision.rs`, V-6); the drawn weapon aim's
+   target plane (`world/snapshot.rs`); and D-H18's six (`locomotion.rs` ×3, `strafe.rs`, `frontier.rs`, `follow.rs` via
+   `can_attack`). **Left on the body's layer**: `power.rs` `threatens` (whether a candidate's weapon reaches the
+   *chooser*: a lifted unit is stunned and chooses nothing, and its `frontier.rs` caller is outside D-H18's six),
+   the watchtower's occupancy (a ground body's footprint), `snapshot.rs` `air_share` (the drawn altitude; WP5 draws the
+   lift from `LiftSpec`), and every movement, collision, landing, transport, creep, production and attack-dash reader.
+3. **`uncommandable`** drops the bearer from a command as a housed unit is dropped (`world/commands.rs`); a command
+   left with no recipient is refused with **`GameCommandError::Uncommandable`** (D-6's `CommandRejection::Uncommandable`
+   names no existing type). The client's status line gained its message.
+4. **`energy_regen_delta_per_tick` is read as the unit catalog reads `energy_regen_per_tick`** (an `f32` through
+   `SimScalar::from_f32_lossy`, `SimScalar::deserialize_as_f32_rate`), so `-0.0315` cancels the Phoenix analogue's
+   `0.0315` exactly; parsed as an exact decimal it left one raw unit of regeneration per tick.
+5. **P-12 restated**: the disable holds **to tick 187**, not 188. The last pulse (tick 179) applies `graviton_beam`
+   for 8.928571 ticks, which runs out at 187.93; the engine's statuses expire on that exact tick, as every shipped
+   status does. "188 = 179 + 9" rounded the linger up. At tick 188 the contact solver acts (P-16 sees it).
+6. **`graviton_beam_pulse`'s dummy damage** carries `visibility: Visible(reveal_ticks: 54)` (G7: `GravitonBeamDummy`
+   `Visibility Visible`, liberty EffectData:801; the reveal is `AttackReveal`'s 3 Normal s as for every visible
+   effect); D-6's sketch left the field out.
+7. **Presentation**: `graviton_lift` raises no `StatusKind` until WP5 adds `Lifted`; `graviton_beam` presents
+   `Stunned`. `LiftSpec` holds `SimScalar`s (no float in `sim_types` beyond the listed boundaries) and is checked
+   positive at load.
+8. **`NoGravitonBeamInProgress`** is the persistent's `require: (without_status: Some("graviton_beam"))`; WP3's
+   `without_statuses` migration (Amendment 2, item 8) will carry it over.
+9. **`BarrierSpec` is no longer `Copy`** (it holds `disabled_by_statuses: Vec<String>`); the barrier's disable is read
+   per strike from the bearer's status table (`combat_resolution.rs` `active_barrier`), so a disabled barrier neither
+   raises nor absorbs while its cooldown and raised window run on (`BarrierState::tick` is unchanged).
+10. **Load rules added**: an ability's tree applies at most one plane-setting status; a tree that suppresses its
+    caster's attack is refused on an archetype with two weapon slots (`CatalogError::InvalidStatusUse`); a barrier's
+    disabling statuses exist (`UnknownStatus`); a `lift` is positive (`InvalidStatus`).
+11. **P-10's allied target** is an own one: the simulation has no alliance between players, so `AnyButSelf` admits
+    own and enemy units and the property tests both.
+12. **Verify items of D-6**: `GravitonBeamHaltTerranBuild` is covered: the stop ends a constructing builder's
+    `Construct` order and the foundation stops (`graviton_beam_tests::a_lifted_builder_stops_raising_its_foundation`).
+    G7's creep, power, resource and spawn disables have no ground mobile source in the roster (census, evidence §6). No
+    bug is filed.

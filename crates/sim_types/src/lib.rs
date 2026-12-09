@@ -60,7 +60,7 @@ pub use creep::{CreepGenerationSpec, CreepSourceId, OffCreepDamageSpec};
 pub use effects::{
     CancelOrdersDef, DamageDef, DamageResponses, DisplaceDef, DisplaceDestination, EffectAnchor,
     EffectContext, EffectDef, EffectId, EffectNodeDef, EffectTarget, EffectUnit, FilterAlliance,
-    LaunchMissileDef, MissileView, ModifyVitalsDef, OriginPlacement, PersistentDef,
+    LaunchMissileDef, LiftSpec, MissileView, ModifyVitalsDef, OriginPlacement, PersistentDef,
     QueueLarvaInjectDef, SearchDef, SetDef, StatusId, StatusRefDef, StatusSpec, StructureRule,
     TargetFilter, TargetPlane, VitalChange,
 };

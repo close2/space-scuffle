@@ -301,11 +301,15 @@ fn upkeep_entity(entity: &mut Entity, catalog: &UnitCatalog) {
         entity.ticks_since_last_damage = entity.ticks_since_last_damage.saturating_add(1);
         // A foundation gains life only from the work done on it (plan
         // `2026-11-23-regeneration` D-1); energy has no delay (no `EnergyRegenDelay` in 5.0.14).
+        // A status may change the energy rate (plan `2026-12-08-control-spells` D-6).
         if entity.is_completed {
             if entity.ticks_since_last_damage >= arch.hp_regen_delay_ticks {
                 entity.hp = (entity.hp + arch.hp_regen_per_tick).min(entity.max_hp);
             }
-            entity.energy = (entity.energy + arch.energy_regen_per_tick).min(arch.max_energy);
+            let energy_regen = entity
+                .status_modifiers()
+                .energy_regen(arch.energy_regen_per_tick);
+            entity.energy = (entity.energy + energy_regen).min(arch.max_energy);
         }
 
         // Continuous energy drain for active stance/mode

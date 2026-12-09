@@ -305,7 +305,7 @@ impl SimWorld {
             .and_then(|id| self.entities.get(&id))
             .and_then(|target| {
                 let arch = self.catalog.get(target.unit_type_id).ok()?;
-                Some(target.locomotion(arch).mover_type)
+                Some(target.combat_plane(arch))
             })
             .unwrap_or(MoverType::Ground);
         let other_plane = if target_mover == MoverType::Air {

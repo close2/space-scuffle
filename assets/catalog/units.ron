@@ -754,6 +754,40 @@
                 upgrade_bonus_per_level: 1.0,
                 bonus_upgrade_per_level: 0.0,
             )),
+            abilities: [
+                (
+                    // GravitonBeam, liberty AbilData:743-763 (CAbilEffectTarget); plan
+                    // 2026-12-08-control-spells D-6. A channel: the caster holds the target until the
+                    // persistent's last pulse, Cancel, a new order, or the target leaving 4 + 4
+                    // (RangeSlop 4, :762) or its sight; a stun does not end it
+                    // (UninterruptibleArray Channel, :753). ReExecutable (:748) is not modelled (B-324).
+                    name: "Graviton Beam",
+                    target_kind: TargetEntity,
+                    energy_cost: 50.0,                  // Cost Vital Energy 50, :750
+                    cooldown_ticks: 0,
+                    cast_range: 4.0,                    // Range 4 edge to edge, :752; core AbilData:48
+                    // TargetFilters "Ground,Visible;Self,Neutral,Massive,Structure,Destructible,
+                    // Invulnerable", :751: own, allied and enemy ground units; target vision required.
+                    // The plane is the combat plane, so a lifted unit is not a target again.
+                    target_filter: Some((
+                        alliance: AnyButSelf,
+                        planes: [Ground],
+                        structures: Exclude,
+                        without_attributes: [Massive],
+                    )),
+                    channel: Some((
+                        range_slop: 4.0,                // RangeSlop, :762
+                        cancelable: true,               // CancelableArray Channel, :752
+                        uninterruptible: true,          // UninterruptibleArray Channel, :753
+                        requires_target_visible: true,  // GravitonBeamValidators TargetIsVisible, libertymulti ValidatorData:8-14
+                    )),
+                    effect: Effect("graviton_beam"),
+                    // Flags AllowMovement and NoDeceleration, :746-747 (plan
+                    // 2026-12-07-ability-no-deceleration D-4).
+                    stops_without_deceleration: true,
+                    casts_while_moving: true,
+                ),
+            ],
             capabilities: (
                 overclock: None,
                 harvester: None,
@@ -2705,6 +2739,10 @@
                     absorb_limit: 100.0,
                     duration_ticks: 54,
                     cooldown_ticks: 804,
+                    // BarrierDamageResponse DisableValidatorArray NotGravitonBeamd, voidmulti
+                    // BehaviorData:580: no barrier under Graviton Beam (plan 2026-12-08-control-spells
+                    // D-6, G11).
+                    disabled_by_statuses: ["graviton_beam"],
                 )),
                 is_resource_dropoff: false,
             ),

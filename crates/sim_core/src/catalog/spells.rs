@@ -338,6 +338,15 @@ pub enum CatalogError {
         /// The violated rule.
         reason: &'static str,
     },
+    /// An ability's tree uses statuses against a rule of plan `2026-12-08-control-spells` D-5 or
+    /// D-6: two plane-setting statuses, or an attack suppression on a caster with two weapons.
+    #[error("ability '{ability}': {reason}")]
+    InvalidStatusUse {
+        /// The ability, as `archetype/ability`.
+        ability: String,
+        /// The violated rule.
+        reason: &'static str,
+    },
     /// An archetype's autocast list breaks a rule (plan `2026-12-07-autocast-toggle` D-1).
     #[error("'{definition}' autocasts[{entry}]: {refusal}")]
     InvalidAutocast {
@@ -538,6 +547,14 @@ pub struct EffectFacts {
     /// Whether a channelled persistent, missile or status is reachable through any edge (plan
     /// `2026-12-08-control-spells` D-2): only an ability with a `channel` may reach one.
     pub reaches_channelled: bool,
+    /// Applications of a status that sets a plane reachable through any edge, status effects
+    /// included, counted once per path and saturating (plan `2026-12-08-control-spells` D-5):
+    /// an ability's tree may hold at most one.
+    pub plane_statuses: u8,
+    /// Whether the tree applies a `suppress_attack` status to its caster (plan
+    /// `2026-12-08-control-spells` D-6, 5.0.14's `DisablePhoenixWeapons`): only an archetype
+    /// with one weapon slot may cast such an ability.
+    pub suppresses_caster_attack: bool,
 }
 
 /// A status with its effect keys resolved.
@@ -829,6 +846,59 @@ fn check_channel(
         return Err(invalid(
             "a channel's tree must hold exactly one channelled persistent",
         ));
+    }
+    Ok(())
+}
+
+/// Checks what of `archetype` beyond its abilities' trees names or depends on `spells` (plan
+/// `2026-12-08-control-spells` D-5, D-6): its barrier's disabling statuses exist; no ability's
+/// tree applies two plane-setting statuses; an ability whose tree suppresses its caster's
+/// attack is cast only by an archetype with one weapon slot (5.0.14 `DisablePhoenixWeapons`
+/// names its one weapon; per-weapon disabling is not modelled).
+pub(super) fn check_archetype(
+    spells: &SpellCatalog,
+    archetype: &super::UnitArchetype,
+) -> Result<(), CatalogError> {
+    if let Some(barrier) = &archetype.capabilities.barrier {
+        if let Some(name) = barrier
+            .disabled_by_statuses
+            .iter()
+            .find(|name| spells.status_id(name).is_none())
+        {
+            return Err(CatalogError::UnknownStatus {
+                name: name.clone(),
+                referenced_by: format!("{}/barrier", archetype.slug),
+            });
+        }
+    }
+    let weapon_slots = [
+        archetype.ground_weapon.is_some() || archetype.weapon.is_some(),
+        archetype.air_weapon.is_some(),
+    ]
+    .into_iter()
+    .filter(|&slot| slot)
+    .count();
+    for ability in &archetype.abilities {
+        let AbilityEffectSpec::Effect(key) = &ability.effect else {
+            continue;
+        };
+        let Some(facts) = spells.effect_id(key).and_then(|root| spells.facts(root)) else {
+            continue;
+        };
+        let invalid = |reason| CatalogError::InvalidStatusUse {
+            ability: format!("{}/{}", archetype.slug, ability.name),
+            reason,
+        };
+        if facts.plane_statuses > 1 {
+            return Err(invalid(
+                "a tree may apply at most one status that sets a plane",
+            ));
+        }
+        if facts.suppresses_caster_attack && weapon_slots > 1 {
+            return Err(invalid(
+                "a caster attack suppression needs a caster with one weapon slot",
+            ));
+        }
     }
     Ok(())
 }

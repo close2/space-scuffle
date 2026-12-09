@@ -894,6 +894,7 @@ impl UnitCatalog {
             for ability in &archetype.abilities {
                 spells::check_ability(&spells, &archetype.slug, ability)?;
             }
+            spells::check_archetype(&spells, archetype)?;
         }
         self.spells = Arc::new(spells);
         Ok(())
@@ -1733,6 +1734,9 @@ struct BarrierSpecDef {
     duration_ticks: u16,
     /// Ticks from raising until it can be raised again.
     cooldown_ticks: u16,
+    /// Statuses that disable it (plan `2026-12-08-control-spells` D-6).
+    #[serde(default)]
+    disabled_by_statuses: Vec<String>,
 }
 
 /// An authored attack dash (`StarCraft` II's Charge); see [`AttackDashSpec`].
@@ -3063,6 +3067,7 @@ impl UnitArchetypeDef {
             absorb_limit: SimScalar::from_f32_lossy(b.absorb_limit),
             duration_ticks: b.duration_ticks,
             cooldown_ticks: b.cooldown_ticks,
+            disabled_by_statuses: b.disabled_by_statuses,
         });
         let attack_dash = authored.attack_dash.map(|d| AttackDashSpec {
             speed_multiplier: SimScalar::from_f32_lossy(d.speed_multiplier),
