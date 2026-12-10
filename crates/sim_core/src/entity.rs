@@ -3540,8 +3540,12 @@ mod locomotion_tests {
         let mut arch = catalogs
             .units
             .archetypes()
-            .find(|arch| !arch.modes.is_empty())
-            .ok_or("a shipped archetype with a mode")?
+            .find(|arch| {
+                arch.modes
+                    .first()
+                    .is_some_and(|mode| mode.locomotion.is_none())
+            })
+            .ok_or("a shipped archetype whose first mode has no locomotion")?
             .clone();
         let walker = StanceLocomotion {
             mover_type: MoverType::Ground,

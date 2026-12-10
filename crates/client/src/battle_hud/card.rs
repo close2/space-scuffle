@@ -2327,14 +2327,20 @@ mod tests {
     }
     // --- Mode entries (plan `2026-11-09-client-mode-commands` D-8) ------------------------------
 
-    /// A unit of `ME` whose archetype holds a mode command and is armed by default exactly when
-    /// `armed`; found by capability.
+    /// A unit of `ME` whose archetype holds a mode command that needs no research (the Burrow
+    /// research gates the Swarm burrows, plan `2026-12-08-zerg-burrow` D-6) and is armed by
+    /// default exactly when `armed`; found by capability.
     fn mode_unit(world: &mut SimWorld, armed: bool) -> Outcome<EntityId> {
+        let research = world.upgrade_catalog.clone();
         unit_where(world, |a| {
-            crate::battle_pipeline::commands::is_armed(a) == armed
-                && a.abilities.iter().any(|ability| {
+            let switches = || {
+                a.abilities.iter().filter(|ability| {
                     crate::battle_pipeline::commands::mode_of_ability(a, ability).is_some()
                 })
+            };
+            crate::battle_pipeline::commands::is_armed(a) == armed
+                && switches().next().is_some()
+                && switches().all(|ability| !research.unlocks_ability(&a.slug, &ability.name))
         })
     }
 
@@ -2614,11 +2620,12 @@ mod tests {
     #[test]
     fn a_landing_mode_shows_assault_in_the_air_and_fighter_on_the_ground() -> TestResult {
         let mut world = flat_world()?;
-        // A flyer's landing leads into a locomotion; a burrow's placement does not.
+        // A flyer's landing leads into a locomotion; a burrow's placement is not a landing, even
+        // where the burrowed stance moves (the Roach and Infestor analogues).
         let viking = unit_where(&mut world, |a| {
             a.modes
                 .iter()
-                .any(|m| m.landing.is_some() && m.locomotion.is_some())
+                .any(|m| m.landing.is_some() && m.locomotion.is_some() && !m.burrowed)
         })?;
         let model = model_of(&world, &[]);
         let command = command_of(&model, &world, viking)?;

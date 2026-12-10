@@ -513,11 +513,12 @@ fn shipped_lander(world: &SimWorld) -> Result<(UnitTypeId, String, u8), Box<dyn 
         .catalog
         .archetypes()
         .find_map(|arch| {
-            // A flyer's landing leads into a locomotion; a burrow's placement does not.
+            // A flyer's landing leads into a locomotion; a burrow's placement is not a landing, even
+            // where the burrowed stance moves (the Roach and Infestor analogues).
             let mode = arch
                 .modes
                 .iter()
-                .find(|mode| mode.landing.is_some() && mode.locomotion.is_some())?;
+                .find(|mode| mode.landing.is_some() && mode.locomotion.is_some() && !mode.burrowed)?;
             let ability = arch.abilities.iter().position(|ability| {
                 matches!(&ability.effect, AbilityEffectSpec::SwitchMode { mode_name } if *mode_name == mode.mode_name)
             })?;

@@ -104,6 +104,22 @@ fn moded(
         .expect("the shipped catalog has such a mode")
 }
 
+/// The first shipped archetype with a burrowed mode whose switch needs no research (the Burrow
+/// research gates the others, plan `2026-12-08-zerg-burrow` D-6), with that mode's name.
+fn free_burrower(world: &SimWorld) -> (UnitArchetype, String) {
+    world
+        .catalog
+        .archetypes()
+        .find_map(|arch| {
+            let mode = arch.modes.iter().find(|mode| mode.burrowed)?;
+            let switch = &arch.abilities[usize::from(switch_ability(arch, &mode.mode_name))];
+            world
+                .is_ability_unlocked(arch, ATTACKER, &switch.name)
+                .then(|| (arch.clone(), mode.mode_name.clone()))
+        })
+        .expect("the shipped catalog has a burrow that needs no research")
+}
+
 /// Progress of a published mode switch, as the client computes it (plan D-1).
 fn progress(remaining: u16, nominal: u16) -> f32 {
     ((f32::from(nominal) - f32::from(remaining)) / f32::from(nominal)).clamp(0.0, 1.0)
@@ -112,7 +128,7 @@ fn progress(remaining: u16, nominal: u16) -> f32 {
 #[test]
 fn burrowing_publishes_its_progress_and_then_burrowed() {
     let mut world = flat_world(0x0e_ff01);
-    let (arch, mode) = moded(&world, |mode| mode.burrowed);
+    let (arch, mode) = free_burrower(&world);
     let spec = arch.get_mode(&mode).expect("the mode exists").clone();
     let index = mode_index(&arch, &mode);
     let unit = world
@@ -882,7 +898,7 @@ fn equal_worlds_publish_equal_records() {
     let build = || {
         let mut world = flat_world(0x0e_ff0a);
         let caster_type = register_storm_caster(&mut world);
-        let (arch, mode) = moded(&world, |mode| mode.burrowed);
+        let (arch, mode) = free_burrower(&world);
         let burrower = world
             .spawn_unit(arch.unit_type_id, ATTACKER, at(20.0, 20.0))
             .expect("spawn");

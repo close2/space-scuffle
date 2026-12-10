@@ -455,7 +455,8 @@ SuiteCatalog(
             // removed weapons, sight, regeneration and ability list, the stance's work and boarding
             // rules, and their checks. The client reads the stance data on its card and feed.
             // WP2 (D-4, D-5): a burrowed stance's own locomotion, the stance motion research, rule
-            // M and the class-change memory reset.
+            // M and the class-change memory reset. WP3 (D-6): the Burrow research and the nine
+            // shipped rows.
             name: "burrow",
             paths: [
                 "crates/sim_types/src/commands.rs",
@@ -476,6 +477,7 @@ SuiteCatalog(
             targets: [
                 "sim_core/burrow_stance_tests",
                 "sim_core/burrowed_motion_tests",
+                "sim_core/burrow_research_tests",
                 "sim_core/burrow_attack_tests",
                 "sim_core/research_unlocks_tests",
                 "sim_core/collision_class_tests",
