@@ -944,3 +944,64 @@ seeds: every switch in those battles found its site at the unit's own position, 
 (S-2 not reached). S-1 pins (golden replay, checksum
 state, Horizon pocket, WP21, WP23, `sim_fixtures`) green in release. WP2's comparison run (P-20, P-22)
 still has to run on this head.
+
+## Amendment 5 (WP3 as built, 2026-12-10): the Burrow research and the nine rows
+
+Written by the implementation package of branch `burrow-build` (WP3, on `3d28b7f3` merged with `main` `351f8af7`,
+trial K′, schema 84; no rebase). WP3 is data and tests; no production Rust changes but one test-only predicate in
+`world/snapshot.rs`.
+
+**A5.1 Data as built.**
+
+- `upgrades.ron`: `burrow` (upgrade id 83, still the next free on `351f8af7`), 100/100, 1786 ticks, researched at
+  `ancient_tree_dome`, `requires_structures: []`, nine `UnlockAbility(<slug>, "Burrow")`. Tunneling Claws gains
+  `ModifyModeMotion(rhino_beetle, burrowed, +0.078747, +3.136, Some("burrow_mover"))` (so it leaves P-14's list of
+  inert researches); Glial Reconstitution gains `ModifyModeMotion(rhino_beetle, burrowed, +0.04704, +0.0, None)`
+  beside its `ModifyUnitStat`.
+- `structures.ron`: the three hall analogues list `"burrow"` after `"pneumatized_carapace"` (A1.4 item 6).
+- `units.ron`: each of the nine rows gains a `burrowed` mode (§2.3's ticks and extras, §2.4's stance, each line with
+  its §2 citation) and a `Burrow` `ToggleMode` ability appended after its existing abilities (the Hydralisk
+  analogue's Burrow is index 1, the Queen analogue's 2, the Infestor analogue's 1; at most three abilities, S-8 not
+  reached). Weapons: `ground_weapon_override: Some(None)` for every row with a ground weapon, and
+  `air_weapon_override: Some(None)` for the two with an air weapon (Hydralisk and Queen analogues); the Infestor
+  analogue has none to remove. The burrowed Roach analogue authors a ground locomotion at speed 0, acceleration and
+  deceleration 0, turn 40.32° per tick, terrain radius its collision radius (the archetype's own), regeneration
+  0.28; the burrowed Infestor analogue a ground locomotion 0.112, 3.136, 3.136, 55.99° per tick, terrain radius 0.5
+  (the archetype's), class `burrow_mover`. The other seven are `is_immobile` and `unpushable`.
+- **Landing (A3.2, A4.1).** `search_range` = collision radius + 0.5; `glide_from_ticks` 0, `glide_until_ticks` the
+  shorter of the two channels' base ticks minus one (Drone 7, Zergling 8, Baneling 17, Roach 7, Ravager 7,
+  Hydralisk 3, Queen 7, Infestor 8, Ultralisk 19).
+
+**A5.2 Decisions.**
+
+- **The authored class `burrow_mover` is a new name in the sorted class table** (`collision_classes`), sorting
+  before `flying_escorts`, `larva` and `tall_walker`, so those three classes' indices rise by one. Class indices are
+  not hashed (§6), and every pass reads a body's class through its index; any order a pass takes over class indices
+  would show in P-20 (`RUN-wp3.sh`). If P-20 moves a world containing one of those classes, it is S-2 with this as
+  the first suspect.
+- **Lookups that mean "the flyer that lands"** (A4.1) also exclude a burrowed mode (`!mode.burrowed`), since the
+  burrowed Roach and Infestor analogues author a landing and a locomotion: `landing_tests`, `runtime_catalog_tests`,
+  the snapshot unit test and the client card's C-1 test.
+- **Runtime catalog edits anchored by row.** Two `runtime_catalog_tests` edited "the first `mode_name`" of
+  `units.ron`; that is now a burrowed mode. The unarmed-mode test anchors at its archetype's row; the invalid-number
+  test inserts into the first mode definition that does not already author the field.
+- **Finders that took "the first unit with a mode" or "the first burrowed mode"** now take one whose switch needs
+  no research (the shipped burrows are locked in a world that researched nothing): `effect_snapshot_tests`,
+  `player_view_tests`, the client card's `mode_unit` and the command tests' `moder`, and `sim_fixtures`'
+  `a_mode_that_takes_hold_position`; `stance_orders_tests` researches every switch unlock for its player instead,
+  and its Stop expectation applies rule M (the burrowed Roach analogue at speed 0 takes no Stop, D-5). Its claim
+  "every anchoring mode keeps Stop" now holds for the modes that are not burrowed (`DroneBurrowed` has no `stop`,
+  `QueenBurrowed` has); its armed check reads `weapon_in_stance` (a removed weapon counts). The unit tests
+  `catalog::modes` (stance fields inserted into a burrowed mode that authors none) and `entity::locomotion_tests`
+  (a first mode without a locomotion) likewise.
+- **The A command of a mode** (`catalog_reference_values_tests`): an unarmed mode with a burrowed locomotion has
+  Scan Move (as an unarmed mobile unit); every other unarmed mode is still anchored with none.
+
+**A5.3 Tests (P-14 to P-19, P-21).** `sim_core/tests/burrow_research_tests.rs` (new; gate rule `burrow`): P-14's
+channels on all nine rows over twelve seeds (the authored ticks to the authored ticks + round(max), counting the order's tick, and the draws vary), the Lurker
+analogue's free burrow; P-15; P-16 (rule M at speed 0, built-in burrowed class, then `burrow_mover` and 0.078747,
+0.125787 with Glial, × 1.3 on creep); P-17; P-21. P-14's lock and admission per row (view and order) are
+`research_unlocks_tests`' P-13, which runs over every shipped `UnlockAbility`. P-18 is
+`catalog_reference_values_tests::burrowed_stances_follow_starcraft` (with `burrow` in the research cost table);
+P-19 is `runtime_catalog_tests::an_edited_burrow_research_frees_a_burrow_without_recompiling`. P-20 and P-22 are
+`~/scratch/burrow-build/RUN-wp3.sh` (base `351f8af7`), run by the orchestrator; §8 predicts no world moves.

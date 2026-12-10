@@ -654,18 +654,43 @@ mod tests {
         let units = include_str!("../../../../assets/catalog/units.ron");
         let structures = include_str!("../../../../assets/catalog/structures.ron");
         let mode = "mode_name: \"burrowed\",";
-        // The first match is the mode row; the switch that names it follows in the same entry.
+        // The first burrowed mode that authors none of the stance fields (the shipped burrow rows
+        // of plan WP3 author them); the switch that names it follows in the same entry.
+        let at = units
+            .match_indices(mode)
+            .map(|(at, _)| at)
+            .find(|&at| {
+                let block = &units[at + mode.len()..];
+                let block = &block[..block.find("mode_name:").unwrap_or(block.len())];
+                [
+                    "abilities: Only",
+                    "hp_regen_per_tick",
+                    "sight_radius_override",
+                ]
+                .iter()
+                .all(|field| !block.contains(field))
+            })
+            .ok_or("a burrowed mode without stance fields")?;
         let load = |added: &str| {
-            let edited = units.replacen(mode, &format!("{mode} {added}"), 1);
+            let edited = format!(
+                "{}{}",
+                &units[..at],
+                units[at..].replacen(mode, &format!("{mode} {added}"), 1)
+            );
             UnitCatalog::from_ron_str_bundle(&factions, &edited, structures)
         };
         let loaded = load(
             "abilities: Only([]), hp_regen_per_tick: Some(0.28), sight_radius_override: Some(4.0),",
         )?;
+        // The edited stance is the one that sees 4 and regenerates 0.28 (no shipped one does both).
         let stance = loaded
             .archetypes()
-            .find_map(|arch| arch.get_mode("burrowed"))
-            .ok_or("the burrowed mode")?;
+            .filter_map(|arch| arch.get_mode("burrowed"))
+            .find(|stance| {
+                stance.sight_radius_override == Some(SimScalar::from_num(4))
+                    && stance.hp_regen_per_tick == Some(SimScalar::from_f32_lossy(0.28))
+            })
+            .ok_or("the edited burrowed mode")?;
         assert_eq!(stance.abilities, StanceAbilities::Only(Vec::new()));
         assert_eq!(
             stance.hp_regen_per_tick,

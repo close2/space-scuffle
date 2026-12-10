@@ -1113,13 +1113,22 @@ fn has_mode_ability(archetype: &UnitArchetype) -> bool {
         .any(|ability| mode_of_ability(archetype, ability).is_some())
 }
 
-/// A mobile unit of `ME` that is armed by default and can switch a mode, and that mode's name.
+/// A mobile unit of `ME` that is armed by default and can switch a mode with no research (the
+/// Burrow research gates the Swarm burrows, plan `2026-12-08-zerg-burrow` D-6), and that mode's
+/// name.
 fn moder(
     world: &mut SimWorld,
     slot: i32,
 ) -> Result<(EntityId, String), Box<dyn std::error::Error>> {
+    let research = world.upgrade_catalog.clone();
     let unit = unit_where(world, slot, |a| {
-        has_mode_ability(a) && is_armed(a) && a.default_locomotion.max_speed > SimScalar::ZERO
+        has_mode_ability(a)
+            && is_armed(a)
+            && a.default_locomotion.max_speed > SimScalar::ZERO
+            && a.abilities.iter().all(|ability| {
+                mode_of_ability(a, ability).is_none()
+                    || !research.unlocks_ability(&a.slug, &ability.name)
+            })
     })?;
     let archetype = world.catalog.get(world.entities[&unit].unit_type_id)?;
     let mode = archetype

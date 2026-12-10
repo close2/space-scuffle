@@ -1034,7 +1034,7 @@ mod tests {
             .find_map(|arch| {
                 let index = arch.abilities.iter().position(|ability| {
                     matches!(&ability.effect, AbilityEffectSpec::SwitchMode { mode_name }
-                        if arch.get_mode(mode_name).is_some_and(|mode| mode.landing.is_some() && mode.locomotion.is_some()))
+                        if arch.get_mode(mode_name).is_some_and(|mode| mode.landing.is_some() && mode.locomotion.is_some() && !mode.burrowed))
                 })?;
                 Some((arch.clone(), u8::try_from(index).ok()?))
             })

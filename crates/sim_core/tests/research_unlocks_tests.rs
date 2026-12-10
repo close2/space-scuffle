@@ -618,14 +618,10 @@ fn runtime_catalogs() -> sim_core::catalog::RuntimeCatalogs {
 /// The shipped researches that may still have no effect, each with the register row or plan
 /// that keeps it (plan `2026-11-05-sc2-deviation-fixes` Amendment 31, A31.10). A research that
 /// gains an effect leaves this list; a new inert research fails P-14 until it is listed here.
-const DEFERRED_INERT: [(&str, &str); 4] = [
+const DEFERRED_INERT: [(&str, &str); 3] = [
     (
         "smart_servos",
         "B-68: WP-S, after the Viking analogue's Assault Mode",
-    ),
-    (
-        "tunneling_claws",
-        "B-68 and B-38: no Zerg burrow but the Lurker's",
     ),
     (
         "neural_parasite",
