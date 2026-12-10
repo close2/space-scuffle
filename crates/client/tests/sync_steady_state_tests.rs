@@ -401,6 +401,8 @@ fn retained_buffers(world: &World) -> Vec<Buffer> {
     }
     if let Some(session) = world.get_resource::<BattleSession>() {
         found.extend(session.frames.retained_buffers());
+        // Plan `2026-12-08-control-spells` D-11: the lifted units' record keeps its buffer.
+        found.extend(session.lift_tracks().retained_buffers());
     }
     if let Some(presentation) = world.get_resource::<BattlePresentation>() {
         found.push(string(

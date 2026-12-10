@@ -80,8 +80,8 @@ pub use world::{PlayerResources, SimWorld};
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 pub(crate) mod test_support {
-    use crate::catalog::{FactionCatalog, RuntimeCatalogs};
-    use crate::{SimWorld, UnitCatalog, UpgradeCatalog};
+    use crate::catalog::{CatalogTexts, FactionCatalog, RuntimeCatalogs};
+    use crate::SimWorld;
 
     /// The shipped faction and class identities.
     pub(crate) fn shipped_factions() -> FactionCatalog {
@@ -89,54 +89,22 @@ pub(crate) mod test_support {
             .expect("invariant: the shipped factions.ron is valid")
     }
 
-    /// The shipped unit, structure and upgrade catalogs.
+    /// The shipped unit, structure and upgrade catalogs, built exactly as
+    /// [`RuntimeCatalogs::load_from_directory`] builds them on disk.
     pub(crate) fn shipped_catalogs() -> RuntimeCatalogs {
-        let factions = shipped_factions();
-        let units = UnitCatalog::from_ron_str_bundle(
-            &factions,
-            include_str!("../../../assets/catalog/units.ron"),
-            include_str!("../../../assets/catalog/structures.ron"),
-        )
-        .expect("invariant: the shipped units.ron and structures.ron are valid");
-        let upgrades = UpgradeCatalog::from_ron_str(
-            &factions,
-            include_str!("../../../assets/catalog/upgrades.ron"),
-        )
-        .expect("invariant: the shipped upgrades.ron is valid");
-        let mut units = units;
-        units.set_movement_rules(
-            crate::catalog::MovementRules::from_ron_str(include_str!(
-                "../../../assets/catalog/movement_rules.ron"
-            ))
-            .expect("invariant: the shipped movement_rules.ron is valid"),
-        );
-        units.set_placement_rules(
-            crate::catalog::PlacementRules::from_ron_str(include_str!(
-                "../../../assets/catalog/placement_rules.ron"
-            ))
-            .expect("invariant: the shipped placement_rules.ron is valid"),
-        );
-        units
-            .set_creep_rules(
-                crate::catalog::CreepRules::from_ron_str(include_str!(
-                    "../../../assets/catalog/creep_rules.ron"
-                ))
-                .expect("invariant: the shipped creep_rules.ron is valid"),
-            )
-            .expect("invariant: the shipped archetypes name only shipped creep sources");
-        units
-            .set_spell_catalog(
-                crate::catalog::SpellCatalog::from_ron_strs(
-                    include_str!("../../../assets/catalog/statuses.ron"),
-                    include_str!("../../../assets/catalog/ability_effects.ron"),
-                )
-                .expect("invariant: the shipped spell tables are valid"),
-            )
-            .expect("invariant: the shipped abilities name only shipped effects");
-        units
-            .validate_weapon_hit_effects(&upgrades)
-            .expect("invariant: the shipped upgrades name only shipped weapon hit effects");
-        RuntimeCatalogs { units, upgrades }
+        RuntimeCatalogs::from_texts(&CatalogTexts {
+            factions: include_str!("../../../assets/catalog/factions.ron"),
+            units: include_str!("../../../assets/catalog/units.ron"),
+            structures: include_str!("../../../assets/catalog/structures.ron"),
+            upgrades: include_str!("../../../assets/catalog/upgrades.ron"),
+            faction_derivations: include_str!("../../../assets/catalog/faction_derivations.ron"),
+            movement_rules: include_str!("../../../assets/catalog/movement_rules.ron"),
+            placement_rules: include_str!("../../../assets/catalog/placement_rules.ron"),
+            creep_rules: include_str!("../../../assets/catalog/creep_rules.ron"),
+            statuses: include_str!("../../../assets/catalog/statuses.ron"),
+            ability_effects: include_str!("../../../assets/catalog/ability_effects.ron"),
+        })
+        .expect("invariant: the shipped catalog files are valid")
     }
 
     /// A world on `map` with the shipped catalogs; a unit-test map's resource nodes fit the
@@ -145,5 +113,49 @@ pub(crate) mod test_support {
         let catalogs = shipped_catalogs();
         SimWorld::with_catalogs(map, seed, catalogs.units, catalogs.upgrades)
             .expect("invariant: unit-test maps place their resource nodes where they fit")
+    }
+
+    /// A mobile archetype armed only against the air, and a mobile ground archetype, picked
+    /// from the shipped catalog by capability (Horizon plan Amendment 36's reader tests).
+    pub(crate) fn air_only_and_ground_kinds(
+        world: &SimWorld,
+    ) -> (sim_types::UnitTypeId, sim_types::UnitTypeId) {
+        use sim_types::{MoverType, ShapeKind, SimScalar};
+        let mobile = |a: &&crate::UnitArchetype| {
+            !matches!(a.shape, ShapeKind::BuildingDome { .. })
+                && a.default_locomotion.max_speed > SimScalar::ZERO
+                && a.modes.is_empty()
+        };
+        let air_only = world
+            .catalog
+            .archetypes()
+            .filter(mobile)
+            .find(|a| {
+                a.air_weapon.is_some()
+                    && a.weapon.is_none()
+                    && a.ground_weapon.is_none()
+                    && a.default_locomotion.mover_type == MoverType::Air
+            })
+            .expect("invariant: the shipped catalog has an air-only flyer")
+            .unit_type_id;
+        let ground = world
+            .catalog
+            .archetypes()
+            .filter(mobile)
+            .find(|a| a.default_locomotion.mover_type == MoverType::Ground)
+            .expect("invariant: the shipped catalog has a ground walker")
+            .unit_type_id;
+        (air_only, ground)
+    }
+
+    /// Puts `id` in the air plane for combat as a lifting status does (plan
+    /// `2026-12-08-control-spells` D-5), by its folded modifiers alone.
+    pub(crate) fn lift_into_air(world: &mut SimWorld, id: sim_types::EntityId) {
+        world
+            .entities
+            .get_mut(&id)
+            .expect("invariant: the lifted unit exists")
+            .status_modifiers
+            .plane = Some(sim_types::TargetPlane::Air);
     }
 }

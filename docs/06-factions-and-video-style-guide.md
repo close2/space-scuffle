@@ -22,9 +22,9 @@ Every video displayed inside a unit **Bubble** (sphere) or building **Dome** (he
 
 ---
 
-## 2. The Three Factions & StarCraft II Mechanical Mapping
+## 2. The Four Factions & StarCraft II Mechanical Mapping
 
-Instead of Terran, Protoss, and Zerg, **Space Scuffle** features three distinct, immediately recognizable sci-fi/nature archetypes whose biology and technology naturally explain their SC2-inspired gameplay mechanics:
+Instead of Terran, Protoss, and Zerg, **Space Scuffle** features four distinct, immediately recognizable sci-fi/nature archetypes whose biology and technology naturally explain their SC2-inspired gameplay mechanics. The fourth, the Nocturne Coven, is a second Zerg analogue whose game values are the Sylvan Swarm's:
 
 ### Faction 1: The Automaton Directorate ("Robots")
 * **Visual Theme:** Sleek industrial war-machines, gunmetal & brushed cobalt-steel chassis, glowing cyan/amber optical visors, venting steam, hydraulic pistons, and magnetic railguns.
@@ -76,6 +76,31 @@ Instead of Terran, Protoss, and Zerg, **Space Scuffle** features three distinct,
 | **Bombardier Rhino-Beetle (`Roach`)** | Roach / Hydralisk | Thickly armored beetle spraying pressurized corrosive bio-acid spines. | Heavy horned rhinoceros-beetle with glowing neon-green dorsal venom sacs firing bursts of acid. |
 | **Stag Behemoth (`Ultralisk`)** | Ultralisk | Massive apex forest beast with cleaving antler/tusk shockwaves. | Colossal moss-and-chitin armored grizzly-stag behemoth charging with glowing amber antlers. |
 | **Dragonfly Wasp (`Mutalisk`)** | Mutalisk | Fast aerial insect predator firing ricocheting venom stingers. | Iridescent four-winged giant hornet-dragonfly hovering rapidly and launching glowing stinger darts. |
+
+### Faction 4: The Nocturne Coven ("Gothic Undead")
+* **Visual Theme:** Risen ghouls, gothic vampires, stitched abominations and gargoyles of black stone; bone,
+  grave cloth, black iron and blood-red glows. Morph bodies use a **burial shroud** idiom: a cloth-bound bundle with
+  bone ribs pressing through, or a cocoon of bat-wing membrane for air units, that splits open.
+* **Mechanical Identity (Maps to Zerg, derived from the Sylvan Swarm):** every row is its Swarm twin's under a new
+  identity, read at load from `assets/catalog/faction_derivations.ron` (plan
+  [`2026-12-09-nocturne-coven-faction`](plans/2026-12-09-nocturne-coven-faction.md) D-1 to D-4): the same values,
+  capabilities and citations, so a fix to a Swarm row reaches its Coven twin. Only names, lore, prompts and weapon
+  display names differ. Creep is one layer shared with the Swarm.
+* **Selectable** in match setup once all its media are complete (owner answer O-1, Q0182); its identities have no
+  media yet.
+
+| Space Scuffle Unit | SC2 Equivalent | Swarm twin | Visual Inside Bubble / Dome |
+| :--- | :--- | :--- | :--- |
+| **Ghoul Thrall** (`ghoul_thrall`) | Drone | `nectar_worker` | A risen grave-digger hauling ore and bone; it gives its own body to raise the crypts. |
+| **Feral Ghoul** (`crypt_stalker`) | Zergling | `razor_mantis` | A starved ghoul loosed in pairs from a burial shroud, closing the distance on all fours. |
+| **Bone Juggernaut** (`bone_juggernaut`) | Roach | `rhino_beetle` | A hulking frame of fused skeletons in bone armour, spitting marrow bile. |
+| **Grave Wyrm** (`grave_burrower`) | Lurker | `burrow_scorpion` | A serpent of bone and black scale; burrowed, it drives a line of spines up through the earth. |
+| **Vampire Matriarch** (`vampire_matriarch`) | Queen | `hive_matron` | The coven's winged mistress of the blood, on foot; she tends the citadels and spreads the blight. |
+| **Crypt Citadel** (`crypt_citadel`) | Hatchery | `ancient_tree_dome` | A walled citadel of black stone over the crypts where grubs are born. |
+| **Grave Cairn** (`grave_cairn`) | Creep Tumor | `moss_seedpod_dome` | A low heap of skull-stones with a red rune; burrowed, a flat ring of stones. |
+
+The whole roster, 24 units, 18 structures and 29 upgrades, is mapped in
+[`07-sc2-patch-5-0-14-roster-and-faction-mapping.md`](07-sc2-patch-5-0-14-roster-and-faction-mapping.md) §3.4.
 
 ---
 
