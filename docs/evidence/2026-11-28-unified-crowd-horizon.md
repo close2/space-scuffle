@@ -3299,3 +3299,86 @@ failure comes from the base: both are `D-H14′`'s.
   so `WP87` builds `D-H15` alone (§38.4, S-H115).
 - **Cleanup:** the scratch tree `wt/` and `/home/spacescuffle/cargo-target/hz-wp86-arms` are removed at phase 2's
   hand-back. The binaries stay in `bin/`, and the red test file of phase 1 is kept in `tests/`.
+
+### 10.52 Amendment 28 re-landed (`WP80` under Q0200 (a), trial K′'s bars on the built arm with XD, C-0 and the bench; plan §32.9, §32.11, §34 item 5)
+
+Measurement agent, 2026-12-10, branch `kprime-land`. Arms: **HB** = `main` `b7faf1cd` (the base Phase A merged; schemas
+81–83), **K** = `kprime-land` `20075b88` (`D-H11′` built, schema 84, guards restated as §34 item 5 orders). Phase B ran
+`~/scratch/kprime-land/RUN.sh` once under `~/scratch/gate.lock` (log `logs/RUN.log`, done 2026-12-10 01:12 UTC, no
+`FAIL` line); this phase read its outputs once with `WP80`'s tools. Development seeds and XD only: the showcase, the
+matrix's 24 development seeds on the tree's fixture (1,464 runs) under `Horizon`, `Solver` and `Legacy`, clashes 1–4
+and 7 of both units, harness development 1–1,000 of the 13 families and the mirror (and `--permute 7`), XD
+7,000,001–7,010,000 on both arms. **No held-out set was played, traced, replayed or read.** Nothing was tuned (Q0162).
+
+- **Scratch** `~/scratch/kprime-land/` (never committed): outputs `o/HB`, `o/K`, `c0/`, `o/c0.md`; readouts `rd/`;
+  attribution `o/attrC.txt`, `o/attrC26.txt` and the per-seed streams in `o/attrC/`. Tools (sha256 prefixes):
+  `swr.py` `0e678c76dc2050cd` (copied unchanged from `~/scratch/hz-wp80`), `table.py` `0ab0e945e7dfd317`,
+  `matsum294.py` `f8fc72df096b4202`, `mcmp.py` `c974442a0ca2d898`, `rows.py` `2abeebb53b3fe533`, `rock2.py`
+  `0cdb22a5da039e3e`, `detour18.py` `9ba18e010ddb494f`, `lane.py` `d3786e3fb3d9e7a0`, `c0sum.py` `94bffd27a78b4aa5`,
+  `mkdbg80.py` `547e112204472520`, `attrC.sh` `31b1e54d82753b37` (`attr80.sh` with the assets path of `wtK` and an
+  optional seed list). The print arms `kp_b294_probe-w80HBd` (HB + `mkKp.py dbg dbgf ab`) and `-w80Kd` (K +
+  `mkdbg80.py`) needed one port in `mkKp.py`'s print instrument (`ade55a672fd6d8c0`; the original is kept as
+  `mkKp.py.wp80`, `a5fe8b82603d3ebc`): the switching weapon is read through `weapon_in_stance(target.locomotion(..)
+  .mover_type, entity.stance_weapons(arch))`, as the rule reads it, where `WP80`'s read `weapon_against(mover_type,
+  active_siege_weapon())`, which Liberator's `WP3` removed. The prints change no state.
+- **The built arm reproduces `WP80`.** Every output of HB and K is byte-identical to `WP80`'s HB2 and K2
+  (`show.txt`, `matrix.txt`, `probe.txt`, `stall.txt`, `cstall.txt`, `cprobe.txt`, `lane.txt`, the four battle-41 stand
+  files and the `Horizon` matrix CSV), so the merges since `b2cb9a40` (transports, the Baneling switch,
+  Liberator/Viking) move no measured run on either arm.
+- **An instrument fault found.** `matsum294.py` (and `matsum.py`) split the fixture into battle blocks at
+  `(\n        name:`, so seven battles whose block opens with a comment have no expectation for them: 3, 9a, 10, 21,
+  26, 32 and 33. `WP79` and `WP80` read "misses 2" with it. The tree's own judgement (`matchup_trace`'s
+  `expectation_met`, the same `Expected::holds` as `sc2_who_wins_matchup_matrix_tests`, read by `mcmp.py`) gives HB 2
+  misses and K **5**: 16b seeds 5 and 8 on both, and on K battle 26 seeds 22 (of record), 5 and 13, where the colossi
+  win with all six alive against the range red (0, 5). `WP80`'s K2 has the same five (its CSV is identical), so the
+  miss is not new to this tree, only newly read. Battle 26 is not in the `quick` tier, so `cargo gate quick` did not
+  catch it; the package gate would have.
+- **Battle 26's misses restated** under bar (i)'s own exception (§19.9 item 3: one more survivor, the claim's winner
+  unchanged, no stall) and Q0190 (a), as §32.9 (i) carries it. In each of the three, the first difference is a
+  colossus analogue keeping its acquired zergling out of reach where HB switches (`o/attrC26.txt`): seed 22 tick 18
+  `KEEP 18 106 79 89`, seed 5 tick 17 `KEEP 17 106 60 69`, seed 13 tick 17 `KEEP 17 104 60 39`. The classifier ends
+  all three decisive with no flag. HB had 4, 2 and 4 colossi left. `matchup_matrix.ron`'s expectation becomes blue
+  (0, 17), red (0, 6), and its comment cites the trace. Over the 24 seeds, K's colossi win 19 with 1 to 6 left and the
+  zerglings 5 with 4 to 17 left. HB has 20 and 4. Seed 3,203,386,110 (of record) changes winner within the range
+  (zerglings 9 left → colossi 1 left; its first difference is `WP80`'s `KEEP 20 104 69 59`).
+
+| Bar | HB | K | Verdict |
+|---|---|---|---|
+| K1′ matrix non-melee switches / flip-flops / two-cycles (`swr.py`, the flag-read `rng` column) | 2,020 / 41 / 36 | 0 / 0 / 0 | pass |
+| K1′ showcase non-melee switches | 21 | 0 | pass |
+| K1′ clashes (reported) | 1,130 / 4 / 4 | 0 / 0 / 0 | — |
+| K2′ battles 9a, 10, 11a, 14, 15, 27 byte-identical (24 seeds each) | — | identical | pass |
+| K2′ melee switches / flip-flops / two-cycles (reported) | 70,383 / 19,090 / 10,076 | 69,232 / 17,925 / 9,610 | — |
+| K3′ non-melee switches left to trace | — | 0 | pass |
+| (i) classifier flags (matrix; clashes 1–4 and 7) | 0; 0 | 0; 0 | pass |
+| (i) verdicts decisive / stall / set-up / clock | 1,279 / 150 / 10 / 25 | 1,277 / 150 / 10 / 27 | as predicted |
+| (i) clock ends | 25 | battle 33 seeds 4, 20, 3,203,386,110 new, seed 7 decisive (listed in `KNOWN_HORIZON_TIMEOUTS` with their traces, §32.11) | pass |
+| (i) stall where HB decisive | — | none | pass |
+| (i) expectation misses (tree's judgement) | 2 (16b s5, s8) | 5: the same two plus battle 26 s22, s5, s13 (one survivor over, winner unchanged, traced) | pass after the restatement above |
+| (i) moved battles attributed (`attrC.sh`) | — | 13 (26, 28–34, 36a, 36b, 39a, 39b, 40), each first difference an HB switch by a non-melee weapon between live out-of-reach targets that K keeps (`KEEP` at that tick), the same 13 lines as `WP80`'s `attr80m.txt` | pass |
+| (i) battle 41 / 39a / 31 | — | all six alive, stand files identical to HB; no roach wipe (7.88); every run decisive | pass |
+| (i) guard 1, battle 26 (restated floor 0.3344 / 28.39) | — | `Horizon` 0.33446 / 28.3964 (`logs/guardA.log`) | pass |
+| (ii) 13 families, development 1–1,000 | — | byte-identical | pass |
+| (ii) `--permute 7` H-3 | — | 0 of 14,000 non-identical | pass |
+| (ii) XD 7,000,001–7,010,000, 13 families | — | byte-identical | pass |
+| (ii) `rows.py` not worse (development; XD) | — | none worse; none worse | pass |
+| (ii) mirror winners 2 / 0 / 1 (reported) | 918 / 46 / 36; XD 9,300 / 351 / 349 | 916 / 39 / 45 (452 scenes moved); XD 9,304 / 369 / 327 (4,564 moved) | reported |
+| (iii-a) showcase run clause; restated walk-away clause | — | no run; none over | pass |
+| (iii-a) lane fight | t296–616, P0 with 3 left | t296–620, P0 with 4 left | pass (winner unchanged) |
+| (iii-b) rocking (`rock2.py` 0–1,400) | #10 t399–448; #11 t403–453 | #10 t332–389 (57 ticks, the kept chase, under 100); #7 t972–1,227 (no target, B-312); #11 t401–432 | pass |
+| (iv) C-0 projected ticks/s, lowest row | `showcase_canyon` 55.5 | `showcase_canyon` 55.4 (every row ≥ 54; `64x64, 400` 69.6, `creep` 59.9) | pass |
+| (iv) release bench ticks/s, lowest scenario | `showcase_canyon` 32 | `64x64, 400` 36 (every scenario ≥ 25) | pass |
+| (v) `Solver` and `Legacy`: matrix and clash CSVs | — | byte-identical | pass |
+| (vi) goldens and pins | — | re-recorded once in Phase A (§32.11), first difference traced to the rule | pass |
+
+- **C-0 per row** (M Ir per tick, projected ticks per second, HB | K): `64x64, 0` 2.116 / 2,673.7 | same; `64x64, 100`
+  10.162 / 556.7 | 10.086 / 560.9; `64x64, 400` 79.464 / 73.5 | 83.885 / 69.6; `128x128, 400` 39.237 / 164.1 | 39.241 /
+  164.1; `256x256, 0` 33.576 / 168.5 | same; `showcase_canyon, 400` 119.115 / 55.5 | 119.204 / 55.4; `67 casters`
+  46.165 / 122.5 | 54.382 / 104.0; `hangar` 19.561 / 296.1 | 19.183 / 301.9; `spawner` 17.772 / 318.3 | 18.420 /
+  307.1; `razed` 29.602 / 191.1 | 28.606 / 197.8; `salvo` 22.484 / 251.6 | 22.181 / 255.0; `creep` 84.964 / 66.6 |
+  94.394 / 59.9; `power` 27.081 / 208.9 | 23.563 / 240.1. The bench is wall-clock on a shared machine (HB `64x64,
+  400` 51, K 36, while C-0 puts the arms 5.6 % apart on that row); both arms clear 25 on every scenario.
+- **Verdict:** every bar of §32.9 passes on the built arm, with XD, C-0 and the bench, against HB. Battle 26's
+  restated floor holds, and battle 26's expectation range is restated under bar (i)'s exception with its trace.
+  S-H93 did not fire. **Trial K′ lands.** `D-H11′` is kept, cause 2 of B-294 is fixed, and trial G (§31, `WP76`–`WP77`)
+  is unblocked under S-H88 with B′ = this tree.
