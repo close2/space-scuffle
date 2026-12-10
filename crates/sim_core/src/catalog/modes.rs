@@ -142,8 +142,8 @@ pub(super) fn validate_mode_locomotion(
                 .as_ref()
                 .map_or(plane, |motion| motion.mover_type)
                 == MoverType::Ground;
-            let burrow = mode.burrowed && plane == MoverType::Ground;
-            if !ground_stance || !(burrow || mode.locomotion.is_some()) {
+            let places_burrow = mode.burrowed && plane == MoverType::Ground;
+            if !ground_stance || !(places_burrow || mode.locomotion.is_some()) {
                 return Err(invalid(
                     definition,
                     &format!("{prefix}.landing"),
