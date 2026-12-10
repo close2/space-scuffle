@@ -254,7 +254,11 @@ use std::path::PathBuf;
 /// Re-pinned for checksum schema 83 (plan `2026-12-08-liberator-defender-viking-landing` §6,
 /// 82 -> 83): each entity's zone point, the `SwitchMode` tag 31 and the schema number are hashed;
 /// behaviour unchanged (the trace-identity probe at schema 82 reproduces the previous value).
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 641_693_537_958_932_046;
+/// Re-pinned for checksum schema 84 (plan `2026-11-28-unified-crowd-horizon` Amendment 28, `D-H11′`,
+/// re-landed under Q0200 (a), 83 -> 84): each unit's `MovementMemory::chase_in_reach` and the schema
+/// number are hashed; behaviour unchanged (the flag written but unhashed at schema 83, the rule off,
+/// reproduces the previous value; the rule leaves this value as it is).
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 1_096_713_623_920_185_468;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")
