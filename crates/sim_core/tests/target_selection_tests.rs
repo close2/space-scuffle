@@ -26,7 +26,8 @@
 //! Every archetype is a scratch archetype written in this file, never a shipped identity (C5),
 //! so a rebalance of the shipped catalog cannot break these tests. Positions are world units.
 
-use sim_core::catalog::UnitCatalog;
+use sim_core::catalog::{ContactRules, MovementPipeline, UnitCatalog};
+use sim_core::movement::RouteOutcomeKind;
 use sim_core::SimWorld;
 use sim_core::WeaponPhase;
 use sim_map::{CliffLevel, GameMap, MapCell};
@@ -438,6 +439,246 @@ fn b9_a_target_out_of_range_gives_way_to_the_closest_candidate() -> TestResult {
     let closer = spawn(&mut world, "target", 1, 10, 24)?;
     step(&mut world, 1, None);
     assert_eq!(acquired(&world, chooser), Some(closer));
+    Ok(())
+}
+
+/// The scratch catalog of `world` with the shipped movement rules under `pipeline` (plan
+/// `2026-11-28-unified-crowd-horizon` §32.7, restating §31.9: the pipeline is set per test).
+fn under(world: &mut SimWorld, pipeline: MovementPipeline) -> TestResult {
+    let rules = sim_fixtures::harness::shipped_rules();
+    let contact = ContactRules {
+        pipeline,
+        ..rules.contact()
+    };
+    world
+        .catalog
+        .set_movement_rules(rules.with_contact(contact)?);
+    Ok(())
+}
+
+/// [`RIFLE`] with range `range` and `StarCraft` II's `Options Melee` flag set to `melee`
+/// (`WeaponSpec::melee`; [`RIFLE`] leaves it at its default, `false`).
+fn weapon(range: &str, melee: bool) -> String {
+    RIFLE.replace(
+        "max_range: 6.0,",
+        &format!("max_range: {range},\n            melee: {melee},"),
+    )
+}
+
+/// The scene of `D-H11′`'s keep (plan `2026-11-28-unified-crowd-horizon` §32.7 test 1,
+/// restating §31.9 test 2) for a chooser armed with `ground`, under `pipeline`: the chooser at
+/// (10, 16) acquires the only enemy, `first`, at (19, 16), 9 away and beyond the reach of every
+/// weapon of these tests (at most 6 plus both radii, 7), and chases it for three ticks at most
+/// 0.1 per tick, never reaching it. Returns the world, the chooser, `first` and the next tick.
+fn chase_out_of_reach_with(
+    ground: &str,
+    pipeline: MovementPipeline,
+) -> Result<(SimWorld, EntityId, EntityId, u32), Box<dyn std::error::Error>> {
+    let chooser_kind = Scratch {
+        ground,
+        ..Scratch::unarmed(CHOOSER)
+    };
+    let mut world = world_with(&[chooser_kind, Scratch::unarmed("target")])?;
+    under(&mut world, pipeline)?;
+    let chooser = spawn(&mut world, CHOOSER, 0, 10, 16)?;
+    let first = spawn(&mut world, "target", 1, 19, 16)?;
+    let chase = 3;
+    for tick in 0..chase {
+        step(&mut world, tick, None);
+        assert_eq!(acquired(&world, chooser), Some(first), "tick {tick}");
+    }
+    let gap = world
+        .entities
+        .get(&chooser)
+        .ok_or("chooser")?
+        .position
+        .distance(SimVec2::new(
+            SimScalar::from_i32(19),
+            SimScalar::from_i32(16),
+        ));
+    assert!(gap > SimScalar::from_i32(7), "never in reach: {gap:?}");
+    Ok((world, chooser, first, chase))
+}
+
+/// [`chase_out_of_reach_with`] for a chooser armed with [`RIFLE`], a weapon without the melee
+/// flag, under `Horizon`.
+fn non_melee_chase() -> Result<(SimWorld, EntityId, EntityId, u32), Box<dyn std::error::Error>> {
+    chase_out_of_reach_with(RIFLE, MovementPipeline::Horizon)
+}
+
+/// `D-H11′` (plan `2026-11-28-unified-crowd-horizon` §32.5, §32.7 test 1 restating §31.9 test
+/// 1; red before the rule): under `Horizon`, a non-melee chooser of scan 8 (9 centre to centre)
+/// acquires an equal enemy 8 away, inside its scan and never in reach; the enemy steps beyond
+/// the scan but stays seen and inside the leash; a second equal enemy appears in scan, nearer,
+/// not in reach. The chase is kept: 5.0.14 re-sorts a weapon's target only when it is lost, out
+/// of the range it was in, or a candidate enters weapon range; scan range bounds acquisition,
+/// not the chase (§31.5).
+#[test]
+fn a_non_melee_chase_is_kept_when_its_target_leaves_scan() -> TestResult {
+    let chooser_kind = Scratch {
+        scan: "8.0",
+        ..Scratch::gunner(CHOOSER)
+    };
+    let mut world = world_with(&[chooser_kind, Scratch::unarmed("target")])?;
+    under(&mut world, MovementPipeline::Horizon)?;
+    let chooser = spawn(&mut world, CHOOSER, 0, 10, 16)?;
+    let first = spawn(&mut world, "target", 1, 18, 16)?;
+    for tick in 0..3 {
+        step(&mut world, tick, None);
+        assert_eq!(acquired(&world, chooser), Some(first), "tick {tick}");
+    }
+    // About 9.7 from the chooser: beyond its 9 of scan, inside its 12 of sight and the leash.
+    teleport(&mut world, first, 20, 16)?;
+    // About 8 from the chooser: in scan, out of reach (7), and nearer than `first`.
+    let second = spawn(&mut world, "target", 1, 10, 24)?;
+    for tick in 3..6 {
+        step(&mut world, tick, None);
+        assert_eq!(
+            acquired(&world, chooser),
+            Some(first),
+            "tick {tick}, not {second:?}"
+        );
+    }
+    Ok(())
+}
+
+/// `D-H11′` (§32.7 test 1 restating §31.9 test 2, `D-H7w`'s test 1; red before the rule): a
+/// closer candidate of the same rank, also out of reach, does not replace a non-melee chase
+/// that has never been in reach.
+#[test]
+fn a_non_melee_chase_out_of_reach_is_kept_against_a_closer_equal_candidate() -> TestResult {
+    let (mut world, chooser, first, tick) = non_melee_chase()?;
+    // About 8 below the chooser: out of reach, and closer than `first` (8.7 after three ticks).
+    let closer = spawn(&mut world, "target", 1, 10, 24)?;
+    step(&mut world, tick, None);
+    assert_eq!(acquired(&world, chooser), Some(first), "not {closer:?}");
+    step(&mut world, tick + 1, None);
+    assert_eq!(acquired(&world, chooser), Some(first), "not {closer:?}");
+    Ok(())
+}
+
+/// `D-H11′` item 1 (§32.7 test 1 restating §31.9 test 3; green before and after): the kept
+/// chase gives way to an equal candidate inside the weapon's reach, "a target enters the weapon
+/// range".
+#[test]
+fn a_non_melee_chase_gives_way_to_an_equal_candidate_in_reach() -> TestResult {
+    let (mut world, chooser, _, tick) = non_melee_chase()?;
+    let in_reach = spawn(&mut world, "target", 1, 10, 21)?;
+    step(&mut world, tick, None);
+    assert_eq!(acquired(&world, chooser), Some(in_reach));
+    Ok(())
+}
+
+/// `D-H11′` item 2 (§32.7 test 1 restating §31.9 test 4; green before and after): a held target
+/// lost to fog (moved beyond the chooser's sight) gives way to the seen candidate, as today.
+#[test]
+fn a_non_melee_chase_gives_way_when_its_target_is_lost_to_fog() -> TestResult {
+    let (mut world, chooser, first, tick) = non_melee_chase()?;
+    // 30 away, beyond the chooser's 12 of sight; the other enemy is about 8 away.
+    teleport(&mut world, first, 40, 16)?;
+    let other = spawn(&mut world, "target", 1, 10, 24)?;
+    step(&mut world, tick, None);
+    assert_eq!(acquired(&world, chooser), Some(other));
+    Ok(())
+}
+
+/// `D-H11′` item 2 (§32.7 test 1 restating §31.9 test 4; green before and after): a held target
+/// that dies gives way to the remaining candidate, as today.
+#[test]
+fn a_non_melee_chase_gives_way_when_its_target_dies() -> TestResult {
+    let (mut world, chooser, first, tick) = non_melee_chase()?;
+    let other = spawn(&mut world, "target", 1, 10, 24)?;
+    world.entities.get_mut(&first).ok_or("first")?.hp = SimScalar::ZERO;
+    step(&mut world, tick, None);
+    assert_eq!(acquired(&world, chooser), Some(other));
+    Ok(())
+}
+
+/// `D-H11′` item 2 (§32.7 test 1 restating §31.9 test 4; green before and after): a kept chase
+/// still ends at the leash (movement's `abandon_pursuit`, 5.0.14 `AcquireLeashRadius`), here
+/// shortened to 2: the target walks away faster than the chooser, and the chase is given up
+/// with a `PursuitAbandoned` outcome while the target is still seen.
+#[test]
+fn a_non_melee_chase_is_given_up_at_the_leash() -> TestResult {
+    let runner = Scratch {
+        speed: "0.3",
+        ..Scratch::unarmed("target")
+    };
+    let mut world = world_with(&[Scratch::gunner(CHOOSER), runner])?;
+    under(&mut world, MovementPipeline::Horizon)?;
+    let rules = world
+        .catalog
+        .movement_rules()
+        .with_acquire_leash_radius(2)?;
+    world.catalog.set_movement_rules(rules);
+    let chooser = spawn(&mut world, CHOOSER, 0, 10, 16)?;
+    let first = spawn(&mut world, "target", 1, 19, 16)?;
+    step(&mut world, 0, None);
+    assert_eq!(acquired(&world, chooser), Some(first));
+    let away = UnitOrder::Move {
+        target: SimVec2::new(SimScalar::from_i32(21), SimScalar::from_i32(16)),
+    };
+    step(&mut world, 1, Some((first, away)));
+    let mut gave_up = false;
+    for tick in 2..60 {
+        step(&mut world, tick, None);
+        gave_up |= world.route_outcomes().iter().any(|outcome| {
+            outcome.entity == chooser
+                && matches!(outcome.kind, RouteOutcomeKind::PursuitAbandoned { .. })
+        });
+        if gave_up {
+            break;
+        }
+    }
+    assert!(gave_up, "the chase was never given up at the leash");
+    Ok(())
+}
+
+/// `D-H11′` item 3 (§32.7 test 1 restating §31.9 test 5; green before and after): under
+/// `Horizon`, a target that was in reach and leaves it gives way to the closest candidate of the
+/// best rank (B-9's re-sort, "leaves the weapon range"), as
+/// [`b9_a_target_out_of_range_gives_way_to_the_closest_candidate`] pins under the default rules.
+#[test]
+fn a_horizon_target_that_leaves_reach_gives_way_to_the_closest_candidate() -> TestResult {
+    let mut world = world_with(&[Scratch::gunner(CHOOSER), Scratch::unarmed("target")])?;
+    under(&mut world, MovementPipeline::Horizon)?;
+    let chooser = spawn(&mut world, CHOOSER, 0, 10, 16)?;
+    let first = spawn(&mut world, "target", 1, 15, 16)?;
+    step(&mut world, 0, None);
+    assert_eq!(acquired(&world, chooser), Some(first));
+    teleport(&mut world, chooser, 10, 16)?;
+    teleport(&mut world, first, 19, 16)?;
+    let closer = spawn(&mut world, "target", 1, 10, 24)?;
+    step(&mut world, 1, None);
+    assert_eq!(acquired(&world, chooser), Some(closer));
+    Ok(())
+}
+
+/// `D-H11′`'s scope (§32.7 test 2, restating §31.9 test 6; green before and after): a chooser
+/// whose weapon carries the melee flag switches to the closer equal candidate out of reach in
+/// [`a_non_melee_chase_out_of_reach_is_kept_against_a_closer_equal_candidate`]'s scene, as
+/// today, whether its reach is above the frontier's melee cutoff (1.0, the stag behemoth's
+/// class; §32.2) or touch range (0.1); so does the non-melee chooser under `Solver` and `Legacy`
+/// (S-H57).
+#[test]
+fn melee_solver_and_legacy_choosers_switch_as_before() -> TestResult {
+    let long_melee = weapon("1.0", true);
+    let short_melee = weapon("0.1", true);
+    for (ground, pipeline) in [
+        (long_melee.as_str(), MovementPipeline::Horizon),
+        (short_melee.as_str(), MovementPipeline::Horizon),
+        (RIFLE, MovementPipeline::Solver),
+        (RIFLE, MovementPipeline::Legacy),
+    ] {
+        let (mut world, chooser, _, tick) = chase_out_of_reach_with(ground, pipeline)?;
+        let closer = spawn(&mut world, "target", 1, 10, 24)?;
+        step(&mut world, tick, None);
+        assert_eq!(
+            acquired(&world, chooser),
+            Some(closer),
+            "{pipeline:?}, {ground}"
+        );
+    }
     Ok(())
 }
 
