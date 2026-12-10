@@ -752,7 +752,12 @@ fn caster_type(world: &mut SimWorld) -> (UnitTypeId, Vec<(String, u8, AbilityTar
     let mut copied: Vec<(sim_types::AbilitySpec, String)> = Vec::new();
     for arch in world.catalog.archetypes() {
         for (name, look) in &arch.effects.abilities {
-            if !area_or_link(look) || !STAGED_LOOKS.contains(&look.as_str()) {
+            // Each look once: a derived faction's row (plan `2026-12-09-nocturne-coven-faction`)
+            // inherits its source row's abilities and looks, so the same look appears twice.
+            if !area_or_link(look)
+                || !STAGED_LOOKS.contains(&look.as_str())
+                || copied.iter().any(|(_, seen)| seen == look)
+            {
                 continue;
             }
             if let Some(spec) = arch.abilities.iter().find(|spec| spec.name == *name) {

@@ -120,15 +120,18 @@ fn struck_ticks(
     Ok(struck)
 }
 
-/// The shipped rows are S8's: 13 structures of the faction that builds on creep, the ones that
-/// require creep, each losing 1 life every 0.3332 Normal s = 5.95 ticks; no mobile unit and no
-/// town hall or gas building carries it.
+/// The shipped rows are S8's: 13 authored structures of the faction that builds on creep, the
+/// ones that require creep, each losing 1 life every 0.3332 Normal s = 5.95 ticks; no mobile unit
+/// and no town hall or gas building carries it. A derived faction's rows are their sources'
+/// (`coven_catalog_tests.rs`), so only authored rows are counted.
 #[test]
 fn the_shipped_rows_are_the_game_values() -> TestResult {
     let (world, _) = creeped_world()?;
+    let factions = world.catalog.factions();
     let rows: Vec<_> = world
         .catalog
         .archetypes()
+        .filter(|arch| !factions.is_derived(arch.faction))
         .filter(|arch| arch.capabilities.off_creep_damage.is_some())
         .collect();
     assert_eq!(rows.len(), 13);

@@ -286,10 +286,12 @@ fn as_refusal(outcome: &Admission) -> Result<(), SiteRefusal> {
     }
 }
 
-/// The census of D-6, by data: one faction's rows require creep, all but its town halls and
-/// its gas building; every other faction's rows refuse creep, all but their gas buildings; no
-/// row both requires and refuses it. 13 rows require (the `3x3Creep`, `2x2Creep` and
-/// `2x2Creep2` footprints) and 30 refuse (evidence `docs/evidence/2026-12-02-creep.md`).
+/// The census of D-6, by data: two factions' rows require creep (the Sylvan Swarm's and the
+/// Nocturne Coven's, derived from it; plan `2026-12-09-nocturne-coven-faction` §6), all but their
+/// town halls and their gas buildings; every other faction's rows refuse creep, all but their gas
+/// buildings; no row both requires and refuses it. 26 rows require (13 per creep faction: the
+/// `3x3Creep`, `2x2Creep` and `2x2Creep2` footprints) and 31 refuse (evidence
+/// `docs/evidence/2026-12-02-creep.md`).
 #[test]
 fn the_rows_follow_the_5_0_14_footprints() -> TestResult {
     let (world, _) = creeped_world()?;
@@ -305,7 +307,7 @@ fn the_rows_follow_the_5_0_14_footprints() -> TestResult {
         })
         .map(|(faction, _)| *faction)
         .collect();
-    assert_eq!(creep_factions.len(), 1, "one faction builds on creep");
+    assert_eq!(creep_factions.len(), 2, "two factions build on creep");
     for (faction, rows) in &by_faction {
         for arch in rows {
             let requires = arch.placement_requires.has(PlacementFlag::Creep);
@@ -321,7 +323,7 @@ fn the_rows_follow_the_5_0_14_footprints() -> TestResult {
             }
         }
     }
-    assert_eq!(requiring(&world).len(), 13);
+    assert_eq!(requiring(&world).len(), 26);
     // 31 with the Warp Gate analogue (plan 2026-12-02-morphs-larva-warpin-power WP6).
     assert_eq!(refusing(&world).len(), 31);
     Ok(())
@@ -589,9 +591,9 @@ fn the_town_halls_that_accept_creep_name_the_town_hall_source() -> TestResult {
             hall.then(|| rule.clone())
         };
         assert_eq!(arch.capabilities.creep_source, expected, "{}", arch.slug);
-        named += usize::from(hall);
+        named += usize::from(hall && !catalogs.units.factions().is_derived(arch.faction));
     }
-    assert_eq!(named, 3, "the Hatchery, Lair and Hive analogues");
+    assert_eq!(named, 3, "the authored Hatchery, Lair and Hive analogues");
     Ok(())
 }
 
