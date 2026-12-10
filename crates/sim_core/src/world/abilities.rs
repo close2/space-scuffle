@@ -287,6 +287,14 @@ fn commit_switch(
         let pending = (switched.ability_index, target_pos, target_entity);
         start_mode_switch(entity, arch, effect, channel_ticks, pending);
     }
+    // The point of a switch of a mode with a landing is its site (`landing.rs`): a placing
+    // switch that settled at once stands on it now (plan `2026-12-08-zerg-burrow` A3.3); a
+    // channel glides there.
+    if let Some(site) = target_pos.filter(|_| spec.landing.is_some()) {
+        if entity.channeling_remaining_ticks == 0 {
+            entity.position = site;
+        }
+    }
     // A switch that settles at once is anchored by rule M (plan `2026-12-08-zerg-burrow` D-5);
     // a channel's end is upkeep's.
     SimWorld::settle_stance_anchor(research, catalog, entity, arch);
@@ -545,9 +553,9 @@ impl SimWorld {
         {
             return Ok(None);
         }
-        // An entering switch of a mode that lands needs a site (plan
-        // `2026-12-08-liberator-defender-viking-landing` D-6).
-        let Ok(landing) = self.entering_landing_site(entity, arch, ability_index, switch) else {
+        // A switch that places the unit on the ground needs a site (plan
+        // `2026-12-08-liberator-defender-viking-landing` D-6; plan `2026-12-08-zerg-burrow` A3.1).
+        let Ok(landing) = self.switch_landing_site(entity, arch, ability_index, switch) else {
             return Ok(None);
         };
 
@@ -625,22 +633,26 @@ impl SimWorld {
         }))
     }
 
-    /// The landing site of an entering switch (`switch` is `Enter`) of the mode of the ability at
-    /// `ability_index` when that mode lands (plan `2026-12-08-liberator-defender-viking-landing`
-    /// D-6): `Ok(Some(site))`; `Ok(None)` for every other cast; `Err(())` when the mode lands and
-    /// no site fits, which refuses the switch.
-    pub(crate) fn entering_landing_site(
+    /// The site a switch in direction `switch` of the mode of the ability at `ability_index`
+    /// places the unit on, when that mode authors a landing and the switch leads into a ground
+    /// stance ([`SimWorld::switch_landing`]: a flyer landing, plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-6; either direction of a burrow, plan
+    /// `2026-12-08-zerg-burrow` A3.1): `Ok(Some(site))`; `Ok(None)` for every other cast;
+    /// `Err(())` when no site fits, which refuses the switch.
+    pub(crate) fn switch_landing_site(
         &self,
         entity: &Entity,
         arch: &UnitArchetype,
         ability_index: u8,
         switch: Option<ModeDirection>,
     ) -> Result<Option<SimVec2>, ()> {
-        if switch != Some(ModeDirection::Enter) {
+        let Some(direction) = switch else {
             return Ok(None);
-        }
+        };
         match super::mode_switch::switch_parts(arch, ability_index) {
-            Some((_, mode)) => self.switch_landing(entity, arch, mode),
+            Some((_, mode)) => {
+                self.switch_landing(entity, arch, mode, direction == ModeDirection::Leave)
+            }
             None => Ok(None),
         }
     }
