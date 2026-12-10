@@ -242,3 +242,13 @@ Predicted: matrix and harness byte-identical (they carry no checksum); the bench
 analogues) and Salvo row within noise; goldens and pins equal main's in the schema-83 probe unless a checkpoint holds a
 shifted id, which the probe below decides. `RUN.sh` needs no extension: the worlds WP3 could touch (the Infestor
 analogue's matrix battles 38a and 38b, every harness family, the bench's Fungal Growth row) are already in it.
+
+**Latency probe on WP3 (`faa2a2e2`).** The probe (`~/scratch/spells-build/probe.py`: schema 83, `Entity::channel`
+and `Entity::controlled_from` unhashed; applied, run, reverted) on the WP3 commit, release: `golden_replay_tests`
+(both fixtures, every checkpoint), `horizon_pocket_tests`, `horizon_wp21_tests`, `horizon_wp23_tests`,
+`determinism_lockstep_tests`, `movement_contact_tests`, `checksum_state_tests` and all of `sim_fixtures` are green
+(`probe-release.log`, `probe-fixtures.log`; WP2's copies kept as `*-wp2.log`). So no golden checkpoint or pinned world
+holds a status or effect id that WP3's names shift, and the control transfer, `supply_owner` and the data change no
+golden or pinned state: S-1 does not fire on these worlds. In the workspace run, the only failures are the six
+schema-85 pins WP1 listed (§4) and the `sim_fixtures` sandbox pin (`DEFAULT_SANDBOX_CHECKSUM`), all re-recorded at
+STATE.md step 2. Matrix, harness and bench wait for `RUN.sh` (STATE.md step 3).
