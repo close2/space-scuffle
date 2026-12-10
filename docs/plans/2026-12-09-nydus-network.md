@@ -703,3 +703,18 @@ B-348 and B-349 are reserved for findings during the build.
 
 - `~/scratch/nydus-plan/`: planning notes; WP0 adds `probe.sh` and its output.
 - `~/scratch/nydus/`: base records, the trace-identity probe and build logs.
+
+## Amendment 1 (orchestrator, 2026-12-10): the emergence alert reaches enemies only and draws no minimap ping (WP0 F-1)
+
+WP0's research (evidence §1.2, R-2) shows that 5.0.14's `NydusDetect` alert inherits `Display Enemy 1`, `Self 0`,
+`Other 0` from `Global`, and that neither it nor its parents set `Flags Ping`; only the observers' twin
+`NydusDetectObserver` pings the minimap. Unit mechanics follow 5.0.14 (charter §8), so:
+
+- **A1.1 (D-11).** `StructureAlert` is delivered in `PlayerView::structure_alerts` to every player who is an
+  **enemy** of the Worm's owner. Allied players do not get it, and neither does the owner. The record is still not hashed.
+- **A1.2 (C-4).** C-4 now reads: an enemy's Worm completion adds one feed line and one minimap alert drawn in the
+  non-pinging alert style (a marker without the `ping` animation). Allies and the owner get neither. The game has no
+  observer seat, so the observer ping is out of scope (§14).
+- **A1.3 (tests).** WP3's sim-side test asserts the enemy-only delivery: an ally and the owner get nothing. WP4's test
+  asserts that the minimap alert does not use the `ping` style.
+- WP1 and WP2 are unchanged.
