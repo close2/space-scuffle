@@ -1375,8 +1375,15 @@
             effects: (
                 weapons: [
                     (weapon: Primary, travel: Some("cannon_tracer"), impact: Some("cannon_hit")),
-                    // Plan 2026-11-17-effect-snapshot-identity D-7: High Impact Payload.
-                    (weapon: Air, travel: Some("cannon_tracer"), impact: Some("rocket_hit")),
+                    // Explosive Payload, a missile weapon since plan 2026-12-09-permanent-cloak-and-thor-modes
+                    // WP3: the closest shipped missile pair (plan §10), and the anti-air burst the Liberator
+                    // analogue's rockets show, drawn at the 0.5 splash reach it binds to (WP5: the effects
+                    // rule requires every splash weapon to name a splash look, so §10's "no area look"
+                    // gives way to this reused one).
+                    (weapon: Air, travel: Some("rocket_trail"), impact: Some("rocket_hit"), splash: Some("flak_burst")),
+                    // High Impact Payload (the `high_impact` stance's air weapon) keeps the look the default
+                    // air weapon had before WP3 (plan 2026-11-17-effect-snapshot-identity D-7).
+                    (weapon: Air, mode: Some("high_impact"), travel: Some("cannon_tracer"), impact: Some("rocket_hit")),
                 ],
             ),
             veo_prompts: {
