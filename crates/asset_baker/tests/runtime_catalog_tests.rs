@@ -46,6 +46,7 @@ fn bundle_with_added_unit(root: &Path) -> Result<AddedUnit, Box<dyn Error>> {
         "creep_rules.ron",
         "statuses.ron",
         "ability_effects.ron",
+        "faction_derivations.ron",
     ] {
         fs::copy(
             shipped_assets().join("catalog").join(file),
