@@ -420,6 +420,7 @@ pub fn write_game_reason(output: &mut String, error: &GameCommandError) {
             "that carrier does not take this kind of unit aboard"
         }
         GameCommandError::NotCargo { .. } => "that unit cannot be carried",
+        GameCommandError::NoCapablePassenger(_) => "no unit inside can do that",
         GameCommandError::NothingToUnload => "no selected carrier holds passengers",
         GameCommandError::NoCapableProducer => "no selected structure can set a rally",
         GameCommandError::RallyOutsideMap(_) => "the rally point lies outside the map",

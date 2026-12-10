@@ -32,7 +32,7 @@ use serde::Deserialize;
 use sim_types::{
     AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AttackVisibility, AttributeBonuses,
     AttributeFlags, DamageResponses, EffectAnchor, EffectDef, EffectId, FilterAlliance,
-    MissileView, SimScalar, StatusId, StatusSpec, StructureRule, VitalChange,
+    GarrisonRule, MissileView, SimScalar, StatusId, StatusSpec, StructureRule, VitalChange,
 };
 use std::collections::BTreeMap;
 use thiserror::Error;
@@ -232,6 +232,15 @@ pub enum CatalogError {
         /// The search it reaches.
         inner: String,
     },
+    /// An `EnumPassengers` is reached synchronously under another's child (plan
+    /// `2026-12-09-bunker-garrison` D-8), so one passenger buffer suffices.
+    #[error("passenger enumeration '{inner}' runs inside passenger enumeration '{outer}'")]
+    NestedEnumPassengers {
+        /// The enclosing enumeration.
+        outer: String,
+        /// The enumeration it reaches.
+        inner: String,
+    },
     /// A search radius or count is out of bounds.
     #[error("search '{effect}': {reason}")]
     InvalidSearch {
@@ -367,6 +376,8 @@ pub struct ResolvedFilter {
     pub without_attributes: AttributeFlags,
     /// Whether only a completed unit whose archetype spawns larva passes.
     pub spawns_larva: bool,
+    /// The garrison-carrier rule (plan `2026-12-09-bunker-garrison` D-8).
+    pub garrison: GarrisonRule,
 }
 
 /// One flattened node kind (D-1, D-18). Children are ids into the same arena.
@@ -460,6 +471,12 @@ pub enum EffectNode {
         delay_ticks: SimScalar,
         /// Exact ticks a queued inject waits after the one before it.
         stack_gap_ticks: SimScalar,
+    },
+    /// Runs `child` on each live passenger of the target carrier, in boarding order (plan
+    /// `2026-12-09-bunker-garrison` D-8).
+    EnumPassengers {
+        /// Node run per passenger.
+        child: EffectId,
     },
     /// Moves the target unit to the context's origin.
     Displace {
@@ -653,6 +670,7 @@ impl SpellCatalog {
             without_status,
             without_attributes: attribute_flags(&filter.without_attributes),
             spawns_larva: filter.spawns_larva,
+            garrison: filter.garrison,
         })
     }
 

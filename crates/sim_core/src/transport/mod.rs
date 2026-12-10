@@ -11,6 +11,7 @@
 //! [`GarrisonPost`] cache, from which it fires out; the unload commit clears it. The cache is
 //! derived, never hashed, and [`SimWorld::validate_transport_links`] checks it against the link.
 
+mod garrison;
 mod lifecycle;
 mod orders;
 #[cfg(test)]
@@ -130,6 +131,16 @@ pub(crate) struct TransportWorkspace {
     pub(crate) unloading: Vec<EntityId>,
     // Load All candidates as (squared centre distance, id); rebuilt by each Load All order.
     pub(crate) load_all_candidates: Vec<((u128, u128), EntityId)>,
+    // A redirected command's recipients that are no redirecting carrier (plan
+    // `2026-12-09-bunker-garrison` D-6); rebuilt by each redirect.
+    pub(crate) redirect_others: Vec<EntityId>,
+    // A redirected command's passengers in boarding order; rebuilt by each redirect.
+    pub(crate) redirect_passengers: Vec<EntityId>,
+    // One carrier's passengers in load order; rebuilt per carrier of each redirect.
+    pub(crate) redirect_aboard: Vec<EntityId>,
+    // Carriers whose cargo fires this tick with what it threatens, ascending by carrier (plan
+    // `2026-12-09-bunker-garrison` Amendment 1, A1.2); rebuilt at the start of acquisition.
+    pub(crate) garrison_threats: Vec<(EntityId, garrison::CargoThreat)>,
 }
 
 impl SimWorld {

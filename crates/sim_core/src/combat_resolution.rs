@@ -1210,14 +1210,15 @@ impl SimWorld {
         let id = self.next_projectile_id;
         self.next_projectile_id = self.next_projectile_id.wrapping_add(1);
 
+        // The radius the attacker's reach is measured from: a garrisoned passenger's is its
+        // carrier's (plan `2026-12-09-bunker-garrison` Amendment 1, A1.1), as its range check's.
+        let attacker = self.entities.get(&shot.attacker);
         let attacker_radius = self
             .catalog
-            .get(
-                self.entities
-                    .get(&shot.attacker)
-                    .map_or(UnitTypeId(0), |a| a.unit_type_id),
-            )
-            .map_or(SimScalar::HALF, |a| a.collision_radius);
+            .get(attacker.map_or(UnitTypeId(0), |a| a.unit_type_id))
+            .map_or(SimScalar::HALF, |arch| {
+                attacker.map_or(arch.collision_radius, |a| a.firing_radius(arch))
+            });
         let (target_radius, target_mover) = self
             .entities
             .get(&shot.target)
@@ -1256,10 +1257,12 @@ impl SimWorld {
                 &mut speed,
             );
         }
+        // A garrisoned passenger's missile leaves its carrier's drawn rim and names the carrier
+        // (plan `2026-12-09-bunker-garrison` D-11); the passenger stands at the carrier's centre.
         self.emit_projectile_visual(
             MissileView {
                 origin: shot.origin,
-                launcher: Some(shot.attacker),
+                launcher: Some(self.presented_attacker(shot.attacker)),
                 target: shot.target,
                 owner: shot.owner,
                 source: shot.source,
@@ -1551,7 +1554,15 @@ impl SimWorld {
     /// spell's damage and its unit-aimed missile), so they cannot drift apart (plans
     /// `2026-11-24-attacker-snapshot` D-2, `2026-11-27-launch-and-spell-visibility` D-2). A
     /// victim that no longer exists records nothing.
+    ///
+    /// A cause of a passenger firing from cargo is recorded as its carrier's (plan
+    /// `2026-12-09-bunker-garrison` D-11): the struck player is shown, and keeps a snapshot of,
+    /// the Bunker it sees, never the hidden passenger.
     pub(crate) fn record_attack_presentation(&mut self, cause: AttackCause, victim_id: EntityId) {
+        let cause = AttackCause {
+            attacker: cause.attacker.map(|id| self.presented_attacker(id)),
+            ..cause
+        };
         self.record_attack_reveal(cause, victim_id);
         self.record_attack_snapshot(cause, victim_id);
     }
@@ -2090,16 +2101,21 @@ impl SimWorld {
         })
     }
 
-    /// Records the renderer event for an instant hit.
+    /// Records the renderer event for an instant hit. A garrisoned passenger's shot starts on
+    /// its carrier's drawn rim towards the hit and names the carrier (plan
+    /// `2026-12-09-bunker-garrison` D-11), so it leaves the dome the client draws; its source
+    /// stays the passenger's weapon, whose looks it uses.
     fn emit_instant_hit_visual(&mut self, shot: &PreparedShot, hit: ResolvedHit) {
-        let z = self.map.terrain_altitude_at(shot.origin);
+        let attacker = self.presented_attacker(shot.attacker);
+        let start = self.rim_start(attacker, shot.attacker, shot.origin, hit.position);
+        let z = self.map.terrain_altitude_at(start);
         let tz = self.map.terrain_altitude_at(hit.position);
-        let from = [shot.origin.x.to_f32(), shot.origin.y.to_f32(), z + 0.5];
+        let from = [start.x.to_f32(), start.y.to_f32(), z + 0.5];
         let to = [hit.position.x.to_f32(), hit.position.y.to_f32(), tz + 0.5];
         let owner = shot.owner;
         let source = shot.source;
         let ends = Some(StrikeEnds {
-            attacker: shot.attacker,
+            attacker,
             target: shot.target,
         });
         let event = match shot.weapon.visual_kind {
@@ -2137,6 +2153,30 @@ impl SimWorld {
             _ => return,
         };
         self.pending_events.push(event);
+    }
+
+    /// Where an instant hit's visual starts: `origin`, the shooter's centre, or, when the shot
+    /// is presented from `presented`, a carrier other than the shooter `shooter` (D-11), the
+    /// carrier's drawn rim on the line from its centre towards `impact` (the drawn-radius
+    /// convention of plan `2026-11-18-structure-radius` D-6). Presentation only.
+    fn rim_start(
+        &self,
+        presented: EntityId,
+        shooter: EntityId,
+        origin: SimVec2,
+        impact: SimVec2,
+    ) -> SimVec2 {
+        if presented == shooter {
+            return origin;
+        }
+        let Some(carrier) = self.entities.get(&presented) else {
+            return origin;
+        };
+        let drawn = self
+            .catalog
+            .get(carrier.unit_type_id)
+            .map_or(SimScalar::ZERO, UnitArchetype::drawn_radius);
+        carrier.position + (impact - carrier.position).normalize_or_zero() * drawn
     }
 
     /// Advances every projectile one tick, then resolves the ones that finished, then commits the

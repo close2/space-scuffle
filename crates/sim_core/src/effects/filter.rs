@@ -5,12 +5,20 @@
 //! default `Dead` and `Hidden` exclusions. Two kinds of unit are hidden: cargo in a transport,
 //! and a gatherer inside a structure that hides its harvesters (plan
 //! `2026-11-24-hidden-harvesters` D-4; `Entity::is_hidden`). Filters additionally
-//! exclude invulnerable units and narrow by owner, plane, structure, attribute and status.
+//! exclude invulnerable units and narrow by owner, plane, structure, garrison, attribute and
+//! status.
+//!
+//! The one exception to the hidden exclusion is a passenger reached through an
+//! `EnumPassengers` node (plan `2026-12-09-bunker-garrison` D-8, 5.0.14 `CEffectEnumTransport`):
+//! for that node's child alone, [`cargo_target`] and [`passes_filter_on_cargo`] admit a live
+//! passenger; every other rule applies.
 
 use super::state::EffectWorld;
 use crate::catalog::{ResolvedFilter, UnitCatalog};
 use crate::entity::Entity;
-use sim_types::{EffectContext, EntityId, FilterAlliance, MoverType, ShapeKind, StructureRule};
+use sim_types::{
+    EffectContext, EntityId, FilterAlliance, GarrisonRule, MoverType, ShapeKind, StructureRule,
+};
 use std::collections::BTreeMap;
 
 /// The unit `id` if a unit-targeted node may act on it now.
@@ -18,6 +26,25 @@ pub(crate) fn unit_target(entities: &BTreeMap<EntityId, Entity>, id: EntityId) -
     entities
         .get(&id)
         .filter(|entity| entity.is_alive() && !entity.is_hidden())
+}
+
+/// The passenger `id` if the child of an `EnumPassengers` node may act on it now: it exists,
+/// lives and is aboard a carrier (plan `2026-12-09-bunker-garrison` D-8).
+pub(crate) fn cargo_target(entities: &BTreeMap<EntityId, Entity>, id: EntityId) -> Option<&Entity> {
+    entities
+        .get(&id)
+        .filter(|entity| entity.is_alive() && entity.is_loaded_in_transport())
+}
+
+/// Whether `entity` is a garrison carrier: its archetype's transport spec has a garrison (the
+/// 5.0.14 validator `IsBunker`, by capability).
+pub(crate) fn is_garrison(entity: &Entity, catalog: &UnitCatalog) -> bool {
+    catalog.get(entity.unit_type_id).is_ok_and(|arch| {
+        arch.capabilities
+            .transport
+            .as_ref()
+            .is_some_and(|transport| transport.garrison.is_some())
+    })
 }
 
 /// Whether `entity` is in the air plane now: its stance's locomotion (`Entity::locomotion`, plan
@@ -44,7 +71,20 @@ pub(crate) fn passes_filter(
     catalog: &UnitCatalog,
     effects: &EffectWorld,
 ) -> bool {
-    if !entity.is_alive() || entity.is_hidden() || entity.is_invulnerable {
+    !entity.is_hidden() && passes_filter_on_cargo(filter, context, entity, catalog, effects)
+}
+
+/// Whether `entity` passes `filter` for a node running with `context`, a hidden unit included:
+/// the validator of an `EnumPassengers` node's child, whose target is a passenger (plan
+/// `2026-12-09-bunker-garrison` D-8). Every other caller uses [`passes_filter`].
+pub(crate) fn passes_filter_on_cargo(
+    filter: ResolvedFilter,
+    context: &EffectContext,
+    entity: &Entity,
+    catalog: &UnitCatalog,
+    effects: &EffectWorld,
+) -> bool {
+    if !entity.is_alive() || entity.is_invulnerable {
         return false;
     }
     let alliance = match filter.alliance {
@@ -81,7 +121,13 @@ pub(crate) fn passes_filter(
             && catalog
                 .get(entity.unit_type_id)
                 .is_ok_and(|arch| arch.capabilities.larva.is_some()));
+    let garrison = match filter.garrison {
+        GarrisonRule::Include => true,
+        GarrisonRule::Exclude => !is_garrison(entity, catalog),
+        GarrisonRule::Only => is_garrison(entity, catalog),
+    };
     structures
+        && garrison
         && attributes
         && spawner
         && filter

@@ -697,3 +697,54 @@ fn spell_visibility_resolves_and_a_zero_reveal_is_refused() {
         }
     );
 }
+
+/// Plan `2026-12-09-bunker-garrison` D-8: an `EnumPassengers` flattens with its validator's
+/// garrison rule and its child; one reached under another's child in the same walk is refused,
+/// so one passenger buffer suffices; and it needs a unit target (the carrier).
+#[test]
+fn a_passenger_enumeration_is_flattened_and_never_nested() {
+    let catalog = load(
+        DOT,
+        &format!(
+            r#"{HIT}, (name: "e", node: EnumPassengers((require: Some((garrison: Only)),
+            child: ApplyStatus((status: "dot")))))"#
+        ),
+    )
+    .expect("invariant: a valid enumeration");
+    let root = catalog.effect_id("e").expect("invariant: named");
+    let node = catalog.node(root).expect("invariant: in the arena");
+    let EffectNode::EnumPassengers { child } = node.kind else {
+        panic!("an enumeration: {node:?}");
+    };
+    assert_eq!(
+        node.require.map(|filter| filter.garrison),
+        Some(GarrisonRule::Only)
+    );
+    assert!(matches!(
+        catalog.node(child).map(|child| child.kind),
+        Some(EffectNode::ApplyStatus { .. })
+    ));
+    assert_eq!(
+        catalog.check_ability_root(root, false, false, "caster/Spell"),
+        Err(CatalogError::EffectTargetMismatch {
+            effect: "e".into(),
+            reached_from: "caster/Spell".into()
+        })
+    );
+    let nested = r#"(name: "outer", node: EnumPassengers((child: Set((children: [
+        EnumPassengers((child: Damage((amount: 1.0)))) ])))))"#;
+    assert_eq!(
+        error("", nested),
+        CatalogError::NestedEnumPassengers {
+            outer: "outer".into(),
+            inner: "outer/2".into()
+        }
+    );
+    // An enumeration behind a missile's impact starts a new walk and is allowed.
+    load(
+        "",
+        r#"(name: "ok", node: EnumPassengers((child: LaunchMissile((to: TargetUnit,
+            speed: 1.0, impact: EnumPassengers((child: Damage((amount: 1.0)))))))))"#,
+    )
+    .expect("invariant: a missile impact is its own walk");
+}

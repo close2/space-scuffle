@@ -662,13 +662,19 @@ impl SimWorld {
     /// Direct phase callers must establish `validate_transport_links` beforehand;
     /// normal `step_into` establishes this precondition once for its phase sequence.
     pub fn acquire_targets(&mut self) {
-        // Populate spatial hash grid with current entity positions
+        // Populate spatial hash grid with current entity positions, and list the garrisons
+        // whose cargo fires and so ranks as a threat this tick (plan
+        // `2026-12-09-bunker-garrison` Amendment 1, A1.2).
         self.spatial_hash.clear();
+        self.transport.garrison_threats.clear();
         for (id, entity) in &self.entities {
             if !entity.is_hidden() {
                 self.spatial_hash.insert(*id, entity.position);
+            } else if let Some(entry) = Self::cargo_threat_entry(&self.catalog, entity) {
+                self.transport.garrison_threats.push(entry);
             }
         }
+        self.finish_garrison_threats();
 
         let mut acquisitions = std::mem::take(&mut self.scratch_acquisitions);
         acquisitions.clear();

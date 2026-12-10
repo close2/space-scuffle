@@ -223,6 +223,12 @@ pub enum GameCommandError {
     /// D-5, D-6).
     #[error(transparent)]
     Morph(#[from] crate::production::MorphAdmissionError),
+    /// An Attack, Stop or Stim command named only garrison carriers that pass it to their
+    /// passengers, and no passenger took it: none aboard, or none able to (an attack no
+    /// passenger's usable weapon can make, a Stim no passenger has unlocked or can pay for;
+    /// plan `2026-12-09-bunker-garrison` D-6). Names the first such carrier.
+    #[error("no passenger of {0:?} can do that")]
+    NoCapablePassenger(EntityId),
     /// A command other than a morph cancel (or, for a unit that may walk while morphing, a move
     /// or a stop) named only morphing units (plan `2026-12-02-morphs-larva-warpin-power` D-5).
     #[error("selected entity {0:?} is morphing")]
