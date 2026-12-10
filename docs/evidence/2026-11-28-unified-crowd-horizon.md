@@ -3382,3 +3382,31 @@ and 7 of both units, harness development 1–1,000 of the 13 families and the mi
   restated floor holds, and battle 26's expectation range is restated under bar (i)'s exception with its trace.
   S-H93 did not fire. **Trial K′ lands.** `D-H11′` is kept, cause 2 of B-294 is fixed, and trial G (§31, `WP76`–`WP77`)
   is unblocked under S-H88 with B′ = this tree.
+
+### 10.53 Amendment 35 (planning: B-312's successor rule `D-H16′`, trial W′; plan §39)
+
+Planning agent, 2026-12-09, text base `main` `3d0121e5` (checksum schema 83); the trial's base is `main` with
+`D-H11′` landed (`kprime-land`, whose verdict is §10.52). **No cargo command was run, no arm was built, and no held-out
+set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016). Only existing
+traces were read.
+
+- **Scratch** `~/scratch/b312-plan/` (never committed):
+  - `PREBARS.md` sha256 `529ffa3980fc5b15a74e7b429ce9ce01c1bebf8ad0e1e096fa46ab8448834191`, written and hashed
+    before any arm exists;
+  - `mkruleW2.py` sha256 `53ecf6c10f895a9db5291593db40e2a6debe95c1b894769c1ae96e8c7525302e`: `~/scratch/a33-plan/scripts/mkruleW.py`
+    (`c2b2930d1d6b36cb…`) with exactly these changes: the walker test `context.horizon.is_none()` becomes "not
+    `AttackWalkMode::LineCap`"; `occ.is_standing()` and `f.is_standing()` become `occ.anchored` and `f.anchored`; the
+    print tag `A33W`/`A33F` becomes `A35W`/`A35F`, and the helper is renamed. Applied as text (python only) to
+    `kprime-land` `20075b88`'s `locomotion.rs`: it applies;
+  - `prebars.sha256`.
+- **Traces read** (`~/scratch/a33-plan/tr/`):
+  - `show-HBKz.txt`, P0 #7: straight leg into the pocket in ticks 945–969 (stall count restarts at 968 and is never
+    reset); the corner route taken at tick 970 at (47.945, 51.004) with a zero step; round #4 to (47.20, 52.46) by tick
+    984; stall repath at 993; the cycle again from 1,007; `NoProgress` at 1,218 (968 + 250). #4, #5 and #8 at
+    (48.320, 51.913), (47.965, 52.592), (47.695, 53.428), `AT 14`, zero velocity, `Backswing` at ticks 968 and
+    1,000–1,002.
+  - `show-KW.txt`, each `A33W` firing (walker, occupant: order, target, velocity): tick 0 #5 (O #6), #23 (O #22),
+    #24 (O #23), all `AM` with no target, spawned; tick 337 #24 `AT 11` (O #23 `AT 10`, moving); tick 347 #26 `AT 10`
+    (O #23); ticks 880–1,129 #10 `AM` with no target at (47.419, 50.856), zero velocity throughout, O #4 `AT 14`
+    `Backswing`, until its order ends (`NONE` from 1,129). Only the last is inside `D-H16′`'s scope.
+- **Not run:** everything else (`WP90`, `WP91`). No new trace was needed, so no `RUN.sh` was written.
