@@ -339,7 +339,8 @@ fields!(MovementMemory {
     slot,
     last_seen,
     follow_rest,
-    strafe_exit
+    strafe_exit,
+    chase_in_reach
 });
 fields!(SlotClaim { target, point });
 fields!(LastSeen {
@@ -2547,6 +2548,7 @@ mod tests {
                 last_seen,
                 follow_rest,
                 strafe_exit,
+                chase_in_reach,
             } = memory;
             let mut encoder = Encoder::new("test");
             arrived_at.encode(&mut encoder);
@@ -2575,6 +2577,7 @@ mod tests {
             last_seen.encode(&mut encoder);
             follow_rest.encode(&mut encoder);
             strafe_exit.encode(&mut encoder);
+            chase_in_reach.encode(&mut encoder);
             assert_eq!(digest(&memory), encoder.finish(), "{rest:?}");
         }
         let resting = MovementMemory {
@@ -2592,6 +2595,13 @@ mod tests {
             ..MovementMemory::default()
         };
         assert_ne!(digest(&spilled), digest(&MovementMemory::default()));
+        // Plan `2026-11-28-unified-crowd-horizon` Amendment 28, `D-H11′` (schema 84): whether the
+        // pursuit stood in its band last tick is hashed last.
+        let in_reach = MovementMemory {
+            chase_in_reach: true,
+            ..MovementMemory::default()
+        };
+        assert_ne!(digest(&in_reach), digest(&MovementMemory::default()));
     }
 
     /// Plan `2026-12-03-movement-work-on-solver` D-S2, I-A6: a unit's strafe exit is hashed
