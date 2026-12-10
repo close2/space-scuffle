@@ -77,9 +77,23 @@ impl Rows {
                 .archetypes()
                 .filter(|arch| !catalog.factions().is_derived(arch.faction))
         };
-        let mut placed = authored().filter(|arch| arch.placed_by_ability);
-        let tumor = placed.next().ok_or("no row is placed by an ability")?;
-        assert!(placed.next().is_none(), "one row is placed by an ability");
+        // The tumor is the one laid structure a unit lays; the Nydus Worm analogue is laid by a
+        // structure (plan `2026-12-09-nydus-network` D-7).
+        let laid_by_a_unit = |laid: &sim_core::catalog::UnitArchetype| {
+            authored().any(|placer| {
+                !matches!(placer.shape, ShapeKind::BuildingDome { .. })
+                    && placer
+                        .abilities
+                        .iter()
+                        .any(|ability| match &ability.effect {
+                            AbilityEffectSpec::PlaceStructure(spec) => spec.structure == laid.slug,
+                            _ => false,
+                        })
+            })
+        };
+        let mut placed = authored().filter(|arch| arch.placed_by_ability && laid_by_a_unit(arch));
+        let tumor = placed.next().ok_or("no row is laid by a unit")?;
+        assert!(placed.next().is_none(), "one row is laid by a unit");
         let places_tumor = |ability: &sim_types::AbilitySpec| matches!(&ability.effect, AbilityEffectSpec::PlaceStructure(spec) if spec.structure == tumor.slug);
         let mut placers = authored().filter(|arch| {
             !matches!(arch.shape, ShapeKind::BuildingDome { .. })

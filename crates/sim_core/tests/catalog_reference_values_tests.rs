@@ -88,7 +88,7 @@ fn f(value: SimScalar) -> f32 {
 
 /// Structure life, shields and life armour (`CUnit` `LifeMax`, `ShieldsMax`, `LifeArmor`).
 /// "default 0" marks a field no layer sets.
-const SC2_STRUCTURE_VITALS: [(&str, [f32; 3], &str); 51] = [
+const SC2_STRUCTURE_VITALS: [(&str, [f32; 3], &str); 52] = [
     (
         "Command Center",
         [1500.0, 0.0, 1.0],
@@ -344,6 +344,11 @@ const SC2_STRUCTURE_VITALS: [(&str, [f32; 3], &str); 51] = [
         [50.0, 0.0, 0.0],
         "liberty UnitData:8505; default 0; default 0",
     ),
+    (
+        "Nydus Worm",
+        [300.0, 0.0, 1.0],
+        "voidmulti UnitData:1107-1108; default 0; liberty UnitData:9143",
+    ),
 ];
 
 #[test]
@@ -358,7 +363,7 @@ fn b47_structure_vitals_follow_starcraft() -> TestResult {
 }
 
 /// Structure sight (`CUnit` `Sight`). The Sensor Tower's radar is not modelled (B-69).
-const SC2_STRUCTURE_SIGHT: [(&str, [f32; 1], &str); 51] = [
+const SC2_STRUCTURE_SIGHT: [(&str, [f32; 1], &str); 52] = [
     ("Command Center", [11.0], "liberty UnitData:10410"),
     ("Orbital Command", [11.0], "liberty UnitData:10556"),
     ("Planetary Fortress", [11.0], "liberty UnitData:10694"),
@@ -410,6 +415,7 @@ const SC2_STRUCTURE_SIGHT: [(&str, [f32; 1], &str); 51] = [
     ("Nydus Network", [9.0], "liberty UnitData:9928"),
     ("Ultralisk Cavern", [9.0], "liberty UnitData:9243"),
     ("Creep Tumor", [10.0], "voidmulti UnitData:279, :288"),
+    ("Nydus Worm", [10.0], "liberty UnitData:9179"),
 ];
 
 #[test]
@@ -423,7 +429,7 @@ fn b47_structure_sight_follows_starcraft() -> TestResult {
 /// structure's `Attributes` lines in `liberty` `UnitData`, which no later layer changes; plan
 /// `2026-11-23-structure-attributes` §2.3, B-88). Every structure is Armored and Structure;
 /// Terran ones add Mechanical, Zerg ones Biological, Protoss ones nothing.
-const SC2_STRUCTURE_ATTRIBUTES: [(&str, [f32; 1], &str); 51] = [
+const SC2_STRUCTURE_ATTRIBUTES: [(&str, [f32; 1], &str); 52] = [
     (
         "Command Center",
         [74.0],
@@ -679,6 +685,11 @@ const SC2_STRUCTURE_ATTRIBUTES: [(&str, [f32; 1], &str); 51] = [
         [69.0],
         "Light+Biological+Structure, liberty UnitData:8532-8534, voidmulti UnitData:277-278",
     ),
+    (
+        "Nydus Worm",
+        [70.0],
+        "Armored+Biological+Structure, liberty UnitData:9169-9171",
+    ),
 ];
 
 /// B-88 (P-1): every structure authors its analogue's 5.0.14 attributes, not a set derived
@@ -698,7 +709,7 @@ fn b88_structure_attributes_follow_starcraft() -> TestResult {
 /// `Flags HideHarvesters` on a behaviour of the structure's `BehaviorArray`; plan
 /// `2026-11-24-hidden-harvesters` S1, S2, D-1). Only the three gas extractors carry such a
 /// behaviour; no later layer clears the flag.
-const SC2_STRUCTURE_HIDES_HARVESTERS: [(&str, [f32; 1], &str); 51] = [
+const SC2_STRUCTURE_HIDES_HARVESTERS: [(&str, [f32; 1], &str); 52] = [
     ("Command Center", [0.0], "no resource behaviour with HideHarvesters"),
     ("Orbital Command", [0.0], "no resource behaviour with HideHarvesters"),
     ("Planetary Fortress", [0.0], "no resource behaviour with HideHarvesters"),
@@ -750,6 +761,7 @@ const SC2_STRUCTURE_HIDES_HARVESTERS: [(&str, [f32; 1], &str); 51] = [
     ("Nydus Network", [0.0], "no resource behaviour with HideHarvesters"),
     ("Ultralisk Cavern", [0.0], "no resource behaviour with HideHarvesters"),
     ("Creep Tumor", [0.0], "no resource behaviour with HideHarvesters"),
+    ("Nydus Worm", [0.0], "no resource behaviour with HideHarvesters"),
 ];
 
 /// B-161 (plan `2026-11-24-hidden-harvesters` P-1): every structure authors whether it hides
@@ -5230,7 +5242,7 @@ fn blinding_cloud_values_follow_starcraft() -> TestResult {
 /// `5444e12f13`; the live value of BurnySc2/sc2-techtree `data.json`, `c2c90e9b56`; plan
 /// `2026-11-18-structure-radius` §2.3). The floor of that plan's D-4 is gone with B-138 (plan
 /// `2026-11-18-contour-footprints` D-10). Rows name analogues (charter §3.3).
-const SC2_STRUCTURE_RADIUS: [(&str, [f32; 1], &str); 51] = [
+const SC2_STRUCTURE_RADIUS: [(&str, [f32; 1], &str); 52] = [
     (
         "Command Center",
         [2.75],
@@ -5486,6 +5498,11 @@ const SC2_STRUCTURE_RADIUS: [(&str, [f32; 1], &str); 51] = [
         [1.0],
         "liberty UnitData:8521 Radius 1; Footprint:1106 Shape 0.7072; engine rule max(1, 0.75) = 1",
     ),
+    (
+        "Nydus Worm",
+        [1.125],
+        "liberty UnitData:9149 Radius 1; Footprint3x3IgnoreCreepContour Shape 1.1181, Footprint:1243-1260; engine rule max(1, 1.125) = 1.125",
+    ),
 ];
 
 #[test]
@@ -5497,7 +5514,7 @@ fn b135_structure_radii_follow_starcraft() -> TestResult {
 
 /// B-135: each analogue's `[Radius, Shape.Radius, E]` (liberty `UnitData` `Radius`, its
 /// footprint's `FootprintData.xml` `<Shape><Radius>`, the live engine radius of sc2-techtree).
-const SC2_STRUCTURE_ENGINE_RADIUS: [(&str, [f32; 3], &str); 51] = [
+const SC2_STRUCTURE_ENGINE_RADIUS: [(&str, [f32; 3], &str); 52] = [
     (
         "Command Center",
         [2.5, 2.6926, 2.75],
@@ -5753,6 +5770,11 @@ const SC2_STRUCTURE_ENGINE_RADIUS: [(&str, [f32; 3], &str); 51] = [
         [1.0, 0.7072, 1.0],
         "liberty UnitData:8521, Footprint:1106; the engine rule (sc2-techtree not consulted, verify)",
     ),
+    (
+        "Nydus Worm",
+        [1.0, 1.1181, 1.125],
+        "liberty UnitData:9149, Footprint:1243-1260; the engine rule, as the Greater Spire's 1.1181",
+    ),
 ];
 
 /// The engine rule pins the data (plan `2026-11-18-structure-radius` §2.2, plan
@@ -5808,7 +5830,7 @@ fn structure_radii_follow_the_engine_rule() -> TestResult {
 /// `UnitData` and its `Shape` `Offsets` in `FootprintData.xml` at `5444e12f13` (plan
 /// `2026-11-18-contour-footprints` §2.3). The Greater Spire's footprint inherits its 2×2 cells from
 /// `Footprint2x2` (Footprint:1226). Rows name analogues (charter §3.3).
-const SC2_FOOTPRINT_SHAPE: [(&str, [f32; 5], &str); 51] = [
+const SC2_FOOTPRINT_SHAPE: [(&str, [f32; 5], &str); 52] = [
     (
         "Command Center",
         [5.0, 5.0, 2.5, 2.5, 1.5],
@@ -6064,6 +6086,12 @@ const SC2_FOOTPRINT_SHAPE: [(&str, [f32; 5], &str); 51] = [
         [1.0, 1.0, 0.5, 0.5, 0.0],
         "liberty UnitData:8550 Footprint CreepTumor (parent Footprint1x1); Footprint:1128 Offsets",
     ),
+    (
+        "Nydus Worm",
+        [3.0, 3.0, 1.0, 1.0, 0.5],
+        "liberty UnitData:9151 Footprint3x3IgnoreCreepContour; Footprint:1243-1260 Offsets (evidence \
+         2026-12-09-nydus-network R-3)",
+    ),
 ];
 
 #[test]
@@ -6096,7 +6124,7 @@ fn b134_footprint_shapes_follow_starcraft() -> TestResult {
 /// (`Footprint5x5DropOff` Footprint:1838, `Footprint6x5DropOffCreepSource` Footprint:2213) and the
 /// crawlers' `Fogged` (`Footprint2x2Creep2` Footprint:1217). Every other structure refuses none
 /// of these; `Creep` is checked from [`SC2_CREEP_REQUIRED`] and [`SC2_CREEP_EITHER`].
-const SC2_PLACEMENT_EXCLUDES: [(&str, sim_types::PlacementFlag, &str); 9] = [
+const SC2_PLACEMENT_EXCLUDES: [(&str, sim_types::PlacementFlag, &str); 10] = [
     (
         "Command Center",
         sim_types::PlacementFlag::NearResources,
@@ -6142,6 +6170,11 @@ const SC2_PLACEMENT_EXCLUDES: [(&str, sim_types::PlacementFlag, &str); 9] = [
         sim_types::PlacementFlag::Fogged,
         "liberty UnitData:8752",
     ),
+    (
+        "Nydus Worm",
+        sim_types::PlacementFlag::Fogged,
+        "liberty UnitData:9152 Footprint3x3IgnoreCreepContour, Footprint:1243-1260 (N13)",
+    ),
 ];
 
 /// The structures whose 5.0.14 placement footprint requires `Creep` (plan `2026-12-02-creep`
@@ -6169,15 +6202,17 @@ const SC2_CREEP_REQUIRED: [&str; 14] = [
 /// The structures whose 5.0.14 placement footprint clears the default `Creep` refusal without
 /// requiring it (S7): the Hatchery family (`Footprint6x5DropOffCreepSource`, liberty
 /// Footprint:2214) and the gas buildings (`Footprint3x3CappedGeyser`, `FootprintGeyserRounded`,
-/// Footprint:1518, 1539). Every other structure keeps the default footprint's refusal (core
-/// Footprint:3-17, S6).
-const SC2_CREEP_EITHER: [&str; 6] = [
+/// Footprint:1518, 1539), and the Nydus Worm (`Footprint3x3IgnoreCreepContour`, `Creep 0`,
+/// liberty Footprint:1243-1260; plan `2026-12-09-nydus-network` N13). Every other structure
+/// keeps the default footprint's refusal (core Footprint:3-17, S6).
+const SC2_CREEP_EITHER: [&str; 7] = [
     "Hatchery",
     "Lair",
     "Hive",
     "Extractor",
     "Refinery",
     "Assimilator",
+    "Nydus Worm",
 ];
 
 #[test]
@@ -6221,7 +6256,7 @@ fn the_shipped_flag_sets() {
         assert_eq!(archetype.placement_excludes, expected_excludes, "{name}");
         assert_eq!(archetype.placement_requires, expected_requires, "{name}");
     }
-    assert_eq!(structures, 51, "every structure row is checked");
+    assert_eq!(structures, 52, "every structure row is checked");
     assert_eq!(flagged.len(), SC2_PLACEMENT_EXCLUDES.len(), "{flagged:?}");
 }
 
@@ -6508,13 +6543,32 @@ fn the_shipped_rallies_are_5_0_14s() -> TestResult {
         }
     }
     assert_eq!(hatcheries, 3, "the Hatchery, Lair and Hive analogues");
+    // Plan `2026-12-09-nydus-network` D-5: a structure carrier that trains nothing has 5.0.14's
+    // plain `Rally` for the units it sets down (Nydus Network liberty UnitData:9930, Nydus Worm
+    // :9181); the Bunker's is not authored yet (B-337). Nothing else that trains nothing has one.
+    let mut carriers_with_rally = Vec::new();
     for archetype in catalogs
         .units
         .archetypes()
         .filter(|a| a.trains_units.is_empty())
     {
-        assert!(archetype.rally.is_none(), "{}: no rally", archetype.slug);
+        let slug = &archetype.slug;
+        let Some(rally) = archetype.rally.as_ref() else {
+            continue;
+        };
+        assert!(
+            is_structure(archetype) && archetype.capabilities.transport.is_some(),
+            "{slug}: no rally"
+        );
+        assert_eq!(rally.max_waypoints, 32, "{slug}: Q0141 (c)");
+        assert_eq!(rally.slots.len(), 1, "{slug}");
+        let slot = &rally.slots[0];
+        assert_eq!(slot.used_by, RallyUsers::All, "{slug}");
+        assert!(slot.excludes.is_empty(), "{slug}");
+        carriers_with_rally.push(analogue(archetype));
     }
+    carriers_with_rally.sort_unstable();
+    assert_eq!(carriers_with_rally, ["Nydus Network", "Nydus Worm"]);
     Ok(())
 }
 
@@ -7521,12 +7575,15 @@ struct Sc2Transport {
     /// The garrison: range bonus (world units), whether melee weapons fire, and the Attack,
     /// Stop and Stim redirects (D-1); `None` for a carrier that only carries.
     garrison: Option<(f64, bool, (bool, bool, bool))>,
+    /// The shared hold's slug (`PlayerHold`), `LoadPeriod` and `InitialUnloadDelay` in ticks
+    /// (plan `2026-12-09-nydus-network` D-1): `(None, 0, 0)` for a transport with none.
+    hold: (Option<&'static str>, u16, u16),
     /// Where the values are.
     source: &'static str,
 }
 
 /// The shipped transports' 5.0.14 values.
-const SC2_TRANSPORTS: [Sc2Transport; 6] = [
+const SC2_TRANSPORTS: [Sc2Transport; 8] = [
     Sc2Transport {
         analogue: "Bunker",
         counts: (4, 4, 2),
@@ -7538,6 +7595,7 @@ const SC2_TRANSPORTS: [Sc2Transport; 6] = [
         own_faction_only: true,
         required: AttributeFlags::BIOLOGICAL,
         garrison: Some((1.0, false, (true, true, true))),
+        hold: (None, 0, 0),
         source: "BunkerTransport: liberty AbilData:1454-1477 (G1); RequiresTerran ValidatorData:\
                  1335-1339 (G5); BunkerWeaponRangeBonus BehaviorData:1087-1097 (G3); redirects \
                  UnitData:6185-6193, AbilData:3606-3638 (G7, G9); MaxUnloadRange, AllowSmartCmd \
@@ -7554,6 +7612,7 @@ const SC2_TRANSPORTS: [Sc2Transport; 6] = [
         own_faction_only: false,
         required: AttributeFlags::empty(),
         garrison: None,
+        hold: (None, 0, 0),
         source: "MedivacTransport: liberty AbilData:1361-1364; Range core :1200; \
                  MaxUnloadRange core :1201; CargoDeath, AllowSmartCmd core :1192-1212 and S8",
     },
@@ -7568,6 +7627,7 @@ const SC2_TRANSPORTS: [Sc2Transport; 6] = [
         own_faction_only: false,
         required: AttributeFlags::empty(),
         garrison: None,
+        hold: (None, 0, 0),
         source: "WarpPrismTransport: liberty AbilData:1972-1975; Range voidmulti :1166 (B-308); \
                  MaxUnloadRange core :1201",
     },
@@ -7582,6 +7642,7 @@ const SC2_TRANSPORTS: [Sc2Transport; 6] = [
         own_faction_only: false,
         required: AttributeFlags::empty(),
         garrison: None,
+        hold: (None, 0, 0),
         source: "CommandCenterTransport: liberty AbilData:1478-1505; CValidatorUnitType SCV \
                  liberty ValidatorData:1267-1272; Range, MaxUnloadRange core :1200-1201",
     },
@@ -7596,6 +7657,7 @@ const SC2_TRANSPORTS: [Sc2Transport; 6] = [
         own_faction_only: false,
         required: AttributeFlags::empty(),
         garrison: None,
+        hold: (None, 0, 0),
         source: "CommandCenterTransport on the Planetary Fortress: liberty UnitData:10701, \
                  AbilData:1478-1505",
     },
@@ -7610,9 +7672,67 @@ const SC2_TRANSPORTS: [Sc2Transport; 6] = [
         own_faction_only: false,
         required: AttributeFlags::empty(),
         garrison: None,
+        hold: (None, 0, 0),
         source: "OverlordTransport: liberty AbilData:2922-2943, voidmulti :822-826",
     },
+    Sc2Transport {
+        analogue: "Nydus Network",
+        counts: (1020, 255, 8),
+        ranges: (0.5, 4.0),
+        period: 9,
+        flags: (true, true, false),
+        load_all_radius: None,
+        passengers: &[],
+        own_faction_only: false,
+        required: AttributeFlags::empty(),
+        garrison: None,
+        hold: (Some("nydus_hold"), 4, 9),
+        source:
+            "NydusCanalTransport: liberty AbilData:3022-3049 (PlayerHold :3045, AbilSetId ULdS \
+                 :3047); MaxUnloadRange voidmulti :798-811 (plan 2026-12-09-nydus-network N1, N4)",
+    },
+    Sc2Transport {
+        analogue: "Nydus Worm",
+        counts: (1020, 255, 8),
+        ranges: (0.5, 4.0),
+        period: 9,
+        flags: (true, true, false),
+        load_all_radius: None,
+        passengers: &[],
+        own_faction_only: false,
+        required: AttributeFlags::empty(),
+        garrison: None,
+        hold: (Some("nydus_hold"), 4, 9),
+        source:
+            "NydusWormTransport: void AbilData:707-742 (AbilSetId ULdS :715, PlayerHold :731); \
+                 MaxUnloadRange voidmulti :798-811 (N3, N4)",
+    },
 ];
+
+/// Asserts that `spec`'s shared hold, load period and initial delay (plan
+/// `2026-12-09-nydus-network` D-1) are `row`'s.
+fn assert_hold_follows(
+    units: &sim_core::UnitCatalog,
+    archetype: &UnitArchetype,
+    spec: &sim_types::TransportSpec,
+    row: &Sc2Transport,
+) {
+    let hold = spec
+        .hold
+        .and_then(|hold| units.holds().get(usize::from(hold.0)))
+        .map(String::as_str);
+    assert_eq!(
+        (
+            hold,
+            spec.load_period_ticks,
+            spec.initial_unload_delay_ticks
+        ),
+        row.hold,
+        "{}: hold, as {}",
+        archetype.slug,
+        row.source
+    );
+}
 
 /// P-14 (plan `2026-12-07-transport-unload-cadence` §7) and Amendment 1 P-A18: the shipped
 /// transports' specs equal 5.0.14's, and no other row has one.
@@ -7685,6 +7805,7 @@ fn transports_follow_starcraft() {
             "{}: garrison, as {}",
             archetype.slug, row.source
         );
+        assert_hold_follows(&catalogs.units, archetype, spec, row);
         for (value, expected, field) in [
             (spec.load_range, row.ranges.0, "load_range"),
             (spec.max_unload_range, row.ranges.1, "max_unload_range"),
@@ -7894,4 +8015,78 @@ fn neosteel_armor_adds_command_center_slots() {
         ],
         "voidmulti UpgradeData:254-271"
     );
+}
+
+/// P-19 of plan `2026-12-09-nydus-network` (D-1, D-5, D-7, D-8): the Nydus Network analogue
+/// summons the Worm analogue with 5.0.14's `BuildNydusCanal` (Range 500, `Cooldown TimeUse 20`
+/// = 357 ticks; liberty AbilData:3799-3807, voidmulti :90-94); the Worm costs 75/75 (voidmulti
+/// UnitData:1104-1105), emerges for `Time 20` = 357 ticks at full life (`VitalStartFactor` 1),
+/// cannot be cancelled (`Cancelable 0`, liberty AbilData:764-769, :3805), holds +2 armour while
+/// it emerges (`NydusWormArmor`, voidmulti BehaviorData:320-337), alerts its owner's enemies
+/// when it completes (`NydusDetect`) and spreads creep by `NydusCreepGrowth`. Every other
+/// authored archetype keeps the defaults (0.1, cancelable, no bonus, no alert); the Worm's Coven
+/// twin inherits its row (`coven_catalog_tests.rs`).
+#[test]
+fn the_nydus_rows_follow_starcraft() -> TestResult {
+    use sim_core::catalog::{FoundationSpec, VitalStartFactor};
+    use sim_types::{AbilityEffectSpec, AbilityTargetKind};
+    let catalogs = sim_fixtures::authored_catalogs();
+    let find = |name: &str| {
+        catalogs
+            .units
+            .archetypes()
+            .find(|a| analogue(a) == name)
+            .ok_or(format!("no {name} analogue"))
+    };
+    let network = find("Nydus Network")?;
+    let worm = find("Nydus Worm")?;
+    let [summon] = network.abilities.as_slice() else {
+        return Err(format!("{}: one ability", network.slug).into());
+    };
+    assert_eq!(summon.target_kind, AbilityTargetKind::TargetPosition);
+    assert_eq!(
+        (summon.cooldown_ticks, summon.cast_range),
+        (357, SimScalar::from_num(500))
+    );
+    assert_eq!(summon.energy_cost, SimScalar::ZERO);
+    let AbilityEffectSpec::PlaceStructure(spec) = &summon.effect else {
+        return Err("the summon lays a structure".into());
+    };
+    assert_eq!(spec.structure, worm.slug);
+    assert!(
+        spec.site_excludes.is_empty(),
+        "the Worm's own row refuses Fogged"
+    );
+    assert!(worm.placed_by_ability && worm.faction == network.faction);
+    assert_eq!(
+        (worm.mineral_cost, worm.gas_cost, worm.build_time_ticks),
+        (75, 75, 357)
+    );
+    assert_eq!(worm.requires_structures, Vec::<String>::new());
+    assert_eq!(
+        worm.foundation,
+        FoundationSpec {
+            build_vital_start: VitalStartFactor::FULL,
+            cancelable: false,
+            constructing_armor_bonus: SimScalar::from_num(2),
+            completion_alert: true,
+        }
+    );
+    assert_eq!(
+        worm.capabilities.creep_source.as_deref(),
+        Some("nydus_creep_growth")
+    );
+    assert!(
+        worm.capabilities.off_creep_damage.is_none() && worm.capabilities.death_spawn.is_none()
+    );
+    for archetype in catalogs.units.archetypes().filter(|a| a.slug != worm.slug) {
+        assert_eq!(
+            archetype.foundation,
+            FoundationSpec::default(),
+            "{}: the defaults",
+            archetype.slug
+        );
+    }
+    assert_eq!(catalogs.units.holds(), ["nydus_hold"]);
+    Ok(())
 }

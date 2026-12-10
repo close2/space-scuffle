@@ -73,7 +73,7 @@ pub use footprint::{
     FootprintShape, QuarterOutline, FOOTPRINT_QUARTERS_PER_CELL, QUARTER_OUTLINE_CAPACITY,
 };
 pub use ids::{
-    ArmorClassId, CollisionClass, EntityId, FactionId, PerPlayer, PlayerId, PlayerSlot,
+    ArmorClassId, CollisionClass, EntityId, FactionId, HoldId, PerPlayer, PlayerId, PlayerSlot,
     PlayerSlotError, ResourceNodeId, TeamId, Tick, UnitTypeId, WeaponClassId, MAX_PLAYERS,
 };
 pub use larva::{LarvaBodySpec, LarvaSpec};

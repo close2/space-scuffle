@@ -258,6 +258,21 @@ impl SimWorld {
         {
             return Err(BuildRejection::MissingPrerequisite(missing));
         }
+        Self::check_affordable(resources, arch)?;
+        self.check_site(player, arch, site, knowledge)?;
+        Ok(site)
+    }
+
+    /// Whether `resources` pay for `arch`'s minerals and gas, minerals first. The one cost rule
+    /// a worker's `Build` and a laid structure's cast share (plan `2026-12-09-nydus-network`
+    /// D-7).
+    ///
+    /// # Errors
+    /// [`BuildRejection::Minerals`] or [`BuildRejection::Gas`] naming the shortfall.
+    pub(crate) fn check_affordable(
+        resources: &crate::world::PlayerResources,
+        arch: &UnitArchetype,
+    ) -> Result<(), BuildRejection> {
         if resources.minerals < arch.mineral_cost {
             return Err(BuildRejection::Minerals {
                 required: arch.mineral_cost,
@@ -270,8 +285,7 @@ impl SimWorld {
                 available: resources.gas,
             });
         }
-        self.check_site(player, arch, site, knowledge)?;
-        Ok(site)
+        Ok(())
     }
 
     /// Whether `site` suits `arch`, with `knowledge` deciding which structures count.
