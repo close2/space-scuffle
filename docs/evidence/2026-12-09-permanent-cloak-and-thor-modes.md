@@ -126,3 +126,97 @@ passenger keeps `is_cloaked`, and leaves the transport cloaked (`permanent_cloak
 - **None.** The Observer analogue is in no matrix battle, scenario, loadout, golden or throughput row, and it is
   outside the mirror pool (air, unarmed); no AI or fixture issues its switch. A spawned Observer analogue behaves
   as before WP4 until the switch is ordered. The `mirror` prediction of §2.3 is unchanged by WP4.
+
+## 4. WP2: uneven strike intervals and the schema
+
+### 4.1 What was built (D-3, §6)
+
+- `sim_types::StrikeIntervals` (a `len: u8` and `ticks: [u16; 7]`, `MAX_UNEVEN_STRIKE_GAPS = 7`; no heap) and
+  `WeaponSpec::uneven_strike_intervals: Option<StrikeIntervals>` (after `strike_interval_ticks`, `#[serde(default)]`),
+  with `WeaponSpec::interval_after(landed)` and `WeaponSpec::strikes_land_together()`. `begin_strikes` and
+  `advance_pending_strikes` read only these two; the index is `attacks_count − remaining`, so `PendingStrikes` gains
+  no field. A count outside the gaps (only a weapon changed under a running burst) reads the nearest gap.
+- The catalog's `uneven_strike_intervals_ticks: Vec<u16>` (omitted or empty reads `None`); validation
+  (`validate_uneven_gaps`) refuses gaps on a single strike, a length other than `attacks_count − 1`, more than 7, a
+  gap of 0 and a nonzero `strike_interval_ticks` beside them, and the period bound uses the gaps' sum; a distance
+  condition is allowed with gaps; a strike magazine refuses gaps as it refuses an interval. The trace tool's
+  `strikes_on_release` reads `strikes_land_together`.
+- **Attack-rate scaling (D-3's verify):** `resolved_weapon` / `ResolvedWeapon::to_spec` scale only range and period;
+  `strike_interval_ticks` is never scaled, so the gaps are not either.
+- **Schema 86:** `fields!(WeaponSpec)` encodes `uneven_strike_intervals` after `strike_interval_ticks` (option tag,
+  then the count as a `u64` length and each gap's two bytes); `CHECKSUM_SCHEMA_VERSION = 86` and its paragraph; the
+  encoding tests' headers read 86 and `uneven_strike_gaps_encode_their_tag_count_and_ticks` pins the bytes. 84
+  (trial K′) and 85 (control-spells) are not on `main` yet.
+
+### 4.2 Tests (P-7 to P-9)
+
+- `multi_strike_timing_tests.rs`: `p7_uneven_gaps_land_each_strike_after_its_own_gap` (offsets 0, 2, 6, 8),
+  `p7_a_delayed_uneven_burst_lands_every_strike_after_the_delay` (delays 1 and 3),
+  `p7_an_uneven_projectile_burst_launches_one_missile_per_gap`, `p7_each_uneven_strike_is_validated_on_its_own`
+  (the target leaves the follow-up distance for the third strike only), `p7_an_explicit_order_ends_a_channeled_uneven_burst`,
+  `p8_every_shipped_weapon_without_gaps_keeps_its_even_interval`, `p9_catalog_rejects_uneven_gaps_it_cannot_honour`,
+  `p9_catalog_accepts_uneven_gaps_that_end_within_the_period`. `sim_types` unit tests read the gaps and round-trip them.
+
+### 4.3 Latency instead of the re-record (S-2)
+
+The goldens and pins are **not** re-recorded on this branch: the base does not carry schemas 84 and 85 yet, so a
+re-record now would be redone. The golden and pin targets fail at 86 by design meanwhile. Instead the trace-identity
+probe (`~/scratch/cloak-thor-build/probe86/`: `probe.py` sets schema 83 and lists the gaps under `unhashed`;
+`probe.sh <commit>` runs the golden and pin targets and `sim_fixtures` in release on an exported tree) shows the
+new state latent; its result is recorded in §5.4.
+
+## 5. WP3: the Thor analogue's stances and Smart Servos
+
+### 5.1 What was built (D-4, D-5)
+
+- `colossus_mech`: the default `air_weapon` is Explosive Payload (`Projectile`, range 10, 6 +6 Light, four strikes,
+  gaps 2, 4, 2, channelled, period 54, damage point 3, backswing 9, missile 1.12, splash 0.5 fraction 1 among air
+  enemies, vehicle weapons +1 and +1 Light); the `high_impact` mode (45/45 ticks, random extra 4.4643 each way,
+  scan 11, `air_weapon_override` today's High Impact Payload unchanged, orders Stop, Hold Position and Attack) and the
+  `High Impact Payload` / `Explosive Payload` switch. The archetype's scan range stays 10.5.
+- **`RangeCheckLE15` (D-4's verify):** `MissileValidation` has no range check (only `ValidateWeapon` and
+  `ValidateTeleport`); range 10 keeps every launch inside 15, so the default validation stands, noted in the row.
+- `smart_servos` gains `ModifyModeTiming` on `high_impact`: −27 ticks each way and the random maxima to 0. **Value
+  note:** the mode's 4.4643 is read through `f32` (`from_f32_lossy`, raw 19 174 023 168) while an upgrade's delta is
+  read as `f64` (−4.4643 gives raw −19 174 022 500), leaving 668 raw (1.6 × 10⁻⁷ tick) of maximum; the deltas are
+  therefore authored as the `f32` value, −4.4643001556396484375, so the researched maximum is exactly 0 as D-5 says.
+- **P-12 erratum (recorded, not an owner question):** P-12 says the researched switch "draws no random number (RNG
+  state equal to a world without a draw)". The shipped channel rule (plan `2026-11-05-sc2-deviation-fixes`
+  Amendment 31, P-3, `mode_channel_ticks`) draws over the **authored** range and scales the draw to the researched
+  maximum, precisely so a research leaves the generator's stream as it was. With Smart Servos the draw is scaled to 0
+  (exactly 18 ticks), and the generator advances as in the same world without the research. The test asserts that
+  (the twin world without the research has the equal generator state); the plan's wording is the error. D-5's "the
+  random draw is skipped at 0" holds only for a mode whose authored maximum is 0.
+- Tests adapted to the new row: `research_unlocks_tests.rs` drops `smart_servos` from `DEFERRED_INERT` (it now has
+  an effect; the Viking part stays Amendment 31's WP-S); `weapon_catalog_rules_tests.rs` gains the Javelin delivery
+  row (`Missile`), the uneven-gap table `SC2_UNEVEN_STRIKE_GAPS`, the Light bonus row and the zones, offset and impact
+  rows of the fifth circular area; `catalog_reference_values_tests.rs` reads the Javelin damage, range, upgrade, arc
+  and missile speed with their sources; `runtime_catalog_tests.rs`'s fizzle test picks the splash missile of the
+  widest area (the Liberator analogue's, as before: Explosive Payload's 0.5 does not reach that test's bystander once
+  the two scratch flyers separate) and gains `thor_stances_and_smart_servos_load_with_their_5_0_14_values`.
+
+### 5.2 Tests (P-10 to P-13)
+
+`crates/sim_core/tests/thor_modes_tests.rs` (new): range 10 not 10.5 under Hold Position; a lone Light target takes
+four strikes 0, 2, 6, 8 ticks apart, 12 each (14 with vehicle weapons 1); a second enemy flyer within 0.5 takes the
+same, an ally flyer, a ground enemy beneath and an enemy flyer 1.5 away take nothing; Enter and Leave take 45 to 49
+ticks on 24 seeds (both 45 and more seen), anchored, and in the stance a Massive flyer 10.75 from the edge (spotted
+by an ally) takes 35 a strike, which the default stance neither reaches nor scans; Smart Servos makes both of blue's
+switches exactly 18 on 12 seeds while red's keep 45 to 49, the generator state as without the research; the movement
+order rotation (0, 1, 7) leaves P-12's world's checksum unchanged; three packed Light flyers of 48 life die within
+the first volley's period; High Impact kills a Massive flyer of 300 sooner than Explosive Payload.
+
+### 5.3 Worlds predicted to move (S-1, S-3)
+
+- **Matrix:** only battle 14 (`14_thor_vs_ultralisk`) holds the Thor analogue; it is ground against ground and the
+  ground weapon, scan range, primary weapon and tie-break are unchanged: **identical**. `RUN.sh` now also plays it on
+  its seeds of record plus 64 more (`run/b14.diff`).
+- **Harness:** the mirror pool is ground units of supply 1 to 4 (`mirror::eligible`), so the Thor analogue (supply 6)
+  is never drawn; no other family draws catalog units: **identical** (WP1's mirror DT seeds aside).
+- **Throughput rows, goldens, scenarios:** none holds the Thor analogue: unchanged in state; callgrind ~0 %
+  (WP2 adds one `Option` test per spaced strike).
+- **Moves by design:** any world with the Thor analogue against air (none measured).
+
+### 5.4 Measured
+
+Pending: the probe of §4.3 and `RUN.sh` (STATE.md).

@@ -1228,32 +1228,51 @@
                 upgrade_bonus_per_level: 3.0,
                 bonus_upgrade_per_level: 0.0,
             )),
+            // Explosive Payload (plan 2026-12-09-permanent-cloak-and-thor-modes D-4; SC2GameData
+            // 5444e12f13): the Thor's default anti-air, JavelinMissileLaunchers (liberty
+            // WeaponData:211-223; voidmulti :122-124). Range 10, MinScanRange 10.5 (the archetype's
+            // scan_range), Arc 5.625 as High Impact's (one treatment for both, catalog time audit
+            // section 10.5), Period 3 s = 53.57 -> 54, DamagePoint 0.167 -> 3, Backswing 0.5 -> 9 and
+            // the CWeapon random delay (core WeaponData:17-18, :33-39). Its persistent
+            // JavelinMissileLaunchersPersistent (liberty EffectData:2259-2270): Channeled,
+            // PeriodicPeriodArray 0, 0.125, 0.25, 0.125 -> first strike at once, then gaps 2, 4, 2.
+            // Each period launches a ThorAA guided missile, MaxSpeed 20 x 1.4 / 25 = 1.12 per tick
+            // (liberty MoverData:215-224). Its launch validator RangeCheckLE15 has no counterpart in
+            // missile_validation (range 10 keeps every launch within 15): the engine default checks.
             air_weapon: Some((
-                name: "High Impact Payload",
-                // B-123: LanceMissileLaunchers runs LanceMissileLaunchersDamage; its launch-missile
-                // line is commented out in every layer (swarmmulti WeaponData:39-52, void
-                // WeaponData:74-87, voidmulti WeaponData:128-132, EffectData:748-751): instant.
-                visual_kind: Hitscan,
+                name: "Explosive Payload",
+                visual_kind: Projectile,
                 target_flags: (bits: 255),
                 min_range: 0.0,
-                max_range: 11.0,
+                max_range: 10.0,
                 firing_arc_deg: 14.0625,
                 acquire_arc_deg: 2.8125,
                 has_turret: false,
                 turret_turn_rate_deg_per_tick: 0.0,
                 turret_idle: Hold,
-                base_damage: 25.0,
-                attribute_bonuses: [(Massive, 10.0)],
-                attacks_count: 1,
+                // JavelinMissileLaunchersDamage 6 +6 Light (liberty EffectData:2271-2282;
+                // libertymulti :134-137; swarm :312-315).
+                base_damage: 6.0,
+                attribute_bonuses: [(Light, 6.0)],
+                attacks_count: 4,
                 strike_interval_ticks: 0,
-                period_ticks: 23,
+                uneven_strike_intervals_ticks: [2, 4, 2],
+                channeled: true,
+                period_ticks: 54,
                 damage_point_ticks: 3,
                 backswing_ticks: 9,
                 random_delay_ticks: (-1.1161, 2.2321),
-                splash: None,
-                projectile_speed: None,
+                // AreaArray Radius 0.5 Fraction 1, SearchFilters Air (the struck plane), ExcludeArray
+                // Target, OffsetByUnitRadius 0; SameCliff kept as shipped (evidence V-4).
+                splash: Some((
+                    zones: [(radius: 0.5, fraction: 1.0)],
+                    friendly_fire: false,
+                )),
+                projectile_speed: Some(1.12),
                 weapon_class: Some("directorate_vehicle_weapons"),
-                upgrade_bonus_per_level: 3.0,
+                // Vehicle weapons +1 and +1 Light per level (liberty UpgradeData:73, :75, :88;
+                // evidence V-3).
+                upgrade_bonus_per_level: 1.0,
                 bonus_upgrade_per_level: 1.0,
             )),
             weapon: Some((
@@ -1282,6 +1301,71 @@
                 upgrade_bonus_per_level: 3.0,
                 bonus_upgrade_per_level: 0.0,
             )),
+            // High Impact Payload (plan 2026-12-09-permanent-cloak-and-thor-modes D-4): 5.0.14's ThorAP,
+            // entered by ThorAPMode and left by ThorNormalMode (swarmmulti AbilData:138-204; voidmulti
+            // :1039-1064; balancemulti :887-912): Abils, Actor and Stats 2.5 Normal s = 44.64 -> 45
+            // ticks each way, RandomDelayMax 0.25 s = 4.4643 ticks; SuppressMovement (anchored).
+            // B-338: the shipped High Impact weapon ran on a scan range 0.5 short of its 11.
+            modes: [
+                (
+                    mode_name: "high_impact",
+                    cast_ticks: 45,
+                    leave_cast_ticks: 45,
+                    cast_random_delay_max_ticks: 4.4643,
+                    leave_random_delay_max_ticks: 4.4643,
+                    // ThorAP's card keeps Move, Stop, Hold Position, Patrol and Attack (swarmmulti
+                    // UnitData:723-738).
+                    orders: (stop: true, hold_position: true, attack: Attack),
+                    // LanceMissileLaunchers Range 11 is the greater of the stance's weapons' ranges and
+                    // MinScanRanges (Thor's Hammer 7.5): scan 11 (catalog time audit scan table).
+                    scan_range_override: Some(11.0),
+                    // LanceMissileLaunchers as shipped (voidmulti WeaponData:128-132, EffectData:748-751;
+                    // balancemulti WeaponData:118-122, EffectData:650-653).
+                    air_weapon_override: Some(Some((
+                        name: "High Impact Payload",
+                        // B-123: LanceMissileLaunchers runs LanceMissileLaunchersDamage; its launch-missile
+                        // line is commented out in every layer (swarmmulti WeaponData:39-52, void
+                        // WeaponData:74-87, voidmulti WeaponData:128-132, EffectData:748-751): instant.
+                        visual_kind: Hitscan,
+                        target_flags: (bits: 255),
+                        min_range: 0.0,
+                        max_range: 11.0,
+                        firing_arc_deg: 14.0625,
+                        acquire_arc_deg: 2.8125,
+                        has_turret: false,
+                        turret_turn_rate_deg_per_tick: 0.0,
+                        turret_idle: Hold,
+                        base_damage: 25.0,
+                        attribute_bonuses: [(Massive, 10.0)],
+                        attacks_count: 1,
+                        strike_interval_ticks: 0,
+                        period_ticks: 23,
+                        damage_point_ticks: 3,
+                        backswing_ticks: 9,
+                        random_delay_ticks: (-1.1161, 2.2321),
+                        splash: None,
+                        projectile_speed: None,
+                        weapon_class: Some("directorate_vehicle_weapons"),
+                        upgrade_bonus_per_level: 3.0,
+                        bonus_upgrade_per_level: 1.0,
+                    ))),
+                ),
+            ],
+            abilities: [
+                (
+                    // ThorAPMode: ToSelection, no requirement (swarmmulti UnitData:725-728); its card
+                    // names ThorNormalMode the way back.
+                    name: "High Impact Payload",
+                    target_kind: ToggleMode,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 0,
+                    cast_range: 0.0,
+                    effect: SwitchMode(
+                        mode_name: "high_impact",
+                    ),
+                    leave_name: Some("Explosive Payload"),
+                ),
+            ],
             capabilities: (
                 overclock: None,
                 harvester: None,

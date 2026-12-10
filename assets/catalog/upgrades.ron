@@ -407,7 +407,23 @@
             research_ticks: 1964,
             researched_at: "machining_plant_dome",
             requires_structures: ["weapons_arsenal_dome"],
-            effects: [],
+            // SmartServos' Thor part (balancemulti UpgradeData:738-784, Thor lines :765-770, :773-774,
+            // :781-782; plan 2026-12-09-permanent-cloak-and-thor-modes D-5): both Thor morphs lose 1.5
+            // Normal s of Abils, Actor and Stats delay (2.5 -> 1.0 s: 44.64 -> 45 ticks becomes
+            // 17.86 -> 18, so -27 ticks) and 0.25 Normal s of RandomDelayMax (4.4643 ticks -> 0).
+            // The mode's 4.4643 is read through f32, whose value is 4.4643001556396484375; the deltas
+            // name that value, read exactly in fixed point, so the researched maximum is exactly 0.
+            // The Viking part stays plan 2026-11-05-sc2-deviation-fixes Amendment 31's WP-S.
+            effects: [
+                ModifyModeTiming(
+                    target_slug: "colossus_mech",
+                    mode_name: "high_impact",
+                    cast_ticks_delta: -27,
+                    leave_cast_ticks_delta: -27,
+                    cast_random_delay_max_delta: -4.4643001556396484375,
+                    leave_random_delay_max_delta: -4.4643001556396484375,
+                ),
+            ],
         ),
         (
             upgrade_id: 22,

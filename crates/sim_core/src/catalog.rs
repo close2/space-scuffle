@@ -2987,6 +2987,24 @@ impl UnitArchetypeDef {
         }
     }
 
+    /// The uneven strike gaps `w` authors (plan `2026-12-09-permanent-cloak-and-thor-modes` D-3):
+    /// `None` for none, a field refusal for more than [`sim_types::MAX_UNEVEN_STRIKE_GAPS`]
+    /// (validation refuses that too, and every other malformed list).
+    fn uneven_gaps(w: &WeaponSpecDef, definition: &str) -> SimResult<Option<StrikeIntervals>> {
+        if w.uneven_strike_intervals_ticks.is_empty() {
+            return Ok(None);
+        }
+        StrikeIntervals::from_ticks(&w.uneven_strike_intervals_ticks)
+            .map(Some)
+            .ok_or_else(|| {
+                validation::invalid(
+                    definition,
+                    &format!("{}.uneven_strike_intervals_ticks", w.name),
+                    "at most MAX_UNEVEN_STRIKE_GAPS (7) gaps",
+                )
+            })
+    }
+
     /// Converts an authored weapon of the definition `definition`, resolving its class slug and
     /// its impact spawn's unit slug against `unit_ids`, the units of the file (empty for a
     /// structure, whose weapons create nothing).
@@ -3006,19 +3024,7 @@ impl UnitArchetypeDef {
             .as_ref()
             .map(|spawn| spawn.resolve(definition, &w.name, unit_ids))
             .transpose()?;
-        let uneven_strike_intervals = if w.uneven_strike_intervals_ticks.is_empty() {
-            None
-        } else {
-            Some(
-                StrikeIntervals::from_ticks(&w.uneven_strike_intervals_ticks).ok_or_else(|| {
-                    validation::invalid(
-                        definition,
-                        &format!("{}.uneven_strike_intervals_ticks", w.name),
-                        "at most MAX_UNEVEN_STRIKE_GAPS (7) gaps",
-                    )
-                })?,
-            )
-        };
+        let uneven_strike_intervals = Self::uneven_gaps(&w, definition)?;
         Ok(WeaponSpec {
             name: w.name,
             visual_kind: w.visual_kind,
