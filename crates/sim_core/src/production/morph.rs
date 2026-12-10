@@ -506,7 +506,8 @@ impl SimWorld {
                 entity: producer,
                 reason: "morphing structure disappeared before completion",
             })?;
-        let owner = entity.owner;
+        // The ledger that counts it (plan `2026-12-08-control-spells` D-7).
+        let owner = entity.supply_owner();
         let slot = owner
             .slot()
             .ok_or(ProductionInvariant::InvalidPlayer { player: owner })?;
@@ -647,7 +648,9 @@ impl SimWorld {
         let progress = entity
             .morph
             .ok_or_else(|| state("cancelled unit is not morphing"))?;
-        let owner = entity.owner;
+        // The refund and the release go to the player who paid (plan
+        // `2026-12-08-control-spells` D-7: a unit controlled mid-morph refunds its own owner).
+        let owner = entity.supply_owner();
         let slot = owner
             .slot()
             .ok_or(ProductionInvariant::InvalidPlayer { player: owner })?;

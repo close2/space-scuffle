@@ -353,7 +353,8 @@ impl SimWorld {
         let warp = entity
             .warp
             .ok_or_else(|| state("a lost warp's unit is not warping"))?;
-        let owner = entity.owner;
+        // The ledger that counts it (plan `2026-12-08-control-spells` D-7).
+        let owner = entity.supply_owner();
         let slot = owner
             .slot()
             .ok_or(ProductionInvariant::InvalidPlayer { player: owner })?;

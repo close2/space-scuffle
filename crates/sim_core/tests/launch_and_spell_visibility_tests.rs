@@ -796,7 +796,7 @@ fn tree(spells: &SpellCatalog, root: EffectId) -> Vec<EffectNode> {
                 initial, periodic, ..
             } => stack.extend(initial.into_iter().chain(periodic)),
             EffectNode::LaunchMissile { impact, .. } => stack.push(impact),
-            EffectNode::ApplyStatus { status } => {
+            EffectNode::ApplyStatus { status, .. } => {
                 if let Some(status) = spells.status(status) {
                     stack.extend(
                         status
