@@ -117,7 +117,7 @@ fn a_worker(harness: &Harness) -> EntityId {
                 && world
                     .catalog
                     .get(unit.unit_type_id)
-                    .is_ok_and(|archetype| archetype.capabilities.can_construct)
+                    .is_ok_and(|archetype| archetype.capabilities.can_construct())
         })
         .expect("a worker")
         .id

@@ -558,7 +558,7 @@ impl SimWorld {
             .ok_or(GameCommandError::NotAFoundation(foundation))?;
         let builder = self
             .nearest_recipient(recipients, site, |arch| {
-                arch.capabilities.can_construct && arch.faction == faction
+                arch.capabilities.can_construct() && arch.faction == faction
             })
             .ok_or(GameCommandError::NoCapableBuilder)?;
         self.commit_task_order(builder, UnitOrder::Construct { foundation }, queue)?;

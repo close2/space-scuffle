@@ -724,7 +724,7 @@ fn the_skirmish_scenario_is_a_playable_start_from_real_files() {
         assert_eq!(
             archetypes
                 .iter()
-                .filter(|a| a.capabilities.harvester.is_some() && a.capabilities.can_construct)
+                .filter(|a| a.capabilities.harvester.is_some() && a.capabilities.can_construct())
                 .count(),
             6,
             "six workers who can also build"

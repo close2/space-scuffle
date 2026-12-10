@@ -319,7 +319,7 @@ fn no_worker_takes_a_build_order_for_the_tumor() -> TestResult {
         .world
         .catalog
         .archetypes()
-        .find(|arch| arch.capabilities.can_construct && arch.faction == faction)
+        .find(|arch| arch.capabilities.can_construct() && arch.faction == faction)
         .ok_or("no worker of the tumor's faction")?
         .unit_type_id;
     let drone = field.world.spawn_unit(worker, ME, centre((12, 44)))?;

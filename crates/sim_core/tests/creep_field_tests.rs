@@ -158,7 +158,7 @@ fn a_source_builds_births_and_grows_one_cell_per_exact_period() -> TestResult {
     let builder = world
         .catalog
         .archetypes()
-        .find(|a| a.capabilities.can_construct)
+        .find(|a| a.capabilities.can_construct())
         .map(|a| a.unit_type_id)
         .ok_or("no builder")?;
     // Beside the site, so it is in sight at admission (a row may refuse `Fogged` cells), after

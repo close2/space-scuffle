@@ -391,7 +391,7 @@ fn a_refused_build_reaches_the_session_as_a_notice() -> TestResult {
     let builder_type = world
         .catalog
         .archetypes()
-        .find(|archetype| archetype.capabilities.can_construct)
+        .find(|archetype| archetype.capabilities.can_construct())
         .ok_or("builder missing")?;
     let (unit_type, faction) = (builder_type.unit_type_id, builder_type.faction);
     let structure_type = world

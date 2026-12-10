@@ -16,7 +16,7 @@
 //! | `Constructing` | `production::construction`, when a foundation is placed | a `Build` order, admitted only for a builder that [`UnitArchetype::can_raise`] the structure, or a `PlaceStructure` cast for a structure `placed_by_ability` (plan `2026-12-02-creep` D-10) |
 //! | `Walk` | `movement::locomotion::step_toward` | the actor is not `is_immobile` on that tick |
 //! | `Attack` | `movement::locomotion`, in range during a weapon windup or backswing | the actor is not immobile and has a weapon |
-//! | `Cast` | `economy::harvest` at a node, `production::construction` at a foundation | `capabilities.harvester` or `capabilities.can_construct` |
+//! | `Cast` | `economy::harvest` at a node, `production::construction` at a foundation | `capabilities.harvester` or `capabilities.can_construct()` |
 //! | `Die` | none | a dying entity leaves the snapshot; its shatter is a combat event |
 //!
 //! Locomotion returns early for an immobile actor, so neither `Walk` nor `Attack` can be written
@@ -129,7 +129,7 @@ impl UnitCatalog {
                 .any(|builder| builder.can_raise(archetype));
         let mobile = archetype.can_ever_move();
         let casts =
-            archetype.capabilities.harvester.is_some() || archetype.capabilities.can_construct;
+            archetype.capabilities.harvester.is_some() || archetype.capabilities.can_construct();
         ActionSet::EMPTY
             .with(AnimState::Idle)
             .with_if(AnimState::Constructing, raised)

@@ -448,7 +448,7 @@ fn a_body_at_its_terrain_radius_from_a_site_does_not_block_it() {
     let builder_type = world
         .catalog
         .archetypes()
-        .find(|a| a.capabilities.can_construct)
+        .find(|a| a.capabilities.can_construct())
         .map(|a| a.unit_type_id)
         .expect("invariant: the shipped catalog has a builder");
     let builder_arch = world.catalog.get(builder_type).expect("registered").clone();

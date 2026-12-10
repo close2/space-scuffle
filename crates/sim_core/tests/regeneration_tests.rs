@@ -445,7 +445,7 @@ fn a_foundation_holds_its_start_energy() -> TestResult {
     let builder = probe
         .catalog
         .archetypes()
-        .find(|a| a.capabilities.can_construct)
+        .find(|a| a.capabilities.can_construct())
         .ok_or("the catalog has a builder")?;
     // A scratch structure with energy: a shipped structure the builder raises with no
     // prerequisite and no gas node, given a maximum of 100, a start of 50 and a rate of 1.

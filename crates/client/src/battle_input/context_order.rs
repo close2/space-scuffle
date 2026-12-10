@@ -419,7 +419,7 @@ mod tests {
     /// A unit that gathers and raises structures.
     fn worker(world: &mut SimWorld, slot: i32) -> Result<EntityId, Box<dyn std::error::Error>> {
         unit_where(world, slot, |a| {
-            a.capabilities.harvester.is_some() && a.capabilities.can_construct
+            a.capabilities.harvester.is_some() && a.capabilities.can_construct()
         })
     }
 
@@ -427,7 +427,7 @@ mod tests {
     fn soldier(world: &mut SimWorld, slot: i32) -> Result<EntityId, Box<dyn std::error::Error>> {
         unit_where(world, slot, |a| {
             a.capabilities.harvester.is_none()
-                && !a.capabilities.can_construct
+                && !a.capabilities.can_construct()
                 && a.capabilities.transport.is_none()
                 && a.default_locomotion.mover_type == MoverType::Ground
         })

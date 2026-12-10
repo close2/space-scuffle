@@ -24,7 +24,8 @@ use sim_core::catalog::UnitArchetype;
 use sim_core::WeaponSpec;
 use sim_types::upgrades::UpgradeEffect;
 use sim_types::{
-    AttackCommand, AttackVisibility, AttributeFlags, PhaseEnd, SimAngle, SimScalar, TurretIdle,
+    AttackCommand, AttackVisibility, AttributeFlags, BuildApproach, BuilderSpec, PeonRule,
+    PhaseEnd, SimAngle, SimScalar, TurretIdle,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -7234,5 +7235,68 @@ fn neosteel_armor_adds_command_center_slots() {
             (neosteel, "Planetary Fortress".to_owned(), 5, 5),
         ],
         "voidmulti UpgradeData:254-271"
+    );
+}
+
+/// The 5.0.14 construction model of each worker (plan `2026-12-10-faction-construction` §2.1):
+/// its analogue, its `PeonRule` and `BuildApproach`, and the source.
+const SC2_BUILDERS: [(&str, PeonRule, BuildApproach, &str); 3] = [
+    (
+        "SCV",
+        PeonRule::Maintained,
+        BuildApproach::Edge,
+        "liberty AbilData:1165-1171 TerranBuild keeps the CAbilBuild defaults PeonMaintained 1, \
+         RangeIncludesBuilding 1 (core AbilData:166-181) (C1, C3)",
+    ),
+    (
+        "Probe",
+        PeonRule::Released,
+        BuildApproach::Edge,
+        "liberty AbilData:1920-1924 ProtossBuild PeonMaintained 0, RangeIncludesBuilding default \
+         1 (C1, C4)",
+    ),
+    (
+        "Drone",
+        PeonRule::Consumed,
+        BuildApproach::Centre,
+        "liberty AbilData:2191-2195 ZergBuild PeonHide 1, PeonKillFinish 1, \
+         RangeIncludesBuilding 0 (C5)",
+    ),
+];
+
+/// P-15 of plan `2026-12-10-faction-construction` (D-1): every builder's spec follows its
+/// 5.0.14 build ability, and every analogue of the table carries one.
+#[test]
+fn builders_follow_starcraft() {
+    let catalogs = sim_fixtures::shipped_catalogs();
+    let mut seen = Vec::new();
+    for archetype in catalogs.units.archetypes() {
+        let Some(spec) = archetype.capabilities.builder else {
+            continue;
+        };
+        let name = analogue(archetype);
+        let row = SC2_BUILDERS.iter().find(|row| row.0 == name);
+        assert!(
+            row.is_some(),
+            "{}: no StarCraft II builder row",
+            archetype.slug
+        );
+        let Some(&(_, peon, approach, source)) = row else {
+            continue;
+        };
+        assert_eq!(
+            spec,
+            BuilderSpec { peon, approach },
+            "{}: as {source}",
+            archetype.slug
+        );
+        seen.push(name.to_owned());
+    }
+    seen.sort();
+    let mut expected: Vec<String> = SC2_BUILDERS.iter().map(|row| row.0.to_owned()).collect();
+    expected.sort();
+    assert_eq!(
+        seen, expected,
+        "every row's analogue carries its builder spec"
     );
 }

@@ -1758,14 +1758,14 @@ mod tests {
 
     fn worker(world: &mut SimWorld) -> Outcome<EntityId> {
         unit_where(world, |a| {
-            a.capabilities.harvester.is_some() && a.capabilities.can_construct
+            a.capabilities.harvester.is_some() && a.capabilities.can_construct()
         })
     }
 
     /// The first structure a worker's faction trains something at.
     fn factory(world: &mut SimWorld, corner: u32) -> Outcome<EntityId> {
         let builder = type_where(world, |a| {
-            !is_dome(a) && a.capabilities.harvester.is_some() && a.capabilities.can_construct
+            !is_dome(a) && a.capabilities.harvester.is_some() && a.capabilities.can_construct()
         })?;
         let faction = world.catalog.get(builder)?.faction;
         let unit_type = type_where(world, |a| {

@@ -107,7 +107,7 @@ fn a_foundation_counts_as_a_structure() -> TestResult {
     let builder = world
         .catalog
         .archetypes()
-        .find(|a| a.capabilities.can_construct)
+        .find(|a| a.capabilities.can_construct())
         .map(|a| a.unit_type_id)
         .ok_or("no builder")?;
     let worker = world.spawn_unit(builder, RED, at(10, 10))?;

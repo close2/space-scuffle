@@ -40,6 +40,7 @@ use sim_types::{
 pub use sim_types::{SplashSpec, SplashZone, WeaponSpec};
 mod autocasts;
 mod bounce_validation;
+mod builders;
 mod collision_classes;
 mod creep_rules;
 mod effects;
@@ -388,7 +389,7 @@ impl UnitArchetype {
     /// Whether this unit can raise `structure`. The one rule admission and the card share.
     #[must_use]
     pub fn can_raise(&self, structure: &Self) -> bool {
-        self.capabilities.can_construct
+        self.capabilities.can_construct()
             && self.faction == structure.faction
             && matches!(structure.shape, ShapeKind::BuildingDome { .. })
             && !structure.placed_by_ability
@@ -1146,6 +1147,7 @@ impl UnitCatalog {
         self.validate_power()?;
         self.validate_warp_trains()?;
         self.validate_larva()?;
+        self.validate_builders()?;
         self.validate_placed_structures()
     }
 
@@ -1832,8 +1834,10 @@ struct CapabilitiesDef {
     attack_dash: Option<AttackDashSpecDef>,
     #[serde(default)]
     is_resource_dropoff: bool,
+    /// How the unit raises structures (plan `2026-12-10-faction-construction` D-1); omitted, it
+    /// builds nothing.
     #[serde(default)]
-    can_construct: bool,
+    builder: Option<sim_types::BuilderSpec>,
     #[serde(default)]
     transport: Option<TransportSpecDef>,
     #[serde(default)]
@@ -3101,7 +3105,7 @@ impl UnitArchetypeDef {
             is_resource_dropoff: authored.is_resource_dropoff,
             is_gas_extractor: false,
             hides_harvesters: false,
-            can_construct: authored.can_construct,
+            builder: authored.builder,
             transport: authored
                 .transport
                 .map(|spec| spec.into_spec(&self.slug, unit_ids))
@@ -3163,7 +3167,7 @@ impl UnitArchetypeDef {
     }
 
     /// Converts this definition, resolving its faction, armor class and weapon classes against
-    /// `factions`.
+    /// `factions`, and checks its builder spec (plan `2026-12-10-faction-construction` D-1).
     fn into_archetype(
         mut self,
         factions: &FactionCatalog,
@@ -3191,7 +3195,7 @@ impl UnitArchetypeDef {
         let supply_cost = resolve_supply(&self.slug, "supply_cost", self.supply_cost)?;
         let supply_provided = resolve_supply(&self.slug, "supply_provided", self.supply_provided)?;
 
-        Ok(UnitArchetype {
+        let archetype = UnitArchetype {
             unit_type_id: UnitTypeId(self.unit_type_id),
             name: self.slug.clone(),
             slug: self.slug,
@@ -3260,7 +3264,11 @@ impl UnitArchetypeDef {
             selectable: self.selectable,
             morph_only: self.morph_only,
             order_targetable: self.order_targetable,
-        })
+        };
+        // Plan `2026-12-10-faction-construction` D-1: a units-only parse refuses a bad builder
+        // spec too, not only the complete catalog's pass.
+        archetype.validate_builder()?;
+        Ok(archetype)
     }
 }
 
@@ -3588,7 +3596,7 @@ impl StructureArchetypeDef {
             is_resource_dropoff: self.is_resource_dropoff,
             is_gas_extractor: self.is_gas_extractor,
             hides_harvesters: self.hides_harvesters,
-            can_construct: false,
+            builder: None,
             transport: self
                 .transport
                 .as_ref()
