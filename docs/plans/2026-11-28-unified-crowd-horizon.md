@@ -9309,6 +9309,20 @@ rule off; with the rule on, every pin and `golden_replay_orders` stay as recorde
 checkpoint 4: per-tick checksums are equal through world tick 165, and at tick 166 `blue_infantry` #13 keeps
 `red_siege` #34 where the rule-off tree switched it to `red_psi` #21, both out of reach (`WP80`'s first difference
 on schema 81). The trial's bars are read in evidence §10.52.
+*Phase C (the bars, read once).* HB = `main` `b7faf1cd`, K = `kprime-land` `20075b88`, every output of both arms
+byte-identical to `WP80`'s HB2 and K2. **Every bar of §32.9 passes**: K1′ 2,020 / 41 / 36 → 0 / 0 / 0, showcase 21 → 0;
+K2′ battles 9a, 10, 11a, 14, 15 and 27 byte-identical; K3′ nothing to trace; (i) no flag, battle 33's three clock ends as
+listed, the 13 moved battles each attributed to a `KEEP` at its first difference, guard 1 at 0.33446 / 28.3964 over
+the restated floor; (ii) the 13 families byte-identical to HB on development seeds, `--permute 7` (H-3 0 of 14,000)
+and XD 7,000,001–7,010,000, none worse, the mirror reported; (iii-a) no run, lane fight t296–620 P0 with 4 left;
+(iii-b) #10's kept chase rocks 57 ticks; (iv) C-0 lowest row 55.4 projected ticks per second, the bench's lowest
+scenario 36; (v) `Solver` and `Legacy` byte-identical. One instrument fault surfaced: `matsum294.py`'s block split
+skipped the seven fixture battles whose block opens with a comment. By the tree's own judgement, K misses battle 26's
+range on seeds 22 (of record), 5 and 13, with six colossi left against red (0, 5), as `WP80`'s K2 already did. Each miss
+is one survivor over, the winner is unchanged, there is no stall, and each first difference is a colossus's kept
+out-of-reach chase. So bar (i)'s exception (§19.9 item 3) and Q0190 (a) restate the range to red (0, 6) in
+`matchup_matrix.ron`, with the trace. S-H93 did not fire: **`D-H11′` is kept**, and trial G (`WP76`, `WP77`) is unblocked
+under S-H88 with B′ = this tree.
 
 ### 32.12 If the owner later accepts `D-H9` (Q0187)
 
