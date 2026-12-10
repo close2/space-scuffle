@@ -2402,8 +2402,11 @@ mod melee_scope_tests {
 
     /// Test 3's world checksum after [`SMALL_BATTLE_27_TICKS`] ticks, recorded on the tree
     /// before `D-H11′` (branch `kprime-land`, checksum schema 84, the flag hashed and read by no
-    /// rule): the rule leaves the scene's every switch as it was.
-    const SMALL_BATTLE_27_CHECKSUM: u64 = 9_165_040_103_141_276_038;
+    /// rule): the rule leaves the scene's every switch as it was. Re-pinned for checksum schema 85
+    /// (plan `2026-12-08-control-spells` §6, 84 -> 85): the spell state and the schema number are
+    /// hashed; behaviour unchanged (the trace-identity probe, that state unhashed at schema 84,
+    /// reproduces the previous value).
+    const SMALL_BATTLE_27_CHECKSUM: u64 = 1_849_684_742_575_243_755;
 
     /// Ticks test 3 plays.
     const SMALL_BATTLE_27_TICKS: u32 = 200;
