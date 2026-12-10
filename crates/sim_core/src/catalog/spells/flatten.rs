@@ -158,6 +158,10 @@ fn resolve_status(
     if spec.move_speed_factor < SimScalar::ZERO {
         return Err(invalid("move_speed_factor must not be negative"));
     }
+    // Plan `2026-12-08-control-spells` D-8: a strike is scaled, never turned into healing.
+    if spec.air_weapon_damage_factor < SimScalar::ZERO {
+        return Err(invalid("air_weapon_damage_factor must not be negative"));
+    }
     if spec.range_floor < SimScalar::ZERO {
         return Err(invalid("range_floor must not be negative"));
     }
@@ -338,6 +342,7 @@ impl Builder {
             spawns_larva: filter.spawns_larva,
             without_cargo: filter.without_cargo,
             not_warping: filter.not_warping,
+            without_air_plane: filter.without_air_plane,
         })
     }
 

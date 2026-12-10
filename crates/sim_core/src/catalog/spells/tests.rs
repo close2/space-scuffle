@@ -69,13 +69,20 @@ fn the_shipped_files_load_with_the_four_spells() {
     assert_eq!(cloud.area_radius, Some(SimScalar::from_num(2)));
     assert_eq!(cloud.targeting_radius, Some(SimScalar::from_num(2)));
     assert!(!cloud.needs_origin);
+    let shroud = spells
+        .effect_id("microbial_shroud")
+        .and_then(|root| spells.facts(root))
+        .expect("invariant: the shipped Microbial Shroud tree");
+    assert_eq!(shroud.area_radius, Some(SimScalar::from_num(3.5)));
+    assert_eq!(shroud.targeting_radius, Some(SimScalar::from_num(3.5)));
+    assert!(!shroud.needs_origin);
     assert_eq!(
         spells.status_count(),
-        15,
+        16,
         "psionic_storm, abducted, abduct_mark, fungal_growth, fungal_growth_slow, \
          blinding_cloud, blinding_cloud_structure, concussive_shells_slow, \
          shadow_stride_attack_delay, lunge, graviton_lift, graviton_beam, graviton_caster, \
-         neural_parasite and frenzy"
+         neural_parasite, frenzy and microbial_shroud"
     );
 }
 
@@ -366,6 +373,7 @@ fn value_bounds_are_typed() {
         r#"(name: "s", duration_ticks: 0.0)"#,
         r#"(name: "s", duration_ticks: 1.0, move_speed_factor: -0.5)"#,
         r#"(name: "s", duration_ticks: 1.0, range_floor: -1.0)"#,
+        r#"(name: "s", duration_ticks: 1.0, air_weapon_damage_factor: -0.5)"#,
     ] {
         assert!(matches!(
             error(status, ""),

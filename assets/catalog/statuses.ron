@@ -178,5 +178,16 @@
             duration_ticks: 1.0,
             innate_only: true,
         ),
+        (
+            // AmorphousArmorcloud buff, balancemulti BehaviorData:136-146 (over voidmulti
+            // :190-200): DamageResponse ModifyFraction 0.5 with Kind Spell off (weapon strikes
+            // only) and validator TargetIsNotGround (balancemulti ValidatorData:700-702, filters
+            // "-;Ground"): the attacker is in the air plane alone (plan 2026-12-08-control-spells
+            // D-8). The cloud's searches refresh it every 0.5 Normal s; it lingers 0.625 after the
+            // last. Its look is drawn by WP5.
+            name: "microbial_shroud",
+            duration_ticks: 11.160714,                          // Duration 0.625 Normal s, balancemulti :140
+            air_weapon_damage_factor: 0.5,                      // DamageResponse ModifyFraction 0.5, :141
+        ),
     ],
 )

@@ -809,6 +809,7 @@ fn all_three_splash_routes_ignore_cargo_at_dormant_pickup_coordinates() -> TestR
                 heading: sim_types::SimAngle::ZERO,
                 throw_draw: None,
                 chain: Vec::new(),
+                attacker_plane: MoverType::Ground,
             });
         }
         f.world.try_load_unit_into_transport(passenger, carrier)?;
@@ -855,6 +856,7 @@ fn committed_projectile_from_loaded_attacker_still_damages_without_cargo_retalia
         heading: sim_types::SimAngle::ZERO,
         throw_draw: None,
         chain: Vec::new(),
+        attacker_plane: MoverType::Ground,
     });
     f.world.try_load_unit_into_transport(attacker, carrier)?;
     let before = f.world.entities[&attacker].clone();

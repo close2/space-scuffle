@@ -994,3 +994,43 @@ Decisions taken while building WP3, each recorded under Q0002 so it can be broug
     D-H18 is not extended.
 12. **P-20's warping target** is covered by the filter's unit test (`effects::filter::tests`), which sets a warp on an
     entity; a full warp-in setup in the integration test would add nothing the filter clause does not decide.
+
+## Amendment 5 (WP4 implementation agent, 2026-12-10; for the orchestrator to confirm): WP4 as built
+
+Decisions taken while building WP4, each recorded under Q0002 so it can be brought back:
+
+1. **The attacker's plane is a `MoverType`**, as `Entity::combat_plane` returns (Amendment 3 item 1), not D-8's
+   `TargetPlane`: `HitSource::attacker_plane` and the hashed `ActiveProjectile::attacker_plane` (a `MoverType` tag,
+   after `chain`, schema 85). Only `MoverType::Air` is an air attacker; a `CliffWalker` (D-8's last bullet) and a
+   `CliffJumper` are not. A hitscan, melee or line strike reads its attacker's combat plane when the shot is
+   dispatched (`SimWorld::attacker_plane`); a missile carries the plane of its release; a bounce's missiles carry
+   the first missile's.
+2. **`strike_through_barrier` takes the `HitSource`** in place of its weapon, so the hook reads the attacker's plane
+   without an eighth argument (clippy's `too_many_arguments`). The factor is applied to what the barrier lets
+   through, before shields and armour (V-3, P-35); a factor of exactly 1 returns the strike unchanged
+   (`StatusModifiers::air_weapon_damage`), so S-2 holds. Upgrade-unlocked weapon hit effects
+   (`run_weapon_hit_effects`) and spell `Damage` nodes are effect trees, not weapon strikes, and are never scaled
+   (M4: `Kind Spell` off).
+3. **Excluded `Air` (`TargetFilter::without_air_plane`).** D-8's data reads M3's filter "Ground; Neutral, Air,
+   Structure, Missile, Dead" as `planes: [Ground]`, which admits a `CliffWalker`. In 5.0.14 the Colossus has both
+   `PlaneArray` entries (`liberty` UnitData:4064-4065), so the excluded `Air` refuses it: the Colossus is never
+   shrouded. The filter gains `without_air_plane` (default `false`; only `microbial_shroud_search` sets it), which
+   refuses a unit whose combat plane shares the air plane (`shares_combat_plane(Air, plane)`); a lifted unit is
+   refused already by `planes`. Without it the Colossus analogue would take half damage from air attackers, a
+   difference from 5.0.14 (§8 of the charter).
+4. **D-8's verify item: `Search` with `Any` finds no neutral unit.** It holds: no entity can be owned by
+   `PlayerId::NEUTRAL`, since every spawn goes through `prepare_spawn_after`, which refuses an owner without a
+   player slot (`ProductionInvariant::InvalidPlayer`, `production/mod.rs`). So `alliance: Any` is M3's "every
+   player but neutral" exactly.
+5. **Validation.** `air_weapon_damage_factor` must not be negative (`CatalogError::InvalidStatus`); it is read as an
+   exact decimal like `move_speed_factor`. The factor is folded as a product (`StatusModifiers`), so two shrouds
+   would multiply; the search applies one status, refreshed, so no shipped tree stacks two.
+6. **Ids shift by name order** (as Amendment 4 item 10): the status `microbial_shroud` shifts `neural_parasite`,
+   `psionic_storm` and `shadow_stride_attack_delay`; the effects `microbial_shroud(_search)` shift those named after
+   them and every inline node. Hashed state holding such an id moves at the schema; the behaviour does not.
+7. **Presentation.** `microbial_shroud` raises no `StatusKind` and the cloud draws no area until WP5 adds their looks
+   (as `graviton_lift` and `neural_parasite` wait; Amendments 3 and 4).
+8. **Tests.** P-30 to P-35 compare the first hit in a world with the shroud against the same hit in one without, so a
+   unit's own regeneration in that tick cancels; P-33 uses the Marauder analogue (life armour 1, no shields) under
+   the Mutalisk analogue's glaive, where the two orders differ by a quarter of the raw damage. P-34 kills the
+   Mutalisk analogue while its glaive flies. P-35 sets the Immortal analogue's raised barrier to 3 hit points left.

@@ -324,6 +324,10 @@ pub struct ActiveProjectile {
     /// never choose a unit in it (`ExcludeArray Target` and `Outer`). Empty for a missile whose
     /// weapon does not bounce.
     pub chain: Vec<EntityId>,
+    /// The attacker's combat plane at the release ([`Entity::combat_plane`]), kept so the hit
+    /// knows whether it comes from the air after its attacker has died or moved (plan
+    /// `2026-12-08-control-spells` D-8, P-34); a bounce's missiles keep the first's.
+    pub attacker_plane: MoverType,
 }
 
 /// The direction one missile's banded throw phase flies, drawn once at its release from the

@@ -428,7 +428,8 @@ impl StatusList {
 #[expect(
     clippy::struct_excessive_bools,
     reason = "independent validator flags of the 5.0.14 filter (planes, larva spawner, \
-              `HasNoCargo`, `NotWarpingIn`), each tested by one clause of `passes_filter`"
+              `HasNoCargo`, `NotWarpingIn`, excluded `Air`), each tested by one clause of \
+              `passes_filter`"
 )]
 pub struct ResolvedFilter {
     /// Owners admitted, relative to the context's owner.
@@ -449,6 +450,9 @@ pub struct ResolvedFilter {
     pub without_cargo: bool,
     /// Whether a unit warping in is refused (`NotWarpingIn`).
     pub not_warping: bool,
+    /// Whether a unit in the air plane is refused, one in both planes included (an excluded
+    /// `Air` filter).
+    pub without_air_plane: bool,
 }
 
 /// One flattened node kind (D-1, D-18). Children are ids into the same arena.
@@ -770,6 +774,7 @@ impl SpellCatalog {
             spawns_larva: filter.spawns_larva,
             without_cargo: filter.without_cargo,
             not_warping: filter.not_warping,
+            without_air_plane: filter.without_air_plane,
         })
     }
 

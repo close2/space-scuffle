@@ -287,6 +287,32 @@
             )),
         ),
 
+        // ---- Microbial Shroud: voidmulti EffectData:1573-1585 (plan 2026-12-08-control-spells D-8) ----
+        (
+            // AmorphousArmorcloudCP, :1573-1579: a cloud on the target point that searches on the
+            // cast tick and 30 more times 0.5 Normal s apart, at round(k x 8.928571): 15 Normal s.
+            name: "microbial_shroud",
+            node: Persistent((
+                anchor: TargetPoint,                            // CEffectCreatePersistent default, core EffectData:35
+                initial: Some(Use("microbial_shroud_search")),  // InitialEffect, :1575
+                periodic: Some(Use("microbial_shroud_search")), // PeriodicEffectArray, :1577
+                period_ticks: 8.928571,                         // PeriodicPeriodArray 0.5 Normal s, :1578
+                count: 30,                                      // PeriodCount, :1576
+            )),
+        ),
+        (
+            // AmorphousArmorcloudSearch, :1580-1585: every ground unit of any player within 3.5,
+            // never a unit in the air plane (one in both planes, the Colossus analogue, included:
+            // liberty UnitData:4064-4065), a structure or a neutral one (SearchFilters
+            // "Ground;Neutral,Air,Structure,Missile,Dead", :1583; no neutral unit is ever spawned).
+            name: "microbial_shroud_search",
+            node: Search((
+                radius: 3.5,                                    // AreaArray Radius, :1584
+                filter: (alliance: Any, planes: [Ground], structures: Exclude, without_air_plane: true),
+                child: ApplyStatus((status: "microbial_shroud")),   // AmorphousArmorcloudAB, :1584
+            )),
+        ),
+
         // ---- Graviton Beam: liberty EffectData:797-805, :1259-1307 (plan 2026-12-08-control-spells D-6) ----
         (
             // GravitonBeam, :1295-1307: a channelled persistent on the target unit (Flags

@@ -732,6 +732,8 @@ fields!(ActiveProjectile {
     // Plan `2026-11-05-sc2-deviation-fixes` WP8d: the units the bounce chain was aimed at, a
     // length prefix first (empty for a missile that does not bounce).
     chain,
+    // Plan `2026-12-08-control-spells` D-8: the attacker's combat plane at the release.
+    attacker_plane,
 });
 fields!(ThrowDraw { yaw, horizontal });
 fields!(WeaponSpec {
