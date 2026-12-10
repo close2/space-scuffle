@@ -4693,6 +4693,9 @@
                 overclock: None,
                 harvester: None,
                 is_resource_dropoff: false,
+                // Frenzy, the Ultralisk's innate buff (BehaviorArray index 0, void UnitData:1469;
+                // plan 2026-12-08-control-spells D-9): Neural Parasite refuses it (NotFrenzied).
+                innate_statuses: ["frenzy"],
             ),
             // Presentation (plan 2026-11-09-effect-visualization §5.3): the cleave's dust front (accepted by the scale-out review in round 5).
             effects: (
@@ -4935,6 +4938,41 @@
                     cast_range: 10.0,                   // Range 10 from the caster's edge, void :674; core AbilData:48
                     effect: Effect("fungal_growth"),    // Effect FungalGrowthLaunchMissile, void :673
                 ),
+                (
+                    // NeuralParasite, liberty AbilData:946-963 (CAbilEffectTarget); libertymulti
+                    // AbilData:182-188, voidmulti :789-797. Channelled (plan
+                    // 2026-12-08-control-spells D-0, D-7): it ends on the hold's last period,
+                    // Cancel (CancelableArray Channel, liberty :962), a new order, the target
+                    // beyond 8 + 5 (RangeSlop 5, :957) or the death of either; a stun does not
+                    // end it (UninterruptibleArray Channel, :959). Unlocked by the research
+                    // (Requirements UseNeuralParasite, libertymulti :187).
+                    name: "Neural Parasite",
+                    target_kind: TargetEntity,
+                    energy_cost: 100.0,                 // Cost Vital Energy 100, libertymulti :184
+                    cooldown_ticks: 0,                  // Cooldown Link Abil/Leech with no time, liberty :950
+                    cast_range: 8.0,                    // Range 8 edge to edge, voidmulti :790
+                    // TargetFilters "Visible;Self,Player,Ally,Neutral,Structure,Heroic,Stasis,
+                    // Invulnerable", libertymulti :186: enemy ground and air units; the
+                    // missile's validators NotFrenzied, HasNoCargo, NotWarpingIn (liberty
+                    // EffectData:1007-1011) and NotHeroic (voidmulti EffectData:317). A unit
+                    // already controlled is refused too (V-10: 5.0.14 would hand it back).
+                    target_filter: Some((
+                        alliance: Enemy,
+                        planes: [Ground, Air],
+                        structures: Exclude,
+                        without_attributes: [Heroic],
+                        without_statuses: ["frenzy", "neural_parasite"],
+                        without_cargo: true,
+                        not_warping: true,
+                    )),
+                    channel: Some((
+                        range_slop: 5.0,                // RangeSlop, liberty :957
+                        cancelable: true,               // CancelableArray Channel, :962
+                        uninterruptible: true,          // UninterruptibleArray Channel, :959
+                        requires_target_visible: false, // no periodic visibility validator on NeuralParasitePersistent
+                    )),
+                    effect: Effect("neural_parasite"),  // Effect NeuralParasiteLaunchMissile, liberty :956
+                ),
             ],
             capabilities: (
                 overclock: None,
@@ -5014,7 +5052,7 @@
                         alliance: AnyButSelf,
                         planes: [Ground, Air],
                         structures: Exclude,
-                        without_status: Some("abduct_mark"),
+                        without_statuses: ["abduct_mark"],
                     )),
                     // YoinkStartCreatePlaceholder, swarm EffectData:1447-1471: the landing point is
                     // placed on the cast 0.1 ahead of the caster (SpawnOffset 0,0.1, :1460), within

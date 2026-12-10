@@ -1,7 +1,9 @@
 //! The combined modifiers of the statuses a unit carries (plan
 //! `2026-11-10-spellcaster-mechanics` D-3, §6): stun, movement speed, weapon range, reveal,
 //! the suppressions of detection, collision, boarding, Blink and attacks, and (plan
-//! `2026-12-08-control-spells` D-5, D-6) the combat plane, command and energy regeneration.
+//! `2026-12-08-control-spells` D-5 to D-7) the combat plane, command, energy regeneration and
+//! the suppressions of transport and morph. Control transfer (D-7) is not a modifier: it moves
+//! hashed ownership, which `crate::effects::control` settles beside this fold.
 //!
 //! # Responsibility
 //! Folds a unit's statuses into one [`StatusModifiers`] and states how each modifier changes
@@ -31,7 +33,7 @@ use sim_types::{EntityId, SimScalar, StatusSpec, TargetPlane};
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "independent modifiers of the status data (stun, reveal, five suppressions, \
+    reason = "independent modifiers of the status data (stun, reveal, seven suppressions, \
               uncommandable), each read by a different system"
 )]
 pub struct StatusModifiers {
@@ -68,6 +70,12 @@ pub struct StatusModifiers {
     /// Sum of the statuses' energy regeneration deltas, energy per tick (saturating); the
     /// regeneration it changes is clamped at zero by its reader.
     pub energy_regen_delta_per_tick: SimScalar,
+    /// The unit neither loads nor unloads as a transport (plan `2026-12-08-control-spells`
+    /// D-7).
+    pub suppress_transport: bool,
+    /// The unit starts no morph, warp-in or construction (plan `2026-12-08-control-spells`
+    /// D-7).
+    pub suppress_morph: bool,
 }
 
 impl Default for StatusModifiers {
@@ -93,6 +101,8 @@ impl StatusModifiers {
         plane: None,
         uncommandable: false,
         energy_regen_delta_per_tick: SimScalar::ZERO,
+        suppress_transport: false,
+        suppress_morph: false,
     };
 
     /// Folds the statuses `entity` carries in `effects`, reading their specs from `spells`.
@@ -137,6 +147,8 @@ impl StatusModifiers {
             energy_regen_delta_per_tick: self
                 .energy_regen_delta_per_tick
                 .saturating_add(spec.energy_regen_delta_per_tick),
+            suppress_transport: self.suppress_transport || spec.suppress_transport,
+            suppress_morph: self.suppress_morph || spec.suppress_morph,
         }
     }
 

@@ -150,6 +150,9 @@ fn note_auto_morph(
         || entity.is_morphing()
         || entity.active_mode.is_some()
         || entity.is_action_locked()
+        // A status that suppresses morphs stops the automatic one too (plan
+        // `2026-12-08-control-spells` D-7).
+        || entity.status_modifiers().suppress_morph
     {
         return;
     }

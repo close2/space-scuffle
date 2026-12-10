@@ -941,3 +941,56 @@ Decisions taken while building it, each recorded under Q0002 so it can be brough
     `Construct` order and the foundation stops (`graviton_beam_tests::a_lifted_builder_stops_raising_its_foundation`).
     G7's creep, power, resource and spawn disables have no ground mobile source in the roster (census, evidence §6). No
     bug is filed.
+
+## Amendment 4 (WP3 implementation agent, 2026-12-09; for the orchestrator to confirm): WP3 as built
+
+Decisions taken while building WP3, each recorded under Q0002 so it can be brought back:
+
+1. **Control is settled at one place.** `SimWorld::refresh_status_modifiers`, which every insertion and removal of a
+   status already calls (application, expiry, `RemoveStatus`, channel teardown), then calls `settle_control`
+   (`effects/control.rs`): a unit carrying a `transfers_control` status of another player passes to that status's
+   context owner and remembers its own in `Entity::controlled_from`; with none left, its owner returns. A unit's death
+   returns it through the reap's channel pass (Amendment 2, item 3), which ends the channel whose target died before
+   the reap removes the unit. A second transfer while controlled changes nothing (the filter refuses it, V-10).
+2. **The reset at each transfer is the owner's Stop** (`Entity::stop_for_control_transfer`: `commit_order(Stop)` plus
+   the engaged target), so a channelling unit that changes hands ends its own channel (`Ordered`) as a Stop would;
+   the tracked turret target is released. A hangar unit's target and launch channel are cleared as the hangar phase
+   clears them for a target it may no longer attack.
+3. **Upgrade re-derivation (V-5, S-5).** The census of upgrade-captured values completes WP0's list with one more: a
+   docked hangar member's life record, which a launch already clamps to the launching owner's maximum, so it needs no
+   routine. `Entity::max_hp` and `hp` are re-derived at each transfer as research moves them: by the difference of
+   `effective_max_hp` between the two owners, the life by the same amount, within the new maximum and at least the
+   smallest positive life (a transfer never kills). S-5 does not fire.
+4. **Supply (V-4).** `Entity::supply_owner()` is read by the ledger check, the reap's death group, the production
+   phase's job start and completion and job cancellation, the unit-morph cancel, the structure-morph completion, the
+   egg hatch, the lost-warp refund and the foundation's completion. A controlled unit's products and refunds go to the
+   player who paid; for every uncontrolled unit it is its owner, so nothing changes there.
+5. **Suppressions.** `StatusSpec::suppress_transport` and `suppress_morph` fold into `StatusModifiers`. A recipient
+   under them is dropped from the orders they suppress, as an uncommandable one is: transport orders as a carrier
+   (`LoadUnit`, `LoadAll`, `UnloadAll`, `UnloadAt`), and `Morph`, `WarpIn`, `Build`, `Construct`, `Produce` and
+   `Research` (the plan's "morph and production admission"); a command left with no recipient is refused with
+   **`GameCommandError::SuppressedOrder`**, which also refuses a `Load` naming such a carrier. The automatic morph of
+   an autocast skips such a unit. Boarding stays `suppress_boarding`'s.
+6. **`TargetFilter::without_statuses`** replaces `without_status` (Abduct's two uses and Graviton Beam's
+   `NoGravitonBeamInProgress` migrate unchanged). The resolved filter keeps the statuses inline
+   (`StatusList`, at most `MAX_FILTER_STATUSES` = 4, a typed load error beyond; performance rationale at the type), so
+   flattened nodes stay `Copy` and a cast or a zone resolves its filter without allocating. Zone filters are now
+   checked at load like ability filters.
+7. **Innate statuses (D-9).** `ArchetypeCapabilities::innate_statuses` names `innate_only` statuses; validation
+   refuses an innate name that is not one, an `innate_only` status with any non-default field
+   (`StatusSpec::neutral` is the comparison), and an `ApplyStatus` or `RemoveStatus` of one
+   (`CatalogError::InvalidInnateStatus`). The filter reads them through `effects::filter::has_status`.
+8. **A channel timer.** `neural_parasite_hold` pulses 30 times with no periodic effect (5.0.14's only periodic effect
+   destroys the persistent itself). The load rule "periodic is set exactly when count is at least 1" now allows a
+   channelled persistent with a count and no periodic effect; every other persistent keeps the rule.
+9. **Presentation.** `neural_parasite` raises no `StatusKind` until WP5 adds `Controlled`, as `graviton_lift` waits
+   for `Lifted` (Amendment 3, item 7).
+10. **Status and effect ids move by name order.** Ids are dense in name order (spells catalog invariant), so
+    `frenzy` shifts the ids of the statuses named after it and `neural_parasite(_hold)` those of the effects named
+    after them and every inline node. Hashed state that holds such an id moves at the schema; the behaviour does not
+    (relative order is kept). The latency probe (evidence §7) checks the goldens and pins.
+11. **Movement.** A controlled unit pushes and is pushed by its current owner's rules with no Horizon change: contact,
+    steering and frontier read `Entity::owner` per tick, and the transfer's Stop restarts the unit's movement memory.
+    D-H18 is not extended.
+12. **P-20's warping target** is covered by the filter's unit test (`effects::filter::tests`), which sets a warp on an
+    entity; a full warp-in setup in the integration test would add nothing the filter clause does not decide.

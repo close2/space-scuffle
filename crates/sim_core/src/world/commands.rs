@@ -32,6 +32,9 @@
 //! - A unit under an `uncommandable` status (plan `2026-12-08-control-spells` D-6: Graviton
 //!   Beam's target) takes no command: it is dropped like a housed unit
 //!   (`GameCommandError::Uncommandable` when none is left).
+//! - A unit under a `suppress_transport` or `suppress_morph` status (D-7: Neural Parasite's
+//!   target) is dropped from the transport, or the morph, warp-in, construction, training and
+//!   research commands it suppresses (`GameCommandError::SuppressedOrder` when none is left).
 
 use crate::economy::{GameCommandError, GameCommandOutcome};
 use crate::movement::{MovementInvariant, MovementOutcome};
@@ -124,6 +127,7 @@ impl SimWorld {
         self.entities.get(&id).is_some_and(|entity| {
             entity.is_housed()
                 || entity.status_modifiers().uncommandable
+                || Self::status_suppresses(entity, order)
                 || Self::morph_refuses(entity, order)
                 || entity.is_warping()
                 || self.morph_orders_refuse(entity, order)
@@ -132,6 +136,31 @@ impl SimWorld {
                     .get(entity.unit_type_id)
                     .is_ok_and(|arch| !arch.selectable)
         })
+    }
+
+    /// Whether a status of `entity` keeps it from `order` (plan `2026-12-08-control-spells`
+    /// D-7): `suppress_transport` from loading or unloading as a transport, `suppress_morph`
+    /// from a morph, a warp-in, a construction, training or research. Boarding is the
+    /// passenger's `suppress_boarding`, read where it boards.
+    fn status_suppresses(entity: &crate::entity::Entity, order: &UnitOrder) -> bool {
+        let modifiers = entity.status_modifiers();
+        let transport = matches!(
+            order,
+            UnitOrder::LoadUnit { .. }
+                | UnitOrder::LoadAll
+                | UnitOrder::UnloadAll
+                | UnitOrder::UnloadAt { .. }
+        );
+        let morph = matches!(
+            order,
+            UnitOrder::Morph { .. }
+                | UnitOrder::WarpIn { .. }
+                | UnitOrder::Build { .. }
+                | UnitOrder::Construct { .. }
+                | UnitOrder::Produce { .. }
+                | UnitOrder::Research { .. }
+        );
+        (transport && modifiers.suppress_transport) || (morph && modifiers.suppress_morph)
     }
 
     /// Whether `entity`'s archetype takes only morph orders
@@ -229,10 +258,16 @@ impl SimWorld {
                     .entities
                     .get(&first)
                     .is_some_and(|entity| entity.status_modifiers().uncommandable);
+                let suppressed = self
+                    .entities
+                    .get(&first)
+                    .is_some_and(|entity| Self::status_suppresses(entity, &cmd.order));
                 let error = if self.is_housed_unit(first) {
                     GameCommandError::HousedRecipient(first)
                 } else if uncommandable {
                     GameCommandError::Uncommandable(first)
+                } else if suppressed {
+                    GameCommandError::SuppressedOrder(first)
                 } else if warping {
                     GameCommandError::WarpingRecipient(first)
                 } else if morphing {

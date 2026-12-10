@@ -512,7 +512,7 @@ fn the_target_filter_admits_its_units_only() {
         AbilitySpec {
             target_filter: Some(TargetFilter {
                 alliance: FilterAlliance::Enemy,
-                without_status: Some("marked".into()),
+                without_statuses: vec!["marked".into()],
                 ..TargetFilter::default()
             }),
             ..ability(AbilityTargetKind::TargetEntity, "mark")
@@ -531,7 +531,7 @@ fn the_target_filter_admits_its_units_only() {
     assert!(w.execute_ability(caster, index, None, Some(enemy)));
     assert!(
         !w.would_accept_cast_order(caster, index, None, Some(enemy)),
-        "without_status: a marked unit is refused"
+        "without_statuses: a marked unit is refused"
     );
     assert!(!w.execute_ability(caster, index, None, Some(enemy)));
 }

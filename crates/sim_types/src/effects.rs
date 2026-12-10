@@ -78,6 +78,11 @@ pub enum StructureRule {
     Only,
 }
 
+/// The most status keys one [`TargetFilter::without_statuses`] may name. The resolved filter
+/// keeps them inline so it stays `Copy` and is resolved without allocating; 5.0.14's most
+/// demanding single validator chain (Neural Parasite's) names two.
+pub const MAX_FILTER_STATUSES: usize = 4;
+
 fn both_planes() -> Vec<TargetPlane> {
     vec![TargetPlane::Ground, TargetPlane::Air]
 }
@@ -98,10 +103,11 @@ pub struct TargetFilter {
     /// Whether structures are admitted, excluded or required.
     #[serde(default)]
     pub structures: StructureRule,
-    /// A status key (`statuses.ron`) the unit must not carry (the game's `NoYoink`-style
-    /// validators).
+    /// Status keys (`statuses.ron`) none of which the unit may carry, active or innate (the
+    /// game's `NoYoink`- and `NotFrenzied`-style validators; plan `2026-12-08-control-spells`
+    /// D-2, D-9); empty admits every unit. At most [`MAX_FILTER_STATUSES`], checked at load.
     #[serde(default)]
-    pub without_status: Option<String>,
+    pub without_statuses: Vec<String>,
     /// Attributes none of which the unit may have (the game's `-;Massive`-style filter
     /// exclusions); empty admits every unit.
     #[serde(default)]
@@ -128,7 +134,7 @@ impl Default for TargetFilter {
             alliance: FilterAlliance::Any,
             planes: both_planes(),
             structures: StructureRule::Include,
-            without_status: None,
+            without_statuses: Vec::new(),
             without_attributes: Vec::new(),
             spawns_larva: false,
             without_cargo: false,
@@ -540,9 +546,64 @@ pub struct StatusSpec {
     /// neither folded nor hashed; plan `2026-12-08-control-spells` D-6, D-11).
     #[serde(default)]
     pub lift: Option<LiftSpec>,
+    /// The bearer passes to the player of the context that applied the status while it lasts,
+    /// and returns to its owner when it goes (5.0.14 `Player Caster`, Neural Parasite; plan
+    /// `2026-12-08-control-spells` D-7). Validation requires such a status to be `channelled`.
+    #[serde(default)]
+    pub transfers_control: bool,
+    /// The bearer neither loads nor unloads as a transport (5.0.14 disables `CAbilTransport`
+    /// under Neural Parasite; plan `2026-12-08-control-spells` D-7).
+    #[serde(default)]
+    pub suppress_transport: bool,
+    /// The bearer starts no morph, warp-in or construction (plan `2026-12-08-control-spells`
+    /// D-7; 5.0.14 disables only `CAbilSpecialize`, so the rest is bug B-326).
+    #[serde(default)]
+    pub suppress_morph: bool,
+    /// The status is never applied: an archetype carries it always through
+    /// `ArchetypeCapabilities::innate_statuses` (5.0.14 `BehaviorArray` buffs such as the
+    /// Ultralisk's `Frenzy`; plan `2026-12-08-control-spells` D-9). Validation refuses a
+    /// modifier, pulse or presentation on it and any effect that applies it.
+    #[serde(default)]
+    pub innate_only: bool,
     /// Presentation flags the status raises.
     #[serde(default)]
     pub presentation: Vec<StatusKind>,
+}
+
+impl StatusSpec {
+    /// A status named `name` lasting `duration_ticks` that changes nothing: every other field
+    /// as `statuses.ron` reads it when omitted.
+    #[must_use]
+    pub fn neutral(name: String, duration_ticks: SimScalar) -> Self {
+        Self {
+            name,
+            duration_ticks,
+            period_ticks: None,
+            initial_effect: None,
+            periodic_effect: None,
+            move_speed_factor: one(),
+            ranged_weapon_range_delta: SimScalar::ZERO,
+            weapon_range_delta: SimScalar::ZERO,
+            range_floor: default_range_floor(),
+            stun: false,
+            reveal: false,
+            suppress_detection: false,
+            suppress_collision: false,
+            suppress_boarding: false,
+            suppress_blink: false,
+            suppress_attack: false,
+            channelled: false,
+            plane: None,
+            uncommandable: false,
+            energy_regen_delta_per_tick: SimScalar::ZERO,
+            lift: None,
+            transfers_control: false,
+            suppress_transport: false,
+            suppress_morph: false,
+            innate_only: false,
+            presentation: Vec::new(),
+        }
+    }
 }
 
 /// How a status draws its bearer raised off the ground (5.0.14 `CBehaviorBuff` `Height` and
@@ -648,6 +709,24 @@ mod tests {
         .expect("invariant: the child is a set");
         assert_eq!(set.children.len(), 3);
         assert_eq!(set.children[1], EffectNodeDef::Use("other".to_owned()));
+    }
+
+    /// Plan `2026-12-08-control-spells` D-9: `StatusSpec::neutral` is exactly a status whose
+    /// omitted fields take their defaults, so a mark-only check compares against it.
+    #[test]
+    fn the_neutral_status_equals_omitted_fields() {
+        let parsed: StatusSpec =
+            ron::from_str(r#"(name: "s", duration_ticks: 2.0)"#).expect("invariant: valid");
+        assert_eq!(
+            parsed,
+            StatusSpec::neutral("s".to_owned(), SimScalar::from_i32(2))
+        );
+        let filter: TargetFilter =
+            ron::from_str(r#"(without_statuses: ["a", "b"])"#).expect("invariant: valid");
+        assert_eq!(
+            filter.without_statuses,
+            vec!["a".to_owned(), "b".to_owned()]
+        );
     }
 
     #[test]

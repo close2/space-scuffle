@@ -197,3 +197,48 @@ unhashed; applied, run, reverted) on the WP2 commit, release: `golden_replay_tes
 `probe-fixtures.log`). So WP2's routing (D-5, D-H18) and the Phoenix analogue's data change no golden or pinned
 state: S-1 and S-H121 do not fire on these worlds. Matrix, harness and bench wait for `RUN.sh` (STATE.md step 3).
 In the workspace run, the only failures are the six schema-85 pins WP1 already listed (§4).
+
+## 7. WP3: control transfer and Neural Parasite (as built)
+
+Built on `spells-build` after WP2 (`8579743a`); decisions in plan Amendment 4. Schema stays 85:
+`Entity::controlled_from` is hashed under it (an option tag, then the player, after `Entity::channel`). Goldens and pins
+stay un-re-recorded (STATE.md step 2).
+
+**Census of upgrade-captured values (D-7, completing §2).** `Entity::max_hp` and `hp` (re-derived at each transfer,
+plan Amendment 4 item 3); a docked hangar member's life record (`DockedMember::hp`, clamped to the launching owner's
+maximum at launch, `hangar/launch.rs`, so no routine is needed). Everything else reads the current owner live. S-5
+does not fire.
+
+**Supply readers switched to `Entity::supply_owner`** (S-4 does not fire; the ledger is checked after every tick of
+every WP3 test): `production/mod.rs` `validate_supply_ledger`; `production/lifecycle.rs` job start, completion and
+cancellation; `transport/lifecycle.rs` the death group; `production/morph.rs` the unit-morph cancel and the
+structure-morph completion; `production/larva.rs` the hatch; `production/warp.rs` the lost-warp refund;
+`production/construction.rs` the foundation's completion.
+
+**Properties.**
+
+| Property | Test (`neural_parasite_tests::…`) | Result |
+|---|---|---|
+| P-20 | `p20_cost_range_research_and_targets` (locked before the research; 99.9 energy refused, 100 paid; 8 edge to edge, 8.01 refused; caster, own, structure, frenzied Ultralisk analogue, transport with cargo, heroic (scratch attribute), controlled unit refused; empty transport, air unit, Thor analogue allowed) and `effects::filter::tests::innate_statuses_and_warping_units_are_refused` (warping) | green |
+| P-21 | `p21_the_tentacle_control_supply_and_vision` (0.672 per tick; control from the impact tick for exactly 268 ticks; both ledgers unchanged; `Finished`; no orders after) and `p21_the_controller_sees_with_the_unit` | green |
+| P-22 | `p22_what_a_controlled_unit_does` (the owner's move refused `ForeignRecipient`; the controller moves it, attacks with it, casts its Fungal Growth from its energy; boarding never happens; `LoadUnit`, `Load` into it and `UnloadAll` refused `SuppressedOrder`; a morph and a build refused `SuppressedOrder`) | green |
+| P-23 | `p23_the_channel_breaks_and_control_returns` (`OutOfReach` on the first tick ending beyond 13 edge to edge; `CasterDied`; `Cancelled`; control back on the break tick, no orders) | green |
+| P-24 | `p24_hangar_members_follow_their_hangar` (launched members change owner with the Carrier analogue and back, docked ones stay docked; no hangar diagnostic on any tick) | green |
+| P-25 | `p25_a_controlled_unit_that_dies_refunds_its_owner` (killed by its owner's units; the original owner's supply falls by its cost, the controller's is unchanged) | green |
+| P-26 | `p26_a_target_dying_in_flight_ends_the_channel` (`TargetLost`; tentacle removed; no hold created) | green |
+| P-7 | `checksum::encoding::tests::an_entity_hashes_whom_it_returns_to` | green |
+| Catalog | `catalog_reference_values_tests::neural_parasite_values_follow_starcraft` | green |
+| Load rules | `catalog::spells::tests::{control_and_innate_statuses_follow_their_load_rules, filters_and_innate_lists_are_checked_at_load}` | green |
+| Life re-derivation | `effects::control::tests::{life_follows_the_new_owners_bonus, losing_a_bonus_never_kills}` | green |
+
+**Worlds WP3 can move (predicted).** No shipped world casts Neural Parasite (it is locked behind a research no
+scenario, matrix battle, clash or AI performs, and the matrix scripts casts by name), so no unit changes hands
+anywhere measured, `supply_owner` equals `owner` everywhere, and the routed readers compute what they computed before.
+The Infestor analogue gains slot 1 (cooldown 0, so `ability_cooldowns` stays `[0; 4]`); the Ultralisk analogue's
+innate `frenzy` is read only by Neural Parasite's filter. Hashed state moves only by (a) `controlled_from`'s option tag
+on every entity (schema 85, re-recorded with the rest) and (b) the shifted status and effect ids (plan Amendment 4
+item 10) wherever an active status, persistent, missile or displacement holds one; the behaviour is unchanged.
+Predicted: matrix and harness byte-identical (they carry no checksum); the bench's Fungal Growth row (19 Infestor
+analogues) and Salvo row within noise; goldens and pins equal main's in the schema-83 probe unless a checkpoint holds a
+shifted id, which the probe below decides. `RUN.sh` needs no extension: the worlds WP3 could touch (the Infestor
+analogue's matrix battles 38a and 38b, every harness family, the bench's Fungal Growth row) are already in it.

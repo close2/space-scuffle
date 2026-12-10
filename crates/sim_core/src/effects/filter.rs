@@ -5,12 +5,16 @@
 //! default `Dead` and `Hidden` exclusions. Two kinds of unit are hidden: cargo in a transport,
 //! and a gatherer inside a structure that hides its harvesters (plan
 //! `2026-11-24-hidden-harvesters` D-4; `Entity::is_hidden`). Filters additionally
-//! exclude invulnerable units and narrow by owner, plane, structure, attribute and status.
+//! exclude invulnerable units and narrow by owner, plane, structure, attribute and status; a
+//! status an archetype carries innately counts as carried (plan `2026-12-08-control-spells`
+//! D-9).
 
 use super::state::EffectWorld;
 use crate::catalog::{ResolvedFilter, UnitCatalog};
 use crate::entity::Entity;
-use sim_types::{EffectContext, EntityId, FilterAlliance, MoverType, ShapeKind, StructureRule};
+use sim_types::{
+    EffectContext, EntityId, FilterAlliance, MoverType, ShapeKind, StatusId, StructureRule,
+};
 use std::collections::BTreeMap;
 
 /// The unit `id` if a unit-targeted node may act on it now.
@@ -105,6 +109,93 @@ pub(crate) fn passes_filter(
         && !warping
         && !cargo
         && filter
-            .without_status
-            .is_none_or(|status| !effects.has_status(entity.id, status))
+            .without_statuses
+            .as_slice()
+            .iter()
+            .all(|&status| !has_status(entity, status, catalog, effects))
+}
+
+/// Whether `entity` carries `status`, as an active instance or innate to its archetype
+/// (`ArchetypeCapabilities::innate_statuses`; plan `2026-12-08-control-spells` D-9).
+pub(crate) fn has_status(
+    entity: &Entity,
+    status: StatusId,
+    catalog: &UnitCatalog,
+    effects: &EffectWorld,
+) -> bool {
+    effects.has_status(entity.id, status)
+        || catalog.get(entity.unit_type_id).is_ok_and(|arch| {
+            arch.capabilities
+                .innate_statuses
+                .iter()
+                .any(|name| catalog.spells().status_id(name) == Some(status))
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::production::WarpProgress;
+    use sim_types::{AbilitySource, EffectTarget, PlayerId, SimScalar, SimVec2, TargetFilter};
+
+    /// Plan `2026-12-08-control-spells` D-2, D-9: Neural Parasite's filter refuses a unit whose
+    /// archetype carries `frenzy` innately and a unit warping in, and admits the same unit
+    /// otherwise; an innate status counts as carried for `has_status`.
+    #[test]
+    fn innate_statuses_and_warping_units_are_refused() -> Result<(), &'static str> {
+        let catalogs = crate::test_support::shipped_catalogs();
+        let units = &catalogs.units;
+        let spells = units.spells();
+        let frenzy = spells.status_id("frenzy").ok_or("the frenzy status")?;
+        let filter = spells
+            .resolve_filter(&TargetFilter {
+                without_statuses: vec!["frenzy".into(), "neural_parasite".into()],
+                not_warping: true,
+                ..TargetFilter::default()
+            })
+            .ok_or("a resolvable filter")?;
+        let frenzied = units
+            .archetypes()
+            .find(|arch| !arch.capabilities.innate_statuses.is_empty())
+            .ok_or("an innate archetype")?;
+        let plain = units
+            .archetypes()
+            .find(|arch| {
+                arch.capabilities.innate_statuses.is_empty()
+                    && !matches!(arch.shape, ShapeKind::BuildingDome { .. })
+            })
+            .ok_or("a plain archetype")?;
+        let effects = EffectWorld::default();
+        let mut entities = BTreeMap::new();
+        let ultralisk = Entity::from_archetype(EntityId(1), PlayerId(1), SimVec2::ZERO, frenzied);
+        let mut warping = Entity::from_archetype(EntityId(2), PlayerId(1), SimVec2::ZERO, plain);
+        let context = EffectContext {
+            owner: PlayerId(0),
+            caster: None,
+            ability: AbilitySource {
+                unit_type: plain.unit_type_id,
+                ability: 0,
+            },
+            origin: SimVec2::ZERO,
+            source_point: SimVec2::ZERO,
+            target: EffectTarget::Unit(EntityId(2)),
+        };
+        entities.insert(ultralisk.id, ultralisk.clone());
+        let pass = |entity: &Entity, entities: &BTreeMap<EntityId, Entity>| {
+            passes_filter(filter, &context, entity, (units, &effects, entities))
+        };
+        assert!(has_status(&ultralisk, frenzy, units, &effects));
+        assert!(!pass(&ultralisk, &entities), "frenzied");
+        assert!(pass(&warping, &entities), "the plain unit passes");
+        warping.warp = Some(WarpProgress {
+            gate: EntityId(3),
+            gate_type: plain.unit_type_id,
+            progress: SimScalar::ONE,
+            total: SimScalar::from_i32(2),
+            paid_minerals: 0,
+            paid_gas: 0,
+        });
+        assert!(!pass(&warping, &entities), "warping in");
+        Ok(())
+    }
 }

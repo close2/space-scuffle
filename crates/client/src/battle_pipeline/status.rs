@@ -443,6 +443,7 @@ pub fn write_game_reason(output: &mut String, error: &GameCommandError) {
             "a selected unit takes no order but its morphs"
         }
         GameCommandError::Uncommandable(_) => "a selected unit cannot be commanded now",
+        GameCommandError::SuppressedOrder(_) => "a unit cannot do that while it is controlled",
         GameCommandError::Production(error) => {
             write_production_reason(output, error);
             return;

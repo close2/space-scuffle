@@ -4214,8 +4214,8 @@ fn abduct_values_follow_starcraft() -> TestResult {
     );
     assert_eq!(filter.structures, StructureRule::Exclude);
     assert_eq!(
-        filter.without_status.as_deref(),
-        Some("abduct_mark"),
+        filter.without_statuses,
+        vec!["abduct_mark".to_owned()],
         "NoYoink counts YoinkMarker, swarm ValidatorData:812-815"
     );
     let origin = ability.origin.ok_or("origin placement")?;
@@ -4244,8 +4244,8 @@ fn abduct_values_follow_starcraft() -> TestResult {
         spells
             .node(root)
             .and_then(|node| node.require)
-            .and_then(|filter| filter.without_status),
-        Some(mark_status),
+            .map(|filter| filter.without_statuses.as_slice().to_vec()),
+        Some(vec![mark_status]),
         "NoYoink on YoinkStartCreatePlaceholder, swarm EffectData:1468"
     );
     let start = |index| spells.set_child(first, index).ok_or("a child");
@@ -4507,6 +4507,157 @@ fn graviton_beam_values_follow_starcraft() -> TestResult {
         vec!["graviton_beam".to_owned()],
         "DisableValidatorArray NotGravitonBeamd, voidmulti BehaviorData:580"
     );
+    Ok(())
+}
+
+/// Neural Parasite as authored (plan `2026-12-08-control-spells` D-7, D-9, WP3): the Infestor
+/// analogue's channelled ability, its tentacle and hold, the control status, its unlock and the
+/// Ultralisk analogue's innate `frenzy`, each value cited from `SC2GameData` 5.0.14.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn neural_parasite_values_follow_starcraft() -> TestResult {
+    use sim_core::catalog::EffectNode;
+    use sim_types::{
+        AbilityEffectSpec, AbilityTargetKind, Attribute, EffectAnchor, FilterAlliance, MissileView,
+        StructureRule, TargetPlane,
+    };
+
+    let catalogs = sim_fixtures::shipped_catalogs();
+    let caster = catalogs
+        .units
+        .archetypes()
+        .find(|archetype| analogue(archetype) == "Infestor")
+        .ok_or("the Infestor analogue")?;
+    assert_eq!(
+        caster
+            .abilities
+            .first()
+            .map(|ability| ability.name.as_str()),
+        Some("Fungal Growth"),
+        "Fungal Growth keeps slot 0"
+    );
+    let ability = caster
+        .abilities
+        .iter()
+        .find(|ability| ability.name == "Neural Parasite")
+        .ok_or("Neural Parasite")?;
+    assert_eq!(ability.target_kind, AbilityTargetKind::TargetEntity);
+    assert_close(ability.energy_cost, 100.0, "libertymulti AbilData:184");
+    assert_eq!(ability.cooldown_ticks, 0, "liberty AbilData:950");
+    assert_close(ability.cast_range, 8.0, "voidmulti AbilData:790");
+    let filter = ability.target_filter.as_ref().ok_or("a target filter")?;
+    assert_eq!(
+        filter.alliance,
+        FilterAlliance::Enemy,
+        "libertymulti AbilData:186"
+    );
+    assert_eq!(
+        filter.planes,
+        vec![TargetPlane::Ground, TargetPlane::Air],
+        "libertymulti AbilData:186"
+    );
+    assert_eq!(filter.structures, StructureRule::Exclude);
+    assert_eq!(
+        filter.without_attributes,
+        vec![Attribute::Heroic],
+        "NotHeroic, voidmulti EffectData:317"
+    );
+    assert_eq!(
+        filter.without_statuses,
+        vec!["frenzy".to_owned(), "neural_parasite".to_owned()],
+        "NotFrenzied, liberty EffectData:1009; V-10"
+    );
+    assert!(
+        filter.without_cargo && filter.not_warping,
+        "HasNoCargo, NotWarpingIn, liberty EffectData:1008-1010"
+    );
+    let channel = ability.channel.ok_or("a channel")?;
+    assert_close(channel.range_slop, 5.0, "RangeSlop, liberty AbilData:957");
+    assert!(
+        channel.cancelable,
+        "CancelableArray Channel, liberty AbilData:962"
+    );
+    assert!(
+        channel.uninterruptible,
+        "UninterruptibleArray Channel, liberty AbilData:959"
+    );
+    assert!(!channel.requires_target_visible);
+    assert!(
+        catalogs
+            .upgrades
+            .unlocks_ability(&caster.slug, "Neural Parasite"),
+        "Requirements UseNeuralParasite, libertymulti AbilData:187"
+    );
+    let AbilityEffectSpec::Effect(root) = &ability.effect else {
+        return Err("Neural Parasite runs an effect tree".into());
+    };
+
+    let spells = catalogs.units.spells();
+    let node = |id| spells.node(id).map(|node| node.kind).ok_or("a node");
+    let root = spells.effect_id(root).ok_or("the root")?;
+    let EffectNode::LaunchMissile {
+        to: EffectAnchor::TargetUnit,
+        speed,
+        view: MissileView::Tether,
+        impact,
+        channelled: true,
+        ..
+    } = node(root)?
+    else {
+        return Err("a channelled tentacle, liberty EffectData:1002-1017".into());
+    };
+    assert_close(speed, 0.672, "MaxSpeed 12, liberty MoverData:115");
+    let EffectNode::Persistent {
+        anchor: EffectAnchor::TargetUnit,
+        initial: Some(initial),
+        periodic: None,
+        period_ticks,
+        count: 30,
+        channelled: true,
+    } = node(impact)?
+    else {
+        return Err("a channelled hold of 30 periods, libertymulti EffectData:158".into());
+    };
+    assert_close(
+        period_ticks,
+        8.928_571,
+        "0.5 Normal s, liberty EffectData:982",
+    );
+    let parasite = spells.status_id("neural_parasite").ok_or("the status")?;
+    assert!(matches!(
+        node(initial)?,
+        EffectNode::ApplyStatus { status, .. } if status == parasite
+    ));
+    let spec = &spells.status(parasite).ok_or("the status")?.spec;
+    assert_close(
+        spec.duration_ticks,
+        267.857_15,
+        "Duration 15, libertymulti BehaviorData:97",
+    );
+    assert!(
+        spec.channelled && spec.transfers_control,
+        "BuffFlags Channeled, Player Caster, liberty BehaviorData:561, :572"
+    );
+    assert!(
+        spec.suppress_boarding && spec.suppress_transport && spec.suppress_morph,
+        "SuppressPassenger, CAbilTransport, CAbilSpecialize, liberty BehaviorData:564-566"
+    );
+
+    let ultralisk = catalogs
+        .units
+        .archetypes()
+        .find(|archetype| analogue(archetype) == "Ultralisk")
+        .ok_or("the Ultralisk analogue")?;
+    assert_eq!(
+        ultralisk.capabilities.innate_statuses,
+        vec!["frenzy".to_owned()],
+        "BehaviorArray Frenzy, void UnitData:1469"
+    );
+    let frenzy = spells
+        .status_id("frenzy")
+        .and_then(|id| spells.status(id))
+        .ok_or("the frenzy status")?;
+    assert!(frenzy.spec.innate_only, "liberty BehaviorData:1412-1417");
     Ok(())
 }
 
@@ -6235,9 +6386,10 @@ fn shipped_spell_visibility_follows_starcraft() -> TestResult {
         assert_eq!(visibility, expected, "{label}");
     }
     assert_eq!(
-        nodes, 7,
+        nodes, 8,
         "the storm's two damages, Abduct's tongue, Fungal's missile and two damages, \
-         Graviton Beam's dummy pulse"
+         Graviton Beam's dummy pulse, Neural Parasite's tentacle (no Visibility, liberty \
+         EffectData:1002-1017)"
     );
     Ok(())
 }
@@ -6855,7 +7007,7 @@ fn stopping_options_follow_starcraft() {
 /// ability, `stops_without_deceleration`, `casts_while_moving`, source. The last writer of each
 /// flag along the layer chain `core → liberty → libertymulti → swarm → swarmmulti → void →
 /// voidmulti → balancemulti`.
-const SC2_CAST_STOPPING: [(&str, &str, bool, bool, &str); 7] = [
+const SC2_CAST_STOPPING: [(&str, &str, bool, bool, &str); 8] = [
     (
         "Phoenix",
         "Graviton Beam",
@@ -6890,6 +7042,13 @@ const SC2_CAST_STOPPING: [(&str, &str, bool, bool, &str); 7] = [
         false,
         false,
         "FungalGrowth: neither flag in the chain",
+    ),
+    (
+        "Infestor",
+        "Neural Parasite",
+        false,
+        false,
+        "NeuralParasite: neither flag in the chain, liberty AbilData:946-963",
     ),
     (
         "Queen",

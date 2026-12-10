@@ -463,6 +463,8 @@ fields!(Entity {
     // Plan `2026-12-08-control-spells` §6 (schema 85): the spell channel the unit holds, an
     // option tag then its fields.
     channel,
+    // Its D-7 (schema 85): the owner a controlled unit returns to, an option tag then the player.
+    controlled_from,
     ability_cooldowns,
     is_cloaked,
     max_hp,
@@ -1979,6 +1981,24 @@ mod tests {
         for (tag, reason) in (0_u8..).zip(reasons) {
             assert_eq!(digest(&reason), digest(&tag), "{reason:?}");
         }
+        Ok(())
+    }
+
+    /// Plan `2026-12-08-control-spells` P-7 (WP3): the owner a controlled unit returns to moves
+    /// its digest, by presence and by player.
+    #[test]
+    fn an_entity_hashes_whom_it_returns_to() -> Result<(), Box<dyn std::error::Error>> {
+        use sim_types::{EntityId, PlayerId, SimVec2};
+        let catalogs = crate::test_support::shipped_catalogs();
+        let arch = catalogs.units.archetypes().next().ok_or("a row")?;
+        let own = crate::Entity::from_archetype(EntityId(1), PlayerId(0), SimVec2::ZERO, arch);
+        let from = |player| {
+            let mut entity = own.clone();
+            entity.controlled_from = Some(player);
+            digest(&entity)
+        };
+        assert_ne!(digest(&own), from(PlayerId(0)), "presence");
+        assert_ne!(from(PlayerId(0)), from(PlayerId(1)), "player");
         Ok(())
     }
 
