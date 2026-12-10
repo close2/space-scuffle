@@ -128,7 +128,7 @@ Broodling's timed life makes loading it of no practical use either way.
 
 ## 5. WP2 and WP3: the spec, the Bunker row and garrison fire (D-1, D-3 to D-5, D-7, D-9, D-10; Amendments 1, 2)
 
-Built on `bunker-build` after merging `origin/main` (`3d0121e5`, trial K′ included).
+Built on `bunker-build` after merging `origin/main` (`351f8af7`, trial K′ included; merge `435b8a00`).
 
 - **WP2, the spec.** `sim_types::GarrisonSpec`; `TransportSpec` gains `passenger_factions`, `passenger_attributes`
   and `garrison`; `accepts` is replaced by `admits(kind, faction, attributes)`, which the simulation reads through
@@ -253,5 +253,41 @@ Built on `bunker-build` (`cde0e0c4` simulation, `19c6193f` client) on top of WP3
   `presented_attacker` the attacker, `firing_radius` the own radius, no redirecting carrier in any shipped
   world); the ability arena's shifted ids are none that state stores. Matrix, harness families, goldens and
   pinned checksums byte-identical; callgrind within noise on every throughput row (one extra branch per
-  hidden unit and one length test per ranked candidate). `RUN3.sh` measures base `3d0121e5` against any final
-  commit, so one run on the WP6 head covers WP2–WP5.
+  hidden unit and one length test per ranked candidate). `RUN3.sh` measures base `351f8af7` (the `origin/main`
+  the branch merged) against any final commit, so one run on the WP6 head covers WP2–WP5.
+- **Measured (S-B1 does not fire).** `~/scratch/bunker-build/RUN3.sh 7c63a5df` (WP6 head) against base `351f8af7`,
+  2026-12-10 12:07–12:59 UTC, both trees exported with `git archive` and built in release:
+  - **Matrix** (`matchup_trace --all-battles`, seeds of record, 244 rows): `matrix.csv` and `matrix.md`
+    byte-identical (`run3/compare.txt`).
+  - **Harness** (`movement_harness`, 14 families gap, arc, cross, corridor, corner, mirror, hold-line,
+    enemy-press, deep-queue, wedge, hallway, stutter, surround-moving, lanes; seeds 1 to 1,000 each): all 14 CSVs
+    byte-identical.
+  - **Goldens and pinned checksums:** byte-identical on the head (`golden_replay_tests`, both
+    golden scripts, in release on the WP6 head, `~/scratch/bunker-build/wp6-golden-release.log`, 4 of 4 pass); schema 84.
+  - **Callgrind** (instructions per measured tick, ticks 100 minus ticks 0, every row of
+    `throughput_scenarios.ron`, `cg3/report.txt`):
+
+    | Row | Scenario | Base (M/tick) | Head (M/tick) | Change |
+    |---|---|---:|---:|---:|
+    | 00 | 64 cells, 0 units | 2.116 | 2.116 | +0.007 % |
+    | 01 | 64 cells, 100 units | 7.819 | 7.821 | +0.024 % |
+    | 02 | 64 cells, 400 units | 36.648 | 36.659 | +0.030 % |
+    | 03 | 128 cells, 400 units | 37.877 | 37.884 | +0.019 % |
+    | 04 | 256 cells, 0 units | 33.576 | 33.576 | +0.000 % |
+    | 05 | 64 cells, 400 units, `showcase_canyon` | 71.516 | 71.523 | +0.009 % |
+    | 06 | 64 cells, 400 units, spells | 83.642 | 83.753 | +0.133 % |
+    | 07 | 64 cells, 200 units, 12 hangars | 32.436 | 32.482 | +0.141 % |
+    | 08 | 64 cells, 200 units, 12 spawners | 30.570 | 30.617 | +0.153 % |
+    | 09 | 64 cells, 100 units, 12 razed structures | 28.827 | 28.838 | +0.039 % |
+    | 10 | 64 cells, 80 units, squads | 28.141 | 28.173 | +0.115 % |
+    | 11 | 64 cells, 400 units, 6 creep sources | 113.241 | 113.329 | +0.078 % |
+    | 12 | 64 cells, 100 units, power | 37.119 | 37.128 | +0.023 % |
+    | 13 | 64 cells, 0 units, larva | 4.756 | 4.757 | +0.029 % |
+
+    Largest rise **+0.153 %** (row 08). Every row rises a little and none falls, as the prediction's fixed
+    per-unit cost (the hidden-unit branch and the per-candidate length test) implies; the rows with warm-up
+    fights and more acquisition (06, 07, 08, 10) rise most. The plan sets no throughput bar; the rise is under
+    the 1 % bar the liberator plan used for the same measurement (its WP3 +0.189 %), and real-time throughput
+    (charter §3.1) is the gate's throughput job.
+  - The report's header line names base `3d0121e5`, a label left over from the script's first version; the run's
+    log (`run3/run.log`, first line) and `RUN3.sh` used `351f8af7`.
