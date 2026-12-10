@@ -1271,6 +1271,47 @@ fn the_host_lock_tool_uses_the_harness_lock_file() -> Result<(), Box<dyn std::er
     Ok(())
 }
 
+/// G-GS4 (plan `2026-12-09-grey-backdrop-ml-matting` Amendment 4): `glass_shadow.wgsl` composes
+/// and validates single-sampled and multisampled, blended, and its uniform has the size of
+/// `GlassShadowUniformGpu`, which it reads whole: the frame, the light and the profile.
+#[test]
+fn the_glass_shadow_shader_validates_and_matches_its_uniform() {
+    use bevy::render::render_resource::ShaderType;
+    use client::glass_shadow::GlassShadowUniformGpu;
+    let source = shader_ir::shipped_source("glass_shadow.wgsl");
+    for variant in shader_ir::SHADER_VARIANTS {
+        let shader = shader_ir::compose_and_validate("glass_shadow.wgsl", &source, variant)
+            .unwrap_or_else(|error| panic!("{error}"));
+        let (name, span) = shader.uniform_struct_at(2, 0);
+        assert_eq!(name, "GlassShadowUniform", "[{}]", variant.name);
+        assert_eq!(
+            span,
+            size_of::<GlassShadowUniformGpu>(),
+            "[{}]",
+            variant.name
+        );
+        assert_eq!(
+            u64::try_from(span).expect("a small struct"),
+            GlassShadowUniformGpu::min_size().get(),
+            "[{}]",
+            variant.name
+        );
+        let fragment = shader.entry_point(naga::ShaderStage::Fragment, "fragment");
+        for member in ["frame", "light", "profile"] {
+            assert!(
+                shader.reads_global_member(fragment, member),
+                "[{}] the fragment reads {member}",
+                variant.name
+            );
+        }
+        assert!(
+            shader_ir::discards(fragment),
+            "[{}] it discards outside the shadow",
+            variant.name
+        );
+    }
+}
+
 /// Every effect shader (plan `2026-11-09-effect-visualization` WP4) composes with its shared
 /// import and validates strictly, single-sampled and multisampled; the shared import declares
 /// every function the plan names.

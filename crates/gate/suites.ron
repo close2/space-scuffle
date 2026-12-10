@@ -151,6 +151,12 @@ SuiteCatalog(
             "crates/asset_baker/src/{plates.rs,plates/**,ffmpeg_importer.rs,manifest.rs}",
             "crates/asset_baker/tests/fixtures/plates/**",
         ]),
+        // The glass shadow every bubble casts (plan 2026-12-09-grey-backdrop-ml-matting Amendment 4,
+        // G-GS1 and G-GS2): one Visual Lab child and four shots of one decal.
+        "client/glass_shadow_gpu_tests": (class: Gpu, test_threads: Some(1), triggers: [
+            "crates/client/src/{glass_shadow.rs,bubble_optics.rs,bubble_shader.rs,indicators.rs}",
+            "assets/{shaders/glass_shadow.wgsl,catalog/bubble_optics.ron}",
+        ]),
         // The attack snapshot on real shaders (plan 2026-11-24-attacker-snapshot WP3): two children,
         // three shots and a sandbox watch. Each child is a whole skirmish client; on lavapipe (CI)
         // the two ran at once and left 2.4 GB of the 16 GB runner (run 46074381310): one thread.

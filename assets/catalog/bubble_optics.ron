@@ -11,4 +11,14 @@
     shell_alpha: 0.94,
     facing_strength: 0.55,
     attack_strength: 0.7,
+    // The glass shadow every bubble casts (plan 2026-12-09-grey-backdrop-ml-matting Amendment 4):
+    // the soap-film glass's profile of 9bbf6775 (proto.frag.glsl shadeGround, NATURAL), as data.
+    glass_shadow: (
+        glass_darkening: 0.35,
+        caustic_gain: 0.22,
+        ring_radius: 0.6,
+        ring_width: 0.15,
+        decal_scale: 1.2,
+        min_light_up: 0.15,
+    ),
 )

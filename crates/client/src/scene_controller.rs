@@ -51,7 +51,6 @@ use sim_types::snapshot::BubbleRenderInstance;
 
 pub use crate::render_pool::RenderEntityMap;
 use crate::render_pool::{Arrival, ParkedBattleBubble, RenderPoolBound};
-use bevy::render::batching::NoAutomaticBatching;
 
 /// Marker component for close-up hero showcase preview bubbles in the Visual Lab.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -1087,11 +1086,7 @@ fn restyle_material(
 fn park(commands: &mut Commands<'_, '_>, entity: Entity) {
     commands
         .entity(entity)
-        .remove::<(
-            LiveBattleBubble,
-            crate::effects::stance::StanceTrack,
-            NoAutomaticBatching,
-        )>()
+        .remove::<(LiveBattleBubble, crate::effects::stance::StanceTrack)>()
         .insert((ParkedBattleBubble, Visibility::Hidden));
 }
 
