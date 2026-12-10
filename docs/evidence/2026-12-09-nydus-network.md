@@ -170,3 +170,18 @@ S-N10 is pinned now rather than at WP3: `construction_lifecycle_tests.rs`
 `the_default_vital_start_is_todays_tenth_on_every_shipped_row` checks, for every shipped row's life and shields,
 that `VitalStartFactor::DEFAULT.of(max)` equals today's `max / SimScalar::from_i32(10)` bit for bit and that the full
 factor gives `max`.
+
+### 2.4 Runs
+
+- **Targeted tests, passed on the WP1 head (debug):** `sim_core` lib (729), `catalog_reference_values_tests` (73),
+  `runtime_catalog_tests` (74), `creep_rules_tests`, `creep_tumor_tests`, `coven_catalog_tests`,
+  `faction_derivation_tests`, `faction_catalog_tests`, `coven_cross_faction_tests`, `collision_class_tests`,
+  `structure_radius_tests`, `transport_ownership_tests`, `transport_pickup_tests`, `attack_move_simulation_tests`,
+  `damage_and_shields_tests`, `construction_lifecycle_tests`; `workspace_checks` (C7 gains the two authored
+  decimals of `foundation.rs` and two in `catalog.rs`); `client_diagnostics` `showcase_storyboard_tests`;
+  `asset_baker`; `cargo clippy --workspace --all-targets -D warnings`; `cargo fmt --check`.
+- **Worlds (pending, queued for the gate lock):** `~/scratch/nydus-build/RUN.sh <head>` runs the release matrix at
+  the seeds of record and the 14 harness families (seeds 1–1,000) on the merged base `f3f951de` and on the WP1 head
+  and compares every output (`run1/compare.txt`; predicted all identical, S-N1), then `cargo gate quick`. The
+  golden checkpoints and pins at schema 85 are covered by the gate. The WP0 base records (`~/scratch/nydus/base/`)
+  predate the spells and Coven merges, so the comparison is against the merged base, not them.

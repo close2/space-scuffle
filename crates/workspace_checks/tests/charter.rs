@@ -86,7 +86,7 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog.rs",
-        count: 118,
+        count: 120,
         reason: "authoring: catalog RON fields are decimal and converted to fixed-point at load \
                  (the two detection radii: plan `2026-11-23-vision-and-detection` D-2; a missile \
                  mover's bound and phases: plan `2026-11-27-weapon-delivery` D-2; a hangar's \
@@ -107,7 +107,15 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
                  `2026-12-08-liberator-defender-viking-landing` D-3; a mode's locomotion, landing \
                  and scan range, `StanceLocomotionDef`, `LandingDef`: the same plan's D-2 and D-6; \
                  a garrison's range bonus, `GarrisonSpecDef`: plan `2026-12-09-bunker-garrison` \
-                 D-1)",
+                 D-1; a structure's vital start and constructing armour bonus, \
+                 `StructureArchetypeDef`: plan `2026-12-09-nydus-network` D-8)",
+    },
+    FloatAllowance {
+        path: "crates/sim_core/src/catalog/foundation.rs",
+        count: 4,
+        reason: "authoring: a structure's `build_vital_start` and `constructing_armor_bonus` are \
+                 decimal RON fields, converted at load to exact thousandths and to fixed point \
+                 (plan `2026-12-09-nydus-network` D-8, evidence §1.4)",
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog/modes.rs",
