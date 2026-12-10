@@ -165,8 +165,15 @@ fn add_lab_entries(slug: &str, shipped: &mut ArchetypeEffects, lab: ArchetypeEff
     }
 }
 
+/// The splash reach a subject binds, in world units.
+fn reach(subject: &SplashSubject) -> f32 {
+    subject.bound.get(Binding::SplashReach)
+}
+
 /// Every splash effect the units of [`lab_units`] name, with its weapon's bindings, sorted by
-/// name.
+/// name. An effect several weapons name is bound to the one with the widest splash reach (the
+/// first in catalog order on a tie), so a smaller weapon reusing a reviewed look (plan
+/// `2026-12-09-permanent-cloak-and-thor-modes` WP5) never shrinks the look the GPU tests draw.
 pub fn splash_subjects() -> Vec<SplashSubject> {
     let units = lab_units();
     let mut subjects: Vec<SplashSubject> = Vec::new();
@@ -180,16 +187,19 @@ pub fn splash_subjects() -> Vec<SplashSubject> {
             else {
                 continue;
             };
-            if subjects.iter().any(|subject| &subject.effect == effect) {
-                continue;
-            }
             let (bound, line) = bindings(splash);
-            subjects.push(SplashSubject {
+            let subject = SplashSubject {
                 effect: effect.clone(),
                 unit: archetype.slug.clone(),
                 bound,
                 line,
-            });
+            };
+            match subjects.iter_mut().find(|known| &known.effect == effect) {
+                // A wider reuse takes over the subject; a narrower one never shrinks it.
+                Some(known) if reach(&subject) > reach(known) => *known = subject,
+                Some(_) => {}
+                None => subjects.push(subject),
+            }
         }
     }
     subjects.sort_by(|a, b| a.effect.cmp(&b.effect));

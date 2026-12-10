@@ -1620,5 +1620,29 @@
         ),
         expect: (blue: (4, 4), red: (1, 1)),
     ),
+    (
+        // Plan 2026-12-09-permanent-cloak-and-thor-modes §8 (WP5), pre-registered: one Dark
+        // Templar analogue against four Marine analogues, no detector on either side. The marines
+        // never acquire it (no undetected target is acquired, nothing splashes), so it takes no
+        // damage (life and shields) and kills all four. Run once on the 20 matrix seeds (record +
+        // 16); `expect` recorded from that run, nothing tuned (S-7).
+        name: "43_cloaked_abductor_vs_4_marines",
+        claim: "Without a detector, marines cannot fire on a permanently cloaked Dark Templar (5.0.14 Permanent Cloaking; Marine C-10 Canister Rifle needs a Visible target)",
+        map_cells: 64,
+        ticks: 600,
+        blue: (
+            squads: [
+                (unit: "shadow_visitor", count: 1, columns: 1, origin: (10.0, 32.0), spacing: 1.0),
+            ],
+            order: AttackMove(22, 32),
+        ),
+        red: (
+            squads: [
+                (unit: "pulse_bot", count: 4, columns: 2, origin: (22.0, 31.6), spacing: 0.8),
+            ],
+            order: AttackMove(10, 32),
+        ),
+        expect: (blue: (1, 1), red: (0, 0), blue_lead_hp: Some((40.0, 40.0))),
+    ),
     ],
 )
