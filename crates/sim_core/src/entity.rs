@@ -881,6 +881,12 @@ pub struct Entity {
     /// `SimWorld::effects` for this entity, refreshed by the effect engine whenever one of its
     /// statuses is inserted or removed, and so derived state, left out of the checksum.
     pub(crate) status_modifiers: crate::effects::StatusModifiers,
+    /// The garrison this unit fires from while it is aboard a carrier whose spec has one: a
+    /// cache set at the boarding commit from the carrier's effective spec and cleared at the
+    /// unload commit (plan `2026-12-09-bunker-garrison` D-3). Derived state, left out of the
+    /// checksum; `SimWorld::validate_transport_links` checks that it equals what the carrier link
+    /// and catalog give.
+    pub(crate) garrison: Option<crate::transport::GarrisonPost>,
     /// Hull rotation still allowed this tick, in binary angle units.
     ///
     /// Set to the archetype's `stationary_turn_rate` at the start of every movement phase
@@ -1110,6 +1116,7 @@ impl Entity {
             attack_reveal_ticks: PerPlayer::default(),
             teleport_count: 0,
             status_modifiers: crate::effects::StatusModifiers::NEUTRAL,
+            garrison: None,
             hull_turn_budget: archetype.default_locomotion().turn_rate.raw(),
             // The spawn stocks the free start members (`SimWorld::prepare_spawn`), which needs
             // the member's archetype (plan `2026-11-28-carrier-interceptors` D-3).
@@ -1272,6 +1279,66 @@ impl Entity {
     #[must_use]
     pub const fn is_hidden(&self) -> bool {
         self.is_loaded_in_transport() || self.is_housed()
+    }
+
+    /// Whether this unit fires out of the carrier it is aboard (plan
+    /// `2026-12-09-bunker-garrison` D-5): it is alive, loaded, and its carrier's spec has a
+    /// garrison. Such a unit's weapon steps and it acquires, from the carrier's centre, as an
+    /// immobile attacker; it is still hidden to every weapon, search and effect.
+    #[must_use]
+    pub fn fires_from_cargo(&self) -> bool {
+        self.is_alive() && self.is_loaded_in_transport() && self.garrison.is_some()
+    }
+
+    /// The garrison this unit fires from, if it is aboard one (plan
+    /// `2026-12-09-bunker-garrison` D-3).
+    #[must_use]
+    pub const fn garrison(&self) -> Option<crate::transport::GarrisonPost> {
+        self.garrison
+    }
+
+    /// The radius from which this unit's weapon reach is measured, world units: its
+    /// archetype's collision radius (`arch`), or, while it fires from cargo, its carrier's,
+    /// as if its body were the carrier's (plan `2026-12-09-bunker-garrison` Amendment 1, A1.1;
+    /// Q0201 U-10 (b)). The one helper every reader of an attacker's reach calls.
+    #[must_use]
+    pub fn firing_radius(&self, arch: &UnitArchetype) -> SimScalar {
+        match self.garrison {
+            Some(post) if self.fires_from_cargo() => post.carrier_radius,
+            _ => arch.collision_radius,
+        }
+    }
+
+    /// Whether this unit stands fast for acquisition: it is immobile, or it fires from cargo
+    /// (plan `2026-12-09-bunker-garrison` D-5). Such a unit engages only targets its weapon
+    /// reaches from where it stands, abandons an attack it cannot reach and never chases.
+    #[must_use]
+    pub fn stands_fast(&self) -> bool {
+        self.is_immobile || self.fires_from_cargo()
+    }
+
+    /// The farthest, centre to centre in world units, a later strike of `weapon`'s burst may
+    /// land from this unit (`WeaponSpec::followup_max_distance`), or `None` for no bound. While
+    /// the unit fires from cargo the bound grows by the garrison's range bonus (plan
+    /// `2026-12-09-bunker-garrison` D-4; 5.0.14 `HasBunkerRangeBonus`: the Reaper analogue's 7
+    /// becomes 8), measured from the carrier's centre where the unit stands.
+    #[must_use]
+    pub fn followup_limit(&self, weapon: &WeaponSpec) -> Option<SimScalar> {
+        let limit = weapon.followup_max_distance?;
+        Some(match self.garrison {
+            Some(post) if self.fires_from_cargo() => {
+                limit.saturating_add(post.spec.weapon_range_bonus)
+            }
+            _ => limit,
+        })
+    }
+
+    /// Whether `weapon` may fire for this unit: not a melee weapon its statuses or garrison
+    /// suppress (plan `2026-12-09-bunker-garrison` D-4: the Bunker disables its passengers'
+    /// melee weapon).
+    #[must_use]
+    pub const fn weapon_usable(&self, weapon: &WeaponSpec) -> bool {
+        !(weapon.melee && self.status_modifiers.suppress_melee_weapons)
     }
 
     /// Whether other units pass through this one in the movement phase: it is no collision pair
@@ -2009,7 +2076,9 @@ impl Entity {
     }
 
     /// Whether this unit's hull belongs to its weapon between shots: it holds position
-    /// ([`Self::is_on_hold`]) or is immobile, so no pursuit aims it. The movement phase settles
+    /// ([`Self::is_on_hold`]), is immobile, or fires from cargo (plan
+    /// `2026-12-09-bunker-garrison` Amendment 2, A2.2: it turns at its own rate, Q0201 U-11),
+    /// so no pursuit aims it. The movement phase settles
     /// such a unit before it classifies the order (`walking_goal`), so `Pursuit::aim_if_in_range`,
     /// which aims every other unit under an attack order in its weapon's band, never reaches it.
     /// Between shots a hull weapon working for an attack order then turns the hull towards its
@@ -2018,7 +2087,7 @@ impl Entity {
     #[must_use]
     #[inline]
     pub fn hull_aimed_by_weapon(&self) -> bool {
-        self.is_on_hold() || self.is_immobile
+        self.is_on_hold() || self.is_immobile || self.fires_from_cargo()
     }
 
     /// Clears the order queue, hold, current target, route and weapon swing, as an effect's

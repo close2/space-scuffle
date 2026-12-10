@@ -9,8 +9,12 @@
 //! (`UnloadPeriod`), whether passengers die with it (`CargoDeath`), whether a right click boards
 //! (`AllowSmartCmd`), how far its Load All searches (`SearchRadius`), which unit types may board
 //! (a `CValidatorUnitType` load validator) and which unload its card shows (plan
-//! `2026-12-07-transport-unload-cadence` Amendment 1, D-A4). This module names those fields as plain capability data on the carrier's
-//! archetype ([`TransportSpec`]), keyed by nothing but that archetype (charter §3.3).
+//! `2026-12-07-transport-unload-cadence` Amendment 1, D-A4). The Bunker's `BunkerTransport` adds
+//! a load rule by race and attribute and a garrison: its passengers fire out of it with a range
+//! bonus and take its Attack, Stop and Stim orders ([`GarrisonSpec`]; plan
+//! `2026-12-09-bunker-garrison` D-1). This module names those fields as plain capability data on
+//! the carrier's archetype ([`TransportSpec`]), keyed by nothing but that archetype (charter
+//! §3.3).
 //!
 //! # How it fits
 //! `sim_core`'s catalog reads `transport` from a row of `units.ron` or `structures.ron`, converts
@@ -21,11 +25,13 @@
 //! # Invariants
 //! A loaded spec has at least one slot, a count of at least one, a size limit of at least one
 //! and at most the slots, a load range of at least zero, a positive unload reach, a positive Load
-//! All radius when it has one, and passenger types that name archetypes of the catalog. A period
-//! of 0 sets every passenger with ground down in one tick (Amendment 1, D-A8).
+//! All radius when it has one, passenger types that name archetypes of the catalog and passenger
+//! factions that name factions of the catalog. A garrison sits only on a structure carrier and
+//! its range bonus is not negative. A period of 0 sets every passenger with ground down in one
+//! tick (Amendment 1, D-A8).
 
 use crate::math::SimScalar;
-use crate::UnitTypeId;
+use crate::{AttributeFlags, FactionId, UnitTypeId};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -34,8 +40,8 @@ use std::sync::Arc;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TransportSpec {
-    /// Slots for passengers (`TotalCargoSpace`). A passenger fills its supply cost rounded up,
-    /// and at least one slot.
+    /// Slots for passengers (`TotalCargoSpace`). A passenger fills its archetype's
+    /// `cargo_size` (plan `2026-12-09-bunker-garrison` D-2).
     pub cargo_space: u32,
     /// Most passengers aboard at once (`MaxCargoCount`).
     pub max_cargo_count: u32,
@@ -70,15 +76,108 @@ pub struct TransportSpec {
     // Trade-off: The spec is `Clone` rather than `Copy`, and the list cannot be edited in place
     //            (a test replaces it whole).
     pub passenger_types: Arc<[UnitTypeId]>,
+    /// Factions whose units may board (a `CValidatorUnitCompareField Race` load validator, the
+    /// Bunker's `RequiresTerran`); empty means any (plan `2026-12-09-bunker-garrison` D-1).
+    // PERFORMANCE RATIONALE:
+    // Why: As for `passenger_types`: the spec is copied by value on every read.
+    // What: A shared, immutable slice, whose clone only counts a reference.
+    // Trade-off: As for `passenger_types`.
+    pub passenger_factions: Arc<[FactionId]>,
+    /// Attributes every passenger must have (the ability's `TargetFilters` required set); empty
+    /// means none required (plan `2026-12-09-bunker-garrison` D-1).
+    pub passenger_attributes: AttributeFlags,
     /// Whether the card's unload button is the targeted Unload All At (`UnloadAt` shown) rather
     /// than an untargeted Unload All (`UnloadAll` shown).
     pub targeted_unload: bool,
+    /// What passengers do aboard beyond riding; `None` for a carrier that only carries (plan
+    /// `2026-12-09-bunker-garrison` D-1).
+    pub garrison: Option<GarrisonSpec>,
 }
 
 impl TransportSpec {
-    /// Whether `kind` passes the carrier's passenger list: the list is empty, or names it.
+    /// Whether a unit of archetype `kind`, faction `faction` and attributes `attributes` may
+    /// board: the passenger list is empty or names `kind`, the faction list is empty or names
+    /// `faction`, and `attributes` holds every required attribute (plan
+    /// `2026-12-09-bunker-garrison` D-1). The one admission predicate: boarding, the door, Load
+    /// All, the morph check and the client's right click all call it, so no caller names a unit.
     #[must_use]
-    pub fn accepts(&self, kind: UnitTypeId) -> bool {
-        self.passenger_types.is_empty() || self.passenger_types.contains(&kind)
+    pub fn admits(&self, kind: UnitTypeId, faction: FactionId, attributes: AttributeFlags) -> bool {
+        (self.passenger_types.is_empty() || self.passenger_types.contains(&kind))
+            && (self.passenger_factions.is_empty() || self.passenger_factions.contains(&faction))
+            && attributes.contains(self.passenger_attributes)
+    }
+}
+
+/// What a carrier's passengers do aboard it beyond riding (`StarCraft` II 5.0.14
+/// `LoadCargoBehavior BunkerWeaponRangeBonus` and the Bunker's redirect abilities; plan
+/// `2026-12-09-bunker-garrison` D-1). Distances are world units.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent 5.0.14 facts of one garrison (melee disabled, three redirects), authored in data"
+)]
+pub struct GarrisonSpec {
+    /// Added to every weapon's range of a passenger aboard (`Modification WeaponRange`), world
+    /// units.
+    pub weapon_range_bonus: SimScalar,
+    /// Whether a passenger's melee weapons fire from inside (`WeaponDisableArray`; the Bunker
+    /// disables its one melee passenger weapon).
+    pub melee_weapons_fire: bool,
+    /// Whether an attack order on the carrier passes to its passengers (`AttackRedirect`).
+    pub redirect_attack: bool,
+    /// Whether a stop order on the carrier passes to its passengers (`StopRedirect`).
+    pub redirect_stop: bool,
+    /// Whether a stim order on the carrier passes to its passengers (`StimpackRedirect`).
+    pub redirect_stim: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A spec with the given lists and required attributes, otherwise plain.
+    fn spec(
+        types: &[UnitTypeId],
+        factions: &[FactionId],
+        attributes: AttributeFlags,
+    ) -> TransportSpec {
+        TransportSpec {
+            cargo_space: 4,
+            max_cargo_count: 4,
+            max_cargo_size: 2,
+            load_range: SimScalar::ZERO,
+            max_unload_range: SimScalar::from_num(3),
+            unload_period_ticks: 0,
+            cargo_death: false,
+            smart_load: true,
+            load_all_radius: None,
+            passenger_types: Arc::from(types),
+            passenger_factions: Arc::from(factions),
+            passenger_attributes: attributes,
+            targeted_unload: false,
+            garrison: None,
+        }
+    }
+
+    /// Plan `2026-12-09-bunker-garrison` D-1: empty lists and no required attribute admit
+    /// anything; each list and the attribute set refuses on its own.
+    #[test]
+    fn admits_checks_type_faction_and_attributes() {
+        let (marine, ghost) = (UnitTypeId(1), UnitTypeId(2));
+        let (own, other) = (FactionId(0), FactionId(1));
+        let bio = AttributeFlags::BIOLOGICAL | AttributeFlags::LIGHT;
+        let open = spec(&[], &[], AttributeFlags::empty());
+        assert!(open.admits(marine, other, AttributeFlags::MECHANICAL));
+        let bunker = spec(&[], &[own], AttributeFlags::BIOLOGICAL);
+        assert!(bunker.admits(marine, own, bio));
+        assert!(!bunker.admits(marine, other, bio), "another faction");
+        assert!(
+            !bunker.admits(marine, own, AttributeFlags::MECHANICAL),
+            "not biological"
+        );
+        let listed = spec(&[ghost], &[], AttributeFlags::empty());
+        assert!(listed.admits(ghost, own, bio));
+        assert!(!listed.admits(marine, own, bio), "not listed");
     }
 }

@@ -125,3 +125,63 @@ Broodling's timed life makes loading it of no practical use either way.
 - No hashed state changes (the catalog is not hashed). Prediction: every golden checkpoint and pinned checksum
   byte-identical; matrix and harness byte-identical (no shipped world loads anything, §1). The heavy records are
   `~/scratch/bunker-build/RUN.sh`.
+
+## 5. WP2 and WP3: the spec, the Bunker row and garrison fire (D-1, D-3 to D-5, D-7, D-9, D-10; Amendments 1, 2)
+
+Built on `bunker-build` after merging `origin/main` (`3d0121e5`, trial K′ included).
+
+- **WP2, the spec.** `sim_types::GarrisonSpec`; `TransportSpec` gains `passenger_factions`, `passenger_attributes`
+  and `garrison`; `accepts` is replaced by `admits(kind, faction, attributes)`, which the simulation reads through
+  `SimWorld::spec_admits` (admission, the door, Load All, the morph check). Loader: faction slugs resolve against
+  `factions.ron` (an unknown one is `TransportRefusal::UnknownPassengerFaction`), attributes are authored by name.
+  Validation: `GarrisonOnUnit` (a garrison only on a structure) and `NegativeRangeBonus`. Every transport row
+  authors the three fields; the Bunker row is §2.1 G1–G9's; Neosteel Armor gains the Bunker's +2/+2 (G11).
+- **WP2, the card's Load (D-7, B-335).** `admit_load_unit` admits a structure carrier: when only structure carriers
+  take the order, the passenger gets a non-queued `Load` to the first of them in id order and walks in (receipt 1);
+  a mobile carrier in the same selection takes precedence and pursues as before. S-B3 did not fire: a Marine
+  analogue sent from 6√2 away boards at `Range 0` under rotations 0, 1 and 7 (`garrison_tests`).
+- **WP3, the cache (D-3).** `Entity::garrison: Option<transport::GarrisonPost>` (the garrison and the carrier's
+  collision radius), set at the boarding commit with the position at the carrier's centre, cleared at the unload
+  commit; both refresh the status fold. Unhashed (`fields!` `unhashed` list). `validate_transport_links` reports a
+  cache that differs from `SimWorld::garrison_post(carrier)` as `TransportInvariant::Link` and a cache on an
+  unlinked unit as `TransportInvariant::Entity` (P-13).
+- **WP3, the fold (D-4).** `StatusModifiers::with_garrison` adds the bonus to `weapon_range_delta` (sum, then the
+  existing floor) and sets `suppress_melee_weapons`; `Entity::weapon_usable` drops a suppressed melee weapon in
+  `resolve_weapon`, `reaches_from_here` and `scan_candidates`. `Entity::followup_limit` grows a burst's
+  follow-up bound by the bonus while firing from cargo, centre to centre from the Bunker's centre (the bound has no
+  radius term, so A1.1's "measured the same way" changes only the bound: 7 → 8).
+- **WP3, who fires (D-5, A1.1, A2.2).** `Entity::fires_from_cargo`, `Entity::stands_fast`, `Entity::firing_radius`
+  (A1.1's one helper: the carrier's radius while firing from cargo). The weapon step (`steps_weapon`,
+  `advance_pending_strikes`, `combat::step_resolved_weapon`'s hidden guard) and acquisition (`acquires_for`) admit a
+  unit that fires from cargo; `decide_acquisition` (twice), `without_candidate` and `decide_weapon_target` read
+  `stands_fast`; every attacker-radius reader of reach (`reaches_from_here`, `scan_candidates` twice, the weapon
+  target's `combined_radius`, `can_work`) reads `firing_radius`. Facing: `hull_aimed_by_weapon` admits a unit that
+  fires from cargo, so the weapon step turns it at its own stationary rate (A2.2, U-11); the movement phase is
+  untouched (a loaded unit does not take part in movement).
+- **WP3, boarding and unload (D-3, D-9).** Boarding a garrison ends a wind-up (no cooldown charged) and a burst,
+  as boarding always did (the weapon of a hidden unit used to freeze and the burst ended at its next step; it now
+  steps, so the commit ends them explicitly). The unload commit ends a wind-up (as before) and, for a garrisoned
+  passenger, its burst, current target and weapon target; the cooldown is kept.
+- **WP3, retaliation (D-9, U-12).** `answered_attacker` replaces an attacker that fires from cargo by its carrier in
+  `apply_combat_retaliation_prevalidated` and `apply_spell_responses`.
+- **S-B7 (trial K′'s merge).** K′ adds `keeps_non_melee_chase`, called from `decide_acquisition`; it does not change
+  the functions D-5 names beyond that call. For a unit that stands fast the call is inert: its scan is stationary,
+  so `best` is always in reach, and the rule's exception 1 keeps nothing. No amendment of D-5 is needed.
+- **Deferred to WP4:** A1.2 (a loaded Bunker threatens) with its A1.3 rows: ranking reads the cargo per candidate, so
+  it needs a derived per-tick set of carriers with firing cargo to stay O(1) per candidate; redirects (D-6),
+  `EnumPassengers` (D-8). **WP5:** shots of a garrisoned passenger still leave from the Bunker's centre and name the
+  passenger, and `record_attack_presentation` still skips a hidden attacker (D-11).
+- **Tests.** `garrison_tests` (new, 10 tests: the row, P-1 with Neosteel Armor, D-7/S-B3, P-3 at exactly the edge
+  reach and one fixed-point step beyond, P-4 damage equal to the same unit holding at the centre with the Bunker
+  absent, P-6, P-7, P-9 death and unload, P-10, P-11; P-12 rotations 0, 1, 7 on every stepping world);
+  `transport::tests` P-13; `transport_validation` unit tests (faction slug, garrison rules);
+  `sim_types::transport` `admits`; `runtime_catalog_tests::an_edited_garrison_applies` (P-14);
+  `catalog_reference_values_tests` (`transports_follow_starcraft` gains the Bunker row and the three fields,
+  Neosteel Armor's Bunker delta; P-15). Charter C7: `catalog.rs` allowance 117 → 118 (`GarrisonSpecDef`). Merge fix: trial K′'s
+  `horizon_pursuit_detour_tests` authors an inline unit row, which now needs WP1's `cargo_size` (1).
+- **Prediction (S-B1): nothing moves.** No hashed field; every changed predicate reduces to today's for a unit
+  without a garrison cache (`fires_from_cargo` false, `firing_radius` = own radius, `weapon_usable` true without
+  `suppress_melee_weapons`, `admits` with empty lists and no attributes = `accepts`), and no scenario, golden,
+  matrix battle, harness world or throughput row spawns the Bunker or issues `LoadUnit` (§1). Every golden checkpoint
+  and pinned checksum byte-identical; matrix and harness byte-identical; callgrind ~0 % on every row. The heavy
+  records are `~/scratch/bunker-build/RUN3.sh`.

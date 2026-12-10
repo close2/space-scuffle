@@ -6999,12 +6999,36 @@ struct Sc2Transport {
     load_all_radius: Option<f64>,
     /// The analogues of the only unit types that may board; empty means any.
     passengers: &'static [&'static str],
+    /// Whether only the carrier's own faction may board (`RequiresTerran`; plan
+    /// `2026-12-09-bunker-garrison` D-1); otherwise any faction.
+    own_faction_only: bool,
+    /// The attributes every passenger must have (`TargetFilters`; D-1).
+    required: AttributeFlags,
+    /// The garrison: range bonus (world units), whether melee weapons fire, and the Attack,
+    /// Stop and Stim redirects (D-1); `None` for a carrier that only carries.
+    garrison: Option<(f64, bool, (bool, bool, bool))>,
     /// Where the values are.
     source: &'static str,
 }
 
 /// The shipped transports' 5.0.14 values.
-const SC2_TRANSPORTS: [Sc2Transport; 5] = [
+const SC2_TRANSPORTS: [Sc2Transport; 6] = [
+    Sc2Transport {
+        analogue: "Bunker",
+        counts: (4, 4, 2),
+        ranges: (0.0, 3.0),
+        period: 0,
+        flags: (false, true, false),
+        load_all_radius: None,
+        passengers: &[],
+        own_faction_only: true,
+        required: AttributeFlags::BIOLOGICAL,
+        garrison: Some((1.0, false, (true, true, true))),
+        source: "BunkerTransport: liberty AbilData:1454-1477 (G1); RequiresTerran ValidatorData:\
+                 1335-1339 (G5); BunkerWeaponRangeBonus BehaviorData:1087-1097 (G3); redirects \
+                 UnitData:6185-6193, AbilData:3606-3638 (G7, G9); MaxUnloadRange, AllowSmartCmd \
+                 core :1192-1212 (G2)",
+    },
     Sc2Transport {
         analogue: "Medivac",
         counts: (8, 8, 8),
@@ -7013,6 +7037,9 @@ const SC2_TRANSPORTS: [Sc2Transport; 5] = [
         flags: (true, true, true),
         load_all_radius: None,
         passengers: &[],
+        own_faction_only: false,
+        required: AttributeFlags::empty(),
+        garrison: None,
         source: "MedivacTransport: liberty AbilData:1361-1364; Range core :1200; \
                  MaxUnloadRange core :1201; CargoDeath, AllowSmartCmd core :1192-1212 and S8",
     },
@@ -7024,6 +7051,9 @@ const SC2_TRANSPORTS: [Sc2Transport; 5] = [
         flags: (true, true, true),
         load_all_radius: None,
         passengers: &[],
+        own_faction_only: false,
+        required: AttributeFlags::empty(),
+        garrison: None,
         source: "WarpPrismTransport: liberty AbilData:1972-1975; Range voidmulti :1166 (B-308); \
                  MaxUnloadRange core :1201",
     },
@@ -7035,6 +7065,9 @@ const SC2_TRANSPORTS: [Sc2Transport; 5] = [
         flags: (false, false, false),
         load_all_radius: Some(8.0),
         passengers: &["SCV"],
+        own_faction_only: false,
+        required: AttributeFlags::empty(),
+        garrison: None,
         source: "CommandCenterTransport: liberty AbilData:1478-1505; CValidatorUnitType SCV \
                  liberty ValidatorData:1267-1272; Range, MaxUnloadRange core :1200-1201",
     },
@@ -7046,6 +7079,9 @@ const SC2_TRANSPORTS: [Sc2Transport; 5] = [
         flags: (false, false, false),
         load_all_radius: Some(8.0),
         passengers: &["SCV"],
+        own_faction_only: false,
+        required: AttributeFlags::empty(),
+        garrison: None,
         source: "CommandCenterTransport on the Planetary Fortress: liberty UnitData:10701, \
                  AbilData:1478-1505",
     },
@@ -7057,6 +7093,9 @@ const SC2_TRANSPORTS: [Sc2Transport; 5] = [
         flags: (true, true, true),
         load_all_radius: None,
         passengers: &[],
+        own_faction_only: false,
+        required: AttributeFlags::empty(),
+        garrison: None,
         source: "OverlordTransport: liberty AbilData:2922-2943, voidmulti :822-826",
     },
 ];
@@ -7105,6 +7144,33 @@ fn transports_follow_starcraft() {
             .map(|&kind| catalogs.units.get(kind).map_or_default(analogue))
             .collect();
         assert_eq!(passengers, row.passengers, "{}: passengers", archetype.slug);
+        let factions: &[sim_types::FactionId] = if row.own_faction_only {
+            &[archetype.faction]
+        } else {
+            &[]
+        };
+        assert_eq!(
+            &*spec.passenger_factions, factions,
+            "{}: factions",
+            archetype.slug
+        );
+        assert_eq!(
+            spec.passenger_attributes, row.required,
+            "{}",
+            archetype.slug
+        );
+        let garrison = spec.garrison.map(|g| {
+            (
+                f64::from(f(g.weapon_range_bonus)),
+                g.melee_weapons_fire,
+                (g.redirect_attack, g.redirect_stop, g.redirect_stim),
+            )
+        });
+        assert_eq!(
+            garrison, row.garrison,
+            "{}: garrison, as {}",
+            archetype.slug, row.source
+        );
         for (value, expected, field) in [
             (spec.load_range, row.ranges.0, "load_range"),
             (spec.max_unload_range, row.ranges.1, "max_unload_range"),
@@ -7275,7 +7341,9 @@ fn assault_mode_follows_starcraft() -> TestResult {
 }
 
 /// Amendment 1 P-A18 (S16): Neosteel Armor's analogue adds five slots and five places to the
-/// Command Center and Planetary Fortress analogues' transports, and to nothing else.
+/// Command Center and Planetary Fortress analogues' transports, and (plan
+/// `2026-12-09-bunker-garrison` P-15, G11) two and two to the Bunker analogue's, and to nothing
+/// else.
 #[test]
 fn neosteel_armor_adds_command_center_slots() {
     let catalogs = sim_fixtures::shipped_catalogs();
@@ -7306,6 +7374,7 @@ fn neosteel_armor_adds_command_center_slots() {
     assert_eq!(
         targets,
         [
+            (neosteel.clone(), "Bunker".to_owned(), 2, 2),
             (neosteel.clone(), "Command Center".to_owned(), 5, 5),
             (neosteel, "Planetary Fortress".to_owned(), 5, 5),
         ],

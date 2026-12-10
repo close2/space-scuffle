@@ -57,6 +57,9 @@ pub struct StatusModifiers {
     /// The unit starts no weapon swing (plan `2026-11-05-sc2-deviation-fixes` Amendment 31,
     /// D-31-4).
     pub suppress_attack: bool,
+    /// The unit's melee weapons do not fire: it is aboard a garrison that disables them (plan
+    /// `2026-12-09-bunker-garrison` D-4; 5.0.14 `WeaponDisableArray`).
+    pub suppress_melee_weapons: bool,
 }
 
 impl Default for StatusModifiers {
@@ -79,6 +82,7 @@ impl StatusModifiers {
         suppress_boarding: false,
         suppress_blink: false,
         suppress_attack: false,
+        suppress_melee_weapons: false,
     };
 
     /// Folds the statuses `entity` carries in `effects`, reading their specs from `spells`.
@@ -89,6 +93,24 @@ impl StatusModifiers {
             .iter()
             .filter_map(|active| spells.status(active.status))
             .fold(Self::NEUTRAL, |folded, status| folded.with(&status.spec))
+    }
+
+    /// These modifiers with a garrison's (plan `2026-12-09-bunker-garrison` D-4): its range
+    /// bonus joins the sum of every weapon's range changes (5.0.14 sums the modifications of a
+    /// unit's buffs, then the floor applies), and melee weapons stop firing unless it lets them.
+    /// `None` leaves them as they are.
+    #[must_use]
+    pub fn with_garrison(self, garrison: Option<sim_types::GarrisonSpec>) -> Self {
+        let Some(garrison) = garrison else {
+            return self;
+        };
+        Self {
+            weapon_range_delta: self
+                .weapon_range_delta
+                .saturating_add(garrison.weapon_range_bonus),
+            suppress_melee_weapons: self.suppress_melee_weapons || !garrison.melee_weapons_fire,
+            ..self
+        }
     }
 
     /// These modifiers with one more status's.
@@ -118,6 +140,7 @@ impl StatusModifiers {
             suppress_boarding: self.suppress_boarding || spec.suppress_boarding,
             suppress_blink: self.suppress_blink || spec.suppress_blink,
             suppress_attack: self.suppress_attack || spec.suppress_attack,
+            suppress_melee_weapons: self.suppress_melee_weapons,
         }
     }
 

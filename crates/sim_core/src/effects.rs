@@ -89,13 +89,14 @@ impl SimWorld {
         self.effect_scratch.visits
     }
 
-    /// Recomputes `id`'s [`StatusModifiers`] from its statuses. The engine calls it after every
-    /// insertion or removal of a status of `id`, which keeps the cache on the entity equal to
-    /// the fold of the status table.
+    /// Recomputes `id`'s [`StatusModifiers`] from its statuses and its garrison (plan
+    /// `2026-12-09-bunker-garrison` D-4). The engine calls it after every insertion or removal
+    /// of a status of `id`, and the transport commits after every boarding and unload, which
+    /// keeps the cache on the entity equal to the fold of the status table and the garrison.
     pub(crate) fn refresh_status_modifiers(&mut self, id: EntityId) {
         let folded = StatusModifiers::of(&self.effects, self.catalog.spells(), id);
         if let Some(entity) = self.entities.get_mut(&id) {
-            entity.status_modifiers = folded;
+            entity.status_modifiers = folded.with_garrison(entity.garrison.map(|post| post.spec));
         }
     }
 

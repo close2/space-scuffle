@@ -1595,7 +1595,12 @@
                     smart_load: true,
                     load_all_radius: None,
                     passenger_types: [],
+                    // No race or attribute load validator and no garrison (plan
+                    // `2026-12-09-bunker-garrison` D-1): a carrier that only carries.
+                    passenger_factions: [],
+                    passenger_attributes: [],
                     targeted_unload: true,
+                    garrison: None,
                 )),
             ),
             veo_prompts: {
@@ -3007,7 +3012,12 @@
                     smart_load: true,
                     load_all_radius: None,
                     passenger_types: [],
+                    // No race or attribute load validator and no garrison (plan
+                    // `2026-12-09-bunker-garrison` D-1): a carrier that only carries.
+                    passenger_factions: [],
+                    passenger_attributes: [],
                     targeted_unload: true,
+                    garrison: None,
                 )),
             ),
             veo_prompts: {
@@ -5611,7 +5621,12 @@
                     smart_load: true,
                     load_all_radius: None,
                     passenger_types: [],
+                    // No race or attribute load validator and no garrison (plan
+                    // `2026-12-09-bunker-garrison` D-1): a carrier that only carries.
+                    passenger_factions: [],
+                    passenger_attributes: [],
                     targeted_unload: true,
+                    garrison: None,
                 )),
                 // GenerateCreep on its card too (liberty UnitData:906-972), as the balloon's.
                 creep_generation: Some((

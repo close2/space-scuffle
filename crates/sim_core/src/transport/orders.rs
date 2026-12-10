@@ -94,7 +94,7 @@ impl SimWorld {
             .values()
             .filter(|entity| entity.transport_carrier() == Some(carrier))
             .all(|entity| {
-                spec.accepts(entity.unit_type_id)
+                self.spec_admits(&spec, entity.id)
                     && self.passenger_slots(entity.id) <= spec.max_cargo_size
             });
         fits_each
@@ -173,16 +173,27 @@ impl SimWorld {
         })
     }
 
-    /// [`GameCommandError::PassengerNotAccepted`] if `carrier`'s passenger list does not name
-    /// `passenger`'s archetype (plan `2026-12-07-transport-unload-cadence` Amendment 1, D-A5).
+    /// Whether `spec` admits `passenger` by its archetype, faction and attributes
+    /// ([`TransportSpec::admits`]; plan `2026-12-09-bunker-garrison` D-1, D-10). False for an
+    /// entity or archetype that does not exist.
+    pub(crate) fn spec_admits(&self, spec: &TransportSpec, passenger: EntityId) -> bool {
+        self.entities
+            .get(&passenger)
+            .and_then(|entity| self.catalog.get(entity.unit_type_id).ok())
+            .is_some_and(|arch| spec.admits(arch.unit_type_id, arch.faction, arch.attributes))
+    }
+
+    /// [`GameCommandError::PassengerNotAccepted`] if `carrier`'s spec does not admit
+    /// `passenger` by its archetype (plan `2026-12-07-transport-unload-cadence` Amendment 1,
+    /// D-A5), faction or attributes (plan `2026-12-09-bunker-garrison` D-10).
     fn type_refusal(
         &self,
         carrier: EntityId,
         spec: &TransportSpec,
         passenger: EntityId,
     ) -> Option<GameCommandError> {
-        let kind = self.entities.get(&passenger)?.unit_type_id;
-        (!spec.accepts(kind))
+        self.entities.get(&passenger)?;
+        (!self.spec_admits(spec, passenger))
             .then_some(GameCommandError::PassengerNotAccepted { carrier, passenger })
     }
 
@@ -302,9 +313,12 @@ impl SimWorld {
     ///
     /// The passenger must be a live, uncarried, completed walker of `player`'s outside any
     /// structure, carrying nobody itself: the passenger `admit_load` would accept. A selected
-    /// carrier takes the order when it is completed, mobile and has room for the passenger's
-    /// slots; other members, and the passenger itself, are left alone. With no carrier that
-    /// takes it, the first selected carrier's reason is the refusal.
+    /// carrier takes the order when it is completed, mobile or a structure, admits the passenger
+    /// and has room for its slots; other members are left alone. Mobile carriers that take it
+    /// set off for the passenger. When only structure carriers take it, the passenger is given a
+    /// non-queued `Load` to the first of them in id order and walks to it, as Load All's call-in
+    /// sends it (plan `2026-12-09-bunker-garrison` D-7, B-335); the receipt then counts one.
+    /// With no carrier that takes it, the first selected carrier's reason is the refusal.
     ///
     /// # Errors
     /// The selection's own refusals (`validate_selection`); `NotACarrier` naming the first
@@ -312,7 +326,9 @@ impl SimWorld {
     /// (`MissingEntity`, `DifferentOwners`, `DeadEntity`, `IncompleteEntity`, `AlreadyLoaded`,
     /// `HasPassengers`, `SameEntity` when the passenger is the only carrier);
     /// `UntargetableTarget` for a unit inside a structure; `NotACarrier` naming the carrier for
-    /// a passenger that does not walk or a carrier that cannot move; `IncompleteEntity` for an
+    /// a passenger that does not walk or an immobile carrier that is no structure;
+    /// `PassengerNotAccepted`, `NotCargo` or `PassengerTooLarge` for a passenger the carrier
+    /// does not admit; `IncompleteEntity` for an
     /// unfinished carrier; `CarrierFull` for one without room.
     pub(crate) fn admit_load_unit(
         &mut self,
@@ -349,12 +365,32 @@ impl SimWorld {
         if carriers.is_empty() {
             return Err(refusal.unwrap_or(GameCommandError::NotACarrier(first)));
         }
+        if !carriers.iter().any(|&id| self.carrier_moves(id)) {
+            // Only structure carriers took it: the passenger walks to the first, as Load All's
+            // call-in sends it (plan `2026-12-09-bunker-garrison` D-7, B-335).
+            let carrier = carriers.first().copied().unwrap_or(first);
+            self.commit_task_order(passenger, UnitOrder::Load { carrier }, false)?;
+            return Ok(GameCommandReceipt::Accepted { recipients: 1 });
+        }
+        carriers.retain(|&id| self.carrier_moves(id));
         let count = carriers.len();
         for id in carriers {
             self.commit_task_order(id, UnitOrder::LoadUnit { passenger }, queue)?;
             self.end_unload_here(id);
         }
         Ok(GameCommandReceipt::Accepted { recipients: count })
+    }
+
+    /// Whether `carrier` can move to pick a passenger up: it is no immobile unit and its
+    /// locomotion has a speed. A structure carrier cannot; its passengers walk to it (D-7).
+    fn carrier_moves(&self, carrier: EntityId) -> bool {
+        self.entities.get(&carrier).is_some_and(|entity| {
+            !entity.is_immobile
+                && self
+                    .catalog
+                    .get(entity.unit_type_id)
+                    .is_ok_and(|arch| entity.locomotion(arch).max_speed > SimScalar::ZERO)
+        })
     }
 
     /// Ends `carrier`'s unload here, if any: a load order involving it was admitted, so it
@@ -402,20 +438,20 @@ impl SimWorld {
         Ok(())
     }
 
-    /// Why the selected `carrier` cannot set off for `passenger` now, if it cannot: it is
-    /// unfinished, cannot move, the passenger is too large for it, or it lacks room for the
-    /// passenger's slots or one more passenger.
+    /// Why the selected `carrier` cannot take `passenger` now, if it cannot: it is unfinished,
+    /// it is an immobile unit that is no structure, the passenger is not admitted or too large
+    /// for it, or it lacks room for the passenger's slots or one more passenger. A structure
+    /// carrier is admitted: the passenger walks to it (plan `2026-12-09-bunker-garrison` D-7).
     fn pickup_refusal(&self, carrier: EntityId, passenger: EntityId) -> Option<GameCommandError> {
         let entity = self.entities.get(&carrier)?;
         if !entity.is_completed {
             return Some(TransportAdmissionError::IncompleteEntity(carrier).into());
         }
-        let mobile = !entity.is_immobile
-            && self
-                .catalog
-                .get(entity.unit_type_id)
-                .is_ok_and(|arch| entity.locomotion(arch).max_speed > SimScalar::ZERO);
-        if !mobile {
+        let structure = self
+            .catalog
+            .get(entity.unit_type_id)
+            .is_ok_and(|arch| matches!(arch.shape, sim_types::ShapeKind::BuildingDome { .. }));
+        if !structure && !self.carrier_moves(carrier) {
             return Some(GameCommandError::NotACarrier(carrier));
         }
         let spec = self.transport_spec(carrier)?;

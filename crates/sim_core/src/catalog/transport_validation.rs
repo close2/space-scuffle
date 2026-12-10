@@ -15,7 +15,11 @@
 //!   rule that no structure row authors one; plan `2026-12-09-bunker-garrison` D-2);
 //! - a spec on an archetype that is neither mobile nor a structure (5.0.14 has transports of
 //!   both kinds; an immobile unit has no way to unload anywhere but where it stands and no
-//!   analogue in the game).
+//!   analogue in the game);
+//! - a garrison on a carrier that is not a structure (a passenger's firing position is set once
+//!   at boarding, and 5.0.14 has no mobile garrison), or with a negative range bonus (plan
+//!   `2026-12-09-bunker-garrison` D-1);
+//! - a passenger faction slug naming no faction (refused while the row is converted).
 //!
 //! # How it fits
 //! [`UnitCatalog::validate_production_references`] runs [`UnitCatalog::validate_transports`]
@@ -69,6 +73,15 @@ pub enum TransportRefusal {
     /// The archetype is an immobile unit, not a structure.
     #[error("only a mobile unit or a structure may carry passengers")]
     ImmobileUnit,
+    /// A `passenger_factions` slug names no faction (plan `2026-12-09-bunker-garrison` D-1).
+    #[error("passenger_factions names an unknown faction")]
+    UnknownPassengerFaction,
+    /// A garrison sits on a carrier that is not a structure (D-1).
+    #[error("only a structure carrier may have a garrison")]
+    GarrisonOnUnit,
+    /// A garrison's `weapon_range_bonus` is negative (D-1).
+    #[error("garrison weapon_range_bonus must not be negative")]
+    NegativeRangeBonus,
 }
 
 impl UnitCatalog {
@@ -120,6 +133,15 @@ fn transport_refusal(archetype: &UnitArchetype, spec: &TransportSpec) -> Option<
             TransportRefusal::NonPositiveLoadAllRadius,
         ),
         (structure || mobile, TransportRefusal::ImmobileUnit),
+        (
+            spec.garrison.is_none() || structure,
+            TransportRefusal::GarrisonOnUnit,
+        ),
+        (
+            spec.garrison
+                .is_none_or(|garrison| garrison.weapon_range_bonus >= SimScalar::ZERO),
+            TransportRefusal::NegativeRangeBonus,
+        ),
     ];
     rules
         .into_iter()
@@ -243,31 +265,104 @@ mod tests {
         Ok(())
     }
 
-    /// Amendment 1 P-A20: a passenger slug that names no archetype is refused with
-    /// `UnknownPassengerType` while the row converts; a known slug resolves to its id.
-    #[test]
-    fn an_unknown_passenger_slug_is_refused() -> TestResult {
-        let row = |slug: &str| {
-            format!(
-                "(cargo_space: 5, max_cargo_count: 5, max_cargo_size: 1, load_range: 1.0, \
-                 max_unload_range: 3.0, unload_period_ticks: 0, cargo_death: false, \
-                 smart_load: false, load_all_radius: Some(8.0), passenger_types: [\"{slug}\"], \
-                 targeted_unload: false)"
-            )
-        };
-        let mut ids = std::collections::BTreeMap::new();
-        ids.insert("known".to_owned(), UnitTypeId(7));
-        let known: super::super::TransportSpecDef = ron::from_str(&row("known"))?;
-        let spec = known.into_spec("hall", &ids)?;
-        assert_eq!(&*spec.passenger_types, [UnitTypeId(7)]);
-        let unknown: super::super::TransportSpecDef = ron::from_str(&row("missing"))?;
-        match unknown.into_spec("hall", &ids) {
+    /// A transport row naming passenger `slug` and faction `faction`, with `garrison` authored
+    /// as given (`None` or a `Some((..))`).
+    fn row(slug: &str, faction: &str, garrison: &str) -> String {
+        format!(
+            "(cargo_space: 5, max_cargo_count: 5, max_cargo_size: 1, load_range: 1.0, \
+             max_unload_range: 3.0, unload_period_ticks: 0, cargo_death: false, \
+             smart_load: false, load_all_radius: Some(8.0), passenger_types: [\"{slug}\"], \
+             passenger_factions: [\"{faction}\"], passenger_attributes: [Biological], \
+             targeted_unload: false, garrison: {garrison})"
+        )
+    }
+
+    /// The refusal of converting `def`, or the outcome as text.
+    fn converted(
+        def: super::super::TransportSpecDef,
+        ids: &std::collections::BTreeMap<String, UnitTypeId>,
+    ) -> String {
+        let factions = crate::test_support::shipped_factions();
+        match def.into_spec("hall", ids, &factions) {
             Err(SimCoreError::SpellCatalog(CatalogError::InvalidTransport {
                 definition,
-                refusal: TransportRefusal::UnknownPassengerType,
-            })) => assert_eq!(definition, "hall"),
-            other => return Err(format!("expected the unknown slug refused: {other:?}").into()),
+                refusal,
+            })) => format!("{definition}: {refusal:?}"),
+            Err(other) => format!("other error: {other}"),
+            Ok(_) => "converted".to_owned(),
         }
+    }
+
+    /// Amendment 1 P-A20 and plan `2026-12-09-bunker-garrison` D-1: a passenger slug that
+    /// names no archetype is refused with `UnknownPassengerType`, a faction slug that names no
+    /// faction with `UnknownPassengerFaction`, while the row converts; known slugs resolve to
+    /// their ids and the attribute names to their flags.
+    #[test]
+    fn an_unknown_passenger_or_faction_slug_is_refused() -> TestResult {
+        let factions = crate::test_support::shipped_factions();
+        let faction = factions.factions().next().ok_or("a faction")?;
+        let mut ids = std::collections::BTreeMap::new();
+        ids.insert("known".to_owned(), UnitTypeId(7));
+        let known: super::super::TransportSpecDef =
+            ron::from_str(&row("known", &faction.slug, "None"))?;
+        let spec = known.into_spec("hall", &ids, &factions)?;
+        assert_eq!(&*spec.passenger_types, [UnitTypeId(7)]);
+        assert_eq!(&*spec.passenger_factions, [faction.faction_id]);
+        assert_eq!(
+            spec.passenger_attributes,
+            sim_types::AttributeFlags::BIOLOGICAL
+        );
+        assert_eq!(spec.garrison, None);
+        let unknown = ron::from_str(&row("missing", &faction.slug, "None"))?;
+        assert_eq!(converted(unknown, &ids), "hall: UnknownPassengerType");
+        let unknown = ron::from_str(&row("known", "no_such_faction", "None"))?;
+        assert_eq!(converted(unknown, &ids), "hall: UnknownPassengerFaction");
+        Ok(())
+    }
+
+    /// Plan `2026-12-09-bunker-garrison` D-1: a garrison converts its range bonus to fixed
+    /// point; on a structure carrier it validates, on a mobile one it is refused
+    /// `GarrisonOnUnit`, and a negative bonus is refused `NegativeRangeBonus`.
+    #[test]
+    fn a_garrison_needs_a_structure_and_a_bonus_of_at_least_zero() -> TestResult {
+        let factions = crate::test_support::shipped_factions();
+        let faction = factions.factions().next().ok_or("a faction")?;
+        let mut ids = std::collections::BTreeMap::new();
+        ids.insert("known".to_owned(), UnitTypeId(7));
+        let garrison = "Some((weapon_range_bonus: 1.0, melee_weapons_fire: false, \
+                        redirect_attack: true, redirect_stop: true, redirect_stim: true))";
+        let def: super::super::TransportSpecDef =
+            ron::from_str(&row("known", &faction.slug, garrison))?;
+        let spec = def.into_spec("hall", &ids, &factions)?;
+        let held = spec.garrison.ok_or("a garrison")?;
+        assert_eq!(held.weapon_range_bonus, SimScalar::from_num(1));
+        assert!(!held.melee_weapons_fire && held.redirect_attack);
+        let mut units = crate::test_support::shipped_catalogs().units;
+        let structure = units
+            .archetypes()
+            .find(|a| matches!(a.shape, ShapeKind::BuildingDome { .. }))
+            .ok_or("a structure")?
+            .unit_type_id;
+        let mobile = units
+            .archetypes()
+            .find(|a| {
+                a.capabilities.transport.is_some()
+                    && !matches!(a.shape, ShapeKind::BuildingDome { .. })
+            })
+            .ok_or("a mobile carrier")?
+            .unit_type_id;
+        units.get_mut(structure)?.capabilities.transport = Some(spec.clone());
+        assert_eq!(refused(&units), "loaded");
+        let mut negative = spec.clone();
+        negative.garrison = Some(sim_types::GarrisonSpec {
+            weapon_range_bonus: SimScalar::from_num(-1),
+            ..held
+        });
+        units.get_mut(structure)?.capabilities.transport = Some(negative);
+        assert_eq!(refused(&units), "NegativeRangeBonus");
+        units.get_mut(structure)?.capabilities.transport = None;
+        units.get_mut(mobile)?.capabilities.transport = Some(spec);
+        assert_eq!(refused(&units), "GarrisonOnUnit");
         Ok(())
     }
 
