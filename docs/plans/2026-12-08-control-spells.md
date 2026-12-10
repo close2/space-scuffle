@@ -1034,3 +1034,56 @@ Decisions taken while building WP4, each recorded under Q0002 so it can be broug
    unit's own regeneration in that tick cancels; P-33 uses the Marauder analogue (life armour 1, no shields) under
    the Mutalisk analogue's glaive, where the two orders differ by a quarter of the raw damage. P-34 kills the
    Mutalisk analogue while its glaive flies. P-35 sets the Immortal analogue's raised barrier to 3 hit points left.
+
+## Amendment 6 (WP5 implementation agent, 2026-12-10; for the orchestrator to confirm): WP5 as built
+
+Decisions taken while building WP5, each recorded under Q0002 so it can be brought back:
+
+1. **One link per channel.** The snapshot writer adds a `LinkView` from each channelling unit to the unit its channel
+   holds, with the ability as its source (`world/snapshot.rs` `write_channel_links`), unless the effect views already
+   join the two for the same ability. The Neural Parasite tentacle in flight is a `Tether` missile's link and the
+   channel keeps that same link (same ends and source) once it lands, so the client holds one `neural_tentacle` look
+   across both phases (its link slot is keyed by ends and source). A Graviton channel's link is this one alone. The
+   writer changes no authoritative state; the goldens are unchanged (`control_spells_snapshot_tests.rs`).
+2. **Presentation kinds are data.** `StatusKind::Lifted` and `Controlled` with `StatusFlags::lifted` and `controlled`;
+   `statuses.ron` gives `graviton_lift` `presentation: [Lifted]` and `neural_parasite` `presentation: [Controlled]`.
+   `microbial_shroud` raises no kind: the cloud's area look shows where it holds (D-11's five looks have no shroud mark).
+3. **The lift is a client pass** (`client::raised::status_lift`), run once per completed snapshot right after the
+   raised-body lift (tick driver and the session's initial snapshot), so previous, current and interpolated records
+   share one altitude and picking, bars, effect anchors and tethers follow the raised body. `StatusLifts` converts each
+   status's `LiftSpec` once; `LiftTracks` (sorted by entity, buffer reserved and retained) steps a track's level by
+   `1 / rise_ticks` per tick while the entity bears a lifting status and by `1 / fall_ticks` after, drops it on the
+   ground, and draws `height × (3l² − 2l³)`; several lifting statuses take the highest. `ground_z` is untouched, so the
+   shadow and the air indicator stay on the ground. A status that returns during the fall rises from there.
+4. **Selection pruning keeps control groups.** `BattleSelection::leave_unowned` drops a selected unit whose presented
+   owner is not the selection's on that frame (called after `depart` in `sync_live_battle_system`); its control groups
+   keep it, as they keep a housed unit, so it is there again when control returns. Orders already skip a recipient the
+   player does not own (`battle_pipeline/commands.rs`).
+5. **Cancel.** `CardLabel::CancelChannel` ("Cancel", `CardAction::Order(UnitOrder::CancelChannel)`) appears while any
+   selected unit's `ChannelStateView` is cancelable, after the morph cancel. "The card's existing cancel key" is read as
+   the cancel entries' rule: like Cancel build and Cancel morph it takes its position's key (Q0115); Escape keeps
+   cancelling a command mode.
+6. **Admission parity.** `published_actions.rs` publishes animation states, not commands; the Cancel button's parity is
+   `ChannelStateView::cancelable == SimWorld::channel_is_cancelable` for every listed channel, tested on both shipped
+   channels before and after Cancel (`control_spells_snapshot_tests.rs`), and the view lists every channel the viewer
+   holds.
+7. **Feed lines (§5).** `BattleSession::channel_ends` collects `(caster owner, ChannelEnd)` per tick from
+   `SimWorld::channel_ends`; the feed writes one line for the viewer per reason except `Finished` and `Ordered`
+   (`status::channel_end_text`). A caster already removed from the world when the tick ends has no owner to read, so a
+   channel ended by its caster's death (`CasterDied`, ended in the reap's pass) gives no line: the death is the news.
+   Carrying the owner on `ChannelEndRecord` would be a simulation change, out of WP5's scope.
+8. **Looks** (`effects.ron`, no new texture): `graviton_beam` (Link: alpha body and additive cold-blue light, pulses
+   scrolling to the caster), `neural_tentacle` (Link: Abduct's structure in an opaque dark violet, grip shrinking with
+   a short tentacle), `microbial_shroud` (Area: thin pale grey-green haze, `Critical` edge ring on `AreaRadius`, billows
+   by `shroud_billow`), `lifted` and `controlled` (Status: held shells with a beating rim, cold blue and violet), named in
+   `defaults.status` (`Lifted`, `Controlled`) and in the casters' blocks (`flying_saucer`: Graviton Beam;
+   `mycelium_shaman`: Neural Parasite, Microbial Shroud). Ramps `graviton`, `graviton_body`, `parasite`, `shroud`,
+   `shroud_edge`. They await Q0080's review rounds like every look.
+9. **`area_link_gpu_tests.rs` stages its WP10 looks only** (`STAGED_LOOKS`: storm, cloud, Abduct's tongue): it copied
+   every area and tether ability a shipped block names onto one caster, so the new blocks would have queued casts behind
+   a channel and run its tongue measures on the beam.
+10. **GPU captures** (`client/tests/control_spells_gpu_tests.rs`, class `Gpu` in `suites.ron`): an ignored parent run
+    with `SPACE_SCUFFLE_CONTROL_SPELLS_OUT` set, one child through `gpu_run` (the harness holds the GPU lock), three
+    scenes on open ground with the abilities copied onto a presentable ground type (the shipped casters have no media).
+    The child asserts the lifted record is drawn the lift's height above `ground_z`, the controlled record is the
+    viewer's with the flag, and the cloud is presented; captures `lifted.png`, `controlled.png`, `shroud.png`.
