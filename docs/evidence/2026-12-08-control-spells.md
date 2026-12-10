@@ -294,3 +294,15 @@ release) within noise. Hashed state moves only by (a) `attacker_plane`'s byte on
 status, persistent or missile holds one; the latency probe decides the goldens and pins. The Infestor analogue's
 `cast_states` gain a row in `PlayerView`. `RUN.sh` needs no extension: the worlds WP4 could touch (matrix battles 38a
 and 38b, which hold the Infestor analogue; every harness family; the bench's Fungal Growth and Salvo rows) are in it.
+
+**Latency probe on WP4 (`ab22c34b`).** The probe (`~/scratch/spells-build/probe.py`: schema 83, `Entity::channel`,
+`Entity::controlled_from` and now `ActiveProjectile::attacker_plane` unhashed; applied, run, reverted; `probe.sh` now
+runs with `--no-fail-fast`) on the WP4 commit, release: `golden_replay_tests` (both fixtures, every checkpoint),
+`horizon_pocket_tests`, `horizon_wp21_tests`, `horizon_wp23_tests`, `determinism_lockstep_tests`,
+`movement_contact_tests` and all of `sim_fixtures` are green (`probe-release.log`, `probe-fixtures.log`; WP3's
+copies kept as `*-wp3.log`). The one failure is `checksum_state_tests::every_projectile_field_and_live_effect_state_changes_the_world_checksum`
+on `attacker_plane`, which the probe unhashes by design. So no golden checkpoint or pinned world holds a status or
+effect id that WP4's names shift, and the factor, the carried plane and the data change no golden or pinned state:
+S-1 and S-2 do not fire on these worlds. In the workspace run (debug), the only failures are the six schema-85 pins
+WP1 listed (§4) and the `sim_fixtures` sandbox pin, all re-recorded at STATE.md step 2. Matrix, harness and bench
+wait for `RUN.sh` (STATE.md step 3).
