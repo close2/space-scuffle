@@ -11501,7 +11501,7 @@ after `D-H11`") show multiplies flip-flops. The two readings of "ranged" give G1
   were taken under the cutoff reading; they are information only, and `WP76` reports the flag-reading reference counts
   from its own HB and B′ runs before any arm B′G row is read. S-H89's G2 clause stands as written: a return by
   automatic targeting on a flag-ranged unit is a defect of `D-H11′` and stops measurement.
-- **Not changed.** §31.8's other clauses, §31.10's G3–G6 (as numbered there), §31.11, the probe's prototype (`Gs`)
+- **Not changed.** §31.8's other clauses, §31.10's other bars, §31.11, the probe's prototype (`Gs`)
   except its scope predicate, which `WP76` adapts and records in its diff. No owner question: the choice follows
   5.0.14 data and the plan's own ordering argument.
 
