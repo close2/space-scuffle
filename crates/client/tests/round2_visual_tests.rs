@@ -103,6 +103,7 @@ fn test_every_shipped_shader_composes_and_validates_in_every_variant() {
     for required in [
         "bubble_dome.wgsl",
         "combat_fx.wgsl",
+        "glass_shadow.wgsl",
         "selection_ring.wgsl",
         "smog_volume.wgsl",
         "terrain.wgsl",

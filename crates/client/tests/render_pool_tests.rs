@@ -52,8 +52,8 @@ mod unit_cycling;
 use std::time::Duration;
 
 use battle_harness::{sim_position, Harness, LOCAL_PLAYER};
+use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
-use bevy::render::batching::NoAutomaticBatching;
 use client::battle_pipeline::session::BattleSession;
 use client::battle_selection::BattleSelection;
 use client::bubble_shader::{
@@ -62,6 +62,7 @@ use client::bubble_shader::{
 use client::effects::runtime::EffectRuntime;
 use client::effects::stance::StanceTrack;
 use client::flipbook_clock::FlipbookPhase;
+use client::glass_shadow::{GlassShadowMarker, GlassShadowMaterial, GlassShadowUniformGpu};
 use client::indicators::{
     AirShadowMarker, AirTetherMarker, GroundRingMarker, OverheadBarRootMarker, OverheadHpBarMarker,
     OverheadShieldBarMarker, SelectionRingMaterial, SelectionRingUniformGpu,
@@ -170,6 +171,8 @@ struct Child {
     ring: Option<SelectionRingUniformGpu>,
     /// A standard material's colour.
     colour: Option<(Color, LinearRgba)>,
+    /// The glass shadow decal's uniform.
+    glass: Option<GlassShadowUniformGpu>,
 }
 
 /// The role of indicator entity `entity`.
@@ -187,6 +190,7 @@ fn role(world: &World, entity: Entity) -> &'static str {
         (std::any::TypeId::of::<OverheadShieldBarMarker>(), "shield"),
         (std::any::TypeId::of::<AirShadowMarker>(), "shadow"),
         (std::any::TypeId::of::<AirTetherMarker>(), "tether"),
+        (std::any::TypeId::of::<GlassShadowMarker>(), "glass shadow"),
     ]
     .into_iter()
     .find(|(id, _)| has(*id))
@@ -212,6 +216,15 @@ fn child(world: &World, entity: Entity) -> Child {
         colour: world
             .get::<MeshMaterial3d<StandardMaterial>>(entity)
             .map(|handle| colour(world, &handle.0)),
+        glass: world
+            .get::<MeshMaterial3d<GlassShadowMaterial>>(entity)
+            .map(|handle| {
+                world
+                    .resource::<Assets<GlassShadowMaterial>>()
+                    .get(&handle.0)
+                    .expect("a glass shadow material")
+                    .uniform
+            }),
     }
 }
 
@@ -224,7 +237,8 @@ struct Drawn {
     phase: FlipbookPhase,
     visibility: Visibility,
     track: Option<StanceTrack>,
-    unbatched: bool,
+    /// Whether the bubble stays out of the shadow maps (Amendment 4: every bubble does).
+    shadowless: bool,
     live: Option<LiveBattleBubble>,
     parked: bool,
     uniform: BubbleUniformGpu,
@@ -262,7 +276,7 @@ fn drawn(harness: &Harness, entity: Entity) -> Drawn {
         phase: *world.get::<FlipbookPhase>(entity).expect("a phase"),
         visibility: *world.get::<Visibility>(entity).expect("a visibility"),
         track: world.get::<StanceTrack>(entity).copied(),
-        unbatched: world.get::<NoAutomaticBatching>(entity).is_some(),
+        shadowless: world.get::<NotShadowCaster>(entity).is_some(),
         live: world.get::<LiveBattleBubble>(entity).copied(),
         parked: world.get::<ParkedBattleBubble>(entity).is_some(),
         uniform: material.uniform,
@@ -386,6 +400,27 @@ fn assert_reuse_is_fresh(script: Script) {
     assert_eq!(
         reused_drawn, fresh_drawn,
         "{script:?}: reused and fresh bubbles differ"
+    );
+    // I-GS1 (plan `2026-12-09-grey-backdrop-ml-matting` Amendment 4): the bubble casts no
+    // shadow-map shadow and has exactly one glass shadow, shown, with its uniform written.
+    assert!(
+        reused_drawn.shadowless,
+        "{script:?}: the bubble casts no shadow-map shadow"
+    );
+    let glass: Vec<&Child> = reused_drawn
+        .children
+        .iter()
+        .filter(|child| child.role == "glass shadow")
+        .collect();
+    assert_eq!(glass.len(), 1, "{script:?}: one glass shadow");
+    assert_eq!(
+        glass[0].visibility,
+        Some(Visibility::Inherited),
+        "{script:?}"
+    );
+    assert!(
+        glass[0].glass.is_some_and(|uniform| uniform.light.z > 0.0),
+        "{script:?}: the glass shadow's uniform is written"
     );
 }
 

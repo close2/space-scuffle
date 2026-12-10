@@ -422,9 +422,9 @@ fn concealment_and_stance_poses_read_as_the_plan_asks() -> TestResult {
         body.pixels
     );
 
-    // Mixed bubbles (review 2, S-2): while the burrowed unit's shell moves its own shadow
-    // caster (it alone is unbatched), a neutral unit of the viewer's, batched with the others,
-    // casts the same shadow as when no shell moved any caster.
+    // Mixed bubbles (review 2, S-2): while the burrowed unit's shell fades its own glass
+    // shadow (plan `2026-12-09-grey-backdrop-ml-matting` Amendment 4), a neutral unit of the
+    // viewer's casts the same shadow as when no shell faded any.
     let neutral = report.neutral;
     assert!(
         neutral.radius_px > 0.0,

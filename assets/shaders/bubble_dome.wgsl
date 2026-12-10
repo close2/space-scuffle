@@ -82,7 +82,7 @@ struct ShellUniform {
     tint: vec4<f32>,             // linear RGB, share of the media replaced
     rim: vec4<f32>,              // linear RGB of the outline light, strength
     shape: vec4<f32>,            // sink (world units), veil (0..1), soil height (world units), ground y
-    driven: vec4<f32>,           // x = 1 when effects drive the concealment look; y = matte; z = shadow taken away (bubble_shadow.wgsl); w = fog darkening (1 - the fog level of a snapshot's cell)
+    driven: vec4<f32>,           // x = 1 when effects drive the concealment look; y = matte; z = shadow taken away (client::glass_shadow); w = fog darkening (1 - the fog level of a snapshot's cell)
 };
 
 @group(2) @binding(4) var<uniform> shell: ShellUniform;
