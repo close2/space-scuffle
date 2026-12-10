@@ -618,14 +618,10 @@ fn runtime_catalogs() -> sim_core::catalog::RuntimeCatalogs {
 /// The shipped researches that may still have no effect, each with the register row or plan
 /// that keeps it (plan `2026-11-05-sc2-deviation-fixes` Amendment 31, A31.10). A research that
 /// gains an effect leaves this list; a new inert research fails P-14 until it is listed here.
-const DEFERRED_INERT: [(&str, &str); 3] = [
+const DEFERRED_INERT: [(&str, &str); 2] = [
     (
         "tunneling_claws",
         "B-68 and B-38: no Zerg burrow but the Lurker's",
-    ),
-    (
-        "neural_parasite",
-        "B-68 and B-69: the Neural Parasite ability",
     ),
     (
         "advanced_ballistics",
@@ -712,13 +708,28 @@ fn p13_every_unlocked_ability_is_refused_and_shown_locked_until_researched() -> 
                 archetype.abilities[index].effect,
                 sim_types::AbilityEffectSpec::SwitchMode { .. }
             );
+            // A unit-targeted cast (Neural Parasite, plan `2026-12-08-control-spells` WP3) names
+            // an enemy of the same archetype beside its caster; any other cast names a point.
+            let unit_target = archetype.abilities[index].target_kind
+                == sim_types::AbilityTargetKind::TargetEntity;
             let index = u8::try_from(index)?;
             let kind = archetype.unit_type_id;
             let max_energy = archetype.max_energy;
             let at = |x: i32| SimVec2::new(SimScalar::from_i32(x), SimScalar::from_i32(32));
             let early = world.spawn_unit(kind, PlayerId(0), at(20))?;
             world.entities.get_mut(&early).ok_or("spawned")?.energy = max_energy;
-            let point = Some(at(24));
+            let point = (!unit_target).then(|| at(24));
+            let enemy = |world: &mut SimWorld,
+                         x: i32|
+             -> Result<Option<EntityId>, Box<dyn std::error::Error>> {
+                if !unit_target {
+                    return Ok(None);
+                }
+                let id = world.spawn_unit(kind, PlayerId(1), at(x))?;
+                world.update_vision();
+                Ok(Some(id))
+            };
+            let early_target = enemy(&mut world, 24)?;
             let lock = sim_types::AbilityLockView {
                 unit_type: kind,
                 ability_index: index,
@@ -729,7 +740,7 @@ fn p13_every_unlocked_ability_is_refused_and_shown_locked_until_researched() -> 
                 view.ability_locks.contains(&lock),
                 "{ability_slug} of {target_slug} is shown locked"
             );
-            let accepts = |world: &SimWorld, unit: EntityId| {
+            let accepts = |world: &SimWorld, unit: EntityId, target: Option<EntityId>| {
                 if switch {
                     world.switch_order_admission(
                         unit,
@@ -739,25 +750,26 @@ fn p13_every_unlocked_ability_is_refused_and_shown_locked_until_researched() -> 
                         false,
                     ) == Ok(true)
                 } else {
-                    world.would_accept_cast_order(unit, index, point, None)
+                    world.would_accept_cast_order(unit, index, point, target)
                 }
             };
             assert!(
-                !accepts(&world, early),
+                !accepts(&world, early, early_target),
                 "{ability_slug} of {target_slug} is refused before {}",
                 upgrade.slug
             );
             world.research_upgrade(PlayerId(0), &upgrade.slug)?;
             let late = world.spawn_unit(kind, PlayerId(0), at(40))?;
             world.entities.get_mut(&late).ok_or("spawned")?.energy = max_energy;
+            let late_target = enemy(&mut world, 44)?;
             world.write_player_view(PlayerId(0), &mut view);
             assert!(
                 !view.ability_locks.contains(&lock),
                 "{ability_slug} shown unlocked"
             );
-            for unit in [early, late] {
+            for (unit, target) in [(early, early_target), (late, late_target)] {
                 assert!(
-                    accepts(&world, unit),
+                    accepts(&world, unit, target),
                     "{ability_slug} of {target_slug} is admitted after {}",
                     upgrade.slug
                 );

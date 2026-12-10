@@ -16,7 +16,7 @@ use sim_types::{
     AbilityEffectSpec, AnimState, AttackCommand, AttackDashSpec, AttackOrigin, BarrierSpec,
     EffectSource, EntityId, FollowKind, MoverType, OverclockSpec, PerPlayer, PlayerId,
     ResourceKind, ResourceNodeId, ShapeKind, SimAngle, SimScalar, SimVec2, StanceOrders,
-    UnitModeSpec, UnitOrder, UnitTypeId,
+    TargetPlane, UnitModeSpec, UnitOrder, UnitTypeId,
 };
 use std::collections::VecDeque;
 
@@ -324,6 +324,10 @@ pub struct ActiveProjectile {
     /// never choose a unit in it (`ExcludeArray Target` and `Outer`). Empty for a missile whose
     /// weapon does not bounce.
     pub chain: Vec<EntityId>,
+    /// The attacker's combat plane at the release ([`Entity::combat_plane`]), kept so the hit
+    /// knows whether it comes from the air after its attacker has died or moved (plan
+    /// `2026-12-08-control-spells` D-8, P-34); a bounce's missiles keep the first's.
+    pub attacker_plane: MoverType,
 }
 
 /// The direction one missile's banded throw phase flies, drawn once at its release from the
@@ -449,6 +453,14 @@ pub struct MovementMemory {
     /// when it reaches it. `None` between passes, and under any weapon without a strafe; a new
     /// order clears it with the rest of the order's memory.
     pub strafe_exit: Option<SimVec2>,
+    /// Whether this unit's pursuit of its attack target ended the last movement phase that ran
+    /// it standing inside its weapon's band of that target (`Pursuit::aim_if_in_range` settled):
+    /// the target was in reach at the end of the previous tick. Automatic targeting reads it to
+    /// tell a target that left reach (re-sorted, B-9) from a chase never in reach (kept, plan
+    /// `2026-11-28-unified-crowd-horizon` Amendment 28, `D-H11′`). Written only by the horizon
+    /// pipeline, on every tick the pursuit runs; a swing in progress leaves it as it was, and a
+    /// new order clears it with the rest of the order's memory.
+    pub chase_in_reach: bool,
 }
 
 /// The last sighting of an attack order's target by the attacker's player (plan
@@ -830,6 +842,16 @@ pub struct Entity {
     /// when the entering channel of a mode with a `ModeZoneSpec` starts and cleared when the zone
     /// ends. `None` for every unit not in, or entering, a zoned mode. Hashed.
     pub mode_zone: Option<SimVec2>,
+    /// The spell channel this unit holds (plan `2026-12-08-control-spells` D-0): set when a cast
+    /// of an ability with a `ChannelSpec` commits, cleared when the channel ends
+    /// (`world/channels.rs`). While set the unit is action-locked. Hashed.
+    pub channel: Option<crate::world::channels::SpellChannel>,
+    /// The owner this unit returns to while another player controls it (plan
+    /// `2026-12-08-control-spells` D-7: 5.0.14 `Player Caster`, Neural Parasite): set when a
+    /// `transfers_control` status takes it and [`Self::owner`] becomes that status's player,
+    /// cleared when the status goes and the owner returns. `None` for every unit its own owner
+    /// controls. Hashed.
+    pub controlled_from: Option<PlayerId>,
     /// Independent ability cooldown timers for up to 4 ability slots.
     pub ability_cooldowns: [u16; 4],
     /// Uses so far of each of the first 4 ability slots whose ability has a charge limit
@@ -1108,6 +1130,8 @@ impl Entity {
             channeling_remaining_ticks: 0,
             pending_ability: None,
             mode_zone: None,
+            channel: None,
+            controlled_from: None,
             ability_cooldowns: start_cooldowns(archetype, None),
             ability_uses: [0; 4],
             is_cloaked: stance_cloak(archetype, None),
@@ -1163,11 +1187,23 @@ impl Entity {
     }
 
     /// Whether the unit may not act of its own accord this tick: stunned by a status, locked
-    /// after a cast (`cast_lock_ticks`, D-7.4) or flown by a displacement (D-8). Such a unit
-    /// does not walk, attack, acquire or cast; its orders wait.
+    /// after a cast (`cast_lock_ticks`, D-7.4), flown by a displacement (D-8) or holding a spell
+    /// channel (plan `2026-12-08-control-spells` D-1). Such a unit does not walk, attack, acquire
+    /// or cast; its orders wait.
     #[must_use]
     pub const fn is_action_locked(&self) -> bool {
-        self.status_modifiers.stun || self.cast_lock_ticks > 0 || self.displacement.is_some()
+        self.status_modifiers.stun
+            || self.cast_lock_ticks > 0
+            || self.displacement.is_some()
+            || self.channel.is_some()
+    }
+
+    /// Whether a queued (Shift) command joins this unit's queue rather than replacing its
+    /// orders: it has orders, or it holds a spell channel, which a queued order waits for (plan
+    /// `2026-12-08-control-spells` D-3).
+    #[must_use]
+    pub fn queues_behind(&self) -> bool {
+        !self.order_queue.is_empty() || self.channel.is_some()
     }
 
     /// Relocates the unit to `destination` (world units) by a teleport: sets the position,
@@ -1264,6 +1300,15 @@ impl Entity {
     #[must_use]
     pub const fn housing(&self) -> Option<EntityId> {
         self.task.housed_in
+    }
+
+    /// The player whose supply ledger counts this unit (plan `2026-12-08-control-spells` D-7,
+    /// V-4): its own owner, who still pays for it while another player controls it. Every
+    /// reader of the captured supply, the queue reservations and a morph's increment reads
+    /// this, never [`Self::owner`].
+    #[must_use]
+    pub fn supply_owner(&self) -> PlayerId {
+        self.controlled_from.unwrap_or(self.owner)
     }
 
     /// Whether this unit is inside a structure that hides its harvesters, gathering (plan
@@ -1474,12 +1519,28 @@ impl Entity {
         }
     }
 
+    /// Clears this unit's orders, hold, targets, route and weapon swing as its owner's Stop
+    /// does, and ends its spell channel as a non-queued order does: the reset of a unit that
+    /// changes hands (plan `2026-12-08-control-spells` D-7), whose orders belong to the player
+    /// it leaves. The tick's channel pass tears the channel down (`ChannelEnd::Ordered`).
+    pub(crate) fn stop_for_control_transfer(&mut self) {
+        self.commit_order(UnitOrder::Stop, false);
+        self.engaged_target = None;
+    }
+
     // An immediate UseStim is refused by the public wrapper; the concrete movement
     // helper only constructs Move/AttackMove. No fallible work follows admission.
     fn commit_order(&mut self, order: UnitOrder, queue: bool) {
         if queue {
             self.enqueue_order(order);
             return;
+        }
+        // A non-queued order ends the unit's spell channel this tick (plan
+        // `2026-12-08-control-spells` D-3, V-1); the channel pass tears it down.
+        if let Some(channel) = self.channel.as_mut() {
+            channel
+                .pending_end
+                .get_or_insert(crate::world::channels::ChannelEnd::Ordered);
         }
 
         self.hold_through_return_wait();
@@ -1928,7 +1989,8 @@ impl Entity {
     /// Whether an attack order on `target` reaches this unit (`StarCraft` II's `ToSelection`,
     /// `core` AbilData:127-129; plan `2026-11-24-attack-orders` D-2): the stance it is in or is
     /// switching to has [`AttackCommand::Attack`], `target` is another unit, and that stance's
-    /// weapon against `target`'s plane ([`UnitArchetype::stance_weapon_against`]) exists and its
+    /// weapon against `target`'s combat plane ([`Self::combat_plane`],
+    /// [`UnitArchetype::stance_weapon_against`]) exists and its
     /// `target_flags` meet `target`'s attributes, as automatic acquisition requires.
     ///
     /// The target's owner is not read: 5.0.14's attack ability leaves out own and allied units
@@ -1947,7 +2009,7 @@ impl Entity {
         target.id != self.id
             && archetype.stance_orders(stance).attack == AttackCommand::Attack
             && archetype
-                .stance_weapon_against(stance, target.locomotion(target_archetype).mover_type)
+                .stance_weapon_against(stance, target.combat_plane(target_archetype))
                 .is_some_and(|weapon| weapon.target_flags.intersects(target_archetype.attributes))
     }
 
@@ -1989,6 +2051,28 @@ impl Entity {
         match self.active_mode.as_deref() {
             None => arch.default_locomotion(),
             Some(mode) => arch.locomotion_in(arch.get_mode(mode)),
+        }
+    }
+
+    /// The plane weapons, hits, splash, searches and sight see this unit in now (plan
+    /// `2026-12-08-control-spells` D-5): the plane a status puts it in (5.0.14 `PlaneDelta`,
+    /// e.g. Graviton Beam's lift: [`TargetPlane::Air`] reads as [`MoverType::Air`],
+    /// [`TargetPlane::Ground`] as [`MoverType::Ground`]), else its stance's
+    /// ([`Self::locomotion`]), so a cliff walker stays in both planes unless a status sets one.
+    /// `arch` must be this unit's.
+    ///
+    /// Movement, collision, pathing, transport, creep and production read the body's own
+    /// [`Self::locomotion`]; only a choice of weapon against this unit, a hit or a search on
+    /// it, or its sight reads this (and, by `Horizon` plan Amendment 36, D-H18, movement's
+    /// six weapon choices against a target). With no plane-setting status it is
+    /// `locomotion(arch).mover_type` exactly.
+    #[must_use]
+    #[inline]
+    pub fn combat_plane(&self, arch: &UnitArchetype) -> MoverType {
+        match self.status_modifiers.plane {
+            None => self.locomotion(arch).mover_type,
+            Some(TargetPlane::Air) => MoverType::Air,
+            Some(TargetPlane::Ground) => MoverType::Ground,
         }
     }
 
@@ -2338,6 +2422,7 @@ mod barrier_state_tests {
             absorb_limit: SimScalar::from_num(100),
             duration_ticks: 3,
             cooldown_ticks: 5,
+            disabled_by_statuses: Vec::new(),
         }
     }
 
@@ -2449,7 +2534,8 @@ mod order_walks_tests {
             | UnitOrder::Morph { .. }
             | UnitOrder::CancelMorph
             | UnitOrder::WarpIn { .. }
-            | UnitOrder::SetAutocast { .. } => false,
+            | UnitOrder::SetAutocast { .. }
+            | UnitOrder::CancelChannel => false,
         }
     }
 
@@ -2693,6 +2779,7 @@ mod weapon_target_tests {
                 ability: sim_types::AutocastKey::AttackDash,
                 on: false,
             },
+            UnitOrder::CancelChannel,
         ];
         for order in &orders {
             match order {
@@ -2727,7 +2814,8 @@ mod weapon_target_tests {
                 | UnitOrder::Morph { .. }
                 | UnitOrder::CancelMorph
                 | UnitOrder::WarpIn { .. }
-                | UnitOrder::SetAutocast { .. } => {}
+                | UnitOrder::SetAutocast { .. }
+                | UnitOrder::CancelChannel => {}
             }
         }
         orders

@@ -253,6 +253,11 @@ impl SimWorld {
         if !target.is_completed {
             return Err(TransportAdmissionError::IncompleteEntity(carrier).into());
         }
+        // A carrier a status keeps from transporting takes nobody aboard (plan
+        // `2026-12-08-control-spells` D-7).
+        if target.status_modifiers().suppress_transport {
+            return Err(GameCommandError::SuppressedOrder(carrier));
+        }
         let spec = self
             .transport_spec(carrier)
             .ok_or(GameCommandError::NotACarrier(carrier))?;

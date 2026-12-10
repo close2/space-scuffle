@@ -3445,6 +3445,7 @@ fn blinker_struck(catalogs: RuntimeCatalogs) -> Result<bool, Box<dyn std::error:
         stops_without_deceleration: false,
         casts_while_moving: false,
         transient: false,
+        channel: None,
     }];
     let blinker_type = blinker.unit_type_id;
     units.register(blinker);

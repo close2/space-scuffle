@@ -971,7 +971,18 @@
         // Over the seeds of record and 1 to 16 the colossi win 16 with 1 to 5 left (seeds of record 11, 22 and 33 with
         // 4, 4 and 2), and the zerglings 4 with 9 to 17 left (3203386110 with 9; seeds 1, 9 and 16). Evidence
         // 2026-11-05-sc2-deviation-fixes section 21.
-        expect: (blue: (0, 17), red: (0, 5)),
+        // Restated for plan 2026-11-28-unified-crowd-horizon Amendment 28 (rule D-H11', a non-melee automatic chase
+        // keeps its target; re-landed under the owner's answer Q0200 (a), section 34 item 5) by the terms of its
+        // bar (i) (section 19.9 item 3: one more survivor, the claim's winner unchanged, no stall) and the owner's
+        // standing rule Q0190 (a); the expectation was blue (0, 17), red (0, 5). The colossi keep their out-of-reach
+        // chases as 5.0.14 does instead of re-sorting to the nearest zergling, and on seeds 22 (of record), 5 and 13
+        // they win with all six alive (4, 2 and 4 before). Trace: the first difference of each is a colossus analogue
+        // keeping its acquired zergling out of reach where the tree before switched (seed 22 tick 18: #106 keeps
+        // #79 against #89; seed 5 tick 17: #106 keeps #60 against #69; seed 13 tick 17: #104 keeps #60 against #39);
+        // the classifier ends all three decisive with no flag. Over the seeds of record and 1 to 20 the colossi win
+        // 19 with 1 to 6 left (seeds of record 3203386110, 11, 22 and 33 with 1, 2, 6 and 3) and the zerglings 5
+        // with 4 to 17 left (seeds 1, 9, 14, 16 and 17). Evidence 2026-11-28-unified-crowd-horizon section 10.52.
+        expect: (blue: (0, 17), red: (0, 6)),
     ),
     (
         name: "27_100_lings_vs_8_ultralisks",
