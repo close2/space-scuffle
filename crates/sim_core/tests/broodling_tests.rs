@@ -835,11 +835,14 @@ fn b9_a_fizzled_missile_creates_nothing() -> TestResult {
 // The shipped rows (plan `2026-11-28-broodlings` §6.2, WP3 and WP4)
 // ---------------------------------------------------------------------------------------------
 
-/// The one shipped archetype with a strike magazine: the Brood Lord analogue, found by property.
+/// The one authored archetype with a strike magazine: the Brood Lord analogue, found by property
+/// (a derived faction's twin is the same row, `coven_catalog_tests.rs`).
 fn shipped_lord(world: &SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
+    let factions = world.catalog.factions();
     let lords: Vec<UnitTypeId> = world
         .catalog
         .archetypes()
+        .filter(|arch| !factions.is_derived(arch.faction))
         .filter(|arch| arch.capabilities.strike_magazine.is_some())
         .map(|arch| arch.unit_type_id)
         .collect();

@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 type TestResult = Result<(), Box<dyn Error>>;
 
 /// The catalog files [`RuntimeCatalogs::load_from_directory`] reads.
-const FILES: [&str; 9] = [
+const FILES: [&str; 10] = [
     "factions.ron",
     "units.ron",
     "structures.ron",
@@ -29,6 +29,7 @@ const FILES: [&str; 9] = [
     "creep_rules.ron",
     "statuses.ron",
     "ability_effects.ron",
+    "faction_derivations.ron",
 ];
 
 fn catalog_directory() -> PathBuf {
@@ -242,7 +243,7 @@ fn shipped_masks_are_point_symmetric_about_their_centre() -> TestResult {
     Ok(())
 }
 
-/// WP6 census: exactly two shipped rows have a creep generation switch, both air units with the
+/// WP6 census: exactly two authored rows have a creep generation switch, both air units with the
 /// same switch (5.0.14's Overlord and its transport form, the only `GenerateCreep` holders in the
 /// melee catalog; the form since plan `2026-12-07-transport-unload-cadence` Amendment 1, A1.7).
 /// Its rule is the only one with a delay, its 2×2 birth mask has four cells, and its switch
@@ -262,8 +263,11 @@ fn one_shipped_unit_generates_creep() -> TestResult {
             arch.slug
         );
     }
+    // A derived faction's rows are their sources' (`coven_catalog_tests.rs`): the census counts
+    // authored rows.
     let switches: Vec<_> = units
         .archetypes()
+        .filter(|arch| !units.factions().is_derived(arch.faction))
         .filter_map(|arch| Some((arch, arch.capabilities.creep_generation.as_ref()?)))
         .collect();
     let [(holder, generation), (form, form_generation)] = switches.as_slice() else {
@@ -298,6 +302,7 @@ fn one_shipped_unit_generates_creep() -> TestResult {
     assert_eq!(delayed, 1, "only the generation rule waits");
     let mut upgraded: Vec<&str> = units
         .archetypes()
+        .filter(|arch| !units.factions().is_derived(arch.faction))
         .filter(|arch| arch.capabilities.creep_source.is_some())
         // The upgraded town halls are reached by morph (plan
         // `2026-12-02-morphs-larva-warpin-power` WP4), so their requirement is the morph's.
