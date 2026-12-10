@@ -23,10 +23,15 @@
 //!   stands while it has a move.
 //! - P-21: P-9's world gives one checksum under movement order rotations 0, 1 and 7.
 //!
-//! P-10 and P-11 (emerging under a crowd, burrowing onto a burrowed body) are not here: on the
-//! WP2 tree they stopped the package under stop rule S-4 (an emerging unit moves enemy bodies;
-//! two anchored burrowed bodies stay overlapped), and the plan's Amendment 2 records the
-//! measurement; they join this file with the transition rule the amendment decides.
+//! - P-10: a burrowed unit emerging under an allied or an enemy crowd is placed clear of it by
+//!   the landing search (plan Amendment 3), so no overlap remains and no enemy is moved.
+//! - P-11: a unit burrowing onto a stationary burrowed body is placed beside it.
+//! - P-11b: a burrow with no free point within its search range is refused at its start
+//!   (`NoLandingSite`), and the unit stays unburrowed where it stood.
+//!
+//! P-10 and P-11 stopped WP2 under stop rule S-4 (Amendment 2 A2.2 records the measurement);
+//! Amendment 3 decided the rule they now test: both burrow transitions place the switching unit
+//! with `SimWorld::landing_site`, within the mode's `LandingSpec::search_range`.
 //!
 //! # How it fits
 //! The scratch archetypes and upgrades are inserted into a copy of the shipped `units.ron` and
@@ -47,6 +52,8 @@
 
 use sim_core::catalog::{CatalogLoadError, ContactRules, MovementPipeline, RuntimeCatalogs};
 use sim_core::checksum::compute_simulation_checksum;
+use sim_core::economy::GameCommandError;
+use sim_core::world::mode_switch::ModeRejection;
 use sim_core::{SimCoreError, SimWorld};
 use sim_map::{CliffLevel, GameMap, MapCell};
 use sim_types::{
@@ -70,8 +77,15 @@ const DIGGER: &str = "burrowed_motion_test_digger";
 const MOVER: &str = "burrowed_motion_test_mover";
 /// A unit whose burrowed stance moves in the built-in burrowed class (no class authored).
 const CRAWLER: &str = "burrowed_motion_test_crawler";
-/// A unit whose burrowed stance is anchored (the Lurker's shape: immobile, unpushable).
+/// A unit whose burrowed stance is anchored (the Lurker's shape: immobile, unpushable), placed
+/// by the landing search within [`SITTER_SEARCH`] in both directions.
 const SITTER: &str = "burrowed_motion_test_sitter";
+/// The sitter's shape with the search range the shipped rows author (plan Amendment 3 A3.2:
+/// the footprint radius plus one ring, [`RADIUS`] + 0.5).
+const NESTER: &str = "burrowed_motion_test_nester";
+/// The sitter's search range, world units: wide enough to clear P-10's 3 × 3 crowd (scratch
+/// archetypes author it directly, A3.2).
+const SITTER_SEARCH: f64 = 3.0;
 /// The class burrowed movers collide in (5.0.14 `RoachBurrow`).
 const MOVER_CLASS: &str = "burrowed_motion_test_mover_class";
 /// The digger's research: speed +0.1, acceleration +3.0 and class [`MOVER_CLASS`] in `dug`.
@@ -191,7 +205,19 @@ fn scratch_body(slug: &str, id: u16, mover: &str, extra: &str) -> String {
     )
 }
 
-/// The five scratch archetypes of the module documentation, comma-terminated.
+/// The anchored burrowed stance's fields in RON, placed within `search` world units; its glide
+/// runs over the first [`LEAVE`] − 1 ticks of either channel, so it ends before the shorter
+/// channel's last tick (the tick the stance applies).
+fn anchored(search: f64) -> String {
+    format!(
+        "is_immobile: true, unpushable: true, \
+         landing: Some((search_range: {search:?}, glide_from_ticks: 0.0, \
+         glide_until_ticks: {}.0)),",
+        LEAVE - 1
+    )
+}
+
+/// The six scratch archetypes of the module documentation, comma-terminated.
 fn scratch_units() -> String {
     let moving = locomotion("Ground", SPEED, SPEED);
     [
@@ -211,12 +237,8 @@ fn scratch_units() -> String {
             )),
         ),
         scratch_body(CRAWLER, 243, "Ground", &dug_mode(&moving)),
-        scratch_body(
-            SITTER,
-            244,
-            "Ground",
-            &dug_mode("is_immobile: true, unpushable: true,"),
-        ),
+        scratch_body(SITTER, 244, "Ground", &dug_mode(&anchored(SITTER_SEARCH))),
+        scratch_body(NESTER, 245, "Ground", &dug_mode(&anchored(RADIUS + 0.5))),
     ]
     .map(|unit| format!("{unit},\n"))
     .concat()
@@ -921,5 +943,136 @@ fn p21_order_rotation_leaves_the_crossing_world_unchanged() -> TestResult {
         .collect::<Result<Vec<_>, _>>()?;
     assert_eq!(checksums[0], checksums[1]);
     assert_eq!(checksums[0], checksums[2]);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// P-10 and P-11: emerging and burrowing onto a body.
+// ---------------------------------------------------------------------------------------------
+
+/// A 3 × 3 crowd of `owner`'s idle walkers, spacing 1, centred on (32, 32).
+fn crowd(world: &mut SimWorld, owner: PlayerId) -> Vec<EntityId> {
+    (0..9)
+        .map(|index| {
+            let (dx, dy) = (f64::from(index % 3) - 1.0, f64::from(index / 3) - 1.0);
+            spawn(world, WALKER, owner, (32.0 + dx, 32.0 + dy))
+        })
+        .collect()
+}
+
+/// P-10: a burrowed unit emerging under an allied crowd and under an enemy crowd leaves no
+/// overlap 25 ticks after its channel ends, and no enemy body is moved (owner rule).
+#[test]
+fn p10_emerging_under_a_crowd_leaves_no_overlap_and_moves_no_enemy() -> TestResult {
+    for pipeline in PIPELINES {
+        for owner in [BLUE, RED] {
+            let mut world = world("p10", pipeline)?;
+            let sitter = spawn(&mut world, SITTER, BLUE, (32.0, 32.0));
+            burrow(&mut world, &[sitter])?;
+            let crowd = crowd(&mut world, owner);
+            run(&mut world, 2)?;
+            let before: Vec<SimVec2> = crowd.iter().map(|id| world.entities[id].position).collect();
+            let up = switch(&world, &[sitter], ModeDirection::Leave);
+            step(&mut world, vec![up])?;
+            run(&mut world, LEAVE + 25)?;
+            assert_eq!(world.entities[&sitter].active_mode, None, "unburrowed");
+            let mut bodies = crowd.clone();
+            bodies.push(sitter);
+            let overlap = deepest_overlap(&world, &bodies);
+            assert!(
+                overlap <= OVERLAP_BOUND,
+                "{pipeline:?} {owner:?}: overlap {overlap}"
+            );
+            if owner == RED {
+                let after: Vec<SimVec2> =
+                    crowd.iter().map(|id| world.entities[id].position).collect();
+                assert_eq!(after, before, "{pipeline:?}: no enemy is moved");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// P-11: a unit burrowing onto a stationary burrowed body leaves no overlap 25 ticks after its
+/// channel ends, and neither body moves farther than the sum of their radii.
+#[test]
+fn p11_burrowing_onto_a_burrowed_body_leaves_no_overlap() -> TestResult {
+    for pipeline in PIPELINES {
+        let mut world = world("p11", pipeline)?;
+        let under = spawn(&mut world, SITTER, BLUE, (32.0, 32.0));
+        burrow(&mut world, &[under])?;
+        let onto = spawn(&mut world, SITTER, BLUE, (32.3, 32.0));
+        let starts = [
+            world.entities[&under].position,
+            world.entities[&onto].position,
+        ];
+        burrow(&mut world, &[onto])?;
+        run(&mut world, 25)?;
+        let overlap = deepest_overlap(&world, &[under, onto]);
+        assert!(overlap <= OVERLAP_BOUND, "{pipeline:?}: overlap {overlap}");
+        for (id, start) in [under, onto].iter().zip(starts) {
+            let moved = distance(world.entities[id].position, start);
+            assert!(moved <= 2.0 * RADIUS, "{pipeline:?}: {id:?} moved {moved}");
+        }
+    }
+    Ok(())
+}
+
+/// The overlap a contact check of `sim_fixtures` tolerates between two bodies
+/// (`ENEMY_OVERLAP_BOUND`, T7), world units.
+const OVERLAP_BOUND: f64 = 0.005;
+
+/// The deepest overlap among the live bodies `ids`, world units (0 when none overlaps).
+fn deepest_overlap(world: &SimWorld, ids: &[EntityId]) -> f64 {
+    let mut deepest = 0.0_f64;
+    for (index, a) in ids.iter().enumerate() {
+        for b in &ids[index + 1..] {
+            let gap = distance(world.entities[a].position, world.entities[b].position);
+            deepest = deepest.max(2.0 * RADIUS - gap);
+        }
+    }
+    deepest
+}
+
+/// P-11b: a burrow whose rings hold no free point within its search range is refused at its
+/// start with `NoLandingSite`, and the unit stays unburrowed where it stood (plan Amendment 3
+/// A3.2): a nester (search range [`RADIUS`] + 0.5) standing over the middle of a burrowed 3 × 3
+/// block of sitters at spacing 1.
+#[test]
+fn p11b_a_burrow_without_a_free_point_in_range_is_refused() -> TestResult {
+    for pipeline in PIPELINES {
+        let mut world = world("p11b", pipeline)?;
+        let block: Vec<EntityId> = (0..9)
+            .map(|index| {
+                let (dx, dy) = (f64::from(index % 3) - 1.0, f64::from(index / 3) - 1.0);
+                spawn(&mut world, SITTER, BLUE, (32.0 + dx, 32.0 + dy))
+            })
+            .collect();
+        burrow(&mut world, &block)?;
+        let nester = spawn(&mut world, NESTER, BLUE, (32.0, 32.0));
+        run(&mut world, 1)?;
+        let start = world.entities[&nester].position;
+        let down = switch(&world, &[nester], ModeDirection::Enter);
+        step(&mut world, vec![down])?;
+        let refusals: Vec<_> = world
+            .game_command_outcomes()
+            .iter()
+            .filter(|outcome| {
+                matches!(
+                    outcome.result,
+                    Err(GameCommandError::ModeSwitch(ModeRejection::NoLandingSite))
+                )
+            })
+            .collect();
+        assert_eq!(
+            refusals.len(),
+            1,
+            "{pipeline:?}: refused for want of ground"
+        );
+        assert_eq!(world.entities[&nester].channeling_remaining_ticks, 0);
+        run(&mut world, ENTER + 25)?;
+        assert_eq!(world.entities[&nester].active_mode, None, "{pipeline:?}");
+        assert_eq!(world.entities[&nester].position, start, "{pipeline:?}");
+    }
     Ok(())
 }

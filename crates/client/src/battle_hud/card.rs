@@ -2614,7 +2614,12 @@ mod tests {
     #[test]
     fn a_landing_mode_shows_assault_in_the_air_and_fighter_on_the_ground() -> TestResult {
         let mut world = flat_world()?;
-        let viking = unit_where(&mut world, |a| a.modes.iter().any(|m| m.landing.is_some()))?;
+        // A flyer's landing leads into a locomotion; a burrow's placement does not.
+        let viking = unit_where(&mut world, |a| {
+            a.modes
+                .iter()
+                .any(|m| m.landing.is_some() && m.locomotion.is_some())
+        })?;
         let model = model_of(&world, &[]);
         let command = command_of(&model, &world, viking)?;
         assert!(command.zone.is_none(), "no aim");

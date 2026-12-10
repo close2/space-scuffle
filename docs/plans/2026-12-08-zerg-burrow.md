@@ -894,3 +894,53 @@ pushes enemies (owner rule: enemies are never pushed) and two anchored burrowed 
   re-measured by WP2's comparison run; a moved world is traced to a site that differs from the unit's position, or
   S-2 applies.
 
+
+## Amendment 4 (WP2 completion as built, 2026-12-10): the burrow placement of Amendment 3
+
+Written by the implementation package of branch `burrow-build` (on `a17e864a`, no rebase).
+
+**A4.1 As built.**
+
+- **One placement for every placing switch** (`world/landing.rs`). `SimWorld::landing_site` takes the
+  stance the switch leads to (`Option<&UnitModeSpec>`: the mode when entering, `None` for the default
+  stance when leaving) and searches for that stance's ground body, as before. `SimWorld::switch_landing`
+  (mode, `leaving`) returns `Ok(None)` when the mode authors no landing **or the stance it leads to is
+  not a ground one** (the Viking analogue taking off places nothing), `Ok(Some(site))` when it places the
+  unit, `Err(())` when no point fits. `abilities.rs` (`switch_landing_site`, renamed from
+  `entering_landing_site`) asks it for both directions at admission, so a refused placement refuses the
+  switch at its start with `ModeRejection::NoLandingSite`, through the cast and through
+  `switch_order_admission` alike (A3.2).
+- **The glide and the end check in both channels.** `step_landings` reads the placing switch of any
+  channel (`placing`: a `SwitchMode` of a mode with a landing and a site in `pending_ability`); the
+  channel's fixed length is `cast_ticks` entering and `leave_cast_ticks` leaving. On the tick the
+  stance applies the site is checked again (a burrowed mover may have taken it); with none, an entering
+  switch returns to the default stance (as a landing did) and a leaving one stays in its mode with the
+  mode's anchoring and rule M re-applied (`fail_placement`). A switch that applies at once (no channel)
+  stands on its site at commit (`commit_switch`).
+- **Catalog rule.** `validate_mode_locomotion` admits a landing on a mode with a ground locomotion (as
+  before) or on a burrowed mode of a ground archetype; anything else is refused naming
+  `modes.<name>.landing` (unit test `a_burrow_may_author_a_landing`).
+- **Data.** The Lurker analogue's `burrowed` mode authors `landing: (search_range: 1.4375,
+  glide_from_ticks: 0.0, glide_until_ticks: 10.0)`: footprint radius 0.9375 plus one ring (A3.2).
+  **Decision (glide window):** 5.0.14 gives the burrow morphs no `Mover` section to read, so the glide
+  runs from the channel's start and ends one tick before the shorter (unburrow, 11-tick) channel's last
+  tick, so the glide arrives exactly before the stance applies in both directions. WP3 authors the other
+  burrow rows by the same rule.
+- **Lookups that meant "the flyer that lands"** (snapshot test, `landing_tests`, `runtime_catalog_tests`,
+  the client card's C-1 test) now find a mode with a landing *and* a locomotion, since a burrow's
+  placement also carries a `LandingSpec`.
+- **Register.** B-342's row records the deviation of A3.3 (no nudging of friends; a refused unburrow is
+  not retried).
+
+**A4.2 Tests.** `burrowed_motion_tests.rs` gains P-10 and P-11 (from `wp2probe/p10_p11_tests.rs`, bars
+unchanged) and P-11b (a nester, search range radius + 0.5, over the middle of a burrowed 3 × 3 block at
+spacing 1: refused with `NoLandingSite`, stays unburrowed where it stood). Scratch sitter: search range 3.0
+(authored directly, A3.2), glide 0 to 3 ticks. Red without the landing authored (A2.2's numbers again:
+P-10 Horizon overlap 0.0082, P-11 overlap 0.70, P-11b not refused); green with it: 12/12 (release).
+
+**A4.3 The shipped Lurker analogue.** Battle `21_lurker_vs_6_marines` traced with the A4 build against
+WP0's base records on the seeds of record plus 1–20: identical per-tick and per-unit files on all 24
+seeds: every switch in those battles found its site at the unit's own position, so no world moved
+(S-2 not reached). S-1 pins (golden replay, checksum
+state, Horizon pocket, WP21, WP23, `sim_fixtures`) green in release. WP2's comparison run (P-20, P-22)
+still has to run on this head.

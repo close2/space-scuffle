@@ -5940,7 +5940,11 @@ fn landed_walk(catalogs: RuntimeCatalogs) -> Result<SimScalar, Box<dyn std::erro
         .catalog
         .archetypes()
         .find_map(|archetype| {
-            let mode = archetype.modes.iter().find(|mode| mode.landing.is_some())?;
+            // A flyer's landing leads into a locomotion; a burrow's placement does not.
+            let mode = archetype
+                .modes
+                .iter()
+                .find(|mode| mode.landing.is_some() && mode.locomotion.is_some())?;
             let index = archetype.abilities.iter().position(|ability| {
                 matches!(&ability.effect, sim_types::AbilityEffectSpec::SwitchMode { mode_name } if *mode_name == mode.mode_name)
             })?;

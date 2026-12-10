@@ -118,7 +118,8 @@ pub(super) fn validate_mode_zones(
 /// `definition` on the plane `plane` with collision radius `collision_radius` (world units): a
 /// locomotion puts the unit on another plane, except a burrowed mode's, which is a ground one on
 /// a ground archetype (plan `2026-12-08-zerg-burrow` D-4); a ground locomotion on an air archetype needs a
-/// landing, and a landing needs a ground locomotion; speeds are finite and non-negative, turn
+/// landing, and a landing needs a ground locomotion, or a burrowed mode on a ground archetype
+/// (plan `2026-12-08-zerg-burrow` A3.1: both directions of a burrow are placed); speeds are finite and non-negative, turn
 /// rates finite and positive, a terrain radius positive and at most the collision radius; a
 /// mode with a locomotion is not immobile and has no zone (one stance changes the plane or
 /// anchors, not both). A landing's search range is positive and its glide window ordered.
@@ -134,15 +135,19 @@ pub(super) fn validate_mode_locomotion(
         let prefix = format!("modes.{}", mode.mode_name);
         if let Some(landing) = &mode.landing {
             landing_values(definition, &format!("{prefix}.landing"), landing)?;
-            if !mode
+            // A burrow places the body in both directions on a ground archetype (plan
+            // `2026-12-08-zerg-burrow` A3.1); any other landing leads into a ground locomotion.
+            let ground_stance = mode
                 .locomotion
                 .as_ref()
-                .is_some_and(|motion| motion.mover_type == MoverType::Ground)
-            {
+                .map_or(plane, |motion| motion.mover_type)
+                == MoverType::Ground;
+            let burrow = mode.burrowed && plane == MoverType::Ground;
+            if !ground_stance || !(burrow || mode.locomotion.is_some()) {
                 return Err(invalid(
                     definition,
                     &format!("{prefix}.landing"),
-                    "a landing leads into a ground locomotion",
+                    "a landing leads into a ground locomotion, or places a burrow on a ground archetype",
                 ));
             }
         }
@@ -462,6 +467,39 @@ mod tests {
         assert_eq!(
             refused(&[unzoned], &[switch("plain", 2.0)?]).as_deref(),
             Some("abilities[0].cast_range")
+        );
+        Ok(())
+    }
+
+    /// Plan `2026-12-08-zerg-burrow` A3.1: a landing on a burrowed mode of a ground archetype
+    /// loads (a burrow places its body in both directions); on any other mode without a ground
+    /// locomotion, or on a burrowed mode of a flyer, it is refused naming the landing.
+    #[test]
+    fn a_burrow_may_author_a_landing() -> TestResult {
+        let row = |burrowed: bool| -> Result<UnitModeSpecDef, ron::error::SpannedError> {
+            ron::from_str(&format!(
+                "(mode_name: \"dug\", cast_ticks: 5, leave_cast_ticks: 4, \
+                 cast_random_delay_max_ticks: 0.0, leave_random_delay_max_ticks: 0.0, \
+                 orders: (stop: true, hold_position: true, attack: Attack), \
+                 is_immobile: true, unpushable: true, burrowed: {burrowed}, \
+                 landing: Some((search_range: 1.4375, glide_from_ticks: 0.0, \
+                 glide_until_ticks: 4.0)))"
+            ))
+        };
+        let field =
+            |plane, mode| match super::validate_mode_locomotion("row", (plane, 0.9375), &[mode]) {
+                Ok(()) => None,
+                Err(SimCoreError::CatalogInvalidValue { field, .. }) => Some(field),
+                Err(other) => Some(other.to_string()),
+            };
+        assert_eq!(field(MoverType::Ground, row(true)?), None);
+        assert_eq!(
+            field(MoverType::Ground, row(false)?).as_deref(),
+            Some("modes.dug.landing")
+        );
+        assert_eq!(
+            field(MoverType::Air, row(true)?).as_deref(),
+            Some("modes.dug.landing")
         );
         Ok(())
     }

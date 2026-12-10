@@ -4053,6 +4053,12 @@
                     // LurkerMPBurrowed collides only with Burrow (void UnitData:775): ground units
                     // walk over it (plan 2026-11-09-friendly-blocking R6, B-93).
                     burrowed: true,
+                    // Both directions place the body clear of what its new class touches (plan
+                    // 2026-12-08-zerg-burrow Amendment 3; 5.0.14's burrow morphs check placement,
+                    // IgnorePlacement 0): the first free point within the footprint radius 0.9375
+                    // plus one ring of 0.5, else the switch is refused. The glide runs over the
+                    // first 10 ticks, ending before the 11-tick unburrow's last tick (A3.3).
+                    landing: Some((search_range: 1.4375, glide_from_ticks: 0.0, glide_until_ticks: 10.0)),
                     ground_weapon_override: Some(Some((
                         name: "Subterranean Spines",
                         visual_kind: MeleeSlash,

@@ -468,6 +468,8 @@ SuiteCatalog(
                 "crates/sim_core/src/world/vision.rs",
                 "crates/sim_core/src/world/upgrade_stats.rs",
                 "crates/sim_core/src/world/stance_motion.rs",
+                "crates/sim_core/src/world/landing.rs",
+                "crates/sim_core/src/world/mode_switch.rs",
                 "crates/sim_core/src/transport/orders.rs",
                 "crates/sim_core/src/economy/harvest.rs",
             ],
