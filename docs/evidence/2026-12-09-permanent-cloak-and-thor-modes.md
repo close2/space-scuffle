@@ -219,4 +219,13 @@ the first volley's period; High Impact kills a Massive flyer of 300 sooner than 
 
 ### 5.4 Measured
 
-Pending: the probe of §4.3 and `RUN.sh` (STATE.md).
+- **Latency probe (S-2), on `46936795` (WP2 + WP3):** schema 83 with `uneven_strike_intervals` under `unhashed`,
+  release: `golden_replay_tests` (both replays), `horizon_pocket_tests`, `horizon_wp21_tests`, `horizon_wp23_tests`,
+  `determinism_lockstep_tests`, `movement_contact_tests`, `checksum_state_tests` and every `sim_fixtures` target
+  (the sandbox checksum) pass: every golden checkpoint and pin equals `main`'s, so the new state is latent and WP3's
+  data reach no golden world (`probe86/probe-release.log`, `probe-fixtures.log`).
+- `missile_mover_tests`' T-1 table gains Explosive Payload's flight digests, recorded on `46936795` (a missile
+  weapon new with WP3; T-1 found it missing).
+- At schema 86 on the branch, `golden_replay_tests`' two replays fail by design (they assert the recorded schema);
+  the re-record waits for 84 and 85 on `main` (STATE.md step 0).
+- `RUN.sh` (matrix, harness, battle 14 on 64 more seeds, callgrind rows): pending (STATE.md).

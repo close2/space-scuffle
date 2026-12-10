@@ -2301,7 +2301,9 @@ fn reference_digests(
 
 /// T-1's reference: each shipped missile weapon slot's flight digests as recorded on the tree
 /// before plan `2026-11-27-missile-throws-and-escorts` (`46876ba8`, checksum schema 62), keyed by
-/// archetype slug and plane, as the shipped-values tables are.
+/// archetype slug and plane, as the shipped-values tables are. A missile weapon shipped after
+/// that tree joins with the digests of the tree that ships it (the Thor analogue's Explosive
+/// Payload, plan `2026-12-09-permanent-cloak-and-thor-modes` WP3, `46936795`).
 const T1_REFERENCE: &[(&str, MoverType, [u64; 4])] = &[
     (
         "rhino_beetle",
@@ -2541,6 +2543,16 @@ const T1_REFERENCE: &[(&str, MoverType, [u64; 4])] = &[
             0xfc64_5af3_f63b_8109,
             0x52a9_b4c2_756f_4824,
             0x62fd_a8a1_27bf_bdaa,
+        ],
+    ),
+    (
+        "colossus_mech",
+        MoverType::Air,
+        [
+            0xd6f1_13fe_a9ea_eab3,
+            0x2521_c565_5627_7c29,
+            0xf080_b839_3949_19a9,
+            0xa776_167e_5639_f999,
         ],
     ),
 ];
