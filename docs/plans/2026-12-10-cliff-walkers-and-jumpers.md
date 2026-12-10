@@ -613,3 +613,62 @@ commits, and hands back. A verifier runs `cargo gate package` once on the packag
 ## 17. Material (scratch, not committed)
 
 `~/scratch/plan-cliff-movers/`: the consumer inventory, the probe, the V-item notes.
+
+## Amendment 1 (orchestrator, 2026-12-10): WP0's findings
+
+WP0 ran on `cliff-build` from `273b0b9b` (base `origin/main` `351f8af7`, schema 84). Its records are in
+[`docs/evidence/2026-12-10-cliff-movers.md`](../evidence/2026-12-10-cliff-movers.md) §WP0; scratch material is under
+`~/scratch/cliff-build/` (not `~/scratch/plan-cliff-movers/` as §17 says, which keeps the planning survey).
+
+**Verify items.**
+
+| Item | Finding | Effect on this plan |
+|---|---|---|
+| V-1 | One playable cliff level is 2.0 height units (secondary sources; no data layer holds terrain heights). 1.5 ≤ 2k ≤ 4.5 gives k ∈ {1, 2} | None. `jet_jumper` keeps `max_level_step 2`; S-C2 does not fire |
+| V-2 | No field sets a `Scaler` step; the one statement (2009) says one level | None. U-29's default stands (Q0208 open) |
+| V-3 | The landing point is set by `LandAdjustmentDown 1` and `LandAdjustmentUp` (unset, 0) from the cliff edge (`liberty` BehaviorData:867; the plan's citation of the row ends at :866, the row at :871). `LandArrivalRange 0.05` and `LandCheckRadius 5` are undocumented | C-1, C-2 below |
+| V-4 | `DurationMoveOut` is the time after landing before another jump may begin | None; D-6's MoveOut is this |
+| V-5 | No field holds a crossing cost | None; §14 stands |
+| D-6 Abduct | The data let Abduct (`Yoink`) and Graviton Beam take a jumping unit: no validator reads the jump, and the jump sets no state flag | S-C9 fires: C-4 below |
+| Units of the spec | The catalog authors ticks and per-tick speeds directly, rounding 5.0.14 seconds to the nearest tick | C-5 below |
+
+**Changes.**
+
+- **C-1 (D-1, D-5 step 4): the landing point.** `CliffJumpSpec` gains `land_adjustment_up: SimScalar` (0) and
+  `land_adjustment_down: SimScalar` (1.0), `LandAdjustmentUp` and `LandAdjustmentDown`, world units, both ≥ 0. D-5
+  step 4's landing point is the point on the ray `p → w` at
+  `|c − p| + max(land_adjustment, terrain_radius + CORNER_SAFETY_MARGIN)`, with `land_adjustment` the one for the
+  jump's direction, clipped to `w`. For `jet_jumper`: up 0.425 beyond the edge, down 1.0. The rest of step 4 is
+  unchanged. P-6 and P-7's closed forms use this point; P-14 pins both values.
+- **C-2 (decision, Q0002): no landing search.** `LandCheckRadius 5` reads as a radius in which the engine looks for a
+  clear landing spot, but neither the data nor the mirror says how it searches. It is not built: a refused landing
+  point means no jump, the step clamp holds the unit at the wall and `upkeep_route`'s stall rule repaths it (D-5, as
+  written). The jumper then routes round. Recorded here as a minor detail difference; if the owner wants it,
+  it is a follow-up.
+- **C-3 (D-6, new rule): the landing spot is reserved against structures.** 5.0.14 keeps a placeholder (radius 0.375,
+  colliding with structures only) at the landing point from launch to the end of PostLand. A structure placement
+  whose footprint overlaps the disc of the jumper's terrain radius at `land` of a live jump in PreLaunch, Flight or
+  PostLand is refused with the placement's existing occupied-site error. Units are not kept off it (U-32). WP3
+  builds it beside the other placement checks (`validate_placement_terrain` callers that place structures) and P-8
+  gains its case.
+- **C-4 (D-6, S-C9): Abduct and Graviton Beam end a jump.** A displacement admission (Abduct, Graviton Beam on branch
+  `spells-build` once merged) against a jumping unit is admitted. It ends the jump at once (`cliff_jump = None`) with
+  the unit at its current position, then applies as for any unit. `MovementAdmissionError::InCliffJump` stays only
+  for transport loading, which is an order to the unit and waits for the jump's end, as orders do (U-30). P-8's
+  displacement case is split: Abduct mid-flight pulls the unit and clears the jump; a load is refused with
+  `InCliffJump`. If the trace invariant (P-9) then finds the pulled unit standing across a cliff, the displacement's
+  own destination rule (`validate_displacement_destination`, step class) already refuses that, so none is expected.
+- **C-5 (D-1): authored units.** The spec is authored in the catalog's units: `pre_launch_ticks 1`,
+  `post_land_ticks 1`, `move_out_ticks 1` (0.89, 1.34, 1.43 ticks, nearest), `flight_speed 0.392` per tick, and the
+  ranges, span and land adjustments in world units, each with a comment giving the 5.0.14 value in seconds or per
+  second. The loader converts nothing; the sentence of D-1 about checked conversions of seconds is withdrawn.
+  Validation adds `pre_launch_ticks, post_land_ticks ≥ 1`.
+
+**Probe (§8).** Re-confirmed on the base by search: no golden, pinned checksum, movement-harness world, benchmark
+scenario or scenario loadout holds either unit; matrix battles hold them on flat maps only; no skirmish AI exists.
+§8 holds unchanged.
+
+**Schema.** 89, provisional; WP3 re-takes the next free number if another plan lands first.
+
+**Scope.** WP1 is unchanged and can start. WP2 gains C-1's two fields and C-5's units. WP3 gains C-3 and C-4.
+Q0208 and Q0209 stay open with their defaults; nothing here changes them.
