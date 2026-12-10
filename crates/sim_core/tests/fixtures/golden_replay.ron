@@ -699,8 +699,20 @@
 // direction and optional point, replacing the `CastAbility` of a mode switch) are hashed and the schema number is
 // hashed. Behaviour: none. The trace-identity probe (the zone point unencoded and the switch encoded as the
 // `CastAbility` it replaced, at schema 82) reproduces the previous list at every checkpoint, on native release.
+// Re-recorded for checksum schema 84 (plan `2026-11-28-unified-crowd-horizon` Amendment 28, `D-H11′`, re-landed
+// under Q0200 (a), 83 -> 84): each unit's `MovementMemory::chase_in_reach` (a `bool`, after `strafe_exit`) and the
+// schema number are hashed. Behaviour: none. The latent probe (the flag written but unhashed, the rule off, at schema
+// 83) reproduces the previous list at every checkpoint, on native release; this list is the hashed tree's with the
+// rule off.
+// Re-recorded for plan 2026-11-28-unified-crowd-horizon Amendment 28 (rule `D-H11′`, re-landed under Q0200 (a): a
+// non-melee automatic chase out of reach keeps its target until a candidate enters reach, the target is lost, or it
+// leaves the reach it was in), on schema 84. Checkpoints 1 to 3 are unchanged. The first difference is at checkpoint 4
+// (ticks 151 to 200): per-tick checksums of the hashed tree with the rule off and with it are equal through world
+// tick 165; at tick 166 `blue_infantry` entity 13, whose acquired `red_siege` entity 34 is out of reach and no longer
+// a scan candidate, keeps it where the rule-off tree switched it to `red_psi` entity 21, also out of reach (the same
+// first difference as WP80's on schema 81). Behaviour change, schema unchanged.
 (
-    checksum_schema: 83,
+    checksum_schema: 84,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -726,25 +738,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
 checksums: [
-        0xf39d32ce9eeb8f26,
-        0xa92613b2694afacc,
-        0xea818b7ae9bd4b75,
-        0x5dc1217114944fef,
-        0xf3c91b28b4272a80,
-        0x2970e578215d8d6a,
-        0x50e358cd706e4782,
-        0x7e80233099f60162,
-        0x8d7c6eb0d62908dc,
-        0x2e306aeb5fbfde0b,
-        0x25feff9e64a6e8cd,
-        0x0eecbc3955c3b56c,
-        0xbbe5428290c58efc,
-        0x6ebf8e2eabfdb9b6,
-        0x1c6946cf63348051,
-        0x31fa347feab56ef0,
-        0xa8d7b7ece6912664,
-        0x08c8ccc780ab4004,
-        0x6f74ed2274492336,
-        0x5b1d0532963e55be,
+        0x54b39fbdae185029,
+        0xa409f1e205481261,
+        0xe5c7181f003722b5,
+        0x4fdfced4450ab780,
+        0x2d78333a08cba604,
+        0xcbc8438756657b86,
+        0x766a563d4f87ad3e,
+        0x03741a8d3cb6bae3,
+        0x35dda8f23eb704bc,
+        0x68cc942029736425,
+        0xe33ac306c4bc00e5,
+        0xe2921931aee27536,
+        0x86e650edd206869f,
+        0x66d8b9190cf4edd7,
+        0x396e358d669f7832,
+        0xcd932dd2a5e2bc38,
+        0x0632d538643d5577,
+        0x69a2215d056a06a1,
+        0x2d57af9b9c7bd376,
+        0xa3142bbc18ce49b2,
     ],
 )
