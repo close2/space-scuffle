@@ -621,3 +621,17 @@ D-9's threat line; everything else stands.
 - **A1.4 Media (Q0202 (a)).** Unchanged from §10: each passenger's own tracer or missile leaves the dome's rim; no
   new clip.
 
+
+## Amendment 2 (orchestrator, 2026-12-09): WP0's findings and S-B2
+
+- **A2.1 S-B2 (Broodling and Larva analogues).** 5.0.14 gives neither a `CargoSize`, so neither can be loaded; the
+  charter's rule (§8: mechanics follow 5.0.14) settles it with no owner question. WP1 builds D-2's default:
+  `cargo_size: 0` for `brood_mite` and `grove_larva`, refused with `GameCommandError::NotCargo`. The old supply rule
+  that let the Broodling analogue board was a deviation, now fixed with B-64.
+- **A2.2 D-5's facing bullet is replaced.** There is no standing-attacker facing step in the movement phase: the
+  weapon step turns the hull (`hull_aimed_by_weapon`). WP3 lets that step turn a `fires_from_cargo` passenger at its
+  own turn rate (Q0201 U-11 default) and does not touch the movement phase.
+- **A2.3 D-6's Stim note.** `apply_world_overclock` returns early for hidden units today, so a loaded unit cannot
+  Stim. WP4 admits a `fires_from_cargo` passenger there; the redirect test covers it.
+- **A2.4 D-7's outline.** The Bunker footprint's farthest point is 1.803 from its centre, under the boarding radius
+  1.8125: a unit touching the Bunker boards at range 0. WP2 still walks the footprint (S-B3).
