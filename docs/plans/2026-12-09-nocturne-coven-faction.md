@@ -1007,3 +1007,60 @@ The owner answered §15 in chat on 2026-12-09:
 - **O-6 to O-11: the defaults as written.**
 
 WP0 to WP3 are unaffected by O-5: they need no media.
+
+---
+
+## Amendment 2 (implementation, 2026-12-10): WP0 to WP3 as built, deviations and scoping decisions
+
+WP0 to WP3 are implemented on branch `plan/nocturne-coven-faction`; the evidence is
+[`docs/evidence/2026-12-09-nocturne-coven.md`](../evidence/2026-12-09-nocturne-coven.md). The three existing golden
+fixtures are byte-identical (S-1 held), and the new fixture reproduces in debug, release and on `wasm32-wasip1`.
+Each change against the text above:
+
+1. **Ability names are keys, so they are inherited unthemed (deviation from §4.4's last paragraph).** WP0 found that
+   an ability's `name` and `leave_name` are matched by `UnlockAbility` research effects and merged by the client's
+   command card, and that autocast names, mode names, effect-tree names, statuses, creep sources and power networks
+   are keys too. A derivation that renamed them would break the unlocks D-4 promises to keep. The derivation file
+   therefore has no `ability_names` map, and the Coven's command card shows the Swarm's ability names (Inject
+   Larva, Abduct, Fungal Growth, …). Themed ability names need a display name separate from the key in
+   `AbilitySpec`, a mechanics-neutral schema change for a later plan; recorded in `DESIGN.md` §4's catalog row.
+2. **Weapon display names are themed** through each entry's `weapon_names`, a total map from every weapon name of
+   the source row (its weapons, its modes' overrides and its siege toggles') to the Coven's: weapon names are
+   display only.
+3. **The blood-red `effects.ron` variants are deferred (scoping decision).** Every Coven row inherits its twin's
+   effect looks; a derivation entry may set `effects` when the variants are authored, with no code change.
+4. **Showcase defaults.** A derived row is not a showcase hero and has no showcase place unless its entry says so;
+   no Coven entry does.
+5. **Prompts mirror the twin's states.** `veo_prompts` is required and must name exactly the twin's states. The
+   eight morph-body, larva, egg, transport and tumor rows whose Swarm twins author no prompts have `{}`; the prompt
+   style composes their prompts, as for the Swarm (§4.3 said WP2 writes prompts for all 42 rows). The asset baker's
+   prompt golden gains 58 lines, all Coven, every other line unchanged (T-C3).
+6. **IDs.** The Swarm's structures are 129 to 146 (§1.2 said 130 to 147; the tumor is 146). The Coven's blocks are
+   as D-5: units 57 to 80, structures 148 to 165, upgrades 83 to 111.
+7. **The transport's analogue** reads "Overlord Transport (…)", the twin's key, not §4.1's "Overlord with Ventral
+   Sacs": the reference tests and scripts find rows by the analogue's first words.
+8. **A derived faction is marked in the faction catalog.** `FactionDef::derived_from` (set by the loader) and
+   `FactionCatalog::is_derived` let a test tell authored rows from derived ones, and `sim_fixtures::authored_catalogs`
+   loads the shipped catalog without derivations. Fifteen existing test files picked "the" row of an analogue or
+   counted rows per property and now found each Swarm row twice; they now count authored rows, since a derived row
+   is its source's (T-C1): `attribute_bonus`, `broodling`, `catalog_reference_values`, `concussive_shells`,
+   `creep_damage`, `creep_placement`, `creep_rules`, `creep_speed`, `creep_tumor`, `footprint_flag`,
+   `missile_mover`, `research_unlocks`, `runtime_catalog` (two tests that edit a source row empty the derivation
+   file, which would otherwise refuse the edit), `scenario` (the extractor count is one per faction, now four) and
+   `weapon_catalog_rules`. `effect_tree_allocation_tests` records 256 frames of DHAT stack, as the client's
+   allocation test does: the setup's RON parse reached 129 frames, one more than before, after the loader gained its
+   derivation step.
+9. **T-C2** compares display names, lore, weapon names and upgrade names. The analogue text names the same
+   *StarCraft II* unit for both factions and is left out.
+10. **T-M2.** Transfusion and Neural Parasite are not shipped abilities, so §6's Transfusion row and the Neural
+    Parasite part of its spells row have no test. The simulation has no teams; "friendly" is the same player,
+    whatever the faction. The other rows each have a test.
+11. **T-M3.** No Coven start loadout ships (O-1: the Coven is not selectable yet); the test builds one from the
+    Coven's rows, a hall, six drones and an overlord, and the Coven wins the skirmish by zerglings.
+12. **T-M4.** `golden_replay_coven.ron` plays 600 ticks of Coven against Swarm squads with both halls spreading
+    creep and each side's first weapon research complete. CI runs every test of `golden_replay_tests`, so
+    `ci.yml` needs no change.
+13. **Throughput (§11).** Every benchmark row's median is within 1 % of `main`'s, or faster (the two armyless rows);
+    catalog load rises from 2.92 to 3.43 ms (+17 %). Figures in the evidence, §4, and `DESIGN.md` §5.
+14. **Gate rules.** `assets/catalog/**` already puts `faction_derivations.ron` in the catalog group; the showcase
+    take's trigger, which names `units.ron`, names it too. `select.rs` and `merge.rs` need no change.
