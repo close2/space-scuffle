@@ -842,6 +842,9 @@ fn boards_at_once(radius: f64, distance: impl Fn(SimScalar) -> SimScalar) -> boo
         passenger_attributes: sim_types::AttributeFlags::empty(),
         targeted_unload: true,
         garrison: None,
+        hold: None,
+        load_period_ticks: 0,
+        initial_unload_delay_ticks: 0,
     });
     let carrier = world
         .spawn_structure(kind, PlayerId(0), CELL, CELL)

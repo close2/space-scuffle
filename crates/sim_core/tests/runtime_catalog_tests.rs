@@ -6147,7 +6147,9 @@ fn cargo_size_is_read_at_run_time() -> TestResult {
 /// of the first archetype it admits, loaded into it through the transport API, fires from
 /// cargo (plan `2026-12-09-bunker-garrison` D-5).
 fn garrisoned_carriers(catalogs: RuntimeCatalogs) -> Result<Vec<bool>, Box<dyn std::error::Error>> {
-    let map = GameMap::new(48, 48, MapCell::default_ground(CliffLevel(0)))?;
+    // Room for ten carriers 9 cells apart: the Command Center and Bunker analogues and the
+    // Nydus rows with their Coven twins are seven.
+    let map = GameMap::new(96, 48, MapCell::default_ground(CliffLevel(0)))?;
     let mut world = SimWorld::with_catalogs(map, 9, catalogs.units, catalogs.upgrades)?;
     let carriers: Vec<(UnitTypeId, sim_types::TransportSpec)> = world
         .catalog
@@ -6224,6 +6226,71 @@ fn an_edited_garrison_applies() -> TestResult {
         added.first(),
         Some(&true),
         "the first structure carrier fires"
+    );
+    Ok(())
+}
+
+/// The shared-hold carriers of `catalogs`, in catalog order: each one's slug, its hold's slug and
+/// its unload period.
+fn hold_carriers(catalogs: &RuntimeCatalogs) -> Vec<(String, String, u16)> {
+    catalogs
+        .units
+        .archetypes()
+        .filter_map(|arch| {
+            let spec = arch.capabilities.transport.as_ref()?;
+            let hold = catalogs.units.holds().get(usize::from(spec.hold?.0))?;
+            Some((arch.slug.clone(), hold.clone(), spec.unload_period_ticks))
+        })
+        .collect()
+}
+
+/// Plan `2026-12-09-nydus-network` P-20, data half (charter §3.3, C6): a shared hold and its
+/// periods are read from `structures.ron` at run time. With the unload period edited to 3 on
+/// both Nydus rows, both specs carry 3; with a second hold slug on one row, that row opens on a
+/// hold of its own, numbered by sorted slug; both load in the same binary. Each authored row's
+/// Coven twin (`faction_derivations.ron`) carries its source's spec, hold slug included.
+#[test]
+fn an_edited_shared_hold_applies() -> TestResult {
+    let bundle = Bundle::new("shared-hold")?;
+    let shipped = hold_carriers(&bundle.load()?);
+    let path = bundle.directory.join(FILES[1]);
+    let text = std::fs::read_to_string(&path)?;
+    let (period, hold) = ("unload_period_ticks: 9,", "hold: Some(\"nydus_hold\"),");
+    assert_eq!(text.matches(period).count(), 2, "the two Nydus rows");
+    assert_eq!(text.matches(hold).count(), 2, "the two Nydus rows");
+    std::fs::write(&path, text.replace(period, "unload_period_ticks: 3,"))?;
+    let faster = hold_carriers(&bundle.load()?);
+    let at = text.rfind(hold).ok_or("a second hold row")?;
+    let split = format!(
+        "{}hold: Some(\"another_hold\"),{}",
+        &text[..at],
+        &text[at + hold.len()..]
+    );
+    std::fs::write(&path, split)?;
+    let split_catalogs = bundle.load()?;
+    bundle.finish()?;
+    // The Network and Worm analogues and their twins, in ID order: the Network (144), its twin
+    // (163), the Worm (166) and its twin (167).
+    assert_eq!(shipped.len(), 4, "{shipped:?}");
+    assert!(
+        shipped
+            .iter()
+            .all(|(_, hold, period)| hold == "nydus_hold" && *period == 9),
+        "{shipped:?}"
+    );
+    assert!(
+        faster.iter().all(|(_, _, period)| *period == 3),
+        "{faster:?}"
+    );
+    let split = hold_carriers(&split_catalogs);
+    assert_eq!(split_catalogs.units.holds(), ["another_hold", "nydus_hold"]);
+    assert_eq!(
+        split
+            .iter()
+            .map(|(_, hold, _)| hold.as_str())
+            .collect::<Vec<_>>(),
+        ["nydus_hold", "nydus_hold", "another_hold", "another_hold"],
+        "the last authored row, and its twin, open on a hold of their own"
     );
     Ok(())
 }

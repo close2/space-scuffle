@@ -107,3 +107,66 @@ In `~/scratch/nydus/base/` (`MANIFEST.txt` lists every file with its SHA-256):
 
 No finding contradicts a Q0205 default or §2's reading: **S-N9 does not fire, and WP1 can start** on this base.
 F-1 (§1.2) is a proposed amendment to D-11 and C-4 for WP3 and WP4; WP1 and WP2 do not touch it.
+
+## 2. WP1: data and catalog (2026-12-10)
+
+**Base.** Branch `nydus-build` at `eb448c7e` (WP0 and Amendment 1), with `bunker-build` (`58212757`: the bunker
+plan and control spells, schema 85) and then `origin/main` (`aeb0a41a`: the Nocturne Coven) merged in. The Coven
+merge needed one decision of its own: the derivation's typed walks (`catalog/derivation.rs`) name the bunker plan's
+new fields, and `passenger_factions` is a faction reference, so a new `ReferenceVisitor::faction` visit maps the
+source faction to the target (a Swarm-only carrier's Coven twin admits Coven units) and the leftover check refuses a
+source faction that survives. No shipped Swarm carrier names a faction, so no derived row changes. WP1's work was
+first written by a cancelled round (branch `nydus-wp1-wip`, `da6462ff`) and reused here after review.
+
+### 2.1 What was built (plan §11 WP1)
+
+- **`HoldId`** (`sim_types/src/ids.rs`) and the three `TransportSpec` fields `hold`, `load_period_ticks`,
+  `initial_unload_delay_ticks` (D-1). The loader keeps a sorted hold table (`catalog/holds.rs`): a batch's slugs
+  join it before any row converts, and rows already held take their holds' new ids when a new slug sorts first.
+  A unit row naming a hold is refused while it converts (`HoldOnUnit`); a blank or malformed slug
+  `InvalidHoldName`.
+- **Validation** (`catalog/transport_validation.rs`): `HoldOnUnit` and `GarrisonOnHold` per spec; the carriers of
+  one hold must agree on `cargo_space`, `max_cargo_count`, `max_cargo_size`, `cargo_death`, `passenger_types`,
+  `passenger_factions` and `passenger_attributes` (`CatalogError::HoldSpecMismatch { definition, first, hold,
+  field }`); a `ModifyTransport` on a hold carrier is `CatalogError::ModifyTransportOnHold`.
+- **The four structure fields** (D-8) as `UnitArchetype::foundation: FoundationSpec` (`catalog/foundation.rs`),
+  authored flat on a structure row with the defaults 0.1, `true`, 0, `false`. `build_vital_start` is documented as
+  §1.3 asks ("the fraction of its maximum life and shields a foundation starts with … equal in every definition")
+  and held as `VitalStartFactor`, a whole number of thousandths in `1..=1000` (§1.4's exact form); a value
+  between thousandths or outside (0, 1] is refused. `VitalStartFactor::of(max)` is `max × n ÷ 1000` in fixed
+  point; its unit test pins `DEFAULT.of(max)` bit-identical to today's `max ÷ 10` (S-N10) on whole, fractional
+  and odd raw values, and `FULL.of(max) == max`. Nothing outside the catalog reads the fields yet:
+  `FOUNDATION_HP_DIVISOR` stays until WP3 switches `construction.rs` to the factor.
+- **The relaxed laid-structure cost rule** (D-7): catalog validation no longer requires a structure an ability
+  lays to cost nothing.
+- **Data.** Every existing transport row authors `hold: None, load_period_ticks: 0, initial_unload_delay_ticks: 0`
+  with its ability cited. The Network row gains D-1's transport, D-5's rally and D-7's summon; the Worm row
+  `tunnel_maw_dome` (`structure_type_id` 166: the Coven took 148–165) is §D-8's table; `creep_rules.ron` gains `nydus_creep_growth`
+  (N11), **appended last** so the existing sources keep their `CreepSourceId`s.
+- **Tests.** P-18 (`holds.rs`, `transport_validation.rs`, `foundation.rs` unit tests), P-19
+  (`catalog_reference_values_tests.rs`: the transports table gains both rows with hold, periods and delay; every
+  structure table gains the Worm; `the_nydus_rows_follow_starcraft`; the rally census), P-20's data half
+  (`runtime_catalog_tests.rs` `an_edited_shared_hold_applies`), P-15's census (`creep_rules_tests.rs`).
+
+### 2.2 Decisions and corrections (Q0002)
+
+| # | Item | Why |
+|---|---|---|
+| W1-1 | **The Worm's `radius` is 1.125, not D-8's 1.1181** | Catalog validation requires a multiple of 1/16, and the engine-radius convention every row follows is `max(Radius, ⌈16 · Shape.Radius⌉ ÷ 16)` = max(1, 1.125); the Greater Spire analogue, whose shape radius is the same 1.1181, ships 1.125. A detail of D-8's table, not a rule; no S-N9 |
+| W1-2 | **The affordability check of a laid structure lands in WP1** (`production/placed.rs` `check_placed_site`, through `construction.rs`'s new shared `check_affordable`) | Relaxing the cost rule alone would let a summon reach `prepare_foundation`, which subtracts the cost unchecked (a `u32` underflow). The site rule is the one both the order (player knowledge) and the cast (truth) call, so a cast its owner cannot pay for is refused, costs nothing and starts no cooldown. The Creep Tumor costs 0, so its checks always pass and no world moves. WP3 keeps D-7's typed `NotEnoughMinerals` / `NotEnoughGas` mapping of the order's refusal |
+| W1-3 | **A structure carrier may author a rally** (`validate_rally`: "trains units or carries passengers") | D-5 gives the Network and Worm a rally; the validation said only producers have one. The simulation's rally ability (`production/rally.rs`, `trains_units` gate) and the set-down rally stay WP3's: in WP1 the rows carry the data and nothing reads it |
+| W1-4 | **The Nydus birth mask is the only creep mask not point-symmetric** | `CreepGrowthMediumNydusCreepSourceStart`'s rows (`ooooo`, `ooooo`, `ooooo`, `.oooo`, `..ooo`) cut two corners of one side; they are copied in the game's order under the file's reading (`rows[0]` the lowest y). The symmetry test exempts that one mask and the census pins its row widths `[5, 5, 5, 4, 3]` |
+| W1-5 | **The four fields live on the archetype as one `FoundationSpec`** rather than four loose fields | One `Default` gives every unit and every row that authors none the old behaviour; faction construction's WP4 reads the same `build_vital_start` for shields without a new field (§1.3) |
+| W1-6 | **The Worm has a Coven twin, `shadow_maw` (`structure_type_id` 167), in `faction_derivations.ron`** | The derivation's map is total over the Swarm's rows, so a new Swarm row needs its twin's identity and prompts (plan `2026-12-09-nocturne-coven-faction` D-3). The twin inherits every number, the transport and its hold slug: holds are per player, so a Coven player's Shadow Tunnels and Shadow Maws form their own hold. `coven_catalog_tests.rs`'s structure ID block becomes 148–165 and 167 |
+| W1-7 | **Tests that name "the one laid structure" find the tumor by its layer** | `creep_tumor_tests.rs` took the only `placed_by_ability` row as the tumor; it now takes the one laid by a unit (the Worm is laid by a structure). `runtime_catalog_tests.rs`'s garrison world widens to 96 cells for seven structure carriers, and the shared-hold census counts the two twins |
+
+### 2.3 Worlds
+
+WP1 claims no world moves: no behaviour reads the new fields, the laid-structure affordability check passes for
+every shipped laid structure (the tumor costs 0), and no world, golden script, scenario or bench has a Network or a
+Worm (§1.5). Proved by the runs recorded in §2.4.
+
+S-N10 is pinned now rather than at WP3: `construction_lifecycle_tests.rs`
+`the_default_vital_start_is_todays_tenth_on_every_shipped_row` checks, for every shipped row's life and shields,
+that `VitalStartFactor::DEFAULT.of(max)` equals today's `max / SimScalar::from_i32(10)` bit for bit and that the full
+factor gives `max`.

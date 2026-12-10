@@ -944,6 +944,9 @@ fn carrier_death_mid_unload_kills_only_those_aboard() -> TestResult {
         passenger_attributes: sim_types::AttributeFlags::empty(),
         targeted_unload: true,
         garrison: None,
+        hold: None,
+        load_period_ticks: 0,
+        initial_unload_delay_ticks: 0,
     });
     let carrier = f.spawn(0, 20, 20)?;
     let mut passengers = Vec::new();

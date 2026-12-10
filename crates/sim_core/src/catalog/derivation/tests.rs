@@ -240,7 +240,8 @@ fn capabilities(units: &[UnitArchetypeDef]) -> Result<CapabilitiesDef, Box<dyn s
                 max_unload_range: 1.0, unload_period_ticks: 1, cargo_death: true,
                 smart_load: true, load_all_radius: None,
                 passenger_types: ["src_unit_b", "other_unit"], passenger_factions: ["src", "other"],
-                passenger_attributes: [], targeted_unload: false, garrison: None)"#,
+                passenger_attributes: [], targeted_unload: false, garrison: None,
+                hold: None, load_period_ticks: 0, initial_unload_delay_ticks: 0)"#,
         )?),
         hangar: Some(ron::from_str(
             r#"(member: "src_unit_d", max_count: 1, start_count: 0, build_ticks: 1,
@@ -383,7 +384,8 @@ fn hall() -> Result<StructureArchetypeDef, Box<dyn std::error::Error>> {
             max_unload_range: 1.0, unload_period_ticks: 1, cargo_death: true,
             smart_load: true, load_all_radius: None,
             passenger_types: ["src_unit_a"], passenger_factions: [], passenger_attributes: [],
-            targeted_unload: false, garrison: None)"#,
+            targeted_unload: false, garrison: None,
+                hold: None, load_period_ticks: 0, initial_unload_delay_ticks: 0)"#,
     )?);
     Ok(row)
 }

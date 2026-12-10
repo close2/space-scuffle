@@ -21,6 +21,7 @@
 use crate::error::{SimCoreError, SimResult};
 use crate::upgrades::{UpgradeCatalog, ATTACK_DASH_ABILITY_SLUG, OVERCLOCK_ABILITY_SLUG};
 use collision_classes::CollisionClassTable;
+use holds::HoldTable;
 use serde::{Deserialize, Serialize};
 use sim_map::MAX_SIGHT_RADIUS_CELLS;
 use sim_types::{
@@ -45,7 +46,9 @@ mod creep_rules;
 mod derivation;
 mod effects;
 mod factions;
+mod foundation;
 mod hangar_validation;
+mod holds;
 mod larva;
 mod modes;
 mod morphs;
@@ -66,6 +69,7 @@ pub use creep_rules::{CreepDecay, CreepMask, CreepRules, CreepSourceRule, MAX_CR
 pub use derivation::FactionDerivationError;
 pub use effects::{ArchetypeEffects, ModeEffects, WeaponEffects};
 pub use factions::{ArmorClassDef, FactionCatalog, FactionDef, WeaponClassDef};
+pub use foundation::{FoundationSpec, VitalStartFactor};
 pub use morphs::MorphIncrement;
 pub use movement_rules::{
     ContactRules, MovementPipeline, MovementRules, MAX_CROWD_ITERATIONS,
@@ -81,7 +85,7 @@ pub use spells::{
     MAX_TREE_NODES,
 };
 pub use targeting::{AcquireLevel, AcquireTieBreak, PrimaryWeapon};
-pub use transport_validation::{TransportRefusal, MAX_CARGO_SIZE};
+pub use transport_validation::{HoldField, HoldMismatch, TransportRefusal, MAX_CARGO_SIZE};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
@@ -321,6 +325,12 @@ pub struct UnitArchetype {
     /// tick, with no builder. `false` for every other archetype. Catalog data, not hashed.
     #[serde(default)]
     pub placed_by_ability: bool,
+    /// What the structure's foundation does while it is built (plan `2026-12-09-nydus-network`
+    /// D-8): the fraction of its vitals it starts with, whether it may be cancelled, its armour
+    /// bonus while incomplete and its completion alert. The defaults (0.1, cancelable, 0, none)
+    /// for every unit and for a structure that authors none. Catalog data, not hashed.
+    #[serde(default)]
+    pub foundation: FoundationSpec,
     /// The default stance's orders when authored (plan `2026-11-24-attack-orders` D-1): the
     /// archetype's `default_stance_orders` in `units.ron`, for a unit whose 5.0.14 unit type
     /// breaks the derived rule of [`Self::stance_orders`] (the unburrowed Lurker carries
@@ -670,6 +680,9 @@ pub struct UnitCatalog {
     /// The power network names the structures author, in order of first appearance; see
     /// [`Self::power_networks`] (plan `2026-12-02-morphs-larva-warpin-power` D-12).
     power_networks: Vec<String>,
+    /// The shared-hold slugs the structures name, sorted; see [`Self::holds`] (plan
+    /// `2026-12-09-nydus-network` D-1).
+    holds: HoldTable,
 }
 
 impl UnitCatalog {
@@ -715,6 +728,7 @@ impl UnitCatalog {
             attack_snapshot_cap,
             collision_classes: Vec::new(),
             power_networks: Vec::new(),
+            holds: HoldTable::default(),
         };
         catalog.register_authored_batch(catalog_file.units.into_iter().map(|def| {
             def.validate()?;
@@ -758,6 +772,30 @@ impl UnitCatalog {
             self.collision_classes.insert(position, name.to_owned());
         }
         CollisionClass(CollisionClass::BUILT_IN + u8::try_from(position).unwrap_or(u8::MAX))
+    }
+
+    /// The slugs of the shared holds the structures name, sorted (plan `2026-12-09-nydus-network`
+    /// D-1): the slug at position `i` is `HoldId(i)`. Empty when no structure names one.
+    #[must_use]
+    pub fn holds(&self) -> &[String] {
+        self.holds.names()
+    }
+
+    /// Gives every held archetype's transport hold its id after a table merge: `remap[old]` is
+    /// the new id of the hold that had id `old`.
+    fn remap_holds(&mut self, remap: &[sim_types::HoldId]) {
+        let specs = self
+            .archetypes
+            .iter_mut()
+            .flatten()
+            .filter_map(|archetype| archetype.capabilities.transport.as_mut());
+        for spec in specs {
+            if let Some(hold) = spec.hold.as_mut() {
+                if let Some(&new) = remap.get(usize::from(hold.0)) {
+                    *hold = new;
+                }
+            }
+        }
     }
 
     /// The faction, weapon-class and armor-class identities this catalog was resolved against.
@@ -950,11 +988,21 @@ impl UnitCatalog {
         for def in &catalog_file.structures {
             power::extend_networks(&mut networks, &def.slug, def.power_network_names())?;
         }
+        // A transport names its shared hold by slug (plan `2026-12-09-nydus-network` D-1); the
+        // batch's slugs join the sorted table before any row is converted, and rows already held
+        // take their holds' new ids.
+        let mut holds = std::mem::take(&mut staged.holds);
+        let remap = holds.extend(catalog_file.structures.iter().filter_map(|def| {
+            let hold = def.transport.as_ref()?.hold.as_deref()?;
+            Some((def.slug.as_str(), hold))
+        }))?;
+        staged.remap_holds(&remap);
         staged.register_authored_batch(catalog_file.structures.into_iter().map(|def| {
             def.validate()?;
-            def.into_archetype(factions, &unit_ids, &networks)
+            def.into_archetype(factions, &unit_ids, &networks, &holds)
         }))?;
         staged.power_networks = networks;
+        staged.holds = holds;
         staged.slug_index();
         *self = staged;
         Ok(())
@@ -1330,6 +1378,13 @@ impl UnitCatalog {
                 "must reference an archetype with a transport",
             )
         })?;
+        if spec.hold.is_some() {
+            return Err(CatalogError::ModifyTransportOnHold {
+                upgrade: upgrade.to_owned(),
+                target: target.slug.clone(),
+            }
+            .into());
+        }
         let fits = spec.cargo_space.checked_add(*cargo_space_delta).is_some()
             && spec
                 .max_cargo_count
@@ -1829,6 +1884,13 @@ pub(crate) struct TransportSpecDef {
     targeted_unload: bool,
     /// What passengers do aboard; `None` for a carrier that only carries (D-1).
     garrison: Option<GarrisonSpecDef>,
+    /// The slug of the shared hold the carrier opens on (`PlayerHold`; plan
+    /// `2026-12-09-nydus-network` D-1); `None` for a hold of its own.
+    hold: Option<String>,
+    /// Ticks between two boardings through this carrier (`LoadPeriod`; D-1).
+    load_period_ticks: u16,
+    /// Ticks from the start of an unload to its first drop (`InitialUnloadDelay`; D-1).
+    initial_unload_delay_ticks: u16,
 }
 
 /// Authored form of a garrison (plan `2026-12-09-bunker-garrison` D-1); see
@@ -1875,13 +1937,33 @@ impl TransportSpecDef {
     /// # Errors
     /// [`CatalogError::InvalidTransport`] with [`TransportRefusal::UnknownPassengerType`] when a
     /// passenger slug names no archetype of `unit_ids`, and with
-    /// [`TransportRefusal::UnknownPassengerFaction`] when a faction slug names no faction.
+    /// [`TransportRefusal::UnknownPassengerFaction`] when a faction slug names no faction. A hold
+    /// slug resolves against `holds` (plan `2026-12-09-nydus-network` D-1): `None` is given for a
+    /// unit row, which may not name a hold ([`TransportRefusal::HoldOnUnit`]); a slug the table
+    /// lacks is refused [`TransportRefusal::UnknownHold`] (the structure loader collects every
+    /// slug of its batch first, so a loaded file never meets it).
     fn into_spec(
         self,
         definition: &str,
         unit_ids: &BTreeMap<String, UnitTypeId>,
         factions: &FactionCatalog,
+        holds: Option<&HoldTable>,
     ) -> SimResult<TransportSpec> {
+        let refused = |refusal| {
+            SimCoreError::from(CatalogError::InvalidTransport {
+                definition: definition.to_owned(),
+                refusal,
+            })
+        };
+        let hold = match (self.hold.as_deref(), holds) {
+            (None, _) => None,
+            (Some(_), None) => return Err(refused(TransportRefusal::HoldOnUnit)),
+            (Some(slug), Some(table)) => Some(
+                table
+                    .resolve(slug)
+                    .ok_or_else(|| refused(TransportRefusal::UnknownHold))?,
+            ),
+        };
         let passenger_factions = self
             .passenger_factions
             .iter()
@@ -1921,6 +2003,9 @@ impl TransportSpecDef {
             passenger_attributes: spells::attribute_flags(&self.passenger_attributes),
             targeted_unload: self.targeted_unload,
             garrison: self.garrison.map(GarrisonSpecDef::to_spec),
+            hold,
+            load_period_ticks: self.load_period_ticks,
+            initial_unload_delay_ticks: self.initial_unload_delay_ticks,
         })
     }
 }
@@ -3216,7 +3301,7 @@ impl UnitArchetypeDef {
             can_construct: authored.can_construct,
             transport: authored
                 .transport
-                .map(|spec| spec.into_spec(&self.slug, unit_ids, factions))
+                .map(|spec| spec.into_spec(&self.slug, unit_ids, factions, None))
                 .transpose()?,
             abilities: abilities.clone(),
             modes: modes.clone(),
@@ -3369,6 +3454,7 @@ impl UnitArchetypeDef {
             placement_requires: PlacementFlags::empty(),
             creep_speed_multiplier: self.creep_speed_multiplier,
             placed_by_ability: false,
+            foundation: FoundationSpec::default(),
             default_stance_orders: self.default_stance_orders,
             collision_class,
             selectable: self.selectable,
@@ -3593,6 +3679,22 @@ struct StructureArchetypeDef {
     /// [`UnitArchetype::placed_by_ability`]); `false` when omitted.
     #[serde(default)]
     pub placed_by_ability: bool,
+    /// The fraction of its maximum life and shields a foundation starts with (5.0.14
+    /// `VitalStartFactor` Life and Shields, equal in every definition; plan
+    /// `2026-12-09-nydus-network` D-8); omitted, 0.1. A whole number of thousandths in (0, 1].
+    #[serde(default = "foundation::default_vital_start")]
+    pub build_vital_start: f64,
+    /// Whether the owner may cancel the foundation (`Cancelable`; D-8); omitted, `true`.
+    #[serde(default = "foundation::default_cancelable")]
+    pub cancelable: bool,
+    /// Life armour added while the structure is incomplete (a buff removed by `IsConstructing`;
+    /// D-8); omitted, 0. Not negative.
+    #[serde(default)]
+    pub constructing_armor_bonus: f64,
+    /// Whether the structure's completion alerts its owner's enemies (`NydusDetect`; D-8,
+    /// Amendment 1); omitted, `false`.
+    #[serde(default)]
+    pub completion_alert: bool,
     /// The units the structure leaves when it dies (plan
     /// `2026-12-01-death-spawns-and-hangar-commands` D-1); `None` when omitted.
     #[serde(default)]
@@ -3665,8 +3767,9 @@ struct StructureArchetypeDef {
 impl StructureArchetypeDef {
     /// The capability bundle of this structure: a dropoff, an extractor and whether it hides its
     /// harvesters (plan `2026-11-24-hidden-harvesters` D-1), its abilities, its auto-rally
-    /// (plan `2026-11-23-production-queue` D-7) and its death spawn, resolved against
-    /// `unit_ids` (plan `2026-12-01-death-spawns-and-hangar-commands` D-1); no other unit
+    /// (plan `2026-11-23-production-queue` D-7), its death spawn, resolved against
+    /// `unit_ids` (plan `2026-12-01-death-spawns-and-hangar-commands` D-1), and its transport,
+    /// whose hold resolves against `holds` (plan `2026-12-09-nydus-network` D-1); no other unit
     /// capability.
     ///
     /// # Errors
@@ -3677,6 +3780,7 @@ impl StructureArchetypeDef {
         unit_ids: &BTreeMap<String, UnitTypeId>,
         modes: &[UnitModeSpec],
         networks: &[String],
+        holds: &HoldTable,
     ) -> SimResult<ArchetypeCapabilities> {
         let death_spawn = self
             .death_spawn
@@ -3721,7 +3825,10 @@ impl StructureArchetypeDef {
             transport: self
                 .transport
                 .as_ref()
-                .map(|spec| spec.clone().into_spec(&self.slug, unit_ids, factions))
+                .map(|spec| {
+                    spec.clone()
+                        .into_spec(&self.slug, unit_ids, factions, Some(holds))
+                })
                 .transpose()?,
             abilities: self.abilities.clone(),
             modes: modes.to_vec(),
@@ -3767,6 +3874,34 @@ impl StructureArchetypeDef {
             .collect()
     }
 
+    /// The row's foundation fields (plan `2026-12-09-nydus-network` D-8), converted.
+    ///
+    /// # Errors
+    /// [`SimCoreError::CatalogInvalidValue`] naming the field that is out of range.
+    pub(crate) fn foundation(&self) -> SimResult<FoundationSpec> {
+        foundation::FoundationDef {
+            build_vital_start: self.build_vital_start,
+            cancelable: self.cancelable,
+            constructing_armor_bonus: self.constructing_armor_bonus,
+            completion_alert: self.completion_alert,
+        }
+        .resolve(&self.slug)
+    }
+
+    /// A structure's stance: on the ground, never moving or turning, with `terrain_radius`.
+    fn locomotion(terrain_radius: SimScalar) -> StanceLocomotion {
+        StanceLocomotion {
+            mover_type: MoverType::Ground,
+            max_speed: SimScalar::ZERO,
+            acceleration: SimScalar::ZERO,
+            deceleration: SimScalar::ZERO,
+            turn_rate: SimAngle::ZERO,
+            stationary_turn_rate: SimAngle::ZERO,
+            turn_before_move: false,
+            terrain_radius,
+        }
+    }
+
     /// Every power network name the row mentions, in authored order (plan
     /// `2026-12-02-morphs-larva-warpin-power` D-12).
     fn power_network_names(&self) -> impl Iterator<Item = &str> {
@@ -3784,7 +3919,8 @@ impl StructureArchetypeDef {
     /// Converts a structure definition into a unified [`UnitArchetype`], resolving its faction
     /// and weapon classes against `factions`, its death spawn's unit against `unit_ids` and its
     /// power networks against `networks` (the catalog's network table, plan
-    /// `2026-12-02-morphs-larva-warpin-power` D-12).
+    /// `2026-12-02-morphs-larva-warpin-power` D-12) and its transport's hold against `holds` (plan
+    /// `2026-12-09-nydus-network` D-1).
     ///
     /// # Errors
     /// Any conversion failure of the row, and [`SimCoreError::CatalogInvalidValue`] for a power
@@ -3794,11 +3930,13 @@ impl StructureArchetypeDef {
         factions: &FactionCatalog,
         unit_ids: &BTreeMap<String, UnitTypeId>,
         networks: &[String],
+        holds: &HoldTable,
     ) -> SimResult<UnitArchetype> {
         // Exact: validation admits only multiples of 1/16 (plan `2026-11-18-structure-radius` D-2).
         let radius = SimScalar::from_num(self.radius);
         let modes = self.take_modes(factions, unit_ids)?;
-        let capabilities = self.capabilities(factions, unit_ids, &modes, networks)?;
+        let capabilities = self.capabilities(factions, unit_ids, &modes, networks, holds)?;
+        let foundation = self.foundation()?;
         // No rule reads a structure's terrain radius (units meet its shape, B-131, B-134, and it
         // never moves). The shape's smaller half-extent keeps `motion_entry`'s map-edge domain
         // check true for a footprint flush with the border (it is at most half the footprint's
@@ -3843,16 +3981,7 @@ impl StructureArchetypeDef {
                 shape: self.footprint_shape.resolve(),
             },
             silhouette: SilhouetteClass::StructureBase,
-            default_locomotion: StanceLocomotion {
-                mover_type: MoverType::Ground,
-                max_speed: SimScalar::ZERO,
-                acceleration: SimScalar::ZERO,
-                deceleration: SimScalar::ZERO,
-                turn_rate: SimAngle::ZERO,
-                stationary_turn_rate: SimAngle::ZERO,
-                turn_before_move: false,
-                terrain_radius,
-            },
+            default_locomotion: Self::locomotion(terrain_radius),
             attributes,
             max_hp: SimScalar::from_num(self.max_hp),
             max_shields: SimScalar::from_num(self.max_shields),
@@ -3905,6 +4034,7 @@ impl StructureArchetypeDef {
             placement_requires: PlacementFlags::of(&self.placement_requires),
             creep_speed_multiplier: SimScalar::ONE,
             placed_by_ability: self.placed_by_ability,
+            foundation,
             // Structures always derive their default stance (plan `2026-11-24-attack-orders`
             // D-1): every shipped one follows the rule.
             default_stance_orders: None,

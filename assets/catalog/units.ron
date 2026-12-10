@@ -1636,6 +1636,12 @@
                     passenger_factions: [],
                     passenger_attributes: [],
                     targeted_unload: true,
+                    // No `PlayerHold`, `LoadPeriod` or `InitialUnloadDelay` on `MedivacTransport` (plan
+                    // `2026-12-09-nydus-network` D-1): a hold of its own, no period between boardings, no delay
+                    // before the first drop.
+                    hold: None,
+                    load_period_ticks: 0,
+                    initial_unload_delay_ticks: 0,
                     garrison: None,
                 )),
             ),
@@ -3057,6 +3063,12 @@
                     passenger_factions: [],
                     passenger_attributes: [],
                     targeted_unload: true,
+                    // No `PlayerHold`, `LoadPeriod` or `InitialUnloadDelay` on `WarpPrismTransport` (plan
+                    // `2026-12-09-nydus-network` D-1): a hold of its own, no period between boardings, no delay
+                    // before the first drop.
+                    hold: None,
+                    load_period_ticks: 0,
+                    initial_unload_delay_ticks: 0,
                     garrison: None,
                 )),
             ),
@@ -5725,6 +5737,12 @@
                     passenger_factions: [],
                     passenger_attributes: [],
                     targeted_unload: true,
+                    // No `PlayerHold`, `LoadPeriod` or `InitialUnloadDelay` on `OverlordTransport` (plan
+                    // `2026-12-09-nydus-network` D-1): a hold of its own, no period between boardings, no delay
+                    // before the first drop.
+                    hold: None,
+                    load_period_ticks: 0,
+                    initial_unload_delay_ticks: 0,
                     garrison: None,
                 )),
                 // GenerateCreep on its card too (liberty UnitData:906-972), as the balloon's.
