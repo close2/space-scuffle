@@ -124,7 +124,11 @@ fn solver_is_unaffected_by_wp23() {
 /// re-landed under Q0200 (a), 83 -> 84): each unit's `MovementMemory::chase_in_reach` and the schema
 /// number are hashed; behaviour unchanged (the flag written but unhashed at schema 83, the rule off,
 /// reproduces the previous value; the rule leaves this value as it is).
-const SOLVER_GAP_A_CHECKSUM: u64 = 6_675_061_522_319_770_048;
+/// Re-pinned for checksum schema 85 (plan `2026-12-08-control-spells` §6, 84 -> 85): each entity's
+/// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
+/// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
+/// probe, that state unhashed at schema 84, reproduces the previous value).
+const SOLVER_GAP_A_CHECKSUM: u64 = 5_657_686_062_540_167_845;
 /// `Solver`'s world checksum after `gap` XD 7,065,557, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -157,7 +161,11 @@ const SOLVER_GAP_A_CHECKSUM: u64 = 6_675_061_522_319_770_048;
 /// re-landed under Q0200 (a), 83 -> 84): each unit's `MovementMemory::chase_in_reach` and the schema
 /// number are hashed; behaviour unchanged (the flag written but unhashed at schema 83, the rule off,
 /// reproduces the previous value; the rule leaves this value as it is).
-const SOLVER_GAP_B_CHECKSUM: u64 = 9_490_615_763_445_436_113;
+/// Re-pinned for checksum schema 85 (plan `2026-12-08-control-spells` §6, 84 -> 85): each entity's
+/// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
+/// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
+/// probe, that state unhashed at schema 84, reproduces the previous value).
+const SOLVER_GAP_B_CHECKSUM: u64 = 12_110_305_229_677_797_084;
 /// `Solver`'s world checksum after `gap` development seed 759, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -190,7 +198,11 @@ const SOLVER_GAP_B_CHECKSUM: u64 = 9_490_615_763_445_436_113;
 /// re-landed under Q0200 (a), 83 -> 84): each unit's `MovementMemory::chase_in_reach` and the schema
 /// number are hashed; behaviour unchanged (the flag written but unhashed at schema 83, the rule off,
 /// reproduces the previous value; the rule leaves this value as it is).
-const SOLVER_GAP_DEV_CHECKSUM: u64 = 11_769_243_634_110_553_908;
+/// Re-pinned for checksum schema 85 (plan `2026-12-08-control-spells` §6, 84 -> 85): each entity's
+/// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
+/// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
+/// probe, that state unhashed at schema 84, reproduces the previous value).
+const SOLVER_GAP_DEV_CHECKSUM: u64 = 14_870_495_681_849_352_300;
 /// `Solver`'s world checksum after `cross` development seed 1, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -223,7 +235,11 @@ const SOLVER_GAP_DEV_CHECKSUM: u64 = 11_769_243_634_110_553_908;
 /// re-landed under Q0200 (a), 83 -> 84): each unit's `MovementMemory::chase_in_reach` and the schema
 /// number are hashed; behaviour unchanged (the flag written but unhashed at schema 83, the rule off,
 /// reproduces the previous value; the rule leaves this value as it is).
-const SOLVER_CROSS_CHECKSUM: u64 = 17_810_010_533_651_774_065;
+/// Re-pinned for checksum schema 85 (plan `2026-12-08-control-spells` §6, 84 -> 85): each entity's
+/// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
+/// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
+/// probe, that state unhashed at schema 84, reproduces the previous value).
+const SOLVER_CROSS_CHECKSUM: u64 = 6_317_818_438_095_733_592;
 /// `Solver`'s world checksum after `enemy-press` development seed 311, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -262,4 +278,8 @@ const SOLVER_CROSS_CHECKSUM: u64 = 17_810_010_533_651_774_065;
 /// re-landed under Q0200 (a), 83 -> 84): each unit's `MovementMemory::chase_in_reach` and the schema
 /// number are hashed; behaviour unchanged (the flag written but unhashed at schema 83, the rule off,
 /// reproduces the previous value; the rule leaves this value as it is).
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 5_000_778_252_736_687_777;
+/// Re-pinned for checksum schema 85 (plan `2026-12-08-control-spells` §6, 84 -> 85): each entity's
+/// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
+/// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
+/// probe, that state unhashed at schema 84, reproduces the previous value).
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 7_958_291_960_753_709_633;

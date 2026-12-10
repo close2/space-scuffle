@@ -70,6 +70,24 @@ reverted; never committed): schema 83 and `Entity::channel` moved to the unhashe
 **S-2 does not fire**: an absent `channel` changes no hashed value. The goldens and pins are re-recorded at schema 85
 once the branch's base carries schema 84 (`~/scratch/spells-build/STATE.md`).
 
+**Re-record at schema 85 (after `kprime-land`, schema 84, merged from `main` at `351f8af7`).** The merged tree (WP0
+to WP4) with `probe.py`'s scratch edits at schema 84 (`Entity::channel`, `Entity::controlled_from` and
+`ActiveProjectile::attacker_plane` unhashed; applied, run, reverted) reproduces main's values, release:
+
+| Check (probe, schema 84), release | Result |
+|---|---|
+| `golden_replay_tests` (both fixtures, every checkpoint) | green |
+| `horizon_pocket_tests`, `horizon_wp21_tests` (8 pins), `horizon_wp23_tests` (5 pins), `determinism_lockstep_tests`, `movement_contact_tests` | green |
+| `sim_core` lib `target_acquisition::melee_scope_tests::battle_27_in_small_switches_as_before` (`kprime-land`'s pin) | green |
+| `sim_fixtures` (`DEFAULT_SANDBOX_CHECKSUM` and the harness pins) | green |
+| `checksum_state_tests` | 24 of 25: `every_projectile_field_…` fails by design (it asserts `attacker_plane` is hashed) |
+
+The schema-85 tree then re-records, bytes only: `golden_replay.ron` (20 checkpoints) and `golden_replay_orders.ron`
+(60), the pocket, WP21 and WP23 pins, `SMALL_BATTLE_27_CHECKSUM` and `DEFAULT_SANDBOX_CHECKSUM`. Both goldens pass on
+native and `wasm32-wasip1` (wasmtime), debug and release. Main's two new target-plane reads in
+`target_acquisition.rs` (`is_top_threat`, `keeps_non_melee_chase`) read `Entity::combat_plane`, as WP2 routed every
+weapon-choice reader (Amendment 3); identical while no status sets a plane, as the probe shows.
+
 | Property | Test | Result |
 |---|---|---|
 | P-1 | `spell_channel_tests::a_channel_starts_at_the_commit_and_ends_on_the_last_pulse` | green |
