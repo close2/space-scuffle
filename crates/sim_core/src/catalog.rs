@@ -1865,6 +1865,10 @@ struct CapabilitiesDef {
     /// The unit's autocast switches (plan `2026-12-07-autocast-toggle` D-1); omitted, none.
     #[serde(default)]
     autocasts: Vec<AutocastSpec>,
+    /// The statuses the unit always carries (plan `2026-12-08-control-spells` D-9); omitted,
+    /// none.
+    #[serde(default)]
+    innate_statuses: Vec<String>,
 }
 
 /// An authored hangar (plan `2026-11-28-carrier-interceptors` D-2): the member as a slug and
@@ -3127,6 +3131,7 @@ impl UnitArchetypeDef {
             larva_body: authored.larva_body,
             morph_orders_only: authored.morph_orders_only,
             autocasts: authored.autocasts,
+            innate_statuses: authored.innate_statuses,
         };
         Ok((capabilities, abilities, modes))
     }
@@ -3615,6 +3620,7 @@ impl StructureArchetypeDef {
             larva_body: None,
             morph_orders_only: false,
             autocasts: self.autocasts.clone(),
+            innate_statuses: Vec::new(),
         })
     }
 

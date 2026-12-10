@@ -236,6 +236,12 @@ pub enum GameCommandError {
     /// Uncommandable`, Graviton Beam's target; plan `2026-12-08-control-spells` D-6).
     #[error("selected entity {0:?} cannot be commanded now")]
     Uncommandable(EntityId),
+    /// A transport, morph, warp-in, construction, training or research command named only
+    /// units a status keeps from it (`StatusSpec::suppress_transport` and `suppress_morph`,
+    /// Neural Parasite's target; plan `2026-12-08-control-spells` D-7), or a load named a
+    /// carrier a status keeps from loading.
+    #[error("entity {0:?} cannot do that while a status holds it")]
+    SuppressedOrder(EntityId),
     /// The transport lifecycle refused the operation.
     #[error(transparent)]
     Transport(#[from] TransportAdmissionError),

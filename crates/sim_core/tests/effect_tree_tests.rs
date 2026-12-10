@@ -38,7 +38,7 @@ fn a_search_admits_its_filter_in_distance_order_up_to_max_count() {
         r#"(name: "mark", duration_ticks: 100.0), (name: "shield", duration_ticks: 100.0)"#,
         r#"(name: "protect", node: ApplyStatus((status: "shield"))),
            (name: "search", node: Search((radius: 3.5, max_count: Some(2),
-            filter: (alliance: Friendly, without_status: Some("shield")),
+            filter: (alliance: Friendly, without_statuses: ["shield"]),
             child: ApplyStatus((status: "mark")))))"#,
     );
     let near = unit(&mut w, 0, 12, 10);

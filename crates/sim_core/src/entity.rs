@@ -834,6 +834,12 @@ pub struct Entity {
     /// of an ability with a `ChannelSpec` commits, cleared when the channel ends
     /// (`world/channels.rs`). While set the unit is action-locked. Hashed.
     pub channel: Option<crate::world::channels::SpellChannel>,
+    /// The owner this unit returns to while another player controls it (plan
+    /// `2026-12-08-control-spells` D-7: 5.0.14 `Player Caster`, Neural Parasite): set when a
+    /// `transfers_control` status takes it and [`Self::owner`] becomes that status's player,
+    /// cleared when the status goes and the owner returns. `None` for every unit its own owner
+    /// controls. Hashed.
+    pub controlled_from: Option<PlayerId>,
     /// Independent ability cooldown timers for up to 4 ability slots.
     pub ability_cooldowns: [u16; 4],
     /// Uses so far of each of the first 4 ability slots whose ability has a charge limit
@@ -1094,6 +1100,7 @@ impl Entity {
             pending_ability: None,
             mode_zone: None,
             channel: None,
+            controlled_from: None,
             ability_cooldowns: start_cooldowns(archetype, None),
             ability_uses: [0; 4],
             is_cloaked: false,
@@ -1262,6 +1269,15 @@ impl Entity {
     #[must_use]
     pub const fn housing(&self) -> Option<EntityId> {
         self.task.housed_in
+    }
+
+    /// The player whose supply ledger counts this unit (plan `2026-12-08-control-spells` D-7,
+    /// V-4): its own owner, who still pays for it while another player controls it. Every
+    /// reader of the captured supply, the queue reservations and a morph's increment reads
+    /// this, never [`Self::owner`].
+    #[must_use]
+    pub fn supply_owner(&self) -> PlayerId {
+        self.controlled_from.unwrap_or(self.owner)
     }
 
     /// Whether this unit is inside a structure that hides its harvesters, gathering (plan
@@ -1470,6 +1486,15 @@ impl Entity {
         {
             self.cast_lock_ticks = self.cast_lock_ticks.max(self.task.return_ticks);
         }
+    }
+
+    /// Clears this unit's orders, hold, targets, route and weapon swing as its owner's Stop
+    /// does, and ends its spell channel as a non-queued order does: the reset of a unit that
+    /// changes hands (plan `2026-12-08-control-spells` D-7), whose orders belong to the player
+    /// it leaves. The tick's channel pass tears the channel down (`ChannelEnd::Ordered`).
+    pub(crate) fn stop_for_control_transfer(&mut self) {
+        self.commit_order(UnitOrder::Stop, false);
+        self.engaged_target = None;
     }
 
     // An immediate UseStim is refused by the public wrapper; the concrete movement

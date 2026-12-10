@@ -32,7 +32,7 @@ use serde::Deserialize;
 use sim_types::{
     AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AttackVisibility, AttributeBonuses,
     AttributeFlags, DamageResponses, EffectAnchor, EffectDef, EffectId, EffectUnit, FilterAlliance,
-    MissileView, SimScalar, StatusId, StatusSpec, StructureRule, VitalChange,
+    MissileView, SimScalar, StatusId, StatusSpec, StructureRule, VitalChange, MAX_FILTER_STATUSES,
 };
 use std::collections::BTreeMap;
 use thiserror::Error;
@@ -347,6 +347,22 @@ pub enum CatalogError {
         /// The violated rule.
         reason: &'static str,
     },
+    /// A target filter names more statuses in `without_statuses` than
+    /// [`MAX_FILTER_STATUSES`] (plan `2026-12-08-control-spells` D-2).
+    #[error("'{referenced_by}': a filter names more than {MAX_FILTER_STATUSES} statuses")]
+    TooManyFilterStatuses {
+        /// The ability, mode or effect node whose filter it is.
+        referenced_by: String,
+    },
+    /// An archetype's innate status is not an `innate_only` status, or an effect applies or
+    /// removes an `innate_only` status (plan `2026-12-08-control-spells` D-9).
+    #[error("'{definition}': {reason}")]
+    InvalidInnateStatus {
+        /// The archetype's slug, or the effect node.
+        definition: String,
+        /// The violated rule.
+        reason: &'static str,
+    },
     /// An archetype's autocast list breaks a rule (plan `2026-12-07-autocast-toggle` D-1).
     #[error("'{definition}' autocasts[{entry}]: {refusal}")]
     InvalidAutocast {
@@ -368,7 +384,46 @@ pub enum CatalogError {
     },
 }
 
-/// A [`sim_types::TargetFilter`] with its status key resolved and its planes as flags.
+// PERFORMANCE RATIONALE:
+// Why: A resolved filter sits in every flattened effect node, which is `Copy` and read by value
+// in the walk's hot loop, and a cast or a zone resolves its filter each time it is tested.
+// What: The statuses a filter refuses are held inline, at most `MAX_FILTER_STATUSES` of them,
+// with their count, instead of in a `Vec`.
+// Trade-off: A fixed bound on one filter's status list, checked with a typed error at load,
+// against no allocation per resolution and a `Copy` node arena.
+/// The statuses one [`ResolvedFilter`] refuses: up to [`MAX_FILTER_STATUSES`] ids, inline.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct StatusList {
+    ids: [StatusId; MAX_FILTER_STATUSES],
+    len: u8,
+}
+
+impl StatusList {
+    /// The list of `ids`, or `None` when there are more than [`MAX_FILTER_STATUSES`].
+    #[must_use]
+    pub fn of(ids: &[StatusId]) -> Option<Self> {
+        let mut list = Self::default();
+        for &id in ids {
+            *list.ids.get_mut(usize::from(list.len))? = id;
+            list.len += 1;
+        }
+        Some(list)
+    }
+
+    /// The ids, in authored order.
+    #[must_use]
+    pub fn as_slice(&self) -> &[StatusId] {
+        &self.ids[..usize::from(self.len)]
+    }
+
+    /// Whether the list names no status.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+}
+
+/// A [`sim_types::TargetFilter`] with its status keys resolved and its planes as flags.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -384,8 +439,8 @@ pub struct ResolvedFilter {
     pub air: bool,
     /// The structure rule.
     pub structures: StructureRule,
-    /// A status the unit must not carry.
-    pub without_status: Option<StatusId>,
+    /// Statuses none of which the unit may carry, active or innate.
+    pub without_statuses: StatusList,
     /// Attributes none of which the unit's archetype may have.
     pub without_attributes: AttributeFlags,
     /// Whether only a completed unit whose archetype spawns larva passes.
@@ -693,20 +748,24 @@ impl SpellCatalog {
         self.statuses.get(usize::from(id.0))
     }
 
-    /// `filter` with its status key resolved against this catalog, or `None` when it names a
-    /// status the catalog lacks (catalog validation refuses such an ability at load).
+    /// `filter` with its status keys resolved against this catalog, or `None` when it names a
+    /// status the catalog lacks or more than [`MAX_FILTER_STATUSES`] (catalog validation
+    /// refuses such an ability or mode at load).
     #[must_use]
     pub fn resolve_filter(&self, filter: &sim_types::TargetFilter) -> Option<ResolvedFilter> {
-        let without_status = match filter.without_status.as_deref() {
-            Some(name) => Some(self.status_id(name)?),
-            None => None,
-        };
+        let mut ids = [StatusId::default(); MAX_FILTER_STATUSES];
+        for (slot, name) in ids.iter_mut().zip(&filter.without_statuses) {
+            *slot = self.status_id(name)?;
+        }
+        let without_statuses = ids
+            .get(..filter.without_statuses.len())
+            .and_then(StatusList::of)?;
         Some(ResolvedFilter {
             alliance: filter.alliance,
             ground: filter.planes.contains(&sim_types::TargetPlane::Ground),
             air: filter.planes.contains(&sim_types::TargetPlane::Air),
             structures: filter.structures,
-            without_status,
+            without_statuses,
             without_attributes: attribute_flags(&filter.without_attributes),
             spawns_larva: filter.spawns_larva,
             without_cargo: filter.without_cargo,
@@ -759,17 +818,8 @@ pub(super) fn check_ability(
     ability: &AbilitySpec,
 ) -> Result<(), CatalogError> {
     let label = || format!("{archetype}/{}", ability.name);
-    if let Some(name) = ability
-        .target_filter
-        .as_ref()
-        .and_then(|filter| filter.without_status.as_ref())
-    {
-        if spells.status_id(name).is_none() {
-            return Err(CatalogError::UnknownStatus {
-                name: name.clone(),
-                referenced_by: label(),
-            });
-        }
+    if let Some(filter) = &ability.target_filter {
+        check_filter_statuses(spells, filter, &label())?;
     }
     // A teleport's `TeleportEffect` runs on its caster where it lands (plan
     // `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-3).
@@ -807,6 +857,35 @@ pub(super) fn check_ability(
         })?;
     spells.check_ability_root(root, unit_target, ability.origin.is_some(), &label())?;
     check_channel(spells, ability, Some(root), &label())
+}
+
+/// Checks that every status `filter` refuses exists and that it names at most
+/// [`MAX_FILTER_STATUSES`] (plan `2026-12-08-control-spells` D-2). `label` names the filter's
+/// owner in errors.
+///
+/// # Errors
+/// [`CatalogError::UnknownStatus`] or [`CatalogError::TooManyFilterStatuses`].
+pub(crate) fn check_filter_statuses(
+    spells: &SpellCatalog,
+    filter: &sim_types::TargetFilter,
+    label: &str,
+) -> Result<(), CatalogError> {
+    if let Some(name) = filter
+        .without_statuses
+        .iter()
+        .find(|name| spells.status_id(name).is_none())
+    {
+        return Err(CatalogError::UnknownStatus {
+            name: name.clone(),
+            referenced_by: label.to_owned(),
+        });
+    }
+    if filter.without_statuses.len() > MAX_FILTER_STATUSES {
+        return Err(CatalogError::TooManyFilterStatuses {
+            referenced_by: label.to_owned(),
+        });
+    }
+    Ok(())
 }
 
 /// Checks `ability`'s spell channel against the tree `root` it runs (plan
@@ -851,7 +930,8 @@ fn check_channel(
 }
 
 /// Checks what of `archetype` beyond its abilities' trees names or depends on `spells` (plan
-/// `2026-12-08-control-spells` D-5, D-6): its barrier's disabling statuses exist; no ability's
+/// `2026-12-08-control-spells` D-5, D-6, D-9): its barrier's disabling statuses exist; its
+/// innate statuses are `innate_only` ones; no ability's
 /// tree applies two plane-setting statuses; an ability whose tree suppresses its caster's
 /// attack is cast only by an archetype with one weapon slot (5.0.14 `DisablePhoenixWeapons`
 /// names its one weapon; per-weapon disabling is not modelled).
@@ -870,6 +950,29 @@ pub(super) fn check_archetype(
                 referenced_by: format!("{}/barrier", archetype.slug),
             });
         }
+    }
+    // A zone's filter is resolved as an ability's is (plan `2026-12-08-control-spells` D-2).
+    for mode in &archetype.modes {
+        if let Some(zone) = &mode.zone {
+            check_filter_statuses(
+                spells,
+                &zone.filter,
+                &format!("{}/{}", archetype.slug, mode.mode_name),
+            )?;
+        }
+    }
+    // Plan `2026-12-08-control-spells` D-9: an innate status is an `innate_only` one.
+    let innate = |name: &String| {
+        spells
+            .status_id(name)
+            .and_then(|id| spells.status(id))
+            .is_some_and(|status| status.spec.innate_only)
+    };
+    if !archetype.capabilities.innate_statuses.iter().all(innate) {
+        return Err(CatalogError::InvalidInnateStatus {
+            definition: archetype.slug.clone(),
+            reason: "every innate status names an innate_only status",
+        });
     }
     let weapon_slots = [
         archetype.ground_weapon.is_some() || archetype.weapon.is_some(),

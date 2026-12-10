@@ -152,5 +152,31 @@
             suppress_attack: true,
             energy_regen_delta_per_tick: -0.0315,
         ),
+        (
+            // NeuralParasite buff, liberty BehaviorData:557-576 (Duration 15 Normal s,
+            // libertymulti BehaviorData:94-98): the bearer passes to the caster's player
+            // (Player Caster, :561) while the channel lasts (BuffFlags Channeled, :572), and
+            // returns when it ends (plan 2026-12-08-control-spells D-7). SuppressPassenger (:564)
+            // keeps it from boarding; AbilClassDisableArray CAbilTransport (:566) from loading
+            // or unloading; CAbilSpecialize (:565) from morphing, which the morph suppression
+            // also extends to warp-ins and construction (B-326). The ArchonWarp and Spray
+            // disables (:567-570) have no counterpart in the roster. Its mark is drawn by WP5.
+            name: "neural_parasite",
+            duration_ticks: 267.857143,                         // Duration 15 Normal s, libertymulti :97
+            channelled: true,
+            transfers_control: true,
+            suppress_boarding: true,
+            suppress_transport: true,
+            suppress_morph: true,
+        ),
+        (
+            // Frenzy buff, liberty BehaviorData:1412-1417 (hidden, no modification): the
+            // Ultralisk's innate mark (BehaviorArray index 0 Frenzy, void UnitData:1469) that
+            // validators NotFrenzied (liberty ValidatorData:2902-2905) refuse; never applied by
+            // an effect (plan 2026-12-08-control-spells D-9).
+            name: "frenzy",
+            duration_ticks: 1.0,
+            innate_only: true,
+        ),
     ],
 )

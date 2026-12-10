@@ -968,6 +968,12 @@ pub struct ArchetypeCapabilities {
     /// without one.
     #[serde(default)]
     pub autocasts: Vec<crate::autocast::AutocastSpec>,
+    /// Statuses (`statuses.ron` keys of `innate_only` statuses) this archetype always carries
+    /// (5.0.14 `BehaviorArray` buffs such as the Ultralisk's `Frenzy`; plan
+    /// `2026-12-08-control-spells` D-9). They are never instances and carry no state; only
+    /// target filters' `without_statuses` read them. Empty for every other archetype.
+    #[serde(default)]
+    pub innate_statuses: Vec<String>,
 }
 
 /// What a dying unit leaves behind (plan `2026-12-01-death-spawns-and-hangar-commands` D-1):
