@@ -151,6 +151,27 @@ whether the Probe's order waits for anything after the warp-in starts, and the m
 
 ## 4. Design decisions
 
+### D-0. Why this bug next
+
+I surveyed the open rows of `DESIGN.md` §4 on `351f8af7`, leaving out work in flight: control spells (B-70, B-69's
+remainder), permanent cloak and the Thor's modes, Zerg burrow (B-38), the Bunker and Nydus (B-309, B-64), the
+Horizon trials and the Swarm media. These open unit-mechanics differences from 5.0.14 had no plan:
+- **B-62**, one construction model for every faction.
+- **B-213**, cliff-walking Colossus and cliff-jumping Reaper movers.
+- **B-92**, `LateralAcceleration`.
+- **B-5, B-6, B-49, B-50**, unsourced or research items.
+- **B-89, B-96**, research items.
+
+B-62 has the most player-visible effect:
+- **It is in every game.** It changes every Protoss and Zerg game from the first building on: worker income (a Probe
+  held for each whole build time), supply (no Drone is spent) and the Zerg player's army size. B-213 changes two
+  units, and only on maps with cliffs. B-92 is a fine movement detail.
+- **It is well sourced.** The fix is fully stated by 5.0.14 flags (C1–C5), and the machinery it needs already exists:
+  self-raising foundations (plan `2026-12-02-creep` D-10) and hidden units (plan `2026-11-24-hidden-harvesters`).
+  B-213 would need a new mover and navigation layer.
+
+B-350 was found while sourcing the foundation's vitals and is fixed here because it is the same record.
+
 ### D-1. The data: the builder's construction model
 
 `can_construct: bool` is replaced by an optional spec on the capability set (`sim_types/src/commands.rs`):
