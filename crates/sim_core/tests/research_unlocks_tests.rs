@@ -647,9 +647,13 @@ fn p14_no_shipped_research_is_inert_unless_a_morph_requires_it_or_it_is_deferred
         .flat_map(|morph| &morph.requires_upgrades)
         .map(String::as_str)
         .collect();
+    // A derived faction's upgrades are their sources' (`coven_catalog_tests.rs`), so a deferred
+    // research is listed once, by its authored slug.
+    let factions = catalogs.units.factions();
     let inert: Vec<&str> = catalogs
         .upgrades
         .upgrades()
+        .filter(|upgrade| !factions.is_derived(upgrade.faction))
         .filter(|upgrade| upgrade.effects.is_empty())
         .map(|upgrade| upgrade.slug.as_str())
         .filter(|slug| !morph_required.contains(slug))

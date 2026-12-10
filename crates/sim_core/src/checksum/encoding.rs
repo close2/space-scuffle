@@ -1425,7 +1425,9 @@ mod tests {
         use sim_types::{ArmorClassId, WeaponClassId};
         use std::collections::BTreeMap;
         // (slug, former tag) in the former declaration order of `WeaponClass` and `ArmorClass`.
-        const WEAPON_TAGS: [(&str, u8); 8] = [
+        // The Nocturne Coven's classes (plan 2026-12-09-nocturne-coven-faction D-5) were never enum
+        // tags; they follow at the next unused IDs and encode by the same rule.
+        const WEAPON_TAGS: [(&str, u8); 11] = [
             ("directorate_infantry_weapons", 0),
             ("directorate_vehicle_weapons", 1),
             ("directorate_ship_weapons", 2),
@@ -1434,14 +1436,19 @@ mod tests {
             ("swarm_melee_attacks", 5),
             ("swarm_missile_attacks", 6),
             ("swarm_flyer_attacks", 7),
+            ("coven_melee_attacks", 8),
+            ("coven_missile_attacks", 9),
+            ("coven_flyer_attacks", 10),
         ];
-        const ARMOR_TAGS: [(&str, u8); 6] = [
+        const ARMOR_TAGS: [(&str, u8); 8] = [
             ("directorate_infantry_armor", 0),
             ("directorate_vehicle_plating", 1),
             ("enclave_ground_armor", 2),
             ("enclave_air_armor", 3),
             ("swarm_ground_carapace", 4),
             ("swarm_flyer_carapace", 5),
+            ("coven_ground_armor", 6),
+            ("coven_flyer_armor", 7),
         ];
         let factions = crate::test_support::shipped_factions();
         assert_eq!(factions.weapon_classes().count(), WEAPON_TAGS.len());
