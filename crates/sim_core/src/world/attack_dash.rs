@@ -165,6 +165,7 @@ impl SimWorld {
             vision: knowledge.map(|(vision, _)| vision),
             block_unexplored_ramps: false,
             known_structures: knowledge.map(|(_, known)| known.as_slice()),
+            class: sim_map::TerrainClass::GROUND,
         };
         // An open straight line is the walk; only a blocked one needs a route.
         if self

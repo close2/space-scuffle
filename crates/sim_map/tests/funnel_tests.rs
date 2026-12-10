@@ -370,6 +370,7 @@ fn mesh_request(
         vision: None,
         block_unexplored_ramps: false,
         known_structures: None,
+        class: sim_map::TerrainClass::GROUND,
     }
 }
 

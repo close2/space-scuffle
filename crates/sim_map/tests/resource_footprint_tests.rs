@@ -290,6 +290,7 @@ fn a_node_is_closed_to_every_request() {
         vision,
         block_unexplored_ramps: false,
         known_structures: known,
+        class: sim_map::TerrainClass::GROUND,
     };
     let mut open = Pathfinder::new(&map);
     assert!(open.find_route_mesh(&map, &request(None, None)).is_ok());

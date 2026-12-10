@@ -174,7 +174,9 @@ impl LaneCuts {
     /// structure is placed or removed.
     #[must_use]
     pub fn build(map: &GameMap) -> Self {
-        let edges = EdgeGrid::new(map);
+        // Lanes are a ground notion (plan `2026-12-10-cliff-walkers-and-jumpers` D-3): built
+        // from the ground class's walls only.
+        let edges = EdgeGrid::new(map, crate::TerrainClass::GROUND);
         let (w, h) = (edges.width, edges.height);
         let point = |x: usize, y: usize| y * (w + 1) + x;
         let mut components = Components::new((w + 1) * (h + 1));

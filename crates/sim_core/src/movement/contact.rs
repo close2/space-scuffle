@@ -46,6 +46,7 @@ pub(crate) fn contact_request(point: SimVec2, radius: SimScalar) -> PathRequestW
         vision: None,
         block_unexplored_ramps: false,
         known_structures: None,
+        class: sim_map::TerrainClass::GROUND,
     }
 }
 

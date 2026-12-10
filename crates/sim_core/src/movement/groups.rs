@@ -413,6 +413,7 @@ impl SimWorld {
             vision: knowledge.map(|slot| &self.vision_maps[slot]),
             block_unexplored_ramps: false,
             known_structures: knowledge.map(|slot| self.known_blocked_cells[slot].as_slice()),
+            class: sim_map::TerrainClass::GROUND,
         };
         self.movement.path_searches += 1;
         match self.pathfinder.find_path_with_vision(&self.map, &request) {
