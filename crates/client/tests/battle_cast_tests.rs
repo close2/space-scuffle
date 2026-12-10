@@ -117,7 +117,7 @@ fn worker(harness: &Harness) -> EntityId {
                 && world
                     .catalog
                     .get(unit.unit_type_id)
-                    .is_ok_and(|archetype| archetype.capabilities.can_construct)
+                    .is_ok_and(|archetype| archetype.capabilities.can_construct())
         })
         .expect("the skirmish starts with workers")
         .id
@@ -145,7 +145,7 @@ fn install_caster(harness: &mut Harness) -> (UnitTypeId, u8, u8) {
             !matches!(archetype.shape, ShapeKind::BuildingDome { .. })
                 && archetype.default_locomotion.max_speed > SimScalar::ZERO
                 && archetype.abilities.len() <= 2
-                && !archetype.capabilities.can_construct
+                && !archetype.capabilities.can_construct()
                 && presentable(harness, archetype.unit_type_id)
         })
         .expect("the catalog ships a presentable mobile unit with few abilities")

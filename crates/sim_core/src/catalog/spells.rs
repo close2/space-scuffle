@@ -70,8 +70,9 @@ pub fn min_missile_speed() -> SimScalar {
 /// A typed failure of the spell catalog (plan D-15, D-17), of a stance's authored orders
 /// (plan `2026-11-24-attack-orders` D-1), of a structure's hidden harvesters (plan
 /// `2026-11-24-hidden-harvesters` D-1), or of a unit's raised-body look (plan
-/// `2026-11-28-raised-bubble-mist-pillar` D-1), or of an archetype's autocasts (plan
-/// `2026-12-07-autocast-toggle` D-1).
+/// `2026-11-28-raised-bubble-mist-pillar` D-1), of an archetype's autocasts (plan
+/// `2026-12-07-autocast-toggle` D-1), or of an archetype's builder spec (plan
+/// `2026-12-10-faction-construction` D-1).
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum CatalogError {
     /// `raised_body` is only allowed on `ShapeKind::UnitSphere` archetypes; structures and
@@ -155,6 +156,29 @@ pub enum CatalogError {
     #[error("'{definition}' hides its harvesters but is not a gas extractor")]
     HidesHarvestersWithoutExtractor {
         /// The structure's slug.
+        definition: String,
+    },
+    /// A structure carries a builder spec (plan `2026-12-10-faction-construction` D-1): in 5.0.14
+    /// `CAbilBuild` is a worker's ability, and a building lays nothing.
+    #[error("'{definition}' is a structure but carries a builder spec")]
+    BuilderOnStructure {
+        /// The structure's slug.
+        definition: String,
+    },
+    /// A consumed builder (`PeonRule::Consumed`) costs no supply (plan
+    /// `2026-12-10-faction-construction` D-1): the builder's supply leaves the ledger when it
+    /// enters its foundation and returns on a cancel (D-4), so it must have one.
+    #[error("'{definition}' is a consumed builder but costs no supply")]
+    ConsumedBuilderWithoutSupply {
+        /// The unit's slug.
+        definition: String,
+    },
+    /// A maintained builder (`PeonRule::Maintained`) lays from the site's centre
+    /// (`BuildApproach::Centre`; plan `2026-12-10-faction-construction` D-1): it works for the
+    /// whole build, and from the centre it would stand inside its own footprint.
+    #[error("'{definition}' is a maintained builder that works from the site's centre")]
+    MaintainedFromCentre {
+        /// The unit's slug.
         definition: String,
     },
     /// An effect key names no entry of `ability_effects.ron`.

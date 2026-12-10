@@ -146,7 +146,10 @@
                 // abilities: AcquireRadius 10 (game units = cells), ResourceAcquire Minerals 1 (no other kind).
                 harvester: Some((acquire_radius: 10.0, acquires: [Mineral])),
                 is_resource_dropoff: false,
-                can_construct: true,
+                // The SCV's TerranBuild (liberty AbilData:1165-1171) keeps the CAbilBuild defaults
+                // PeonMaintained 1 and RangeIncludesBuilding 1 (core AbilData:166-181): the builder works
+                // at the site's edge for the whole build (plan 2026-12-10-faction-construction D-1, C1, C3).
+                builder: Some((peon: Maintained, approach: Edge)),
             ),
             // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks.
             effects: (
@@ -2083,7 +2086,10 @@
                 // abilities: AcquireRadius 10 (game units = cells), ResourceAcquire Minerals 1 (no other kind).
                 harvester: Some((acquire_radius: 10.0, acquires: [Mineral])),
                 is_resource_dropoff: false,
-                can_construct: true,
+                // The Probe's ProtossBuild (liberty AbilData:1920-1924) sets PeonMaintained 0 and keeps
+                // RangeIncludesBuilding 1: it lays the warp-in from the site's edge and is free at once
+                // (plan 2026-12-10-faction-construction D-1, C1, C4).
+                builder: Some((peon: Released, approach: Edge)),
             ),
             // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks.
             effects: (
@@ -3499,7 +3505,10 @@
                 // abilities: AcquireRadius 10 (game units = cells), ResourceAcquire Minerals 1 (no other kind).
                 harvester: Some((acquire_radius: 10.0, acquires: [Mineral])),
                 is_resource_dropoff: false,
-                can_construct: true,
+                // The Drone's ZergBuild (liberty AbilData:2191-2195) sets PeonHide 1, PeonKillFinish 1 and
+                // RangeIncludesBuilding 0: it walks to the site's centre and becomes the building
+                // (plan 2026-12-10-faction-construction D-1, C5).
+                builder: Some((peon: Consumed, approach: Centre)),
             ),
             // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks.
             effects: (

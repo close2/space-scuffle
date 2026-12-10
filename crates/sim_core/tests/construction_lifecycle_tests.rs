@@ -40,7 +40,7 @@ fn builder_type(world: &SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
     Ok(world
         .catalog
         .archetypes()
-        .find(|a| a.capabilities.can_construct)
+        .find(|a| a.capabilities.can_construct())
         .map(|a| a.unit_type_id)
         .ok_or("no builder in the catalog")?)
 }
@@ -559,7 +559,7 @@ fn world_faction(world: &SimWorld) -> Option<sim_types::FactionId> {
     world
         .catalog
         .archetypes()
-        .find(|a| a.capabilities.can_construct)
+        .find(|a| a.capabilities.can_construct())
         .map(|a| a.faction)
 }
 
