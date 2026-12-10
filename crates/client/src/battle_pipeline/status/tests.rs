@@ -535,6 +535,26 @@ fn a_morph_orders_only_refusal_says_so() {
     assert_eq!(text, "a selected unit takes no order but its morphs");
 }
 
+/// Plan `2026-12-08-zerg-burrow` C-5 and A3.2: a burrow, an unburrow and a landing share the
+/// placement refusal, so its sentence names the stance and not a landing; a move that reaches
+/// only units rule M anchors (no capable recipient) reads as the selection's refusal.
+#[test]
+fn a_refused_placement_and_an_anchored_move_say_so() {
+    let mut text = String::new();
+    write_game_reason(
+        &mut text,
+        &GameCommandError::ModeSwitch(ModeRejection::NoLandingSite),
+    );
+    assert_eq!(text, "there is no room here for that stance");
+    assert!(!text.contains("land"), "a burrow is not a landing: {text}");
+    text.clear();
+    write_submission_rejection(&mut text, &SubmissionError::EmptySelection);
+    assert!(
+        text.contains("select units that can perform this order"),
+        "{text}"
+    );
+}
+
 #[test]
 fn each_research_refusal_has_its_own_sentence() {
     let refusals = [

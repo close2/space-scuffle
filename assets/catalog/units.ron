@@ -405,6 +405,9 @@
             // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks.
             effects: (
                 weapons: [(weapon: Primary, travel: Some("acid_spit"), impact: Some("acid_hit"))],
+                // A burrowed body moving underground under Tunneling Claws heaves the ground over it (plan
+                // 2026-12-08-zerg-burrow D-8, C-3); its dig, mound and emergence are the burrow defaults.
+                modes: [(mode: "burrowed", moving: Some("burrow_trail"))],
             ),
             veo_prompts: {
                 Idle: "Bombardier Rhino-Beetle: Massive armored six-legged bio-mech insect with glowing bioluminescent abdomen.",
@@ -5266,6 +5269,8 @@
             // Presentation (plan 2026-11-09-effect-visualization WP11, F1): the Fungal Growth missile and its impact.
             effects: (
                 abilities: { "Fungal Growth": "fungal_missile" },
+                // The burrowed stance moves underground (plan 2026-12-08-zerg-burrow D-8, C-3).
+                modes: [(mode: "burrowed", moving: Some("burrow_trail"))],
             ),
             veo_prompts: {
                 Idle: "Mycelium Shaman: one bulbous fungal creature, a round swollen body of mottled brown and olive skin dotted with opaque amber spore caps, small dark eyes at its front, four stubby legs, crouched low, seen from above at a three-quarter angle, front toward the lower right, whole and centred.",
