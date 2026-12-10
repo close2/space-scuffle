@@ -28,10 +28,22 @@ callgrind instructions per tick of every throughput row (`run/`, `cg/`; the repo
   all 24 seeds (`wp2probe/base`, `a3probe/new`); every switch found its site at the unit's own position.
 - **S-1 pins** on each head, release: golden replay, checksum state, Horizon pocket, WP21, WP23, `sim_fixtures`
   (`s1_pins.log`, `wp2_s1_pins.log`, `a3_s1_pins.log`, `wp3/sim_core1.log`): green.
-- **P-20 and P-22 for WP2 and WP3: pending.** `RUN-wp3.sh 23bbf5b7` compares the WP3 head with `main` `351f8af7`
-  (so it also covers WP2); its report is `run-wp3/compare.txt` and `cg-wp3/report.txt`. WP4 changes no simulation
-  behaviour (its one `sim_core` edit, `7c94b726`, renames a local), so the run on `23bbf5b7` stands for the plan's
-  head.
+- **P-20 and P-22 for WP2 and WP3.** `RUN-wp3.sh 23bbf5b7` compared the WP3 head with `main` `351f8af7` under the
+  gate lock (2026-12-10, 11:09 to 12:07 UTC), so it also covers WP2; its reports are `run-wp3/compare.txt` and
+  `cg-wp3/report.txt`. WP4 changes no simulation behaviour (its one `sim_core` edit, `7c94b726`, renames a local),
+  so the run on `23bbf5b7` stands for the plan's head.
+  - **P-20 (S-1 for WP2, S-2 for WP3): no world moved.** Both matrix files, all fourteen harness families (seeds
+    1 to 1,000) and the clash outputs (`pulse_bot`, `razor_mantis`, four seeds) are **identical**; the showcase
+    scenario tests pass on both trees (3 of 3). The plan's §8 predicted no moved world, and Amendment 5 A5.2's
+    first suspect (the authored class `burrow_mover` shifting the larva, tall-walker and flying-escort class
+    indices) moved none of them.
+  - **P-22 (S-6): every row within 1 %.** Callgrind instructions per tick, WP3 head against `351f8af7`, fourteen
+    rows: the largest rise is +0.584 % (row 00, an empty 64-cell map: 2.116 M to 2.128 M); then row 04 (+0.580 %,
+    an empty 256-cell map), row 02 (+0.577 %, 400 units) and row 05 (+0.556 %, 400 units on `showcase_canyon`);
+    the busiest row, 11 (400 units, six creep sources), rises +0.352 % (113.254 M to 113.653 M); row 12 is flat
+    (−0.001 %). The report's header line still names WP1's trees (a label the helper copied from `cg/`); the
+    measured trees are `351f8af7` and `23bbf5b7` (`run-wp3/run.log`'s first line). This run counts instructions
+    and does not time ticks: P-22's floor of 25 ticks per second is checked by the CI throughput job.
 
 ## 3. WP4: the card and the presentation (C-1 to C-6)
 
