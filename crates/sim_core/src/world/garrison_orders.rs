@@ -132,6 +132,70 @@ impl SimWorld {
         self.transport.redirect_aboard = aboard;
     }
 
+    /// Whether `player`'s carrier `carrier` passes `order` to a passenger that would take it:
+    /// the rule of [`Self::dispatch_with_cargo`], read-only, so the client's admission and
+    /// card share it (plan `2026-12-09-bunker-garrison` D-6, D-12). False for anything that is
+    /// no redirecting carrier of `player`.
+    #[must_use]
+    pub fn cargo_takes_order(
+        &self,
+        player: PlayerId,
+        carrier: EntityId,
+        order: &UnitOrder,
+    ) -> bool {
+        self.redirecting_carrier(player, carrier, order)
+            && Self::passenger_target_allowed(order, carrier)
+            && self.entities.values().any(|passenger| {
+                passenger.transport_carrier() == Some(carrier)
+                    && passenger.fires_from_cargo()
+                    && match order {
+                        UnitOrder::UseStim => self.can_stim(passenger),
+                        _ => self.takes_order(player, passenger.id, order),
+                    }
+            })
+    }
+
+    /// Whether `player`'s carrier `carrier` passes an attack on a unit to a passenger able to
+    /// make one, whatever the unit: the client's A mode lives while one is selected (D-12).
+    #[must_use]
+    pub fn cargo_is_armed(&self, player: PlayerId, carrier: EntityId) -> bool {
+        let attack = UnitOrder::AttackTarget {
+            target: carrier,
+            origin: sim_types::AttackOrigin::Explicit,
+        };
+        self.redirecting_carrier(player, carrier, &attack)
+            && self.entities.values().any(|passenger| {
+                passenger.transport_carrier() == Some(carrier)
+                    && passenger.fires_from_cargo()
+                    && self
+                        .catalog
+                        .get(passenger.unit_type_id)
+                        .is_ok_and(|arch| Self::usable_attack(passenger, arch))
+            })
+    }
+
+    /// Whether `passenger`, of archetype `arch`, has Attack in its settled stance and a weapon
+    /// it may fire on some plane.
+    fn usable_attack(passenger: &crate::entity::Entity, arch: &crate::UnitArchetype) -> bool {
+        passenger.settled_attack_command(arch) == sim_types::AttackCommand::Attack
+            && [sim_types::MoverType::Ground, sim_types::MoverType::Air]
+                .into_iter()
+                .any(|plane| {
+                    arch.weapon_in_stance(plane, passenger.stance_weapons(arch))
+                        .is_some_and(|weapon| passenger.weapon_usable(weapon))
+                })
+    }
+
+    /// Whether `passenger` can stim now: its archetype has an overclock its owner has unlocked,
+    /// and it has the life to pay for it (the client's `can_overclock` rule).
+    fn can_stim(&self, passenger: &crate::entity::Entity) -> bool {
+        self.catalog.get(passenger.unit_type_id).is_ok_and(|arch| {
+            arch.overclock
+                .is_some_and(|spec| passenger.can_pay_overclock(&spec))
+                && self.is_ability_unlocked(arch, passenger.owner, OVERCLOCK_ABILITY_SLUG)
+        })
+    }
+
     /// Whether a redirected `order` of carrier `carrier` may reach its passengers at all: an
     /// attack on the carrier itself reaches none (the Bunker cannot be its own target).
     fn passenger_target_allowed(order: &UnitOrder, carrier: EntityId) -> bool {

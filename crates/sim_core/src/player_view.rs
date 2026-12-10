@@ -245,6 +245,10 @@ impl SimWorld {
                     capacity: spec.cargo_space,
                     unloading: entity.unload_here.is_some()
                         || matches!(entity.order_queue.front(), Some(UnitOrder::UnloadAt { .. })),
+                    // Only a garrison that redirects Stim is asked (plan
+                    // `2026-12-09-bunker-garrison` D-12), so other carriers pay one test.
+                    cargo_stim: spec.garrison.is_some_and(|garrison| garrison.redirect_stim)
+                        && self.cargo_takes_order(entity.owner, entity.id, &UnitOrder::UseStim),
                 });
             }
             if let (Some(state), Some(spec)) = (entity.hangar(), arch.capabilities.hangar) {

@@ -187,6 +187,9 @@ SuiteCatalog(
         // Review captures of the air shadow over a cliff (plan 2026-11-30-terrain-and-air-indicators
         // §6.2): an ignored parent that runs one child only when its review variable is set.
         "client/air_indicator_review_gpu_tests": (class: Gpu),
+        // Review captures of a garrisoned Bunker firing (plan 2026-12-09-bunker-garrison WP5):
+        // an ignored parent that runs one child only when its review variable is set.
+        "client/garrison_review_gpu_tests": (class: Gpu),
         // Review captures of ground units on a straight diagonal cliff (plan
         // 2026-12-01-straight-diagonal-cliffs §5.2): an ignored parent that runs one child only
         // when its review variable is set. Its CPU twin, `client/diagonal_cliff_tests`, is a

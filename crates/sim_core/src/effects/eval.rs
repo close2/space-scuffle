@@ -29,6 +29,15 @@ use sim_types::{
     SimVec2, Tick,
 };
 
+/// What an entered node acts on.
+#[derive(Copy, Clone)]
+enum NodeTarget {
+    /// A point context.
+    Point,
+    /// A unit, admitted by the node's validator.
+    Unit(EntityId),
+}
+
 /// One level of the walk stack.
 #[derive(Copy, Clone)]
 struct Frame {
@@ -158,31 +167,10 @@ impl SimWorld {
     ) -> Option<Frame> {
         self.effect_scratch.visits = self.effect_scratch.visits.wrapping_add(1);
         let node = spells.node(id)?;
-        let target = |entities, unit| {
-            if on_cargo {
-                cargo_target(entities, unit)
-            } else {
-                unit_target(entities, unit)
-            }
+        let unit = match self.admitted_target(&node, &context, on_cargo)? {
+            NodeTarget::Point => None,
+            NodeTarget::Unit(unit) => Some(unit),
         };
-        let unit = match context.target {
-            EffectTarget::Unit(unit) => {
-                target(&self.entities, unit)?;
-                Some(unit)
-            }
-            EffectTarget::Point(_) => None,
-        };
-        if let Some(filter) = node.require {
-            let entity = target(&self.entities, unit?)?;
-            let passes = if on_cargo {
-                passes_filter_on_cargo
-            } else {
-                passes_filter
-            };
-            if !passes(filter, &context, entity, &self.catalog, &self.effects) {
-                return None;
-            }
-        }
         match node.kind {
             EffectNode::Set { .. } => Some(Frame::new(id, context, context.source_point)),
             EffectNode::Search {
@@ -195,14 +183,7 @@ impl SimWorld {
                 self.gather_search(centre, radius, filter, max_count, &context);
                 Some(Frame::new(id, context, centre))
             }
-            EffectNode::EnumPassengers { .. } => {
-                let carrier = unit?;
-                let at = unit_target(&self.entities, carrier)?.position;
-                let mut passengers = std::mem::take(&mut self.effect_scratch.passengers);
-                self.collect_passengers_in_load_order(carrier, &mut passengers);
-                self.effect_scratch.passengers = passengers;
-                Some(Frame::new(id, context, at))
-            }
+            EffectNode::EnumPassengers { .. } => self.enter_enumeration(id, unit?, context),
             EffectNode::Persistent { anchor, .. } => self.create_persistent(id, anchor, context),
             EffectNode::LaunchMissile { to, visibility, .. } => {
                 self.launch_missile(id, to, visibility, context);
@@ -272,6 +253,59 @@ impl SimWorld {
                 None
             }
         }
+    }
+
+    /// What `node` acts on, checked: the point of a point context, or a unit target that may be
+    /// acted on now and passes the node's validator; `None` when the node does not run.
+    /// `on_cargo` admits a passenger (the child of an `EnumPassengers`).
+    fn admitted_target(
+        &self,
+        node: &crate::catalog::FlatNode,
+        context: &EffectContext,
+        on_cargo: bool,
+    ) -> Option<NodeTarget> {
+        let target = |unit| {
+            if on_cargo {
+                cargo_target(&self.entities, unit)
+            } else {
+                unit_target(&self.entities, unit)
+            }
+        };
+        let unit = match context.target {
+            EffectTarget::Unit(unit) => {
+                target(unit)?;
+                Some(unit)
+            }
+            EffectTarget::Point(_) => None,
+        };
+        if let Some(filter) = node.require {
+            let entity = target(unit?)?;
+            let passes = if on_cargo {
+                passes_filter_on_cargo
+            } else {
+                passes_filter
+            };
+            if !passes(filter, context, entity, &self.catalog, &self.effects) {
+                return None;
+            }
+        }
+        Some(unit.map_or(NodeTarget::Point, NodeTarget::Unit))
+    }
+
+    /// Enters an `EnumPassengers` node `id` on `carrier`: gathers its live passengers in
+    /// boarding order into the passenger buffer and returns the frame that runs the child on
+    /// each, with the carrier's position as the children's source point.
+    fn enter_enumeration(
+        &mut self,
+        id: EffectId,
+        carrier: EntityId,
+        context: EffectContext,
+    ) -> Option<Frame> {
+        let at = unit_target(&self.entities, carrier)?.position;
+        let mut passengers = std::mem::take(&mut self.effect_scratch.passengers);
+        self.collect_passengers_in_load_order(carrier, &mut passengers);
+        self.effect_scratch.passengers = passengers;
+        Some(Frame::new(id, context, at))
     }
 
     // PERFORMANCE RATIONALE:
