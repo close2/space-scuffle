@@ -120,6 +120,8 @@ fn test_render_snapshot_full_serialization() {
                 stunned: i == 7,
                 range_reduced: i == 8,
                 revealed: i == 9,
+                lifted: i == 0,
+                controlled: i == 1,
             },
             construction_hp_ratio: None,
             barrier_ratio: if i == 5 { 0.4 } else { 0.0 },

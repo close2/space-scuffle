@@ -136,7 +136,9 @@ impl SimWorld {
                 entity: root,
                 reason: "death-group root is missing",
             })?;
-        let owner = source.owner;
+        // The release goes to the ledger that counts the unit (plan `2026-12-08-control-spells`
+        // D-7: a controlled unit refunds its own owner).
+        let owner = source.supply_owner();
         let slot = owner
             .slot()
             .ok_or(ProductionInvariant::InvalidPlayer { player: owner })?;
@@ -151,7 +153,7 @@ impl SimWorld {
                     entity: id,
                     reason: "death-group member is missing",
                 })?;
-            if actor.owner != owner {
+            if actor.supply_owner() != owner {
                 return Err(ProductionInvariant::EntityState {
                     entity: id,
                     reason: "death-group owners differ",

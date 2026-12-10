@@ -133,7 +133,7 @@ impl SimWorld {
                     owner,
                     source: VisionSource {
                         pos: entity.position,
-                        mover_type: entity.locomotion(arch).mover_type,
+                        mover_type: entity.combat_plane(arch),
                         sight_radius: Self::sight_radius_from_upgrades(
                             &self.player_upgrades,
                             arch,

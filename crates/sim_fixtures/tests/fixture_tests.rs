@@ -258,7 +258,11 @@ use std::path::PathBuf;
 /// re-landed under Q0200 (a), 83 -> 84): each unit's `MovementMemory::chase_in_reach` and the schema
 /// number are hashed; behaviour unchanged (the flag written but unhashed at schema 83, the rule off,
 /// reproduces the previous value; the rule leaves this value as it is).
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 1_096_713_623_920_185_468;
+/// Re-pinned for checksum schema 85 (plan `2026-12-08-control-spells` §6, 84 -> 85): each entity's
+/// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
+/// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
+/// probe, that state unhashed at schema 84, reproduces the previous value).
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 6_800_425_763_709_655_155;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")
