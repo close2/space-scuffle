@@ -1750,17 +1750,19 @@ impl Entity {
                             *slot = start;
                         }
                     }
-                    // A stance on another plane plans afresh there (plan
-                    // `2026-12-08-liberator-defender-viking-landing` D-6).
-                    if spec.locomotion.is_some() {
-                        self.forget_layer_memory();
-                    }
+                    let class_before = self.authored_class(arch);
                     self.active_mode = Some(mode_name.clone());
                     self.is_immobile = spec.is_immobile;
                     self.unpushable = spec.unpushable;
                     self.is_cloaked = spec.is_cloaked;
                     self.siege_weapon = spec.ground_weapon_override.clone().flatten().map(Box::new);
                     self.is_sieged = self.siege_weapon.is_some();
+                    // A stance on another plane, or in another collision class, plans afresh
+                    // there (plans `2026-12-08-liberator-defender-viking-landing` D-6 and
+                    // `2026-12-08-zerg-burrow` D-5).
+                    if spec.locomotion.is_some() || self.authored_class(arch) != class_before {
+                        self.forget_layer_memory();
+                    }
                 }
             }
             AbilityEffectSpec::SiegeModeToggle { sieged_weapon, .. } => {
@@ -1792,25 +1794,36 @@ impl Entity {
         self.pending_ability = Some((ability_index, target_pos, target_entity));
     }
 
-    /// Forgets every per-unit movement memory tied to a movement layer (the route, its funnel
-    /// waypoints and the movement memory), so a unit whose stance changes its plane plans afresh
-    /// on the next tick (plan `2026-12-08-liberator-defender-viking-landing` D-6).
-    fn forget_layer_memory(&mut self) {
+    /// Forgets every per-unit movement memory tied to a movement layer or collision class (the
+    /// route, its funnel waypoints and the movement memory), so a unit whose stance changes its
+    /// plane (plan `2026-12-08-liberator-defender-viking-landing` D-6) or its collision class
+    /// (plan `2026-12-08-zerg-burrow` D-5: burrow, unburrow, and a completed research that
+    /// changes a settled stance's class) plans afresh on the next tick, and no memory of one
+    /// class's crowd survives into the other's.
+    pub(crate) fn forget_layer_memory(&mut self) {
         self.movement.restart();
         self.current_funnel_waypoints.clear();
         self.velocity = SimVec2::ZERO;
     }
 
-    /// Returns to the archetype's default stance.
+    /// The collision class this unit's stance authors, research aside
+    /// ([`crate::movement::authored_collision_class`] on the plane of its stance). `arch` must
+    /// be this unit's.
+    fn authored_class(&self, arch: &UnitArchetype) -> sim_types::CollisionClass {
+        let layer = crate::movement::MovementLayer::from_mover(self.locomotion(arch).mover_type);
+        crate::movement::authored_collision_class(self, arch, layer)
+    }
+
+    /// Returns to the archetype's default stance. A unit that leaves a mode with a locomotion,
+    /// or whose collision class changes, forgets its movement memory (plan
+    /// `2026-12-08-zerg-burrow` D-5).
     pub(crate) fn leave_mode(&mut self, arch: &UnitArchetype) {
         let leaves_locomotion = self
             .active_mode
             .as_deref()
             .and_then(|mode| arch.get_mode(mode))
             .is_some_and(|mode| mode.locomotion.is_some());
-        if leaves_locomotion {
-            self.forget_layer_memory();
-        }
+        let class_before = self.authored_class(arch);
         let is_immobile_default = arch.is_immobile_by_default();
         self.active_mode = None;
         self.is_immobile = is_immobile_default;
@@ -1818,6 +1831,9 @@ impl Entity {
         self.is_cloaked = false;
         self.siege_weapon = None;
         self.is_sieged = false;
+        if leaves_locomotion || self.authored_class(arch) != class_before {
+            self.forget_layer_memory();
+        }
     }
 
     /// Whether this unit is burrowed: its active mode is a [`UnitModeSpec::burrowed`] one, or a

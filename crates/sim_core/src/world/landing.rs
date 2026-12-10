@@ -79,11 +79,18 @@ impl SimWorld {
         let mut landed = unit.clone();
         landed.active_mode = Some(mode.mode_name.clone());
         landed.position = from;
-        let policy = MotionPolicy::resolve(&self.catalog, &self.map, &landed).ok()?;
+        let policy =
+            MotionPolicy::resolve(&self.catalog, &self.map, self.stance_research(), &landed)
+                .ok()?;
         if policy.layer != MovementLayer::Ground {
             return None;
         }
-        let class = collision_class_of(&landed, arch, policy.layer);
+        let class = collision_class_of(
+            (&self.catalog, self.stance_research()),
+            &landed,
+            arch,
+            policy.layer,
+        );
         let radius = arch.collision_radius;
         let fits = |point: SimVec2| {
             policy.contains(&self.map, point)
@@ -106,7 +113,12 @@ impl SimWorld {
                                     other.locomotion(other_arch).mover_type,
                                 );
                                 layer == MovementLayer::Ground
-                                    && class.touches(collision_class_of(other, other_arch, layer))
+                                    && class.touches(collision_class_of(
+                                        (&self.catalog, self.stance_research()),
+                                        other,
+                                        other_arch,
+                                        layer,
+                                    ))
                                     && discs_overlap(
                                         point,
                                         radius,

@@ -415,7 +415,12 @@ impl SimWorld {
             })?;
             let layer =
                 crate::movement::MovementLayer::from_mover(other.locomotion(arch).mover_type);
-            if !class.touches(crate::movement::collision_class_of(other, arch, layer)) {
+            if !class.touches(crate::movement::collision_class_of(
+                (&self.catalog, self.stance_research()),
+                other,
+                arch,
+                layer,
+            )) {
                 continue;
             }
             let dx =

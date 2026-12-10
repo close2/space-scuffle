@@ -406,7 +406,7 @@ impl SimWorld {
             && self
                 .catalog
                 .get(entity.unit_type_id)
-                .is_ok_and(|arch| entity.locomotion(arch).max_speed > SimScalar::ZERO);
+                .is_ok_and(|arch| self.stance_speed_positive(entity, arch));
         if !mobile {
             return Some(GameCommandError::NotACarrier(carrier));
         }
@@ -1007,7 +1007,7 @@ impl SimWorld {
         let arch = self.catalog.get(actor.unit_type_id).ok()?;
         let reach = spec.max_unload_range.saturating_add(arch.collision_radius);
         let in_reach = within_distance(actor.position, point, i128::from(reach.raw()));
-        let mobile = !actor.is_immobile && actor.locomotion(arch).max_speed > SimScalar::ZERO;
+        let mobile = !actor.is_immobile && self.stance_speed_positive(actor, arch);
         if !mobile {
             return in_reach.then_some(true);
         }

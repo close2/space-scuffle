@@ -49,6 +49,7 @@
 use super::abilities::Caster;
 use crate::catalog::{UnitArchetype, UnitCatalog};
 use crate::entity::Entity;
+use crate::world::stance_motion::StanceResearch;
 use crate::SimWorld;
 use sim_types::{EntityId, SimScalar};
 
@@ -85,8 +86,9 @@ impl SimWorld {
         automatic.clear();
         auto_morphs.clear();
         let (upgrades, power) = (&self.player_upgrades, &*self.power);
+        let research = StanceResearch::new(upgrades, &self.upgrade_catalog);
         for entity in self.entities.values_mut() {
-            upkeep_entity(entity, catalog);
+            upkeep_entity(entity, catalog, research);
             note_self_driven(entity, catalog, &mut raising, &mut automatic);
             note_auto_morph(entity, catalog, upgrades, power, &mut auto_morphs);
         }
@@ -247,7 +249,7 @@ fn shields_regenerate(arch: &UnitArchetype, ticks_since_last_damage: u16) -> boo
 /// regeneration (completed entities only), mode-drain, shield regeneration, strike-magazine,
 /// hit-flash and timed-life timers by one tick, in that order. Dead entities are left untouched
 /// until reap.
-fn upkeep_entity(entity: &mut Entity, catalog: &UnitCatalog) {
+fn upkeep_entity(entity: &mut Entity, catalog: &UnitCatalog, research: StanceResearch<'_>) {
     // Dead entities retain their ledger until reap; passive regeneration
     // must never resurrect them or resume their production.
     if !entity.is_alive() {
@@ -262,6 +264,8 @@ fn upkeep_entity(entity: &mut Entity, catalog: &UnitCatalog) {
                     match arch.abilities.get(usize::from(ability_index)) {
                         Some(ability) => {
                             entity.apply_mode_transition(arch, &ability.effect);
+                            // Rule M of plan `2026-12-08-zerg-burrow` D-5.
+                            SimWorld::settle_stance_anchor(research, catalog, entity, arch);
                         }
                         None => entity.leave_mode(arch),
                     }
