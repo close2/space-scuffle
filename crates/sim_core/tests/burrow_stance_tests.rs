@@ -212,6 +212,7 @@ fn burrow_switch() -> AbilitySpec {
         stops_without_deceleration: false,
         casts_while_moving: false,
         transient: false,
+        channel: None,
     }
 }
 

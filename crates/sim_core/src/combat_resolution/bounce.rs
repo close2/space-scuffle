@@ -152,6 +152,8 @@ impl SimWorld {
             heading: sim_types::SimAngle::ZERO,
             throw_draw: None,
             chain,
+            // The chain's attacker is the first missile's (plan `2026-12-08-control-spells` D-8).
+            attacker_plane: proj.attacker_plane,
         });
         self.record_attack_presentation(cause, target.id);
     }
@@ -192,7 +194,7 @@ impl SimWorld {
                     id,
                     position: unit.position,
                     radius: arch.collision_radius,
-                    mover: unit.locomotion(arch).mover_type,
+                    mover: unit.combat_plane(arch),
                 },
             ));
         }

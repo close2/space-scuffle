@@ -798,6 +798,40 @@
                 upgrade_bonus_per_level: 1.0,
                 bonus_upgrade_per_level: 0.0,
             )),
+            abilities: [
+                (
+                    // GravitonBeam, liberty AbilData:743-763 (CAbilEffectTarget); plan
+                    // 2026-12-08-control-spells D-6. A channel: the caster holds the target until the
+                    // persistent's last pulse, Cancel, a new order, or the target leaving 4 + 4
+                    // (RangeSlop 4, :762) or its sight; a stun does not end it
+                    // (UninterruptibleArray Channel, :753). ReExecutable (:748) is not modelled (B-324).
+                    name: "Graviton Beam",
+                    target_kind: TargetEntity,
+                    energy_cost: 50.0,                  // Cost Vital Energy 50, :750
+                    cooldown_ticks: 0,
+                    cast_range: 4.0,                    // Range 4 edge to edge, :752; core AbilData:48
+                    // TargetFilters "Ground,Visible;Self,Neutral,Massive,Structure,Destructible,
+                    // Invulnerable", :751: own, allied and enemy ground units; target vision required.
+                    // The plane is the combat plane, so a lifted unit is not a target again.
+                    target_filter: Some((
+                        alliance: AnyButSelf,
+                        planes: [Ground],
+                        structures: Exclude,
+                        without_attributes: [Massive],
+                    )),
+                    channel: Some((
+                        range_slop: 4.0,                // RangeSlop, :762
+                        cancelable: true,               // CancelableArray Channel, :752
+                        uninterruptible: true,          // UninterruptibleArray Channel, :753
+                        requires_target_visible: true,  // GravitonBeamValidators TargetIsVisible, libertymulti ValidatorData:8-14
+                    )),
+                    effect: Effect("graviton_beam"),
+                    // Flags AllowMovement and NoDeceleration, :746-747 (plan
+                    // 2026-12-07-ability-no-deceleration D-4).
+                    stops_without_deceleration: true,
+                    casts_while_moving: true,
+                ),
+            ],
             capabilities: (
                 overclock: None,
                 harvester: None,
@@ -808,6 +842,8 @@
                 // The Ion Cannons' two missiles fly as the Enclave's energy bolt (plan
                 // 2026-11-27-weapon-delivery D-8); a sustained beam look rides only an instant beam.
                 weapons: [(weapon: Air, travel: Some("plasma_bolt"), impact: Some("beam_burn"))],
+                // Graviton Beam's channel link (plan 2026-12-08-control-spells D-11).
+                abilities: { "Graviton Beam": "graviton_beam" },
             ),
             veo_prompts: {
                 Idle: "Roswell Flying Saucer: Spinning metallic disc with rotating perimeter lights and ventral purple anti-grav glow.",
@@ -2749,6 +2785,10 @@
                     absorb_limit: 100.0,
                     duration_ticks: 54,
                     cooldown_ticks: 804,
+                    // BarrierDamageResponse DisableValidatorArray NotGravitonBeamd, voidmulti
+                    // BehaviorData:580: no barrier under Graviton Beam (plan 2026-12-08-control-spells
+                    // D-6, G11).
+                    disabled_by_statuses: ["graviton_beam"],
                 )),
                 is_resource_dropoff: false,
             ),
@@ -4940,6 +4980,9 @@
                 overclock: None,
                 harvester: None,
                 is_resource_dropoff: false,
+                // Frenzy, the Ultralisk's innate buff (BehaviorArray index 0, void UnitData:1469;
+                // plan 2026-12-08-control-spells D-9): Neural Parasite refuses it (NotFrenzied).
+                innate_statuses: ["frenzy"],
             ),
             // Presentation (plan 2026-11-09-effect-visualization §5.3): the cleave's dust front (accepted by the scale-out review in round 5).
             effects: (
@@ -5221,6 +5264,57 @@
                     cast_range: 10.0,                   // Range 10 from the caster's edge, void :674; core AbilData:48
                     effect: Effect("fungal_growth"),    // Effect FungalGrowthLaunchMissile, void :673
                 ),
+                (
+                    // NeuralParasite, liberty AbilData:946-963 (CAbilEffectTarget); libertymulti
+                    // AbilData:182-188, voidmulti :789-797. Channelled (plan
+                    // 2026-12-08-control-spells D-0, D-7): it ends on the hold's last period,
+                    // Cancel (CancelableArray Channel, liberty :962), a new order, the target
+                    // beyond 8 + 5 (RangeSlop 5, :957) or the death of either; a stun does not
+                    // end it (UninterruptibleArray Channel, :959). Unlocked by the research
+                    // (Requirements UseNeuralParasite, libertymulti :187).
+                    name: "Neural Parasite",
+                    target_kind: TargetEntity,
+                    energy_cost: 100.0,                 // Cost Vital Energy 100, libertymulti :184
+                    cooldown_ticks: 0,                  // Cooldown Link Abil/Leech with no time, liberty :950
+                    cast_range: 8.0,                    // Range 8 edge to edge, voidmulti :790
+                    // TargetFilters "Visible;Self,Player,Ally,Neutral,Structure,Heroic,Stasis,
+                    // Invulnerable", libertymulti :186: enemy ground and air units; the
+                    // missile's validators NotFrenzied, HasNoCargo, NotWarpingIn (liberty
+                    // EffectData:1007-1011) and NotHeroic (voidmulti EffectData:317). A unit
+                    // already controlled is refused too (V-10: 5.0.14 would hand it back).
+                    target_filter: Some((
+                        alliance: Enemy,
+                        planes: [Ground, Air],
+                        structures: Exclude,
+                        without_attributes: [Heroic],
+                        without_statuses: ["frenzy", "neural_parasite"],
+                        without_cargo: true,
+                        not_warping: true,
+                    )),
+                    channel: Some((
+                        range_slop: 5.0,                // RangeSlop, liberty :957
+                        cancelable: true,               // CancelableArray Channel, :962
+                        uninterruptible: true,          // UninterruptibleArray Channel, :959
+                        requires_target_visible: false, // no periodic visibility validator on NeuralParasitePersistent
+                    )),
+                    effect: Effect("neural_parasite"),  // Effect NeuralParasiteLaunchMissile, liberty :956
+                ),
+                (
+                    // AmorphousArmorcloud, voidmulti AbilData:833-846 (CAbilEffectTarget), restated
+                    // unchanged by balancemulti :690-703. No requirement (the UseAmorphousArmorcloud
+                    // button requirement is commented out, :844). A cloud at the target point (plan
+                    // 2026-12-08-control-spells D-8).
+                    name: "Microbial Shroud",
+                    target_kind: TargetPosition,
+                    energy_cost: 75.0,                  // Cost Vital Energy 75, :839
+                    cooldown_ticks: 0,                  // no Cooldown
+                    cast_range: 9.0,                    // Range 9, :841; core AbilData:48
+                    effect: Effect("microbial_shroud"), // Effect AmorphousArmorcloudCP, :835
+                    // Flags AllowMovement and NoDeceleration, :836-837 (plan
+                    // 2026-12-07-ability-no-deceleration D-4).
+                    stops_without_deceleration: true,
+                    casts_while_moving: true,
+                ),
                 // Appended last, so the existing abilities keep their indices (D-6).
                 (
                     name: "Burrow",
@@ -5266,9 +5360,14 @@
                 harvester: None,
                 is_resource_dropoff: false,
             ),
-            // Presentation (plan 2026-11-09-effect-visualization WP11, F1): the Fungal Growth missile and its impact.
+            // Presentation (plan 2026-11-09-effect-visualization WP11, F1): the Fungal Growth missile and its impact;
+            // Neural Parasite's tentacle and Microbial Shroud's cloud (plan 2026-12-08-control-spells D-11).
             effects: (
-                abilities: { "Fungal Growth": "fungal_missile" },
+                abilities: {
+                    "Fungal Growth": "fungal_missile",
+                    "Neural Parasite": "neural_tentacle",
+                    "Microbial Shroud": "microbial_shroud",
+                },
                 // The burrowed stance moves underground (plan 2026-12-08-zerg-burrow D-8, C-3).
                 modes: [(mode: "burrowed", moving: Some("burrow_trail"))],
             ),
@@ -5341,7 +5440,7 @@
                         alliance: AnyButSelf,
                         planes: [Ground, Air],
                         structures: Exclude,
-                        without_status: Some("abduct_mark"),
+                        without_statuses: ["abduct_mark"],
                     )),
                     // YoinkStartCreatePlaceholder, swarm EffectData:1447-1471: the landing point is
                     // placed on the cast 0.1 ahead of the caster (SpawnOffset 0,0.1, :1460), within

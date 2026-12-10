@@ -690,7 +690,7 @@ fn barrier_unit(world: &mut SimWorld, taken: &[UnitTypeId]) -> UnitTypeId {
     let barrier = world
         .catalog
         .archetypes()
-        .find_map(|arch| arch.capabilities.barrier)
+        .find_map(|arch| arch.capabilities.barrier.clone())
         .expect("the shipped catalog has a barrier");
     let id = presentable_ground(world, taken, plain)
         .expect("the catalog ships a presentable ground unit");

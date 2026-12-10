@@ -146,6 +146,7 @@ fn grant_landing(map: GameMap, seed: u64) -> Result<(SimWorld, UnitTypeId), Box<
         stops_without_deceleration: false,
         casts_while_moving: false,
         transient: false,
+        channel: None,
     }];
     Ok((world, kind))
 }

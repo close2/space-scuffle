@@ -29,6 +29,12 @@
 //!   B-298: the larva) takes only `Morph` and `CancelMorph`: it is dropped from any other
 //!   command like a housed unit (`GameCommandError::MorphOrdersOnlyRecipient` when none is
 //!   left). The larva's own wander is admitted by the larva phase directly, never as a command.
+//! - A unit under an `uncommandable` status (plan `2026-12-08-control-spells` D-6: Graviton
+//!   Beam's target) takes no command: it is dropped like a housed unit
+//!   (`GameCommandError::Uncommandable` when none is left).
+//! - A unit under a `suppress_transport` or `suppress_morph` status (D-7: Neural Parasite's
+//!   target) is dropped from the transport, or the morph, warp-in, construction, training and
+//!   research commands it suppresses (`GameCommandError::SuppressedOrder` when none is left).
 
 use crate::economy::{GameCommandError, GameCommandOutcome};
 use crate::movement::{MovementInvariant, MovementOutcome};
@@ -114,11 +120,14 @@ impl SimWorld {
     /// structure (plan `2026-11-24-hidden-harvesters` D-8), a unit whose archetype is not
     /// `selectable` (plan `2026-11-28-carrier-interceptors` D-8), a morphing unit the order
     /// does not reach ([`Self::morph_refuses`]), a unit warping in, which no order reaches
-    /// (plan `2026-12-02-morphs-larva-warpin-power` D-13), or a unit that takes only morph
-    /// orders and `order` is none ([`Self::morph_orders_refuse`], B-298).
+    /// (plan `2026-12-02-morphs-larva-warpin-power` D-13), a unit that takes only morph
+    /// orders and `order` is none ([`Self::morph_orders_refuse`], B-298), or a unit under an
+    /// `uncommandable` status (plan `2026-12-08-control-spells` D-6).
     fn is_dropped_recipient(&self, id: EntityId, order: &UnitOrder) -> bool {
         self.entities.get(&id).is_some_and(|entity| {
             entity.is_housed()
+                || entity.status_modifiers().uncommandable
+                || Self::status_suppresses(entity, order)
                 || Self::morph_refuses(entity, order)
                 || entity.is_warping()
                 || self.morph_orders_refuse(entity, order)
@@ -127,6 +136,31 @@ impl SimWorld {
                     .get(entity.unit_type_id)
                     .is_ok_and(|arch| !arch.selectable)
         })
+    }
+
+    /// Whether a status of `entity` keeps it from `order` (plan `2026-12-08-control-spells`
+    /// D-7): `suppress_transport` from loading or unloading as a transport, `suppress_morph`
+    /// from a morph, a warp-in, a construction, training or research. Boarding is the
+    /// passenger's `suppress_boarding`, read where it boards.
+    fn status_suppresses(entity: &crate::entity::Entity, order: &UnitOrder) -> bool {
+        let modifiers = entity.status_modifiers();
+        let transport = matches!(
+            order,
+            UnitOrder::LoadUnit { .. }
+                | UnitOrder::LoadAll
+                | UnitOrder::UnloadAll
+                | UnitOrder::UnloadAt { .. }
+        );
+        let morph = matches!(
+            order,
+            UnitOrder::Morph { .. }
+                | UnitOrder::WarpIn { .. }
+                | UnitOrder::Build { .. }
+                | UnitOrder::Construct { .. }
+                | UnitOrder::Produce { .. }
+                | UnitOrder::Research { .. }
+        );
+        (transport && modifiers.suppress_transport) || (morph && modifiers.suppress_morph)
     }
 
     /// Whether `entity`'s archetype takes only morph orders
@@ -169,7 +203,7 @@ impl SimWorld {
         }
         for id in &cmd.entities {
             let replaces = self.entities.get(id).is_some_and(|entity| {
-                entity.owner == cmd.player_id && (!cmd.queue || entity.order_queue.is_empty())
+                entity.owner == cmd.player_id && (!cmd.queue || !entity.queues_behind())
             });
             if replaces {
                 self.tracked_targets.release(*id);
@@ -220,8 +254,20 @@ impl SimWorld {
                     .entities
                     .get(&first)
                     .is_some_and(|entity| self.morph_orders_refuse(entity, &cmd.order));
+                let uncommandable = self
+                    .entities
+                    .get(&first)
+                    .is_some_and(|entity| entity.status_modifiers().uncommandable);
+                let suppressed = self
+                    .entities
+                    .get(&first)
+                    .is_some_and(|entity| Self::status_suppresses(entity, &cmd.order));
                 let error = if self.is_housed_unit(first) {
                     GameCommandError::HousedRecipient(first)
+                } else if uncommandable {
+                    GameCommandError::Uncommandable(first)
+                } else if suppressed {
+                    GameCommandError::SuppressedOrder(first)
                 } else if warping {
                     GameCommandError::WarpingRecipient(first)
                 } else if morphing {
@@ -274,6 +320,7 @@ impl SimWorld {
                 | UnitOrder::CancelMorph
                 | UnitOrder::WarpIn { .. }
                 | UnitOrder::SetAutocast { .. }
+                | UnitOrder::CancelChannel
         ) {
             self.dispatch_game_command(command_index, cmd);
             return;
@@ -445,7 +492,7 @@ impl SimWorld {
             }
             if let Some(ent) = self.entities.get_mut(&ent_id) {
                 if ent.owner == cmd.player_id {
-                    if cmd.queue && !ent.order_queue.is_empty() {
+                    if cmd.queue && ent.queues_behind() {
                         if let Err(source) = ent.issue_order(cmd.order.clone(), true) {
                             self.tick_diagnostics
                                 .push(SimulationDiagnostic::MovementInvariant {
@@ -503,7 +550,7 @@ impl SimWorld {
         let Some(ent) = self.entities.get_mut(&ent_id) else {
             return;
         };
-        let queued = cmd.queue && !ent.order_queue.is_empty();
+        let queued = cmd.queue && ent.queues_behind();
         if let Err(source) = ent.issue_order(cmd.order.clone(), queued) {
             self.tick_diagnostics
                 .push(SimulationDiagnostic::MovementInvariant {
