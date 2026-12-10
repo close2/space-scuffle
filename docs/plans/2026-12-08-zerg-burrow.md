@@ -865,3 +865,32 @@ push enemies apart from an emerging unit (owner rule: enemies never push), and t
 `main`. Per S-4 the package stops here: P-10 and P-11 are not in the committed test file (kept in
 `~/scratch/burrow-build/wp2probe/p10_p11_tests.rs`), and the candidate fix (a placement search at the transition,
 the liberator plan's landing search, or 5.0.14's `IgnorePlacement 0` refusal of the down morph) is for an amendment.
+
+## Amendment 3 (orchestrator, 2026-12-10): S-4 decided — both burrow transitions take the landing search
+
+WP2 fired S-4 (A2.2): at a transition's end the body takes its new class where it stands, so an unburrowing unit
+pushes enemies (owner rule: enemies are never pushed) and two anchored burrowed bodies stay overlapped. Decision:
+
+- **A3.1 One placement rule for both directions.** A burrow or unburrow switch places its body with the existing
+  landing search (`SimWorld::landing_site`, `world/landing.rs`; plan `2026-12-08-liberator-defender-viking-landing`
+  D-6): from the unit's position, the first point (itself, then rings 0.5 apart) where the new stance's body fits
+  clear of terrain, structures and every unit its new collision class touches. Only the switching unit is placed;
+  no other body moves, so the owner rule holds by construction. 5.0.14's `IgnorePlacement 0` on the down morphs
+  (placement is checked, not ignored) is the source for burrowing; emerging follows the same rule, as the
+  transport plan's unload places a newcomer and never moves an enemy.
+- **A3.2 Search range and refusal.** The range is a mode datum (`LandingSpec::search_range` on the burrow modes),
+  authored as the down and up morphs' footprint radius plus 0.5 (one ring) in `units.ron`'s burrow rows (WP3);
+  scratch archetypes in WP2's tests author it directly. When no point fits, the switch is **refused at its start**
+  with the landing refusal the liberator plan uses (D-6), and the unit stays in its stance; nothing is invented
+  past the range.
+- **A3.3 When the search runs.** Once, when the switch commits (as Defender and Assault landing do), and the body
+  glides to the site as the landing does. An unburrow refused for want of a site is re-ordered by the player; no
+  automatic retry (no new state). This is a minor deviation from 5.0.14 where its engine would nudge friends aside;
+  it is recorded in B-342's row (the transition-section deviation) at WP0's registration.
+- **A3.4 Tests.** P-10 and P-11 (kept in `~/scratch/burrow-build/wp2probe/p10_p11_tests.rs`) join
+  `burrowed_motion_tests.rs` unchanged in their bars: no overlap after 25 ticks and no enemy moved. Add P-11b: a
+  burrow whose ring has no free point within range is refused and the unit stays unburrowed. The shipped Lurker
+  analogue's switches take the same rule: its matrix battles (`21_lurker_vs_6_marines` and any other) are
+  re-measured by WP2's comparison run; a moved world is traced to a site that differs from the unit's position, or
+  S-2 applies.
+
