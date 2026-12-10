@@ -153,6 +153,7 @@ fn request(p: SimVec2, goal: SimVec2, radius: SimScalar) -> PathRequestWithVisio
         vision: None,
         block_unexplored_ramps: false,
         known_structures: None,
+        class: sim_map::TerrainClass::GROUND,
     }
 }
 

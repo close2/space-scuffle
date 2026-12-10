@@ -36,6 +36,16 @@
 //! - The lane cuts (plan `2026-11-10-group-routing`, D-2) are built once from the terrain and
 //!   kept across structure rebuilds; `K`, the most cuts any mesh edge crosses, is recomputed
 //!   with every mesh.
+//! - **One mesh per terrain class** (plan `2026-12-10-cliff-walkers-and-jumpers` D-3): the
+//!   pathfinder holds a mesh for [`TerrainClass::GROUND`] and for every class it was built with
+//!   ([`Pathfinder::with_classes`]), sorted by step, all rebuilt together with the clearance
+//!   fields; `nav_version` bumps once per rebuild. Every query selects its request's class's mesh,
+//!   and a class the pathfinder holds no mesh for is [`MapError::UnknownTerrainClass`] where the
+//!   query returns a `Result`, never another class's answer. The clearance fields and the lane cuts
+//!   stay ground-only: no route reads the clearance, and cliff-class movers join no ground lane.
+//!   The clearance early-out of [`Pathfinder::is_clear_within_in`] holds for every class, because
+//!   a class's blocking edges lie on lines that block ground too: a class only turns walls into
+//!   seams and closed clip triangles into open ones.
 //! - Every route of one pathfinder shares its [`CornerRule`] ([`Pathfinder::set_corner_rule`];
 //!   `Uniform` by default, so a caller that does not opt in routes with the uniform corner margin).
 
@@ -46,6 +56,7 @@ use crate::navmesh::lanes::{LaneCuts, LaneWord};
 use crate::navmesh::search::{LaneRestriction, MeshRoute, MeshSearch};
 use crate::navmesh::segment::{WallContact, WallSegment};
 use crate::navmesh::{self, NavMesh};
+use crate::traversal::TerrainClass;
 use crate::vision::PlayerVisionMap;
 use sim_types::{SimScalar, SimVec2};
 
@@ -105,6 +116,9 @@ pub struct PathRequestWithVision<'a> {
     pub block_unexplored_ramps: bool,
     /// Optional mask of cells known by the player to contain structures.
     pub known_structures: Option<&'a [bool]>,
+    /// The mover's terrain class (plan `2026-12-10-cliff-walkers-and-jumpers` D-3): the query
+    /// reads that class's mesh. [`TerrainClass::GROUND`] for every ground unit.
+    pub class: TerrainClass,
 }
 
 impl From<PathRequest> for PathRequestWithVision<'_> {
@@ -116,6 +130,7 @@ impl From<PathRequest> for PathRequestWithVision<'_> {
             vision: None,
             block_unexplored_ramps: false,
             known_structures: None,
+            class: TerrainClass::GROUND,
         }
     }
 }
@@ -415,6 +430,25 @@ impl ClearanceWorkspace {
     }
 }
 
+/// The navigation mesh of one terrain class and its lane bound.
+struct ClassMesh {
+    /// The class the mesh describes.
+    class: TerrainClass,
+    /// The class's mesh of the current map state; `None` for a map beyond the mesh's size limit,
+    /// which has no routes.
+    mesh: Option<NavMesh>,
+    /// `K` of group-routing D-5 for this mesh: the most ground lane cuts any of its edges crosses.
+    lane_edge_bound: u32,
+}
+
+/// The entry of `class` in `meshes` (sorted by class), or [`MapError::UnknownTerrainClass`].
+fn class_mesh(meshes: &[ClassMesh], class: TerrainClass) -> Result<&ClassMesh> {
+    meshes
+        .binary_search_by_key(&class, |entry| entry.class)
+        .map(|index| &meshes[index])
+        .map_err(|_| MapError::UnknownTerrainClass { class })
+}
+
 /// Dynamic pathfinder operating over `GameMap`.
 pub struct Pathfinder {
     width: u32,
@@ -426,14 +460,16 @@ pub struct Pathfinder {
     clearance_workspace: ClearanceWorkspace,
     /// Incremented whenever obstacles change, invalidating cached paths.
     nav_version: u32,
-    /// The triangle navigation mesh of the current map state (plan D-2, D-8), rebuilt with the
-    /// clearance fields. `None` for a map beyond the mesh's size limit, which has no routes.
-    navmesh: Option<NavMesh>,
+    /// The triangle navigation meshes of the current map state (plan D-2, D-8), one per terrain
+    /// class, sorted by class with ground first, rebuilt together with the clearance fields
+    /// (plan `2026-12-10-cliff-walkers-and-jumpers` D-3).
+    meshes: Vec<ClassMesh>,
     mesh_search: MeshSearch,
+    /// The class of the mesh whose triangles the search's channel holds: the class of the last
+    /// route returned ([`Self::last_channel_midpoints`]).
+    channel_class: TerrainClass,
     /// The terrain's lane cuts (group-routing D-2): structure-independent, built once.
     lane_cuts: LaneCuts,
-    /// `K` of group-routing D-5 for the current mesh: the most cuts any of its edges crosses.
-    lane_edge_bound: u32,
     /// The map's diagonal cuts in row-major order (plan `2026-12-02-diagonal-cliff-walkability`
     /// D-1): terrain only, so built once, as the lane cuts are.
     diagonal_cuts: Vec<DiagonalCut>,
@@ -443,9 +479,26 @@ pub struct Pathfinder {
 }
 
 impl Pathfinder {
-    /// Constructs a pathfinder for `map` and computes initial clearance.
+    /// Constructs a pathfinder for `map` with the ground mesh only, and computes initial
+    /// clearance: [`Self::with_classes`] with no further class.
     #[must_use]
     pub fn new(map: &GameMap) -> Self {
+        Self::with_classes(map, &[])
+    }
+
+    /// Constructs a pathfinder for `map` with a mesh for [`TerrainClass::GROUND`] and for every
+    /// distinct class of `classes` (plan `2026-12-10-cliff-walkers-and-jumpers` D-3), and computes
+    /// initial clearance. The simulation passes the classes of its catalog; order and repeats in
+    /// `classes` do not matter.
+    #[must_use]
+    pub fn with_classes(map: &GameMap, classes: &[TerrainClass]) -> Self {
+        let mut classes: Vec<TerrainClass> = classes
+            .iter()
+            .copied()
+            .chain([TerrainClass::GROUND])
+            .collect();
+        classes.sort_unstable();
+        classes.dedup();
         let width = map.width();
         let height = map.height();
         let size = (width as usize) * (height as usize);
@@ -456,10 +509,17 @@ impl Pathfinder {
             static_clearance_grid: vec![0; size],
             clearance_workspace: ClearanceWorkspace::new(width as usize, height as usize),
             nav_version: 1,
-            navmesh: None,
+            meshes: classes
+                .into_iter()
+                .map(|class| ClassMesh {
+                    class,
+                    mesh: None,
+                    lane_edge_bound: 0,
+                })
+                .collect(),
             mesh_search: MeshSearch::default(),
+            channel_class: TerrainClass::GROUND,
             lane_cuts: LaneCuts::build(map),
-            lane_edge_bound: 0,
             diagonal_cuts: (0..height)
                 .flat_map(|y| (0..width).map(move |x| (x, y)))
                 .filter_map(|(x, y)| map.diagonal_cut(x, y))
@@ -521,7 +581,8 @@ impl Pathfinder {
         }
     }
 
-    /// Recomputes both clearance grids across the entire map.
+    /// Recomputes both clearance grids across the entire map and rebuilds the mesh of every
+    /// terrain class.
     pub fn recompute_clearance(&mut self, map: &GameMap) {
         let width = self.width as usize;
         let workspace = &mut self.clearance_workspace;
@@ -538,18 +599,35 @@ impl Pathfinder {
                 .copy_from_slice(&self.static_clearance_grid);
         }
 
-        self.navmesh = NavMesh::build(map).ok();
-        self.lane_edge_bound = self
-            .navmesh
-            .as_ref()
-            .map_or(0, |mesh| self.lane_cuts.max_edge_crossings(mesh));
+        for entry in &mut self.meshes {
+            entry.mesh = NavMesh::build_for(map, entry.class).ok();
+            entry.lane_edge_bound = entry
+                .mesh
+                .as_ref()
+                .map_or(0, |mesh| self.lane_cuts.max_edge_crossings(mesh));
+        }
         self.nav_version = self.nav_version.wrapping_add(1);
     }
 
-    /// The navigation mesh of the current map state, if the map is within the mesh's limits.
+    /// The ground navigation mesh of the current map state, if the map is within the mesh's
+    /// limits.
     #[must_use]
     pub fn navmesh(&self) -> Option<&NavMesh> {
-        self.navmesh.as_ref()
+        self.meshes.first().and_then(|entry| entry.mesh.as_ref())
+    }
+
+    /// The navigation mesh of terrain class `class` for the current map state: `Ok(None)` for a
+    /// map beyond the mesh's limits.
+    ///
+    /// # Errors
+    /// [`MapError::UnknownTerrainClass`] when the pathfinder was built without `class`.
+    pub fn navmesh_for(&self, class: TerrainClass) -> Result<Option<&NavMesh>> {
+        class_mesh(&self.meshes, class).map(|entry| entry.mesh.as_ref())
+    }
+
+    /// The terrain classes this pathfinder holds a mesh for, sorted by step, ground first.
+    pub fn classes(&self) -> impl Iterator<Item = TerrainClass> + '_ {
+        self.meshes.iter().map(|entry| entry.class)
     }
 
     /// Funnel routes that failed the segment predicate and fell back to portal midpoints since
@@ -566,16 +644,21 @@ impl Pathfinder {
     /// # Errors
     /// [`MapError::InvalidStart`], [`MapError::InvalidGoal`] or [`MapError::NoPathFound`], as
     /// [`navmesh::search::find_route`] documents; [`MapError::NoPathFound`] also when the map has
-    /// no mesh (a side above [`navmesh::NAV_MESH_MAX_DIMENSION`] cells).
+    /// no mesh (a side above [`navmesh::NAV_MESH_MAX_DIMENSION`] cells);
+    /// [`MapError::UnknownTerrainClass`] when the pathfinder holds no mesh for `request.class`.
     pub fn find_route_mesh(
         &mut self,
         map: &GameMap,
         request: &PathRequestWithVision<'_>,
     ) -> Result<MeshRoute> {
-        let mesh = self.navmesh.as_ref().ok_or(MapError::NoPathFound {
-            start: request.start,
-            goal: request.goal,
-        })?;
+        let mesh = class_mesh(&self.meshes, request.class)?
+            .mesh
+            .as_ref()
+            .ok_or(MapError::NoPathFound {
+                start: request.start,
+                goal: request.goal,
+            })?;
+        self.channel_class = request.class;
         navmesh::search::find_route(mesh, &mut self.mesh_search, map, request)
     }
 
@@ -603,11 +686,11 @@ impl Pathfinder {
         self.lane_cuts.len()
     }
 
-    /// `K` of the current mesh: the largest number of lane cuts any of its edges crosses (0 when
-    /// the map has no mesh or no obstacle).
+    /// `K` of the current ground mesh: the largest number of lane cuts any of its edges crosses
+    /// (0 when the map has no mesh or no obstacle).
     #[must_use]
     pub fn lane_edge_bound(&self) -> u32 {
-        self.lane_edge_bound
+        self.meshes.first().map_or(0, |entry| entry.lane_edge_bound)
     }
 
     /// The lane word of the polyline through `polyline`, in world units: the reduced sequence of
@@ -624,7 +707,10 @@ impl Pathfinder {
     /// lie in one sleeve of triangles, so their lane words agree (group-routing D-2).
     #[must_use]
     pub fn last_channel_midpoints(&self, start: SimVec2, goal: SimVec2) -> Vec<SimVec2> {
-        self.navmesh.as_ref().map_or_else(
+        let mesh = class_mesh(&self.meshes, self.channel_class)
+            .ok()
+            .and_then(|entry| entry.mesh.as_ref());
+        mesh.map_or_else(
             || vec![start, goal],
             |mesh| navmesh::funnel::portal_midpoints(mesh, start, goal, self.mesh_search.channel()),
         )
@@ -676,6 +762,9 @@ impl Pathfinder {
     /// `2026-11-10-group-routing`, D-5): the shortest route the search finds whose lane word is
     /// `lane`. With `lane` equal to the word of the unrestricted route, it returns that route.
     ///
+    /// The lane cuts are the ground terrain's; a request of another class searches its own
+    /// class's mesh with them, bounded by that mesh's own `K`.
+    ///
     /// # Errors
     /// As [`Self::find_path_with_vision`]; [`MapError::NoPathFound`] also when no route of that
     /// lane admits the disc.
@@ -685,15 +774,17 @@ impl Pathfinder {
         request: &PathRequestWithVision<'_>,
         lane: &LaneWord,
     ) -> Result<MeshRoute> {
-        let mesh = self.navmesh.as_ref().ok_or(MapError::NoPathFound {
+        let entry = class_mesh(&self.meshes, request.class)?;
+        let mesh = entry.mesh.as_ref().ok_or(MapError::NoPathFound {
             start: request.start,
             goal: request.goal,
         })?;
         let restriction = LaneRestriction {
             cuts: &self.lane_cuts,
-            bound: self.lane_edge_bound,
+            bound: entry.lane_edge_bound,
             word: lane,
         };
+        self.channel_class = request.class;
         navmesh::search::find_route_in_lane(mesh, &mut self.mesh_search, map, request, &restriction)
     }
 
@@ -718,7 +809,9 @@ impl Pathfinder {
 
     /// The segment predicate of routes and movement (plan D-7): whether a disc of
     /// `request.radius` may sweep from `start` to `goal` through triangles the request may enter,
-    /// keeping `radius` from every edge that blocks it. `false` when the map has no mesh.
+    /// keeping `radius` from every edge that blocks it, on `request.class`'s mesh. `false` when
+    /// the map has no mesh, or the pathfinder none for `request.class`: an unknown class is
+    /// refused, never answered from another class's mesh ([`Self::navmesh_for`] names it).
     ///
     /// Takes `&mut self` for the mesh's reusable flood buffers, so it allocates nothing.
     pub fn segment_is_passable(
@@ -739,10 +832,16 @@ impl Pathfinder {
         let all_known = request.vision.is_none()
             && request.known_structures.is_none()
             && !request.block_unexplored_ramps;
-        if start == goal && all_known && self.is_clear_within(map, start, request.radius) {
+        if start == goal
+            && all_known
+            && self.is_clear_within_in(request.class, map, start, request.radius)
+        {
             return true;
         }
-        self.navmesh.as_ref().is_some_and(|mesh| {
+        let Ok(entry) = class_mesh(&self.meshes, request.class) else {
+            return false;
+        };
+        entry.mesh.as_ref().is_some_and(|mesh| {
             navmesh::search::segment_is_passable(
                 mesh,
                 &mut self.mesh_search,
@@ -760,7 +859,9 @@ impl Pathfinder {
     /// `point`, with its exact squared distance and the edge's open-side normal. `None` when no
     /// such edge lies within the radius, when `point` is off the mesh or in a closed triangle,
     /// or when the map has no mesh. Which triangles are open follows `request` as for routes
-    /// (its `start` decides the level). Exact on the fixed-point grid.
+    /// (its `start` decides the level), on `request.class`'s mesh; a class the pathfinder holds
+    /// no mesh for has no mesh, so `None` (callers name the class from the pathfinder's own list,
+    /// [`Self::classes`]). Exact on the fixed-point grid.
     ///
     /// Takes `&mut self` for the mesh's reusable flood buffer, so it allocates nothing.
     pub fn wall_contact(
@@ -769,7 +870,10 @@ impl Pathfinder {
         request: &PathRequestWithVision<'_>,
         point: SimVec2,
     ) -> Option<WallContact> {
-        let mesh = self.navmesh.as_ref()?;
+        let mesh = class_mesh(&self.meshes, request.class)
+            .ok()?
+            .mesh
+            .as_ref()?;
         navmesh::search::wall_contact(mesh, &mut self.mesh_search, map, request, point)
     }
 
@@ -783,7 +887,10 @@ impl Pathfinder {
         request: &PathRequestWithVision<'_>,
         point: SimVec2,
     ) -> Option<WallContact> {
-        let mesh = self.navmesh.as_ref()?;
+        let mesh = class_mesh(&self.meshes, request.class)
+            .ok()?
+            .mesh
+            .as_ref()?;
         navmesh::search::wall_contact_exhaustive(mesh, map, request, point)
     }
 
@@ -793,7 +900,8 @@ impl Pathfinder {
     ///
     /// Uses the mesh's reusable flood buffers and writes into `out` without allocating once `out`
     /// has capacity. Clears `out` when `point` is off the mesh, in a closed triangle, or no
-    /// blocking edge lies within `request.radius`.
+    /// blocking edge lies within `request.radius`. Reads `request.class`'s mesh; a class the
+    /// pathfinder holds no mesh for has no mesh, so `out` stays empty.
     pub fn blocking_contacts_within(
         &mut self,
         map: &GameMap,
@@ -805,10 +913,13 @@ impl Pathfinder {
         let all_known = request.vision.is_none()
             && request.known_structures.is_none()
             && !request.block_unexplored_ramps;
-        if all_known && self.is_clear_within(map, point, request.radius) {
+        if all_known && self.is_clear_within_in(request.class, map, point, request.radius) {
             return;
         }
-        let Some(mesh) = self.navmesh.as_ref() else {
+        let Some(mesh) = class_mesh(&self.meshes, request.class)
+            .ok()
+            .and_then(|entry| entry.mesh.as_ref())
+        else {
             return;
         };
         navmesh::search::blocking_contacts_within(
@@ -830,13 +941,24 @@ impl Pathfinder {
         request: &PathRequestWithVision<'_>,
         point: SimVec2,
     ) -> Vec<WallContact> {
-        let Some(mesh) = self.navmesh.as_ref() else {
+        let Some(mesh) = class_mesh(&self.meshes, request.class)
+            .ok()
+            .and_then(|entry| entry.mesh.as_ref())
+        else {
             return Vec::new();
         };
         navmesh::search::blocking_contacts_within_exhaustive(mesh, map, request, point)
     }
 
-    /// Exact open-ground early-out for all-known radius queries around `point`.
+    /// Exact open-ground early-out for all-known ground radius queries around `point`:
+    /// [`Self::is_clear_within_in`] for [`TerrainClass::GROUND`].
+    #[must_use]
+    pub fn is_clear_within(&self, map: &GameMap, point: SimVec2, radius: SimScalar) -> bool {
+        self.is_clear_within_in(TerrainClass::GROUND, map, point, radius)
+    }
+
+    /// Exact open-ground early-out for all-known radius queries of movers of `class` around
+    /// `point`, on `class`'s mesh. `false` for a class the pathfinder holds no mesh for.
     ///
     /// Returns `true` when `point` lies on open walkable ground and no blocking terrain, border,
     /// structure, or resource edge lies within `radius` world units of `point`; `false` decides
@@ -852,8 +974,20 @@ impl Pathfinder {
     // Trade-off: One integer comparison on the existing clearance grid before `contact_free_near`,
     //      verified against `blocking_contacts_within_exhaustive` in `wall_contact_tests.rs`.
     #[must_use]
-    pub fn is_clear_within(&self, map: &GameMap, point: SimVec2, radius: SimScalar) -> bool {
-        if radius < SimScalar::ZERO || self.navmesh.is_none() {
+    pub fn is_clear_within_in(
+        &self,
+        class: TerrainClass,
+        map: &GameMap,
+        point: SimVec2,
+        radius: SimScalar,
+    ) -> bool {
+        let Some(mesh) = class_mesh(&self.meshes, class)
+            .ok()
+            .and_then(|entry| entry.mesh.as_ref())
+        else {
+            return false;
+        };
+        if radius < SimScalar::ZERO {
             return false;
         }
         let Ok((cx, cy)) = map.world_to_cell(point) else {
@@ -864,9 +998,7 @@ impl Pathfinder {
         if c - 16 > eighths_ceil {
             return true;
         }
-        self.navmesh
-            .as_ref()
-            .is_some_and(|mesh| mesh.contact_free_near(map, point, radius))
+        mesh.contact_free_near(map, point, radius)
     }
 
     /// Collects every blocking mesh edge segment within `request.radius` world units of `point`
@@ -883,10 +1015,13 @@ impl Pathfinder {
         let all_known = request.vision.is_none()
             && request.known_structures.is_none()
             && !request.block_unexplored_ramps;
-        if all_known && self.is_clear_within(map, point, request.radius) {
+        if all_known && self.is_clear_within_in(request.class, map, point, request.radius) {
             return;
         }
-        let Some(mesh) = self.navmesh.as_ref() else {
+        let Some(mesh) = class_mesh(&self.meshes, request.class)
+            .ok()
+            .and_then(|entry| entry.mesh.as_ref())
+        else {
             return;
         };
         navmesh::search::blocking_segments_within(
@@ -909,7 +1044,8 @@ impl Pathfinder {
     ///
     /// # Errors
     /// [`MapError::InvalidStart`] if the start is off the map or in a closed triangle, or the map
-    /// has no mesh; [`MapError::InvalidGoal`] if the goal is off the map.
+    /// has no mesh; [`MapError::InvalidGoal`] if the goal is off the map;
+    /// [`MapError::UnknownTerrainClass`] when the pathfinder holds no mesh for `request.class`.
     // PERFORMANCE RATIONALE:
     // Why: The answer needs the whole region the disc reaches, and a group asks the same question.
     // What: One flood over the triangles, then one pass over the cells, into reused buffers.
@@ -919,10 +1055,39 @@ impl Pathfinder {
         map: &GameMap,
         request: &PathRequestWithVision<'_>,
     ) -> Result<Option<SimVec2>> {
-        let mesh = self
-            .navmesh
+        let mesh = class_mesh(&self.meshes, request.class)?
+            .mesh
             .as_ref()
             .ok_or(MapError::InvalidStart(request.start))?;
         navmesh::search::nearest_reachable_point(mesh, &mut self.mesh_search, map, request)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::grid::{CliffLevel, MapCell};
+
+    /// The mesh lookup by class (plan `2026-12-10-cliff-walkers-and-jumpers` D-3): every held
+    /// class finds its own entry, any other is the typed error.
+    #[test]
+    fn a_class_finds_its_own_mesh_or_the_typed_error() -> Result<()> {
+        let map = GameMap::new(8, 8, MapCell::default_ground(CliffLevel(1)))?;
+        let pathfinder =
+            Pathfinder::with_classes(&map, &[TerrainClass::with_step(2), TerrainClass::GROUND]);
+        for class in [TerrainClass::GROUND, TerrainClass::with_step(2)] {
+            assert_eq!(class_mesh(&pathfinder.meshes, class)?.class, class);
+        }
+        let missing = TerrainClass::with_step(1);
+        assert!(matches!(
+            class_mesh(&pathfinder.meshes, missing),
+            Err(MapError::UnknownTerrainClass { class }) if class == missing
+        ));
+        assert_eq!(pathfinder.meshes.len(), 2);
+        assert_eq!(
+            pathfinder.lane_edge_bound(),
+            pathfinder.meshes[0].lane_edge_bound
+        );
+        Ok(())
     }
 }

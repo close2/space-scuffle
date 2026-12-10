@@ -45,6 +45,14 @@
 //!   triangle of the mesh with bevels, with the same vertices and label; the bevels
 //!   re-triangulate exactly the region `R` covers. On an open map `R` holds the corner's fan,
 //!   which can reach across the map (Lemma L-5: no conforming mesh keeps it).
+//! - **Terrain classes** (plan `2026-12-10-cliff-walkers-and-jumpers` D-2, D-3): a mesh is built
+//!   for one [`TerrainClass`] ([`NavMesh::build_for`]; [`NavMesh::build`] is ground's). A class
+//!   changes only which cell edges connect (a cliff edge it crosses is a `Seam`, not a `Wall`) and
+//!   which cut and bevel triangles are open ([`GameMap::clip_is_open_in`]: the triangle is `Open`
+//!   at its cell's level and its foot or toe a `Seam`). The constraint lines are the same for
+//!   every class, since a crossable cliff edge is still a tag change; a lattice point where a
+//!   straight line of constraints changes kind under a class becomes a vertex there, as anywhere.
+//!   The toe ends are still inserted last, so cavity locality holds per class.
 //! - The mesh is a pure function of the map's cells and structures: insertion order of
 //!   structures cannot matter, and removing a structure restores the terrain mesh exactly (its
 //!   cells' flags are restored). A structure whose shape is the full box of its cells cuts
@@ -72,6 +80,7 @@ use crate::diagonal::{BevelCorners, ConvexBevel};
 use crate::footprint::PlacedFootprint;
 use crate::grid::{CellFlags, GameMap, RampDir};
 use crate::pathfinding::PathRequestWithVision;
+use crate::traversal::TerrainClass;
 use cdt::{Triangulation, NONE};
 use predicates::{
     lattice_distance_sq, lattice_dot, lattice_point_segment_width, orient_q, LatticePoint, QPoint,
@@ -157,15 +166,15 @@ pub enum EdgeKind {
     /// A constraint between connected terrain: a tag change or a structure cell's edge. It blocks
     /// a request exactly when a triangle on either side is impassable for that request.
     Seam,
-    /// A constraint no ground unit crosses: the map border, a cliff, a ramp side wall, or the
-    /// edge of unwalkable terrain.
+    /// A constraint no unit of the mesh's terrain class crosses: the map border, a cliff it may
+    /// not step, a ramp side wall, or the edge of unwalkable terrain.
     Wall,
 }
 
 /// What occupies a triangle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TriangleKind {
-    /// Terrain no ground unit can stand on.
+    /// Terrain no unit of the mesh's terrain class can stand on.
     Blocked,
     /// Walkable terrain.
     Open,
@@ -204,6 +213,8 @@ pub struct ConstraintRun {
 /// Exact constrained Delaunay navigation mesh of one map state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NavMesh {
+    /// The terrain class whose movers this mesh describes ([`NavMesh::build_for`]).
+    class: TerrainClass,
     width: u32,
     height: u32,
     vertices: Vec<LatticePoint>,
@@ -272,6 +283,9 @@ struct EdgeGrid {
     // Trade-off: Two packed fields instead of two vectors, unpacked by `cut_code` and
     // `bevel_bits`.
     clips: Vec<u8>,
+    /// Per cell, row-major: the clips of [`Self::clips`] that are open to the grid's terrain class
+    /// ([`GameMap::clip_is_open_in`]), in the same layout. All zero for ground.
+    open_clips: Vec<u8>,
 }
 
 /// A clip line of a cell on the quarter lattice: the foot of its diagonal cut, the line
@@ -324,7 +338,9 @@ impl CutFoot {
 }
 
 impl EdgeGrid {
-    fn new(map: &GameMap) -> Self {
+    /// The edge grid of `map` for movers of `class`: cell edges by
+    /// [`GameMap::terrain_step_is_connected_in`], clips open by [`GameMap::clip_is_open_in`].
+    fn new(map: &GameMap, class: TerrainClass) -> Self {
         let (width, height) = (map.width() as usize, map.height() as usize);
         let classes: Vec<CellClass> = (0..height)
             .flat_map(|y| (0..width).map(move |x| (x, y)))
@@ -332,7 +348,7 @@ impl EdgeGrid {
             .collect();
         let class_at = |x: usize, y: usize| classes[y * width + x];
         let kind = |a: (usize, usize), b: (usize, usize)| {
-            edge_kind(map, class_at(a.0, a.1), class_at(b.0, b.1), a, b)
+            edge_kind(map, class, class_at(a.0, a.1), class_at(b.0, b.1), a, b)
         };
         let mut horizontal = vec![None; width * (height + 1)];
         for y in 0..=height {
@@ -354,7 +370,7 @@ impl EdgeGrid {
                 };
             }
         }
-        let clips = (0..map.height())
+        let clips: Vec<u8> = (0..map.height())
             .flat_map(|y| (0..map.width()).map(move |x| (x, y)))
             .map(|(x, y)| {
                 let cut = map
@@ -363,12 +379,33 @@ impl EdgeGrid {
                 cut | (map.convex_bevels(x, y).bits() << 4)
             })
             .collect();
+        let open_clips = if class.is_ground() {
+            vec![0; clips.len()]
+        } else {
+            (0..map.height())
+                .flat_map(|y| (0..map.width()).map(move |x| (x, y)))
+                .map(|cell| {
+                    let open = |dir: (i8, i8)| map.clip_is_open_in(class, cell, dir);
+                    let cut = map
+                        .diagonal_cut(cell.0, cell.1)
+                        .filter(|cut| open(cut.dir))
+                        .map_or(0, |cut| CutFoot::code(cut.dir));
+                    let bevels = map
+                        .convex_bevels(cell.0, cell.1)
+                        .directions()
+                        .filter(|&dir| open(dir))
+                        .fold(0_u8, |bits, dir| bits | bevel_bit(dir));
+                    cut | (bevels << 4)
+                })
+                .collect()
+        };
         Self {
             width,
             height,
             horizontal,
             vertical,
             clips,
+            open_clips,
         }
     }
 
@@ -383,23 +420,33 @@ impl EdgeGrid {
     }
 
     /// The clip lines of cell `(x, y)`: the foot of its diagonal cut, if it has one, then the
-    /// toe of each of its convex bevels in [`BevelCorners`] order. Empty off the map.
-    fn clips(&self, x: usize, y: usize) -> impl Iterator<Item = CutFoot> {
-        let (cut, bevels) = if x < self.width && y < self.height {
+    /// toe of each of its convex bevels in [`BevelCorners`] order, each with whether it is open
+    /// to the grid's terrain class. Empty off the map.
+    fn clips(&self, x: usize, y: usize) -> impl Iterator<Item = (CutFoot, bool)> {
+        let (cut, bevels, open) = if x < self.width && y < self.height {
             let at = y * self.width + x;
-            (self.cut_code(at), self.bevel_bits(at))
+            (self.cut_code(at), self.bevel_bits(at), self.open_clips[at])
         } else {
-            (0, 0)
+            (0, 0, 0)
         };
         let cell = (
             u32::try_from(x).unwrap_or(u32::MAX),
             u32::try_from(y).unwrap_or(u32::MAX),
         );
-        CutFoot::of((x, y), cut).into_iter().chain(
-            BevelCorners::from_bits(bevels)
-                .bevels(cell)
-                .map(|bevel| CutFoot::of_bevel(&bevel)),
-        )
+        let cut_open = cut != 0 && open & 0b1111 == cut;
+        CutFoot::of((x, y), cut)
+            .map(|foot| (foot, cut_open))
+            .into_iter()
+            .chain(
+                BevelCorners::from_bits(bevels)
+                    .bevels(cell)
+                    .map(move |bevel| {
+                        (
+                            CutFoot::of_bevel(&bevel),
+                            (open >> 4) & bevel_bit(bevel.dir) != 0,
+                        )
+                    }),
+            )
     }
 
     /// Whether cell `(x, y)` has a diagonal cut or a convex bevel.
@@ -439,7 +486,8 @@ impl EdgeGrid {
     /// The terrain kind of the diagonal unit lattice edge from lattice point `(x, y)` one step
     /// along `(dx, dy)` (each `±1`): `Wall` when it lies on the foot of the cut, or on the toe of
     /// a convex bevel, of the cell that contains it (plan `2026-12-02-diagonal-cliff-walkability`
-    /// D-3 item 2, Amendment 3 D-3′ item 2). A clip line runs perpendicular to its direction:
+    /// D-3 item 2, Amendment 3 D-3′ item 2), `Seam` when that clip is open to the grid's terrain
+    /// class (plan `2026-12-10-cliff-walkers-and-jumpers` D-2). A clip line runs perpendicular to its direction:
     /// north-west for `dx·dy = 1`, north-east for `dx·dy = -1`. The edge's midpoint
     /// `(2x + dx, 2y + dy) / 2` never lies on a cell line, so its cell is the one whose interior
     /// holds the edge, and within that cell the line is exactly the clip.
@@ -458,19 +506,22 @@ impl EdgeGrid {
             return None;
         }
         self.clips(cx, cy)
-            .any(|foot| foot.dir.0 * foot.dir.1 == -i64::from(dx * dy) && foot.side(mid, 2) == 0)
-            .then_some(EdgeKind::Wall)
+            .find(|(foot, _)| {
+                foot.dir.0 * foot.dir.1 == -i64::from(dx * dy) && foot.side(mid, 2) == 0
+            })
+            .map(|(_, open)| if open { EdgeKind::Seam } else { EdgeKind::Wall })
     }
 
     /// Whether lattice point `(x, y)` at scale `scale` lies strictly beyond a clip line of cell
-    /// `cell`: in the outer triangle of its cut or in the triangle of one of its bevels.
+    /// `cell` that is closed to the grid's terrain class: in the outer triangle of its cut or in
+    /// the triangle of one of its bevels.
     fn beyond_a_clip(&self, cell: (usize, usize), point: (i64, i64), scale: i64) -> bool {
         cell.0 < self.width
             && cell.1 < self.height
             && self.clipped(cell.0, cell.1)
             && self
                 .clips(cell.0, cell.1)
-                .any(|foot| foot.side(point, scale) > 0)
+                .any(|(foot, open)| !open && foot.side(point, scale) > 0)
     }
 
     fn east(&self, x: usize, y: usize) -> Option<EdgeKind> {
@@ -844,8 +895,20 @@ fn classify_cell(map: &GameMap, x: usize, y: usize) -> CellClass {
     }
 }
 
+/// The bit of corner direction `dir` within a [`BevelCorners`] set.
+fn bevel_bit(dir: (i8, i8)) -> u8 {
+    BevelCorners::from_bits(0b1111)
+        .directions()
+        .position(|d| d == dir)
+        .map_or(0, |bit| 1 << bit)
+}
+
+/// The terrain kind of the whole-cell edge between cells `cell_a` and `cell_b` for movers of
+/// `class`: none inside usable terrain of one tag, `Seam` between connected cells of different
+/// tags, `Wall` where `class` cannot cross.
 fn edge_kind(
     map: &GameMap,
+    class: TerrainClass,
     a: CellClass,
     b: CellClass,
     cell_a: (usize, usize),
@@ -860,7 +923,10 @@ fn edge_kind(
             u32::try_from(c.1).unwrap_or(u32::MAX),
         )
     };
-    if !a.usable || !b.usable || !map.terrain_step_is_connected(to_cell(cell_a), to_cell(cell_b)) {
+    if !a.usable
+        || !b.usable
+        || !map.terrain_step_is_connected_in(class, to_cell(cell_a), to_cell(cell_b))
+    {
         return Some(EdgeKind::Wall);
     }
     // Structures add their own geometry (`StructureEdges`); the edge grid is terrain only.
@@ -871,18 +937,28 @@ fn edge_kind(
 }
 
 impl NavMesh {
-    /// Builds the mesh of `map` as it stands, structures included (D-2, D-8).
+    /// Builds the ground mesh of `map` as it stands, structures included (D-2, D-8):
+    /// [`Self::build_for`] with [`TerrainClass::GROUND`].
+    ///
+    /// # Errors
+    /// As [`Self::build_for`].
+    pub fn build(map: &GameMap) -> Result<Self, NavMeshError> {
+        Self::build_for(map, TerrainClass::GROUND)
+    }
+
+    /// Builds the mesh of `map` as it stands, structures included, for movers of `class` (plan
+    /// `2026-12-10-cliff-walkers-and-jumpers` D-2, D-3; module docs, "Terrain classes").
     ///
     /// # Errors
     /// [`NavMeshError::TooLarge`] for a map side above [`NAV_MESH_MAX_DIMENSION`];
     /// [`NavMeshError::ConstraintRecovery`] if a constraint could not be inserted, which the
     /// constraint rules exclude.
-    pub fn build(map: &GameMap) -> Result<Self, NavMeshError> {
+    pub fn build_for(map: &GameMap, class: TerrainClass) -> Result<Self, NavMeshError> {
         let (width, height) = (map.width(), map.height());
         if width > NAV_MESH_MAX_DIMENSION || height > NAV_MESH_MAX_DIMENSION {
             return Err(NavMeshError::TooLarge { width, height });
         }
-        let edges = EdgeGrid::new(map);
+        let edges = EdgeGrid::new(map, class);
         let graph = ConstraintGraph {
             terrain: &edges,
             structures: StructureEdges::new(map),
@@ -924,17 +1000,19 @@ impl NavMesh {
         }
         tri.make_delaunay();
         let contact_free = edges.contact_free_cells(map);
-        Ok(Self::finish(map, tri, runs, contact_free, &edges))
+        Ok(Self::finish(map, class, tri, runs, contact_free, &edges))
     }
 
     fn finish(
         map: &GameMap,
+        class: TerrainClass,
         tri: Triangulation,
         runs: Vec<ConstraintRun>,
         contact_free: Vec<bool>,
         edges: &EdgeGrid,
     ) -> Self {
         let mut mesh = Self {
+            class,
             width: map.width(),
             height: map.height(),
             vertices: tri.points,
@@ -1004,7 +1082,9 @@ impl NavMesh {
             .and_then(|id| map.structures().get(&id))
             .filter(|placed| placed.contains_open_scaled(sx, sy, 3));
         // A triangle beyond a cut's foot or a bevel's toe is terrain no ground unit enters (plan
-        // `2026-12-02-diagonal-cliff-walkability` D-2, D-3 item 5, Amendment 3 D-3′ item 5):
+        // `2026-12-02-diagonal-cliff-walkability` D-2, D-3 item 5, Amendment 3 D-3′ item 5),
+        // unless the clip is open to the mesh's class (plan `2026-12-10-cliff-walkers-and-jumpers`
+        // D-2), where it is the clipped cell's terrain:
         // exact on three times the centroid, which never lies on a foot or toe, a constraint.
         // It is tested before the occupants: terrain is known to every player, so a bevel
         // triangle under a structure stays closed to a request that does not know the structure.
@@ -1042,6 +1122,12 @@ impl NavMesh {
             }
         }
         self.cell_triangle = index;
+    }
+
+    /// The terrain class whose movers this mesh describes ([`Self::build_for`]).
+    #[must_use]
+    pub fn class(&self) -> TerrainClass {
+        self.class
     }
 
     /// Map width in cells.
@@ -1631,7 +1717,7 @@ mod edge_lookup_tests {
     /// Asserts that the table and the oracle agree on every unit edge from every lattice point
     /// of `map` and of a two-point margin around it; returns the number of structure edges.
     fn assert_lookups_agree(map: &GameMap) -> usize {
-        let terrain = EdgeGrid::new(map);
+        let terrain = EdgeGrid::new(map, TerrainClass::GROUND);
         let graph = ConstraintGraph {
             terrain: &terrain,
             structures: StructureEdges::new(map),
@@ -1942,6 +2028,7 @@ mod arc_tests {
             vision: None,
             block_unexplored_ramps: false,
             known_structures: known,
+            class: TerrainClass::GROUND,
         };
         let access = Access::new(&mesh, map, &request);
         let v = mesh
@@ -2128,5 +2215,55 @@ mod arc_tests {
             "beyond the end, off the line"
         );
         assert!(!covers(&map, None, end, at(140, 210)), "beside the wall");
+    }
+}
+
+#[cfg(test)]
+mod class_tests {
+    //! The terrain class of the edge grid (plan `2026-12-10-cliff-walkers-and-jumpers` D-2): a
+    //! cliff edge the class crosses is a `Seam`, and the foot of a cut open to the class is a
+    //! `Seam` whose outer triangle is not beyond a closed clip.
+
+    use super::*;
+    use crate::grid::{CliffLevel, MapCell};
+
+    /// A 3x3 staircase step for direction `(1, 1)`: `X = (1, 1)` at level 1, `L₁ = (2, 1)`,
+    /// `L₂ = (1, 2)` and `K = (2, 2)` at 0, everything else at 1 (the run cell of
+    /// `crate::diagonal`'s tests).
+    fn run_cell() -> crate::Result<GameMap> {
+        let mut map = GameMap::new(3, 3, MapCell::default_ground(CliffLevel(1)))?;
+        for cell in [(2, 1), (1, 2), (2, 2)] {
+            map.cell_mut(cell.0, cell.1)?.cliff_level = CliffLevel(0);
+        }
+        Ok(map)
+    }
+
+    #[test]
+    fn bevel_bits_follow_the_corner_order() {
+        assert_eq!(
+            [(1, 1), (1, -1), (-1, 1), (-1, -1), (0, 1)].map(bevel_bit),
+            [1, 2, 4, 8, 0]
+        );
+    }
+
+    #[test]
+    fn a_crossable_cliff_and_an_open_foot_are_seams() -> crate::Result<()> {
+        let map = run_cell()?;
+        let ground = EdgeGrid::new(&map, TerrainClass::GROUND);
+        let walker = EdgeGrid::new(&map, TerrainClass::with_step(1));
+        // The vertical cell edge between X = (1, 1) and L₁ = (2, 1), at lattice x = 2.
+        assert_eq!(ground.north(2, 1), Some(EdgeKind::Wall));
+        assert_eq!(walker.north(2, 1), Some(EdgeKind::Seam));
+        // The foot runs north-west through X's centre, lattice (6, 6) in quarter cells.
+        let centre = (6, 6);
+        assert_eq!(ground.diagonal_kind(centre, (-1, 1)), Some(EdgeKind::Wall));
+        assert_eq!(walker.diagonal_kind(centre, (-1, 1)), Some(EdgeKind::Seam));
+        // A point beyond the foot, an eighth of a cell from C = (2, 2): lattice (7.5, 7.5).
+        let beyond = (15, 15);
+        assert!(ground.beyond_a_clip((1, 1), beyond, 2));
+        assert!(!walker.beyond_a_clip((1, 1), beyond, 2));
+        assert!(walker.open_clips.iter().any(|&bits| bits != 0));
+        assert!(ground.open_clips.iter().all(|&bits| bits == 0));
+        Ok(())
     }
 }

@@ -146,3 +146,95 @@ re-takes the next free number if another plan lands first (§11).
 `search_route`, `known_leg_permits`, `route_is_usable`, `permits_segment`, `validate_origin`,
 `validate_placement_terrain`, `bodies_touch`, `landing_site`, `disc_sweeps` are at the listed lines). WP3's hand-back
 uses it as its checklist (§16).
+
+## WP1: terrain classes and class meshes (2026-12-10)
+
+Built on `cliff-build` from `818ca5df` (base `origin/main` `351f8af7`, unchanged when WP1 started). `sim_map` only;
+every other crate's change is the new `class: TerrainClass::GROUND` field written into its
+`PathRequestWithVision` literals.
+
+### What was built (plan §11 WP1, D-2, D-3)
+
+- `sim_map::TerrainClass { max_cliff_step }` with `GROUND`; `GameMap::terrain_step_is_connected_in` and
+  `ground_segment_is_connected_in`; the names without a class call them with `GROUND`. Only the flat–flat branch
+  of `cardinal_edge_is_connected` reads the class (`|Δlevel| ≤ step`).
+- The face rule: `GameMap::clip_is_open_in(class, cell, dir)`, true exactly when the class crosses both of the
+  clipped cell's edges towards `L₁` and `L₂` (never for ground). An open clip's triangle is `Open` at the cell's
+  level and its foot or toe a `Seam`; the traversal predicate's endpoint test skips open clips.
+- `NavMesh::build_for(map, class)` and `NavMesh::class`; `NavMesh::build` is ground's. `Pathfinder::with_classes`
+  holds one mesh per distinct class, ground first, all rebuilt in `recompute_clearance` with one `nav_version`
+  bump; `navmesh()` is ground's, `navmesh_for(class)` and `classes()` are new. `PathRequestWithVision::class`
+  selects the mesh in every query; `is_clear_within_in` is the class form of `is_clear_within`.
+  `MapError::UnknownTerrainClass`. Lane cuts and the clearance fields stay ground-only.
+
+### Decisions (recorded under Q0002; each can be brought back)
+
+- **WP1-a: the closed leg of a half-open clip.** D-2 keeps a clip closed when the class crosses only one of its two
+  edges (a level-3 corner one level above `L₁` and two above `L₂`, for step 1). Then Lemmas L-1 and L-1′ no longer
+  keep a segment out of the closed triangle: it can enter across the crossable edge. The mesh already refuses
+  that (the edge is a `Seam` beside a `Blocked` triangle), so to keep the segment predicate equal to the mesh,
+  `ground_segment_is_connected_in` also refuses a cardinal crossing along the open part of a closed triangle's
+  leg: a cut's whole edge, or the half of a bevel's edge from `C` to the midpoint, found exactly from the edge's
+  line in `i128`. A crossing through a corner needs both edges (diagonal steps), so it cannot enter. Ground crosses
+  neither edge of any clip, so the test is skipped for ground and costs it nothing. Test:
+  `a_half_open_bevel_refuses_crossings_along_its_leg_only`.
+- **WP1-b: unknown classes in queries without a `Result`.** `find_route_mesh`, `find_route_mesh_in_lane`,
+  `find_path_with_vision`, `find_path_in_lane`, `nearest_reachable_point` and `navmesh_for` return
+  `UnknownTerrainClass`. `segment_is_passable`, `is_clear_within_in`, `wall_contact`, `blocking_*` return what
+  they return for a map with no mesh (refused, not clear, no contact, empty), as each documents; changing their
+  signatures would touch about a hundred `sim_core` call sites before WP3 threads the class. WP3 names classes
+  only from the catalog the pathfinder was built from, so the case does not arise in the simulation; WP3 may turn
+  these into `Result` if a reviewer prefers.
+- **WP1-c: the lane search with a cliff class** searches the class's own mesh with the ground lane cuts, bounded by
+  that mesh's own `K` (computed with each rebuild). D-4 keeps cliff classes out of ground lanes, so the simulation
+  does not call it.
+
+### P-1, P-2 and unit tests
+
+`crates/sim_map/tests/terrain_class_tests.rs` (new) runs on both shipped maps, a class fixture (one-level and
+two-level straight cliffs, a ramp between level-2 side walls, an abyss column, a one-level staircase and a
+half-open bevel), and the diagonal and bevel fixtures:
+- P-1: every adjacent pair, classes 0, 1 and 2; symmetric; the ground form equals the classless name; every edge
+  touching a ramp equal under every class (B-352).
+- P-2: per class, the mesh laws (`support/mesh_laws.rs`, moved out of `navmesh_tests.rs` unchanged: orientation,
+  tiling, constrained Delaunay, neighbour agreement, runs present as edges), cell labels, and the face rule on every
+  cut and bevel (mesh label and endpoint test). The fixtures hold a clip open to step 1, one open only to step 2,
+  and one open to neither. The ground mesh equals the classless mesh (`==` and `digest`). Constraint recovery
+  succeeded for every class on every map, so no two constraints cross; the toe ends are still inserted last, so
+  cavity locality (Lemma L-6) holds per class by construction.
+- The pathfinder: one mesh per class, ground's digest unchanged, `UnknownTerrainClass`, one `nav_version` bump per
+  rebuild; a step-1 or step-2 request walks straight over the one-level cliff where ground takes the ramp; only
+  step 2 reaches the level-3 plateau.
+- Unit tests: the class step per branch and ramp edges (`traversal`), `clip_is_open_in` (`diagonal`), the edge
+  grid's seams (`navmesh`), the class lookup (`pathfinding`).
+
+Every `sim_map` test target passes (the library, the 22 integration binaries and the doctests), as do `workspace_checks` and workspace clippy with `-D warnings`.
+
+### Bar B-1 (structure-change rebuild of all meshes ≤ 3.3 × today's)
+
+`cargo run --release -p sim_map --example class_mesh_measure` (new): 12 3x3 structures placed on each shipped map
+(both are 64x64), `recompute_clearance` of `Pathfinder::new` (ground only, today) against
+`Pathfinder::with_classes(&[1, 2])`, interleaved, median of 30. Two runs on the shared host **without** the gate
+lock, while another agent's `cargo gate package` held it:
+
+| Map | Run | Ground only (µs) | Ground + steps 1, 2 (µs) | Ratio |
+|---|---|---|---|---|
+| default_arena | 1 | 3,355 | 7,879 | 2.35 |
+| showcase_canyon | 1 | 4,978 | 12,825 | 2.58 |
+| default_arena | 2 | 5,270 | 12,783 | 2.42 |
+| showcase_canyon | 2 | 5,240 | 15,207 | 2.90 |
+
+Both pass, so the fallback of S-C4 (a class mesh only while a live unit of the class exists) is not built. The
+locked run queued in `~/scratch/cliff-build/RUN.sh` is the bar's measurement of record.
+
+Mesh sizes with the structures: every class has the ground mesh's vertex and triangle counts on both maps (arena
+220 / 418, showcase 666 / 1,294), so no kind change added a vertex there. `Blocked` triangles on the showcase:
+486 ground, 456 step 1, 454 step 2 (the arena's 16 are its four map-corner bevels against the void, closed to
+every class). Single builds are 2.2 to 3.6 ms.
+
+### No world moves
+
+Ground behaviour is the same code: every `sim_core` request is `TerrainClass::GROUND`, every pathfinder is
+`Pathfinder::new` (ground only), and the ground mesh is equal to the classless one (P-2). The release run of the
+golden replays, checksum pins, lockstep determinism and the matchup matrix is queued in
+`~/scratch/cliff-build/RUN.sh` behind the gate lock.

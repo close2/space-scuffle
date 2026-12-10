@@ -695,6 +695,7 @@ fn route_request<'a>(
         vision: knowledge.map(|(vision, _)| vision),
         block_unexplored_ramps: false,
         known_structures: knowledge.map(|(_, known)| known.as_slice()),
+        class: sim_map::TerrainClass::GROUND,
     }
 }
 
@@ -4996,6 +4997,7 @@ mod tests {
                 vision: None,
                 block_unexplored_ramps: false,
                 known_structures: Some(&known),
+                class: sim_map::TerrainClass::GROUND,
             };
             let Ok(path) = pathfinder.find_path_with_vision(&map, &request) else {
                 continue;

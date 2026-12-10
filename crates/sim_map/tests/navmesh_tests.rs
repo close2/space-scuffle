@@ -38,16 +38,17 @@ mod arena;
 mod bevel;
 #[path = "support/diagonal.rs"]
 mod diagonal;
+#[path = "support/mesh_laws.rs"]
+mod mesh_laws;
 
+use mesh_laws::{check_mesh_laws, check_runs};
 use proptest::collection::vec;
 use proptest::prelude::*;
 use sim_map::navmesh::predicates::{
     incircle, orient2d, LatticePoint, LATTICE_PER_CELL, NAV_MESH_MAX_DIMENSION,
 };
-use sim_map::{CellFlags, CliffLevel, EdgeKind, GameMap, MapCell, MapFile, NavMesh, TriangleKind};
+use sim_map::{CellFlags, CliffLevel, GameMap, MapCell, MapFile, NavMesh, TriangleKind};
 use sim_types::{EntityId, SimScalar, SimVec2};
-
-const NONE: u32 = u32::MAX;
 
 fn mesh_of(map: &GameMap) -> NavMesh {
     NavMesh::build(map).expect("invariant: test maps are far below the mesh size limit")
@@ -62,77 +63,6 @@ fn masked_map(side: u32, blocked: &[bool]) -> GameMap {
         }
     }
     map
-}
-
-/// Topology, orientation, tiling and constrained Delaunay laws of any mesh.
-fn check_mesh_laws(mesh: &NavMesh) -> Result<(), String> {
-    let mut doubled_area = 0i64;
-    for t in 0..mesh.triangle_count() as u32 {
-        let v = mesh.triangle_vertices(t).map(|i| mesh.vertex(i));
-        let area = orient2d(v[0], v[1], v[2]);
-        if area <= 0 {
-            return Err(format!("triangle {t} is not counter-clockwise: {v:?}"));
-        }
-        doubled_area += area;
-        let neighbours = mesh.triangle_neighbors(t);
-        let kinds = mesh.edge_kinds(t);
-        for k in 0..3 {
-            let (p, q) = (
-                mesh.triangle_vertices(t)[(k + 1) % 3],
-                mesh.triangle_vertices(t)[(k + 2) % 3],
-            );
-            let n = neighbours[k];
-            if n == NONE {
-                if kinds[k] != EdgeKind::Wall {
-                    return Err(format!("hull edge of {t} is not a wall"));
-                }
-                continue;
-            }
-            let nv = mesh.triangle_vertices(n);
-            let Some(j) = (0..3).find(|&j| nv[j] != p && nv[j] != q) else {
-                return Err(format!("{t} and {n} share more than an edge"));
-            };
-            if mesh.triangle_neighbors(n)[j] != t || mesh.edge_kinds(n)[j] != kinds[k] {
-                return Err(format!("edge {t}/{k} and {n}/{j} disagree"));
-            }
-            if !nv.contains(&p) || !nv.contains(&q) {
-                return Err(format!("{n} does not contain the edge it borders"));
-            }
-            if kinds[k] == EdgeKind::Free && incircle(v[0], v[1], v[2], mesh.vertex(nv[j])) > 0 {
-                return Err(format!(
-                    "unconstrained edge {t}/{k} is not locally Delaunay"
-                ));
-            }
-        }
-    }
-    // Doubled area in squared lattice units (quarter cells).
-    let per_cell = i64::from(LATTICE_PER_CELL);
-    let expected = 2 * per_cell * per_cell * i64::from(mesh.width()) * i64::from(mesh.height());
-    if doubled_area != expected {
-        return Err(format!(
-            "triangles cover {doubled_area}/2, map is {expected}/2"
-        ));
-    }
-    Ok(())
-}
-
-fn has_edge(mesh: &NavMesh, a: LatticePoint, b: LatticePoint, kind: EdgeKind) -> bool {
-    (0..mesh.triangle_count() as u32).any(|t| {
-        let v = mesh.triangle_vertices(t);
-        (0..3).any(|k| {
-            let (p, q) = (mesh.vertex(v[(k + 1) % 3]), mesh.vertex(v[(k + 2) % 3]));
-            ((p, q) == (a, b) || (p, q) == (b, a)) && mesh.edge_kinds(t)[k] == kind
-        })
-    })
-}
-
-fn check_runs(mesh: &NavMesh) -> Result<(), String> {
-    for run in mesh.constraint_runs() {
-        if !has_edge(mesh, run.from, run.to, run.kind) {
-            return Err(format!("constraint run {run:?} is not a mesh edge"));
-        }
-    }
-    Ok(())
 }
 
 /// Every cell centre lies in a triangle whose label is the cell's terrain.
