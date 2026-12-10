@@ -798,6 +798,8 @@
                 // The Ion Cannons' two missiles fly as the Enclave's energy bolt (plan
                 // 2026-11-27-weapon-delivery D-8); a sustained beam look rides only an instant beam.
                 weapons: [(weapon: Air, travel: Some("plasma_bolt"), impact: Some("beam_burn"))],
+                // Graviton Beam's channel link (plan 2026-12-08-control-spells D-11).
+                abilities: { "Graviton Beam": "graviton_beam" },
             ),
             veo_prompts: {
                 Idle: "Roswell Flying Saucer: Spinning metallic disc with rotating perimeter lights and ventral purple anti-grav glow.",
@@ -4995,9 +4997,14 @@
                 harvester: None,
                 is_resource_dropoff: false,
             ),
-            // Presentation (plan 2026-11-09-effect-visualization WP11, F1): the Fungal Growth missile and its impact.
+            // Presentation (plan 2026-11-09-effect-visualization WP11, F1): the Fungal Growth missile and its impact;
+            // Neural Parasite's tentacle and Microbial Shroud's cloud (plan 2026-12-08-control-spells D-11).
             effects: (
-                abilities: { "Fungal Growth": "fungal_missile" },
+                abilities: {
+                    "Fungal Growth": "fungal_missile",
+                    "Neural Parasite": "neural_tentacle",
+                    "Microbial Shroud": "microbial_shroud",
+                },
             ),
             veo_prompts: {
                 Idle: "Mycelium Shaman: one bulbous fungal creature, a round swollen body of mottled brown and olive skin dotted with opaque amber spore caps, small dark eyes at its front, four stubby legs, crouched low, seen from above at a three-quarter angle, front toward the lower right, whole and centred.",

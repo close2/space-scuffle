@@ -123,6 +123,7 @@
             plane: Some(Air),
             // Height 3.75, HeightTime Start 1 and Stop 0.25 Normal s (:530-532); drawn only.
             lift: Some((height: 3.75, rise_ticks: 17.857143, fall_ticks: 4.464286)),
+            presentation: [Lifted],
         ),
         (
             // GravitonBeam buff, liberty BehaviorData:491-525, refreshed on each pulse of the
@@ -160,7 +161,8 @@
             // keeps it from boarding; AbilClassDisableArray CAbilTransport (:566) from loading
             // or unloading; CAbilSpecialize (:565) from morphing, which the morph suppression
             // also extends to warp-ins and construction (B-326). The ArchonWarp and Spray
-            // disables (:567-570) have no counterpart in the roster. Its mark is drawn by WP5.
+            // disables (:567-570) have no counterpart in the roster. The bearer is drawn in its
+            // controller's colour with the `Controlled` look (plan D-11).
             name: "neural_parasite",
             duration_ticks: 267.857143,                         // Duration 15 Normal s, libertymulti :97
             channelled: true,
@@ -168,6 +170,7 @@
             suppress_boarding: true,
             suppress_transport: true,
             suppress_morph: true,
+            presentation: [Controlled],
         ),
         (
             // Frenzy buff, liberty BehaviorData:1412-1417 (hidden, no modification): the
@@ -184,7 +187,8 @@
             // only) and validator TargetIsNotGround (balancemulti ValidatorData:700-702, filters
             // "-;Ground"): the attacker is in the air plane alone (plan 2026-12-08-control-spells
             // D-8). The cloud's searches refresh it every 0.5 Normal s; it lingers 0.625 after the
-            // last. Its look is drawn by WP5.
+            // last. It raises no status look: the cloud's area look (`effects.ron`
+            // `microbial_shroud`) shows where it holds (plan D-11).
             name: "microbial_shroud",
             duration_ticks: 11.160714,                          // Duration 0.625 Normal s, balancemulti :140
             air_weapon_damage_factor: 0.5,                      // DamageResponse ModifyFraction 0.5, :141

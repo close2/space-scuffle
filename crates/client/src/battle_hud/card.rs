@@ -41,6 +41,11 @@
 //! or an egg) shows the cancel entry, as a morphing structure does (plan
 //! `2026-12-02-morphs-larva-warpin-power` WP8).
 //!
+//! A selection holding a unit that channels a cancelable spell (Graviton Beam, Neural Parasite)
+//! shows a Cancel entry, which sends `UnitOrder::CancelChannel` to the selection, from
+//! [`PlayerView::channel_states`] (plan `2026-12-08-control-spells` D-10). Like every entry it
+//! takes its position's key.
+//!
 //! A selection holding a unit with an autocast switch (plan `2026-12-07-autocast-toggle` D-8;
 //! 5.0.14's `Flags AutoCast`) shows the switch on the entry of its ability: a morph's entry
 //! keeps its morph as the left click and switches the automatic morph by a right click; an
@@ -226,6 +231,9 @@ pub enum CardLabel {
     /// Cancel the morph of every selected structure whose queue ends in one (plan
     /// `2026-12-02-morphs-larva-warpin-power` D-6).
     CancelMorph,
+    /// End the spell channel of every selected unit that channels a cancelable ability (plan
+    /// `2026-12-08-control-spells` D-10; 5.0.14's `Cancel` button).
+    CancelChannel,
     /// A unit mode's enter or leave command, named by the catalog.
     Mode {
         /// The unit mode.
@@ -1149,6 +1157,17 @@ fn root_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(C
             CardLabel::CancelMorph,
         ));
     }
+    // Plan `2026-12-08-control-spells` D-10: Cancel while a selected unit channels a cancelable
+    // ability, read from the view the simulation admits by (`ChannelStateView::cancelable`).
+    if facts.iter().any(|fact| {
+        view.channel_state(fact.id)
+            .is_some_and(|channel| channel.cancelable)
+    }) {
+        emit(CardEntry::free(
+            CardAction::Order(UnitOrder::CancelChannel),
+            CardLabel::CancelChannel,
+        ));
+    }
     hangar_entries(model, facts, &mut emit);
     if let Some(entry) = creep_generation_entry(model, facts) {
         emit(entry);
@@ -1359,6 +1378,7 @@ fn label_text(label: CardLabel, model: &HudModel) -> &str {
         CardLabel::LoadAll => "Load",
         CardLabel::CancelBuild => "Cancel build",
         CardLabel::CancelMorph => "Cancel morph",
+        CardLabel::CancelChannel => "Cancel",
         CardLabel::Mode { mode, direction } => {
             model
                 .catalog
@@ -3083,6 +3103,50 @@ mod tests {
 
     fn fund(world: &mut SimWorld, minerals: u32) -> TestResult {
         world.player_resources[ME.slot().ok_or("slot")?].minerals = minerals;
+        Ok(())
+    }
+
+    /// Plan `2026-12-08-control-spells` D-10: a unit channelling a cancelable ability shows a
+    /// Cancel entry that sends `CancelChannel`, its target does not, and once the order ends the
+    /// channel the entry is gone. The caster is found by its catalog channel, not by name.
+    #[test]
+    fn a_channelling_unit_offers_cancel_until_its_channel_ends() -> TestResult {
+        let mut world = flat_world()?;
+        let target = worker(&mut world)?;
+        let caster = unit_where(&mut world, |a| {
+            a.abilities.iter().any(|ability| {
+                ability.channel.is_some_and(|channel| channel.cancelable)
+                    && ability
+                        .target_filter
+                        .as_ref()
+                        .is_some_and(|filter| filter.alliance != sim_types::FilterAlliance::Enemy)
+            })
+        })?;
+        let index = world
+            .catalog
+            .get(world.entities[&caster].unit_type_id)?
+            .abilities
+            .iter()
+            .position(|ability| ability.channel.is_some_and(|channel| channel.cancelable))
+            .ok_or("a channelled ability")?;
+        world.entities.get_mut(&caster).ok_or("caster")?.energy = SimScalar::from_i32(200);
+        assert!(
+            world.execute_ability(caster, u8::try_from(index)?, None, Some(target)),
+            "the channel starts"
+        );
+        assert!(world.entities[&caster].channel.is_some());
+        let card = card_for(&world, &[caster]);
+        let cancel = slot_with(&card, CardLabel::CancelChannel).ok_or("cancel")?;
+        assert_eq!(cancel.action, CardAction::Order(UnitOrder::CancelChannel));
+        assert_eq!(cancel.lock, None);
+        assert!(!labels(&card_for(&world, &[target])).contains(&CardLabel::CancelChannel));
+        assert!(
+            labels(&card_for(&world, &[caster, target])).contains(&CardLabel::CancelChannel),
+            "the union of the selection"
+        );
+        order(&mut world, vec![(vec![caster], UnitOrder::CancelChannel)]);
+        assert!(world.entities[&caster].channel.is_none(), "cancelled");
+        assert!(!labels(&card_for(&world, &[caster])).contains(&CardLabel::CancelChannel));
         Ok(())
     }
 
