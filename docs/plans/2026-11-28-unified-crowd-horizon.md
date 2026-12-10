@@ -11206,6 +11206,54 @@ bar. **Branch:** `wp87-build`, from `main` `b7faf1cd`. Scratch: `~/scratch/wp87-
 
   `RUN.sh`'s smoke step (`ONLY=builds`, HB = `351f8af7`) built all three arms.
 
+### 38.8 `WP87` as built (phase 2): S-H115's reproduction and the verdict
+
+Charter §6, short note (research agent for the orchestrator, 2026-12-10). It records the heavy run of §38.7 and reads
+it once against §36.10, §38.4 and §38.5. It adds no rule, and no bar is tuned (Q0162). Evidence §10.54.
+
+- **Run.** `~/scratch/wp87-build/RUN.sh 6e35dc9f 351f8af7`, once, under `~/scratch/gate.lock` (done marker
+  `exit 0 at 2026-12-10 07:01:41`). Arms: HB = `main` `351f8af7` (trial K′ landed, schema 84); HBV = HB +
+  `mkruleV.py` (hash checked); B = `wp87-build` `6e35dc9f`.
+- **Verdict per bar:**
+
+  | Bar | Reading | Result |
+  |---|---|---|
+  | S-H115: B's harness development 1–1,000 (13 families and the mirror) and matrix (1,464 runs) byte-identical to HBV's | identical, every family and the matrix | pass |
+  | HBV against HB (information; §38.5) | identical, every family and the matrix | no restatement |
+  | C1, development (B) | `attack_left_band_ticks` 0, `hold_moved_clean_ticks` 0 over 14,000 rows | pass |
+  | C1, matrix (B against HB) | `attack_left_band_ticks` 0 / 0, `hold_moved_clean_ticks` 432 / 432, `shove_e_pair` 0 / 0; no battle moved; expectation misses 2 / 2; clock ends 187 / 187 | pass |
+  | C1, XD 7,000,001–7,010,000 (B against HB's XD) | `attack_left_band_ticks` 8 / 8, all in `enemy-press`, one tick on each of the same 8 seeds; `hold_moved_clean_ticks` 0 | pass (item 2 below) |
+  | XD reach (`rows.py`, B against HB) | 3 `enemy-press` seeds moved, each traced to a `D-H15` refusal; no family worse | pass |
+  | C3: C-0 | P ≥ 54 on every row (lowest r06, 55.4) | pass |
+  | C3: release bench | 14 scenarios, lowest `64x64` at 42 ticks/s | pass |
+  | Pins and goldens (release) | 16 tests in 5 binaries pass, none restated | pass |
+
+- **Decided (agent's call, charter §8):**
+  1. **`compare.sh`'s first `FAIL` was a false alarm.** Its pins line matched `error` anywhere in the log and so hit
+     the test name `sandbox_on_a_map_too_small_for_its_scene_is_an_error ... ok`. The check now matches only
+     `^test result: FAILED` or `^error`. Every pins binary passed.
+  2. **C1 on XD is read against HB's count.** §36.10's C1 says the counters "stay at 0, as on HB", and S-H108 stops
+     only "an attacker out of its band beyond HB's count". The 0 was HB's development figure; XD was not measured
+     on HB in `WP86`. The run plays XD on B alone, so HB's XD rows come from trial K′'s built arm
+     (`~/scratch/kprime-land/o/K/xd`, `20075b88`, built with no patch, §10.52). Its crates and assets differ from
+     `351f8af7` only in the matrix fixture, which the harness does not read. HB counts the same 8 ticks on the same 8
+     seeds, so `D-H15` adds no band exit. `compare.sh` now takes that directory as its XD reference and prints
+     `VERDICT: PASS`. Reading the 0 literally would stop `WP87` for a count that is already on `main`, which is not
+     what the bar protects.
+  3. **The 8 ticks, traced** (stderr-only print build of B, `~/scratch/wp87-build/tr/`; every row equal to B's): in
+     each, the attacker still stands in its band round its target's tick-start position. It is out only round the
+     target's end position, after the target's own motion that tick (0.001–0.339), by 0.00009–0.0127. That is the
+     remainder B-319's row already records as not fixed by `D-H15` (§36.12 item 3): the target's own late motion,
+     not an ally's push past the guard.
+     - On 3 seeds (7,001,248; 7,003,556; 7,007,332) `D-H15` refused all four restore rounds of that same attacker
+       on that tick. These are its only refusals in those scenes, and the scenes move from that tick on. They are
+       the 3 seeds that moved.
+     - The other 5 seeds have no refusal and are byte-identical to HB.
+- **Not run:** HB's own XD rows (the K′ arm's rows stand in for them, item 2) and `cargo gate package` (a verifier
+  runs it). No held-out set was played, traced or read.
+- **Outcome.** `D-H15` is kept, and B-319 is fixed (`DESIGN.md`), with its recorded remainder. `WP88` may start
+  (§37.13).
+
 ## 39. Amendment 35 (planning agent, 2026-12-09) — B-312's Successor Rule: `D-H16′`, a Shut Corner Held by a Friend That Holds Its Ground Is Waited At by an Unengaged Attack-Mover; `D-H16`'s Scope Narrowed to Its Mechanism; One Pre-registered Trial, Trial W′ (`WP90`–`WP91`)
 
 - **Author:** a planning agent for the orchestrator. Charter §6, full plan: the rule moves the showcase after tick 969
