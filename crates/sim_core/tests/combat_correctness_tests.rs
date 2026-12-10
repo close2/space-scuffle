@@ -664,6 +664,7 @@ fn author_stances(arena: &mut Arena, cast_ticks: u16) -> EntityId {
         stops_without_deceleration: false,
         casts_while_moving: false,
         transient: false,
+        channel: None,
     };
     arch.modes = vec![stance("armed", Some(weapon)), stance("plain", None)];
     arch.abilities = vec![switch("armed"), switch("plain")];

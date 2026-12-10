@@ -471,6 +471,8 @@ pub(crate) fn status(entity: &Entity, barrier_hit: bool) -> StatusFlags {
         stunned: false,
         range_reduced: false,
         revealed: false,
+        lifted: false,
+        controlled: false,
     }
 }
 

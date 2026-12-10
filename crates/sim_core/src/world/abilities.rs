@@ -63,6 +63,9 @@ struct PreparedCast {
     /// The site an entering switch of a mode with a landing lands on (D-6), kept as the
     /// channel's pending point; `None` for every other cast.
     landing: Option<SimVec2>,
+    /// The spell channel the ability holds (`AbilitySpec::channel`; plan
+    /// `2026-12-08-control-spells` D-0).
+    channel: Option<sim_types::ChannelSpec>,
 }
 
 /// What an ability effect's own admission prepared for the commit.
@@ -612,6 +615,7 @@ impl SimWorld {
             self_target: ability.is_self_effect(),
             switch,
             landing,
+            channel: ability.channel,
         }))
     }
 
@@ -838,8 +842,15 @@ impl SimWorld {
             self_target: _,
             switch,
             landing,
+            channel,
         } = cast;
         let owner = entity.owner;
+        entity.channel = crate::world::channels::SpellChannel::of_cast(
+            channel,
+            ability_index,
+            target_entity,
+            self.current_tick,
+        );
         entity.cast_lock_ticks = backswing_ticks;
         if let Some(prepared) = overclock {
             entity.commit_overclock(prepared);
@@ -906,23 +917,39 @@ impl SimWorld {
             (target_pos, target_entity),
         );
         if let Some((structure, site)) = site {
-            // The foundation raises itself from the next production phase on (plan
-            // `2026-12-02-creep` D-10).
-            self.place_foundation(structure, owner, site)
-                .map_err(|rejection| match rejection {
-                    crate::production::construction::BuildRejection::Invariant(source) => {
-                        MovementInvariant::Production {
-                            entity: entity_id,
-                            source,
-                        }
-                    }
-                    _ => MovementInvariant::InvalidState {
-                        entity: entity_id,
-                        reason: "an admitted structure site refused its foundation",
-                    },
-                })?;
+            self.lay_cast_foundation(entity_id, owner, structure, site)?;
         }
         Ok(true)
+    }
+
+    /// Lays the foundation of `structure` for `owner` on the admitted `site` of a cast by
+    /// `caster`; it raises itself from the next production phase on (plan `2026-12-02-creep`
+    /// D-10).
+    ///
+    /// # Errors
+    /// The production invariant the foundation broke, or an invalid state when the admitted site
+    /// refused it.
+    fn lay_cast_foundation(
+        &mut self,
+        caster: EntityId,
+        owner: sim_types::PlayerId,
+        structure: UnitTypeId,
+        site: Footprint,
+    ) -> Result<(), MovementInvariant> {
+        self.place_foundation(structure, owner, site)
+            .map(|_| ())
+            .map_err(|rejection| match rejection {
+                crate::production::construction::BuildRejection::Invariant(source) => {
+                    MovementInvariant::Production {
+                        entity: caster,
+                        source,
+                    }
+                }
+                _ => MovementInvariant::InvalidState {
+                    entity: caster,
+                    reason: "an admitted structure site refused its foundation",
+                },
+            })
     }
 
     /// Starts the effect walks a committed cast of `effect` runs, once its caster is no longer

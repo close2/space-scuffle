@@ -220,7 +220,7 @@ impl SimWorld {
         if let Some(rejection) = point_rejection(mode, direction, target) {
             return Err(rejection);
         }
-        if queued && !entity.order_queue.is_empty() {
+        if queued && entity.queues_behind() {
             return Ok(true);
         }
         if let Some(rejection) = switch_rejection(entity, arch, ability_index, direction, target) {
@@ -312,7 +312,7 @@ impl SimWorld {
         let Some(entity) = self.entities.get_mut(&id) else {
             return;
         };
-        if cmd.queue && !entity.order_queue.is_empty() {
+        if cmd.queue && entity.queues_behind() {
             self.issue_switch_order(id, order, true);
             return;
         }
@@ -320,7 +320,7 @@ impl SimWorld {
             .catalog
             .get(entity.unit_type_id)
             .is_ok_and(|arch| approaches_point(arch, ability_index, direction));
-        if entity.channeling_remaining_ticks > 0 || approaches {
+        if entity.channeling_remaining_ticks > 0 || entity.channel.is_some() || approaches {
             // The switch runs when the channel ends, or once the unit stands in reach of its
             // point, as a queued switch reaching the front does (plan D-3).
             entity.replace_orders_after_mode_switch();

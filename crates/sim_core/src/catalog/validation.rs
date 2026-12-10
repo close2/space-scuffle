@@ -2461,6 +2461,7 @@ mod tests {
                 stops_without_deceleration: false,
                 casts_while_moving: false,
                 transient: false,
+                channel: None,
             };
             for capability_list in [false, true] {
                 let mut file: CatalogFile = ron::from_str(units)?;
@@ -3319,6 +3320,7 @@ mod tests {
                 absorb_limit,
                 duration_ticks,
                 cooldown_ticks,
+                disabled_by_statuses: Vec::new(),
             });
             let result = unit.validate();
             match rejected {
@@ -6366,6 +6368,7 @@ mod cast_stopping_flag_tests {
             stops_without_deceleration: false,
             casts_while_moving: false,
             transient: false,
+            channel: None,
         });
         Ok(unit)
     }

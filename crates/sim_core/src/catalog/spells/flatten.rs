@@ -8,15 +8,15 @@
 
 use super::{
     min_missile_speed, CatalogError, EffectNode, FlatNode, ResolvedFilter, ResolvedStatus,
-    SpellCatalog, MAX_EFFECT_NODES, MAX_FLIGHT_TICKS, MAX_MISSILE_SPEED, MAX_PERSISTENT_COUNT,
-    MAX_SEARCH_COUNT, MAX_SEARCH_RADIUS, MAX_SET_CHILDREN,
+    SpellCatalog, StatusList, MAX_EFFECT_NODES, MAX_FLIGHT_TICKS, MAX_MISSILE_SPEED,
+    MAX_PERSISTENT_COUNT, MAX_SEARCH_COUNT, MAX_SEARCH_RADIUS, MAX_SET_CHILDREN,
 };
 use sim_types::{
     AttackVisibility, AttributeBonuses, DamageDef, EffectDef, EffectId, EffectNodeDef,
     ModifyVitalsDef, PersistentDef, SearchDef, SetDef, SimScalar, StatusId, StatusSpec,
-    TargetFilter, TargetPlane, VitalChange,
+    TargetFilter, TargetPlane, VitalChange, MAX_FILTER_STATUSES,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Builds the arena from parsed definitions, checking keys, duplicates and value bounds.
 pub(super) fn flatten(
@@ -33,6 +33,11 @@ pub(super) fn flatten(
     }
     let mut builder = Builder {
         status_by_name,
+        innate_only: statuses
+            .iter()
+            .filter(|spec| spec.innate_only)
+            .map(|spec| spec.name.clone())
+            .collect(),
         nodes: Vec::new(),
         children: Vec::new(),
         labels: Vec::new(),
@@ -81,6 +86,7 @@ pub(super) fn flatten(
 const PLACEHOLDER: FlatNode = FlatNode {
     kind: EffectNode::CancelOrders {
         force_unburrow: false,
+        stop_channel: false,
     },
     require: None,
 };
@@ -152,8 +158,36 @@ fn resolve_status(
     if spec.move_speed_factor < SimScalar::ZERO {
         return Err(invalid("move_speed_factor must not be negative"));
     }
+    // Plan `2026-12-08-control-spells` D-8: a strike is scaled, never turned into healing.
+    if spec.air_weapon_damage_factor < SimScalar::ZERO {
+        return Err(invalid("air_weapon_damage_factor must not be negative"));
+    }
     if spec.range_floor < SimScalar::ZERO {
         return Err(invalid("range_floor must not be negative"));
+    }
+    // Plan `2026-12-08-control-spells` D-6: a lift is drawn over positive times to a positive
+    // height.
+    if spec.lift.is_some_and(|lift| {
+        lift.height <= SimScalar::ZERO
+            || lift.rise_ticks <= SimScalar::ZERO
+            || lift.fall_ticks <= SimScalar::ZERO
+    }) {
+        return Err(invalid(
+            "a lift needs a positive height, rise_ticks and fall_ticks",
+        ));
+    }
+    // Plan `2026-12-08-control-spells` D-7: a control transfer lasts only while its channel
+    // does, so its return is never left to a duration alone.
+    if spec.transfers_control && !spec.channelled {
+        return Err(invalid(
+            "a status that transfers control must be channelled",
+        ));
+    }
+    // D-9: an innate status only marks its bearer for filters; it changes nothing itself.
+    if spec.innate_only && !is_mark_only(&spec) {
+        return Err(invalid(
+            "an innate_only status has no modifier, effect, pulse, lift or presentation",
+        ));
     }
     match (spec.period_ticks, &spec.periodic_effect) {
         (Some(period), Some(_)) if period < SimScalar::ONE => {
@@ -192,8 +226,20 @@ fn resolve_status(
     })
 }
 
+/// Whether `spec` changes nothing about its bearer: every field as an omitted field reads,
+/// apart from its name, its duration and `innate_only` (plan `2026-12-08-control-spells` D-9).
+fn is_mark_only(spec: &StatusSpec) -> bool {
+    *spec
+        == StatusSpec {
+            innate_only: true,
+            ..StatusSpec::neutral(spec.name.clone(), spec.duration_ticks)
+        }
+}
+
 struct Builder {
     status_by_name: BTreeMap<String, StatusId>,
+    /// The names of the `innate_only` statuses (plan `2026-12-08-control-spells` D-9).
+    innate_only: BTreeSet<String>,
     nodes: Vec<Option<FlatNode>>,
     children: Vec<EffectId>,
     labels: Vec<String>,
@@ -254,19 +300,49 @@ impl Builder {
             })
     }
 
+    /// `names` resolved to a [`StatusList`], refusing an unknown name or more than
+    /// [`MAX_FILTER_STATUSES`] (plan `2026-12-08-control-spells` D-2).
+    fn statuses(&self, names: &[String], label: &str) -> Result<StatusList, CatalogError> {
+        let mut ids = [StatusId::default(); MAX_FILTER_STATUSES];
+        if names.len() > MAX_FILTER_STATUSES {
+            return Err(CatalogError::TooManyFilterStatuses {
+                referenced_by: label.to_owned(),
+            });
+        }
+        for (slot, name) in ids.iter_mut().zip(names) {
+            *slot = self.status(name, label)?;
+        }
+        ids.get(..names.len())
+            .and_then(StatusList::of)
+            .ok_or_else(|| CatalogError::TooManyFilterStatuses {
+                referenced_by: label.to_owned(),
+            })
+    }
+
+    /// The id of `name` for an `ApplyStatus` or `RemoveStatus` node: never an `innate_only`
+    /// status, which no effect applies or removes (plan `2026-12-08-control-spells` D-9).
+    fn applied_status(&self, name: &str, label: &str) -> Result<StatusId, CatalogError> {
+        if self.innate_only.contains(name) {
+            return Err(CatalogError::InvalidInnateStatus {
+                definition: label.to_owned(),
+                reason: "an innate_only status is never applied or removed by an effect",
+            });
+        }
+        self.status(name, label)
+    }
+
     fn filter(&self, filter: &TargetFilter, label: &str) -> Result<ResolvedFilter, CatalogError> {
         Ok(ResolvedFilter {
             alliance: filter.alliance,
             ground: filter.planes.contains(&TargetPlane::Ground),
             air: filter.planes.contains(&TargetPlane::Air),
             structures: filter.structures,
-            without_status: filter
-                .without_status
-                .as_deref()
-                .map(|name| self.status(name, label))
-                .transpose()?,
+            without_statuses: self.statuses(&filter.without_statuses, label)?,
             without_attributes: super::attribute_flags(&filter.without_attributes),
             spawns_larva: filter.spawns_larva,
+            without_cargo: filter.without_cargo,
+            not_warping: filter.not_warping,
+            without_air_plane: filter.without_air_plane,
             garrison: filter.garrison,
         })
     }
@@ -317,6 +393,7 @@ impl Builder {
                         view: missile.view,
                         impact,
                         visibility,
+                        channelled: missile.channelled,
                     },
                     require,
                 }
@@ -324,13 +401,15 @@ impl Builder {
             EffectNodeDef::Damage(damage) => self.damage_node(damage, label)?,
             EffectNodeDef::ApplyStatus(apply) => FlatNode {
                 kind: EffectNode::ApplyStatus {
-                    status: self.status(&apply.status, &label)?,
+                    status: self.applied_status(&apply.status, &label)?,
+                    unit: apply.unit,
                 },
                 require: self.require(apply.require.as_ref(), &label)?,
             },
             EffectNodeDef::RemoveStatus(remove) => FlatNode {
                 kind: EffectNode::RemoveStatus {
-                    status: self.status(&remove.status, &label)?,
+                    status: self.applied_status(&remove.status, &label)?,
+                    unit: remove.unit,
                 },
                 require: self.require(remove.require.as_ref(), &label)?,
             },
@@ -338,6 +417,7 @@ impl Builder {
             EffectNodeDef::CancelOrders(cancel) => FlatNode {
                 kind: EffectNode::CancelOrders {
                     force_unburrow: cancel.force_unburrow,
+                    stop_channel: cancel.stop_channel,
                 },
                 require: self.require(cancel.require.as_ref(), &label)?,
             },
@@ -472,8 +552,15 @@ impl Builder {
         if persistent.count > MAX_PERSISTENT_COUNT {
             return Err(invalid("count must be at most 1024"));
         }
-        if persistent.periodic.is_some() != (persistent.count >= 1) {
-            return Err(invalid("periodic is set exactly when count is at least 1"));
+        // A channelled persistent may pulse with no effect: its periods time the channel
+        // (5.0.14 `NeuralParasitePersistent`, whose one periodic effect destroys itself; plan
+        // `2026-12-08-control-spells` D-7). Any other count without a periodic effect does
+        // nothing, and a periodic effect without a count never runs.
+        let timer = persistent.channelled && persistent.periodic.is_none();
+        if persistent.periodic.is_some() != (persistent.count >= 1) && !timer {
+            return Err(invalid(
+                "periodic is set exactly when count is at least 1, unless channelled",
+            ));
         }
         if persistent.count >= 1 && persistent.period_ticks < SimScalar::ONE {
             return Err(invalid("period_ticks must be at least 1"));
@@ -488,6 +575,7 @@ impl Builder {
                 periodic,
                 period_ticks: persistent.period_ticks,
                 count: persistent.count,
+                channelled: persistent.channelled,
             },
             require,
         })

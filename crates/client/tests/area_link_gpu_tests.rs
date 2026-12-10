@@ -717,9 +717,16 @@ fn published_tick(session: &BattleSession) -> u32 {
     session.published().map_or(0, |published| published.tick)
 }
 
-/// Gives a presentable ground unit type copies of every ability that a shipped unit's
-/// presentation block names a look for, with those looks, and a deep energy pool; returns it
-/// and `(look, index, target kind)` per copied ability.
+/// The area and tether looks this test stages and measures (plan
+/// `2026-11-09-effect-visualization` WP10 and its review rounds). The channel and cloud looks of
+/// plan `2026-12-08-control-spells` (Graviton Beam, Neural Parasite, Microbial Shroud) are
+/// staged by `control_spells_gpu_tests.rs`: a channel holds its caster, so queued casts behind
+/// it would wait, and this test's tongue measures are Abduct's.
+const STAGED_LOOKS: [&str; 3] = ["psionic_storm", "blinding_cloud", "abduct_tether"];
+
+/// Gives a presentable ground unit type copies of every ability whose look a shipped unit's
+/// presentation block names among [`STAGED_LOOKS`], with those looks, and a deep energy pool;
+/// returns it and `(look, index, target kind)` per copied ability.
 fn caster_type(world: &mut SimWorld) -> (UnitTypeId, Vec<(String, u8, AbilityTargetKind)>) {
     // Only area and tether looks: a missile's look (plan WP11, F1) is staged elsewhere.
     let root = client::ResolvedAssetsRoot::resolve().expect("the assets root resolves");
@@ -745,7 +752,7 @@ fn caster_type(world: &mut SimWorld) -> (UnitTypeId, Vec<(String, u8, AbilityTar
     let mut copied: Vec<(sim_types::AbilitySpec, String)> = Vec::new();
     for arch in world.catalog.archetypes() {
         for (name, look) in &arch.effects.abilities {
-            if !area_or_link(look) {
+            if !area_or_link(look) || !STAGED_LOOKS.contains(&look.as_str()) {
                 continue;
             }
             if let Some(spec) = arch.abilities.iter().find(|spec| spec.name == *name) {
@@ -2786,7 +2793,7 @@ fn applied_statuses(
             } => stack.extend(initial.into_iter().chain(periodic)),
             EffectNode::LaunchMissile { impact, .. } => stack.push(impact),
             EffectNode::Displace { on_land, .. } => stack.extend(on_land),
-            EffectNode::ApplyStatus { status } => statuses.push(status),
+            EffectNode::ApplyStatus { status, .. } => statuses.push(status),
             _ => {}
         }
     }
