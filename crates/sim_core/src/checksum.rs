@@ -259,12 +259,21 @@ use std::collections::BTreeMap;
 /// after `pending_ability`; and the `UnitOrder` tag 31, `SwitchMode`, with its ability index, its
 /// direction (0 `Enter`, 1 `Leave`) and its optional point (plan
 /// `2026-12-08-liberator-defender-viking-landing` §6).
+/// Schema 84 adds whether each unit's pursuit stood in its weapon's band of its target last tick,
+/// `MovementMemory::chase_in_reach` (a `bool`), after `strafe_exit` (plan
+/// `2026-11-28-unified-crowd-horizon` Amendment 28, `D-H11′`, re-landed under Q0200 (a)), after
+/// the transport (81), Baneling switch (82) and Liberator/Viking (83) schemas.
+/// Schema 85 adds each entity's spell channel, `Entity::channel` (an option tag, then its
+/// ability index, its target, its start tick and its pending end as an option tag then the
+/// reason's tag), after `mode_zone`, and the owner a controlled unit returns to,
+/// `Entity::controlled_from` (an option tag, then the player), after it; and the `UnitOrder` tag
+/// 32, `CancelChannel`, with no payload; and each projectile's attacker plane,
+/// `ActiveProjectile::attacker_plane` (a `MoverType` tag), after `chain` (plan
+/// `2026-12-08-control-spells` §6, D-8).
 /// Schema 86 adds each weapon's uneven strike gaps, `WeaponSpec::uneven_strike_intervals` (an
 /// option tag, then the count of gaps and each gap, a `u16`), after `strike_interval_ticks`,
 /// wherever a weapon is hashed (projectiles and pending shots; plan
-/// `2026-12-09-permanent-cloak-and-thor-modes` §6, D-3). 84 is trial K′'s and 85 the
-/// control-spells plan's, neither on `main` when this was written; the goldens and pins are
-/// re-recorded once both are.
+/// `2026-12-09-permanent-cloak-and-thor-modes` §6, D-3).
 pub const CHECKSUM_SCHEMA_VERSION: u32 = 86;
 
 // PERFORMANCE RATIONALE:

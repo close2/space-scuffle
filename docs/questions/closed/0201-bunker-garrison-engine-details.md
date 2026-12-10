@@ -39,3 +39,7 @@ the Bunker on a unit at range 9; a mixed Zergling group meeting a loaded Bunker 
 - **U-13:** Default — an out-of-reach Attack order on the Bunker drops at the next step and passengers re-acquire.
 - **U-14:** Option (b) — a **loaded** Bunker counts as a threat in enemy target priority (an empty Bunker does not).
 
+
+## Resolution (orchestrator, 2026-12-09)
+
+Acted on: plan `2026-12-09-bunker-garrison` Amendment 1 measures a garrisoned passenger's reach from the Bunker's edge (U-10 (b)) and ranks a loaded Bunker as a threat (U-14 (b)); U-11, U-12 and U-13 keep the plan's defaults.

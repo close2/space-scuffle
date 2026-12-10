@@ -83,6 +83,7 @@ fn test_overclock_stim_hp_cost_and_stat_multipliers() {
         stops_without_deceleration: false,
         casts_while_moving: false,
         transient: false,
+        channel: None,
     };
 
     world.catalog.get_mut(pulse_bot_id).unwrap().abilities = vec![ability];
@@ -189,6 +190,7 @@ fn stim_is_refused_unless_life_exceeds_its_cost() {
         stops_without_deceleration: false,
         casts_while_moving: false,
         transient: false,
+        channel: None,
     }];
 
     for (life, admitted) in [(9, false), (10, false), (11, true)] {
@@ -356,6 +358,7 @@ fn test_siege_mode_toggle_immobility_and_long_range_splash() {
         stops_without_deceleration: false,
         casts_while_moving: false,
         transient: false,
+        channel: None,
     };
 
     world.catalog.get_mut(crawler_id).unwrap().abilities = vec![ability];
@@ -509,6 +512,7 @@ fn test_blink_teleport_across_cliff_chasm() {
         stops_without_deceleration: false,
         casts_while_moving: false,
         transient: false,
+        channel: None,
     };
 
     world.catalog.get_mut(crawler_id).unwrap().abilities = vec![ability];
@@ -623,6 +627,7 @@ fn test_psionic_storm_area_damage_and_non_stacking() {
         stops_without_deceleration: false,
         casts_while_moving: false,
         transient: false,
+        channel: None,
     };
 
     world.catalog.get_mut(caster_type_id).unwrap().abilities = vec![storm_ability];
@@ -724,6 +729,7 @@ fn test_cloak_invisibility_and_detector_reveal() {
         stops_without_deceleration: false,
         casts_while_moving: false,
         transient: false,
+        channel: None,
     };
 
     world.catalog.get_mut(pulse_bot_id).unwrap().abilities = vec![cloak_ability];
@@ -1221,6 +1227,7 @@ fn a_transient_ability_leaves_the_orders() {
         stops_without_deceleration: false,
         casts_while_moving: false,
         transient: false,
+        channel: None,
     }];
     command(
         &mut world,

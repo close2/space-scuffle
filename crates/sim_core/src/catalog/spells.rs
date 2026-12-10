@@ -31,8 +31,8 @@ use crate::error::{SimCoreError, SimResult};
 use serde::Deserialize;
 use sim_types::{
     AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AttackVisibility, AttributeBonuses,
-    AttributeFlags, DamageResponses, EffectAnchor, EffectDef, EffectId, FilterAlliance,
-    MissileView, SimScalar, StatusId, StatusSpec, StructureRule, VitalChange,
+    AttributeFlags, DamageResponses, EffectAnchor, EffectDef, EffectId, EffectUnit, FilterAlliance,
+    MissileView, SimScalar, StatusId, StatusSpec, StructureRule, VitalChange, MAX_FILTER_STATUSES,
 };
 use std::collections::BTreeMap;
 use thiserror::Error;
@@ -330,6 +330,40 @@ pub enum CatalogError {
         /// The ability, as `archetype/ability`.
         ability: String,
     },
+    /// An ability's spell channel, or an ability without one, breaks a rule of plan
+    /// `2026-12-08-control-spells` D-0 and D-2.
+    #[error("ability '{ability}': {reason}")]
+    InvalidChannel {
+        /// The ability, as `archetype/ability`.
+        ability: String,
+        /// The violated rule.
+        reason: &'static str,
+    },
+    /// An ability's tree uses statuses against a rule of plan `2026-12-08-control-spells` D-5 or
+    /// D-6: two plane-setting statuses, or an attack suppression on a caster with two weapons.
+    #[error("ability '{ability}': {reason}")]
+    InvalidStatusUse {
+        /// The ability, as `archetype/ability`.
+        ability: String,
+        /// The violated rule.
+        reason: &'static str,
+    },
+    /// A target filter names more statuses in `without_statuses` than
+    /// [`MAX_FILTER_STATUSES`] (plan `2026-12-08-control-spells` D-2).
+    #[error("'{referenced_by}': a filter names more than {MAX_FILTER_STATUSES} statuses")]
+    TooManyFilterStatuses {
+        /// The ability, mode or effect node whose filter it is.
+        referenced_by: String,
+    },
+    /// An archetype's innate status is not an `innate_only` status, or an effect applies or
+    /// removes an `innate_only` status (plan `2026-12-08-control-spells` D-9).
+    #[error("'{definition}': {reason}")]
+    InvalidInnateStatus {
+        /// The archetype's slug, or the effect node.
+        definition: String,
+        /// The violated rule.
+        reason: &'static str,
+    },
     /// An archetype's autocast list breaks a rule (plan `2026-12-07-autocast-toggle` D-1).
     #[error("'{definition}' autocasts[{entry}]: {refusal}")]
     InvalidAutocast {
@@ -370,8 +404,53 @@ pub enum CatalogError {
     },
 }
 
-/// A [`sim_types::TargetFilter`] with its status key resolved and its planes as flags.
+// PERFORMANCE RATIONALE:
+// Why: A resolved filter sits in every flattened effect node, which is `Copy` and read by value
+// in the walk's hot loop, and a cast or a zone resolves its filter each time it is tested.
+// What: The statuses a filter refuses are held inline, at most `MAX_FILTER_STATUSES` of them,
+// with their count, instead of in a `Vec`.
+// Trade-off: A fixed bound on one filter's status list, checked with a typed error at load,
+// against no allocation per resolution and a `Copy` node arena.
+/// The statuses one [`ResolvedFilter`] refuses: up to [`MAX_FILTER_STATUSES`] ids, inline.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct StatusList {
+    ids: [StatusId; MAX_FILTER_STATUSES],
+    len: u8,
+}
+
+impl StatusList {
+    /// The list of `ids`, or `None` when there are more than [`MAX_FILTER_STATUSES`].
+    #[must_use]
+    pub fn of(ids: &[StatusId]) -> Option<Self> {
+        let mut list = Self::default();
+        for &id in ids {
+            *list.ids.get_mut(usize::from(list.len))? = id;
+            list.len += 1;
+        }
+        Some(list)
+    }
+
+    /// The ids, in authored order.
+    #[must_use]
+    pub fn as_slice(&self) -> &[StatusId] {
+        &self.ids[..usize::from(self.len)]
+    }
+
+    /// Whether the list names no status.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+}
+
+/// A [`sim_types::TargetFilter`] with its status keys resolved and its planes as flags.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent validator flags of the 5.0.14 filter (planes, larva spawner, \
+              `HasNoCargo`, `NotWarpingIn`, excluded `Air`), each tested by one clause of \
+              `passes_filter`"
+)]
 pub struct ResolvedFilter {
     /// Owners admitted, relative to the context's owner.
     pub alliance: FilterAlliance,
@@ -381,12 +460,19 @@ pub struct ResolvedFilter {
     pub air: bool,
     /// The structure rule.
     pub structures: StructureRule,
-    /// A status the unit must not carry.
-    pub without_status: Option<StatusId>,
+    /// Statuses none of which the unit may carry, active or innate.
+    pub without_statuses: StatusList,
     /// Attributes none of which the unit's archetype may have.
     pub without_attributes: AttributeFlags,
     /// Whether only a completed unit whose archetype spawns larva passes.
     pub spawns_larva: bool,
+    /// Whether only a unit carrying no passengers passes (`HasNoCargo`).
+    pub without_cargo: bool,
+    /// Whether a unit warping in is refused (`NotWarpingIn`).
+    pub not_warping: bool,
+    /// Whether a unit in the air plane is refused, one in both planes included (an excluded
+    /// `Air` filter).
+    pub without_air_plane: bool,
 }
 
 /// One flattened node kind (D-1, D-18). Children are ids into the same arena.
@@ -422,6 +508,8 @@ pub enum EffectNode {
         period_ticks: SimScalar,
         /// Number of pulses.
         count: u16,
+        /// Whether it is its ability's channel (plan `2026-12-08-control-spells` D-2).
+        channelled: bool,
     },
     /// Launches a missile.
     LaunchMissile {
@@ -435,6 +523,8 @@ pub enum EffectNode {
         impact: EffectId,
         /// What the launch shows of the caster to the owner of the unit it is aimed at.
         visibility: AttackVisibility,
+        /// Whether it belongs to its ability's channel (plan `2026-12-08-control-spells` D-2).
+        channelled: bool,
     },
     /// Deals spell damage.
     Damage {
@@ -451,11 +541,15 @@ pub enum EffectNode {
     ApplyStatus {
         /// The status.
         status: StatusId,
+        /// The unit of the context it acts on (plan `2026-12-08-control-spells` D-2).
+        unit: EffectUnit,
     },
     /// Removes a status.
     RemoveStatus {
         /// The status.
         status: StatusId,
+        /// The unit of the context it acts on.
+        unit: EffectUnit,
     },
     /// Changes vitals.
     ModifyVitals {
@@ -470,6 +564,8 @@ pub enum EffectNode {
     CancelOrders {
         /// Leave a burrowed mode at once.
         force_unburrow: bool,
+        /// End the target's own spell channel too (plan `2026-12-08-control-spells` D-2).
+        stop_channel: bool,
     },
     /// Queues a larva inject on the target spawner (plan `2026-12-02-morphs-larva-warpin-power`
     /// D-10).
@@ -503,6 +599,10 @@ pub struct FlatNode {
 
 /// Facts about a node computed once at load (D-18, D-19).
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts of one node, each read by a different load rule or presentation"
+)]
 pub struct EffectFacts {
     /// Whether the node acts on a unit (a point target is a load error).
     pub needs_unit: bool,
@@ -519,6 +619,21 @@ pub struct EffectFacts {
     /// Whether the node's synchronous walk reaches a tethered displacement (a unit-anchored
     /// persistent presents a link while it waits, D-19).
     pub reaches_tether: bool,
+    /// Channelled persistents reachable through any edge, status effects included, counted
+    /// once per path and saturating (plan `2026-12-08-control-spells` D-2): an ability with a
+    /// `channel` needs exactly one.
+    pub channelled_persistents: u8,
+    /// Whether a channelled persistent, missile or status is reachable through any edge (plan
+    /// `2026-12-08-control-spells` D-2): only an ability with a `channel` may reach one.
+    pub reaches_channelled: bool,
+    /// Applications of a status that sets a plane reachable through any edge, status effects
+    /// included, counted once per path and saturating (plan `2026-12-08-control-spells` D-5):
+    /// an ability's tree may hold at most one.
+    pub plane_statuses: u8,
+    /// Whether the tree applies a `suppress_attack` status to its caster (plan
+    /// `2026-12-08-control-spells` D-6, 5.0.14's `DisablePhoenixWeapons`): only an archetype
+    /// with one weapon slot may cast such an ability.
+    pub suppresses_caster_attack: bool,
 }
 
 /// A status with its effect keys resolved.
@@ -657,22 +772,29 @@ impl SpellCatalog {
         self.statuses.get(usize::from(id.0))
     }
 
-    /// `filter` with its status key resolved against this catalog, or `None` when it names a
-    /// status the catalog lacks (catalog validation refuses such an ability at load).
+    /// `filter` with its status keys resolved against this catalog, or `None` when it names a
+    /// status the catalog lacks or more than [`MAX_FILTER_STATUSES`] (catalog validation
+    /// refuses such an ability or mode at load).
     #[must_use]
     pub fn resolve_filter(&self, filter: &sim_types::TargetFilter) -> Option<ResolvedFilter> {
-        let without_status = match filter.without_status.as_deref() {
-            Some(name) => Some(self.status_id(name)?),
-            None => None,
-        };
+        let mut ids = [StatusId::default(); MAX_FILTER_STATUSES];
+        for (slot, name) in ids.iter_mut().zip(&filter.without_statuses) {
+            *slot = self.status_id(name)?;
+        }
+        let without_statuses = ids
+            .get(..filter.without_statuses.len())
+            .and_then(StatusList::of)?;
         Some(ResolvedFilter {
             alliance: filter.alliance,
             ground: filter.planes.contains(&sim_types::TargetPlane::Ground),
             air: filter.planes.contains(&sim_types::TargetPlane::Air),
             structures: filter.structures,
-            without_status,
+            without_statuses,
             without_attributes: attribute_flags(&filter.without_attributes),
             spawns_larva: filter.spawns_larva,
+            without_cargo: filter.without_cargo,
+            not_warping: filter.not_warping,
+            without_air_plane: filter.without_air_plane,
         })
     }
 
@@ -721,17 +843,8 @@ pub(super) fn check_ability(
     ability: &AbilitySpec,
 ) -> Result<(), CatalogError> {
     let label = || format!("{archetype}/{}", ability.name);
-    if let Some(name) = ability
-        .target_filter
-        .as_ref()
-        .and_then(|filter| filter.without_status.as_ref())
-    {
-        if spells.status_id(name).is_none() {
-            return Err(CatalogError::UnknownStatus {
-                name: name.clone(),
-                referenced_by: label(),
-            });
-        }
+    if let Some(filter) = &ability.target_filter {
+        check_filter_statuses(spells, filter, &label())?;
     }
     // A teleport's `TeleportEffect` runs on its caster where it lands (plan
     // `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-3).
@@ -746,10 +859,11 @@ pub(super) fn check_ability(
                 name: key.clone(),
                 referenced_by: label(),
             })?;
-        return spells.check_ability_root(root, true, false, &label());
+        spells.check_ability_root(root, true, false, &label())?;
+        return check_channel(spells, ability, Some(root), &label());
     }
     let AbilityEffectSpec::Effect(key) = &ability.effect else {
-        return Ok(());
+        return check_channel(spells, ability, None, &label());
     };
     // An instant ability's tree runs on its caster, a unit (plan
     // `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-5).
@@ -766,7 +880,155 @@ pub(super) fn check_ability(
             name: key.clone(),
             referenced_by: label(),
         })?;
-    spells.check_ability_root(root, unit_target, ability.origin.is_some(), &label())
+    spells.check_ability_root(root, unit_target, ability.origin.is_some(), &label())?;
+    check_channel(spells, ability, Some(root), &label())
+}
+
+/// Checks that every status `filter` refuses exists and that it names at most
+/// [`MAX_FILTER_STATUSES`] (plan `2026-12-08-control-spells` D-2). `label` names the filter's
+/// owner in errors.
+///
+/// # Errors
+/// [`CatalogError::UnknownStatus`] or [`CatalogError::TooManyFilterStatuses`].
+pub(crate) fn check_filter_statuses(
+    spells: &SpellCatalog,
+    filter: &sim_types::TargetFilter,
+    label: &str,
+) -> Result<(), CatalogError> {
+    if let Some(name) = filter
+        .without_statuses
+        .iter()
+        .find(|name| spells.status_id(name).is_none())
+    {
+        return Err(CatalogError::UnknownStatus {
+            name: name.clone(),
+            referenced_by: label.to_owned(),
+        });
+    }
+    if filter.without_statuses.len() > MAX_FILTER_STATUSES {
+        return Err(CatalogError::TooManyFilterStatuses {
+            referenced_by: label.to_owned(),
+        });
+    }
+    Ok(())
+}
+
+/// Checks `ability`'s spell channel against the tree `root` it runs (plan
+/// `2026-12-08-control-spells` D-0, D-2): a channel only on a `TargetEntity` effect-tree ability
+/// whose tree holds exactly one channelled persistent, with a non-negative `range_slop`; an
+/// ability without a channel reaches no channelled persistent, missile or status.
+fn check_channel(
+    spells: &SpellCatalog,
+    ability: &AbilitySpec,
+    root: Option<EffectId>,
+    label: &str,
+) -> Result<(), CatalogError> {
+    let invalid = |reason| CatalogError::InvalidChannel {
+        ability: label.to_owned(),
+        reason,
+    };
+    let facts = root.and_then(|root| spells.facts(root)).unwrap_or_default();
+    let Some(channel) = ability.channel else {
+        if facts.reaches_channelled {
+            return Err(invalid(
+                "reaches a channelled persistent, missile or status but holds no channel",
+            ));
+        }
+        return Ok(());
+    };
+    if !matches!(ability.effect, AbilityEffectSpec::Effect(_))
+        || ability.target_kind != AbilityTargetKind::TargetEntity
+    {
+        return Err(invalid(
+            "a channel needs a TargetEntity ability that runs an effect tree",
+        ));
+    }
+    if channel.range_slop < SimScalar::ZERO {
+        return Err(invalid("a channel's range_slop must be at least zero"));
+    }
+    if facts.channelled_persistents != 1 {
+        return Err(invalid(
+            "a channel's tree must hold exactly one channelled persistent",
+        ));
+    }
+    Ok(())
+}
+
+/// Checks what of `archetype` beyond its abilities' trees names or depends on `spells` (plan
+/// `2026-12-08-control-spells` D-5, D-6, D-9): its barrier's disabling statuses exist; its
+/// innate statuses are `innate_only` ones; no ability's
+/// tree applies two plane-setting statuses; an ability whose tree suppresses its caster's
+/// attack is cast only by an archetype with one weapon slot (5.0.14 `DisablePhoenixWeapons`
+/// names its one weapon; per-weapon disabling is not modelled).
+pub(super) fn check_archetype(
+    spells: &SpellCatalog,
+    archetype: &super::UnitArchetype,
+) -> Result<(), CatalogError> {
+    if let Some(barrier) = &archetype.capabilities.barrier {
+        if let Some(name) = barrier
+            .disabled_by_statuses
+            .iter()
+            .find(|name| spells.status_id(name).is_none())
+        {
+            return Err(CatalogError::UnknownStatus {
+                name: name.clone(),
+                referenced_by: format!("{}/barrier", archetype.slug),
+            });
+        }
+    }
+    // A zone's filter is resolved as an ability's is (plan `2026-12-08-control-spells` D-2).
+    for mode in &archetype.modes {
+        if let Some(zone) = &mode.zone {
+            check_filter_statuses(
+                spells,
+                &zone.filter,
+                &format!("{}/{}", archetype.slug, mode.mode_name),
+            )?;
+        }
+    }
+    // Plan `2026-12-08-control-spells` D-9: an innate status is an `innate_only` one.
+    let innate = |name: &String| {
+        spells
+            .status_id(name)
+            .and_then(|id| spells.status(id))
+            .is_some_and(|status| status.spec.innate_only)
+    };
+    if !archetype.capabilities.innate_statuses.iter().all(innate) {
+        return Err(CatalogError::InvalidInnateStatus {
+            definition: archetype.slug.clone(),
+            reason: "every innate status names an innate_only status",
+        });
+    }
+    let weapon_slots = [
+        archetype.ground_weapon.is_some() || archetype.weapon.is_some(),
+        archetype.air_weapon.is_some(),
+    ]
+    .into_iter()
+    .filter(|&slot| slot)
+    .count();
+    for ability in &archetype.abilities {
+        let AbilityEffectSpec::Effect(key) = &ability.effect else {
+            continue;
+        };
+        let Some(facts) = spells.effect_id(key).and_then(|root| spells.facts(root)) else {
+            continue;
+        };
+        let invalid = |reason| CatalogError::InvalidStatusUse {
+            ability: format!("{}/{}", archetype.slug, ability.name),
+            reason,
+        };
+        if facts.plane_statuses > 1 {
+            return Err(invalid(
+                "a tree may apply at most one status that sets a plane",
+            ));
+        }
+        if facts.suppresses_caster_attack && weapon_slots > 1 {
+            return Err(invalid(
+                "a caster attack suppression needs a caster with one weapon slot",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The union of `attributes`' flags.

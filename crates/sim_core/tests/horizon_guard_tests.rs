@@ -8,8 +8,9 @@
 //!    no-regression floor of Amendment 30 (§34): after B-18 (the Colossus' second sweep strike)
 //!    `Horizon` engages less than `Solver` there, a shortfall filed as B-313, so the relative bar
 //!    (`Solver`'s per-seed mean less its 95 % bootstrap half-width) is suspended until B-313 is
-//!    fixed. The test still plays `Solver` and prints both pipelines' means and `Solver`'s lower
-//!    bound, so the gap stays visible. Battle 27's zerglings keep the restated no-regression
+//!    fixed. The floor was restated to trial K′'s figures when rule `D-H11′` landed (owner's
+//!    answer Q0200 (a), §34 item 5). The test still plays `Solver` and prints both pipelines'
+//!    means and `Solver`'s lower bound, so the gap stays visible. Battle 27's zerglings keep the restated no-regression
 //!    floor (§11.13 (1)).
 //! 2. **Target switches.** Zergling switches per run stay within the restated caps of battles 26
 //!    to 29 (§11.13 (2)), and every switch of a zergling to an enemy other than the nearest living
@@ -48,16 +49,23 @@ use sim_types::{AttackOrigin, EntityId, UnitOrder};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-/// Battle 26's zergling engaged share floor under `Horizon`: the `b18-build` figure, 0.33723,
-/// to four places (plan `2026-11-28-unified-crowd-horizon` Amendment 30, §34). B-18's second
-/// sweep strike leaves `Horizon` below `Solver`'s bootstrap lower bound on this battle; that
-/// shortfall is B-313, and when it is fixed the relative bar returns.
-const BATTLE_26_ENGAGED_FLOOR: f64 = 0.3372;
+/// Battle 26's zergling engaged share floor under `Horizon`: set by Amendment 30 (§34) at the
+/// `b18-build` figure, 0.33723, to four places, and restated by the owner's answer Q0200 (a)
+/// (plan `2026-11-28-unified-crowd-horizon` §34 item 5, evidence §10.47) to trial K′'s figure,
+/// 0.33446, to four places, when rule `D-H11′` landed: a ranged chase keeps its target as
+/// 5.0.14 does, and the trace (seed 3,203,386,110, tick 20) shows a colossus keeping a zergling
+/// it chases out of reach where it used to re-sort to the nearest, not a zergling stall. B-18's
+/// second sweep strike leaves `Horizon` below `Solver`'s bootstrap lower bound on this battle;
+/// that shortfall is B-313, and when it is fixed the relative bar returns.
+const BATTLE_26_ENGAGED_FLOOR: f64 = 0.3344;
 
-/// Battle 26's zergling strikes per 1,000 live unit-ticks floor under `Horizon`: the
-/// `b18-build` figure, 28.7006, to two places (plan `2026-11-28-unified-crowd-horizon`
-/// Amendment 30, §34), restated after B-18; the gap to `Solver` is B-313.
-const BATTLE_26_STRIKES_FLOOR: f64 = 28.70;
+/// Battle 26's zergling strikes per 1,000 live unit-ticks floor under `Horizon`: set by
+/// Amendment 30 (§34) at the `b18-build` figure, 28.7006, to two places, and restated by the
+/// owner's answer Q0200 (a) (plan `2026-11-28-unified-crowd-horizon` §34 item 5, evidence
+/// §10.47) to trial K′'s figure, 28.3964, to two places, when rule `D-H11′` landed (the colossi
+/// keep out-of-reach chases as 5.0.14 does; see [`BATTLE_26_ENGAGED_FLOOR`]); the gap to
+/// `Solver` is B-313.
+const BATTLE_26_STRIKES_FLOOR: f64 = 28.39;
 
 /// Battle 27's zergling engaged share floor: H14e's development figure, 0.176811, to four
 /// places (§11.13 (1)).
@@ -101,13 +109,22 @@ const SWITCH_CAPS: [(&str, f64); 4] = [
 /// from ten seeds to four (1, 8, 12, 16, 21 and 22 leave the list, none joins it). In every
 /// battle-21 time-out the surviving marines stand idle and the Lurker stays concealed and
 /// undetected, so they have no target they can engage (§25.11).
-const KNOWN_HORIZON_TIMEOUTS: [(&str, u64); 15] = [
+/// Restated by the owner's answer Q0200 (a) (plan `2026-11-28-unified-crowd-horizon` §34 item 5,
+/// §32.9 (i), evidence §10.47) when rule `D-H11′` landed, as §32.9 (i) predicted and §31.14
+/// traced: battle 33's seeds 4, 20 and 3,203,386,110 end on the clock with both sides still
+/// fighting (survivors 2 against 1, 3 against 1 and 1 against 1; the last marine shot at ticks
+/// 493, 493 and 499 and the last zealot swing at ticks 492, 485 and 488 of 500; no stall), a
+/// zealot analogue closing on the last marines in the final ticks; and seed 7's clock end
+/// becomes decisive (the zealots win on tick 440), so it leaves the list.
+const KNOWN_HORIZON_TIMEOUTS: [(&str, u64); 17] = [
     ("21_lurker_vs_6_marines", 3),
     ("21_lurker_vs_6_marines", 6),
     ("21_lurker_vs_6_marines", 14),
     ("21_lurker_vs_6_marines", 33),
     ("33_24_marines_vs_12_zealots", 1),
-    ("33_24_marines_vs_12_zealots", 7),
+    ("33_24_marines_vs_12_zealots", 4),
+    ("33_24_marines_vs_12_zealots", 20),
+    ("33_24_marines_vs_12_zealots", 3_203_386_110),
     ("38b_marines_beat_zerglings_without_fungal", 1),
     ("38b_marines_beat_zerglings_without_fungal", 2),
     ("38b_marines_beat_zerglings_without_fungal", 6),

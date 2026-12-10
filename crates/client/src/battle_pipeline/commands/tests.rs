@@ -1455,6 +1455,7 @@ fn install_scratch_cast(
         stops_without_deceleration: false,
         casts_while_moving: false,
         transient: false,
+        channel: None,
     });
     Ok((kind, u8::try_from(archetype.abilities.len() - 1)?))
 }
@@ -1630,6 +1631,7 @@ fn an_instant_cast_is_sent_without_a_target_and_runs_on_each_caster() -> TestRes
         stops_without_deceleration: false,
         casts_while_moving: false,
         transient: false,
+        channel: None,
     });
     let index = u8::try_from(archetype.abilities.len() - 1)?;
     assert_eq!(

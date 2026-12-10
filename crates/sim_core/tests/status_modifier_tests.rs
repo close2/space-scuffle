@@ -360,6 +360,7 @@ fn a_unit_that_may_not_blink_is_refused_the_blink() {
         stops_without_deceleration: false,
         casts_while_moving: false,
         transient: false,
+        channel: None,
     });
     let index = u8::try_from(arch.abilities.len() - 1).expect("few abilities");
     let blinker = spawn(&mut w, kind, 0, SimVec2::from_i32(20, 20));

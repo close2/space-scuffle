@@ -133,7 +133,7 @@ impl SimWorld {
                     owner,
                     source: VisionSource {
                         pos: entity.position,
-                        mover_type: entity.locomotion(arch).mover_type,
+                        mover_type: entity.combat_plane(arch),
                         // A stance may see its own distance (plan `2026-12-08-zerg-burrow`
                         // D-1); sight upgrades add to it, and the change at a transition
                         // recasts the source as an upgrade's does (`sees_the_same`).
