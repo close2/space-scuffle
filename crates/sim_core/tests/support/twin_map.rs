@@ -7,7 +7,8 @@
 //! either in Rust (charter §3.3): [`shipped`] loads the catalog the binaries load and the one
 //! derivation the file ships, and [`TwinMap`] rewrites the identities of the source faction
 //! (quoted slugs and weapon names, tagged unit, class and faction IDs) into the derived
-//! faction's, in one pass so a replacement is never replaced again.
+//! faction's, in one pass so a replacement is never replaced again. Quoted effect-tree and
+//! status keys are kept, since keys are inherited.
 //!
 //! # How it fits
 //! `coven_catalog_tests.rs` compares each derived row with its rewritten twin;
@@ -204,14 +205,21 @@ impl TwinMap {
     }
 
     /// `text` with every quoted string and tagged ID in the map replaced, in one pass.
+    ///
+    /// A quoted effect-tree or status key is kept even when it spells a source slug: keys are
+    /// shared by every faction and inherited, never remapped (plan
+    /// `2026-12-09-nocturne-coven-faction` D-4). The control spells' `neural_parasite` tree and
+    /// status share their spelling with the source upgrade of that slug.
     pub fn apply(&self, text: &str) -> String {
         let mut out = String::with_capacity(text.len());
         let mut rest = text;
+        let mut field = "";
         while let Some(character) = rest.chars().next() {
             if character == '"' {
                 let end = closing_quote(rest);
                 let inner = &rest[1..end];
-                match self.strings.get(inner) {
+                let key = out.ends_with(EFFECT_KEY_PREFIX) || field.ends_with(STATUS_FIELD_SUFFIX);
+                match self.strings.get(inner).filter(|_| !key) {
                     Some(to) => {
                         out.push('"');
                         out.push_str(to);
@@ -222,8 +230,11 @@ impl TwinMap {
                 rest = &rest[end + 1..];
             } else if character.is_ascii_alphabetic() || character == '_' {
                 let word = identifier_or_tag(rest);
-                out.push_str(self.ids.get(word).map_or(word, String::as_str));
                 rest = &rest[word.len()..];
+                if rest.starts_with(':') {
+                    field = word;
+                }
+                out.push_str(self.ids.get(word).map_or(word, String::as_str));
             } else {
                 out.push(character);
                 rest = &rest[character.len_utf8()..];
@@ -232,6 +243,12 @@ impl TwinMap {
         out
     }
 }
+
+/// What `Debug` prints right before an effect-tree key: `AbilityEffectSpec::Effect`'s tag.
+const EFFECT_KEY_PREFIX: &str = "Effect(";
+
+/// How the name of a field that lists status keys ends (`without_statuses`, `innate_statuses`).
+const STATUS_FIELD_SUFFIX: &str = "statuses";
 
 /// The identifier `text` starts with, extended by a following `(digits)` when there is one, so
 /// a tagged ID such as `UnitTypeId(34)` is one token and `XUnitTypeId(1)` never matches it.

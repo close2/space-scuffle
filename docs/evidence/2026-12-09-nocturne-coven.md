@@ -127,6 +127,9 @@ clip blob SHAs are in `~/scratch/coven/branch-keyframes.txt`.
 - `audit-media`: the derived catalog adds exactly 42 `MissingAsset` identities, the Coven's, and changes nothing
   else. The required set is unchanged (1 of 34 verified). This compares `~/scratch/coven/audit-new.txt` with
   `audit-base.txt`, the same catalog with an empty derivation list.
+- After merging main f8337a8c (control spells), the derived rows inherit `AbilitySpec::channel` and
+  `innate_statuses` unchanged (both hold no reference; plan Amendment 3), and T-C1 passes for the Neural Parasite
+  and Microbial Shroud caster's twin and the Frenzy carrier's twin.
 
 ## 3. WP3: behaviour and determinism
 
@@ -135,7 +138,7 @@ clip blob SHAs are in `~/scratch/coven/branch-keyframes.txt`.
 | T-M1 `coven_mirror_tests` | A 1,500-tick Swarm-against-Marines match and its Coven substitute, compared every tick (entities, projectiles, resources, creep, match state, upgrades through the twin map), are identical. The run sees a baneling, a lurker (burrowed), a tumor and broodlings, destroys the pool, completes Pneumatized Carapace (1,071 ticks) and kills a Marine |
 | T-M2 `coven_cross_faction_tests` | 7 tests: creep speed both ways; a Coven pool on Swarm creep; inject on its own hall only; off-creep decay equal to the twin's; Abduct and Fungal Growth on Swarm targets; Coven research raises no Swarm class; each hall spawns its own larva. Transfusion and Neural Parasite are not shipped, and the simulation has no teams (Amendment 2, item 10) |
 | T-M3 `full_match_tests::a_coven_player_plays_a_whole_match` | A scripted Coven player mines, raises a pool, breeds zerglings and wins the skirmish |
-| T-M4 `golden_replay_coven.ron` | 600 ticks, 12 checkpoints; reproduces in debug, release and on `wasm32-wasip1` (wasmtime) on Linux x86_64. CI adds Windows and macOS. Re-recorded at checksum schema 84 after merging main 351f8af7 (Horizon rule D-H11′ moves the replay from tick 151–200; with the rule off the schema-83 list reproduces) |
+| T-M4 `golden_replay_coven.ron` | 600 ticks, 12 checkpoints; reproduces in debug, release and on `wasm32-wasip1` (wasmtime) on Linux x86_64. CI adds Windows and macOS. Re-recorded at checksum schema 84 after merging main 351f8af7 (Horizon rule D-H11′ moves the replay from tick 151–200; with the rule off the schema-83 list reproduces). Re-recorded at schema 85 after merging main f8337a8c (control spells): bytes only, since with `Entity::channel`, `Entity::controlled_from` and `ActiveProjectile::attacker_plane` unhashed at schema 84 the schema-84 list reproduces |
 
 ## 4. Throughput and catalog load (plan §11)
 
