@@ -809,14 +809,20 @@ fn the_structure_attribute_marks_exactly_the_structures() -> TestResult {
 /// Costs the audit corrected: `(analogue, [minerals, gas], source)` (`CUnit` `CostResource`). The other
 /// unit and structure costs match the game's build cost (evidence §10.1: a Zerg structure's data cost
 /// includes the Drone; morphs are B-86). The Zergling is one of the pair its egg hatches (plan
-/// `2026-12-05-half-unit-supply` WP2), so its row carries one Zergling's 25.
-const SC2_CORRECTED_COSTS: [(&str, [u32; 2], &str); 5] = [
+/// `2026-12-05-half-unit-supply` WP2), so its row carries one Zergling's 25. The Lurker Den's row
+/// carries the charged price, its data cost less the building Drone's 50 minerals (B-355).
+const SC2_CORRECTED_COSTS: [(&str, [u32; 2], &str); 6] = [
     (
         "Armory",
         [150, 50],
         "liberty UnitData:6502; voidmulti UnitData:2100",
     ),
     ("Dark Shrine", [150, 150], "void UnitData:1914, :1915"),
+    (
+        "Lurker Den",
+        [100, 150],
+        "balancemulti UnitData:897-898 (LurkerDenMP 150/150) less the Drone's 50 (liberty UnitData:7124)",
+    ),
     (
         "Liberator",
         [150, 125],

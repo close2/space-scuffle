@@ -2727,7 +2727,8 @@
             off_creep_damage: Some((amount: 1.0, period_ticks: 5.95)), // ZergBuildingNotOnCreep: Period 0.3332 Normal s, liberty BehaviorData:1263-1268; Amount 1, EffectData:2934-2938
             // 5.0.14 engine radius 1.8125 = max(Radius 1.5, liberty UnitData:676; Footprint3x3CreepContour Shape 1.803, Footprint:2205).
             radius: 1.8125,
-            mineral_cost: 150,
+            // 5.0.14 CostResource 150/150 (LurkerDenMP, balancemulti UnitData:897-898) less the building Drone's 50 (B-355).
+            mineral_cost: 100,
             gas_cost: 150,
             build_time_ticks: 1429,
             // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:650-652).

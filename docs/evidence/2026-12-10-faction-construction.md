@@ -12,7 +12,8 @@ committed.
 
 - `DESIGN.md` §4: B-62 restated with its 5.0.14 flags and pointed to this plan (WP2, WP3). **B-350** (foundation
   shields, WP4) and **B-351** (`PeonDisableCollision`, unsourced research item, §14 F-C1) registered.
-- **B-353** registered (found by V-1 below): the Lurker Den analogue's mineral price.
+- **B-355** registered (found by V-1 below): the Lurker Den analogue's mineral price; fixed by its own short note
+  (`mineral_cost: 100`, a Lurker Den row in `b47_corrected_costs_follow_starcraft`).
 
 ### 1.2 Probe (§8)
 
@@ -47,8 +48,9 @@ The static census is the list to watch; the failing set of each WP's run is the 
   Cavern 200/200 (:9259) → 150/200; Nydus Network 200/150 (`liberty`:9947, `balancemulti`:1023) → 150/150. All
   match, so C7 holds and no price changes for the convention. **One exception:** the Lurker Den (`LurkerDenMP`,
   `balancemulti` UnitData:897–898, 150/150) is charged 100/150 in 5.0.14, and `burrow_spire_dome` authors
-  150/150. That is a price deviation independent of this plan, registered as **B-353**; this plan does not fix it
-  (a one-line data change for its own note). The morphs (Lair, Hive, Greater Spire) carry totals by the morph rule
+  150/150. That is a price deviation independent of this plan, registered as **B-355**; this plan does not fix it.
+  Its own short note fixed it on this branch (`mineral_cost: 100`, pinned by a Lurker Den row in
+  `catalog_reference_values_tests`). The morphs (Lair, Hive, Greater Spire) carry totals by the morph rule
   and are not built by a Drone.
 - **V-2 (C9 against a second source).** The local mirror (`~/scratch/sc2-wiki/`) has no page on the extractor trick
   or on a building Drone's supply, and the 5.0.14 data state no supply rule for a hidden builder. C9 stays a single
