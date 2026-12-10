@@ -937,7 +937,10 @@ fn carrier_death_mid_unload_kills_only_those_aboard() -> TestResult {
         smart_load: true,
         load_all_radius: None,
         passenger_types: std::sync::Arc::from([]),
+        passenger_factions: std::sync::Arc::from([]),
+        passenger_attributes: sim_types::AttributeFlags::empty(),
         targeted_unload: true,
+        garrison: None,
     });
     let carrier = f.spawn(0, 20, 20)?;
     let mut passengers = Vec::new();

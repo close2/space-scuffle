@@ -101,7 +101,7 @@ pub use snapshot::{
     RenderSnapshot, ResourceNodeView,
 };
 pub use supply::{AuthoredSupply, Supply, SupplyRefusal};
-pub use transport::TransportSpec;
+pub use transport::{GarrisonSpec, TransportSpec};
 pub use upgrades::{
     PlayerUpgradeState, UnitStatDeltas, UpgradeApplicationError, UpgradeEffect, UpgradeStat,
 };

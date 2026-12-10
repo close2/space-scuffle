@@ -339,3 +339,111 @@ fn ledger_failure_blocks_every_death_group_before_any_release() -> TestResult {
     ));
     Ok(())
 }
+
+/// Plan `2026-12-09-bunker-garrison` P-13 and S-B4: a passenger boarding the shipped garrison
+/// carrier gets the carrier's post, centre and folded range bonus; a corrupted cache (wrong,
+/// missing, or on a unit outside any carrier) is reported as a typed invariant, never trusted;
+/// the unload commit clears it.
+#[test]
+fn a_garrison_cache_that_differs_from_the_carrier_is_reported() -> TestResult {
+    let map = GameMap::new(40, 40, MapCell::default_ground(CliffLevel(0)))?;
+    let mut world = crate::test_support::world(map, 51);
+    let (garrison_kind, garrison) = world
+        .catalog
+        .archetypes()
+        .find_map(|a| Some((a.unit_type_id, a.capabilities.transport.as_ref()?.garrison?)))
+        .ok_or("a garrison carrier in the shipped catalog")?;
+    let carrier = world.spawn_structure(garrison_kind, PlayerId(0), 10, 10)?;
+    let spec = world.transport_spec(carrier).ok_or("a spec")?;
+    let passenger_kind = world
+        .catalog
+        .archetypes()
+        .find(|a| {
+            a.cargo_size >= 1
+                && spec.admits(a.unit_type_id, a.faction, a.attributes)
+                && a.weapon_against(sim_types::MoverType::Ground, None)
+                    .is_some_and(|w| !w.melee)
+        })
+        .ok_or("a ranged passenger")?
+        .unit_type_id;
+    let passenger = world.spawn_unit(
+        passenger_kind,
+        PlayerId(0),
+        SimVec2::new(SimScalar::from_num(20), SimScalar::from_num(20)),
+    )?;
+    let outsider = world.spawn_unit(
+        passenger_kind,
+        PlayerId(0),
+        SimVec2::new(SimScalar::from_num(30), SimScalar::from_num(30)),
+    )?;
+    world.try_load_unit_into_transport(passenger, carrier)?;
+    let post = world.garrison_post(carrier).ok_or("a post")?;
+    let boarded = &world.entities[&passenger];
+    assert_eq!(boarded.garrison(), Some(post));
+    assert_eq!(post.spec, garrison);
+    assert_eq!(boarded.position, world.entities[&carrier].position);
+    assert!(boarded.fires_from_cargo());
+    assert_eq!(
+        boarded.status_modifiers().weapon_range_delta,
+        garrison.weapon_range_bonus
+    );
+    world.validate_transport_links()?;
+    let link = |reason| TransportInvariant::Link {
+        passenger,
+        carrier,
+        reason,
+    };
+    let stale = GarrisonPost {
+        carrier_radius: post.carrier_radius + SimScalar::ONE,
+        ..post
+    };
+    for (cache, expected) in [
+        (
+            Some(stale),
+            link("garrison cache differs from the carrier's"),
+        ),
+        (None, link("garrison cache differs from the carrier's")),
+    ] {
+        world
+            .entities
+            .get_mut(&passenger)
+            .ok_or("passenger")?
+            .garrison = cache;
+        assert_eq!(world.validate_transport_links(), Err(expected));
+    }
+    world
+        .entities
+        .get_mut(&passenger)
+        .ok_or("passenger")?
+        .garrison = Some(post);
+    world
+        .entities
+        .get_mut(&outsider)
+        .ok_or("outsider")?
+        .garrison = Some(post);
+    assert_eq!(
+        world.validate_transport_links(),
+        Err(TransportInvariant::Entity {
+            entity: outsider,
+            reason: "garrison cache without a carrier",
+        })
+    );
+    world
+        .entities
+        .get_mut(&outsider)
+        .ok_or("outsider")?
+        .garrison = None;
+    world.try_unload_unit_from_transport(
+        passenger,
+        SimVec2::new(SimScalar::from_num(16), SimScalar::from_num(16)),
+    )?;
+    let landed = &world.entities[&passenger];
+    assert_eq!(landed.garrison(), None);
+    assert!(!landed.fires_from_cargo());
+    assert_eq!(
+        landed.status_modifiers().weapon_range_delta,
+        SimScalar::ZERO
+    );
+    world.validate_transport_links()?;
+    Ok(())
+}

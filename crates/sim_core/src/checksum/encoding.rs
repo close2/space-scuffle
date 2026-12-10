@@ -500,6 +500,8 @@ fields!(Entity {
 } unhashed {
     hull_turn_budget,
     status_modifiers,
+    // Plan `2026-12-09-bunker-garrison` D-3: a cache validated against the carrier link.
+    garrison,
 });
 fields!(HangarState {
     docked,

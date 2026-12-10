@@ -85,7 +85,7 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog.rs",
-        count: 117,
+        count: 118,
         reason: "authoring: catalog RON fields are decimal and converted to fixed-point at load \
                  (the two detection radii: plan `2026-11-23-vision-and-detection` D-2; a missile \
                  mover's bound and phases: plan `2026-11-27-weapon-delivery` D-2; a hangar's \
@@ -104,7 +104,9 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
                  radius, `TransportSpecDef::load_all_radius`: the same plan's Amendment 1, D-A4; \
                  a mode's zone radii, `ModeZoneDef`: plan \
                  `2026-12-08-liberator-defender-viking-landing` D-3; a mode's locomotion, landing \
-                 and scan range, `StanceLocomotionDef`, `LandingDef`: the same plan's D-2 and D-6)",
+                 and scan range, `StanceLocomotionDef`, `LandingDef`: the same plan's D-2 and D-6; \
+                 a garrison's range bonus, `GarrisonSpecDef`: plan `2026-12-09-bunker-garrison` \
+                 D-1)",
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog/modes.rs",

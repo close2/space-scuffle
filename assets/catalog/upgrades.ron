@@ -468,8 +468,13 @@
             effects: [
                 // 5.0.14 `TerranBuildingArmor` (voidmulti UpgradeData:254-271): the Command
                 // Center's transport `MaxCargoCount` and `TotalCargoSpace` +5 (plan
-                // `2026-12-07-transport-unload-cadence` A1.2 S16, D-A9). The Bunker's +2 waits for
-                // the Bunker (F-A1).
+                // `2026-12-07-transport-unload-cadence` A1.2 S16, D-A9), and the Bunker's
+                // `BunkerTransport` +2 and +2 (:265-266; plan `2026-12-09-bunker-garrison` D-1, G11).
+                ModifyTransport(
+                    target_slug: "fortress_bunker_dome",
+                    cargo_space_delta: 2,
+                    max_cargo_count_delta: 2,
+                ),
                 ModifyTransport(
                     target_slug: "foundry_core_dome",
                     cargo_space_delta: 5,

@@ -622,7 +622,8 @@ impl SimWorld {
     }
 
     /// Whether the weapon phase steps `entity`'s weapon this tick: it is alive, completed, not
-    /// hidden, not channelling a mode change, not locked after a cast and not morphing (plan
+    /// hidden unless it fires from cargo (plan `2026-12-09-bunker-garrison` D-5), not
+    /// channelling a mode change, not locked after a cast and not morphing (plan
     /// `2026-12-02-morphs-larva-warpin-power` D-5). A weapon it does not step keeps its phase,
     /// cooldown included.
     fn steps_weapon(entity: &Entity) -> bool {
@@ -630,7 +631,7 @@ impl SimWorld {
             && entity.channeling_remaining_ticks == 0
             && !entity.is_action_locked()
             && !entity.is_morphing()
-            && !entity.is_hidden()
+            && (!entity.is_hidden() || entity.fires_from_cargo())
             && entity.is_completed
     }
 
@@ -792,7 +793,7 @@ impl SimWorld {
                 Self::swing_target_live(&context, entity, snapshot).then_some(WeaponTarget {
                     id,
                     position: snapshot.position,
-                    combined_radius: snapshot.radius + arch.collision_radius,
+                    combined_radius: snapshot.radius + entity.firing_radius(arch),
                 })
             });
 
@@ -915,7 +916,7 @@ impl SimWorld {
                 entity.position.distance(snapshot.position),
                 weapon.spec.min_range,
                 weapon.max_range,
-                snapshot.radius + arch.collision_radius,
+                snapshot.radius + entity.firing_radius(arch),
             )
     }
 
@@ -1017,7 +1018,7 @@ impl SimWorld {
         let Some(pending) = entity.pending_strikes.take() else {
             return;
         };
-        if !entity.is_alive() || entity.is_hidden() {
+        if !entity.is_alive() || (entity.is_hidden() && !entity.fires_from_cargo()) {
             return;
         }
         if pending.ticks_until_next > 1 {
@@ -1041,9 +1042,8 @@ impl SimWorld {
         // The owned weapon, which borrows the entity for a mode weapon, is built (only for a
         // landing strike) before the entity's pending strikes change.
         let shot = combat.snapshot(pending.target_id).and_then(|target| {
-            let in_reach = weapon
-                .spec
-                .followup_max_distance
+            let in_reach = entity
+                .followup_limit(weapon.spec)
                 .is_none_or(|limit| entity.position.distance(target.position) <= limit);
             (target.mover == pending.plane
                 && in_reach
@@ -1127,7 +1127,9 @@ impl SimWorld {
         target_mover: MoverType,
         attack_rate: AttackRate,
     ) -> Option<ResolvedWeapon<'a>> {
-        let spec = arch.weapon_in_stance(target_mover, stance)?;
+        let spec = arch
+            .weapon_in_stance(target_mover, stance)
+            .filter(|spec| entity.weapon_usable(spec))?;
         // Statuses change the range after upgrades (plan `2026-11-10-spellcaster-mechanics`
         // §6.4); neutral modifiers leave it as it is.
         let max_range = entity.status_modifiers().weapon_range(
