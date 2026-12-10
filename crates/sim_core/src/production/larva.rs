@@ -180,7 +180,9 @@ impl SimWorld {
         let progress = egg
             .morph
             .ok_or_else(|| state("a hatching egg holds no morph"))?;
-        let (owner, position, heading) = (egg.owner, egg.position, egg.heading);
+        // The egg's reservation is its paying owner's, so are its products (plan
+        // `2026-12-08-control-spells` D-7; the owner for every uncontrolled egg).
+        let (owner, position, heading) = (egg.supply_owner(), egg.position, egg.heading);
         let spawner = egg.larva_of.map(|link| link.spawner);
         let provided = egg.captured_supply_provided;
         // The first product releases the egg's whole reservation; each captures its own cost.

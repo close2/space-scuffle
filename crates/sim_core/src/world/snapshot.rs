@@ -134,7 +134,8 @@ impl SimWorld {
     /// Replaces the effect engine's views (plan `2026-11-10-spellcaster-mechanics` D-19): an
     /// area per point-anchored persistent that searches, a spell missile per projectile
     /// missile, and a link per tether missile, tethered waiting persistent and tethered
-    /// displacement whose caster lives. An area's id is its persistent's.
+    /// displacement whose caster lives, and per spell channel in progress
+    /// ([`Self::write_channel_links`]). An area's id is its persistent's.
     fn write_effect_views(&self, output: &mut RenderSnapshot) {
         let spells = self.catalog.spells();
         output.areas.clear();
@@ -219,6 +220,49 @@ impl SimWorld {
                 self.push_link(output, &flight.context, *id);
             }
         }
+        self.write_channel_links(output);
+    }
+
+    /// Adds a link from each channelling unit to the unit its channel holds (plan
+    /// `2026-12-08-control-spells` D-10), unless the effect views already join the two for the
+    /// same ability: a Neural Parasite tentacle in flight is a `Tether` missile's link, and the
+    /// channel keeps that same link (same ends and source) once the missile lands, so the
+    /// client holds one look across both phases. A Graviton channel has no missile phase; its
+    /// link is this one alone.
+    fn write_channel_links(&self, output: &mut RenderSnapshot) {
+        let missile_links = output.links.len();
+        for (id, entity) in &self.entities {
+            let Some(channel) = entity.channel.filter(|_| entity.is_alive()) else {
+                continue;
+            };
+            if !self
+                .entities
+                .get(&channel.target)
+                .is_some_and(Entity::is_alive)
+            {
+                continue;
+            }
+            let source = sim_types::AbilitySource {
+                unit_type: entity.unit_type_id,
+                ability: channel.ability_index,
+            };
+            // PERFORMANCE RATIONALE:
+            // Why: A channel's link must not double one the effect views already hold.
+            // What: A linear scan of the links written before the channel links.
+            // Trade-off: O(links) per channel; a frame holds a handful of tethers, and a sorted
+            //            index would cost a sort and storage on every frame for no gain.
+            let held = output.links[..missile_links]
+                .iter()
+                .any(|link| link.from == *id && link.to == channel.target && link.source == source);
+            if !held {
+                output.links.push(sim_types::LinkView {
+                    from: *id,
+                    to: channel.target,
+                    owner: entity.owner,
+                    source,
+                });
+            }
+        }
     }
 
     /// Adds a link from the context's caster to `to`, when the caster lives.
@@ -272,6 +316,8 @@ impl SimWorld {
                     StatusKind::Stunned => flags.stunned = true,
                     StatusKind::RangeReduced => flags.range_reduced = true,
                     StatusKind::Revealed => flags.revealed = true,
+                    StatusKind::Lifted => flags.lifted = true,
+                    StatusKind::Controlled => flags.controlled = true,
                 }
             }
         }
@@ -305,7 +351,7 @@ impl SimWorld {
             .and_then(|id| self.entities.get(&id))
             .and_then(|target| {
                 let arch = self.catalog.get(target.unit_type_id).ok()?;
-                Some(target.locomotion(arch).mover_type)
+                Some(target.combat_plane(arch))
             })
             .unwrap_or(MoverType::Ground);
         let other_plane = if target_mover == MoverType::Air {

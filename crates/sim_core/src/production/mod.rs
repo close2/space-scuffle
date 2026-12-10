@@ -363,10 +363,12 @@ impl SimWorld {
     pub fn validate_supply_ledger(&self) -> Result<(), ProductionInvariant> {
         let mut used = PerPlayer::<u64>::default();
         let mut provided = PerPlayer::<u64>::default();
+        // A controlled unit's supply stays with the player who pays for it (plan
+        // `2026-12-08-control-spells` D-7, V-4).
         for entity in self.entities.values() {
-            let Some(index) = entity.owner.slot() else {
+            let Some(index) = entity.supply_owner().slot() else {
                 return Err(ProductionInvariant::InvalidPlayer {
-                    player: entity.owner,
+                    player: entity.supply_owner(),
                 });
             };
             used[index] = used[index]

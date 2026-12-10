@@ -711,8 +711,13 @@
 // tick 165; at tick 166 `blue_infantry` entity 13, whose acquired `red_siege` entity 34 is out of reach and no longer
 // a scan candidate, keeps it where the rule-off tree switched it to `red_psi` entity 21, also out of reach (the same
 // first difference as WP80's on schema 81). Behaviour change, schema unchanged.
+// Re-recorded for checksum schema 85 (plan `2026-12-08-control-spells` §6, 84 -> 85): each entity's spell channel
+// (`Entity::channel`, after `mode_zone`) and controlling owner (`Entity::controlled_from`, after it), each projectile's
+// attacker plane (`ActiveProjectile::attacker_plane`, after `chain`), the `UnitOrder` tag 32 (`CancelChannel`) and the
+// schema number are hashed. Behaviour: none. The trace-identity probe (that state unhashed, at schema 84) reproduces
+// the previous list at every checkpoint, on native release.
 (
-    checksum_schema: 84,
+    checksum_schema: 85,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -738,25 +743,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
 checksums: [
-        0x54b39fbdae185029,
-        0xa409f1e205481261,
-        0xe5c7181f003722b5,
-        0x4fdfced4450ab780,
-        0x2d78333a08cba604,
-        0xcbc8438756657b86,
-        0x766a563d4f87ad3e,
-        0x03741a8d3cb6bae3,
-        0x35dda8f23eb704bc,
-        0x68cc942029736425,
-        0xe33ac306c4bc00e5,
-        0xe2921931aee27536,
-        0x86e650edd206869f,
-        0x66d8b9190cf4edd7,
-        0x396e358d669f7832,
-        0xcd932dd2a5e2bc38,
-        0x0632d538643d5577,
-        0x69a2215d056a06a1,
-        0x2d57af9b9c7bd376,
-        0xa3142bbc18ce49b2,
-    ],
+        0x4bf91920cd33bd86,
+        0x354a95811f9a9861,
+        0x7acad7f5efe8d121,
+        0xf9e76fc7fe519def,
+        0x35a7bed1721b7017,
+        0xbca6243d9924f80e,
+        0x72c7cfd5da58dadf,
+        0x2789543e5f0dc730,
+        0x144033485f612d5b,
+        0x39f35dfa476c9f24,
+        0x1f997ee5321b6072,
+        0xfef61d9ae0166ce6,
+        0xfc6caa39cabb9cce,
+        0x0cd9a719bd8ec4c0,
+        0x4052d8eaf72fd37b,
+        0x59bc75eeed8d1fc9,
+        0xf23d56d204271e49,
+        0xc12cf8603d423175,
+        0x261cf57502811945,
+        0xc331061ea8a5e26b,
+],
 )
