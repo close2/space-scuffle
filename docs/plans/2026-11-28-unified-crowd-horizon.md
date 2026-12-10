@@ -11478,4 +11478,83 @@ same tick (control-spells P-11 cannot pass).
   attack) is the red-to-green test; one unit test per reader family (`pursuit_band`, the frontier rank) shows the
   weapon chosen against a lifted target.
 
-The next `Horizon` amendment is **Amendment 37** (§41), stop rules from **S-H122**; `WP92` and §10.54 stay next free.
+The next `Horizon` amendment was **Amendment 37** (§41), below.
+
+## 41. Amendment 37 (orchestrator, 2026-12-10) — Trial G's "Ranged" Is the Weapon's Melee Flag, as `D-H11′`'s Is (WP76's Stop)
+
+**Short note (charter §6).** `WP76` (trial G probe) stopped before phase 1 (`~/scratch/hz-wp76/STOP.md`): §31.8 scopes
+`D-H12` by `TargetSpec::is_melee` (the frontier's reach cutoff, `weapon_reach <= FRONTIER_MELEE_REACH_CUTOFF`, 0.55,
+`frontier.rs`), while the kept rule `D-H11′` (§32, re-landed §34 item 5) keeps a chase when the weapon has no melee
+flag (`!WeaponSpec::melee`, §32.2), and the probe's `rng` column reads the flag (WP79). Units with reach over 0.55 and a
+melee-flagged weapon (the stag behemoth analogue, reach 1.0, battles 14, 15 and 27; the harness's melee-flagged scratch
+weapons of reach 0.75 and 1.0) would take `D-H12` with no keep beneath it: the G/GL set-up that §31.4 and §31.8 ("Why
+after `D-H11`") show multiplies flip-flops. The two readings of "ranged" give G1 and G2 different reference counts
+(about 2,200 switches and 168 flip-flops apart, battle 27).
+
+- **Decision (A37.1).** `D-H12` acts on an automatic chase whose weapon against the target has **no melee flag**
+  (`!WeaponSpec::melee`, read as `D-H11′` reads it), not on the frontier's reach cutoff. Basis: 5.0.14's `Options
+  Melee` on the weapon (§32.2's argument), and the order §31.8 states ("why after `D-H11`"): the rule runs only where
+  the keep beneath it runs. The frontier's own melee test (its ring geometry, decision 3 of §31) is unchanged; only
+  `D-H12`'s scope predicate changes. Constants: none.
+- **Bars (A37.2).** G1's and G2's "ranged" count by the same flag (the probe's `rng` column as WP79 made it). B′ (= HBK′
+  = `main` with `D-H11′`) and G2's reference HB stay as §32.10's restated S-H88 says. The planning figures of §31.10
+  were taken under the cutoff reading; they are information only, and `WP76` reports the flag-reading reference counts
+  from its own HB and B′ runs before any arm B′G row is read. S-H89's G2 clause stands as written: a return by
+  automatic targeting on a flag-ranged unit is a defect of `D-H11′` and stops measurement.
+- **Not changed.** §31.8's other clauses, §31.10's other bars, §31.11, the probe's prototype (`Gs`)
+  except its scope predicate, which `WP76` adapts and records in its diff. No owner question: the choice follows
+  5.0.14 data and the plan's own ordering argument.
+
+The next `Horizon` amendment is **Amendment 38** (§42), stop rules from **S-H122**; `WP92` and §10.54 stay next free.
+
+## 42. Amendment 38 (measurement agent for the orchestrator, 2026-12-10) — `WP76`'s Verdict: Trial G Fails on G2 Alone (S-H87); `D-H12` Is Not Built and `WP77` Does Not Run
+
+- **Author:** the `WP76` phase-3 agent, for the orchestrator. Charter §6, short note: this amendment records a probe's
+  pre-registered verdict. It adds no rule, changes no bar and tunes nothing (S-H87, Q0162). **Arms:** HB (`wtHB` =
+  `edfef2b3`, G2's reference), B′ (`wtB` = `351f8af7`, `main` with `D-H11′` = HBK′, §32.10's restated S-H88) and B′G
+  (B′ + `Gs.diff`, `D-H12` with A37.1's scope predicate). **Branch:** `hz-wp76`.
+- **Inputs:** §31.8, §31.10 and §31.11 with A37.1 and A37.2 (§41), applied as `WP76`'s `PREREG.md` registered them
+  (sha256 `1a4a5eb71870b339…`, unchanged; `Gs.diff` `da558eb786f9626e…`); evidence §10.55 (the per-arm table and the
+  traces); `~/scratch/hz-wp76/`. Development seeds only; no held-out set and no XD was played, traced or read.
+- **Order (A37.2).** HB's and B′'s flag-reading G1/G2 counts were reported to the orchestrator (phase 3, step 1) before
+  any B′G row was read; the instrument check found HB and B′ equal to kprime-land's HB and K except battle 26's
+  `expectation_met` column, which `351f8af7`'s fixture range change predicts (§10.55).
+
+### 42.1 Verdict per bar (B′G against B′; G2 against HB)
+
+| Bar | Reading | Verdict |
+|---|---|---|
+| (i) flags, stall ends | Classifier flags 0 on both arms (matrix and clashes); no stall end where B′ is decisive; verdicts B′ 1,277 decisive / 150 stall / 10 setup / 27 clock, B′G 1,274 / 150 / 10 / 30 | pass |
+| (i) misses | `expectation_met` misses 2 → 2 (none new, none gone) | pass |
+| (i) moved battles | 12 battles moved in `stall.txt` (26, 28, 29, 30, 31, 33, 34, 36a, 36b, 39a, 39b, 40). Each first moved seed is attributed to `D-H12` (a `GSW` of the same unit at the first difference, `trace.py attr`); print arms reproduce the plain arms. Battle 32 moved one `hmatrix` row (seed 14) in diagnostic columns only; its `stall.txt` lines and outcome are identical | pass |
+| (i) battles 41, 39a, 31 | 41: all six alive on every seed; #4's longest stand 5 / 2 / 3 / 3 ticks (seeds 4, 7, 16, 20; bar ≤ 25). 39a: no roach wipe (blue wiped 0 of 24). 31: every run decisive | pass |
+| (i) new clock ends | Battle 33 seeds 8, 9, 12, 14, 15 and 16 (B′'s clock ends 3203386110, 4 and 20 end decisively on B′G). Each traced with `matchup_trace-BpG`: every survivor is engaged at tick 500 and shots or swings land up to ticks 489–500 | pass (units still fighting) |
+| (ii) harness | `rows.py`: not worse in any family; the deadlocks and give-ups of the six families unchanged; all 13 families byte-identical (the 11 predicted ones and `enemy-press`, `stutter`); the mirror moved (321 of 1,000 scenes; allowed). H-3 0 of 14,000 | pass |
+| (iii) showcase | Run clause: no run; walk-away clause: none over. **Lane fight winner P0 (4 left) → P1 (2 left)**, the flip §31.6 (c) predicted (S-H51: to the owner before any re-time; with `D-H12` not built there is no re-time) | pass; S-H51 reported |
+| (iii) B-293 | `rock2.py`: no back-and-forth window for P1 #23 on either arm; not reproduced | recorded |
+| (iv) bench | B′G's release bench: every scenario ≥ 25 ticks per second (lowest: 6 creep sources, 28) | pass |
+| (v) CS = S, `Legacy` | `Solver` and `Legacy` matrices and clashes byte-identical | pass |
+| **G1** (the cause) | Ranged episodes away > diameter 456 → **150** (bar ≤ 304); battle 30 76 → 3, battle 31 262 → 46, battle 34 83 → 65 (each lower); battle 31's summed away 758.60 → **370.21** (bar ≤ 505.73) | pass |
+| **G2** (no churn back) | Ranged flip-flops **165** against HB's 41; two-cycles **116** against HB's 36 (switches 2,415 against 2,020). Battle 30 holds 138 of the flip-flops, battle 31 26, battle 34 1. The first five per battle (11) traced on B′Gd: all 11 are `D-H12`'s choice (`GSW`); none is automatic targeting, so S-H89 does not fire | **miss** (both counts) |
+| **G3** (the flank walk) | Battle 41 byte-identical (`stall.txt`, `hmatrix` rows, `kprobe` lines); tests 10 and 12 are `WP77`'s | pass (byte-identity clause) |
+
+**S-H87 fires: trial G fails on G2 alone.** `D-H12` is recorded as missed and is not built; `WP77` does not run.
+Nothing is tuned: no other approach test, no hysteresis and no `L` (§31.11). B-294's cause 1 stays open with the traces
+of §10.55. §31.10 registered the two-cycle count as a predicted miss; the flip-flop count also misses, and PREREG §6
+registered no prediction for it under the flag reading. For information only: the B′G counts (165 / 116) are close to
+the planning prototype GsKr's cutoff-reading figures (166 / 117, §31.10), so the miss is the one the planning model
+showed, not a new mechanism.
+
+### 42.2 What follows
+
+- **Owner question (§31.13).** "If trial G stops on G2 alone, the orchestrator files the question then (the planning
+  agent's handback carries a draft)." This is that case. The question also carries S-H51's report: the lane fight goes
+  to P1 on B′G, as §31.6 (c) predicted. Proposed default until the owner answers: `D-H12` is not built, `main` keeps
+  `D-H11′` alone, and B-294's row records cause 1 as open, with G1's gain and G2's cost from §10.55.
+- **No other work starts from this trial** without the owner's answer: a re-planned `D-H12` would be a new amendment
+  with its own pre-registration, not a change to this one.
+- **Scratch worktrees** `wtHB` and `wtB` are removed after this record; the binaries in `~/scratch/hz-wp76/bin/` and the
+  outputs in `o/` stay.
+
+The next `Horizon` amendment is **Amendment 39** (§43), stop rules from **S-H122**; `WP92`, rule name `D-H19` and
+evidence §10.56 are next free.
