@@ -911,9 +911,9 @@ impl SimWorld {
             return;
         };
         let (shields, provided) = (arch.max_shields, arch.supply_provided);
-        let Some(slot) = entity.owner.slot() else {
+        let Some(slot) = entity.supply_owner().slot() else {
             self.report_production_failure(ProductionInvariant::InvalidPlayer {
-                player: entity.owner,
+                player: entity.supply_owner(),
             });
             return;
         };

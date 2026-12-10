@@ -846,3 +846,269 @@ asked: Swarm spending is stopped (Q0174 (b)). Recommendation: (a) or (c); a sing
 
 `~/scratch/spells-plan/`: nothing beyond this plan; the 5.0.14 data is read in place from `~/scratch/combat_wp3_data/`
 and the wiki mirror from `~/scratch/sc2-wiki/`.
+
+## Amendment 1 (WP0 implementation agent, 2026-12-09; for the orchestrator to confirm): numbers at WP0
+
+WP0 ran on `main` `b7faf1cd`, where the landing plan has taken schema 83 and `UnitOrder` tag 31 (`SwitchMode`) and
+`kprime-land` holds schema 84. This plan takes **checksum schema 85** and **`UnitOrder::CancelChannel` tag 32** (§6,
+§16). B-324 to B-327 were free and are filed as proposed. Every verify item of §2.3 holds its default (evidence §1);
+S-7 does not fire. The landing plan's `Entity::locomotion(arch)` exists on `main`, so D-5's first case applies at
+WP2.
+
+## Amendment 2 (WP1 implementation agent, 2026-12-09; for the orchestrator to confirm): WP1 as built
+
+Decisions taken while building WP1, each recorded under Q0002 so it can be brought back:
+
+1. **`StatusSpec::channelled: bool`** (5.0.14 `BuffFlags Channeled` / `Channeling`) is added in WP1. D-1's teardown and
+   D-7's validation read "a status whose spec is `channelled`", which §4 D-2 did not list. Catalog validation refuses
+   an ability without a `channel` whose tree reaches a channelled status, persistent or missile.
+2. **`SpellChannel::pending_end: Option<ChannelEnd>`** (hashed) is a fourth field of D-0's struct. A non-queued order
+   (`Entity::commit_order`), the Cancel command and an effect's `stop_channel` note their reason on the channel, and
+   the pass ends it; teardown never runs inside a command dispatch or an effect walk, whose effect world it would
+   change under the walk. The first reason noted in a tick wins.
+3. **The pass runs twice a tick**: after the effect sub-steps (D-1's place) and again at the start of the reap
+   phase, so a caster or target that died in the weapons phase ends its channel before the reap removes the entity
+   (otherwise the channel would vanish with its caster and its channelled statuses would outlive it). Both runs are a
+   flag scan over entities when nobody channels.
+4. **When the next order runs.** D-1's pass precedes the unit tasks and movement, so a caster's queued or new order
+   runs in the tick its channel ends (P-1's "next tick" is read as the next phase); a non-queued order given in tick
+   T ends the channel in T and moves the caster in T, as any order does.
+5. **A Shift order to a channelling unit with an empty queue** waits for the channel (`Entity::queues_behind`), at
+   every place a command tests "queued onto a busy unit" (casts, mode switches, the tracked-target release); before,
+   an empty queue made Shift act as non-queued, which would have ended the channel against V-1.
+6. **`ChannelEnd` order of tests**: caster dead, a noted reason, target lost, stunned, out of reach, out of sight,
+   finished. `OutOfSight` applies to a target of another player only (own units are always seen).
+7. **`Finished`** is read from the effect world: the channel ends when no channelled persistent or channelled missile
+   whose context's caster is the channelling unit remains. A tree that leaves nothing channelled (its validator
+   refused the persistent) ends its channel in the tick of the cast.
+8. **`TargetFilter::without_status` → `without_statuses`** (D-2's last item) is left to WP3 with the innate statuses
+   (D-9), which it serves; WP1 adds `without_cargo` and `not_warping` only.
+9. **`ChannelEndRecord`** (`SimWorld::channel_ends`, unhashed, cleared each tick) publishes each end for tests and the
+   feed. **`GameCommandError::NoCancelableChannel`** refuses a Cancel that reaches no cancelable channel; the client's
+   status line and its submission rule (`CancelChannel` goes to units with a channel) gained the arm their exhaustive
+   matches need; WP5 builds the card.
+10. **Schema 85, `CancelChannel` tag 32** (Amendment 1). The goldens and pins are not re-recorded on this branch until
+    its base carries `kprime-land`'s schema 84; the latency probe (evidence §4) shows the state is unchanged.
+
+## Amendment 3 (WP2 implementation agent, 2026-12-09; for the orchestrator to confirm): WP2 as built
+
+WP2 restarted after the census's S-3 under `Horizon` plan Amendment 36 (§40, D-H18), merged from branch `b312-plan`.
+Decisions taken while building it, each recorded under Q0002 so it can be brought back:
+
+1. **`Entity::combat_plane(arch)` returns a `MoverType`**, not D-5's `TargetPlane`: a status's `TargetPlane::Air`
+   reads as `MoverType::Air` and `Ground` as `Ground`; without one it is `locomotion(arch).mover_type` exactly. Every
+   reader it replaces passes a `MoverType` to the weapon choice (`weapon_against`, `pick_weapon`,
+   `primary_weapon_reaches`) or the hit plane, and D-5's own rule "a `CliffWalker` stays in both planes unless a status
+   sets one" needs the `MoverType`. `StatusModifiers::plane` folds to the plane of the bearer's plane-setting status
+   listed last in `statuses.ron` (the table is sorted by status id), independent of application order; validation
+   lets an ability's tree apply at most one.
+2. **Readers routed** (evidence §6 lists them by line): `can_attack`; `is_air` (`effects/filter.rs`, so searches,
+   validators and the cast filter); acquisition's nine weapon choices and ranks (`target_acquisition.rs`, the victim's
+   and helpers' view of an attacker's plane included); the weapon phase's target snapshot, the projectile's target,
+   the hit plane, the area and splash planes and levels, the guided-missile retarget (`combat_resolution.rs`) and the
+   bounce's (`combat_resolution/bounce.rs`); the sight source's plane (`world/vision.rs`, V-6); the drawn weapon aim's
+   target plane (`world/snapshot.rs`); and D-H18's six (`locomotion.rs` ×3, `strafe.rs`, `frontier.rs`, `follow.rs` via
+   `can_attack`). **Left on the body's layer**: `power.rs` `threatens` (whether a candidate's weapon reaches the
+   *chooser*: a lifted unit is stunned and chooses nothing, and its `frontier.rs` caller is outside D-H18's six),
+   the watchtower's occupancy (a ground body's footprint), `snapshot.rs` `air_share` (the drawn altitude; WP5 draws the
+   lift from `LiftSpec`), and every movement, collision, landing, transport, creep, production and attack-dash reader.
+3. **`uncommandable`** drops the bearer from a command as a housed unit is dropped (`world/commands.rs`); a command
+   left with no recipient is refused with **`GameCommandError::Uncommandable`** (D-6's `CommandRejection::Uncommandable`
+   names no existing type). The client's status line gained its message.
+4. **`energy_regen_delta_per_tick` is read as the unit catalog reads `energy_regen_per_tick`** (an `f32` through
+   `SimScalar::from_f32_lossy`, `SimScalar::deserialize_as_f32_rate`), so `-0.0315` cancels the Phoenix analogue's
+   `0.0315` exactly; parsed as an exact decimal it left one raw unit of regeneration per tick.
+5. **P-12 restated**: the disable holds **to tick 187**, not 188. The last pulse (tick 179) applies `graviton_beam`
+   for 8.928571 ticks, which runs out at 187.93; the engine's statuses expire on that exact tick, as every shipped
+   status does. "188 = 179 + 9" rounded the linger up. At tick 188 the contact solver acts (P-16 sees it).
+6. **`graviton_beam_pulse`'s dummy damage** carries `visibility: Visible(reveal_ticks: 54)` (G7: `GravitonBeamDummy`
+   `Visibility Visible`, liberty EffectData:801; the reveal is `AttackReveal`'s 3 Normal s as for every visible
+   effect); D-6's sketch left the field out.
+7. **Presentation**: `graviton_lift` raises no `StatusKind` until WP5 adds `Lifted`; `graviton_beam` presents
+   `Stunned`. `LiftSpec` holds `SimScalar`s (no float in `sim_types` beyond the listed boundaries) and is checked
+   positive at load.
+8. **`NoGravitonBeamInProgress`** is the persistent's `require: (without_status: Some("graviton_beam"))`; WP3's
+   `without_statuses` migration (Amendment 2, item 8) will carry it over.
+9. **`BarrierSpec` is no longer `Copy`** (it holds `disabled_by_statuses: Vec<String>`); the barrier's disable is read
+   per strike from the bearer's status table (`combat_resolution.rs` `active_barrier`), so a disabled barrier neither
+   raises nor absorbs while its cooldown and raised window run on (`BarrierState::tick` is unchanged).
+10. **Load rules added**: an ability's tree applies at most one plane-setting status; a tree that suppresses its
+    caster's attack is refused on an archetype with two weapon slots (`CatalogError::InvalidStatusUse`); a barrier's
+    disabling statuses exist (`UnknownStatus`); a `lift` is positive (`InvalidStatus`).
+11. **P-10's allied target** is an own one: the simulation has no alliance between players, so `AnyButSelf` admits
+    own and enemy units and the property tests both.
+12. **Verify items of D-6**: `GravitonBeamHaltTerranBuild` is covered: the stop ends a constructing builder's
+    `Construct` order and the foundation stops (`graviton_beam_tests::a_lifted_builder_stops_raising_its_foundation`).
+    G7's creep, power, resource and spawn disables have no ground mobile source in the roster (census, evidence §6). No
+    bug is filed.
+
+## Amendment 4 (WP3 implementation agent, 2026-12-09; for the orchestrator to confirm): WP3 as built
+
+Decisions taken while building WP3, each recorded under Q0002 so it can be brought back:
+
+1. **Control is settled at one place.** `SimWorld::refresh_status_modifiers`, which every insertion and removal of a
+   status already calls (application, expiry, `RemoveStatus`, channel teardown), then calls `settle_control`
+   (`effects/control.rs`): a unit carrying a `transfers_control` status of another player passes to that status's
+   context owner and remembers its own in `Entity::controlled_from`; with none left, its owner returns. A unit's death
+   returns it through the reap's channel pass (Amendment 2, item 3), which ends the channel whose target died before
+   the reap removes the unit. A second transfer while controlled changes nothing (the filter refuses it, V-10).
+2. **The reset at each transfer is the owner's Stop** (`Entity::stop_for_control_transfer`: `commit_order(Stop)` plus
+   the engaged target), so a channelling unit that changes hands ends its own channel (`Ordered`) as a Stop would;
+   the tracked turret target is released. A hangar unit's target and launch channel are cleared as the hangar phase
+   clears them for a target it may no longer attack.
+3. **Upgrade re-derivation (V-5, S-5).** The census of upgrade-captured values completes WP0's list with one more: a
+   docked hangar member's life record, which a launch already clamps to the launching owner's maximum, so it needs no
+   routine. `Entity::max_hp` and `hp` are re-derived at each transfer as research moves them: by the difference of
+   `effective_max_hp` between the two owners, the life by the same amount, within the new maximum and at least the
+   smallest positive life (a transfer never kills). S-5 does not fire.
+4. **Supply (V-4).** `Entity::supply_owner()` is read by the ledger check, the reap's death group, the production
+   phase's job start and completion and job cancellation, the unit-morph cancel, the structure-morph completion, the
+   egg hatch, the lost-warp refund and the foundation's completion. A controlled unit's products and refunds go to the
+   player who paid; for every uncontrolled unit it is its owner, so nothing changes there.
+5. **Suppressions.** `StatusSpec::suppress_transport` and `suppress_morph` fold into `StatusModifiers`. A recipient
+   under them is dropped from the orders they suppress, as an uncommandable one is: transport orders as a carrier
+   (`LoadUnit`, `LoadAll`, `UnloadAll`, `UnloadAt`), and `Morph`, `WarpIn`, `Build`, `Construct`, `Produce` and
+   `Research` (the plan's "morph and production admission"); a command left with no recipient is refused with
+   **`GameCommandError::SuppressedOrder`**, which also refuses a `Load` naming such a carrier. The automatic morph of
+   an autocast skips such a unit. Boarding stays `suppress_boarding`'s.
+6. **`TargetFilter::without_statuses`** replaces `without_status` (Abduct's two uses and Graviton Beam's
+   `NoGravitonBeamInProgress` migrate unchanged). The resolved filter keeps the statuses inline
+   (`StatusList`, at most `MAX_FILTER_STATUSES` = 4, a typed load error beyond; performance rationale at the type), so
+   flattened nodes stay `Copy` and a cast or a zone resolves its filter without allocating. Zone filters are now
+   checked at load like ability filters.
+7. **Innate statuses (D-9).** `ArchetypeCapabilities::innate_statuses` names `innate_only` statuses; validation
+   refuses an innate name that is not one, an `innate_only` status with any non-default field
+   (`StatusSpec::neutral` is the comparison), and an `ApplyStatus` or `RemoveStatus` of one
+   (`CatalogError::InvalidInnateStatus`). The filter reads them through `effects::filter::has_status`.
+8. **A channel timer.** `neural_parasite_hold` pulses 30 times with no periodic effect (5.0.14's only periodic effect
+   destroys the persistent itself). The load rule "periodic is set exactly when count is at least 1" now allows a
+   channelled persistent with a count and no periodic effect; every other persistent keeps the rule.
+9. **Presentation.** `neural_parasite` raises no `StatusKind` until WP5 adds `Controlled`, as `graviton_lift` waits
+   for `Lifted` (Amendment 3, item 7).
+10. **Status and effect ids move by name order.** Ids are dense in name order (spells catalog invariant), so
+    `frenzy` shifts the ids of the statuses named after it and `neural_parasite(_hold)` those of the effects named
+    after them and every inline node. Hashed state that holds such an id moves at the schema; the behaviour does not
+    (relative order is kept). The latency probe (evidence §7) checks the goldens and pins.
+11. **Movement.** A controlled unit pushes and is pushed by its current owner's rules with no Horizon change: contact,
+    steering and frontier read `Entity::owner` per tick, and the transfer's Stop restarts the unit's movement memory.
+    D-H18 is not extended.
+12. **P-20's warping target** is covered by the filter's unit test (`effects::filter::tests`), which sets a warp on an
+    entity; a full warp-in setup in the integration test would add nothing the filter clause does not decide.
+
+## Amendment 5 (WP4 implementation agent, 2026-12-10; for the orchestrator to confirm): WP4 as built
+
+Decisions taken while building WP4, each recorded under Q0002 so it can be brought back:
+
+1. **The attacker's plane is a `MoverType`**, as `Entity::combat_plane` returns (Amendment 3 item 1), not D-8's
+   `TargetPlane`: `HitSource::attacker_plane` and the hashed `ActiveProjectile::attacker_plane` (a `MoverType` tag,
+   after `chain`, schema 85). Only `MoverType::Air` is an air attacker; a `CliffWalker` (D-8's last bullet) and a
+   `CliffJumper` are not. A hitscan, melee or line strike reads its attacker's combat plane when the shot is
+   dispatched (`SimWorld::attacker_plane`); a missile carries the plane of its release; a bounce's missiles carry
+   the first missile's.
+2. **`strike_through_barrier` takes the `HitSource`** in place of its weapon, so the hook reads the attacker's plane
+   without an eighth argument (clippy's `too_many_arguments`). The factor is applied to what the barrier lets
+   through, before shields and armour (V-3, P-35); a factor of exactly 1 returns the strike unchanged
+   (`StatusModifiers::air_weapon_damage`), so S-2 holds. Upgrade-unlocked weapon hit effects
+   (`run_weapon_hit_effects`) and spell `Damage` nodes are effect trees, not weapon strikes, and are never scaled
+   (M4: `Kind Spell` off).
+3. **Excluded `Air` (`TargetFilter::without_air_plane`).** D-8's data reads M3's filter "Ground; Neutral, Air,
+   Structure, Missile, Dead" as `planes: [Ground]`, which admits a `CliffWalker`. In 5.0.14 the Colossus has both
+   `PlaneArray` entries (`liberty` UnitData:4064-4065), so the excluded `Air` refuses it: the Colossus is never
+   shrouded. The filter gains `without_air_plane` (default `false`; only `microbial_shroud_search` sets it), which
+   refuses a unit whose combat plane shares the air plane (`shares_combat_plane(Air, plane)`); a lifted unit is
+   refused already by `planes`. Without it the Colossus analogue would take half damage from air attackers, a
+   difference from 5.0.14 (§8 of the charter).
+4. **D-8's verify item: `Search` with `Any` finds no neutral unit.** It holds: no entity can be owned by
+   `PlayerId::NEUTRAL`, since every spawn goes through `prepare_spawn_after`, which refuses an owner without a
+   player slot (`ProductionInvariant::InvalidPlayer`, `production/mod.rs`). So `alliance: Any` is M3's "every
+   player but neutral" exactly.
+5. **Validation.** `air_weapon_damage_factor` must not be negative (`CatalogError::InvalidStatus`); it is read as an
+   exact decimal like `move_speed_factor`. The factor is folded as a product (`StatusModifiers`), so two shrouds
+   would multiply; the search applies one status, refreshed, so no shipped tree stacks two.
+6. **Ids shift by name order** (as Amendment 4 item 10): the status `microbial_shroud` shifts `neural_parasite`,
+   `psionic_storm` and `shadow_stride_attack_delay`; the effects `microbial_shroud(_search)` shift those named after
+   them and every inline node. Hashed state holding such an id moves at the schema; the behaviour does not.
+7. **Presentation.** `microbial_shroud` raises no `StatusKind` and the cloud draws no area until WP5 adds their looks
+   (as `graviton_lift` and `neural_parasite` wait; Amendments 3 and 4).
+8. **Tests.** P-30 to P-35 compare the first hit in a world with the shroud against the same hit in one without, so a
+   unit's own regeneration in that tick cancels; P-33 uses the Marauder analogue (life armour 1, no shields) under
+   the Mutalisk analogue's glaive, where the two orders differ by a quarter of the raw damage. P-34 kills the
+   Mutalisk analogue while its glaive flies. P-35 sets the Immortal analogue's raised barrier to 3 hit points left.
+
+## Amendment 6 (WP5 implementation agent, 2026-12-10; for the orchestrator to confirm): WP5 as built
+
+Decisions taken while building WP5, each recorded under Q0002 so it can be brought back:
+
+1. **One link per channel.** The snapshot writer adds a `LinkView` from each channelling unit to the unit its channel
+   holds, with the ability as its source (`world/snapshot.rs` `write_channel_links`), unless the effect views already
+   join the two for the same ability. The Neural Parasite tentacle in flight is a `Tether` missile's link and the
+   channel keeps that same link (same ends and source) once it lands, so the client holds one `neural_tentacle` look
+   across both phases (its link slot is keyed by ends and source). A Graviton channel's link is this one alone. The
+   writer changes no authoritative state; the goldens are unchanged (`control_spells_snapshot_tests.rs`).
+2. **Presentation kinds are data.** `StatusKind::Lifted` and `Controlled` with `StatusFlags::lifted` and `controlled`;
+   `statuses.ron` gives `graviton_lift` `presentation: [Lifted]` and `neural_parasite` `presentation: [Controlled]`.
+   `microbial_shroud` raises no kind: the cloud's area look shows where it holds (D-11's five looks have no shroud mark).
+3. **The lift is a client pass** (`client::raised::status_lift`), run once per completed snapshot right after the
+   raised-body lift (tick driver and the session's initial snapshot), so previous, current and interpolated records
+   share one altitude and picking, bars, effect anchors and tethers follow the raised body. `StatusLifts` converts each
+   status's `LiftSpec` once; `LiftTracks` (sorted by entity, buffer reserved and retained) steps a track's level by
+   `1 / rise_ticks` per tick while the entity bears a lifting status and by `1 / fall_ticks` after, drops it on the
+   ground, and draws `height × (3l² − 2l³)`; several lifting statuses take the highest. `ground_z` is untouched, so the
+   shadow and the air indicator stay on the ground. A status that returns during the fall rises from there.
+4. **Selection pruning keeps control groups.** `BattleSelection::leave_unowned` drops a selected unit whose presented
+   owner is not the selection's on that frame (called after `depart` in `sync_live_battle_system`); its control groups
+   keep it, as they keep a housed unit, so it is there again when control returns. Orders already skip a recipient the
+   player does not own (`battle_pipeline/commands.rs`).
+5. **Cancel.** `CardLabel::CancelChannel` ("Cancel", `CardAction::Order(UnitOrder::CancelChannel)`) appears while any
+   selected unit's `ChannelStateView` is cancelable, after the morph cancel. "The card's existing cancel key" is read as
+   the cancel entries' rule: like Cancel build and Cancel morph it takes its position's key (Q0115); Escape keeps
+   cancelling a command mode.
+6. **Admission parity.** `published_actions.rs` publishes animation states, not commands; the Cancel button's parity is
+   `ChannelStateView::cancelable == SimWorld::channel_is_cancelable` for every listed channel, tested on both shipped
+   channels before and after Cancel (`control_spells_snapshot_tests.rs`), and the view lists every channel the viewer
+   holds.
+7. **Feed lines (§5).** `BattleSession::channel_ends` collects `(caster owner, ChannelEnd)` per tick from
+   `SimWorld::channel_ends`; the feed writes one line for the viewer per reason except `Finished` and `Ordered`
+   (`status::channel_end_text`). A caster already removed from the world when the tick ends has no owner to read, so a
+   channel ended by its caster's death (`CasterDied`, ended in the reap's pass) gives no line: the death is the news.
+   Carrying the owner on `ChannelEndRecord` would be a simulation change, out of WP5's scope.
+8. **Looks** (`effects.ron`, no new texture): `graviton_beam` (Link: alpha body and additive cold-blue light, pulses
+   scrolling to the caster), `neural_tentacle` (Link: Abduct's structure in an opaque dark violet, grip shrinking with
+   a short tentacle), `microbial_shroud` (Area: thin pale grey-green haze, `Critical` edge ring on `AreaRadius`, billows
+   by `shroud_billow`), `lifted` and `controlled` (Status: held shells with a beating rim, cold blue and violet), named in
+   `defaults.status` (`Lifted`, `Controlled`) and in the casters' blocks (`flying_saucer`: Graviton Beam;
+   `mycelium_shaman`: Neural Parasite, Microbial Shroud). Ramps `graviton`, `graviton_body`, `parasite`, `shroud`,
+   `shroud_edge`. They await Q0080's review rounds like every look.
+9. **`area_link_gpu_tests.rs` stages its WP10 looks only** (`STAGED_LOOKS`: storm, cloud, Abduct's tongue): it copied
+   every area and tether ability a shipped block names onto one caster, so the new blocks would have queued casts behind
+   a channel and run its tongue measures on the beam.
+10. **GPU captures** (`client/tests/control_spells_gpu_tests.rs`, class `Gpu` in `suites.ron`): an ignored parent run
+    with `SPACE_SCUFFLE_CONTROL_SPELLS_OUT` set, one child through `gpu_run` (the harness holds the GPU lock), three
+    scenes on open ground with the abilities copied onto a presentable ground type (the shipped casters have no media).
+    The child asserts the lifted record is drawn the lift's height above `ground_z`, the controlled record is the
+    viewer's with the flag, and the cloud is presented; captures `lifted.png`, `controlled.png`, `shroud.png`.
+
+## As built
+
+Built on branch `spells-build`, 2026-12-09 to 2026-12-10, from `main` `b7faf1cd`; `origin/main` `351f8af7`
+(`kprime-land`, schema 84) merged at `d82da438`. Evidence:
+[`docs/evidence/2026-12-08-control-spells.md`](../evidence/2026-12-08-control-spells.md).
+
+| WP | Commit | What |
+|---|---|---|
+| WP0 | `fe76dcdd` | Verify items V-1 to V-10 settled (all at their defaults), the censuses begun, B-324 to B-327 filed; Amendment 1 (schema 85, `CancelChannel` tag 32) |
+| WP1 | `0f679ae3`, `6db82c58`, `d5c18bf9` | Channels, `UnitOrder::CancelChannel`, `PlayerView::channel_states`, the schema; Amendment 2 |
+| WP2 | `e5ce8d3c`, `5fb9f77a`, `8579743a` | The D-4 census (S-3 fired; Horizon Amendment 36, D-H18), the combat plane and Graviton Beam; Amendment 3 |
+| WP3 | `faa2a2e2`, `ac7bf67e` | Control transfer and Neural Parasite, innate statuses; Amendment 4 |
+| WP4 | `ab22c34b`, `19dc7d5b` | Microbial Shroud; Amendment 5 |
+| — | `d82da438`, `9e8cc0b6` | `origin/main` merged; goldens and pins re-recorded at schema 85 (evidence §4) |
+| WP5 | `d6894007`, `fc1db444` | Channel links, `Lifted`/`Controlled`, the client lift, selection pruning, Cancel, feed lines, five looks, three GPU captures; Amendment 6 |
+| WP6 | this commit | `DESIGN.md` (Abilities row, B-70 fixed, B-69 narrowed), plan `2026-11-05-sc2-deviation-fixes` A31.10 note, the index row, this section, evidence §9 |
+
+Measured so far: goldens native and `wasm32-wasip1`, debug and release, green at schema 85 after the re-record; every
+latency probe (WP1 to WP4) reproduced every golden and pin with the new hashed fields unhashed, so no golden or pinned
+world moves in behaviour (S-1, S-2 hold there). **Pending:** the heavy records of §8 (matrix at the seeds of record,
+harness seeds 1 to 1,000 × 14 families, the throughput bench rows) through `~/scratch/spells-build/RUN.sh` against
+`351f8af7`, which must show matrix and harness byte-identical and the bench within noise (S-1, S-6), and the package
+gate. The index row moves to `Done` when both are green. B-326 stays open and B-327 open as the interim; B-324 and B-325
+are kept minor deviations.

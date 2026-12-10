@@ -149,7 +149,12 @@ impl SimWorld {
                         .resolve_filter(filter)
                         .is_some_and(|resolved| {
                             let context = cast_context(caster, ability_index, target.id);
-                            passes_filter(resolved, &context, target, &self.catalog, &self.effects)
+                            passes_filter(
+                                resolved,
+                                &context,
+                                target,
+                                (&self.catalog, &self.effects, &self.entities),
+                            )
                         })
                 });
                 filtered && (target.owner == caster.owner || self.is_seen_by(caster.owner, target))
@@ -160,7 +165,7 @@ impl SimWorld {
 
     /// Whether `viewer` sees `target` well enough to aim a spell at it: its cell is visible to
     /// `viewer` (where `viewer` has a vision map) and, if concealed, detected.
-    fn is_seen_by(&self, viewer: PlayerId, target: &Entity) -> bool {
+    pub(super) fn is_seen_by(&self, viewer: PlayerId, target: &Entity) -> bool {
         Self::sees_enemy(&self.map, &self.vision_maps, viewer, target)
             && Self::is_entity_targetable(target, &self.map, &self.vision_maps, viewer)
     }

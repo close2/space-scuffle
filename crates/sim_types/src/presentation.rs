@@ -102,6 +102,12 @@ pub enum StatusKind {
     RangeReduced,
     /// A status revealing the unit through cloak and burrow is running.
     Revealed,
+    /// A status lifting the unit off the ground is running (plan `2026-12-08-control-spells`
+    /// D-10: Graviton Beam's lift).
+    Lifted,
+    /// A status passing the unit to another player's control is running (plan
+    /// `2026-12-08-control-spells` D-10: Neural Parasite).
+    Controlled,
 }
 
 /// Whether a flag is off; the spell flags are then left out of a serialized frame, so frames
@@ -149,6 +155,12 @@ pub struct StatusFlags {
     /// A revealing status is running ([`StatusKind::Revealed`]).
     #[serde(default, skip_serializing_if = "is_false")]
     pub revealed: bool,
+    /// A lifting status is running ([`StatusKind::Lifted`]).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub lifted: bool,
+    /// A control-transferring status is running ([`StatusKind::Controlled`]).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub controlled: bool,
 }
 
 impl StatusFlags {
@@ -164,6 +176,8 @@ impl StatusFlags {
             StatusKind::Stunned => self.stunned,
             StatusKind::RangeReduced => self.range_reduced,
             StatusKind::Revealed => self.revealed,
+            StatusKind::Lifted => self.lifted,
+            StatusKind::Controlled => self.controlled,
         }
     }
 }
@@ -398,7 +412,11 @@ mod tests {
             stunned: false,
             range_reduced: true,
             revealed: false,
+            lifted: true,
+            controlled: false,
         };
+        assert!(flags.has(StatusKind::Lifted));
+        assert!(!flags.has(StatusKind::Controlled));
         assert!(flags.has(StatusKind::DamageOverTime));
         assert!(!flags.has(StatusKind::Stunned));
         assert!(flags.has(StatusKind::RangeReduced));

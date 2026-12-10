@@ -1,6 +1,9 @@
 //! The combined modifiers of the statuses a unit carries (plan
-//! `2026-11-10-spellcaster-mechanics` D-3, §6): stun, movement speed, weapon range, reveal and
-//! the suppressions of detection, collision, boarding, Blink and attacks.
+//! `2026-11-10-spellcaster-mechanics` D-3, §6): stun, movement speed, weapon range, reveal,
+//! the suppressions of detection, collision, boarding, Blink and attacks, and (plan
+//! `2026-12-08-control-spells` D-5 to D-8) the combat plane, command, energy regeneration,
+//! the suppressions of transport and morph, and the factor on weapon strikes from the air. Control transfer (D-7) is not a modifier: it moves
+//! hashed ownership, which `crate::effects::control` settles beside this fold.
 //!
 //! # Responsibility
 //! Folds a unit's statuses into one [`StatusModifiers`] and states how each modifier changes
@@ -17,19 +20,21 @@
 //! # Invariants
 //! - An entity without statuses carries [`StatusModifiers::NEUTRAL`], under which every
 //!   reader computes exactly what it computed before statuses existed.
-//! - The fold is independent of status order: factors multiply, deltas add, flags or, and
-//!   the range floor is the greatest floor of the statuses that change a range.
+//! - The fold is independent of the order statuses were applied in: factors multiply, deltas
+//!   add, flags or, the range floor is the greatest floor of the statuses that change a range,
+//!   and a plane is the one of the bearer's plane-setting status listed last in the catalog
+//!   (the table is sorted by status id; validation lets an effect tree apply at most one).
 
 use super::state::EffectWorld;
 use crate::catalog::SpellCatalog;
-use sim_types::{EntityId, SimScalar, StatusSpec};
+use sim_types::{EntityId, SimScalar, StatusSpec, TargetPlane};
 
 /// What a unit's statuses do to it, combined.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "independent modifiers of the status data (stun, reveal, five suppressions), each read \
-              by a different system"
+    reason = "independent modifiers of the status data (stun, reveal, seven suppressions, \
+              uncommandable), each read by a different system"
 )]
 pub struct StatusModifiers {
     /// The unit cannot move, attack or cast (its orders wait).
@@ -57,6 +62,23 @@ pub struct StatusModifiers {
     /// The unit starts no weapon swing (plan `2026-11-05-sc2-deviation-fixes` Amendment 31,
     /// D-31-4).
     pub suppress_attack: bool,
+    /// The plane a status puts the unit in for combat and sight (plan
+    /// `2026-12-08-control-spells` D-5); `None` leaves its own (`Entity::combat_plane`).
+    pub plane: Option<TargetPlane>,
+    /// The unit's owner cannot command it (plan `2026-12-08-control-spells` D-6).
+    pub uncommandable: bool,
+    /// Sum of the statuses' energy regeneration deltas, energy per tick (saturating); the
+    /// regeneration it changes is clamped at zero by its reader.
+    pub energy_regen_delta_per_tick: SimScalar,
+    /// The unit neither loads nor unloads as a transport (plan `2026-12-08-control-spells`
+    /// D-7).
+    pub suppress_transport: bool,
+    /// The unit starts no morph, warp-in or construction (plan `2026-12-08-control-spells`
+    /// D-7).
+    pub suppress_morph: bool,
+    /// Product of the statuses' factors on weapon strikes from air attackers, non-negative
+    /// (saturating; plan `2026-12-08-control-spells` D-8).
+    pub air_weapon_damage_factor: SimScalar,
 }
 
 impl Default for StatusModifiers {
@@ -79,6 +101,12 @@ impl StatusModifiers {
         suppress_boarding: false,
         suppress_blink: false,
         suppress_attack: false,
+        plane: None,
+        uncommandable: false,
+        energy_regen_delta_per_tick: SimScalar::ZERO,
+        suppress_transport: false,
+        suppress_morph: false,
+        air_weapon_damage_factor: SimScalar::ONE,
     };
 
     /// Folds the statuses `entity` carries in `effects`, reading their specs from `spells`.
@@ -118,7 +146,42 @@ impl StatusModifiers {
             suppress_boarding: self.suppress_boarding || spec.suppress_boarding,
             suppress_blink: self.suppress_blink || spec.suppress_blink,
             suppress_attack: self.suppress_attack || spec.suppress_attack,
+            plane: spec.plane.or(self.plane),
+            uncommandable: self.uncommandable || spec.uncommandable,
+            energy_regen_delta_per_tick: self
+                .energy_regen_delta_per_tick
+                .saturating_add(spec.energy_regen_delta_per_tick),
+            suppress_transport: self.suppress_transport || spec.suppress_transport,
+            suppress_morph: self.suppress_morph || spec.suppress_morph,
+            air_weapon_damage_factor: self
+                .air_weapon_damage_factor
+                .saturating_mul(spec.air_weapon_damage_factor),
         }
+    }
+
+    /// The raw damage, before shields and armour, a weapon strike of `raw` deals to a unit under
+    /// these modifiers when its attacker is in the air plane (plan `2026-12-08-control-spells`
+    /// D-8, V-3): `raw` times the factor. A factor of exactly 1 returns `raw` itself, so a unit
+    /// without such a status takes every strike as before.
+    #[must_use]
+    pub fn air_weapon_damage(self, raw: SimScalar) -> SimScalar {
+        if self.air_weapon_damage_factor == SimScalar::ONE {
+            raw
+        } else {
+            raw.saturating_mul(self.air_weapon_damage_factor)
+        }
+    }
+
+    /// The energy regeneration, per tick, of a unit whose archetype regenerates `rate`, under
+    /// these modifiers: `rate` plus the statuses' delta, never below zero. With no delta it is
+    /// `rate` exactly.
+    #[must_use]
+    pub fn energy_regen(self, rate: SimScalar) -> SimScalar {
+        if self.energy_regen_delta_per_tick == SimScalar::ZERO {
+            return rate;
+        }
+        rate.saturating_add(self.energy_regen_delta_per_tick)
+            .max(SimScalar::ZERO)
     }
 
     /// The range, in world units, of a weapon of `range` (upgrades included) that is `melee` or
@@ -206,6 +269,50 @@ mod tests {
             structure.weapon_range(SimScalar::from_i32(7), false),
             structure.range_floor
         );
+    }
+
+    #[test]
+    fn an_energy_delta_adds_to_regeneration_and_stops_at_zero() {
+        let rate = SimScalar::from_raw(SimScalar::ONE.raw() / 32);
+        assert_eq!(StatusModifiers::NEUTRAL.energy_regen(rate), rate);
+        let stopped = StatusModifiers {
+            energy_regen_delta_per_tick: -rate,
+            ..StatusModifiers::NEUTRAL
+        };
+        assert_eq!(stopped.energy_regen(rate), SimScalar::ZERO);
+        let drained = StatusModifiers {
+            energy_regen_delta_per_tick: SimScalar::from_i32(-1),
+            ..StatusModifiers::NEUTRAL
+        };
+        assert_eq!(
+            drained.energy_regen(rate),
+            SimScalar::ZERO,
+            "clamped at zero"
+        );
+        let boosted = StatusModifiers {
+            energy_regen_delta_per_tick: rate,
+            ..StatusModifiers::NEUTRAL
+        };
+        assert_eq!(boosted.energy_regen(rate), rate + rate);
+    }
+
+    #[test]
+    fn an_air_damage_factor_scales_only_when_it_is_not_one() {
+        let raw = SimScalar::from_raw(SimScalar::ONE.raw() * 6 + 3);
+        assert_eq!(StatusModifiers::NEUTRAL.air_weapon_damage(raw), raw);
+        let shrouded = StatusModifiers {
+            air_weapon_damage_factor: SimScalar::HALF,
+            ..StatusModifiers::NEUTRAL
+        };
+        assert_eq!(
+            shrouded.air_weapon_damage(SimScalar::from_i32(6)),
+            SimScalar::from_i32(3)
+        );
+        let none = StatusModifiers {
+            air_weapon_damage_factor: SimScalar::ZERO,
+            ..StatusModifiers::NEUTRAL
+        };
+        assert_eq!(none.air_weapon_damage(raw), SimScalar::ZERO);
     }
 
     #[test]
