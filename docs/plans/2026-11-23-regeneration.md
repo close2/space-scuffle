@@ -505,6 +505,9 @@ conversion.
   `hp_regen_per_tick` on the mode (`Option<f64>`, `None` keeps the archetype's), read by `upkeep_entity` through the
   settled mode, as weapons are overridden through `ground_weapon_override`. The Roach analogue then gets a
   `burrowed` mode gated by the Burrow research (absent from `upgrades.ron`) and Tunneling Claws its movement.
+  **Built by plan [`2026-12-08-zerg-burrow`](2026-12-08-zerg-burrow.md)** (B-38): the mode field
+  `hp_regen_per_tick` (its D-3, WP1) and the burrowed Roach analogue's 0.28 per tick behind the Burrow research
+  (its WP3).
 - **F-2: an energy-regeneration delay field.** Added when an archetype needs one (D-3).
 - **F-3: shields of a Protoss structure under construction.** Ours are 0 until completion, then full
   (`finish_structure`). Whether the game's grow with progress like life is not sourced (**verify**); not
