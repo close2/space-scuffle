@@ -273,7 +273,7 @@ SuiteCatalog(
             "crates/client/src/{bubble_shader.rs,bubble_optics.rs,render_compatibility.rs,flipbook_clock.rs,vfx.rs,vfx/**,smog/**,terrain/**,camera.rs,battle_hud/**,effects/**}",
             "assets/captures/showcase.ron",
             "assets/scenarios/{showcase.ron,showcase_effects.ron}",
-            "assets/catalog/{effects.ron,units.ron,start_loadouts.ron}",
+            "assets/catalog/{effects.ron,units.ron,faction_derivations.ron,start_loadouts.ron}",
             "crates/client/tests/support/gpu_run.rs",
         ]),
         // Its `shell_order_audit::gpu_tests` start the real renderer to check the pipeline cache.

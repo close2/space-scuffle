@@ -101,7 +101,10 @@ const ENGINE_FRAMES: [&str; 33] = [
     "drain_spell_impacts",
 ];
 /// Call-stack depth DHAT records; a stack that reaches it is truncated and fails the test.
-const STACK_DEPTH: usize = 128;
+/// 256, as in the client's `sync_allocation_count_tests.rs`: the setup's RON parse of the nested
+/// effect trees in a debug build reaches 129 frames since the catalog loader gained its
+/// derivation step (plan `2026-12-09-nocturne-coven-faction` WP1), one frame deeper than before.
+const STACK_DEPTH: usize = 256;
 
 /// What a child runs in its window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
