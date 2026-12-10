@@ -1005,3 +1005,86 @@ analogue's free burrow; P-15; P-16 (rule M at speed 0, built-in burrowed class, 
 `catalog_reference_values_tests::burrowed_stances_follow_starcraft` (with `burrow` in the research cost table);
 P-19 is `runtime_catalog_tests::an_edited_burrow_research_frees_a_burrow_without_recompiling`. P-20 and P-22 are
 `~/scratch/burrow-build/RUN-wp3.sh` (base `351f8af7`), run by the orchestrator; §8 predicts no world moves.
+
+## Amendment 6 (WP4 and WP5 as built, 2026-12-10): the card, the presentation and the records
+
+Written by the implementation package of branch `burrow-build` (on WP3 `23bbf5b7`, no rebase). No simulation
+behaviour changes; the one `sim_core` edit renames a local (A6.3).
+
+**A6.1 WP4 as built (§10).**
+
+- **Rule M reaches the card through the selection** (C-5). `SelectedFact` gains `stance_cannot_move`, filled by
+  `battle_hud::model::stance_anchored` from `SimWorld::stance_cannot_move` whenever the HUD summarizes the
+  selection (every tick and on a selection change, the world being at hand in both callers); `PlayerView` gains
+  nothing (§5). A fact rule M anchors contributes no Stop (`derive_fixed`) and no Scan Move (the A slot); Hold,
+  and Attack on a unit for a stance that has it, are unchanged. **Decision:** the flag rides on the fact rather
+  than a new view field, so the card keeps reading one rule with admission and no hashed or published state
+  changes.
+- **Client admission** (`battle_pipeline/commands.rs::capable`). Mobility is `mobile_when_settled`: not
+  `immobile_after_channel`, not rule-M-anchored, and either a settled mode with a locomotion of its own (its
+  researched speed is then positive) or a default locomotion with a positive speed. It replaces the authored
+  speed of the current stance (A2.1's note): a burrowed Roach analogue under Tunneling Claws is mobile though its
+  authored speed is zero, and an unburrowing one counts as mobile like any unit leaving an anchoring mode. Stop
+  also asks `!stance_cannot_move`, as the simulation's `takes_order` does; without it client admission sent a Stop
+  the simulation drops (found by the new agreement test).
+- **The feed.** `ModeRejection::NoLandingSite` reads "there is no room here for that stance": a burrow and an
+  unburrow share the landing's refusal (A3.2), so the sentence names neither. A Move that reaches only anchored
+  units is refused before sending with the selection's refusal ("select units that can perform this order").
+- **C-1 and C-2** needed no production change: mode entries are interned by mode name (`ModeId`), so the nine
+  burrows and the Lurker analogue's share one entry, locked by `ability_locks` until every contributor is
+  unlocked, and the switch goes only to the units whose admission takes it. The hall analogue's card offers the
+  research with its price; **decision:** no card entry shows a research or training time today, so C-2's "time"
+  is not shown either (a card-wide feature, out of scope).
+- **Presentation (C-3).** The two burrowed stances that move under research (the Roach and Infestor analogues)
+  name `burrow_trail` in their presentation blocks (`units.ron`, `modes: [(mode: "burrowed", moving: …)]`); the
+  dig, mound and emerge looks come from the concealment defaults for every burrowed mode. The lab-only entry that
+  carried the trail is removed (`tests/data/effect_lab_blocks.ron` is empty; its rule forbids an effect both
+  lab-only and shipped).
+- **Test finders.** The Roach analogue (type 3) now precedes the Lurker analogue (type 38) in catalog order and its
+  burrow is locked, so the finders that took "the first burrowed or mode unit" took a locked switch: as A5.2 did for
+  the others, `battle_harness::burrower` (new helper `free_burrow`), `stance_gpu_tests`' `burrowing_unit` and
+  `plain_burrower`, `skirmish_match_tests`' `mode_unit` and `battle_mode_tests`' `mode_of` take a switch no
+  research locks.
+
+**A6.2 Tests (C-1 to C-6).** Card unit tests `c1_burrowing_units_share_one_burrow_entry_locked_until_researched`,
+`c1_a_free_burrower_enables_the_shared_entry_alone`, `c2_the_hall_offers_the_burrow_research_with_its_price`,
+`c5_a_burrowed_unit_shows_stop_and_scan_move_only_once_it_can_move`,
+`c5_an_anchored_burrowed_unit_does_not_hide_a_mobile_members_orders`; commands unit tests (admission and card
+agree on rule M, the simulation walks the researched unit underground; an anchored unit unburrows and is mobile
+meanwhile; a mixed Burrow reaches only the free unit); the status sentence; the fog's moving burrowed enemy (C-4);
+`effect_catalog_tests::every_shipped_burrowed_stance_digs_stands_emerges_and_trails_when_it_moves` (C-3);
+`runtime_media_tests::burrowed_stances_without_an_atlas_are_drawn_from_their_units_clips` (C-6); and the new GPU
+target `client/burrow_mover_gpu_tests` (class `Gpu`, rule `burrow`): standing, burrowed by a real command, moving by
+a real Move after research, checked by what was published and by the unit's screen patch. The radv picture and the
+numbers are in the evidence file §3.
+
+**A6.3 The C5 rename.** WP3's slug `burrow` made the local `burrow` of `validate_mode_locomotion` a catalog
+identity for charter check C5; it is `places_burrow` now (`7c94b726`).
+
+**A6.4 Follow-up, not a WP4 result.** On radv at the default battle camera the five trails a moving burrowed unit
+laid are barely visible on the skirmish's light ground: the scar is faint and the dust (0.35 unit radii) falls
+below the 6 px minimum screen size (evidence §3). The look was made on the effect lab's stage; its legibility at
+battle zoom is for the effect review (plan `2026-11-09-effect-visualization`), with the Swarm media batch.
+
+**A6.5 WP5.** `DESIGN.md`: the "Abilities and spells" row gains the stance clause and the burrow tests; B-38 and
+B-68's R9 **fixed** (commits, evidence); B-97's sentence states the built burrows are not cancellable; B-345 says
+which analogue is playable. Pointers: plan `2026-11-23-regeneration` §14 F-1 and plan `2026-11-05-sc2-deviation-fixes`
+A31.10 and R9 point here; plan `2026-12-07-autocast-toggle` F-4 points to B-343 and its F-A1's Explode to B-344.
+Evidence [`docs/evidence/2026-12-08-zerg-burrow.md`](../evidence/2026-12-08-zerg-burrow.md). The index row stays
+`Active` until the package gate is green and the WP2–WP3 comparison run reports.
+
+## As built (branch `burrow-build`)
+
+Built from `main` `b7faf1cd`, merged with `main` `edfef2b3` (WP2) and `351f8af7` (WP3). Evidence:
+[`docs/evidence/2026-12-08-zerg-burrow.md`](../evidence/2026-12-08-zerg-burrow.md).
+
+| WP | Commits | What |
+|---|---|---|
+| WP0, WP1 | `8ae12a09` | Register rows, verify items (A1); stance data: disarm, sight, regeneration, ability list, boarding and work rules (A1.5) |
+| WP2 | `28a0ac02`, `3d28b7f3` | Burrowed motion, `ModifyModeMotion`, `stance_motion`, rule M (A2); the landing search for both burrow directions (A3, A4) |
+| WP3 | `23bbf5b7` | The Burrow research (upgrade 83), nine burrow rows, Tunneling Claws and Glial as `ModifyModeMotion` (A5) |
+| WP4 | `7c94b726`, `c3a173c9`, `1cab6cd8` | Card and admission read rule M; the trail on the two movers; C-1 to C-6 tests and the radv check (A6) |
+| WP5 | this commit | `DESIGN.md`, pointers, evidence (A6.5) |
+
+Open at hand-back: the package gate on the final tree; the WP2–WP3 comparison run (`RUN-wp3.sh 23bbf5b7`, P-20,
+P-22); then the index row becomes `Done`.
