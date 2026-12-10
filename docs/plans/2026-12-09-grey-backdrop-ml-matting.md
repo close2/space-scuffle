@@ -1501,3 +1501,85 @@ records them. The decisions below remain open.
 | **O-14** (new) | Which unit to raise in the scratch bundle for judging the pillar | A raised copy of the pilot's `aether_automaton` (whole-body framing, captioned as such) |
 | **O-15** (new) | The fallback-capable `with-gpu-lock` on the notebook | You install it (for example the scratch copy, changed to resolve `/run/lock` first, then `$XDG_RUNTIME_DIR/gpu-lock/`); the repository does not carry the script |
 | **O-16** (new) | Real clips with smoke reaching the border or a projectile crossing it, as P-5′/P-6′ positives | Synthetic positives plus the 12 v4 clips; any real clip you hand in is added to WP-Q's measurement |
+
+## Amendment 4 (orchestrator, 2026-12-10): the glass shadow is the bubble's own, for every bubble
+
+The owner answered in chat on 2026-12-10. These decisions are binding and change WP-GS (A3.3); A3.4 and A3.6 keep
+their design and only their open decisions close.
+
+### A4.1 Owner decisions (2026-12-10, chat, binding)
+
+- **No shadow from the media's alpha.** The owner: "Just make a shadow of the bubble itself (as if there was nothing
+  inside)." A3.3's third term, the media's contact shadow (the plane construction, the atlas sample,
+  `contact_darkening` and `contact_softness`), is dropped. The shadow is the glass sphere's own: the faint darkening
+  disc and the caustic focusing ring of `9bbf6775` (`glass_shadow.wgsl`, `indicators.rs` on
+  `feat/raised-bubble-mist-pillar-rebased`).
+- **O-13 answered: every bubble gets the glass shadow,** units and structures, opaque media included. A3.3's split by
+  the atlas's alpha mode is dropped.
+- **O-14 answered as its default:** the mist pillar (WP-P) is judged on a raised copy of the pilot's
+  `aether_automaton`.
+- **O-16 answered as its default:** WP-Q is tested with the synthetic cases and the 12 v4 clips now; a real clip the
+  owner hands in later joins WP-Q's measurement.
+
+### A4.2 WP-GS as changed
+
+**One shadow for every bubble.** No bubble casts a shadow-map shadow any more. `BubbleInstance` requires
+`NotShadowCaster`, so every path that draws a bubble (the battle's spawn, reuse and re-bind, the swarm, the smog
+showcase, the fog's snapshot images and the lab scenes) is covered by one rule, not by a switch per path. One decal
+child per bubble is attached by one system to every new `BubbleInstance`, so the pool's child sets keep one shape.
+
+**The decal is the exact shadow of a glass sphere.** For a ground point `p`, the light ray from `p` is tested
+against the bubble's sphere (a dome is the same sphere, centred on the ground). The ray's closest distance to the
+centre, as a share `q` of the radius, drives both terms:
+1. **the glass disc:** `glass_darkening · (1 − smoothstep(0.1, 0.9, q))`;
+2. **the caustic ring:** `caustic_gain · exp(−((q − ring_radius) / ring_width)²)`, premultiplied light added to the
+   ground.
+
+The shadow of a lifted sphere is therefore an ellipse stretched along the light, a dome's covers its footprint, and a
+sunk sphere's shrinks to the cap above the ground, all from one test. The quad is turned to the light and sized to
+the ellipse (`decal_scale` is its margin).
+
+**The uniform changes only when the shadow's shape does.** It is written in units of the shadowing radius, relative
+to the quad: the centre's height in radii, the light in the quad's frame, the strength and the profile. A ground unit
+walking writes no uniform (its transform moves the quad); only a change of altitude, of the shell's shadow lane or
+sink, of the light or of the optics writes it.
+
+**The shadow lane stays the source of truth.** As `bubble_shadow.wgsl` did for the caster, the shadowing sphere
+shrinks towards the foot by `1 − driven.z` and sinks by `shape.x`; the strength is also `1 − driven.z`. Fog needs no
+rule of its own: a bubble the fog hides is hidden, and its decal with it.
+
+**What goes away.** `bubble_shadow.wgsl`, `BubbleDomeMaterial::prepass_vertex_shader`, `casts_own_shadow` and the
+`NoAutomaticBatching` switching in `stance.rs` and the snapshot pool existed only because a bubble cast through the
+shadow maps; with no bubble in them they are removed. The tests that pinned the switching
+(`the_batching_marker_follows_the_shell_on_every_frame`, `only_a_shell_that_moves_the_shadow_caster_casts_unbatched`)
+become tests that the decal follows the lane on every frame.
+
+**Data.** `bubble_optics.ron` gains `glass_shadow: (glass_darkening, caustic_gain, ring_radius, ring_width,
+decal_scale, min_light_up)`, starting at the branch's values (0.35, 0.22, 0.6, 0.15, 1.2, 0.15), each parsed with a
+typed error and a range check.
+
+**Tests (replacing A3.3's table).**
+
+| Test | Where | What it checks |
+|---|---|---|
+| U-GS1 | `glass_shadow.rs` `#[cfg(test)]` | The pose: the quad lies on the ground under the centre projected along L, turned to the light, for spheres, domes and lifted bubbles; uniform size and alignment; a ground unit's uniform does not depend on its position or its ground |
+| U-GS2 | same | The shrink and sink follow `driven.z` and `shape.x` as the caster's did; a fully faded shadow is hidden |
+| U-GS3 | `bubble_optics.rs` tests | Each `glass_shadow` field outside its range is refused; the shipped values parse |
+| I-GS1 | `render_pool_tests.rs` | Every bubble, fresh or reused, has one decal child and `NotShadowCaster` |
+| I-GS2 | `battle_fog_tests.rs` | Through a cloak and a burrow and emerge, on every frame, the decal's strength and shrink equal the shell's lane |
+| S-GS1 | `sync_steady_state_tests.rs` | A steady window adds no asset or entity and writes no decal uniform |
+| G-GS1 | `glass_shadow_gpu_tests.rs` | Over the ground: the disc's centre is darkened by at most `glass_darkening` plus 0.03, the ring is brighter than the bare ground, and at zero strength no pixel changes |
+| G-GS2 | same | A dome: the ground under it reads as lit ground, within the disc's darkening |
+| G-GS3 | `stance_gpu_tests.rs` | The burrow assertions hold on the decal |
+| G-GS4 | `gpu_validation_tests.rs` | `glass_shadow.wgsl` composes and validates |
+
+The acceptance, the frame-time limit (S-GS2) and the captures of A3.3 stand, except that the 400-unit battle now
+measures the decals it draws, not hidden ones, and the opaque bubbles' G-1 capture is no longer byte-identical by
+design. The captures for the owner go to `~/scratch/grey-pilot/shadow/`: before and after, at battle zoom and at the
+closest zoom, with a building dome and a few units.
+
+### A4.3 Decisions still open
+
+O-13, O-14 and O-16 are answered above. O-15 stays at its default: the repository does not carry the script, and
+the fallback-capable copy in `~/scratch/grey-pilot/bin/` is put on `PATH` only for a physical-GPU capture, never
+under `cargo gate`.
