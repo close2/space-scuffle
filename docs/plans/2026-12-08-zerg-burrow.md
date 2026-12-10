@@ -1073,6 +1073,39 @@ A31.10 and R9 point here; plan `2026-12-07-autocast-toggle` F-4 points to B-343 
 Evidence [`docs/evidence/2026-12-08-zerg-burrow.md`](../evidence/2026-12-08-zerg-burrow.md). The index row stays
 `Active` until the package gate is green and the WP2–WP3 comparison run reports.
 
+## Amendment 7 (package gate fix and the comparison run, 2026-12-10): a GPU test's subject, P-20 and P-22
+
+Written by the implementation agent of branch `burrow-build` after the package gate on `0e49556e` failed on one
+target. Test-only; no shipped code or data changes.
+
+**A7.1 The failure.** `client/status_gpu_tests::the_outer_shell_is_drawn_only_while_the_barrier_has_absorption_left`
+failed on radv, twice: "no outer shell once the barrier is down: 6" (at most 2 tolerated). It is deterministic: the
+same 6 ring pixels, by 9 to 11 levels, on every run, and 5 pixels on lavapipe.
+
+**A7.2 Cause.** The test gives a barrier to the first presentable mobile ground unit without modes
+(`presentable_ground`, filter `modes.is_empty()`). On `main` that is `rhino_beetle`; WP3 gives it a burrow stance,
+so the burrow tree picks `napalm_wheeler` instead (both found by a probe on each catalog). The test counts changed
+pixels in a ring 1.08 to 1.30 screen radii round the unit, standing before the barrier against the barrier down.
+The larger wheeler's own shadow lies in that ring just under its outline, and its own look there differs slightly
+between the two shots, so 6 of its own shadow pixels change. No shell lingers: every later shot with all effect
+layers hidden shows the same change in the same pixels, the creature the "down" shot also spawns is not the cause (the run without
+it is the same), and with `main`'s catalog and the subject forced to `napalm_wheeler` the test fails the same way on
+`main`'s code. So `main`'s test held only because of which unit it picked: not burrow's defect, and not a bug of the
+shipped game, but it reproduces on `main` with that subject.
+
+**A7.3 Fix.** The two "nothing may be drawn" counts of the test (barrier down, and barrier up with its layers
+hidden) count only ring pixels the unit itself leaves as bare ground: those where the standing shot differs from the
+empty shot by at most the change level (`ring_changed_pixels_off_unit`). A lingering shell would show all round the
+ring (the raised one changes 563 of its 576 pixels), so the check keeps its power; the presence checks (barrier at
+0.5 and at 0.05) still count the whole ring. The diagnostic that lists the "down" pixels now prints before the
+assertions, with the counted pixels and all of them. Results: radv and lavapipe pass on the burrow catalog (off the
+unit 0; all 6 and 5, the wheeler's own shadow), and radv passes on `main`'s catalog (`rhino_beetle`, 0 and 0); the
+whole `status_gpu_tests` target passes on lavapipe (3 of 3). Logs `~/scratch/burrow-build/gpufix/`.
+
+**A7.4 P-20 and P-22 (WP2 and WP3).** `RUN-wp3.sh 23bbf5b7` against `main` `351f8af7`: every matrix, harness and
+clash output identical and both showcase runs green (P-20 met; S-1 and S-2 not reached); the largest callgrind rise
+per tick is +0.584 % (row 00), every row within 1 % (P-22's bar met; S-6 not reached). Evidence §2.
+
 ## As built (branch `burrow-build`)
 
 Built from `main` `b7faf1cd`, merged with `main` `edfef2b3` (WP2) and `351f8af7` (WP3). Evidence:
@@ -1084,7 +1117,7 @@ Built from `main` `b7faf1cd`, merged with `main` `edfef2b3` (WP2) and `351f8af7`
 | WP2 | `28a0ac02`, `3d28b7f3` | Burrowed motion, `ModifyModeMotion`, `stance_motion`, rule M (A2); the landing search for both burrow directions (A3, A4) |
 | WP3 | `23bbf5b7` | The Burrow research (upgrade 83), nine burrow rows, Tunneling Claws and Glial as `ModifyModeMotion` (A5) |
 | WP4 | `7c94b726`, `c3a173c9`, `1cab6cd8` | Card and admission read rule M; the trail on the two movers; C-1 to C-6 tests and the radv check (A6) |
-| WP5 | this commit | `DESIGN.md`, pointers, evidence (A6.5) |
+| WP5 | `0e49556e` | `DESIGN.md`, pointers, evidence (A6.5) |
+| Gate fix | this commit | The barrier ring test counts only pixels off its unit; P-20 and P-22 recorded (A7) |
 
-Open at hand-back: the package gate on the final tree; the WP2–WP3 comparison run (`RUN-wp3.sh 23bbf5b7`, P-20,
-P-22); then the index row becomes `Done`.
+Open at hand-back: the package gate on the final tree; then the index row becomes `Done`.
