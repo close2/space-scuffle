@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 /// The rule files a bundle holds; `factions.ron` is last so the indices of the others are stable.
-const FILES: [&str; 9] = [
+const FILES: [&str; 10] = [
     "units.ron",
     "structures.ron",
     "upgrades.ron",
@@ -26,6 +26,7 @@ const FILES: [&str; 9] = [
     "placement_rules.ron",
     "creep_rules.ron",
     "factions.ron",
+    "faction_derivations.ron",
 ];
 
 fn catalog_directory() -> PathBuf {
@@ -57,6 +58,17 @@ impl Bundle {
 
     fn load(&self) -> Result<RuntimeCatalogs, CatalogLoadError> {
         RuntimeCatalogs::load_from_directory(&self.directory)
+    }
+
+    /// Empties this bundle's `faction_derivations.ron`, for a test that edits an authored row in
+    /// a way its derived twin's entry cannot follow (a removed weapon its `weapon_names` still
+    /// translates): the derived rows are their sources' (`coven_catalog_tests.rs`), so the edit
+    /// is proved on the source alone.
+    fn without_derivations(&self) -> Result<(), std::io::Error> {
+        std::fs::write(
+            self.directory.join("faction_derivations.ron"),
+            "(format_version: 1, derivations: [])",
+        )
     }
 
     fn finish(self) -> Result<(), std::io::Error> {
@@ -2168,6 +2180,7 @@ fn queued_order_reaches(
 #[test]
 fn an_armed_structure_disarmed_in_its_file_loses_stop() -> TestResult {
     let bundle = Bundle::new("disarmed-structures")?;
+    bundle.without_derivations()?;
     let shipped = bundle.load()?;
     let armed: Vec<_> = shipped
         .units
@@ -2325,6 +2338,7 @@ fn an_anchoring_mode_given_hold_position_in_its_file_holds() -> TestResult {
 #[test]
 fn a_mode_without_its_replacement_weapon_in_its_file_is_unarmed() -> TestResult {
     let bundle = Bundle::new("unarmed-mode")?;
+    bundle.without_derivations()?;
     let shipped = bundle.load()?;
     let (arch, mode) = shipped
         .units
@@ -2604,9 +2618,11 @@ fn removing_an_authored_default_stance_derives_scan_move() -> TestResult {
     use sim_types::AttackCommand;
     let bundle = Bundle::new("authored-default-stance")?;
     let shipped = bundle.load()?;
+    // The authored rows: the Lurker analogue's derived twin inherits the line.
     let authored: Vec<_> = shipped
         .units
         .archetypes()
+        .filter(|arch| !shipped.units.factions().is_derived(arch.faction))
         .filter(|arch| arch.default_stance_orders.is_some())
         .map(|arch| (arch.unit_type_id, arch.slug.clone()))
         .collect();
@@ -2977,9 +2993,11 @@ fn an_authored_fizzle_drops_a_lost_missiles_area() -> TestResult {
 #[test]
 fn detection_radius_follows_starcraft() -> TestResult {
     let catalogs = RuntimeCatalogs::load_from_directory(catalog_directory())?;
+    // The authored rows: a derived faction's detector is its source's twin.
     let detectors: Vec<_> = catalogs
         .units
         .archetypes()
+        .filter(|arch| !catalogs.units.factions().is_derived(arch.faction))
         .filter(|arch| arch.detection_radius.is_some())
         .collect();
     assert_eq!(detectors.len(), 5, "five detectors are shipped");
@@ -3254,9 +3272,11 @@ fn hiding_harvesters_is_read_at_run_time() -> TestResult {
     assert_eq!(text.matches(hides).count(), 3, "three hiding rows");
     std::fs::write(&path, text.replacen(hides, "hides_harvesters: false,", 1))?;
     let edited = bundle.load()?;
+    // The authored extractors: a derived twin follows its source's edit.
     let extractors: Vec<bool> = edited
         .units
         .archetypes()
+        .filter(|a| !edited.units.factions().is_derived(a.faction))
         .filter(|a| a.capabilities.is_gas_extractor)
         .map(|a| a.capabilities.hides_harvesters)
         .collect();

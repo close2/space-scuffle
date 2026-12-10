@@ -19,6 +19,9 @@
 //! Rows name analogues, never catalog identities (charter C5), except the upgrade rows, which name
 //! the catalog's upgrade slugs because upgrades carry no analogue field. Values are compared after
 //! the catalog's own fixed-point conversion, to 0.001.
+//! The catalog is the authored one (`sim_fixtures::authored_catalogs`): a row derived by
+//! `faction_derivations.ron` is its source row under another identity, which
+//! `coven_catalog_tests.rs` proves, so each analogue is checked once, on its authored row.
 
 use sim_core::catalog::UnitArchetype;
 use sim_core::WeaponSpec;
@@ -53,7 +56,7 @@ fn check_table<const N: usize>(
     exempt: &[&str],
     read: impl Fn(&UnitArchetype) -> [f32; N],
 ) -> TestResult {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let mut seen = std::collections::BTreeSet::new();
     for archetype in catalogs.units.archetypes() {
         if is_structure(archetype) != structures || exempt.contains(&analogue(archetype)) {
@@ -760,7 +763,7 @@ fn b161_structures_hide_harvesters_as_starcraft() -> TestResult {
         &[],
         |a| [f32::from(u8::from(a.capabilities.hides_harvesters))],
     )?;
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     for archetype in catalogs.units.archetypes().filter(|a| !is_structure(a)) {
         assert!(
             !archetype.capabilities.hides_harvesters,
@@ -777,7 +780,7 @@ fn b161_structures_hide_harvesters_as_starcraft() -> TestResult {
 /// effect filters' shape test agree on every shipped archetype.
 #[test]
 fn the_structure_attribute_marks_exactly_the_structures() -> TestResult {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let mut structures = 0_usize;
     for archetype in catalogs.units.archetypes() {
         let building = matches!(archetype.shape, sim_types::ShapeKind::BuildingDome { .. });
@@ -1237,7 +1240,7 @@ const SC2_RESEARCH_COSTS: [(&str, [u32; 2], &str); 80] = [
 
 #[test]
 fn b47_corrected_costs_follow_starcraft() -> TestResult {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     for (unit, [minerals, gas], source) in SC2_CORRECTED_COSTS {
         let archetype = catalogs
             .units
@@ -1258,7 +1261,7 @@ fn b47_corrected_costs_follow_starcraft() -> TestResult {
 /// ticks]`: the morphed unit's whole cost, supply and time, because the analogue is trained whole
 /// (B-86, B-239). `source` names the 5.0.14 lines of each value.
 fn check_whole_morph(unit: &str, expected: [u32; 4], source: &str) -> TestResult {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let archetype = catalogs
         .units
         .archetypes()
@@ -1332,7 +1335,7 @@ fn b86_the_lurker_carries_its_whole_cost_supply_and_time() -> TestResult {
 /// 357.143 ticks), which costs the difference: 25 minerals, 25 gas and no supply.
 #[test]
 fn b86_the_baneling_is_a_morph_of_one_zergling() -> TestResult {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let find = |name: &str| {
         catalogs
             .units
@@ -1367,7 +1370,7 @@ fn b86_the_baneling_is_a_morph_of_one_zergling() -> TestResult {
 
 #[test]
 fn b47_research_costs_follow_starcraft() -> TestResult {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     for upgrade in catalogs.upgrades.upgrades() {
         let Some((_, [minerals, gas], source)) = SC2_RESEARCH_COSTS
             .iter()
@@ -1441,7 +1444,7 @@ fn check_weapons(
     applies: impl Fn(&WeaponSpec) -> bool,
     read: impl Fn(&WeaponSpec) -> f32,
 ) -> TestResult {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let mut seen = std::collections::BTreeSet::new();
     for archetype in catalogs.units.archetypes() {
         let name = analogue(archetype);
@@ -1569,7 +1572,7 @@ type StatEffect = (String, f32, f32);
 
 /// The `(target slug, armour delta, range delta)` of every `ModifyUnitStat` effect of `slug`.
 fn stat_effects(slug: &str) -> Result<Vec<StatEffect>, Box<dyn std::error::Error>> {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let upgrade = catalogs
         .upgrades
         .upgrades()
@@ -1592,7 +1595,7 @@ fn stat_effects(slug: &str) -> Result<Vec<StatEffect>, Box<dyn std::error::Error
 
 #[test]
 fn b51_neosteel_armor_raises_every_terran_structure() -> TestResult {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let effects = stat_effects("neosteel_armor")?;
     for unit in SC2_NEOSTEEL_ARMOR_TARGETS {
         let archetype = catalogs
@@ -2118,7 +2121,7 @@ fn b47_unit_weapon_damage_follows_starcraft() -> TestResult {
         |_| true,
         |w| f(w.base_damage),
     )?;
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     for (unit, per_level, source) in SC2_DAMAGE_PER_LEVEL {
         let weapon = catalogs
             .units
@@ -2256,7 +2259,7 @@ fn b47_bonus_damage_per_level_follows_starcraft() -> TestResult {
         |w| f(w.bonus_upgrade_per_level),
     )?;
     // The Siege Mode cannon: +4 and Armored +1 a level (`voidmulti` UpgradeData:302, :305).
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let tank = catalogs
         .units
         .archetypes()
@@ -2877,7 +2880,7 @@ const SC2_UNIT_TERRAIN_RADIUS: [(&str, [f32; 1], &str); 33] = [
 /// terrain radius is its collision radius.
 #[test]
 fn b116_unit_terrain_radii_follow_starcraft() -> TestResult {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let mut seen = std::collections::BTreeSet::new();
     for archetype in catalogs.units.archetypes() {
         if is_structure(archetype) {
@@ -2924,7 +2927,7 @@ fn b116_unit_terrain_radii_follow_starcraft() -> TestResult {
 /// 2×2 cells, plan `2026-11-18-contour-footprints` WP6), below its radius, and no rule reads it.
 #[test]
 fn only_ground_units_with_a_smaller_inner_radius_author_one() -> TestResult {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let mut smaller = 0;
     for archetype in catalogs.units.archetypes() {
         if let sim_types::ShapeKind::BuildingDome { shape, .. } = archetype.shape {
@@ -2967,7 +2970,7 @@ fn only_ground_units_with_a_smaller_inner_radius_author_one() -> TestResult {
 /// 0 (`liberty` EffectData:1063). No other modelled weapon has one.
 #[test]
 fn b82_only_the_baneling_has_its_structure_strike() {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let mut found = 0;
     for archetype in catalogs.units.archetypes() {
         for (block, weapon) in weapon_blocks(archetype) {
@@ -3016,7 +3019,7 @@ const SC2_MELEE_WEAPONS: [(&str, &str); 9] = [
 
 #[test]
 fn d14_melee_weapons_follow_starcraft() {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let mut melee = Vec::new();
     for archetype in catalogs.units.archetypes() {
         let modes = replacing_mode_weapons(archetype).map(|weapon| ("siege_mode", Some(weapon)));
@@ -3175,7 +3178,7 @@ fn b29_unit_acquisition_arcs_follow_starcraft() -> TestResult {
         return Err("one Siege Mode row".into());
     };
     let mut checked = 0;
-    for archetype in sim_fixtures::shipped_catalogs().units.archetypes() {
+    for archetype in sim_fixtures::authored_catalogs().units.archetypes() {
         for weapon in replacing_mode_weapons(archetype) {
             let got = f32::from(weapon.acquire_arc.raw());
             assert!(
@@ -3246,7 +3249,7 @@ fn same_angle(got: f32, want: f32) -> bool {
 
 #[test]
 fn b28_weapon_mounts_follow_starcraft() -> TestResult {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     for (unit, block, rate, engaged, acquisition, source) in SC2_WEAPON_MOUNTS {
         let archetype = catalogs
             .units
@@ -3399,7 +3402,7 @@ impl TurretIdleRef {
 
 #[test]
 fn b30_turret_idle_follows_starcraft() -> TestResult {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let mut checked = 0;
     for archetype in catalogs.units.archetypes() {
         let name = analogue(archetype);
@@ -3444,7 +3447,7 @@ const SC2_RANDOM_DELAY_TICKS: (f32, f32) = (-1.1161, 2.2321);
 
 #[test]
 fn b3_every_weapon_has_the_legacy_random_delay() {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let mut checked = 0;
     for archetype in catalogs.units.archetypes() {
         let modes = replacing_mode_weapons(archetype);
@@ -3478,7 +3481,7 @@ const SC2_SIEGE_MODE: (u16, u16, f32, f32) = (72, 63, 8.9286, 8.9286);
 
 #[test]
 fn b4_siege_mode_timings_follow_starcraft() {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let modes: Vec<_> = catalogs
         .units
         .archetypes()
@@ -3523,7 +3526,7 @@ const SC2_STANCE_ORDERS: [(&str, bool, bool, &str); 2] = [
 
 #[test]
 fn b98_anchoring_stances_accept_the_orders_of_their_starcraft_unit_type() {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     for (name, stop, hold_position, source) in SC2_STANCE_ORDERS {
         let modes: Vec<_> = catalogs
             .units
@@ -3593,7 +3596,7 @@ const SC2_STRUCTURE_ORDERS: [(&str, bool, bool, &str); 10] = [
 
 #[test]
 fn b171_structures_take_the_plain_orders_of_their_starcraft_unit_type() {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     for (name, stop, hold_position, source) in SC2_STRUCTURE_ORDERS {
         let structures: Vec<_> = catalogs
             .units
@@ -3744,7 +3747,7 @@ const SC2_ATTACK_COMMANDS: [(&str, Option<&str>, AttackCommand, &str); 20] = [
 /// through `UnitArchetype::stance_orders` as the simulation and the client read it.
 #[test]
 fn b186_stances_have_the_a_command_of_their_starcraft_unit_type() -> TestResult {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     for (name, mode, command, source) in SC2_ATTACK_COMMANDS {
         let archetypes: Vec<_> = catalogs
             .units
@@ -3776,7 +3779,7 @@ fn b186_stances_have_the_a_command_of_their_starcraft_unit_type() -> TestResult 
 /// shipped mode authors Attack, and every one of them is armed (S8, S10).
 #[test]
 fn the_a_command_is_derived_for_every_archetype_but_the_lurker_analogue() {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let mut authored = Vec::new();
     for arch in catalogs.units.archetypes() {
         // A unit that takes only its morphs has no A command (the larva, B-298).
@@ -3917,7 +3920,7 @@ fn check_rates(
     rows: &[(&str, f32, &str)],
     read: impl Fn(&UnitArchetype) -> f32,
 ) -> TestResult {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let mut seen = 0;
     for archetype in catalogs.units.archetypes() {
         if is_structure(archetype) {
@@ -3957,7 +3960,7 @@ const SC2_DECELERATION: [(&str, f32, &str); 3] = [
 
 #[test]
 fn b39_deceleration_follows_starcraft() {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let mut seen = 0;
     for arch in catalogs.units.archetypes().filter(|a| !is_structure(a)) {
         let name = analogue(arch);
@@ -4002,7 +4005,7 @@ const SC2_PUSH_PRIORITY: [(&str, u8, &str); 1] = [(
 
 #[test]
 fn b48_push_priorities_follow_starcraft() {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let mut seen = 0;
     for arch in catalogs.units.archetypes().filter(|a| !is_structure(a)) {
         let name = analogue(arch);
@@ -4040,7 +4043,7 @@ fn psionic_storm_values_follow_starcraft() -> TestResult {
     use sim_core::catalog::EffectNode;
     use sim_types::{AbilityEffectSpec, AbilityTargetKind, EffectAnchor, StructureRule};
 
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let caster = catalogs
         .units
         .archetypes()
@@ -4185,7 +4188,7 @@ fn abduct_values_follow_starcraft() -> TestResult {
         StructureRule, TargetPlane,
     };
 
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let caster = catalogs
         .units
         .archetypes()
@@ -4792,7 +4795,7 @@ fn fungal_growth_values_follow_starcraft() -> TestResult {
         MissileView, StructureRule,
     };
 
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let caster = catalogs
         .units
         .archetypes()
@@ -4967,7 +4970,7 @@ fn blinding_cloud_values_follow_starcraft() -> TestResult {
         AbilityEffectSpec, AbilityTargetKind, EffectAnchor, FilterAlliance, StructureRule,
     };
 
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let caster = catalogs
         .units
         .archetypes()
@@ -5663,7 +5666,7 @@ fn structure_radii_follow_the_engine_rule() -> TestResult {
             "{analogue}: max({radius}, ceil(16 * {shape}) / 16) = {rule}, live {engine} ({source})"
         );
     }
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let mut checked = 0;
     for archetype in catalogs.units.archetypes() {
         let sim_types::ShapeKind::BuildingDome { shape, .. } = archetype.shape else {
@@ -6076,7 +6079,7 @@ const SC2_CREEP_EITHER: [&str; 6] = [
 
 #[test]
 fn the_shipped_flag_sets() {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let mut structures = 0;
     let mut flagged = std::collections::BTreeSet::new();
     for archetype in catalogs.units.archetypes() {
@@ -6136,7 +6139,7 @@ fn the_shipped_flag_sets() {
 /// ticks, `HarvestAmount 4`, no `ReturnDelay` (0).
 #[test]
 fn the_shipped_resource_harvests_are_5_0_14() -> TestResult {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let rules = catalogs.units.placement_rules();
     let mineral = rules
         .harvest(sim_types::ResourceKind::Mineral)
@@ -6172,7 +6175,7 @@ fn the_shipped_resource_harvests_are_5_0_14() -> TestResult {
 /// 1 loop 1 tick (S-5, whole-tick rounding).
 #[test]
 fn the_shipped_handoffs_follow_the_stage_reading() -> TestResult {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let rules = catalogs.units.placement_rules();
     let mineral = rules
         .harvest(sim_types::ResourceKind::Mineral)
@@ -6186,7 +6189,7 @@ fn the_shipped_handoffs_follow_the_stage_reading() -> TestResult {
 
 #[test]
 fn the_shipped_resource_footprints_are_5_0_14() -> TestResult {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let rules = catalogs.units.placement_rules();
     let mineral = rules
         .resource_footprints()
@@ -6248,7 +6251,7 @@ fn the_shipped_resource_footprints_are_5_0_14() -> TestResult {
 /// (:368), with no `ResourceAcquire` for Vespene.
 #[test]
 fn the_shipped_harvesters_acquire_as_5_0_14() {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let mut harvesters = 0;
     for archetype in catalogs.units.archetypes() {
         let Some(spec) = archetype.capabilities.harvester else {
@@ -6274,7 +6277,7 @@ fn the_shipped_harvesters_acquire_as_5_0_14() {
 /// Planetary Fortress, Lair and Hive keep their base hall's create set; no other structure has it.
 #[test]
 fn the_shipped_town_halls_auto_rally_as_5_0_14() {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let mut halls: Vec<&str> = Vec::new();
     for archetype in catalogs.units.archetypes() {
         let Some(spec) = archetype.capabilities.auto_rally else {
@@ -6312,7 +6315,7 @@ fn the_shipped_town_halls_auto_rally_as_5_0_14() {
 /// with energy, and every other structure regenerates none.
 #[test]
 fn structures_with_energy_regenerate_as_5_0_14() {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let mut with_energy = std::collections::BTreeSet::new();
     for archetype in catalogs.units.archetypes().filter(|a| is_structure(a)) {
         let rate = f(archetype.energy_regen_per_tick);
@@ -6351,7 +6354,7 @@ fn structures_with_energy_regenerate_as_5_0_14() {
 #[test]
 fn the_shipped_rallies_are_5_0_14s() -> TestResult {
     use sim_types::RallyUsers;
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let queen = catalogs
         .units
         .archetypes()
@@ -6466,7 +6469,7 @@ fn rally_slot_breaches(catalog: &sim_core::UnitCatalog) -> Vec<(String, String, 
 /// makes; only the Queen analogue is taken by none.
 #[test]
 fn no_shipped_product_is_taken_by_two_rally_slots() {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     assert_eq!(rally_slot_breaches(&catalogs.units), []);
     let queens = catalogs
         .units
@@ -6484,7 +6487,7 @@ fn no_shipped_product_is_taken_by_two_rally_slots() {
 /// other one keeps the engine default, a snapshot (`core` EffectData:62, :102).
 #[test]
 fn shipped_spell_visibility_follows_starcraft() -> TestResult {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let spells = catalogs.units.spells();
     let mut nodes = 0;
     for index in 0..spells.node_count() {
@@ -6850,7 +6853,7 @@ fn same_turn(got: Option<SimAngle>, want: Option<f32>) -> bool {
 /// every row names a shipped weapon.
 #[test]
 fn missile_movers_follow_starcraft() -> TestResult {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let close = |got: SimScalar, want: f32| (f(got) - want).abs() < 0.001;
     let mut seen = std::collections::BTreeSet::new();
     for archetype in catalogs.units.archetypes() {
@@ -6928,7 +6931,7 @@ fn missile_movers_follow_starcraft() -> TestResult {
 /// `Radius` (the radius table). Found by analogue, never by slug (charter §3.3).
 #[test]
 fn the_carrier_separation_radius_follows_starcraft() {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let carriers: Vec<_> = catalogs
         .units
         .archetypes()
@@ -7012,7 +7015,7 @@ const DEATH_SPAWNS: [(&str, u8, &str); 14] = [
 /// the Broodling.
 #[test]
 fn zerg_structures_leave_broodlings_as_5_0_14() -> TestResult {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let mut seen = std::collections::BTreeSet::new();
     for archetype in catalogs.units.archetypes() {
         let Some(spec) = archetype.capabilities.death_spawn else {
@@ -7066,7 +7069,7 @@ const SC2_NO_DECELERATION: [(&str, &str); 5] = [
 /// launch weapon is `AllowedMovement Slowing` (`InterceptorLaunch`, `liberty` WeaponData:608).
 #[test]
 fn stopping_options_follow_starcraft() {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let mut flagged = std::collections::BTreeSet::new();
     let mut carrier_weapons = 0;
     for archetype in catalogs.units.archetypes() {
@@ -7197,7 +7200,7 @@ const SC2_CAST_STOPPING: [(&str, &str, bool, bool, &str); 9] = [
 /// carries the cast-stopping flags of its `StarCraft` II ability, and every row has its ability.
 #[test]
 fn cast_stopping_flags_follow_starcraft() {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let mut seen = std::collections::BTreeSet::new();
     for archetype in catalogs.units.archetypes() {
         if is_structure(archetype) {
@@ -7274,7 +7277,7 @@ const SC2_AUTOCASTS: [(&str, Option<&str>, &str, bool, &str); 3] = [
 /// and the Gateway analogue its morph's, each on at creation, and no other row declares one.
 #[test]
 fn autocasts_follow_starcraft() {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let catalog = &catalogs.units;
     let mut seen = Vec::new();
     for archetype in catalog.archetypes() {
@@ -7326,7 +7329,7 @@ fn autocasts_follow_starcraft() {
 /// `libertymulti` AbilData:269-284); no other row declares an exclusion or the key.
 #[test]
 fn the_building_attack_switch_follows_starcraft() {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let catalog = &catalogs.units;
     let mut excluders = Vec::new();
     for archetype in catalog.archetypes() {
@@ -7474,7 +7477,7 @@ const SC2_TRANSPORTS: [Sc2Transport; 5] = [
 /// transports' specs equal 5.0.14's, and no other row has one.
 #[test]
 fn transports_follow_starcraft() {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let mut seen = Vec::new();
     for archetype in catalogs.units.archetypes() {
         let Some(spec) = archetype.capabilities.transport.as_ref() else {
@@ -7543,7 +7546,7 @@ fn defender_mode_follows_starcraft() -> TestResult {
     use sim_types::{
         AbilityEffectSpec, AbilityTargetKind, AttackCommand, StructureRule, TargetPlane,
     };
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let liberator = catalogs
         .units
         .archetypes()
@@ -7616,7 +7619,7 @@ fn defender_mode_follows_starcraft() -> TestResult {
 /// card Move, Stop, Hold Position, Patrol, Attack (`liberty` UnitData:6802-6809).
 #[test]
 fn assault_mode_follows_starcraft() -> TestResult {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let viking = catalogs
         .units
         .archetypes()
@@ -7687,7 +7690,7 @@ fn assault_mode_follows_starcraft() -> TestResult {
 /// Command Center and Planetary Fortress analogues' transports, and to nothing else.
 #[test]
 fn neosteel_armor_adds_command_center_slots() {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let mut targets = Vec::new();
     for upgrade in catalogs.upgrades.upgrades() {
         for effect in &upgrade.effects {

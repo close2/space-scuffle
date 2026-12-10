@@ -132,7 +132,14 @@ fn one_archetype(
     what: &str,
     is: impl Fn(&UnitArchetype) -> bool,
 ) -> Result<UnitArchetype, String> {
-    let found: Vec<&UnitArchetype> = world.catalog.archetypes().filter(|arch| is(arch)).collect();
+    // Authored rows only: a derived faction's twin is the same row under another identity
+    // (`coven_catalog_tests.rs`), not a second unit with the property.
+    let factions = world.catalog.factions();
+    let found: Vec<&UnitArchetype> = world
+        .catalog
+        .archetypes()
+        .filter(|arch| !factions.is_derived(arch.faction) && is(arch))
+        .collect();
     match found.as_slice() {
         [one] => Ok((*one).clone()),
         other => Err(format!(
@@ -2570,6 +2577,11 @@ fn a_missile_without_throws_or_turns_flies_as_before_the_plan() -> TestResult {
     );
     let mut checked = 0;
     for (arch, plane, weapon) in reference_weapons(&world) {
+        // The table records authored rows; a derived twin flies its source's missile
+        // (`coven_catalog_tests.rs`).
+        if world.catalog.factions().is_derived(arch.faction) {
+            continue;
+        }
         let steers = weapon
             .missile_movers
             .iter()

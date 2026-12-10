@@ -675,7 +675,7 @@ fn test_three_factions_roster_integrity() {
     let dome = catalog.get(UnitTypeId(7)).expect("Foundry Core Dome");
     assert_eq!(dome.display_name, "Foundry Core Dome");
     assert_eq!(faction_of(dome), "automaton_directorate");
-    assert_eq!(catalog.factions().factions().count(), 3);
+    assert_eq!(catalog.factions().factions().count(), 4);
 }
 
 #[test]
