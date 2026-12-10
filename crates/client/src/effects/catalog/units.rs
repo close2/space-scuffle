@@ -40,7 +40,7 @@ const MODE_KINDS: &[EventKind] = &[EventKind::Mode];
 const ABILITY_KINDS: &[EventKind] = &[EventKind::Area, EventKind::Link, EventKind::Missile];
 
 /// Every status kind, in the order of [`status_index`].
-pub const STATUS_ORDER: [StatusKind; 8] = [
+pub const STATUS_ORDER: [StatusKind; 10] = [
     StatusKind::Overclock,
     StatusKind::Dash,
     StatusKind::Slowed,
@@ -49,6 +49,8 @@ pub const STATUS_ORDER: [StatusKind; 8] = [
     StatusKind::Stunned,
     StatusKind::RangeReduced,
     StatusKind::Revealed,
+    StatusKind::Lifted,
+    StatusKind::Controlled,
 ];
 
 /// Dense index of a status kind.
@@ -63,6 +65,8 @@ pub const fn status_index(kind: StatusKind) -> usize {
         StatusKind::Stunned => 5,
         StatusKind::RangeReduced => 6,
         StatusKind::Revealed => 7,
+        StatusKind::Lifted => 8,
+        StatusKind::Controlled => 9,
     }
 }
 
@@ -637,7 +641,7 @@ fn missile_extent(spells: &SpellCatalog, spec: &sim_types::AbilityEffectSpec) ->
             continue;
         };
         push_children(spells, node.kind, &mut stack);
-        if let EffectNode::ApplyStatus { status } = node.kind {
+        if let EffectNode::ApplyStatus { status, .. } = node.kind {
             if let Some(status) = spells.status(status) {
                 ticks = ticks.max(status.spec.duration_ticks.to_f32());
             }

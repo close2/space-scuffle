@@ -123,6 +123,10 @@ pub struct BattleSession {
     pub rejected: Vec<RejectedSubmission>,
     /// Task events of every tick executed in the latest active frame, in tick order.
     pub task_events: Vec<sim_core::economy::TaskEvent>,
+    /// Each spell channel that ended in a tick of the latest active frame, in tick order, with
+    /// its caster's owner (plan `2026-12-08-control-spells` §5); a caster already removed from
+    /// the world is left out.
+    pub channel_ends: Vec<(PlayerId, sim_core::world::channels::ChannelEnd)>,
     /// Fatal simulation diagnostics retained after draining the authoritative output.
     pub diagnostics: Vec<sim_core::SimulationDiagnostic>,
     /// Actual outcomes whose malformed correlation caused a fatal pipeline error.
@@ -135,6 +139,11 @@ pub struct BattleSession {
     pub(super) raised_looks: crate::raised::RaisedLooks,
     /// Per-weapon strike plane table built once from this session's unit catalog.
     pub(super) strike_planes: crate::raised::StrikePlanes,
+    /// Lift of each catalog status that raises its bearer, built once from this session's
+    /// catalog (plan `2026-12-08-control-spells` D-11).
+    pub(super) status_lifts: crate::raised::StatusLifts,
+    /// How far each lifted unit has risen or fallen, advanced once per tick.
+    pub(super) lift_tracks: crate::raised::LiftTracks,
     pub(super) input: TickBundle,
     pub(super) sequences: Vec<SubmissionSequence>,
     pub(super) ready: bool,
@@ -153,12 +162,15 @@ impl Default for BattleSession {
             notices: Vec::new(),
             rejected: Vec::new(),
             task_events: Vec::new(),
+            channel_ends: Vec::new(),
             diagnostics: Vec::new(),
             unmatched_outcomes: Vec::new(),
             outcome_count: 0,
             outcome_status: String::new(),
             raised_looks: crate::raised::RaisedLooks::default(),
             strike_planes: crate::raised::StrikePlanes::default(),
+            status_lifts: crate::raised::StatusLifts::default(),
+            lift_tracks: crate::raised::LiftTracks::default(),
             input: TickBundle {
                 tick: Tick(0),
                 commands: Vec::new(),
@@ -199,9 +211,16 @@ impl BattleSession {
         session.commands.activate(generation)?;
         session.raised_looks = crate::raised::RaisedLooks::from_catalog(&world.catalog);
         session.strike_planes = crate::raised::StrikePlanes::from_catalog(&world.catalog);
+        session.status_lifts = crate::raised::StatusLifts::from_catalog(&world.catalog);
         let initial = session.frames.initialize(generation)?;
         world.write_render_snapshot(initial);
         crate::raised::lift_raised_records(&mut initial.bubbles, &session.raised_looks, &world.map);
+        crate::raised::lift_status_records(
+            &mut initial.bubbles,
+            &initial.statuses,
+            &session.status_lifts,
+            &mut session.lift_tracks,
+        );
         session.frames.finish_initialization()?;
         Ok(session)
     }
@@ -212,6 +231,8 @@ impl BattleSession {
         if self.commands.generation().is_none() {
             self.raised_looks = crate::raised::RaisedLooks::from_catalog(&world.catalog);
             self.strike_planes = crate::raised::StrikePlanes::from_catalog(&world.catalog);
+            self.status_lifts = crate::raised::StatusLifts::from_catalog(&world.catalog);
+            self.lift_tracks.clear();
         }
         let mut published = PublishedBattleState::default();
         published.refresh(&world);
@@ -224,6 +245,13 @@ impl BattleSession {
     #[must_use]
     pub fn raised_looks(&self) -> &crate::raised::RaisedLooks {
         &self.raised_looks
+    }
+
+    /// How far each unit a status lifts has risen or fallen (plan `2026-12-08-control-spells`
+    /// D-11).
+    #[must_use]
+    pub fn lift_tracks(&self) -> &crate::raised::LiftTracks {
+        &self.lift_tracks
     }
 
     /// The per-weapon strike-plane table built from this session's unit catalog.

@@ -32,12 +32,12 @@ use sim_map::PlacementFailureReason;
 use sim_types::Supply;
 use sim_types::{
     AbilityLockView, AttackSnapshotView, AutocastMask, AutocastSource, AutocastView, CarrierView,
-    CastStateView, CommandOptionView, CommandSubject, CreepGenerationView, EntityId, HangarView,
-    LarvaSpawnerView, ModeStateView, OptionLock, OrderPathKind, OrderPathView, PlacementFlag,
-    PlayerId, PlayerStatusView, PlayerView, QueuedItem, QueuedJobView, RallyTarget, RallyView,
-    RememberedStructureView, ResourceNodeId, ShapeKind, SimScalar, SimVec2, SiteRefusal,
-    StructureQueueView, Tick, UnitMorphView, UnitOrder, UnitTypeId, VisibilityState,
-    VisibleNodeView, WarpGateView,
+    CastStateView, ChannelStateView, CommandOptionView, CommandSubject, CreepGenerationView,
+    EntityId, HangarView, LarvaSpawnerView, ModeStateView, OptionLock, OrderPathKind,
+    OrderPathView, PlacementFlag, PlayerId, PlayerStatusView, PlayerView, QueuedItem,
+    QueuedJobView, RallyTarget, RallyView, RememberedStructureView, ResourceNodeId, ShapeKind,
+    SimScalar, SimVec2, SiteRefusal, StructureQueueView, Tick, UnitMorphView, UnitOrder,
+    UnitTypeId, VisibilityState, VisibleNodeView, WarpGateView,
 };
 
 impl SimWorld {
@@ -269,6 +269,19 @@ impl SimWorld {
             }
             if entity.is_completed {
                 Self::record_cast_states(entity, arch, out);
+            }
+            // Plan `2026-12-08-control-spells` D-10: the channel the unit holds, in entity order.
+            if let Some(channel) = entity.channel {
+                out.channel_states.push(ChannelStateView {
+                    entity: entity.id,
+                    ability_index: channel.ability_index,
+                    target: channel.target,
+                    cancelable: arch
+                        .abilities
+                        .get(usize::from(channel.ability_index))
+                        .and_then(|ability| ability.channel)
+                        .is_some_and(|spec| spec.cancelable),
+                });
             }
             self.record_morph_larva_and_warp(entity, arch, out);
         }

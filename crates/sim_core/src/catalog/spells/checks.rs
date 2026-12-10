@@ -8,7 +8,7 @@
 use super::{
     CatalogError, EffectFacts, EffectNode, SpellCatalog, MAX_EFFECT_DEPTH, MAX_TREE_NODES,
 };
-use sim_types::{EffectAnchor, EffectId, SimScalar};
+use sim_types::{EffectAnchor, EffectId, EffectUnit, SimScalar};
 
 /// One edge of the effect graph: the target and whether it runs in the same walk.
 #[derive(Copy, Clone)]
@@ -50,7 +50,7 @@ fn edges(catalog: &SpellCatalog, id: EffectId) -> Vec<Edge> {
         }
         EffectNode::LaunchMissile { impact, .. } => push(Some(impact), false),
         EffectNode::Displace { on_land, .. } => push(on_land, false),
-        EffectNode::ApplyStatus { status } => {
+        EffectNode::ApplyStatus { status, .. } => {
             if let Some(status) = catalog.status(status) {
                 push(status.initial_effect, true);
                 push(status.periodic_effect, false);
@@ -296,6 +296,73 @@ fn compute_facts(catalog: &SpellCatalog, adjacency: &[Vec<Edge>]) -> Vec<EffectF
     facts
 }
 
+/// What of a spell channel and of status use a node and the nodes it reaches hold (plan
+/// `2026-12-08-control-spells` D-2, D-5, D-6); the matching [`EffectFacts`] fields.
+#[derive(Clone, Copy, Default)]
+struct StatusUse {
+    channelled_persistents: u8,
+    reaches_channelled: bool,
+    plane_statuses: u8,
+    suppresses_caster_attack: bool,
+}
+
+impl StatusUse {
+    /// The status use recorded in `facts`.
+    const fn of_facts(facts: &EffectFacts) -> Self {
+        Self {
+            channelled_persistents: facts.channelled_persistents,
+            reaches_channelled: facts.reaches_channelled,
+            plane_statuses: facts.plane_statuses,
+            suppresses_caster_attack: facts.suppresses_caster_attack,
+        }
+    }
+
+    /// What the node `kind` holds itself: a channelled persistent or missile, and a status it
+    /// applies (channelled, setting a plane, or suppressing its caster's attack).
+    fn of_node(catalog: &SpellCatalog, kind: EffectNode) -> Self {
+        match kind {
+            EffectNode::Persistent {
+                channelled: true, ..
+            } => Self {
+                channelled_persistents: 1,
+                reaches_channelled: true,
+                ..Self::default()
+            },
+            EffectNode::LaunchMissile {
+                channelled: true, ..
+            } => Self {
+                reaches_channelled: true,
+                ..Self::default()
+            },
+            EffectNode::ApplyStatus { status, unit } => {
+                catalog
+                    .status(status)
+                    .map_or_else(Self::default, |status| Self {
+                        channelled_persistents: 0,
+                        reaches_channelled: status.spec.channelled,
+                        plane_statuses: u8::from(status.spec.plane.is_some()),
+                        suppresses_caster_attack: unit == EffectUnit::Caster
+                            && status.spec.suppress_attack,
+                    })
+            }
+            _ => Self::default(),
+        }
+    }
+
+    /// Both uses together; counts add, saturating.
+    const fn with(self, other: Self) -> Self {
+        Self {
+            channelled_persistents: self
+                .channelled_persistents
+                .saturating_add(other.channelled_persistents),
+            reaches_channelled: self.reaches_channelled || other.reaches_channelled,
+            plane_statuses: self.plane_statuses.saturating_add(other.plane_statuses),
+            suppresses_caster_attack: self.suppresses_caster_attack
+                || other.suppresses_caster_attack,
+        }
+    }
+}
+
 fn max_radius(a: Option<SimScalar>, b: Option<SimScalar>) -> Option<SimScalar> {
     match (a, b) {
         (Some(a), Some(b)) => Some(a.max(b)),
@@ -319,10 +386,12 @@ fn fact(
     let mut radius = None;
     let mut needs_origin = false;
     let mut tether = false;
+    let mut held = StatusUse::default();
     for edge in &adjacency[node] {
         let to = index(edge.to);
         fact(catalog, adjacency, to, done, facts, sync_radius);
         needs_origin |= facts[to].needs_origin;
+        held = held.with(StatusUse::of_facts(&facts[to]));
         if edge.sync {
             depth = depth.max(facts[to].sync_depth);
             radius = max_radius(radius, sync_radius[to]);
@@ -330,6 +399,7 @@ fn fact(
         }
     }
     let kind = catalog.nodes[node].kind;
+    let held = held.with(StatusUse::of_node(catalog, kind));
     let mut area_radius = None;
     let targeting_radius = match kind {
         EffectNode::Search { radius: own, .. } => {
@@ -377,6 +447,10 @@ fn fact(
         targeting_radius,
         needs_origin,
         reaches_tether: tether,
+        channelled_persistents: held.channelled_persistents,
+        reaches_channelled: held.reaches_channelled,
+        plane_statuses: held.plane_statuses,
+        suppresses_caster_attack: held.suppresses_caster_attack,
     };
     done[node] = true;
 }

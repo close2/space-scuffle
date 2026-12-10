@@ -19,6 +19,7 @@ use sim_core::{
     },
     transport::TransportAdmissionError,
     world::autocast::AutocastRejection,
+    world::channels::ChannelEnd,
     world::mode_switch::ModeRejection,
 };
 use sim_map::PlacementFailureReason;
@@ -434,6 +435,9 @@ pub fn write_game_reason(output: &mut String, error: &GameCommandError) {
         GameCommandError::CreepGeneration(rejection) => creep_generation_reason(*rejection),
         GameCommandError::Autocast(rejection) => autocast_reason(*rejection),
         GameCommandError::ModeSwitch(rejection) => mode_reason(*rejection),
+        GameCommandError::NoCancelableChannel => {
+            "no selected unit is channelling a spell to cancel"
+        }
         GameCommandError::Morph(rejection) => morph_reason(*rejection),
         GameCommandError::MorphingRecipient(_) => "a selected unit is morphing",
         GameCommandError::WarpIn(rejection) => warp_in_reason(*rejection),
@@ -441,6 +445,8 @@ pub fn write_game_reason(output: &mut String, error: &GameCommandError) {
         GameCommandError::MorphOrdersOnlyRecipient(_) => {
             "a selected unit takes no order but its morphs"
         }
+        GameCommandError::Uncommandable(_) => "a selected unit cannot be commanded now",
+        GameCommandError::SuppressedOrder(_) => "a unit cannot do that while it is controlled",
         GameCommandError::Production(error) => {
             write_production_reason(output, error);
             return;
@@ -471,6 +477,23 @@ pub fn write_task_event(output: &mut String, kind: &TaskEventKind) {
         TaskEventKind::NoUnloadSpace => "there is no room to set the passengers down",
     };
     output.push_str(text);
+}
+
+/// The sentence for why a spell channel of the viewer's ended (plan `2026-12-08-control-spells`
+/// §5), or `None` for an end the player needs no line for: a channel that ran its course
+/// (`Finished`) or that the player's own new order ended (`Ordered`).
+#[must_use]
+pub const fn channel_end_text(reason: ChannelEnd) -> Option<&'static str> {
+    Some(match reason {
+        ChannelEnd::Finished | ChannelEnd::Ordered => return None,
+        ChannelEnd::CasterDied => "channel broken: the caster was lost",
+        ChannelEnd::TargetLost => "channel broken: the target was lost",
+        ChannelEnd::OutOfReach => "channel broken: out of range",
+        ChannelEnd::OutOfSight => "channel broken: the target is out of sight",
+        ChannelEnd::Stunned => "channel broken: the caster was stunned",
+        ChannelEnd::Cancelled => "channel cancelled",
+        ChannelEnd::Stopped => "channel broken: the caster was stopped",
+    })
 }
 
 /// Appends the admission result; callers clear cached output before replacement.

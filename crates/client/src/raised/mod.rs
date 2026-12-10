@@ -12,6 +12,9 @@
 //!   pillar foot (plan D-7).
 //! - [`ripple`]: [`FootRippleState`], [`ripple_age`] and [`lower_glass_hit_glow`], tracking the
 //!   latest foot-hit ripple on the presented battle clock (plan D-12).
+//! - [`status_lift`]: [`StatusLifts`], [`LiftTracks`] and [`lift_status_records`], the per-tick
+//!   raise of a unit a status lifts off the ground, easing up and down (plan
+//!   `2026-12-08-control-spells` D-11: Graviton Beam's lift).
 //!
 //! # How it fits
 //! Simulation crates (`sim_types`, `sim_map`, `sim_core`) never lift raised records or read
@@ -28,9 +31,11 @@ pub mod lift;
 pub mod looks;
 pub mod planes;
 pub mod ripple;
+pub mod status_lift;
 
 pub use ground::body_ground;
 pub use lift::{lift_attack_snapshots, lift_raised_records, lift_record};
 pub use looks::{sync_raised_looks, MuzzleLookF32, PillarLookF32, RaisedLook, RaisedLooks};
 pub use planes::{sync_strike_planes, StrikePlane, StrikePlanes};
 pub use ripple::{lower_glass_hit_glow, ripple_age, FootRippleState, NO_RIPPLE_AGE};
+pub use status_lift::{lift_status_records, LiftLook, LiftTracks, StatusLifts};
