@@ -448,35 +448,58 @@ fn p16_the_burrowed_roach_analogue_moves_only_with_tunneling_claws() -> TestResu
 }
 
 /// P-17: with only Burrow researched the burrowed Infestor analogue moves at 0.112 per tick
-/// (`InfestorBurrowed` `Speed` 2, S9) and cannot cast its abilities (no `FungalGrowth`, S9);
-/// unburrowed, the same cast is admitted.
+/// (`InfestorBurrowed` `Speed` 2, S9) and cannot cast its abilities (no `FungalGrowth`, S9;
+/// Neural Parasite while burrowed is F-4, deferred); unburrowed, the same casts are admitted
+/// once every research that unlocks one of its abilities is done. A cast at a unit aims at a
+/// seen enemy of the same archetype, any other at a point.
 #[test]
 fn p17_the_burrowed_infestor_analogue_moves_at_once_and_casts_nothing() -> TestResult {
     let mut world = world(1)?;
     let (research, rows) = burrow_research(&world)?;
     let infestor = mobile_burrower(rows, false)?;
     world.research_upgrade(BLUE, &research)?;
+    let unlocks: Vec<String> = world
+        .upgrade_catalog
+        .upgrades()
+        .filter(|upgrade| {
+            upgrade.effects.iter().any(|effect| {
+                matches!(effect, UpgradeEffect::UnlockAbility { target_slug, .. }
+                    if *target_slug == infestor.arch.slug)
+            })
+        })
+        .map(|upgrade| upgrade.slug.clone())
+        .filter(|slug| *slug != research)
+        .collect();
+    for slug in &unlocks {
+        world.research_upgrade(BLUE, slug)?;
+    }
     let unit = world.spawn_unit(infestor.arch.unit_type_id, BLUE, at(20.0, 20.0))?;
+    let enemy = world.spawn_unit(infestor.arch.unit_type_id, PlayerId(1), at(24.0, 20.0))?;
+    // One tick computes vision, which a cast on an enemy needs (control-spells D-7.7).
+    step(&mut world, Vec::new())?;
     let energy = infestor.arch.max_energy;
     world.entities.get_mut(&unit).ok_or("the unit")?.energy = energy;
-    let casts: Vec<u8> = (0_u8..)
+    let point = Some(at(24.0, 20.0));
+    let casts: Vec<(u8, Option<SimVec2>, Option<EntityId>)> = (0_u8..)
         .zip(&infestor.arch.abilities)
         .filter(|(index, _)| *index != infestor.ability)
-        .map(|(index, _)| index)
+        .map(|(index, ability)| match ability.target_kind {
+            AbilityTargetKind::TargetEntity => (index, None, Some(enemy)),
+            _ => (index, point, None),
+        })
         .collect();
     assert!(!casts.is_empty(), "Fungal Growth");
-    let point = Some(at(24.0, 20.0));
-    for &index in &casts {
+    for &(index, at_point, at_unit) in &casts {
         assert!(
-            world.would_accept_cast_order(unit, index, point, None),
-            "unburrowed"
+            world.would_accept_cast_order(unit, index, at_point, at_unit),
+            "unburrowed, ability {index} is admitted"
         );
     }
     burrow(&mut world, unit, &infestor)?;
     world.entities.get_mut(&unit).ok_or("the unit")?.energy = energy;
-    for &index in &casts {
+    for &(index, at_point, at_unit) in &casts {
         assert!(
-            !world.would_accept_cast_order(unit, index, point, None),
+            !world.would_accept_cast_order(unit, index, at_point, at_unit),
             "burrowed, ability {index} is refused"
         );
     }

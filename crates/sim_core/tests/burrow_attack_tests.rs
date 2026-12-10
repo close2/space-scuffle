@@ -161,6 +161,7 @@ fn register_burrower(world: &mut SimWorld, cast: u16, leave: u16) -> UnitTypeId 
             stops_without_deceleration: false,
             casts_while_moving: false,
             transient: false,
+            channel: None,
         }];
     })
 }
@@ -432,6 +433,7 @@ fn register_burrow_body(
             stops_without_deceleration: false,
             casts_while_moving: false,
             transient: false,
+            channel: None,
         }];
     })
 }
@@ -624,6 +626,7 @@ fn b93_a_burrowing_cloak_toggle_burrows_and_a_mode_burrows_only_once_entered() {
             stops_without_deceleration: false,
             casts_while_moving: false,
             transient: false,
+            channel: None,
         }];
     });
     let slow = register_burrower(&mut world, 10, 4);

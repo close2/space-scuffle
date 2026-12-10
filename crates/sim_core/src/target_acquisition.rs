@@ -432,7 +432,7 @@ impl SimWorld {
         let attacker_targetable = self.is_attacker_visible_to(victim_owner, attacker);
         let victim_can_hit = attacker_targetable
             && victim_arch
-                .weapon_against(attacker.locomotion(attacker_arch).mover_type, None)
+                .weapon_against(attacker.combat_plane(attacker_arch), None)
                 .is_some_and(|w| w.target_flags.intersects(attacker_arch.attributes));
         let helpless = !victim_can_hit
             && matches!(victim.order_queue.front(), None | Some(UnitOrder::Idle))
@@ -478,7 +478,7 @@ impl SimWorld {
         let can_hit = visible.is_some_and(|(_, a)| {
             self.catalog.get(a.unit_type_id).is_ok_and(|attacker_arch| {
                 victim_arch
-                    .weapon_against(a.locomotion(attacker_arch).mover_type, None)
+                    .weapon_against(a.combat_plane(attacker_arch), None)
                     .is_some_and(|w| w.target_flags.intersects(attacker_arch.attributes))
             })
         });
@@ -579,7 +579,7 @@ impl SimWorld {
     ) {
         let Some((attacker_arch, attacker_plane)) = self.entities.get(&attacker_id).and_then(|a| {
             let arch = self.catalog.get(a.unit_type_id).ok()?;
-            Some((arch, a.locomotion(arch).mover_type))
+            Some((arch, a.combat_plane(arch)))
         }) else {
             return;
         };
@@ -896,7 +896,7 @@ impl SimWorld {
             .get(target.unit_type_id)
             .is_ok_and(|target_arch| {
                 arch.weapon_in_stance(
-                    target.locomotion(target_arch).mover_type,
+                    target.combat_plane(target_arch),
                     entity.stance_weapons(arch),
                 )
                 .is_some_and(|weapon| fires_without_attack_order(weapon, walking))
@@ -935,7 +935,7 @@ impl SimWorld {
             .get(target.unit_type_id)
             .is_ok_and(|target_arch| {
                 arch.weapon_in_stance(
-                    target.locomotion(target_arch).mover_type,
+                    target.combat_plane(target_arch),
                     entity.stance_weapons(arch),
                 )
                 .is_some_and(|weapon| weapon.acquire_excludes.intersects(target_arch.attributes))
@@ -974,7 +974,7 @@ impl SimWorld {
             return false;
         }
         let Some(weapon) = arch.weapon_in_stance(
-            target.locomotion(target_arch).mover_type,
+            target.combat_plane(target_arch),
             entity.stance_weapons(arch),
         ) else {
             return false;
@@ -1000,7 +1000,7 @@ impl SimWorld {
             .get(target.unit_type_id)
             .is_ok_and(|target_arch| {
                 target_arch.attack_target_priority >= bounds.top_priority
-                    && arch.primary_weapon_reaches(target.locomotion(target_arch).mover_type)
+                    && arch.primary_weapon_reaches(target.combat_plane(target_arch))
                     && self.threatens(target_arch, target, (arch, entity))
             })
     }
@@ -1194,7 +1194,7 @@ impl SimWorld {
             .ok()
             .and_then(|target_arch| {
                 arch.weapon_in_stance(
-                    target.locomotion(target_arch).mover_type,
+                    target.combat_plane(target_arch),
                     entity.stance_weapons(arch),
                 )
             })
@@ -1472,7 +1472,7 @@ impl SimWorld {
                 continue;
             };
             let Some(weapon) = arch.weapon_in_stance(
-                neighbor.locomotion(target_arch).mover_type,
+                neighbor.combat_plane(target_arch),
                 entity.stance_weapons(arch),
             ) else {
                 continue;
@@ -1518,7 +1518,7 @@ impl SimWorld {
             let key = TargetPriorityKey {
                 threat: self.threatens(target_arch, neighbor, (arch, entity)),
                 attack_target_priority: target_arch.attack_target_priority,
-                primary: arch.primary_weapon_reaches(neighbor.locomotion(target_arch).mover_type),
+                primary: arch.primary_weapon_reaches(neighbor.combat_plane(target_arch)),
                 tie_break: Self::tie_break(
                     entity,
                     arch,
@@ -2402,8 +2402,11 @@ mod melee_scope_tests {
 
     /// Test 3's world checksum after [`SMALL_BATTLE_27_TICKS`] ticks, recorded on the tree
     /// before `D-H11′` (branch `kprime-land`, checksum schema 84, the flag hashed and read by no
-    /// rule): the rule leaves the scene's every switch as it was.
-    const SMALL_BATTLE_27_CHECKSUM: u64 = 9_165_040_103_141_276_038;
+    /// rule): the rule leaves the scene's every switch as it was. Re-pinned for checksum schema 85
+    /// (plan `2026-12-08-control-spells` §6, 84 -> 85): the spell state and the schema number are
+    /// hashed; behaviour unchanged (the trace-identity probe, that state unhashed at schema 84,
+    /// reproduces the previous value).
+    const SMALL_BATTLE_27_CHECKSUM: u64 = 1_849_684_742_575_243_755;
 
     /// Ticks test 3 plays.
     const SMALL_BATTLE_27_TICKS: u32 = 200;

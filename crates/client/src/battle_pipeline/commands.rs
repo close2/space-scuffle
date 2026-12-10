@@ -1030,6 +1030,10 @@ fn capable(
         UnitOrder::SetAutocast { ability, .. } => {
             world.catalog.autocast_index(archetype, *ability).is_some()
         }
+        // The Cancel of a spell channel goes to every selected unit that channels (plan
+        // `2026-12-08-control-spells` D-3); whether its channel is cancelable is the
+        // simulation's typed answer.
+        UnitOrder::CancelChannel => entity.channel.is_some(),
         // The simulation's rule (plan `2026-11-23-production-queue` D-3): a completed structure
         // that trains units has a rally; completion is `can_receive_order`'s check.
         // A structure that trains units has a rally (plan `2026-11-23-production-queue` D-3); a
@@ -1173,6 +1177,7 @@ pub(crate) fn order_subject<'w>(
         | UnitOrder::CancelMorph
         | UnitOrder::WarpIn { .. }
         | UnitOrder::SetAutocast { .. }
+        | UnitOrder::CancelChannel
         | UnitOrder::LoadUnit { .. } => return Ok(None),
     };
     let entity = entity.ok_or(SubmissionError::InvalidTarget(aimed_at))?;
