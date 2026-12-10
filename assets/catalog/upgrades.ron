@@ -1894,7 +1894,14 @@
             research_ticks: 1964,
             researched_at: "infestation_nursery_dome",
             requires_structures: [],
-            effects: [],
+            // Requirements UseNeuralParasite on the ability's Execute button, libertymulti
+            // AbilData:187 (plan 2026-12-08-control-spells D-7).
+            effects: [
+                UnlockAbility(
+                    target_slug: "mycelium_shaman",
+                    ability_slug: "Neural Parasite",
+                ),
+            ],
         ),
     ]
 )

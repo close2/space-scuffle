@@ -215,6 +215,10 @@ pub enum GameCommandError {
     /// An autocast switch changed nothing (plan `2026-12-07-autocast-toggle` D-6).
     #[error(transparent)]
     Autocast(#[from] crate::world::autocast::AutocastRejection),
+    /// A Cancel reached no unit that channels a cancelable ability (plan
+    /// `2026-12-08-control-spells` D-3).
+    #[error("no selected unit channels a cancelable ability")]
+    NoCancelableChannel,
     /// A mode switch, or a cast naming a mode toggle, changed nothing (plan
     /// `2026-12-08-liberator-defender-viking-landing` D-1).
     #[error(transparent)]
@@ -244,6 +248,16 @@ pub enum GameCommandError {
     /// takes no order but `LarvaTrain`).
     #[error("selected entity {0:?} takes no order but its morphs")]
     MorphOrdersOnlyRecipient(EntityId),
+    /// A command named only units a status makes uncommandable (5.0.14 `StateFlags
+    /// Uncommandable`, Graviton Beam's target; plan `2026-12-08-control-spells` D-6).
+    #[error("selected entity {0:?} cannot be commanded now")]
+    Uncommandable(EntityId),
+    /// A transport, morph, warp-in, construction, training or research command named only
+    /// units a status keeps from it (`StatusSpec::suppress_transport` and `suppress_morph`,
+    /// Neural Parasite's target; plan `2026-12-08-control-spells` D-7), or a load named a
+    /// carrier a status keeps from loading.
+    #[error("entity {0:?} cannot do that while a status holds it")]
+    SuppressedOrder(EntityId),
     /// The transport lifecycle refused the operation.
     #[error(transparent)]
     Transport(#[from] TransportAdmissionError),
@@ -530,6 +544,7 @@ impl SimWorld {
             UnitOrder::SetAutocast { ability, on } => {
                 self.admit_autocast_command(player, recipients, ability, on)
             }
+            UnitOrder::CancelChannel => self.admit_cancel_channel(player, recipients),
             _ => Err(GameCommandError::UnsupportedOrder),
         }
     }

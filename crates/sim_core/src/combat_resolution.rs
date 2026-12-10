@@ -142,6 +142,11 @@ struct HitSource<'a> {
     strikes: u8,
     /// The attacker's type and weapon, for the hit's renderer events.
     effect: EffectSource,
+    /// The attacker's combat plane: at the strike for a hitscan, melee or line hit, carried from
+    /// the release for a missile ([`ActiveProjectile::attacker_plane`]). Only
+    /// [`MoverType::Air`] is an air attacker, whose strikes a unit's
+    /// `air_weapon_damage_factor` scales (plan `2026-12-08-control-spells` D-8).
+    attacker_plane: MoverType,
 }
 
 /// What an effect that lands on, or is aimed at, a unit shows of its caster (plan
@@ -414,34 +419,59 @@ fn splash_arc_view(splash: &SplashSpec, direction: SimVec2) -> Option<ArcView> {
     })
 }
 
-/// Lands one strike of `weapon` carrying `raw` damage (before armour) on `target`.
+/// The barrier of `bearer` (of archetype `arch`) that may raise and absorb now: its archetype's,
+/// unless `bearer` carries one of the barrier's `disabled_by_statuses` in `effects` (plan
+/// `2026-12-08-control-spells` D-6, G11: Graviton Beam disables the Immortal's barrier). A
+/// disabled barrier's cooldown and raised window still run (`BarrierState::tick`).
+fn active_barrier<'a>(
+    arch: &'a UnitArchetype,
+    bearer: EntityId,
+    effects: &crate::effects::EffectWorld,
+    catalog: &UnitCatalog,
+) -> Option<&'a sim_types::BarrierSpec> {
+    arch.capabilities.barrier.as_ref().filter(|barrier| {
+        !barrier.disabled_by_statuses.iter().any(|name| {
+            catalog
+                .spells()
+                .status_id(name)
+                .is_some_and(|status| effects.has_status(bearer, status))
+        })
+    })
+}
+
+/// Lands one strike of `source`'s weapon carrying `raw` damage (before armour) on `target`.
 ///
-/// The target's barrier, if its archetype has one, absorbs first (B-41). What it lets through
-/// is mitigated by shields and armour and applied. A strike the barrier absorbs whole deals
-/// nothing: no 0.5 minimum, no hit flash, and the regeneration delays keep running. A barrier
-/// that absorbs any of the strike is noted in `presentation` for the render snapshot.
+/// `barrier` (the target's [`active_barrier`]) absorbs first (B-41). What it lets through is
+/// scaled by the target's `air_weapon_damage_factor` when `source`'s attacker is in the air
+/// plane (Microbial Shroud; plan `2026-12-08-control-spells` D-8, V-3: before armour, a
+/// factor of 1 changing nothing), then mitigated by shields and armour and applied. A strike
+/// the barrier absorbs whole deals nothing: no 0.5 minimum, no hit flash, and the regeneration
+/// delays keep running. A barrier that absorbs any of the strike is noted in `presentation`
+/// for the render snapshot.
 fn strike_through_barrier(
     target: &mut Entity,
-    target_arch: &UnitArchetype,
+    (target_arch, barrier): (&UnitArchetype, Option<&sim_types::BarrierSpec>),
     target_upgrades: &PlayerUpgradeState,
-    weapon: &WeaponSpec,
+    source: HitSource<'_>,
     raw: SimScalar,
     angle: SimAngle,
     presentation: &mut PresentationWorkspace,
 ) {
-    let passed = target
-        .barrier
-        .absorb(target_arch.capabilities.barrier.as_ref(), raw);
+    let passed = target.barrier.absorb(barrier, raw);
     if passed < raw {
         presentation.record_barrier_hit(target.id);
     }
-    let raw = passed;
+    let raw = if source.attacker_plane == MoverType::Air {
+        target.status_modifiers().air_weapon_damage(passed)
+    } else {
+        passed
+    };
     if raw <= SimScalar::ZERO {
         return;
     }
     let resolution = mitigate_weapon_strike(
         raw,
-        weapon,
+        source.weapon,
         target_arch,
         target_upgrades,
         target.shields,
@@ -521,6 +551,7 @@ impl SimWorld {
                 origin: point,
                 strikes: 1,
                 effect: view.effect,
+                attacker_plane: self.attacker_plane(id),
             };
             let area = AreaStrike {
                 plane: pending.plane,
@@ -591,7 +622,7 @@ impl SimWorld {
         let (radius, mover) = catalog
             .get(entity.unit_type_id)
             .map_or((SimScalar::HALF, MoverType::Ground), |a| {
-                (a.collision_radius, entity.locomotion(a).mover_type)
+                (a.collision_radius, entity.combat_plane(a))
             });
         // Retain authored weapon-selection metadata, but never expose cargo
         // coordinates to aim/damage. Air-only windup timing must not silently
@@ -1148,6 +1179,19 @@ impl SimWorld {
         })
     }
 
+    /// The combat plane of the attacker `id` now ([`Entity::combat_plane`]), which decides
+    /// whether its strikes come from the air (plan `2026-12-08-control-spells` D-8);
+    /// [`MoverType::Ground`], never an air attacker, for an attacker that no longer exists.
+    fn attacker_plane(&self, id: EntityId) -> MoverType {
+        self.entities
+            .get(&id)
+            .and_then(|attacker| {
+                let arch = self.catalog.get(attacker.unit_type_id).ok()?;
+                Some(attacker.combat_plane(arch))
+            })
+            .unwrap_or(MoverType::Ground)
+    }
+
     /// Launches or instantly resolves one discharged shot.
     ///
     /// The prepared shot retains actual source provenance. Earlier attacks may damage this
@@ -1224,7 +1268,7 @@ impl SimWorld {
             .get(&shot.target)
             .and_then(|t| self.catalog.get(t.unit_type_id).ok().map(|a| (t, a)))
             .map_or((SimScalar::HALF, MoverType::Ground), |(t, a)| {
-                (a.collision_radius, t.locomotion(a).mover_type)
+                (a.collision_radius, t.combat_plane(a))
             });
 
         let delta = target_pos - shot.origin;
@@ -1280,6 +1324,7 @@ impl SimWorld {
             .get(&shot.target)
             .map_or(0, |target| target.teleport_count);
         let (cause, aimed_at) = (AttackCause::launch(&shot), shot.target);
+        let attacker_plane = self.attacker_plane(shot.attacker);
         // A bouncing weapon's missile starts its chain with its own target (plan
         // `2026-11-05-sc2-deviation-fixes` WP8d); any other missile keeps none.
         let chain = if shot.weapon.bounce.is_some() {
@@ -1309,6 +1354,7 @@ impl SimWorld {
             heading: course.heading,
             throw_draw: course.draw,
             chain,
+            attacker_plane,
         });
         self.record_attack_presentation(cause, aimed_at);
     }
@@ -1424,6 +1470,7 @@ impl SimWorld {
             origin: shot.origin,
             strikes: shot.strikes,
             effect: shot.source,
+            attacker_plane: self.attacker_plane(shot.attacker),
         };
         if let Some(splash) = shot
             .weapon
@@ -1469,14 +1516,14 @@ impl SimWorld {
             self.catalog
                 .get(target.unit_type_id)
                 .ok()
-                .map(|arch| (target.position, arch, target.locomotion(arch).mover_type))
+                .map(|arch| (target.position, arch, target.combat_plane(arch)))
         });
         let plane = target.map_or_else(
             || {
                 attacker
                     .and_then(|attacker| {
                         let arch = self.catalog.get(attacker.unit_type_id).ok()?;
-                        Some(attacker.locomotion(arch).mover_type)
+                        Some(attacker.combat_plane(arch))
                     })
                     .unwrap_or(MoverType::Ground)
             },
@@ -1519,7 +1566,7 @@ impl SimWorld {
         let hit = ResolvedHit {
             position: target.position,
             angle: hit_angle(source.origin, target.position),
-            plane: target.locomotion(target_arch).mover_type,
+            plane: target.combat_plane(target_arch),
             radius: target_arch.collision_radius,
         };
         if !available {
@@ -1528,12 +1575,13 @@ impl SimWorld {
         let attacker_upgrades = Self::upgrades_of(&self.player_upgrades, source.owner);
         let target_upgrades = Self::upgrades_of(&self.player_upgrades, target.owner);
         let raw = raw_strike_damage(source.weapon, source.slug, attacker_upgrades, target_arch);
+        let barrier = active_barrier(target_arch, target_id, &self.effects, &self.catalog);
         for _ in 0..source.strikes {
             strike_through_barrier(
                 target,
-                target_arch,
+                (target_arch, barrier),
                 target_upgrades,
-                source.weapon,
+                source,
                 raw,
                 hit.angle,
                 &mut self.presentation,
@@ -1879,11 +1927,7 @@ impl SimWorld {
             if same_level {
                 // Only a unit already in reach reads its level, so the map is read once per
                 // unit the area could strike, not once per entity.
-                let own = level_span(
-                    &self.map,
-                    other.position,
-                    other.locomotion(other_arch).mover_type,
-                );
+                let own = level_span(&self.map, other.position, other.combat_plane(other_arch));
                 let Some(on_level) = points
                     .iter()
                     .zip(&levels)
@@ -1896,7 +1940,7 @@ impl SimWorld {
                 };
                 distance = on_level;
             }
-            let other_plane = other.locomotion(other_arch).mover_type;
+            let other_plane = other.combat_plane(other_arch);
             if let Some(raw) =
                 self.area_raw_damage(source, splash, area, (other_arch, other_plane), distance)
             {
@@ -1934,12 +1978,8 @@ impl SimWorld {
             let Ok(target_arch) = self.catalog.get(target.unit_type_id) else {
                 return;
             };
-            if level_span(
-                &self.map,
-                target.position,
-                target.locomotion(target_arch).mover_type,
-            )
-            .overlaps(level_span(&self.map, source.origin, area.plane))
+            if level_span(&self.map, target.position, target.combat_plane(target_arch))
+                .overlaps(level_span(&self.map, source.origin, area.plane))
                 || !Self::area_may_strike(source, splash, area, target_id, target)
             {
                 return;
@@ -1948,7 +1988,7 @@ impl SimWorld {
                 source,
                 splash,
                 area,
-                (target_arch, target.locomotion(target_arch).mover_type),
+                (target_arch, target.combat_plane(target_arch)),
                 SimScalar::ZERO,
             ) else {
                 return;
@@ -2018,11 +2058,12 @@ impl SimWorld {
             if let Some(entity) = self.entities.get_mut(&id) {
                 if let Ok(arch) = self.catalog.get(entity.unit_type_id) {
                     let upgrades = Self::upgrades_of(&self.player_upgrades, entity.owner);
+                    let barrier = active_barrier(arch, id, &self.effects, &self.catalog);
                     strike_through_barrier(
                         entity,
-                        arch,
+                        (arch, barrier),
                         upgrades,
-                        source.weapon,
+                        source,
                         raw,
                         area.angle,
                         &mut self.presentation,
@@ -2374,7 +2415,7 @@ impl SimWorld {
                     candidate_id,
                     candidate.position,
                     candidate_arch.collision_radius,
-                    candidate.locomotion(candidate_arch).mover_type,
+                    candidate.combat_plane(candidate_arch),
                     d2,
                 ));
             }
@@ -2407,6 +2448,7 @@ impl SimWorld {
             origin: proj.source_pos,
             strikes: proj.strikes,
             effect,
+            attacker_plane: proj.attacker_plane,
         };
         let landing = if let Some(target_id) = proj.target_id {
             let Some(hit) = self.apply_weapon_hit(source, target_id) else {
@@ -2776,6 +2818,7 @@ mod tests {
             heading: sim_types::SimAngle::ZERO,
             throw_draw: None,
             chain: Vec::new(),
+            attacker_plane: MoverType::Ground,
         });
         let unit = EffectTarget::Unit(target);
         world.effects.missiles.push(ActiveMissile {
@@ -3153,6 +3196,7 @@ mod tests {
             origin: world.entities[&attacker].position,
             strikes: 1,
             effect: sim_types::EffectSource::default(),
+            attacker_plane: MoverType::Ground,
         };
         world.record_attack_presentation(super::AttackCause::strike(source), victim);
         world.presentation.attack_snapshots_of(PlayerId(1)).count()
@@ -3437,6 +3481,7 @@ mod tests {
                                 origin,
                                 strikes: 1,
                                 effect: sim_types::EffectSource::default(),
+                                attacker_plane: MoverType::Ground,
                             })
                         }
                         Cause::Launch => {

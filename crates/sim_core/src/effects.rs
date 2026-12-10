@@ -30,6 +30,7 @@
 // order is the hash order.
 
 mod actions;
+mod control;
 mod eval;
 pub(crate) mod filter;
 mod modifiers;
@@ -67,6 +68,17 @@ pub(crate) struct EffectScratch {
     /// Nodes entered by every walk so far: a diagnostic counter for the work-bound tests,
     /// never read by the simulation.
     pub(crate) visits: u64,
+    /// The channelling casters of the current channel pass, in id order (plan
+    /// `2026-12-08-control-spells` D-1).
+    pub(crate) channelling: Vec<EntityId>,
+    /// The bearers of the statuses one channel teardown removed, in id order.
+    pub(crate) bearers: Vec<EntityId>,
+    /// The channels that ended in the current tick (unhashed record; cleared at the tick's
+    /// start).
+    pub(crate) channel_ends: Vec<crate::world::channels::ChannelEndRecord>,
+    /// The launched hangar members of a unit changing hands (plan `2026-12-08-control-spells`
+    /// D-7).
+    pub(crate) members: Vec<EntityId>,
 }
 
 impl Default for EffectScratch {
@@ -77,6 +89,10 @@ impl Default for EffectScratch {
             landed: Vec::with_capacity(SEARCH_CAPACITY),
             passengers: Vec::new(),
             visits: 0,
+            channelling: Vec::new(),
+            bearers: Vec::new(),
+            channel_ends: Vec::new(),
+            members: Vec::new(),
         }
     }
 }
@@ -94,14 +110,17 @@ impl SimWorld {
     }
 
     /// Recomputes `id`'s [`StatusModifiers`] from its statuses and its garrison (plan
-    /// `2026-12-09-bunker-garrison` D-4). The engine calls it after every insertion or removal
+    /// `2026-12-09-bunker-garrison` D-4), then settles who controls it (`control`, plan
+    /// `2026-12-08-control-spells` D-7). The engine calls it after every insertion or removal
     /// of a status of `id`, and the transport commits after every boarding and unload, which
-    /// keeps the cache on the entity equal to the fold of the status table and the garrison.
+    /// keeps the cache on the entity equal to the fold of the status table and the garrison,
+    /// and its owner equal to what its statuses say.
     pub(crate) fn refresh_status_modifiers(&mut self, id: EntityId) {
         let folded = StatusModifiers::of(&self.effects, self.catalog.spells(), id);
         if let Some(entity) = self.entities.get_mut(&id) {
             entity.status_modifiers = folded.with_garrison(entity.garrison.map(|post| post.spec));
         }
+        self.settle_control(id);
     }
 
     /// Starts a walk of the spell catalog's node `root` with `context`, as a cast does.

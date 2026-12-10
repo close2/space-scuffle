@@ -69,12 +69,20 @@ fn the_shipped_files_load_with_the_four_spells() {
     assert_eq!(cloud.area_radius, Some(SimScalar::from_num(2)));
     assert_eq!(cloud.targeting_radius, Some(SimScalar::from_num(2)));
     assert!(!cloud.needs_origin);
+    let shroud = spells
+        .effect_id("microbial_shroud")
+        .and_then(|root| spells.facts(root))
+        .expect("invariant: the shipped Microbial Shroud tree");
+    assert_eq!(shroud.area_radius, Some(SimScalar::from_num(3.5)));
+    assert_eq!(shroud.targeting_radius, Some(SimScalar::from_num(3.5)));
+    assert!(!shroud.needs_origin);
     assert_eq!(
         spells.status_count(),
-        10,
+        16,
         "psionic_storm, abducted, abduct_mark, fungal_growth, fungal_growth_slow, \
          blinding_cloud, blinding_cloud_structure, concussive_shells_slow, \
-         shadow_stride_attack_delay and lunge"
+         shadow_stride_attack_delay, lunge, graviton_lift, graviton_beam, graviton_caster, \
+         neural_parasite, frenzy and microbial_shroud"
     );
 }
 
@@ -100,7 +108,7 @@ fn unknown_effect_and_status_keys_are_named_with_their_referrer() {
     assert_eq!(
         error(
             "",
-            r#"(name: "a", node: Search((radius: 1.0, filter: (without_status: Some("nope")),
+            r#"(name: "a", node: Search((radius: 1.0, filter: (without_statuses: ["nope"]),
                 child: Damage((amount: 1.0)))))"#
         ),
         CatalogError::UnknownStatus {
@@ -365,6 +373,7 @@ fn value_bounds_are_typed() {
         r#"(name: "s", duration_ticks: 0.0)"#,
         r#"(name: "s", duration_ticks: 1.0, move_speed_factor: -0.5)"#,
         r#"(name: "s", duration_ticks: 1.0, range_floor: -1.0)"#,
+        r#"(name: "s", duration_ticks: 1.0, air_weapon_damage_factor: -0.5)"#,
     ] {
         assert!(matches!(
             error(status, ""),
@@ -441,10 +450,15 @@ fn a_displacement_needs_an_origin_placing_ability() {
 #[test]
 fn an_effect_ability_must_target_a_point_or_a_unit() {
     let mut units = shipped_catalogs().units;
-    // The shipped spells' casters name shipped effects the scratch tables lack.
+    // The shipped spells' casters name shipped effects, and the shipped barrier a shipped
+    // status, that the scratch tables lack.
     let ids: Vec<_> = units.archetypes().map(|a| a.unit_type_id).collect();
     for id in ids {
         let archetype = units.get_mut(id).expect("invariant: listed");
+        if let Some(barrier) = archetype.capabilities.barrier.as_mut() {
+            barrier.disabled_by_statuses.clear();
+        }
+        archetype.capabilities.innate_statuses.clear();
         archetype.abilities.retain(|ability| {
             !matches!(
                 ability.effect,
@@ -493,7 +507,7 @@ fn an_effect_ability_must_target_a_point_or_a_unit() {
     let ability = &mut units.get_mut(id).expect("listed").abilities[0];
     ability.effect = AbilityEffectSpec::Effect("hit".into());
     ability.target_filter = Some(sim_types::TargetFilter {
-        without_status: Some("absent".into()),
+        without_statuses: vec!["absent".into()],
         ..sim_types::TargetFilter::default()
     });
     ability.origin = Some(OriginPlacement {
@@ -749,4 +763,305 @@ fn a_passenger_enumeration_is_flattened_and_never_nested() {
             speed: 1.0, impact: EnumPassengers((child: Damage((amount: 1.0)))))))))"#,
     )
     .expect("invariant: a missile impact is its own walk");
+}
+
+/// Plan `2026-12-08-control-spells` D-0, D-2: a channel only on a `TargetEntity` effect tree
+/// with exactly one channelled persistent and a non-negative slop; no channelled node, missile
+/// or status reached by an ability without one.
+#[test]
+fn channels_are_checked_against_their_trees() {
+    let spells = load(
+        r#"(name: "held", duration_ticks: 10.0, channelled: true)"#,
+        r#"(name: "beam", node: Persistent((anchor: TargetUnit, channelled: true,
+              periodic: Some(Damage((amount: 1.0))), period_ticks: 2.0, count: 3))),
+           (name: "two", node: Set((children: [Use("beam"), Use("beam")]))),
+           (name: "missile", node: LaunchMissile((to: TargetUnit, speed: 1.0, channelled: true,
+              impact: Use("beam")))),
+           (name: "bare_missile", node: LaunchMissile((to: TargetUnit, speed: 1.0,
+              channelled: true, impact: Damage((amount: 1.0))))),
+           (name: "hold", node: ApplyStatus((status: "held", unit: Caster))),
+           (name: "plain", node: Damage((amount: 1.0)))"#,
+    )
+    .expect("invariant: valid tables");
+    let facts = |name: &str| {
+        spells
+            .effect_id(name)
+            .and_then(|id| spells.facts(id))
+            .expect("named")
+    };
+    assert_eq!(facts("beam").channelled_persistents, 1);
+    assert_eq!(facts("two").channelled_persistents, 2);
+    assert_eq!(facts("missile").channelled_persistents, 1);
+    assert!(facts("bare_missile").reaches_channelled && facts("hold").reaches_channelled);
+    assert!(!facts("plain").reaches_channelled);
+    let spec = sim_types::ChannelSpec {
+        range_slop: SimScalar::from_num(4),
+        cancelable: true,
+        uninterruptible: true,
+        requires_target_visible: false,
+    };
+    let ability = |effect: &str, kind, channel| AbilitySpec {
+        name: "Channel".into(),
+        target_kind: kind,
+        energy_cost: SimScalar::ZERO,
+        cooldown_ticks: 0,
+        cast_range: SimScalar::from_num(4),
+        effect: AbilityEffectSpec::Effect(effect.into()),
+        leave_name: None,
+        cast_backswing_ticks: 0,
+        single_caster: true,
+        target_filter: None,
+        origin: None,
+        usage: sim_types::AbilityUsage::default(),
+        stops_without_deceleration: false,
+        casts_while_moving: false,
+        transient: false,
+        channel,
+    };
+    let check =
+        |effect, kind, channel| check_ability(&spells, "unit", &ability(effect, kind, channel));
+    let entity = AbilityTargetKind::TargetEntity;
+    assert_eq!(check("beam", entity, Some(spec)), Ok(()));
+    assert_eq!(check("missile", entity, Some(spec)), Ok(()));
+    assert_eq!(check("plain", entity, None), Ok(()));
+    let refused = |result: Result<(), CatalogError>| {
+        matches!(result, Err(CatalogError::InvalidChannel { .. }))
+    };
+    assert!(refused(check(
+        "beam",
+        AbilityTargetKind::InstantSelf,
+        Some(spec)
+    )));
+    assert!(
+        refused(check("two", entity, Some(spec))),
+        "two channelled persistents"
+    );
+    assert!(
+        refused(check("bare_missile", entity, Some(spec))),
+        "none at all"
+    );
+    assert!(refused(check("plain", entity, Some(spec))), "none at all");
+    assert!(
+        refused(check("beam", entity, None)),
+        "a channelled tree without a channel"
+    );
+    assert!(
+        refused(check("hold", entity, None)),
+        "a channelled status without a channel"
+    );
+    let negative = sim_types::ChannelSpec {
+        range_slop: -SimScalar::ONE,
+        ..spec
+    };
+    assert!(refused(check("beam", entity, Some(negative))));
+}
+
+/// Plan `2026-12-08-control-spells` D-5, D-6: the shipped Graviton Beam tree holds one channelled
+/// persistent, applies one plane-setting status and suppresses its caster's attack.
+#[test]
+fn the_graviton_tree_lifts_once_and_disables_its_caster() {
+    let catalogs = shipped_catalogs();
+    let spells = catalogs.units.spells();
+    let facts = spells
+        .effect_id("graviton_beam")
+        .and_then(|root| spells.facts(root))
+        .expect("invariant: the shipped Graviton Beam tree");
+    assert_eq!(facts.channelled_persistents, 1);
+    assert_eq!(facts.plane_statuses, 1);
+    assert!(facts.suppresses_caster_attack);
+    let lift = spells
+        .status_id("graviton_lift")
+        .and_then(|id| spells.status(id))
+        .expect("invariant: the shipped lift");
+    assert_eq!(lift.spec.plane, Some(sim_types::TargetPlane::Air));
+}
+
+/// Plan `2026-12-08-control-spells` D-5, D-6: an archetype is refused when an ability's tree
+/// applies two plane-setting statuses, when a two-weapon caster's tree suppresses its own
+/// attack, or when its barrier names a status the catalog lacks.
+#[test]
+fn an_archetype_breaking_a_status_use_rule_is_refused() {
+    let catalogs = shipped_catalogs();
+    let shipped = catalogs.units.spells();
+    let caster = catalogs
+        .units
+        .archetypes()
+        .find(|a| {
+            a.abilities.iter().any(|ability| match &ability.effect {
+                AbilityEffectSpec::Effect(key) => shipped
+                    .effect_id(key)
+                    .and_then(|root| shipped.facts(root))
+                    .is_some_and(|facts| facts.suppresses_caster_attack),
+                _ => false,
+            })
+        })
+        .expect("invariant: the shipped catalog has a caster that suppresses its attack")
+        .clone();
+    check_archetype(shipped, &caster).expect("invariant: the shipped caster is valid");
+    let mut armed = caster.clone();
+    armed.ground_weapon.clone_from(&armed.air_weapon);
+    assert!(matches!(
+        check_archetype(shipped, &armed),
+        Err(CatalogError::InvalidStatusUse { .. })
+    ));
+
+    let scratch = load(
+        r#"(name: "up", duration_ticks: 5.0, plane: Some(Air)),
+           (name: "down", duration_ticks: 5.0, plane: Some(Ground))"#,
+        r#"(name: "two", node: Set((children: [ApplyStatus((status: "up")),
+               ApplyStatus((status: "down"))]))),
+           (name: "one", node: ApplyStatus((status: "up")))"#,
+    )
+    .expect("invariant: valid");
+    let mut twice = caster.clone();
+    twice.abilities.truncate(1);
+    twice.abilities[0].effect = AbilityEffectSpec::Effect("one".into());
+    twice.abilities[0].channel = None;
+    check_archetype(&scratch, &twice).expect("invariant: one plane status is allowed");
+    twice.abilities[0].effect = AbilityEffectSpec::Effect("two".into());
+    assert!(matches!(
+        check_archetype(&scratch, &twice),
+        Err(CatalogError::InvalidStatusUse { .. })
+    ));
+
+    let mut barrier = catalogs
+        .units
+        .archetypes()
+        .find(|a| a.capabilities.barrier.is_some())
+        .expect("invariant: the shipped catalog has a barrier")
+        .clone();
+    check_archetype(shipped, &barrier).expect("invariant: the shipped barrier is valid");
+    if let Some(spec) = barrier.capabilities.barrier.as_mut() {
+        spec.disabled_by_statuses.push("absent".into());
+    }
+    assert!(matches!(
+        check_archetype(shipped, &barrier),
+        Err(CatalogError::UnknownStatus { .. })
+    ));
+}
+
+/// Plan `2026-12-08-control-spells` D-6: a lift needs a positive height and positive times.
+#[test]
+fn a_lift_needs_positive_values() {
+    for lift in [
+        "(height: 0.0, rise_ticks: 1.0, fall_ticks: 1.0)",
+        "(height: 1.0, rise_ticks: 0.0, fall_ticks: 1.0)",
+        "(height: 1.0, rise_ticks: 1.0, fall_ticks: -1.0)",
+    ] {
+        assert!(matches!(
+            error(
+                &format!(r#"(name: "s", duration_ticks: 5.0, lift: Some({lift}))"#),
+                ""
+            ),
+            CatalogError::InvalidStatus { .. }
+        ));
+    }
+    load(
+        r#"(name: "s", duration_ticks: 5.0,
+            lift: Some((height: 3.75, rise_ticks: 17.857143, fall_ticks: 4.464286)))"#,
+        "",
+    )
+    .expect("invariant: a positive lift is valid");
+}
+
+/// Plan `2026-12-08-control-spells` D-7, D-9: a control transfer must be channelled; an innate
+/// status is a bare mark that no effect applies or removes; a channelled persistent may time a
+/// channel with no periodic effect, any other count needs one.
+#[test]
+fn control_and_innate_statuses_follow_their_load_rules() {
+    assert!(matches!(
+        error(
+            r#"(name: "c", duration_ticks: 5.0, transfers_control: true)"#,
+            ""
+        ),
+        CatalogError::InvalidStatus { .. }
+    ));
+    load(
+        r#"(name: "c", duration_ticks: 5.0, channelled: true, transfers_control: true)"#,
+        "",
+    )
+    .expect("invariant: a channelled transfer is valid");
+    for marked in [
+        r#"(name: "f", duration_ticks: 1.0, innate_only: true, stun: true)"#,
+        r#"(name: "f", duration_ticks: 1.0, innate_only: true, presentation: [Stunned])"#,
+        r#"(name: "f", duration_ticks: 1.0, innate_only: true, channelled: true)"#,
+    ] {
+        assert!(matches!(
+            error(marked, ""),
+            CatalogError::InvalidStatus { .. }
+        ));
+    }
+    let mark = r#"(name: "f", duration_ticks: 1.0, innate_only: true)"#;
+    load(mark, "").expect("invariant: a bare innate mark is valid");
+    for node in [
+        r#"(name: "a", node: ApplyStatus((status: "f")))"#,
+        r#"(name: "a", node: RemoveStatus((status: "f")))"#,
+    ] {
+        assert!(matches!(
+            error(mark, node),
+            CatalogError::InvalidInnateStatus { .. }
+        ));
+    }
+    let timer = |channelled: bool| {
+        format!(
+            r#"(name: "t", node: Persistent((anchor: TargetUnit, channelled: {channelled},
+                initial: Some(ApplyStatus((status: "c"))), period_ticks: 2.0, count: 3)))"#
+        )
+    };
+    let status = r#"(name: "c", duration_ticks: 5.0)"#;
+    load(status, &timer(true)).expect("invariant: a channel timer is valid");
+    assert!(matches!(
+        error(status, &timer(false)),
+        CatalogError::InvalidPeriod { .. }
+    ));
+}
+
+/// Plan `2026-12-08-control-spells` D-2, D-9: a filter names at most `MAX_FILTER_STATUSES`
+/// statuses, and an archetype's innate statuses are `innate_only` ones of the catalog.
+#[test]
+fn filters_and_innate_lists_are_checked_at_load() {
+    let five = r#"["a", "a", "a", "a", "a"]"#;
+    assert!(matches!(
+        error(
+            r#"(name: "a", duration_ticks: 1.0)"#,
+            &format!(
+                r#"(name: "s", node: Search((radius: 1.0, filter: (without_statuses: {five}),
+                    child: ApplyStatus((status: "a")))))"#
+            )
+        ),
+        CatalogError::TooManyFilterStatuses { .. }
+    ));
+    let catalogs = shipped_catalogs();
+    let shipped = catalogs.units.spells();
+    let mut innate = catalogs
+        .units
+        .archetypes()
+        .find(|a| !a.capabilities.innate_statuses.is_empty())
+        .expect("invariant: the shipped catalog has an innate status")
+        .clone();
+    check_archetype(shipped, &innate).expect("invariant: the shipped innate status is valid");
+    innate.capabilities.innate_statuses = vec!["graviton_beam".into()];
+    assert!(matches!(
+        check_archetype(shipped, &innate),
+        Err(CatalogError::InvalidInnateStatus { .. })
+    ));
+    innate.capabilities.innate_statuses = vec!["absent".into()];
+    assert!(matches!(
+        check_archetype(shipped, &innate),
+        Err(CatalogError::InvalidInnateStatus { .. })
+    ));
+    let mut ability = catalogs
+        .units
+        .archetypes()
+        .flat_map(|a| a.abilities.iter())
+        .find(|ability| ability.target_filter.is_some())
+        .expect("invariant: a shipped ability with a filter")
+        .clone();
+    if let Some(filter) = ability.target_filter.as_mut() {
+        filter.without_statuses = vec!["frenzy".into(); MAX_FILTER_STATUSES + 1];
+    }
+    assert!(matches!(
+        check_ability(shipped, "x", &ability),
+        Err(CatalogError::TooManyFilterStatuses { .. })
+    ));
 }

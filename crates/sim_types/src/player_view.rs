@@ -177,6 +177,12 @@ pub struct PlayerView {
     /// record without such units keeps its serialized bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub autocasts: Vec<AutocastView>,
+    /// The spell channels the viewer's living, uncarried units hold now, by entity ID (plan
+    /// `2026-12-08-control-spells` D-10): the card offers Cancel while a selected unit channels
+    /// a cancelable ability. Never holds another player's. Skipped when empty, so a record
+    /// without a channel keeps its serialized bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub channel_states: Vec<ChannelStateView>,
 }
 
 /// Whether a revision is the initial 0, for `skip_serializing_if`.
@@ -223,6 +229,17 @@ impl PlayerView {
         self.unit_morphs.clear();
         self.warp_gates.clear();
         self.autocasts.clear();
+        self.channel_states.clear();
+    }
+
+    /// The spell channel the viewer's unit `entity` holds, if the view lists one (plan
+    /// `2026-12-08-control-spells` D-10).
+    #[must_use]
+    pub fn channel_state(&self, entity: EntityId) -> Option<&ChannelStateView> {
+        self.channel_states
+            .binary_search_by_key(&entity, |view| view.entity)
+            .ok()
+            .and_then(|index| self.channel_states.get(index))
     }
 
     /// The viewer's larva spawner `entity`, if the view lists it.
@@ -620,6 +637,19 @@ pub struct CastStateView {
     pub unavailable: bool,
 }
 
+/// A spell channel one of the viewer's units holds (plan `2026-12-08-control-spells` D-10).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ChannelStateView {
+    /// The channelling unit.
+    pub entity: EntityId,
+    /// Index into its archetype's `abilities` of the ability it channels.
+    pub ability_index: u8,
+    /// The unit the channel holds.
+    pub target: EntityId,
+    /// Whether `UnitOrder::CancelChannel` ends it (the ability's `ChannelSpec::cancelable`).
+    pub cancelable: bool,
+}
+
 /// One resource node in sight of the viewer.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VisibleNodeView {
@@ -923,6 +953,12 @@ mod tests {
                 on: AutocastMask::from_bits(0b1),
                 locked: AutocastMask::from_bits(0b10),
             }],
+            channel_states: vec![ChannelStateView {
+                entity: EntityId(55),
+                ability_index: 1,
+                target: EntityId(56),
+                cancelable: true,
+            }],
         }
     }
 
@@ -1079,6 +1115,34 @@ mod tests {
         let text = ron::to_string(&view).expect("the view has no unserializable field");
         assert!(
             !text.contains("autocasts"),
+            "an empty list is skipped: {text}"
+        );
+        let back: PlayerView = ron::from_str(&text).expect("a missing list reads as empty");
+        assert_eq!(back, view);
+    }
+
+    /// Plan `2026-12-08-control-spells` D-10: a view without channels serializes without the
+    /// field, so its bytes are those of a view written before it; a non-empty list round-trips,
+    /// and the lookup finds a listed unit's channel.
+    #[test]
+    fn a_view_without_channels_keeps_its_bytes() {
+        let mut view = populated();
+        assert_eq!(
+            view.channel_state(EntityId(55)).map(|c| c.target),
+            Some(EntityId(56))
+        );
+        assert_eq!(view.channel_state(EntityId(54)), None);
+        let with = ron::to_string(&view).expect("the view has no unserializable field");
+        assert!(
+            with.contains("channel_states"),
+            "a non-empty list is written"
+        );
+        let back: PlayerView = ron::from_str(&with).expect("its own output parses");
+        assert_eq!(back, view);
+        view.channel_states.clear();
+        let text = ron::to_string(&view).expect("the view has no unserializable field");
+        assert!(
+            !text.contains("channel_states"),
             "an empty list is skipped: {text}"
         );
         let back: PlayerView = ron::from_str(&text).expect("a missing list reads as empty");
