@@ -478,6 +478,7 @@ runs `cargo gate package` once on the package's final tree (Q0061).
 | B-330 (restated) | Advanced Ballistics has no effect: 5.0.14 adds 3 to Defender Mode's cast range and 3 to the Defender Mode cannon's range (`balancemulti` UpgradeData:142–150), and nothing to the anti-air rockets | WP2 (D-1, D-4, D-8) |
 | B-353 | Seismic Spines raises the Lurker analogue's range to 10 but its spine line stays 9 searches long; 5.0.14 also adds 2 to `LurkerMP`'s `PeriodCount` (`balancemulti` UpgradeData:229–230), so the spines run to 11 | WP3 (D-6, D-8) |
 | B-354 | The Lurker analogue's spine searches strike every unit the line reaches; 5.0.14's `LurkerMPSearch` carries `WeaponInRange` (`voidmulti` EffectData:820–823), so a search strikes only units within the weapon's range (8, or 10 researched) | WP3 (D-7, D-8) |
+| B-356 (Amendment 1) | Extended Thermal Lance and Grooved Spines do not raise the scan range: 5.0.14 adds 2 and 1 to the weapon's `MinScanRange` (`balancemulti` UpgradeData:136, :705), so a researched Colossus scans to 9.5 and Hydralisk to 6.5; ours 9 and 6 | WP1, WP2 (Amendment 1 A1.2) |
 
 ---
 
@@ -496,3 +497,71 @@ runs `cargo gate package` once on the package's final tree (Q0061).
 
 - `~/scratch/plan-next/data/`: the 5.0.14 files read for §2.1 (`<layer>_<File>.xml`).
 - `~/scratch/range-upgrades/`: WP0's `probe.sh`, census and outputs; WP3's battle 21 traces.
+
+---
+
+## Amendment 1 (orchestrator, 2026-12-10): WP0 results — probe, census, V-1 to V-5; B-356 and the scan delta join WP1/WP2
+
+Recorded by the WP0 agent on `plan-next`. Evidence: [`docs/evidence/2026-12-10-range-upgrades.md`](../evidence/2026-12-10-range-upgrades.md)
+(§1 probe, §2 census, §3 verify items); scripts and raw output in `~/scratch/range-upgrades/`.
+
+### A1.1 What WP0 confirmed
+
+- **Goldens and pinned checksums:** neither unit is spawned and neither upgrade is researched in any golden script or
+  pinned world, so §6 and P-12 stand.
+- **Matrix:** battle 21 is the only matrix battle with either unit; no matrix battle researches either upgrade, Extended
+  Thermal Lance or Grooved Spines (§8 stands).
+- **Skirmish AI:** no source but the player HUD issues a research order (§10 stands).
+- **V-1:** `Liberator` and `LiberatorAG` `Radius 0.75` (`void` UnitData:3327, :3393), as `sky_bastion` authors; a
+  Liberator cast from 8 stands 8.75 from the point, inside the leash 9 (rule 2, P-4 stand).
+- **V-2:** `sky_bastion` has one ability, `Defender Mode` (`leave_name` `Fighter Mode`). D-5's uniqueness reads `name`
+  only; WP1 states this in the rustdoc of `ModifyAbilityRange::ability_name`.
+- **V-3:** holds. `advanced_ballistics` is the only shipped upgrade that names one weapon of a multi-weapon unit; the
+  multiplayer Colossus carries `ThermalLances` only (`liberty` UnitData:4099), so Extended Thermal Lance's second
+  reference (`ThermalLanceAir`) names a weapon no 5.0.14 multiplayer unit has. D-8 and F-R2 stand.
+- **D-r1:** holds; the census finds no other offered upgrade that adds a search validator.
+- **V-5:** no data field states when a persistent reads `PeriodCount`, and no editor or unit tester is available on
+  this host. D-6 and D-r2 keep their default (read at creation); S-R8 is not triggered.
+
+### A1.2 What WP0 found otherwise
+
+1. **V-4 fails: B-356.** Extended Thermal Lance and Grooved Spines add their range delta to the weapon's
+   `MinScanRange` too (`balancemulti` UpgradeData:136, :705). With `MinScanRange` 7.5 and 5.5 above `Range` 7 and 5
+   (`balancemulti` WeaponData:226–228, :143; `core` WeaponData:12), a researched Colossus scans to 9.5 and a researched
+   Hydralisk to 6.5. Ours scan to `max(scan_range, effective range)`, 9 and 6: 0.5 short each. §2.2 rule 5 is
+   withdrawn; F-R4 is brought back as follows.
+   - **D-1 addition (WP1):** `ModifyWeapon` gains `#[serde(default)] scan_range_delta: SimScalar` (5.0.14
+     `Weapon,<id>,MinScanRange`), added to the archetype's scan range (`Entity::scan_range`, mode overrides included)
+     when the scan is made with that weapon. `scan_candidates` reads `scan_range + scan delta(owner, slug,
+     weapon.key)` before taking the maximum with the effective range; `scan_extent` takes the same per-weapon maximum
+     over the weapons it folds. One helper (`effective_scan_range`) beside D-3's; D-5 gains the rule that the scan
+     range plus every delta stays non-negative.
+   - **D-8 addition (WP2):** `extended_thermal_lance` gains `ModifyWeapon(target_slug: "tripod_annihilator", weapon:
+     Primary, scan_range_delta: 2.0)`; `grooved_spines` gains two rows on `thorn_viper` (`weapon: Primary` and
+     `weapon: Air`, the two specs of 5.0.14's one `NeedleSpines`), `scan_range_delta: 1.0` each. Their
+     `ModifyUnitStat` range rows stay (F-R2: the hashed `unit_stat_modifiers` is unchanged).
+   - **P-16 (WP2, `range_upgrade_tests.rs`):** a researched `tripod_annihilator` acquires an enemy whose edge lies
+     9.5 away and not one a fixed-point step farther; unresearched the bound is 7.5. The same for `thorn_viper` at 6.5
+     and 5.5. P-9's table gains the scan column. P-14 pins the deltas to the census rows.
+   - **Worlds:** no golden, pinned world or matrix battle researches either upgrade (A1.1), so nothing moves.
+   - No owner question: it is 5.0.14 data with one reading.
+2. **The `showcase_effects` scenario spawns two `burrow_scorpion`** (loadout `showcase_siege_line`), which §8 did not
+   list. B-354 can change which raiders the spines strike. Its tests assert beats, not counts
+   (`scenario_tests.rs` `the_showcase_effects_battle_anchors_burrows_and_fights`, `mode_switch_direction_tests.rs`
+   `enter_modes_is_directional`), and the showcase capture's `effects` take times its `siege` scene on the raid
+   ending inside 240 frames (`assets/captures/showcase.ron`). **WP3 addition:** rerun both tests, run the scenario
+   headless before and after and record the first differing tick and the deaths per side in the evidence; if the raid
+   no longer ends inside the `siege` scene, report it (the take is re-timed by a capture note, not by tuning the
+   rule). S-R2 extends to this scenario: any other moved scenario stops the WP.
+3. **Bug numbers.** B-356 is filed for item 1 (B-355 is faction-build's). On branch `faction-build` (`1eb807ea`)
+   the Lurker Den price row is still written **B-353**, which collides with this plan's B-353; it renumbers to B-355
+   when faction-build lands, as the brief assigns.
+
+### A1.3 Scope for WP1–WP3 after WP0
+
+| WP | Change |
+|---|---|
+| WP1 | Adds `ModifyWeapon::scan_range_delta`, `effective_scan_range`, its validation and the P-9 scan column (A1.2 item 1) |
+| WP2 | Adds the Extended Thermal Lance and Grooved Spines scan rows and P-16 (B-356) |
+| WP3 | Adds the `showcase_effects` before/after run (A1.2 item 2) |
+| WP4 | Marks B-356 fixed with B-330, B-353, B-354 |
