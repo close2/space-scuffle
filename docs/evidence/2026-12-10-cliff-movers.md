@@ -244,3 +244,51 @@ Ground behaviour is the same code: every `sim_core` request is `TerrainClass::GR
 `Pathfinder::new` (ground only), and the ground mesh is equal to the classless one (P-2). The release run of the
 golden replays, checksum pins, lockstep determinism, the matchup matrix and the world API surface tests
 (`~/scratch/cliff-build/RUN.sh`, locked, 2026-12-10) passed unchanged (`world=0`), so no world moves.
+
+## WP2: the capability (2026-12-10)
+
+Built on `cliff-build` after merging `origin/main` `aeb0a41a` (control spells, schema 85; the Nocturne Coven; the
+faction-construction plan). No behaviour: the classes exist and the world builds their meshes, but no policy reads
+them (plan §11 WP2). WP2 merges together with WP3.
+
+### What was built (plan D-1, D-3; Amendment 1 C-1, C-5)
+
+- `sim_types::cliff`: `CliffTraversalSpec { max_level_step, jump }` and `CliffJumpSpec` with C-1's
+  `land_adjustment_up` / `land_adjustment_down`, authored in ticks and per-tick units and stored as authored (C-5).
+- `ArchetypeCapabilities::cliff_traversal: Option<CliffTraversalSpec>`, authored as `capabilities.cliff_traversal`
+  in `units.ron`; structures carry `None`.
+- `sim_core::catalog::cliff_validation`: `CatalogError::InvalidCliffTraversal` with the typed
+  `CliffTraversalRefusal` (spec exactly on a `CliffWalker`/`CliffJumper` default stance, jump exactly on a
+  `CliffJumper`, step 1–3, positive ranges, span and speed, span ≥ both initiate ranges, nonnegative land
+  adjustments and clearance, pre-launch and post-land ≥ 1 tick), run over the complete catalog, derived rows
+  included; `UnitCatalog::terrain_classes()`.
+- `SimWorld::with_catalogs` builds `Pathfinder::with_classes(&map, &catalog.terrain_classes())`: ground plus steps
+  1 and 2 on the shipped catalog (bar B-1 measured exactly this set).
+- Rows: `tripod_annihilator` `cliff_traversal: Some((max_level_step: 1))` (U-29); `jet_jumper` step 2 with
+  1.5 / 0.5 / 12 / 0 / 1.0 / 0.392 per tick / 1, 1, 1 ticks / clearance 1.25, each commented with its 5.0.14 value.
+- The Coven: neither row has a Swarm twin (Terran and Protoss analogues), so no derived row carries a spec; the
+  derivation's reference walk binds the new field as `_` (numbers only), and a derived row would copy it unchanged.
+
+### Decisions (recorded under Q0002; each can be brought back)
+
+- **WP2-a: `apex_clearance` is a `SimScalar`, not an `f32`.** D-1 sketched an `f32` (presentation only). The spec
+  lives in `ArchetypeCapabilities`, which is `Eq`; a fixed-point value keeps that and costs nothing. WP4 converts it
+  to `f32` on the way to the snapshot.
+- **WP2-b: refusals are a typed `CatalogError` variant with a refusal enum,** the transport spec's pattern, not
+  `CatalogInvalidValue` strings.
+- **WP2-c: a mode's locomotion may not be a cliff mover** (`CliffMoverMode`). The spec belongs to the default
+  stance; no shipped mode is one, and a stance switch into a cliff mover would have no traversal to read.
+- **WP2-d: P-13's data variants keep D-1's validation.** "A plain ground unit given `cliff_traversal`" is authored
+  with `mover_type: CliffWalker` too (otherwise `NotACliffMover`); "`jet_jumper`'s spec removed" is refused
+  (`MissingSpec`) while the row is a `CliffJumper`, and loads as a plain ground unit with `mover_type: Ground`.
+  The behavioural half of P-13 ("each behaves by its data") needs WP3's threading and is WP3's.
+
+### Tests
+
+- `sim_types` `cliff::tests` (serde defaults, unknown fields refused, direction selectors).
+- `sim_core` `catalog::cliff_validation::tests`: every refusal by edit of the shipped rows; the step bound equals
+  `CliffLevel::MAX − MIN`; `terrain_classes` distinct and ascending.
+- P-13 (load half): `runtime_catalog_tests.rs` `a_ground_unit_given_cliff_traversal_by_data_gets_its_class`,
+  `the_shipped_world_builds_a_mesh_per_cliff_step`, `the_jumpers_spec_removed_by_data_makes_it_ground`,
+  `cliff_traversal_on_air_or_a_jump_on_a_walker_is_refused`.
+- P-14: `catalog_reference_values_tests.rs` `cliff_traversal_follows_starcraft` (by analogue).

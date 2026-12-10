@@ -974,6 +974,11 @@ pub struct ArchetypeCapabilities {
     /// target filters' `without_statuses` read them. Empty for every other archetype.
     #[serde(default)]
     pub innate_statuses: Vec<String>,
+    /// How this unit crosses cliffs (5.0.14 mover `PathMode Scaler` or `Jumper`; plan
+    /// `2026-12-10-cliff-walkers-and-jumpers` D-1): its largest cliff step and, for a jumper, its
+    /// jump. Present exactly on a cliff walker or cliff jumper; `None` for every other archetype.
+    #[serde(default)]
+    pub cliff_traversal: Option<crate::cliff::CliffTraversalSpec>,
 }
 
 /// What a dying unit leaves behind (plan `2026-12-01-death-spawns-and-hangar-commands` D-1):
