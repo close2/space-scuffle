@@ -4661,6 +4661,120 @@ fn neural_parasite_values_follow_starcraft() -> TestResult {
     Ok(())
 }
 
+/// Microbial Shroud as authored (plan `2026-12-08-control-spells` §2.1 M1 to M4, D-8): the
+/// Infestor analogue's third ability, its cloud, search and status, each value cited from
+/// `SC2GameData` 5.0.14 in the RON files.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn microbial_shroud_values_follow_starcraft() -> TestResult {
+    use sim_core::catalog::EffectNode;
+    use sim_types::{
+        AbilityEffectSpec, AbilityTargetKind, EffectAnchor, EffectUnit, FilterAlliance,
+        StructureRule,
+    };
+
+    let catalogs = sim_fixtures::shipped_catalogs();
+    let caster = catalogs
+        .units
+        .archetypes()
+        .find(|archetype| analogue(archetype) == "Infestor")
+        .ok_or("the Infestor analogue")?;
+    let names: Vec<&str> = caster
+        .abilities
+        .iter()
+        .map(|ability| ability.name.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        ["Fungal Growth", "Neural Parasite", "Microbial Shroud"],
+        "the new ability follows every existing index"
+    );
+    let ability = caster.abilities.get(2).ok_or("Microbial Shroud")?;
+    assert_eq!(ability.target_kind, AbilityTargetKind::TargetPosition);
+    assert_close(ability.energy_cost, 75.0, "voidmulti AbilData:839");
+    assert_eq!(
+        ability.cooldown_ticks, 0,
+        "no Cooldown, voidmulti AbilData:833-846"
+    );
+    assert_close(ability.cast_range, 9.0, "voidmulti AbilData:841");
+    assert!(ability.channel.is_none() && ability.target_filter.is_none());
+    assert!(
+        !catalogs
+            .upgrades
+            .unlocks_ability(&caster.slug, "Microbial Shroud"),
+        "no requirement: UseAmorphousArmorcloud is commented out, voidmulti AbilData:844"
+    );
+    let AbilityEffectSpec::Effect(root) = &ability.effect else {
+        return Err("Microbial Shroud runs an effect tree".into());
+    };
+
+    let spells = catalogs.units.spells();
+    let node = |id| spells.node(id).map(|node| node.kind).ok_or("a node");
+    let root = spells.effect_id(root).ok_or("the root")?;
+    let EffectNode::Persistent {
+        anchor: EffectAnchor::TargetPoint,
+        initial: Some(initial),
+        periodic: Some(periodic),
+        period_ticks,
+        count: 30,
+        channelled: false,
+    } = node(root)?
+    else {
+        return Err("a cloud of 30 periods, voidmulti EffectData:1573-1579".into());
+    };
+    assert_eq!(initial, periodic, "InitialEffect = PeriodicEffectArray");
+    assert_close(
+        period_ticks,
+        8.928_571,
+        "0.5 Normal s, voidmulti EffectData:1578",
+    );
+    let EffectNode::Search {
+        radius,
+        filter,
+        max_count: None,
+        child,
+    } = node(initial)?
+    else {
+        return Err("AmorphousArmorcloudSearch, voidmulti EffectData:1580-1585".into());
+    };
+    assert_close(radius, 3.5, "voidmulti EffectData:1584");
+    assert_eq!(
+        filter.alliance,
+        FilterAlliance::Any,
+        "voidmulti EffectData:1583"
+    );
+    assert!(
+        filter.ground && !filter.air && filter.without_air_plane,
+        "Ground;...Air, voidmulti EffectData:1583"
+    );
+    assert_eq!(filter.structures, StructureRule::Exclude);
+    let shroud = spells.status_id("microbial_shroud").ok_or("the status")?;
+    assert!(matches!(
+        node(child)?,
+        EffectNode::ApplyStatus { status, unit: EffectUnit::Target } if status == shroud
+    ));
+    let spec = &spells.status(shroud).ok_or("the status")?.spec;
+    assert_close(
+        spec.duration_ticks,
+        11.160_714,
+        "Duration 0.625, balancemulti BehaviorData:140",
+    );
+    assert_close(
+        spec.air_weapon_damage_factor,
+        0.5,
+        "ModifyFraction 0.5, balancemulti BehaviorData:141",
+    );
+    assert_eq!(
+        *spec,
+        sim_types::StatusSpec {
+            air_weapon_damage_factor: spec.air_weapon_damage_factor,
+            ..sim_types::StatusSpec::neutral(spec.name.clone(), spec.duration_ticks)
+        },
+        "the factor is the buff's only modification"
+    );
+    Ok(())
+}
+
 /// Fungal Growth as authored (plan `2026-11-10-spellcaster-mechanics` §3.3, §5): the Infestor
 /// analogue's ability, its missile, search and set, and the two statuses, each value cited from
 /// `SC2GameData` 5.0.14 in the RON files.
@@ -7007,7 +7121,7 @@ fn stopping_options_follow_starcraft() {
 /// ability, `stops_without_deceleration`, `casts_while_moving`, source. The last writer of each
 /// flag along the layer chain `core → liberty → libertymulti → swarm → swarmmulti → void →
 /// voidmulti → balancemulti`.
-const SC2_CAST_STOPPING: [(&str, &str, bool, bool, &str); 8] = [
+const SC2_CAST_STOPPING: [(&str, &str, bool, bool, &str); 9] = [
     (
         "Phoenix",
         "Graviton Beam",
@@ -7049,6 +7163,13 @@ const SC2_CAST_STOPPING: [(&str, &str, bool, bool, &str); 8] = [
         false,
         false,
         "NeuralParasite: neither flag in the chain, liberty AbilData:946-963",
+    ),
+    (
+        "Infestor",
+        "Microbial Shroud",
+        true,
+        true,
+        "AmorphousArmorcloud: voidmulti AbilData:837, :836",
     ),
     (
         "Queen",

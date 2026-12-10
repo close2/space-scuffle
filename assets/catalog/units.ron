@@ -4973,6 +4973,22 @@
                     )),
                     effect: Effect("neural_parasite"),  // Effect NeuralParasiteLaunchMissile, liberty :956
                 ),
+                (
+                    // AmorphousArmorcloud, voidmulti AbilData:833-846 (CAbilEffectTarget), restated
+                    // unchanged by balancemulti :690-703. No requirement (the UseAmorphousArmorcloud
+                    // button requirement is commented out, :844). A cloud at the target point (plan
+                    // 2026-12-08-control-spells D-8).
+                    name: "Microbial Shroud",
+                    target_kind: TargetPosition,
+                    energy_cost: 75.0,                  // Cost Vital Energy 75, :839
+                    cooldown_ticks: 0,                  // no Cooldown
+                    cast_range: 9.0,                    // Range 9, :841; core AbilData:48
+                    effect: Effect("microbial_shroud"), // Effect AmorphousArmorcloudCP, :835
+                    // Flags AllowMovement and NoDeceleration, :836-837 (plan
+                    // 2026-12-07-ability-no-deceleration D-4).
+                    stops_without_deceleration: true,
+                    casts_while_moving: true,
+                ),
             ],
             capabilities: (
                 overclock: None,

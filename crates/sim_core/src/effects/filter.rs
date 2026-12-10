@@ -35,6 +35,15 @@ pub(crate) fn is_air(entity: &Entity, catalog: &UnitCatalog) -> bool {
     entity.combat_plane(arch) == MoverType::Air
 }
 
+/// Whether `entity` is in the air plane, alone or with the ground plane (a `CliffWalker`), as
+/// 5.0.14's excluded `Air` search filter tests it (plan `2026-12-08-control-spells`
+/// Amendment 5).
+fn in_air_plane(entity: &Entity, catalog: &UnitCatalog) -> bool {
+    catalog.get(entity.unit_type_id).is_ok_and(|arch| {
+        crate::combat::shares_combat_plane(MoverType::Air, entity.combat_plane(arch))
+    })
+}
+
 /// Whether `entity` is a structure (a dome footprint).
 pub(crate) fn is_structure(entity: &Entity, catalog: &UnitCatalog) -> bool {
     catalog
@@ -80,7 +89,7 @@ pub(crate) fn passes_filter(
     } else {
         filter.ground
     };
-    if !plane {
+    if !plane || (filter.without_air_plane && in_air_plane(entity, catalog)) {
         return false;
     }
     let structure = is_structure(entity, catalog);

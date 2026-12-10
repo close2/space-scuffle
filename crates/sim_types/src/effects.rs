@@ -93,6 +93,11 @@ fn both_planes() -> Vec<TargetPlane> {
 /// further. Omitted fields admit everything.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent clauses of the 5.0.14 filter (larva spawner, `HasNoCargo`, \
+              `NotWarpingIn`, excluded `Air`), each authored on its own in the RON data"
+)]
 pub struct TargetFilter {
     /// Owners admitted, relative to the context's owner.
     #[serde(default)]
@@ -126,6 +131,12 @@ pub struct TargetFilter {
     /// `2026-12-08-control-spells` D-2); omitted, `false`.
     #[serde(default)]
     pub not_warping: bool,
+    /// Whether a unit in the air plane is refused even when it is in the ground plane too (a
+    /// `CliffWalker`, the Colossus analogue): 5.0.14's excluded `Air` search filter, which a
+    /// unit with both `PlaneArray` entries fails (Microbial Shroud's search, voidmulti
+    /// EffectData:1583; plan `2026-12-08-control-spells` Amendment 5); omitted, `false`.
+    #[serde(default)]
+    pub without_air_plane: bool,
 }
 
 impl Default for TargetFilter {
@@ -139,6 +150,7 @@ impl Default for TargetFilter {
             spawns_larva: false,
             without_cargo: false,
             not_warping: false,
+            without_air_plane: false,
         }
     }
 }
@@ -542,6 +554,12 @@ pub struct StatusSpec {
     /// reads `energy_regen_per_tick`, so a delta of the same magnitude cancels a rate exactly.
     #[serde(default, deserialize_with = "SimScalar::deserialize_as_f32_rate")]
     pub energy_regen_delta_per_tick: SimScalar,
+    /// Factor applied to each weapon strike on the bearer from an attacker in the air plane, at
+    /// least zero; 1 (the default) leaves every strike untouched (5.0.14 `DamageResponse`
+    /// `ModifyFraction` with `Kind Spell` off and validator `TargetIsNotGround`, Microbial
+    /// Shroud; plan `2026-12-08-control-spells` D-8). Spell damage is never scaled.
+    #[serde(default = "one")]
+    pub air_weapon_damage_factor: SimScalar,
     /// How the bearer is drawn raised (presentation only: no tick decision reads it, and it is
     /// neither folded nor hashed; plan `2026-12-08-control-spells` D-6, D-11).
     #[serde(default)]
@@ -596,6 +614,7 @@ impl StatusSpec {
             plane: None,
             uncommandable: false,
             energy_regen_delta_per_tick: SimScalar::ZERO,
+            air_weapon_damage_factor: one(),
             lift: None,
             transfers_control: false,
             suppress_transport: false,

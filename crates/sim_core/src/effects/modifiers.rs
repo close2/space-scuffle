@@ -1,8 +1,8 @@
 //! The combined modifiers of the statuses a unit carries (plan
 //! `2026-11-10-spellcaster-mechanics` D-3, §6): stun, movement speed, weapon range, reveal,
 //! the suppressions of detection, collision, boarding, Blink and attacks, and (plan
-//! `2026-12-08-control-spells` D-5 to D-7) the combat plane, command, energy regeneration and
-//! the suppressions of transport and morph. Control transfer (D-7) is not a modifier: it moves
+//! `2026-12-08-control-spells` D-5 to D-8) the combat plane, command, energy regeneration,
+//! the suppressions of transport and morph, and the factor on weapon strikes from the air. Control transfer (D-7) is not a modifier: it moves
 //! hashed ownership, which `crate::effects::control` settles beside this fold.
 //!
 //! # Responsibility
@@ -76,6 +76,9 @@ pub struct StatusModifiers {
     /// The unit starts no morph, warp-in or construction (plan `2026-12-08-control-spells`
     /// D-7).
     pub suppress_morph: bool,
+    /// Product of the statuses' factors on weapon strikes from air attackers, non-negative
+    /// (saturating; plan `2026-12-08-control-spells` D-8).
+    pub air_weapon_damage_factor: SimScalar,
 }
 
 impl Default for StatusModifiers {
@@ -103,6 +106,7 @@ impl StatusModifiers {
         energy_regen_delta_per_tick: SimScalar::ZERO,
         suppress_transport: false,
         suppress_morph: false,
+        air_weapon_damage_factor: SimScalar::ONE,
     };
 
     /// Folds the statuses `entity` carries in `effects`, reading their specs from `spells`.
@@ -149,6 +153,22 @@ impl StatusModifiers {
                 .saturating_add(spec.energy_regen_delta_per_tick),
             suppress_transport: self.suppress_transport || spec.suppress_transport,
             suppress_morph: self.suppress_morph || spec.suppress_morph,
+            air_weapon_damage_factor: self
+                .air_weapon_damage_factor
+                .saturating_mul(spec.air_weapon_damage_factor),
+        }
+    }
+
+    /// The raw damage, before shields and armour, a weapon strike of `raw` deals to a unit under
+    /// these modifiers when its attacker is in the air plane (plan `2026-12-08-control-spells`
+    /// D-8, V-3): `raw` times the factor. A factor of exactly 1 returns `raw` itself, so a unit
+    /// without such a status takes every strike as before.
+    #[must_use]
+    pub fn air_weapon_damage(self, raw: SimScalar) -> SimScalar {
+        if self.air_weapon_damage_factor == SimScalar::ONE {
+            raw
+        } else {
+            raw.saturating_mul(self.air_weapon_damage_factor)
         }
     }
 
@@ -274,6 +294,25 @@ mod tests {
             ..StatusModifiers::NEUTRAL
         };
         assert_eq!(boosted.energy_regen(rate), rate + rate);
+    }
+
+    #[test]
+    fn an_air_damage_factor_scales_only_when_it_is_not_one() {
+        let raw = SimScalar::from_raw(SimScalar::ONE.raw() * 6 + 3);
+        assert_eq!(StatusModifiers::NEUTRAL.air_weapon_damage(raw), raw);
+        let shrouded = StatusModifiers {
+            air_weapon_damage_factor: SimScalar::HALF,
+            ..StatusModifiers::NEUTRAL
+        };
+        assert_eq!(
+            shrouded.air_weapon_damage(SimScalar::from_i32(6)),
+            SimScalar::from_i32(3)
+        );
+        let none = StatusModifiers {
+            air_weapon_damage_factor: SimScalar::ZERO,
+            ..StatusModifiers::NEUTRAL
+        };
+        assert_eq!(none.air_weapon_damage(raw), SimScalar::ZERO);
     }
 
     #[test]

@@ -252,3 +252,45 @@ holds a status or effect id that WP3's names shift, and the control transfer, `s
 golden or pinned state: S-1 does not fire on these worlds. In the workspace run, the only failures are the six
 schema-85 pins WP1 listed (§4) and the `sim_fixtures` sandbox pin (`DEFAULT_SANDBOX_CHECKSUM`), all re-recorded at
 STATE.md step 2. Matrix, harness and bench wait for `RUN.sh` (STATE.md step 3).
+
+## 8. WP4: Microbial Shroud (as built)
+
+Built on `spells-build` after WP3 (`0f6af3d3`); decisions in plan Amendment 5. Schema stays 85:
+`ActiveProjectile::attacker_plane` is hashed under it (a `MoverType` tag, after `chain`). Goldens and pins stay
+un-re-recorded (STATE.md step 2).
+
+**What was built.** `StatusSpec::air_weapon_damage_factor` (default 1, folded as a product into `StatusModifiers`,
+`StatusModifiers::air_weapon_damage`); `HitSource::attacker_plane` and `ActiveProjectile::attacker_plane`; the hook
+in `combat_resolution.rs` `strike_through_barrier` (barrier, then the factor for an `Air` attacker, then
+`mitigate_weapon_strike`), reached by direct hits (`apply_weapon_hit`) and areas (`land_area_hits`) alike;
+`TargetFilter::without_air_plane` (Amendment 5 item 3); the data: status `microbial_shroud`, effects
+`microbial_shroud` and `microbial_shroud_search`, and the Infestor analogue's third ability, `Microbial Shroud`
+(slot 2; Fungal Growth keeps 0, Neural Parasite 1).
+
+**Properties.**
+
+| Property | Test | Result |
+|---|---|---|
+| P-30 | `microbial_shroud_tests::the_cloud_costs_75_reaches_9_and_searches_31_times` (75 paid; 9 from the caster's edge admitted, 9.01 refused; one status refreshed at `round_half_up(k × 8.928571)`, k = 0 … 30; gone 12 ticks after the last; the cloud closes) and `::ground_units_of_both_players_are_shrouded_and_nothing_else` (own and enemy ground units, 3.4 in, 3.6 out; never the Mutalisk analogue, the Colossus analogue, a structure) | green |
+| P-31 | `::an_air_strike_on_a_shrouded_unit_deals_half` (the glaive deals its base damage unshrouded, half shrouded) | green |
+| P-32 | `::ground_strikes_cliff_walker_strikes_and_spells_are_unchanged` (the Marine analogue's strike, the Colossus analogue's lances and Psionic Storm's first hit equal with and without the shroud) | green |
+| P-33 | `::the_factor_applies_before_armour` (Marauder analogue: the unshrouded and shrouded hits differ by half the raw damage) | green |
+| P-34 | `::a_missile_whose_air_attacker_died_in_flight_is_still_halved` (the Mutalisk analogue is reaped with its glaive in flight; the hit is halved) | green |
+| P-35 | `::the_barrier_absorbs_before_the_factor` (the Immortal analogue's barrier with 3 left: `raw − 3` unshrouded, `(raw − 3) × 0.5` shrouded) | green |
+| P-7 | `checksum_state_tests::every_projectile_field_and_live_effect_state_changes_the_world_checksum` (`attacker_plane` `Air` and `CliffWalker`) | green |
+| S-2 | `effects::modifiers::tests::an_air_damage_factor_scales_only_when_it_is_not_one` | green |
+| Catalog | `catalog_reference_values_tests::{microbial_shroud_values_follow_starcraft, cast_stopping_flags_follow_starcraft}`; `catalog::spells::tests` (a negative factor refused) | green |
+
+The two order properties were checked against their mutants: a hit reading its dead attacker's plane at the
+impact fails P-34, and the factor applied before the barrier fails P-35.
+
+**Worlds WP4 can move (predicted).** No shipped world casts Microbial Shroud: the bench and the matrix scripts cast
+by name, no AI or autocast names it, and no scenario starts with it. With no shroud, every unit's factor is 1 and
+every strike is returned unchanged; `attacker_plane` is read only by the factor. So matrix and harness are
+byte-identical (they carry no checksum); the bench's Fungal Growth row (the spells row: 19 Infestor analogues, which gain the ability but
+never cast it) and Salvo row (missiles, which now carry one more byte and read their attacker's plane at the
+release) within noise. Hashed state moves only by (a) `attacker_plane`'s byte on every projectile in flight (schema
+85, re-recorded with the rest) and (b) the shifted status and effect ids (plan Amendment 5 item 6) wherever an active
+status, persistent or missile holds one; the latency probe decides the goldens and pins. The Infestor analogue's
+`cast_states` gain a row in `PlayerView`. `RUN.sh` needs no extension: the worlds WP4 could touch (matrix battles 38a
+and 38b, which hold the Infestor analogue; every harness family; the bench's Fungal Growth and Salvo rows) are in it.

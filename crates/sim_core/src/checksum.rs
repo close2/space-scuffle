@@ -263,7 +263,9 @@ use std::collections::BTreeMap;
 /// ability index, its target, its start tick and its pending end as an option tag then the
 /// reason's tag), after `mode_zone`, and the owner a controlled unit returns to,
 /// `Entity::controlled_from` (an option tag, then the player), after it; and the `UnitOrder` tag
-/// 32, `CancelChannel`, with no payload (plan `2026-12-08-control-spells` §6). Schema 84 is reserved for the branch `kprime-land`,
+/// 32, `CancelChannel`, with no payload; and each projectile's attacker plane,
+/// `ActiveProjectile::attacker_plane` (a `MoverType` tag), after `chain` (plan
+/// `2026-12-08-control-spells` §6, D-8). Schema 84 is reserved for the branch `kprime-land`,
 /// which lands first.
 pub const CHECKSUM_SCHEMA_VERSION: u32 = 85;
 
