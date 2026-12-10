@@ -70,7 +70,7 @@
             // order on the same mark.
             name: "abduct",
             node: Set((
-                require: Some((without_status: Some("abduct_mark"))),
+                require: Some((without_statuses: ["abduct_mark"])),
                 children: [
                     ApplyStatus((status: "abduct_mark")),       // YoinkMarkerBehavior, :1475, :1482-1485
                     Use("abduct_tongue"),                       // YoinkLaunchMissile, :1476
@@ -255,6 +255,108 @@
             // caster, the Lunge ability's target.
             name: "lunge",
             node: ApplyStatus((status: "lunge")),
+        ),
+
+        // ---- Neural Parasite: liberty EffectData:975-1017, libertymulti :157-161 (plan 2026-12-08-control-spells D-7) ----
+        (
+            // NeuralParasiteLaunchMissile, liberty EffectData:1002-1017: the tentacle to the
+            // target unit (Flags Channeled, :1012). Its validators (:1007-1011; NotHeroic,
+            // voidmulti :316-319) are the ability's target filter, so the cast refuses what the
+            // missile would.
+            name: "neural_parasite",
+            node: LaunchMissile((
+                to: TargetUnit,
+                channelled: true,
+                speed: 0.672,                                   // InfestorNeuralParasite MaxSpeed 12 (x 1.4 / 25), liberty MoverData:111-115; one guidance phase (B-325)
+                view: Tether,
+                impact: Use("neural_parasite_hold"),            // ImpactEffect NeuralParasitePersistentSet, :1004
+            )),
+        ),
+        (
+            // NeuralParasitePersistent, liberty EffectData:975-984 (Flags Channeled, :978),
+            // libertymulti :157-161 (PeriodCount 30): 30 periods of 0.5 Normal s, then the
+            // channel finishes. It sits at the caster in 5.0.14 only for its destroy effect to
+            // find it; the channel ends it here, so it is anchored to the target (plan D-2).
+            name: "neural_parasite_hold",
+            node: Persistent((
+                anchor: TargetUnit,
+                channelled: true,
+                initial: Some(ApplyStatus((status: "neural_parasite"))),    // InitialEffect NeuralParasite, :980
+                period_ticks: 8.928571,                         // PeriodicPeriodArray 0.5 Normal s, :982
+                count: 30,                                      // PeriodCount, libertymulti :158
+            )),
+        ),
+
+        // ---- Microbial Shroud: voidmulti EffectData:1573-1585 (plan 2026-12-08-control-spells D-8) ----
+        (
+            // AmorphousArmorcloudCP, :1573-1579: a cloud on the target point that searches on the
+            // cast tick and 30 more times 0.5 Normal s apart, at round(k x 8.928571): 15 Normal s.
+            name: "microbial_shroud",
+            node: Persistent((
+                anchor: TargetPoint,                            // CEffectCreatePersistent default, core EffectData:35
+                initial: Some(Use("microbial_shroud_search")),  // InitialEffect, :1575
+                periodic: Some(Use("microbial_shroud_search")), // PeriodicEffectArray, :1577
+                period_ticks: 8.928571,                         // PeriodicPeriodArray 0.5 Normal s, :1578
+                count: 30,                                      // PeriodCount, :1576
+            )),
+        ),
+        (
+            // AmorphousArmorcloudSearch, :1580-1585: every ground unit of any player within 3.5,
+            // never a unit in the air plane (one in both planes, the Colossus analogue, included:
+            // liberty UnitData:4064-4065), a structure or a neutral one (SearchFilters
+            // "Ground;Neutral,Air,Structure,Missile,Dead", :1583; no neutral unit is ever spawned).
+            name: "microbial_shroud_search",
+            node: Search((
+                radius: 3.5,                                    // AreaArray Radius, :1584
+                filter: (alliance: Any, planes: [Ground], structures: Exclude, without_air_plane: true),
+                child: ApplyStatus((status: "microbial_shroud")),   // AmorphousArmorcloudAB, :1584
+            )),
+        ),
+
+        // ---- Graviton Beam: liberty EffectData:797-805, :1259-1307 (plan 2026-12-08-control-spells D-6) ----
+        (
+            // GravitonBeam, :1295-1307: a channelled persistent on the target unit (Flags
+            // Channeled, :1301) of 80 pulses 0.125 Normal s apart (:1302-1304). Its validator
+            // NoGravitonBeamInProgress (:1297) refuses a unit still under the lingering disable;
+            // NotFrenzied (:1296) is covered by the ability's Massive exclusion. The periodic
+            // validator GravitonBeamValidators (:1303; libertymulti ValidatorData:8-14) is the
+            // channel's own end rules (plan D-1).
+            name: "graviton_beam",
+            node: Persistent((
+                anchor: TargetUnit,                             // WhichLocation TargetUnit, :1299
+                channelled: true,
+                require: Some((without_statuses: ["graviton_beam"])),
+                initial: Some(Use("graviton_beam_initial")),    // InitialEffect, :1301
+                periodic: Some(Use("graviton_beam_pulse")),     // PeriodicEffectArray, :1305
+                period_ticks: 2.232143,                         // PeriodicPeriodArray 0.125 Normal s, :1304
+                count: 80,                                      // PeriodCount, :1302
+            )),
+        ),
+        (
+            // GravitonBeamInitialSet, :1259-1268. InstantUnburrow (:1263) and AttackCancel, a
+            // stop order (:1266-1267), are one CancelOrders that also ends the target's own
+            // spell channel (plan D-2, G8). GravitonBeamHaltTerranBuild (:1265, :1282-1286)
+            // halts a building SCV, which the stop covers for the roster's builders.
+            name: "graviton_beam_initial",
+            node: Set((children: [
+                ApplyStatus((status: "graviton_caster", unit: Caster)),   // :1261-1262, :1287-1294
+                CancelOrders((force_unburrow: true, stop_channel: true)),
+                ApplyStatus((status: "graviton_lift")),         // GravitonBeamHeightBehavior, :1264, :1278-1281
+            ])),
+        ),
+        (
+            // GravitonBeamPeriodicSet, :1269-1273: the dummy damage, then the refreshed disable.
+            name: "graviton_beam_pulse",
+            node: Set((children: [
+                Damage((
+                    amount: 0.0,                                // GravitonBeamDummy, :797-805: no Amount
+                    responses: (acquire: true, flee: true),     // ResponseFlags Acquire, Flee, :799-800
+                    // Visibility Visible, :801: AttackReveal, 3 Normal s (core BehaviorData:237-240),
+                    // 53.6 ticks rounded half up (Q0052 S-5).
+                    visibility: Visible(reveal_ticks: 54),
+                )),
+                ApplyStatus((status: "graviton_beam")),         // GravitonBeamBehavior, :1274-1277
+            ])),
         ),
     ],
 )

@@ -85,8 +85,18 @@ impl SimWorld {
 
     /// Clears the orders, hold, target, route and weapon swing of `unit` (`CEffectCancelOrder`).
     /// A mode channel in progress continues; with `force_unburrow`, a burrowed mode is left at
-    /// once (D-8).
-    pub(crate) fn cancel_orders_by_effect(&mut self, unit: EntityId, force_unburrow: bool) {
+    /// once (D-8). With `stop_channel` the unit's spell channel ends too, as 5.0.14's
+    /// `IssueOrder stop` ends it (plan `2026-12-08-control-spells` D-2): the channel pass of
+    /// this tick tears it down.
+    pub(crate) fn cancel_orders_by_effect(
+        &mut self,
+        unit: EntityId,
+        force_unburrow: bool,
+        stop_channel: bool,
+    ) {
+        if stop_channel {
+            self.note_channel_end(unit, crate::world::channels::ChannelEnd::Stopped);
+        }
         let Some(entity) = self.entities.get_mut(&unit) else {
             return;
         };

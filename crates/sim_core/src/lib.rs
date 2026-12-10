@@ -114,4 +114,48 @@ pub(crate) mod test_support {
         SimWorld::with_catalogs(map, seed, catalogs.units, catalogs.upgrades)
             .expect("invariant: unit-test maps place their resource nodes where they fit")
     }
+
+    /// A mobile archetype armed only against the air, and a mobile ground archetype, picked
+    /// from the shipped catalog by capability (Horizon plan Amendment 36's reader tests).
+    pub(crate) fn air_only_and_ground_kinds(
+        world: &SimWorld,
+    ) -> (sim_types::UnitTypeId, sim_types::UnitTypeId) {
+        use sim_types::{MoverType, ShapeKind, SimScalar};
+        let mobile = |a: &&crate::UnitArchetype| {
+            !matches!(a.shape, ShapeKind::BuildingDome { .. })
+                && a.default_locomotion.max_speed > SimScalar::ZERO
+                && a.modes.is_empty()
+        };
+        let air_only = world
+            .catalog
+            .archetypes()
+            .filter(mobile)
+            .find(|a| {
+                a.air_weapon.is_some()
+                    && a.weapon.is_none()
+                    && a.ground_weapon.is_none()
+                    && a.default_locomotion.mover_type == MoverType::Air
+            })
+            .expect("invariant: the shipped catalog has an air-only flyer")
+            .unit_type_id;
+        let ground = world
+            .catalog
+            .archetypes()
+            .filter(mobile)
+            .find(|a| a.default_locomotion.mover_type == MoverType::Ground)
+            .expect("invariant: the shipped catalog has a ground walker")
+            .unit_type_id;
+        (air_only, ground)
+    }
+
+    /// Puts `id` in the air plane for combat as a lifting status does (plan
+    /// `2026-12-08-control-spells` D-5), by its folded modifiers alone.
+    pub(crate) fn lift_into_air(world: &mut SimWorld, id: sim_types::EntityId) {
+        world
+            .entities
+            .get_mut(&id)
+            .expect("invariant: the lifted unit exists")
+            .status_modifiers
+            .plane = Some(sim_types::TargetPlane::Air);
+    }
 }

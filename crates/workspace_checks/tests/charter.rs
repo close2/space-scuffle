@@ -45,9 +45,10 @@ fn assert_clean(check: &str, findings: &[Finding]) {
 const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     FloatAllowance {
         path: "crates/sim_types/src/math.rs",
-        count: 12,
-        reason: "boundary conversions: RON/serde float input to `SimScalar`, and `to_f32` \
-                 outputs for snapshots and the renderer",
+        count: 13,
+        reason: "boundary conversions: RON/serde float input to `SimScalar` (including a rate \
+                 read as the unit catalog's `f32` rates are, plan `2026-12-08-control-spells` \
+                 Amendment 3 item 4), and `to_f32` outputs for snapshots and the renderer",
     },
     FloatAllowance {
         path: "crates/sim_types/src/supply.rs",

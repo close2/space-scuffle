@@ -296,6 +296,7 @@ mod tests {
             heading: sim_types::SimAngle::ZERO,
             throw_draw: None,
             chain: Vec::new(),
+            attacker_plane: MoverType::Ground,
         };
         let spawn = sim_types::ImpactSpawn {
             unit,

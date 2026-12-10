@@ -65,8 +65,10 @@ impl SimWorld {
                 continue;
             }
             let producer = entity.id;
-            // The ledger was validated above, so every owner is a player slot.
-            let Some(slot) = entity.owner.slot() else {
+            // The ledger was validated above, so every supply owner is a player slot; a
+            // controlled unit's jobs stay its paying owner's (plan `2026-12-08-control-spells`
+            // D-7).
+            let Some(slot) = entity.supply_owner().slot() else {
                 continue;
             };
             let job = match start_front_job(&self.catalog, &mut self.player_resources[slot], entity)
@@ -114,7 +116,9 @@ impl SimWorld {
             let Some(job) = entity.production_queue.front().copied() else {
                 continue;
             };
-            let owner = entity.owner;
+            // The job's reservation is its paying owner's, so is what it makes (plan
+            // `2026-12-08-control-spells` D-7; equal to the owner for every uncontrolled unit).
+            let owner = entity.supply_owner();
             let product = match job.item {
                 ProductionItem::Unit(product) => product,
                 ProductionItem::Research(upgrade) => {
@@ -195,10 +199,10 @@ impl SimWorld {
             return Ok(None);
         };
         let slot = entity
-            .owner
+            .supply_owner()
             .slot()
             .ok_or(ProductionInvariant::InvalidPlayer {
-                player: entity.owner,
+                player: entity.supply_owner(),
             })?;
         let (refund_minerals, refund_gas) = match job.item {
             ProductionItem::Morph(target) if job.in_production => {

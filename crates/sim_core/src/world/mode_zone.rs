@@ -72,7 +72,12 @@ impl SimWorld {
             source_point: attacker.position,
             target: EffectTarget::Unit(target.id),
         };
-        passes_filter(filter, &context, target, &self.catalog, &self.effects)
+        passes_filter(
+            filter,
+            &context,
+            target,
+            (&self.catalog, &self.effects, &self.entities),
+        )
     }
 
     /// Whether the unit `attacker_id` may target `target_id` by its zone ([`Self::zone_admits`]);
