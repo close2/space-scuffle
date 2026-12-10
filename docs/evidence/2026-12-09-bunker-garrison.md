@@ -185,3 +185,73 @@ Built on `bunker-build` after merging `origin/main` (`3d0121e5`, trial K′ incl
   matrix battle, harness world or throughput row spawns the Bunker or issues `LoadUnit` (§1). Every golden checkpoint
   and pinned checksum byte-identical; matrix and harness byte-identical; callgrind ~0 % on every row. The heavy
   records are `~/scratch/bunker-build/RUN3.sh`.
+
+## 6. WP4 and WP5: redirects, cargo effects, the threat rule, presentation and the card (D-6, D-8, D-11, D-12; Amendments 1, 2)
+
+Built on `bunker-build` (`cde0e0c4` simulation, `19c6193f` client) on top of WP3 (`d80eef54`).
+
+- **WP4, redirects (D-6, A2.3).** `world/garrison_orders.rs`: an `AttackTarget`, `Stop` or `UseStim` naming
+  its owner's live carrier whose archetype's garrison has the matching redirect flag reaches that carrier's
+  passengers that fire from cargo, in boarding order; the command's other recipients are dispatched as before
+  (`dispatch_admitted`). An attack reaches a passenger whose usable weapon can attack the target
+  (`Entity::can_attack` now also reads `weapon_usable`, inert for a unit without a garrison) and never one
+  naming the carrier itself; a stop reaches every passenger; a stim one whose overclock is unlocked
+  (`apply_world_overclock` admits a unit that fires from cargo, A2.3). Orders commit through
+  `Entity::issue_cargo_order`; recipients gather into retained buffers of the transport workspace. A
+  redirect records `Accepted { recipients }`; none taking it, with no other recipient named, records the new
+  `GameCommandError::NoCapablePassenger(carrier)` (feed: "no unit inside can do that"). **Decision:** the plan's
+  "`NotCapable`" is a task event, not a command error; a typed error naming the carrier is the nearest
+  faithful form. A point attack or attack-move is no redirect (admitted as for any unarmed structure).
+- **WP4, the threat rule (A1.2, A1.3).** `transport/garrison.rs`: while acquisition fills the spatial grid it
+  lists, for each hidden unit that fires from cargo, its carrier and the attributes its usable weapons
+  target on each plane (`CargoThreat`); the list is sorted and merged per carrier, and `SimWorld::threatens`
+  ORs a binary-search lookup into the existing test, one length test when the list is empty. Readers are
+  acquisition (phase 4) and movement's frontier rank (phase 5), both after the rebuild in every tick.
+  **Decision:** "ranks as a threat, as an armed unit does" is taken per chooser: the cargo threatens a
+  chooser its weapons can target (a ground-only cargo does not threaten an air chooser). The A1.3 rows use a
+  second, empty Bunker as the unarmed structure: the shipped unarmed structures' priority (11) is below the
+  Bunker's (19), so only a structure of equal priority isolates the threat term.
+- **WP4, cargo effects (D-8, B-334).** `EffectNodeDef::EnumPassengers` / `EffectNode::EnumPassengers` and the
+  filter field `garrison: Include|Exclude|Only` (`sim_types::GarrisonRule`). The child of an enumeration alone
+  may act on a hidden passenger (`cargo_target`, `passes_filter_on_cargo`); catalog validation refuses an
+  enumeration reached under another's child in one walk (`CatalogError::NestedEnumPassengers`), so one
+  passenger buffer suffices. `ability_effects.ron`: Blinding Cloud's structure branch is
+  `BlindingCloudStructureSet` (the structure status and the enumeration validated `garrison: Only`).
+- **Arena ids.** Adding three inline nodes under `blinding_cloud_search` shifts the ids of the inline nodes of
+  the later parents (`fungal_growth_search/1..4`, `psionic_storm_search/1`: a set, two `ApplyStatus`, a
+  `Damage`). Hashed state stores node ids only for persistents, missiles and displacements, none of which
+  moved (dump of the arena before and after), so no checksum moves.
+- **Allocation test.** `effect_tree_allocation_tests` refuses any recorded stack at valgrind's depth limit; the
+  RON parse of the deeper Blinding Cloud tree (catalog load, outside the window) records 162 frames, so
+  `STACK_DEPTH` is 256, as the client's allocation test already has. The test passes (5 of 5).
+- **WP5, presentation (D-11).** `SimWorld::presented_attacker`: an instant hit of a passenger that fires from
+  cargo starts on its carrier's drawn rim towards the hit (`rim_start`), a projectile's launcher is the
+  carrier (so `drawn_radii` puts its start on the rim), and both name the carrier in `StrikeEnds`; the
+  `EffectSource` stays the passenger's weapon. `record_attack_presentation` records the carrier for the
+  reveal and the snapshot. `launch_projectile`'s mover choice reads `firing_radius` (A1.1, inert outside a
+  garrison).
+- **WP5, card (D-12).** HUD catalog `garrison`, `smart_load`; `garrison_entries` emits Attack (A mode), Stop,
+  Stim (while `CarrierView::cargo_stim`, a new published flag skipped when false) and Load (the new
+  `CommandMode::LoadUnit`) before Unload All, each left out when another selected unit already shows the
+  command. Client admission ORs `SimWorld::cargo_takes_order` into its member rule and `cargo_is_armed` into
+  the A mode's; `LoadUnit` reaches a structure carrier (B-335); the right click's `Load` row needs the
+  carrier's `admits`.
+- **Capture (WP5).** `garrison_review_gpu_tests` (ignored; review variable `SPACE_SCUFFLE_GARRISON_REVIEW_OUT`)
+  on radv (RX 580): `~/scratch/bunker-build/capture/radv/fire-0.png` to `fire-7.png`. Looked at: in `fire-0` a
+  Marine analogue's tracer leaves the right rim of the Bunker analogue's dome towards the enemy, in `fire-1`
+  its impact flashes on the enemy's bubble; no passenger bubble is drawn and the Bunker shows its Idle image
+  (no attack clip, S-B5 did not fire).
+- **Tests.** `garrison_tests` (18): WP4 adds the redirects (attack, attack-move, self-attack, stop, empty),
+  the out-of-reach redirect, Stim with and without research, the threat rows (fails with the lookup
+  disabled, checked), protection from fire and a Baneling's splash, Blinding Cloud through the enumeration
+  and its expiry; WP5 adds the rim shot and the struck player's snapshot of the Bunker (cliff map).
+  `catalog::spells::tests` (enumeration flattening, nesting, target kind), `transport::garrison::tests`,
+  `catalog_reference_values_tests::blinding_cloud_values_follow_starcraft` (the new branch), client `card`
+  (P-16 order) and `context_order` (admitted vs refused right click), status feed table.
+- **Prediction (S-B1): nothing moves.** No hashed field (schema stays 84, S-B6 did not fire); every changed
+  predicate is inert without a garrison cache or a loaded garrison (empty threat list, `weapon_usable` true,
+  `presented_attacker` the attacker, `firing_radius` the own radius, no redirecting carrier in any shipped
+  world); the ability arena's shifted ids are none that state stores. Matrix, harness families, goldens and
+  pinned checksums byte-identical; callgrind within noise on every throughput row (one extra branch per
+  hidden unit and one length test per ranked candidate). `RUN3.sh` measures base `3d0121e5` against any final
+  commit, so one run on the WP6 head covers WP2–WP5.
