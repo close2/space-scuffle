@@ -1256,6 +1256,9 @@ pub fn sync_live_battle_system(
         selection.forget(id);
         true
     });
+    // Plan `2026-12-08-control-spells` D-11: a selected unit another player now controls leaves
+    // the selection on the frame its new owner is presented.
+    selection.leave_unowned(&snapshot.bubbles);
     let frame = LiveSyncFrame {
         palette: &owners.palette,
         session: &session,

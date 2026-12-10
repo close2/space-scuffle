@@ -42,6 +42,7 @@ mod autocasts;
 mod bounce_validation;
 mod collision_classes;
 mod creep_rules;
+mod derivation;
 mod effects;
 mod factions;
 mod hangar_validation;
@@ -62,6 +63,7 @@ mod warp;
 
 pub use autocasts::AutocastRefusal;
 pub use creep_rules::{CreepDecay, CreepMask, CreepRules, CreepSourceRule, MAX_CREEP_MASK_SIDE};
+pub use derivation::FactionDerivationError;
 pub use effects::{ArchetypeEffects, ModeEffects, WeaponEffects};
 pub use factions::{ArmorClassDef, FactionCatalog, FactionDef, WeaponClassDef};
 pub use morphs::MorphIncrement;
@@ -71,7 +73,7 @@ pub use movement_rules::{
 };
 pub use placement_rules::{PlacementRules, ResourceHarvest, ResourceReach, MAX_REACH_SIDE};
 pub use raised_body::{MuzzleLook, PillarLook, RaisedBody};
-pub use runtime::{CatalogLoadError, RuntimeCatalogs};
+pub use runtime::{CatalogLoadError, CatalogTexts, RuntimeCatalogs};
 pub use spells::{
     min_missile_speed, CatalogError, EffectFacts, EffectNode, FlatNode, ResolvedFilter,
     ResolvedStatus, SpellCatalog, MAX_EFFECT_DEPTH, MAX_EFFECT_NODES, MAX_FLIGHT_TICKS,
@@ -675,8 +677,17 @@ impl UnitCatalog {
     /// [`SimCoreError::UnknownWeaponClass`], [`SimCoreError::UnknownArmorClass`]), or an
     /// `attack_snapshot_cap_ticks` of 0 ([`SimCoreError::CatalogInvalidValue`]).
     pub fn from_ron_str(factions: &FactionCatalog, ron_data: &str) -> SimResult<Self> {
-        let catalog_file: CatalogFile = ron::from_str(ron_data)
-            .map_err(|e| SimCoreError::RonDeserializationError(e.to_string()))?;
+        Self::from_units_file(factions, parse_units_file(ron_data)?)
+    }
+
+    /// Resolves the parsed rows of a `units.ron` against `factions`, as [`Self::from_ron_str`]
+    /// does after parsing. The faction derivation (`catalog/derivation.rs`) appends its derived
+    /// rows to `catalog_file` before this resolution, so they pass every check an authored row
+    /// passes.
+    ///
+    /// # Errors
+    /// Every error of [`Self::from_ron_str`] except the parse error.
+    fn from_units_file(factions: &FactionCatalog, catalog_file: CatalogFile) -> SimResult<Self> {
         let attack_snapshot_cap = attack_snapshot_cap(catalog_file.attack_snapshot_cap_ticks)?;
         let classes = CollisionClassTable::from_units(&catalog_file.units)?;
         // A hangar names its member by slug (plan `2026-11-28-carrier-interceptors` D-2); every
@@ -894,6 +905,7 @@ impl UnitCatalog {
             for ability in &archetype.abilities {
                 spells::check_ability(&spells, &archetype.slug, ability)?;
             }
+            spells::check_archetype(&spells, archetype)?;
         }
         self.spells = Arc::new(spells);
         Ok(())
@@ -905,9 +917,17 @@ impl UnitCatalog {
     /// Returns [`SimCoreError`] for malformed or invalid definitions. The catalog
     /// remains unchanged if any addition fails validation or conflicts with an identity.
     pub fn load_structures_from_ron_str(&mut self, structures_ron: &str) -> SimResult<()> {
-        let catalog_file: StructureCatalogFile = ron::from_str(structures_ron)
-            .map_err(|e| SimCoreError::RonDeserializationError(e.to_string()))?;
+        self.load_structures_file(parse_structures_file(structures_ron)?)
+    }
 
+    /// Registers the parsed rows of a `structures.ron`, as
+    /// [`Self::load_structures_from_ron_str`] does after parsing; derived rows are appended to
+    /// `catalog_file` before it (see [`Self::from_units_file`]).
+    ///
+    /// # Errors
+    /// Every error of [`Self::load_structures_from_ron_str`] except the parse error; the catalog
+    /// is then unchanged.
+    fn load_structures_file(&mut self, catalog_file: StructureCatalogFile) -> SimResult<()> {
         // Stage the complete addition so a later malformed definition cannot leave
         // callers with an unexpectedly partially modified catalog.
         let mut staged = self.clone();
@@ -1623,7 +1643,23 @@ fn compare_slugs(left: &str, right: &str) -> std::cmp::Ordering {
 // Declarative Deserialization Intermediate Data Schema
 // -----------------------------------------------------------------------------
 
-#[derive(Debug, Deserialize)]
+/// Parses the text of a `units.ron` into its raw rows, unresolved.
+///
+/// # Errors
+/// [`SimCoreError::RonDeserializationError`] for malformed RON or a row of the wrong shape.
+fn parse_units_file(ron_data: &str) -> SimResult<CatalogFile> {
+    ron::from_str(ron_data).map_err(|e| SimCoreError::RonDeserializationError(e.to_string()))
+}
+
+/// Parses the text of a `structures.ron` into its raw rows, unresolved.
+///
+/// # Errors
+/// [`SimCoreError::RonDeserializationError`] for malformed RON or a row of the wrong shape.
+fn parse_structures_file(ron_data: &str) -> SimResult<StructureCatalogFile> {
+    ron::from_str(ron_data).map_err(|e| SimCoreError::RonDeserializationError(e.to_string()))
+}
+
+#[derive(Debug, Clone, Deserialize)]
 struct CatalogFile {
     /// The attack snapshot's cap in ticks; absent or `None` for none (plan
     /// `2026-11-24-attacker-snapshot` Amendment 1).
@@ -1651,7 +1687,7 @@ fn attack_snapshot_cap(authored: Option<u32>) -> SimResult<Option<NonZeroU32>> {
         .transpose()
 }
 
-#[derive(Debug, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(untagged)]
 enum AttributeFlagsDef {
     Bits { bits: u16 },
@@ -1685,7 +1721,7 @@ impl AttributeFlagsDef {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct OverclockSpecDef {
     hp_cost: f32,
     duration_ticks: u16,
@@ -1698,7 +1734,7 @@ struct OverclockSpecDef {
 /// acquire fields (plan `2026-11-23-harvest-occupancy` D-4). Both are required. Harvest time,
 /// amount and return delay are the resource's (`placement_rules.ron`, plan
 /// `2026-11-22-harvest-timing` D-3), and a row still naming one is refused, not ignored.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HarvesterSpecDef {
     /// How far the worker looks for another node, world units (`AcquireRadius`); finite and
@@ -1710,7 +1746,7 @@ struct HarvesterSpecDef {
 
 /// An authored town hall auto-rally, written `auto_rally: Some((radius: 6.5, kinds: [Mineral]))`
 /// (plan `2026-11-23-production-queue` D-7); see [`AutoRallySpec`]. Both fields are required.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AutoRallySpecDef {
     /// How far from the structure's centre the search reaches a node's footprint, world units
@@ -1725,7 +1761,7 @@ struct AutoRallySpecDef {
 }
 
 /// An authored barrier (`StarCraft` II's Immortal Barrier); see [`BarrierSpec`].
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct BarrierSpecDef {
     /// Hit points one raised barrier absorbs.
     absorb_limit: f32,
@@ -1733,10 +1769,13 @@ struct BarrierSpecDef {
     duration_ticks: u16,
     /// Ticks from raising until it can be raised again.
     cooldown_ticks: u16,
+    /// Statuses that disable it (plan `2026-12-08-control-spells` D-6).
+    #[serde(default)]
+    disabled_by_statuses: Vec<String>,
 }
 
 /// An authored attack dash (`StarCraft` II's Charge); see [`AttackDashSpec`].
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct AttackDashSpecDef {
     /// Factor on movement speed while dashing.
     speed_multiplier: f32,
@@ -1820,7 +1859,7 @@ impl TransportSpecDef {
     }
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 struct CapabilitiesDef {
     #[serde(default)]
     overclock: Option<OverclockSpecDef>,
@@ -1861,6 +1900,10 @@ struct CapabilitiesDef {
     /// The unit's autocast switches (plan `2026-12-07-autocast-toggle` D-1); omitted, none.
     #[serde(default)]
     autocasts: Vec<AutocastSpec>,
+    /// The statuses the unit always carries (plan `2026-12-08-control-spells` D-9); omitted,
+    /// none.
+    #[serde(default)]
+    innate_statuses: Vec<String>,
 }
 
 /// An authored hangar (plan `2026-11-28-carrier-interceptors` D-2): the member as a slug and
@@ -1923,7 +1966,7 @@ impl HangarSpecDef {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[allow(clippy::option_option)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -1982,7 +2025,7 @@ pub(crate) struct UnitModeSpecDef {
 /// A mode's plane and motion as authored in RON (plan
 /// `2026-12-08-liberator-defender-viking-landing` D-5): speeds in world units per tick,
 /// accelerations per tick squared, turn rates in degrees per tick.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct StanceLocomotionDef {
     /// The plane and terrain rule.
@@ -2007,7 +2050,7 @@ pub(crate) struct StanceLocomotionDef {
 }
 
 /// A mode's landing as authored in RON (D-6): world units and channel ticks.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct LandingDef {
     /// Greatest distance to the landing site.
@@ -2020,7 +2063,7 @@ pub(crate) struct LandingDef {
 
 /// A mode's zone as authored in RON (plan `2026-12-08-liberator-defender-viking-landing` D-3);
 /// distances in world units.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ModeZoneDef {
     /// Radius of the circle around the point.
@@ -2113,7 +2156,7 @@ impl UnitModeSpecDef {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct SplashSpecDef {
     /// The weapon's `AreaArray`: required, so a catalog written with the former three fixed
     /// radii fails to load.
@@ -2147,7 +2190,7 @@ struct SplashSpecDef {
 }
 
 /// An authored splash shape (see [`SplashShape`]).
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 enum SplashShapeDef {
     #[default]
     Circle,
@@ -2194,7 +2237,7 @@ impl SplashShapeDef {
 }
 
 /// One authored splash zone: a radius in world units and the fraction of the strike it deals.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct SplashZoneDef {
     radius: f32,
     fraction: f32,
@@ -2256,7 +2299,7 @@ impl TurretIdleDef {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "independent authored facts of one weapon (turret, turret lock, turret tracking, attack-order options, channel, suicide, melee)"
@@ -2728,7 +2771,7 @@ impl MissileMoverDef {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "independent authored facts about one archetype, each read by a different mechanism"
@@ -3063,6 +3106,7 @@ impl UnitArchetypeDef {
             absorb_limit: SimScalar::from_f32_lossy(b.absorb_limit),
             duration_ticks: b.duration_ticks,
             cooldown_ticks: b.cooldown_ticks,
+            disabled_by_statuses: b.disabled_by_statuses,
         });
         let attack_dash = authored.attack_dash.map(|d| AttackDashSpec {
             speed_multiplier: SimScalar::from_f32_lossy(d.speed_multiplier),
@@ -3122,6 +3166,7 @@ impl UnitArchetypeDef {
             larva_body: authored.larva_body,
             morph_orders_only: authored.morph_orders_only,
             autocasts: authored.autocasts,
+            innate_statuses: authored.innate_statuses,
         };
         Ok((capabilities, abilities, modes))
     }
@@ -3292,7 +3337,7 @@ impl FootprintShapeDef {
 }
 
 /// Tracks whether an authored structure illegally includes a `raised_body` key (`Some` or `None`).
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) enum RefusedRaisedBody {
     #[default]
     Absent,
@@ -3313,12 +3358,12 @@ where
     Ok(RefusedRaisedBody::Present)
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct StructureCatalogFile {
     structures: Vec<StructureArchetypeDef>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[allow(dead_code, clippy::struct_excessive_bools)]
 struct StructureArchetypeDef {
     structure_type_id: u32,
@@ -3610,6 +3655,7 @@ impl StructureArchetypeDef {
             larva_body: None,
             morph_orders_only: false,
             autocasts: self.autocasts.clone(),
+            innate_statuses: Vec::new(),
         })
     }
 
