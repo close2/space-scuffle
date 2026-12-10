@@ -11194,6 +11194,17 @@ bar. **Branch:** `wp87-build`, from `main` `b7faf1cd`. Scratch: `~/scratch/wp87-
   It plays harness development 1–1,000 and the matrix on all three. On B alone it plays XD, C-0, the bench, and the
   pins and goldens. `scripts/compare.sh` then prints the verdict: B byte-identical to HBV (S-H115), C1 and C3.
   B-319 stays open in `DESIGN.md` until `WP87` lands.
+- **Merged with trial K′.** The branch merged `main` `351f8af7` (trial K′, `D-H11′`, schema 84) in `dda0f62c`. The
+  only conflict was this plan's tail: §38.7 and the new §39–§40 were both kept. `main` does not touch the solver.
+  The phase-1 checks were rerun on the merged tree:
+  - test 8 is red with the rule disabled (1.5100 → 1.5487) and green with it;
+  - the release pins and goldens above pass unchanged. These are K′'s restated pins, because the branch changes no
+    test file of `main`;
+  - `cargo fmt --check`, `cargo clippy -p sim_core --all-targets -D warnings`, `cargo test -p sim_core` and
+    `cargo test -p workspace_checks` pass. Two Slow-class targets were not finished in debug and are left to the
+    package gate: `horizon_guard_tests` (3 of its 4 tests passed) and `sc2_who_wins_matchup_matrix_tests`.
+
+  `RUN.sh`'s smoke step (`ONLY=builds`, HB = `351f8af7`) built all three arms.
 
 ## 39. Amendment 35 (planning agent, 2026-12-09) — B-312's Successor Rule: `D-H16′`, a Shut Corner Held by a Friend That Holds Its Ground Is Waited At by an Unengaged Attack-Mover; `D-H16`'s Scope Narrowed to Its Mechanism; One Pre-registered Trial, Trial W′ (`WP90`–`WP91`)
 
