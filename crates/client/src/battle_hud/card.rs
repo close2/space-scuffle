@@ -221,6 +221,9 @@ pub enum CardLabel {
     /// Call units into a carrier with Load All (plan `2026-12-07-transport-unload-cadence`
     /// Amendment 1, D-A11).
     LoadAll,
+    /// A garrison carrier's targeted Load of a chosen unit (plan `2026-12-09-bunker-garrison`
+    /// D-12).
+    LoadUnit,
     /// Cancel a foundation.
     CancelBuild,
     /// Cancel the morph of every selected structure whose queue ends in one (plan
@@ -1184,6 +1187,7 @@ fn structure_carrier_entries(
             CardLabel::LoadAll,
         ));
     }
+    garrison_entries(model, facts, &mut emit);
     if facts.iter().any(|fact| {
         !fact.foundation
             && carries_passengers(&model.view, fact.id)
@@ -1194,6 +1198,72 @@ fn structure_carrier_entries(
             CardLabel::Unload,
         ));
     }
+}
+
+/// Calls `emit` with a garrison carrier's own entries, before its Unload All (5.0.14's Bunker
+/// card: Attack, Stop, Stim, Load, Unload All; plan `2026-12-09-bunker-garrison` D-12): Attack
+/// (the A mode, whose click on a unit the carrier passes to its passengers), Stop, Stim while a
+/// passenger has an unlocked overclock ([`sim_types::CarrierView::cargo_stim`]), and Load (the
+/// targeted [`CommandMode::LoadUnit`]). Each comes from a completed selected garrison carrier
+/// with the matching redirect (or smart load), and is left out when another selected unit
+/// already shows that command (the A slot, the fixed Stop, the overclock entry), so no command
+/// appears twice.
+fn garrison_entries(model: &HudModel, facts: &[SelectedFact], emit: &mut impl FnMut(CardEntry)) {
+    let garrisons = || {
+        facts
+            .iter()
+            .filter(|fact| !fact.foundation)
+            .filter_map(|fact| {
+                let archetype = model.catalog.archetype(fact.unit_type)?;
+                archetype
+                    .garrison
+                    .map(|garrison| (fact, archetype, garrison))
+            })
+    };
+    if garrisons().next().is_none() {
+        return;
+    }
+    let completed_facts = || facts.iter().filter(|fact| !fact.foundation);
+    let a_slot = completed_facts().any(|fact| settled_attack(model, fact) != AttackCommand::None);
+    if !a_slot && garrisons().any(|(_, _, garrison)| garrison.redirect_attack) {
+        emit(CardEntry::free(
+            CardAction::Mode(CommandMode::AttackMove),
+            CardLabel::Attack,
+        ));
+    }
+    let fixed_stop = completed_facts().any(|fact| {
+        model
+            .catalog
+            .archetype(fact.unit_type)
+            .is_some_and(|archetype| settled_orders(model, fact, archetype).stop)
+    });
+    if !fixed_stop && garrisons().any(|(_, _, garrison)| garrison.redirect_stop) {
+        emit(CardEntry::free(
+            CardAction::Order(UnitOrder::Stop),
+            CardLabel::Stop,
+        ));
+    }
+    let stims = garrisons()
+        .any(|(fact, _, garrison)| garrison.redirect_stim && cargo_stims(&model.view, fact.id));
+    if stims && overclock_entry(model, facts).is_none() {
+        emit(CardEntry::free(
+            CardAction::Order(UnitOrder::UseStim),
+            CardLabel::Overclock,
+        ));
+    }
+    if garrisons().any(|(_, archetype, _)| archetype.smart_load) {
+        emit(CardEntry::free(
+            CardAction::Mode(CommandMode::LoadUnit),
+            CardLabel::LoadUnit,
+        ));
+    }
+}
+
+/// Whether the viewer's carrier `id` passes a Stim to a passenger that can take it.
+fn cargo_stims(view: &PlayerView, id: EntityId) -> bool {
+    view.carriers
+        .binary_search_by_key(&id, |carrier| carrier.entity)
+        .is_ok_and(|index| view.carriers[index].cargo_stim)
 }
 
 /// Calls `emit` with the train, research and morph entries of the selection's producing
@@ -1356,7 +1426,7 @@ fn label_text(label: CardLabel, model: &HudModel) -> &str {
         CardLabel::ReturnCargo => "Return cargo",
         CardLabel::Overclock => "Overclock",
         CardLabel::Unload => "Unload",
-        CardLabel::LoadAll => "Load",
+        CardLabel::LoadAll | CardLabel::LoadUnit => "Load",
         CardLabel::CancelBuild => "Cancel build",
         CardLabel::CancelMorph => "Cancel morph",
         CardLabel::Mode { mode, direction } => {
@@ -2011,6 +2081,91 @@ mod tests {
         derive_card(&model, &[fact(&world, carrier)], &mut card);
         let slot = slot_with(&card, CardLabel::Unload).ok_or("no entry")?;
         assert_eq!(slot.action, CardAction::Mode(CommandMode::UnloadAt));
+        Ok(())
+    }
+
+    /// P-16 (plan `2026-12-09-bunker-garrison` D-12): a garrison carrier's card ends with Attack
+    /// (the A mode), Stop, Stim while a passenger has an unlocked overclock, Load (the Load
+    /// mode) and, while it holds anyone, the direct Unload All, in that order; the Stim entry
+    /// appears once the passenger's overclock is researched.
+    #[test]
+    fn a_garrison_carrier_offers_attack_stop_stim_load_and_unload() -> TestResult {
+        let mut world = flat_world()?;
+        let kind = type_where(&world, |a| {
+            a.capabilities
+                .transport
+                .as_ref()
+                .is_some_and(|spec| spec.garrison.is_some())
+        })?;
+        let spec = world
+            .catalog
+            .get(kind)?
+            .capabilities
+            .transport
+            .clone()
+            .ok_or("a carrier")?;
+        let bunker = world.spawn_structure(kind, ME, 30, 30)?;
+        let tail = |card: &CommandCard, count: usize| {
+            let shown = labels(card);
+            shown[shown.len().saturating_sub(count)..].to_vec()
+        };
+        let empty = card_for(&world, &[bunker]);
+        assert_eq!(
+            tail(&empty, 3),
+            [CardLabel::Attack, CardLabel::Stop, CardLabel::LoadUnit],
+            "{:?}",
+            labels(&empty)
+        );
+        let attack = slot_with(&empty, CardLabel::Attack).ok_or("Attack")?;
+        assert_eq!(attack.action, CardAction::Mode(CommandMode::AttackMove));
+        let load = slot_with(&empty, CardLabel::LoadUnit).ok_or("Load")?;
+        assert_eq!(load.action, CardAction::Mode(CommandMode::LoadUnit));
+
+        let passenger_type = type_where(&world, |a| {
+            a.overclock.is_some()
+                && a.cargo_size > 0
+                && spec.admits(a.unit_type_id, a.faction, a.attributes)
+        })?;
+        let passenger = world.spawn_unit(passenger_type, ME, SimVec2::from_i32(31, 27))?;
+        world.try_load_unit_into_transport(passenger, bunker)?;
+        assert_eq!(
+            tail(&card_for(&world, &[bunker]), 4),
+            [
+                CardLabel::Attack,
+                CardLabel::Stop,
+                CardLabel::LoadUnit,
+                CardLabel::Unload
+            ],
+            "no Stim before the research"
+        );
+        let slug = world.catalog.get(passenger_type)?.slug.clone();
+        let research = world
+            .upgrade_catalog
+            .upgrades()
+            .find(|upgrade| {
+                upgrade.effects.iter().any(|effect| {
+                    matches!(effect, sim_types::UpgradeEffect::UnlockAbility { target_slug, .. }
+                        if *target_slug == slug)
+                })
+            })
+            .map(|upgrade| upgrade.slug.clone())
+            .ok_or("the research that unlocks its overclock")?;
+        world.research_upgrade(ME, &research)?;
+        let card = card_for(&world, &[bunker]);
+        assert_eq!(
+            tail(&card, 5),
+            [
+                CardLabel::Attack,
+                CardLabel::Stop,
+                CardLabel::Overclock,
+                CardLabel::LoadUnit,
+                CardLabel::Unload
+            ]
+        );
+        let stim = slot_with(&card, CardLabel::Overclock).ok_or("Stim")?;
+        assert_eq!(stim.action, CardAction::Order(UnitOrder::UseStim));
+        let unload = slot_with(&card, CardLabel::Unload).ok_or("Unload All")?;
+        assert_eq!(unload.action, CardAction::Order(UnitOrder::UnloadAll));
         Ok(())
     }
 

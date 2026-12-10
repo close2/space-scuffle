@@ -73,6 +73,11 @@ pub struct ArchetypeCommands {
     pub targeted_unload: bool,
     /// Whether it has Load All (`TransportSpec::load_all_radius`; D-A6, D-A11).
     pub load_all: bool,
+    /// Its garrison (`TransportSpec::garrison`), whose redirects give its card Attack, Stop and
+    /// Stim, and whose smart load gives it Load (plan `2026-12-09-bunker-garrison` D-12).
+    pub garrison: Option<sim_types::GarrisonSpec>,
+    /// Whether it picks a chosen unit up by a targeted Load (`TransportSpec::smart_load`).
+    pub smart_load: bool,
     /// Whether it is a structure.
     pub structure: bool,
     /// Whether it has a shield to show.
@@ -366,6 +371,16 @@ fn commands_of(
             .transport
             .as_ref()
             .is_some_and(|spec| spec.load_all_radius.is_some()),
+        garrison: archetype
+            .capabilities
+            .transport
+            .as_ref()
+            .and_then(|spec| spec.garrison),
+        smart_load: archetype
+            .capabilities
+            .transport
+            .as_ref()
+            .is_some_and(|spec| spec.smart_load),
         structure: is_structure(archetype),
         shielded: archetype.max_shields > SimScalar::ZERO,
         // Structures in a production list are raised by builders, not trained.

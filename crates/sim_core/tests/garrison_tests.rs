@@ -875,7 +875,11 @@ fn stim_on_the_bunker_stims_its_passengers() -> TestResult {
             assert_eq!(post.world.entities[&id].active_buffs.len(), 1, "{id:?}");
         }
         assert_eq!(life(&post, worker), before[2], "the SCV has no stim");
-        assert!(post.world.entities[&worker].active_buffs.is_empty());
+        assert_eq!(
+            post.world.entities[&worker].active_buffs.len(),
+            0,
+            "no buff"
+        );
         Ok(post.world.compute_checksum())
     })
 }
@@ -1077,7 +1081,7 @@ fn a_garrison_shot_leaves_the_domes_rim() -> TestResult {
             (bunker, foe),
             "names the Bunker"
         );
-        let centre = CENTRE as f32;
+        let centre = at(CENTRE, CENTRE).x.to_f32();
         assert!((from[0] - (centre + drawn)).abs() < 1e-3, "rim x: {from:?}");
         assert!((from[1] - centre).abs() < 1e-3, "rim y: {from:?}");
         assert_eq!(source.unit_type, marine_type, "the passenger's looks");

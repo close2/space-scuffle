@@ -754,6 +754,54 @@ mod tests {
         Ok(())
     }
 
+    /// P-16 (plan `2026-12-09-bunker-garrison` D-12): a right click on an own garrison carrier
+    /// boards a unit its spec admits; one it refuses by faction or attributes takes the next
+    /// row, the walk to the ground (the carrier is a structure).
+    #[test]
+    fn a_garrison_is_boarded_only_by_the_units_it_admits() -> TestResult {
+        let mut world = flat_world()?;
+        let kind = type_where(&world, |a| {
+            a.capabilities
+                .transport
+                .as_ref()
+                .is_some_and(|spec| spec.garrison.is_some())
+        })?;
+        let spec = world
+            .catalog
+            .get(kind)?
+            .capabilities
+            .transport
+            .clone()
+            .ok_or("a carrier")?;
+        let carrier = world.spawn_structure(kind, ME, 20, 20)?;
+        let walker = |a: &UnitArchetype| {
+            a.cargo_size > 0
+                && a.default_locomotion.mover_type == MoverType::Ground
+                && a.default_locomotion.max_speed > SimScalar::ZERO
+                && a.capabilities.transport.is_none()
+        };
+        let admitted = unit_where(&mut world, 1, |a| {
+            walker(a) && spec.admits(a.unit_type_id, a.faction, a.attributes)
+        })?;
+        let refused = unit_where(&mut world, 2, |a| {
+            walker(a) && !spec.admits(a.unit_type_id, a.faction, a.attributes)
+        })?;
+        let target = PointerTarget::Friendly(carrier, POINT);
+        assert_eq!(
+            plan_on(&world, &[admitted], target),
+            [(UnitOrder::Load { carrier }, vec![admitted])]
+        );
+        let walked = plan_on(&world, &[refused], target);
+        assert!(
+            walked
+                .iter()
+                .all(|(order, _)| !matches!(order, UnitOrder::Load { .. })),
+            "{walked:?}"
+        );
+        assert_eq!(walked.len(), 1, "one row: the walk, {walked:?}");
+        Ok(())
+    }
+
     #[test]
     fn a_carrier_is_boarded_by_a_ground_unit() -> TestResult {
         let mut world = flat_world()?;

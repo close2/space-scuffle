@@ -713,9 +713,11 @@ fn a_passenger_enumeration_is_flattened_and_never_nested() {
     .expect("invariant: a valid enumeration");
     let root = catalog.effect_id("e").expect("invariant: named");
     let node = catalog.node(root).expect("invariant: in the arena");
-    let EffectNode::EnumPassengers { child } = node.kind else {
-        panic!("an enumeration: {node:?}");
-    };
+    let child = match node.kind {
+        EffectNode::EnumPassengers { child } => Some(child),
+        _ => None,
+    }
+    .expect("invariant: the node is an enumeration");
     assert_eq!(
         node.require.map(|filter| filter.garrison),
         Some(GarrisonRule::Only)
