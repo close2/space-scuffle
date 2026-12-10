@@ -116,7 +116,8 @@ pub(super) fn validate_mode_zones(
 
 /// Checks the locomotion and landing rules of D-2 for the modes `modes` of a unit archetype
 /// `definition` on the plane `plane` with collision radius `collision_radius` (world units): a
-/// locomotion puts the unit on another plane; a ground locomotion on an air archetype needs a
+/// locomotion puts the unit on another plane, except a burrowed mode's, which is a ground one on
+/// a ground archetype (plan `2026-12-08-zerg-burrow` D-4); a ground locomotion on an air archetype needs a
 /// landing, and a landing needs a ground locomotion; speeds are finite and non-negative, turn
 /// rates finite and positive, a terrain radius positive and at most the collision radius; a
 /// mode with a locomotion is not immobile and has no zone (one stance changes the plane or
@@ -150,11 +151,21 @@ pub(super) fn validate_mode_locomotion(
         };
         let field = format!("{prefix}.locomotion");
         locomotion_values(definition, &field, motion, collision_radius)?;
-        if motion.mover_type == plane {
+        // A burrowed stance moves under ground on its own plane (plan `2026-12-08-zerg-burrow`
+        // D-4): 5.0.14's `RoachBurrowed` and `InfestorBurrowed` are ground movers.
+        if mode.burrowed {
+            if plane != MoverType::Ground || motion.mover_type != MoverType::Ground {
+                return Err(invalid(
+                    definition,
+                    &field,
+                    "a burrowed stance's locomotion is a ground one, on a ground archetype",
+                ));
+            }
+        } else if motion.mover_type == plane {
             return Err(invalid(
                 definition,
                 &field,
-                "a stance's locomotion puts the unit on another plane",
+                "a stance's locomotion puts the unit on another plane, unless it is burrowed",
             ));
         }
         if plane == MoverType::Air

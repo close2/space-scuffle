@@ -46,6 +46,7 @@ mod effects;
 mod factions;
 mod hangar_validation;
 mod larva;
+mod mode_motion;
 mod modes;
 mod morphs;
 mod movement_rules;
@@ -754,6 +755,19 @@ impl UnitCatalog {
         &self.collision_classes
     }
 
+    /// The class of the authored collision class `name` (plan `2026-11-25-collision-classes`
+    /// D-1), `None` when no unit of this catalog authors it. A binary search of the sorted names.
+    #[must_use]
+    pub fn collision_class_named(&self, name: &str) -> Option<CollisionClass> {
+        let position = self
+            .collision_classes
+            .binary_search_by(|held| held.as_str().cmp(name))
+            .ok()?;
+        CollisionClass::BUILT_IN
+            .checked_add(u8::try_from(position).ok()?)
+            .map(CollisionClass)
+    }
+
     /// The number of collision classes a body of this catalog can have: the three built-in
     /// classes (ground, air, burrowed) and one per authored name. Every class a loaded archetype
     /// or mode resolves to has an index below it.
@@ -1305,6 +1319,7 @@ impl UnitCatalog {
             }
         }
         self.validate_mode_timings(upgrades)?;
+        self.validate_mode_motions(upgrades)?;
         self.validate_upgraded_sight(upgrades)
     }
 

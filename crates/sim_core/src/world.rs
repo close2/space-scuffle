@@ -37,6 +37,7 @@ pub(crate) mod mode_zone;
 pub(crate) mod presentation;
 pub(crate) mod snapshot;
 pub(crate) mod spawns;
+pub mod stance_motion;
 pub mod tracked_targets;
 mod upgrade_stats;
 pub(crate) mod upkeep;

@@ -13,12 +13,13 @@
 //! - Every fallible check of a cast runs before any write: a refused or failed cast leaves
 //!   energy, cooldowns and the entity untouched.
 
-use crate::catalog::UnitArchetype;
+use crate::catalog::{UnitArchetype, UnitCatalog};
 use crate::economy::Footprint;
 use crate::entity::{Entity, PreparedOverclock};
 use crate::movement::{DisplacementAdmissionError, MovementInvariant, MovementMathError};
 use crate::production::construction::Knowledge;
 use crate::upgrades::ModeTimingUnlock;
+use crate::world::stance_motion::StanceResearch;
 use crate::SimWorld;
 use rand::Rng;
 use sim_types::{
@@ -249,13 +250,19 @@ struct Switched {
 /// when the entering channel starts and cleared when the leaving one starts (D-3, 5.0.14 L3 and
 /// L13). The channel is the mode's, re-timed by the owner's `completed` researches of `timings`
 /// and drawn from `rng`, the world's generator; a transient switch has none and keeps the unit's
-/// orders, velocity and target (D-31-2).
+/// orders, velocity and target (D-31-2). A switch that settles at once is re-anchored by rule M
+/// with `research` and `catalog` (plan `2026-12-08-zerg-burrow` D-5).
 fn commit_switch(
     entity: &mut Entity,
     arch: &UnitArchetype,
     (effect, mode_name): (&AbilityEffectSpec, &str),
     switched: Switched,
-    (timings, completed): (&[ModeTimingUnlock], &BTreeSet<String>),
+    (timings, completed, research, catalog): (
+        &[ModeTimingUnlock],
+        &BTreeSet<String>,
+        StanceResearch<'_>,
+        &UnitCatalog,
+    ),
     rng: &mut impl Rng,
     (target_pos, target_entity): (Option<SimVec2>, Option<EntityId>),
 ) {
@@ -280,6 +287,9 @@ fn commit_switch(
         let pending = (switched.ability_index, target_pos, target_entity);
         start_mode_switch(entity, arch, effect, channel_ticks, pending);
     }
+    // A switch that settles at once is anchored by rule M (plan `2026-12-08-zerg-burrow` D-5);
+    // a channel's end is upkeep's.
+    SimWorld::settle_stance_anchor(research, catalog, entity, arch);
 }
 
 /// Toggles `entity`'s cloak; a burrowing cloak also anchors it while hidden and stops it.
@@ -360,8 +370,10 @@ impl SimWorld {
             .get(actor.unit_type_id)
             .map_err(|_| MovementInvariant::MissingArchetype(id))?;
         // With the creep factor at its largest (plan `2026-12-02-creep` D-7).
-        self.effective_max_speed((arch, actor.locomotion(arch)), actor.owner)
-            .and_then(|speed| {
+        self.stance_research()
+            .entity_motion(&self.catalog, actor, arch)
+            .and_then(|stance| {
+                let speed = stance.max_speed;
                 speed
                     .checked_mul(prepared.multiplier)
                     .and_then(|speed| speed.checked_mul(arch.creep_speed_multiplier))
@@ -722,8 +734,10 @@ impl SimWorld {
                     return Ok(EffectAdmission::Refused);
                 };
                 // With the creep factor at its largest (plan `2026-12-02-creep` D-7).
-                self.effective_max_speed((arch, entity.locomotion(arch)), entity.owner)
-                    .and_then(|base| {
+                self.stance_research()
+                    .entity_motion(&self.catalog, entity, arch)
+                    .and_then(|stance| {
+                        let base = stance.max_speed;
                         base.checked_mul(overclock.multiplier)
                             .and_then(|speed| speed.checked_mul(arch.creep_speed_multiplier))
                             .ok_or(MovementMathError::Unrepresentable)
@@ -870,6 +884,7 @@ impl SimWorld {
             }
             AbilityEffectSpec::SwitchMode { ref mode_name } => {
                 let timings = self.upgrade_catalog.mode_timings(&arch.slug);
+                let research = StanceResearch::new(&self.player_upgrades, &self.upgrade_catalog);
                 let completed =
                     &Self::upgrades_of(&self.player_upgrades, owner).completed_upgrade_slugs;
                 let switched = Switched {
@@ -882,7 +897,7 @@ impl SimWorld {
                     arch,
                     (&effect, mode_name),
                     switched,
-                    (timings, completed),
+                    (timings, completed, research, &self.catalog),
                     &mut self.rng,
                     // A landing's site rides in the channel's pending point (D-6).
                     (landing.or(target_pos), target_entity),

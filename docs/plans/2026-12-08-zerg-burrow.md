@@ -796,3 +796,72 @@ is read from the mode (`UnitArchetype::air_override`) into `StanceWeapons::air`.
   digests, the showcase scenario tests, callgrind instructions per tick of every throughput row) into
   `~/scratch/burrow-build/run/` (the brief's scratch folder, in place of §11's `~/scratch/burrow/`), with
   `STATE.md` saying how to read it.
+
+## Amendment 2 (WP2 as built, 2026-12-10): burrowed motion, and stop rule S-4 on P-10 and P-11
+
+Written by the implementation package of branch `burrow-build` (WP2, on WP1 `8ae12a09` merged with `main`
+`edfef2b3`). WP2 is latent: no shipped row authors a burrowed locomotion or a `ModifyModeMotion`.
+
+**A2.1 As built.**
+
+- **D-4 items 1 and 2.** `validate_mode_locomotion` (`catalog/modes.rs`) admits a locomotion on the archetype's own
+  plane for a `burrowed` mode only, and then only a ground one on a ground archetype. `UpgradeEffect::ModifyModeMotion`
+  (`sim_types/src/upgrades.rs`, RON mirror `sim_core/src/upgrades.rs`) adds no per-player state: the completed slug
+  is the unlock. `UpgradeCatalog::mode_motions(target_slug)` indexes the effects by target slug, as
+  `mode_timings` does (`ModeMotionUnlock`). Validation (`catalog/mode_motion.rs`, run by
+  `validate_upgrade_references`): target and mode exist, the mode authors a locomotion, deltas non-negative, the
+  class names an authored class of the stance's plane (`UnitCatalog::collision_class_named`), at most one effect per
+  (archetype, mode) sets a class, the summed deltas stay representable. All typed `CatalogInvalidValue` naming
+  `ModifyModeMotion.<field>`.
+- **D-4 item 3.** `world/stance_motion.rs`: `StanceMotion { max_speed, stance_speed, acceleration, deceleration,
+  collision_class }` and `SimWorld::stance_motion(entity)`. `stance_speed` is the stance's own speed with its
+  researched deltas; `max_speed` adds `ModifyUnitStat`'s speed delta only in a stance that reads the default
+  locomotion (D-4 item 4; a mode without a locomotion keeps receiving it, as before). **Decision:** the acceleration
+  and braking rules (`accelerated_speed`, the deceleration test of the motion entry) compare against
+  `stance_speed`, as they compared against the authored speed (not the upgraded one) before, so no world moves.
+  `StanceResearch` (two borrows: upgrade states and upgrade catalog) lets phases holding the entities mutably ask.
+  The motion entry, both Overclock admissions and the research staging read it; `MotionPolicy::resolve` and
+  `collision_class_of` take it (step 0: the researched class), and so do the spawn, exit and landing occupancy tests.
+  The readers that ask whether a unit can walk at all (helpless flee, the acquisition release, a carrier's pickup
+  and unload) read `SimWorld::stance_speed_positive` (the authored speed for every stance without a researched
+  locomotion, so unchanged).
+- **D-5 rule M.** `SimWorld::stance_cannot_move` (settled stance not immobile, has a locomotion, researched speed
+  zero). Move and Scan Move recipients and follows are filtered out of the selection (`takes_move`,
+  `takes_attack_move`, `takes_follow`), Stop is not taken (`takes_order`), Hold Position is. **Decision:** "not
+  pushed" is read through the existing `unpushable` flag, set by `SimWorld::settle_stance_anchor` at the end of
+  every switch into a mode (upkeep's channel end, an instant or transient switch) and for the owner's settled units
+  when a research completes (`settle_researched_stances`, called by `research_upgrade`), instead of a new read of
+  `stance_motion` inside the contact passes: the flag is what every pipeline's contact already reads, so no pass of
+  `Horizon` or the solver changes (the brief's Horizon condition), and the speed only changes at those two moments.
+- **D-5 memory reset.** `Entity::apply_mode_transition` and `leave_mode` forget the layer memory when the mode has
+  a locomotion (as before) or the stance's authored class changes (`movement::authored_collision_class` before and
+  after); a completed research that changes a settled stance's researched class does the same
+  (`settle_researched_stances`). The Lurker analogue's burrow now resets its memory: battle
+  `21_lurker_vs_6_marines` traced on the base binary and on WP2 for the seeds of record plus 20 gives identical
+  per-tick and per-unit files on every seed.
+- **Not changed (recorded):** `combat::at_rest` reads the authored locomotion: every 5.0.14 stance that moves by
+  research (`RoachBurrowed`, `InfestorBurrowed`) is unarmed, so no weapon reads its glide; an armed moving burrowed
+  stance would need it to read `stance_motion` (follow-up for the owner of such a row). The client's card (`capable`
+  reads `locomotion.max_speed`) is WP4's: it must read `SimWorld::stance_motion` / `stance_cannot_move`.
+- **Tests.** `sim_core/tests/burrowed_motion_tests.rs` (P-5's WP2 rows, P-6, P-7, P-8 with creep, P-9 under
+  `Horizon` and `Solver`, P-21), unit tests in `upgrades.rs` and `world/stance_motion.rs`. The harness switches
+  pipelines through `ContactRules::pipeline` in the catalog's movement rules. P-9 holds: the forty walkers' positions
+  are equal every tick with and without the eight movers under both pipelines, and every mover arrives within
+  1.5 × its straight-line time without a standing tick. Gate rule `burrow` gains the new files and targets.
+
+**A2.2 Stop rule S-4 (P-10, P-11).** Measured on the WP2 tree with the pre-registered scenes (scratch anchored
+burrowed body, radius 0.5, a 3 × 3 crowd at spacing 1 over it; overlap bound 0.005, `sim_fixtures`' T7 bound):
+
+| Scene | Horizon | Solver |
+|---|---|---|
+| P-10 emerge under allies: deepest overlap after leave + 25 ticks | 0.0082 (between two pushed allies) | 0.0078 |
+| P-10 emerge under enemies: farthest enemy moved | 1.0 | 0.50 |
+| P-10 emerge under enemies: deepest overlap | 0.0081 (enemy pair) | 0.0036 |
+| P-11 burrow onto a burrowed body (0.3 apart): overlap after 25 ticks | 0.70 | 0.70 |
+
+The rule: at the channel's end the body takes its new class where it stands (A1.4 item 3); the contact passes then
+push enemies apart from an emerging unit (owner rule: enemies never push), and two anchored (`is_immobile`,
+`unpushable`) burrowed bodies are never separated. The shipped Lurker analogue already unburrows by this rule on
+`main`. Per S-4 the package stops here: P-10 and P-11 are not in the committed test file (kept in
+`~/scratch/burrow-build/wp2probe/p10_p11_tests.rs`), and the candidate fix (a placement search at the transition,
+the liberator plan's landing search, or 5.0.14's `IgnorePlacement 0` refusal of the down morph) is for an amendment.
