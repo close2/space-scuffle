@@ -11478,4 +11478,31 @@ same tick (control-spells P-11 cannot pass).
   attack) is the red-to-green test; one unit test per reader family (`pursuit_band`, the frontier rank) shows the
   weapon chosen against a lifted target.
 
-The next `Horizon` amendment is **Amendment 37** (§41), stop rules from **S-H122**; `WP92` and §10.54 stay next free.
+The next `Horizon` amendment was **Amendment 37** (§41), below.
+
+## 41. Amendment 37 (orchestrator, 2026-12-10) — Trial G's "Ranged" Is the Weapon's Melee Flag, as `D-H11′`'s Is (WP76's Stop)
+
+**Short note (charter §6).** `WP76` (trial G probe) stopped before phase 1 (`~/scratch/hz-wp76/STOP.md`): §31.8 scopes
+`D-H12` by `TargetSpec::is_melee` (the frontier's reach cutoff, `weapon_reach <= FRONTIER_MELEE_REACH_CUTOFF`, 0.55,
+`frontier.rs`), while the kept rule `D-H11′` (§32, re-landed §34 item 5) keeps a chase when the weapon has no melee
+flag (`!WeaponSpec::melee`, §32.2), and the probe's `rng` column reads the flag (WP79). Units with reach over 0.55 and a
+melee-flagged weapon (the stag behemoth analogue, reach 1.0, battles 14, 15 and 27; the harness's melee-flagged scratch
+weapons of reach 0.75 and 1.0) would take `D-H12` with no keep beneath it: the G/GL set-up that §31.4 and §31.8 ("Why
+after `D-H11`") show multiplies flip-flops. The two readings of "ranged" give G1 and G2 different reference counts
+(about 2,200 switches and 168 flip-flops apart, battle 27).
+
+- **Decision (A37.1).** `D-H12` acts on an automatic chase whose weapon against the target has **no melee flag**
+  (`!WeaponSpec::melee`, read as `D-H11′` reads it), not on the frontier's reach cutoff. Basis: 5.0.14's `Options
+  Melee` on the weapon (§32.2's argument), and the order §31.8 states ("why after `D-H11`"): the rule runs only where
+  the keep beneath it runs. The frontier's own melee test (its ring geometry, decision 3 of §31) is unchanged; only
+  `D-H12`'s scope predicate changes. Constants: none.
+- **Bars (A37.2).** G1's and G2's "ranged" count by the same flag (the probe's `rng` column as WP79 made it). B′ (= HBK′
+  = `main` with `D-H11′`) and G2's reference HB stay as §32.10's restated S-H88 says. The planning figures of §31.10
+  were taken under the cutoff reading; they are information only, and `WP76` reports the flag-reading reference counts
+  from its own HB and B′ runs before any arm B′G row is read. S-H89's G2 clause stands as written: a return by
+  automatic targeting on a flag-ranged unit is a defect of `D-H11′` and stops measurement.
+- **Not changed.** §31.8's other clauses, §31.10's G3–G6 (as numbered there), §31.11, the probe's prototype (`Gs`)
+  except its scope predicate, which `WP76` adapts and records in its diff. No owner question: the choice follows
+  5.0.14 data and the plan's own ordering argument.
+
+The next `Horizon` amendment is **Amendment 38** (§42), stop rules from **S-H122**; `WP92` and §10.54 stay next free.
