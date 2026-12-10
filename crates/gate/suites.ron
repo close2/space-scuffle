@@ -143,6 +143,8 @@ SuiteCatalog(
         "client/capture_path_gpu_tests": (class: Gpu, shard: Some(1)),
         "client/combat_fx_slot_gpu_tests": (class: Gpu),
         "client/concealment_gpu_tests": (class: Gpu),
+        // The burrowed mover on screen (plan 2026-12-08-zerg-burrow C-3).
+        "client/burrow_mover_gpu_tests": (class: Gpu),
         // The attack snapshot on real shaders (plan 2026-11-24-attacker-snapshot WP3): two children,
         // three shots and a sandbox watch. Each child is a whole skirmish client; on lavapipe (CI)
         // the two ran at once and left 2.4 GB of the 16 GB runner (run 46074381310): one thread.
@@ -478,6 +480,7 @@ SuiteCatalog(
                 "sim_core/burrow_stance_tests",
                 "sim_core/burrowed_motion_tests",
                 "sim_core/burrow_research_tests",
+                "client/burrow_mover_gpu_tests",
                 "sim_core/burrow_attack_tests",
                 "sim_core/research_unlocks_tests",
                 "sim_core/collision_class_tests",

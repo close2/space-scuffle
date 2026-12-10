@@ -678,14 +678,35 @@ pub fn presentable(assets: &Path, slug: &str) -> bool {
         .is_file()
 }
 
+/// The burrowed mode of `arch` that a player switches into without research (the Lurker
+/// analogue's; the Swarm burrows of plan `2026-12-08-zerg-burrow` wait for the Burrow research),
+/// if it has one: a mode marked `burrowed` that one of its switch abilities enters and no
+/// upgrade of `world`'s catalog unlocks.
+pub fn free_burrow<'a>(
+    world: &SimWorld,
+    arch: &'a sim_core::UnitArchetype,
+) -> Option<&'a sim_types::UnitModeSpec> {
+    arch.abilities.iter().find_map(|ability| {
+        let sim_types::AbilityEffectSpec::SwitchMode { mode_name } = &ability.effect else {
+            return None;
+        };
+        let mode = arch.get_mode(mode_name).filter(|mode| mode.burrowed)?;
+        (!world
+            .upgrade_catalog
+            .unlocks_ability(&arch.slug, &ability.name))
+        .then_some(mode)
+    })
+}
+
 /// A presentable, unarmed unit type with a burrowed mode in `world`'s catalog, and that mode's
-/// name. `assets` is the shipped asset root.
+/// name. `assets` is the shipped asset root. The mode is one a player enters without research
+/// ([`free_burrow`]).
 pub fn burrower(world: &mut SimWorld, assets: &Path) -> (UnitTypeId, String) {
     let (shipped, mode) = world
         .catalog
         .archetypes()
         .find_map(|arch| {
-            let mode = arch.modes.iter().find(|mode| mode.burrowed)?;
+            let mode = free_burrow(world, arch)?;
             Some((arch.clone(), mode.clone()))
         })
         .expect("the shipped catalog has a burrowing unit");
