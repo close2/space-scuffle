@@ -87,7 +87,11 @@ const POCKET_TOLERANCE: f64 = 0.1;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-const SOLVER_CHECKSUM: u64 = 2_592_135_997_861_342_487;
+/// Re-pinned for checksum schema 88 (plan `2026-12-10-faction-construction` §6, 85 -> 88,
+/// provisional): each construction record's raiser, hidden builder and shield gain, each entity's
+/// foundation and the schema number are hashed; behaviour unchanged (the trace-identity probe, that
+/// state unhashed at schema 85, reproduces the previous value).
+const SOLVER_CHECKSUM: u64 = 7_288_635_835_594_167_071;
 
 /// The attacker of the scene: radius 0.375, speed 0.1875, range 0.75, push priority 10.
 const ATTACKER: ScratchArchetype = ScratchArchetype {

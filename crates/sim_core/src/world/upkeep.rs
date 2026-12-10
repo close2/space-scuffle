@@ -40,8 +40,9 @@
 //!   unit's life and shields are set to 0 with no damage source, after regeneration, so the reap
 //!   of the same tick removes it with its ordinary death. A unit created on tick T with `n` ticks
 //!   dies on tick T + n.
-//! - A foundation laid by an ability (its archetype `placed_by_ability`; plan `2026-12-02-creep`
-//!   D-10) gains one worked tick per tick after the per-entity upkeep, with no builder, so a
+//! - A foundation whose record raises itself (`Raising::Itself`: laid by an ability, plan
+//!   `2026-12-02-creep` D-10, or by a released builder, plan `2026-12-10-faction-construction`
+//!   D-2) gains one worked tick per tick after the per-entity upkeep, with no builder, so a
 //!   foundation laid on tick T with `n` build ticks completes on tick T + n. A completed unit
 //!   in its default stance whose archetype has an automatic ability casts it next, by itself,
 //!   in entity order: a structure completed on tick T casts on tick T + 1.
@@ -49,6 +50,7 @@
 use super::abilities::Caster;
 use crate::catalog::{UnitArchetype, UnitCatalog};
 use crate::entity::Entity;
+use crate::production::construction::Raising;
 use crate::SimWorld;
 use sim_types::{EntityId, SimScalar};
 
@@ -90,9 +92,10 @@ impl SimWorld {
             note_self_driven(entity, catalog, &mut raising, &mut automatic);
             note_auto_morph(entity, catalog, upgrades, power, &mut auto_morphs);
         }
-        // Plan `2026-12-02-creep` D-10: a foundation laid by an ability raises itself, and a
-        // unit casts its automatic ability by itself, both after the per-entity upkeep.
-        self.raise_placed_foundations(&raising);
+        // Plan `2026-12-02-creep` D-10: a foundation that raises itself advances (plan
+        // `2026-12-10-faction-construction` D-2: whoever laid it), and a unit casts its automatic
+        // ability by itself, both after the per-entity upkeep.
+        self.raise_unattended_foundations(&raising);
         for &(id, index) in &automatic {
             if let Err(source) = self.try_cast_as(
                 Caster::Itself,
@@ -189,10 +192,10 @@ fn note_auto_morph(
     auto_morphs.push((entity.id, target.unit_type_id));
 }
 
-/// Notes `entity` in `raising` when it is a living foundation that raises itself (its archetype
-/// is `placed_by_ability`), and in `automatic`, with the index, when it is a completed living
-/// unit in its default stance, free of any channel, whose archetype has an automatic ability
-/// (plan `2026-12-02-creep` D-10). A unit leaves its default stance by that cast, so it is noted
+/// Notes `entity` in `raising` when it is a living foundation whose record raises itself
+/// (`Raising::Itself`; plan `2026-12-10-faction-construction` D-2), and in `automatic`, with
+/// the index, when it is a completed living unit in its default stance, free of any channel,
+/// whose archetype has an automatic ability (plan `2026-12-02-creep` D-10). A unit leaves its default stance by that cast, so it is noted
 /// once.
 fn note_self_driven(
     entity: &Entity,
@@ -203,15 +206,15 @@ fn note_self_driven(
     if !entity.is_alive() {
         return;
     }
-    let Ok(arch) = catalog.get(entity.unit_type_id) else {
-        return;
-    };
-    if entity.construction.is_some() {
-        if arch.placed_by_ability {
+    if let Some(record) = &entity.construction {
+        if record.raising == Raising::Itself {
             raising.push(entity.id);
         }
         return;
     }
+    let Ok(arch) = catalog.get(entity.unit_type_id) else {
+        return;
+    };
     if entity.active_mode.is_some() || entity.channeling_remaining_ticks > 0 {
         return;
     }

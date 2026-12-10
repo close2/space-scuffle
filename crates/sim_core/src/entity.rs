@@ -852,6 +852,12 @@ pub struct Entity {
     /// cleared when the status goes and the owner returns. `None` for every unit its own owner
     /// controls. Hashed.
     pub controlled_from: Option<PlayerId>,
+    /// The foundation this unit became and is hidden inside (plan
+    /// `2026-12-10-faction-construction` D-4: a `PeonRule::Consumed` builder, 5.0.14
+    /// `PeonHide 1`), until the foundation completes, is cancelled or dies. `None` for every
+    /// other unit, and for every unit until the consumed builder is laid (the plan's WP3).
+    /// Hashed.
+    pub inside_foundation: Option<EntityId>,
     /// Independent ability cooldown timers for up to 4 ability slots.
     pub ability_cooldowns: [u16; 4],
     /// Uses so far of each of the first 4 ability slots whose ability has a charge limit
@@ -1113,6 +1119,7 @@ impl Entity {
             mode_zone: None,
             channel: None,
             controlled_from: None,
+            inside_foundation: None,
             ability_cooldowns: start_cooldowns(archetype, None),
             ability_uses: [0; 4],
             is_cloaked: false,

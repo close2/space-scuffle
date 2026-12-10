@@ -270,7 +270,15 @@ use std::collections::BTreeMap;
 /// 32, `CancelChannel`, with no payload; and each projectile's attacker plane,
 /// `ActiveProjectile::attacker_plane` (a `MoverType` tag), after `chain` (plan
 /// `2026-12-08-control-spells` §6, D-8).
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 85;
+/// Schema 88 adds each construction record's raiser, `Construction::raising` (a tag: 0
+/// `Builders`, 1 `Itself`), the builder hidden inside it, `Construction::consumed_builder` (an
+/// option tag, then its id and its release `bool`), and its shield gain,
+/// `Construction::shields_per_tick` and `Construction::final_shields_residue` (`SimScalar` raw),
+/// after `last_worked_tick`; and each entity's foundation, `Entity::inside_foundation` (an option
+/// tag, then the id), after `controlled_from` (plan `2026-12-10-faction-construction` §6). The
+/// number is provisional: 86 and 87 are claimed by the cloak/Thor and Nydus builds, and the step
+/// renumbers to the next free number at merge.
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 88;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

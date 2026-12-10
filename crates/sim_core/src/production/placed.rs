@@ -1,18 +1,20 @@
 //! Structures an ability lays (plan `2026-12-02-creep` D-10): the Queen analogue's and the Creep
-//! Tumor analogue's Spawn Creep Tumor, 5.0.14 `CAbilBuild` with `PeonMaintained 0`.
+//! Tumor analogue's Spawn Creep Tumor, 5.0.14 `CAbilBuild` with `PeonMaintained 0`; and every
+//! foundation that raises itself (plan `2026-12-10-faction-construction` D-2).
 //!
 //! # Responsibility
 //! Owns the site such an ability lays a foundation on, its admission against the structure's
 //! placement rules and the ability's own refused flags, and the foundations that raise
-//! themselves with no builder.
+//! themselves with no builder: an ability's, and a released builder's (the Probe analogue's).
 //!
 //! # How it fits
 //! The cast pipeline (`world::casts`, `world::abilities`) admits a `PlaceStructure` cast with
 //! [`SimWorld::check_placed_site`] (the player's knowledge when the order is given, the truth
 //! when the cast runs) and lays the foundation through `construction`'s
 //! `SimWorld::place_foundation`, which pays the structure's own cost (none, by validation).
-//! The production phase (`world::upkeep`) then advances each such foundation one worked tick
-//! per tick ([`SimWorld::raise_placed_foundations`]) until it completes as any foundation does.
+//! The production phase (`world::upkeep`) then advances each foundation whose record raises
+//! itself one worked tick per tick ([`SimWorld::raise_unattended_foundations`]) until it
+//! completes as any foundation does, and reports the completion no builder reports.
 //!
 //! # Invariants
 //! - The site is the structure's footprint centred on the cell under the target point (for an
@@ -22,11 +24,14 @@
 //!   whose knowledge of structures counts differs, as for a worker's `Build`.
 //! - No ground body may stand on the site when the foundation is laid: the cast is refused
 //!   instead, so a foundation never traps a unit.
-//! - A foundation whose archetype is `placed_by_ability` is advanced by no builder: workers
-//!   cannot raise it (`UnitArchetype::can_raise`).
+//! - A foundation whose record says `Raising::Itself` is advanced by no builder: workers cannot
+//!   raise an ability's structure (`UnitArchetype::can_raise`), and `Construct` on any such
+//!   foundation is refused (`GameCommandError::RaisesItself`).
+//! - Each such foundation reports its completion once, as `TaskEventKind::StructureCompleted`
+//!   on the foundation itself for its owner (plan `2026-12-10-faction-construction` D-9).
 
 use super::construction::{BuildRejection, Knowledge};
-use crate::economy::Footprint;
+use crate::economy::{Footprint, TaskEventKind};
 use crate::{SimWorld, UnitArchetype};
 use sim_types::{
     EntityId, PlaceStructureSpec, PlacementFlags, PlayerId, ShapeKind, SimScalar, SimVec2,
@@ -121,12 +126,21 @@ impl SimWorld {
         Ok(site)
     }
 
-    /// Advances each foundation of `foundations` that raises itself (its archetype is
-    /// `placed_by_ability`) by one worked tick, in the given order (entity id order, from the
-    /// upkeep walk); a foundation that completes becomes a working structure as a worker's does.
-    pub(crate) fn raise_placed_foundations(&mut self, foundations: &[EntityId]) {
+    /// Advances each foundation of `foundations` that raises itself (its record says
+    /// `Raising::Itself`: an ability laid it, plan `2026-12-02-creep` D-10, or a released or
+    /// consumed builder did, plan `2026-12-10-faction-construction` D-2) by one worked tick, in
+    /// the given order (entity id order, from the upkeep walk). A foundation that completes
+    /// becomes a working structure as a worker's does, and, since no builder's order ends to
+    /// report it, reports `TaskEventKind::StructureCompleted` on itself for its owner (D-9;
+    /// 5.0.14 `CAbilBuild` `Alert BuildComplete`).
+    pub(crate) fn raise_unattended_foundations(&mut self, foundations: &[EntityId]) {
         for &foundation in foundations {
-            self.work_on_foundation(foundation);
+            if self.work_on_foundation(foundation) {
+                self.report_task_event(
+                    foundation,
+                    TaskEventKind::StructureCompleted { foundation },
+                );
+            }
         }
     }
 }

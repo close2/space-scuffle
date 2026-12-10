@@ -716,8 +716,13 @@
 // attacker plane (`ActiveProjectile::attacker_plane`, after `chain`), the `UnitOrder` tag 32 (`CancelChannel`) and the
 // schema number are hashed. Behaviour: none. The trace-identity probe (that state unhashed, at schema 84) reproduces
 // the previous list at every checkpoint, on native release.
+// Re-recorded at checksum schema 88 (plan 2026-12-10-faction-construction §6, 85 -> 88, provisional): each
+// construction record's raiser (`Construction::raising`), hidden builder (`consumed_builder`) and shield gain
+// (`shields_per_tick`, `final_shields_residue`), each entity's foundation (`Entity::inside_foundation`, after
+// `controlled_from`) and the schema number are hashed. Behaviour: none (no script builds). The trace-identity probe
+// (that state unhashed, at schema 85) reproduces the previous list at every checkpoint, on native debug.
 (
-    checksum_schema: 85,
+    checksum_schema: 88,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -743,25 +748,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
 checksums: [
-        0x4bf91920cd33bd86,
-        0x354a95811f9a9861,
-        0x7acad7f5efe8d121,
-        0xf9e76fc7fe519def,
-        0x35a7bed1721b7017,
-        0xbca6243d9924f80e,
-        0x72c7cfd5da58dadf,
-        0x2789543e5f0dc730,
-        0x144033485f612d5b,
-        0x39f35dfa476c9f24,
-        0x1f997ee5321b6072,
-        0xfef61d9ae0166ce6,
-        0xfc6caa39cabb9cce,
-        0x0cd9a719bd8ec4c0,
-        0x4052d8eaf72fd37b,
-        0x59bc75eeed8d1fc9,
-        0xf23d56d204271e49,
-        0xc12cf8603d423175,
-        0x261cf57502811945,
-        0xc331061ea8a5e26b,
+        0xf65b7fcdc456cc33,
+        0x89d33a9a87f9ab17,
+        0xa6d0754e4fa3a0cb,
+        0xec6765a483bd5c27,
+        0xba80e609caf28038,
+        0x08f6cfc3d50fc176,
+        0xa6ea79fef795b51d,
+        0xfcb503a58f649c11,
+        0xbad7d81acdc82656,
+        0x3eba9034fac47898,
+        0x6ff7706ba3b8dee9,
+        0x9358dd8034e387c9,
+        0xebf02d12c633b009,
+        0x7ac5924c1989902e,
+        0x83989ed06c17f896,
+        0x9546817151c59f29,
+        0xbf4b677da98c0c54,
+        0xce92193bfa3b3bbe,
+        0x8b757eee6a14efe3,
+        0x567bac3a3f2cf8c2,
 ],
 )

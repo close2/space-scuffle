@@ -7,19 +7,26 @@
 //! 3. **Payment.** On arrival every check is repeated, and the foundation appears in one
 //!    transaction with its payment. This is the moment resources are spent. If the site or
 //!    the money has gone, the order ends with a [`TaskEventKind::BuildAbandoned`] event.
-//! 4. **Raising.** The foundation's countdown advances one tick for each tick a builder works
-//!    at its edge, however many are there. Hit points rise with it from a tenth of the
+//! 4. **Raising.** Who advances the foundation is fixed when it is laid, in its record's
+//!    [`Raising`] (plan `2026-12-10-faction-construction` D-2), by the builder's
+//!    `BuilderSpec`. A maintained builder's (the SCV analogue's, 5.0.14 `PeonMaintained 1`)
+//!    is raised by its builders: its countdown advances one tick for each tick a builder works
+//!    at its edge, however many are there. A released builder's (the Probe analogue's,
+//!    `PeonMaintained 0`) raises itself one tick per production phase, and its builder's
+//!    `Build` ends as the foundation is laid (D-3). Hit points rise with it from a tenth of the
 //!    maximum, and damage taken stays taken. Nothing regenerates until completion: life moves
 //!    only with the work and with damage, and energy holds the archetype's start energy.
 //!    Shields, supply, weapons and production wait for completion.
 //! 5. **Completion.** Each builder's `Construct` order ends. A builder at the edge of a gas
 //!    extractor that has just completed, able to gather and with nothing queued behind its
 //!    order, gathers from it instead (plan `2026-12-03-worker-to-unfinished-extractor` D-5).
+//!    A foundation that raises itself reports its own completion (D-9).
 //!
 //! # Interruptions
-//! - **Builder lost or called away:** construction pauses. The foundation keeps its progress,
-//!   stays damageable and counts as a structure, and any capable unit resumes it with
-//!   `Construct`.
+//! - **Builder lost or called away:** construction of a foundation raised by its builders
+//!   pauses. The foundation keeps its progress, stays damageable and counts as a structure, and
+//!   any capable unit resumes it with `Construct`. A foundation that raises itself never pauses,
+//!   and `Construct` on it is refused (D-5).
 //! - **`CancelConstruction`:** the foundation is removed through the normal death path and
 //!   [`CONSTRUCTION_CANCEL_REFUND_PERCENT`] of its payment returns.
 //! - **Foundation destroyed:** nothing is refunded, and its builder's order ends.
@@ -83,6 +90,43 @@ pub struct Construction {
     pub paid_gas: u32,
     /// Latest tick a builder advanced this foundation, so two builders cannot double its rate.
     pub last_worked_tick: Option<Tick>,
+    /// Who advances this foundation (plan `2026-12-10-faction-construction` D-2): its builders
+    /// at its edge, or the foundation itself on every production phase. Fixed at laying.
+    pub raising: Raising,
+    /// The builder hidden inside this foundation, if any (plan `2026-12-10-faction-construction`
+    /// D-4: a `PeonRule::Consumed` builder, 5.0.14 `PeonHide`). `None` for every foundation a
+    /// maintained or released builder or an ability lays.
+    pub consumed_builder: Option<ConsumedBuilder>,
+    /// Shields gained per worked tick (plan `2026-12-10-faction-construction` D-8, B-350).
+    /// Zero until shields rise with construction.
+    pub shields_per_tick: SimScalar,
+    /// Shields the final worked tick adds beyond `shields_per_tick` to absorb rounding (D-8).
+    /// Zero until shields rise with construction.
+    pub final_shields_residue: SimScalar,
+}
+
+/// Who advances a foundation (plan `2026-12-10-faction-construction` D-2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Raising {
+    /// A builder must work at the foundation's edge for every tick it advances (5.0.14
+    /// `PeonMaintained 1`, the SCV's): construction pauses when none is there, and any capable
+    /// unit of the faction resumes it with `Construct`.
+    Builders,
+    /// The foundation advances by itself on every production phase, with no builder (5.0.14
+    /// `PeonMaintained 0`: the Probe's warp-in, the Drone's morph and a structure an ability
+    /// lays). `Construct` on it is refused.
+    Itself,
+}
+
+/// The builder hidden inside a foundation it became (plan `2026-12-10-faction-construction`
+/// D-4; 5.0.14 `PeonHide 1`, `PeonKillFinish 1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConsumedBuilder {
+    /// The hidden unit.
+    pub unit: EntityId,
+    /// Whether the unit comes back out when the foundation leaves the world: set by a cancel;
+    /// otherwise the unit dies with its foundation, or is removed at completion.
+    pub release: bool,
 }
 
 impl Construction {
@@ -545,6 +589,14 @@ impl SimWorld {
             .filter(|target| target.owner == player && target.is_alive())
             .filter(|target| target.construction.is_some())
             .ok_or(GameCommandError::NotAFoundation(foundation))?;
+        // Plan `2026-12-10-faction-construction` D-5: nobody works a foundation that raises
+        // itself.
+        if target
+            .construction
+            .is_some_and(|record| record.raising == Raising::Itself)
+        {
+            return Err(GameCommandError::RaisesItself(foundation));
+        }
         let faction = self
             .catalog
             .get(target.unit_type_id)
@@ -630,6 +682,7 @@ impl SimWorld {
         structure_type: UnitTypeId,
         owner: PlayerId,
         site: Footprint,
+        raising: Raising,
     ) -> Result<PreparedSpawn, ProductionInvariant> {
         let mut prepared =
             self.prepare_spawn(structure_type, owner, site.centre(), Supply::ZERO)?;
@@ -673,18 +726,25 @@ impl SimWorld {
             paid_minerals: arch.mineral_cost,
             paid_gas: arch.gas_cost,
             last_worked_tick: None,
+            raising,
+            consumed_builder: None,
+            shields_per_tick: SimScalar::ZERO,
+            final_shields_residue: SimScalar::ZERO,
         });
         Ok(prepared)
     }
 
-    /// Lays the foundation and takes its payment in one transaction.
+    /// Lays the foundation and takes its payment in one transaction. `raising` says who advances
+    /// it (plan `2026-12-10-faction-construction` D-2): its builders for a maintained builder's
+    /// `Build`, itself for a released or consumed builder's and for an ability's cast.
     pub(crate) fn place_foundation(
         &mut self,
         structure_type: UnitTypeId,
         owner: PlayerId,
         site: Footprint,
+        raising: Raising,
     ) -> Result<EntityId, BuildRejection> {
-        let prepared = self.prepare_foundation(structure_type, owner, site)?;
+        let prepared = self.prepare_foundation(structure_type, owner, site, raising)?;
         // The foundation takes the structure's cells and cuts its catalog shape (plan
         // `2026-11-18-contour-footprints` D-2).
         let Ok(ShapeKind::BuildingDome { shape, .. }) =
@@ -790,13 +850,41 @@ impl SimWorld {
             }
             return;
         }
-        match self.place_foundation(structure_type, owner, site) {
-            Ok(foundation) => self.replace_task_order(id, UnitOrder::Construct { foundation }),
+        let raising = self.raising_by(id);
+        match self.place_foundation(structure_type, owner, site, raising) {
+            // A maintained builder stays to work the foundation it laid.
+            Ok(foundation) if raising == Raising::Builders => {
+                self.replace_task_order(id, UnitOrder::Construct { foundation });
+            }
+            // A released builder is free at once (D-3; 5.0.14 `PeonMaintained 0`, Q0207 U-27):
+            // its order ends with no event, and the next order in its queue starts on its next
+            // task step.
+            Ok(_) => self.end_task(id, None),
             Err(reason) => {
                 if let BuildRejection::Invariant(source) = &reason {
                     self.report_production_failure(source.clone());
                 }
                 self.end_task(id, Some(TaskEventKind::BuildAbandoned(reason)));
+            }
+        }
+    }
+
+    /// Who advances a foundation builder `id` lays, by its archetype's `BuilderSpec` (plan
+    /// `2026-12-10-faction-construction` D-2, D-3). A `Released` builder's foundation raises
+    /// itself. A `Maintained` builder's is raised by its builders, and so, until the consumed
+    /// builder becomes its foundation (the plan's WP3, D-4), is a `Consumed` builder's. A unit
+    /// with no spec cannot hold an admitted `Build`; it is answered as a maintained builder.
+    fn raising_by(&self, id: EntityId) -> Raising {
+        let peon = self
+            .entities
+            .get(&id)
+            .and_then(|actor| self.catalog.get(actor.unit_type_id).ok())
+            .and_then(|arch| arch.capabilities.builder)
+            .map(|spec| spec.peon);
+        match peon {
+            Some(sim_types::PeonRule::Released) => Raising::Itself,
+            Some(sim_types::PeonRule::Maintained | sim_types::PeonRule::Consumed) | None => {
+                Raising::Builders
             }
         }
     }
@@ -976,6 +1064,10 @@ mod tests {
             paid_minerals: 0,
             paid_gas: 0,
             last_worked_tick: None,
+            raising: Raising::Builders,
+            consumed_builder: None,
+            shields_per_tick: SimScalar::ZERO,
+            final_shields_residue: SimScalar::ZERO,
         };
         (record, start)
     }

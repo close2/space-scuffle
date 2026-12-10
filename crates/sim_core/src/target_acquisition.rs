@@ -2406,7 +2406,11 @@ mod melee_scope_tests {
     /// (plan `2026-12-08-control-spells` §6, 84 -> 85): the spell state and the schema number are
     /// hashed; behaviour unchanged (the trace-identity probe, that state unhashed at schema 84,
     /// reproduces the previous value).
-    const SMALL_BATTLE_27_CHECKSUM: u64 = 1_849_684_742_575_243_755;
+    /// Re-pinned for checksum schema 88 (plan `2026-12-10-faction-construction` §6, 85 -> 88,
+    /// provisional): each construction record's raiser, hidden builder and shield gain, each
+    /// entity's foundation and the schema number are hashed; behaviour unchanged (the
+    /// trace-identity probe, that state unhashed at schema 85, reproduces the previous value).
+    const SMALL_BATTLE_27_CHECKSUM: u64 = 1_679_801_929_270_532_982;
 
     /// Ticks test 3 plays.
     const SMALL_BATTLE_27_TICKS: u32 = 200;
