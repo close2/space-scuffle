@@ -6042,3 +6042,235 @@ fn an_edited_landed_speed_changes_the_walk() -> TestResult {
     bundle.finish()?;
     Ok(())
 }
+
+/// The byte range of the row of `slug` in `units`: from its `slug:` field to the next row's.
+fn row_of(units: &str, slug: &str) -> Result<std::ops::Range<usize>, Box<dyn std::error::Error>> {
+    let start = units
+        .find(&format!("slug: \"{slug}\""))
+        .ok_or("the row exists")?;
+    let end = units[start + 1..]
+        .find("slug: \"")
+        .map_or(units.len(), |next| start + 1 + next);
+    Ok(start..end)
+}
+
+/// `units` with the first occurrence of `from` inside the row of `slug` replaced by `to`.
+fn edit_row(
+    units: &str,
+    slug: &str,
+    from: &str,
+    to: &str,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let row = row_of(units, slug)?;
+    let at = row.start
+        + units[row.clone()]
+            .find(from)
+            .ok_or("the row holds the text")?;
+    Ok(format!("{}{to}{}", &units[..at], &units[at + from.len()..]))
+}
+
+/// The authored `cliff_traversal: Some(...)` entry of the row of `slug`, with its trailing comma.
+fn cliff_entry(units: &str, slug: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let row = row_of(units, slug)?;
+    let text = &units[row];
+    let start = text
+        .find("cliff_traversal:")
+        .ok_or("the row authors a spec")?;
+    let value = &text[start + "cliff_traversal:".len()..];
+    let mut depth = 0_u32;
+    let end = value
+        .char_indices()
+        .find_map(|(offset, character)| match character {
+            '(' => {
+                depth += 1;
+                None
+            }
+            ')' => {
+                depth -= 1;
+                (depth == 0).then_some(offset + 1)
+            }
+            _ => None,
+        })
+        .ok_or("the spec closes")?;
+    Ok(format!(
+        "{},",
+        &text[start..start + "cliff_traversal:".len() + end]
+    ))
+}
+
+/// The slugs of the shipped cliff walker and cliff jumper, found by capability, and of a shipped
+/// ground unit without one that is no hangar member, found by its mover.
+fn cliff_rows() -> Result<(String, String, String), Box<dyn std::error::Error>> {
+    let shipped = RuntimeCatalogs::load_from_directory(catalog_directory())?;
+    let find = |jumper: bool| {
+        shipped
+            .units
+            .archetypes()
+            .find(|a| {
+                a.capabilities
+                    .cliff_traversal
+                    .is_some_and(|spec| spec.is_jumper() == jumper)
+            })
+            .map(|a| a.slug.clone())
+    };
+    let ground = shipped
+        .units
+        .archetypes()
+        .find(|a| {
+            a.default_locomotion().mover_type == sim_types::MoverType::Ground
+                && a.capabilities.cliff_traversal.is_none()
+                && a.selectable
+                && !matches!(a.shape, ShapeKind::BuildingDome { .. })
+        })
+        .map(|a| a.slug.clone());
+    Ok((
+        find(false).ok_or("a walker")?,
+        find(true).ok_or("a jumper")?,
+        ground.ok_or("a ground unit")?,
+    ))
+}
+
+/// The cliff traversal refusal a load of `bundle` fails with, or the outcome as text.
+fn cliff_refusal(bundle: &Bundle) -> String {
+    match bundle.load() {
+        Err(CatalogLoadError::Invalid {
+            source:
+                SimCoreError::SpellCatalog(sim_core::catalog::CatalogError::InvalidCliffTraversal {
+                    refusal,
+                    ..
+                }),
+            ..
+        }) => format!("{refusal:?}"),
+        Err(other) => format!("other error: {other}"),
+        Ok(_) => "loaded".to_owned(),
+    }
+}
+
+/// Plan `2026-12-10-cliff-walkers-and-jumpers` P-13: a plain ground unit made a step-3 cliff
+/// walker in a copied `units.ron` loads with that spec, and the world built from it has a mesh
+/// for the new class; no code changes.
+#[test]
+fn a_ground_unit_given_cliff_traversal_by_data_gets_its_class() -> TestResult {
+    let (_, _, ground) = cliff_rows()?;
+    let bundle = Bundle::new("cliff-walker")?;
+    let units = std::fs::read_to_string(bundle.directory.join(FILES[0]))?;
+    let edited = edit_row(
+        &units,
+        &ground,
+        "mover_type: Ground",
+        "mover_type: CliffWalker",
+    )?;
+    let edited = edit_row(
+        &edited,
+        &ground,
+        "capabilities: (",
+        "capabilities: (cliff_traversal: Some((max_level_step: 3)),",
+    )?;
+    std::fs::write(bundle.directory.join(FILES[0]), edited)?;
+    let loaded = bundle.load()?;
+    let spec = loaded
+        .units
+        .get_by_slug(&ground)
+        .ok_or("the edited row")?
+        .capabilities
+        .cliff_traversal
+        .ok_or("the authored spec")?;
+    assert_eq!(spec.max_level_step, 3);
+    assert_eq!(spec.jump, None);
+    let classes = loaded.units.terrain_classes();
+    assert!(classes.contains(&sim_map::TerrainClass::with_step(3)));
+    let world = SimWorld::with_catalogs(empty_map()?, 7, loaded.units, loaded.upgrades)?;
+    let built: Vec<_> = world.pathfinder.classes().collect();
+    assert_eq!(built[0], sim_map::TerrainClass::GROUND);
+    assert_eq!(&built[1..], classes.as_slice());
+    bundle.finish()?;
+    Ok(())
+}
+
+/// Plan P-13: the shipped world builds a mesh for ground and for each shipped cliff step.
+#[test]
+fn the_shipped_world_builds_a_mesh_per_cliff_step() -> TestResult {
+    let shipped = RuntimeCatalogs::load_from_directory(catalog_directory())?;
+    let classes = shipped.units.terrain_classes();
+    assert_eq!(
+        classes,
+        [
+            sim_map::TerrainClass::with_step(1),
+            sim_map::TerrainClass::with_step(2)
+        ]
+    );
+    let world = SimWorld::with_catalogs(empty_map()?, 7, shipped.units, shipped.upgrades)?;
+    let built: Vec<_> = world.pathfinder.classes().collect();
+    assert_eq!(
+        built,
+        [
+            sim_map::TerrainClass::GROUND,
+            sim_map::TerrainClass::with_step(1),
+            sim_map::TerrainClass::with_step(2)
+        ]
+    );
+    Ok(())
+}
+
+/// Plan P-13: the jumper's spec removed in a copied `units.ron` is refused while the row stays a
+/// `CliffJumper`, and loads as a plain ground unit (no class of its own) once its mover is
+/// `Ground` too; the walker's class stays.
+#[test]
+fn the_jumpers_spec_removed_by_data_makes_it_ground() -> TestResult {
+    let (walker, jumper, _) = cliff_rows()?;
+    let bundle = Bundle::new("cliff-jumper-removed")?;
+    let units = std::fs::read_to_string(bundle.directory.join(FILES[0]))?;
+    let entry = cliff_entry(&units, &jumper)?;
+    let without = edit_row(&units, &jumper, &entry, "")?;
+    std::fs::write(bundle.directory.join(FILES[0]), &without)?;
+    assert_eq!(cliff_refusal(&bundle), "MissingSpec");
+    let ground = edit_row(
+        &without,
+        &jumper,
+        "mover_type: CliffJumper",
+        "mover_type: Ground",
+    )?;
+    std::fs::write(bundle.directory.join(FILES[0]), ground)?;
+    let loaded = bundle.load()?;
+    let row = loaded
+        .units
+        .get_by_slug(&jumper)
+        .ok_or("the jumper's row")?;
+    assert_eq!(row.capabilities.cliff_traversal, None);
+    let walker_step = loaded
+        .units
+        .get_by_slug(&walker)
+        .and_then(|a| a.capabilities.cliff_traversal)
+        .ok_or("the walker's spec")?
+        .max_level_step;
+    assert_eq!(
+        loaded.units.terrain_classes(),
+        [sim_map::TerrainClass::with_step(walker_step)]
+    );
+    bundle.finish()?;
+    Ok(())
+}
+
+/// Plan D-1 and P-13: a spec on an air unit and a jump on a `CliffWalker` are refused at load
+/// with their typed refusals.
+#[test]
+fn cliff_traversal_on_air_or_a_jump_on_a_walker_is_refused() -> TestResult {
+    let (walker, jumper, _) = cliff_rows()?;
+    let bundle = Bundle::new("cliff-refusals")?;
+    let units = std::fs::read_to_string(bundle.directory.join(FILES[0]))?;
+    let air = edit_row(
+        &units,
+        &jumper,
+        "mover_type: CliffJumper",
+        "mover_type: Air",
+    )?;
+    std::fs::write(bundle.directory.join(FILES[0]), air)?;
+    assert_eq!(cliff_refusal(&bundle), "NotACliffMover");
+    let jumper_entry = cliff_entry(&units, &jumper)?;
+    let walker_entry = cliff_entry(&units, &walker)?;
+    let jumping_walker = edit_row(&units, &walker, &walker_entry, &jumper_entry)?;
+    std::fs::write(bundle.directory.join(FILES[0]), jumping_walker)?;
+    assert_eq!(cliff_refusal(&bundle), "JumpOnWalker");
+    bundle.finish()?;
+    Ok(())
+}

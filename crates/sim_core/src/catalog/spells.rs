@@ -382,6 +382,15 @@ pub enum CatalogError {
         /// The rule it breaks.
         refusal: super::transport_validation::TransportRefusal,
     },
+    /// An archetype's cliff traversal breaks a rule (plan
+    /// `2026-12-10-cliff-walkers-and-jumpers` D-1).
+    #[error("'{definition}' cliff traversal: {refusal}")]
+    InvalidCliffTraversal {
+        /// The archetype's slug.
+        definition: String,
+        /// The rule it breaks.
+        refusal: super::cliff_validation::CliffTraversalRefusal,
+    },
 }
 
 // PERFORMANCE RATIONALE:

@@ -20,6 +20,7 @@
 #![deny(clippy::unreachable)]
 
 pub mod autocast;
+pub mod cliff;
 pub mod commands;
 pub mod creep;
 pub mod effects;
@@ -49,6 +50,7 @@ pub mod weapon;
 pub use autocast::{
     AutocastKey, AutocastMask, AutocastSource, AutocastSpec, ToggleNames, MAX_AUTOCASTS,
 };
+pub use cliff::{CliffJumpSpec, CliffTraversalSpec};
 pub use commands::{
     AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AbilityUsage, ArchetypeCapabilities,
     AttackCommand, AttackDashSpec, AttackOrigin, AutoRallySpec, BarrierSpec, ChannelSpec,

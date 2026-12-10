@@ -7718,3 +7718,71 @@ fn neosteel_armor_adds_command_center_slots() {
         "voidmulti UpgradeData:254-271"
     );
 }
+
+/// Plan `2026-12-10-cliff-walkers-and-jumpers` P-14: the cliff traversal of every archetype that
+/// has one, by analogue. The Colossus steps one level (`PathMode Scaler`, liberty
+/// MoverData:226–229; one level by the owner default U-29). The Reaper jumps one or two levels
+/// (`TriggerHeightDeltaMin 1.5`, `Max 4.5` at 2.0 per level, V-1) with `ReaperJump` (liberty
+/// BehaviorData:853–871): initiate ranges 1.5 up and 0.5 down, `JumpRangeMax 12`,
+/// `LandAdjustmentUp` unset (0) and `LandAdjustmentDown 1` (:867); the mover `ReaperJumpDown`
+/// (liberty MoverData:383–406) flies at 7 per Normal s, 0.392 per tick, with clearance 1.25; the
+/// pauses 0.05, 0.075 and 0.08 s round to 1 tick each (Amendment 1 C-1, C-5).
+#[test]
+fn cliff_traversal_follows_starcraft() -> TestResult {
+    type Jump = Option<([f32; 7], [u32; 3])>;
+    let rows: [(&str, u8, Jump); 2] = [
+        ("Colossus", 1, None),
+        (
+            "Reaper",
+            2,
+            Some(([1.5, 0.5, 12.0, 0.0, 1.0, 0.392, 1.25], [1, 1, 1])),
+        ),
+    ];
+    let catalogs = sim_fixtures::authored_catalogs();
+    let mut seen = Vec::new();
+    for archetype in catalogs.units.archetypes() {
+        let Some(spec) = archetype.capabilities.cliff_traversal else {
+            continue;
+        };
+        let name = analogue(archetype);
+        let (_, step, jump) = rows
+            .iter()
+            .find(|(row, _, _)| *row == name)
+            .ok_or_else(|| format!("{name} has a cliff traversal and no row"))?;
+        seen.push(name.to_owned());
+        assert_eq!(spec.max_level_step, *step, "{name} step");
+        match (spec.jump, jump) {
+            (None, None) => {}
+            (Some(authored), Some((distances, ticks))) => {
+                let read = [
+                    authored.initiate_range_up,
+                    authored.initiate_range_down,
+                    authored.max_span,
+                    authored.land_adjustment_up,
+                    authored.land_adjustment_down,
+                    authored.flight_speed,
+                    authored.apex_clearance,
+                ];
+                for (value, expected) in read.iter().zip(distances) {
+                    assert!(
+                        (value.to_f32() - expected).abs() < 0.001,
+                        "{name}: {value} against {expected}"
+                    );
+                }
+                assert_eq!(
+                    [
+                        authored.pre_launch_ticks,
+                        authored.post_land_ticks,
+                        authored.move_out_ticks
+                    ],
+                    *ticks,
+                    "{name} pauses"
+                );
+            }
+            (authored, _) => return Err(format!("{name}: jump {authored:?}").into()),
+        }
+    }
+    seen.sort();
+    assert_eq!(seen, ["Colossus", "Reaper"]);
+    Ok(())
+}

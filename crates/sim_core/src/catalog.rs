@@ -27,19 +27,21 @@ use sim_types::{
     default_projectile_lifetime_ticks, AbilitySpec, AllowedMovement, AngleBand, AnimState,
     ArchetypeCapabilities, ArmorClassId, AttackCommand, AttackDashSpec, AttackVisibility,
     Attribute, AttributeBonuses, AttributeFlags, AuthoredSupply, AutoRallySpec, AutocastSpec,
-    BarrierSpec, BounceSpec, BounceStep, CollisionClass, CreepGenerationSpec, DeathSpawnSpec,
-    FactionId, FootprintShape, HangarDeath, HangarSpec, HarvesterSpec, ImpactSpawn, LandingSpec,
-    MagazineLaunch, MissileMover, MissilePhase, MissileValidation, ModeZoneSpec, MorphSpec,
-    MoverType, OffCreepDamageSpec, OverclockSpec, PhaseEnd, PlacementFlag, PlacementFlags,
-    ProjectileTargetLossBehavior, ResourceKind, ResourceKindSet, ShapeKind, SilhouetteClass,
-    SimAngle, SimScalar, SimVec2, SpawnOrder, SplashArc, SplashCliff, SplashImpact, SplashLine,
-    SplashLineAxis, SplashLineOrigin, SplashShape, StanceLocomotion, StanceOrders, StrafeSpec,
-    StrikeMagazineSpec, StructureStrike, Supply, ThrowSpec, TimedLifeSpec, TransportSpec,
-    TurretIdle, UnitModeSpec, UnitTypeId, UpgradeEffect, WeaponVisualKind,
+    BarrierSpec, BounceSpec, BounceStep, CliffTraversalSpec, CollisionClass, CreepGenerationSpec,
+    DeathSpawnSpec, FactionId, FootprintShape, HangarDeath, HangarSpec, HarvesterSpec, ImpactSpawn,
+    LandingSpec, MagazineLaunch, MissileMover, MissilePhase, MissileValidation, ModeZoneSpec,
+    MorphSpec, MoverType, OffCreepDamageSpec, OverclockSpec, PhaseEnd, PlacementFlag,
+    PlacementFlags, ProjectileTargetLossBehavior, ResourceKind, ResourceKindSet, ShapeKind,
+    SilhouetteClass, SimAngle, SimScalar, SimVec2, SpawnOrder, SplashArc, SplashCliff,
+    SplashImpact, SplashLine, SplashLineAxis, SplashLineOrigin, SplashShape, StanceLocomotion,
+    StanceOrders, StrafeSpec, StrikeMagazineSpec, StructureStrike, Supply, ThrowSpec,
+    TimedLifeSpec, TransportSpec, TurretIdle, UnitModeSpec, UnitTypeId, UpgradeEffect,
+    WeaponVisualKind,
 };
 pub use sim_types::{SplashSpec, SplashZone, WeaponSpec};
 mod autocasts;
 mod bounce_validation;
+mod cliff_validation;
 mod collision_classes;
 mod creep_rules;
 mod derivation;
@@ -62,6 +64,7 @@ mod validation;
 mod warp;
 
 pub use autocasts::AutocastRefusal;
+pub use cliff_validation::CliffTraversalRefusal;
 pub use creep_rules::{CreepDecay, CreepMask, CreepRules, CreepSourceRule, MAX_CREEP_MASK_SIDE};
 pub use derivation::FactionDerivationError;
 pub use effects::{ArchetypeEffects, ModeEffects, WeaponEffects};
@@ -1163,6 +1166,7 @@ impl UnitCatalog {
         self.validate_morphs()?;
         self.validate_autocasts()?;
         self.validate_transports()?;
+        self.validate_cliff_traversal()?;
         self.validate_power()?;
         self.validate_warp_trains()?;
         self.validate_larva()?;
@@ -1904,6 +1908,11 @@ struct CapabilitiesDef {
     /// none.
     #[serde(default)]
     innate_statuses: Vec<String>,
+    /// How the unit crosses cliffs (plan `2026-12-10-cliff-walkers-and-jumpers` D-1), authored in
+    /// the simulation's units (Amendment 1 C-5); omitted, it crosses none. Validation requires it
+    /// exactly on a `CliffWalker` or `CliffJumper`.
+    #[serde(default)]
+    cliff_traversal: Option<CliffTraversalSpec>,
 }
 
 /// An authored hangar (plan `2026-11-28-carrier-interceptors` D-2): the member as a slug and
@@ -3167,6 +3176,7 @@ impl UnitArchetypeDef {
             morph_orders_only: authored.morph_orders_only,
             autocasts: authored.autocasts,
             innate_statuses: authored.innate_statuses,
+            cliff_traversal: authored.cliff_traversal,
         };
         Ok((capabilities, abilities, modes))
     }
@@ -3656,6 +3666,8 @@ impl StructureArchetypeDef {
             morph_orders_only: false,
             autocasts: self.autocasts.clone(),
             innate_statuses: Vec::new(),
+            // A structure never moves, so it crosses no cliff.
+            cliff_traversal: None,
         })
     }
 
