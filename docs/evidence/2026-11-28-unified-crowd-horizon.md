@@ -3411,6 +3411,71 @@ traces were read.
     `Backswing`, until its order ends (`NONE` from 1,129). Only the last is inside `D-H16′`'s scope.
 - **Not run:** everything else (`WP90`, `WP91`). No new trace was needed, so no `RUN.sh` was written.
 
+### 10.54 Amendment 34 built (`WP87`, `D-H15` alone: S-H115's reproduction with XD, C-0 and the bench; plan §38.4, §38.5, §38.8)
+
+Research agent for the orchestrator, 2026-12-10, branch `wp87-build`. Arms: **HB** = `main` `351f8af7` (trial K′,
+schema 84); **HBV** = HB + `mkruleV.py` (sha256 `56100add…`, checked by the script); **B** = `wp87-build` `6e35dc9f`
+(`D-H15` built, merged with HB). `~/scratch/wp87-build/RUN.sh 6e35dc9f 351f8af7` ran once under
+`~/scratch/gate.lock` (log `logs/run.log`; `RUN.done`: `exit 0 at 2026-12-10 07:01:41`). It played:
+
+- on all three arms, harness development 1–1,000 of the 13 families and the mirror, and the matrix
+  (`--all-battles --seeds 20`, the tree's fixture, 1,464 runs);
+- on B alone, XD 7,000,001–7,010,000, C-0 (callgrind on the 26 tables of `~/scratch/hz-a18b/c0/tables`), the release
+  bench, and the release pins and goldens.
+
+The outputs were read once with `scripts/compare.sh`. **No held-out set was played, traced, replayed or read.** Nothing
+was tuned (Q0162).
+
+- **S-H115:** B's harness CSVs (every family) and `matrix.csv` are byte-identical to HBV's. HBV is byte-identical to HB
+  (harness and matrix), as in `WP86`.
+- **C1:**
+  - development: 14,000 rows, `attack_left_band_ticks` 0 and `hold_moved_clean_ticks` 0;
+  - matrix, B against HB: `attack_left_band_ticks` 0 / 0, `hold_moved_clean_ticks` 432 / 432, `shove_e_pair` 0 / 0.
+    No battle moved; expectation misses 2 / 2; clock ends 187 / 187, none new or gone;
+  - XD: 140,000 rows, `hold_moved_clean_ticks` 0 and `attack_left_band_ticks` 8. All 8 are in `enemy-press`, one tick
+    each on seeds 7,001,248, 7,001,337, 7,003,556, 7,005,265, 7,006,235, 7,007,211, 7,007,332 and 7,008,764.
+- **HB's XD.** The K′ arm's XD rows stand for HB's (`~/scratch/kprime-land/o/K/xd`, `20075b88`, built with no patch;
+  §10.52). `git diff 20075b88 351f8af7 -- crates assets` touches only `matchup_matrix.ron`, which the harness does not
+  read.
+  - On HB, `attack_left_band_ticks` is 8, on the same 8 seeds, one tick each.
+  - B's XD equals HB's in every family except `enemy-press`, where 3 seeds moved: 7,001,248, 7,003,556 and 7,007,332.
+  - `rows.py` (B against HB, XD): no family worse.
+- **The 8 ticks, traced.** Print build `wp87_harness-Bd`: B plus stderr prints of each `D-H15` refusal (`RSREF`), each
+  observation, and each left-band tick's geometry (`LB`). Each of the 8 seeds was played once; every row equals B's.
+  Logs are in `~/scratch/wp87-build/tr/ep<seed>-Bd.{csv,err}`. The band edge is weapon range plus both radii (from
+  the scene's parameters).
+
+  | Seed | Obs | Attacker → target | Out by (round target's end) | d(attacker end, target start) − edge | Target's own motion | Attacker displaced | `D-H15` refusals |
+  |---|---:|---|---:|---:|---:|---:|---|
+  | 7,001,248 | 636 | #30 → #6 | 0.00009 | −0.00093 | 0.00102 | 0.01392 | 4 rounds, that tick (moved) |
+  | 7,001,337 | 515 | #55 → #1 | 0.01183 | −0.08854 | 0.25218 | 0.02953 | none |
+  | 7,003,556 | 409 | #41 → #6 | 0.00047 | 0.00000 | 0.04225 | 0.02214 | 4 rounds, that tick (moved) |
+  | 7,005,265 | 527 | #34 → #4 | 0.00020 | −0.31354 | 0.33899 | 0.01610 | none |
+  | 7,006,235 | 462 | #50 → #4 | 0.00143 | −0.06830 | 0.11123 | 0.00492 | none |
+  | 7,007,211 | 244 | #48 → #1 | 0.00213 | −0.02152 | 0.03700 | 0.00586 | none |
+  | 7,007,332 | 336 | #50 → #4 | 0.01265 | −0.25256 | 0.28117 | 0.04004 | 4 rounds, that tick (moved) |
+  | 7,008,764 | 818 | #44 → #6 | 0.00067 | −0.00979 | 0.01465 | 0.00820 | none |
+
+  In every case the attacker ends in its band round its target's tick-start position. It is out only round the
+  target's end position, after the target's own motion that tick. This is the remainder recorded in B-319 as not
+  fixed by `D-H15` (plan §36.12 item 3), not an ally's push past the guard.
+  - In the 3 moved seeds, the refusals are the scene's only ones: the same attacker on the same tick, all four
+    restore rounds. The scene diverges from that tick.
+  - The 5 unmoved seeds have no refusal.
+- **C3:**
+  - C-0 P per row: r01 2,674.0, r02 560.8, r03 69.6, r04 164.0, r05 168.5, r06 55.4, r07 104.0, r08 302.0, r09 307.2,
+    r10 197.7, r11 255.1, r12 59.9, r13 240.0. All are at least 54.
+  - Bench: 14 scenarios, the lowest `64x64` at 42 ticks/s.
+- **Pins and goldens** (release, `logs/pins.log`): 4 + 2 + 5 + 2 + 3 tests pass, none restated.
+- **`compare.sh`, corrected once after the run** (its code, not a bar):
+  - The pins grep `error` matched the passing test `sandbox_on_a_map_too_small_for_its_scene_is_an_error`. It now
+    matches `^test result: FAILED|^error`.
+  - C1 on XD compares against an optional HB reference directory (`py/c1dirs.py`, its third argument). This is C1's
+    "as on HB" and S-H108's "beyond HB's count" (plan §38.8 item 2).
+  - With the reference given, it prints `VERDICT: PASS`.
+- **Not run:** HB's own XD, which the K′ arm's rows stand in for. A started run was stopped while it still queued on
+  the gate lock, and produced no output. `cargo gate package` is left to a verifier.
+
 ### 10.55 Amendment 38 (`WP76`, trial G: the probe's per-arm rows, verdict and traces; plan §31.10, §41, §42)
 
 Phase 1: measurement agent, 2026-12-10, branch `hz-wp76` (`origin/main` `351f8af7` plus Amendment 37, docs only).
