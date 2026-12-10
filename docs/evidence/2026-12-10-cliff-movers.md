@@ -225,7 +225,13 @@ lock, while another agent's `cargo gate package` held it:
 | showcase_canyon | 2 | 5,240 | 15,207 | 2.90 |
 
 Both pass, so the fallback of S-C4 (a class mesh only while a live unit of the class exists) is not built. The
-locked run queued in `~/scratch/cliff-build/RUN.sh` is the bar's measurement of record.
+locked run (`~/scratch/cliff-build/RUN.sh`, under `~/scratch/gate.lock`, 2026-12-10) is the bar's measurement of
+record, and it passes:
+
+| Map | Ground only (µs) | Ground + steps 1, 2 (µs) | Ratio | Bar (≤ 3.30) |
+|---|---|---|---|---|
+| default_arena | 3,687 | 9,138 | 2.47 | pass |
+| showcase_canyon | 6,467 | 17,524 | 2.70 | pass |
 
 Mesh sizes with the structures: every class has the ground mesh's vertex and triangle counts on both maps (arena
 220 / 418, showcase 666 / 1,294), so no kind change added a vertex there. `Blocked` triangles on the showcase:
@@ -236,5 +242,5 @@ every class). Single builds are 2.2 to 3.6 ms.
 
 Ground behaviour is the same code: every `sim_core` request is `TerrainClass::GROUND`, every pathfinder is
 `Pathfinder::new` (ground only), and the ground mesh is equal to the classless one (P-2). The release run of the
-golden replays, checksum pins, lockstep determinism and the matchup matrix is queued in
-`~/scratch/cliff-build/RUN.sh` behind the gate lock.
+golden replays, checksum pins, lockstep determinism, the matchup matrix and the world API surface tests
+(`~/scratch/cliff-build/RUN.sh`, locked, 2026-12-10) passed unchanged (`world=0`), so no world moves.
