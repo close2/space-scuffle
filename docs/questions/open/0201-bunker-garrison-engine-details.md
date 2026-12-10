@@ -31,3 +31,11 @@ the Bunker on a unit at range 9; a mixed Zergling group meeting a loaded Bunker 
 
 ## Answer
 
+(b) Correct U-10 and U-14 to match StarCraft II 5.0.14; keep defaults for U-11, U-12, and U-13 — agreed.
+
+- **U-10:** Option (b) — measure garrisoned range (+1) from the **Bunker's outer edge** (`6 + 1.8125 = 7.8125` from centre for a Marine), not from a Marine's radius at the Bunker centre.
+- **U-11:** Default — garrisoned units turn to face their target at their own turn rate.
+- **U-12:** Default — enemies / call-for-help target the Bunker.
+- **U-13:** Default — an out-of-reach Attack order on the Bunker drops at the next step and passengers re-acquire.
+- **U-14:** Option (b) — a **loaded** Bunker counts as a threat in enemy target priority (an empty Bunker does not).
+
