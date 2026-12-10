@@ -221,6 +221,25 @@ impl SimScalar {
         Self(I32F32::saturating_from_num(val))
     }
 
+    /// Deserializes a decimal as the unit catalog reads its `f32` rates (`energy_regen_per_tick`
+    /// and the like, converted by [`Self::from_f32_lossy`]), for an authored field that must
+    /// cancel such a rate exactly when it names the same magnitude (plan
+    /// `2026-12-08-control-spells` D-6: `StatusSpec::energy_regen_delta_per_tick`). For use with
+    /// `#[serde(deserialize_with = ...)]` at load only.
+    ///
+    /// # Errors
+    /// Returns the deserializer's error for a value that is not a finite number.
+    pub fn deserialize_as_f32_rate<'de, D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = f32::deserialize(deserializer)?;
+        if !value.is_finite() {
+            return Err(serde::de::Error::custom("a rate must be a finite number"));
+        }
+        Ok(Self::from_f32_lossy(value))
+    }
+
     /// Saturating addition.
     #[must_use]
     pub fn saturating_add(self, rhs: Self) -> Self {

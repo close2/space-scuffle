@@ -70,11 +70,18 @@ struct Rows {
 impl Rows {
     fn of(world: &SimWorld) -> Result<Self, Box<dyn Error>> {
         let catalog = &world.catalog;
-        let mut placed = catalog.archetypes().filter(|arch| arch.placed_by_ability);
+        // The authored rows: a derived faction's tumor and Queen are their sources' twins
+        // (`coven_catalog_tests.rs`).
+        let authored = || {
+            catalog
+                .archetypes()
+                .filter(|arch| !catalog.factions().is_derived(arch.faction))
+        };
+        let mut placed = authored().filter(|arch| arch.placed_by_ability);
         let tumor = placed.next().ok_or("no row is placed by an ability")?;
         assert!(placed.next().is_none(), "one row is placed by an ability");
         let places_tumor = |ability: &sim_types::AbilitySpec| matches!(&ability.effect, AbilityEffectSpec::PlaceStructure(spec) if spec.structure == tumor.slug);
-        let mut placers = catalog.archetypes().filter(|arch| {
+        let mut placers = authored().filter(|arch| {
             !matches!(arch.shape, ShapeKind::BuildingDome { .. })
                 && arch.abilities.iter().any(places_tumor)
         });

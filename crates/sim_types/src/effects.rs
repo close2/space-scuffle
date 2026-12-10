@@ -78,6 +78,11 @@ pub enum StructureRule {
     Only,
 }
 
+/// The most status keys one [`TargetFilter::without_statuses`] may name. The resolved filter
+/// keeps them inline so it stays `Copy` and is resolved without allocating; 5.0.14's most
+/// demanding single validator chain (Neural Parasite's) names two.
+pub const MAX_FILTER_STATUSES: usize = 4;
+
 fn both_planes() -> Vec<TargetPlane> {
     vec![TargetPlane::Ground, TargetPlane::Air]
 }
@@ -88,6 +93,11 @@ fn both_planes() -> Vec<TargetPlane> {
 /// further. Omitted fields admit everything.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent clauses of the 5.0.14 filter (larva spawner, `HasNoCargo`, \
+              `NotWarpingIn`, excluded `Air`), each authored on its own in the RON data"
+)]
 pub struct TargetFilter {
     /// Owners admitted, relative to the context's owner.
     #[serde(default)]
@@ -98,10 +108,11 @@ pub struct TargetFilter {
     /// Whether structures are admitted, excluded or required.
     #[serde(default)]
     pub structures: StructureRule,
-    /// A status key (`statuses.ron`) the unit must not carry (the game's `NoYoink`-style
-    /// validators).
+    /// Status keys (`statuses.ron`) none of which the unit may carry, active or innate (the
+    /// game's `NoYoink`- and `NotFrenzied`-style validators; plan `2026-12-08-control-spells`
+    /// D-2, D-9); empty admits every unit. At most [`MAX_FILTER_STATUSES`], checked at load.
     #[serde(default)]
-    pub without_status: Option<String>,
+    pub without_statuses: Vec<String>,
     /// Attributes none of which the unit may have (the game's `-;Massive`-style filter
     /// exclusions); empty admits every unit.
     #[serde(default)]
@@ -112,6 +123,20 @@ pub struct TargetFilter {
     /// capability, never by name; omitted, `false`.
     #[serde(default)]
     pub spawns_larva: bool,
+    /// Whether only a unit that carries no passengers passes (5.0.14 validator `HasNoCargo`;
+    /// plan `2026-12-08-control-spells` D-2); omitted, `false`.
+    #[serde(default)]
+    pub without_cargo: bool,
+    /// Whether a unit still warping in is refused (5.0.14 validator `NotWarpingIn`; plan
+    /// `2026-12-08-control-spells` D-2); omitted, `false`.
+    #[serde(default)]
+    pub not_warping: bool,
+    /// Whether a unit in the air plane is refused even when it is in the ground plane too (a
+    /// `CliffWalker`, the Colossus analogue): 5.0.14's excluded `Air` search filter, which a
+    /// unit with both `PlaneArray` entries fails (Microbial Shroud's search, voidmulti
+    /// EffectData:1583; plan `2026-12-08-control-spells` Amendment 5); omitted, `false`.
+    #[serde(default)]
+    pub without_air_plane: bool,
 }
 
 impl Default for TargetFilter {
@@ -120,9 +145,12 @@ impl Default for TargetFilter {
             alliance: FilterAlliance::Any,
             planes: both_planes(),
             structures: StructureRule::Include,
-            without_status: None,
+            without_statuses: Vec::new(),
             without_attributes: Vec::new(),
             spawns_larva: false,
+            without_cargo: false,
+            not_warping: false,
+            without_air_plane: false,
         }
     }
 }
@@ -134,6 +162,18 @@ pub enum EffectAnchor {
     TargetPoint,
     /// The context's unit, followed while it lives.
     TargetUnit,
+}
+
+/// Which unit of an effect's context a status node acts on (5.0.14 `CEffectApplyBehavior`
+/// `WhichUnit`; plan `2026-12-08-control-spells` D-2).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum EffectUnit {
+    /// The context's target unit (the engine default).
+    #[default]
+    Target,
+    /// The context's caster (`WhichUnit Caster`), such as the Phoenix's own weapon and energy
+    /// statuses while it channels Graviton Beam.
+    Caster,
 }
 
 /// How a missile is presented; the simulation treats both alike.
@@ -216,6 +256,12 @@ pub struct PersistentDef {
     /// Number of periodic pulses, `0..=1024`.
     #[serde(default)]
     pub count: u16,
+    /// Whether the persistent is the channel of the ability that created it (5.0.14 `Flags
+    /// Channeled`; plan `2026-12-08-control-spells` D-2): the caster's channel lasts until this
+    /// persistent's last pulse, and ending the channel removes it. Allowed only in the tree of
+    /// an ability with a `channel`, at most one per tree.
+    #[serde(default)]
+    pub channelled: bool,
     /// Unit validator checked before the node runs.
     #[serde(default)]
     pub require: Option<TargetFilter>,
@@ -240,6 +286,11 @@ pub struct LaunchMissileDef {
     /// EffectData:102). A missile aimed at a point is aimed at no unit and shows nothing.
     #[serde(default)]
     pub visibility: AttackVisibility,
+    /// Whether the missile belongs to the channel of the ability that launched it (5.0.14 `Flags
+    /// Channeled`; plan `2026-12-08-control-spells` D-2): ending the channel removes it in
+    /// flight. Allowed only in the tree of an ability with a `channel`.
+    #[serde(default)]
+    pub channelled: bool,
     /// Unit validator checked before the node runs.
     #[serde(default)]
     pub require: Option<TargetFilter>,
@@ -273,6 +324,10 @@ pub struct DamageDef {
 pub struct StatusRefDef {
     /// The status key.
     pub status: String,
+    /// The unit it acts on: the context's target (default) or its caster (plan
+    /// `2026-12-08-control-spells` D-2).
+    #[serde(default)]
+    pub unit: EffectUnit,
     /// Unit validator checked before the node runs.
     #[serde(default)]
     pub require: Option<TargetFilter>,
@@ -317,6 +372,11 @@ pub struct CancelOrdersDef {
     /// Whether a burrowed mode is left at once, with no channel (`InstantUnburrow`).
     #[serde(default)]
     pub force_unburrow: bool,
+    /// Whether the target's own spell channel ends too (`ChannelEnd::Stopped`), as 5.0.14's
+    /// `IssueOrder stop` does; `false` (the default) keeps it, as `CEffectCancelOrder` without
+    /// its `Uninterruptible` flag does (plan `2026-12-08-control-spells` D-2, V-2).
+    #[serde(default)]
+    pub stop_channel: bool,
     /// Unit validator checked before the node runs.
     #[serde(default)]
     pub require: Option<TargetFilter>,
@@ -472,9 +532,110 @@ pub struct StatusSpec {
     /// `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-4).
     #[serde(default)]
     pub suppress_attack: bool,
+    /// Whether the status belongs to the channel of the ability whose walk applied it (5.0.14
+    /// `BuffFlags Channeled` / `Channeling`; plan `2026-12-08-control-spells` D-1 rule 2):
+    /// ending that caster's channel removes it from every unit. Applied outside a channel, it
+    /// runs its duration as any status does.
+    #[serde(default)]
+    pub channelled: bool,
+    /// The plane the bearer is in for targeting, hits, splash, searches and sight while the
+    /// status lasts (5.0.14 `PlaneDelta`, e.g. Graviton Beam's lift to the air; plan
+    /// `2026-12-08-control-spells` D-5). `None` leaves the bearer's own plane. Its body, motion,
+    /// collision, pathing and transport keep the body's layer.
+    #[serde(default)]
+    pub plane: Option<TargetPlane>,
+    /// The bearer's owner cannot command it: every order naming it is dropped from the command
+    /// (5.0.14 `StateFlags Uncommandable`; plan `2026-12-08-control-spells` D-6).
+    #[serde(default)]
+    pub uncommandable: bool,
+    /// Energy per tick added to the bearer's archetype regeneration; the sum is clamped at
+    /// zero, so a negative delta equal to the rate stops regeneration (5.0.14
+    /// `VitalRegenArray`; plan `2026-12-08-control-spells` D-6). Read as the unit catalog
+    /// reads `energy_regen_per_tick`, so a delta of the same magnitude cancels a rate exactly.
+    #[serde(default, deserialize_with = "SimScalar::deserialize_as_f32_rate")]
+    pub energy_regen_delta_per_tick: SimScalar,
+    /// Factor applied to each weapon strike on the bearer from an attacker in the air plane, at
+    /// least zero; 1 (the default) leaves every strike untouched (5.0.14 `DamageResponse`
+    /// `ModifyFraction` with `Kind Spell` off and validator `TargetIsNotGround`, Microbial
+    /// Shroud; plan `2026-12-08-control-spells` D-8). Spell damage is never scaled.
+    #[serde(default = "one")]
+    pub air_weapon_damage_factor: SimScalar,
+    /// How the bearer is drawn raised (presentation only: no tick decision reads it, and it is
+    /// neither folded nor hashed; plan `2026-12-08-control-spells` D-6, D-11).
+    #[serde(default)]
+    pub lift: Option<LiftSpec>,
+    /// The bearer passes to the player of the context that applied the status while it lasts,
+    /// and returns to its owner when it goes (5.0.14 `Player Caster`, Neural Parasite; plan
+    /// `2026-12-08-control-spells` D-7). Validation requires such a status to be `channelled`.
+    #[serde(default)]
+    pub transfers_control: bool,
+    /// The bearer neither loads nor unloads as a transport (5.0.14 disables `CAbilTransport`
+    /// under Neural Parasite; plan `2026-12-08-control-spells` D-7).
+    #[serde(default)]
+    pub suppress_transport: bool,
+    /// The bearer starts no morph, warp-in or construction (plan `2026-12-08-control-spells`
+    /// D-7; 5.0.14 disables only `CAbilSpecialize`, so the rest is bug B-326).
+    #[serde(default)]
+    pub suppress_morph: bool,
+    /// The status is never applied: an archetype carries it always through
+    /// `ArchetypeCapabilities::innate_statuses` (5.0.14 `BehaviorArray` buffs such as the
+    /// Ultralisk's `Frenzy`; plan `2026-12-08-control-spells` D-9). Validation refuses a
+    /// modifier, pulse or presentation on it and any effect that applies it.
+    #[serde(default)]
+    pub innate_only: bool,
     /// Presentation flags the status raises.
     #[serde(default)]
     pub presentation: Vec<StatusKind>,
+}
+
+impl StatusSpec {
+    /// A status named `name` lasting `duration_ticks` that changes nothing: every other field
+    /// as `statuses.ron` reads it when omitted.
+    #[must_use]
+    pub fn neutral(name: String, duration_ticks: SimScalar) -> Self {
+        Self {
+            name,
+            duration_ticks,
+            period_ticks: None,
+            initial_effect: None,
+            periodic_effect: None,
+            move_speed_factor: one(),
+            ranged_weapon_range_delta: SimScalar::ZERO,
+            weapon_range_delta: SimScalar::ZERO,
+            range_floor: default_range_floor(),
+            stun: false,
+            reveal: false,
+            suppress_detection: false,
+            suppress_collision: false,
+            suppress_boarding: false,
+            suppress_blink: false,
+            suppress_attack: false,
+            channelled: false,
+            plane: None,
+            uncommandable: false,
+            energy_regen_delta_per_tick: SimScalar::ZERO,
+            air_weapon_damage_factor: one(),
+            lift: None,
+            transfers_control: false,
+            suppress_transport: false,
+            suppress_morph: false,
+            innate_only: false,
+            presentation: Vec::new(),
+        }
+    }
+}
+
+/// How a status draws its bearer raised off the ground (5.0.14 `CBehaviorBuff` `Height` and
+/// `HeightTime`; plan `2026-12-08-control-spells` D-6, D-11). Presentation only.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LiftSpec {
+    /// The height the bearer is drawn at once risen, world units, positive.
+    pub height: SimScalar,
+    /// Ticks the rise takes from the tick the status first appears, positive.
+    pub rise_ticks: SimScalar,
+    /// Ticks the fall takes after the status goes, positive.
+    pub fall_ticks: SimScalar,
 }
 
 /// Placement of an ability's origin near the caster (plan D-6; `StarCraft` II's placeholder
@@ -567,6 +728,24 @@ mod tests {
         .expect("invariant: the child is a set");
         assert_eq!(set.children.len(), 3);
         assert_eq!(set.children[1], EffectNodeDef::Use("other".to_owned()));
+    }
+
+    /// Plan `2026-12-08-control-spells` D-9: `StatusSpec::neutral` is exactly a status whose
+    /// omitted fields take their defaults, so a mark-only check compares against it.
+    #[test]
+    fn the_neutral_status_equals_omitted_fields() {
+        let parsed: StatusSpec =
+            ron::from_str(r#"(name: "s", duration_ticks: 2.0)"#).expect("invariant: valid");
+        assert_eq!(
+            parsed,
+            StatusSpec::neutral("s".to_owned(), SimScalar::from_i32(2))
+        );
+        let filter: TargetFilter =
+            ron::from_str(r#"(without_statuses: ["a", "b"])"#).expect("invariant: valid");
+        assert_eq!(
+            filter.without_statuses,
+            vec!["a".to_owned(), "b".to_owned()]
+        );
     }
 
     #[test]

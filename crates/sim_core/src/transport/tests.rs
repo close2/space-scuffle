@@ -254,6 +254,7 @@ fn normal_batched_tick_validates_at_tick_and_reap_not_per_command_or_caster() ->
         stops_without_deceleration: false,
         casts_while_moving: false,
         transient: false,
+        channel: None,
     }];
     for id in [ids[1], ids[2]] {
         world.entities.get_mut(&id).ok_or("caster")?.energy = SimScalar::from_num(100);

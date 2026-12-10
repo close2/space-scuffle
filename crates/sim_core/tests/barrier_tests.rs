@@ -199,6 +199,7 @@ fn barrier(limit: i32, duration: u16, cooldown: u16) -> Option<BarrierSpec> {
         absorb_limit: SimScalar::from_num(limit),
         duration_ticks: duration,
         cooldown_ticks: cooldown,
+        disabled_by_statuses: Vec::new(),
     })
 }
 
@@ -402,5 +403,11 @@ fn b41_the_shipped_immortal_analogue_carries_the_sourced_barrier() {
     let world = flat_world();
     let id = world.catalog.id_by_slug("void_goliath").expect("shipped");
     let arch = world.catalog.get(id).expect("registered");
-    assert_eq!(arch.capabilities.barrier, barrier(100, 54, 804));
+    let mut sourced = barrier(100, 54, 804);
+    // Disabled under Graviton Beam (`BarrierDamageResponse` `DisableValidatorArray
+    // NotGravitonBeamd`, `voidmulti` BehaviorData:580; plan `2026-12-08-control-spells` D-6).
+    if let Some(spec) = sourced.as_mut() {
+        spec.disabled_by_statuses.push("graviton_beam".into());
+    }
+    assert_eq!(arch.capabilities.barrier, sourced);
 }

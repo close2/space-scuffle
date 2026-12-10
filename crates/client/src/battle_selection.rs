@@ -18,9 +18,14 @@
 //!   and the next fog pass drops its housed members again.
 //! - A unit of anyone else that the fog hides stops being inspected, through
 //!   [`apply_battle_fog`](crate::battle_hud::fog::apply_battle_fog).
+//! - A selected unit that passes to another player's control (Neural Parasite, plan
+//!   `2026-12-08-control-spells` D-11) leaves the selection on the frame the presented snapshot
+//!   shows its new owner ([`BattleSelection::leave_unowned`]); its control groups keep it, as
+//!   they keep a housed unit, so it is there again once control returns. Orders already skip a
+//!   recipient the player does not own.
 
 use bevy::prelude::*;
-use sim_types::{EntityId, PlayerId};
+use sim_types::{BubbleRenderInstance, EntityId, PlayerId};
 
 use crate::battle_pipeline::commands::SessionGeneration;
 use crate::input_bindings::CONTROL_GROUP_COUNT;
@@ -183,6 +188,23 @@ impl BattleSelection {
         }
     }
 
+    /// Removes from the selection each unit whose presented bubble in `bubbles` (sorted by
+    /// entity, as the snapshot publishes them) is owned by another player than the one this
+    /// selection belongs to, and keeps it in every control group (plan
+    /// `2026-12-08-control-spells` D-11). A unit with no bubble is left to [`Self::forget`].
+    pub fn leave_unowned(&mut self, bubbles: &[BubbleRenderInstance]) {
+        let Some(owner) = self.owner else {
+            return;
+        };
+        self.selected.retain(|id| {
+            bubbles
+                .binary_search_by_key(id, |bubble| bubble.entity_id)
+                .ok()
+                .and_then(|index| bubbles.get(index))
+                .is_none_or(|bubble| bubble.owner == owner)
+        });
+    }
+
     /// Removes a unit that has left the battle from the selection and every control group.
     pub fn forget(&mut self, id: EntityId) {
         if self.inspected == Some(id) {
@@ -315,6 +337,83 @@ mod tests {
         selection.inspect(EntityId(5));
         selection.forget(EntityId(5));
         assert_eq!(selection.inspected(), None);
+    }
+
+    fn bubble(id: u32, owner: u8) -> BubbleRenderInstance {
+        use sim_types::enums::{AnimState, ShapeKind, SilhouetteClass, WeaponVisualKind};
+        BubbleRenderInstance {
+            entity_id: EntityId(id),
+            shape: ShapeKind::UnitSphere,
+            silhouette: SilhouetteClass::LightProngs,
+            unit_type: sim_types::UnitTypeId(1),
+            owner: PlayerId(owner),
+            world_pos: [0.0; 3],
+            ground_z: 0.0,
+            radius: 0.5,
+            velocity: [0.0; 2],
+            heading_angle_rad: 0.0,
+            aim_angle_rad: 0.0,
+            is_attacking: false,
+            weapon_visual: WeaponVisualKind::None,
+            attack_target_pos: None,
+            anim_state: AnimState::Idle,
+            attack_swing: None,
+            hp_ratio: 1.0,
+            construction_hp_ratio: None,
+            shield_ratio: 0.0,
+            shield_hit_flash: 0.0,
+            hull_hit_angle_rad: 0.0,
+            hull_hit_flash: 0.0,
+            build_or_queue_progress: None,
+            selected: false,
+            concealment: sim_types::Concealment::None,
+            stance: sim_types::StanceView::default(),
+            status: sim_types::StatusFlags::default(),
+            barrier_ratio: 0.0,
+            speed_boosted: false,
+            housed: false,
+            mode_zone: None,
+        }
+    }
+
+    #[test]
+    fn a_unit_taken_by_another_player_leaves_the_selection_and_stays_in_its_groups() {
+        let mut selection = BattleSelection::default();
+        selection.bind_owner(Some(PlayerId(0)));
+        selection.extend(ids(&[1, 2, 3]));
+        selection.assign_group(0);
+        let taken = [bubble(1, 0), bubble(2, 1), bubble(3, 0)];
+        let before: Vec<_> = selection.retained_buffers().collect();
+        selection.leave_unowned(&taken);
+        assert_eq!(
+            selection.ids(),
+            ids(&[1, 3]),
+            "the taken unit drops out at once"
+        );
+        assert_eq!(selection.group(0), ids(&[1, 2, 3]), "its group keeps it");
+        assert_eq!(selection.retained_buffers().collect::<Vec<_>>(), before);
+        let returned = [bubble(1, 0), bubble(2, 0), bubble(3, 0)];
+        selection.recall_group(0);
+        selection.leave_unowned(&returned);
+        assert_eq!(
+            selection.ids(),
+            ids(&[1, 2, 3]),
+            "back once control returns"
+        );
+        selection.leave_unowned(&[]);
+        assert_eq!(
+            selection.ids(),
+            ids(&[1, 2, 3]),
+            "a unit with no bubble is forget's"
+        );
+    }
+
+    #[test]
+    fn a_selection_bound_to_no_owner_drops_nothing() {
+        let mut selection = BattleSelection::default();
+        selection.extend(ids(&[4]));
+        selection.leave_unowned(&[bubble(4, 1)]);
+        assert_eq!(selection.ids(), ids(&[4]));
     }
 
     #[test]

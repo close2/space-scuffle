@@ -178,11 +178,14 @@ fn assert_factor(
     Ok(())
 }
 
-/// The mobile rows that set a creep speed multiplier.
+/// The authored mobile rows that set a creep speed multiplier (a derived faction's rows are
+/// their sources', `coven_catalog_tests.rs`).
 fn fast_on_creep(world: &SimWorld) -> Vec<&UnitArchetype> {
+    let factions = world.catalog.factions();
     world
         .catalog
         .archetypes()
+        .filter(|arch| !factions.is_derived(arch.faction))
         .filter(|arch| arch.creep_speed_multiplier != SimScalar::ONE)
         .collect()
 }

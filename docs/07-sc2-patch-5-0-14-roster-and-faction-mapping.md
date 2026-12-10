@@ -121,10 +121,11 @@ starts; else runs to its end
 
 ## 3. Faction Mapping Matrix & Roster Catalog
 
-Instead of using StarCraft II lore names, **Space Scuffle** implements three completely original factions whose biological, cybernetic, and extraterrestrial themes explain their gameplay mechanics:
+Instead of using StarCraft II lore names, **Space Scuffle** implements four completely original factions whose biological, cybernetic, and extraterrestrial themes explain their gameplay mechanics:
 1. **The Automaton Directorate ("Robots")** — Terran mechanical mapping.
 2. **The Cosmic Enclave ("Classic Greys / Aliens")** — Protoss mechanical mapping.
 3. **The Sylvan Swarm ("Armored Bio-Beasts & Insects")** — Zerg mechanical mapping.
+4. **The Nocturne Coven ("Gothic Undead")** — Zerg mechanical mapping, derived from the Sylvan Swarm (§3.4).
 
 ---
 
@@ -211,6 +212,74 @@ The Sylvan Swarm commands an army of ferocious chitinous forest beasts, horned s
 | 17 | **Amber Spore Balloon** (`amber_pollen_dome`) | Overlord | Buoyant bioluminescent gas sac floating gracefully through the air, providing squad supply logistics. | 200 HP / 0 / 0 | 0.0360 / Air / 15 | 100 / 0 / +8 / 446 | — | Aerial Supply Scout |
 | 18 | **Thorn Lasher Dome** (`thorn_lasher_dome`) | Spine Crawler | Living subterranean defense tentacle whipping out massive armored piercing spines against ground invaders. Can uproot and walk. | 300 HP / 0 / 2 | 0.0560 / Ground Dome 2x2 / 255 | 100 / 0 / 0 / 893 | 25 (+5 Armored) / 7.0 / 33 ticks | Uprootable Ground Turret |
 | 19 | **Spore Spire Dome** (`spore_spire_dome`) | Spore Crawler | Living anti-air organic spire shooting high-velocity bio-acid spores at enemy aircraft. True subterranean detection. | 400 HP / 0 / 1 | 0.0560 / Ground Dome 2x2 / 255 | 75 / 0 / 0 / 536 | — | 15 (+30 Bio) / 7.0 / 15 ticks (Detector) |
+
+### 3.4 Faction 4: The Nocturne Coven (Zerg Mapping, derived from the Sylvan Swarm)
+
+The Nocturne Coven raises risen ghouls, gothic vampires, stitched abominations and gargoyles of black stone. It is
+not authored row by row: `assets/catalog/faction_derivations.ron` derives each of its rows at load from its Sylvan
+Swarm twin (plan [`2026-12-09-nocturne-coven-faction`](plans/2026-12-09-nocturne-coven-faction.md) D-1 to D-4). A
+Coven row has its twin's vitals, speeds, costs, weapons, abilities, modes and 5.0.14 citations, so the Swarm table of
+§3.3 gives its values; only the slug, ID, names, lore, analogue wording, prompts and weapon display names are its own.
+Its classes are `coven_melee_attacks` (Bone Claws), `coven_missile_attacks` (Blood Spit) and `coven_flyer_attacks`
+(Night Talons) for weapons, and `coven_ground_armor` (Grave Hide) and `coven_flyer_armor` (Leathern Wings) for
+armour. `crates/sim_core/tests/coven_catalog_tests.rs` proves every row equal to its twin but for identity, and
+`coven_mirror_tests.rs` proves a Coven match tick for tick equal to the Swarm's.
+
+| ID | Space Scuffle Unit | Swarm twin | SC2 5.0.14 Analogue |
+| ---: | :--- | :--- | :--- |
+| 57 | **Ghoul Thrall** (`ghoul_thrall`) | `nectar_worker` | Drone |
+| 58 | **Feral Ghoul** (`crypt_stalker`) | `razor_mantis` | Zergling |
+| 59 | **Blighted Bloater** (`blighted_bloater`) | `volatile_tick` | Baneling |
+| 60 | **Plague Mortar** (`necro_mortar`) | `mortar_stag` | Ravager |
+| 61 | **Bone Juggernaut** (`bone_juggernaut`) | `rhino_beetle` | Roach |
+| 62 | **Gargoyle Fiend** (`blood_spitter`) | `thorn_viper` | Hydralisk |
+| 63 | **Grave Wyrm** (`grave_burrower`) | `burrow_scorpion` | Lurker |
+| 64 | **Vampire Bat-Fiend** (`vampire_bat_fiend`) | `sonic_bat` | Mutalisk |
+| 65 | **Dread Gargoyle** (`dread_gargoyle`) | `sky_leviathan` | Corruptor |
+| 66 | **Dread Nosferatu** (`dread_nosferatu`) | `spore_matriarch` | Brood Lord |
+| 67 | **Abomination Behemoth** (`abomination_behemoth`) | `stag_behemoth` | Ultralisk |
+| 68 | **Vampire Matriarch** (`vampire_matriarch`) | `hive_matron` | Queen |
+| 69 | **Necromancer Acolyte** (`necro_acolyte`) | `mycelium_shaman` | Infestor |
+| 70 | **Chain Wraith** (`spectral_lasher`) | `tongue_chameleon` | Viper |
+| 71 | **Soul Lantern** (`soul_lantern`) | `amber_pollen_dome` | Overlord |
+| 72 | **Blood Batling** (`blood_batling`) | `brood_mite` | Broodling |
+| 73 | **Soul Ferry** (`soul_ferry`) | `amber_ferry_dome` | Overlord Transport |
+| 74 | **Crypt Grub** (`crypt_grub`) | `grove_larva` | Larva |
+| 75 | **Burial Shroud** (`burial_shroud`) | `grove_larva_egg` | Egg |
+| 76 | **Bloater Shroud** (`blighted_bloater_shroud`) | `baneling_cocoon` | Baneling Cocoon |
+| 77 | **Plague Mortar Shroud** (`necro_mortar_shroud`) | `ravager_cocoon` | Ravager Cocoon |
+| 78 | **Grave Wyrm Shroud** (`grave_burrower_shroud`) | `lurker_egg` | Lurker Egg |
+| 79 | **Nosferatu Shroud** (`dread_nosferatu_shroud`) | `brood_lord_cocoon` | Brood Lord Cocoon |
+| 80 | **Soul Ferry Shroud** (`soul_ferry_shroud`) | `amber_ferry_cocoon` | Transport Overlord Cocoon |
+
+| ID | Space Scuffle Dome | Swarm twin | SC2 5.0.14 Analogue |
+| ---: | :--- | :--- | :--- |
+| 148 | **Crypt Citadel** (`crypt_citadel`) | `ancient_tree_dome` | Hatchery |
+| 149 | **Vampire Keep** (`vampire_keep`) | `canopy_grove_dome` | Lair |
+| 150 | **Cathedral of Night** (`cathedral_of_night`) | `primal_world_tree_dome` | Hive |
+| 151 | **Blood Well** (`blood_well`) | `spore_vent_dome` | Extractor |
+| 152 | **Graveyard Pit** (`graveyard_pit`) | `spawning_hollow_dome` | Spawning Pool |
+| 153 | **Alchemical Ossuary** (`alchemical_ossuary`) | `metamorphic_chamber_dome` | Evolution Chamber |
+| 154 | **Bone Spine Turret** (`bone_turret`) | `thorn_lasher_dome` | Spine Crawler |
+| 155 | **Gargoyle Perch** (`gargoyle_perch`) | `spore_spire_dome` | Spore Crawler |
+| 156 | **Flesh Forge** (`flesh_forge`) | `carapace_mound_dome` | Roach Warren |
+| 157 | **Plague Vat** (`plague_vat`) | `caustic_nursery_dome` | Baneling Nest |
+| 158 | **Gargoyle Rookery** (`gargoyle_rookery`) | `spine_den_dome` | Hydralisk Den |
+| 159 | **Catacomb Shaft** (`catacomb_shaft`) | `burrow_spire_dome` | Lurker Den |
+| 160 | **Belfry Spire** (`belfry_spire`) | `chitin_spire_dome` | Spire |
+| 161 | **Blood Belfry** (`blood_belfry`) | `apex_spire_dome` | Greater Spire |
+| 162 | **Necromancy Sanctum** (`necromancy_sanctum`) | `infestation_nursery_dome` | Infestation Pit |
+| 163 | **Shadow Tunnel** (`shadow_tunnel`) | `subterranean_network_dome` | Nydus Network |
+| 164 | **Abomination Vault** (`abomination_vault`) | `behemoth_den_dome` | Ultralisk Cavern |
+| 165 | **Grave Cairn** (`grave_cairn`) | `moss_seedpod_dome` | Creep Tumor |
+
+Upgrades 83 to 111 are the Swarm's 29 under themed names: Bone Claws, Blood Spit, Grave Hide, Night Talons and
+Leathern Wings Levels 1 to 3 for the five classes, and Bloodrush (Metabolic Boost), Frenzied Hunger (Adrenal
+Glands), Rolling Rot (Centrifugal Hooks), Marrow Stride (Glial Reconstitution), Grave Crawl (Tunneling Claws), Sinew
+Binding (Muscular Augments), Long Spit (Grooved Spines), Gargoyle Lunge (Nanomuscular Swell), Swift Exhumation
+(Adaptive Talons), Deep Ossuary (Seismic Spines), Lantern Draft (Pneumatized Carapace), Bone Plating (Chitinous
+Plating), Unholy Vigor (Anabolic Synthesis) and Puppet Hex (Neural Parasite). Ability names are keys the command
+card and research unlocks match on, so they stay the Swarm's (plan Amendment 2).
 
 ---
 

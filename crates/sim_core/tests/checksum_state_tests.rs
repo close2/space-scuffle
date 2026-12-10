@@ -100,6 +100,7 @@ fn projectile() -> ActiveProjectile {
         heading: SimAngle::ZERO,
         throw_draw: None,
         chain: Vec::new(),
+        attacker_plane: MoverType::Ground,
     }
 }
 
@@ -546,6 +547,8 @@ fn every_projectile_field_and_live_effect_state_changes_the_world_checksum() {
             // and an id alone.
             chain => vec![EntityId(2)],
             chain => vec![EntityId(2), EntityId(3)],
+            // P-7 (plan `2026-12-08-control-spells` D-8): the attacker's plane at the release.
+            attacker_plane => MoverType::Air, attacker_plane => MoverType::CliffWalker,
         },
         |projectile| {
             world.projectiles = vec![projectile.clone()];

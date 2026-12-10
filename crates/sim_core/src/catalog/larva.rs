@@ -215,6 +215,26 @@ impl UnitCatalog {
     }
 }
 
+impl super::derivation::References for LarvaSpecDef {
+    fn walk<V: super::derivation::ReferenceVisitor>(
+        &mut self,
+        visitor: &mut V,
+    ) -> super::derivation::VisitResult {
+        let Self {
+            larva,
+            natural_cap: _,
+            period_ticks: _,
+            limit: _,
+            release_ticks: _,
+            spawn_centre: _,
+            spawn_offsets: _,
+            spawn_range: _,
+            spawn_slop: _,
+        } = self;
+        visitor.archetype("larva.larva", larva)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::LarvaSpecDef;
