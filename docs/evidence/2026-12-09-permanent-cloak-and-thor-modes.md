@@ -245,6 +245,13 @@ the first volley's period; High Impact kills a Massive flyer of 300 sooner than 
   `DEFAULT_SANDBOX_CHECKSUM` are restated at 86, bytes only. Green: those targets and `sim_fixtures` in native
   release, the goldens in native debug and on `wasm32-wasip1` (wasmtime) in debug and release
   (`~/scratch/cloak-thor-build/verify86.log`).
+- **The Nocturne Coven's golden** (after merging `main` `aeb0a41a` at `0ebe9e33`): `main` added
+  `golden_replay_coven.ron` at schema 85; it is the only golden or pin `main` added. No Sylvan Swarm row sets
+  `permanently_cloaked`, a mode's `detection_radius_override` or `uneven_strike_intervals_ticks`, so the derived
+  Coven rows take the defaults (the derivation's exhaustive walks now name these fields; none holds a cross-row
+  reference). The latency probe on `0ebe9e33` (`probe.py`, schema 85, the gaps under `unhashed`) reproduces the
+  Coven's schema-85 list (`probe86/probe-coven.log`), so S-2 holds; the list is restated at 86, bytes only. Green:
+  the same targets as above, native release and debug and `wasm32-wasip1` (`verify86-coven.log`).
 - `RUN.sh` (matrix, harness, battle 14 on 64 more seeds, callgrind rows): run on the WP5 head `e2a6aaf1`; results in
   §2.3 "Measured" (no stop rule fires) and battle 43 in §6.2.
 
