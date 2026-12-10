@@ -360,6 +360,7 @@ channel), `sync_steady_state_tests` (the lift record's buffer is in the census).
 clippy --workspace --all-targets -- -D warnings`; `workspace_checks` (104 tests); `gate/suite_catalog_tests` (11);
 `sim_types` (all targets); client lib (760); client `effect_catalog_tests`, `effect_runtime_tests`,
 `weapon_look_tests`, `runtime_assets_tests`, `runtime_media_tests`, `battle_presentation_tests`,
-`pipeline_presentation_tests`, `smog_golden_tests`, `sync_steady_state_tests` (`wp5-client-targets.log`). Quick also
+`pipeline_presentation_tests`, `smog_golden_tests`, `sync_steady_state_tests` (`wp5-client-targets.log`); and the edited
+`area_link_gpu_tests` on the RX 580 (3 passed, `wp5-area-link-gpu.log`). Quick also
 selects every `sim_core` fast target (the writer is in `sim_core`); those not listed above were not re-run, nor the
 valgrind `sync_allocation_count_tests`: the package gate runs them.
