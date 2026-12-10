@@ -266,7 +266,9 @@ fn a_weapon_hit_effect_must_name_a_shipped_effect_and_an_armed_target() {
         UpgradeCatalog::from_ron_str(&factions, &sim_fixtures::UPGRADES_RON.replace(from, to))
             .expect("parses")
     };
-    let units: UnitCatalog = sim_fixtures::shipped_catalogs().units;
+    // The authored rows: the edited upgrades below come from `upgrades.ron` alone, without the
+    // upgrades a derived faction's rows research.
+    let units: UnitCatalog = sim_fixtures::authored_catalogs().units;
     let unknown = edited(
         "effect: \"concussive_shells_slow\"",
         "effect: \"no_such_effect\"",

@@ -15,7 +15,8 @@
 //! # Invariants
 //! Every archetype is a scratch archetype written in this file, never a shipped identity (C5),
 //! except where the shipped catalog is read whole and its structures found by property (plan
-//! `2026-11-23-structure-attributes` P-5). Damage is in damage points per strike against an
+//! `2026-11-23-structure-attributes` P-5), as authored (`sim_fixtures::authored_catalogs`: one
+//! archetype per authored row, derived rows being their sources'). Damage is in damage points per strike against an
 //! unshielded target; the scratch targets are unarmoured.
 
 use sim_core::catalog::{UnitArchetype, UnitCatalog};
@@ -272,7 +273,7 @@ fn authored_structure_attributes(
 /// and a Psionic bonus hit the Protoss ones, whatever their rows said.
 #[test]
 fn a_bonus_reaches_exactly_the_structures_that_author_its_attribute() -> TestResult {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let authored = authored_structure_attributes()?;
     let plain = shipped_probe(AttributeBonuses::NONE)?;
     let structures: Vec<_> = catalogs
@@ -308,7 +309,7 @@ fn a_bonus_reaches_exactly_the_structures_that_author_its_attribute() -> TestRes
 /// B-88 (P-5): a bonus against `Structure` reaches every shipped structure and no shipped unit.
 #[test]
 fn a_structure_bonus_reaches_every_structure_and_no_unit() -> TestResult {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let plain = shipped_probe(AttributeBonuses::NONE)?;
     let bonused = shipped_probe(
         AttributeBonuses::NONE.with(Attribute::Structure, SimScalar::from_i32(SHIPPED_BONUS)),
@@ -329,7 +330,7 @@ fn a_structure_bonus_reaches_every_structure_and_no_unit() -> TestResult {
 /// structure and no shipped unit.
 #[test]
 fn the_structure_strike_reaches_every_structure_and_no_unit() -> TestResult {
-    let catalogs = sim_fixtures::shipped_catalogs();
+    let catalogs = sim_fixtures::authored_catalogs();
     let striking = catalogs
         .units
         .archetypes()

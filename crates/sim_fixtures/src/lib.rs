@@ -33,13 +33,11 @@ pub mod trace;
 
 pub use sandbox::{default_battle_sandbox, default_battle_sandbox_on, SandboxError};
 
-use sim_core::catalog::{
-    CreepRules, FactionCatalog, MovementRules, PlacementRules, RuntimeCatalogs, SpellCatalog,
-};
+use sim_core::catalog::{CatalogTexts, FactionCatalog, RuntimeCatalogs, SpellCatalog};
 use sim_core::scenario::{
     build_world_with_catalogs, PlayerSetup, ScenarioError, StartLoadoutCatalog,
 };
-use sim_core::{SimCoreError, SimWorld, UnitCatalog, UpgradeCatalog};
+use sim_core::{SimCoreError, SimWorld, UnitCatalog};
 use sim_map::{MapDocument, SimMap};
 
 /// The shipped `assets/catalog/factions.ron`.
@@ -50,6 +48,9 @@ pub const UNITS_RON: &str = include_str!("../../../assets/catalog/units.ron");
 pub const STRUCTURES_RON: &str = include_str!("../../../assets/catalog/structures.ron");
 /// The shipped `assets/catalog/upgrades.ron`.
 pub const UPGRADES_RON: &str = include_str!("../../../assets/catalog/upgrades.ron");
+/// The shipped `assets/catalog/faction_derivations.ron`.
+pub const FACTION_DERIVATIONS_RON: &str =
+    include_str!("../../../assets/catalog/faction_derivations.ron");
 /// The shipped `assets/catalog/movement_rules.ron`.
 pub const MOVEMENT_RULES_RON: &str = include_str!("../../../assets/catalog/movement_rules.ron");
 /// The shipped `assets/catalog/placement_rules.ron`.
@@ -80,38 +81,49 @@ pub fn shipped_factions() -> FactionCatalog {
 /// Panics if the shipped catalog files do not parse or reference each other inconsistently.
 #[must_use]
 pub fn shipped_catalogs() -> RuntimeCatalogs {
-    let factions = shipped_factions();
-    let mut units = UnitCatalog::from_ron_str_bundle(&factions, UNITS_RON, STRUCTURES_RON)
-        .expect("invariant: the shipped units.ron and structures.ron are valid");
-    let upgrades = UpgradeCatalog::from_ron_str(&factions, UPGRADES_RON)
-        .expect("invariant: the shipped upgrades.ron is valid");
-    units
-        .validate_upgrade_references(&upgrades)
-        .expect("invariant: the shipped unit catalog names only shipped upgrades");
-    units.set_movement_rules(
-        MovementRules::from_ron_str(MOVEMENT_RULES_RON)
-            .expect("invariant: the shipped movement_rules.ron is valid"),
-    );
-    units.set_placement_rules(
-        PlacementRules::from_ron_str(PLACEMENT_RULES_RON)
-            .expect("invariant: the shipped placement_rules.ron is valid"),
-    );
-    units
-        .set_creep_rules(
-            CreepRules::from_ron_str(CREEP_RULES_RON)
-                .expect("invariant: the shipped creep_rules.ron is valid"),
-        )
-        .expect("invariant: the shipped archetypes name only shipped creep sources");
-    units
-        .set_spell_catalog(
-            SpellCatalog::from_ron_strs(STATUSES_RON, ABILITY_EFFECTS_RON)
-                .expect("invariant: the shipped statuses.ron and ability_effects.ron are valid"),
-        )
-        .expect("invariant: the shipped abilities name only shipped effects and statuses");
-    units
-        .validate_weapon_hit_effects(&upgrades)
-        .expect("invariant: the shipped upgrades name only shipped weapon hit effects");
-    RuntimeCatalogs { units, upgrades }
+    RuntimeCatalogs::from_texts(&CatalogTexts {
+        factions: FACTIONS_RON,
+        units: UNITS_RON,
+        structures: STRUCTURES_RON,
+        upgrades: UPGRADES_RON,
+        faction_derivations: FACTION_DERIVATIONS_RON,
+        movement_rules: MOVEMENT_RULES_RON,
+        placement_rules: PLACEMENT_RULES_RON,
+        creep_rules: CREEP_RULES_RON,
+        statuses: STATUSES_RON,
+        ability_effects: ABILITY_EFFECTS_RON,
+    })
+    .expect("invariant: the shipped catalog files are valid")
+}
+
+/// A `faction_derivations.ron` that derives nothing.
+const NO_DERIVATIONS_RON: &str = "(format_version: 1, derivations: [])";
+
+/// The shipped catalogs as authored: [`shipped_catalogs`] without the rows
+/// `faction_derivations.ron` derives (plan `2026-12-09-nocturne-coven-faction`).
+///
+/// For tests that check the authored rows against their `StarCraft` II reference, one row per
+/// analogue: a derived row is its source row under another identity, which
+/// `coven_catalog_tests.rs` proves, so checking it again would only find every analogue twice.
+/// The derived factions themselves stay in the faction catalog, without rows.
+///
+/// # Panics
+/// Panics if the shipped catalog files do not parse or reference each other inconsistently.
+#[must_use]
+pub fn authored_catalogs() -> RuntimeCatalogs {
+    RuntimeCatalogs::from_texts(&CatalogTexts {
+        factions: FACTIONS_RON,
+        units: UNITS_RON,
+        structures: STRUCTURES_RON,
+        upgrades: UPGRADES_RON,
+        faction_derivations: NO_DERIVATIONS_RON,
+        movement_rules: MOVEMENT_RULES_RON,
+        placement_rules: PLACEMENT_RULES_RON,
+        creep_rules: CREEP_RULES_RON,
+        statuses: STATUSES_RON,
+        ability_effects: ABILITY_EFFECTS_RON,
+    })
+    .expect("invariant: the shipped catalog files are valid without derivations")
 }
 
 /// The shipped spell tables with the scratch statuses and effects of `statuses_ron` and
