@@ -12,8 +12,10 @@
 // fixtures are byte-identical to main's (stop rule S-1). Re-recorded at checksum schema 84 after
 // merging main 351f8af7 (Horizon rule D-H11′): with the rule off and the flag unhashed at schema
 // 83 the merged tree reproduces the schema-83 list; with it on the replay moves from tick 151–200.
+// Re-recorded at schema 85 after merging main f8337a8c (control spells): bytes only, as with the
+// spell state unhashed at schema 84 the merged tree reproduces the schema-84 list.
 (
-    checksum_schema: 84,
+    checksum_schema: 85,
     seed: 0xC0E7_2026_1209,
     total_ticks: 600,
     checkpoint_interval: 50,
@@ -43,17 +45,17 @@
         (tick: 540, squads: ["swarm_pack", "swarm_line"], order: Stop),
     ],
     checksums: [
-        0xbdcfcfb441c7193d,
-        0x5ea5ef23b72e8846,
-        0x8b7853713e04a7d0,
-        0xb898c6cfbc817aff,
-        0xa7ac4a57e06dc50a,
-        0x7f2248e3e39155a1,
-        0x029f63dada1c84be,
-        0xa84d2de5fef0b2d4,
-        0x77968ac9e29456cb,
-        0x6975381fe176ad68,
-        0xf2a58167eaa934b8,
-        0x6a21790aaa5b7354,
+        0x258bef77027874d1,
+        0x0c5baf0824bfe4bf,
+        0xeb1001b0b12fef83,
+        0x5add0b55f72b03e6,
+        0xd97696e84a2f38db,
+        0x171e1442290c139d,
+        0x05106069ac4c5feb,
+        0xea210eabb35964b5,
+        0x3f7ecec0bcd819a3,
+        0xa564429d0f3d5247,
+        0x14f0d16e0c8a7ba3,
+        0x600b64685e8a5641,
     ],
 )

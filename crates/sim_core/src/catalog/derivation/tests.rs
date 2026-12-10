@@ -541,6 +541,46 @@ fn a_derived_unit_is_its_source_under_a_new_identity() -> TestResult {
     Ok(())
 }
 
+/// The control-spell fields of plan `2026-12-08-control-spells` hold no reference: a channelled
+/// ability's channel (a range slop and flags) and a unit's innate statuses (`statuses.ron` keys
+/// shared by every faction) reach the twin unchanged, and the walk records neither.
+#[test]
+fn channels_and_innate_statuses_are_inherited_unchanged() -> TestResult {
+    let (units, _) = shipped()?;
+    let channelled = units
+        .iter()
+        .flat_map(|row| &row.abilities)
+        .find(|ability| ability.channel.is_some())
+        .ok_or("a shipped channelled ability")?
+        .clone();
+    let innate = units
+        .iter()
+        .find_map(|row| row.capabilities.innate_statuses.first())
+        .ok_or("a shipped innate status")?
+        .clone();
+    let mut fixture = Fixture::new()?;
+    let source = fixture
+        .units
+        .iter_mut()
+        .find(|row| row.slug == "src_unit_a")
+        .ok_or("no unit src_unit_a")?;
+    let census_before = census(source)?;
+    source.abilities.push(channelled.clone());
+    source.capabilities.innate_statuses = vec![innate.clone()];
+    assert_eq!(census(source)?, census_before);
+    fixture.derive(DERIVATION)?;
+    let derived = fixture.unit("dst_unit_a")?;
+    let ability = derived
+        .abilities
+        .iter()
+        .find(|ability| ability.name == channelled.name)
+        .ok_or("the twin's channelled ability")?;
+    assert_eq!(ability.channel, channelled.channel);
+    assert_eq!(ability.effect, channelled.effect);
+    assert_eq!(derived.capabilities.innate_statuses, vec![innate]);
+    Ok(())
+}
+
 /// U-D2: every nested reference kind is remapped, the resolved IDs of a siege weapon included,
 /// and every third-faction reference is kept.
 #[test]

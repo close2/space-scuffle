@@ -1537,6 +1537,8 @@ impl References for CapabilitiesDef {
             larva_body: _,
             morph_orders_only: _,
             autocasts,
+            // Innate statuses are `statuses.ron` keys, shared by every faction and inherited.
+            innate_statuses: _,
         } = self;
         transport.walk(visitor)?;
         abilities.walk(visitor)?;
@@ -1721,6 +1723,8 @@ impl References for AbilitySpec {
             stops_without_deceleration: _,
             casts_while_moving: _,
             transient: _,
+            // A channel holds only a range slop and flags: numbers, never a reference.
+            channel: _,
         } = self;
         let AbilityUsage {
             automatic: _,

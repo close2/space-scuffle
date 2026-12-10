@@ -1068,3 +1068,15 @@ Each change against the text above:
     (`sim_fixtures::harness::mirror::eligible`) leaves derived rows out: each is its twin, so drawing them would
     only re-draw the 24 recorded armies. The client's area and tether GPU test takes each look once, since a
     derived row repeats its twin's looks. The lab's faction badge test pins the Coven's badge to its accent.
+
+## Amendment 3 (implementation, 2026-12-10): merge of `main` f8337a8c (control spells, checksum schema 85)
+
+1. **Derivation.** Control spells add `AbilitySpec::channel` (a range slop and flags) and
+   `innate_statuses` (status keys), neither a reference: the exhaustive walk names both as inherited, and the
+   unit test `channels_and_innate_statuses_are_inherited_unchanged` pins it. The only new reference,
+   `UnlockAbility { target_slug }` of the Neural Parasite research, was already remapped. T-C1's twin map now
+   keeps a quoted effect-tree or status key unremapped (the `neural_parasite` tree and status spell the source
+   upgrade's slug). Item 10's note that Neural Parasite is not shipped is superseded; a cross-faction Neural
+   Parasite test stays out of scope here.
+2. **Golden.** `golden_replay_coven.ron` is re-recorded at schema 85, bytes only: with the spell state unhashed
+   at schema 84 the merged tree reproduces the schema-84 list (evidence §3).
