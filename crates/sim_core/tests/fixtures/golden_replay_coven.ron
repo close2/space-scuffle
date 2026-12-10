@@ -1,0 +1,57 @@
+// Golden lockstep replay of the derived faction: the Nocturne Coven against its source, the
+// Sylvan Swarm, on the shipped default arena (plan docs/plans/2026-12-09-nocturne-coven-faction.md
+// T-M4), with the world checksum recorded every `checkpoint_interval` ticks.
+//
+// Every target (Linux, Windows, macOS ARM64, wasm32-wasip1) replays this script and must
+// reproduce `checksums` exactly; see tests/golden_replay_tests.rs. Both halls spread creep, so
+// the creep field of two creep factions is hashed; each side completes its first weapon research
+// before tick 1, so both factions' weapon classes are hashed. A simulation change that alters
+// behaviour updates this list in the commit that explains why.
+//
+// Recorded for plan 2026-12-09-nocturne-coven-faction WP3 on the tree whose three earlier
+// fixtures are byte-identical to main's (stop rule S-1).
+(
+    checksum_schema: 83,
+    seed: 0xC0E7_2026_1209,
+    total_ticks: 600,
+    checkpoint_interval: 50,
+    squads: [
+        (name: "coven_pack", player: 0, slug: "crypt_stalker", count: 16, origin: (18, 10), columns: 8),
+        (name: "coven_line", player: 0, slug: "bone_juggernaut", count: 4, origin: (24, 6), columns: 4),
+        (name: "coven_spit", player: 0, slug: "blood_spitter", count: 4, origin: (20, 6), columns: 4),
+        (name: "swarm_pack", player: 1, slug: "razor_mantis", count: 12, origin: (40, 48), columns: 6),
+        (name: "swarm_line", player: 1, slug: "rhino_beetle", count: 6, origin: (36, 44), columns: 3),
+        (name: "swarm_spit", player: 1, slug: "thorn_viper", count: 3, origin: (44, 44), columns: 3),
+    ],
+    research: [
+        (player: 0, upgrade: "coven_melee_attacks_1"),
+        (player: 1, upgrade: "missile_attacks_1"),
+    ],
+    structures: [
+        (player: 0, slug: "crypt_citadel", cell: (6, 6)),
+        (player: 1, slug: "ancient_tree_dome", cell: (52, 52)),
+    ],
+    orders: [
+        (tick: 5, squads: ["coven_pack", "coven_line", "coven_spit"], order: AttackMove(32, 46)),
+        (tick: 40, squads: ["swarm_pack", "swarm_line"], order: AttackMove(32, 20)),
+        (tick: 120, squads: ["swarm_spit"], order: AttackMove(32, 28)),
+        (tick: 300, squads: ["coven_line"], order: Move(20, 12)),
+        (tick: 380, squads: ["coven_line"], order: AttackMove(32, 46)),
+        (tick: 450, squads: ["swarm_spit"], order: HoldPosition),
+        (tick: 540, squads: ["swarm_pack", "swarm_line"], order: Stop),
+    ],
+    checksums: [
+        0xcb0056a8d96aaec1,
+        0x14e1cde465e3d077,
+        0xe8f37120c9dfd254,
+        0xbc4364f27069927d,
+        0xa2dee8c568e3cf6f,
+        0xb8c1b33c5876420c,
+        0x5812ad134109dc13,
+        0x69f1f5f1fe1f1e91,
+        0x1a7c7863ed28067c,
+        0x87fc5154d1b2ae59,
+        0x43cad8cad2a502ec,
+        0x8d1bb4e447e0547f,
+    ],
+)
