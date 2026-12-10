@@ -18,3 +18,9 @@ passenger's own tracer or missile starts on the dome's rim and flies to its targ
 
 ## Answer
 
+(a) No new media — agreed. Keep passengers' shot effects starting at the dome rim until the owner's media pipeline (Q0174 (b)) provides dedicated media.
+
+
+## Resolution (orchestrator, 2026-12-09)
+
+Acted on: no paid media for the Bunker; plan `2026-12-09-bunker-garrison` §10 and Amendment 1 A1.4 stand.
