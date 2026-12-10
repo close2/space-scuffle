@@ -105,6 +105,10 @@ pub enum GameCommandError {
     /// The entity is not an unfinished foundation of this player.
     #[error("{0:?} is not one of your foundations")]
     NotAFoundation(EntityId),
+    /// The foundation raises itself, so no builder can work it (plan
+    /// `2026-12-10-faction-construction` D-5: a released or consumed builder's, or an ability's).
+    #[error("{0:?} raises itself")]
+    RaisesItself(EntityId),
     /// Nothing selected can gather.
     #[error("no selected unit can harvest")]
     NoCapableHarvester,

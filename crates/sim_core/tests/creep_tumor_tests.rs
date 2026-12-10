@@ -519,3 +519,36 @@ fn a_dead_tumors_creep_recedes() -> TestResult {
     assert!(!field.has_creep(NORTH), "receded");
     Ok(())
 }
+
+/// Plan `2026-12-10-faction-construction` P-10 (D-9): a tumor's foundation, which raises itself,
+/// reports its completion on itself for its owner, once, on the tick it completes; nothing else
+/// about it changes (the cases above run unedited).
+#[test]
+fn a_tumor_reports_its_own_completion() -> TestResult {
+    let mut field = Field::new()?;
+    let (tumor, _) = field.lay_first()?;
+    let reported = |field: &Field| {
+        field
+            .world
+            .task_events()
+            .iter()
+            .filter(|event| {
+                event.entity == tumor
+                    && event.owner == ME
+                    && event.kind
+                        == sim_core::economy::TaskEventKind::StructureCompleted {
+                            foundation: tumor,
+                        }
+            })
+            .count()
+    };
+    field.steps(267);
+    assert!(!field.world.entities[&tumor].is_completed);
+    assert_eq!(reported(&field), 0);
+    field.steps(1);
+    assert!(field.world.entities[&tumor].is_completed);
+    assert_eq!(reported(&field), 1, "reported on the tick it completes");
+    field.steps(1);
+    assert_eq!(reported(&field), 0, "reported once");
+    Ok(())
+}

@@ -471,6 +471,10 @@ mod tests {
             paid_minerals: 0,
             paid_gas: 0,
             last_worked_tick: None,
+            raising: sim_core::production::construction::Raising::Builders,
+            consumed_builder: None,
+            shields_per_tick: SimScalar::ZERO,
+            final_shields_residue: SimScalar::ZERO,
         });
         Ok(())
     }

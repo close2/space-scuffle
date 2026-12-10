@@ -934,7 +934,10 @@ impl SimWorld {
         structure: UnitTypeId,
         site: Footprint,
     ) -> Result<(), MovementInvariant> {
-        self.place_foundation(structure, owner, site)
+        // An ability's foundation raises itself (plan `2026-12-02-creep` D-10; plan
+        // `2026-12-10-faction-construction` D-2).
+        let raising = crate::production::construction::Raising::Itself;
+        self.place_foundation(structure, owner, site, raising)
             .map(|_| ())
             .map_err(|rejection| match rejection {
                 crate::production::construction::BuildRejection::Invariant(source) => {

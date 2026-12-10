@@ -393,6 +393,7 @@ pub fn write_game_reason(output: &mut String, error: &GameCommandError) {
         }
         GameCommandError::NoCapableBuilder => "no selected unit can build this",
         GameCommandError::NotAFoundation(_) => "that is not one of your foundations",
+        GameCommandError::RaisesItself(_) => "that structure builds itself",
         GameCommandError::NoCapableHarvester => "no selected unit can harvest",
         GameCommandError::UnknownResourceNode(_) => "that resource node is unavailable",
         GameCommandError::ResourceExhausted(_) => "that resource node is exhausted",
