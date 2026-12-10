@@ -22,6 +22,9 @@ pub enum SimCoreError {
     /// breaks a rule of plan `2026-11-10-spellcaster-mechanics` D-15 or D-17.
     #[error(transparent)]
     SpellCatalog(#[from] crate::catalog::CatalogError),
+    /// A fault of `faction_derivations.ron` (plan `2026-12-09-nocturne-coven-faction` D-3).
+    #[error(transparent)]
+    FactionDerivation(Box<crate::catalog::FactionDerivationError>),
     /// A researched effect could not be accumulated without losing numeric information.
     #[error(transparent)]
     UpgradeApplication(#[from] sim_types::UpgradeApplicationError),

@@ -40,6 +40,11 @@ pub struct FactionDef {
     pub accent_srgb: (u8, u8, u8),
     /// One-sentence background shown with the faction.
     pub lore: String,
+    /// The faction whose rows this faction's rows are derived from by
+    /// `faction_derivations.ron` (plan `2026-12-09-nocturne-coven-faction` D-1), set by the
+    /// catalog loader; `None` for a faction with authored rows and for a catalog of
+    /// `factions.ron` alone.
+    pub derived_from: Option<FactionId>,
 }
 
 /// One weapon class: the group of weapons a `WeaponDamageLevel` upgrade raises together.
@@ -157,6 +162,7 @@ impl FactionCatalog {
                 display_name: faction.display_name,
                 accent_srgb: faction.accent_srgb,
                 lore: faction.lore,
+                derived_from: None,
             };
             insert_unique(
                 "faction",
@@ -236,6 +242,24 @@ impl FactionCatalog {
         self.armor_class_slugs
             .get(slug)
             .and_then(|id| self.armor_classes.get(id))
+    }
+
+    /// Whether `faction`'s rows are derived from another faction's (see
+    /// [`FactionDef::derived_from`]); `false` for an unknown faction.
+    #[must_use]
+    pub fn is_derived(&self, faction: FactionId) -> bool {
+        self.factions
+            .get(&faction)
+            .is_some_and(|def| def.derived_from.is_some())
+    }
+
+    /// Records that `faction`'s rows are derived from `from`'s; the derivation loader calls
+    /// this once per derivation it applied. An unknown `faction` is left alone: the loader has
+    /// already refused a derivation naming one.
+    pub(crate) fn mark_derived(&mut self, faction: FactionId, from: FactionId) {
+        if let Some(def) = self.factions.get_mut(&faction) {
+            def.derived_from = Some(from);
+        }
     }
 
     /// Every faction in ascending [`FactionId`] order.
