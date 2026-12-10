@@ -35,3 +35,7 @@ applies to the Thor.
 
 (a) Keep the interim presentation (no spend) — agreed. Wait for the owner's media pipeline (Q0174 (b)), matching Q0196 (a).
 
+
+## Resolution (orchestrator, 2026-12-09)
+
+Acted on: plan `2026-12-09-permanent-cloak-and-thor-modes` keeps the units' own clips under the generic mode looks for the Thor's High Impact and the Observer's Surveillance stances; no media spend.

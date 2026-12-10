@@ -539,7 +539,7 @@ F-2 marked closed by this plan; this plan's `## As built`; `docs/plans/README.md
 
 ## 13. Owner questions (filed)
 
-- **Q0203** (`docs/questions/open/0203-thor-observer-stance-media.md`): stance and transition clips for the Thor
+- **Q0203** (`docs/questions/closed/0203-thor-observer-stance-media.md`): stance and transition clips for the Thor
   analogue's High Impact stance and the Observer analogue's Surveillance stance. Default: interim presentation (the
   units' own clips under the generic mode looks), no spend, until the owner's media pipeline (Q0174 (b), Q0196 (a)).
 - **Q0204:** not needed; the number is released for the next plan.
