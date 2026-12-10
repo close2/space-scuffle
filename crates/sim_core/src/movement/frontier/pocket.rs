@@ -604,6 +604,193 @@ mod tests {
         Ok(())
     }
 
+    /// The `corridor` sizes of plan §37.2 (B-318, `corridor` seed 314): attackers of radius
+    /// 0.375 reaching 0.25, a pillar of radius 2, so a ring member stands within 2.625 of the
+    /// pillar's centre.
+    const CORRIDOR_314: Sizes = Sizes {
+        unit: 24,
+        reach: 16,
+        target: 128,
+    };
+
+    /// The ring members' distance from the pillar's centre in the corner-slot front, world
+    /// units: inside their band (2.625).
+    const CORNER_RING_DISTANCE: f64 = 2.55;
+
+    /// The point at `distance` from the corner-slot pillar (49, 8), west of it, whose y is `y`
+    /// (world units), rounded to a thousandth.
+    fn ring_place(distance: f64, y: f64) -> SimVec2 {
+        let dx = (distance * distance - (y - 8.0) * (y - 8.0)).sqrt();
+        #[allow(clippy::cast_possible_truncation)]
+        let thousandths = |v: f64| (v * 1_000.0).round() as i32;
+        at(thousandths(49.0 - dx), thousandths(y))
+    }
+
+    /// §37.9 test 1's front (B-318's geometry, `corridor` seed 314, §37.2): a corridor four
+    /// cells wide (open for 6 ≤ y < 10), the pillar at (49, 8), and four settled attackers in
+    /// their band on its west side. The south one, `friend`, stands 1.211 from the south wall,
+    /// against the 1.125 a walker needs to pass between it and the wall (slack 0.086), so the
+    /// corner place south of it is a pocket open by `D-H7h`'s clause 3 alone.
+    struct CornerFront {
+        world: SimWorld,
+        attacker: UnitTypeId,
+        target: EntityId,
+        friend: EntityId,
+    }
+
+    fn corner_slot_front() -> Result<CornerFront, Box<dyn Error>> {
+        let (mut world, attacker, pillar) = pocket_world((64, 16), corridor(4), CORRIDOR_314)?;
+        let arch = world.catalog.get_mut(attacker)?;
+        for weapon in [arch.weapon.as_mut(), arch.ground_weapon.as_mut()]
+            .into_iter()
+            .flatten()
+        {
+            weapon.melee = true;
+        }
+        let target = world.spawn_unit(pillar, PlayerId(1), at(49_000, 8_000))?;
+        let friend = attacker_at(
+            &mut world,
+            attacker,
+            PlayerId(0),
+            ring_place(CORNER_RING_DISTANCE, 7.211),
+            target,
+        )?;
+        for y in [7.99, 8.77, 9.55] {
+            attacker_at(
+                &mut world,
+                attacker,
+                PlayerId(0),
+                ring_place(CORNER_RING_DISTANCE, y),
+                target,
+            )?;
+        }
+        Ok(CornerFront {
+            world,
+            attacker,
+            target,
+            friend,
+        })
+    }
+
+    /// The tangent point, seen from `from`, of the circle of radius `rho` round `centre`, on
+    /// the side of the line from `from` to `centre` on which `side_of` lies (plan §37.6 item 3;
+    /// world units, measured in `f64` for the test's comparison only).
+    fn tangent_toward(from: SimVec2, centre: SimVec2, rho: f64, side_of: SimVec2) -> (f64, f64) {
+        let f = |v: SimVec2| (f64::from(v.x.to_f32()), f64::from(v.y.to_f32()));
+        let ((px, py), (bx, by), (sx, sy)) = (f(from), f(centre), f(side_of));
+        let gap = (px - bx).hypot(py - by);
+        let (ux, uy) = ((px - bx) / gap, (py - by) / gap);
+        let (cosine, sine) = (rho / gap, (1.0 - (rho / gap).powi(2)).sqrt());
+        let cross = |(qx, qy): (f64, f64)| (bx - px) * (qy - by) - (by - py) * (qx - bx);
+        let want = cross((sx, sy)) > 0.0;
+        [1.0, -1.0]
+            .into_iter()
+            .map(|s: f64| {
+                (
+                    bx + rho * (cosine * ux - s * sine * uy),
+                    by + rho * (cosine * uy + s * sine * ux),
+                )
+            })
+            .find(|&t| (cross(t) > 0.0) == want)
+            .unwrap_or((bx, by))
+    }
+
+    /// §37.9 test 1 (rule `D-H17`, B-318): in the corner-slot front, a pursuer standing behind
+    /// the south ring member (1.29 from it) is offered the corner place south of that friend,
+    /// a pocket `D-H7h` keeps open by clause 3 alone (a walk round the friend at `ρ`). The
+    /// `Gap` aim is the tangent point, seen from the pursuer, of the circle of radius `ρ` round
+    /// the friend on the wall's side, and the ring point stays the pocket's. Before `D-H17` the
+    /// aim was the ring point itself (46.90, 6.46), which no straight step reaches (§37.2).
+    #[test]
+    fn a_pocket_reachable_only_past_its_friend_is_aimed_round_that_friend() -> TestResult {
+        let CornerFront {
+            mut world,
+            attacker,
+            target,
+            friend,
+        } = corner_slot_front()?;
+        let pursuer = attacker_at(&mut world, attacker, PlayerId(0), at(45_300, 7_400), target)?;
+        let query = query_of(&mut world, pursuer, target)?;
+        let (spec, _) = world
+            .build_target_spec(&query, target)?
+            .ok_or("a target spec")?;
+        let mut scratch = fresh_scratch();
+        let ring = world.cached_open_engagement_arcs(
+            &query,
+            &spec,
+            &mut scratch.intervals,
+            &mut scratch.tags,
+            &mut scratch.arcs,
+        )?;
+        // The corner place: the free arc holding the bearing of (46.9, 6.45) from the pillar.
+        let corner = angle_from(spec.pred, at(46_900, 6_450));
+        let pocket = arc_holding(&ring, corner).ok_or("premise: the corner place is free")?;
+        let class = query.entry.policy.class.index();
+        let body = pocket_body(
+            pocket,
+            &scratch.intervals,
+            ring.terrain_from,
+            &scratch.tags,
+            &world.movement.obstacles[class],
+        )
+        .ok_or("premise: the corner place is a pocket")?;
+        assert_eq!(body.id, friend, "premise: the south ring member bounds it");
+        let policy = query.entry.policy;
+        let r_sum = body.radius.saturating_add(policy.radius);
+        let permille = world
+            .catalog
+            .movement_rules()
+            .contact()
+            .moving_overlap_permille;
+        let rho = r_sum - friend_moving_bound(r_sum, permille);
+        let mid_angle = wrap_binary_angle(pocket.start + pocket.width() / 2);
+        let mid = slot_point(spec.pred, spec.r_eng, mid_angle)?;
+        let tables = (&world.map, &mut world.pathfinder);
+        assert!(
+            !walks_straight_in(tables, policy, query.position, mid, (body.pos, rho))?,
+            "premise: clause 1 fails"
+        );
+        let tables = (&world.map, &mut world.pathfinder);
+        assert!(
+            !opens_from_outside(tables, policy, &spec, (mid_angle, mid))?,
+            "premise: clause 2 fails"
+        );
+        let tables = (&world.map, &mut world.pathfinder);
+        assert!(
+            opens_past_body(tables, policy, &spec, mid, (body.pos, rho))?,
+            "premise: clause 3 opens it"
+        );
+        let aim = world.frontier_aim(query)?;
+        let FrontierAim::Gap {
+            target: aimed,
+            aim_point,
+            ring_point,
+        } = aim
+        else {
+            return Err(format!("a Gap aim at the corner place, got {aim:?}").into());
+        };
+        assert_eq!(aimed, target);
+        assert!(
+            arc_holding(&ring, angle_from(spec.pred, ring_point)) == Some(pocket),
+            "the ring point stays the pocket's: {aim:?}"
+        );
+        let want = tangent_toward(
+            query.position,
+            body.pos,
+            f64::from(rho.to_f32()),
+            ring_point,
+        );
+        let got = (
+            f64::from(aim_point.x.to_f32()),
+            f64::from(aim_point.y.to_f32()),
+        );
+        assert!(
+            (got.0 - want.0).hypot(got.1 - want.1) < 2e-3,
+            "aim {got:?}, want the tangent point {want:?} round the friend (rho {rho:?}): {aim:?}"
+        );
+        Ok(())
+    }
+
     /// The free arc of `arcs` holding `angle`, if any.
     fn arc_holding(arcs: &RingArcs, angle: SimAngle) -> Option<FreeArc> {
         arcs.free
