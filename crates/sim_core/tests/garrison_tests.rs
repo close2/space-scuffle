@@ -71,8 +71,15 @@ struct Post {
 
 impl Post {
     fn new(rotation: u32) -> Result<Self, Box<dyn Error>> {
+        Self::on(
+            GameMap::new(SIDE, SIDE, MapCell::default_ground(CliffLevel(0)))?,
+            rotation,
+        )
+    }
+
+    /// The post on `map`, which must leave the Bunker's footprint buildable.
+    fn on(map: GameMap, rotation: u32) -> Result<Self, Box<dyn Error>> {
         let catalogs = sim_fixtures::shipped_catalogs();
-        let map = GameMap::new(SIDE, SIDE, MapCell::default_ground(CliffLevel(0)))?;
         let mut world = SimWorld::with_catalogs(map, 43, catalogs.units, catalogs.upgrades)?;
         world.set_movement_order_rotation(rotation);
         for slot in PlayerSlot::ALL.into_iter().take(2) {
@@ -684,4 +691,426 @@ fn the_follow_up_bound_grows_by_the_bonus() -> TestResult {
     assert!(second_strike_lands(true)?, "lands at 7.5 while garrisoned");
     assert!(!second_strike_lands(false)?, "lost at 7.5 outside");
     Ok(())
+}
+
+impl Post {
+    /// Completes, for the Bunker's owner, the upgrade whose display name is `name`.
+    fn research(&mut self, name: &str) -> TestResult {
+        let slug = self
+            .world
+            .upgrade_catalog
+            .upgrades()
+            .find(|upgrade| upgrade.display_name == name)
+            .ok_or_else(|| format!("the upgrade {name}"))?
+            .slug
+            .clone();
+        self.world.research_upgrade(ME, &slug)?;
+        Ok(())
+    }
+
+    /// A unit of `name` for `owner` at `(x, y)`, holding position.
+    fn held(
+        &mut self,
+        name: &str,
+        owner: PlayerId,
+        x: f64,
+        y: f64,
+    ) -> Result<EntityId, Box<dyn Error>> {
+        let unit = self.unit(name, owner, x, y)?;
+        self.world
+            .entities
+            .get_mut(&unit)
+            .ok_or("the unit")?
+            .issue_order(UnitOrder::HoldPosition, false)?;
+        Ok(unit)
+    }
+
+    /// Whether `id`'s front order is an explicit attack on `target`.
+    fn attacks_explicitly(&self, id: EntityId, target: EntityId) -> bool {
+        self.front(id)
+            == Some(UnitOrder::AttackTarget {
+                target,
+                origin: AttackOrigin::Explicit,
+            })
+    }
+}
+
+fn attack(target: EntityId) -> UnitOrder {
+    UnitOrder::AttackTarget {
+        target,
+        origin: AttackOrigin::Explicit,
+    }
+}
+
+/// P-8 and D-6: Attack on the Bunker gives each armed passenger an explicit attack on the
+/// target and leaves the SCV analogue, whose only weapon the garrison silences, alone; an
+/// attack-move and an attack on the Bunker itself reach no passenger; Stop clears every
+/// passenger's attack; an empty Bunker refuses with `NoCapablePassenger`.
+#[test]
+fn attack_and_stop_on_the_bunker_reach_its_passengers() -> TestResult {
+    under_rotations(|rotation| {
+        let mut post = Post::new(rotation)?;
+        let bunker = post.bunker;
+        post.held("Zergling", FOE, CENTRE + 5.0, CENTRE)?;
+        let far_side = post.held("Zergling", FOE, CENTRE - 5.0, CENTRE)?;
+        assert_eq!(
+            post.order(ME, &[bunker], attack(far_side))?,
+            Err(GameCommandError::NoCapablePassenger(bunker)),
+            "nobody aboard"
+        );
+        let marines = [post.garrisoned("Marine")?, post.garrisoned("Marine")?];
+        let worker = post.garrisoned("SCV")?;
+        post.step(Vec::new())?;
+        assert_eq!(
+            post.order(ME, &[bunker], attack(far_side))?,
+            Ok(GameCommandReceipt::Accepted { recipients: 2 })
+        );
+        for marine in marines {
+            assert!(post.attacks_explicitly(marine, far_side), "{marine:?}");
+        }
+        assert!(
+            !post.attacks_explicitly(worker, far_side),
+            "the SCV takes none"
+        );
+        // An attack-move is no redirect: the Bunker takes it as any unarmed structure does.
+        post.step(vec![PlayerCommand {
+            player_id: ME,
+            entities: vec![bunker],
+            order: UnitOrder::AttackMove {
+                target: at(CENTRE + 10.0, CENTRE),
+            },
+            queue: false,
+        }])?;
+        assert_eq!(
+            post.order(ME, &[bunker], attack(bunker))?,
+            Err(GameCommandError::NoCapablePassenger(bunker)),
+            "the Bunker is no target of its own cargo"
+        );
+        for marine in marines {
+            assert!(
+                post.attacks_explicitly(marine, far_side),
+                "kept: {marine:?}"
+            );
+        }
+        assert_eq!(
+            post.order(ME, &[bunker], UnitOrder::Stop)?,
+            Ok(GameCommandReceipt::Accepted { recipients: 3 })
+        );
+        for marine in marines {
+            assert!(
+                !post.attacks_explicitly(marine, far_side),
+                "stopped: {marine:?}"
+            );
+            assert_eq!(post.world.entities[&marine].position, at(CENTRE, CENTRE));
+        }
+        Ok(post.world.compute_checksum())
+    })
+}
+
+/// P-6 (redirect): an attack the Bunker passes on a target out of the passengers' reach is
+/// dropped at the next acquisition, and the passengers acquire for themselves (Q0201 U-13).
+#[test]
+fn a_redirected_attack_out_of_reach_is_dropped() -> TestResult {
+    under_rotations(|rotation| {
+        let mut post = Post::new(rotation)?;
+        let bunker = post.bunker;
+        let marine = post.garrisoned("Marine")?;
+        let far = post.held("Zergling", FOE, CENTRE + 9.5, CENTRE)?;
+        let near = post.held("Zergling", FOE, CENTRE, CENTRE + 5.0)?;
+        assert_eq!(
+            post.order(ME, &[bunker], attack(far))?,
+            Ok(GameCommandReceipt::Accepted { recipients: 1 })
+        );
+        assert!(!post.attacks_explicitly(marine, far), "dropped");
+        post.step(Vec::new())?;
+        assert_eq!(
+            post.front(marine),
+            Some(UnitOrder::AttackTarget {
+                target: near,
+                origin: AttackOrigin::Acquired,
+            })
+        );
+        assert_eq!(post.world.entities[&marine].position, at(CENTRE, CENTRE));
+        Ok(post.world.compute_checksum())
+    })
+}
+
+/// P-8 and Amendment 2, A2.3: Stim on the Bunker stims every passenger that has the researched
+/// ability and costs each its life; it reaches none without the research, and none of the
+/// passengers without the ability.
+#[test]
+fn stim_on_the_bunker_stims_its_passengers() -> TestResult {
+    under_rotations(|rotation| {
+        let mut post = Post::new(rotation)?;
+        let bunker = post.bunker;
+        let marine = post.garrisoned("Marine")?;
+        let marauder = post.garrisoned("Marauder")?;
+        let worker = post.garrisoned("SCV")?;
+        assert_eq!(
+            post.order(ME, &[bunker], UnitOrder::UseStim)?,
+            Err(GameCommandError::NoCapablePassenger(bunker)),
+            "no research"
+        );
+        post.research("Overclock Combat Stim")?;
+        let life = |post: &Post, id: EntityId| post.world.entities[&id].hp;
+        let before = [
+            life(&post, marine),
+            life(&post, marauder),
+            life(&post, worker),
+        ];
+        assert_eq!(
+            post.order(ME, &[bunker], UnitOrder::UseStim)?,
+            Ok(GameCommandReceipt::Accepted { recipients: 2 })
+        );
+        for (index, id) in [marine, marauder].into_iter().enumerate() {
+            let kind = post.world.entities[&id].unit_type_id;
+            let cost = post
+                .world
+                .catalog
+                .get(kind)?
+                .overclock
+                .ok_or("an overclock")?
+                .hp_cost;
+            assert_eq!(life(&post, id), before[index] - cost, "{id:?} paid");
+            assert_eq!(post.world.entities[&id].active_buffs.len(), 1, "{id:?}");
+        }
+        assert_eq!(life(&post, worker), before[2], "the SCV has no stim");
+        assert!(post.world.entities[&worker].active_buffs.is_empty());
+        Ok(post.world.compute_checksum())
+    })
+}
+
+/// Amendment 1, A1.2 and A1.3: an enemy holding position between two of the owner's Bunkers,
+/// the empty one nearer, picks the loaded one when its cargo can fire on it (a threat outranks
+/// an unarmed structure of the same priority, the empty Bunker), and the nearer one when the
+/// other is empty or holds only the SCV analogue, whose weapon the garrison silences.
+#[test]
+fn a_loaded_bunker_ranks_as_a_threat() -> TestResult {
+    let chosen = |cargo: Option<&str>, rotation| -> Result<(bool, u64), Box<dyn Error>> {
+        let mut post = Post::new(rotation)?;
+        let kind = post.id("Bunker")?;
+        let empty = post
+            .world
+            .spawn_structure(kind, ME, BUNKER_CELL + 6, BUNKER_CELL)?;
+        if let Some(name) = cargo {
+            post.garrisoned(name)?;
+        }
+        let foe = post.held("Marine", FOE, CENTRE + 4.0, CENTRE + 5.0)?;
+        post.step(Vec::new())?;
+        let target = post.world.entities[&foe].current_target;
+        assert!(
+            target == Some(post.bunker) || target == Some(empty),
+            "{cargo:?}: a Bunker, {target:?}"
+        );
+        Ok((target == Some(post.bunker), post.world.compute_checksum()))
+    };
+    for (cargo, loaded_chosen) in [(Some("Marine"), true), (None, false), (Some("SCV"), false)] {
+        under_rotations(|rotation| {
+            let (picked, sum) = chosen(cargo, rotation)?;
+            assert_eq!(picked, loaded_chosen, "{cargo:?}");
+            Ok(sum)
+        })?;
+    }
+    Ok(())
+}
+
+/// P-5: an enemy in range of a loaded Bunker never targets or strikes a passenger, and a
+/// splash on the Bunker damages only the Bunker (the Baneling analogue bursting on it).
+#[test]
+fn passengers_are_neither_targeted_nor_splashed() -> TestResult {
+    under_rotations(|rotation| {
+        let mut post = Post::new(rotation)?;
+        let marine = post.garrisoned("Marine")?;
+        let shooter = post.held("Marine", FOE, CENTRE + 5.5, CENTRE)?;
+        let life = post.world.entities[&marine].hp;
+        for _ in 0..100 {
+            post.step(Vec::new())?;
+            let Some(foe) = post.world.entities.get(&shooter) else {
+                break;
+            };
+            assert_ne!(foe.current_target, Some(marine));
+            assert_ne!(foe.weapon_target, Some(marine));
+        }
+        assert_eq!(post.world.entities[&marine].hp, life, "never struck");
+        Ok(post.world.compute_checksum())
+    })?;
+    under_rotations(|rotation| {
+        let mut post = Post::new(rotation)?;
+        let bunker = post.bunker;
+        let worker = post.garrisoned("SCV")?;
+        let burster = post.unit("Baneling", FOE, CENTRE + 4.0, CENTRE)?;
+        let shell = post.world.entities[&bunker].hp;
+        let life = post.world.entities[&worker].hp;
+        post.step(vec![PlayerCommand {
+            player_id: FOE,
+            entities: vec![burster],
+            order: attack(bunker),
+            queue: false,
+        }])?;
+        for _ in 0..200 {
+            if !post.world.entities.contains_key(&burster) {
+                break;
+            }
+            post.step(Vec::new())?;
+        }
+        assert!(!post.world.entities.contains_key(&burster), "it burst");
+        assert!(
+            post.world.entities[&bunker].hp < shell,
+            "the Bunker is struck"
+        );
+        assert_eq!(
+            post.world.entities[&worker].hp, life,
+            "the passenger is not"
+        );
+        Ok(post.world.compute_checksum())
+    })
+}
+
+/// P-5 and D-8 (B-334): a Blinding Cloud over the Bunker gives every passenger the cloud's
+/// status, through `EnumPassengers`; their ranged weapons fall to the floor and come back once
+/// it expires.
+#[test]
+fn blinding_cloud_reaches_the_passengers() -> TestResult {
+    under_rotations(|rotation| {
+        let mut post = Post::new(rotation)?;
+        let marines = [post.garrisoned("Marine")?, post.garrisoned("Marine")?];
+        let caster = post.unit("Viper", FOE, CENTRE - 6.0, CENTRE - 6.0)?;
+        post.world
+            .entities
+            .get_mut(&caster)
+            .ok_or("the caster")?
+            .energy = SimScalar::from_num(200);
+        let index = post
+            .world
+            .catalog
+            .get(post.id("Viper")?)?
+            .abilities
+            .iter()
+            .position(|ability| ability.name == "Blinding Cloud")
+            .ok_or("Blinding Cloud")?;
+        let cast = post.world.execute_ability(
+            caster,
+            u8::try_from(index)?,
+            Some(at(CENTRE, CENTRE)),
+            None,
+        );
+        assert!(cast, "cast");
+        let status = post
+            .world
+            .catalog
+            .spells()
+            .status_id("blinding_cloud")
+            .ok_or("the cloud's unit status")?;
+        let weapon = post
+            .arch("Marine")?
+            .weapon_against(sim_types::MoverType::Ground, None)
+            .ok_or("a weapon")?
+            .clone();
+        let slug = post.arch("Marine")?.slug.clone();
+        let bonus = post
+            .spec()?
+            .garrison
+            .ok_or("a garrison")?
+            .weapon_range_bonus;
+        post.step(Vec::new())?;
+        for marine in marines {
+            assert!(
+                post.world.effects().has_status(marine, status),
+                "{marine:?}"
+            );
+            let range =
+                post.world
+                    .entity_weapon_range(&post.world.entities[&marine], &weapon, &slug);
+            assert_eq!(
+                range,
+                SimScalar::ONE.saturating_div(SimScalar::from_num(10)),
+                "floor"
+            );
+        }
+        post.idle(200)?;
+        for marine in marines {
+            assert!(!post.world.effects().has_status(marine, status), "expired");
+            let range =
+                post.world
+                    .entity_weapon_range(&post.world.entities[&marine], &weapon, &slug);
+            assert_eq!(range, weapon.max_range + bonus, "restored");
+        }
+        Ok(post.world.compute_checksum())
+    })
+}
+
+/// D-11 and P-16 (simulation side): a garrisoned passenger's shot starts on the Bunker's drawn
+/// rim towards its target and names the Bunker as its attacker; its source stays the
+/// passenger's weapon.
+#[test]
+fn a_garrison_shot_leaves_the_domes_rim() -> TestResult {
+    let mut post = Post::new(0)?;
+    let bunker = post.bunker;
+    let marine = post.garrisoned("Marine")?;
+    let foe = post.held("Zergling", FOE, CENTRE + 5.0, CENTRE)?;
+    let drawn = post
+        .world
+        .catalog
+        .get(post.world.entities[&bunker].unit_type_id)?
+        .drawn_radius()
+        .to_f32();
+    let marine_type = post.world.entities[&marine].unit_type_id;
+    for _ in 0..60 {
+        let snapshot = post.world.step(&TickBundle {
+            tick: Tick(post.world.current_tick + 1),
+            commands: Vec::new(),
+            state_checksum: None,
+        });
+        assert_eq!(post.world.diagnostics(), [], "no diagnostic");
+        let tracer = snapshot.combat_events.iter().find_map(|event| match event {
+            sim_types::snapshot::CombatEventVisual::HitscanTracer {
+                from, ends, source, ..
+            } => Some((*from, *ends, *source)),
+            _ => None,
+        });
+        let Some((from, ends, source)) = tracer else {
+            continue;
+        };
+        let ends = ends.ok_or("strike ends")?;
+        assert_eq!(
+            (ends.attacker, ends.target),
+            (bunker, foe),
+            "names the Bunker"
+        );
+        let centre = CENTRE as f32;
+        assert!((from[0] - (centre + drawn)).abs() < 1e-3, "rim x: {from:?}");
+        assert!((from[1] - centre).abs() < 1e-3, "rim y: {from:?}");
+        assert_eq!(source.unit_type, marine_type, "the passenger's looks");
+        return Ok(());
+    }
+    Err("no shot in 60 ticks".into())
+}
+
+/// D-11: a player struck from a Bunker it does not see keeps a snapshot of the Bunker, never of
+/// the hidden passenger (the Bunker on high ground, the victim below the cliff).
+#[test]
+fn a_struck_player_sees_the_bunker_in_its_snapshot() -> TestResult {
+    let mut map = GameMap::new(SIDE, SIDE, MapCell::default_ground(CliffLevel(0)))?;
+    for y in 0..SIDE {
+        for x in 28..SIDE {
+            map.cell_mut(x, y)?.cliff_level = CliffLevel(1);
+        }
+    }
+    let mut post = Post::on(map, 0)?;
+    let bunker = post.bunker;
+    let marine = post.garrisoned("Marine")?;
+    let foe = post.held("Zergling", FOE, CENTRE - 6.5, CENTRE)?;
+    let start = post.world.entities[&foe].hp;
+    for _ in 0..60 {
+        post.step(Vec::new())?;
+        if post.world.entities[&foe].hp < start {
+            let mut view = sim_types::PlayerView::default();
+            post.world.write_player_view(FOE, &mut view);
+            let images: Vec<_> = view.attack_snapshots.iter().map(|s| s.entity).collect();
+            assert_eq!(images, [bunker], "the Bunker's image");
+            assert!(!images.contains(&marine));
+            return Ok(());
+        }
+    }
+    Err("never struck".into())
 }

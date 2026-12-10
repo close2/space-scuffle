@@ -965,7 +965,11 @@ impl SimWorld {
     /// [`Entity::boarding_seq`], first aboard first out (plan
     /// `2026-12-07-transport-unload-cadence` Amendment 1, D-A1), ties (none in a valid world)
     /// by id.
-    fn collect_passengers_in_load_order(&self, carrier: EntityId, out: &mut Vec<EntityId>) {
+    pub(crate) fn collect_passengers_in_load_order(
+        &self,
+        carrier: EntityId,
+        out: &mut Vec<EntityId>,
+    ) {
         out.clear();
         out.extend(
             self.entities

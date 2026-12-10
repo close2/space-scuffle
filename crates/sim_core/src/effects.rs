@@ -61,6 +61,9 @@ pub(crate) struct EffectScratch {
     pub(crate) finished: Vec<u32>,
     /// Units that landed in the current displacement sub-step.
     pub(crate) landed: Vec<EntityId>,
+    /// The passengers of the one active `EnumPassengers` node, in boarding order (plan
+    /// `2026-12-09-bunker-garrison` D-8); catalog validation keeps two from nesting.
+    pub(crate) passengers: Vec<EntityId>,
     /// Nodes entered by every walk so far: a diagnostic counter for the work-bound tests,
     /// never read by the simulation.
     pub(crate) visits: u64,
@@ -72,6 +75,7 @@ impl Default for EffectScratch {
             search: Vec::with_capacity(SEARCH_CAPACITY),
             finished: Vec::with_capacity(SEARCH_CAPACITY),
             landed: Vec::with_capacity(SEARCH_CAPACITY),
+            passengers: Vec::new(),
             visits: 0,
         }
     }

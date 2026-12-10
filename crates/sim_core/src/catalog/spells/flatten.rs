@@ -267,6 +267,7 @@ impl Builder {
                 .transpose()?,
             without_attributes: super::attribute_flags(&filter.without_attributes),
             spawns_larva: filter.spawns_larva,
+            garrison: filter.garrison,
         })
     }
 
@@ -354,6 +355,14 @@ impl Builder {
                         stack_gap_ticks: inject.stack_gap_ticks,
                     },
                     require: self.require(inject.require.as_ref(), &label)?,
+                }
+            }
+            EffectNodeDef::EnumPassengers(enumerate) => {
+                let require = self.require(enumerate.require.as_ref(), &label)?;
+                let child = self.child(&enumerate.child, root, counter)?;
+                FlatNode {
+                    kind: EffectNode::EnumPassengers { child },
+                    require,
                 }
             }
             EffectNodeDef::Displace(displace) => {

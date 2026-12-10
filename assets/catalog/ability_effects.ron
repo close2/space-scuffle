@@ -197,9 +197,9 @@
             // but the caster itself, cloaked and burrowed alike (SearchFilters
             // "Ground;Self,Neutral,Missile,Dead", :246). Its child is BlindingCloudSwitch
             // (:254-258), a switch on IsStructure, written as a set of two filtered branches.
-            // The structure branch's BlindingCloudStructureSet (:3-7) also enumerates a bunker's
-            // passengers (BlindingCloudTransportIterateTransport, :8-12); no bunker analogue
-            // exists (plan §16).
+            // The structure branch is BlindingCloudStructureSet (:3-7): the structure buff and
+            // BlindingCloudTransportIterateTransport (:8-12), which runs the unit buff on each
+            // passenger of a bunker (plan 2026-12-09-bunker-garrison D-8, B-334).
             name: "blinding_cloud_search",
             node: Search((
                 radius: 2.0,                                    // AreaArray Radius, :247
@@ -207,8 +207,21 @@
                 child: Set((children: [
                     // CaseDefault BlindingCloudAB, :257 and :232-235.
                     ApplyStatus((status: "blinding_cloud", require: Some((structures: Exclude)))),
-                    // Case IsStructure, :256: BlindingCloudStructureAB, :249-253.
-                    ApplyStatus((status: "blinding_cloud_structure", require: Some((structures: Only)))),
+                    // Case IsStructure, :256: BlindingCloudStructureSet, :3-7.
+                    Set((
+                        require: Some((structures: Only)),
+                        children: [
+                            // BlindingCloudStructureAB, :249-253.
+                            ApplyStatus((status: "blinding_cloud_structure")),
+                            // BlindingCloudTransportIterateTransport, :8-12: a CEffectEnumTransport
+                            // validated IsBunker (ValidatorData:111-113) whose effect is
+                            // BlindingCloudAB on each passenger.
+                            EnumPassengers((
+                                require: Some((garrison: Only)),
+                                child: ApplyStatus((status: "blinding_cloud")),
+                            )),
+                        ],
+                    )),
                 ])),
             )),
         ),

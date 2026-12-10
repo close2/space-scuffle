@@ -100,8 +100,12 @@ const ENGINE_FRAMES: [&str; 33] = [
     "record_spell_impact",
     "drain_spell_impacts",
 ];
-/// Call-stack depth DHAT records; a stack that reaches it is truncated and fails the test.
-const STACK_DEPTH: usize = 128;
+/// Call-stack depth DHAT records; a stack that reaches it is truncated and fails the test. The
+/// deepest stack is the catalog parse of the deepest effect tree (about 162 frames since
+/// Blinding Cloud's structure branch enumerates a Bunker's passengers, plan
+/// `2026-12-09-bunker-garrison` D-8), outside the measured window; the client's allocation
+/// test records the same depth.
+const STACK_DEPTH: usize = 256;
 
 /// What a child runs in its window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -4662,23 +4662,55 @@ fn blinding_cloud_values_follow_starcraft() -> TestResult {
     let EffectNode::Set { first, len: 2 } = node(child)? else {
         return Err("BlindingCloudSwitch, swarm EffectData:254-258".into());
     };
-    let mut seen = Vec::new();
-    for index in 0..2 {
-        let branch = flat(spells.set_child(first, index).ok_or("a child")?)?;
-        let EffectNode::ApplyStatus { status } = branch.kind else {
-            return Err("an ApplyStatus branch".into());
+    let status_name = |id| -> Result<String, Box<dyn std::error::Error>> {
+        let EffectNode::ApplyStatus { status } = node(id)? else {
+            return Err("an ApplyStatus".into());
         };
-        let rule = branch.require.ok_or("a filtered branch")?.structures;
-        let name = spells.status(status).ok_or("a status")?.spec.name.clone();
-        seen.push((name, rule));
-    }
+        Ok(spells.status(status).ok_or("a status")?.spec.name.clone())
+    };
+    // CaseDefault BlindingCloudAB, swarm EffectData:257.
+    let units_branch = spells.set_child(first, 0).ok_or("a child")?;
+    assert_eq!(status_name(units_branch)?, "blinding_cloud");
     assert_eq!(
-        seen,
-        [
-            ("blinding_cloud".to_owned(), StructureRule::Exclude),
-            ("blinding_cloud_structure".to_owned(), StructureRule::Only),
-        ],
-        "CaseDefault BlindingCloudAB and Case IsStructure, swarm EffectData:256-257"
+        flat(units_branch)?.require.ok_or("filtered")?.structures,
+        StructureRule::Exclude
+    );
+    // Case IsStructure, :256: BlindingCloudStructureSet (:3-7), the structure buff and
+    // BlindingCloudTransportIterateTransport (:8-12), a CEffectEnumTransport validated IsBunker
+    // whose effect is BlindingCloudAB (plan `2026-12-09-bunker-garrison` D-8, G13, B-334).
+    let structure_branch = flat(spells.set_child(first, 1).ok_or("a child")?)?;
+    assert_eq!(
+        structure_branch.require.ok_or("filtered")?.structures,
+        StructureRule::Only
+    );
+    let EffectNode::Set {
+        first: structure_first,
+        len: 2,
+    } = structure_branch.kind
+    else {
+        return Err("BlindingCloudStructureSet, swarm EffectData:3-7".into());
+    };
+    assert_eq!(
+        status_name(spells.set_child(structure_first, 0).ok_or("a child")?)?,
+        "blinding_cloud_structure",
+        "BlindingCloudStructureAB, swarm EffectData:249-253"
+    );
+    let enumeration = flat(spells.set_child(structure_first, 1).ok_or("a child")?)?;
+    let EffectNode::EnumPassengers {
+        child: per_passenger,
+    } = enumeration.kind
+    else {
+        return Err("BlindingCloudTransportIterateTransport, swarm EffectData:8-12".into());
+    };
+    assert_eq!(
+        enumeration.require.ok_or("validated")?.garrison,
+        sim_types::GarrisonRule::Only,
+        "IsBunker, swarm ValidatorData:111-113"
+    );
+    assert_eq!(
+        status_name(per_passenger)?,
+        "blinding_cloud",
+        "BlindingCloudAB"
     );
 
     let units = spells

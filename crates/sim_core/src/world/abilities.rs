@@ -346,7 +346,9 @@ impl SimWorld {
                 entity: id,
                 reason: "Overclock actor disappeared",
             })?;
-        if actor.is_hidden() {
+        // A passenger firing out of a garrison takes the carrier's redirected Stim (plan
+        // `2026-12-09-bunker-garrison` Amendment 2, A2.3); other hidden units take none.
+        if actor.is_hidden() && !actor.fires_from_cargo() {
             return Ok(false);
         }
         let prepared = actor

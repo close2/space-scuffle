@@ -1471,6 +1471,26 @@ impl Entity {
         Ok(true)
     }
 
+    /// Issues `order` to this unit while it fires from cargo (plan `2026-12-09-bunker-garrison`
+    /// D-6): the path by which a garrison carrier's redirected Attack and Stop reach its
+    /// passengers, which [`Self::issue_order`]'s loaded guard refuses for every other caller.
+    /// Returns whether the order was taken: only an `AttackTarget` (made explicit, as
+    /// [`Self::issue_order`] makes it) and a `Stop` are, and only while
+    /// [`Self::fires_from_cargo`] holds; any other order, or a unit that does not fire from
+    /// cargo, is left exactly as it was.
+    pub(crate) fn issue_cargo_order(&mut self, mut order: UnitOrder, queue: bool) -> bool {
+        if !self.fires_from_cargo() {
+            return false;
+        }
+        match &mut order {
+            UnitOrder::AttackTarget { origin, .. } => *origin = AttackOrigin::Explicit,
+            UnitOrder::Stop => {}
+            _ => return false,
+        }
+        self.commit_order(order, queue);
+        true
+    }
+
     /// Appends `order` to the back of [`Self::order_queue`], counting it in
     /// [`Self::route_orders_issued`] when it is a `Move` or `AttackMove`.
     ///
@@ -1984,8 +2004,10 @@ impl Entity {
     /// Whether an attack order on `target` reaches this unit (`StarCraft` II's `ToSelection`,
     /// `core` AbilData:127-129; plan `2026-11-24-attack-orders` D-2): the stance it is in or is
     /// switching to has [`AttackCommand::Attack`], `target` is another unit, and that stance's
-    /// weapon against `target`'s plane ([`UnitArchetype::stance_weapon_against`]) exists and its
-    /// `target_flags` meet `target`'s attributes, as automatic acquisition requires.
+    /// weapon against `target`'s plane ([`UnitArchetype::stance_weapon_against`]) exists, may
+    /// fire ([`Self::weapon_usable`]: a garrison silences a passenger's melee weapon, plan
+    /// `2026-12-09-bunker-garrison` D-6) and its `target_flags` meet `target`'s attributes, as
+    /// automatic acquisition requires.
     ///
     /// The target's owner is not read: 5.0.14's attack ability leaves out own and allied units
     /// only for acquisition and the smart click (`core` AbilData:117-119, B-175), so an A-click on
@@ -2004,7 +2026,10 @@ impl Entity {
             && archetype.stance_orders(stance).attack == AttackCommand::Attack
             && archetype
                 .stance_weapon_against(stance, target.locomotion(target_archetype).mover_type)
-                .is_some_and(|weapon| weapon.target_flags.intersects(target_archetype.attributes))
+                .is_some_and(|weapon| {
+                    self.weapon_usable(weapon)
+                        && weapon.target_flags.intersects(target_archetype.attributes)
+                })
     }
 
     /// Whether this unit is armed in the stance it is in or is switching to

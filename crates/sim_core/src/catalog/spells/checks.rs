@@ -39,7 +39,9 @@ fn edges(catalog: &SpellCatalog, id: EffectId) -> Vec<Edge> {
                 push(catalog.set_child(first, i), true);
             }
         }
-        EffectNode::Search { child, .. } => push(Some(child), true),
+        EffectNode::Search { child, .. } | EffectNode::EnumPassengers { child } => {
+            push(Some(child), true);
+        }
         EffectNode::Persistent {
             initial, periodic, ..
         } => {
@@ -80,6 +82,7 @@ pub(super) fn validate_and_compute_facts(catalog: &mut SpellCatalog) -> Result<(
         }
     }
     check_nested_searches(catalog, &adjacency)?;
+    check_nested_enumerations(catalog, &adjacency)?;
     catalog.facts = facts;
     for status in &catalog.statuses {
         for effect in [status.initial_effect, status.periodic_effect]
@@ -186,22 +189,65 @@ fn check_nested_searches(
     Ok(())
 }
 
+/// No `EnumPassengers` reaches another in the same walk (plan `2026-12-09-bunker-garrison`
+/// D-8), so one passenger buffer suffices.
+fn check_nested_enumerations(
+    catalog: &SpellCatalog,
+    adjacency: &[Vec<Edge>],
+) -> Result<(), CatalogError> {
+    let mut memo = vec![SearchMemo::Unknown; adjacency.len()];
+    for (i, node) in catalog.nodes.iter().enumerate() {
+        if let EffectNode::EnumPassengers { child } = node.kind {
+            if let Some(inner) =
+                first_sync_match(catalog, adjacency, index(child), &mut memo, is_enumeration)
+            {
+                return Err(CatalogError::NestedEnumPassengers {
+                    outer: catalog.labels[i].clone(),
+                    inner: catalog.labels[inner].clone(),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether `kind` is a search.
+const fn is_search(kind: EffectNode) -> bool {
+    matches!(kind, EffectNode::Search { .. })
+}
+
+/// Whether `kind` is a passenger enumeration.
+const fn is_enumeration(kind: EffectNode) -> bool {
+    matches!(kind, EffectNode::EnumPassengers { .. })
+}
+
 fn first_sync_search(
     catalog: &SpellCatalog,
     adjacency: &[Vec<Edge>],
     node: usize,
     memo: &mut [SearchMemo],
 ) -> Option<usize> {
+    first_sync_match(catalog, adjacency, node, memo, is_search)
+}
+
+/// The first node from `node` on, through synchronous edges, whose kind passes `wanted`.
+fn first_sync_match(
+    catalog: &SpellCatalog,
+    adjacency: &[Vec<Edge>],
+    node: usize,
+    memo: &mut [SearchMemo],
+    wanted: fn(EffectNode) -> bool,
+) -> Option<usize> {
     if let SearchMemo::Known(known) = memo[node] {
         return known;
     }
-    let found = if matches!(catalog.nodes[node].kind, EffectNode::Search { .. }) {
+    let found = if wanted(catalog.nodes[node].kind) {
         Some(node)
     } else {
         adjacency[node]
             .iter()
             .filter(|edge| edge.sync)
-            .find_map(|edge| first_sync_search(catalog, adjacency, index(edge.to), memo))
+            .find_map(|edge| first_sync_match(catalog, adjacency, index(edge.to), memo, wanted))
     };
     memo[node] = SearchMemo::Known(found);
     found
@@ -226,6 +272,7 @@ fn needs_unit(catalog: &SpellCatalog, node: usize) -> bool {
             | EffectNode::ModifyVitals { .. }
             | EffectNode::CancelOrders { .. }
             | EffectNode::QueueLarvaInject { .. }
+            | EffectNode::EnumPassengers { .. }
             | EffectNode::Displace { .. } => true,
             EffectNode::Set { .. } | EffectNode::Search { .. } => false,
         }
@@ -319,7 +366,8 @@ fn fact(
         | EffectNode::RemoveStatus { .. }
         | EffectNode::ModifyVitals { .. }
         | EffectNode::CancelOrders { .. }
-        | EffectNode::QueueLarvaInject { .. } => None,
+        | EffectNode::QueueLarvaInject { .. }
+        | EffectNode::EnumPassengers { .. } => None,
     };
     sync_radius[node] = radius;
     facts[node] = EffectFacts {
@@ -374,7 +422,9 @@ pub(super) fn check_target_kinds(
                     }
                 }
             }
-            EffectNode::Search { child, .. } => stack.push((child, true, here)),
+            EffectNode::Search { child, .. } | EffectNode::EnumPassengers { child } => {
+                stack.push((child, true, here));
+            }
             EffectNode::Persistent {
                 anchor,
                 initial,
