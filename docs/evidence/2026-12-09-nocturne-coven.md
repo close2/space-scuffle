@@ -135,7 +135,7 @@ clip blob SHAs are in `~/scratch/coven/branch-keyframes.txt`.
 | T-M1 `coven_mirror_tests` | A 1,500-tick Swarm-against-Marines match and its Coven substitute, compared every tick (entities, projectiles, resources, creep, match state, upgrades through the twin map), are identical. The run sees a baneling, a lurker (burrowed), a tumor and broodlings, destroys the pool, completes Pneumatized Carapace (1,071 ticks) and kills a Marine |
 | T-M2 `coven_cross_faction_tests` | 7 tests: creep speed both ways; a Coven pool on Swarm creep; inject on its own hall only; off-creep decay equal to the twin's; Abduct and Fungal Growth on Swarm targets; Coven research raises no Swarm class; each hall spawns its own larva. Transfusion and Neural Parasite are not shipped, and the simulation has no teams (Amendment 2, item 10) |
 | T-M3 `full_match_tests::a_coven_player_plays_a_whole_match` | A scripted Coven player mines, raises a pool, breeds zerglings and wins the skirmish |
-| T-M4 `golden_replay_coven.ron` | 600 ticks, 12 checkpoints; reproduces in debug, release and on `wasm32-wasip1` (wasmtime) on Linux x86_64. CI adds Windows and macOS |
+| T-M4 `golden_replay_coven.ron` | 600 ticks, 12 checkpoints; reproduces in debug, release and on `wasm32-wasip1` (wasmtime) on Linux x86_64. CI adds Windows and macOS. Re-recorded at checksum schema 84 after merging main 351f8af7 (Horizon rule D-H11′ moves the replay from tick 151–200; with the rule off the schema-83 list reproduces) |
 
 ## 4. Throughput and catalog load (plan §11)
 

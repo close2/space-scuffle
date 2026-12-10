@@ -9,9 +9,11 @@
 // behaviour updates this list in the commit that explains why.
 //
 // Recorded for plan 2026-12-09-nocturne-coven-faction WP3 on the tree whose three earlier
-// fixtures are byte-identical to main's (stop rule S-1).
+// fixtures are byte-identical to main's (stop rule S-1). Re-recorded at checksum schema 84 after
+// merging main 351f8af7 (Horizon rule D-H11′): with the rule off and the flag unhashed at schema
+// 83 the merged tree reproduces the schema-83 list; with it on the replay moves from tick 151–200.
 (
-    checksum_schema: 83,
+    checksum_schema: 84,
     seed: 0xC0E7_2026_1209,
     total_ticks: 600,
     checkpoint_interval: 50,
@@ -41,17 +43,17 @@
         (tick: 540, squads: ["swarm_pack", "swarm_line"], order: Stop),
     ],
     checksums: [
-        0xcb0056a8d96aaec1,
-        0x14e1cde465e3d077,
-        0xe8f37120c9dfd254,
-        0xbc4364f27069927d,
-        0xa2dee8c568e3cf6f,
-        0xb8c1b33c5876420c,
-        0x5812ad134109dc13,
-        0x69f1f5f1fe1f1e91,
-        0x1a7c7863ed28067c,
-        0x87fc5154d1b2ae59,
-        0x43cad8cad2a502ec,
-        0x8d1bb4e447e0547f,
+        0xbdcfcfb441c7193d,
+        0x5ea5ef23b72e8846,
+        0x8b7853713e04a7d0,
+        0xb898c6cfbc817aff,
+        0xa7ac4a57e06dc50a,
+        0x7f2248e3e39155a1,
+        0x029f63dada1c84be,
+        0xa84d2de5fef0b2d4,
+        0x77968ac9e29456cb,
+        0x6975381fe176ad68,
+        0xf2a58167eaa934b8,
+        0x6a21790aaa5b7354,
     ],
 )
