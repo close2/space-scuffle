@@ -88,7 +88,19 @@ passenger keeps `is_cloaked`, and leaves the transport cloaked (`permanent_cloak
   Of seeds 1 to 1000, **84** draw it (listed by a scratch probe over `mirror::generate`, kept as
   `~/scratch/cloak-thor-build/mirror-dt-seeds.txt`): 4, 21, 22, 28, 39, 79, 82, 86, 98, 110, 151, 173, 176, 177, 186, 194, 210, 216, 221, 223, 224, 242, 244, 246, 261, 282, 283, 298, 315, 317, 330, 342, 352, 367, 368, 398, 420, 480, 481, 482, 488, 521, 530, 534, 538, 540, 553, 571, 582, 591, 592, 615, 621, 643, 654, 671, 685, 691, 700, 713, 715, 717, 730, 751, 771, 774, 795, 806, 840, 842, 856, 860, 868, 871, 888, 908, 918, 935, 941, 960, 969, 979, 982, 993. The mirror rows that differ must be among
   these; a row outside them, or any other family's, is S-1.
-- **Measured:** pending; `RUN.sh` records the base and the WP1 head together (§1.3).
+- **Measured** (`RUN.sh`, 2026-12-10, base `3d0121e5` against the WP5 head `e2a6aaf1`, which carries WP1, the
+  `burrow-build` merge, WP4, WP2 at schema 86, WP3 and WP5; release; `run/compare.txt`, `cg/report.txt`):
+  - **Matrix** (seeds of record, every battle but 43, which the base lacks): `matrix.csv` **identical**; `matrix.md`
+    differs only in its count line (62 battles and 248 runs against 61 and 244, both with 0 expectation failures).
+  - **Harness** (14 families, seeds 1 to 1000): 13 families **identical**; in `mirror` exactly **84** rows differ,
+    and they are exactly the 84 seeds listed above (`comm` of the two sorted lists is empty both ways). The
+    prediction holds to the seed; S-1 and S-3 do not fire.
+  - **Battle 14** (`14_thor_vs_ultralisk`, seeds of record plus 64): **identical** (`run/b14.diff` empty).
+  - **Callgrind** (instructions per measured tick, 14 throughput rows): the largest rise is **+0.216 %** (row 05,
+    `showcase_canyon`); every other row is +0.14 % or lower, most fall (to −8.6 %, the empty-map rows). S-4 (stop
+    above +1 %) does not fire.
+  - So WP4 and the `burrow-build` merge moved nothing beyond these mirror seeds, and WP2 and WP3 moved nothing at all
+    in the measured worlds, as §3.3 and §5.3 predict.
 
 ## 3. WP4: Surveillance Mode
 
@@ -226,6 +238,44 @@ the first volley's period; High Impact kills a Massive flyer of 300 sooner than 
   data reach no golden world (`probe86/probe-release.log`, `probe-fixtures.log`).
 - `missile_mover_tests`' T-1 table gains Explosive Payload's flight digests, recorded on `46936795` (a missile
   weapon new with WP3; T-1 found it missing).
-- At schema 86 on the branch, `golden_replay_tests`' two replays fail by design (they assert the recorded schema);
-  the re-record waits for 84 and 85 on `main` (STATE.md step 0).
-- `RUN.sh` (matrix, harness, battle 14 on 64 more seeds, callgrind rows): pending (STATE.md).
+- **Re-record for schema 86** (after merging `spells-build` `e130e425`, i.e. `main` with 84 and 85, at `cf47e2eb`):
+  the latency probe re-run on `cf47e2eb` (`probe.py` at schema 85, the gaps under `unhashed`) passes every target
+  named above, so S-2 holds on the new base. Then `golden_replay.ron` (20 checkpoints), `golden_replay_orders.ron`
+  (60), the pocket pin, the WP21 pins (4 `Solver`, 4 `Horizon`), the WP23 pins (5), `SMALL_BATTLE_27_CHECKSUM` and
+  `DEFAULT_SANDBOX_CHECKSUM` are restated at 86, bytes only. Green: those targets and `sim_fixtures` in native
+  release, the goldens in native debug and on `wasm32-wasip1` (wasmtime) in debug and release
+  (`~/scratch/cloak-thor-build/verify86.log`).
+- `RUN.sh` (matrix, harness, battle 14 on 64 more seeds, callgrind rows): run on the WP5 head `e2a6aaf1`; results in
+  §2.3 "Measured" (no stop rule fires) and battle 43 in §6.2.
+
+## 6. WP5: card, looks and the matrix battle
+
+### 6.1 What was built (§10)
+
+- **Card:** no card code; the generic mode-toggle path covers both switches. Two card tests in
+  `client/src/battle_hud/card.rs`: `a_payload_stance_switch_shows_enter_then_leave_with_attack_in_both` (the Thor
+  analogue's `High Impact Payload` / `Explosive Payload`) and
+  `a_detection_stance_switch_shows_enter_then_leave_with_no_a_command` (the Observer analogue's Surveillance Mode,
+  whose stance orders carry no attack).
+- **Looks:** the `colossus_mech` effects block gives Explosive Payload `rocket_trail` / `rocket_hit` and the
+  `high_impact` stance's air weapon `cannon_tracer` / `rocket_hit` (High Impact Payload's look unchanged). No new
+  effect, clip or media (Q0203 (a)).
+- **Deviation from §10 (recorded, not an owner question):** §10 and F-6 say Explosive Payload's 0.5 splash gets no
+  area look. `effect_catalog_tests` requires every splash weapon to name a splash look, so the row names the shipped
+  `flak_burst` (the burst of the Liberator analogue `sky_bastion`'s rockets, the closest air-splash look);
+  `effect_subjects::splash_subjects` binds a splash look shared by several weapons to the widest of their reaches,
+  so at 0.5 it draws as a small burst. This reuses an existing look, adds no art, and leaves F-6 (a look made for
+  this splash) in the client backlog. The plan's `## As built` records it.
+
+### 6.2 The pre-registered battle (§8, S-7)
+
+`43_cloaked_abductor_vs_4_marines` (one Dark Templar analogue against four Marine analogues, attack-moving towards
+each other, 64 cells, 600 ticks, no detector), played once by `RUN.sh` on the WP5 head `e2a6aaf1` on 20 seeds (its four
+seeds of record 3,203,386,110, 11, 22 and 33, and 16 more, 1 to 10 and 12 to 17; `run/final-b43/`) and in
+the matrix's run on its four seeds of record:
+
+- **Every one of the 20 seeds meets the bar:** `blue_survivors` 1, `red_survivors` 0, `blue_health` 120.0 (40 life
+  and 80 shields, so no damage) and an empty `red_first_target_tick` (no marine ever acquired it); the battle ends
+  between ticks 162 and 167. The Dark Templar analogue first acquires a target at tick 23 or 24 and fires four shots, one per marine.
+- **Matrix row:** the `expect` recorded at WP5 (blue survivors 1 with lead hull 40, red 0) holds on all four seeds of
+  record (`expectation_met` true). S-7 does not fire; nothing was tuned.

@@ -262,7 +262,11 @@ use std::path::PathBuf;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 6_800_425_763_709_655_155;
+/// Re-pinned for checksum schema 86 (plan `2026-12-09-permanent-cloak-and-thor-modes` §6, 85 -> 86):
+/// each weapon's uneven strike gaps (`WeaponSpec::uneven_strike_intervals`) and the schema number are
+/// hashed; behaviour unchanged (the trace-identity probe, the gaps unhashed at schema 85, reproduces
+/// the previous value).
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 4_001_439_294_670_237_936;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")
