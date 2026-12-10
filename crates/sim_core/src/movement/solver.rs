@@ -393,7 +393,8 @@ pub(crate) struct ContactSolver {
     pinned: Vec<bool>,
     /// `Horizon` only: friendly part of each ringed attacker's step before band/`E-2`.
     wanted: Vec<SimVec2>,
-    /// `Horizon` only: snapshotted target centres after non-ringed bodies move (`move_planned`).
+    /// `Horizon` only: snapshotted target centres after non-ringed bodies move (`move_planned`),
+    /// and at the start of each `restore_bands` round (`D-H15`).
     centres: Vec<SimVec2>,
     /// `Horizon` only: extra Verlet reach beyond [`PAIR_SLACK`] of the current pair list.
     list_extra: SimScalar,
