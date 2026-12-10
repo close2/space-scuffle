@@ -1064,3 +1064,7 @@ Each change against the text above:
     catalog load rises from 2.92 to 3.43 ms (+17 %). Figures in the evidence, §4, and `DESIGN.md` §5.
 14. **Gate rules.** `assets/catalog/**` already puts `faction_derivations.ron` in the catalog group; the showcase
     take's trigger, which names `units.ron`, names it too. `select.rs` and `merge.rs` need no change.
+15. **Fixtures that draw from the whole catalog.** The movement harness's mirror family
+    (`sim_fixtures::harness::mirror::eligible`) leaves derived rows out: each is its twin, so drawing them would
+    only re-draw the 24 recorded armies. The client's area and tether GPU test takes each look once, since a
+    derived row repeats its twin's looks. The lab's faction badge test pins the Coven's badge to its accent.

@@ -108,13 +108,18 @@ dr10_terrain,dr10_unruled,dr10_free,shove_e";
 
 /// The shipped archetypes a mirror army is drawn from, by id: mobile ground units with a weapon
 /// against ground, no harvesting, supply 1 to 4 counted in whole units rounded up (a test
-/// fixture's rule, kept on whole units by plan `2026-12-05-half-unit-supply` D-8).
+/// fixture's rule, kept on whole units by plan `2026-12-05-half-unit-supply` D-8). Rows of a
+/// derived faction are left out: each is mechanically its source row (plan
+/// `2026-12-09-nocturne-coven-faction` D-2, proved by `coven_mirror_tests`), so drawing them would
+/// only re-draw the recorded armies, not test new movement.
 #[must_use]
 pub fn eligible(catalog: &UnitCatalog) -> Vec<UnitTypeId> {
+    let factions = catalog.factions();
     let mut ids: Vec<UnitTypeId> = catalog
         .archetypes()
         .filter(|a| {
-            a.default_locomotion().mover_type == MoverType::Ground
+            !factions.is_derived(a.faction)
+                && a.default_locomotion().mover_type == MoverType::Ground
                 && !a.is_immobile_by_default()
                 && !matches!(a.shape, ShapeKind::BuildingDome { .. })
                 && a.harvester.is_none()
