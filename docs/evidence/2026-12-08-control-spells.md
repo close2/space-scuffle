@@ -324,3 +324,42 @@ effect id that WP4's names shift, and the factor, the carried plane and the data
 S-1 and S-2 do not fire on these worlds. In the workspace run (debug), the only failures are the six schema-85 pins
 WP1 listed (§4) and the `sim_fixtures` sandbox pin, all re-recorded at STATE.md step 2. Matrix, harness and bench
 wait for `RUN.sh` (STATE.md step 3).
+
+## 9. WP5: card and presentation (as built)
+
+Commits `d6894007` (code, data, tests) and `fc1db444` (plan Amendment 6). WP5 changes no authoritative state: the
+snapshot writer's channel links and the two status flags are presentation output, and the new `presentation` lists in
+`statuses.ron` are read only by the writer (the spell catalog is not hashed). `golden_replay_tests` (both fixtures,
+debug) are green on `d6894007` unchanged, as are `spell_channel_tests`, `graviton_beam_tests`, `neural_parasite_tests`,
+`microbial_shroud_tests`, `snapshot_output_tests` and `runtime_catalog_tests` (`~/scratch/spells-build/wp5-sim-targets.log`).
+
+**Tests added.** `sim_core/tests/control_spells_snapshot_tests.rs`: Graviton Beam publishes one link (caster to
+target, the ability as source) and the target's `lifted` flag for the channel and neither after Cancel; Neural Parasite
+publishes one link across the tentacle's flight and the hold (never two), the taken unit as the caster's with the
+`controlled` flag, and its owner back after Cancel; Microbial Shroud publishes its area (radius 3.5 at the target
+point) and no flag; every channel the view lists has `cancelable` equal to the Cancel command's admission. Client:
+`raised::status_lift` (rise over `rise_ticks` eased, hold, fall over `fall_ticks`, a return during the fall, untouched
+records, the retained buffer, the shipped table read from data), `battle_selection` (a taken unit leaves the selection
+and stays in its groups), `battle_hud::card` (a channelling unit offers Cancel until its channel ends, by its catalog
+channel), `sync_steady_state_tests` (the lift record's buffer is in the census).
+
+**GPU captures** (RX 580, `radv`, through `gpu_run`, which holds the GPU lock for the child;
+`cargo test -p client --test control_spells_gpu_tests -- --ignored --exact control_spells_captures` with
+`SPACE_SCUFFLE_CONTROL_SPELLS_OUT` set; log `~/scratch/spells-build/wp5-captures.log`), in
+`~/scratch/spells-build/wp5-captures/radv/`:
+- `lifted.png`: the enemy unit held by the beam is drawn high above its ground (the child asserts exactly the lift's
+  3.75 above `ground_z` once risen), its ground ring and the air indicator's line on the ground under it, its cast
+  shadow off along the light; the cold blue beam with its body and pulses joins it to the caster. The lifted shell's
+  blue rim is faint at this zoom.
+- `controlled.png`: the dark violet tentacle from the caster to the taken unit, whose bubble carries the violet
+  beating rim; the child asserts it is presented as the viewer's with the `controlled` flag.
+- `shroud.png`: the thin pale grey-green haze over the disc with its denser green edge ring on the radius, billows in
+  it, the caster at its rim and a unit of each side inside, all readable.
+
+**Quick's parts, by hand on `d6894007`** (the gate lock was held by long runs): `cargo fmt --all -- --check`; `cargo
+clippy --workspace --all-targets -- -D warnings`; `workspace_checks` (104 tests); `gate/suite_catalog_tests` (11);
+`sim_types` (all targets); client lib (760); client `effect_catalog_tests`, `effect_runtime_tests`,
+`weapon_look_tests`, `runtime_assets_tests`, `runtime_media_tests`, `battle_presentation_tests`,
+`pipeline_presentation_tests`, `smog_golden_tests`, `sync_steady_state_tests` (`wp5-client-targets.log`). Quick also
+selects every `sim_core` fast target (the writer is in `sim_core`); those not listed above were not re-run, nor the
+valgrind `sync_allocation_count_tests`: the package gate runs them.

@@ -1087,3 +1087,28 @@ Decisions taken while building WP5, each recorded under Q0002 so it can be broug
     scenes on open ground with the abilities copied onto a presentable ground type (the shipped casters have no media).
     The child asserts the lifted record is drawn the lift's height above `ground_z`, the controlled record is the
     viewer's with the flag, and the cloud is presented; captures `lifted.png`, `controlled.png`, `shroud.png`.
+
+## As built
+
+Built on branch `spells-build`, 2026-12-09 to 2026-12-10, from `main` `b7faf1cd`; `origin/main` `351f8af7`
+(`kprime-land`, schema 84) merged at `d82da438`. Evidence:
+[`docs/evidence/2026-12-08-control-spells.md`](../evidence/2026-12-08-control-spells.md).
+
+| WP | Commit | What |
+|---|---|---|
+| WP0 | `fe76dcdd` | Verify items V-1 to V-10 settled (all at their defaults), the censuses begun, B-324 to B-327 filed; Amendment 1 (schema 85, `CancelChannel` tag 32) |
+| WP1 | `0f679ae3`, `6db82c58`, `d5c18bf9` | Channels, `UnitOrder::CancelChannel`, `PlayerView::channel_states`, the schema; Amendment 2 |
+| WP2 | `e5ce8d3c`, `5fb9f77a`, `8579743a` | The D-4 census (S-3 fired; Horizon Amendment 36, D-H18), the combat plane and Graviton Beam; Amendment 3 |
+| WP3 | `faa2a2e2`, `ac7bf67e` | Control transfer and Neural Parasite, innate statuses; Amendment 4 |
+| WP4 | `ab22c34b`, `19dc7d5b` | Microbial Shroud; Amendment 5 |
+| — | `d82da438`, `9e8cc0b6` | `origin/main` merged; goldens and pins re-recorded at schema 85 (evidence §4) |
+| WP5 | `d6894007`, `fc1db444` | Channel links, `Lifted`/`Controlled`, the client lift, selection pruning, Cancel, feed lines, five looks, three GPU captures; Amendment 6 |
+| WP6 | this commit | `DESIGN.md` (Abilities row, B-70 fixed, B-69 narrowed), plan `2026-11-05-sc2-deviation-fixes` A31.10 note, the index row, this section, evidence §9 |
+
+Measured so far: goldens native and `wasm32-wasip1`, debug and release, green at schema 85 after the re-record; every
+latency probe (WP1 to WP4) reproduced every golden and pin with the new hashed fields unhashed, so no golden or pinned
+world moves in behaviour (S-1, S-2 hold there). **Pending:** the heavy records of §8 (matrix at the seeds of record,
+harness seeds 1 to 1,000 × 14 families, the throughput bench rows) through `~/scratch/spells-build/RUN.sh` against
+`351f8af7`, which must show matrix and harness byte-identical and the bench within noise (S-1, S-6), and the package
+gate. The index row moves to `Done` when both are green. B-326 stays open and B-327 open as the interim; B-324 and B-325
+are kept minor deviations.
