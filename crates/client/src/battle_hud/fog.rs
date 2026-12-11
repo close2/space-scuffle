@@ -1,8 +1,10 @@
-//! Applies the fog of war to the scene of a person playing one side.
+//! Applies the fog of war to the scene of a person playing one side, and hides housed units
+//! under every profile.
 //!
 //! # Responsibility
 //! [`refresh_battle_fog`] copies the viewer's knowledge from [`HudModel`] into
-//! [`BattleFog`], and [`apply_battle_fog`] makes the bubbles obey its [`Presence`]: an enemy
+//! [`BattleFog`], and [`apply_battle_fog`] makes the bubbles obey their [`Presence`], as
+//! [`presence_of`] judges it: with no fog only a housed unit is hidden; under fog an enemy
 //! outside `Visible` cells is hidden, an undetected burrowed enemy is hidden, an undetected
 //! cloaked enemy's bubble is hidden too and loses its selection (all the viewer sees of it is
 //! its shimmer, a colourless distortion the effect system holds where it stands,
@@ -24,7 +26,12 @@
 //! the bubble's `selected` flag, which is what the ring and the health bar draw from.
 //!
 //! # Invariants
-//! - Runs only under the `Player` profile, so `Sandbox` keeps every bubble as it was.
+//! - [`refresh_battle_fog`] runs only under the `Player` profile; without it there is no
+//!   [`BattleFog`]. [`apply_battle_fog`] runs under every profile, so that a housed unit, inside a
+//!   structure while it gathers, is never drawn or selected, with or without fog (plan
+//!   `2026-11-24-hidden-harvesters` D-10, Amendment 2, B-357), and the map editor's playtest
+//!   registers it too (Amendment 3, B-358). Without fog it changes no other bubble, so `Sandbox`
+//!   and the playtest keep every other bubble as they were.
 //! - The viewer's own bubbles are always shown. A bubble of anyone else is shown only in sight,
 //!   and a concealed one only where the viewer detects it (plan
 //!   `2026-11-09-effect-visualization` D-5).
@@ -36,7 +43,7 @@
 use bevy::prelude::*;
 
 use super::model::HudModel;
-use crate::battle_pipeline::fog::{BattleFog, Presence};
+use crate::battle_pipeline::fog::{presence_of, BattleFog, Presence};
 use crate::battle_pipeline::session::BattleSession;
 use crate::battle_selection::BattleSelection;
 use crate::bubble_shader::BubbleInstance;
@@ -85,18 +92,19 @@ pub fn refresh_battle_fog(
 /// Any unit not shown has its `selected` flag cleared on this frame, before the ring and the
 /// health bar read it. A housed unit, inside a structure while it gathers, is never shown, and it
 /// also leaves the selection while its control groups keep it (plan
-/// `2026-11-24-hidden-harvesters` D-10).
+/// `2026-11-24-hidden-harvesters` D-10). Without fog (`Sandbox`, no [`BattleFog`] resource) the
+/// housed unit is the only one not shown, so this runs under every profile (Amendment 2, B-357).
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
 )]
 pub fn apply_battle_fog(
-    fog: Res<'_, BattleFog>,
+    fog: Option<Res<'_, BattleFog>>,
     mut selection: ResMut<'_, BattleSelection>,
     mut bubbles: Query<'_, '_, (&mut BubbleInstance, &mut Visibility), With<LiveBattleBubble>>,
 ) {
     for (mut bubble, mut visibility) in &mut bubbles {
-        let presence = fog.presence(&bubble.0);
+        let presence = presence_of(fog.as_deref(), &bubble.0);
         visibility.set_if_neq(if presence.draws_bubble() {
             Visibility::Inherited
         } else {
