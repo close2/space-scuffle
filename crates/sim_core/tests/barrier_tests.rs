@@ -323,6 +323,7 @@ fn b41_the_barrier_absorbs_splash() {
     let mut world = flat_world();
     let mut gun = weapon(30, 10);
     gun.splash = Some(SplashSpec {
+        requires_weapon_range: false,
         zones: vec![sim_types::SplashZone {
             radius: n(2),
             fraction: SimScalar::ONE,

@@ -2358,6 +2358,38 @@ fn an_anchoring_mode_given_hold_position_in_its_file_holds() -> TestResult {
     Ok(())
 }
 
+/// `upgrades` (the text of an `upgrades.ron`) without its `ModifyWeapon` effects on the
+/// archetype `slug`.
+fn without_weapon_changes_of(upgrades: &str, slug: &str) -> String {
+    let target = format!("target_slug: \"{slug}\"");
+    let mut kept = String::new();
+    let mut rest = upgrades;
+    while let Some(start) = rest.find("ModifyWeapon(") {
+        let after = &rest[start..];
+        // The effect ends at the parenthesis that closes `ModifyWeapon(`, and its comma.
+        let mut depth = 0_i32;
+        let close = after
+            .char_indices()
+            .find(|&(_, c)| {
+                depth += match c {
+                    '(' => 1,
+                    ')' => -1,
+                    _ => 0,
+                };
+                c == ')' && depth == 0
+            })
+            .map_or(after.len(), |(index, _)| index + 1);
+        let end = close + usize::from(after[close..].starts_with(','));
+        kept.push_str(&rest[..start]);
+        if !after[..end].contains(&target) {
+            kept.push_str(&after[..end]);
+        }
+        rest = &after[end..];
+    }
+    kept.push_str(rest);
+    kept
+}
+
 /// Plan `2026-11-23-stance-checked-orders` P-8, the simulation half (B-173, C6): a mode whose
 /// replacement ground weapon is removed at run time leaves a unit armed only in that mode
 /// unarmed there, by `stance_armed` and by the settled unit.
@@ -2392,6 +2424,11 @@ fn a_mode_without_its_replacement_weapon_in_its_file_is_unarmed() -> TestResult 
             replace_field_after(&text[at..], &anchor, "ground_weapon_override", "None")
         ),
     )?;
+    // An upgrade that names the removed weapon would now refuse to load (plan
+    // `2026-12-10-weapon-and-ability-range-upgrades` D-5), so its weapon changes go too.
+    let upgrades = bundle.directory.join(FILES[2]);
+    let text = std::fs::read_to_string(&upgrades)?;
+    std::fs::write(&upgrades, without_weapon_changes_of(&text, &arch.slug))?;
     let edited = bundle.load()?;
     for (catalogs, armed) in [(&shipped, true), (&edited, false)] {
         let loaded = catalogs.units.get(arch.unit_type_id)?;

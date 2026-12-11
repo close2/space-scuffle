@@ -1849,16 +1849,17 @@
             research_ticks: 1429,
             researched_at: "burrow_spire_dome",
             requires_structures: ["primal_world_tree_dome"],
+            // 5.0.14 `LurkerRange` (balancemulti UpgradeData:222-232): `Weapon,LurkerMP,Range` +2
+            // and `Effect,LurkerMP,PeriodCount` +2 on the burrowed spines, so they reach 10 and
+            // the line runs 11 searches (plan 2026-12-10-weapon-and-ability-range-upgrades D-8,
+            // B-353).
             effects: [
-                ModifyUnitStat(
+                ModifyWeapon(
                     target_slug: "burrow_scorpion",
-                    max_hp_delta: 0.0,
-                    move_speed_delta: 0.0,
-                    sight_delta: 0.0,
-                    weapon_range_delta: 2.0,
-                    armor_delta: 0.0,
-                    attack_cooldown_delta: 0,
-                    bonus_damage_delta: 0.0,
+                    weapon: Primary,
+                    mode: Some("burrowed"),
+                    range_delta: 2.0,
+                    line_count_delta: 2,
                 ),
             ],
         ),

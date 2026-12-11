@@ -153,7 +153,9 @@ pub struct SplashLine {
     /// The direction the offsets lie in.
     pub axis: SplashLineAxis,
     /// Signed distances in world units from the origin along the axis, one search point each,
-    /// in the order the game's persistent visits them.
+    /// in the order the game's persistent visits them: the whole authored
+    /// `PeriodicOffsetArray`, of which a line runs the first [`Self::count`] (plus researched
+    /// searches; see [`Self::searched`]).
     pub offsets: Vec<SimScalar>,
     /// Ticks between successive searches, the persistent's `PeriodicPeriodArray` (bug B-85):
     /// the first search lands on the release tick and search `k` lands `k × period_ticks`
@@ -161,6 +163,25 @@ pub struct SplashLine {
     /// Colossus' sweep by the owner's answer to Q0064).
     #[serde(default)]
     pub period_ticks: u16,
+    /// How many of [`Self::offsets`] a line runs, from the first: 5.0.14's `PeriodCount`, which
+    /// research may raise (Seismic Spines, plan `2026-12-10-weapon-and-ability-range-upgrades`
+    /// D-6, B-353). `None`, the default, runs them all. Catalog data, not hashed.
+    #[serde(default)]
+    pub count: Option<u16>,
+}
+
+impl SplashLine {
+    /// The offsets a line runs when its attacker's owner has researched `extra` more searches:
+    /// the first `count + extra` of [`Self::offsets`], or all of them when [`Self::count`] is
+    /// `None` or the sum reaches past the authored array (catalog validation keeps every
+    /// researched sum within it).
+    #[must_use]
+    pub fn searched(&self, extra: u16) -> &[SimScalar] {
+        let runs = self.count.map_or(self.offsets.len(), |count| {
+            usize::from(count.saturating_add(extra))
+        });
+        self.offsets.get(..runs).unwrap_or(&self.offsets)
+    }
 }
 
 /// A frontal arc: one search centred on the impact point, like a circle, that reaches only the
@@ -243,6 +264,10 @@ pub enum SplashCliff {
 /// its target directly across a cliff ([`SplashSpec::strike_target_on_other_level`], bug B-170
 /// fixed). See the `DESIGN.md` bug register.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent authored facts of one area (friendly fire, edge offset, other-level strike, weapon-range validator), each read by a different rule"
+)]
 pub struct SplashSpec {
     /// The zones, radii strictly increasing; a unit takes the fraction of the innermost zone
     /// that reaches it, and nothing beyond the last.
@@ -286,6 +311,15 @@ pub struct SplashSpec {
     /// that keeps to its level, which validation requires (D-3).
     #[serde(default)]
     pub strike_target_on_other_level: bool,
+    /// Whether a search strikes only units within the attacker's effective range of the firing
+    /// weapon: 5.0.14's `CValidatorUnitInWeaponRange` (`WeaponInRange`) on the search effect,
+    /// as on the Lurker's `LurkerMPSearch` (`voidmulti` EffectData:820-823; plan
+    /// `2026-12-10-weapon-and-ability-range-upgrades` D-7, B-354). A unit is within range when
+    /// its centre lies at most the range plus both collision radii from the attacker's centre;
+    /// with no live attacker the search strikes nothing. `false`, the default, checks nothing.
+    /// Catalog data, not hashed.
+    #[serde(default)]
+    pub requires_weapon_range: bool,
 }
 
 impl SplashSpec {
@@ -371,19 +405,23 @@ impl SplashSpec {
     ///
     /// `attacker` is where the attacker released the attack, `impact` where it struck, and
     /// `direction` the unit vector of the attack from attacker to target, all in world units.
-    /// A circle or an arc searches once, at `impact`; a line once per offset.
+    /// A circle or an arc searches once, at `impact`; a line once per offset it runs with
+    /// `extra` researched searches ([`SplashLine::searched`]).
     pub fn search_points(
         &self,
-        attacker: SimVec2,
-        impact: SimVec2,
-        direction: SimVec2,
+        (attacker, impact, direction): (SimVec2, SimVec2, SimVec2),
+        extra: u16,
         points: &mut Vec<SimVec2>,
     ) {
         points.clear();
         match self.line_frame(attacker, impact, direction) {
             None => points.push(impact),
             Some((line, origin, axis)) => {
-                points.extend(line.offsets.iter().map(|&offset| origin + axis * offset));
+                points.extend(
+                    line.searched(extra)
+                        .iter()
+                        .map(|&offset| origin + axis * offset),
+                );
             }
         }
     }
@@ -1131,6 +1169,7 @@ mod tests {
     /// A one-zone splash of radius 2 shaped `shape`.
     fn shaped(shape: SplashShape) -> SplashSpec {
         SplashSpec {
+            requires_weapon_range: false,
             zones: vec![SplashZone {
                 radius: SimScalar::from_i32(2),
                 fraction: SimScalar::ONE,
@@ -1168,6 +1207,7 @@ mod tests {
         for splash in [
             shaped(SplashShape::Circle),
             shaped(SplashShape::Line(SplashLine {
+                count: None,
                 origin: SplashLineOrigin::Target,
                 axis: SplashLineAxis::Along,
                 offsets: vec![SimScalar::ZERO],
@@ -1266,7 +1306,7 @@ mod tests {
     #[test]
     fn b19_an_arc_searches_once_at_the_impact() {
         let mut points = Vec::new();
-        arc(180).search_points(sv(0.0, 0.0), sv(3.0, 0.0), sv(1.0, 0.0), &mut points);
+        arc(180).search_points((sv(0.0, 0.0), sv(3.0, 0.0), sv(1.0, 0.0)), 0, &mut points);
         assert_eq!(points, vec![sv(3.0, 0.0)]);
         assert!(arc(180)
             .line_frame(sv(0.0, 0.0), sv(3.0, 0.0), sv(1.0, 0.0))
@@ -1318,6 +1358,7 @@ mod tests {
             fraction: SimScalar::from_i32(quarters) / SimScalar::from_i32(4),
         };
         let splash = SplashSpec {
+            requires_weapon_range: false,
             zones: vec![zone(1, 4), zone(3, 1)],
             shape: SplashShape::Circle,
             friendly_fire: false,
@@ -1336,6 +1377,7 @@ mod tests {
         assert_eq!(splash.fraction_at(SimScalar::from_i32(4)), None);
         assert_eq!(splash.reach(), SimScalar::from_i32(3));
         let empty = SplashSpec {
+            requires_weapon_range: false,
             zones: Vec::new(),
             shape: SplashShape::Circle,
             friendly_fire: false,
@@ -1353,11 +1395,13 @@ mod tests {
     fn b18_search_points_follow_the_shape() {
         let v = |x: i32, y: i32| SimVec2::new(SimScalar::from_i32(x), SimScalar::from_i32(y));
         let line = |origin, axis| SplashSpec {
+            requires_weapon_range: false,
             zones: vec![SplashZone {
                 radius: SimScalar::HALF,
                 fraction: SimScalar::ONE,
             }],
             shape: SplashShape::Line(SplashLine {
+                count: None,
                 origin,
                 axis,
                 offsets: vec![SimScalar::from_i32(-1), SimScalar::from_i32(2)],
@@ -1376,19 +1420,17 @@ mod tests {
             shape: SplashShape::Circle,
             ..line(SplashLineOrigin::Target, SplashLineAxis::Along)
         };
-        circle.search_points(attacker, impact, east, &mut points);
+        circle.search_points((attacker, impact, east), 0, &mut points);
         assert_eq!(points, vec![impact]);
         line(SplashLineOrigin::Attacker, SplashLineAxis::Along).search_points(
-            attacker,
-            impact,
-            east,
+            (attacker, impact, east),
+            0,
             &mut points,
         );
         assert_eq!(points, vec![v(-1, 0), v(2, 0)]);
         line(SplashLineOrigin::Target, SplashLineAxis::Across).search_points(
-            attacker,
-            impact,
-            east,
+            (attacker, impact, east),
+            0,
             &mut points,
         );
         assert_eq!(points, vec![v(5, -1), v(5, 2)]);
@@ -1809,5 +1851,25 @@ mod tests {
         let read: super::WeaponSpec = ron::from_str(&plain)?;
         assert_eq!(read.uneven_strike_intervals, None);
         Ok(())
+    }
+
+    /// Plan `2026-12-10-weapon-and-ability-range-upgrades` D-6: a counted line runs its first
+    /// `count + extra` offsets, all of them past the array or without a count.
+    #[test]
+    fn a_counted_line_runs_its_count_plus_researched_searches() {
+        use super::{SplashLine, SplashLineAxis, SplashLineOrigin};
+        let offsets: Vec<SimScalar> = (1..=12).map(SimScalar::from_i32).collect();
+        let mut line = SplashLine {
+            origin: SplashLineOrigin::Attacker,
+            axis: SplashLineAxis::Along,
+            offsets: offsets.clone(),
+            period_ticks: 2,
+            count: Some(9),
+        };
+        assert_eq!(line.searched(0), &offsets[..9]);
+        assert_eq!(line.searched(2), &offsets[..11]);
+        assert_eq!(line.searched(9), &offsets[..], "past the array: all");
+        line.count = None;
+        assert_eq!(line.searched(2), &offsets[..], "no count: all");
     }
 }

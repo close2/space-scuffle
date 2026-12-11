@@ -627,6 +627,7 @@ fn a_same_level_line_keeps_each_search_to_its_point() {
             },
         ];
         splash.shape = SplashShape::Line(SplashLine {
+            count: None,
             origin: SplashLineOrigin::Attacker,
             axis: SplashLineAxis::Along,
             offsets: vec![s(0.5), s(4.5)],

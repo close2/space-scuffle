@@ -8193,3 +8193,51 @@ fn the_scan_deltas_follow_min_scan_range() -> TestResult {
     assert_eq!(casts, []);
     Ok(())
 }
+
+/// Plan `2026-12-10-weapon-and-ability-range-upgrades` P-14 (B-353, B-354): Seismic Spines adds
+/// 2 to the burrowed spines' range and 2 searches to their line (`LurkerRange`, `balancemulti`
+/// UpgradeData:222-232); the spine line authors 5.0.14's twelve offsets with `PeriodCount` 9
+/// (`swarm` EffectData:3002-3020, `balancemulti` :699-714) and the search's `WeaponInRange`
+/// (`voidmulti` EffectData:820-823).
+#[test]
+fn seismic_spines_and_the_spine_line_follow_starcraft() -> TestResult {
+    let lurker = slug_of("Lurker")?;
+    let (weapons, casts) = range_changes("seismic_spines")?;
+    assert_eq!(
+        weapons,
+        [(
+            lurker.clone(),
+            sim_types::WeaponSlot::Primary,
+            Some("burrowed".to_owned()),
+            2.0,
+            0.0,
+            2
+        )]
+    );
+    assert_eq!(casts, []);
+    assert!(
+        stat_effects("seismic_spines")?.is_empty(),
+        "no archetype-wide range delta"
+    );
+    let catalogs = sim_fixtures::authored_catalogs();
+    let arch = catalogs
+        .units
+        .get_by_slug(&lurker)
+        .ok_or("the Lurker analogue")?;
+    let splash = arch
+        .get_mode("burrowed")
+        .and_then(|mode| mode.ground_weapon_override.clone().flatten())
+        .and_then(|weapon| weapon.splash)
+        .ok_or("the burrowed spines' line")?;
+    let sim_types::SplashShape::Line(line) = &splash.shape else {
+        return Err("a line".into());
+    };
+    let offsets: Vec<f32> = line.offsets.iter().map(|offset| f(*offset)).collect();
+    assert_eq!(
+        offsets,
+        [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0]
+    );
+    assert_eq!(line.count, Some(9));
+    assert!(splash.requires_weapon_range);
+    Ok(())
+}

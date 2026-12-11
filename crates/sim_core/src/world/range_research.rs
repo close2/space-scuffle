@@ -11,7 +11,8 @@
 //!   range plus every completed `ModifyWeapon::scan_range_delta` on the weapon (5.0.14
 //!   `MinScanRange`);
 //! - an ability's cast range: its authored `cast_range` plus every completed
-//!   `ModifyAbilityRange::cast_range_delta` on it.
+//!   `ModifyAbilityRange::cast_range_delta` on it;
+//! - the searches a line weapon adds (`ModifyWeapon::line_count_delta`).
 //!
 //! Statuses apply after it, where the readers apply them today.
 //!
@@ -164,6 +165,23 @@ impl<'a> WeaponResearch<'a> {
             .saturating_add(archetype_delta)
             .saturating_add(range_delta);
         (range, base.saturating_add(scan_delta).max(SimScalar::ZERO))
+    }
+
+    /// The searches `owner`'s research adds to the line of `arch`'s weapon `key` (D-6): the sum
+    /// of the completed `ModifyWeapon::line_count_delta` naming it, saturating (validation keeps
+    /// every sum within the authored offsets).
+    pub(crate) fn line_count_bonus(
+        self,
+        arch: &UnitArchetype,
+        key: WeaponKey,
+        owner: PlayerId,
+    ) -> u16 {
+        let state = self.state(owner);
+        self.unlocks
+            .researched_weapon_changes(state, arch, key)
+            .fold(0_u16, |line, unlock| {
+                line.saturating_add(unlock.line_count_delta)
+            })
     }
 
     /// The cast range of `ability` of `arch` for `owner`, world units (D-4): its `cast_range`

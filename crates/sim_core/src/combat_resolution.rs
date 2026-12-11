@@ -364,25 +364,22 @@ fn hit_angle(origin: SimVec2, target: SimVec2) -> SimAngle {
 }
 
 /// The line a line splash's searches lie on, for their renderer events: the point its offsets
-/// are measured from, that point moved by the largest offset, and the spacing of its first two
-/// offsets, in world units; `None` for a circle. `attacker`, `impact` and `direction` are those of
+/// are measured from, that point moved by the largest offset it runs with `extra` researched
+/// searches, and the spacing of its first two offsets, in world units; `None` for a circle. `attacker`, `impact` and `direction` are those of
 /// [`SplashSpec::line_frame`].
 fn splash_line_view(
     splash: &SplashSpec,
-    attacker: SimVec2,
-    impact: SimVec2,
-    direction: SimVec2,
+    (attacker, impact, direction): (SimVec2, SimVec2, SimVec2),
+    extra: u16,
 ) -> Option<(SimVec2, SimVec2, SimScalar)> {
     splash
         .line_frame(attacker, impact, direction)
         .map(|(line, origin, axis)| {
-            let far = line
-                .offsets
-                .iter()
-                .copied()
-                .max()
-                .unwrap_or(SimScalar::ZERO);
-            let spacing = match line.offsets.as_slice() {
+            // The searches the line runs, researched ones included (plan
+            // `2026-12-10-weapon-and-ability-range-upgrades` D-9, B-353).
+            let searched = line.searched(extra);
+            let far = searched.iter().copied().max().unwrap_or(SimScalar::ZERO);
+            let spacing = match searched {
                 [first, second, ..] => (*second - *first).abs(),
                 _ => SimScalar::ZERO,
             };
@@ -1797,13 +1794,14 @@ impl SimWorld {
         } else {
             hit.position
         };
-        splash.search_points(source.origin, impact, direction, &mut points);
+        let extra = self.line_searches_researched(source);
+        splash.search_points((source.origin, impact, direction), extra, &mut points);
         let area = AreaStrike {
             plane: hit.plane,
             angle: hit.angle,
             primary,
         };
-        let line = splash_line_view(splash, source.origin, impact, direction);
+        let line = splash_line_view(splash, (source.origin, impact, direction), extra);
         let period = match &splash.shape {
             SplashShape::Line(line) => line.period_ticks,
             SplashShape::Circle | SplashShape::Arc(_) => 0,
@@ -1863,6 +1861,37 @@ impl SimWorld {
         self.combat.splash_points = points;
     }
 
+    /// The searches the owner of `source` has researched for the line of its weapon (plan
+    /// `2026-12-10-weapon-and-ability-range-upgrades` D-6): 0 without an attacker's archetype.
+    /// A released line keeps the searches it was laid out with (D-r2).
+    fn line_searches_researched(&self, source: HitSource<'_>) -> u16 {
+        source
+            .slug
+            .and_then(|slug| self.catalog.get_by_slug(slug))
+            .map_or(0, |arch| {
+                self.weapon_research()
+                    .line_count_bonus(arch, source.weapon.key, source.owner)
+            })
+    }
+
+    /// The bound of a search that strikes only units in the attacker's weapon range
+    /// ([`SplashSpec::requires_weapon_range`], 5.0.14 `WeaponInRange`; plan
+    /// `2026-12-10-weapon-and-ability-range-upgrades` D-7, B-354): the attacker's centre now,
+    /// its firing radius, and the weapon's range as `source` resolved it at this search's tick
+    /// (upgrades and statuses included, Q0210 U-35). `None` when there is no live attacker, so
+    /// the search strikes nothing (U-36).
+    fn weapon_range_bound(&self, source: HitSource<'_>) -> Option<(SimVec2, SimScalar)> {
+        let attacker = self.entities.get(&source.attacker?)?;
+        if !attacker.is_alive() {
+            return None;
+        }
+        let arch = self.catalog.get(attacker.unit_type_id).ok()?;
+        Some((
+            attacker.position,
+            source.weapon.max_range + attacker.firing_radius(arch),
+        ))
+    }
+
     /// Strikes every unit `splash` reaches from the search centres `points` on `area`'s plane,
     /// for an attack along the unit vector `direction` (`points` and `direction` come as one
     /// pair): one strike of the hit, so [`Self::apply_splash`] calls it once per strike.
@@ -1877,8 +1906,10 @@ impl SimWorld {
     /// unit's: a ramp cell spans both its landings, and an area on the air plane or a unit in the
     /// air spans every level (plan `2026-11-23-splash-cliff-levels` D-1; owner answer Q0099
     /// 1(c), 2(b), plan `2026-11-24-owner-answers-cliff-and-vision` D-2). Spares `area.primary`, already struck directly,
-    /// and the attacker, which never damages itself. Each struck entity then runs its
-    /// retaliation against the attacker.
+    /// and the attacker, which never damages itself. A splash with
+    /// [`SplashSpec::requires_weapon_range`] strikes only units whose centre lies within the
+    /// weapon's resolved range plus both radii of the live attacker, and nothing without one
+    /// (B-354). Each struck entity then runs its retaliation against the attacker.
     fn strike_area(
         &mut self,
         source: HitSource<'_>,
@@ -1900,6 +1931,16 @@ impl SimWorld {
             );
         }
         let reach = splash.reach();
+        // A search under `WeaponInRange` strikes only units within the weapon's range of the
+        // attacker (U-34: as the attack's own range test, centres within range plus both radii).
+        let bound = splash
+            .requires_weapon_range
+            .then(|| self.weapon_range_bound(source));
+        if matches!(bound, Some(None)) {
+            self.combat.splash_hits = splash_hits;
+            self.combat.splash_levels = levels;
+            return;
+        }
         for (&other_id, other) in &self.entities {
             if struck
                 .as_deref()
@@ -1911,6 +1952,11 @@ impl SimWorld {
             let Ok(other_arch) = self.catalog.get(other.unit_type_id) else {
                 continue;
             };
+            if let Some(Some((from, range))) = bound {
+                if from.distance(other.position) > range + other_arch.collision_radius {
+                    continue;
+                }
+            }
             let edge_distance = |point: &SimVec2| {
                 splash.reach_distance(
                     *point,

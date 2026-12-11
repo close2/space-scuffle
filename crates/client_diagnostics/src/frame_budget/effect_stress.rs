@@ -105,14 +105,17 @@ pub fn published_zones(splash: &SplashSpec) -> [f32; 3] {
     [radius(0), radius(last / 2), splash.reach().to_f32()]
 }
 
-/// The first and the largest offset and the spacing of a line splash, world units.
+/// The first and the largest offset and the spacing of a line splash as an unresearched unit
+/// fires it (the offsets it runs, plan `2026-12-10-weapon-and-ability-range-upgrades` D-6),
+/// world units.
 fn line_of(splash: &SplashSpec) -> Option<(f32, f32, f32)> {
     let SplashShape::Line(line) = &splash.shape else {
         return None;
     };
-    let first = line.offsets.first()?.to_f32();
-    let far = line.offsets.iter().copied().max()?.to_f32();
-    let spacing = match line.offsets.as_slice() {
+    let searched = line.searched(0);
+    let first = searched.first()?.to_f32();
+    let far = searched.iter().copied().max()?.to_f32();
+    let spacing = match searched {
         [a, b, ..] => (*b - *a).abs().to_f32(),
         _ => 0.0,
     };

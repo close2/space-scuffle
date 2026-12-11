@@ -75,3 +75,23 @@ Conclusions:
 - Bugs: B-330 restated, B-353, B-354 (this plan's reservation), B-356 (V-4). B-355 is the faction-construction
   plan's (Lurker Den price; on branch `faction-build` it is still written as B-353 and renumbers when it lands).
 - No schema number (plan §6).
+
+## 5. WP3: worlds that move (plan §8, Amendment 1 A1.2 item 2)
+
+Branch `range-build` (built on `cloak-thor-build` 516c40b0), head of WP3. Method: the WP3 code is inert without its
+data (a line without `count` runs every offset, a splash without `requires_weapon_range` checks nothing), so the
+"before" arm runs the head binary on the catalog of the WP2 commit (`ec57b04d`, `units.ron` and `upgrades.ron`) and
+the "after" arm on the head catalog. Outputs in `~/scratch/range-build/`.
+
+- **Battle 21** (`21_lurker_vs_6_marines`, the shipped pipeline the matrix runs): `matchup_trace --battle
+  21_lurker_vs_6_marines --seeds 24 --no-unit-csv --catalog-dir <arm>` on the 4 seeds of record and 24 more. `seeds.csv`
+  and every per-seed `ticks.csv` are byte-identical before and after: no first differing tick. The Lurker survives on
+  every seed; red survivors 0 / 1 / 2 on 9 / 13 / 6 of the 28 seeds (the seeds of record: 3203386110 tick 439 red 0,
+  11 tick 500 red 1, 22 tick 401 red 0, 33 tick 500 red 2). The expectation `blue (1, 1), red (0, 2)` stands: no
+  marine in this battle stands on the line beyond the weapon's range plus both radii when a search reaches it.
+- **`showcase_effects`** (two `burrow_scorpion`, loadout `showcase_siege_line`), 1,200 ticks headless: a digest of every
+  entity's id, position and life per tick is identical before and after on every tick; deaths per side 4 / 16 at
+  tick 1,200 in both. The capture's `siege` take is unaffected. `scenario_tests`
+  (`the_showcase_effects_battle_anchors_burrows_and_fights`) and `mode_switch_direction_tests` pass.
+- **Goldens and pinned checksums:** `golden_replay_tests` and `checksum_state_tests` pass unchanged after WP1, WP2 and
+  WP3 (S-R1 not triggered).
