@@ -1,28 +1,37 @@
 //! Validation of what a mode may author beyond its stance flags (plan
 //! `2026-12-08-liberator-defender-viking-landing` D-2): a zone (D-3) and the abilities that
-//! enter it.
+//! enter it, a locomotion and a landing; and the stance's weapons and ability list (plan
+//! `2026-12-08-zerg-burrow` D-1, D-2).
 //!
 //! # Responsibility
 //! Checks, when `units.ron` loads, the rules that tie a mode's zone to the archetype's other
 //! data: the zoned mode anchors the unit and carries a ground weapon, exactly one player's
 //! `ToggleMode` ability with a positive `cast_range` enters it, the zone's distances are
-//! positive, and no other mode toggle has a cast range.
+//! positive, and no other mode toggle has a cast range. On the resolved archetype it checks
+//! that a stance which removes its weapons offers no Attack command and that a stance's ability
+//! list names abilities the archetype has.
 //!
 //! # How it fits
 //! `validation.rs` checks each mode on its own (`UnitModeSpecDef::validate`) and then calls
 //! [`validate_mode_zones`] for every unit archetype with its modes and abilities; a structure's
-//! modes refuse a zone there. The simulation reads the zone through `world::mode_zone`.
+//! modes refuse a zone there. The catalog calls [`validate_stances`] on every resolved
+//! archetype. The simulation reads the zone through `world::mode_zone`, the stance's weapons
+//! through `Entity::stance_weapons` and its abilities through
+//! `UnitArchetype::stance_admits_ability`.
 //!
 //! # Invariants
 //! - A loaded zoned mode is immobile, replaces the ground weapon and is entered by exactly one
 //!   player-cast switch whose `cast_range` is positive, so its point is approached as a
 //!   targeted cast's is.
+//! - A loaded mode that removes a weapon and leaves the unit unarmed has no Attack command;
+//!   every name in a loaded `StanceAbilities::Only` list is an ability of the archetype that is
+//!   not a mode switch.
 //! - Every refusal is a typed [`SimCoreError::CatalogInvalidValue`] naming the field.
 
-use super::{LandingDef, ModeZoneDef, StanceLocomotionDef, UnitModeSpecDef};
+use super::{LandingDef, ModeZoneDef, StanceLocomotionDef, UnitArchetype, UnitModeSpecDef};
 use crate::error::{SimCoreError, SimResult};
-use sim_types::MoverType;
 use sim_types::{AbilityEffectSpec, AbilitySpec, AbilityTargetKind};
+use sim_types::{AttackCommand, MoverType, StanceAbilities};
 
 /// A refusal of `field` of `definition` for `reason`.
 fn invalid(definition: &str, field: &str, reason: &'static str) -> SimCoreError {
@@ -107,8 +116,10 @@ pub(super) fn validate_mode_zones(
 
 /// Checks the locomotion and landing rules of D-2 for the modes `modes` of a unit archetype
 /// `definition` on the plane `plane` with collision radius `collision_radius` (world units): a
-/// locomotion puts the unit on another plane; a ground locomotion on an air archetype needs a
-/// landing, and a landing needs a ground locomotion; speeds are finite and non-negative, turn
+/// locomotion puts the unit on another plane, except a burrowed mode's, which is a ground one on
+/// a ground archetype (plan `2026-12-08-zerg-burrow` D-4); a ground locomotion on an air archetype needs a
+/// landing, and a landing needs a ground locomotion, or a burrowed mode on a ground archetype
+/// (plan `2026-12-08-zerg-burrow` A3.1: both directions of a burrow are placed); speeds are finite and non-negative, turn
 /// rates finite and positive, a terrain radius positive and at most the collision radius; a
 /// mode with a locomotion is not immobile and has no zone (one stance changes the plane or
 /// anchors, not both). A landing's search range is positive and its glide window ordered.
@@ -124,15 +135,19 @@ pub(super) fn validate_mode_locomotion(
         let prefix = format!("modes.{}", mode.mode_name);
         if let Some(landing) = &mode.landing {
             landing_values(definition, &format!("{prefix}.landing"), landing)?;
-            if !mode
+            // A burrow places the body in both directions on a ground archetype (plan
+            // `2026-12-08-zerg-burrow` A3.1); any other landing leads into a ground locomotion.
+            let ground_stance = mode
                 .locomotion
                 .as_ref()
-                .is_some_and(|motion| motion.mover_type == MoverType::Ground)
-            {
+                .map_or(plane, |motion| motion.mover_type)
+                == MoverType::Ground;
+            let places_burrow = mode.burrowed && plane == MoverType::Ground;
+            if !ground_stance || !(places_burrow || mode.locomotion.is_some()) {
                 return Err(invalid(
                     definition,
                     &format!("{prefix}.landing"),
-                    "a landing leads into a ground locomotion",
+                    "a landing leads into a ground locomotion, or places a burrow on a ground archetype",
                 ));
             }
         }
@@ -141,11 +156,21 @@ pub(super) fn validate_mode_locomotion(
         };
         let field = format!("{prefix}.locomotion");
         locomotion_values(definition, &field, motion, collision_radius)?;
-        if motion.mover_type == plane {
+        // A burrowed stance moves under ground on its own plane (plan `2026-12-08-zerg-burrow`
+        // D-4): 5.0.14's `RoachBurrowed` and `InfestorBurrowed` are ground movers.
+        if mode.burrowed {
+            if plane != MoverType::Ground || motion.mover_type != MoverType::Ground {
+                return Err(invalid(
+                    definition,
+                    &field,
+                    "a burrowed stance's locomotion is a ground one, on a ground archetype",
+                ));
+            }
+        } else if motion.mover_type == plane {
             return Err(invalid(
                 definition,
                 &field,
-                "a stance's locomotion puts the unit on another plane",
+                "a stance's locomotion puts the unit on another plane, unless it is burrowed",
             ));
         }
         if plane == MoverType::Air
@@ -164,6 +189,63 @@ pub(super) fn validate_mode_locomotion(
                 &field,
                 "a stance with a locomotion moves: it is not immobile and has no zone",
             ));
+        }
+    }
+    Ok(())
+}
+
+/// Checks the stance rules of plan `2026-12-08-zerg-burrow` D-1 and D-2 on every mode of the
+/// resolved `archetype`: a mode that removes a weapon (`ground_weapon_override` or
+/// `air_weapon_override` of `Some(None)`) and so leaves the unit unarmed
+/// ([`UnitArchetype::stance_armed`]) offers no Attack command; each name of a
+/// `StanceAbilities::Only` list is the name of one of the archetype's abilities, and not of a
+/// `ToggleMode` switch (the mode's own leave switch is always admitted, and no other switch is
+/// usable from inside a mode).
+///
+/// # Errors
+/// [`SimCoreError::CatalogInvalidValue`] naming the first field that breaks a rule.
+pub(super) fn validate_stances(archetype: &UnitArchetype) -> SimResult<()> {
+    let slug = &archetype.slug;
+    for mode in &archetype.modes {
+        let removes = matches!(mode.ground_weapon_override, Some(None))
+            || matches!(mode.air_weapon_override, Some(None));
+        if removes
+            && !archetype.stance_armed(Some(mode))
+            && mode.orders.attack == AttackCommand::Attack
+        {
+            return Err(invalid(
+                slug,
+                &format!("modes.{}.orders.attack", mode.mode_name),
+                "a disarmed stance has no Attack command",
+            ));
+        }
+        let StanceAbilities::Only(names) = &mode.abilities else {
+            continue;
+        };
+        for (index, name) in names.iter().enumerate() {
+            let field = || format!("modes.{}.abilities[{index}]", mode.mode_name);
+            match archetype
+                .abilities
+                .iter()
+                .find(|ability| ability.name == *name)
+            {
+                None => {
+                    return Err(invalid(
+                        slug,
+                        &field(),
+                        "must name an ability of the same archetype",
+                    ))
+                }
+                Some(ability) if matches!(ability.target_kind, AbilityTargetKind::ToggleMode) => {
+                    return Err(invalid(
+                        slug,
+                        &field(),
+                        "names a mode switch: a mode's leave switch is always admitted and no \
+                         other switch is used from inside it",
+                    ))
+                }
+                Some(_) => {}
+            }
         }
     }
     Ok(())
@@ -277,10 +359,14 @@ fn zone_values(definition: &str, field: &str, zone: &ModeZoneDef) -> SimResult<(
 
 #[cfg(test)]
 mod tests {
-    use super::validate_mode_zones;
-    use crate::catalog::UnitModeSpecDef;
+    use super::{validate_mode_zones, validate_stances};
+    use crate::catalog::{UnitArchetype, UnitModeSpecDef};
     use crate::error::SimCoreError;
-    use sim_types::AbilitySpec;
+    use crate::UnitCatalog;
+    use sim_types::{
+        AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AttackCommand, MoverType, SimScalar,
+        StanceAbilities, StanceOrders, UnitModeSpec,
+    };
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -381,6 +467,259 @@ mod tests {
         assert_eq!(
             refused(&[unzoned], &[switch("plain", 2.0)?]).as_deref(),
             Some("abilities[0].cast_range")
+        );
+        Ok(())
+    }
+
+    /// Plan `2026-12-08-zerg-burrow` A3.1: a landing on a burrowed mode of a ground archetype
+    /// loads (a burrow places its body in both directions); on any other mode without a ground
+    /// locomotion, or on a burrowed mode of a flyer, it is refused naming the landing.
+    #[test]
+    fn a_burrow_may_author_a_landing() -> TestResult {
+        let row = |burrowed: bool| -> Result<UnitModeSpecDef, ron::error::SpannedError> {
+            ron::from_str(&format!(
+                "(mode_name: \"dug\", cast_ticks: 5, leave_cast_ticks: 4, \
+                 cast_random_delay_max_ticks: 0.0, leave_random_delay_max_ticks: 0.0, \
+                 orders: (stop: true, hold_position: true, attack: Attack), \
+                 is_immobile: true, unpushable: true, burrowed: {burrowed}, \
+                 landing: Some((search_range: 1.4375, glide_from_ticks: 0.0, \
+                 glide_until_ticks: 4.0)))"
+            ))
+        };
+        let field =
+            |plane, mode| match super::validate_mode_locomotion("row", (plane, 0.9375), &[mode]) {
+                Ok(()) => None,
+                Err(SimCoreError::CatalogInvalidValue { field, .. }) => Some(field),
+                Err(other) => Some(other.to_string()),
+            };
+        assert_eq!(field(MoverType::Ground, row(true)?), None);
+        assert_eq!(
+            field(MoverType::Ground, row(false)?).as_deref(),
+            Some("modes.dug.landing")
+        );
+        assert_eq!(
+            field(MoverType::Air, row(true)?).as_deref(),
+            Some("modes.dug.landing")
+        );
+        Ok(())
+    }
+
+    /// A burrowed stance named `dug` that removes both weapons, sees 4 and keeps no ability
+    /// (plan `2026-12-08-zerg-burrow` D-1, D-2), with `orders`.
+    fn dug(orders: StanceOrders) -> UnitModeSpec {
+        UnitModeSpec {
+            mode_name: "dug".to_owned(),
+            cast_ticks: 5,
+            leave_cast_ticks: 4,
+            cast_random_delay_max_ticks: SimScalar::ZERO,
+            leave_random_delay_max_ticks: SimScalar::ZERO,
+            is_immobile: true,
+            unpushable: true,
+            is_cloaked: true,
+            burrowed: true,
+            collision_class: None,
+            sight_radius_override: Some(SimScalar::from_num(4)),
+            ground_weapon_override: Some(None),
+            air_weapon_override: Some(None),
+            zone: None,
+            locomotion: None,
+            landing: None,
+            scan_range_override: None,
+            energy_cost_per_second: SimScalar::ZERO,
+            orders,
+            abilities: StanceAbilities::Only(Vec::new()),
+            hp_regen_per_tick: Some(SimScalar::from_num(0.28)),
+        }
+    }
+
+    /// A shipped mobile ground archetype armed on the ground and in the air or on the ground
+    /// only, without modes, given the `dug` stance with `orders` and its `Burrow` switch after
+    /// its own abilities.
+    fn digger(orders: StanceOrders) -> Result<UnitArchetype, &'static str> {
+        let catalogs = crate::test_support::shipped_catalogs();
+        let mut arch = catalogs
+            .units
+            .archetypes()
+            .find(|arch| {
+                arch.default_locomotion().mover_type == MoverType::Ground
+                    && arch.default_locomotion().max_speed > SimScalar::ZERO
+                    && arch.stance_armed(None)
+                    && arch.modes.is_empty()
+            })
+            .ok_or("the shipped catalog has an armed ground walker without modes")?
+            .clone();
+        arch.modes = vec![dug(orders)];
+        arch.abilities.push(AbilitySpec {
+            name: "Burrow".to_owned(),
+            target_kind: AbilityTargetKind::ToggleMode,
+            energy_cost: SimScalar::ZERO,
+            cooldown_ticks: 0,
+            cast_range: SimScalar::ZERO,
+            effect: AbilityEffectSpec::SwitchMode {
+                mode_name: "dug".to_owned(),
+            },
+            leave_name: Some("Unburrow".to_owned()),
+            cast_backswing_ticks: 0,
+            single_caster: false,
+            target_filter: None,
+            origin: None,
+            usage: sim_types::AbilityUsage::default(),
+            stops_without_deceleration: false,
+            casts_while_moving: false,
+            transient: false,
+            channel: None,
+        });
+        Ok(arch)
+    }
+
+    /// The field `validate_stances` refuses for `arch`, or `None` if it passes.
+    fn stance_refusal(arch: &UnitArchetype) -> Option<String> {
+        match validate_stances(arch) {
+            Err(SimCoreError::CatalogInvalidValue { field, .. }) => Some(field),
+            _ => None,
+        }
+    }
+
+    /// P-5 (plan `2026-12-08-zerg-burrow`, WP1 rows): a disarmed stance with an Attack command
+    /// is refused; without one it loads; a stance that removes one weapon and keeps the other
+    /// keeps its Attack command.
+    #[test]
+    fn a_disarmed_stance_has_no_attack_command() -> TestResult {
+        let none = StanceOrders {
+            stop: false,
+            hold_position: false,
+            attack: AttackCommand::None,
+        };
+        assert_eq!(stance_refusal(&digger(none)?), None);
+        let armed_orders = StanceOrders {
+            attack: AttackCommand::Attack,
+            ..none
+        };
+        let mut arch = digger(armed_orders)?;
+        assert!(!arch.stance_armed(arch.get_mode("dug")), "disarmed");
+        assert_eq!(
+            stance_refusal(&arch).as_deref(),
+            Some("modes.dug.orders.attack")
+        );
+        // Removing the ground weapon alone leaves an armed archetype's air weapon, if any.
+        arch.air_weapon = Some(
+            arch.ground_weapon
+                .clone()
+                .or(arch.weapon.clone())
+                .ok_or("the walker is armed on the ground")?,
+        );
+        arch.modes[0].air_weapon_override = None;
+        assert!(
+            arch.stance_armed(arch.get_mode("dug")),
+            "still armed in the air"
+        );
+        assert_eq!(stance_refusal(&arch), None);
+        Ok(())
+    }
+
+    /// P-5: every name of an `Only` list is an ability of the archetype and not a mode switch.
+    #[test]
+    fn a_stance_ability_list_names_abilities_the_archetype_has() -> TestResult {
+        let none = StanceOrders {
+            stop: false,
+            hold_position: false,
+            attack: AttackCommand::None,
+        };
+        for (names, field) in [
+            (vec!["No Such Ability"], Some("modes.dug.abilities[0]")),
+            (vec!["Burrow"], Some("modes.dug.abilities[0]")),
+        ] {
+            let mut arch = digger(none)?;
+            arch.modes[0].abilities =
+                StanceAbilities::Only(names.iter().map(|&name| name.to_owned()).collect());
+            assert_eq!(stance_refusal(&arch).as_deref(), field, "{names:?}");
+        }
+        let mut arch = digger(none)?;
+        let kept = arch
+            .abilities
+            .iter()
+            .find(|ability| !matches!(ability.target_kind, AbilityTargetKind::ToggleMode))
+            .map(|ability| ability.name.clone());
+        if let Some(kept) = kept {
+            arch.modes[0].abilities = StanceAbilities::Only(vec![kept]);
+            assert_eq!(stance_refusal(&arch), None, "an own ability may be kept");
+        }
+        Ok(())
+    }
+
+    /// P-5: the RON loader reads a stance's ability list, regeneration and sight; a negative
+    /// regeneration is refused naming its field, and a structure's mode authors none.
+    #[test]
+    fn the_loader_reads_and_checks_the_stance_fields() -> TestResult {
+        let factions = crate::test_support::shipped_factions();
+        let units = include_str!("../../../../assets/catalog/units.ron");
+        let structures = include_str!("../../../../assets/catalog/structures.ron");
+        let mode = "mode_name: \"burrowed\",";
+        // The first burrowed mode that authors none of the stance fields (the shipped burrow rows
+        // of plan WP3 author them); the switch that names it follows in the same entry.
+        let at = units
+            .match_indices(mode)
+            .map(|(at, _)| at)
+            .find(|&at| {
+                let block = &units[at + mode.len()..];
+                let block = &block[..block.find("mode_name:").unwrap_or(block.len())];
+                [
+                    "abilities: Only",
+                    "hp_regen_per_tick",
+                    "sight_radius_override",
+                ]
+                .iter()
+                .all(|field| !block.contains(field))
+            })
+            .ok_or("a burrowed mode without stance fields")?;
+        let load = |added: &str| {
+            let edited = format!(
+                "{}{}",
+                &units[..at],
+                units[at..].replacen(mode, &format!("{mode} {added}"), 1)
+            );
+            UnitCatalog::from_ron_str_bundle(&factions, &edited, structures)
+        };
+        let loaded = load(
+            "abilities: Only([]), hp_regen_per_tick: Some(0.28), sight_radius_override: Some(4.0),",
+        )?;
+        // The edited stance is the one that sees 4 and regenerates 0.28 (no shipped one does both).
+        let stance = loaded
+            .archetypes()
+            .filter_map(|arch| arch.get_mode("burrowed"))
+            .find(|stance| {
+                stance.sight_radius_override == Some(SimScalar::from_num(4))
+                    && stance.hp_regen_per_tick == Some(SimScalar::from_f32_lossy(0.28))
+            })
+            .ok_or("the edited burrowed mode")?;
+        assert_eq!(stance.abilities, StanceAbilities::Only(Vec::new()));
+        assert_eq!(
+            stance.hp_regen_per_tick,
+            Some(SimScalar::from_f32_lossy(0.28))
+        );
+        assert_eq!(stance.sight_radius_override, Some(SimScalar::from_num(4)));
+        for (added, field) in [
+            (
+                "hp_regen_per_tick: Some(-0.5),",
+                "modes.burrowed.hp_regen_per_tick",
+            ),
+            (
+                "abilities: Only([\"No Such Ability\"]),",
+                "modes.burrowed.abilities[0]",
+            ),
+        ] {
+            let refused = load(added).err();
+            assert!(
+                matches!(&refused, Some(SimCoreError::CatalogInvalidValue { field: named, .. }) if named == field),
+                "{added}: {refused:?}"
+            );
+        }
+        let structure =
+            structures.replacen(mode, &format!("{mode} hp_regen_per_tick: Some(0.1),"), 1);
+        let refused = UnitCatalog::from_ron_str_bundle(&factions, units, &structure).err();
+        assert!(
+            matches!(&refused, Some(SimCoreError::CatalogInvalidValue { field, .. }) if field == "modes.burrowed"),
+            "a structure's mode regenerates as its archetype: {refused:?}"
         );
         Ok(())
     }

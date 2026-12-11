@@ -615,7 +615,8 @@ impl SimWorld {
             .filter_map(|&id| {
                 let entity = self.entities.get(&id)?;
                 let arch = self.catalog.get(entity.unit_type_id).ok()?;
-                capable(arch).then_some((site.gap(entity.position)?, id))
+                (capable(arch) && entity.settled_stance_goes_to_work(arch))
+                    .then_some((site.gap(entity.position)?, id))
             })
             .min()
             .map(|(_, id)| id)

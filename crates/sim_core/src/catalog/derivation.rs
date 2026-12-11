@@ -1407,6 +1407,14 @@ impl References for UpgradeEffectDef {
                 leave_cast_ticks_delta: _,
                 cast_random_delay_max_delta: _,
                 leave_random_delay_max_delta: _,
+            }
+            // A motion change's collision class is a class name shared by every faction.
+            | Self::ModifyModeMotion {
+                target_slug,
+                mode_name: _,
+                max_speed_delta: _,
+                acceleration_delta: _,
+                collision_class: _,
             } => visitor.archetype("effects.target_slug", target_slug),
         }
     }
@@ -1667,6 +1675,9 @@ impl References for UnitModeSpecDef {
             locomotion: _,
             landing: _,
             scan_range_override: _,
+            hp_regen_per_tick: _,
+            // A stance's ability list names abilities of its own row, keys inherited by the twin.
+            abilities: _,
         } = self;
         ground_weapon_override.walk(visitor)?;
         air_weapon_override.walk(visitor)

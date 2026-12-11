@@ -151,6 +151,32 @@ pub enum UpgradeEffect {
         #[serde(default)]
         leave_random_delay_max_delta: SimScalar,
     },
+    /// Changes how a unit type moves in one stance once the owner has completed the upgrade
+    /// (plan `2026-12-08-zerg-burrow` D-4): 5.0.14 upgrades that name a morphed unit type's
+    /// `Speed`, `Acceleration` or `Collide` (Tunneling Claws on `RoachBurrowed`, `voidmulti`
+    /// UpgradeData:552–559).
+    ///
+    /// Adds no per-player state: the completed upgrade slug is the unlock, read by the stance's
+    /// motion (`SimWorld::stance_motion`). Catalog validation requires the mode to author a
+    /// locomotion, both deltas to be non-negative and at most one such effect per (archetype,
+    /// mode) to set a class.
+    ModifyModeMotion {
+        /// Target unit archetype slug.
+        target_slug: String,
+        /// Name of the target's mode (`UnitModeSpec::mode_name`) whose locomotion changes.
+        mode_name: String,
+        /// Added to the stance's `max_speed`, world units per tick.
+        #[serde(default)]
+        max_speed_delta: SimScalar,
+        /// Added to the stance's `acceleration` and its `deceleration` (Q0067), world units per
+        /// tick per tick.
+        #[serde(default)]
+        acceleration_delta: SimScalar,
+        /// Name of the authored collision class the stance takes instead of its own; `None`
+        /// keeps it.
+        #[serde(default)]
+        collision_class: Option<String>,
+    },
 }
 
 /// Cumulative stat modifications applied to a specific unit type for a player.
@@ -291,10 +317,12 @@ impl PlayerUpgradeState {
                         .or_default()
                         .insert(ability_slug.clone());
                 }
-                // The completed slug inserted above is the whole unlock; the hit, the channel or
-                // the carrier's spec query (plan `2026-12-07-transport-unload-cadence` D-A9) reads it.
+                // The completed slug inserted above is the whole unlock; the hit, the channel, the
+                // stance's motion (plan `2026-12-08-zerg-burrow` D-4) or the carrier's spec query
+                // (plan `2026-12-07-transport-unload-cadence` D-A9) reads it.
                 UpgradeEffect::WeaponHitEffect { .. }
                 | UpgradeEffect::ModifyModeTiming { .. }
+                | UpgradeEffect::ModifyModeMotion { .. }
                 | UpgradeEffect::ModifyTransport { .. } => {}
             }
         }
