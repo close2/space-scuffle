@@ -303,7 +303,9 @@ impl SimWorld {
             .iter()
             .filter_map(|id| {
                 let entity = self.entities.get(id)?;
-                let policy = MotionPolicy::resolve(&self.catalog, &self.map, entity).ok()?;
+                let policy =
+                    MotionPolicy::resolve(&self.catalog, &self.map, self.stance_research(), entity)
+                        .ok()?;
                 // Lanes are ground routes (plan `2026-12-10-cliff-walkers-and-jumpers` D-3,
                 // D-4): a cliff walker or jumper routes alone.
                 (policy.layer == MovementLayer::Ground
@@ -341,6 +343,7 @@ impl SimWorld {
                 entities.get(&id).is_some_and(|entity| {
                     entity.is_alive()
                         && !entity.is_loaded_in_transport()
+                        && !entity.is_inside_foundation()
                         && !ordinal_consumed(ordinal, entity.active_route_ordinal())
                 })
             });
@@ -376,7 +379,9 @@ impl SimWorld {
             let Some(entity) = self.entities.get(&id) else {
                 continue;
             };
-            let Ok(policy) = MotionPolicy::resolve(&self.catalog, &self.map, entity) else {
+            let Ok(policy) =
+                MotionPolicy::resolve(&self.catalog, &self.map, self.stance_research(), entity)
+            else {
                 continue;
             };
             if policy.layer == MovementLayer::Ground

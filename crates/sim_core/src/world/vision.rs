@@ -134,10 +134,14 @@ impl SimWorld {
                     source: VisionSource {
                         pos: entity.position,
                         mover_type: entity.combat_plane(arch),
+                        // A stance may see its own distance (plan `2026-12-08-zerg-burrow`
+                        // D-1); sight upgrades add to it, and the change at a transition
+                        // recasts the source as an upgrade's does (`sees_the_same`).
                         sight_radius: Self::sight_radius_from_upgrades(
                             &self.player_upgrades,
                             arch,
                             entity.owner,
+                            entity.stance_sight_radius(arch),
                         ),
                         // A detector detects only once its construction completes (owner
                         // answer Q0101 3(b); 5.0.14 hides the `Detector` button until then,

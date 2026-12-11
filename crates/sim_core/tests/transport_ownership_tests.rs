@@ -55,6 +55,7 @@ impl Fixture {
         arch.detection_radius = Some(arch.sight_radius);
         arch.scan_range = SimScalar::ZERO;
         arch.supply_cost = Supply::whole(2);
+        arch.cargo_size = 2;
         arch.supply_provided = Supply::whole(80);
         arch.mineral_cost = 7;
         arch.gas_cost = 3;
@@ -94,6 +95,8 @@ impl Fixture {
             scan_range_override: None,
             energy_cost_per_second: SimScalar::ZERO,
             orders: sim_types::StanceOrders::ALL,
+            abilities: sim_types::StanceAbilities::All,
+            hp_regen_per_tick: None,
         }];
         let map = GameMap::new(40, 40, MapCell::default_ground(CliffLevel(0)))?;
         Ok(Self {
@@ -939,7 +942,13 @@ fn carrier_death_mid_unload_kills_only_those_aboard() -> TestResult {
         smart_load: true,
         load_all_radius: None,
         passenger_types: std::sync::Arc::from([]),
+        passenger_factions: std::sync::Arc::from([]),
+        passenger_attributes: sim_types::AttributeFlags::empty(),
         targeted_unload: true,
+        garrison: None,
+        hold: None,
+        load_period_ticks: 0,
+        initial_unload_delay_ticks: 0,
     });
     let carrier = f.spawn(0, 20, 20)?;
     let mut passengers = Vec::new();

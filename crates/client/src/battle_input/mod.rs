@@ -813,6 +813,14 @@ pub(crate) fn targeting_press(
                 return Ok((OrderMarkerKind::Move, unit.ground));
             }
         }
+        // In the Load mode a click on a unit has the selected carriers take it aboard (plan
+        // `2026-12-09-bunker-garrison` D-7, D-12).
+        if *mode == CommandMode::LoadUnit {
+            let unit = aim.unit.ok_or(SubmissionError::NoDestination)?;
+            let order = UnitOrder::LoadUnit { passenger: unit.id };
+            queue.submit_selection(world, frame.owner, selection.ids(), order, frame.shift)?;
+            return Ok((OrderMarkerKind::Move, unit.ground));
+        }
         let ground = ground.ok_or(SubmissionError::NoDestination)?;
         let (order, kind, position) = mode.order_at(world, frame.owner, ground)?;
         queue.submit_selection(world, frame.owner, selection.ids(), order, frame.shift)?;
@@ -1260,6 +1268,7 @@ mod raised_pick_tests {
             stance: sim_types::StanceView::default(),
             status: sim_types::StatusFlags::default(),
             construction_hp_ratio: None,
+            raises_itself: false,
             barrier_ratio: 0.0,
             housed: false,
             mode_zone: None,

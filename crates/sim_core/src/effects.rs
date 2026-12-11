@@ -62,6 +62,9 @@ pub(crate) struct EffectScratch {
     pub(crate) finished: Vec<u32>,
     /// Units that landed in the current displacement sub-step.
     pub(crate) landed: Vec<EntityId>,
+    /// The passengers of the one active `EnumPassengers` node, in boarding order (plan
+    /// `2026-12-09-bunker-garrison` D-8); catalog validation keeps two from nesting.
+    pub(crate) passengers: Vec<EntityId>,
     /// Nodes entered by every walk so far: a diagnostic counter for the work-bound tests,
     /// never read by the simulation.
     pub(crate) visits: u64,
@@ -84,6 +87,7 @@ impl Default for EffectScratch {
             search: Vec::with_capacity(SEARCH_CAPACITY),
             finished: Vec::with_capacity(SEARCH_CAPACITY),
             landed: Vec::with_capacity(SEARCH_CAPACITY),
+            passengers: Vec::new(),
             visits: 0,
             channelling: Vec::new(),
             bearers: Vec::new(),
@@ -105,14 +109,16 @@ impl SimWorld {
         self.effect_scratch.visits
     }
 
-    /// Recomputes `id`'s [`StatusModifiers`] from its statuses, then settles who controls it
-    /// (`control`, plan `2026-12-08-control-spells` D-7). The engine calls it after every
-    /// insertion or removal of a status of `id`, which keeps the cache on the entity equal to
-    /// the fold of the status table and its owner equal to what its statuses say.
+    /// Recomputes `id`'s [`StatusModifiers`] from its statuses and its garrison (plan
+    /// `2026-12-09-bunker-garrison` D-4), then settles who controls it (`control`, plan
+    /// `2026-12-08-control-spells` D-7). The engine calls it after every insertion or removal
+    /// of a status of `id`, and the transport commits after every boarding and unload, which
+    /// keeps the cache on the entity equal to the fold of the status table and the garrison,
+    /// and its owner equal to what its statuses say.
     pub(crate) fn refresh_status_modifiers(&mut self, id: EntityId) {
         let folded = StatusModifiers::of(&self.effects, self.catalog.spells(), id);
         if let Some(entity) = self.entities.get_mut(&id) {
-            entity.status_modifiers = folded;
+            entity.status_modifiers = folded.with_garrison(entity.garrison.map(|post| post.spec));
         }
         self.settle_control(id);
     }

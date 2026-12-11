@@ -693,6 +693,7 @@ Built on branches `cliff-build` (WP0–WP3) and `cliff-wp4` (WP4, WP5, from `cli
 | WP3 | `d5c922e9` | Route and step classes at every terrain consumer (D-4), the hashed timed jump in `movement/cliff_jump.rs` (D-5, D-6), C-3 and C-4; goldens and pins re-recorded for the schema only (P-12: S-C1 did not fire) |
 | WP4 | `6095e2a4` | `CliffJumpView` and the parabola height in the snapshot, Walk in flight, the walker glide (`client::raised::cliff_glide`), the GPU captures |
 | WP5 | this commit | `DESIGN.md` (B-213 fixed, B-352 kept open, the Movement and rendering rows), this section, the index row, Q0212 |
+| Merge | the merge of `faction-wp4` `95189ee4` | The chain below cliff: bunker, Nydus (schema 87) and faction construction (88); cliff's step renumbered 88 → 89, goldens and pins re-recorded for the schema only by the latency probe at 88; P-12 re-run (evidence, "Merge of faction-wp4") |
 
 **Decisions taken while building** (Q0002; each can be brought back; the full text is in the evidence):
 

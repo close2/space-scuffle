@@ -544,3 +544,36 @@ cliff_movers_gpu_tests -- --ignored --exact --nocapture cliff_movers_captures`. 
 The first walker run failed. The session builds its walker table when it is prepared, and the test gave the
 stand-in archetype the capability afterwards. `BattleSession::refresh_glide_walkers` now rebuilds the table from
 the world's catalog, and the staging calls it.
+
+## Merge of faction-wp4 (2026-12-11)
+
+`faction-wp4` `95189ee4` (`origin/main` `52ed5f2a` with the bunker garrison `647ef9a6`, the Nydus network
+`06402829`, schema 87, and faction construction, schema 88) merged into `cliff-wp4` `3ee70a75`. Cloak/Thor's
+schema 86 is not in either side yet; cliff's step stays 89 and renumbers again if 86 lands first with a change of
+number.
+
+**Conflicts (23 files), each resolved keeping both features.** `Entity` keeps `cliff_jump` (hashed after
+`movement`) and `inside_foundation` (hashed after `controlled_from`); `takes_part_in_movement` excludes both a
+jumping unit and one inside its foundation. `MotionPolicy::resolve` takes faction's stance research, with cliff's
+route and step classes (the two cliff call sites and the `cliff_jump` test helper gained the argument). Boarding
+starts the Nydus load period and still waits on a jumping passenger (`InCliffJump`). `CatalogError` holds
+`InvalidCliffTraversal`, `HoldSpecMismatch` and `ModifyTransportOnHold`; `catalog` declares both `builders` and
+`cliff_validation`. The client's `cliff_glide` test record gained `raises_itself`. The Coven derivation needed
+nothing: its destructure already names `cliff_traversal` and `builder`. Test files, `suites.ron`, `DESIGN.md`
+(B-342–B-351 then B-352) and the plans index keep both sides' entries.
+
+**Latency probe at 88** (`~/scratch/cliffmerge/probe88.py`: schema 88, `Entity::cliff_jump` unhashed, the goldens'
+header at 88; applied, run, reverted, never committed), on native release and debug: `golden_replay_tests` (all
+three fixtures), `checksum_state_tests`, `determinism_lockstep_tests`, `horizon_pocket_tests`,
+`horizon_wp21_tests`, `horizon_wp23_tests`, `movement_contact_tests`, `ability_deceleration_tests`,
+`crowd_edge_tests`, `missile_mover_tests`, `sim_fixtures` (all targets) and the lib pin
+`battle_27_in_small_switches_as_before`: 285 of 285 against `faction-wp4`'s schema-88 values on each profile.
+**S-C1 does not fire:** the merge moves no world. The goldens (20, 12 and 60 checkpoints) and the pins (pocket 1,
+WP21 8, WP23 5, target acquisition 1, sandbox 1) were then re-recorded at 89 for the schema only, and pass on native
+release, native debug and `wasm32-wasip1` under wasmtime (the golden replays, release).
+
+**P-12 on the merged tree** (release, unlocked: the gate queue was hours deep): `sc2_who_wins_matchup_matrix_tests`
+4 of 4 and `world_api_surface_tests` 4 of 4. Also green: `sim_core` lib and the cliff, Coven, derivation, faction,
+construction, Nydus, garrison, golden, checksum, reference-value and runtime-catalog tests (1,354 tests with the
+crates below), `sim_fixtures`, `workspace_checks`, `showcase_storyboard_tests`, `cargo fmt --check` and workspace
+`clippy -D warnings`. `cargo gate quick` and `package` were not run here (the package gate is the verifier's).

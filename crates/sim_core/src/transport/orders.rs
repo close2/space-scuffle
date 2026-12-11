@@ -7,7 +7,9 @@
 //! # Rules
 //! - `Load` goes to the passengers, who walk to the carrier and board within the carrier's
 //!   `load_range` of its edge (`Range`). A carrier holding still is not required, only reached.
-//! - Only ground units board. A passenger fills one slot per supply it costs, at least one.
+//! - Only ground units board. A passenger fills its archetype's `cargo_size` slots (5.0.14
+//!   `CargoSize`; plan `2026-12-09-bunker-garrison` D-2, B-64); one of size 0 is no cargo and
+//!   every carrier refuses it (`NotCargo`, checked after the passenger list, before the size).
 //!   Free slots (`cargo_space`), the passenger count (`max_cargo_count`) and the passenger's
 //!   size (`max_cargo_size`) are checked at admission and again at the door.
 //! - `UnloadAll` goes to the carrier and starts an unload here ([`Entity::unload_here`]): the
@@ -37,7 +39,7 @@ use crate::movement::math::{squared_distance, within_distance};
 use crate::movement::{checked_distance, MovementLayer};
 use crate::scenario::ring_perimeter;
 use crate::{Entity, SimWorld, UnitArchetype, UnloadHere};
-use sim_types::{EntityId, PlayerId, SimScalar, SimVec2, Supply, TransportSpec, UnitOrder};
+use sim_types::{EntityId, PlayerId, SimScalar, SimVec2, TransportSpec, UnitOrder};
 
 /// How far, in world units, a pursued unit may move from a pursuer's task goal before the goal
 /// is re-aimed at it: a mover's goal-staleness tolerance (B-67 (ii)), not a load range (plan
@@ -87,14 +89,10 @@ impl SimWorld {
         let Some(spec) = self.effective_transport(target, owner) else {
             return false;
         };
-        let fits_each = self
-            .entities
-            .values()
-            .filter(|entity| entity.transport_carrier() == Some(carrier))
-            .all(|entity| {
-                spec.accepts(entity.unit_type_id)
-                    && self.passenger_slots(entity.id) <= spec.max_cargo_size
-            });
+        let fits_each = self.hold_passengers(carrier).all(|entity| {
+            self.spec_admits(&spec, entity.id)
+                && self.passenger_slots(entity.id) <= spec.max_cargo_size
+        });
         fits_each
             && self.carrier_slots_used(carrier) <= spec.cargo_space
             && self.carrier_passenger_count(carrier) <= spec.max_cargo_count
@@ -114,13 +112,10 @@ impl SimWorld {
         })
     }
 
-    /// Passengers registered aboard `carrier`, dead ones awaiting reap included.
-    fn carrier_passenger_count(&self, carrier: EntityId) -> u32 {
-        let count = self
-            .entities
-            .values()
-            .filter(|entity| entity.transport_carrier() == Some(carrier))
-            .count();
+    /// Passengers registered aboard `carrier`'s hold, dead ones awaiting reap included (plan
+    /// `2026-12-09-nydus-network` D-2: every exit of a shared hold counts the whole hold).
+    pub(crate) fn carrier_passenger_count(&self, carrier: EntityId) -> u32 {
+        let count = self.hold_passengers(carrier).count();
         u32::try_from(count).unwrap_or(u32::MAX)
     }
 
@@ -171,21 +166,39 @@ impl SimWorld {
         })
     }
 
-    /// [`GameCommandError::PassengerNotAccepted`] if `carrier`'s passenger list does not name
-    /// `passenger`'s archetype (plan `2026-12-07-transport-unload-cadence` Amendment 1, D-A5).
+    /// Whether `spec` admits `passenger` by its archetype, faction and attributes
+    /// ([`TransportSpec::admits`]; plan `2026-12-09-bunker-garrison` D-1, D-10). False for an
+    /// entity or archetype that does not exist.
+    pub(crate) fn spec_admits(&self, spec: &TransportSpec, passenger: EntityId) -> bool {
+        self.entities
+            .get(&passenger)
+            .and_then(|entity| self.catalog.get(entity.unit_type_id).ok())
+            .is_some_and(|arch| spec.admits(arch.unit_type_id, arch.faction, arch.attributes))
+    }
+
+    /// [`GameCommandError::PassengerNotAccepted`] if `carrier`'s spec does not admit
+    /// `passenger` by its archetype (plan `2026-12-07-transport-unload-cadence` Amendment 1,
+    /// D-A5), faction or attributes (plan `2026-12-09-bunker-garrison` D-10).
     fn type_refusal(
         &self,
         carrier: EntityId,
         spec: &TransportSpec,
         passenger: EntityId,
     ) -> Option<GameCommandError> {
-        let kind = self.entities.get(&passenger)?.unit_type_id;
-        (!spec.accepts(kind))
+        self.entities.get(&passenger)?;
+        (!self.spec_admits(spec, passenger))
             .then_some(GameCommandError::PassengerNotAccepted { carrier, passenger })
     }
 
-    /// Why `passenger` may not board `carrier` whatever its room: its archetype is not on the
-    /// passenger list, or it is too large.
+    /// [`GameCommandError::NotCargo`] if `passenger` fills no slot: its archetype authors
+    /// `cargo_size` 0, so no carrier takes it (plan `2026-12-09-bunker-garrison` D-2).
+    fn cargo_refusal(&self, carrier: EntityId, passenger: EntityId) -> Option<GameCommandError> {
+        (self.passenger_slots(passenger) == 0)
+            .then_some(GameCommandError::NotCargo { carrier, passenger })
+    }
+
+    /// Why `passenger` may not board `carrier` whatever its room, in this order: its archetype
+    /// is not on the passenger list, it is no cargo, or it is too large.
     fn passenger_refusal(
         &self,
         carrier: EntityId,
@@ -193,34 +206,37 @@ impl SimWorld {
         passenger: EntityId,
     ) -> Option<GameCommandError> {
         self.type_refusal(carrier, spec, passenger)
+            .or_else(|| self.cargo_refusal(carrier, passenger))
             .or_else(|| self.size_refusal(carrier, spec, passenger))
     }
 
-    /// Slots `passenger` fills: its supply cost rounded up to whole units, and at least one
-    /// (B-64; plan `2026-12-05-half-unit-supply` D-8).
+    /// Slots `passenger` fills: its archetype's `cargo_size` (5.0.14 `CargoSize`; plan
+    /// `2026-12-09-bunker-garrison` D-2, B-64). 0 for an archetype that is no cargo, and for an
+    /// entity or archetype that does not exist, which is no cargo either.
     fn passenger_slots(&self, passenger: EntityId) -> u32 {
         self.entities
             .get(&passenger)
             .and_then(|entity| self.catalog.get(entity.unit_type_id).ok())
-            .map_or(1, |arch| passenger_slots_of(arch.supply_cost))
+            .map_or(0, |arch| arch.cargo_size)
     }
 
-    /// Slots of `carrier` already taken.
+    /// Slots of `carrier`'s hold already taken (plan `2026-12-09-nydus-network` D-2).
     pub(crate) fn carrier_slots_used(&self, carrier: EntityId) -> u32 {
-        self.entities
-            .values()
-            .filter(|entity| entity.transport_carrier() == Some(carrier))
+        self.hold_passengers(carrier)
             .map(|entity| self.passenger_slots(entity.id))
             .sum()
     }
 
-    /// Whether this entity walks and may therefore board.
+    /// Whether this entity walks on the ground above it and may therefore board: it is not
+    /// immobile, walks on the ground layer and is not burrowed (plan `2026-12-08-zerg-burrow`
+    /// D-9: 5.0.14's burrowed unit types cannot be loaded, whether or not they move).
     fn can_board(&self, id: EntityId) -> bool {
         self.entities.get(&id).is_some_and(|entity| {
             !entity.is_immobile
                 && self.catalog.get(entity.unit_type_id).is_ok_and(|arch| {
                     MovementLayer::from_mover(entity.locomotion(arch).mover_type)
                         == MovementLayer::Ground
+                        && !entity.is_burrowed(arch)
                 })
         })
     }
@@ -296,9 +312,12 @@ impl SimWorld {
     ///
     /// The passenger must be a live, uncarried, completed walker of `player`'s outside any
     /// structure, carrying nobody itself: the passenger `admit_load` would accept. A selected
-    /// carrier takes the order when it is completed, mobile and has room for the passenger's
-    /// slots; other members, and the passenger itself, are left alone. With no carrier that
-    /// takes it, the first selected carrier's reason is the refusal.
+    /// carrier takes the order when it is completed, mobile or a structure, admits the passenger
+    /// and has room for its slots; other members are left alone. Mobile carriers that take it
+    /// set off for the passenger. When only structure carriers take it, the passenger is given a
+    /// non-queued `Load` to the first of them in id order and walks to it, as Load All's call-in
+    /// sends it (plan `2026-12-09-bunker-garrison` D-7, B-335); the receipt then counts one.
+    /// With no carrier that takes it, the first selected carrier's reason is the refusal.
     ///
     /// # Errors
     /// The selection's own refusals (`validate_selection`); `NotACarrier` naming the first
@@ -306,7 +325,9 @@ impl SimWorld {
     /// (`MissingEntity`, `DifferentOwners`, `DeadEntity`, `IncompleteEntity`, `AlreadyLoaded`,
     /// `HasPassengers`, `SameEntity` when the passenger is the only carrier);
     /// `UntargetableTarget` for a unit inside a structure; `NotACarrier` naming the carrier for
-    /// a passenger that does not walk or a carrier that cannot move; `IncompleteEntity` for an
+    /// a passenger that does not walk or an immobile carrier that is no structure;
+    /// `PassengerNotAccepted`, `NotCargo` or `PassengerTooLarge` for a passenger the carrier
+    /// does not admit; `IncompleteEntity` for an
     /// unfinished carrier; `CarrierFull` for one without room.
     pub(crate) fn admit_load_unit(
         &mut self,
@@ -343,6 +364,14 @@ impl SimWorld {
         if carriers.is_empty() {
             return Err(refusal.unwrap_or(GameCommandError::NotACarrier(first)));
         }
+        if !carriers.iter().any(|&id| self.carrier_moves(id)) {
+            // Only structure carriers took it: the passenger walks to the first, as Load All's
+            // call-in sends it (plan `2026-12-09-bunker-garrison` D-7, B-335).
+            let carrier = carriers.first().copied().unwrap_or(first);
+            self.commit_task_order(passenger, UnitOrder::Load { carrier }, false)?;
+            return Ok(GameCommandReceipt::Accepted { recipients: 1 });
+        }
+        carriers.retain(|&id| self.carrier_moves(id));
         let count = carriers.len();
         for id in carriers {
             self.commit_task_order(id, UnitOrder::LoadUnit { passenger }, queue)?;
@@ -351,10 +380,31 @@ impl SimWorld {
         Ok(GameCommandReceipt::Accepted { recipients: count })
     }
 
+    /// Whether `carrier` can move to pick a passenger up: it is no immobile unit and it moves at
+    /// a positive speed in the stance it is in (`SimWorld::stance_speed_positive`). A structure
+    /// carrier cannot; its passengers walk to it (D-7).
+    fn carrier_moves(&self, carrier: EntityId) -> bool {
+        self.entities.get(&carrier).is_some_and(|entity| {
+            !entity.is_immobile
+                && self
+                    .catalog
+                    .get(entity.unit_type_id)
+                    .is_ok_and(|arch| self.stance_speed_positive(entity, arch))
+        })
+    }
+
     /// Ends `carrier`'s unload here, if any: a load order involving it was admitted, so it
     /// never drops a unit it is picking up (plan `2026-12-07-transport-unload-cadence`
-    /// Amendment 1, D-A2 rule 4; Q0195 U-4).
+    /// Amendment 1, D-A2 rule 4; Q0195 U-4). An exit of a shared hold keeps its stream: its
+    /// boarding bound already keeps newcomers aboard, and 5.0.14 keeps loading and unloading a
+    /// hold independent (plan `2026-12-09-nydus-network` D-4; Q0205 U-17).
     fn end_unload_here(&mut self, carrier: EntityId) {
+        if self
+            .transport_spec(carrier)
+            .is_some_and(|spec| spec.hold.is_some())
+        {
+            return;
+        }
         if let Some(entity) = self.entities.get_mut(&carrier) {
             entity.unload_here = None;
         }
@@ -381,7 +431,7 @@ impl SimWorld {
         if target.is_loaded_in_transport() {
             return Err(TransportAdmissionError::AlreadyLoaded(passenger).into());
         }
-        if target.is_housed() {
+        if target.is_housed() || target.is_inside_foundation() {
             return Err(GameCommandError::UntargetableTarget(passenger));
         }
         if !target.is_completed {
@@ -396,20 +446,20 @@ impl SimWorld {
         Ok(())
     }
 
-    /// Why the selected `carrier` cannot set off for `passenger` now, if it cannot: it is
-    /// unfinished, cannot move, the passenger is too large for it, or it lacks room for the
-    /// passenger's slots or one more passenger.
+    /// Why the selected `carrier` cannot take `passenger` now, if it cannot: it is unfinished,
+    /// it is an immobile unit that is no structure, the passenger is not admitted or too large
+    /// for it, or it lacks room for the passenger's slots or one more passenger. A structure
+    /// carrier is admitted: the passenger walks to it (plan `2026-12-09-bunker-garrison` D-7).
     fn pickup_refusal(&self, carrier: EntityId, passenger: EntityId) -> Option<GameCommandError> {
         let entity = self.entities.get(&carrier)?;
         if !entity.is_completed {
             return Some(TransportAdmissionError::IncompleteEntity(carrier).into());
         }
-        let mobile = !entity.is_immobile
-            && self
-                .catalog
-                .get(entity.unit_type_id)
-                .is_ok_and(|arch| entity.locomotion(arch).max_speed > SimScalar::ZERO);
-        if !mobile {
+        let structure = self
+            .catalog
+            .get(entity.unit_type_id)
+            .is_ok_and(|arch| matches!(arch.shape, sim_types::ShapeKind::BuildingDome { .. }));
+        if !structure && !self.carrier_moves(carrier) {
             return Some(GameCommandError::NotACarrier(carrier));
         }
         let spec = self.transport_spec(carrier)?;
@@ -547,6 +597,7 @@ impl SimWorld {
             && entity.is_completed
             && !entity.is_loaded_in_transport()
             && !entity.is_housed()
+            && !entity.is_inside_foundation()
             && !super::passenger_busy(entity)
             && self.can_board(entity.id)
             && !self.has_transport_passengers_prevalidated(entity.id)
@@ -556,7 +607,10 @@ impl SimWorld {
     /// Admits `UnloadAll` (`at` is `None`) or `UnloadAt { target }` for every selected carrier
     /// holding passengers (plan `2026-12-07-transport-unload-cadence` D-4). An air carrier's
     /// target is moved into its domain ([`Self::clamp_into_map`]); a ground carrier walks to the
-    /// target's free cell when it steps the order ([`Self::pursuit_goal`]).
+    /// target's free cell when it steps the order ([`Self::pursuit_goal`]). An unfinished
+    /// carrier, which holds cargo only as an emerging exit of a shared hold, is left out; when
+    /// it is all that holds any, the refusal is `IncompleteEntity` (plan
+    /// `2026-12-09-nydus-network` D-2, D-10).
     pub(crate) fn admit_unload(
         &mut self,
         player: PlayerId,
@@ -566,8 +620,17 @@ impl SimWorld {
     ) -> Result<GameCommandReceipt, GameCommandError> {
         self.validate_selection(player, recipients)?;
         let mut count = 0;
+        let mut incomplete = None;
         for &id in recipients {
             if !self.has_transport_passengers_prevalidated(id) {
+                continue;
+            }
+            if self
+                .entities
+                .get(&id)
+                .is_some_and(|carrier| !carrier.is_completed)
+            {
+                incomplete.get_or_insert(id);
                 continue;
             }
             let order = match at {
@@ -580,7 +643,9 @@ impl SimWorld {
             count += 1;
         }
         if count == 0 {
-            return Err(GameCommandError::NothingToUnload);
+            return Err(incomplete.map_or(GameCommandError::NothingToUnload, |id| {
+                TransportAdmissionError::IncompleteEntity(id).into()
+            }));
         }
         Ok(GameCommandReceipt::Accepted { recipients: count })
     }
@@ -637,7 +702,20 @@ impl SimWorld {
             self.end_task(id, Some(TaskEventKind::CarrierUnavailable));
             return;
         }
+        if !self.door_open(carrier) {
+            // The door's period runs: the passenger keeps its order and waits at the door
+            // (plan `2026-12-09-nydus-network` D-3).
+            return;
+        }
         self.board_at_the_door(id, id, carrier);
+    }
+
+    /// Whether `carrier` may take a passenger aboard this tick: its load period has run out
+    /// (`Entity::load_cooldown` is 0; plan `2026-12-09-nydus-network` D-3).
+    fn door_open(&self, carrier: EntityId) -> bool {
+        self.entities
+            .get(&carrier)
+            .is_some_and(|entity| entity.load_cooldown == 0)
     }
 
     /// One tick of a `LoadUnit` order at the front of carrier `id`'s queue (plan
@@ -669,7 +747,7 @@ impl SimWorld {
             self.end_task(id, Some(TaskEventKind::CarrierUnavailable));
             return;
         }
-        if target.is_housed() {
+        if target.is_housed() || target.is_inside_foundation() {
             return;
         }
         if !self.within_boarding_reach(actor, target, spec.load_range) {
@@ -678,6 +756,9 @@ impl SimWorld {
             return;
         }
         self.halt_task(id);
+        if !self.door_open(id) {
+            return;
+        }
         if self.board_at_the_door(id, passenger, id) {
             self.end_task(id, None);
         }
@@ -708,7 +789,8 @@ impl SimWorld {
     }
 
     /// Loads `passenger` into `carrier` once they meet, for the task of `actor` (one of the
-    /// two); true if it boarded. A refusal ends `actor`'s task with
+    /// two); true if it boarded, which starts the carrier's load period (`load_period_ticks`;
+    /// plan `2026-12-09-nydus-network` D-3). A refusal ends `actor`'s task with
     /// [`TaskEventKind::CarrierUnavailable`], and a corrupt relation is also diagnosed, except
     /// for a passenger in a cliff jump: the task waits for its landing.
     fn board_at_the_door(
@@ -718,7 +800,15 @@ impl SimWorld {
         carrier: EntityId,
     ) -> bool {
         match self.load_transport_prevalidated(passenger, carrier) {
-            Ok(_) => true,
+            Ok(_) => {
+                let period = self
+                    .transport_spec(carrier)
+                    .map_or(0, |spec| spec.load_period_ticks);
+                if let Some(entity) = self.entities.get_mut(&carrier) {
+                    entity.load_cooldown = period;
+                }
+                true
+            }
             // A jumping passenger boards once it lands: the task waits (plan
             // `2026-12-10-cliff-walkers-and-jumpers` Amendment 1 C-4, U-30).
             Err(TransportAdmissionError::InCliffJump(_)) => false,
@@ -803,17 +893,34 @@ impl SimWorld {
     /// [`Self::step_unload_here`] steps whatever order the carrier takes up next, so a later
     /// `Move` does not end them. A carrier with nobody aboard is left as it was.
     pub(crate) fn step_unload(&mut self, id: EntityId) {
-        if self.transport_spec(id).is_none() {
+        let Some(spec) = self.transport_spec(id) else {
             self.end_task(id, Some(TaskEventKind::NotCapable));
             return;
-        }
-        let aboard = self.has_transport_passengers_prevalidated(id);
-        if let Some(carrier) = self.entities.get_mut(&id) {
-            if aboard {
-                carrier.unload_here = Some(UnloadHere::default());
-            }
+        };
+        if self.has_transport_passengers_prevalidated(id) {
+            self.start_unload_here(id, &spec);
         }
         self.finish_task_gliding(id);
+    }
+
+    /// Starts, or re-issues, carrier `id`'s unload here (plan `2026-12-09-nydus-network` D-4).
+    /// The stream takes the passengers aboard now: its bound is the world's next boarding place,
+    /// so a unit boarding later stays aboard; a re-issued stream raises the bound to take them
+    /// too (Q0205 U-19). A new stream's first drop waits the spec's
+    /// `initial_unload_delay_ticks` (`InitialUnloadDelay`), or the period still running if
+    /// longer; a re-issued one keeps its countdown, which outlives orders.
+    fn start_unload_here(&mut self, id: EntityId, spec: &TransportSpec) {
+        let bound = self.next_boarding_seq;
+        let Some(carrier) = self.entities.get_mut(&id) else {
+            return;
+        };
+        if carrier.unload_here.is_none() {
+            carrier.unload_cooldown = carrier.unload_cooldown.max(spec.initial_unload_delay_ticks);
+        }
+        carrier.unload_here = Some(UnloadHere {
+            idle_ticks: 0,
+            boarded_before: bound,
+        });
     }
 
     /// One tick of an `UnloadAt { target }` order at the front of `id`'s queue: Unload All At
@@ -830,6 +937,23 @@ impl SimWorld {
             self.end_task(id, Some(TaskEventKind::NotCapable));
             return;
         };
+        if spec.initial_unload_delay_ticks > 0 && !self.carrier_moves(id) {
+            // A structure with an initial delay is in reach of the point on the order's first
+            // tick or never; in reach, Unload All At sets down exactly what Unload All does,
+            // around the structure, so it hands over to the unload here, which takes the delay
+            // (plan `2026-12-09-nydus-network` D-4; validation lets only a structure have one).
+            match self.approach_unload_point(id, &spec, target) {
+                Some(true) => {
+                    if self.has_transport_passengers_prevalidated(id) {
+                        self.start_unload_here(id, &spec);
+                    }
+                    self.finish_task_gliding(id);
+                }
+                Some(false) => {}
+                None => self.end_task(id, Some(TaskEventKind::Unreachable)),
+            }
+            return;
+        }
         let mut passengers = std::mem::take(&mut self.economy.passengers);
         self.collect_passengers_in_load_order(id, &mut passengers);
         let outcome = self.unload_step(id, &spec, Some(target), &passengers);
@@ -893,8 +1017,20 @@ impl SimWorld {
             }
             return;
         };
+        let bound = self
+            .entities
+            .get(&id)
+            .and_then(|carrier| carrier.unload_here)
+            .map_or(0, |state| state.boarded_before);
         let mut passengers = std::mem::take(&mut self.economy.passengers);
         self.collect_passengers_in_load_order(id, &mut passengers);
+        // Only the cargo aboard when the stream started, or was last re-issued, leaves (plan
+        // `2026-12-09-nydus-network` D-4); when none of it is left the stream ends.
+        passengers.retain(|passenger| {
+            self.entities
+                .get(passenger)
+                .is_some_and(|entity| entity.boarding_seq < bound)
+        });
         let outcome = self.unload_step(id, &spec, None, &passengers);
         let left = passengers.len();
         self.economy.passengers = passengers;
@@ -923,16 +1059,20 @@ impl SimWorld {
         }
     }
 
-    /// Fills `out` with the living passengers aboard `carrier` in load order: ascending
+    /// Fills `out` with the living passengers aboard `carrier`'s hold in load order: ascending
     /// [`Entity::boarding_seq`], first aboard first out (plan
     /// `2026-12-07-transport-unload-cadence` Amendment 1, D-A1), ties (none in a valid world)
-    /// by id.
-    fn collect_passengers_in_load_order(&self, carrier: EntityId, out: &mut Vec<EntityId>) {
+    /// by id. For an exit of a shared hold, whichever exit they entered by (plan
+    /// `2026-12-09-nydus-network` D-2; 5.0.14's hold is one queue).
+    pub(crate) fn collect_passengers_in_load_order(
+        &self,
+        carrier: EntityId,
+        out: &mut Vec<EntityId>,
+    ) {
         out.clear();
         out.extend(
-            self.entities
-                .values()
-                .filter(|entity| entity.transport_carrier() == Some(carrier) && entity.is_alive())
+            self.hold_passengers(carrier)
+                .filter(|entity| entity.is_alive())
                 .map(|entity| entity.id),
         );
         out.sort_unstable_by_key(|id| {
@@ -1013,7 +1153,7 @@ impl SimWorld {
         let arch = self.catalog.get(actor.unit_type_id).ok()?;
         let reach = spec.max_unload_range.saturating_add(arch.collision_radius);
         let in_reach = within_distance(actor.position, point, i128::from(reach.raw()));
-        let mobile = !actor.is_immobile && actor.locomotion(arch).max_speed > SimScalar::ZERO;
+        let mobile = !actor.is_immobile && self.stance_speed_positive(actor, arch);
         if !mobile {
             return in_reach.then_some(true);
         }
@@ -1057,7 +1197,7 @@ impl SimWorld {
         let Some(spot) = self.unload_spot(passenger, centre, bound) else {
             return false;
         };
-        match self.unload_transport_prevalidated(passenger, spot) {
+        match self.unload_through_prevalidated(passenger, carrier, spot) {
             Ok(_) => true,
             Err(TransportAdmissionError::Invariant(source)) => {
                 self.report_transport_invariant(source);
@@ -1217,18 +1357,6 @@ enum UnloadStep {
     Unreachable,
 }
 
-/// The cargo slots a passenger of supply cost `supply` fills: the cost rounded up to whole
-/// units, and at least one (B-64; plan `2026-12-05-half-unit-supply` D-8). A half-supply unit
-/// fills one slot.
-const fn passenger_slots_of(supply: Supply) -> u32 {
-    let slots = supply.ceil_whole();
-    if slots == 0 {
-        1
-    } else {
-        slots
-    }
-}
-
 impl From<TransportInvariant> for GameCommandError {
     fn from(source: TransportInvariant) -> Self {
         Self::Transport(source.into())
@@ -1237,21 +1365,98 @@ impl From<TransportInvariant> for GameCommandError {
 
 #[cfg(test)]
 mod tests {
+    use crate::economy::GameCommandError;
     use sim_map::{CliffLevel, GameMap, MapCell};
     use sim_types::{EntityId, MoverType, PlayerId, SimScalar, SimVec2, TransportSpec};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-    /// Plan `2026-12-05-half-unit-supply` D-8: a passenger's slots are its supply rounded up,
-    /// and at least one.
+    /// The shipped archetypes that walk: the units that could ever board.
+    fn walkers(world: &crate::SimWorld) -> Vec<sim_types::UnitTypeId> {
+        world
+            .catalog
+            .archetypes()
+            .filter(|a| {
+                a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
+                    && !a.is_immobile_by_default()
+                    && a.capabilities.transport.is_none()
+            })
+            .map(|a| a.unit_type_id)
+            .collect()
+    }
+
+    /// Plan `2026-12-09-bunker-garrison` P-2, D-2 (B-64): a passenger fills exactly its
+    /// archetype's `cargo_size` slots, whatever its supply cost, for every shipped walker.
     #[test]
-    fn passenger_slots_round_half_supply_up() {
-        use sim_types::Supply;
-        assert_eq!(super::passenger_slots_of(Supply::ZERO), 1);
-        assert_eq!(super::passenger_slots_of(Supply::HALF), 1);
-        assert_eq!(super::passenger_slots_of(Supply::ONE), 1);
-        assert_eq!(super::passenger_slots_of(Supply::from_halves(3)), 2);
-        assert_eq!(super::passenger_slots_of(Supply::whole(8)), 8);
+    fn passenger_slots_are_the_archetypes_cargo_size() -> TestResult {
+        let map = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0)))?;
+        let mut world = crate::test_support::world(map, 5);
+        let kinds = walkers(&world);
+        assert!(!kinds.is_empty(), "the shipped catalog has walkers");
+        for (index, kind) in kinds.into_iter().enumerate() {
+            let column = f32::from(u8::try_from(index % 12)?);
+            let row = f32::from(u8::try_from(index / 12)?);
+            let id = world.spawn_unit(kind, PlayerId(0), v(4.0 + 4.0 * column, 4.0 + 4.0 * row))?;
+            let size = world.catalog.get(kind)?.cargo_size;
+            assert_eq!(world.passenger_slots(id), size, "{kind:?}");
+        }
+        assert_eq!(
+            world.passenger_slots(EntityId(u32::MAX)),
+            0,
+            "a missing entity"
+        );
+        Ok(())
+    }
+
+    /// Plan `2026-12-09-bunker-garrison` P-2, D-2: a walker of `cargo_size` 0 is refused
+    /// `NotCargo` by every carrier, after the passenger list (a carrier whose list leaves it out
+    /// says `PassengerNotAccepted`) and before the size rule (a carrier whose largest passenger is
+    /// smaller than every size still says `NotCargo`); one of size 1 or more passes the rule.
+    #[test]
+    fn a_unit_of_cargo_size_zero_is_not_cargo() -> TestResult {
+        let (mut world, carrier, aboard, spec) = loaded_carrier(v(12.0, 12.0))?;
+        let kinds = walkers(&world);
+        let not_cargo = kinds
+            .iter()
+            .copied()
+            .find(|&kind| world.catalog.get(kind).is_ok_and(|a| a.cargo_size == 0))
+            .ok_or("the shipped catalog has a walker that is no cargo")?;
+        let stranger = world.spawn_unit(not_cargo, PlayerId(0), v(6.0, 6.0))?;
+        assert_eq!(
+            world.passenger_refusal(carrier, &spec, stranger),
+            Some(GameCommandError::NotCargo {
+                carrier,
+                passenger: stranger
+            })
+        );
+        assert_eq!(world.passenger_refusal(carrier, &spec, aboard), None);
+        let mut tiny = spec.clone();
+        tiny.max_cargo_size = 0;
+        assert_eq!(
+            world.passenger_refusal(carrier, &tiny, stranger),
+            Some(GameCommandError::NotCargo {
+                carrier,
+                passenger: stranger
+            }),
+            "the cargo rule comes before the size rule"
+        );
+        let other = kinds
+            .iter()
+            .copied()
+            .find(|&kind| kind != not_cargo)
+            .ok_or("a second walker")?;
+        let mut listed = spec;
+        listed.passenger_types = std::sync::Arc::from([other]);
+        assert_eq!(
+            world.passenger_refusal(carrier, &listed, stranger),
+            Some(GameCommandError::PassengerNotAccepted {
+                carrier,
+                passenger: stranger
+            }),
+            "the passenger list comes before the cargo rule"
+        );
+        Ok(())
     }
 
     fn v(x: f32, y: f32) -> SimVec2 {

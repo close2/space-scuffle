@@ -150,8 +150,11 @@ impl SimWorld {
         if !actor.can_attack(archetype, followed, target_archetype) {
             return None;
         }
-        let own = MotionPolicy::resolve(&self.catalog, &self.map, actor).ok()?;
-        let theirs = MotionPolicy::resolve(&self.catalog, &self.map, followed).ok()?;
+        let own =
+            MotionPolicy::resolve(&self.catalog, &self.map, self.stance_research(), actor).ok()?;
+        let theirs =
+            MotionPolicy::resolve(&self.catalog, &self.map, self.stance_research(), followed)
+                .ok()?;
         let range = self.catalog.movement_rules().follow_acquire_range();
         let reach = i128::from(range.raw())
             + i128::from(own.radius.raw())
@@ -262,7 +265,9 @@ impl SimWorld {
             return Ok(FollowStep::End);
         }
         let (target_at, _) = self.pursued_motion(target, followed);
-        let target_radius = MotionPolicy::resolve(&self.catalog, &self.map, followed)?.radius;
+        let target_radius =
+            MotionPolicy::resolve(&self.catalog, &self.map, self.stance_research(), followed)?
+                .radius;
         let (position, anchor) = (actor.position, actor.movement.follow_rest);
         if let Some(anchor) = anchor {
             let slop = self.catalog.movement_rules().follow_range_slop();
@@ -380,8 +385,9 @@ impl SimWorld {
                 entity: target,
                 reason: "followed target disappeared",
             })?;
-        let touch =
-            policy.radius + MotionPolicy::resolve(&self.catalog, &self.map, followed)?.radius;
+        let touch = policy.radius
+            + MotionPolicy::resolve(&self.catalog, &self.map, self.stance_research(), followed)?
+                .radius;
         let moving = self.pursued_motion(target, followed).1 != SimVec2::ZERO;
         // A field borrow, apart from the pathfinder and the workspace the walk borrows mutably.
         let actor = self

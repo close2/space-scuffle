@@ -40,8 +40,10 @@
 //!   authored rows are untouched, so a catalog with an empty derivation list equals one without
 //!   the mechanism.
 //! - A reference to a row or class of any faction other than the source is kept unchanged.
-//! - Keys (ability, mode, autocast, effect-tree, status, creep-source and power-network names)
-//!   are inherited, never patched: code and other files match them.
+//! - Keys (ability, mode, autocast, effect-tree, status, creep-source, power-network and
+//!   shared-hold names) are inherited, never patched: code and other files match them. A derived
+//!   carrier therefore opens on its source's hold; holds are per player, so the two factions'
+//!   exits never share cargo.
 
 use super::DeathSpawnSpecDef;
 use super::{
@@ -455,6 +457,8 @@ fn check_faction_graph(
 pub(crate) struct DerivationMap {
     /// The source faction's slug.
     source: String,
+    /// The target faction's slug, the image of [`Self::source`] where a row names a faction.
+    target: String,
     /// Source unit or structure slug → target slug.
     archetypes: BTreeMap<String, String>,
     /// Source unit or structure ID → target ID.
@@ -527,6 +531,7 @@ impl DerivationMap {
         let classes = ClassMaps::build(derivation, factions)?;
         Ok(Self {
             source: derivation.from.clone(),
+            target: derivation.faction.clone(),
             archetypes,
             archetype_ids,
             upgrades,
@@ -933,6 +938,11 @@ pub(crate) trait ReferenceVisitor {
     /// # Errors
     /// The visitor's refusal.
     fn armor_class(&mut self, field: &'static str, slug: &mut String) -> VisitResult;
+    /// A faction named by slug (an admission list, not the row's own identity).
+    ///
+    /// # Errors
+    /// The visitor's refusal.
+    fn faction(&mut self, field: &'static str, slug: &mut String) -> VisitResult;
     /// A weapon's display name.
     ///
     /// # Errors
@@ -1039,6 +1049,13 @@ impl ReferenceVisitor for Remapper<'_> {
         Ok(())
     }
 
+    fn faction(&mut self, _: &'static str, slug: &mut String) -> VisitResult {
+        if *slug == self.map.source {
+            slug.clone_from(&self.map.target);
+        }
+        Ok(())
+    }
+
     fn weapon_name(&mut self, name: &mut String) -> VisitResult {
         let Some(target) = self.weapon_names.get(name.as_str()) else {
             return Err(FactionDerivationError::UntranslatedDisplayText {
@@ -1109,6 +1126,17 @@ impl ReferenceVisitor for LeftoverCheck<'_> {
         self.check(field, slug)
     }
 
+    fn faction(&mut self, field: &'static str, slug: &mut String) -> VisitResult {
+        if *slug == self.map.source {
+            return Err(FactionDerivationError::UnresolvedReference {
+                row: self.row.to_owned(),
+                field,
+                slug: slug.clone(),
+            });
+        }
+        Ok(())
+    }
+
     fn weapon_name(&mut self, _: &mut String) -> VisitResult {
         Ok(())
     }
@@ -1136,6 +1164,7 @@ impl References for UnitArchetypeDef {
             attributes: _,
             max_hp: _,
             max_shields: _,
+            cargo_size: _,
             max_energy: _,
             start_energy: _,
             life_armor: _,
@@ -1225,6 +1254,12 @@ impl References for StructureArchetypeDef {
             display_name: _,
             lore_description: _,
             sc2_inspiration: _,
+            cargo_size: _,
+            build_vital_start: _,
+            cancelable: _,
+            constructing_armor_bonus: _,
+            completion_alert: _,
+            default_stance_orders: _,
             footprint: _,
             radius: _,
             footprint_shape: _,
@@ -1379,6 +1414,14 @@ impl References for UpgradeEffectDef {
                 leave_cast_ticks_delta: _,
                 cast_random_delay_max_delta: _,
                 leave_random_delay_max_delta: _,
+            }
+            // A motion change's collision class is a class name shared by every faction.
+            | Self::ModifyModeMotion {
+                target_slug,
+                mode_name: _,
+                max_speed_delta: _,
+                acceleration_delta: _,
+                collision_class: _,
             } => visitor.archetype("effects.target_slug", target_slug),
         }
     }
@@ -1525,7 +1568,8 @@ impl References for CapabilitiesDef {
             barrier: _,
             attack_dash: _,
             is_resource_dropoff: _,
-            can_construct: _,
+            // A builder spec holds enums only, no catalog reference.
+            builder: _,
             transport,
             abilities,
             modes,
@@ -1566,12 +1610,24 @@ impl References for TransportSpecDef {
             smart_load: _,
             load_all_radius: _,
             passenger_types,
+            passenger_factions,
+            passenger_attributes: _,
             targeted_unload: _,
+            garrison: _,
+            hold: _,
+            load_period_ticks: _,
+            initial_unload_delay_ticks: _,
         } = self;
         each(
             passenger_types,
             "transport.passenger_types",
             V::archetype,
+            visitor,
+        )?;
+        each(
+            passenger_factions,
+            "transport.passenger_factions",
+            V::faction,
             visitor,
         )
     }
@@ -1632,6 +1688,9 @@ impl References for UnitModeSpecDef {
             locomotion: _,
             landing: _,
             scan_range_override: _,
+            hp_regen_per_tick: _,
+            // A stance's ability list names abilities of its own row, keys inherited by the twin.
+            abilities: _,
         } = self;
         ground_weapon_override.walk(visitor)?;
         air_weapon_override.walk(visitor)

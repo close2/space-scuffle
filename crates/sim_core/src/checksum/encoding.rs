@@ -18,7 +18,7 @@ use crate::larva::{LarvaLink, LarvaState, QueuedInject};
 use crate::match_state::MatchState;
 use crate::movement::cliff_jump::{CliffJump, CliffJumpPhase};
 use crate::movement::groups::{GroupLane, LaneState, RouteGroup, RouteGroupId, RouteGroupKind};
-use crate::production::construction::Construction;
+use crate::production::construction::{Construction, ConsumedBuilder, Raising};
 use crate::production::{MorphProgress, ProductionItem, ProductionJob, WarpCharge, WarpProgress};
 use crate::world::channels::{ChannelEnd, SpellChannel};
 use crate::world::death_spawns::PendingDeathSpawn;
@@ -355,7 +355,12 @@ fields!(ActiveBuff {
     speed_multiplier,
     attack_rate_multiplier
 });
-fields!(UnloadHere { idle_ticks });
+// Plan `2026-12-09-nydus-network` D-4 (schema 87): the stream's boarding bound, after the idle
+// ticks.
+fields!(UnloadHere {
+    idle_ticks,
+    boarded_before
+});
 fields!(BarrierState {
     raised_ticks,
     absorb_left,
@@ -433,6 +438,8 @@ fields!(Entity {
     attack_dash_cooldown,
     // Plan `2026-12-07-transport-unload-cadence` D-3 (schema 80): the carrier's unload period.
     unload_cooldown,
+    // Plan `2026-12-09-nydus-network` D-3 (schema 87): the door's load period.
+    load_cooldown,
     // Its Amendment 1, D-A1 and D-A2 (schema 81): the passenger's place in the boarding order,
     // and the carrier's unload here (an option tag, then its idle ticks).
     boarding_seq,
@@ -470,6 +477,9 @@ fields!(Entity {
     channel,
     // Its D-7 (schema 85): the owner a controlled unit returns to, an option tag then the player.
     controlled_from,
+    // Plan `2026-12-10-faction-construction` D-4 (schema 88): the foundation a consumed builder
+    // is hidden inside, an option tag then its id.
+    inside_foundation,
     ability_cooldowns,
     is_cloaked,
     max_hp,
@@ -510,6 +520,8 @@ fields!(Entity {
 } unhashed {
     hull_turn_budget,
     status_modifiers,
+    // Plan `2026-12-09-bunker-garrison` D-3: a cache validated against the carrier link.
+    garrison,
 });
 // Plan `2026-12-08-control-spells` §6 (schema 85): a spell channel's reason to end, by tag.
 impl Canonical for ChannelEnd {
@@ -1142,8 +1154,17 @@ fields!(Construction {
     final_hp_residue,
     paid_minerals,
     paid_gas,
-    last_worked_tick
+    last_worked_tick,
+    // Plan `2026-12-10-faction-construction` D-2 (schema 88): who raises the foundation (a tag),
+    // the builder hidden inside it (an option tag, then its id and its release byte), and D-8's
+    // shield gain per worked tick and final residue.
+    raising,
+    consumed_builder,
+    shields_per_tick,
+    final_shields_residue
 });
+tags!(Raising { Builders = 0, Itself = 1 });
+fields!(ConsumedBuilder { unit, release });
 fields!(MatchState {
     result,
     participants,
@@ -1789,12 +1810,87 @@ mod tests {
         Ok(())
     }
 
-    /// Plan `2026-12-08-control-spells` §6, P-7: the schema each entity's spell channel and the
-    /// `CancelChannel` order are hashed under, after the landing plan's (83) and `kprime-land`'s
-    /// (84).
+    /// Plan `2026-12-10-faction-construction` §6: the schema the construction record's raiser,
+    /// hidden builder and shield gain and each entity's foundation are hashed under, after the
+    /// control spells' (85) and the provisional cloak/Thor (86) and Nydus (87) steps, and plan
+    /// `2026-12-10-cliff-walkers-and-jumpers` §6: each entity's cliff jump is hashed under the
+    /// next step (89).
     #[test]
     fn the_schema_is_89() {
         assert_eq!(super::super::CHECKSUM_SCHEMA_VERSION, 89);
+    }
+
+    /// Plan `2026-12-10-faction-construction` §6: two records differing only in who raises them,
+    /// in their hidden builder or its release, or in their shield gain digest differently.
+    #[test]
+    fn a_construction_record_hashes_its_raiser_builder_and_shields() {
+        use crate::production::construction::{Construction, ConsumedBuilder, Raising};
+        use sim_types::{EntityId, SimScalar};
+        let base = Construction {
+            remaining_ticks: 3,
+            total_ticks: 4,
+            hp_per_tick: SimScalar::ONE,
+            final_hp_residue: SimScalar::ZERO,
+            paid_minerals: 100,
+            paid_gas: 0,
+            last_worked_tick: None,
+            raising: Raising::Builders,
+            consumed_builder: None,
+            shields_per_tick: SimScalar::ZERO,
+            final_shields_residue: SimScalar::ZERO,
+        };
+        let hidden = ConsumedBuilder {
+            unit: EntityId(9),
+            release: false,
+        };
+        let variants = [
+            Construction {
+                raising: Raising::Itself,
+                ..base
+            },
+            Construction {
+                consumed_builder: Some(hidden),
+                ..base
+            },
+            Construction {
+                consumed_builder: Some(ConsumedBuilder {
+                    release: true,
+                    ..hidden
+                }),
+                ..base
+            },
+            Construction {
+                shields_per_tick: SimScalar::ONE,
+                ..base
+            },
+            Construction {
+                final_shields_residue: SimScalar::ONE,
+                ..base
+            },
+        ];
+        let mut digests = vec![digest(&base)];
+        digests.extend(variants.iter().map(digest));
+        let mut unique = digests.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), digests.len(), "every variant digests apart");
+    }
+
+    /// Plan `2026-12-10-faction-construction` §6: two entities differing only in the foundation
+    /// they are hidden inside digest differently.
+    #[test]
+    fn an_entity_hashes_its_foundation() -> Result<(), Box<dyn std::error::Error>> {
+        use sim_types::{EntityId, PlayerId, SimVec2};
+        let catalogs = crate::test_support::shipped_catalogs();
+        let arch = catalogs.units.archetypes().next().ok_or("a row")?;
+        let outside = crate::Entity::from_archetype(EntityId(1), PlayerId(0), SimVec2::ZERO, arch);
+        let mut inside = outside.clone();
+        inside.inside_foundation = Some(EntityId(2));
+        assert_ne!(digest(&outside), digest(&inside));
+        let mut elsewhere = outside.clone();
+        elsewhere.inside_foundation = Some(EntityId(3));
+        assert_ne!(digest(&inside), digest(&elsewhere));
+        Ok(())
     }
 
     /// Plan `2026-12-10-cliff-walkers-and-jumpers` §6 (schema 89): a cliff jump encodes its

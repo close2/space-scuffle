@@ -270,11 +270,21 @@ use std::collections::BTreeMap;
 /// 32, `CancelChannel`, with no payload; and each projectile's attacker plane,
 /// `ActiveProjectile::attacker_plane` (a `MoverType` tag), after `chain` (plan
 /// `2026-12-08-control-spells` §6, D-8).
+/// Schema 87 adds each carrier's load countdown, `Entity::load_cooldown` (a `u16`), after
+/// `unload_cooldown`, and an unload here's boarding bound, `UnloadHere::boarded_before` (a `u64`),
+/// after its idle ticks (plan `2026-12-09-nydus-network` §6).
+/// Schema 88 adds each construction record's raiser, `Construction::raising` (a tag: 0
+/// `Builders`, 1 `Itself`), the builder hidden inside it, `Construction::consumed_builder` (an
+/// option tag, then its id and its release `bool`), and its shield gain,
+/// `Construction::shields_per_tick` and `Construction::final_shields_residue` (`SimScalar` raw),
+/// after `last_worked_tick`; and each entity's foundation, `Entity::inside_foundation` (an option
+/// tag, then the id), after `controlled_from` (plan `2026-12-10-faction-construction` §6).
 /// Schema 89 adds each entity's cliff jump, `Entity::cliff_jump` (an option tag, then its phase
 /// tag — 0 `PreLaunch`, 1 `Flight`, 2 `PostLand`, 3 `MoveOut` — its ticks left in the phase, a
 /// `u32`, its launch point and its landing point), after `movement` (plan
-/// `2026-12-10-cliff-walkers-and-jumpers` D-6, §6). The number is provisional: 86 to 88 are
-/// taken by plans in flight, and it is renumbered at merge if they have not all landed.
+/// `2026-12-10-cliff-walkers-and-jumpers` D-6, §6).
+/// The numbers are provisional: 86 is claimed by the cloak/Thor build, not on this branch's base,
+/// and each step renumbers to the next free number at merge.
 pub const CHECKSUM_SCHEMA_VERSION: u32 = 89;
 
 // PERFORMANCE RATIONALE:

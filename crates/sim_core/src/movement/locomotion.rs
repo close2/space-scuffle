@@ -878,7 +878,8 @@ impl SimWorld {
                 entity: id,
                 reason: "movement actor is absent",
             })?;
-        let policy = MotionPolicy::resolve(&self.catalog, &self.map, actor)?;
+        let policy =
+            MotionPolicy::resolve(&self.catalog, &self.map, self.stance_research(), actor)?;
         let foundation = self.map.structures().contains_key(&id);
         if foundation && !actor.is_immobile {
             return Err(MovementInvariant::InvalidState {
@@ -899,20 +900,33 @@ impl SimWorld {
             .catalog
             .get(actor.unit_type_id)
             .map_err(|_| MovementInvariant::MissingArchetype(id))?;
-        // Base and upgrades × buffs × creep (plan `2026-12-02-creep` D-7), then statuses.
+        // The stance's motion with research (plan `2026-12-08-zerg-burrow` D-4): base and
+        // upgrades × buffs × creep (plan `2026-12-02-creep` D-7), then statuses.
         let creep = self.creep_speed_factor(arch, actor);
-        let speed = self
-            .effective_max_speed((arch, actor.locomotion(arch)), actor.owner)
-            .and_then(|base| {
-                base.checked_mul(actor.speed_multiplier()?)
+        let stance = self
+            .stance_research()
+            .entity_motion(&self.catalog, actor, arch)
+            .map_err(|e| arithmetic(id, e))?;
+        let speed = actor
+            .speed_multiplier()
+            .and_then(|multiplier| {
+                stance
+                    .max_speed
+                    .checked_mul(multiplier)
                     .and_then(|speed| speed.checked_mul(creep))
                     .ok_or(MovementMathError::Unrepresentable)
             })
             .map(|speed| actor.status_modifiers().move_speed(speed))
             .map_err(|e| arithmetic(id, e))?;
         let motion = actor.locomotion(arch);
-        let step = accelerated_speed(speed, motion.acceleration, motion.max_speed, actor.velocity);
-        let deceleration = (motion.deceleration < motion.max_speed).then_some(motion.deceleration);
+        let step = accelerated_speed(
+            speed,
+            stance.acceleration,
+            stance.stance_speed,
+            actor.velocity,
+        );
+        let deceleration =
+            (stance.deceleration < stance.stance_speed).then_some(stance.deceleration);
         Ok(MotionEntry {
             id,
             policy,
@@ -2181,7 +2195,8 @@ impl SimWorld {
         origin: AttackOrigin,
     ) -> Result<Option<Pursuit>, MovementInvariant> {
         let id = entry.id;
-        let target_policy = MotionPolicy::resolve(&self.catalog, &self.map, target)?;
+        let target_policy =
+            MotionPolicy::resolve(&self.catalog, &self.map, self.stance_research(), target)?;
         let arch = self
             .catalog
             .get(actor.unit_type_id)

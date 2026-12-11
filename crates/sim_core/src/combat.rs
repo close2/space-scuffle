@@ -185,7 +185,7 @@ pub fn calculate_hit_damage_upgraded(
             target_archetype,
         ),
         attacker_spec,
-        target_archetype,
+        (target_archetype, SimScalar::ZERO),
         target_upgrades,
         target_shields,
         target_hp,
@@ -199,22 +199,38 @@ pub fn calculate_hit_damage_upgraded(
 /// ([`crate::entity::BarrierState`]) has absorbed part of the strike: a damage response acts
 /// on the damage before defence, as Hardened Shield's cap does in Liquipedia's "Damage
 /// Calculation" ("Damage Capped", then defence).
+///
+/// `target` is the target's archetype and the life armour it holds beyond the archetype's own
+/// now: [`constructing_armor`] for a foundation, 0 otherwise.
 pub(crate) fn mitigate_weapon_strike(
     raw_damage: SimScalar,
     attacker_spec: &WeaponSpec,
-    target_archetype: &UnitArchetype,
+    (target_archetype, armor_bonus): (&UnitArchetype, SimScalar),
     target_upgrades: &PlayerUpgradeState,
     target_shields: SimScalar,
     target_hp: SimScalar,
 ) -> DamageResolution {
     mitigate_strike(
         raw_damage,
-        target_archetype,
+        (target_archetype, armor_bonus),
         target_upgrades,
         target_shields,
         target_hp,
         structure_strike_against(attacker_spec, target_archetype).is_some_and(|s| s.ignores_armor),
     )
+}
+
+/// The life armour a structure of `archetype` holds beyond its own while it is a foundation
+/// (`under_construction`): its row's `constructing_armor_bonus` (plan `2026-12-09-nydus-network`
+/// D-8; 5.0.14's Nydus Worm, a buff removed by `IsConstructing`), 0 once it completes and for
+/// every row that authors none.
+#[must_use]
+pub(crate) fn constructing_armor(archetype: &UnitArchetype, under_construction: bool) -> SimScalar {
+    if under_construction {
+        archetype.foundation.constructing_armor_bonus
+    } else {
+        SimScalar::ZERO
+    }
 }
 
 /// The target's life armour: base `life_armor`, plus its armour-class upgrade level, plus its
@@ -240,10 +256,11 @@ fn effective_life_armor(
 /// exceeds the shields, the shields take what they have and the rest of the *shield-mitigated*
 /// damage, less life armour, reaches life (B-15; Liquipedia "Damage Calculation", "Total
 /// Damage"). The 0.5 minimum on that life part is kept pending Q0062. With `ignores_armor`
-/// (a structure strike with `ArmorReduction` 0, B-82) neither armour applies.
+/// (a structure strike with `ArmorReduction` 0, B-82) neither armour applies, nor `armor_bonus`,
+/// the life armour the target holds beyond its archetype's now.
 fn mitigate_strike(
     raw_damage: SimScalar,
-    target_archetype: &UnitArchetype,
+    (target_archetype, armor_bonus): (&UnitArchetype, SimScalar),
     target_upgrades: &PlayerUpgradeState,
     target_shields: SimScalar,
     target_hp: SimScalar,
@@ -253,7 +270,7 @@ fn mitigate_strike(
     let life_armor = if ignores_armor {
         SimScalar::ZERO
     } else {
-        effective_life_armor(target_archetype, target_upgrades)
+        effective_life_armor(target_archetype, target_upgrades) + armor_bonus
     };
 
     let (applied_shield_damage, applied_life_damage) = if target_shields > SimScalar::ZERO {
@@ -336,7 +353,7 @@ pub fn calculate_splash_damage_upgraded(
     Some(mitigate_weapon_strike(
         raw_damage,
         attacker_spec,
-        target_archetype,
+        (target_archetype, SimScalar::ZERO),
         target_upgrades,
         target_shields,
         target_hp,
@@ -1037,8 +1054,8 @@ pub(crate) fn step_resolved_weapon(
 ) -> bool {
     // A hidden unit (valid cargo, or a gatherer inside a structure; plan
     // `2026-11-24-hidden-harvesters` D-4) has no weapon participation; even cooldown/phase
-    // remain frozen.
-    if entity.is_hidden() {
+    // remain frozen. A garrisoned passenger fires out (plan `2026-12-09-bunker-garrison` D-5).
+    if entity.is_hidden() && !entity.fires_from_cargo() {
         return false;
     }
     // A weapon working against another target, or none, is no longer engaged (B-29).

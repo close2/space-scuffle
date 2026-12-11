@@ -107,6 +107,9 @@ pub struct HudGeometry {
     /// The focused larva spawner's larva and inject line in the selection column (plan
     /// `2026-12-02-morphs-larva-warpin-power` WP8).
     pub larva_line: Option<egui::Rect>,
+    /// The focused carrier's passengers line in the selection column (plan
+    /// `2026-12-09-nydus-network` D-11, C-3).
+    pub cargo_line: Option<egui::Rect>,
     /// The window showing how the match ended.
     pub result: Option<egui::Rect>,
     /// The button of the result window that starts a new match.

@@ -468,8 +468,13 @@
             effects: [
                 // 5.0.14 `TerranBuildingArmor` (voidmulti UpgradeData:254-271): the Command
                 // Center's transport `MaxCargoCount` and `TotalCargoSpace` +5 (plan
-                // `2026-12-07-transport-unload-cadence` A1.2 S16, D-A9). The Bunker's +2 waits for
-                // the Bunker (F-A1).
+                // `2026-12-07-transport-unload-cadence` A1.2 S16, D-A9), and the Bunker's
+                // `BunkerTransport` +2 and +2 (:265-266; plan `2026-12-09-bunker-garrison` D-1, G11).
+                ModifyTransport(
+                    target_slug: "fortress_bunker_dome",
+                    cargo_space_delta: 2,
+                    max_cargo_count_delta: 2,
+                ),
                 ModifyTransport(
                     target_slug: "foundry_core_dome",
                     cargo_space_delta: 5,
@@ -1646,6 +1651,15 @@
                     attack_cooldown_delta: 0,
                     bonus_damage_delta: 0.0,
                 ),
+                // RoachBurrowed Speed +0.84 per Normal s = 0.04704 per tick (liberty UpgradeData:1922-1931,
+                // voidmulti :233-235; plan 2026-12-08-zerg-burrow D-4, S7): the burrowed stance only.
+                ModifyModeMotion(
+                    target_slug: "rhino_beetle",
+                    mode_name: "burrowed",
+                    max_speed_delta: 0.04704,
+                    acceleration_delta: 0.0,
+                    collision_class: None,
+                ),
             ],
         ),
         (
@@ -1660,7 +1674,19 @@
             research_ticks: 1964,
             researched_at: "carapace_mound_dome",
             requires_structures: ["canopy_grove_dome"],
-            effects: [],
+            effects: [
+                // Final 5.0.14 values on RoachBurrowed (liberty UpgradeData:778-787, swarm :318-323, voidmulti
+                // :552-559; plan 2026-12-08-zerg-burrow D-4, S6): Speed +1.4062 per Normal s = 0.078747 per
+                // tick, Acceleration +1000 = 3.136, and Collide Land1 0, Land7 1: the class of the burrowed
+                // Infestor analogue. LifeRegenRate +0 (swarm's +5 set to 0), so no regeneration change.
+                ModifyModeMotion(
+                    target_slug: "rhino_beetle",
+                    mode_name: "burrowed",
+                    max_speed_delta: 0.078747,
+                    acceleration_delta: 3.136,
+                    collision_class: Some("burrow_mover"),
+                ),
+            ],
         ),
         (
             upgrade_id: 73,
@@ -1895,6 +1921,64 @@
                 UnlockAbility(
                     target_slug: "mycelium_shaman",
                     ability_slug: "Neural Parasite",
+                ),
+            ],
+        ),
+        // Burrow (plan 2026-12-08-zerg-burrow D-6): LairResearch Research4, Time 100 Normal s = 1786 ticks,
+        // 100 minerals, 100 gas, Upgrade Burrow (liberty AbilData:2391-2398), researched at the three hall
+        // analogues as Pneumatized Carapace is; no structure requirement in the data copies (A1.4). It
+        // unlocks the burrow of the units Burrow affects (swarm UpgradeData:12-31, voidmulti :59-64), whose
+        // burrow-down morphs require UseBurrow (S3); the Lurker analogue's burrow requires nothing, so it is
+        // not listed. Upgrade 112: 83 to 111 are the Nocturne Coven's (plan 2026-12-09-nocturne-coven-faction
+        // D-5), so the research takes the next free ID (plan 2026-12-08-zerg-burrow Amendment on the Coven).
+        (
+            upgrade_id: 112,
+            slug: "burrow",
+            name: "burrow",
+            display_name: "Burrow",
+            faction: "sylvan_swarm",
+            level: 1,
+            mineral_cost: 100,
+            gas_cost: 100,
+            research_ticks: 1786,
+            researched_at: "ancient_tree_dome",
+            requires_structures: [],
+            effects: [
+                UnlockAbility(
+                    target_slug: "nectar_worker",
+                    ability_slug: "Burrow",
+                ),
+                UnlockAbility(
+                    target_slug: "razor_mantis",
+                    ability_slug: "Burrow",
+                ),
+                UnlockAbility(
+                    target_slug: "volatile_tick",
+                    ability_slug: "Burrow",
+                ),
+                UnlockAbility(
+                    target_slug: "rhino_beetle",
+                    ability_slug: "Burrow",
+                ),
+                UnlockAbility(
+                    target_slug: "mortar_stag",
+                    ability_slug: "Burrow",
+                ),
+                UnlockAbility(
+                    target_slug: "thorn_viper",
+                    ability_slug: "Burrow",
+                ),
+                UnlockAbility(
+                    target_slug: "hive_matron",
+                    ability_slug: "Burrow",
+                ),
+                UnlockAbility(
+                    target_slug: "mycelium_shaman",
+                    ability_slug: "Burrow",
+                ),
+                UnlockAbility(
+                    target_slug: "stag_behemoth",
+                    ability_slug: "Burrow",
                 ),
             ],
         ),

@@ -98,7 +98,9 @@ impl SimWorld {
         centre: SimVec2,
         range: SimScalar,
     ) -> Result<Option<SimVec2>, ProductionInvariant> {
-        let Ok(policy) = MotionPolicy::resolve(&self.catalog, &self.map, unit) else {
+        let Ok(policy) =
+            MotionPolicy::resolve(&self.catalog, &self.map, self.stance_research(), unit)
+        else {
             return Ok(None);
         };
         let body = if range > SimScalar::ZERO {
@@ -114,7 +116,12 @@ impl SimWorld {
             })?;
             Some((
                 arch.collision_radius,
-                collision_class_of(unit, arch, policy.layer),
+                collision_class_of(
+                    (&self.catalog, self.stance_research()),
+                    unit,
+                    arch,
+                    policy.layer,
+                ),
             ))
         } else {
             None
@@ -150,7 +157,9 @@ impl SimWorld {
         unit: &Entity,
         point: SimVec2,
     ) -> Result<bool, ProductionInvariant> {
-        let Ok(policy) = MotionPolicy::resolve(&self.catalog, &self.map, unit) else {
+        let Ok(policy) =
+            MotionPolicy::resolve(&self.catalog, &self.map, self.stance_research(), unit)
+        else {
             return Ok(false);
         };
         self.rebuild_production_occupancy()?;
@@ -162,7 +171,12 @@ impl SimWorld {
         })?;
         let body = (
             arch.collision_radius,
-            collision_class_of(unit, arch, policy.layer),
+            collision_class_of(
+                (&self.catalog, self.stance_research()),
+                unit,
+                arch,
+                policy.layer,
+            ),
         );
         self.spawn_point_free(&policy, Some(body), &[], point)
     }
@@ -179,7 +193,9 @@ impl SimWorld {
         unit: &Entity,
         point: SimVec2,
     ) -> Result<(), ProductionInvariant> {
-        let Ok(policy) = MotionPolicy::resolve(&self.catalog, &self.map, unit) else {
+        let Ok(policy) =
+            MotionPolicy::resolve(&self.catalog, &self.map, self.stance_research(), unit)
+        else {
             return Ok(());
         };
         let arch = self.catalog.get(unit.unit_type_id).map_err(|_| {
@@ -191,7 +207,12 @@ impl SimWorld {
         occupancy.reserved.push((
             point,
             arch.collision_radius,
-            collision_class_of(unit, arch, policy.layer),
+            collision_class_of(
+                (&self.catalog, self.stance_research()),
+                unit,
+                arch,
+                policy.layer,
+            ),
         ));
         Ok(())
     }
@@ -335,7 +356,9 @@ mod tests {
         centre: SimVec2,
         range: SimScalar,
     ) -> Option<SimVec2> {
-        let policy = MotionPolicy::resolve(&world.catalog, &world.map, unit).ok()?;
+        let policy =
+            MotionPolicy::resolve(&world.catalog, &world.map, world.stance_research(), unit)
+                .ok()?;
         let valid = |point: SimVec2| {
             policy.contains(&world.map, point)
                 && (policy.layer != MovementLayer::Ground
