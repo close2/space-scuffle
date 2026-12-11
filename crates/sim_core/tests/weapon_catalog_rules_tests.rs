@@ -912,30 +912,40 @@ fn s11_upgrade_effects_must_resolve() -> TestResult {
 }
 
 /// S-11: a mode override nothing applies is a load error, not a silent no-op. The air weapon
-/// override is applied since plan `2026-12-08-liberator-defender-viking-landing` D-2.
+/// override is applied since plan `2026-12-08-liberator-defender-viking-landing` D-2, and the
+/// sight override since plan `2026-12-08-zerg-burrow` D-1, so it loads.
 #[test]
 fn s11_mode_overrides_without_effect_are_rejected() {
     let mode = "mode_name: \"siege_mode\",";
-    for (added, field) in [
-        ("mover_type_override: Some(Air),", "mover_type_override"),
-        (
-            "sight_radius_override: Some(12.0),",
-            "sight_radius_override",
-        ),
-    ] {
-        let edited: &'static str = Box::leak(
-            UNITS
-                .replacen(mode, &format!("{mode} {added}"), 1)
-                .into_boxed_str(),
-        );
-        let outcome =
-            UnitCatalog::from_ron_str_bundle(&sim_fixtures::shipped_factions(), edited, STRUCTURES)
-                .map(|_| ());
-        assert!(
-            matches!(&outcome, Err(SimCoreError::CatalogInvalidValue { field: rejected, .. }) if rejected.ends_with(field)),
-            "{field} must be rejected, got {outcome:?}"
-        );
-    }
+    let with_sight: &'static str = Box::leak(
+        UNITS
+            .replacen(
+                mode,
+                &format!("{mode} sight_radius_override: Some(12.0),"),
+                1,
+            )
+            .into_boxed_str(),
+    );
+    let sighted =
+        UnitCatalog::from_ron_str_bundle(&sim_fixtures::shipped_factions(), with_sight, STRUCTURES);
+    assert!(
+        sighted.is_ok(),
+        "a stance sight loads, got {:?}",
+        sighted.err()
+    );
+    let field = "mover_type_override";
+    let edited: &'static str = Box::leak(
+        UNITS
+            .replacen(mode, &format!("{mode} {field}: Some(Air),"), 1)
+            .into_boxed_str(),
+    );
+    let outcome =
+        UnitCatalog::from_ron_str_bundle(&sim_fixtures::shipped_factions(), edited, STRUCTURES)
+            .map(|_| ());
+    assert!(
+        matches!(&outcome, Err(SimCoreError::CatalogInvalidValue { field: rejected, .. }) if rejected.ends_with(field)),
+        "{field} must be rejected, got {outcome:?}"
+    );
 }
 
 /// S-19: gas extraction is carried from structure data into the archetype's capabilities.

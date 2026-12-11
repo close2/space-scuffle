@@ -835,7 +835,7 @@ const SC2_CORRECTED_COSTS: [(&str, [u32; 2], &str); 5] = [
 
 /// Research cost of every upgrade: `(upgrade slug, [minerals, gas], source)`, the research ability's
 /// `InfoArray` `Resource` entries.
-const SC2_RESEARCH_COSTS: [(&str, [u32; 2], &str); 80] = [
+const SC2_RESEARCH_COSTS: [(&str, [u32; 2], &str); 81] = [
     (
         "infantry_weapons_1",
         [100, 100],
@@ -1220,6 +1220,11 @@ const SC2_RESEARCH_COSTS: [(&str, [u32; 2], &str); 80] = [
         "pneumatized_carapace",
         [100, 100],
         "swarm AbilData:1284 (LairResearch Research2)",
+    ),
+    (
+        "burrow",
+        [100, 100],
+        "liberty AbilData:2391-2398 (LairResearch Research4)",
     ),
     (
         "chitinous_plating",
@@ -3870,13 +3875,18 @@ fn the_a_command_is_derived_for_every_archetype_but_the_lurker_analogue() {
             }
             None => assert_eq!(arch.stance_orders(None).attack, derived, "{}", arch.slug),
         }
-        // An armed mode attacks; an unarmed one is anchored and has no A command (the burrowed
-        // Creep Tumor, plan `2026-12-02-creep` D-10).
+        // An armed mode attacks; an unarmed one that moves (the burrowed Roach and Infestor
+        // analogues, plan `2026-12-08-zerg-burrow` §2.4) has Scan Move, as an unarmed mobile unit;
+        // any other unarmed one is anchored and has no A command (the burrowed Creep Tumor, plan
+        // `2026-12-02-creep` D-10).
         for mode in &arch.modes {
             let expected = if arch.stance_armed(Some(mode)) {
                 AttackCommand::Attack
+            } else if mode.burrowed && mode.locomotion.is_some() {
+                assert!(!mode.is_immobile, "{}", mode.mode_name);
+                AttackCommand::ScanMove
             } else {
-                assert!(mode.is_immobile, "{}", mode.mode_name);
+                assert!(mode.is_immobile, "{}: {}", arch.slug, mode.mode_name);
                 AttackCommand::None
             };
             assert_eq!(mode.orders.attack, expected, "{}", mode.mode_name);
@@ -4763,9 +4773,10 @@ fn microbial_shroud_values_follow_starcraft() -> TestResult {
         .iter()
         .map(|ability| ability.name.as_str())
         .collect();
+    // Burrow (plan `2026-12-08-zerg-burrow` D-6) is appended after these three.
     assert_eq!(
-        names,
-        ["Fungal Growth", "Neural Parasite", "Microbial Shroud"],
+        names.get(..3),
+        Some(["Fungal Growth", "Neural Parasite", "Microbial Shroud"].as_slice()),
         "the new ability follows every existing index"
     );
     let ability = caster.abilities.get(2).ok_or("Microbial Shroud")?;
@@ -7894,4 +7905,182 @@ fn neosteel_armor_adds_command_center_slots() {
         ],
         "voidmulti UpgradeData:254-271"
     );
+}
+
+/// One burrowed stance's reference row (plan `2026-12-08-zerg-burrow` §2.3, §2.4): analogue,
+/// `cast_ticks`, `leave_cast_ticks`, the two random extras, sight (`None`: the archetype's),
+/// regeneration per tick (`None`: the archetype's), Stop, Hold Position, the A command, and
+/// the stance's own speed (`None`: immobile), with the sources.
+type BurrowRow = (
+    &'static str,
+    [u16; 2],
+    [f32; 2],
+    Option<f32>,
+    Option<f32>,
+    (bool, bool, AttackCommand),
+    Option<f32>,
+    &'static str,
+);
+
+/// The nine burrowed stances of 5.0.14's Burrow research (plan `2026-12-08-zerg-burrow` D-6).
+const SC2_BURROWED_STANCES: [BurrowRow; 9] = [
+    (
+        "Drone",
+        [21, 8],
+        [4.4643, 4.4643],
+        Some(4.0),
+        None,
+        (false, false, AttackCommand::None),
+        None,
+        "liberty AbilData:2598-2640; UnitData:7162-7163",
+    ),
+    (
+        "Zergling",
+        [18, 9],
+        [6.6125, 2.0089],
+        Some(4.0),
+        None,
+        (false, false, AttackCommand::None),
+        None,
+        "liberty AbilData:2734-2780, voidmulti :263-273 (up: Actor end, Q0197 (a)); UnitData:7648-7649",
+    ),
+    (
+        "Baneling",
+        [18, 18],
+        [6.6125, 8.9286],
+        None,
+        None,
+        (false, false, AttackCommand::None),
+        None,
+        "liberty AbilData:2554-2597 (up: Actor end, Q0197 (a)); UnitData:9410-9412",
+    ),
+    (
+        "Roach",
+        [10, 8],
+        [1.7857, 1.7857],
+        Some(5.0),
+        Some(0.28),
+        (true, true, AttackCommand::ScanMove),
+        Some(0.0),
+        "liberty AbilData:2688-2733; UnitData:7250-7310; voidmulti UnitData:1468-1501",
+    ),
+    (
+        "Ravager",
+        [10, 8],
+        [1.7857, 1.7857],
+        Some(5.0),
+        None,
+        (false, false, AttackCommand::None),
+        None,
+        "void AbilData:337-382; liberty UnitData:1061-1067",
+    ),
+    (
+        "Hydralisk",
+        [21, 4],
+        [6.6125, 2.0089],
+        Some(5.0),
+        None,
+        (false, false, AttackCommand::None),
+        None,
+        "liberty AbilData:2641-2687, voidmulti :130-144; UnitData:7765-7766",
+    ),
+    (
+        "Queen",
+        [12, 8],
+        [4.4643, 8.9286],
+        Some(5.0),
+        None,
+        (true, false, AttackCommand::None),
+        None,
+        "liberty AbilData:2975-3021; UnitData:11522-11524",
+    ),
+    (
+        "Infestor",
+        [9, 16],
+        [6.6125, 2.2321],
+        Some(8.0),
+        None,
+        (true, true, AttackCommand::ScanMove),
+        Some(0.112),
+        "liberty AbilData:3064-3110, voidmulti :166-180; UnitData:10133-10199, swarm :1690-1692, voidmulti :838-874",
+    ),
+    (
+        "Ultralisk",
+        [20, 22],
+        [4.4643, 8.9286],
+        Some(5.0),
+        None,
+        (false, false, AttackCommand::None),
+        None,
+        "liberty AbilData:3188-3232, voidmulti :218-260 (up: Actor end, Q0197 (a)); UnitData:8114-8115",
+    ),
+];
+
+/// P-18 of plan `2026-12-08-zerg-burrow`: each burrowed stance's timings, sight, regeneration,
+/// orders, kept abilities (none), weapons (none), cloak and motion follow 5.0.14, and its
+/// placement search is its footprint radius plus one ring of 0.5 (Amendment 3); every shipped
+/// burrowing unit but the Lurker analogue has a row.
+#[test]
+fn burrowed_stances_follow_starcraft() -> TestResult {
+    let catalogs = sim_fixtures::authored_catalogs();
+    let mut seen = Vec::new();
+    for arch in catalogs.units.archetypes() {
+        let Some(mode) = arch.modes.iter().find(|mode| mode.burrowed) else {
+            continue;
+        };
+        let name = analogue(arch);
+        let Some((_, ticks, extras, sight, regen, orders, speed, source)) =
+            SC2_BURROWED_STANCES.iter().find(|row| row.0 == name)
+        else {
+            continue;
+        };
+        seen.push(name.to_owned());
+        let at = format!("{name} ({source})");
+        assert_eq!([mode.cast_ticks, mode.leave_cast_ticks], *ticks, "{at}");
+        for (got, want) in [
+            mode.cast_random_delay_max_ticks,
+            mode.leave_random_delay_max_ticks,
+        ]
+        .into_iter()
+        .zip(extras)
+        {
+            assert!((f(got) - want).abs() < 1e-3, "{at}: random extra {got}");
+        }
+        assert_eq!(mode.sight_radius_override.map(f), *sight, "{at}: sight");
+        assert_eq!(
+            mode.hp_regen_per_tick
+                .map(|rate| (f(rate) * 1e4).round() / 1e4),
+            *regen,
+            "{at}: regeneration"
+        );
+        let stance = arch.stance_orders(Some(mode));
+        assert_eq!(
+            (stance.stop, stance.hold_position, stance.attack),
+            *orders,
+            "{at}: orders"
+        );
+        assert_eq!(
+            mode.abilities,
+            sim_types::StanceAbilities::Only(Vec::new()),
+            "{at}: kept abilities"
+        );
+        assert!(!arch.stance_armed(Some(mode)), "{at}: no weapon");
+        assert!(mode.is_cloaked, "{at}: cloaked");
+        assert_eq!(
+            mode.locomotion.as_ref().map(|motion| f(motion.max_speed)),
+            *speed,
+            "{at}: stance speed"
+        );
+        assert_eq!(mode.is_immobile, speed.is_none(), "{at}: anchored");
+        let landing = mode.landing.as_ref().ok_or("a burrow placement")?;
+        assert!(
+            (f(landing.search_range) - f(arch.collision_radius) - 0.5).abs() < 1e-6,
+            "{at}: search range"
+        );
+    }
+    seen.sort_unstable();
+    let mut expected: Vec<&str> = SC2_BURROWED_STANCES.iter().map(|row| row.0).collect();
+    expected.sort_unstable();
+    assert_eq!(seen, expected);
+    Ok(())
 }

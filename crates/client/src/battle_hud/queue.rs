@@ -260,6 +260,7 @@ mod tests {
             unit_type: UnitTypeId(1),
             foundation,
             build_progress: 0.25,
+            stance_cannot_move: false,
         }
     }
 
