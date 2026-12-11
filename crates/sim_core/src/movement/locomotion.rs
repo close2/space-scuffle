@@ -50,6 +50,7 @@ use super::math::{
     direction, distance, within_distance,
 };
 use super::ring::{RingAim, RingChase};
+use super::structure_reach;
 use super::tuning::{
     ABANDONED_TARGET_TICKS, ARRIVAL_WITNESS_REACH, FLANK_REVERSE_TICKS,
     HORIZON_ASSIST_CLEAR_MARGIN, HORIZON_BODY_MIN_LOOKAHEAD, HORIZON_CONCAVE_FOCUS_SPAN,
@@ -3360,25 +3361,80 @@ impl MotionDraft<'_> {
             scene.current_tick,
             self.actor.owner.0,
         );
-        let path = match search {
-            RouteSearch::Found(path) => Some(path),
+        match search {
+            RouteSearch::Found(path) => self.adopt_detour(path.waypoints),
+            RouteSearch::Retargeted(reachable, path)
+                if within_distance(reachable, pursuit.target_pos, pursuit.max) =>
+            {
+                self.adopt_detour(path.waypoints)
+            }
             RouteSearch::Retargeted(reachable, path) => {
-                within_distance(reachable, pursuit.target_pos, pursuit.max).then_some(path)
+                self.reach_structure_or_abandon(scene, pursuit, Some((reachable, path.waypoints)))
             }
-            RouteSearch::Blocked => None,
-        };
-        match path {
-            Some(path) => {
-                if self.actor.current_funnel_waypoints.is_empty() {
-                    // Leaving the straight line for a detour lengthens the way on purpose.
-                    self.proposal.memory.progress_best = None;
-                }
-                self.proposal
-                    .adopt_route(self.actor.position, path.waypoints)
-                    .map_err(self.fault())?;
-            }
-            _ => self.abandon_pursuit(&mut scene.movement.route_outcomes, pursuit.target),
+            RouteSearch::Blocked => self.reach_structure_or_abandon(scene, pursuit, None),
         }
+    }
+
+    /// Adopts `waypoints` as the chase's route; leaving the straight line for a detour lengthens
+    /// the way on purpose, so the progress record restarts.
+    fn adopt_detour(&mut self, waypoints: Vec<SimVec2>) -> Result<(), MovementInvariant> {
+        if self.actor.current_funnel_waypoints.is_empty() {
+            self.proposal.memory.progress_best = None;
+        }
+        self.proposal
+            .adopt_route(self.actor.position, waypoints)
+            .map_err(self.fault())
+    }
+
+    /// The last step of a re-route that found no route into the band (plan
+    /// `2026-12-11-melee-reach-to-small-structures` D-1 to D-3, B-348): against a placed
+    /// structure, walk to its contact point seen from the search's reachable point (`retargeted`,
+    /// with the route to it) or, when the search found nothing nearer and the unit stands beside
+    /// the structure, from the unit's own position, if a straight segment reaches it and it lies
+    /// in the band; otherwise give the chase up as before.
+    fn reach_structure_or_abandon(
+        &mut self,
+        scene: &mut MotionScene<'_>,
+        pursuit: &Pursuit,
+        retargeted: Option<(SimVec2, Vec<SimVec2>)>,
+    ) -> Result<(), MovementInvariant> {
+        let Some(structure) = scene.map.structures().get(&pursuit.target) else {
+            self.abandon_pursuit(&mut scene.movement.route_outcomes, pursuit.target);
+            return Ok(());
+        };
+        let (from, mut waypoints) = match retargeted {
+            Some(route) => route,
+            None if structure_reach::beside_structure(structure, self.actor.position) => {
+                (self.actor.position, Vec::new())
+            }
+            None => {
+                self.abandon_pursuit(&mut scene.movement.route_outcomes, pursuit.target);
+                return Ok(());
+            }
+        };
+        let point = structure_reach::structure_contact_point(
+            scene.map,
+            scene.pathfinder,
+            self.entry.policy,
+            structure,
+            from,
+        )
+        .map_err(self.fault())?
+        .filter(|point| within_distance(*point, pursuit.target_pos, pursuit.max));
+        let Some(point) = point else {
+            self.abandon_pursuit(&mut scene.movement.route_outcomes, pursuit.target);
+            return Ok(());
+        };
+        waypoints.push(point);
+        self.adopt_detour(waypoints)?;
+        scene.movement.route_outcomes.push(RouteOutcome {
+            tick: self.tick,
+            entity: self.entry.id,
+            kind: RouteOutcomeKind::ReachedStructureContact {
+                target: pursuit.target,
+                point,
+            },
+        });
         Ok(())
     }
 

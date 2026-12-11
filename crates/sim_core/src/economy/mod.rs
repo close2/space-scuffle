@@ -736,7 +736,7 @@ impl SimWorld {
         let ring = self.approach_edge(actor.position, site)?;
         let arch = self.catalog.get(actor.unit_type_id).ok()?;
         let terrain = actor.locomotion(arch).terrain_radius;
-        let nearest = nearest_on_outline(shape, ring);
+        let nearest = shape.nearest_outline_point(ring);
         let away = (ring - nearest).normalize_or_zero();
         if away == SimVec2::ZERO {
             return Some(ring);
@@ -946,30 +946,6 @@ pub(crate) const fn fresh_leg(task: UnitTask) -> UnitTask {
         last_node: task.last_node,
         housed_in: None,
     }
-}
-
-/// The point of `shape`'s outline nearest `point`, in world units: the nearest of each edge's
-/// nearest points, the first edge winning a tie.
-fn nearest_on_outline(shape: &PlacedFootprint, point: SimVec2) -> SimVec2 {
-    let contour = shape.contour();
-    let count = contour.len();
-    let mut best: Option<(SimScalar, SimVec2)> = None;
-    for i in 0..count {
-        let (u, v) = (contour[i].to_sim(), contour[(i + 1) % count].to_sim());
-        let along = v - u;
-        let length_sq = along.dot(along);
-        let t = if length_sq > SimScalar::ZERO {
-            ((point - u).dot(along) / length_sq).clamp(SimScalar::ZERO, SimScalar::ONE)
-        } else {
-            SimScalar::ZERO
-        };
-        let candidate = u + along * t;
-        let gap = (point - candidate).dot(point - candidate);
-        if best.is_none_or(|(nearest, _)| gap < nearest) {
-            best = Some((gap, candidate));
-        }
-    }
-    best.map_or(point, |(_, candidate)| candidate)
 }
 
 #[cfg(test)]
