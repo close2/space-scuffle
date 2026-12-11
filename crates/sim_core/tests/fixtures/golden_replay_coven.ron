@@ -14,8 +14,10 @@
 // 83 the merged tree reproduces the schema-83 list; with it on the replay moves from tick 151–200.
 // Re-recorded at schema 85 after merging main f8337a8c (control spells): bytes only, as with the
 // spell state unhashed at schema 84 the merged tree reproduces the schema-84 list.
+// Re-recorded at schema 87 (plan 2026-12-09-nydus-network §6): bytes only, as with the hold's new
+// state (`load_cooldown`, `boarded_before`) unhashed at schema 85 the tree reproduces the schema-85 list.
 (
-    checksum_schema: 85,
+    checksum_schema: 87,
     seed: 0xC0E7_2026_1209,
     total_ticks: 600,
     checkpoint_interval: 50,
@@ -45,17 +47,17 @@
         (tick: 540, squads: ["swarm_pack", "swarm_line"], order: Stop),
     ],
     checksums: [
-        0x258bef77027874d1,
-        0x0c5baf0824bfe4bf,
-        0xeb1001b0b12fef83,
-        0x5add0b55f72b03e6,
-        0xd97696e84a2f38db,
-        0x171e1442290c139d,
-        0x05106069ac4c5feb,
-        0xea210eabb35964b5,
-        0x3f7ecec0bcd819a3,
-        0xa564429d0f3d5247,
-        0x14f0d16e0c8a7ba3,
-        0x600b64685e8a5641,
+        0x9113e02cee2446d5,
+        0x42624e0b0b88c186,
+        0x94ccd7273c189b35,
+        0xb2adeffaa316945a,
+        0x8670c6b1d5b7d42b,
+        0x997d0bfa8d8943bc,
+        0xa18ecbf594ed925a,
+        0x6e5d712aefb52df2,
+        0x18c706aa527de069,
+        0x9366c159669b7984,
+        0xfe86c173b8f0c815,
+        0xff4e11a885eba76f,
     ],
 )
