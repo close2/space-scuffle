@@ -594,6 +594,7 @@
                 (from: "chitinous_plating", slug: "bone_plating", upgrade_id: 109, display_name: "Bone Plating"),
                 (from: "anabolic_synthesis", slug: "unholy_vigor", upgrade_id: 110, display_name: "Unholy Vigor"),
                 (from: "neural_parasite", slug: "puppet_hex", upgrade_id: 111, display_name: "Puppet Hex"),
+                (from: "burrow", slug: "grave_rest", upgrade_id: 113, display_name: "Grave Rest"),
             ],
         ),
     ],

@@ -5,8 +5,8 @@
 //! # Responsibility
 //! - [`lab_units`]: the shipped unit catalog with the lab-only presentation entries of
 //!   `tests/data/effect_lab_blocks.ron` added to its units' blocks. Those entries name effects
-//!   no shipped unit can use yet (a burrowed unit's trail while the shipped burrowed mode cannot
-//!   move, Amendment 2 R5): they stay in the vocabulary and under test.
+//!   no shipped unit can use yet, so they stay in the vocabulary and under test; the file is
+//!   empty since the burrowed trail shipped (plan `2026-12-08-zerg-burrow` C-3).
 //! - [`splash_subjects`]: walks every presentation block of [`lab_units`], finds the weapon
 //!   each `splash` entry names (slot and mode) and returns the effect with the bound values a
 //!   `SplashVisual` of that weapon carries: the zone radii and, for a line, its length and

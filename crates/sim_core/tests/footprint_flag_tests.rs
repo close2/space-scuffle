@@ -121,7 +121,10 @@ fn raised_checking(world: &SimWorld, flag: PlacementFlag) -> Vec<UnitTypeId> {
         .into_iter()
         .filter(|&kind| {
             world.catalog.get(kind).is_ok_and(|target| {
-                world.catalog.archetypes().any(|arch| arch.can_raise(target))
+                world
+                    .catalog
+                    .archetypes()
+                    .any(|arch| arch.can_raise(target))
             })
         })
         .collect()

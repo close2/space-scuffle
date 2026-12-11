@@ -891,7 +891,10 @@ fn a_sieged_shot_at_a_small_structure_splashes() {
         );
         struck += usize::from(bystander == Some(true));
     }
-    assert!(struck > 0, "a small structure's bystander is placed and struck");
+    assert!(
+        struck > 0,
+        "a small structure's bystander is placed and struck"
+    );
 }
 
 /// P-4: no shipped mobile ground unit has a radius of 1.25 or more, so the sieged cannon's

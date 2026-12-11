@@ -1013,7 +1013,12 @@ impl Entity {
             .in_mode
             .as_deref()
             .is_none_or(|mode| self.active_mode.as_deref() == Some(mode));
-        cooled && charged && in_mode
+        // A stance may keep only some abilities (plan `2026-12-08-zerg-burrow` D-2).
+        let stance = self
+            .active_mode
+            .as_deref()
+            .and_then(|mode| archetype.get_mode(mode));
+        cooled && charged && in_mode && archetype.stance_admits_ability(stance, slot)
     }
 
     /// Turns the hull towards `desired` by at most this tick's remaining budget, spends the
@@ -1905,17 +1910,19 @@ impl Entity {
                             *slot = start;
                         }
                     }
-                    // A stance on another plane plans afresh there (plan
-                    // `2026-12-08-liberator-defender-viking-landing` D-6).
-                    if spec.locomotion.is_some() {
-                        self.forget_layer_memory();
-                    }
+                    let class_before = self.authored_class(arch);
                     self.active_mode = Some(mode_name.clone());
                     self.is_immobile = spec.is_immobile;
                     self.unpushable = spec.unpushable;
                     self.is_cloaked = spec.is_cloaked;
                     self.siege_weapon = spec.ground_weapon_override.clone().flatten().map(Box::new);
                     self.is_sieged = self.siege_weapon.is_some();
+                    // A stance on another plane, or in another collision class, plans afresh
+                    // there (plans `2026-12-08-liberator-defender-viking-landing` D-6 and
+                    // `2026-12-08-zerg-burrow` D-5).
+                    if spec.locomotion.is_some() || self.authored_class(arch) != class_before {
+                        self.forget_layer_memory();
+                    }
                 }
             }
             AbilityEffectSpec::SiegeModeToggle { sieged_weapon, .. } => {
@@ -1947,25 +1954,36 @@ impl Entity {
         self.pending_ability = Some((ability_index, target_pos, target_entity));
     }
 
-    /// Forgets every per-unit movement memory tied to a movement layer (the route, its funnel
-    /// waypoints and the movement memory), so a unit whose stance changes its plane plans afresh
-    /// on the next tick (plan `2026-12-08-liberator-defender-viking-landing` D-6).
-    fn forget_layer_memory(&mut self) {
+    /// Forgets every per-unit movement memory tied to a movement layer or collision class (the
+    /// route, its funnel waypoints and the movement memory), so a unit whose stance changes its
+    /// plane (plan `2026-12-08-liberator-defender-viking-landing` D-6) or its collision class
+    /// (plan `2026-12-08-zerg-burrow` D-5: burrow, unburrow, and a completed research that
+    /// changes a settled stance's class) plans afresh on the next tick, and no memory of one
+    /// class's crowd survives into the other's.
+    pub(crate) fn forget_layer_memory(&mut self) {
         self.movement.restart();
         self.current_funnel_waypoints.clear();
         self.velocity = SimVec2::ZERO;
     }
 
-    /// Returns to the archetype's default stance.
+    /// The collision class this unit's stance authors, research aside
+    /// ([`crate::movement::authored_collision_class`] on the plane of its stance). `arch` must
+    /// be this unit's.
+    fn authored_class(&self, arch: &UnitArchetype) -> sim_types::CollisionClass {
+        let layer = crate::movement::MovementLayer::from_mover(self.locomotion(arch).mover_type);
+        crate::movement::authored_collision_class(self, arch, layer)
+    }
+
+    /// Returns to the archetype's default stance. A unit that leaves a mode with a locomotion,
+    /// or whose collision class changes, forgets its movement memory (plan
+    /// `2026-12-08-zerg-burrow` D-5).
     pub(crate) fn leave_mode(&mut self, arch: &UnitArchetype) {
         let leaves_locomotion = self
             .active_mode
             .as_deref()
             .and_then(|mode| arch.get_mode(mode))
             .is_some_and(|mode| mode.locomotion.is_some());
-        if leaves_locomotion {
-            self.forget_layer_memory();
-        }
+        let class_before = self.authored_class(arch);
         let is_immobile_default = arch.is_immobile_by_default();
         self.active_mode = None;
         self.is_immobile = is_immobile_default;
@@ -1973,6 +1991,9 @@ impl Entity {
         self.is_cloaked = false;
         self.siege_weapon = None;
         self.is_sieged = false;
+        if leaves_locomotion || self.authored_class(arch) != class_before {
+            self.forget_layer_memory();
+        }
     }
 
     /// Whether this unit is burrowed: its active mode is a [`UnitModeSpec::burrowed`] one, or a
@@ -2097,6 +2118,16 @@ impl Entity {
                 })
     }
 
+    /// Whether this unit's settled stance ([`Self::settled_mode`]) lets it take a harvest, build or
+    /// construct order: the default stance does, and a mode does unless it is burrowed or
+    /// immobile (plan `2026-12-08-zerg-burrow` P-13 and §2.4: the burrowed Drone keeps none of
+    /// its commands). Read-only and allocation-free. `archetype` must be this unit's.
+    #[must_use]
+    pub fn settled_stance_goes_to_work(&self, archetype: &UnitArchetype) -> bool {
+        self.settled_mode(archetype)
+            .is_none_or(|mode| !mode.burrowed && !mode.is_immobile)
+    }
+
     /// Whether this unit is armed in the stance it is in or is switching to
     /// ([`Self::settled_mode`]), by [`UnitArchetype::stance_armed`]. `archetype` must be this
     /// unit's. Read-only and allocation-free, so the client's Attack entry and its admission
@@ -2164,7 +2195,8 @@ impl Entity {
     }
 
     /// The weapons this unit's stance puts in place of its archetype's (plan
-    /// `2026-12-08-liberator-defender-viking-landing` D-2): its active replacement ground weapon
+    /// `2026-12-08-liberator-defender-viking-landing` D-2): its active replacement ground weapon,
+    /// or no ground weapon when its active mode removes it (plan `2026-12-08-zerg-burrow` D-1),
     /// and its active mode's air override. `arch` must be this unit's. A unit in no mode reads
     /// one `Option`.
     #[must_use]
@@ -2173,10 +2205,58 @@ impl Entity {
         &'a self,
         arch: &'a UnitArchetype,
     ) -> crate::catalog::StanceWeapons<'a> {
+        Self::stance_weapons_from(
+            self.active_siege_weapon(),
+            arch,
+            self.active_mode.as_deref(),
+        )
+    }
+
+    /// The stance weapons of a unit of `arch` whose active replacement ground weapon is
+    /// `replacement` (its [`Self::active_siege_weapon`] or a copy of it) and whose active mode is
+    /// `active_mode`: as ground override, the replacement when there is one, `Some(None)` when
+    /// the mode removes the ground weapon (plan `2026-12-08-zerg-burrow` D-1), else `None` (the
+    /// archetype's); as air override, the mode's.
+    #[must_use]
+    #[inline]
+    pub fn stance_weapons_from<'a>(
+        replacement: Option<&'a WeaponSpec>,
+        arch: &'a UnitArchetype,
+        active_mode: Option<&str>,
+    ) -> crate::catalog::StanceWeapons<'a> {
+        let ground = match replacement {
+            Some(weapon) => Some(Some(weapon)),
+            None => arch.removes_ground_weapon(active_mode).then_some(None),
+        };
         crate::catalog::StanceWeapons {
-            ground: self.active_siege_weapon(),
-            air: arch.air_override(self.active_mode.as_deref()),
+            ground,
+            air: arch.air_override(active_mode),
         }
+    }
+
+    /// The life this unit regains per tick (plan `2026-12-08-zerg-burrow` D-3): its active mode's
+    /// `hp_regen_per_tick` when that mode sets one, else its archetype's. The active mode is the
+    /// stance the unit is in, so a channel changes nothing until its stance applies (Q0069).
+    /// `arch` must be this unit's.
+    #[must_use]
+    #[inline]
+    pub fn hp_regen_per_tick(&self, arch: &UnitArchetype) -> SimScalar {
+        self.active_mode
+            .as_deref()
+            .and_then(|mode| arch.get_mode(mode)?.hp_regen_per_tick)
+            .unwrap_or(arch.hp_regen_per_tick)
+    }
+
+    /// The sight radius of this unit's stance before upgrades, world units (plan
+    /// `2026-12-08-zerg-burrow` D-1): its active mode's `sight_radius_override` when that mode
+    /// sets one, else its archetype's `sight_radius`. `arch` must be this unit's.
+    #[must_use]
+    #[inline]
+    pub fn stance_sight_radius(&self, arch: &UnitArchetype) -> SimScalar {
+        self.active_mode
+            .as_deref()
+            .and_then(|mode| arch.get_mode(mode)?.sight_radius_override)
+            .unwrap_or(arch.sight_radius)
     }
 
     /// Whether the front order keeps this unit anchored in place.
@@ -3645,8 +3725,12 @@ mod locomotion_tests {
         let mut arch = catalogs
             .units
             .archetypes()
-            .find(|arch| !arch.modes.is_empty())
-            .ok_or("a shipped archetype with a mode")?
+            .find(|arch| {
+                arch.modes
+                    .first()
+                    .is_some_and(|mode| mode.locomotion.is_none())
+            })
+            .ok_or("a shipped archetype whose first mode has no locomotion")?
             .clone();
         let walker = StanceLocomotion {
             mover_type: MoverType::Ground,

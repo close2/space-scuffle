@@ -1313,6 +1313,13 @@ mod tests {
                 // A transient switch (a cloak, plan `2026-11-05-sc2-deviation-fixes` Amendment
                 // 31) takes no channel and is locked until researched.
                 .filter(|ability| !ability.transient)
+                // The Burrow research gates the Swarm burrows (plan `2026-12-08-zerg-burrow`
+                // D-6); a battle researches nothing.
+                .filter(|ability| {
+                    !catalogs
+                        .upgrades
+                        .unlocks_ability(&archetype.slug, &ability.name)
+                })
                 .find_map(|ability| match &ability.effect {
                     AbilityEffectSpec::SwitchMode { mode_name } => archetype
                         .get_mode(mode_name)
