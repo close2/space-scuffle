@@ -2405,8 +2405,11 @@ mod melee_scope_tests {
     /// rule): the rule leaves the scene's every switch as it was. Re-pinned for checksum schema 85
     /// (plan `2026-12-08-control-spells` §6, 84 -> 85): the spell state and the schema number are
     /// hashed; behaviour unchanged (the trace-identity probe, that state unhashed at schema 84,
-    /// reproduces the previous value).
-    const SMALL_BATTLE_27_CHECKSUM: u64 = 1_849_684_742_575_243_755;
+    /// reproduces the previous value). Re-pinned for checksum schema 89 (plan
+    /// `2026-12-10-cliff-walkers-and-jumpers` §6, 85 -> 89): each entity's cliff jump and the
+    /// schema number are hashed; behaviour unchanged (the latency probe, the jump unhashed at
+    /// schema 85, reproduces the previous value).
+    const SMALL_BATTLE_27_CHECKSUM: u64 = 13_070_778_120_423_903_008;
 
     /// Ticks test 3 plays.
     const SMALL_BATTLE_27_TICKS: u32 = 200;

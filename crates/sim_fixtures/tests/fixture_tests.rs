@@ -262,7 +262,10 @@ use std::path::PathBuf;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 6_800_425_763_709_655_155;
+/// Re-pinned for checksum schema 89 (plan `2026-12-10-cliff-walkers-and-jumpers` §6, 85 -> 89): each
+/// entity's cliff jump and the schema number are hashed; behaviour unchanged (the latency probe, the
+/// jump unhashed at schema 85, reproduces the previous value).
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 8_314_973_296_140_633_347;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")

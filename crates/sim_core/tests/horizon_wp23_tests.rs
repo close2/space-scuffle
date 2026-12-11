@@ -128,7 +128,10 @@ fn solver_is_unaffected_by_wp23() {
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-const SOLVER_GAP_A_CHECKSUM: u64 = 5_657_686_062_540_167_845;
+/// Re-pinned for checksum schema 89 (plan `2026-12-10-cliff-walkers-and-jumpers` §6, 85 -> 89): each
+/// entity's cliff jump and the schema number are hashed; behaviour unchanged (the latency probe,
+/// the jump unhashed at schema 85, reproduces the previous value).
+const SOLVER_GAP_A_CHECKSUM: u64 = 12_527_349_507_803_998_842;
 /// `Solver`'s world checksum after `gap` XD 7,065,557, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -165,7 +168,10 @@ const SOLVER_GAP_A_CHECKSUM: u64 = 5_657_686_062_540_167_845;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-const SOLVER_GAP_B_CHECKSUM: u64 = 12_110_305_229_677_797_084;
+/// Re-pinned for checksum schema 89 (plan `2026-12-10-cliff-walkers-and-jumpers` §6, 85 -> 89): each
+/// entity's cliff jump and the schema number are hashed; behaviour unchanged (the latency probe,
+/// the jump unhashed at schema 85, reproduces the previous value).
+const SOLVER_GAP_B_CHECKSUM: u64 = 3_880_708_404_740_531_037;
 /// `Solver`'s world checksum after `gap` development seed 759, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -202,7 +208,10 @@ const SOLVER_GAP_B_CHECKSUM: u64 = 12_110_305_229_677_797_084;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-const SOLVER_GAP_DEV_CHECKSUM: u64 = 14_870_495_681_849_352_300;
+/// Re-pinned for checksum schema 89 (plan `2026-12-10-cliff-walkers-and-jumpers` §6, 85 -> 89): each
+/// entity's cliff jump and the schema number are hashed; behaviour unchanged (the latency probe,
+/// the jump unhashed at schema 85, reproduces the previous value).
+const SOLVER_GAP_DEV_CHECKSUM: u64 = 8_110_196_642_378_887_704;
 /// `Solver`'s world checksum after `cross` development seed 1, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -239,7 +248,10 @@ const SOLVER_GAP_DEV_CHECKSUM: u64 = 14_870_495_681_849_352_300;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-const SOLVER_CROSS_CHECKSUM: u64 = 6_317_818_438_095_733_592;
+/// Re-pinned for checksum schema 89 (plan `2026-12-10-cliff-walkers-and-jumpers` §6, 85 -> 89): each
+/// entity's cliff jump and the schema number are hashed; behaviour unchanged (the latency probe,
+/// the jump unhashed at schema 85, reproduces the previous value).
+const SOLVER_CROSS_CHECKSUM: u64 = 341_081_400_764_748_923;
 /// `Solver`'s world checksum after `enemy-press` development seed 311, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -282,4 +294,7 @@ const SOLVER_CROSS_CHECKSUM: u64 = 6_317_818_438_095_733_592;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 7_958_291_960_753_709_633;
+/// Re-pinned for checksum schema 89 (plan `2026-12-10-cliff-walkers-and-jumpers` §6, 85 -> 89): each
+/// entity's cliff jump and the schema number are hashed; behaviour unchanged (the latency probe,
+/// the jump unhashed at schema 85, reproduces the previous value).
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 7_288_762_043_267_099_789;

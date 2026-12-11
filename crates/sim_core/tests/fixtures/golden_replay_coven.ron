@@ -14,8 +14,11 @@
 // 83 the merged tree reproduces the schema-83 list; with it on the replay moves from tick 151–200.
 // Re-recorded at schema 85 after merging main f8337a8c (control spells): bytes only, as with the
 // spell state unhashed at schema 84 the merged tree reproduces the schema-84 list.
+// Re-recorded for plan 2026-12-10-cliff-walkers-and-jumpers WP3 (checksum schema 85 -> 89): each entity's cliff jump
+// and the schema number are hashed. Behaviour: none. The latency probe (the jump unhashed, at schema 85) reproduces the
+// previous list at every checkpoint (evidence 2026-12-10-cliff-movers §WP3).
 (
-    checksum_schema: 85,
+    checksum_schema: 89,
     seed: 0xC0E7_2026_1209,
     total_ticks: 600,
     checkpoint_interval: 50,
@@ -45,17 +48,17 @@
         (tick: 540, squads: ["swarm_pack", "swarm_line"], order: Stop),
     ],
     checksums: [
-        0x258bef77027874d1,
-        0x0c5baf0824bfe4bf,
-        0xeb1001b0b12fef83,
-        0x5add0b55f72b03e6,
-        0xd97696e84a2f38db,
-        0x171e1442290c139d,
-        0x05106069ac4c5feb,
-        0xea210eabb35964b5,
-        0x3f7ecec0bcd819a3,
-        0xa564429d0f3d5247,
-        0x14f0d16e0c8a7ba3,
-        0x600b64685e8a5641,
+        0xe31718f041f46d33,
+        0x789f4429754a89bd,
+        0x3e3ac28698be6b43,
+        0xedcf476e76b6417b,
+        0xe18bc4d5f172cb50,
+        0x6aa5faf102d7c97f,
+        0x785db401a384bc2c,
+        0x2f1b87db084ae254,
+        0x1514de3161b9e016,
+        0x80a710b5a3b9c6f6,
+        0x5c851e66290459fd,
+        0x3103b407d500ac58,
     ],
 )

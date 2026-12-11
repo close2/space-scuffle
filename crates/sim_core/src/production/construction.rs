@@ -44,7 +44,7 @@ use sim_map::PlacementFailureReason;
 use sim_types::Supply;
 use sim_types::{
     AnimState, EntityId, PlacementFlag, PlacementFlags, PlayerId, ResourceKind, ResourceNodeId,
-    ShapeKind, SimScalar, Tick, UnitOrder, UnitTypeId, VisibilityState,
+    ShapeKind, SimScalar, SimVec2, Tick, UnitOrder, UnitTypeId, VisibilityState,
 };
 use thiserror::Error;
 
@@ -338,6 +338,19 @@ impl SimWorld {
             sim_map::MapError::PlacementBlocked { reason, .. } => BuildRejection::Blocked(reason),
             _ => BuildRejection::OutOfBounds,
         })?;
+        // The landing point of a cliff jump in progress is reserved against structures from
+        // launch to the end of post-land (plan `2026-12-10-cliff-walkers-and-jumpers` Amendment
+        // 1 C-3). Judged on the truth only, where the site is placed: a preview under the
+        // player's knowledge does not read other players' jumps.
+        if knowledge == Knowledge::Full {
+            if let Some(jumper) =
+                self.landing_reserved_against(|land, radius| site_meets_disc(site, land, radius))
+            {
+                return Err(BuildRejection::Blocked(
+                    PlacementFailureReason::OccupiedByStructure(jumper),
+                ));
+            }
+        }
         if knowledge == Knowledge::Player {
             // A remembered structure stands until the player sees the cell empty. Answering from
             // the truth here would reveal, from any distance, that it had gone.
@@ -955,6 +968,21 @@ impl SimWorld {
             _ => self.end_task(id, Some(TaskEventKind::Unreachable)),
         }
     }
+}
+
+/// Whether the open disc of `radius` (world units) centred at `centre` meets the closed
+/// footprint rectangle of `site` (cells, one world unit each): the nearest point of the
+/// rectangle lies closer than `radius`. Exact on the fixed-point grid.
+fn site_meets_disc(site: Footprint, centre: SimVec2, radius: SimScalar) -> bool {
+    let clamp = |value: i128, low: u32, extent: u32| {
+        let low = i128::from(low) << 32;
+        value.clamp(low, low + (i128::from(extent) << 32))
+    };
+    let (x, y) = (i128::from(centre.x.raw()), i128::from(centre.y.raw()));
+    let dx = x - clamp(x, site.left, site.width);
+    let dy = y - clamp(y, site.bottom, site.height);
+    let r = i128::from(radius.raw());
+    dx * dx + dy * dy < r * r
 }
 
 #[cfg(test)]

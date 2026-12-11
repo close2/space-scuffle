@@ -87,7 +87,10 @@ const POCKET_TOLERANCE: f64 = 0.1;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-const SOLVER_CHECKSUM: u64 = 2_592_135_997_861_342_487;
+/// Re-pinned for checksum schema 89 (plan `2026-12-10-cliff-walkers-and-jumpers` §6, 85 -> 89): each
+/// entity's cliff jump and the schema number are hashed; behaviour unchanged (the latency probe,
+/// the jump unhashed at schema 85, reproduces the previous value).
+const SOLVER_CHECKSUM: u64 = 10_524_210_470_399_470_671;
 
 /// The attacker of the scene: radius 0.375, speed 0.1875, range 0.75, push priority 10.
 const ATTACKER: ScratchArchetype = ScratchArchetype {

@@ -304,7 +304,10 @@ impl SimWorld {
             .filter_map(|id| {
                 let entity = self.entities.get(id)?;
                 let policy = MotionPolicy::resolve(&self.catalog, &self.map, entity).ok()?;
+                // Lanes are ground routes (plan `2026-12-10-cliff-walkers-and-jumpers` D-3,
+                // D-4): a cliff walker or jumper routes alone.
                 (policy.layer == MovementLayer::Ground
+                    && policy.route_class.is_ground()
                     && entity.order_queue.back().is_some_and(|o| o == order))
                 .then(|| (*id, entity.route_orders_issued.wrapping_sub(1)))
             })
@@ -376,7 +379,10 @@ impl SimWorld {
             let Ok(policy) = MotionPolicy::resolve(&self.catalog, &self.map, entity) else {
                 continue;
             };
-            if policy.layer == MovementLayer::Ground && membership_is_active(entity, ordinal) {
+            if policy.layer == MovementLayer::Ground
+                && policy.route_class.is_ground()
+                && membership_is_active(entity, ordinal)
+            {
                 active.push((id, entity.position, policy.terrain_radius()));
             }
         }
@@ -413,6 +419,7 @@ impl SimWorld {
             vision: knowledge.map(|slot| &self.vision_maps[slot]),
             block_unexplored_ramps: false,
             known_structures: knowledge.map(|slot| self.known_blocked_cells[slot].as_slice()),
+            // Every member routes in the ground class (`form_route_group`).
             class: sim_map::TerrainClass::GROUND,
         };
         self.movement.path_searches += 1;

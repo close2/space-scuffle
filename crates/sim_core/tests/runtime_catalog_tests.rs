@@ -6183,8 +6183,54 @@ fn a_ground_unit_given_cliff_traversal_by_data_gets_its_class() -> TestResult {
     let built: Vec<_> = world.pathfinder.classes().collect();
     assert_eq!(built[0], sim_map::TerrainClass::GROUND);
     assert_eq!(&built[1..], classes.as_slice());
+    // The behaviour half of P-13: by its data alone, the ground row now steps up a cliff.
+    assert!(crosses_a_cliff(bundle.load()?, &ground)?);
     bundle.finish()?;
     Ok(())
+}
+
+/// Whether the unit of row `slug` in `catalogs`, ordered from the low side of a one-level
+/// cliff with no ramp straight to the high side, reaches it within 300 ticks (plan
+/// `2026-12-10-cliff-walkers-and-jumpers` P-13: a unit crosses cliffs by its data alone).
+fn crosses_a_cliff(
+    catalogs: RuntimeCatalogs,
+    slug: &str,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    let mut map = GameMap::new(24, 24, MapCell::default_ground(CliffLevel(0)))?;
+    for y in 12..24 {
+        for x in 0..24 {
+            map.cell_mut(x, y)?.cliff_level = CliffLevel(1);
+        }
+    }
+    let kind = catalogs.units.id_by_slug(slug).ok_or("the row")?;
+    let mut world = SimWorld::with_catalogs(map, 7, catalogs.units, catalogs.upgrades)?;
+    world.vision_aware_pathfinding = false;
+    let at = |x: f64, y: f64| SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y));
+    let id = world.spawn_unit(kind, PlayerId(0), at(12.5, 7.5))?;
+    let order = |tick| sim_types::TickBundle {
+        tick,
+        commands: vec![sim_types::PlayerCommand {
+            player_id: PlayerId(0),
+            entities: vec![id],
+            order: sim_types::UnitOrder::Move {
+                target: at(12.5, 17.5),
+            },
+            queue: false,
+        }],
+        state_checksum: None,
+    };
+    world.step(&order(sim_types::Tick(world.current_tick)));
+    for _ in 0..300 {
+        if world.entities[&id].position.y >= SimScalar::from_num(12) {
+            return Ok(true);
+        }
+        world.step(&sim_types::TickBundle {
+            tick: sim_types::Tick(world.current_tick),
+            commands: Vec::new(),
+            state_checksum: None,
+        });
+    }
+    Ok(false)
 }
 
 /// Plan P-13: the shipped world builds a mesh for ground and for each shipped cliff step.
@@ -6247,6 +6293,10 @@ fn the_jumpers_spec_removed_by_data_makes_it_ground() -> TestResult {
         loaded.units.terrain_classes(),
         [sim_map::TerrainClass::with_step(walker_step)]
     );
+    // The behaviour half of P-13: the former jumper walks as ground and stays below the cliff;
+    // the walker still steps up it.
+    assert!(!crosses_a_cliff(bundle.load()?, &jumper)?);
+    assert!(crosses_a_cliff(bundle.load()?, &walker)?);
     bundle.finish()?;
     Ok(())
 }

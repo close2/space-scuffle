@@ -709,7 +709,8 @@ impl SimWorld {
 
     /// Loads `passenger` into `carrier` once they meet, for the task of `actor` (one of the
     /// two); true if it boarded. A refusal ends `actor`'s task with
-    /// [`TaskEventKind::CarrierUnavailable`], and a corrupt relation is also diagnosed.
+    /// [`TaskEventKind::CarrierUnavailable`], and a corrupt relation is also diagnosed, except
+    /// for a passenger in a cliff jump: the task waits for its landing.
     fn board_at_the_door(
         &mut self,
         actor: EntityId,
@@ -718,6 +719,9 @@ impl SimWorld {
     ) -> bool {
         match self.load_transport_prevalidated(passenger, carrier) {
             Ok(_) => true,
+            // A jumping passenger boards once it lands: the task waits (plan
+            // `2026-12-10-cliff-walkers-and-jumpers` Amendment 1 C-4, U-30).
+            Err(TransportAdmissionError::InCliffJump(_)) => false,
             Err(TransportAdmissionError::Invariant(source)) => {
                 self.report_transport_invariant(source);
                 self.end_task(actor, Some(TaskEventKind::CarrierUnavailable));

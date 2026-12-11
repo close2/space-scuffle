@@ -277,6 +277,7 @@ const fn transport_reason(error: &TransportAdmissionError) -> &'static str {
         TransportAdmissionError::Foundation(_) => "a foundation cannot board",
         TransportAdmissionError::Busy(_) => "a selected unit is busy",
         TransportAdmissionError::NotLoaded(_) => "the unit is not being transported",
+        TransportAdmissionError::InCliffJump(_) => "a selected unit is jumping a cliff",
         TransportAdmissionError::Destination(error) => displacement_reason(error),
         TransportAdmissionError::Invariant(_) => "the battle cannot process this order",
     }

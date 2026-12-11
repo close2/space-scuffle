@@ -270,7 +270,12 @@ use std::collections::BTreeMap;
 /// 32, `CancelChannel`, with no payload; and each projectile's attacker plane,
 /// `ActiveProjectile::attacker_plane` (a `MoverType` tag), after `chain` (plan
 /// `2026-12-08-control-spells` §6, D-8).
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 85;
+/// Schema 89 adds each entity's cliff jump, `Entity::cliff_jump` (an option tag, then its phase
+/// tag — 0 `PreLaunch`, 1 `Flight`, 2 `PostLand`, 3 `MoveOut` — its ticks left in the phase, a
+/// `u32`, its launch point and its landing point), after `movement` (plan
+/// `2026-12-10-cliff-walkers-and-jumpers` D-6, §6). The number is provisional: 86 to 88 are
+/// taken by plans in flight, and it is renumbered at merge if they have not all landed.
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 89;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

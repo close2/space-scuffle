@@ -803,6 +803,7 @@ mod tests {
             idle: false,
             settled_on: None,
             resting_on: None,
+            step_class: sim_map::TerrainClass::GROUND,
         };
         let obstacles = [body(9), body(4)];
         let shadow = ArcInterval {
@@ -851,6 +852,7 @@ mod tests {
             idle: false,
             settled_on: None,
             resting_on: None,
+            step_class: sim_map::TerrainClass::GROUND,
         };
         let actor_r = sixty_fourths(24);
         let ring = |r_eng: SimScalar, is_melee: bool| TargetSpec {

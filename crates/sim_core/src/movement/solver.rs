@@ -781,12 +781,18 @@ impl ContactSolver {
 }
 
 /// Whether two bodies may touch across the terrain between them (C-7): an air body always; a
-/// ground body when both centres share a cell or the ground between them is connected, so a
-/// cliff keeps them apart.
+/// ground body when both centres share a cell or the ground between them is connected under the
+/// larger of the two bodies' step classes (plan `2026-12-10-cliff-walkers-and-jumpers` D-4), so
+/// a cliff keeps two ground bodies apart while a cliff walker crossing it meets both levels.
 pub(crate) fn bodies_touch(map: &SimMap, a: &SolverBody, b: &SolverBody) -> bool {
     a.policy.layer != super::MovementLayer::Ground
         || map.world_to_cell(a.position).ok() == map.world_to_cell(b.position).ok()
-        || map.ground_segment_is_connected(a.position, b.position, |_, _| true)
+        || map.ground_segment_is_connected_in(
+            a.policy.step_class.max(b.policy.step_class),
+            a.position,
+            b.position,
+            |_, _| true,
+        )
 }
 
 /// The terrain step of one correction (C-6), as the legacy collision phase applies one: the
@@ -1116,6 +1122,9 @@ mod tests {
             radius,
             terrain: radius,
             class: sim_types::CollisionClass::GROUND,
+            route_class: sim_map::TerrainClass::GROUND,
+            step_class: sim_map::TerrainClass::GROUND,
+            jumps: false,
         }
     }
 

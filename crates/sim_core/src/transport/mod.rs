@@ -74,6 +74,10 @@ pub enum TransportAdmissionError {
     /// Paid production or channel state cannot be discarded by boarding.
     #[error("transport passenger {0:?} has paid production or an active/pending channel")]
     Busy(EntityId),
+    /// The passenger is airborne in a cliff jump (plan `2026-12-10-cliff-walkers-and-jumpers`
+    /// Amendment 1 C-4): a load is an order to it, which waits for the landing (U-30).
+    #[error("transport passenger {0:?} is in a cliff jump")]
+    InCliffJump(EntityId),
     /// An unload request needs an existing relation.
     #[error("transport passenger {0:?} is not carried")]
     NotLoaded(EntityId),
@@ -251,6 +255,9 @@ impl SimWorld {
         // A status may forbid boarding (plan `2026-11-10-spellcaster-mechanics` §6.2, §6.3).
         if passenger_busy(actor) || actor.status_modifiers().suppress_boarding {
             return Err(TransportAdmissionError::Busy(passenger));
+        }
+        if actor.is_cliff_jumping() {
+            return Err(TransportAdmissionError::InCliffJump(passenger));
         }
         // Every boarding is stamped with the world's next place in the boarding order, so
         // passengers leave first aboard first out (plan `2026-12-07-transport-unload-cadence`
