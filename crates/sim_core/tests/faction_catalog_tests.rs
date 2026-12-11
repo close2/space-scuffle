@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-const FILES: [&str; 9] = [
+const FILES: [&str; 10] = [
     "factions.ron",
     "units.ron",
     "structures.ron",
@@ -39,6 +39,7 @@ const FILES: [&str; 9] = [
     "creep_rules.ron",
     "statuses.ron",
     "ability_effects.ron",
+    "faction_derivations.ron",
 ];
 const ME: PlayerId = PlayerId(0);
 
@@ -195,7 +196,7 @@ fn a_fourth_faction_added_in_data_builds_its_own_structure() -> TestResult {
         &bundle.read("factions.ron")?,
         "factions",
         r#"(
-            faction_id: 3,
+            faction_id: 4,
             slug: "test_fourth_faction",
             display_name: "Test Fourth Faction",
             accent_srgb: (200, 200, 40),

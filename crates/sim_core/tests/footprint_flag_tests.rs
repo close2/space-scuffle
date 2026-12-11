@@ -112,11 +112,14 @@ fn footprint(arch: &UnitArchetype) -> (u32, u32) {
     }
 }
 
-/// Every structure row whose `placement_excludes` holds `flag`.
+/// Every authored structure row whose `placement_excludes` holds `flag` (a derived faction's
+/// rows are their sources', `coven_catalog_tests.rs`).
 fn checking(world: &SimWorld, flag: PlacementFlag) -> Vec<UnitTypeId> {
+    let factions = world.catalog.factions();
     world
         .catalog
         .archetypes()
+        .filter(|arch| !factions.is_derived(arch.faction))
         .filter(|arch| arch.placement_excludes.has(flag))
         .map(|arch| arch.unit_type_id)
         .collect()
