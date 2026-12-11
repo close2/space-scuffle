@@ -12,7 +12,8 @@ Responsibility
     - the record names this tool, its tree and lock hashes, the source and every parameter;
     - the haze pass and the choke ran over the source's alpha, and the solid interior is kept;
     - previews go to the work directory, never into the plate set;
-    - a matte the baker refuses never reaches the plates root and fails with the baker's figures.
+    - a matte the baker refuses (a misplaced one, P-6) never reaches the plates root and fails
+      with the baker's figures.
 
 How it fits
     The CI job ``matting-tool`` runs this file with the rest of the suite (O-6).
@@ -99,11 +100,13 @@ def test_a_refused_matte_never_reaches_the_plates_root(
     tmp_path: Path, repo: Path, fixture_clip: Path, asset_baker: Path, fixture_alpha: np.ndarray,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    # A matte of the wrong place: the real alpha moved 300 px right cuts the subject away (P-5).
+    # A matte of the wrong place: the real alpha moved 300 px right. The haze pass rebuilds the
+    # real subject (its colour is far from the backdrop and its component touches the moved
+    # silhouette's reach), but the moved silhouette keeps plain backdrop as solid: a stray veil.
     misplaced = np.roll(fixture_alpha, 300, axis=2)
     assert matte(tmp_path, repo, fixture_clip, asset_baker, misplaced) == 1
     error = capsys.readouterr().err
-    assert "refused the plate set" in error and "P-5" in error
+    assert "refused the plate set" in error and "P-6 FAILS" in error
     assert not (tmp_path / "plates").exists()
     staged = list((tmp_path / "work" / "aether_automaton_idle" / "staging" / "aether_automaton_idle").iterdir())
     assert len(staged) == 1 and (staged[0] / PLATE_RECORD_FILE).is_file()
