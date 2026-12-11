@@ -40,6 +40,7 @@ from conftest import FIXTURE_SEED, FIXTURE_SET
 from matting.backdrop import fit_backdrop
 from matting.cli import main
 from matting.decode import decode_clip, file_sha256
+from matting.model_input import DEFAULT_FFMPEG, decode_model_input
 from matting.models import BIREFNET, MATANYONE2
 from matting.pipeline import load_seed_mask
 from matting.plates import PLATE_RECORD_FILE
@@ -98,6 +99,9 @@ def cut_clip(tmp_path_factory: pytest.TempPathFactory, fixture_clip: Path, asset
     whole = decode_clip(fixture_clip, directory / "work-whole", asset_baker).frames
     assert cut.shape == (FRAMES, 720, 1280, 3)
     assert np.array_equal(cut, whole[:FRAMES]), "the lossless cut must decode to the fixture's frames"
+    cut_model = decode_model_input(clip, DEFAULT_FFMPEG, FRAMES, 1280, 720).frames
+    whole_model = decode_model_input(fixture_clip, DEFAULT_FFMPEG, 96, 1280, 720).frames
+    assert np.array_equal(cut_model, whole_model[:FRAMES]), "and to the fixture's model-input frames"
     return clip
 
 
@@ -144,7 +148,9 @@ def test_birefnet_seeds_the_fixture_like_its_keyframe(
     tmp_path: Path, fixture_clip: Path, asset_baker: Path
 ) -> None:
     frames = decode_clip(fixture_clip, tmp_path / "work", asset_baker).frames
-    source_input = SourceInput(frames, fit_backdrop(frames), {}, None, THREADS)
+    count, height, width, _ = frames.shape
+    model_frames = decode_model_input(fixture_clip, DEFAULT_FFMPEG, count, width, height).frames
+    source_input = SourceInput(frames, model_frames, fit_backdrop(frames), {}, None, THREADS)
     seeded = first_frame_mask(source_input, BiRefNetParams())
     keyframe = load_seed_mask(FIXTURE_SEED, 1280, 720) > 0.5
     iou = float((seeded & keyframe).sum() / (seeded | keyframe).sum())

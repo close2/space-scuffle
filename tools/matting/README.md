@@ -97,7 +97,19 @@ If `MATTING_ASSET_BAKER` is unset, the tests build the binary themselves with th
 ## What `matte` does
 
 1. **Decode.** It runs `asset_baker decode-frames`, which gives the clip's canonical 8-bit sRGB frames at full size. The
-   record keeps the decode's `decoded_sha256`, which P-2 compares with the bake's own decode.
+   record keeps the decode's `decoded_sha256`, which P-2 compares with the bake's own decode. The backdrop, the haze,
+   the colour and every P-check use these frames.
+   - **Model input (plan Amendment 5).** The alpha source's models read a second decode: FFmpeg's `scale` filter
+     (BT.601 limited range in, full range out, `spline+accurate_rnd+full_chroma_int`) to 16-bit `rgb48le`, at the
+     clip's own size, as the pilot's trial fed MatAnyone 2. The FFmpeg is `--ffmpeg`, `$MATTING_FFMPEG` or
+     `/usr/bin/ffmpeg`.
+   - The canonical 8-bit conversion opened a hole in `siege_workshop_idle`'s wall behind passing smoke (S-P3); the
+     spline decode does not.
+   - Before any model runs, the tool checks that the two decodes lie on one grid: the same frame count and size,
+     every frame's luma correlated at least 0.999 with the canonical frame of its index, and at least 90 % of the
+     frames correlated best with their own index (`model_input.check_grid`).
+   - The record keeps the decode as `model_input_decoder`, the SHA-256 of its raw stream as `model_input_sha256`
+     beside `decoded_sha256`, and its parameters under `model_input.` in `params`.
 2. **Backdrop.** For each frame it fits a robust quadratic surface in linear light to the 40 px border band, then takes
    a 9-frame temporal median. The noise floor is the median plus 5 robust sigmas of the band's OKLab distance. The
    record keeps the centre colour, the surface's spatial range and the noise floor; P-3 compares them with the baker's
@@ -119,7 +131,8 @@ If `MATTING_ASSET_BAKER` is unset, the tests build the binary themselves with th
 7. **Preview.** The sheet goes to `<work>/<stem>/preview/<stem>_<id>_sheet.png`, never into a plate set. Each row
    shows the source, the alpha with the haze in orange, the frame over dark, bright and checker grounds, and a 160 px
    bubble at 1:1 and at ×2.6. The preview unmixes colour for display only.
-8. **Verify, then install.** `asset_baker plates verify` judges the staged set against `media_style.ron`'s limits.
+8. **Verify, then install.** `asset_baker plates verify` judges the staged set against `media_style.ron`'s limits
+   (P-1 to P-7, and P-9, the persistent core hole of Amendment 5).
    - Only a set the baker accepts is copied to `<plates-root>/<stem>/<id>/`: `assets/plates/` in production (O-4 (a)),
      or a scratch store.
    - A refused set stays in the staging directory until the next run, and the error carries the baker's figures. There
@@ -231,13 +244,15 @@ The suite needs no torch. CI's job `matting-tool` runs it on every push (O-6), w
 - the model pins: the vendored trees hash to their pins, and an edited copy, a wrong weights file, a failed download
   and a missing `MATTING_HOME` are refused (`test_models.py`);
 - the sources' torch-free parts: the two-pass step schedule, the first-frame mask, BiRefNet's crop, feather and
-  smoothing, the parameters, and the keyframe seed (`test_model_sources.py`).
+  smoothing, the parameters, and the keyframe seed (`test_model_sources.py`);
+- the model-input decode: on the fixture it has the canonical decode's frame count and size, luma correlation and
+  frame alignment, and a shifted, mirrored or truncated decode is refused (`test_model_input.py`).
 
 `tests/test_round_trip.py` runs the whole frame on the committed fixture clip
 (`crates/asset_baker/tests/fixtures/plates/`):
 - the steps are decode, source, haze, plates and `plates verify`;
 - the source is a test double that replays the fixture's committed real alpha;
-- the baker must parse the record and pass P-1 to P-7;
+- the baker must parse the record and pass P-1 to P-7 and P-9;
 - a misplaced matte must be refused before it reaches the plates root.
 
 **The opt-in model test** runs the real models on the bake machine, as the verifier's checklist does:
@@ -247,7 +262,7 @@ MATTING_MODEL_TESTS=1 tools/matting/run pytest tools/matting/tests/test_model_e2
 ```
 
 - It runs `matanyone2_haze` and `birefnet_haze` through `matte` and `plates verify` on a lossless cut of the fixture
-  clip's first 8 frames, whose canonical decode it asserts equal to the fixture's.
+  clip's first 8 frames, whose canonical and model-input decodes it asserts equal to the fixture's.
 - It compares their plates with the committed fixture plates within measured mean |Δα| bounds.
 - It checks that BiRefNet's frame-0 seed matches the keyframe mask (IoU).
 

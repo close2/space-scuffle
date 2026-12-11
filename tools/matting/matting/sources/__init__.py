@@ -1,7 +1,7 @@
 """Alpha sources: the plugin interface and the registry (plan D-3, "alpha sources are plugins").
 
 Responsibility
-    An alpha source turns the canonical frames into the **subject alpha**: which pixel belongs to
+    An alpha source turns a clip's frames into the **subject alpha**: which pixel belongs to
     the solid subject, as float32 in [0, 1] per frame. It may use any model and any heuristic. This
     module defines what a source receives (``SourceInput``), what it returns (``SourceOutput``,
     with the models it ran and their hashes and licences), the ``AlphaSource`` protocol, the
@@ -61,8 +61,11 @@ class SourceInput:
     """What a source receives.
 
     Attributes:
-        frames: the canonical decode, ``(n, h, w, 3)`` uint8 sRGB (``asset_baker decode-frames``).
-        backdrop: the fitted backdrop of those frames.
+        frames: the canonical decode, ``(n, h, w, 3)`` uint8 sRGB (``asset_baker decode-frames``),
+            the frames the backdrop, the haze and the colour work on.
+        model_frames: the model-input decode on the same grid, ``(n, h, w, 3)`` uint16 RGB
+            (``model_input``): what a source feeds its models, as ``value / 65535`` (Amendment 5).
+        backdrop: the fitted backdrop of the canonical frames.
         params: the source's own parameters from the command line, name → text.
         seed_mask: a first-frame mask in [0, 1], ``(h, w)`` float32, when the hand-in has one (a
             keyframe's real alpha); ``None`` otherwise.
@@ -70,6 +73,7 @@ class SourceInput:
     """
 
     frames: np.ndarray
+    model_frames: np.ndarray
     backdrop: Backdrop
     params: Mapping[str, str]
     seed_mask: np.ndarray | None

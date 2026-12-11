@@ -2,7 +2,8 @@
 
 Responsibility
     Runs BiRefNet-matting (the vendored code of ``ZhengPeng7/BiRefNet-matting`` at ``eccde0a8``,
-    pinned in ``models.BIREFNET``) on the canonical frames, as the pilot's pipeline did
+    pinned in ``models.BIREFNET``) on the model-input frames (FFmpeg's spline decode to rgb48 on
+    the canonical grid, ``SourceInput.model_frames``, Amendment 5), as the pilot's pipeline did
     (``matting_v3/pipeline.py``, steps 3 and 4 of the grey pilot):
 
     1. **Crop.** The model runs on five frames spread over the clip, each letterboxed to a square
@@ -43,6 +44,7 @@ import numpy as np
 
 from matting.colour import linear_to_srgb
 from matting.errors import ParameterError, SourceError
+from matting.model_input import SAMPLE_MAX
 from matting.models import BIREFNET, import_torch, library_versions, load_vendored, verified_weights
 from matting.sources import SourceInput, SourceOutput
 
@@ -264,8 +266,8 @@ def measure_crop(model: BiRefNetModel, frames: np.ndarray, fill: np.ndarray, par
 
 
 def as_float(frame: np.ndarray) -> np.ndarray:
-    """A uint8 sRGB frame as float32 in [0, 1]."""
-    return frame.astype(np.float32) / 255.0
+    """A uint16 model-input frame as float32 in [0, 1] (``value / 65535``, as the pilot read it)."""
+    return frame.astype(np.float32) / float(SAMPLE_MAX)
 
 
 def first_frame_mask(source_input: SourceInput, params: BiRefNetParams) -> np.ndarray:
@@ -274,7 +276,7 @@ def first_frame_mask(source_input: SourceInput, params: BiRefNetParams) -> np.nd
     Returns:
         ``(h, w)`` bool.
     """
-    frames = source_input.frames
+    frames = source_input.model_frames
     _, height, width, _ = frames.shape
     model = BiRefNetModel(params.res, source_input.threads)
     fill = backdrop_fill(source_input)
@@ -299,7 +301,7 @@ class BiRefNetHaze:
         if source_input.seed_mask is not None:
             raise SourceError(f"{SOURCE_ID} takes no seed mask; use matanyone2_haze for a keyframe's alpha")
         params = BiRefNetParams.from_params(source_input.params)
-        frames = source_input.frames
+        frames = source_input.model_frames
         count, height, width, _ = frames.shape
         model = BiRefNetModel(params.res, source_input.threads)
         fill = backdrop_fill(source_input)

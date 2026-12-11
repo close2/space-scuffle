@@ -18,7 +18,8 @@ How it fits
 Invariants
     - Defaults that depend on the environment are explicit: the work directory is ``--work`` or
       ``$MATTING_WORK`` (the wrapper sets it under ``MATTING_HOME``), the bundle is ``--assets`` or
-      the repository's ``assets/``, the baker ``--asset-baker`` or ``$MATTING_ASSET_BAKER``.
+      the repository's ``assets/``, the baker ``--asset-baker`` or ``$MATTING_ASSET_BAKER``, the
+      FFmpeg of the model-input decode ``--ffmpeg``, ``$MATTING_FFMPEG`` or ``/usr/bin/ffmpeg``.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from pathlib import Path
 from matting import TOOL_ID, __version__
 from matting.backdrop import BackdropParams
 from matting.baker import repo_root, resolve_baker, run_baker, tool_dir
+from matting.model_input import resolve_ffmpeg
 from matting.errors import MattingError, ParameterError
 from matting.haze import HOLES_CHOICES, AlphaParams, HazeParams
 from matting.models import (
@@ -75,6 +77,11 @@ def _parser() -> argparse.ArgumentParser:
     matte.add_argument("--haze-ramp", type=float, default=HazeParams.ramp)
     matte.add_argument("--haze-reach", type=int, default=HazeParams.reach_px)
     matte.add_argument("--haze-edge", type=float, nargs=2, metavar=("LO", "HI"))
+    matte.add_argument(
+        "--ffmpeg",
+        type=Path,
+        help="FFmpeg of the model-input decode (default: $MATTING_FFMPEG, else /usr/bin/ffmpeg)",
+    )
     _common(matte)
 
     verify = commands.add_parser("verify", help="run asset_baker plates verify on a plate set")
@@ -146,6 +153,7 @@ def _matte(args: argparse.Namespace, sources: Mapping[str, SourceFactory]) -> in
         alpha=AlphaParams(haze=haze, choke_px=args.choke, holes=args.holes),
         seed_mask=args.seed_mask,
         threads=args.threads,
+        ffmpeg=resolve_ffmpeg(args.ffmpeg),
     )
     result = matte_clip(request, sources)
     print(result.verify_report, end="")

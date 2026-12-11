@@ -2,7 +2,9 @@
 
 Responsibility
     Runs MatAnyone 2 (the vendored code of ``pq-yang/MatAnyone2`` at ``0079197a``, pinned in
-    ``models.MATANYONE2``) over the canonical frames and returns its alpha as the subject alpha.
+    ``models.MATANYONE2``) over the model-input frames (FFmpeg's spline decode to rgb48 on the
+    canonical grid, ``SourceInput.model_frames``, read as ``value / 65535`` float32, as the trial
+    read them; Amendment 5) and returns its alpha as the subject alpha.
     This is the trial's variant C2 (``~/scratch/video-qa/matanyone2/scripts/ma2_run.py``,
     ``REPORT.md`` §3 and §6), ported unchanged:
 
@@ -44,6 +46,7 @@ import cv2
 import numpy as np
 
 from matting.errors import ParameterError, SourceError
+from matting.model_input import SAMPLE_MAX
 from matting.models import (
     BIREFNET,
     MATANYONE2,
@@ -212,7 +215,7 @@ class MatAnyone2Haze:
             ModelError: when the vendored code, the weights or torch are missing or differ.
         """
         params = MatAnyone2Params.from_params(source_input.params)
-        frames = source_input.frames
+        frames = source_input.model_frames
         count, height, width, _ = frames.shape
         seed, seed_kind, seed_models = _seed(source_input, params)
         mask = close_mask(seed, params.seed_threshold, params.mask_close_px)
@@ -225,7 +228,7 @@ class MatAnyone2Haze:
         started = time.monotonic()
         with torch.inference_mode():
             for index, step in enumerate(schedule):
-                image = torch.from_numpy(frames[step.frame]).permute(2, 0, 1).float() / 255.0
+                image = torch.from_numpy(frames[step.frame].astype(np.float32) / float(SAMPLE_MAX)).permute(2, 0, 1)
                 if step.first:
                     processor.step(image, mask_tensor, objects=[1])
                 prediction = processor.step(image, first_frame_pred=True) if step.warm else processor.step(image)
