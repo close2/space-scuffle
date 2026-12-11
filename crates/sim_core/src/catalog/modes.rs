@@ -118,8 +118,10 @@ pub(super) fn validate_mode_zones(
 
 /// Checks the locomotion and landing rules of D-2 for the modes `modes` of a unit archetype
 /// `definition` on the plane `plane` with collision radius `collision_radius` (world units): a
-/// locomotion puts the unit on another plane; a ground locomotion on an air archetype needs a
-/// landing, and a landing needs a ground locomotion; speeds are finite and non-negative, turn
+/// locomotion puts the unit on another plane, except a burrowed mode's, which is a ground one on
+/// a ground archetype (plan `2026-12-08-zerg-burrow` D-4); a ground locomotion on an air archetype needs a
+/// landing, and a landing needs a ground locomotion, or a burrowed mode on a ground archetype
+/// (plan `2026-12-08-zerg-burrow` A3.1: both directions of a burrow are placed); speeds are finite and non-negative, turn
 /// rates finite and positive, a terrain radius positive and at most the collision radius; a
 /// mode with a locomotion is not immobile and has no zone (one stance changes the plane or
 /// anchors, not both). A landing's search range is positive and its glide window ordered.
@@ -135,15 +137,19 @@ pub(super) fn validate_mode_locomotion(
         let prefix = format!("modes.{}", mode.mode_name);
         if let Some(landing) = &mode.landing {
             landing_values(definition, &format!("{prefix}.landing"), landing)?;
-            if !mode
+            // A burrow places the body in both directions on a ground archetype (plan
+            // `2026-12-08-zerg-burrow` A3.1); any other landing leads into a ground locomotion.
+            let ground_stance = mode
                 .locomotion
                 .as_ref()
-                .is_some_and(|motion| motion.mover_type == MoverType::Ground)
-            {
+                .map_or(plane, |motion| motion.mover_type)
+                == MoverType::Ground;
+            let places_burrow = mode.burrowed && plane == MoverType::Ground;
+            if !ground_stance || !(places_burrow || mode.locomotion.is_some()) {
                 return Err(invalid(
                     definition,
                     &format!("{prefix}.landing"),
-                    "a landing leads into a ground locomotion",
+                    "a landing leads into a ground locomotion, or places a burrow on a ground archetype",
                 ));
             }
         }
@@ -152,11 +158,21 @@ pub(super) fn validate_mode_locomotion(
         };
         let field = format!("{prefix}.locomotion");
         locomotion_values(definition, &field, motion, collision_radius)?;
-        if motion.mover_type == plane {
+        // A burrowed stance moves under ground on its own plane (plan `2026-12-08-zerg-burrow`
+        // D-4): 5.0.14's `RoachBurrowed` and `InfestorBurrowed` are ground movers.
+        if mode.burrowed {
+            if plane != MoverType::Ground || motion.mover_type != MoverType::Ground {
+                return Err(invalid(
+                    definition,
+                    &field,
+                    "a burrowed stance's locomotion is a ground one, on a ground archetype",
+                ));
+            }
+        } else if motion.mover_type == plane {
             return Err(invalid(
                 definition,
                 &field,
-                "a stance's locomotion puts the unit on another plane",
+                "a stance's locomotion puts the unit on another plane, unless it is burrowed",
             ));
         }
         if plane == MoverType::Air
@@ -484,6 +500,39 @@ mod tests {
         Ok(())
     }
 
+    /// Plan `2026-12-08-zerg-burrow` A3.1: a landing on a burrowed mode of a ground archetype
+    /// loads (a burrow places its body in both directions); on any other mode without a ground
+    /// locomotion, or on a burrowed mode of a flyer, it is refused naming the landing.
+    #[test]
+    fn a_burrow_may_author_a_landing() -> TestResult {
+        let row = |burrowed: bool| -> Result<UnitModeSpecDef, ron::error::SpannedError> {
+            ron::from_str(&format!(
+                "(mode_name: \"dug\", cast_ticks: 5, leave_cast_ticks: 4, \
+                 cast_random_delay_max_ticks: 0.0, leave_random_delay_max_ticks: 0.0, \
+                 orders: (stop: true, hold_position: true, attack: Attack), \
+                 is_immobile: true, unpushable: true, burrowed: {burrowed}, \
+                 landing: Some((search_range: 1.4375, glide_from_ticks: 0.0, \
+                 glide_until_ticks: 4.0)))"
+            ))
+        };
+        let field =
+            |plane, mode| match super::validate_mode_locomotion("row", (plane, 0.9375), &[mode]) {
+                Ok(()) => None,
+                Err(SimCoreError::CatalogInvalidValue { field, .. }) => Some(field),
+                Err(other) => Some(other.to_string()),
+            };
+        assert_eq!(field(MoverType::Ground, row(true)?), None);
+        assert_eq!(
+            field(MoverType::Ground, row(false)?).as_deref(),
+            Some("modes.dug.landing")
+        );
+        assert_eq!(
+            field(MoverType::Air, row(true)?).as_deref(),
+            Some("modes.dug.landing")
+        );
+        Ok(())
+    }
+
     /// A burrowed stance named `dug` that removes both weapons, sees 4 and keeps no ability
     /// (plan `2026-12-08-zerg-burrow` D-1, D-2), with `orders`.
     fn dug(orders: StanceOrders) -> UnitModeSpec {
@@ -667,18 +716,43 @@ mod tests {
         let units = include_str!("../../../../assets/catalog/units.ron");
         let structures = include_str!("../../../../assets/catalog/structures.ron");
         let mode = "mode_name: \"burrowed\",";
-        // The first match is the mode row; the switch that names it follows in the same entry.
+        // The first burrowed mode that authors none of the stance fields (the shipped burrow rows
+        // of plan WP3 author them); the switch that names it follows in the same entry.
+        let at = units
+            .match_indices(mode)
+            .map(|(at, _)| at)
+            .find(|&at| {
+                let block = &units[at + mode.len()..];
+                let block = &block[..block.find("mode_name:").unwrap_or(block.len())];
+                [
+                    "abilities: Only",
+                    "hp_regen_per_tick",
+                    "sight_radius_override",
+                ]
+                .iter()
+                .all(|field| !block.contains(field))
+            })
+            .ok_or("a burrowed mode without stance fields")?;
         let load = |added: &str| {
-            let edited = units.replacen(mode, &format!("{mode} {added}"), 1);
+            let edited = format!(
+                "{}{}",
+                &units[..at],
+                units[at..].replacen(mode, &format!("{mode} {added}"), 1)
+            );
             UnitCatalog::from_ron_str_bundle(&factions, &edited, structures)
         };
         let loaded = load(
             "abilities: Only([]), hp_regen_per_tick: Some(0.28), sight_radius_override: Some(4.0),",
         )?;
+        // The edited stance is the one that sees 4 and regenerates 0.28 (no shipped one does both).
         let stance = loaded
             .archetypes()
-            .find_map(|arch| arch.get_mode("burrowed"))
-            .ok_or("the burrowed mode")?;
+            .filter_map(|arch| arch.get_mode("burrowed"))
+            .find(|stance| {
+                stance.sight_radius_override == Some(SimScalar::from_num(4))
+                    && stance.hp_regen_per_tick == Some(SimScalar::from_f32_lossy(0.28))
+            })
+            .ok_or("the edited burrowed mode")?;
         assert_eq!(stance.abilities, StanceAbilities::Only(Vec::new()));
         assert_eq!(
             stance.hp_regen_per_tick,

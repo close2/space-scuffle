@@ -11,7 +11,7 @@ use sim_core::economy::{GameCommandError, GameCommandReceipt, TaskEventKind};
 use sim_core::SimWorld;
 use sim_map::{CliffLevel, GameMap, MapCell};
 use sim_types::{
-    EntityId, MoverType, PlayerCommand, PlayerId, SimScalar, SimVec2, Supply, Tick, TickBundle,
+    EntityId, MoverType, PlayerCommand, PlayerId, SimScalar, SimVec2, Tick, TickBundle,
     TransportSpec, UnitOrder, UnitTypeId,
 };
 use std::error::Error;
@@ -135,7 +135,7 @@ impl Fixture {
                     && !a.is_immobile_by_default()
                     && a.capabilities.transport.is_none()
                     && a.capabilities.harvester.is_none()
-                    && a.supply_cost >= Supply::whole(2)
+                    && a.cargo_size >= 2
                     && a.selectable
             })
             .ok_or("the shipped catalog has a large walker")?
@@ -222,7 +222,7 @@ fn cargo_count_and_size_are_checked() -> TestResult {
     let mut f = fixture()?;
     let large = f.large_kind()?;
     let big = f.world.spawn_unit(large, ME, at(8, 20))?;
-    let size = f.world.catalog.get(large)?.supply_cost.ceil_whole();
+    let size = f.world.catalog.get(large)?.cargo_size;
     let spec = f.edit_spec(|spec| spec.max_cargo_size = 1)?;
     f.order(vec![big], UnitOrder::Load { carrier }, false);
     let refusal = GameCommandError::PassengerTooLarge {
