@@ -108,6 +108,7 @@ impl Scratch<'_> {
                 gas_cost: 0,
                 supply_cost: 1,
                 supply_provided: 0,
+                cargo_size: 1,
                 build_time_ticks: 100,
                 weapon: {weapon},
                 {extra}
@@ -618,14 +619,10 @@ fn runtime_catalogs() -> sim_core::catalog::RuntimeCatalogs {
 /// The shipped researches that may still have no effect, each with the register row or plan
 /// that keeps it (plan `2026-11-05-sc2-deviation-fixes` Amendment 31, A31.10). A research that
 /// gains an effect leaves this list; a new inert research fails P-14 until it is listed here.
-const DEFERRED_INERT: [(&str, &str); 3] = [
+const DEFERRED_INERT: [(&str, &str); 2] = [
     (
         "smart_servos",
         "B-68: WP-S, after the Viking analogue's Assault Mode",
-    ),
-    (
-        "tunneling_claws",
-        "B-68 and B-38: no Zerg burrow but the Lurker's",
     ),
     (
         "advanced_ballistics",

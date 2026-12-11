@@ -299,7 +299,7 @@ impl SimWorld {
         }
         let mut count = 0;
         for &id in recipients {
-            if self.harvester_spec(id).is_some() {
+            if self.harvester_spec(id).is_some() && self.goes_to_work(id) {
                 self.commit_task_order(id, UnitOrder::Harvest { target }, queue)?;
                 count += 1;
             }
@@ -310,7 +310,8 @@ impl SimWorld {
         Ok(GameCommandReceipt::Accepted { recipients: count })
     }
 
-    /// Admits `ReturnCargo` for every selected unit holding cargo.
+    /// Admits `ReturnCargo` for every selected unit holding cargo whose settled stance lets it
+    /// walk to work.
     pub(crate) fn admit_return_cargo(
         &mut self,
         player: PlayerId,
@@ -320,7 +321,9 @@ impl SimWorld {
         self.validate_selection(player, recipients)?;
         let mut count = 0;
         for &id in recipients {
-            if self.entities.get(&id).is_some_and(|e| e.cargo.is_some()) {
+            // A burrowed or anchored stance takes no harvest command (plan `2026-12-08-zerg-burrow`
+            // P-13), Return Cargo included.
+            if self.entities.get(&id).is_some_and(|e| e.cargo.is_some()) && self.goes_to_work(id) {
                 self.commit_task_order(id, UnitOrder::ReturnCargo, queue)?;
                 count += 1;
             }
@@ -329,6 +332,17 @@ impl SimWorld {
             return Err(GameCommandError::NoCargo);
         }
         Ok(GameCommandReceipt::Accepted { recipients: count })
+    }
+
+    /// Whether `id`'s settled stance lets it walk to work
+    /// ([`crate::entity::Entity::settled_stance_goes_to_work`]); `false` for a missing unit or
+    /// archetype.
+    fn goes_to_work(&self, id: EntityId) -> bool {
+        self.entities.get(&id).is_some_and(|entity| {
+            self.catalog
+                .get(entity.unit_type_id)
+                .is_ok_and(|arch| entity.settled_stance_goes_to_work(arch))
+        })
     }
 
     fn harvester_spec(&self, id: EntityId) -> Option<HarvesterSpec> {

@@ -16,6 +16,9 @@
 //!   order (a point outside the child's terrain-radius domain, say) leaves the child idle, as a
 //!   refused player order would; an invariant failure is reported as a diagnostic. This is the
 //!   rule, not a silent fallback.
+//! - **A set-down passenger's order** (plan `2026-12-09-nydus-network` D-5): a unit a
+//!   structure carrier sets down takes the carrier's rally exactly as a unit it produced would
+//!   ([`SimWorld::rally_set_down`]); 5.0.14 gives every structure carrier a rally.
 //! - **The town hall's auto-rally** (D-7): when an entity whose archetype carries an
 //!   [`AutoRallySpec`] is created (a scenario's or fixture's `spawn_structure`, or a foundation
 //!   laid by `Build`), its rally is set to a resource node, as 5.0.14's
@@ -324,13 +327,16 @@ impl SimWorld {
     }
 
     /// The rally ability of `id` when it can hold a rally: alive, completed, unloaded, and of
-    /// an archetype that trains units (D-3; S5: every production structure has a rally).
-    /// Ownership is the selection's check.
+    /// an archetype that trains units (D-3; S5: every production structure has a rally) or
+    /// authors a rally of its own (a structure carrier, which catalog validation alone lets do
+    /// so without training: plan `2026-12-09-nydus-network` D-5). Ownership is the selection's
+    /// check.
     fn rally_ability_of(&self, id: EntityId) -> Option<RallyAbility<'_>> {
         let entity = self.entities.get(&id)?;
         let capable = entity.is_alive() && entity.is_completed && !entity.is_loaded_in_transport();
         let arch = self.catalog.get(entity.unit_type_id).ok()?;
-        (capable && !arch.trains_units.is_empty()).then(|| RallyAbility::of(arch))
+        (capable && (!arch.trains_units.is_empty() || arch.rally.is_some()))
+            .then(|| RallyAbility::of(arch))
     }
 
     /// The rally slot a new unit of `product` made by `producer` uses (D-4), if any.
@@ -435,6 +441,28 @@ impl SimWorld {
     // What: The route is read by index, one waypoint copied at a time, rather than cloned.
     // Trade-off: The route is looked up again per waypoint, O(slots) each, on a small cap.
     pub(super) fn give_rally_order(&mut self, producer: EntityId, child: EntityId) {
+        self.issue_rally_route(producer, child);
+    }
+
+    /// Gives `passenger`, just set down by the living structure `carrier`, the order the
+    /// carrier's rally means, as [`Self::give_rally_order`] gives a unit the structure produced
+    /// (plan `2026-12-09-nydus-network` D-5; Q0205 U-18). A mobile carrier (5.0.14 gives none a
+    /// rally) or a structure with no route leaves the passenger idle; a dead carrier's release
+    /// never comes here.
+    pub(crate) fn rally_set_down(&mut self, carrier: EntityId, passenger: EntityId) {
+        let structure = self.entities.get(&carrier).is_some_and(|entity| {
+            entity.is_alive()
+                && self.catalog.get(entity.unit_type_id).is_ok_and(|arch| {
+                    matches!(arch.shape, sim_types::ShapeKind::BuildingDome { .. })
+                })
+        });
+        if structure {
+            self.issue_rally_route(carrier, passenger);
+        }
+    }
+
+    /// Issues `child` the orders of `producer`'s rally route for the slot `child` uses.
+    fn issue_rally_route(&mut self, producer: EntityId, child: EntityId) {
         let Some(slot) = self.child_rally_slot(producer, child) else {
             return;
         };

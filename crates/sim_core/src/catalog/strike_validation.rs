@@ -896,7 +896,12 @@ mod tests {
         let mut file = structures_file();
         let mut row = file.structures.swap_remove(0);
         row.death_spawn = Some(death_spawn_def("no_such_unit"));
-        let converted = row.into_archetype(&factions, &std::collections::BTreeMap::new(), &[]);
+        let converted = row.into_archetype(
+            &factions,
+            &std::collections::BTreeMap::new(),
+            &[],
+            &super::super::HoldTable::default(),
+        );
         assert_eq!(field(converted), "capabilities.death_spawn.unit");
         Ok(())
     }

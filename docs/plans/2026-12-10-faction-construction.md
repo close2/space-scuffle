@@ -648,3 +648,7 @@ Built on branch `faction-wp4` (worktree `.claude/worktrees/faction-wp4`): WP0 `7
     staging chose a site on the battle map's mesa, which no ramp climbs: the build ended `Unreachable` for the
     consumed builder as it does for a maintained one (the simulation was right; not a bug). The site is now one
     the builder reaches without crossing a cliff (evidence §5.2).
+- **Merge of the Nydus build (`nydus-wp4` `06402829`).** Both features kept whole; Nydus's `catalog/foundation.rs` is
+  taken (it carries WP4's `build_vital_start`), schema 88 now follows Nydus's 87, and the goldens and pins are
+  re-recorded at 88 with the trace-identity proof (evidence §6). The `64x64, 400` row is measured by callgrind
+  instruction counts (evidence §6.3). The cloak/Thor schema (86) arrives with the next merge round.

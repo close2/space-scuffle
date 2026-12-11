@@ -609,6 +609,20 @@ pub struct LandingSpec {
     pub glide_until_ticks: SimScalar,
 }
 
+/// Which of its archetype's abilities a unit may use in one stance (plan `2026-12-08-zerg-burrow`
+/// D-2): 5.0.14 gives each morphed unit type its own `AbilArray` (`QueenBurrowed` carries `stop`
+/// and `BurrowQueenUp` only, `liberty` UnitData:11523–11524), so a burrowed unit casts none of the
+/// abilities it has above ground. Catalog data, not hashed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StanceAbilities {
+    /// Every ability the archetype has (the behaviour of every mode that authors no list).
+    #[default]
+    All,
+    /// Only the named abilities (by `AbilitySpec::name`), plus the `ToggleMode` ability that
+    /// leaves this mode and any ability whose `AbilityUsage::in_mode` names this mode.
+    Only(Vec<String>),
+}
+
 /// Declarative specification of a toggleable unit stance or transformation mode
 /// (e.g., Siege Mode, Burrowed Mode, Fighter/Assault Mode, High-Impact Payload, Surveillance Mode, Cloak).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -704,6 +718,17 @@ pub struct UnitModeSpec {
     /// `sim_core`'s `UnitArchetype::stance_orders`. Catalog data, not hashed.
     #[serde(default)]
     pub orders: StanceOrders,
+    /// The abilities a unit in this stance may use (plan `2026-12-08-zerg-burrow` D-2):
+    /// [`StanceAbilities::All`] by default; read through `sim_core`'s
+    /// `UnitArchetype::stance_admits_ability`. Catalog data, not hashed.
+    #[serde(default)]
+    pub abilities: StanceAbilities,
+    /// Life regained per tick while this mode is active, in place of the archetype's
+    /// `hp_regen_per_tick` (plan `2026-12-08-zerg-burrow` D-3; plan `2026-11-23-regeneration`
+    /// §14 F-1: 5.0.14's `RoachBurrowed` has its own `LifeRegenRate`); `None` keeps the archetype's. The
+    /// archetype's regeneration delay still applies. Life per tick, not negative.
+    #[serde(default)]
+    pub hp_regen_per_tick: Option<SimScalar>,
 }
 
 /// Static ability specification in the unit archetype.

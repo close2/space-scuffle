@@ -64,9 +64,9 @@
 use crate::catalog::UnitCatalog;
 use crate::catalog::{SplashSpec, UnitArchetype, WeaponSpec};
 use crate::combat::{
-    charge_random_delay, fires_without_attack_order, mitigate_weapon_strike, motion_allows_swing,
-    raw_strike_damage, shares_combat_plane, splash_raw_damage, step_resolved_weapon, within_band,
-    Mandate, ResolvedWeapon, TrackingAim, WeaponTarget,
+    charge_random_delay, constructing_armor, fires_without_attack_order, mitigate_weapon_strike,
+    motion_allows_swing, raw_strike_damage, shares_combat_plane, splash_raw_damage,
+    step_resolved_weapon, within_band, Mandate, ResolvedWeapon, TrackingAim, WeaponTarget,
 };
 use crate::entity::{
     ActiveProjectile, Entity, PendingLine, PendingLineView, PendingStrikes, WeaponPhase,
@@ -472,7 +472,10 @@ fn strike_through_barrier(
     let resolution = mitigate_weapon_strike(
         raw,
         source.weapon,
-        target_arch,
+        (
+            target_arch,
+            constructing_armor(target_arch, target.construction.is_some()),
+        ),
         target_upgrades,
         target.shields,
         target.hp,
@@ -653,7 +656,8 @@ impl SimWorld {
     }
 
     /// Whether the weapon phase steps `entity`'s weapon this tick: it is alive, completed, not
-    /// hidden, not channelling a mode change, not locked after a cast and not morphing (plan
+    /// hidden unless it fires from cargo (plan `2026-12-09-bunker-garrison` D-5), not
+    /// channelling a mode change, not locked after a cast and not morphing (plan
     /// `2026-12-02-morphs-larva-warpin-power` D-5). A weapon it does not step keeps its phase,
     /// cooldown included.
     fn steps_weapon(entity: &Entity) -> bool {
@@ -661,7 +665,7 @@ impl SimWorld {
             && entity.channeling_remaining_ticks == 0
             && !entity.is_action_locked()
             && !entity.is_morphing()
-            && !entity.is_hidden()
+            && (!entity.is_hidden() || entity.fires_from_cargo())
             && entity.is_completed
     }
 
@@ -793,15 +797,12 @@ impl SimWorld {
             // A mode weapon lives in the entity the step mutates, so a unit in such a mode steps
             // a copy of it; every other weapon is borrowed from the catalog.
             let mode_weapon = entity.active_siege_weapon().cloned();
-            let stance = crate::catalog::StanceWeapons {
-                ground: mode_weapon.as_ref(),
-                air: arch.air_override(entity.active_mode.as_deref()),
-            };
+            let mode = entity.active_mode.as_deref();
             let Some(weapon) = Self::resolve_weapon(
                 &self.player_upgrades,
                 entity,
                 arch,
-                stance,
+                Entity::stance_weapons_from(mode_weapon.as_ref(), arch, mode),
                 target_mover,
                 attack_mult,
             ) else {
@@ -823,7 +824,7 @@ impl SimWorld {
                 Self::swing_target_live(&context, entity, snapshot).then_some(WeaponTarget {
                     id,
                     position: snapshot.position,
-                    combined_radius: snapshot.radius + arch.collision_radius,
+                    combined_radius: snapshot.radius + entity.firing_radius(arch),
                 })
             });
 
@@ -946,7 +947,7 @@ impl SimWorld {
                 entity.position.distance(snapshot.position),
                 weapon.spec.min_range,
                 weapon.max_range,
-                snapshot.radius + arch.collision_radius,
+                snapshot.radius + entity.firing_radius(arch),
             )
     }
 
@@ -1048,7 +1049,7 @@ impl SimWorld {
         let Some(pending) = entity.pending_strikes.take() else {
             return;
         };
-        if !entity.is_alive() || entity.is_hidden() {
+        if !entity.is_alive() || (entity.is_hidden() && !entity.fires_from_cargo()) {
             return;
         }
         if pending.ticks_until_next > 1 {
@@ -1072,9 +1073,8 @@ impl SimWorld {
         // The owned weapon, which borrows the entity for a mode weapon, is built (only for a
         // landing strike) before the entity's pending strikes change.
         let shot = combat.snapshot(pending.target_id).and_then(|target| {
-            let in_reach = weapon
-                .spec
-                .followup_max_distance
+            let in_reach = entity
+                .followup_limit(weapon.spec)
                 .is_none_or(|limit| entity.position.distance(target.position) <= limit);
             (target.mover == pending.plane
                 && in_reach
@@ -1158,7 +1158,9 @@ impl SimWorld {
         target_mover: MoverType,
         attack_rate: AttackRate,
     ) -> Option<ResolvedWeapon<'a>> {
-        let spec = arch.weapon_in_stance(target_mover, stance)?;
+        let spec = arch
+            .weapon_in_stance(target_mover, stance)
+            .filter(|spec| entity.weapon_usable(spec))?;
         // Statuses change the range after upgrades (plan `2026-11-10-spellcaster-mechanics`
         // §6.4); neutral modifiers leave it as it is.
         let max_range = entity.status_modifiers().weapon_range(
@@ -1252,14 +1254,15 @@ impl SimWorld {
         let id = self.next_projectile_id;
         self.next_projectile_id = self.next_projectile_id.wrapping_add(1);
 
+        // The radius the attacker's reach is measured from: a garrisoned passenger's is its
+        // carrier's (plan `2026-12-09-bunker-garrison` Amendment 1, A1.1), as its range check's.
+        let attacker = self.entities.get(&shot.attacker);
         let attacker_radius = self
             .catalog
-            .get(
-                self.entities
-                    .get(&shot.attacker)
-                    .map_or(UnitTypeId(0), |a| a.unit_type_id),
-            )
-            .map_or(SimScalar::HALF, |a| a.collision_radius);
+            .get(attacker.map_or(UnitTypeId(0), |a| a.unit_type_id))
+            .map_or(SimScalar::HALF, |arch| {
+                attacker.map_or(arch.collision_radius, |a| a.firing_radius(arch))
+            });
         let (target_radius, target_mover) = self
             .entities
             .get(&shot.target)
@@ -1298,10 +1301,12 @@ impl SimWorld {
                 &mut speed,
             );
         }
+        // A garrisoned passenger's missile leaves its carrier's drawn rim and names the carrier
+        // (plan `2026-12-09-bunker-garrison` D-11); the passenger stands at the carrier's centre.
         self.emit_projectile_visual(
             MissileView {
                 origin: shot.origin,
-                launcher: Some(shot.attacker),
+                launcher: Some(self.presented_attacker(shot.attacker)),
                 target: shot.target,
                 owner: shot.owner,
                 source: shot.source,
@@ -1597,7 +1602,15 @@ impl SimWorld {
     /// spell's damage and its unit-aimed missile), so they cannot drift apart (plans
     /// `2026-11-24-attacker-snapshot` D-2, `2026-11-27-launch-and-spell-visibility` D-2). A
     /// victim that no longer exists records nothing.
+    ///
+    /// A cause of a passenger firing from cargo is recorded as its carrier's (plan
+    /// `2026-12-09-bunker-garrison` D-11): the struck player is shown, and keeps a snapshot of,
+    /// the Bunker it sees, never the hidden passenger.
     pub(crate) fn record_attack_presentation(&mut self, cause: AttackCause, victim_id: EntityId) {
+        let cause = AttackCause {
+            attacker: cause.attacker.map(|id| self.presented_attacker(id)),
+            ..cause
+        };
         self.record_attack_reveal(cause, victim_id);
         self.record_attack_snapshot(cause, victim_id);
     }
@@ -2129,16 +2142,21 @@ impl SimWorld {
         })
     }
 
-    /// Records the renderer event for an instant hit.
+    /// Records the renderer event for an instant hit. A garrisoned passenger's shot starts on
+    /// its carrier's drawn rim towards the hit and names the carrier (plan
+    /// `2026-12-09-bunker-garrison` D-11), so it leaves the dome the client draws; its source
+    /// stays the passenger's weapon, whose looks it uses.
     fn emit_instant_hit_visual(&mut self, shot: &PreparedShot, hit: ResolvedHit) {
-        let z = self.map.terrain_altitude_at(shot.origin);
+        let attacker = self.presented_attacker(shot.attacker);
+        let start = self.rim_start(attacker, shot.attacker, shot.origin, hit.position);
+        let z = self.map.terrain_altitude_at(start);
         let tz = self.map.terrain_altitude_at(hit.position);
-        let from = [shot.origin.x.to_f32(), shot.origin.y.to_f32(), z + 0.5];
+        let from = [start.x.to_f32(), start.y.to_f32(), z + 0.5];
         let to = [hit.position.x.to_f32(), hit.position.y.to_f32(), tz + 0.5];
         let owner = shot.owner;
         let source = shot.source;
         let ends = Some(StrikeEnds {
-            attacker: shot.attacker,
+            attacker,
             target: shot.target,
         });
         let event = match shot.weapon.visual_kind {
@@ -2176,6 +2194,30 @@ impl SimWorld {
             _ => return,
         };
         self.pending_events.push(event);
+    }
+
+    /// Where an instant hit's visual starts: `origin`, the shooter's centre, or, when the shot
+    /// is presented from `presented`, a carrier other than the shooter `shooter` (D-11), the
+    /// carrier's drawn rim on the line from its centre towards `impact` (the drawn-radius
+    /// convention of plan `2026-11-18-structure-radius` D-6). Presentation only.
+    fn rim_start(
+        &self,
+        presented: EntityId,
+        shooter: EntityId,
+        origin: SimVec2,
+        impact: SimVec2,
+    ) -> SimVec2 {
+        if presented == shooter {
+            return origin;
+        }
+        let Some(carrier) = self.entities.get(&presented) else {
+            return origin;
+        };
+        let drawn = self
+            .catalog
+            .get(carrier.unit_type_id)
+            .map_or(SimScalar::ZERO, UnitArchetype::drawn_radius);
+        carrier.position + (impact - carrier.position).normalize_or_zero() * drawn
     }
 
     /// Advances every projectile one tick, then resolves the ones that finished, then commits the

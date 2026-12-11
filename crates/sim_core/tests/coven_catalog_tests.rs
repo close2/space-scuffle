@@ -5,8 +5,9 @@
 //! Loads the shipped catalog from `assets/catalog/` through
 //! [`RuntimeCatalogs::load_from_directory`], the path the binaries use, and checks the one
 //! derivation `faction_derivations.ron` ships:
-//! - T-C1: the derived faction has 24 units, 18 structures and 29 upgrades with the ID blocks of
-//!   the plan's D-5, and each derived row's mechanical projection equals its twin's;
+//! - T-C1: the derived faction has 24 units, 18 structures and 30 upgrades with the ID blocks of
+//!   the plan's D-5 (plus the Burrow research's twin, plan `2026-12-08-zerg-burrow`), and each
+//!   derived row's mechanical projection equals its twin's;
 //! - T-C2: no derived display text equals a display text of the source faction;
 //! - T-C4: each derived identity publishes the same animation states as its twin.
 //!
@@ -38,10 +39,15 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 /// The plan's D-5 ID blocks of the derived faction: units, structures and upgrades.
 const UNIT_IDS: RangeInclusive<u32> = 57..=80;
-/// See [`UNIT_IDS`].
-const STRUCTURE_IDS: RangeInclusive<u32> = 148..=165;
+/// See [`UNIT_IDS`]. The derived structures take 148 to 165, and a source structure added later
+/// gives its twin the next free ID after its own: 167, the Nydus Worm analogue's twin (plan
+/// `2026-12-09-nydus-network` WP1; the Worm analogue itself is 166).
+const STRUCTURE_IDS: [RangeInclusive<u32>; 2] = [148..=165, 167..=167];
 /// See [`UNIT_IDS`].
 const UPGRADE_IDS: RangeInclusive<u32> = 83..=111;
+/// The twin of the Swarm's Burrow research (upgrade 112), which arrived after D-5's block and
+/// takes the next free ID (plan `2026-12-08-zerg-burrow`, the Coven amendment; R-2).
+const BURROW_TWIN_ID: u32 = 113;
 
 /// `row` with the identity and presentation fields of the plan's D-4 cleared or, for the
 /// presentation a derivation may override, set to `presentation`'s.
@@ -116,7 +122,7 @@ fn the_derived_faction_has_the_planned_rows_and_ids() -> TestResult {
     assert_eq!(ids(&derivation.units)?, UNIT_IDS.collect::<Vec<_>>());
     assert_eq!(
         ids(&derivation.structures)?,
-        STRUCTURE_IDS.collect::<Vec<_>>()
+        STRUCTURE_IDS.into_iter().flatten().collect::<Vec<_>>()
     );
     let mut upgrade_ids = Vec::new();
     for row in &derivation.upgrades {
@@ -128,19 +134,21 @@ fn the_derived_faction_has_the_planned_rows_and_ids() -> TestResult {
         upgrade_ids.push(upgrade.upgrade_id);
     }
     upgrade_ids.sort_unstable();
-    assert_eq!(upgrade_ids, UPGRADE_IDS.collect::<Vec<_>>());
+    let expected_upgrades: Vec<u32> = UPGRADE_IDS.chain([BURROW_TWIN_ID]).collect();
+    assert_eq!(upgrade_ids, expected_upgrades);
     let rows = catalogs
         .units
         .archetypes()
         .filter(|a| a.faction == derived)
         .count();
-    assert_eq!(rows, UNIT_IDS.count() + STRUCTURE_IDS.count());
+    let structures = STRUCTURE_IDS.into_iter().flatten().count();
+    assert_eq!(rows, UNIT_IDS.count() + structures);
     let upgrades = catalogs
         .upgrades
         .upgrades()
         .filter(|u| u.faction == derived)
         .count();
-    assert_eq!(upgrades, UPGRADE_IDS.count());
+    assert_eq!(upgrades, expected_upgrades.len());
     Ok(())
 }
 

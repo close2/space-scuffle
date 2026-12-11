@@ -12,8 +12,13 @@
 //! says, when it is launched; one aimed at a point is aimed at no unit and shows nothing (plan
 //! `2026-11-27-launch-and-spell-visibility` D-2, Q0128 2(a)). A `Damage` node's own visibility
 //! is applied by [`SimWorld::apply_spell_damage`].
+//!
+//! An `EnumPassengers` node gathers the live passengers of its target carrier, in boarding
+//! order, into the world's one reused passenger buffer (no enumeration runs inside another's
+//! walk, catalog rule) and runs its child on each; that child alone may act on a hidden unit
+//! (plan `2026-12-09-bunker-garrison` D-8, 5.0.14 `CEffectEnumTransport`).
 
-use super::filter::{passes_filter, unit_target};
+use super::filter::{cargo_target, passes_filter, passes_filter_on_cargo, unit_target};
 use super::state::{ActiveMissile, ActivePersistent, ActiveStatus, Displacement, PersistentAnchor};
 use crate::catalog::{EffectNode, SpellCatalog, MAX_EFFECT_DEPTH};
 use crate::combat_resolution::AttackCause;
@@ -23,6 +28,15 @@ use sim_types::{
     AttackVisibility, EffectAnchor, EffectContext, EffectId, EffectTarget, EffectUnit, EntityId,
     SimScalar, SimVec2, Tick,
 };
+
+/// What an entered node acts on.
+#[derive(Copy, Clone)]
+enum NodeTarget {
+    /// A point context.
+    Point,
+    /// A unit, admitted by the node's validator.
+    Unit(EntityId),
+}
 
 /// One level of the walk stack.
 #[derive(Copy, Clone)]
@@ -57,16 +71,20 @@ impl SimWorld {
         let spells = self.catalog.spells_handle();
         let mut stack = [Frame::new(root, context, SimVec2::ZERO); MAX_EFFECT_DEPTH];
         let mut len = 0_usize;
-        if let Some(frame) = self.enter_node(&spells, root, context) {
+        if let Some(frame) = self.enter_node(&spells, root, context, false) {
             stack[0] = frame;
             len = 1;
         }
         while len > 0 {
+            let parent = stack[len - 1].node;
             let Some((child, child_context)) = self.next_child(&spells, &mut stack[len - 1]) else {
                 len -= 1;
                 continue;
             };
-            let Some(frame) = self.enter_node(&spells, child, child_context) else {
+            let on_cargo = spells
+                .node(parent)
+                .is_some_and(|node| matches!(node.kind, EffectNode::EnumPassengers { .. }));
+            let Some(frame) = self.enter_node(&spells, child, child_context, on_cargo) else {
                 continue;
             };
             if len == MAX_EFFECT_DEPTH {
@@ -103,6 +121,13 @@ impl SimWorld {
                     .retarget(EffectTarget::Unit(found), frame.point);
                 Some((child, context))
             }
+            EffectNode::EnumPassengers { child } => {
+                let found = *self.effect_scratch.passengers.get(usize::from(index))?;
+                let context = frame
+                    .context
+                    .retarget(EffectTarget::Unit(found), frame.point);
+                Some((child, context))
+            }
             EffectNode::Persistent { initial, .. } => {
                 (index == 0).then_some(())?;
                 Some((initial?, frame.context))
@@ -130,33 +155,22 @@ impl SimWorld {
     }
 
     /// Enters `id`: checks its target and validator, performs its action, and returns the
-    /// frame that runs its children, if it has any to run.
+    /// frame that runs its children, if it has any to run. `on_cargo` is true for the child of
+    /// an `EnumPassengers` node, whose target is a passenger: it is then exempt from the hidden
+    /// test (plan `2026-12-09-bunker-garrison` D-8).
     fn enter_node(
         &mut self,
         spells: &SpellCatalog,
         id: EffectId,
         context: EffectContext,
+        on_cargo: bool,
     ) -> Option<Frame> {
         self.effect_scratch.visits = self.effect_scratch.visits.wrapping_add(1);
         let node = spells.node(id)?;
-        let unit = match context.target {
-            EffectTarget::Unit(unit) => {
-                unit_target(&self.entities, unit)?;
-                Some(unit)
-            }
-            EffectTarget::Point(_) => None,
+        let unit = match self.admitted_target(&node, &context, on_cargo)? {
+            NodeTarget::Point => None,
+            NodeTarget::Unit(unit) => Some(unit),
         };
-        if let Some(filter) = node.require {
-            let entity = unit_target(&self.entities, unit?)?;
-            if !passes_filter(
-                filter,
-                &context,
-                entity,
-                (&self.catalog, &self.effects, &self.entities),
-            ) {
-                return None;
-            }
-        }
         match node.kind {
             EffectNode::Set { .. } => Some(Frame::new(id, context, context.source_point)),
             EffectNode::Search {
@@ -169,6 +183,7 @@ impl SimWorld {
                 self.gather_search(centre, radius, filter, max_count, &context);
                 Some(Frame::new(id, context, centre))
             }
+            EffectNode::EnumPassengers { .. } => self.enter_enumeration(id, unit?, context),
             EffectNode::Persistent { anchor, .. } => self.create_persistent(id, anchor, context),
             EffectNode::LaunchMissile { to, visibility, .. } => {
                 self.launch_missile(id, to, visibility, context);
@@ -237,6 +252,64 @@ impl SimWorld {
                 None
             }
         }
+    }
+
+    /// What `node` acts on, checked: the point of a point context, or a unit target that may be
+    /// acted on now and passes the node's validator; `None` when the node does not run.
+    /// `on_cargo` admits a passenger (the child of an `EnumPassengers`).
+    fn admitted_target(
+        &self,
+        node: &crate::catalog::FlatNode,
+        context: &EffectContext,
+        on_cargo: bool,
+    ) -> Option<NodeTarget> {
+        let target = |unit| {
+            if on_cargo {
+                cargo_target(&self.entities, unit)
+            } else {
+                unit_target(&self.entities, unit)
+            }
+        };
+        let unit = match context.target {
+            EffectTarget::Unit(unit) => {
+                target(unit)?;
+                Some(unit)
+            }
+            EffectTarget::Point(_) => None,
+        };
+        if let Some(filter) = node.require {
+            let entity = target(unit?)?;
+            let passes = if on_cargo {
+                passes_filter_on_cargo
+            } else {
+                passes_filter
+            };
+            if !passes(
+                filter,
+                context,
+                entity,
+                (&self.catalog, &self.effects, &self.entities),
+            ) {
+                return None;
+            }
+        }
+        Some(unit.map_or(NodeTarget::Point, NodeTarget::Unit))
+    }
+
+    /// Enters an `EnumPassengers` node `id` on `carrier`: gathers its live passengers in
+    /// boarding order into the passenger buffer and returns the frame that runs the child on
+    /// each, with the carrier's position as the children's source point.
+    fn enter_enumeration(
+        &mut self,
+        id: EffectId,
+        carrier: EntityId,
+        context: EffectContext,
+    ) -> Option<Frame> {
+        let at = unit_target(&self.entities, carrier)?.position;
+        let mut passengers = std::mem::take(&mut self.effect_scratch.passengers);
+        self.collect_passengers_in_load_order(carrier, &mut passengers);
+        self.effect_scratch.passengers = passengers;
+        Some(Frame::new(id, context, at))
     }
 
     /// Starts the flight of `unit` by the `Displace` node `id` to the context's origin, unless

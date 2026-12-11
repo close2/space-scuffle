@@ -659,7 +659,9 @@ fn push_children(spells: &SpellCatalog, kind: EffectNode, stack: &mut Vec<SpellE
         EffectNode::Set { first, len } => {
             stack.extend((0..len).filter_map(|index| spells.set_child(first, index)));
         }
-        EffectNode::Search { child, .. } => stack.push(child),
+        EffectNode::Search { child, .. } | EffectNode::EnumPassengers { child } => {
+            stack.push(child);
+        }
         EffectNode::Persistent {
             initial, periodic, ..
         } => stack.extend(initial.into_iter().chain(periodic)),

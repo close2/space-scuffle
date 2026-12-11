@@ -1,22 +1,26 @@
 //! How a structure's foundation behaves while it is built (plan `2026-12-09-nydus-network` D-8).
 //!
 //! # Responsibility
-//! 5.0.14 states the fraction of its vitals a structure under construction starts with on its
-//! buildable ability rather than on the unit (`VitalStartFactor`). This module names it as plain
-//! data on the archetype ([`FoundationSpec`]), converts the authored value and validates it.
+//! 5.0.14 states four facts of a structure under construction on its buildable ability and
+//! behaviours rather than on the unit: the fraction of its vitals it starts with
+//! (`VitalStartFactor`), whether it may be cancelled (`Cancelable`), armour it holds only while
+//! it is built (a buff removed by `IsConstructing`, the Nydus Worm's `NydusWormArmor`) and an
+//! alert raised when it completes (`NydusDetect`'s final effect). This module names them as plain
+//! data on the archetype ([`FoundationSpec`]), converts the authored values and validates them.
 //!
 //! # How it fits
-//! A structure row of `structures.ron` authors `build_vital_start`, optional with the value every
-//! structure had before the field existed; a unit row authors none and takes the default.
-//! Construction (`production::construction`) reads it for the life and the shields a foundation
-//! starts with (plan `2026-12-10-faction-construction` D-8, B-350). The field is the one the
-//! Nydus plan's WP1 defines (its D-8 adds the cancel, armour and alert fields beside it on the
-//! same spec). Catalog data, never hashed.
+//! A structure row of `structures.ron` authors `build_vital_start`, `cancelable`,
+//! `constructing_armor_bonus` and `completion_alert`, each optional with the value every
+//! structure had before the fields existed; a unit row authors none and takes the defaults.
+//! Construction (`production::construction`), command admission, the armour reader and the
+//! player view read them (plan WP3); the client hides Cancel on a structure that cannot be
+//! cancelled (WP4). Catalog data, never hashed.
 //!
 //! # Invariants
 //! - [`VitalStartFactor`] is a whole number of thousandths in (0, 1], so applying it is exact
 //!   integer arithmetic on the fixed-point raw value and the default 0.1 reproduces the former
 //!   tenth bit for bit (plan §8, stop rule S-N10; evidence §1.4).
+//! - `constructing_armor_bonus` is finite and not negative.
 
 use crate::error::{SimCoreError, SimResult};
 use serde::{Deserialize, Serialize};
@@ -87,22 +91,39 @@ pub struct FoundationSpec {
     /// The fraction of its maximum life and shields a foundation starts with (5.0.14
     /// `VitalStartFactor` Life and Shields, equal in every definition).
     pub build_vital_start: VitalStartFactor,
+    /// Whether its owner may cancel the foundation (`Cancelable` of the buildable ability).
+    pub cancelable: bool,
+    /// Life armour added while the structure is incomplete (a buff removed by
+    /// `IsConstructing`), not negative.
+    pub constructing_armor_bonus: SimScalar,
+    /// Whether the structure's completion raises an alert for its owner's enemies (`NydusDetect`'s
+    /// final effect; plan Amendment 1).
+    pub completion_alert: bool,
 }
 
 impl Default for FoundationSpec {
     fn default() -> Self {
         Self {
             build_vital_start: VitalStartFactor::DEFAULT,
+            cancelable: true,
+            constructing_armor_bonus: SimScalar::ZERO,
+            completion_alert: false,
         }
     }
 }
 
-/// The authored foundation fields of a structure row (`build_vital_start`), as read; see
-/// [`FoundationSpec`].
+/// The authored foundation fields of a structure row (`build_vital_start`, `cancelable`,
+/// `constructing_armor_bonus`, `completion_alert`), as read; see [`FoundationSpec`].
 #[derive(Debug, Clone, Copy)]
 pub(super) struct FoundationDef {
     /// The fraction of its vitals a foundation starts with.
     pub(super) build_vital_start: f64,
+    /// Whether the foundation may be cancelled.
+    pub(super) cancelable: bool,
+    /// Life armour added while incomplete.
+    pub(super) constructing_armor_bonus: f64,
+    /// Whether completion alerts the owner's enemies.
+    pub(super) completion_alert: bool,
 }
 
 impl Default for FoundationDef {
@@ -110,6 +131,9 @@ impl Default for FoundationDef {
     fn default() -> Self {
         Self {
             build_vital_start: default_vital_start(),
+            cancelable: default_cancelable(),
+            constructing_armor_bonus: 0.0,
+            completion_alert: false,
         }
     }
 }
@@ -119,12 +143,18 @@ pub(super) fn default_vital_start() -> f64 {
     0.1
 }
 
+/// The authored default of `cancelable`: every 5.0.14 buildable ability but the Worm's.
+pub(super) const fn default_cancelable() -> bool {
+    true
+}
+
 impl FoundationDef {
     /// The spec of row `definition`.
     ///
     /// # Errors
     /// [`SimCoreError::CatalogInvalidValue`] at `build_vital_start` when it is not a whole
-    /// number of thousandths in (0, 1].
+    /// number of thousandths in (0, 1], and at `constructing_armor_bonus` when it is negative or
+    /// not finite.
     pub(super) fn resolve(self, definition: &str) -> SimResult<FoundationSpec> {
         let invalid = |field: &str, reason| SimCoreError::CatalogInvalidValue {
             definition: definition.to_owned(),
@@ -138,7 +168,18 @@ impl FoundationDef {
                     "must be a whole number of thousandths in (0, 1]",
                 )
             })?;
-        Ok(FoundationSpec { build_vital_start })
+        if !self.constructing_armor_bonus.is_finite() || self.constructing_armor_bonus < 0.0 {
+            return Err(invalid(
+                "constructing_armor_bonus",
+                "must be finite and not negative",
+            ));
+        }
+        Ok(FoundationSpec {
+            build_vital_start,
+            cancelable: self.cancelable,
+            constructing_armor_bonus: SimScalar::from_num(self.constructing_armor_bonus),
+            completion_alert: self.completion_alert,
+        })
     }
 }
 
@@ -203,31 +244,55 @@ mod tests {
         }
     }
 
-    /// Plan P-18: an omitted field takes the default every structure had, and a factor out of
-    /// range is refused at its field.
+    /// Plan P-18: a negative or non-finite armour bonus is refused; omitted fields take the
+    /// defaults every structure had.
     #[test]
-    fn the_authored_field_resolves_and_refuses() -> SimResult<()> {
+    fn the_authored_fields_resolve_and_refuse() -> SimResult<()> {
         assert_eq!(
             FoundationDef::default().resolve("row")?,
             FoundationSpec::default()
         );
-        let full = FoundationDef {
+        let worm = FoundationDef {
             build_vital_start: 1.0,
+            cancelable: false,
+            constructing_armor_bonus: 2.0,
+            completion_alert: true,
         };
-        assert_eq!(
-            full.resolve("row")?.build_vital_start,
-            VitalStartFactor::FULL
-        );
-        let zero = FoundationDef {
-            build_vital_start: 0.0,
-        };
-        assert!(
-            matches!(
-                zero.resolve("row"),
-                Err(SimCoreError::CatalogInvalidValue { ref field, .. }) if field == "build_vital_start"
+        let spec = worm.resolve("row")?;
+        assert_eq!(spec.build_vital_start, VitalStartFactor::FULL);
+        assert_eq!(spec.constructing_armor_bonus, SimScalar::from_num(2));
+        assert!(!spec.cancelable && spec.completion_alert);
+        for (def, field) in [
+            (
+                FoundationDef {
+                    build_vital_start: 0.0,
+                    ..FoundationDef::default()
+                },
+                "build_vital_start",
             ),
-            "build_vital_start"
-        );
+            (
+                FoundationDef {
+                    constructing_armor_bonus: -1.0,
+                    ..FoundationDef::default()
+                },
+                "constructing_armor_bonus",
+            ),
+            (
+                FoundationDef {
+                    constructing_armor_bonus: f64::NAN,
+                    ..FoundationDef::default()
+                },
+                "constructing_armor_bonus",
+            ),
+        ] {
+            assert!(
+                matches!(
+                    def.resolve("row"),
+                    Err(SimCoreError::CatalogInvalidValue { field: ref f, .. }) if f == field
+                ),
+                "{field}"
+            );
+        }
         Ok(())
     }
 }

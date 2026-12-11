@@ -410,6 +410,7 @@ impl SimWorld {
         victim_id: EntityId,
         attacker_id: EntityId,
     ) {
+        let attacker_id = self.answered_attacker(attacker_id);
         let Some(victim) = self.entities.get(&victim_id).filter(|v| !v.is_hidden()) else {
             return;
         };
@@ -438,7 +439,7 @@ impl SimWorld {
             && matches!(victim.order_queue.front(), None | Some(UnitOrder::Idle))
             && !victim.is_holding_position
             && !victim.is_immobile
-            && victim.locomotion(victim_arch).max_speed > SimScalar::ZERO;
+            && self.stance_speed_positive(victim, victim_arch);
 
         if helpless {
             self.flee_from_attacker(victim_id, attacker_pos);
@@ -472,6 +473,7 @@ impl SimWorld {
             return;
         };
         let attacker = caster
+            .map(|id| self.answered_attacker(id))
             .and_then(|id| self.entities.get(&id).map(|a| (id, a)))
             .filter(|(_, a)| a.is_alive() && a.owner != victim.owner);
         let visible = attacker.filter(|(_, a)| self.is_attacker_visible_to(victim.owner, a));
@@ -486,7 +488,7 @@ impl SimWorld {
             && matches!(victim.order_queue.front(), None | Some(UnitOrder::Idle))
             && !victim.is_holding_position
             && !victim.is_immobile
-            && victim.locomotion(victim_arch).max_speed > SimScalar::ZERO;
+            && self.stance_speed_positive(victim, victim_arch);
         let owner = victim.owner;
         let position = victim.position;
         let visible = visible.map(|(id, _)| id);
@@ -496,6 +498,18 @@ impl SimWorld {
         if let (true, Some(attacker_id)) = (responses.acquire, visible) {
             self.call_for_help(victim_id, owner, position, attacker_id);
         }
+    }
+
+    /// The unit a struck victim answers for an attack by `attacker`: the attacker itself, or,
+    /// when it fires from cargo, its carrier (plan `2026-12-09-bunker-garrison` D-9, Q0201 U-12):
+    /// the victim flees from, and calls help against, the Bunker. Kill credit and the strike's
+    /// source stay the attacker's.
+    fn answered_attacker(&self, attacker: EntityId) -> EntityId {
+        self.entities
+            .get(&attacker)
+            .filter(|entity| entity.fires_from_cargo())
+            .and_then(Entity::transport_carrier)
+            .unwrap_or(attacker)
     }
 
     /// Whether `viewer` sees `attacker` well enough to shoot back at it.
@@ -648,13 +662,19 @@ impl SimWorld {
     /// Direct phase callers must establish `validate_transport_links` beforehand;
     /// normal `step_into` establishes this precondition once for its phase sequence.
     pub fn acquire_targets(&mut self) {
-        // Populate spatial hash grid with current entity positions
+        // Populate spatial hash grid with current entity positions, and list the garrisons
+        // whose cargo fires and so ranks as a threat this tick (plan
+        // `2026-12-09-bunker-garrison` Amendment 1, A1.2).
         self.spatial_hash.clear();
+        self.transport.garrison_threats.clear();
         for (id, entity) in &self.entities {
             if !entity.is_hidden() {
                 self.spatial_hash.insert(*id, entity.position);
+            } else if let Some(entry) = Self::cargo_threat_entry(&self.catalog, entity) {
+                self.transport.garrison_threats.push(entry);
             }
         }
+        self.finish_garrison_threats();
 
         let mut acquisitions = std::mem::take(&mut self.scratch_acquisitions);
         acquisitions.clear();
@@ -973,13 +993,16 @@ impl SimWorld {
         if !self.zone_admits(entity, arch, target) {
             return false;
         }
-        let Some(weapon) = arch.weapon_in_stance(
-            target.combat_plane(target_arch),
-            entity.stance_weapons(arch),
-        ) else {
+        let Some(weapon) = arch
+            .weapon_in_stance(
+                target.combat_plane(target_arch),
+                entity.stance_weapons(arch),
+            )
+            .filter(|weapon| entity.weapon_usable(weapon))
+        else {
             return false;
         };
-        let radii = arch.collision_radius + target_arch.collision_radius;
+        let radii = entity.firing_radius(arch) + target_arch.collision_radius;
         let reach = self.entity_weapon_range(entity, weapon, &arch.slug) + radii;
         let distance = entity.position.distance(target.position);
         distance <= reach
@@ -1051,7 +1074,7 @@ impl SimWorld {
             });
 
         if matches!(engagement, Engagement::Explicit(_)) {
-            let abandoned = entity.is_immobile && reachable_current.is_none();
+            let abandoned = entity.stands_fast() && reachable_current.is_none();
             return abandoned.then_some(Acquisition::AbandonAttack);
         }
         if reachable_current.is_some_and(|target| self.is_top_threat(entity, arch, bounds, target))
@@ -1059,8 +1082,8 @@ impl SimWorld {
             return None;
         }
 
-        let stationary =
-            entity.is_immobile || matches!(engagement, Engagement::Hold | Engagement::Track { .. });
+        let stationary = entity.stands_fast()
+            || matches!(engagement, Engagement::Hold | Engagement::Track { .. });
         let tracking = match engagement {
             Engagement::Track { walking } => Some(walking),
             _ => None,
@@ -1228,7 +1251,7 @@ impl SimWorld {
                 Some(Acquisition::ReleaseHoldTarget)
             }
             Engagement::Acquired(_) if excluded => Some(Acquisition::AbandonAttack),
-            Engagement::Acquired(_) if entity.is_immobile && !reachable => {
+            Engagement::Acquired(_) if entity.stands_fast() && !reachable => {
                 Some(Acquisition::AbandonAttack)
             }
             Engagement::Acquired(target) if self.is_lost_to_fog(entity.owner, target) => {
@@ -1276,7 +1299,7 @@ impl SimWorld {
             .into_iter()
             .flatten()
         };
-        let immobile = entity.is_immobile || entity.locomotion(arch).max_speed <= SimScalar::ZERO;
+        let immobile = entity.stands_fast() || !self.stance_speed_positive(entity, arch);
         if immobile || !weapons().any(|weapon| weapon.fires_at_other_targets) {
             return release;
         }
@@ -1321,13 +1344,13 @@ impl SimWorld {
     }
 
     /// Whether acquisition decides for `entity` this tick: it is not channelling, locked after a
-    /// cast, morphing (plan `2026-12-02-morphs-larva-warpin-power` D-5), hidden or under
-    /// construction.
+    /// cast, morphing (plan `2026-12-02-morphs-larva-warpin-power` D-5), hidden (unless it fires
+    /// from cargo, plan `2026-12-09-bunker-garrison` D-5) or under construction.
     fn acquires_for(entity: &Entity) -> bool {
         entity.channeling_remaining_ticks == 0
             && !entity.is_action_locked()
             && !entity.is_morphing()
-            && !entity.is_hidden()
+            && (!entity.is_hidden() || entity.fires_from_cargo())
             && entity.is_completed
     }
 
@@ -1446,7 +1469,7 @@ impl SimWorld {
         // The ranking key ends in the entity ID, so visiting order cannot change the winner.
         self.spatial_hash.query_radius_unordered(
             entity.position,
-            self.scan_extent(entity, arch) + arch.collision_radius + scope.largest_radius,
+            self.scan_extent(entity, arch) + entity.firing_radius(arch) + scope.largest_radius,
             neighbors,
         );
         candidates.clear();
@@ -1471,13 +1494,16 @@ impl SimWorld {
             let Ok(target_arch) = self.catalog.get(neighbor.unit_type_id) else {
                 continue;
             };
-            let Some(weapon) = arch.weapon_in_stance(
-                neighbor.combat_plane(target_arch),
-                entity.stance_weapons(arch),
-            ) else {
+            let Some(weapon) = arch
+                .weapon_in_stance(
+                    neighbor.combat_plane(target_arch),
+                    entity.stance_weapons(arch),
+                )
+                .filter(|weapon| entity.weapon_usable(weapon))
+            else {
                 continue;
             };
-            let radii = arch.collision_radius + target_arch.collision_radius;
+            let radii = entity.firing_radius(arch) + target_arch.collision_radius;
             let scan_range = entity
                 .scan_range(arch)
                 .max(self.entity_weapon_range(entity, weapon, &arch.slug));
@@ -2406,11 +2432,12 @@ mod melee_scope_tests {
     /// (plan `2026-12-08-control-spells` §6, 84 -> 85): the spell state and the schema number are
     /// hashed; behaviour unchanged (the trace-identity probe, that state unhashed at schema 84,
     /// reproduces the previous value).
-    /// Re-pinned for checksum schema 88 (plan `2026-12-10-faction-construction` §6, 85 -> 88,
-    /// provisional): each construction record's raiser, hidden builder and shield gain, each
-    /// entity's foundation and the schema number are hashed; behaviour unchanged (the
-    /// trace-identity probe, that state unhashed at schema 85, reproduces the previous value).
-    const SMALL_BATTLE_27_CHECKSUM: u64 = 1_679_801_929_270_532_982;
+    /// Re-pinned for checksum schema 88 (plan `2026-12-10-faction-construction` §6, 87 -> 88,
+    /// provisional, on plan `2026-12-09-nydus-network`'s 87): each construction record's raiser, hidden
+    /// builder and shield gain, each entity's foundation and the schema number are hashed; behaviour
+    /// unchanged (the trace-identity probe, that state unhashed at schema 87, reproduces the previous
+    /// value).
+    const SMALL_BATTLE_27_CHECKSUM: u64 = 18_080_040_832_161_289_002;
 
     /// Ticks test 3 plays.
     const SMALL_BATTLE_27_TICKS: u32 = 200;

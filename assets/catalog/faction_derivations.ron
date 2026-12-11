@@ -550,6 +550,19 @@
                     // The twin publishes no generation prompt.
                     veo_prompts: {},
                 ),
+                (
+                    // The Nydus Worm's twin (plan 2026-12-09-nydus-network D-8): a Shadow Tunnel exit.
+                    from: "tunnel_maw_dome",
+                    slug: "shadow_maw",
+                    structure_type_id: 167,
+                    display_name: "Shadow Maw",
+                    lore_description: "A gate of bone that tears open wherever the coven can see, letting out what entered its Shadow Tunnels.",
+                    sc2_inspiration: "Nydus Worm (summoned tunnel exit)",
+                    veo_prompts: {
+                        "Idle": "Shadow Maw: a short gate of dark iron and bone with spikes around its arch, an opaque swirling violet darkness filling the opening, rising from cracked earth, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+                        "Constructing": "Shadow Maw: a short gate of dark iron and bone with spikes around its arch, an opaque swirling violet darkness filling the opening, tearing up out of cracked earth, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+                    },
+                ),
             ],
             upgrades: [
                 (from: "melee_attacks_1", slug: "coven_melee_attacks_1", upgrade_id: 83, display_name: "Bone Claws Level 1"),
@@ -581,6 +594,7 @@
                 (from: "chitinous_plating", slug: "bone_plating", upgrade_id: 109, display_name: "Bone Plating"),
                 (from: "anabolic_synthesis", slug: "unholy_vigor", upgrade_id: 110, display_name: "Unholy Vigor"),
                 (from: "neural_parasite", slug: "puppet_hex", upgrade_id: 111, display_name: "Puppet Hex"),
+                (from: "burrow", slug: "grave_rest", upgrade_id: 113, display_name: "Grave Rest"),
             ],
         ),
     ],

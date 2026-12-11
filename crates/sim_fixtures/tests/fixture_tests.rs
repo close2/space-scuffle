@@ -262,11 +262,12 @@ use std::path::PathBuf;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-/// Re-pinned for checksum schema 88 (plan `2026-12-10-faction-construction` §6, 85 -> 88,
-/// provisional): each construction record's raiser, hidden builder and shield gain, each entity's
-/// foundation and the schema number are hashed; behaviour unchanged (the trace-identity probe, that
-/// state unhashed at schema 85, reproduces the previous value).
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 10_872_152_305_001_577_014;
+/// Re-pinned for checksum schema 88 (plan `2026-12-10-faction-construction` §6, 87 -> 88,
+/// provisional, on plan `2026-12-09-nydus-network`'s 87): each construction record's raiser, hidden
+/// builder and shield gain, each entity's foundation and the schema number are hashed; behaviour
+/// unchanged (the trace-identity probe, that state unhashed at schema 87, reproduces the previous
+/// value).
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 12_027_034_291_053_987_795;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")

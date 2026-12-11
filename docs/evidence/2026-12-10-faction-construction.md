@@ -229,3 +229,52 @@ laying until completion the builder is inside the foundation, published `housed`
 drawn; at completion it is gone. The four shots are in `~/scratch/faction-wp4/review/radv/` (`01-walking`,
 `02-laid`, `03-half`, `04-complete`, and `sheet.png`, the four side by side): the worker walking, the foundation
 with its row's `Constructing` media and no worker, the same at half, and the completed structure.
+
+## 6. The merge of the Nydus build (nydus-wp4 `06402829`, schema 87 → 88)
+
+### 6.1 Conflicts and how both features stay whole
+
+`nydus-wp4` `06402829` (Nydus WP0–WP5 on `origin/main` `9a80d910` and `bunker-build` `647ef9a6`) was merged into
+`faction-wp4` at `793e1d43`. The cloak/Thor schema (86) is not in either tree; the next merge round brings it.
+
+- **`catalog/foundation.rs`** (both added it). Nydus's file is taken whole: WP4 had added only `build_vital_start` with
+  Nydus's definition word for word (§4), and Nydus's `FoundationSpec` carries it beside `cancelable`,
+  `constructing_armor_bonus` and `completion_alert`. S-C5 does not fire: `build_vital_start` is the fraction of life
+  a foundation starts with, which construction also reads for shields. The duplicate `validate_foundation` and the
+  duplicate `build_vital_start: _` binding of the derivation's destructuring that the textual merge produced are
+  removed; Nydus's `validate_foundation` replaces `validate_placed_by_ability` (a laid structure may cost minerals and
+  gas, Nydus D-7).
+- **`production/construction.rs`.** Faction's vital growth (`VitalGrowth::of` for life and shields from
+  `build_vital_start`) is kept; Nydus's equivalent life-only lines are dropped. `finish_structure` keeps both
+  completions: the consumed builder is removed (D-4) and the Nydus completion alert is recorded (Nydus D-8,
+  Amendment 1). `cancel_foundations` refuses a row that is not `cancelable` before it returns a hidden builder.
+- **`GameCommandError`** keeps both `RaisesItself` and `NotCancelable` (and Nydus's `NotCargo`,
+  `NoCapablePassenger`); the client's refusal table takes slots 83–85 for Nydus's and 86 for `RaisesItself`.
+- **`production/placed.rs`** keeps Nydus's affordability check of a laid structure and faction's
+  `raise_unattended_foundations` with its completion report.
+- **Test files** keep both sides' appended tests (`builders_follow_starcraft` and `the_nydus_rows_follow_starcraft`,
+  the swapped-builder test and the cargo-size and hold tests). The C7 allowance is Nydus's (`catalog.rs` 121,
+  `foundation.rs` 4).
+
+### 6.2 Schema 88 on top of 87: only checksum bytes move
+
+`CHECKSUM_SCHEMA_VERSION` stays 88 (provisional), now after Nydus's 87. Trace-identity probe: a scratch copy of the
+merged tree with faction's hashed state unhashed (`Construction::raising`, `consumed_builder`, `shields_per_tick`,
+`final_shields_residue` and `Entity::inside_foundation` moved to the `unhashed` lists) and the schema at 87 reproduces
+Nydus's schema-87 goldens (`golden_replay`, `golden_replay_orders`, `golden_replay_coven`, debug and release), the
+pocket, WP21 and WP23 pins, `SMALL_BATTLE_27_CHECKSUM` and `DEFAULT_SANDBOX_CHECKSUM`: every target exits 0
+(`~/scratch/factionmerge/probe.log`). The merged tree's behaviour is therefore Nydus's on every scripted world, and
+the re-recorded values differ by the hashed bytes alone. The goldens (20, 60 and 12 checkpoints) and the 15 pinned
+constants are re-recorded at 88 and pass on native debug and release and on `wasm32-wasip1` release under wasmtime.
+
+### 6.3 The `64x64, 400` throughput row
+
+Wall-clock (WP3's run, `~/scratch/faction-wp2/throughput.log`, base `bfe308b4` alternated with the WP3 head on a
+shared machine at load 33–94): base 69, 66, 45 ticks/s (median 66); head 59, 42, 51 (median 51). The spread of
+either arm (45–69) exceeds the difference, so these numbers cannot decide a regression; every value is above the
+charter's 25 ticks/s.
+
+Instruction counts (callgrind, the cliff build's method: `~/scratch/factionmerge/RUN-cg.sh`, base `nydus-wp4`
+`06402829`, head this merged tree, per-tick cost = (Ir at 300 measured ticks − Ir at 0) / 300). Bar, fixed before the
+run (§6 of the plan names the row but no number; this is the cliff build's): head ≤ base × 1.05. Result: pending (the
+run waits for the gate lock).
