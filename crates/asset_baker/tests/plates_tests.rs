@@ -4,11 +4,11 @@
 //! # Fixture
 //! `tests/fixtures/plates/` holds one real pilot clip (`aether_automaton_idle.mp4`, a
 //! 1280×720, 24 fps, 96-frame Idle shot on the grey backdrop) and its real plate set
-//! (`1895980a9adadc8a/`: 96 8-bit alpha PNGs and `plates.ron`), written by the pilot's scratch
-//! matting pipeline with MatAnyone 2 as the alpha source. Both are real tool output, never
-//! drawn or edited by a test (charter §1.2). The plate set predates the canonical-decode input
-//! of the tool in the repository (WP-T), so its record carries no `decoded_sha256`; WP-T
-//! replaces it.
+//! (`5bc0d22a67e542fd/`: 96 8-bit alpha PNGs and `plates.ron`), written by the repository's
+//! matting tool (`tools/matting/`, WP-T2) with the alpha source `matanyone2_haze`, seeded by the
+//! clip's keyframe mask (`aether_automaton_idle_seed.png`) and fed the canonical decode, so its
+//! record carries `decoded_sha256`. Both are real tool output, never drawn or edited by a test
+//! (charter §1.2).
 //!
 //! # What runs
 //! The bake runs through the built `asset_baker` binary (`bake-unit-videos --plates`), on a
@@ -54,13 +54,13 @@ use std::sync::OnceLock;
 mod common;
 
 /// The fixture's plate-set id (the first 16 hex digits of its `plates_sha256`).
-const FIXTURE_SET: &str = "1895980a9adadc8a";
+const FIXTURE_SET: &str = "5bc0d22a67e542fd";
 
 /// SHA-256 of the atlas PNG the fixture bakes to at [`FRAME_SIZE`] and [`FPS`] (T-P9). It
 /// changes only when the bake's algorithm, the shipped `plates` parameters or the fixture
 /// change, and then by an amendment.
 const FIXTURE_ATLAS_SHA256: &str =
-    "a0d599564117ccc9da95c8cb7e84968c87a1ab51a471460697965a8b4da068ff";
+    "3da97fc242a02be6320b0489b9de377897cd4f182e676219dd1f2318ff3de2f4";
 
 /// Frame side of the test bakes, in pixels.
 const FRAME_SIZE: u32 = 128;
@@ -332,7 +332,7 @@ fn t_p1_the_fixture_bakes_with_plates_and_records_them() {
         }) => {
             assert_eq!(plate_set_id, FIXTURE_SET);
             assert!(plates_sha256.starts_with(FIXTURE_SET));
-            assert_eq!(tool.id, "pilot_scratch_matanyone2_c2");
+            assert_eq!(tool.id, "space-scuffle-matting");
             assert_eq!(alpha_source.id, "matanyone2_haze");
             assert_eq!(*params_sha256, spec.params_sha256());
             assert!(checks.backdrop_delta_srgb8 <= u32::from(spec.backdrop_agreement));
@@ -690,8 +690,8 @@ const FIXTURE_CUT_SUBJECT: (u32, FrameRegion) = (
 
 /// A copy of the fixture's plate set with `planes` in place of its own, written under `root`
 /// as a tool writes one: every changed plate re-encoded, `files_sha256` and `plates_sha256`
-/// re-hashed, the directory named by the new id, and `clip_sha256` taken from `clip` when one
-/// is given.
+/// re-hashed, the directory named by the new id, and `clip_sha256` and `decoded_sha256` taken
+/// from `clip` when one is given.
 fn rehashed_set(
     root: &Path,
     fixture: &LoadedPlates,
@@ -706,7 +706,10 @@ fn rehashed_set(
     }
     record.plates_sha256 = format!("{:x}", hasher.finalize());
     if let Some(clip) = clip {
+        // A tool that matted the new clip records its hash and its own canonical decode (P-2).
         record.source.clip_sha256 = sha256_file(clip);
+        let decoded = decode_native(&ffmpeg(), clip, &mut |_, _| {}).expect("the new clip decodes");
+        record.source.decoded_sha256 = Some(decoded.record.decoded_sha256);
     }
     let dir = root.join(record.plate_set_id());
     std::fs::create_dir_all(dir.join("alpha")).expect("alpha dir");
