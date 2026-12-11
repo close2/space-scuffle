@@ -3880,9 +3880,9 @@ adds no constant.
   - Of the 2,153 `enemy-press` firings whose print carries B's position, the |Q − b| implied by R_m equals B's
     distance to the nearest map edge, less a terrain radius in [0, r], in 1,926, and lies at a farther edge in 227.
   - `surround-moving`: 5 of 5 such firings at the nearest edge.
-- **Scratch** `~/scratch/hz-plan43/` (never committed): `scripts/` (the four patches), `bt/` (the HBZh tree and two
-  binaries), `tr/` (CSVs and stderr dumps: `corridor-788.{HB,HBZ}.*`, `c788.HBZh.*`, `c{788,673,839}.HBZh2.*`, the run
-  scripts), `logs/` (cargo logs).
+- **Scratch** `~/scratch/hz-plan43/` (never committed): `scripts/` (the four patches), `bt/` (the two binaries; the
+  patched tree is removed and rebuilds from `wt/` with the patches), `tr/` (CSVs and stderr dumps:
+  `corridor-788.{HB,HBZ}.*`, `c788.HBZh.*`, `c{788,673,839}.HBZh2.*`, the run scripts), `logs/` (cargo logs).
 - **Not run:** any `D-H20` arm, family row, matrix, `--permute`, C-0, the bench, XD and the goldens (`WP94`, `WP95`).
 - **Docs checks** (`workspace_checks` charter 24 of 24, `client_diagnostics` `showcase_storyboard_tests` 7 of 7) ran
   without the gate lock at `nice -j 2`, after a first locked attempt waited 80 minutes behind a package gate, a merge
