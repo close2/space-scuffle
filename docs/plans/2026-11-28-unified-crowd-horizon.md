@@ -11724,3 +11724,186 @@ is recorded as missed in the probe and is not built; `WP89` does not run; B-318 
 
 The next `Horizon` amendment is **Amendment 40** (§44), stop rules from **S-H122**; `WP92`, rule name `D-H19` and
 evidence §10.57 are next free.
+
+## 44. Amendment 40 (planning agent, 2026-12-11) — B-318's Successor: Trial Y's Two Failures Traced (a Certified Walk Narrower Than the Step Can Pass, and a Repacked Ring Whose Last Room Lies Behind a Closed Passage); No Rule Is Trialled; B-318 Deferred Behind B-357, the Horizon's Narrow-Gap Clearance
+
+- **Author:** a planning agent for the orchestrator. Charter §6, short note: this amendment adds no rule, changes no
+  bar and moves no world. It records traces, a deferral (charter §8, the agent's scoping call) and one new bug.
+  **Planning base:** `hz-wp88` `de39b0b1` (`main` `f7b38c25`, schema 85, with Amendment 39's records). **Branch:**
+  `hz-plan40`.
+- **Inputs:** §37.2, §37.6–§37.15 (trial Y as planned); §43 (`WP88`'s verdict); evidence §10.50 and §10.56; Q0211
+  (trial G's question, default (b), for the form of a stopped trial's record); §39 (`D-H16′`, B-312's successor, for the
+  successor pattern); `~/scratch/hz-wp88/` (`o/`, `tr/`, `bin/`). The owner's rules apply: 2026-11-20 (survey first),
+  Q0162 (no fitting; a rule that misses is recorded and stops), Q0190 (a), and 2026-11-29 (allies nudge an attacker only
+  within its band; Hold Position never moves; enemies never push).
+- **Overfitting guard.** No arm was built and no patch was written. The traces below are single-scene replays of
+  `WP88`'s own print arms (`bin/movement_harness-HBd` and `-HBYd`, which play as HB and HBY; `WP88`'s
+  `logs/instr-trace.txt`) on development seeds `deep-queue` 368 and 601 and `corridor` 132, 150, 314, 624 and 788.
+  Every traced row equals `WP88`'s batch row for its arm (14 of 14; §10.57). No family sum, matrix, XD or held-out set
+  was run. Nothing was tuned, and no figure below was used to choose a constant.
+- **Evidence** (scratch, never committed; evidence §10.57): `~/scratch/hz-plan40/`.
+
+### 44.1 Failure 1, traced: the walk `D-H7h` certifies is narrower than the one the horizon step can take (`deep-queue` 601 and 368)
+
+`deep-queue` 601 (`w=6;ranks=6;files=4;R=1;r=0.5;cap=5`): the corridor runs from y = 5 to y = 11, and the pillar
+stands at (52, 8). Bodies have radius 0.5 and terrain radius 0.5 (the scratch archetypes carry no `terrain_radius`).
+Walker #8 pursues the pillar. Its pocket is the corner arc north of ring member #5, which stands still at
+(47.901, 9.456) from tick 80 to tick 252.
+
+| Quantity | Value | Source |
+|---|---|---|
+| Passage between #5 and the north wall | 11 − 9.456 = **1.544** | trace |
+| `D-H7h` clause 3's certificate: ρ + terrain radius | 0.96 + 0.5 = **1.46** (ρ = 1.0 less `friend_moving_bound`'s 0.04) | `pocket.rs` |
+| 5.0.14's fit (`Radius` against the unit, `InnerRadius` against the grid, §37.7) | 0.5 + 0.5 + 0.5 = **1.50** | §37.7 |
+| Nearest the horizon step brought #8 to #5, ticks 30–250 | **0.991** | trace |
+| Nearest the horizon step brought #8's centre to the wall, ticks 30–250 | **0.577** | trace |
+| Their sum, the width the step actually used at the waist | **1.568** | trace |
+
+- **The cycle.** `D-H17` aims #8 at the tangent point round #5 at ρ (223 firings, B = #5 throughout). #8 reaches the
+  waist by tick 32 and stays there for 213 ticks. It steps 0.028 or 0.108 a tick or not at all, and its aim alternates
+  between about (47.66, 10.386) and (47.78, 10.409) as the tangent point moves with the walker (62 distinct aims).
+  The passage admits the walker's disc by 0.044 and clears `D-H7h`'s certificate by 0.084, but the step needs 1.568.
+- **How it ends.** Pressed at 0.99, inside the radius sum, #5 is nudged south along its ring within its band (the
+  owner's rule allows that nudge): to (47.893, 9.435) by tick 261, a passage of 1.565. #8 passes at tick 263 and takes
+  the corner (done 4 → 5).
+- **`deep-queue` 368** has the same shape and ends the other way. #8 presses #5 at 0.98–0.99 for 114 ticks (104
+  firings, B = #5) while the passage moves 1.506 → 1.561 → **1.428**: the nudge pushes #5 *towards* the wall,
+  to (48.943, 9.572) by tick 135. The passage then falls below the certificate, so `D-H7h` closes the pocket. `D-H17`
+  stops firing and #8 stands (done 4 on both arms).
+- **Why the step needs more than the disc.** `cast_wall_shadows` represents a wall by sampled points, each casting the
+  shadow of a disc of the terrain radius. A body's shadow is cast at the radius sum plus `HORIZON_BODY_SHADOW_PAD`.
+  Every step keeps `HORIZON_CLEARANCE_MARGIN` (or 7/20 of a narrow arc) from each shadow edge. Beside a friend and a
+  wall together, the free arc toward the waist is a sliver below twice the margin: §37.2's "sub-margin slivers", here
+  met at close range instead of far away. The width the step needs is therefore wider than the disc. That excess is
+  set by the sampling density, the walker's distance and the margins together, not by any one constant. The traces
+  measure it at about 0.068 for radius 0.5 (1.568 − 1.5). In `corridor` 788, at radius 0.375, the walker passed a
+  passage of 1.203 to 1.236 as its friend was nudged, which clears the fit by 0.078 to 0.111.
+- **On HB** the same walker is aimed at the bare ring point. It parks behind #5 and stands: no window, and done 4 in
+  601.
+
+So failure 1 is not the aim. `D-H7h` certifies a walk at ρ against the bare terrain radius, `D-H17` hands the walker
+that walk, and the horizon step cannot take a gap that clears the disc by less than about 0.07. That limit is B-357
+(§44.5).
+
+### 44.2 Failure 2, traced: the `corridor` rise is a ring packed differently, whose last room lies behind a closed passage (`corridor` 150, 132 and 624)
+
+The three scenes are one scene translated (`w=4;R=0.5;r=0.375;cap=4`, k = 7 to 10). Their final positions agree to
+0.001 relative to the pillar. They are given here for 150: pillar (49, 8), corridor y = 6 to 10, engagement band edge
+2.875.
+
+| Arm | Ring members at the end | Done / expected | Stuck with room |
+|---|---|---|---|
+| HB | north corner (46.551, 9.440); (46.292, 8.715); (46.144, 7.926); (46.318, 7.197); south corner (46.609, 6.440) | **5** / 4 | 0 |
+| HBY | north corner (46.579, 9.443); (46.298, 8.736); (46.200, 7.992); **(46.303, 7.080)** | 4 / 4 | **746** |
+
+- **The order of arrival changed.**
+  - On HB, #7 and #8 slide south along the wall past #11, which their passing nudges to 7.153–7.197, a passage of at
+    least 1.153 against the fit of 1.125. #8 enters the south corner by tick 400 (done 5).
+  - On HBY, `D-H17` first aims every queued walker round #10 towards the north corner: walkers #4, #5, #6, #8 and #9,
+    ticks 316–324, at a passage of 1.237. #9 takes that corner by tick 340.
+  - Then #7, which is not a firing walker, walks to its band and settles at (46.303, 7.080) at tick 350. The queue
+    behind is aimed round #7 at ticks 346–348, until #7 settles.
+- **The south corner is then closed, correctly.** The passage between #7 and the wall is 7.080 − 6 = **1.080**. That
+  is below the 5.0.14 fit (1.125) and below `D-H7h`'s certificate (0.72 + 0.375 = 1.095). `D-H7h` closes the pocket and
+  the ring reads full. The file behind stands queued, which is `D-H7h`'s designed outcome (B-268).
+- **Why the meter counts it as room.** D-S (`ScenarioMeter::ring_has_room`) walks the band's outer edge from the
+  walker's bearing. It stops only at terrain, and it accepts the first point that no other body's disc touches. The
+  point (46.628, 6.375) lies 0.776 from #7, against the radius sum 0.75, so it counts as room. The meter never asks
+  whether a disc can get past #7 to that point. The head of the file accrues the 746 ticks; 132 and 624 accrue 786 and
+  736.
+
+So failure 2 is not a walk failure. Under HBY these three scenes end at their expected answer (4 of 4) with the queue
+standing still. The "stuck with room" they add is the meter's room behind a passage that no 5.0.14 disc fits. Against
+HB they lose the fifth attacker that HB's order of arrival happened to fit (done 5 → 4).
+
+### 44.3 What trial Y did buy (`WP88`'s rows, information only; not a bar and not re-read as one)
+
+- **`corridor` 788, 673 and 839** (`w=4;R=0.25;r=0.375;k=4`) are B-318's mechanism on HB. Done is 3 of 4, and the
+  walkers wander behind the ring, for 513, 497 and 448 stuck-with-room ticks. On HBY all three are done 4 of 4 with 0.
+  Traced for 788: on HB, #2 wanders between (49.7, 7.2) and (50.0, 7.8) to the end. On HBY, #3 walks round #4 (21
+  firings, ticks 229–235) through a passage of 1.203 to 1.236, against the fit's 1.125, into the north corner
+  (51.867, 9.495) by tick 240.
+- **Family sums:**
+  - `corridor` done 1,555 → 1,608, and answers 726 → 785 (HB's 95% interval tops at 754).
+  - `deep-queue` done 3,531 → 3,601, answers 640 → 678 (interval top 669), stuck with room 425,777 → 304,336 (−29%),
+    and path 84,379 → 78,325.
+- **`corridor`'s Y1 sum** (11,109 → 11,891): −1,486 from 788, 673, 839 and 314, and +2,268 from 132, 150 and 624
+  (§44.2). The remaining 9,623 is identical on both arms: eight `w=3;r=0.5;cap=2` scenes with done 1 of 2 (198, 360,
+  859, 292, 165, 273, 692 and 414). They are a separate residue, not traced here.
+
+### 44.4 Is there a successor worth a trial? Survey (owner, 2026-11-20) and decision
+
+A successor must remove failure 1 without a fitted constant, keep `enemy-press` (§43.2) out of scope, and accept
+failure 2 only with a reading of the meter that is registered before the run. The candidates:
+
+1. **Certify at the step's own clearance**, replacing ρ in clause 3 with the radius sum plus
+   `HORIZON_BODY_SHADOW_PAD`, against the terrain radius. In 601 that gives 1.005 + 0.5 = 1.505 < 1.544, so the pocket
+   stays certified and the waist stays. The width the step really needs (§44.1) is not a closed form of the existing
+   constants, so any threshold that closes 601 and keeps 788 open would be read off these traces. That is fitting
+   (Q0162). **Rejected.**
+2. **Gate `D-H17` by progress** (drop the tangent aim once the pursuit's stall count rises). This is a second regime
+   switch keyed on a counter: the walker would alternate between the two aims as the count moves, and it would park
+   in the waist, where it blocks the queue. It is the classic "stuck: give up the goal" of §37.4, which leaves a
+   5.0.14-reachable point unreached. **Rejected.**
+3. **Follow the certified ring walk directly** (a steering mode that steps along the circle of radius ρ round B,
+   bypassing the polar horizon). Walking at ρ < r_sum presses B by the moving overlap on every tick of the walk. 368
+   shows that such a press shuts the passage as often as it opens it. It is also a new locomotion mode, larger than
+   B-318. **Rejected here.**
+4. **Scope `D-H17` to a stationary target** (`enemy-press`'s pursuits of fleeing enemies leave a ring that moves every
+   tick). This answers S-H89 and S-H113 on `enemy-press` but neither Y1 nor Y2. **Not sufficient alone**; it is
+   recorded for the successor.
+5. **Fix the limit itself: B-357** (§44.5), so that the horizon step passes a gap that admits its disc. This is the
+   root of failure 1 and of B-318's own sub-margin slivers (§37.2). It is a change to the horizon pass's wall and body
+   shadows or margins, so it moves every crowded world. §37.15 put it out of B-318's scope for that reason, and it
+   needs a plan of its own.
+
+**Decision (agent's call, charter §8): no rule is trialled.** B-318 is deferred behind B-357. `D-H19`, `WP92` and
+S-H122 are not used by this amendment and stay next free. B-318's successor is planned only after B-357 is fixed on
+`main`. That amendment first re-measures `D-H17` unchanged (§37.6; `mkruleY.py` re-anchored only with an identical
+diff of its added lines), with option 4's scope written into its own pre-registration and the meter reading of §44.6
+registered before the run. It is a new amendment with its own bars.
+
+### 44.5 B-357, filed: the horizon step cannot pass a gap that admits its disc by less than about 0.07
+
+- **The defect.** Under `Horizon`, a walker cannot step through a gap between a standing friend and a wall that admits
+  its disc (5.0.14's fit, §37.7) by less than about 0.07 world units. In 5.0.14 such a unit passes. It was measured in
+  §44.1: `deep-queue` 601 on HBY had a passage of 1.544 against the fit's 1.50, and in 220 ticks the step came no
+  nearer than 0.991 to the friend and 0.577 to the wall (sum 1.568). It passed only once the friend was nudged to a
+  passage of 1.565.
+- **Cause.** The shadows and margins of `horizon.rs` (§44.1): wall samples cast at the terrain radius, body shadows at
+  the radius sum plus the pad, and every step kept `HORIZON_CLEARANCE_MARGIN` or 7/20 of a narrow arc from each edge.
+- **Where it shows.**
+  - On `main` it shows through B-318: the far-aimed walker of §37.2 meets the same slivers before it reaches the gap.
+  - Every rule that hands a walker a narrow walk depends on it. Under `D-H17`, 601 and 368 rock at the waist.
+- **Status.** Open, with no plan. A fix moves every crowded world and needs its own full plan (charter §6) with a
+  survey and pre-registered bars. This amendment plans none.
+
+### 44.6 The meter: D-S counts room past a closed passage (a recorded limitation, not changed)
+
+D-S (plan Amendment 11; `metrics.rs` `ring_has_room`) counts a ring point as room when no body's disc touches the
+walker's there and the walk along the band's edge to it does not enter terrain. It does not ask whether the walker can
+get past the bodies between. §44.2's three scenes add 2,268 such ticks.
+
+The meter is not changed. Changing it would re-base every stuck-with-room figure recorded since Amendment 11. Instead,
+the next amendment that bars a ring family's stuck-with-room total registers, before its run, a companion count. That
+count is the same ticks restricted to room that a disc of the walker's terrain radius can reach past every settled
+friend at the 5.0.14 fit. The companion is registered as a bar or as information, and the choice is made in that
+amendment before any arm is run.
+
+### 44.7 What follows
+
+- **Records.**
+  - `DESIGN.md` B-318 is marked deferred behind B-357, citing §44 and §10.57.
+  - B-357 is filed (§44.5).
+  - No owner question is filed. The deferral is a scoping call (charter §8), and Q0211 does not bear on it.
+- **Dependants.**
+  - §37.13 holds: a successor of `D-H13` (B-310) is planned only on a landed handling of B-318. B-310 therefore stays
+    open behind B-318, and so behind B-357.
+  - B-312's successor (`D-H16′`, §39) does not depend on B-318 (§37.3) and is unaffected.
+- **Red tests.** `WP88`'s tests stay in `~/scratch/hz-wp88/tests/` (§43.3) for B-318's successor. Test 5 is the scene
+  §44.1 describes at radius 0.375; it remains red on HB and HBY alike.
+- **Nothing is re-run with a change.** No arm exists. `~/scratch/hz-wp88/` is left as `WP88` left it, except that its
+  print binaries were executed.
+
+The next `Horizon` amendment is **Amendment 41** (§45). Stop rules from **S-H122**, `WP92`, rule name `D-H19` and
+evidence §10.58 are next free.
