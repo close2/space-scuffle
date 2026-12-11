@@ -381,7 +381,7 @@ impl SimWorld {
         if target.is_loaded_in_transport() {
             return Err(TransportAdmissionError::AlreadyLoaded(passenger).into());
         }
-        if target.is_housed() {
+        if target.is_housed() || target.is_inside_foundation() {
             return Err(GameCommandError::UntargetableTarget(passenger));
         }
         if !target.is_completed {
@@ -547,6 +547,7 @@ impl SimWorld {
             && entity.is_completed
             && !entity.is_loaded_in_transport()
             && !entity.is_housed()
+            && !entity.is_inside_foundation()
             && !super::passenger_busy(entity)
             && self.can_board(entity.id)
             && !self.has_transport_passengers_prevalidated(entity.id)
@@ -669,7 +670,7 @@ impl SimWorld {
             self.end_task(id, Some(TaskEventKind::CarrierUnavailable));
             return;
         }
-        if target.is_housed() {
+        if target.is_housed() || target.is_inside_foundation() {
             return;
         }
         if !self.within_boarding_reach(actor, target, spec.load_range) {

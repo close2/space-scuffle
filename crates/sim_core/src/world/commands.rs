@@ -117,7 +117,8 @@ impl SimWorld {
     }
 
     /// Whether `id` is dropped from a command of `order` that names it: a unit inside a
-    /// structure (plan `2026-11-24-hidden-harvesters` D-8), a unit whose archetype is not
+    /// structure (plan `2026-11-24-hidden-harvesters` D-8) or inside the foundation it became
+    /// (plan `2026-12-10-faction-construction` D-4), a unit whose archetype is not
     /// `selectable` (plan `2026-11-28-carrier-interceptors` D-8), a morphing unit the order
     /// does not reach ([`Self::morph_refuses`]), a unit warping in, which no order reaches
     /// (plan `2026-12-02-morphs-larva-warpin-power` D-13), a unit that takes only morph
@@ -126,6 +127,7 @@ impl SimWorld {
     fn is_dropped_recipient(&self, id: EntityId, order: &UnitOrder) -> bool {
         self.entities.get(&id).is_some_and(|entity| {
             entity.is_housed()
+                || entity.is_inside_foundation()
                 || entity.status_modifiers().uncommandable
                 || Self::status_suppresses(entity, order)
                 || Self::morph_refuses(entity, order)

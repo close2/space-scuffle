@@ -209,7 +209,7 @@ impl SimWorld {
         else {
             return false;
         };
-        if !victim.is_alive() || victim.is_loaded_in_transport() || victim.is_housed() {
+        if !victim.is_alive() || victim.is_hidden() {
             return false;
         }
         let (Ok(arch), Ok(victim_arch)) = (

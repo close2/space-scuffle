@@ -5,8 +5,12 @@
 //! Checks the principled properties of the plan's §7 on the public tick API, with the shipped
 //! catalog on a flat map: the Terran model is unchanged (P-1), a released builder is free at once
 //! and its foundation raises itself (P-2, P-3, P-9's Probe half), the Creep Tumor analogue's
-//! foundation behaves as before and reports its completion (P-10), and a foundation that raises
-//! itself refuses `Construct` (D-5).
+//! foundation behaves as before and reports its completion (P-10), a foundation that raises
+//! itself refuses `Construct` (D-5), and a consumed builder becomes its foundation: hidden at
+//! the site's centre with no supply, removed at completion, returned by a cancel even above the
+//! cap, killed with a destroyed foundation, obstructed only by others, its queue dropped (P-4 to
+//! P-8, P-9's consumed half), with the supply ledger checked on every tick (P-12) and the same
+//! checksums under movement-order rotations 0, 1 and 7 (P-16).
 //!
 //! # Invariants
 //! Setup may place entities and set a bank directly. The behaviour under test is reached only
@@ -525,5 +529,636 @@ fn a_maintained_builder_lays_a_foundation_its_builders_raise() -> TestResult {
         false,
     );
     assert!(world.game_command_outcomes()[0].result.is_ok());
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// The consumed builder (plan `2026-12-10-faction-construction` WP3, D-4): P-4 to P-8, P-9's
+// consumed half, P-12 and P-16's rotations.
+// ---------------------------------------------------------------------------------------------
+
+const ENEMY: PlayerId = PlayerId(1);
+
+/// The rows a consumed builder's test needs, found by capability, never by name.
+struct CreepRows {
+    /// The first authored worker whose builder spec is `Consumed`.
+    builder: UnitTypeId,
+    /// Its faction's town hall: a creep source and resource drop-off with no prerequisite.
+    hall: UnitTypeId,
+    /// A structure it raises that requires creep and needs nothing but the hall.
+    pool: UnitTypeId,
+    /// Its faction's gas extractor.
+    extractor: UnitTypeId,
+}
+
+impl CreepRows {
+    fn of(world: &SimWorld) -> Result<Self, Box<dyn Error>> {
+        let catalog = &world.catalog;
+        let authored = || {
+            catalog
+                .archetypes()
+                .filter(|arch| !catalog.factions().is_derived(arch.faction))
+        };
+        let builder = authored()
+            .find(|arch| {
+                arch.capabilities
+                    .builder
+                    .is_some_and(|spec| spec.peon == PeonRule::Consumed)
+            })
+            .ok_or("no authored consumed builder")?;
+        let raised = |arch: &&UnitArchetype| is_structure(arch) && builder.can_raise(arch);
+        let hall = authored()
+            .filter(raised)
+            .find(|arch| {
+                arch.capabilities.is_resource_dropoff
+                    && arch.capabilities.creep_source.is_some()
+                    && arch.requires_structures.is_empty()
+            })
+            .ok_or("no creep town hall")?;
+        let hall_slug = hall.slug.clone();
+        let pool = authored()
+            .filter(raised)
+            .find(|arch| {
+                arch.placement_requires.has(sim_types::PlacementFlag::Creep)
+                    && arch.capabilities.power_user.is_none()
+                    && arch
+                        .requires_structures
+                        .iter()
+                        .all(|slug| *slug == hall_slug)
+            })
+            .ok_or("no creep structure that needs only the hall")?;
+        let extractor = authored()
+            .filter(raised)
+            .find(|arch| arch.capabilities.is_gas_extractor)
+            .ok_or("no extractor")?;
+        Ok(Self {
+            builder: builder.unit_type_id,
+            hall: hall.unit_type_id,
+            pool: pool.unit_type_id,
+            extractor: extractor.unit_type_id,
+        })
+    }
+}
+
+/// The consumed builder's world: its hall complete at cell (2, 2) with its start creep, two
+/// workers at (12, 12) and (12, 16), a full bank, and the first site of the creep structure,
+/// nearest (14, 4), that the player may order.
+struct CreepWorld {
+    world: SimWorld,
+    rows: CreepRows,
+    drones: [EntityId; 2],
+    site: (u32, u32),
+}
+
+fn creep_world(rotation: u32) -> Result<CreepWorld, Box<dyn Error>> {
+    let mut world = sim_fixtures::world(map_with_minerals()?, 7);
+    world.set_movement_order_rotation(rotation);
+    let rows = CreepRows::of(&world)?;
+    world.spawn_structure(rows.hall, ME, 2, 2)?;
+    let first = world.spawn_unit(rows.builder, ME, at(12, 12))?;
+    let second = world.spawn_unit(rows.builder, ME, at(12, 16))?;
+    world.player_resources[PlayerSlot::ALL[0]].minerals = 2000;
+    world.player_resources[PlayerSlot::ALL[0]].gas = 500;
+    // One tick grows the hall's start creep.
+    idle(&mut world, 1);
+    let mut site = None;
+    let mut nearest = u32::MAX;
+    for y in 0..20_u32 {
+        for x in 0..20_u32 {
+            let distance = x.abs_diff(14) + y.abs_diff(4);
+            if distance < nearest && world.preview_site(ME, rows.pool, x, y).is_ok() {
+                nearest = distance;
+                site = Some((x, y));
+            }
+        }
+    }
+    let site = site.ok_or("no creeped site for the creep structure")?;
+    Ok(CreepWorld {
+        world,
+        rows,
+        drones: [first, second],
+        site,
+    })
+}
+
+/// Steps one tick with `order` from `player`, checks the supply ledger (P-12), and returns how
+/// many shatters the tick drew.
+fn step_checked(
+    world: &mut SimWorld,
+    player: PlayerId,
+    order: Option<(Vec<EntityId>, UnitOrder)>,
+) -> usize {
+    let tick = world.current_tick;
+    let out = world.step(&TickBundle {
+        tick: Tick(tick),
+        commands: order
+            .map(|(entities, order)| PlayerCommand {
+                player_id: player,
+                entities,
+                order,
+                queue: false,
+            })
+            .into_iter()
+            .collect(),
+        state_checksum: None,
+    });
+    assert_eq!(world.diagnostics(), []);
+    assert_eq!(
+        world.validate_supply_ledger(),
+        Ok(()),
+        "P-12 on tick {tick}"
+    );
+    out.combat_events
+        .iter()
+        .filter(|event| matches!(event, sim_types::CombatEventVisual::BubbleShatter { .. }))
+        .count()
+}
+
+/// Steps `ticks` idle ticks with the ledger checked; returns the shatters drawn.
+fn idle_checked(world: &mut SimWorld, ticks: u32) -> usize {
+    (0..ticks).map(|_| step_checked(world, ME, None)).sum()
+}
+
+/// Steps with the ledger checked until `count` of `unit_type` stand, at most 800 ticks.
+fn until_laid_checked(
+    world: &mut SimWorld,
+    unit_type: UnitTypeId,
+    count: usize,
+) -> Result<EntityId, Box<dyn Error>> {
+    for _ in 0..800 {
+        let laid = foundations(world, unit_type);
+        if laid.len() >= count {
+            return laid.last().copied().ok_or_else(|| "none laid".into());
+        }
+        idle_checked(world, 1);
+    }
+    Err("the foundation was never laid".into())
+}
+
+fn supply_used(world: &SimWorld) -> sim_types::Supply {
+    world.player_resources[PlayerSlot::ALL[0]].supply_used
+}
+
+/// The centre of the site whose minimum corner is `(x, y)`, for `structure`.
+fn site_centre(
+    world: &SimWorld,
+    structure: UnitTypeId,
+    (x, y): (u32, u32),
+) -> Result<SimVec2, Box<dyn Error>> {
+    let ShapeKind::BuildingDome {
+        footprint_w,
+        footprint_h,
+        ..
+    } = world.catalog.get(structure)?.shape
+    else {
+        return Err("not a structure".into());
+    };
+    let half = |corner: u32, side: u8| {
+        SimScalar::from_num(corner) + SimScalar::from_num(side) * SimScalar::HALF
+    };
+    Ok(SimVec2::new(half(x, footprint_w), half(y, footprint_h)))
+}
+
+/// Lays the creep structure with the first worker; returns the foundation, the supply used
+/// before the order, and the worker's life on entry.
+fn lay_pool(
+    cw: &mut CreepWorld,
+) -> Result<(EntityId, sim_types::Supply, SimScalar), Box<dyn Error>> {
+    let before = supply_used(&cw.world);
+    let drone = cw.drones[0];
+    command(
+        &mut cw.world,
+        vec![drone],
+        build(cw.rows.pool, cw.site.0, cw.site.1),
+        false,
+    );
+    let pool = until_laid_checked(&mut cw.world, cw.rows.pool, 1)?;
+    Ok((pool, before, cw.world.entities[&drone].hp))
+}
+
+/// P-4 (D-4): the consumed builder walks onto its site and lays the foundation; on that tick it
+/// is hidden at the site's centre, inside the foundation the record names, with an empty queue
+/// and no supply, and its owner's `supply_used` fell by its cost. An enemy beside it neither
+/// finds nor harms it. The foundation raises itself and completes after `build_time_ticks`;
+/// on that tick the builder is gone with no shatter of its own, and `supply_used` holds. The
+/// ledger holds on every tick (P-12).
+#[test]
+fn a_consumed_builder_becomes_its_foundation() -> TestResult {
+    let mut cw = creep_world(0)?;
+    let drone = cw.drones[0];
+    let cost = cw.world.catalog.get(cw.rows.builder)?.supply_cost;
+    let ticks = cw.world.catalog.get(cw.rows.pool)?.build_time_ticks;
+    let (pool, before, _) = lay_pool(&mut cw)?;
+    let centre = site_centre(&cw.world, cw.rows.pool, cw.site)?;
+    let record = cw.world.entities[&pool]
+        .construction
+        .ok_or("the foundation is unfinished")?;
+    assert_eq!(record.raising, Raising::Itself);
+    assert_eq!(
+        record.consumed_builder.map(|b| (b.unit, b.release)),
+        Some((drone, false))
+    );
+    let hidden = &cw.world.entities[&drone];
+    assert!(hidden.is_hidden());
+    assert_eq!(hidden.inside_foundation, Some(pool));
+    assert_eq!(hidden.position, centre);
+    assert!(hidden.order_queue.is_empty());
+    assert!(hidden.captured_supply_used.is_zero());
+    assert_eq!(supply_used(&cw.world).checked_add(cost), Some(before));
+
+    // An enemy worker beside the site: the builder is not in the spatial hash, an attack order
+    // on it is not kept, and nothing harms it.
+    let enemy_rows = Rows::of(&cw.world, PeonRule::Maintained)?;
+    let enemy = cw.world.spawn_unit(
+        enemy_rows.builder,
+        ENEMY,
+        centre + SimVec2::new(SimScalar::from_num(3), SimScalar::ZERO),
+    )?;
+    let life = cw.world.entities[&drone].hp;
+    step_checked(
+        &mut cw.world,
+        ENEMY,
+        Some((
+            vec![enemy],
+            UnitOrder::AttackTarget {
+                target: drone,
+                origin: sim_types::AttackOrigin::default(),
+            },
+        )),
+    );
+    let mut near = Vec::new();
+    cw.world
+        .spatial_hash
+        .query_radius(centre, SimScalar::from_num(4), &mut near);
+    assert!(near.contains(&enemy) && !near.contains(&drone));
+    idle_checked(&mut cw.world, 59);
+    assert!(cw.world.entities[&drone].hp >= life, "nothing harms it");
+    assert!(
+        !cw.world.entities[&enemy].order_queue.iter().any(
+            |order| matches!(order, UnitOrder::AttackTarget { target, .. } if *target == drone)
+        ),
+        "no attack on a hidden unit is kept"
+    );
+    // Setup: the enemy leaves through the normal reap.
+    if let Some(entity) = cw.world.entities.get_mut(&enemy) {
+        entity.hp = SimScalar::ZERO;
+    }
+    idle_checked(&mut cw.world, 1);
+    assert!(!cw.world.entities.contains_key(&enemy));
+
+    let used = supply_used(&cw.world);
+    idle_checked(&mut cw.world, ticks - 61 - 1);
+    assert!(!cw.world.entities[&pool].is_completed);
+    assert!(cw.world.entities.contains_key(&drone));
+    let shatters = idle_checked(&mut cw.world, 1);
+    assert!(
+        cw.world.entities[&pool].is_completed,
+        "complete {ticks} phases after laying"
+    );
+    assert!(
+        !cw.world.entities.contains_key(&drone),
+        "the builder is gone"
+    );
+    assert_eq!(completion_reported(&cw.world, pool), 1);
+    assert_eq!(shatters, 0, "no shatter");
+    assert_eq!(
+        supply_used(&cw.world),
+        used,
+        "supply unchanged at completion"
+    );
+    Ok(())
+}
+
+/// Cancels `foundation` halfway through its build; returns the refund the bank received.
+fn cancel_halfway(cw: &mut CreepWorld, foundation: EntityId) -> Result<(u32, u32), Box<dyn Error>> {
+    let ticks = cw.world.catalog.get(cw.rows.pool)?.build_time_ticks;
+    idle_checked(&mut cw.world, ticks / 2);
+    let bank = cw.world.player_resources[PlayerSlot::ALL[0]];
+    step_checked(
+        &mut cw.world,
+        ME,
+        Some((vec![foundation], UnitOrder::CancelConstruction)),
+    );
+    let after = cw.world.player_resources[PlayerSlot::ALL[0]];
+    Ok((after.minerals - bank.minerals, after.gas - bank.gas))
+}
+
+/// P-5 (D-4, Q0207 U-24, U-25): cancelling the foundation halfway refunds 75 % of its price,
+/// and on that tick's reap the builder comes back at the site's centre, idle with an empty
+/// queue, its life at least as at entry (it regenerated inside), and `supply_used` rises by its
+/// cost. The returned builder stands on free, walkable ground (S-C4).
+#[test]
+fn a_cancel_returns_the_consumed_builder() -> TestResult {
+    let mut cw = creep_world(0)?;
+    let drone = cw.drones[0];
+    let cost = cw.world.catalog.get(cw.rows.builder)?.supply_cost;
+    let price = cw.world.catalog.get(cw.rows.pool)?.mineral_cost;
+    // Hurt the builder first, so that regeneration inside shows.
+    let max = cw.world.entities[&drone].max_hp;
+    if let Some(entity) = cw.world.entities.get_mut(&drone) {
+        entity.hp = max / SimScalar::from_num(2);
+    }
+    let (pool, _, life) = lay_pool(&mut cw)?;
+    let centre = cw.world.entities[&drone].position;
+    let used = supply_used(&cw.world);
+    let refund = cancel_halfway(&mut cw, pool)?;
+    assert_eq!(refund, (price * 75 / 100, 0));
+    assert!(
+        !cw.world.entities.contains_key(&pool),
+        "the foundation is reaped"
+    );
+    let back = &cw.world.entities[&drone];
+    assert!(!back.is_hidden());
+    assert_eq!(back.inside_foundation, None);
+    assert_eq!(back.position, centre);
+    assert!(back.order_queue.is_empty());
+    assert_eq!(back.captured_supply_used, cost);
+    assert!(
+        back.hp > life && back.hp <= max,
+        "its own life, regenerated (U-25)"
+    );
+    assert_eq!(used.checked_add(cost), Some(supply_used(&cw.world)));
+    // S-C4: it stands on free ground and takes orders again.
+    assert!(!cw.world.map.structures().values().any(|placed| {
+        let (x, y) = (back.position.x.raw() >> 32, back.position.y.raw() >> 32);
+        let (left, bottom) = (i64::from(placed.top_left.0), i64::from(placed.top_left.1));
+        (left..left + i64::from(placed.width)).contains(&x)
+            && (bottom..bottom + i64::from(placed.height)).contains(&y)
+    }));
+    command(
+        &mut cw.world,
+        vec![drone],
+        UnitOrder::Move { target: at(12, 20) },
+        false,
+    );
+    idle_checked(&mut cw.world, 40);
+    assert!(cw.world.entities[&drone].position.distance(centre) > SimScalar::ONE);
+    Ok(())
+}
+
+/// P-5 at the cap (Q0207 U-24, the extractor trick): with `supply_used == supply_max` when the
+/// foundation is cancelled, the builder still returns and `supply_used` exceeds the cap by its
+/// cost; the ledger holds.
+#[test]
+fn a_cancel_at_the_cap_returns_the_builder_above_it() -> TestResult {
+    let mut cw = creep_world(0)?;
+    let cost = cw.world.catalog.get(cw.rows.builder)?.supply_cost;
+    let (pool, _, _) = lay_pool(&mut cw)?;
+    // Setup: workers until the player is at its cap.
+    let mut spawned = 0;
+    while supply_used(&cw.world) < cw.world.player_resources[PlayerSlot::ALL[0]].supply_max {
+        cw.world
+            .spawn_unit(cw.rows.builder, ME, at(14 + spawned % 6, 26))?;
+        spawned += 1;
+        assert!(spawned < 400, "the cap is reached");
+    }
+    let cap = cw.world.player_resources[PlayerSlot::ALL[0]].supply_max;
+    assert_eq!(supply_used(&cw.world), cap);
+    cancel_halfway(&mut cw, pool)?;
+    assert!(cw.world.entities[&cw.drones[0]].inside_foundation.is_none());
+    assert_eq!(cap.checked_add(cost), Some(supply_used(&cw.world)));
+    assert_eq!(
+        cw.world.player_resources[PlayerSlot::ALL[0]].supply_max,
+        cap
+    );
+    Ok(())
+}
+
+/// P-6 (D-4, Q0207 U-26): a foundation killed by damage kills its hidden builder in the same
+/// reap; no unit appears, there is one shatter (the foundation's), and the supply, released
+/// when the builder went in, is not released again.
+#[test]
+fn a_destroyed_foundation_takes_its_builder_with_it() -> TestResult {
+    let mut cw = creep_world(0)?;
+    let drone = cw.drones[0];
+    let (pool, _, _) = lay_pool(&mut cw)?;
+    let used = supply_used(&cw.world);
+    let builders = |world: &SimWorld, kind| {
+        world
+            .entities
+            .values()
+            .filter(|e| e.unit_type_id == kind)
+            .count()
+    };
+    let count = builders(&cw.world, cw.rows.builder);
+    // Setup: the foundation is left with a sliver of life, and an enemy at its edge strikes it.
+    if let Some(entity) = cw.world.entities.get_mut(&pool) {
+        entity.hp = SimScalar::from_raw(1);
+    }
+    let enemy_rows = Rows::of(&cw.world, PeonRule::Maintained)?;
+    let centre = cw.world.entities[&pool].position;
+    let enemy = cw.world.spawn_unit(
+        enemy_rows.builder,
+        ENEMY,
+        centre + SimVec2::new(SimScalar::from_num(3), SimScalar::ZERO),
+    )?;
+    step_checked(
+        &mut cw.world,
+        ENEMY,
+        Some((
+            vec![enemy],
+            UnitOrder::AttackTarget {
+                target: pool,
+                origin: sim_types::AttackOrigin::default(),
+            },
+        )),
+    );
+    let mut shatters = 0;
+    for _ in 0..400 {
+        if !cw.world.entities.contains_key(&pool) {
+            break;
+        }
+        // Setup: the foundation's growth must not outrun one worker's blows.
+        if let Some(entity) = cw.world.entities.get_mut(&pool) {
+            entity.hp = entity.hp.min(SimScalar::from_raw(1));
+        }
+        shatters = idle_checked(&mut cw.world, 1);
+    }
+    assert!(
+        !cw.world.entities.contains_key(&pool),
+        "the foundation was destroyed"
+    );
+    assert!(
+        !cw.world.entities.contains_key(&drone),
+        "its builder died with it"
+    );
+    assert_eq!(
+        builders(&cw.world, cw.rows.builder),
+        count - 1,
+        "no unit appears"
+    );
+    assert_eq!(shatters, 1, "the foundation's shatter only");
+    assert_eq!(supply_used(&cw.world), used, "released once only");
+    Ok(())
+}
+
+/// P-7 (D-4): the builder never obstructs its own site, but another friendly unit holding
+/// position on it makes the builder wait, and after the site's patience the order ends
+/// `SiteObstructed` with the builder visible and its supply intact.
+#[test]
+fn another_unit_on_the_site_obstructs_a_consumed_builder() -> TestResult {
+    let mut cw = creep_world(0)?;
+    let [drone, other] = cw.drones;
+    let centre = site_centre(&cw.world, cw.rows.pool, cw.site)?;
+    // Setup: the second worker stands at the site's centre and holds there.
+    if let Some(entity) = cw.world.entities.get_mut(&other) {
+        entity.position = centre;
+    }
+    command(&mut cw.world, vec![other], UnitOrder::HoldPosition, false);
+    let used = supply_used(&cw.world);
+    command(
+        &mut cw.world,
+        vec![drone],
+        build(cw.rows.pool, cw.site.0, cw.site.1),
+        false,
+    );
+    let mut obstructed = false;
+    for _ in 0..400 {
+        idle_checked(&mut cw.world, 1);
+        if cw
+            .world
+            .task_events()
+            .iter()
+            .any(|event| event.entity == drone && event.kind == TaskEventKind::SiteObstructed)
+        {
+            obstructed = true;
+            break;
+        }
+    }
+    assert!(obstructed, "the order ended SiteObstructed");
+    assert_eq!(foundations(&cw.world, cw.rows.pool), Vec::<EntityId>::new());
+    let builder = &cw.world.entities[&drone];
+    assert!(!builder.is_hidden());
+    assert!(builder.order_queue.is_empty());
+    assert!(!builder.captured_supply_used.is_zero());
+    assert_eq!(supply_used(&cw.world), used);
+    Ok(())
+}
+
+/// P-8 (D-4, D-5): orders queued behind a consumed builder's `Build` are admitted and dropped
+/// when it lays its foundation; the second site is never laid.
+#[test]
+fn orders_queued_behind_a_consumed_builder_are_dropped() -> TestResult {
+    let mut cw = creep_world(0)?;
+    let drone = cw.drones[0];
+    command(
+        &mut cw.world,
+        vec![drone],
+        build(cw.rows.pool, cw.site.0, cw.site.1),
+        false,
+    );
+    command(
+        &mut cw.world,
+        vec![drone],
+        build(cw.rows.extractor, 19, 19),
+        true,
+    );
+    assert!(cw.world.game_command_outcomes()[0].result.is_ok());
+    command(
+        &mut cw.world,
+        vec![drone],
+        UnitOrder::Move { target: at(30, 30) },
+        true,
+    );
+    assert_eq!(cw.world.entities[&drone].order_queue.len(), 3);
+    until_laid_checked(&mut cw.world, cw.rows.pool, 1)?;
+    assert!(cw.world.entities[&drone].order_queue.is_empty());
+    idle_checked(&mut cw.world, 300);
+    assert_eq!(
+        foundations(&cw.world, cw.rows.extractor),
+        Vec::<EntityId>::new()
+    );
+    assert!(cw.world.entities[&drone].is_hidden());
+    Ok(())
+}
+
+/// P-9, the consumed half: the consumed builder laying its extractor (a site it cannot walk
+/// onto) is consumed at the site's centre, and the extractor completes with no gatherer.
+#[test]
+fn a_consumed_builder_becomes_its_extractor() -> TestResult {
+    let mut cw = creep_world(0)?;
+    let drone = cw.drones[0];
+    let ticks = cw.world.catalog.get(cw.rows.extractor)?.build_time_ticks;
+    command(
+        &mut cw.world,
+        vec![drone],
+        build(cw.rows.extractor, 19, 19),
+        false,
+    );
+    let extractor = until_laid_checked(&mut cw.world, cw.rows.extractor, 1)?;
+    assert_eq!(cw.world.entities[&drone].inside_foundation, Some(extractor));
+    assert_eq!(
+        cw.world.entities[&drone].position,
+        cw.world.entities[&extractor].position
+    );
+    idle_checked(&mut cw.world, ticks);
+    assert!(cw.world.entities[&extractor].is_completed);
+    assert!(!cw.world.entities.contains_key(&drone));
+    assert!(cw
+        .world
+        .entities
+        .values()
+        .all(|e| e.cargo.is_none() && e.order_queue.is_empty()));
+    Ok(())
+}
+
+/// The checksums of a world that plays P-4, P-5 and P-8 (two consumed builders, one cancel,
+/// one queued order dropped) and P-2's release, for movement-order rotation `rotation`.
+fn rotation_checksums(rotation: u32) -> Result<Vec<u64>, Box<dyn Error>> {
+    let mut cw = creep_world(rotation)?;
+    let [first, second] = cw.drones;
+    let released = Rows::of(&cw.world, PeonRule::Released)?;
+    let probe = cw.world.spawn_unit(released.builder, ME, at(30, 8))?;
+    cw.world.spawn_structure(released.hall, ME, 30, 30)?;
+    let mut sums = Vec::new();
+    command(
+        &mut cw.world,
+        vec![first],
+        build(cw.rows.pool, cw.site.0, cw.site.1),
+        false,
+    );
+    command(
+        &mut cw.world,
+        vec![first],
+        UnitOrder::Move { target: at(30, 30) },
+        true,
+    );
+    command(
+        &mut cw.world,
+        vec![second],
+        build(cw.rows.extractor, 19, 19),
+        false,
+    );
+    command(
+        &mut cw.world,
+        vec![probe],
+        build(released.provider, 32, 12),
+        false,
+    );
+    for _ in 0..12 {
+        idle_checked(&mut cw.world, 50);
+        sums.push(cw.world.compute_checksum());
+    }
+    let pool = foundations(&cw.world, cw.rows.pool);
+    command(&mut cw.world, pool, UnitOrder::CancelConstruction, false);
+    for _ in 0..6 {
+        idle_checked(&mut cw.world, 50);
+        sums.push(cw.world.compute_checksum());
+    }
+    Ok(sums)
+}
+
+/// P-16's rotations: movement-order rotations 0, 1 and 7 give identical checksums on the
+/// worlds of P-2 to P-8.
+#[test]
+fn movement_order_rotations_agree_on_faction_construction() -> TestResult {
+    let shipped = rotation_checksums(0)?;
+    for rotation in [1, 7] {
+        assert_eq!(
+            rotation_checksums(rotation)?,
+            shipped,
+            "rotation {rotation}"
+        );
+    }
     Ok(())
 }
