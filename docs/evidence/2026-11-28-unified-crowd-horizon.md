@@ -3410,3 +3410,152 @@ traces were read.
     (O #23); ticks 880–1,129 #10 `AM` with no target at (47.419, 50.856), zero velocity throughout, O #4 `AT 14`
     `Backswing`, until its order ends (`NONE` from 1,129). Only the last is inside `D-H16′`'s scope.
 - **Not run:** everything else (`WP90`, `WP91`). No new trace was needed, so no `RUN.sh` was written.
+
+### 10.54 Amendment 34 built (`WP87`, `D-H15` alone: S-H115's reproduction with XD, C-0 and the bench; plan §38.4, §38.5, §38.8)
+
+Research agent for the orchestrator, 2026-12-10, branch `wp87-build`. Arms: **HB** = `main` `351f8af7` (trial K′,
+schema 84); **HBV** = HB + `mkruleV.py` (sha256 `56100add…`, checked by the script); **B** = `wp87-build` `6e35dc9f`
+(`D-H15` built, merged with HB). `~/scratch/wp87-build/RUN.sh 6e35dc9f 351f8af7` ran once under
+`~/scratch/gate.lock` (log `logs/run.log`; `RUN.done`: `exit 0 at 2026-12-10 07:01:41`). It played:
+
+- on all three arms, harness development 1–1,000 of the 13 families and the mirror, and the matrix
+  (`--all-battles --seeds 20`, the tree's fixture, 1,464 runs);
+- on B alone, XD 7,000,001–7,010,000, C-0 (callgrind on the 26 tables of `~/scratch/hz-a18b/c0/tables`), the release
+  bench, and the release pins and goldens.
+
+The outputs were read once with `scripts/compare.sh`. **No held-out set was played, traced, replayed or read.** Nothing
+was tuned (Q0162).
+
+- **S-H115:** B's harness CSVs (every family) and `matrix.csv` are byte-identical to HBV's. HBV is byte-identical to HB
+  (harness and matrix), as in `WP86`.
+- **C1:**
+  - development: 14,000 rows, `attack_left_band_ticks` 0 and `hold_moved_clean_ticks` 0;
+  - matrix, B against HB: `attack_left_band_ticks` 0 / 0, `hold_moved_clean_ticks` 432 / 432, `shove_e_pair` 0 / 0.
+    No battle moved; expectation misses 2 / 2; clock ends 187 / 187, none new or gone;
+  - XD: 140,000 rows, `hold_moved_clean_ticks` 0 and `attack_left_band_ticks` 8. All 8 are in `enemy-press`, one tick
+    each on seeds 7,001,248, 7,001,337, 7,003,556, 7,005,265, 7,006,235, 7,007,211, 7,007,332 and 7,008,764.
+- **HB's XD.** The K′ arm's XD rows stand for HB's (`~/scratch/kprime-land/o/K/xd`, `20075b88`, built with no patch;
+  §10.52). `git diff 20075b88 351f8af7 -- crates assets` touches only `matchup_matrix.ron`, which the harness does not
+  read.
+  - On HB, `attack_left_band_ticks` is 8, on the same 8 seeds, one tick each.
+  - B's XD equals HB's in every family except `enemy-press`, where 3 seeds moved: 7,001,248, 7,003,556 and 7,007,332.
+  - `rows.py` (B against HB, XD): no family worse.
+- **The 8 ticks, traced.** Print build `wp87_harness-Bd`: B plus stderr prints of each `D-H15` refusal (`RSREF`), each
+  observation, and each left-band tick's geometry (`LB`). Each of the 8 seeds was played once; every row equals B's.
+  Logs are in `~/scratch/wp87-build/tr/ep<seed>-Bd.{csv,err}`. The band edge is weapon range plus both radii (from
+  the scene's parameters).
+
+  | Seed | Obs | Attacker → target | Out by (round target's end) | d(attacker end, target start) − edge | Target's own motion | Attacker displaced | `D-H15` refusals |
+  |---|---:|---|---:|---:|---:|---:|---|
+  | 7,001,248 | 636 | #30 → #6 | 0.00009 | −0.00093 | 0.00102 | 0.01392 | 4 rounds, that tick (moved) |
+  | 7,001,337 | 515 | #55 → #1 | 0.01183 | −0.08854 | 0.25218 | 0.02953 | none |
+  | 7,003,556 | 409 | #41 → #6 | 0.00047 | 0.00000 | 0.04225 | 0.02214 | 4 rounds, that tick (moved) |
+  | 7,005,265 | 527 | #34 → #4 | 0.00020 | −0.31354 | 0.33899 | 0.01610 | none |
+  | 7,006,235 | 462 | #50 → #4 | 0.00143 | −0.06830 | 0.11123 | 0.00492 | none |
+  | 7,007,211 | 244 | #48 → #1 | 0.00213 | −0.02152 | 0.03700 | 0.00586 | none |
+  | 7,007,332 | 336 | #50 → #4 | 0.01265 | −0.25256 | 0.28117 | 0.04004 | 4 rounds, that tick (moved) |
+  | 7,008,764 | 818 | #44 → #6 | 0.00067 | −0.00979 | 0.01465 | 0.00820 | none |
+
+  In every case the attacker ends in its band round its target's tick-start position. It is out only round the
+  target's end position, after the target's own motion that tick. This is the remainder recorded in B-319 as not
+  fixed by `D-H15` (plan §36.12 item 3), not an ally's push past the guard.
+  - In the 3 moved seeds, the refusals are the scene's only ones: the same attacker on the same tick, all four
+    restore rounds. The scene diverges from that tick.
+  - The 5 unmoved seeds have no refusal.
+- **C3:**
+  - C-0 P per row: r01 2,674.0, r02 560.8, r03 69.6, r04 164.0, r05 168.5, r06 55.4, r07 104.0, r08 302.0, r09 307.2,
+    r10 197.7, r11 255.1, r12 59.9, r13 240.0. All are at least 54.
+  - Bench: 14 scenarios, the lowest `64x64` at 42 ticks/s.
+- **Pins and goldens** (release, `logs/pins.log`): 4 + 2 + 5 + 2 + 3 tests pass, none restated.
+- **`compare.sh`, corrected once after the run** (its code, not a bar):
+  - The pins grep `error` matched the passing test `sandbox_on_a_map_too_small_for_its_scene_is_an_error`. It now
+    matches `^test result: FAILED|^error`.
+  - C1 on XD compares against an optional HB reference directory (`py/c1dirs.py`, its third argument). This is C1's
+    "as on HB" and S-H108's "beyond HB's count" (plan §38.8 item 2).
+  - With the reference given, it prints `VERDICT: PASS`.
+- **Not run:** HB's own XD, which the K′ arm's rows stand in for. A started run was stopped while it still queued on
+  the gate lock, and produced no output. `cargo gate package` is left to a verifier.
+
+### 10.55 Amendment 38 (`WP76`, trial G: the probe's per-arm rows, verdict and traces; plan §31.10, §41, §42)
+
+Phase 1: measurement agent, 2026-12-10, branch `hz-wp76` (`origin/main` `351f8af7` plus Amendment 37, docs only).
+Phase 2: the orchestrator's session ran `RUN.sh` (gate lock held), ending `RUN DONE` and `POST DONE` at 2026-12-10
+16:32:28 UTC, `RUN.done` = `done`. Phase 3: fresh agents applying `PREREG.md` unchanged (sha256
+`1a4a5eb71870b339e98b1ed5655ad121d90a5f747995f567c2c75ad92dc25203`; `Gs.diff` `da558eb786f9626e…`, `mkGs.py`
+`6414a311ded21e5a…`; `sha256sum -c PREREG.sha256` OK). Step 1 reported HB's and B′'s flag-reading counts before any B′G
+row was read (A37.2). Development seeds only. **No held-out set was played, traced, replayed or read** (HZ-A, HZ-H,
+HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016), and XD was not played. Nothing was tuned.
+
+- **Scratch** `~/scratch/hz-wp76/` (never committed): `PREREG.md`, `PREREG.sha256`, `Gs.diff`, `FIX.ron`
+  (`351f8af7`'s fixture); `scripts/` (`b294_probe.rs` with `rng` and `diam` on EP lines, `g12.py`, `trace.py`,
+  `b41.py`, `mcmp.py`, `matsum294.py`, `rows.py`, `detour18.py`, `lane.py`, `rock2.py`); `bin/` (HB, Bp, BpG and the
+  print arms Bpd, BpGd); `o/<arm>/` (kprobe `matrix.txt`, `stall.txt`, `cstall.txt`, `hmatrix`, `smatrix`, `lmatrix`,
+  harness 1–1,000 with the mirror, `permute/`, showcase, bench); `o/ref.md`, `o/instr.txt`, `o/b26.txt` (step 1);
+  `o/bars.txt`, `o/mcmp.txt`, `o/matsum.txt`, `o/attr.txt`, `o/rows.md`, `o/g12.md`, `o/g2.txt` (step 2);
+  `o/clock33/` and `o/clock33.txt` (battle 33's new clock ends traced).
+
+**Instrument check (step 1).** HB and B′ equal kprime-land's HB and K in every output, except B′'s `hmatrix` and
+`lmatrix` `expectation_met` on battle 26 (3 and 21 rows, `true` on B′, `false` on K), which `351f8af7`'s fixture
+range change predicts; with the new EP fields stripped, battle 26's probe lines are identical.
+
+**G1 and G2 (`g12.py`, flag reading).**
+
+| measure | HB | B′ | B′G | bar (B′G) |
+|---|---:|---:|---:|---|
+| ranged switches | 2,020 | 0 | 2,415 | (information) |
+| ranged flip-flops | 41 | 0 | **165** | ≤ 41 (HB): **miss** |
+| ranged two-cycles | 36 | 0 | **116** | ≤ 36 (HB): **miss** |
+| ranged pursuit episodes | 10,057 | 8,220 | 10,690 | (information) |
+| episodes away > diameter | 327 | 456 | 150 | ≤ 304: pass |
+| — battle 30 | 14 | 76 | 3 | < 76: pass |
+| — battle 31 | 260 | 262 | 46 | < 262: pass |
+| — battle 34 | 50 | 83 | 65 | < 83: pass |
+| battle 31 summed away | 755.18 | 758.60 | 370.21 | ≤ 505.73: pass |
+| away > 0.75 (information) | 517 | 708 | 350 | — |
+
+Ranged flip-flops per battle: HB 30: 20, 40: 7, 39b: 6, 34: 6, 39a: 1, 31: 1; B′G 30: 138, 31: 26, 34: 1.
+**G2 traces** (`trace.py g2`, the first five per battle on BpGd; print arm reproduces plain on each): battle 30 seeds
+3203386110 (t91 #17 21→30; t116 #5 27→24), 11 (t92 #6 29→25), 22 (t89 #6 22→25; t102 #6 27→24); battle 31 seeds
+3203386110 (t86 #5 21→20), 11 (t111 #20 12→9), 33 (t101 #24 10→12), 1 (t106 #8 21→23), 2 (t94 #20 4→8); battle 34
+seed 17 (t143 #13 23→29). All 11 returns are `GSW` (`D-H12`'s choice): no `ACQSW` (S-H89 does not fire), no
+`SPILLSW`-only and no unmatched return.
+
+**Matrix (i).** Flags 0 / 0 (matrix and clashes, both arms). No stall end where B′ is decisive. Verdicts B′ 1,277
+decisive, 150 stall, 10 setup, 27 clock; B′G 1,274, 150, 10, 30. Misses (`mcmp.py`, `expectation_met`) 2 → 2.
+Moved battles and their first moved seeds, each attributed to `D-H12` by `trace.py attr` (a `GSW` at the first
+difference): 26 (s3203386110, GSW t21 #106), 28 (s11, t51 #105), 29 (s3203386110, t54 #110), 30 (s3203386110, t73 #9),
+31 (s3203386110, t58 #20), 33 (s3203386110, t70 #7), 34 (s3203386110, t61 #28), 36a and 36b (s33, t111 #14), 39a (s3,
+t86 #5), 39b (s2, t90 #8), 40 (s14, t90 #7). Battle 32 seed 14 moved in `hmatrix` diagnostic columns only
+(`blocked_attacker_ticks` 193 → 194, r10 and churn counts by one, engaged ticks 871 → 872); outcome and `stall.txt`
+identical. Battle 41 (`b41.py`): #4's longest stand 5, 2, 3, 3 ticks on seeds 4, 7, 16, 20 on both arms; all six
+alive. Battle 39a: blue (roaches) wiped 0 of 24. Battle 31: 24 of 24 decisive.
+
+**New clock ends** (battle 33, B′G clock, B′ decisive), traced with `bin/matchup_trace-BpG --catalog-dir wtB/assets/catalog
+--fixture FIX.ron`; ticks 450–500 and the survivors at tick 500:
+
+| seed | survivors (blue / red) | blue shots / red swings, t450–500 | last damage | at tick 500 |
+|---|---|---:|---:|---|
+| 8 | 1 / 2 | 10 / 5 | t499 | #13 on #27; #27 and #30 on #13; all engaged |
+| 9 | 1 / 1 | 6 / 2 | t489 | #5 and #32 on each other, engaged |
+| 12 | 2 / 1 | 9 / 3 | t492 | #8 and #11 on #30; #30 on #11; engaged |
+| 14 | 3 / 1 | 11 / 2 | t496 | #1, #6, #10 on #33; #33 on #6; engaged |
+| 15 | 1 / 1 | 4 / 2 | t500 | #1 and #36 on each other, engaged |
+| 16 | 3 / 1 | 13 / 2 | t499 | #8, #10, #11 on #33; #33 on #10; engaged |
+
+Battle 33 outcomes: B′ blue 11, red 10, clock 3; B′G blue 9, red 9, clock 6 (its expectation, blue 0–16 and red 0–6 survivors, is met on every run of both arms).
+
+**Harness (ii).** All 13 families byte-identical between B′ and B′G (`cmp`), including `enemy-press` and `stutter`;
+`rows.py` not worse in any family. The mirror moved in 321 of 1,000 scenes: B′ draws 916, P0 39, P1 45, mean 702.2 ticks;
+B′G 922, 40, 38, 700.4. H-3 (`--permute 7`, B′G): 0 of 14,000.
+
+**Showcase (iii).** `detour18.py` and `analyze.py`: no run on either arm, no walk-away over its bar. Lane fight (`lane.py`):
+B′ t296–620 winner P0, 4 left; **B′G t296–642 winner P1, 2 left** (§31.6 (c)'s prediction; S-H51). `rock2.py`: no
+window for P1 #23 on either arm (B′: #7, #10, #11; B′G: #4, #10, #21, #24); B-293 not reproduced.
+
+**(iv)** B′G release bench (median of 3, ticks per second): 64×64 0: 2,988; 100: 380; 400: 35; 128×128 400: 156;
+256×256 0: 190; showcase 400: 51; casters 72; hangars 172; spawners 145; razed 106; squads 139; creep sources 28; power
+fields 157; larva 880. Every scenario ≥ 25. **(v)** `Solver` and `Legacy` matrices and both clashes byte-identical.
+**G3** battle 41 identical in `stall.txt`, `hmatrix` rows and `kprobe` lines.
+
+**Verdict.** Trial G fails on G2 alone (flip-flops 165 > 41, two-cycles 116 > 36); every other bar passes. S-H87:
+`D-H12` is not built and `WP77` does not run (plan §42).
