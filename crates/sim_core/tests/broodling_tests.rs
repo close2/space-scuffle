@@ -634,6 +634,7 @@ type Created = (EntityId, SimVec2, SimAngle, Option<u16>, SimScalar);
 fn twin_volley(seed: u64) -> Result<Vec<Created>, Box<dyn Error>> {
     let mut nest = nest_with(Some(MAGAZINE), true, seed)?;
     let splash = SplashSpec {
+        requires_weapon_range: false,
         zones: vec![SplashZone {
             radius: SimScalar::from_i32(2),
             fraction: SimScalar::ONE,

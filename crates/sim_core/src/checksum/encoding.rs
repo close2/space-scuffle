@@ -926,6 +926,9 @@ fields!(SplashSpec {
     target_radius_below,
     cliff,
     strike_target_on_other_level
+} unhashed {
+    // Plan `2026-12-10-weapon-and-ability-range-upgrades` D-7, §6: catalog data.
+    requires_weapon_range,
 });
 
 impl Canonical for SplashCliff {
@@ -964,6 +967,9 @@ fields!(SplashLine {
     axis,
     offsets,
     period_ticks
+} unhashed {
+    // Plan `2026-12-10-weapon-and-ability-range-upgrades` D-6, §6: catalog data.
+    count,
 });
 
 impl Canonical for SplashShape {

@@ -1939,11 +1939,13 @@ fn b18_line_splash_follows_starcraft() -> TestResult {
                 continue;
             };
             let expected = sim_types::SplashSpec {
+                requires_weapon_range: false,
                 zones: vec![sim_types::SplashZone {
                     radius: SimScalar::from_f32_lossy(*radius),
                     fraction: SimScalar::ONE,
                 }],
                 shape: sim_types::SplashShape::Line(sim_types::SplashLine {
+                    count: None,
                     origin: *origin,
                     axis: *axis,
                     offsets: offsets

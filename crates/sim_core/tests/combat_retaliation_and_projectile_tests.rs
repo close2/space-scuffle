@@ -568,6 +568,7 @@ fn test_ballistic_impact_last_known_position_splash() {
 
     // Ballistic weapon with ImpactLastKnownPosition and outer splash radius 2.0
     let splash = SplashSpec {
+        requires_weapon_range: false,
         zones: vec![
             sim_types::SplashZone {
                 radius: SimScalar::ONE,

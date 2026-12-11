@@ -760,6 +760,7 @@ fn all_three_splash_routes_ignore_cargo_at_dormant_pickup_coordinates() -> TestR
         weapon.suicide_on_attack = false;
         weapon.max_range = SimScalar::from_num(20);
         weapon.splash = Some(sim_types::SplashSpec {
+            requires_weapon_range: false,
             zones: vec![
                 sim_types::SplashZone {
                     radius: SimScalar::from_num(2),

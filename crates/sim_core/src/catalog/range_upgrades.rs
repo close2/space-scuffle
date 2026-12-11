@@ -19,7 +19,7 @@
 //!   `SiegeModeToggle` ability (its sieged weapon is authored inside the ability, where no key
 //!   names it apart from the ground weapon); an ability name two
 //!   abilities share; a cast range that is not positive; a line delta on a weapon whose area is
-//!   not a line; deltas whose sum could carry a range, a scan or a cast range below 0; and a
+//!   not a line with a count, or one that would run past the line's offsets; deltas whose sum could carry a range, a scan or a cast range below 0; and a
 //!   zoned mode whose researched cast range would leave its zone uncovered or beyond its leash.
 //!
 //! # How it fits
@@ -225,8 +225,9 @@ type WeaponName<'a> = (&'a str, WeaponSlot, Option<&'a str>);
 /// What the validation accumulates per researched weapon or ability.
 #[derive(Default)]
 struct Sums<'a> {
-    /// The range span and the scan span of each researched weapon.
-    weapons: BTreeMap<WeaponName<'a>, (Span, Span)>,
+    /// The range span, the scan span and the line's researched searches of each researched
+    /// weapon.
+    weapons: BTreeMap<WeaponName<'a>, (Span, Span, u32)>,
     /// (target, ability name) → cast range span.
     casts: BTreeMap<(&'a str, &'a str), Span>,
 }
@@ -339,15 +340,16 @@ impl UnitCatalog {
         else {
             return Ok(());
         };
-        let line = matches!(
-            spec.splash.as_ref().map(|splash| &splash.shape),
-            Some(SplashShape::Line(_))
-        );
-        if *line_count_delta > 0 && !line {
+        // A line that counts its searches, and the offsets it may run (D-6).
+        let line = match spec.splash.as_ref().map(|splash| &splash.shape) {
+            Some(SplashShape::Line(line)) => line.count.map(|count| (count, line.offsets.len())),
+            _ => None,
+        };
+        if *line_count_delta > 0 && line.is_none() {
             return Err(refusal(
                 upgrade,
                 "ModifyWeapon.line_count_delta",
-                "must be 0 unless the weapon's area is a line",
+                "must be 0 unless the weapon's area is a line with a count",
             ));
         }
         let overflow = || {
@@ -357,10 +359,25 @@ impl UnitCatalog {
                 "the deltas must keep the weapon's range and scan representable",
             )
         };
-        let (range, scan) = sums
+        let (range, scan, searches) = sums
             .weapons
             .entry((target_slug.as_str(), *weapon, mode.as_deref()))
-            .or_insert((Span::at(spec.max_range), Span::at(least_scan_range(target))));
+            .or_insert((
+                Span::at(spec.max_range),
+                Span::at(least_scan_range(target)),
+                0,
+            ));
+        *searches = searches.saturating_add(u32::from(*line_count_delta));
+        if let Some((count, offsets)) = line {
+            let runs = u32::from(count).saturating_add(*searches);
+            if usize::try_from(runs).map_or(true, |runs| runs > offsets) {
+                return Err(refusal(
+                    upgrade,
+                    "ModifyWeapon.line_count_delta",
+                    "the line's count plus every researched search must not pass its offsets",
+                ));
+            }
+        }
         *range = range.add(*range_delta).ok_or_else(overflow)?;
         *scan = scan.add(*scan_range_delta).ok_or_else(overflow)?;
         if range.least < SimScalar::ZERO {
@@ -766,6 +783,40 @@ mod tests {
             refused_field(&catalog, vec![line]),
             "ModifyWeapon.line_count_delta",
             "the zoned mode's weapon is not a line"
+        );
+        // A counted line: the researched searches may not run past its offsets.
+        let (liner, slot, liner_mode, room) = catalog
+            .archetypes()
+            .find_map(|arch| {
+                authored_weapons(arch).find_map(|weapon| {
+                    let SplashShape::Line(line) = &weapon.splash.as_ref()?.shape else {
+                        return None;
+                    };
+                    let room = line.offsets.len().checked_sub(usize::from(line.count?))?;
+                    let mode = weapon
+                        .key
+                        .mode
+                        .and_then(|index| arch.modes.get(usize::from(index)))
+                        .map(|mode| mode.mode_name.clone());
+                    Some((arch.slug.clone(), weapon.key.slot, mode, room))
+                })
+            })
+            .expect("invariant: the shipped catalog has a counted line");
+        let lengthen = |delta: usize| UpgradeEffect::ModifyWeapon {
+            target_slug: liner.clone(),
+            weapon: slot,
+            mode: liner_mode.clone(),
+            range_delta: SimScalar::ZERO,
+            scan_range_delta: SimScalar::ZERO,
+            line_count_delta: u16::try_from(delta).expect("invariant: a small count"),
+        };
+        assert!(catalog
+            .validate_range_upgrades(&upgrade(vec![lengthen(room)]))
+            .is_ok());
+        assert_eq!(
+            refused_field(&catalog, vec![lengthen(room), lengthen(1)]),
+            "ModifyWeapon.line_count_delta",
+            "two researches together pass the offsets"
         );
     }
 

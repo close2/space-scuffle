@@ -735,6 +735,7 @@ fn a_concealed_attacker_leaves_a_snapshot_only_where_detected() -> TestResult {
 fn an_area_strike_leaves_one_snapshot_per_struck_player() -> TestResult {
     let mut bench = bench(|weapon| {
         weapon.splash = Some(SplashSpec {
+            requires_weapon_range: false,
             zones: vec![SplashZone {
                 radius: SimScalar::from_i32(2),
                 fraction: SimScalar::ONE,

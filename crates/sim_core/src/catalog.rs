@@ -2307,6 +2307,10 @@ impl UnitModeSpecDef {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the authored form of `SplashSpec`'s independent facts, one field each"
+)]
 struct SplashSpecDef {
     /// The weapon's `AreaArray`: required, so a catalog written with the former three fixed
     /// radii fails to load.
@@ -2337,6 +2341,10 @@ struct SplashSpecDef {
     /// [`SplashSpec::strike_target_on_other_level`]); `false` when omitted.
     #[serde(default)]
     strike_target_on_other_level: bool,
+    /// Whether a search strikes only units in the attacker's weapon range (see
+    /// [`SplashSpec::requires_weapon_range`]); `false` when omitted.
+    #[serde(default)]
+    requires_weapon_range: bool,
 }
 
 /// An authored splash shape (see [`SplashShape`]).
@@ -2352,6 +2360,9 @@ enum SplashShapeDef {
         /// Ticks between successive searches; 0 (the default) lands them together.
         #[serde(default)]
         period_ticks: u16,
+        /// How many of the offsets the line runs (see [`SplashLine::count`]); all when omitted.
+        #[serde(default)]
+        count: Option<u16>,
     },
     /// A frontal arc (see [`SplashArc`]).
     Arc {
@@ -2369,6 +2380,7 @@ impl SplashShapeDef {
                 axis,
                 offsets,
                 period_ticks,
+                count,
             } => SplashShape::Line(SplashLine {
                 origin: *origin,
                 axis: *axis,
@@ -2378,6 +2390,7 @@ impl SplashShapeDef {
                     .map(SimScalar::from_f32_lossy)
                     .collect(),
                 period_ticks: *period_ticks,
+                count: *count,
             }),
             Self::Arc { arc_deg } => SplashShape::Arc(SplashArc {
                 half_angle: binary_angle(arc_deg / 2.0),
@@ -3218,6 +3231,7 @@ impl UnitArchetypeDef {
                 target_radius_below: s.target_radius_below.map(SimScalar::from_f32_lossy),
                 cliff: s.cliff,
                 strike_target_on_other_level: s.strike_target_on_other_level,
+                requires_weapon_range: s.requires_weapon_range,
             }),
             projectile_speed: w.projectile_speed.map(SimScalar::from_f32_lossy),
             weapon_class,

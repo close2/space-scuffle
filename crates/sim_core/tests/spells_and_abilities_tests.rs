@@ -299,6 +299,7 @@ fn test_siege_mode_toggle_immobility_and_long_range_splash() {
         random_delay_min: SimScalar::ZERO,
         random_delay_max: SimScalar::ZERO,
         splash: Some(SplashSpec {
+            requires_weapon_range: false,
             zones: vec![
                 sim_types::SplashZone {
                     radius: SimScalar::HALF,
