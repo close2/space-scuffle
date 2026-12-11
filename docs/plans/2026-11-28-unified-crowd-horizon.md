@@ -11907,3 +11907,391 @@ amendment before any arm is run.
 
 The next `Horizon` amendment is **Amendment 41** (§45). Stop rules from **S-H122**, `WP92`, rule name `D-H19` and
 evidence §10.58 are next free.
+
+## 45. Amendment 41 (planning agent, 2026-12-11) — B-359 Traced: the Horizon Step Has No Bearing Into a Single-File Passage It Does Not Already Stand In; Rule `D-H19`, a Single-File Passage Beside a Standing Body Is Walked Along Its Middle Circle; One Pre-registered Trial, Trial Z (`WP92`–`WP93`)
+
+- **Author:** a planning agent for the orchestrator. Charter §6, full plan: `D-H19` changes the horizon step of every
+  ground walker that meets such a passage, so it moves harness rows and may move matrix battles, the showcase and the
+  goldens. **Planning base:** `hz-plan40` `6b0fb6cc` (code identical to `main` `f7b38c25`, which is `WP88`'s HB; the
+  movement code of `origin/main` at the time of writing is unchanged from it). **Branch:** `hz-plan41`.
+- **Inputs:** §44 in full (B-359 filed, §44.1's traces, §44.4's survey of B-318's successors, §44.6's meter);
+  §37.2 and §37.7 (B-318's slivers, the 5.0.14 fit); §28.4–§28.5 (`D-B304′` and its fit test); evidence §10.56 and
+  §10.57; `~/scratch/hz-plan40/` and `~/scratch/hz-wp88/` (`o/`, `scripts/`, `tests/`). The owner's rules apply:
+  2026-11-20 (survey first), Q0162 (no fitting; each arm once; a rule that misses is recorded and stops), Q0190 (a)
+  (restate a moved battle with a trace), and 2026-11-29 (allies nudge an attacker only within its band; Hold Position
+  never moves; enemies never push).
+- **Overfitting guard.** The rule below was written from the traces of §45.1 and from the geometry of the fit. It
+  introduces no constant: its quantities are the 5.0.14 radii, the walker's own diameter, and the existing step
+  budget and heading limits. No rule arm was built or run in planning. The planning probes were two print-only arms
+  that play as HB and as `WP88`'s HBY, replayed on four development scenes, one run each (§45.1, evidence §10.58).
+  No family sum, matrix, XD or held-out set was run.
+- **Evidence** (scratch, never committed; evidence §10.58): `~/scratch/hz-plan41/`.
+
+### 45.1 Where the step loses the passage (development seeds: `deep-queue` 601 on HBY, `corridor` 788 on HB)
+
+Two print arms were built from `6b0fb6cc` with `mkdbg88.py` and a new print-only patch `mkdbg41.py`. HBYh adds
+trial Y's `mkruleY.py` (unchanged, `20ea47ef…`); HBh does not. `mkdbg41.py` prints, for each `horizon_step` call of a
+watched walker, the neighbours within 3, every shadow interval (body or wall), every free arc, the free-arc search's
+choice and the returned step. Each replayed row equals `WP88`'s batch row for its arm (4 of 4).
+
+**`deep-queue` 601 on HBYh, walker #8, ticks 30–262 (233 steps).** The passage is the one of §44.1: friend #5 at
+(47.901, 9.456), its centre 1.544 from the north wall (y = 11), against the fit of 0.5 + 0.5 + 0.5 = 1.50. The
+walker's centre can pass only along a **lane** of centre positions 0.5 to 0.544 from the wall, 0.044 wide.
+
+| Outcome of the step | Count |
+|---|---|
+| **Boxed**: the free-arc list is empty, and the step is the throttled push of 0.18 × 0.156 = 0.028 along `desired` | **166** |
+| Back edge: a bearing more than 90° off `desired` (e.g. 163° off at tick 102) | 56 |
+| Zero: the heading-continuity stop after a back edge | 9 |
+| A forward bearing | 2 |
+
+Tick 100 shows why. The walker stands at (47.348, 10.305), 0.695 from the wall and 1.013 from #5:
+
+- #5's shadow is cast at 1.005 (the radius sum plus `HORIZON_BODY_SHADOW_PAD`) from 1.013 away, so its half-width is
+  83°. It covers 220° to 26°, `desired` (14.5°) included.
+- The wall's samples are cast at the terrain radius 0.5. Out to the wall's reach (lookahead 0.57 + 0.5), their union
+  covers 12.8° to 167°.
+- The two overlap from 12.8° to 26°. Every bearing is shadowed, and the step is the boxed push.
+
+The walker never enters the lane: its centre stays at least 0.577 from the wall, 0.033 outside it. §44.1's "width
+the step used" (0.991 + 0.577 = 1.568) is therefore not a width the step needs. It is where the boxed push, aimed at
+`D-H17`'s tangent point inside #5's radius sum, leaves the walker pressed against #5.
+
+**`corridor` 788 on HBh (`main`), walker #2, ticks 300–1,000 (701 steps):** 370 forward bearings, 243 back edges and
+88 zero steps. At tick 400 #2 stands at (49.674, 7.211), 1.211 from the south wall (y = 6) and 1.84 from ring member
+#3 (51.516, 7.214). #3's centre is 1.214 from the wall, against the fit of 1.125, so the lane is 0.089 wide. The
+offered corner (51.92, 6.43) lies at −19° (`desired`, 62,035). #3's shadow covers −22° to 43°, and the wall's
+shadows reach up to −20°, so `desired` is shadowed. The free arcs are 50°–67° and 113°–200°, both away from the
+passage. This is the B-318 cycle of §37.2, now traced on `main` to the same overlap.
+
+**Where the width goes.** Against 5.0.14's fit (`Radius` against the unit, `InnerRadius` against the grid, §37.7):
+
+1. **The body shadow** is cast at the radius sum plus `HORIZON_BODY_SHADOW_PAD`, which takes 0.005 from the lane.
+2. **The wall shadow** is cast at the terrain radius, which is exact: no width is lost to it.
+3. **The clearance margin** (`HORIZON_CLEARANCE_MARGIN`, or 7/20 of a narrow arc) applies only to a free arc that
+   exists. In both scenes there is none toward the passage, so the margin is not what binds.
+4. **What binds is the straight ray.** A bearing is free only if the whole ray, out to the lookahead, clears every
+   inflated obstacle: the cone of a disc, and the wall samples within reach. A walker standing in the lane can head
+   along it. A walker outside the lane must reach it first, along a straight ray that clears the friend, and that ray
+   must also stay off the wall's inflated band for the whole reach. For a lane a few hundredths wide, no such ray
+   exists from anywhere the queue puts the walker. The free path into the lane is a curve round the friend, and the
+   polar view has no curve.
+
+So B-359 is not a fixed excess of about 0.07. It is a **lane that the step cannot enter**: its width against the
+approach angle and the reach decides whether a straight entry exists. §44.1's 0.068 and 0.078 are two instances of
+that limit, not a constant of it. The record of B-359 is restated (§45.15).
+
+### 45.2 What a fix must do and must not do
+
+- It must give a walker outside a single-file lane a step that enters it. The step must keep the 5.0.14 fit at every
+  point: no nearer a body than the radius sum, and no nearer the grid than the terrain radius.
+- It must not push the friend. 368 (§44.1) shows that a pressing walk shuts the passage as often as it opens it. The
+  owner's rules also forbid moving a body that holds position, and forbid enemies pushing.
+- It must leave untouched the passages the polar view already handles, and those that are shut. Shut passages are
+  `D-B304′`'s domain, where the walker waits.
+- It must not read any threshold off the traces (Q0162; §44.4 option 1 was rejected for exactly that).
+
+### 45.3 Survey (owner, 2026-11-20: survey first; no fitting)
+
+- **Shrinking the pad or the margins.** Item 1 of §45.1 is worth 0.005. The margins are not binding (item 3).
+  Any value chosen to make 601 pass would be read off the trace. **Rejected.**
+- **Truncated velocity obstacles** (ORCA's time horizon: van den Berg, Guy, Lin and Manocha, "Reciprocal n-body
+  collision avoidance", ISRR 2009 / STAR 2011). These shorten each cone to the hits within a time horizon, so a short
+  step toward the wall would be admitted. It changes the shadow of every body for every walker, in open ground too,
+  and loses the far anticipation that the horizon's lookaheads were sized for (§4, WP3). It is far wider than B-359.
+  **Rejected here.**
+- **Steering to the gap's middle** (Nearness-Diagram navigation's narrow-region rule: Minguez and Montano, IEEE T-RA
+  20(1), 2004. When the free region is narrow, the robot heads for the middle of the gap rather than an edge with a
+  margin. The Follow-the-Gap method, Sezer and Gokasan, RAS 60(9), 2012, does the same). This is the right target.
+  But a straight line to the waist's midpoint cuts the chord of the friend's circle: in 601 it passes 0.976 from #5,
+  inside the radius sum. So the middle must be approached along a curve.
+- **Medial-axis corridors** (the Explicit Corridor Map: Geraerts, "Planning short paths with clearance using explicit
+  corridors", ICRA 2010; also Kallmann's local-clearance triangulations, 2010). An agent of radius r passes a
+  bottleneck along the medial axis, where its clearance is largest, and a bottleneck is passable if its clearance is
+  at least r. Between a disc and a straight wall, the medial curve near the waist is approximated by the circle round
+  the disc halfway between the two inflated boundaries. **Taken**, as `D-H19`: the walker walks that circle while the
+  polar view has no forward bearing.
+- **The project's own walk round a body** (`aim_past_parked_body`, D-9 A3; `D-H17`'s tangent aim). Both hand the
+  polar step a point, and the polar step cannot reach it (§45.1). `D-H19` replaces the step itself, not its aim.
+- **SC2's own local avoidance** is not published. The 5.0.14 data give only the radii (§37.7, §28.5).
+
+### 45.4 The geometry
+
+Let the walker have centre p, radius r and terrain radius t, and let a standing body B have centre b and radius
+r_B. Its **fit** is f = r_B + r + t (`D-B304′`'s test, §28.4: §28.5's radii). Let Q be the nearest point of the
+blocking terrain to b on side s of the line from p through b. Then:
+
+- The passage is **shut** when |Q − b| < f. This is `D-B304′`'s condition, and the walker waits.
+- It is **single-file** when f ≤ |Q − b| < f + 2r: it admits the walker's disc, but not a second disc beside it.
+- Its **middle circle** is the circle round b of radius R_m = ((r_B + r) + (|Q − b| − t)) / 2. Every point of it at
+  the waist lies (|Q − b| − f) / 2 inside both inflated boundaries.
+
+A chord of the middle circle covering a step of length L dips L²/(8 R_m) inside it. That is 0.003 for the largest
+budget in the harness (0.1875 at R_m = 0.79). The step's own segment test (below) refuses any dip that would reach the
+radius sum, so no tolerance needs choosing.
+
+### 45.5 Rule `D-H19` (Horizon only; trial Z, for B-359): a single-file passage beside a standing body is walked along its middle circle
+
+**Scope.** `D-H19` applies in `horizon_step` to a ground walker on the `Horizon` pipeline, under any order. It acts
+only after the free-arc search and `D-B304′`'s verdict have run, and only when their outcome is one of these:
+
+- (a) **boxed**: no admissible bearing, so `boxed_step` would be returned, whether as a wait or as the push; or
+- (b) **a back edge**: the chosen bearing is more than `HORIZON_BODY_MAX_HALF` (90°) off `desired`.
+
+It never replaces `D-B304′`'s `Wait`, a free `desired`, or a forward edge.
+
+**The firing test.** All of the following must hold:
+
+1. **B.** Among the admitted neighbours that are standing (`is_standing`) and whose shadow interval this scan
+   contains `desired`, B is the one with the nearest centre (lowest id on a tie). Without such a body, no firing.
+2. **Side.** s is the sign of `phi_B.diff(desired)`, where `phi_B` is the bearing from p to b. If it is 0, no firing.
+3. **Single-file.** The blocking segments within f + 2r of b are queried, as `edge_passage_shut` queries them. Q is
+   the nearest contact on side s (exact squared distances and cross products, as there).
+   - If any contact on side s is nearer than f, the passage is shut: no firing.
+   - If none is nearer than f + 2r, the passage is not single-file: no firing.
+4. **The step.** Let β be the bearing of p from b. Let T be the point of the middle circle at bearing β turned by
+   Δ = budget / R_m radians, in the sense that carries the walker round b on side s. The step is T − p, scaled down
+   to the budget if longer. Here budget is `horizon_step`'s own: the step budget, capped at `gap`, halved under the
+   parting throttle.
+5. **The segment test (the 5.0.14 fit, exact).**
+   - Every admitted neighbour, B included, stays no nearer the segment p → p + step than the lesser of its radius sum
+     with the walker and its distance from p.
+   - `probe_permits(p, p + step)` holds (the terrain radius against the grid).
+   - If either fails, no firing.
+
+**When it fires.** The step replaces the outcome. It then goes through `apply_heading_continuity` like any chosen
+bearing, unchanged, so a reversal past the settle angle is still a zero step. The side preference is set to s at the
+committed midpoint (`HORIZON_SIDE_MAX / 2`, as `D-B304′` sets it).
+
+**What it adds.** No per-unit state and no checksum field: the schema is unchanged. Nothing new is retained, except
+that the segment query reuses `HorizonScratch::passage_segments`. The print `A41Z <seed> <tick> <walker> <B> <R_m>
+<step>` is emitted under env `A41F` in the probe arms only.
+
+**Why it ends.** The rule fires only while the polar view offers no forward bearing past B. Once the walker stands in
+the lane, the bearing along the lane is free (§45.1, item 4). The search then takes it, and `D-H19` stops firing. It
+does not decide where the walker goes: that stays with the frontier, the route and `D-H7h`. It only gives the walker
+the curve the polar step lacks.
+
+### 45.6 StarCraft II 5.0.14 basis
+
+5.0.14 passes a ground unit between a unit and the pathing grid wherever the gap admits its disc: `Radius` against
+the unit and `InnerRadius` against the grid (§28.5, §37.7; the project's terrain radius is `min(InnerRadius,
+Radius)`). A unit in a queue behind a friend that stands by a cliff walks round the friend into the gap. It neither
+pushes the friend nor rocks in front of it. `D-H19` is a mechanism of the reimplementation that produces that
+outcome. Its admission test is exactly the 5.0.14 fit, and its single-file bound is the walker's own diameter. It is
+not a sanctioned deviation (Q0052). The local wiki mirror was not needed.
+
+### 45.7 What the existing traces predict (information; no arm was run)
+
+- **`corridor` 788** (HB, tick 400): B = #3; s is the wall side; |Q − b| = 1.214, against f = 1.125 and
+  f + 2r = 1.875, so the passage is single-file; R_m = 0.795. `D-H19` is predicted to fire on #2's back edges (243 in
+  ticks 300–1,000) and walk #2 into the corner. The same is predicted for 673 and 839, the same scene shape (§44.3).
+- **`deep-queue` 601 on HB:** #8 parks behind #5, aimed at the bare ring point, with 18 horizon steps in ticks
+  30–600. No prediction of a firing is made.
+- **On HBY (information only, not an arm of this trial):** 601's #8 would be walked round #5 at R_m = 1.022, about
+  4 ticks to the waist, instead of 213 ticks pressed against it.
+
+### 45.8 Tests (written in `WP92` red where marked, kept in `WP93`; scenes chosen by properties, no identity, C5)
+
+1. **`horizon.rs` unit test: the walker is stepped into a single-file passage.** The scene:
+   - a straight wall;
+   - a friend B that holds position, radius 0.5, its centre 1.544 from the wall;
+   - the walker, radius 0.5 and terrain radius 0.5, at (−0.553, +0.849) from B, the wall on the + side;
+   - the goal beyond B along the wall.
+
+   `horizon_step` returns a step that:
+   - is at least half the budget long;
+   - ends at least 1.0 from b and at least 0.5 from the wall;
+   - carries the walker round b on the wall side.
+
+   **Red on `main`:** boxed, a 0.028 push.
+2. **A shut passage is unchanged.** As test 1 with B 1.49 from the wall: the step equals `main`'s, bit for bit
+   (`D-B304′`'s domain). Green before and after.
+3. **A wide passage is unchanged.** As test 1 with B 2.6 from the wall (≥ f + 2r): the step equals `main`'s. Green
+   before and after.
+4. **A second body in the lane refuses the step.** As test 1, with a standing body of radius 0.5 on the middle
+   circle 0.3 ahead of the walker: the step equals `main`'s. Green before and after.
+5. **Integration (`crates/sim_core/tests/horizon_narrow_passage_tests.rs`): a walker passes a friend that holds by a
+   wall, without touching it.**
+   - The scene is a straight corridor wall. The friend holds position, its centre f + ε from the wall, for
+     ε ∈ {0.02, 0.044, 0.089}, at radii (0.5, 0.5) and (0.375, 0.375).
+   - The walker starts two diameters behind the friend and its rank, and is ordered to a point beyond.
+   - It must arrive within (its straight distance / speed) + `STALL_ABANDON_TICKS` ticks, with no order given up.
+   - Its distance to the friend never falls below the radius sum less one raw unit.
+   - The friend never moves.
+
+   **Red on `main`** at least for (0.5, ε = 0.044), 601's slack. `WP92` shows every case's result on HB before any
+   rule arm and records which cases are red.
+6. **Integration: a shut passage is waited at.** As test 5 with ε = −0.01: identical positions on HB and HBZ, and the
+   friend never moves. Green before and after.
+7. **Permutation.** Test 5's (0.5, 0.044) case under `--permute`-style processing orders gives the same checksum.
+8. **`WP88`'s test 5** (`~/scratch/hz-wp88/tests/horizon_pocket_walk_tests.rs`) is run on HB and HBZ for information.
+   It is B-318's, and is neither a bar nor kept here.
+
+### 45.9 Worlds predicted to move
+
+- **Harness.** The 14 families are the 13 generated families and the mirror.
+  - **May move:** the six with blocking terrain, namely `gap`, `corner`, `corridor`, `deep-queue`, `hallway` and
+    `lanes`. Each moved scene must have an `A41Z` firing before its first difference.
+  - **Predicted byte-identical:** the eight with no blocking terrain, namely `arc`, `cross`, `hold-line`,
+    `enemy-press`, `wedge`, `stutter`, `surround-moving` and the mirror. Rule step 3 needs a blocking segment, so
+    `D-H19` cannot fire there.
+- **Matrix.** Battles whose fighting ground units never have a blocking edge within f + 2r of a standing body are
+  byte-identical. Others may move, each attributed by the first `A41Z` firing on its first moved seed.
+- **Clashes.** Open ground: byte-identical.
+- **Showcase.** It has mineral blocks and structures by the lanes, so it may move. A move is attributed in the same
+  way.
+- **Goldens and pins.** `golden_replay` and the harness known answers (`corner`, `hallway`, `lanes`) may move. `WP93`
+  re-records them once, with the first difference traced. The known answers' `answer` count must not fall (Z3).
+- **`Solver` and `Legacy`:** byte-identical. **Air units:** untouched (ground only).
+
+### 45.10 Bars (registered now, before any build; development seeds and XD only)
+
+- **Arms.** **HB** is `main` at `WP92`'s start, re-measured first (S-H122). **HBZ** is HB + `D-H19` (`mkruleZ.py`,
+  written in `WP92` from §45.5 verbatim and hashed in its `PREREG.md` before any HBZ run).
+- **Tools.** §37.11's tools (§36.10's), `kp_detour_probe` for the showcase, and `rock2.py` (`0cdb22a5…`).
+- **Runs.** One run each. XD 7,000,001–7,010,000 only on the built arm (`WP93`).
+- **Forbidden held-out sets:** HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, and seeds 500,001–500,016.
+
+**Trial Z (HBZ against HB):**
+
+- **Z1 (the cause).**
+  - Tests 1 and 5 are green on HBZ, every case of test 5 included. Tests 2, 3, 4, 6 and 7 are green on both arms.
+  - `corridor` 788, 673 and 839: done at least HB's, give-ups at most HB's, and stuck with room **strictly below**
+    HB's (HB: 513, 497 and 448, §44.3), each with an `A41Z` firing.
+- **Z2 (no new rocking).** Over the harness development seeds 1–1,000, every scene with an `A41Z` firing is checked
+  with `rock2.py` on the firing walkers.
+  - A firing walker with a window that HB does not have, lasting 100 contiguous ticks or more, fails the trial.
+  - Shorter new windows are traced and reported.
+- **Z3 (rows).** `rows.py`:
+  - No family is worse than HB's interval in done, deadlocks + give-ups, stuck with room, `fo_move_max` or
+    `attack_left_band_ticks`.
+  - No family has fewer `answer`s than HB.
+  - A predicted byte-identical family that moves is S-H89.
+- **Z4 (the owner's rules), in the harness and the matrix.**
+  - `hold_moved_clean_ticks` and enemy pushes (`shove_e_pair`) equal HB's.
+  - `attack_left_band_ticks` is at most HB's.
+  - Every `A41Z` step passes the segment test of rule step 5. The census arm asserts this by recomputing it from
+    the print, and one failure fails the trial.
+- **Z5 (common).**
+  - The `Horizon` matrix: no flag; verdicts and misses as HB, or each moved battle restated under Q0190 (a) with a
+    trace.
+  - Guard 1's battle-26 floor holds as `main` states it at `WP92`'s start, and guard 3's known time-outs hold.
+  - The clashes; HBZ `--permute 7` H-3 0 of 14,000; `Solver` and `Legacy` byte-identical.
+  - In `WP93`: XD with no family worse; C-0 every row at least 54; every bench scenario at least 25.
+- **Z6 (information, not barred).**
+  - The number of `A41Z` firings per family and per battle.
+  - `corridor` 314 and 96, and `deep-queue` 601 and 368: rows on both arms, as B-318's premise.
+  - `path` per family.
+  - **§44.6's companion count**, registered here as information: the stuck-with-room ticks whose room point the
+    walker can also reach. That is, the walk along the band's outer edge from the walker's bearing to that point keeps
+    every walked sample at least the radius sum from every settled friend, and at least the terrain radius from
+    terrain. It is computed by the census arm's print-only copy of `ring_has_room`. The meter itself is unchanged.
+
+### 45.11 Stop rules (fixed in advance)
+
+- **S-H122 (premise, `WP92`).** `WP92` re-measures HB on `main` as it then stands. It confirms three things:
+  - `corridor` 788 at done 3, with stuck with room 513 (or the cycle, traced at whatever HB then gives);
+  - test 1 red, and test 5 red at least for (0.5, 0.044);
+  - `mkruleZ.py` applying to that `main`.
+
+  A failed premise stops the trial and reports. If `main`'s movement code moved after `6b0fb6cc` (trial W′'s `WP91`,
+  say), §45.1's tick-400 dump of `corridor` 788 is re-run on HB with `mkdbg41.py` first, and the trace is recorded.
+- **S-H123 (probe, `WP92`).**
+  - `D-H19` is pre-registered in `WP92`'s `PREREG.md` exactly as §45.5 words it, and the arm runs once.
+  - A failed bar is traced and recorded, and trial Z stops. There is no new clause, scope, radius or constant, and
+    no second arm. B-359 stays open with the traces, and `WP93` does not run.
+- **S-H124 (build, `WP93`).**
+  - The built rule reproduces HBZ's harness, matrix and showcase rows byte for byte. A difference stops the WP and is
+    traced.
+  - If `main` moved after `WP92`, `WP93` re-measures HB and HBZ on that `main` first and reproduces those.
+  - A built rule that fails any bar, XD included, is reverted, and B-359 stays open.
+- **S-H125 (owner's rules).** Any of these stops the WP, which goes to the orchestrator:
+  - a moved Hold Position unit;
+  - a changed enemy push;
+  - an attacker out of its band beyond HB's count;
+  - an `A41Z` step that fails its own segment test.
+- **S-H126 (order).** §45.12.
+- **S-H89, S-H90, S-H51 and S-H57 carry.** S-H89 reads "a family or battle predicted byte-identical that moves, or a
+  moved scene or battle whose trace shows no `A41Z` firing before its first difference".
+
+### 45.12 Ordering, and what follows trial Z
+
+- **One heavy measurement at a time.** `WP92`'s `RUN.sh` holds the gate lock for about three hours. It does not start
+  while another `RUN.sh` or a `cargo gate` holds it. The orchestrator queues it as it queued `WP88`.
+- **Trial W′ (B-312, `WP90`–`WP91`, branch `b312-plan`).** It edits `locomotion.rs` only, and trial Z edits
+  `horizon.rs` only, so the code does not conflict. Both move the showcase, the matrix and the goldens.
+  - Whichever lands first, the other re-measures its HB on that `main` (S-H122, S-H118).
+  - Either order is sound; the orchestrator picks.
+- **B-318's successor** (§44.4, §44.7) is planned only after trial Z is decided.
+  - If `D-H19` is kept, that amendment re-measures `D-H17` unchanged on the new `main`, with §44.4 option 4's scope
+    and §44.6's companion registered before its run.
+  - If trial Z stops, B-318 and B-310 stay deferred, and a new plan for B-359 is needed first.
+- One building agent per rule, never two merging at once; one `cargo gate` at a time (charter §4, §7).
+
+### 45.13 Work packages
+
+| WP | Scope | Size | Depends on | Done when |
+|---|---|---|---|---|
+| `WP92` | Trial Z probe. **Build phase (an agent):** `PREREG.md` (with `BASE <sha>`, §45.5 verbatim, every bar of §45.10) and `PREREG.sha256`; `mkruleZ.py` (`D-H19` + `A41Z` print under `A41F`) and `mkdbg92.py` (`mkdbg88.py` + the census assertion of Z4 + §45.10's companion count), hashed before any HBZ run; `wt/` = `git archive` of `BASE` with `wt/.base`; S-H122's premise; tests 1 and 5 written and shown red on HB, tests 2–4, 6 and 7 written; arms built into `bin/` (HB, HBZ, HBd, HBZd; release, `CARGO_INCREMENTAL=0`); `~/scratch/hz-wp88/scripts` and `py` ported to `~/scratch/hz-wp92/` with the substitutions hz-wp88 → hz-wp92, HBY → HBZ, `A33F` → `A41F`, `A33Y` → `A41Z`, `mkruleY` → `mkruleZ`, trial Y's bars → §45.10 in `post.sh`, and §45.9's family lists in `post.sh` and `traces.sh`; a smoke on seeds 1–3 for every part; `~/scratch/hz-plan41/run/RUN.sh` copied unchanged (sha256 `5ab60b2b9e6f15a3…`), then hand back. **Run phase (the orchestrator):** `bash ~/scratch/hz-wp92/RUN.sh`. **Reading phase (a fresh agent from `STATE.md`):** `o/bars.txt`, traces of each family's first moved scene and each moved battle's first seed, the verdict amendment (§46) and evidence §10.59 | M | this amendment on `main`; §45.12 | per-arm table recorded; trial Z passed, or S-H122/S-H123 reported |
+| `WP93` | Only if `WP92` passed, and after §45.12's order. Build `D-H19` (§45.5) in `horizon.rs`: a helper beside `edge_passage_shut`, called after `shut_passage_verdict` on the boxed and back-edge outcomes, with rustdoc citing §45.1, §45.4, §45.5 and §45.6. A `// PERFORMANCE RATIONALE:` block is required if the segment query is skipped by a precheck. Tests 1–7 of §45.8. HBZ reproduced byte for byte (S-H124). Every bar with XD, C-0 and the bench. Goldens and pins once, first difference traced. Matrix restatements under Q0190 (a) with traces. `DESIGN.md` B-359 marked fixed, or left open with the traces | L | `WP92` passed; §45.12 | kept or reverted; records; a verifier's package gate green |
+
+**File ownership.**
+
+- `WP92`: scratch, plus the red tests on a branch merged only with `WP93`
+  (`crates/sim_core/tests/horizon_narrow_passage_tests.rs`, and tests 1–4 in `horizon.rs`'s test module). Also
+  evidence §10.59.
+- `WP93`:
+  - `crates/sim_core/src/movement/horizon.rs` (the helper and its call; nothing else);
+  - the tests of §45.8, the pins and goldens, and `crates/sim_core/tests/fixtures/matchup_matrix.ron`
+    (restatements only);
+  - `DESIGN.md` (B-359), this plan's "as built" note and evidence §10.59.
+- **Untouched:** `locomotion.rs`, `frontier.rs`, `frontier/pocket.rs`, `ring.rs`, `concave.rs`, `contact.rs`,
+  `solver/`, `tuning.rs` (no constant is added), `target_acquisition.rs`, `collision.rs`, `sim_types` and the
+  catalog. The derived Nocturne Coven rows need nothing: the rule reads radii only.
+
+### 45.14 The measurement as registered (`RUN.sh`)
+
+`~/scratch/hz-plan41/run/RUN.sh` (sha256 `5ab60b2b9e6f15a3…`) is `WP92`'s run phase, written before any arm exists.
+
+- It takes `~/scratch/gate.lock` for the whole run. It fails at once unless every prerequisite of `WP92`'s build
+  phase is present and hashed:
+  - `PREREG.sha256`;
+  - the `BASE` line, and `wt/.base`;
+  - the twelve binaries.
+- It then runs, in order:
+  - `measure.sh HB` (harness, showcase probe, stall, clash stall, and the `Horizon`, `Solver` and `Legacy` matrices);
+  - `measure.sh HBZ` (the same, plus `--permute 7`);
+  - `measure.sh HBZd census`;
+  - `tests.sh HB` and `tests.sh HBZ Z`;
+  - `traces.sh` and `post.sh`.
+- Log: `~/scratch/hz-wp92/logs/RUN.log`. Done marker: `~/scratch/hz-wp92/RUN.done` (`done`, or `FAIL <why>`).
+- It takes about three hours, as `WP88`'s did.
+
+### 45.15 Records, decisions and out of scope
+
+- **Records.**
+  - `DESIGN.md` B-359 is restated with §45.1's cause (a lane the straight-ray step cannot enter, not a fixed
+    excess), and its status points to this amendment.
+  - B-318 and B-310 stay deferred behind B-359 (§44.7).
+  - Evidence §10.58 is the planning block.
+- **Decided (agent's call, charter §8).**
+  1. `D-H19` replaces the step only where the polar view has no forward bearing (boxed or back edge). It leaves the
+     shadows, pad, margins and lookaheads unchanged, so open-ground worlds cannot move.
+  2. "Single-file" is bounded by the walker's diameter, so passages that admit two discs abreast stay with the polar
+     view. A wider bound would widen the moved worlds without a trace showing the need.
+  3. Body–body passages (two standing bodies, no terrain) are out of scope. No trace shows B-359 there, and
+     `D-H7s`'s waits behind ranks are the owner's (Q0180).
+  4. **Numbers.** No new bug: B-359 is the defect. No schema change (no new state). Rule `D-H19`, stop rules
+     S-H122–S-H126, work packages `WP92`–`WP93`, evidence §10.58 (planning) and §10.59 (`WP92`). No owner question is
+     needed.
+- **Out of scope:**
+  - body–body single-file passages;
+  - truncated shadows in open ground (§45.3);
+  - §44.2's repacked ring and D-S's room past a closed passage (§44.6), which are information only here (Z6);
+  - B-318's successor, B-310, B-312 (trial W′), B-311, B-313, B-319 and B-328;
+  - the eight `corridor` scenes `w=3;r=0.5;cap=2` of §44.3 (traced separately, if ever).
+
+The next `Horizon` amendment is **Amendment 42** (§46, reserved for `WP92`'s verdict), stop rules from **S-H127**,
+work packages from **`WP94`**, rule name **`D-H20`**, evidence §10.59 (`WP92`) then **§10.60**. New bugs take numbers
+from **B-360**.
