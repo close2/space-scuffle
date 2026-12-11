@@ -67,6 +67,7 @@ fn custom_projectile_weapon(
     splash: Option<SplashSpec>,
 ) -> WeaponSpec {
     WeaponSpec {
+        key: sim_types::WeaponKey::default(),
         name: "Test Missile Battery".to_string(),
         visual_kind: WeaponVisualKind::Projectile,
         target_flags: AttributeFlags::all(),

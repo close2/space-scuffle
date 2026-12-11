@@ -1416,6 +1416,21 @@ impl References for UpgradeEffectDef {
                 max_speed_delta: _,
                 acceleration_delta: _,
                 collision_class: _,
+            }
+            // The weapon's slot and mode and the ability's name are keys of the target row,
+            // inherited by its twin (plan `2026-12-10-weapon-and-ability-range-upgrades` D-1).
+            | Self::ModifyWeapon {
+                target_slug,
+                weapon: _,
+                mode: _,
+                range_delta: _,
+                scan_range_delta: _,
+                line_count_delta: _,
+            }
+            | Self::ModifyAbilityRange {
+                target_slug,
+                ability_name: _,
+                cast_range_delta: _,
             } => visitor.archetype("effects.target_slug", target_slug),
         }
     }
@@ -1484,6 +1499,8 @@ impl References for WeaponSpec {
     fn walk<V: ReferenceVisitor>(&mut self, visitor: &mut V) -> VisitResult {
         let Self {
             name,
+            // Where the weapon sits on its archetype; the twin's sits in the same place.
+            key: _,
             visual_kind: _,
             target_flags: _,
             acquire_excludes: _,

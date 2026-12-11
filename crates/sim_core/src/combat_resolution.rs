@@ -76,6 +76,7 @@ use crate::world::presentation::{
     mode_index, weapon_source, weapon_source_with_mode, AttackSnapshotRecord,
     PresentationWorkspace, SnapshotPose,
 };
+use crate::world::range_research::WeaponResearch;
 use crate::world::SimWorld;
 use missile_flight::{FlightProfile, MoverTick};
 use rand::RngCore;
@@ -290,7 +291,7 @@ impl CombatWorkspace {
 /// The world state the weapon phase reads beside the entities it mutates.
 struct StrikeContext<'a> {
     catalog: &'a UnitCatalog,
-    upgrades: &'a PerPlayer<PlayerUpgradeState>,
+    research: WeaponResearch<'a>,
     map: &'a SimMap,
     vision_maps: &'a PerPlayer<PlayerVisionMap>,
 }
@@ -599,7 +600,7 @@ impl SimWorld {
         let rate = entity.attack_rate_multiplier().ok()?;
         let arch = self.catalog.get(entity.unit_type_id).ok()?;
         let weapon =
-            Self::resolved_weapon(&self.player_upgrades, entity, arch, plane, rate)?.to_spec();
+            Self::resolved_weapon(self.weapon_research(), entity, arch, plane, rate)?.to_spec();
         Some((weapon, arch.slug.clone()))
     }
 
@@ -684,7 +685,7 @@ impl SimWorld {
         lost.clear();
         let context = StrikeContext {
             catalog: &self.catalog,
-            upgrades: &self.player_upgrades,
+            research: WeaponResearch::new(&self.player_upgrades, &self.upgrade_catalog),
             map: &self.map,
             vision_maps: &self.vision_maps,
         };
@@ -749,7 +750,7 @@ impl SimWorld {
         let power = &self.power;
         let context = StrikeContext {
             catalog: &self.catalog,
-            upgrades: &self.player_upgrades,
+            research: WeaponResearch::new(&self.player_upgrades, &self.upgrade_catalog),
             map: &self.map,
             vision_maps: &self.vision_maps,
         };
@@ -796,7 +797,7 @@ impl SimWorld {
             let mode_weapon = entity.active_siege_weapon().cloned();
             let mode = entity.active_mode.as_deref();
             let Some(weapon) = Self::resolve_weapon(
-                &self.player_upgrades,
+                WeaponResearch::new(&self.player_upgrades, &self.upgrade_catalog),
                 entity,
                 arch,
                 Entity::stance_weapons_from(mode_weapon.as_ref(), arch, mode),
@@ -935,7 +936,7 @@ impl SimWorld {
             return false;
         };
         let Some(weapon) =
-            Self::resolved_weapon(context.upgrades, entity, arch, snapshot.mover, attack_rate)
+            Self::resolved_weapon(context.research, entity, arch, snapshot.mover, attack_rate)
         else {
             return false;
         };
@@ -1063,7 +1064,7 @@ impl SimWorld {
             return;
         };
         let Some(weapon) =
-            Self::resolved_weapon(context.upgrades, entity, arch, pending.plane, attack_rate)
+            Self::resolved_weapon(context.research, entity, arch, pending.plane, attack_rate)
         else {
             return;
         };
@@ -1128,17 +1129,17 @@ impl SimWorld {
     ///
     /// The one place a weapon's acting range and period are decided: the combat phase and the
     /// render snapshot both call it (plan `2026-11-04-battle-flipbook-animation` D-7). Takes the
-    /// upgrade array rather than `&self` so callers holding `entities` mutably can use it.
+    /// research borrows rather than `&self` so callers holding `entities` mutably can use it.
     /// Returns `None` when the archetype has no weapon against that plane.
     pub(crate) fn resolved_weapon<'a>(
-        upgrades: &PerPlayer<PlayerUpgradeState>,
+        research: WeaponResearch<'_>,
         entity: &'a Entity,
         arch: &'a UnitArchetype,
         target_mover: MoverType,
         attack_rate: AttackRate,
     ) -> Option<ResolvedWeapon<'a>> {
         Self::resolve_weapon(
-            upgrades,
+            research,
             entity,
             arch,
             entity.stance_weapons(arch),
@@ -1152,7 +1153,7 @@ impl SimWorld {
     /// result borrows `arch` and the mode weapon but not `entity`, which the weapon step then
     /// mutates.
     fn resolve_weapon<'a>(
-        upgrades: &PerPlayer<PlayerUpgradeState>,
+        research: WeaponResearch<'_>,
         entity: &Entity,
         arch: &'a UnitArchetype,
         stance: crate::catalog::StanceWeapons<'a>,
@@ -1163,12 +1164,13 @@ impl SimWorld {
             .weapon_in_stance(target_mover, stance)
             .filter(|spec| entity.weapon_usable(spec))?;
         // Statuses change the range after upgrades (plan `2026-11-10-spellcaster-mechanics`
-        // §6.4); neutral modifiers leave it as it is.
-        let max_range = entity.status_modifiers().weapon_range(
-            Self::effective_range_from_upgrades(upgrades, spec, &arch.slug, entity.owner),
-            spec.melee,
-        );
-        let delta = Self::upgrades_of(upgrades, entity.owner)
+        // §6.4); neutral modifiers leave it as it is. The upgrades are the one rule of plan
+        // `2026-12-10-weapon-and-ability-range-upgrades` D-3.
+        let max_range = entity
+            .status_modifiers()
+            .weapon_range(research.range(arch, spec, entity.owner), spec.melee);
+        let delta = research
+            .state(entity.owner)
             .unit_stat_modifiers
             .get(&arch.slug)
             .map_or(0, |modifiers| modifiers.attack_cooldown_delta);
@@ -3565,7 +3567,7 @@ mod tests {
     ) -> bool {
         let context = super::StrikeContext {
             catalog: &world.catalog,
-            upgrades: &world.player_upgrades,
+            research: world.weapon_research(),
             map: &world.map,
             vision_maps: &world.vision_maps,
         };

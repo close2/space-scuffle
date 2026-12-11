@@ -2164,18 +2164,16 @@ impl SimWorld {
         else {
             return Ok(None);
         };
-        let delta = self
-            .player_upgrades
-            .get(actor.owner)
-            .ok_or_else(|| arithmetic(id, MovementMathError::InvalidOwner(actor.owner)))?
-            .unit_stat_modifiers
-            .get(&arch.slug)
-            .map_or(SimScalar::ZERO, |m| m.weapon_range_delta);
-        let max = weapon
-            .max_range
-            .checked_add(delta)
+        if self.player_upgrades.get(actor.owner).is_none() {
+            return Err(arithmetic(id, MovementMathError::InvalidOwner(actor.owner)));
+        }
+        // The one range rule of plan `2026-12-10-weapon-and-ability-range-upgrades` D-3, then
+        // statuses, as acquisition and the weapon step read it.
+        let max = self
+            .weapon_research()
+            .checked_range(arch, weapon, actor.owner)
             .map(|range| actor.status_modifiers().weapon_range(range, weapon.melee))
-            .ok_or_else(|| arithmetic(id, MovementMathError::Unrepresentable))?;
+            .map_err(|source| arithmetic(id, source))?;
         if max < SimScalar::ZERO || weapon.min_range < SimScalar::ZERO {
             return Err(arithmetic(id, MovementMathError::InvalidDistance));
         }
@@ -5531,6 +5529,164 @@ mod tests {
             "the stale name B-303 left engages the walker"
         );
         assert!(anchored(&mut world)?, "and the snapshot anchors it");
+        Ok(())
+    }
+
+    /// The upgrades of `world`'s catalog that change a weapon range of the archetype `slug`
+    /// (an archetype-wide `weapon_range_delta`, or a `ModifyWeapon` range or scan delta).
+    fn range_upgrades_of(world: &crate::SimWorld, slug: &str) -> Vec<String> {
+        use sim_types::UpgradeEffect;
+        world
+            .upgrade_catalog
+            .upgrades()
+            .filter(|upgrade| {
+                upgrade.effects.iter().any(|effect| match effect {
+                    UpgradeEffect::ModifyUnitStat {
+                        target_slug,
+                        weapon_range_delta,
+                        ..
+                    } => target_slug == slug && *weapon_range_delta != SimScalar::ZERO,
+                    UpgradeEffect::ModifyWeapon { target_slug, .. } => target_slug == slug,
+                    _ => false,
+                })
+            })
+            .map(|upgrade| upgrade.slug.clone())
+            .collect()
+    }
+
+    /// Plan `2026-12-10-weapon-and-ability-range-upgrades` P-9 (D-3): for every shipped mobile
+    /// archetype, in each of its stances, against a ground and an air target, in every research
+    /// state of its range upgrades, acquisition (`entity_weapon_range`), the weapon step
+    /// (`resolved_weapon`) and the movement phase's weapon band (`pursuit_band`, less both
+    /// radii) read the same range.
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test: one table over archetypes, stances, research states and planes"
+    )]
+    fn p9_acquisition_the_weapon_step_and_the_band_read_one_range(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use crate::catalog::UnitArchetype;
+        use crate::weapon_timing::AttackRate;
+        use sim_map::{CliffLevel, GameMap, MapCell};
+        use sim_types::{MoverType, PlayerId, ShapeKind};
+        let fresh = || -> Result<crate::SimWorld, Box<dyn std::error::Error>> {
+            let map = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0)))?;
+            Ok(crate::test_support::world(map, 0x0050_0009))
+        };
+        let probe = fresh()?;
+        let mobile = |plane: MoverType| {
+            probe
+                .catalog
+                .archetypes()
+                .find(|arch| {
+                    !matches!(arch.shape, ShapeKind::BuildingDome { .. })
+                        && arch.default_locomotion.mover_type == plane
+                        && arch.default_locomotion.max_speed > SimScalar::ZERO
+                })
+                .map(|arch| arch.unit_type_id)
+                .ok_or("a mobile target of each plane")
+        };
+        let targets = [mobile(MoverType::Ground)?, mobile(MoverType::Air)?];
+        let attackers: Vec<UnitArchetype> = probe
+            .catalog
+            .archetypes()
+            .filter(|arch| !matches!(arch.shape, ShapeKind::BuildingDome { .. }))
+            .cloned()
+            .collect();
+        let mut compared = 0_usize;
+        for arch in &attackers {
+            let upgrades = range_upgrades_of(&probe, &arch.slug);
+            let stances =
+                std::iter::once(None).chain(arch.modes.iter().map(|mode| Some(mode.clone())));
+            for stance in stances {
+                for researched in 0..(1_u32 << upgrades.len()) {
+                    let mut world = fresh()?;
+                    for (bit, slug) in upgrades.iter().enumerate() {
+                        if researched & (1 << bit) != 0 {
+                            world.research_upgrade(PlayerId(0), slug)?;
+                        }
+                    }
+                    let Ok(attacker) =
+                        world.spawn_unit(arch.unit_type_id, PlayerId(0), SimVec2::from_i32(20, 32))
+                    else {
+                        continue;
+                    };
+                    if let Some(mode) = &stance {
+                        let entity = world.entities.get_mut(&attacker).ok_or("spawned")?;
+                        entity.active_mode = Some(mode.mode_name.clone());
+                        entity.siege_weapon =
+                            mode.ground_weapon_override.clone().flatten().map(Box::new);
+                        entity.is_sieged = entity.siege_weapon.is_some();
+                    }
+                    let mut spawned = Vec::new();
+                    for (row, kind) in (0..).zip(targets) {
+                        let at = SimVec2::from_i32(26, 28 + 8 * row);
+                        spawned.push(world.spawn_unit(kind, PlayerId(1), at)?);
+                    }
+                    world.prepare_movement_snapshot_for_tests();
+                    let entry = world.motion_entry(attacker)?;
+                    for target in spawned {
+                        let actor = &world.entities[&attacker];
+                        let enemy = &world.entities[&target];
+                        let enemy_arch = world.catalog.get(enemy.unit_type_id)?;
+                        let plane = enemy.combat_plane(enemy_arch);
+                        let Some(weapon) = arch.weapon_in_stance(plane, actor.stance_weapons(arch))
+                        else {
+                            continue;
+                        };
+                        let acquisition = world.entity_weapon_range(actor, weapon, &arch.slug);
+                        let step = crate::SimWorld::resolved_weapon(
+                            world.weapon_research(),
+                            actor,
+                            arch,
+                            plane,
+                            AttackRate::ONE,
+                        )
+                        .ok_or("the step resolves the weapon acquisition reads")?
+                        .max_range;
+                        let band = world
+                            .pursuit_band(
+                                entry,
+                                actor,
+                                enemy,
+                                target,
+                                sim_types::AttackOrigin::Explicit,
+                            )?
+                            .ok_or("a band against a target the weapon reaches")?;
+                        let target_policy = super::MotionPolicy::resolve(
+                            &world.catalog,
+                            &world.map,
+                            world.stance_research(),
+                            enemy,
+                        )?;
+                        let radii = i128::from(entry.policy.radius.raw())
+                            + i128::from(target_policy.radius.raw());
+                        let context = (
+                            &arch.slug,
+                            stance.as_ref().map(|m| &m.mode_name),
+                            researched,
+                        );
+                        assert_eq!(acquisition, step, "{context:?}");
+                        // The scan column (Amendment 1, A1.2): the scan acquisition reads is the
+                        // one rule's, never below the stance's own.
+                        let (_, scan) = world.acquisition_reach(actor, arch, weapon);
+                        assert_eq!(scan, world.effective_scan_range(actor, arch, weapon));
+                        assert!(scan >= actor.scan_range(arch), "{context:?}");
+                        assert_eq!(
+                            band.max - radii,
+                            i128::from(acquisition.raw()),
+                            "{context:?}"
+                        );
+                        compared += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            compared > attackers.len(),
+            "every armed archetype is compared"
+        );
         Ok(())
     }
 }

@@ -494,6 +494,14 @@ pub enum TurretIdle {
 pub struct WeaponSpec {
     /// Descriptive name of the weapon system.
     pub name: String,
+    /// Where the weapon is authored on its archetype: its slot and the mode whose override it
+    /// is (plan `2026-12-10-weapon-and-ability-range-upgrades` D-2). Set by the unit catalog
+    /// when it registers the archetype, so every copy the combat phase steps still knows which
+    /// weapon it is; an upgrade that names one weapon (`UpgradeEffect::ModifyWeapon`) matches
+    /// it. Catalog data, never authored and not hashed; the default is the archetype's own
+    /// [`crate::presentation::WeaponSlot::Primary`].
+    #[serde(skip)]
+    pub key: crate::presentation::WeaponKey,
     /// Visual style rendered for this weapon attack.
     pub visual_kind: WeaponVisualKind,
     /// Target classification mask (Ground, Air, or Both).
@@ -1467,6 +1475,7 @@ mod tests {
         };
         use super::{SimAngle, WeaponVisualKind};
         WeaponSpec {
+            key: crate::presentation::WeaponKey::default(),
             name: "scratch missile".to_owned(),
             visual_kind: WeaponVisualKind::Projectile,
             target_flags: AttributeFlags::all(),

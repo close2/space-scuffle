@@ -361,7 +361,7 @@ impl SimWorld {
         };
         let rate = entity.attack_rate_multiplier().ok()?;
         let resolve =
-            |mover| Self::resolved_weapon(&self.player_upgrades, entity, arch, mover, rate);
+            |mover| Self::resolved_weapon(self.weapon_research(), entity, arch, mover, rate);
         let weapon = resolve(target_mover).or_else(|| resolve(other_plane))?;
         let damage_point_ticks = weapon.spec.damage_point_ticks;
         let period_ticks = weapon.period_ticks;
@@ -857,7 +857,7 @@ mod tests {
         let rate = |value| AttackRate::new(SimScalar::from_i32(value)).expect("a positive rate");
         let resolve = |rate| {
             SimWorld::resolved_weapon(
-                &world.player_upgrades,
+                world.weapon_research(),
                 entity,
                 &arch,
                 MoverType::Ground,
