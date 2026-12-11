@@ -343,6 +343,7 @@ impl Builder {
             without_cargo: filter.without_cargo,
             not_warping: filter.not_warping,
             without_air_plane: filter.without_air_plane,
+            garrison: filter.garrison,
         })
     }
 
@@ -434,6 +435,14 @@ impl Builder {
                         stack_gap_ticks: inject.stack_gap_ticks,
                     },
                     require: self.require(inject.require.as_ref(), &label)?,
+                }
+            }
+            EffectNodeDef::EnumPassengers(enumerate) => {
+                let require = self.require(enumerate.require.as_ref(), &label)?;
+                let child = self.child(&enumerate.child, root, counter)?;
+                FlatNode {
+                    kind: EffectNode::EnumPassengers { child },
+                    require,
                 }
             }
             EffectNodeDef::Displace(displace) => {

@@ -5,7 +5,13 @@
 //! derive membership in stable entity order. Public transactions validate once,
 //! prepare without mutation, then commit under exclusive world access. This is a
 //! low-level lifecycle API; [`orders`] builds the player's range and capacity rules on it.
+//!
+//! A passenger that boards a carrier whose effective spec has a garrison (plan
+//! `2026-12-09-bunker-garrison` D-3) is set at the carrier's centre and given a
+//! [`GarrisonPost`] cache, from which it fires out; the unload commit clears it. The cache is
+//! derived, never hashed, and [`SimWorld::validate_transport_links`] checks it against the link.
 
+mod garrison;
 mod lifecycle;
 mod orders;
 #[cfg(test)]
@@ -13,8 +19,20 @@ mod tests;
 
 use crate::movement::{DisplacementAdmissionError, MovementInvariant};
 use crate::{Entity, SimWorld, SimulationDiagnostic};
-use sim_types::{EntityId, ShapeKind, SimVec2, Tick};
+use sim_types::{EntityId, GarrisonSpec, ShapeKind, SimScalar, SimVec2, Tick};
 use thiserror::Error;
+
+/// Where a passenger fires from while it is aboard a garrison (plan
+/// `2026-12-09-bunker-garrison` D-3, Amendment 1 A1.1): the carrier's garrison and the
+/// carrier's collision radius, world units, from which the passenger's reach is measured. A
+/// cache on [`Entity`], derived from the carrier link and the catalog, never hashed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GarrisonPost {
+    /// The carrier's garrison, from its effective transport spec.
+    pub spec: GarrisonSpec,
+    /// The carrier's collision radius, world units.
+    pub carrier_radius: SimScalar,
+}
 
 /// Corrupt existing identity or carrier relation; never an ordinary refused request.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -113,6 +131,16 @@ pub(crate) struct TransportWorkspace {
     pub(crate) unloading: Vec<EntityId>,
     // Load All candidates as (squared centre distance, id); rebuilt by each Load All order.
     pub(crate) load_all_candidates: Vec<((u128, u128), EntityId)>,
+    // A redirected command's recipients that are no redirecting carrier (plan
+    // `2026-12-09-bunker-garrison` D-6); rebuilt by each redirect.
+    pub(crate) redirect_others: Vec<EntityId>,
+    // A redirected command's passengers in boarding order; rebuilt by each redirect.
+    pub(crate) redirect_passengers: Vec<EntityId>,
+    // One carrier's passengers in load order; rebuilt per carrier of each redirect.
+    pub(crate) redirect_aboard: Vec<EntityId>,
+    // Carriers whose cargo fires this tick with what it threatens, ascending by carrier (plan
+    // `2026-12-09-bunker-garrison` Amendment 1, A1.2); rebuilt at the start of acquisition.
+    pub(crate) garrison_threats: Vec<(EntityId, garrison::CargoThreat)>,
 }
 
 impl SimWorld {
@@ -120,7 +148,9 @@ impl SimWorld {
     ///
     /// Dead members remain valid until controlled reap. Existing linked members
     /// must be completed, same-owner, nonnested, correctly keyed and catalogued;
-    /// passengers may own neither foundations nor paid/channel work. Complexity
+    /// passengers may own neither foundations nor paid/channel work, and a
+    /// passenger's garrison cache must equal what its carrier gives (plan
+    /// `2026-12-09-bunker-garrison` D-3); an unlinked unit has none. Complexity
     /// is O(N log N), with no inverse scan per passenger and no cached trust bit.
     ///
     /// # Errors
@@ -131,6 +161,12 @@ impl SimWorld {
             .set(self.transport_validation_count.get().saturating_add(1));
         for (&id, passenger) in &self.entities {
             let Some(carrier_id) = passenger.transport_carrier() else {
+                if passenger.garrison.is_some() {
+                    return Err(TransportInvariant::Entity {
+                        entity: id,
+                        reason: "garrison cache without a carrier",
+                    });
+                }
                 continue;
             };
             let invalid = |reason| TransportInvariant::Link {
@@ -162,8 +198,24 @@ impl SimWorld {
             if passenger_busy(passenger) {
                 return Err(invalid("passenger has paid production or channel state"));
             }
+            if passenger.garrison != self.garrison_post(carrier_id) {
+                return Err(invalid("garrison cache differs from the carrier's"));
+            }
         }
         Ok(())
+    }
+
+    /// The post a passenger of `carrier` fires from: its effective spec's garrison with its
+    /// collision radius, or `None` for a carrier without a garrison (plan
+    /// `2026-12-09-bunker-garrison` D-3).
+    pub(crate) fn garrison_post(&self, carrier: EntityId) -> Option<GarrisonPost> {
+        let spec = self.transport_spec(carrier)?.garrison?;
+        let entity = self.entities.get(&carrier)?;
+        let arch = self.catalog.get(entity.unit_type_id).ok()?;
+        Some(GarrisonPost {
+            spec,
+            carrier_radius: arch.collision_radius,
+        })
     }
 
     /// Whether `carrier` has any registered passenger, including dead members
@@ -260,6 +312,8 @@ impl SimWorld {
             entity: passenger,
             reason: "the boarding order is exhausted",
         })?;
+        let post = self.garrison_post(carrier);
+        let carrier_position = source.position;
         let actor = self
             .entities
             .get_mut(&passenger)
@@ -275,9 +329,27 @@ impl SimWorld {
         actor.current_target = None;
         actor.weapon_target = None;
         actor.current_funnel_waypoints.clear();
+        if post.is_some() {
+            // A garrisoned passenger fires from the carrier's centre; the carrier is a
+            // structure, so the position stays right while it is aboard. Its swing and burst
+            // end at boarding, as a passenger's always have (plan `2026-12-09-bunker-garrison`
+            // D-3); its cooldown, heading and statuses are kept.
+            actor.position = carrier_position;
+            actor.garrison = post;
+            if matches!(
+                actor.weapon_phase,
+                crate::entity::WeaponPhase::Windup { .. }
+            ) {
+                actor.weapon_phase = crate::entity::WeaponPhase::Ready;
+            }
+            actor.pending_strikes = None;
+        }
         self.next_boarding_seq = next;
         // A carried unit's turret tracks nothing (plan `2026-11-26-turret-tracking-weapon` D-2).
         self.tracked_targets.release(passenger);
+        if post.is_some() {
+            self.refresh_status_modifiers(passenger);
+        }
         Ok(TransportReceipt {
             passenger,
             carrier,
@@ -357,12 +429,21 @@ impl SimWorld {
         actor.velocity = SimVec2::ZERO;
         actor.order_queue.clear();
         actor.current_funnel_waypoints.clear();
-        // A swing frozen in the hold was bound to orders the unit no longer has.
+        // A swing frozen in the hold, or a garrisoned passenger's swing, was bound to orders the
+        // unit no longer has: it ends with no cooldown charged, and so does a garrisoned
+        // passenger's burst (plan `2026-12-09-bunker-garrison` D-9). The cooldown is kept.
         if matches!(
             actor.weapon_phase,
             crate::entity::WeaponPhase::Windup { .. }
         ) {
             actor.weapon_phase = crate::entity::WeaponPhase::Ready;
+        }
+        let garrisoned = actor.garrison.take().is_some();
+        if garrisoned {
+            actor.pending_strikes = None;
+            actor.current_target = None;
+            actor.weapon_target = None;
+            self.refresh_status_modifiers(passenger);
         }
         Ok(TransportReceipt {
             passenger,

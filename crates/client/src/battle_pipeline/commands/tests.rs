@@ -1113,13 +1113,22 @@ fn has_mode_ability(archetype: &UnitArchetype) -> bool {
         .any(|ability| mode_of_ability(archetype, ability).is_some())
 }
 
-/// A mobile unit of `ME` that is armed by default and can switch a mode, and that mode's name.
+/// A mobile unit of `ME` that is armed by default and can switch a mode with no research (the
+/// Burrow research gates the Swarm burrows, plan `2026-12-08-zerg-burrow` D-6), and that mode's
+/// name.
 fn moder(
     world: &mut SimWorld,
     slot: i32,
 ) -> Result<(EntityId, String), Box<dyn std::error::Error>> {
+    let research = world.upgrade_catalog.clone();
     let unit = unit_where(world, slot, |a| {
-        has_mode_ability(a) && is_armed(a) && a.default_locomotion.max_speed > SimScalar::ZERO
+        has_mode_ability(a)
+            && is_armed(a)
+            && a.default_locomotion.max_speed > SimScalar::ZERO
+            && a.abilities.iter().all(|ability| {
+                mode_of_ability(a, ability).is_none()
+                    || !research.unlocks_ability(&a.slug, &ability.name)
+            })
     })?;
     let archetype = world.catalog.get(world.entities[&unit].unit_type_id)?;
     let mode = archetype
@@ -1770,6 +1779,7 @@ fn card_fixed(world: &SimWorld, selection: &[EntityId]) -> (bool, bool) {
             unit_type: world.entities[id].unit_type_id,
             foundation: !world.entities[id].is_completed,
             build_progress: 0.0,
+            stance_cannot_move: crate::battle_hud::model::stance_anchored(world, *id),
         })
         .collect();
     let mut card = CommandCard::default();
@@ -2018,6 +2028,7 @@ fn card_a_slot(world: &SimWorld, selection: &[EntityId]) -> Option<ASlot> {
             unit_type: world.entities[id].unit_type_id,
             foundation: !world.entities[id].is_completed,
             build_progress: 0.0,
+            stance_cannot_move: crate::battle_hud::model::stance_anchored(world, *id),
         })
         .collect();
     let mut card = CommandCard::default();
@@ -2460,5 +2471,213 @@ fn a_zone_switch_sends_its_point_to_every_holder() -> TestResult {
             ..
         } if at == point
     ));
+    Ok(())
+}
+
+// --- Burrowed stances (plan `2026-12-08-zerg-burrow` §10 C-1, C-5; Amendment 2's WP4 note) ---
+
+/// Whether `archetype`'s mode `mode` is a burrowed stance that may move, at an authored speed of
+/// zero, so only research lets it (rule M, D-5: 5.0.14's burrowed Roach before Tunneling Claws).
+fn moves_by_research(archetype: &UnitArchetype, mode: &str) -> bool {
+    archetype.get_mode(mode).is_some_and(|mode| {
+        mode.burrowed
+            && !mode.is_immobile
+            && mode
+                .locomotion
+                .is_some_and(|locomotion| locomotion.max_speed == SimScalar::ZERO)
+    })
+}
+
+/// A unit of `ME` whose burrowed stance moves only by research, and its burrow switch's index.
+fn research_mover(
+    world: &mut SimWorld,
+    slot: i32,
+) -> Result<(EntityId, u8), Box<dyn std::error::Error>> {
+    let unit = unit_where(world, slot, |a| {
+        a.abilities
+            .iter()
+            .filter_map(|ability| mode_of_ability(a, ability))
+            .any(|mode| moves_by_research(a, mode))
+    })?;
+    let archetype = world.catalog.get(world.entities[&unit].unit_type_id)?;
+    let mode = archetype
+        .abilities
+        .iter()
+        .filter_map(|ability| mode_of_ability(archetype, ability))
+        .find(|mode| moves_by_research(archetype, mode))
+        .ok_or("a burrowed stance that moves by research")?;
+    let index = mode_ability_index(archetype, mode).ok_or("its switch")?;
+    Ok((unit, index))
+}
+
+/// Researches for `ME` every upgrade with an effect `wanted` accepts for `unit`'s archetype slug.
+fn research_where(
+    world: &mut SimWorld,
+    unit: EntityId,
+    wanted: impl Fn(&sim_types::UpgradeEffect, &str) -> bool,
+) -> TestResult {
+    let slug = world
+        .catalog
+        .get(world.entities[&unit].unit_type_id)?
+        .slug
+        .clone();
+    let upgrades: Vec<String> = world
+        .upgrade_catalog
+        .upgrades()
+        .filter(|upgrade| upgrade.effects.iter().any(|effect| wanted(effect, &slug)))
+        .map(|upgrade| upgrade.slug.clone())
+        .collect();
+    if upgrades.is_empty() {
+        return Err("no such research".into());
+    }
+    for upgrade in upgrades {
+        world.research_upgrade(ME, &upgrade)?;
+    }
+    Ok(())
+}
+
+fn unlocks_for(effect: &sim_types::UpgradeEffect, slug: &str) -> bool {
+    matches!(effect, sim_types::UpgradeEffect::UnlockAbility { target_slug, .. } if target_slug == slug)
+}
+
+fn moves_for(effect: &sim_types::UpgradeEffect, slug: &str) -> bool {
+    matches!(effect, sim_types::UpgradeEffect::ModifyModeMotion { target_slug, .. } if target_slug == slug)
+}
+
+/// C-5 and rule M (D-5): a settled burrowed stance at a researched speed of zero takes Hold
+/// Position and no Move, Scan Move, follow or Stop; the card shows Hold and no Stop; a move
+/// sent to it alone is refused with the selection's refusal. Once its motion is researched it
+/// takes all of them, the card shows Stop, and the simulation walks it underground.
+#[test]
+fn a_burrowed_stance_rule_m_anchors_takes_its_orders_only_once_researched() -> TestResult {
+    let (mut world, mut queue) = role_fixture()?;
+    let (mover, switch) = research_mover(&mut world, 0)?;
+    research_where(&mut world, mover, unlocks_for)?;
+    assert!(world.switch_mode(mover, switch, ModeDirection::Enter, None));
+    settle(&mut world)?;
+    let arch = world.catalog.get(world.entities[&mover].unit_type_id)?;
+    assert!(world.entities[&mover].active_mode.is_some(), "burrowed");
+    assert!(world.stance_cannot_move(&world.entities[&mover], arch));
+    let target = SimVec2::from_i32(30, 30);
+    let walks = [
+        UnitOrder::Move { target },
+        UnitOrder::AttackMove { target },
+        UnitOrder::Stop,
+    ];
+    for order in &walks {
+        assert!(!any_recipient(&world, ME, &[mover], order), "{order:?}");
+    }
+    assert!(any_recipient(
+        &world,
+        ME,
+        &[mover],
+        &UnitOrder::HoldPosition
+    ));
+    assert_eq!(card_fixed(&world, &[mover]), (false, true), "Hold, no Stop");
+    assert_eq!(
+        queue.submit_selection(&world, ME, &[mover], UnitOrder::Move { target }, false),
+        Err(SubmissionError::EmptySelection)
+    );
+
+    research_where(&mut world, mover, moves_for)?;
+    let arch = world.catalog.get(world.entities[&mover].unit_type_id)?;
+    assert!(!world.stance_cannot_move(&world.entities[&mover], arch));
+    for order in &walks {
+        assert!(any_recipient(&world, ME, &[mover], order), "{order:?}");
+    }
+    assert_eq!(card_fixed(&world, &[mover]), (true, true), "Stop and Hold");
+    let start = world.entities[&mover].position;
+    queue.submit_selection(&world, ME, &[mover], UnitOrder::Move { target }, false)?;
+    run_tick(&mut world, &mut queue)?;
+    for _ in 0..25 {
+        let mut input = bundle();
+        input.tick = Tick(world.current_tick);
+        world.step(&input);
+    }
+    let unit = &world.entities[&mover];
+    assert!(unit.active_mode.is_some(), "still burrowed");
+    assert_ne!(unit.position, start, "it walks underground");
+    Ok(())
+}
+
+/// C-1: a burrowed stance moved by research is still left by its Unburrow while rule M anchors
+/// it, and the unburrowing unit counts as mobile, as a unit leaving an anchoring mode does.
+#[test]
+fn an_anchored_burrowed_unit_unburrows_and_may_be_told_to_move_meanwhile() -> TestResult {
+    let (mut world, mut queue) = role_fixture()?;
+    let (mover, switch) = research_mover(&mut world, 0)?;
+    research_where(&mut world, mover, unlocks_for)?;
+    assert!(world.switch_mode(mover, switch, ModeDirection::Enter, None));
+    settle(&mut world)?;
+    let archetype = world.catalog.get(world.entities[&mover].unit_type_id)?;
+    let mode = archetype
+        .abilities
+        .get(usize::from(switch))
+        .and_then(|ability| mode_of_ability(archetype, ability))
+        .ok_or("the burrow")?
+        .to_owned();
+    queue.submit_mode_switch(
+        &world,
+        ME,
+        &[mover],
+        &mode,
+        (ModeDirection::Leave, None),
+        false,
+    )?;
+    run_tick(&mut world, &mut queue)?;
+    assert!(
+        world.entities[&mover].channeling_remaining_ticks > 0,
+        "unburrowing"
+    );
+    let target = SimVec2::from_i32(30, 30);
+    assert!(any_recipient(
+        &world,
+        ME,
+        &[mover],
+        &UnitOrder::Move { target }
+    ));
+    Ok(())
+}
+
+/// C-1: a Burrow sent to a locked burrower and a unit whose burrow needs no research (the
+/// Lurker analogue) reaches the free unit only.
+#[test]
+fn a_burrow_sent_to_a_mixed_selection_reaches_only_the_unit_that_admits_it() -> TestResult {
+    let (mut world, mut queue) = role_fixture()?;
+    let (locked, switch) = research_mover(&mut world, 0)?;
+    let research = world.upgrade_catalog.clone();
+    let free = unit_where(&mut world, 1, |a| {
+        a.abilities.iter().any(|ability| {
+            mode_of_ability(a, ability)
+                .and_then(|mode| a.get_mode(mode))
+                .is_some_and(|mode| mode.burrowed)
+                && !research.unlocks_ability(&a.slug, &ability.name)
+        })
+    })?;
+    let archetype = world.catalog.get(world.entities[&locked].unit_type_id)?;
+    let mode = archetype
+        .abilities
+        .get(usize::from(switch))
+        .and_then(|ability| mode_of_ability(archetype, ability))
+        .ok_or("the burrow")?
+        .to_owned();
+    let free_arch = world.catalog.get(world.entities[&free].unit_type_id)?;
+    assert!(
+        mode_ability_index(free_arch, &mode).is_some(),
+        "one shared mode name"
+    );
+    queue.submit_mode_switch(
+        &world,
+        ME,
+        &[locked, free],
+        &mode,
+        (ModeDirection::Enter, None),
+        false,
+    )?;
+    let sent: Vec<_> = pending_casts(&queue)
+        .into_iter()
+        .flat_map(|(_, entities, _)| entities)
+        .collect();
+    assert_eq!(sent, [free]);
     Ok(())
 }

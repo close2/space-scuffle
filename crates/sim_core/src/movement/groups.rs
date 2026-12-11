@@ -303,7 +303,9 @@ impl SimWorld {
             .iter()
             .filter_map(|id| {
                 let entity = self.entities.get(id)?;
-                let policy = MotionPolicy::resolve(&self.catalog, &self.map, entity).ok()?;
+                let policy =
+                    MotionPolicy::resolve(&self.catalog, &self.map, self.stance_research(), entity)
+                        .ok()?;
                 (policy.layer == MovementLayer::Ground
                     && entity.order_queue.back().is_some_and(|o| o == order))
                 .then(|| (*id, entity.route_orders_issued.wrapping_sub(1)))
@@ -373,7 +375,9 @@ impl SimWorld {
             let Some(entity) = self.entities.get(&id) else {
                 continue;
             };
-            let Ok(policy) = MotionPolicy::resolve(&self.catalog, &self.map, entity) else {
+            let Ok(policy) =
+                MotionPolicy::resolve(&self.catalog, &self.map, self.stance_research(), entity)
+            else {
                 continue;
             };
             if policy.layer == MovementLayer::Ground && membership_is_active(entity, ordinal) {

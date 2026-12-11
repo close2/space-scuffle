@@ -25,6 +25,9 @@
 //!   other command like a housed unit (`GameCommandError::MorphingRecipient` when none is left).
 //! - A unit warping in takes no command (plan `2026-12-02-morphs-larva-warpin-power` D-13): it is
 //!   dropped like a housed unit (`GameCommandError::WarpingRecipient` when none is left).
+//! - An Attack, Stop or Stim command naming a garrison carrier whose spec redirects it reaches
+//!   the carrier's passengers instead (plan `2026-12-09-bunker-garrison` D-6;
+//!   `garrison_orders.rs`); its other recipients are dispatched as here.
 //! - A unit whose archetype takes only morph orders (`ArchetypeCapabilities::morph_orders_only`,
 //!   B-298: the larva) takes only `Morph` and `CancelMorph`: it is dropped from any other
 //!   command like a housed unit (`GameCommandError::MorphOrdersOnlyRecipient` when none is
@@ -83,6 +86,18 @@ impl SimWorld {
             });
             return;
         }
+        if self.redirects_to_cargo(cmd) {
+            self.dispatch_with_cargo(command_index, cmd);
+            return;
+        }
+        self.dispatch_admitted(command_index, cmd);
+    }
+
+    /// Dispatches a command that passed the match-state and target checks and names no
+    /// redirecting garrison carrier (or only its other recipients, `garrison_orders.rs`):
+    /// forgets the tracked enemies it replaces, drops the recipients no order reaches, and
+    /// routes it.
+    pub(super) fn dispatch_admitted(&mut self, command_index: usize, cmd: &PlayerCommand) {
         self.release_tracking_for(cmd);
         if cmd
             .entities
@@ -724,7 +739,11 @@ impl SimWorld {
         };
         let arch = self.catalog.get(ent.unit_type_id).ok();
         match *order {
-            UnitOrder::Stop => arch.is_some_and(|arch| ent.settled_stance_orders(arch).stop),
+            // 5.0.14 gates a burrowed Roach's Stop on Tunneling Claws: a stance rule M anchors
+            // takes none (plan `2026-12-08-zerg-burrow` D-5).
+            UnitOrder::Stop => arch.is_some_and(|arch| {
+                ent.settled_stance_orders(arch).stop && !self.stance_cannot_move(ent, arch)
+            }),
             UnitOrder::HoldPosition => {
                 arch.is_some_and(|arch| ent.settled_stance_orders(arch).hold_position)
             }

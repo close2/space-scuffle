@@ -20,6 +20,7 @@ use crate::catalog::{UnitArchetype, WeaponSpec};
 use crate::error::{SimCoreError, SimResult};
 use crate::movement::MovementMathError;
 use crate::weapon_timing::{resolve_attack_period, AttackRate};
+use crate::world::stance_motion::stance_motion_with_state;
 use crate::SimWorld;
 use sim_types::{PerPlayer, PlayerId, PlayerUpgradeState, SimScalar, StanceLocomotion};
 
@@ -88,11 +89,20 @@ impl SimWorld {
             }
             let archetype = self.catalog.get(entity.unit_type_id)?;
             // The creep factor at its largest (plan `2026-12-02-creep` D-7): the unit may step
-            // onto creep after the upgrade lands.
-            Self::effective_speed_with_state(
-                (archetype, entity.locomotion(archetype)),
+            // onto creep after the upgrade lands. The stance's motion with research (plan
+            // `2026-12-08-zerg-burrow` D-4).
+            let stance = entity
+                .active_mode
+                .as_deref()
+                .and_then(|mode| archetype.get_mode(mode));
+            stance_motion_with_state(
+                &self.catalog,
+                &self.upgrade_catalog,
                 &staged_player,
+                archetype,
+                stance,
             )?
+            .max_speed
             .checked_mul(entity.speed_multiplier()?)
             .and_then(|speed| speed.checked_mul(archetype.creep_speed_multiplier))
             .ok_or(MovementMathError::Unrepresentable)?;
@@ -117,11 +127,14 @@ impl SimWorld {
             }
         }
 
-        self.player_upgrades[player_slot] = staged_player;
+        let before = std::mem::replace(&mut self.player_upgrades[player_slot], staged_player);
         for (entity, hp, max_hp) in staged_vitals {
             entity.hp = hp;
             entity.max_hp = max_hp;
         }
+        // A settled stance whose motion the research changes moves, and collides, by it from the
+        // next tick (plan `2026-12-08-zerg-burrow` D-5).
+        self.settle_researched_stances(player_id, upgrade_slug, &before);
         Ok(())
     }
 

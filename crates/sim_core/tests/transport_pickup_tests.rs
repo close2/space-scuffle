@@ -534,7 +534,10 @@ fn a_ground_carrier_walks_to_its_passenger() -> TestResult {
         smart_load: true,
         load_all_radius: None,
         passenger_types: std::sync::Arc::from([]),
+        passenger_factions: std::sync::Arc::from([]),
+        passenger_attributes: sim_types::AttributeFlags::empty(),
         targeted_unload: true,
+        garrison: None,
     });
     let carrier = f.world.spawn_unit(walker, ME, at(30, 30))?;
     let soldier = f.world.spawn_unit(f.soldier, ME, at(12, 30))?;

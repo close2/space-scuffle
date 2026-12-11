@@ -827,6 +827,10 @@ pub(crate) fn takes(
                 .catalog
                 .get(entity.unit_type_id)
                 .is_ok_and(|archetype| can_execute(world, entity, archetype, order, subject))
+                // A garrison carrier takes an Attack, Stop or Stim that it passes to a passenger
+                // able to carry it out, the simulation's own rule (plan
+                // `2026-12-09-bunker-garrison` D-6, D-12).
+                || world.cargo_takes_order(player, member, order)
         })
 }
 
@@ -849,6 +853,9 @@ pub fn any_attacker(world: &SimWorld, player: PlayerId, selection: &[EntityId]) 
                     .is_ok_and(|archetype| {
                         entity.settled_attack_command(archetype) == AttackCommand::Attack
                     })
+                    // A garrison carrier whose cargo can attack (plan
+                    // `2026-12-09-bunker-garrison` D-12).
+                    || world.cargo_is_armed(player, entity.id)
             })
     })
 }
@@ -891,6 +898,53 @@ pub fn can_overclock(world: &SimWorld, entity: &Entity, archetype: &UnitArchetyp
     }) && world.is_ability_unlocked(archetype, entity.owner, OVERCLOCK_ABILITY_SLUG)
 }
 
+/// Whether `entity`, of `archetype`, may board `carrier` (the mobility test aside): a ground
+/// unit other than the carrier whose spec, if it has one, admits the unit's type, faction and
+/// attributes (`TransportSpec::admits`, plan `2026-12-09-bunker-garrison` D-10, D-12).
+fn may_board(
+    world: &SimWorld,
+    entity: &Entity,
+    archetype: &UnitArchetype,
+    carrier: EntityId,
+) -> bool {
+    entity.id != carrier
+        && MovementLayer::from_mover(entity.locomotion(archetype).mover_type)
+            == MovementLayer::Ground
+        && world
+            .entities
+            .get(&carrier)
+            .and_then(|carrier| world.catalog.get(carrier.unit_type_id).ok())
+            .and_then(|carrier| carrier.capabilities.transport.as_ref())
+            .is_none_or(|spec| {
+                spec.admits(
+                    archetype.unit_type_id,
+                    archetype.faction,
+                    archetype.attributes,
+                )
+            })
+}
+
+/// Whether `entity`, of `archetype`, walks in the stance it is in or is switching to (its
+/// settled stance, `Entity::settled_mode`).
+///
+/// A unit leaving an anchoring mode counts as mobile: the simulation keeps a move given during
+/// the channel and walks when it ends (plan `2026-11-09-client-mode-commands` D-7). A settled
+/// stance that rule M anchors (plan `2026-12-08-zerg-burrow` D-5,
+/// [`SimWorld::stance_cannot_move`]: it may move, yet its owner's research leaves it a speed of
+/// zero) does not walk, and one with a locomotion of its own that rule M leaves free does: its
+/// researched speed is positive, whatever its authored speed (the burrowed Roach analogue under
+/// Tunneling Claws). Any other stance walks when the archetype's default locomotion has a
+/// positive speed.
+fn mobile_when_settled(world: &SimWorld, entity: &Entity, archetype: &UnitArchetype) -> bool {
+    if entity.immobile_after_channel(archetype) || world.stance_cannot_move(entity, archetype) {
+        return false;
+    }
+    entity
+        .settled_mode(archetype)
+        .is_some_and(|mode| mode.locomotion.is_some())
+        || archetype.default_locomotion.max_speed > SimScalar::ZERO
+}
+
 /// Whether `entity` has what `order` asks for. `subject` comes from [`order_subject`].
 fn capable(
     world: &SimWorld,
@@ -899,10 +953,7 @@ fn capable(
     order: &UnitOrder,
     subject: Option<&UnitArchetype>,
 ) -> bool {
-    // A unit leaving an anchoring mode counts as mobile: the simulation keeps a move given
-    // during the channel and walks when it ends (plan `2026-11-09-client-mode-commands` D-7).
-    let mobile = !entity.immobile_after_channel(archetype)
-        && entity.locomotion(archetype).max_speed > SimScalar::ZERO;
+    let mobile = mobile_when_settled(world, entity, archetype);
     // The A command of the stance the unit is in or is switching to, as Stop, Hold and the mode
     // entries ask (plans `2026-11-23-stance-checked-orders` D-4 and `2026-11-24-attack-orders`
     // D-4).
@@ -912,8 +963,13 @@ fn capable(
         // `2026-11-23-anchored-commands` D-3): a unit has Stop when its StarCraft II unit type
         // carries `stop`, and Hold Position when it carries `move`, whose `HoldPos` command it is
         // (`core` AbilData:552-554, :1362, :1371). The sieged tank has Stop only (`liberty`
-        // UnitData:5172-5174); the card reads the same rule.
-        UnitOrder::Stop => entity.settled_stance_orders(archetype).stop,
+        // UnitData:5172-5174); the card reads the same rule. A stance rule M anchors takes no
+        // Stop (5.0.14 gates the burrowed Roach's on Tunneling Claws; plan
+        // `2026-12-08-zerg-burrow` D-5, the simulation's `takes_order`).
+        UnitOrder::Stop => {
+            entity.settled_stance_orders(archetype).stop
+                && !world.stance_cannot_move(entity, archetype)
+        }
         UnitOrder::HoldPosition => entity.settled_stance_orders(archetype).hold_position,
         // Walking orders address movable actors only.
         UnitOrder::Move { .. } | UnitOrder::Idle => mobile,
@@ -946,12 +1002,10 @@ fn capable(
         }
         UnitOrder::CancelConstruction => entity.construction.is_some(),
         UnitOrder::CancelProduction { .. } => !entity.production_queue.is_empty(),
-        UnitOrder::Load { carrier } => {
-            mobile
-                && entity.id != *carrier
-                && MovementLayer::from_mover(entity.locomotion(archetype).mover_type)
-                    == MovementLayer::Ground
-        }
+        // A boarding needs a carrier whose spec admits the unit's type, faction and attributes
+        // (`TransportSpec::admits`, plan `2026-12-09-bunker-garrison` D-10, D-12), so a unit the
+        // carrier refuses takes the right click's next row instead.
+        UnitOrder::Load { carrier } => mobile && may_board(world, entity, archetype, *carrier),
         // Both unload orders go to every selected carrier (plan
         // `2026-12-07-transport-unload-cadence` D-8); whether it holds passengers is the
         // simulation's typed answer.
@@ -966,13 +1020,13 @@ fn capable(
             .as_ref()
             .is_some_and(|spec| spec.load_all_radius.is_some()),
         // A transport's pickup of a unit (5.0.14 `CAbilTransport` `AllowSmartCmd 1`; plan
-        // `2026-12-03-movement-work-on-solver` WP-T1): a mobile carrier other than the unit;
-        // whether the unit boards and fits is the simulation's typed answer.
-        // A carrier without a smart load (`AllowSmartCmd 0`) takes no pickup (Amendment 1,
-        // D-A5).
+        // `2026-12-03-movement-work-on-solver` WP-T1): a carrier other than the unit; whether
+        // the unit boards and fits is the simulation's typed answer. A structure carrier takes
+        // it too, and the unit walks in (plan `2026-12-09-bunker-garrison` D-7, B-335; the
+        // Bunker card's Load). A carrier without a smart load (`AllowSmartCmd 0`) takes no
+        // pickup (Amendment 1, D-A5).
         UnitOrder::LoadUnit { passenger } => {
-            mobile
-                && entity.id != *passenger
+            entity.id != *passenger
                 && archetype
                     .capabilities
                     .transport

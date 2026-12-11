@@ -48,6 +48,7 @@ mod effects;
 mod factions;
 mod hangar_validation;
 mod larva;
+mod mode_motion;
 mod modes;
 mod morphs;
 mod movement_rules;
@@ -82,7 +83,7 @@ pub use spells::{
     MAX_TREE_NODES,
 };
 pub use targeting::{AcquireLevel, AcquireTieBreak, PrimaryWeapon};
-pub use transport_validation::TransportRefusal;
+pub use transport_validation::{TransportRefusal, MAX_CARGO_SIZE};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
@@ -242,6 +243,12 @@ pub struct UnitArchetype {
     pub supply_cost: Supply,
     /// Supply capacity provided, exact in half units.
     pub supply_provided: Supply,
+    /// Transport slots this unit fills aboard a carrier (`StarCraft` II 5.0.14 `CargoSize`; plan
+    /// `2026-12-09-bunker-garrison` D-2, B-64), at most [`MAX_CARGO_SIZE`]. 0 means it is no
+    /// cargo: every carrier refuses it with [`crate::economy::GameCommandError::NotCargo`]. Always 0 on a
+    /// structure. Read only while the unit walks, so one value serves every stance: a form that
+    /// flies, burrows or sieges cannot board whatever it authors.
+    pub cargo_size: u32,
     /// Construction / training duration in ticks (at 25 Hz).
     pub build_time_ticks: u32,
     /// Primary ground-engagement weapon configuration.
@@ -772,6 +779,19 @@ impl UnitCatalog {
     #[must_use]
     pub fn collision_classes(&self) -> &[String] {
         &self.collision_classes
+    }
+
+    /// The class of the authored collision class `name` (plan `2026-11-25-collision-classes`
+    /// D-1), `None` when no unit of this catalog authors it. A binary search of the sorted names.
+    #[must_use]
+    pub fn collision_class_named(&self, name: &str) -> Option<CollisionClass> {
+        let position = self
+            .collision_classes
+            .binary_search_by(|held| held.as_str().cmp(name))
+            .ok()?;
+        CollisionClass::BUILT_IN
+            .checked_add(u8::try_from(position).ok()?)
+            .map(CollisionClass)
     }
 
     /// The number of collision classes a body of this catalog can have: the three built-in
@@ -1334,6 +1354,7 @@ impl UnitCatalog {
             }
         }
         self.validate_mode_timings(upgrades)?;
+        self.validate_mode_motions(upgrades)?;
         self.validate_upgraded_sight(upgrades)
     }
 
@@ -1860,23 +1881,80 @@ pub(crate) struct TransportSpecDef {
     load_all_radius: Option<f32>,
     /// Slugs of the only archetypes that may board; empty means any.
     passenger_types: Vec<String>,
+    /// Slugs of the only factions whose units may board; empty means any (plan
+    /// `2026-12-09-bunker-garrison` D-1).
+    passenger_factions: Vec<String>,
+    /// Attributes every passenger must have, by name; empty means none (D-1).
+    passenger_attributes: Vec<Attribute>,
     /// Whether the card's unload is the targeted Unload All At.
     targeted_unload: bool,
+    /// What passengers do aboard; `None` for a carrier that only carries (D-1).
+    garrison: Option<GarrisonSpecDef>,
+}
+
+/// Authored form of a garrison (plan `2026-12-09-bunker-garrison` D-1); see
+/// [`sim_types::GarrisonSpec`]. The range bonus is in world units.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the authored form of `GarrisonSpec`'s independent flags"
+)]
+pub(crate) struct GarrisonSpecDef {
+    /// Added to every weapon's range of a passenger aboard (`Modification WeaponRange`).
+    weapon_range_bonus: f32,
+    /// Whether a passenger's melee weapons fire from inside (`WeaponDisableArray`).
+    melee_weapons_fire: bool,
+    /// Whether an attack order on the carrier passes to its passengers (`AttackRedirect`).
+    redirect_attack: bool,
+    /// Whether a stop order on the carrier passes to its passengers (`StopRedirect`).
+    redirect_stop: bool,
+    /// Whether a stim order on the carrier passes to its passengers (`StimpackRedirect`).
+    redirect_stim: bool,
+}
+
+impl GarrisonSpecDef {
+    /// The garrison with its range bonus converted to fixed point, as the loader converts other
+    /// authored distances.
+    fn to_spec(self) -> sim_types::GarrisonSpec {
+        sim_types::GarrisonSpec {
+            weapon_range_bonus: SimScalar::from_f32_lossy(self.weapon_range_bonus),
+            melee_weapons_fire: self.melee_weapons_fire,
+            redirect_attack: self.redirect_attack,
+            redirect_stop: self.redirect_stop,
+            redirect_stim: self.redirect_stim,
+        }
+    }
 }
 
 impl TransportSpecDef {
     /// The spec with its distances converted to fixed point, as the loader converts other
-    /// authored distances, and its passenger slugs resolved against `unit_ids` (plan
-    /// `2026-12-07-transport-unload-cadence` Amendment 1, D-A4).
+    /// authored distances, its passenger slugs resolved against `unit_ids` (plan
+    /// `2026-12-07-transport-unload-cadence` Amendment 1, D-A4) and its faction slugs against
+    /// `factions` (plan `2026-12-09-bunker-garrison` D-1).
     ///
     /// # Errors
     /// [`CatalogError::InvalidTransport`] with [`TransportRefusal::UnknownPassengerType`] when a
-    /// passenger slug names no archetype of `unit_ids`.
+    /// passenger slug names no archetype of `unit_ids`, and with
+    /// [`TransportRefusal::UnknownPassengerFaction`] when a faction slug names no faction.
     fn into_spec(
         self,
         definition: &str,
         unit_ids: &BTreeMap<String, UnitTypeId>,
+        factions: &FactionCatalog,
     ) -> SimResult<TransportSpec> {
+        let passenger_factions = self
+            .passenger_factions
+            .iter()
+            .map(|slug| {
+                factions.resolve_faction(definition, slug).map_err(|_| {
+                    SimCoreError::from(CatalogError::InvalidTransport {
+                        definition: definition.to_owned(),
+                        refusal: TransportRefusal::UnknownPassengerFaction,
+                    })
+                })
+            })
+            .collect::<SimResult<Arc<[_]>>>()?;
         let passenger_types = self
             .passenger_types
             .iter()
@@ -1900,7 +1978,10 @@ impl TransportSpecDef {
             smart_load: self.smart_load,
             load_all_radius: self.load_all_radius.map(SimScalar::from_f32_lossy),
             passenger_types,
+            passenger_factions,
+            passenger_attributes: spells::attribute_flags(&self.passenger_attributes),
             targeted_unload: self.targeted_unload,
+            garrison: self.garrison.map(GarrisonSpecDef::to_spec),
         })
     }
 }
@@ -2923,6 +3004,8 @@ struct UnitArchetypeDef {
     /// field (plan `2026-12-05-half-unit-supply` D-2).
     supply_cost: AuthoredSupply,
     supply_provided: AuthoredSupply,
+    /// `CargoSize`; required, so a catalog written before the field fails to load.
+    cargo_size: u32,
     build_time_ticks: u32,
     #[serde(default)]
     ground_weapon: Option<WeaponSpecDef>,
@@ -3238,7 +3321,7 @@ impl UnitArchetypeDef {
             can_construct: authored.can_construct,
             transport: authored
                 .transport
-                .map(|spec| spec.into_spec(&self.slug, unit_ids))
+                .map(|spec| spec.into_spec(&self.slug, unit_ids, factions))
                 .transpose()?,
             abilities: abilities.clone(),
             modes: modes.clone(),
@@ -3371,6 +3454,7 @@ impl UnitArchetypeDef {
             gas_cost: self.gas_cost,
             supply_cost,
             supply_provided,
+            cargo_size: self.cargo_size,
             build_time_ticks: self.build_time_ticks,
             ground_weapon,
             air_weapon,
@@ -3447,6 +3531,15 @@ where
 {
     Option::<RaisedBody>::deserialize(deserializer)?;
     Ok(RefusedRaisedBody::Present)
+}
+
+/// Reads a structure row's refused `cargo_size` written as a unit row writes it (a bare number),
+/// so validation can name the field instead of the parser failing on an `Option`.
+fn deserialize_present_cargo_size<'de, D>(deserializer: D) -> Result<Option<u32>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    u32::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -3662,6 +3755,11 @@ struct StructureArchetypeDef {
     /// data, empty when omitted.
     #[serde(default)]
     pub effects: ArchetypeEffects,
+    /// Refused: a structure is never cargo, so it authors no `cargo_size` (plan
+    /// `2026-12-09-bunker-garrison` D-2). Authored as a unit row authors it (`cargo_size: 1`);
+    /// `Some` marks it present.
+    #[serde(default, deserialize_with = "deserialize_present_cargo_size")]
+    pub(crate) cargo_size: Option<u32>,
     /// Refused: structures cannot carry `raised_body` (plan
     /// `2026-11-28-raised-bubble-mist-pillar` D-1). Any authored key (`Some` or `None`) becomes
     /// [`RefusedRaisedBody::Present`] here so `validate()` refuses it with [`CatalogError`];
@@ -3670,6 +3768,20 @@ struct StructureArchetypeDef {
     pub(crate) raised_body: RefusedRaisedBody,
 }
 
+/// The locomotion of every structure: on the ground plane, with no speed, acceleration or turn
+/// (a structure never moves), and `terrain_radius` (world units) as its terrain radius.
+fn structure_locomotion(terrain_radius: SimScalar) -> StanceLocomotion {
+    StanceLocomotion {
+        mover_type: MoverType::Ground,
+        max_speed: SimScalar::ZERO,
+        acceleration: SimScalar::ZERO,
+        deceleration: SimScalar::ZERO,
+        turn_rate: SimAngle::ZERO,
+        stationary_turn_rate: SimAngle::ZERO,
+        turn_before_move: false,
+        terrain_radius,
+    }
+}
 impl StructureArchetypeDef {
     /// The capability bundle of this structure: a dropoff, an extractor and whether it hides its
     /// harvesters (plan `2026-11-24-hidden-harvesters` D-1), its abilities, its auto-rally
@@ -3681,6 +3793,7 @@ impl StructureArchetypeDef {
     /// [`SimCoreError::CatalogInvalidValue`] when the death spawn names no unit of `unit_ids`.
     fn capabilities(
         &self,
+        factions: &FactionCatalog,
         unit_ids: &BTreeMap<String, UnitTypeId>,
         modes: &[UnitModeSpec],
         networks: &[String],
@@ -3728,7 +3841,7 @@ impl StructureArchetypeDef {
             transport: self
                 .transport
                 .as_ref()
-                .map(|spec| spec.clone().into_spec(&self.slug, unit_ids))
+                .map(|spec| spec.clone().into_spec(&self.slug, unit_ids, factions))
                 .transpose()?,
             abilities: self.abilities.clone(),
             modes: modes.to_vec(),
@@ -3805,7 +3918,7 @@ impl StructureArchetypeDef {
         // Exact: validation admits only multiples of 1/16 (plan `2026-11-18-structure-radius` D-2).
         let radius = SimScalar::from_num(self.radius);
         let modes = self.take_modes(factions, unit_ids)?;
-        let capabilities = self.capabilities(unit_ids, &modes, networks)?;
+        let capabilities = self.capabilities(factions, unit_ids, &modes, networks)?;
         // No rule reads a structure's terrain radius (units meet its shape, B-131, B-134, and it
         // never moves). The shape's smaller half-extent keeps `motion_entry`'s map-edge domain
         // check true for a footprint flush with the border (it is at most half the footprint's
@@ -3850,16 +3963,7 @@ impl StructureArchetypeDef {
                 shape: self.footprint_shape.resolve(),
             },
             silhouette: SilhouetteClass::StructureBase,
-            default_locomotion: StanceLocomotion {
-                mover_type: MoverType::Ground,
-                max_speed: SimScalar::ZERO,
-                acceleration: SimScalar::ZERO,
-                deceleration: SimScalar::ZERO,
-                turn_rate: SimAngle::ZERO,
-                stationary_turn_rate: SimAngle::ZERO,
-                turn_before_move: false,
-                terrain_radius,
-            },
+            default_locomotion: structure_locomotion(terrain_radius),
             attributes,
             max_hp: SimScalar::from_num(self.max_hp),
             max_shields: SimScalar::from_num(self.max_shields),
@@ -3892,6 +3996,8 @@ impl StructureArchetypeDef {
             gas_cost: self.gas_cost,
             supply_cost: Supply::ZERO,
             supply_provided,
+            // A structure is never cargo (validation refuses an authored `cargo_size`).
+            cargo_size: 0,
             build_time_ticks: self.build_time_ticks,
             ground_weapon,
             air_weapon,

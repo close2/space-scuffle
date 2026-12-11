@@ -89,7 +89,12 @@
                 smart_load: false,
                 load_all_radius: Some(8.0),
                 passenger_types: ["welder_drone"],
+                // No race or attribute load validator and no garrison (plan
+                // `2026-12-09-bunker-garrison` D-1): the type validator alone.
+                passenger_factions: [],
+                passenger_attributes: [],
                 targeted_unload: false,
+                garrison: None,
             )),
             showcase_hero: true,
             showcase_order: Some(3),
@@ -268,7 +273,12 @@
                 smart_load: false,
                 load_all_radius: Some(8.0),
                 passenger_types: ["welder_drone"],
+                // No race or attribute load validator and no garrison (plan
+                // `2026-12-09-bunker-garrison` D-1): the type validator alone.
+                passenger_factions: [],
+                passenger_attributes: [],
                 targeted_unload: false,
+                garrison: None,
             )),
             veo_prompts: {
                 "Idle": "Planetary Bulwark Dome: a single massive fortified command dome with a broad octagonal base and sloped armor, two long heavy cannon barrels mounted side by side on its top, aimed forward, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles. The cannon vents glow steadily and heat vapour rises gently.",
@@ -500,6 +510,39 @@
             ground_weapon: None,
             air_weapon: None,
             abilities: [],
+            // 5.0.14 `BunkerTransport` (plan `2026-12-09-bunker-garrison` D-1, §2.1 G1-G9;
+            // `liberty` AbilData:1454-1477): 4/4/2 (:1457-1459; +2/+2 with Neosteel Armor,
+            // `upgrades.ron`, G11), load `Range 0` (:1456), `MaxUnloadRange 3`, `AllowSmartCmd`
+            // and `AllowPassengerSmartCmd` from the `core` defaults (AbilData:1192-1212, G2), no
+            // `UnloadPeriod` (everyone down at once, Q0195 U-9), no `CargoDeath`, Load All hidden
+            // (:1471-1473), the untargeted Unload All on the card (:1462). Passengers: own
+            // Terran (`RequiresTerran`, ValidatorData:1335-1339, G5) Biological units
+            // (`TargetFilters`, :1475). The garrison: `BunkerWeaponRangeBonus` +1 to every
+            // weapon's range and the melee `FusionCutter` disabled (BehaviorData:1087-1097, G3);
+            // `AttackRedirect`, `StopRedirect`, `StimpackRedirect` (UnitData:6185-6193,
+            // AbilData:3606-3638, G7, G9).
+            transport: Some((
+                cargo_space: 4,
+                max_cargo_count: 4,
+                max_cargo_size: 2,
+                load_range: 0.0,
+                max_unload_range: 3.0,
+                unload_period_ticks: 0,
+                cargo_death: false,
+                smart_load: true,
+                load_all_radius: None,
+                passenger_types: [],
+                passenger_factions: ["automaton_directorate"],
+                passenger_attributes: [Biological],
+                targeted_unload: false,
+                garrison: Some((
+                    weapon_range_bonus: 1.0,
+                    melee_weapons_fire: false,
+                    redirect_attack: true,
+                    redirect_stop: true,
+                    redirect_stim: true,
+                )),
+            )),
             veo_prompts: {
                 "Idle": "Fortress Bunker Dome: a low wide armored bunker dome with a thick rounded shell and a flat top, narrow glowing firing slits all around it, a heavy armored rim as its base, slate-steel plating, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles. The firing slits glow steadily and small lights flicker.",
                 "Constructing": "Fortress Bunker Dome: a low wide armored bunker dome with a thick rounded shell and a flat top, narrow glowing firing slits all around it, a heavy armored rim as its base, slate-steel plating, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
@@ -1961,7 +2004,7 @@
                 spawn_range: 1.0,
                 spawn_slop: 1.0,
             )),
-            researches_upgrades: ["pneumatized_carapace"],
+            researches_upgrades: ["pneumatized_carapace", "burrow"],
             ground_weapon: None,
             air_weapon: None,
             abilities: [],
@@ -2071,7 +2114,7 @@
                 spawn_range: 1.0,
                 spawn_slop: 1.0,
             )),
-            researches_upgrades: ["pneumatized_carapace"],
+            researches_upgrades: ["pneumatized_carapace", "burrow"],
             ground_weapon: None,
             air_weapon: None,
             abilities: [],
@@ -2180,7 +2223,7 @@
                 spawn_range: 1.0,
                 spawn_slop: 1.0,
             )),
-            researches_upgrades: ["pneumatized_carapace"],
+            researches_upgrades: ["pneumatized_carapace", "burrow"],
             ground_weapon: None,
             air_weapon: None,
             abilities: [],

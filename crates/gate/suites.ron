@@ -143,6 +143,8 @@ SuiteCatalog(
         "client/capture_path_gpu_tests": (class: Gpu, shard: Some(1)),
         "client/combat_fx_slot_gpu_tests": (class: Gpu),
         "client/concealment_gpu_tests": (class: Gpu),
+        // The burrowed mover on screen (plan 2026-12-08-zerg-burrow C-3).
+        "client/burrow_mover_gpu_tests": (class: Gpu),
         // The attack snapshot on real shaders (plan 2026-11-24-attacker-snapshot WP3): two children,
         // three shots and a sandbox watch. Each child is a whole skirmish client; on lavapipe (CI)
         // the two ran at once and left 2.4 GB of the 16 GB runner (run 46074381310): one thread.
@@ -191,6 +193,9 @@ SuiteCatalog(
         // (plan 2026-12-08-control-spells §7, WP5): an ignored parent that runs one child only
         // when its capture variable is set.
         "client/control_spells_gpu_tests": (class: Gpu),
+        // Review captures of a garrisoned Bunker firing (plan 2026-12-09-bunker-garrison WP5):
+        // an ignored parent that runs one child only when its review variable is set.
+        "client/garrison_review_gpu_tests": (class: Gpu),
         // Review captures of ground units on a straight diagonal cliff (plan
         // 2026-12-01-straight-diagonal-cliffs §5.2): an ignored parent that runs one child only
         // when its review variable is set. Its CPU twin, `client/diagonal_cliff_tests`, is a
@@ -458,20 +463,34 @@ SuiteCatalog(
             // Burrowed stances (plan 2026-12-08-zerg-burrow WP1, D-1 to D-3, D-9): a mode's
             // removed weapons, sight, regeneration and ability list, the stance's work and boarding
             // rules, and their checks. The client reads the stance data on its card and feed.
+            // WP2 (D-4, D-5): a burrowed stance's own locomotion, the stance motion research, rule
+            // M and the class-change memory reset. WP3 (D-6): the Burrow research and the nine
+            // shipped rows.
             name: "burrow",
             paths: [
                 "crates/sim_types/src/commands.rs",
+                "crates/sim_types/src/upgrades.rs",
+                "crates/sim_core/src/upgrades.rs",
                 "crates/sim_core/src/catalog/modes.rs",
+                "crates/sim_core/src/catalog/mode_motion.rs",
                 "crates/sim_core/src/world/abilities.rs",
                 "crates/sim_core/src/world/upkeep.rs",
                 "crates/sim_core/src/world/vision.rs",
                 "crates/sim_core/src/world/upgrade_stats.rs",
+                "crates/sim_core/src/world/stance_motion.rs",
+                "crates/sim_core/src/world/landing.rs",
+                "crates/sim_core/src/world/mode_switch.rs",
                 "crates/sim_core/src/transport/orders.rs",
                 "crates/sim_core/src/economy/harvest.rs",
             ],
             targets: [
                 "sim_core/burrow_stance_tests",
+                "sim_core/burrowed_motion_tests",
+                "sim_core/burrow_research_tests",
+                "client/burrow_mover_gpu_tests",
                 "sim_core/burrow_attack_tests",
+                "sim_core/research_unlocks_tests",
+                "sim_core/collision_class_tests",
                 "sim_core/abduct_tests",
                 // A stance's detection radius (plan 2026-12-09-permanent-cloak-and-thor-modes D-6)
                 // is read beside its sight.
@@ -501,7 +520,8 @@ SuiteCatalog(
         (
             // Transport (plan 2026-12-07-transport-unload-cadence WP1, D-1 to D-6): the spec, its
             // catalog checks and the load and unload orders. The client's card, right click and
-            // feed read the spec.
+            // feed read the spec. A garrison (plan 2026-12-09-bunker-garrison D-1 to D-5) is part
+            // of the spec and its cache of the transport commits.
             name: "transport",
             paths: [
                 "crates/sim_types/src/transport.rs",
@@ -514,6 +534,7 @@ SuiteCatalog(
                 "sim_core/transport_ownership_tests",
                 "sim_core/unload_cadence_tests",
                 "sim_core/structure_transport_tests",
+                "sim_core/garrison_tests",
                 "sim_core/runtime_catalog_tests",
                 "sim_core/catalog_reference_values_tests",
                 "client/lib",
