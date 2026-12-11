@@ -120,6 +120,9 @@ SuiteCatalog(
         "sim_core/sc2_who_wins_matchup_matrix_tests": (class: Slow),
         "sim_core/horizon_battle_checks_tests": (class: Slow),
         "sim_core/horizon_guard_tests": (class: Slow),
+        // Every melee attacker against every structure row from eight bearings (plan
+        // 2026-12-11-melee-reach-to-small-structures P-1): about 90 s on four threads.
+        "sim_core/melee_structure_reach_tests": (class: Slow),
         "asset_baker/procedural_tests": (class: Slow),
         "asset_baker/loop_check_tests": (class: Slow),
         "asset_baker/veo_cli_tests": (class: Slow),
@@ -543,6 +546,22 @@ SuiteCatalog(
                 "sim_core/catalog_reference_values_tests",
                 "client/lib",
                 "client/battle_card_path_tests",
+            ],
+        ),
+        (
+            // Melee reach to structures (plan 2026-12-11-melee-reach-to-small-structures WP2,
+            // B-348): the chase's last re-route step, the contact point it walks to and the
+            // outline helper it shares with the harvest legs.
+            name: "melee reach to structures",
+            paths: [
+                "crates/sim_core/src/movement/structure_reach.rs",
+                "crates/sim_core/src/movement/locomotion.rs",
+                "crates/sim_map/src/footprint.rs",
+            ],
+            targets: [
+                "sim_core/melee_structure_reach_tests",
+                "sim_core/nydus_tests",
+                "sim_core/nydus_emergence_tests",
             ],
         ),
         (
