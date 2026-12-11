@@ -357,6 +357,23 @@ impl fmt::Display for ArmorClassId {
     }
 }
 
+/// Shared-hold identity (plan `2026-12-09-nydus-network` D-1): every carrier of one owner whose
+/// [`crate::TransportSpec::hold`] names the same hold shares one cargo (5.0.14 `Flags
+/// PlayerHold`, keyed by the ability set its transport ability belongs to).
+///
+/// Authored as a slug (`hold: Some("nydus_hold")` in `structures.ron`); `sim_core`'s catalog sorts
+/// the distinct slugs it loads and numbers them 0, 1, … in that order, so an id never depends on
+/// row order. Catalog data, never hashed.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[repr(transparent)]
+pub struct HoldId(pub u16);
+
+impl fmt::Display for HoldId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Hold({})", self.0)
+    }
+}
+
 /// Collision class of a body (plan `2026-11-25-collision-classes` D-1): two bodies steer round,
 /// push and block each other only when their classes are equal ([`Self::touches`]).
 ///
@@ -431,6 +448,7 @@ mod tests {
         assert_eq!(TeamId(1).to_string(), "Team(1)");
         assert_eq!(TeamId::NEUTRAL.to_string(), "Team(0)");
         assert_eq!(UnitTypeId(42).to_string(), "UnitType(42)");
+        assert_eq!(HoldId(3).to_string(), "Hold(3)");
     }
 
     #[test]

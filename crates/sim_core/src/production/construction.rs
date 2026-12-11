@@ -17,11 +17,12 @@
 //!    `Build` ends as the foundation is laid (D-3). A consumed builder's (the Drone analogue's,
 //!    `PeonHide 1`) raises itself too, and its builder is hidden inside it with no supply
 //!    until it completes, is cancelled or dies (D-4, `production::consumed`). Hit points and
-//!    shields rise with it from the row's `build_vital_start` (0.1 by default) of their maxima
-//!    (plan `2026-12-10-faction-construction` D-8, B-350), and damage taken stays taken. Nothing
-//!    regenerates until completion: life and shields move only with the work and with damage,
-//!    and energy holds the archetype's start energy. Supply, weapons and production wait for
-//!    completion.
+//!    shields rise with it from the row's `build_vital_start` of their maxima (a tenth by
+//!    default, plan `2026-12-10-faction-construction` D-8, B-350; the whole for a structure that
+//!    emerges at full life, plan `2026-12-09-nydus-network` D-8), and damage taken stays taken.
+//!    Nothing regenerates until completion: life and shields move only with the work and with
+//!    damage, and energy holds the archetype's start energy. Supply, weapons and production
+//!    wait for completion.
 //! 5. **Completion.** Each builder's `Construct` order ends. A builder at the edge of a gas
 //!    extractor that has just completed, able to gather and with nothing queued behind its
 //!    order, gathers from it instead (plan `2026-12-03-worker-to-unfinished-extractor` D-5).
@@ -34,8 +35,9 @@
 //!   any capable unit resumes it with `Construct`. A foundation that raises itself never pauses,
 //!   and `Construct` on it is refused (D-5).
 //! - **`CancelConstruction`:** the foundation is removed through the normal death path and
-//!   [`CONSTRUCTION_CANCEL_REFUND_PERCENT`] of its payment returns. A builder hidden inside
-//!   comes back out at the site's centre with its supply.
+//!   [`CONSTRUCTION_CANCEL_REFUND_PERCENT`] of its payment returns, unless its row is not
+//!   `cancelable` (plan `2026-12-09-nydus-network` D-8), which refuses the whole command. A
+//!   builder hidden inside comes back out at the site's centre with its supply.
 //! - **Foundation destroyed:** nothing is refunded, and its builder's order ends. A builder
 //!   hidden inside dies with it.
 //!
@@ -55,6 +57,7 @@
 use super::{PreparedSpawn, ProductionInvariant, STANDARD_SUPPLY_CAP};
 use crate::catalog::VitalStartFactor;
 use crate::economy::{Footprint, GameCommandError, GameCommandReceipt, TaskEventKind};
+use crate::world::presentation::StructureAlertRecord;
 use crate::{SimWorld, UnitArchetype};
 use sim_map::PlacementFailureReason;
 use sim_types::Supply;
@@ -366,6 +369,21 @@ impl SimWorld {
         {
             return Err(BuildRejection::MissingPrerequisite(missing));
         }
+        Self::check_affordable(resources, arch)?;
+        self.check_site(player, arch, site, knowledge)?;
+        Ok(site)
+    }
+
+    /// Whether `resources` pay for `arch`'s minerals and gas, minerals first. The one cost rule
+    /// a worker's `Build` and a laid structure's cast share (plan `2026-12-09-nydus-network`
+    /// D-7).
+    ///
+    /// # Errors
+    /// [`BuildRejection::Minerals`] or [`BuildRejection::Gas`] naming the shortfall.
+    pub(crate) fn check_affordable(
+        resources: &crate::world::PlayerResources,
+        arch: &UnitArchetype,
+    ) -> Result<(), BuildRejection> {
         if resources.minerals < arch.mineral_cost {
             return Err(BuildRejection::Minerals {
                 required: arch.mineral_cost,
@@ -378,8 +396,7 @@ impl SimWorld {
                 available: resources.gas,
             });
         }
-        self.check_site(player, arch, site, knowledge)?;
-        Ok(site)
+        Ok(())
     }
 
     /// Whether `site` suits `arch`, with `knowledge` deciding which structures count.
@@ -701,11 +718,23 @@ impl SimWorld {
             if cancelled.contains(&id) {
                 continue;
             }
-            let record = self
+            let entity = self
                 .entities
                 .get(&id)
-                .and_then(|entity| entity.construction)
+                .filter(|entity| entity.construction.is_some())
                 .ok_or(GameCommandError::NotAFoundation(id))?;
+            // A row that may not be cancelled refuses the whole command (plan
+            // `2026-12-09-nydus-network` D-8; 5.0.14 `Cancelable 0` on the Worm's build).
+            if self
+                .catalog
+                .get(entity.unit_type_id)
+                .is_ok_and(|arch| !arch.foundation.cancelable)
+            {
+                return Err(GameCommandError::NotCancelable(id));
+            }
+            let Some(record) = entity.construction else {
+                return Err(GameCommandError::NotAFoundation(id));
+            };
             let overflow = ProductionInvariant::Arithmetic {
                 operation: "construction refund",
             };
@@ -1135,6 +1164,11 @@ impl SimWorld {
         let consumed = entity
             .construction
             .and_then(|record| record.consumed_builder);
+        let alert = arch.foundation.completion_alert.then_some((
+            entity.owner,
+            entity.unit_type_id,
+            entity.position,
+        ));
         let Some(slot) = entity.supply_owner().slot() else {
             self.report_production_failure(ProductionInvariant::InvalidPlayer {
                 player: entity.supply_owner(),
@@ -1167,6 +1201,16 @@ impl SimWorld {
         // `PeonKillFinish`).
         if let Some(builder) = consumed {
             self.remove_consumed_builder(builder);
+        }
+        // Plan `2026-12-09-nydus-network` D-8, Amendment 1: a completion that raises an alert
+        // tells its owner's enemies where (presentation only, never hashed).
+        if let Some((owner, unit_type, position)) = alert {
+            self.presentation
+                .record_structure_alert(StructureAlertRecord {
+                    owner,
+                    unit_type,
+                    position,
+                });
         }
     }
 

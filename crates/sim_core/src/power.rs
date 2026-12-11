@@ -404,7 +404,10 @@ impl SimWorld {
 
     /// Whether `candidate` (of archetype `candidate_arch`) is a threat to `chooser` of
     /// `chooser_arch` (see [`crate::is_threat_to`]); an unpowered structure never is (5.0.14
-    /// `PowerUserQueue` `SuppressThreat`).
+    /// `PowerUserQueue` `SuppressThreat`). A garrison carrier whose cargo fires this tick with a
+    /// weapon that can target the chooser is one too, as an armed unit is (plan
+    /// `2026-12-09-bunker-garrison` Amendment 1, A1.2; the list is rebuilt at the start of each
+    /// tick's target acquisition, before every reader).
     #[must_use]
     pub fn threatens(
         &self,
@@ -412,13 +415,10 @@ impl SimWorld {
         candidate: &Entity,
         (chooser_arch, chooser): (&crate::UnitArchetype, &Entity),
     ) -> bool {
+        let plane = chooser.locomotion(chooser_arch).mover_type;
         !self.is_unpowered(candidate.id)
-            && crate::is_threat_to(
-                candidate_arch,
-                candidate,
-                chooser_arch,
-                chooser.locomotion(chooser_arch).mover_type,
-            )
+            && (crate::is_threat_to(candidate_arch, candidate, chooser_arch, plane)
+                || self.cargo_threatens(candidate.id, plane, chooser_arch.attributes))
     }
 }
 

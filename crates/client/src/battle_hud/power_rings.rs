@@ -111,6 +111,7 @@ pub fn ring_request(
         | CommandMode::CastOnUnit(_)
         | CommandMode::Rally { .. }
         | CommandMode::UnloadAt
+        | CommandMode::LoadUnit
         | CommandMode::ZoneAtPoint(_) => None,
     }
 }
@@ -405,6 +406,7 @@ mod tests {
             unit_type: gate,
             foundation,
             build_progress: 0.0,
+            stance_cannot_move: false,
         };
         assert_eq!(
             ring_request(CommandMode::WarpIn(product), &world.catalog, &[fact(false)]),

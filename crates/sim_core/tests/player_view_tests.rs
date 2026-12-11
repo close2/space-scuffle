@@ -1351,12 +1351,21 @@ fn can_raise_matches_admission_for_every_catalog_pair() -> TestResult {
     Ok(())
 }
 
-/// The first archetype with a mode and an ability, found by capability.
+/// The first archetype with a mode whose first ability is a switch that needs no research (the
+/// Burrow research gates the burrows, plan `2026-12-08-zerg-burrow` D-6), found by capability.
 fn mode_unit(world: &SimWorld) -> Result<&UnitArchetype, Box<dyn Error>> {
     Ok(world
         .catalog
         .archetypes()
-        .find(|arch| !arch.modes.is_empty() && !arch.abilities.is_empty())
+        .find(|arch| {
+            !arch.modes.is_empty()
+                && arch.abilities.first().is_some_and(|ability| {
+                    matches!(
+                        ability.effect,
+                        sim_types::AbilityEffectSpec::SwitchMode { .. }
+                    ) && world.is_ability_unlocked(arch, HOME, &ability.name)
+                })
+        })
         .ok_or("the catalog has a mode unit")?)
 }
 

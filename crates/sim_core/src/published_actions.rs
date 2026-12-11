@@ -231,6 +231,8 @@ mod tests {
             scan_range_override: None,
             energy_cost_per_second: sim_types::SimScalar::ZERO,
             orders: sim_types::StanceOrders::ALL,
+            abilities: sim_types::StanceAbilities::All,
+            hp_regen_per_tick: None,
         });
         assert!(moded.can_ever_move());
 

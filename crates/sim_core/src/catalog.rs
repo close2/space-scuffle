@@ -21,6 +21,7 @@
 use crate::error::{SimCoreError, SimResult};
 use crate::upgrades::{UpgradeCatalog, ATTACK_DASH_ABILITY_SLUG, OVERCLOCK_ABILITY_SLUG};
 use collision_classes::CollisionClassTable;
+use holds::HoldTable;
 use serde::{Deserialize, Serialize};
 use sim_map::MAX_SIGHT_RADIUS_CELLS;
 use sim_types::{
@@ -33,9 +34,9 @@ use sim_types::{
     MoverType, OffCreepDamageSpec, OverclockSpec, PhaseEnd, PlacementFlag, PlacementFlags,
     ProjectileTargetLossBehavior, ResourceKind, ResourceKindSet, ShapeKind, SilhouetteClass,
     SimAngle, SimScalar, SimVec2, SpawnOrder, SplashArc, SplashCliff, SplashImpact, SplashLine,
-    SplashLineAxis, SplashLineOrigin, SplashShape, StanceLocomotion, StanceOrders, StrafeSpec,
-    StrikeMagazineSpec, StructureStrike, Supply, ThrowSpec, TimedLifeSpec, TransportSpec,
-    TurretIdle, UnitModeSpec, UnitTypeId, UpgradeEffect, WeaponVisualKind,
+    SplashLineAxis, SplashLineOrigin, SplashShape, StanceAbilities, StanceLocomotion, StanceOrders,
+    StrafeSpec, StrikeMagazineSpec, StructureStrike, Supply, ThrowSpec, TimedLifeSpec,
+    TransportSpec, TurretIdle, UnitModeSpec, UnitTypeId, UpgradeEffect, WeaponVisualKind,
 };
 pub use sim_types::{SplashSpec, SplashZone, WeaponSpec};
 mod autocasts;
@@ -48,7 +49,9 @@ mod effects;
 mod factions;
 mod foundation;
 mod hangar_validation;
+mod holds;
 mod larva;
+mod mode_motion;
 mod modes;
 mod morphs;
 mod movement_rules;
@@ -84,7 +87,7 @@ pub use spells::{
     MAX_TREE_NODES,
 };
 pub use targeting::{AcquireLevel, AcquireTieBreak, PrimaryWeapon};
-pub use transport_validation::TransportRefusal;
+pub use transport_validation::{HoldField, HoldMismatch, TransportRefusal, MAX_CARGO_SIZE};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
@@ -244,6 +247,12 @@ pub struct UnitArchetype {
     pub supply_cost: Supply,
     /// Supply capacity provided, exact in half units.
     pub supply_provided: Supply,
+    /// Transport slots this unit fills aboard a carrier (`StarCraft` II 5.0.14 `CargoSize`; plan
+    /// `2026-12-09-bunker-garrison` D-2, B-64), at most [`MAX_CARGO_SIZE`]. 0 means it is no
+    /// cargo: every carrier refuses it with [`crate::economy::GameCommandError::NotCargo`]. Always 0 on a
+    /// structure. Read only while the unit walks, so one value serves every stance: a form that
+    /// flies, burrows or sieges cannot board whatever it authors.
+    pub cargo_size: u32,
     /// Construction / training duration in ticks (at 25 Hz).
     pub build_time_ticks: u32,
     /// Primary ground-engagement weapon configuration.
@@ -320,15 +329,17 @@ pub struct UnitArchetype {
     pub placed_by_ability: bool,
     /// What the structure's foundation does while it is built (plan `2026-12-09-nydus-network`
     /// D-8): the fraction of its vitals it starts with (plan `2026-12-10-faction-construction`
-    /// D-8 reads it for life and shields, B-350). The default (0.1) for every unit and for a
-    /// structure that authors none. Catalog data, not hashed.
+    /// D-8 reads it for life and shields, B-350), whether it may be cancelled, its armour bonus
+    /// while incomplete and its completion alert. The defaults (0.1, cancelable, 0, none) for
+    /// every unit and for a structure that authors none. Catalog data, not hashed.
     #[serde(default)]
     pub foundation: FoundationSpec,
     /// The default stance's orders when authored (plan `2026-11-24-attack-orders` D-1): the
     /// archetype's `default_stance_orders` in `units.ron`, for a unit whose 5.0.14 unit type
     /// breaks the derived rule of [`Self::stance_orders`] (the unburrowed Lurker carries
-    /// `attack` without a weapon, `voidmulti` UnitData:974). `None` derives them; always `None`
-    /// for a structure. Catalog data, not hashed.
+    /// `attack` without a weapon, `voidmulti` UnitData:974). `None` derives them. A structure
+    /// row authors it the same way (`structures.ron`; the unarmed Nydus Network and Worm carry
+    /// `stop`, plan `2026-12-09-nydus-network` Amendment 3, B-349). Catalog data, not hashed.
     #[serde(default)]
     pub default_stance_orders: Option<StanceOrders>,
     /// The collision class of the archetype's default stance when authored (`collision_class:
@@ -482,7 +493,8 @@ impl UnitArchetype {
 
     /// The weapon a unit of this archetype uses in `stance` (`None` is the default stance)
     /// against a target of locomotion `target_mover`: the mode's replacement ground weapon when
-    /// it sets one, otherwise the archetype's, chosen by [`Self::weapon_against`], the rule
+    /// it sets one, none when it removes it (plan `2026-12-08-zerg-burrow` D-1), otherwise the
+    /// archetype's, with the mode's air override likewise, chosen by [`Self::weapon_in_stance`], the rule
     /// `Entity::apply_mode_transition` and acquisition apply to a live unit (plan
     /// `2026-11-24-attack-orders` D-2). Pure and allocation-free.
     #[must_use]
@@ -491,41 +503,74 @@ impl UnitArchetype {
         stance: Option<&'a UnitModeSpec>,
         target_mover: MoverType,
     ) -> Option<&'a WeaponSpec> {
-        let replaced = stance
+        let ground = stance
             .and_then(|mode| mode.ground_weapon_override.as_ref())
-            .and_then(Option::as_ref);
+            .map(Option::as_ref);
         let air = stance
             .and_then(|mode| mode.air_weapon_override.as_ref())
             .map(Option::as_ref);
-        self.weapon_in_stance(
-            target_mover,
-            StanceWeapons {
-                ground: replaced,
-                air,
-            },
-        )
+        self.weapon_in_stance(target_mover, StanceWeapons { ground, air })
     }
 
     /// Whether a unit of this archetype carries a weapon in `stance` (`None` is the default
-    /// stance): the mode's replacement ground weapon when it sets one, otherwise the
-    /// archetype's ground or single weapon, or the stance's air weapon (the mode's
-    /// `air_weapon_override` when it sets one, else the archetype's), by the rule
-    /// [`Self::weapon_in_stance`] applies to a live unit (plan `2026-11-23-stance-checked-orders`
-    /// D-3; plan `2026-12-08-liberator-defender-viking-landing` D-2). A `Some(None)` ground
-    /// override is refused by catalog validation.
+    /// stance): the stance's ground weapon (the mode's `ground_weapon_override` when it sets
+    /// one, `Some(None)` removing it, else the archetype's ground or single weapon), or the
+    /// stance's air weapon (the mode's `air_weapon_override` likewise, else the archetype's), by
+    /// the rule [`Self::weapon_in_stance`] applies to a live unit (plan
+    /// `2026-11-23-stance-checked-orders` D-3; plan `2026-12-08-liberator-defender-viking-landing`
+    /// D-2). A stance that removes both is disarmed (plan `2026-12-08-zerg-burrow` D-1).
     ///
     /// Pure and allocation-free; the one rule for the default stance's Stop
     /// ([`Self::stance_orders`]), the client's Attack entry and its admission of attacks.
     #[must_use]
     #[inline]
     pub fn stance_armed(&self, stance: Option<&UnitModeSpec>) -> bool {
-        let replaced =
-            stance.is_some_and(|mode| matches!(mode.ground_weapon_override, Some(Some(_))));
+        let ground = match stance.and_then(|mode| mode.ground_weapon_override.as_ref()) {
+            Some(overridden) => overridden.is_some(),
+            None => self.ground_weapon.is_some() || self.weapon.is_some(),
+        };
         let air = match stance.and_then(|mode| mode.air_weapon_override.as_ref()) {
             Some(overridden) => overridden.is_some(),
             None => self.air_weapon.is_some(),
         };
-        replaced || self.ground_weapon.is_some() || self.weapon.is_some() || air
+        ground || air
+    }
+
+    /// Whether a unit of this archetype in `stance` (`None` is the default stance) may use its
+    /// ability at `index` (plan `2026-12-08-zerg-burrow` D-2): always in the default stance and
+    /// in a mode whose `abilities` is [`StanceAbilities::All`]; in a mode with
+    /// [`StanceAbilities::Only`], the named abilities, the `ToggleMode` switch of that mode
+    /// (which leaves it) and any ability whose `usage.in_mode` names it. An index the archetype
+    /// lacks is never admitted. Pure and allocation-free; read by `Entity::ability_ready`, so by
+    /// every cast admission (player casts, queued casts at the front, automatic casts).
+    #[must_use]
+    pub fn stance_admits_ability(&self, stance: Option<&UnitModeSpec>, index: usize) -> bool {
+        let Some(ability) = self.abilities.get(index) else {
+            return false;
+        };
+        let Some(mode) = stance else {
+            return true;
+        };
+        let StanceAbilities::Only(names) = &mode.abilities else {
+            return true;
+        };
+        let leaves_this_mode = matches!(
+            &ability.effect,
+            sim_types::AbilityEffectSpec::SwitchMode { mode_name } if *mode_name == mode.mode_name
+        );
+        leaves_this_mode
+            || ability.usage.in_mode.as_deref() == Some(mode.mode_name.as_str())
+            || names.contains(&ability.name)
+    }
+
+    /// Whether the mode named `active_mode` removes the ground weapon (`ground_weapon_override:
+    /// Some(None)`, plan `2026-12-08-zerg-burrow` D-1); `false` in the default stance.
+    #[must_use]
+    #[inline]
+    pub fn removes_ground_weapon(&self, active_mode: Option<&str>) -> bool {
+        active_mode
+            .and_then(|mode| self.get_mode(mode))
+            .is_some_and(|mode| matches!(mode.ground_weapon_override, Some(None)))
     }
 
     /// The plane and motion of this archetype's default stance (plan
@@ -594,12 +639,14 @@ impl UnitArchetype {
         target_mover: MoverType,
         stance: StanceWeapons<'a>,
     ) -> Option<&'a WeaponSpec> {
-        let Some(air) = stance.air else {
-            return self.weapon_against(target_mover, stance.ground);
+        let ground = match stance.ground {
+            Some(overridden) => overridden,
+            None => self.ground_weapon.as_ref().or(self.weapon.as_ref()),
         };
-        let ground = stance
-            .ground
-            .or_else(|| self.ground_weapon.as_ref().or(self.weapon.as_ref()));
+        let air = match stance.air {
+            Some(overridden) => overridden,
+            None => self.air_weapon.as_ref(),
+        };
         pick_weapon(target_mover, ground, air)
     }
 
@@ -673,6 +720,9 @@ pub struct UnitCatalog {
     /// The power network names the structures author, in order of first appearance; see
     /// [`Self::power_networks`] (plan `2026-12-02-morphs-larva-warpin-power` D-12).
     power_networks: Vec<String>,
+    /// The shared-hold slugs the structures name, sorted; see [`Self::holds`] (plan
+    /// `2026-12-09-nydus-network` D-1).
+    holds: HoldTable,
 }
 
 impl UnitCatalog {
@@ -718,6 +768,7 @@ impl UnitCatalog {
             attack_snapshot_cap,
             collision_classes: Vec::new(),
             power_networks: Vec::new(),
+            holds: HoldTable::default(),
         };
         catalog.register_authored_batch(catalog_file.units.into_iter().map(|def| {
             def.validate()?;
@@ -736,6 +787,19 @@ impl UnitCatalog {
     #[must_use]
     pub fn collision_classes(&self) -> &[String] {
         &self.collision_classes
+    }
+
+    /// The class of the authored collision class `name` (plan `2026-11-25-collision-classes`
+    /// D-1), `None` when no unit of this catalog authors it. A binary search of the sorted names.
+    #[must_use]
+    pub fn collision_class_named(&self, name: &str) -> Option<CollisionClass> {
+        let position = self
+            .collision_classes
+            .binary_search_by(|held| held.as_str().cmp(name))
+            .ok()?;
+        CollisionClass::BUILT_IN
+            .checked_add(u8::try_from(position).ok()?)
+            .map(CollisionClass)
     }
 
     /// The number of collision classes a body of this catalog can have: the three built-in
@@ -761,6 +825,30 @@ impl UnitCatalog {
             self.collision_classes.insert(position, name.to_owned());
         }
         CollisionClass(CollisionClass::BUILT_IN + u8::try_from(position).unwrap_or(u8::MAX))
+    }
+
+    /// The slugs of the shared holds the structures name, sorted (plan `2026-12-09-nydus-network`
+    /// D-1): the slug at position `i` is `HoldId(i)`. Empty when no structure names one.
+    #[must_use]
+    pub fn holds(&self) -> &[String] {
+        self.holds.names()
+    }
+
+    /// Gives every held archetype's transport hold its id after a table merge: `remap[old]` is
+    /// the new id of the hold that had id `old`.
+    fn remap_holds(&mut self, remap: &[sim_types::HoldId]) {
+        let specs = self
+            .archetypes
+            .iter_mut()
+            .flatten()
+            .filter_map(|archetype| archetype.capabilities.transport.as_mut());
+        for spec in specs {
+            if let Some(hold) = spec.hold.as_mut() {
+                if let Some(&new) = remap.get(usize::from(hold.0)) {
+                    *hold = new;
+                }
+            }
+        }
     }
 
     /// The faction, weapon-class and armor-class identities this catalog was resolved against.
@@ -953,11 +1041,21 @@ impl UnitCatalog {
         for def in &catalog_file.structures {
             power::extend_networks(&mut networks, &def.slug, def.power_network_names())?;
         }
+        // A transport names its shared hold by slug (plan `2026-12-09-nydus-network` D-1); the
+        // batch's slugs join the sorted table before any row is converted, and rows already held
+        // take their holds' new ids.
+        let mut holds = std::mem::take(&mut staged.holds);
+        let remap = holds.extend(catalog_file.structures.iter().filter_map(|def| {
+            let hold = def.transport.as_ref()?.hold.as_deref()?;
+            Some((def.slug.as_str(), hold))
+        }))?;
+        staged.remap_holds(&remap);
         staged.register_authored_batch(catalog_file.structures.into_iter().map(|def| {
             def.validate()?;
-            def.into_archetype(factions, &unit_ids, &networks)
+            def.into_archetype(factions, &unit_ids, &networks, &holds)
         }))?;
         staged.power_networks = networks;
+        staged.holds = holds;
         staged.slug_index();
         *self = staged;
         Ok(())
@@ -1031,6 +1129,7 @@ impl UnitCatalog {
         for definition in definitions {
             let archetype = definition?;
             validation::transient_abilities(&archetype)?;
+            modes::validate_stances(&archetype)?;
             if !ids.insert(usize::from(archetype.unit_type_id.0)) {
                 return Err(SimCoreError::CatalogDuplicateId {
                     kind: "unit or structure",
@@ -1298,6 +1397,7 @@ impl UnitCatalog {
             }
         }
         self.validate_mode_timings(upgrades)?;
+        self.validate_mode_motions(upgrades)?;
         self.validate_upgraded_sight(upgrades)
     }
 
@@ -1334,6 +1434,13 @@ impl UnitCatalog {
                 "must reference an archetype with a transport",
             )
         })?;
+        if spec.hold.is_some() {
+            return Err(CatalogError::ModifyTransportOnHold {
+                upgrade: upgrade.to_owned(),
+                target: target.slug.clone(),
+            }
+            .into());
+        }
         let fits = spec.cargo_space.checked_add(*cargo_space_delta).is_some()
             && spec
                 .max_cargo_count
@@ -1824,23 +1931,107 @@ pub(crate) struct TransportSpecDef {
     load_all_radius: Option<f32>,
     /// Slugs of the only archetypes that may board; empty means any.
     passenger_types: Vec<String>,
+    /// Slugs of the only factions whose units may board; empty means any (plan
+    /// `2026-12-09-bunker-garrison` D-1).
+    passenger_factions: Vec<String>,
+    /// Attributes every passenger must have, by name; empty means none (D-1).
+    passenger_attributes: Vec<Attribute>,
     /// Whether the card's unload is the targeted Unload All At.
     targeted_unload: bool,
+    /// What passengers do aboard; `None` for a carrier that only carries (D-1).
+    garrison: Option<GarrisonSpecDef>,
+    /// The slug of the shared hold the carrier opens on (`PlayerHold`; plan
+    /// `2026-12-09-nydus-network` D-1); `None` for a hold of its own.
+    hold: Option<String>,
+    /// Ticks between two boardings through this carrier (`LoadPeriod`; D-1).
+    load_period_ticks: u16,
+    /// Ticks from the start of an unload to its first drop (`InitialUnloadDelay`; D-1).
+    initial_unload_delay_ticks: u16,
+}
+
+/// Authored form of a garrison (plan `2026-12-09-bunker-garrison` D-1); see
+/// [`sim_types::GarrisonSpec`]. The range bonus is in world units.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the authored form of `GarrisonSpec`'s independent flags"
+)]
+pub(crate) struct GarrisonSpecDef {
+    /// Added to every weapon's range of a passenger aboard (`Modification WeaponRange`).
+    weapon_range_bonus: f32,
+    /// Whether a passenger's melee weapons fire from inside (`WeaponDisableArray`).
+    melee_weapons_fire: bool,
+    /// Whether an attack order on the carrier passes to its passengers (`AttackRedirect`).
+    redirect_attack: bool,
+    /// Whether a stop order on the carrier passes to its passengers (`StopRedirect`).
+    redirect_stop: bool,
+    /// Whether a stim order on the carrier passes to its passengers (`StimpackRedirect`).
+    redirect_stim: bool,
+}
+
+impl GarrisonSpecDef {
+    /// The garrison with its range bonus converted to fixed point, as the loader converts other
+    /// authored distances.
+    fn to_spec(self) -> sim_types::GarrisonSpec {
+        sim_types::GarrisonSpec {
+            weapon_range_bonus: SimScalar::from_f32_lossy(self.weapon_range_bonus),
+            melee_weapons_fire: self.melee_weapons_fire,
+            redirect_attack: self.redirect_attack,
+            redirect_stop: self.redirect_stop,
+            redirect_stim: self.redirect_stim,
+        }
+    }
 }
 
 impl TransportSpecDef {
     /// The spec with its distances converted to fixed point, as the loader converts other
-    /// authored distances, and its passenger slugs resolved against `unit_ids` (plan
-    /// `2026-12-07-transport-unload-cadence` Amendment 1, D-A4).
+    /// authored distances, its passenger slugs resolved against `unit_ids` (plan
+    /// `2026-12-07-transport-unload-cadence` Amendment 1, D-A4) and its faction slugs against
+    /// `factions` (plan `2026-12-09-bunker-garrison` D-1).
     ///
     /// # Errors
     /// [`CatalogError::InvalidTransport`] with [`TransportRefusal::UnknownPassengerType`] when a
-    /// passenger slug names no archetype of `unit_ids`.
+    /// passenger slug names no archetype of `unit_ids`, and with
+    /// [`TransportRefusal::UnknownPassengerFaction`] when a faction slug names no faction. A hold
+    /// slug resolves against `holds` (plan `2026-12-09-nydus-network` D-1): `None` is given for a
+    /// unit row, which may not name a hold ([`TransportRefusal::HoldOnUnit`]); a slug the table
+    /// lacks is refused [`TransportRefusal::UnknownHold`] (the structure loader collects every
+    /// slug of its batch first, so a loaded file never meets it).
     fn into_spec(
         self,
         definition: &str,
         unit_ids: &BTreeMap<String, UnitTypeId>,
+        factions: &FactionCatalog,
+        holds: Option<&HoldTable>,
     ) -> SimResult<TransportSpec> {
+        let refused = |refusal| {
+            SimCoreError::from(CatalogError::InvalidTransport {
+                definition: definition.to_owned(),
+                refusal,
+            })
+        };
+        let hold = match (self.hold.as_deref(), holds) {
+            (None, _) => None,
+            (Some(_), None) => return Err(refused(TransportRefusal::HoldOnUnit)),
+            (Some(slug), Some(table)) => Some(
+                table
+                    .resolve(slug)
+                    .ok_or_else(|| refused(TransportRefusal::UnknownHold))?,
+            ),
+        };
+        let passenger_factions = self
+            .passenger_factions
+            .iter()
+            .map(|slug| {
+                factions.resolve_faction(definition, slug).map_err(|_| {
+                    SimCoreError::from(CatalogError::InvalidTransport {
+                        definition: definition.to_owned(),
+                        refusal: TransportRefusal::UnknownPassengerFaction,
+                    })
+                })
+            })
+            .collect::<SimResult<Arc<[_]>>>()?;
         let passenger_types = self
             .passenger_types
             .iter()
@@ -1864,7 +2055,13 @@ impl TransportSpecDef {
             smart_load: self.smart_load,
             load_all_radius: self.load_all_radius.map(SimScalar::from_f32_lossy),
             passenger_types,
+            passenger_factions,
+            passenger_attributes: spells::attribute_flags(&self.passenger_attributes),
             targeted_unload: self.targeted_unload,
+            garrison: self.garrison.map(GarrisonSpecDef::to_spec),
+            hold,
+            load_period_ticks: self.load_period_ticks,
+            initial_unload_delay_ticks: self.initial_unload_delay_ticks,
         })
     }
 }
@@ -2032,6 +2229,13 @@ pub(crate) struct UnitModeSpecDef {
     /// The stance's acquisition scan range, world units (D-2).
     #[serde(default)]
     scan_range_override: Option<f32>,
+    /// The abilities usable in this stance (plan `2026-12-08-zerg-burrow` D-2); omitted, all.
+    #[serde(default)]
+    abilities: StanceAbilities,
+    /// Life per tick regained in this stance (plan `2026-12-08-zerg-burrow` D-3); omitted, the
+    /// archetype's.
+    #[serde(default)]
+    hp_regen_per_tick: Option<f32>,
 }
 
 /// A mode's plane and motion as authored in RON (plan
@@ -2158,6 +2362,8 @@ impl UnitModeSpecDef {
                 glide_until_ticks: SimScalar::from_f32_lossy(landing.glide_until_ticks),
             }),
             scan_range_override: self.scan_range_override.map(SimScalar::from_f32_lossy),
+            abilities: self.abilities,
+            hp_regen_per_tick: self.hp_regen_per_tick.map(SimScalar::from_f32_lossy),
             zone: self.zone.map(|zone| ModeZoneSpec {
                 radius: SimScalar::from_f32_lossy(zone.radius),
                 filter: zone.filter,
@@ -2869,6 +3075,8 @@ struct UnitArchetypeDef {
     /// field (plan `2026-12-05-half-unit-supply` D-2).
     supply_cost: AuthoredSupply,
     supply_provided: AuthoredSupply,
+    /// `CargoSize`; required, so a catalog written before the field fails to load.
+    cargo_size: u32,
     build_time_ticks: u32,
     #[serde(default)]
     ground_weapon: Option<WeaponSpecDef>,
@@ -3160,7 +3368,7 @@ impl UnitArchetypeDef {
             builder: authored.builder,
             transport: authored
                 .transport
-                .map(|spec| spec.into_spec(&self.slug, unit_ids))
+                .map(|spec| spec.into_spec(&self.slug, unit_ids, factions, None))
                 .transpose()?,
             abilities: abilities.clone(),
             modes: modes.clone(),
@@ -3293,6 +3501,7 @@ impl UnitArchetypeDef {
             gas_cost: self.gas_cost,
             supply_cost,
             supply_provided,
+            cargo_size: self.cargo_size,
             build_time_ticks: self.build_time_ticks,
             ground_weapon,
             air_weapon,
@@ -3373,6 +3582,15 @@ where
 {
     Option::<RaisedBody>::deserialize(deserializer)?;
     Ok(RefusedRaisedBody::Present)
+}
+
+/// Reads a structure row's refused `cargo_size` written as a unit row writes it (a bare number),
+/// so validation can name the field instead of the parser failing on an `Option`.
+fn deserialize_present_cargo_size<'de, D>(deserializer: D) -> Result<Option<u32>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    u32::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -3537,6 +3755,17 @@ struct StructureArchetypeDef {
     /// `2026-12-09-nydus-network` D-8); omitted, 0.1. A whole number of thousandths in (0, 1].
     #[serde(default = "foundation::default_vital_start")]
     pub build_vital_start: f64,
+    /// Whether the owner may cancel the foundation (`Cancelable`; D-8); omitted, `true`.
+    #[serde(default = "foundation::default_cancelable")]
+    pub cancelable: bool,
+    /// Life armour added while the structure is incomplete (a buff removed by `IsConstructing`;
+    /// D-8); omitted, 0. Not negative.
+    #[serde(default)]
+    pub constructing_armor_bonus: f64,
+    /// Whether the structure's completion alerts its owner's enemies (`NydusDetect`; D-8,
+    /// Amendment 1); omitted, `false`.
+    #[serde(default)]
+    pub completion_alert: bool,
     /// The units the structure leaves when it dies (plan
     /// `2026-12-01-death-spawns-and-hangar-commands` D-1); `None` when omitted.
     #[serde(default)]
@@ -3560,6 +3789,13 @@ struct StructureArchetypeDef {
     /// Whether the structure comes into being only by a morph (D-3); omitted, `false`.
     #[serde(default)]
     pub morph_only: bool,
+    /// The default stance's orders when authored (plan `2026-12-09-nydus-network` Amendment 3,
+    /// B-349): for a structure whose 5.0.14 unit type breaks the derived rule of
+    /// [`UnitArchetype::stance_orders`], as the unarmed Nydus Network and Worm carry `stop`
+    /// (`liberty` UnitData:9929, :9943 and :9184, :9186). `None` when omitted, which derives
+    /// them. A structure never moves, so validation refuses Hold Position and Scan Move here.
+    #[serde(default)]
+    pub default_stance_orders: Option<StanceOrders>,
     /// The power fields the structure provides (plan `2026-12-02-morphs-larva-warpin-power`
     /// D-12); omitted, none.
     #[serde(default)]
@@ -3593,6 +3829,11 @@ struct StructureArchetypeDef {
     /// data, empty when omitted.
     #[serde(default)]
     pub effects: ArchetypeEffects,
+    /// Refused: a structure is never cargo, so it authors no `cargo_size` (plan
+    /// `2026-12-09-bunker-garrison` D-2). Authored as a unit row authors it (`cargo_size: 1`);
+    /// `Some` marks it present.
+    #[serde(default, deserialize_with = "deserialize_present_cargo_size")]
+    pub(crate) cargo_size: Option<u32>,
     /// Refused: structures cannot carry `raised_body` (plan
     /// `2026-11-28-raised-bubble-mist-pillar` D-1). Any authored key (`Some` or `None`) becomes
     /// [`RefusedRaisedBody::Present`] here so `validate()` refuses it with [`CatalogError`];
@@ -3604,17 +3845,20 @@ struct StructureArchetypeDef {
 impl StructureArchetypeDef {
     /// The capability bundle of this structure: a dropoff, an extractor and whether it hides its
     /// harvesters (plan `2026-11-24-hidden-harvesters` D-1), its abilities, its auto-rally
-    /// (plan `2026-11-23-production-queue` D-7) and its death spawn, resolved against
-    /// `unit_ids` (plan `2026-12-01-death-spawns-and-hangar-commands` D-1); no other unit
+    /// (plan `2026-11-23-production-queue` D-7), its death spawn, resolved against
+    /// `unit_ids` (plan `2026-12-01-death-spawns-and-hangar-commands` D-1), and its transport,
+    /// whose hold resolves against `holds` (plan `2026-12-09-nydus-network` D-1); no other unit
     /// capability.
     ///
     /// # Errors
     /// [`SimCoreError::CatalogInvalidValue`] when the death spawn names no unit of `unit_ids`.
     fn capabilities(
         &self,
+        factions: &FactionCatalog,
         unit_ids: &BTreeMap<String, UnitTypeId>,
         modes: &[UnitModeSpec],
         networks: &[String],
+        holds: &HoldTable,
     ) -> SimResult<ArchetypeCapabilities> {
         let death_spawn = self
             .death_spawn
@@ -3659,7 +3903,10 @@ impl StructureArchetypeDef {
             transport: self
                 .transport
                 .as_ref()
-                .map(|spec| spec.clone().into_spec(&self.slug, unit_ids))
+                .map(|spec| {
+                    spec.clone()
+                        .into_spec(&self.slug, unit_ids, factions, Some(holds))
+                })
                 .transpose()?,
             abilities: self.abilities.clone(),
             modes: modes.to_vec(),
@@ -3712,6 +3959,9 @@ impl StructureArchetypeDef {
     pub(crate) fn foundation(&self) -> SimResult<FoundationSpec> {
         foundation::FoundationDef {
             build_vital_start: self.build_vital_start,
+            cancelable: self.cancelable,
+            constructing_armor_bonus: self.constructing_armor_bonus,
+            completion_alert: self.completion_alert,
         }
         .resolve(&self.slug)
     }
@@ -3747,7 +3997,8 @@ impl StructureArchetypeDef {
     /// Converts a structure definition into a unified [`UnitArchetype`], resolving its faction
     /// and weapon classes against `factions`, its death spawn's unit against `unit_ids` and its
     /// power networks against `networks` (the catalog's network table, plan
-    /// `2026-12-02-morphs-larva-warpin-power` D-12).
+    /// `2026-12-02-morphs-larva-warpin-power` D-12) and its transport's hold against `holds` (plan
+    /// `2026-12-09-nydus-network` D-1).
     ///
     /// # Errors
     /// Any conversion failure of the row, and [`SimCoreError::CatalogInvalidValue`] for a power
@@ -3757,11 +4008,12 @@ impl StructureArchetypeDef {
         factions: &FactionCatalog,
         unit_ids: &BTreeMap<String, UnitTypeId>,
         networks: &[String],
+        holds: &HoldTable,
     ) -> SimResult<UnitArchetype> {
         // Exact: validation admits only multiples of 1/16 (plan `2026-11-18-structure-radius` D-2).
         let radius = SimScalar::from_num(self.radius);
         let modes = self.take_modes(factions, unit_ids)?;
-        let capabilities = self.capabilities(unit_ids, &modes, networks)?;
+        let capabilities = self.capabilities(factions, unit_ids, &modes, networks, holds)?;
         let foundation = self.foundation()?;
         // No rule reads a structure's terrain radius (units meet its shape, B-131, B-134, and it
         // never moves). The shape's smaller half-extent keeps `motion_entry`'s map-edge domain
@@ -3840,6 +4092,8 @@ impl StructureArchetypeDef {
             gas_cost: self.gas_cost,
             supply_cost: Supply::ZERO,
             supply_provided,
+            // A structure is never cargo (validation refuses an authored `cargo_size`).
+            cargo_size: 0,
             build_time_ticks: self.build_time_ticks,
             ground_weapon,
             air_weapon,
@@ -3859,9 +4113,9 @@ impl StructureArchetypeDef {
             creep_speed_multiplier: SimScalar::ONE,
             placed_by_ability: self.placed_by_ability,
             foundation,
-            // Structures always derive their default stance (plan `2026-11-24-attack-orders`
-            // D-1): every shipped one follows the rule.
-            default_stance_orders: None,
+            // Derived unless the row authors it (plan `2026-11-24-attack-orders` D-1; plan
+            // `2026-12-09-nydus-network` Amendment 3, B-349).
+            default_stance_orders: self.default_stance_orders,
             collision_class: None,
             selectable: true,
             order_targetable: true,
@@ -4346,8 +4600,9 @@ mod tests {
 /// archetype's). Built by `Entity::stance_weapons`; read by [`UnitArchetype::weapon_in_stance`].
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct StanceWeapons<'a> {
-    /// The ground weapon replacing the archetype's, if any.
-    pub ground: Option<&'a WeaponSpec>,
+    /// The ground weapon override, if the stance has one: `Some(Some(w))` replaces the
+    /// archetype's ground weapon, `Some(None)` removes it (plan `2026-12-08-zerg-burrow` D-1).
+    pub ground: Option<Option<&'a WeaponSpec>>,
     /// The air weapon override, if the stance has one.
     pub air: Option<Option<&'a WeaponSpec>>,
 }

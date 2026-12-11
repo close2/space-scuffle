@@ -112,6 +112,24 @@ fn footprint(arch: &UnitArchetype) -> (u32, u32) {
     }
 }
 
+/// Every authored structure row a unit raises whose `placement_excludes` holds `flag`: the
+/// crawler analogues for `Fogged`. A row only an ability lays (the Nydus Worm analogue, which
+/// also refuses `Fogged`) has no builder, and its site is judged by the summon
+/// (`nydus_emergence_tests.rs`).
+fn raised_checking(world: &SimWorld, flag: PlacementFlag) -> Vec<UnitTypeId> {
+    checking(world, flag)
+        .into_iter()
+        .filter(|&kind| {
+            world.catalog.get(kind).is_ok_and(|target| {
+                world
+                    .catalog
+                    .archetypes()
+                    .any(|arch| arch.can_raise(target))
+            })
+        })
+        .collect()
+}
+
 /// Every authored structure row whose `placement_excludes` holds `flag` (a derived faction's
 /// rows are their sources', `coven_catalog_tests.rs`).
 fn checking(world: &SimWorld, flag: PlacementFlag) -> Vec<UnitTypeId> {
@@ -644,7 +662,7 @@ fn crawler_site(
 /// that cell, in admission and in the preview; a site in sight is admitted.
 #[test]
 fn a_crawler_needs_sight() -> TestResult {
-    let crawlers = checking(&world()?, PlacementFlag::Fogged);
+    let crawlers = raised_checking(&world()?, PlacementFlag::Fogged);
     assert_eq!(crawlers.len(), 2, "the two crawler rows check Fogged");
     for crawler in crawlers {
         let mut world = world()?;
@@ -725,7 +743,7 @@ fn an_unexplored_site_is_refused_only_by_fogged() -> TestResult {
         "the 3×3 structure"
     );
     assert_eq!(seen(&world, site)?, VisibilityState::Unexplored);
-    let crawlers = checking(&probe, PlacementFlag::Fogged);
+    let crawlers = raised_checking(&probe, PlacementFlag::Fogged);
     assert!(!crawlers.is_empty(), "rows refuse Fogged");
     for crawler in crawlers {
         let mut world = unexplored_world()?;

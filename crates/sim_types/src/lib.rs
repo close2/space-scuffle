@@ -54,16 +54,16 @@ pub use commands::{
     AttackCommand, AttackDashSpec, AttackOrigin, AutoRallySpec, BarrierSpec, BuildApproach,
     BuilderSpec, ChannelSpec, DeathSpawnSpec, FollowKind, HangarDeath, HangarSpec, HarvesterSpec,
     LandingSpec, ModeDirection, ModeZoneSpec, OverclockSpec, PeonRule, PlaceStructureSpec,
-    PlayerCommand, StanceOrders, StrikeMagazineSpec, TickBundle, TickInputBundle, UnitModeSpec,
-    UnitOrder,
+    PlayerCommand, StanceAbilities, StanceOrders, StrikeMagazineSpec, TickBundle, TickInputBundle,
+    UnitModeSpec, UnitOrder,
 };
 pub use creep::{CreepGenerationSpec, CreepSourceId, OffCreepDamageSpec};
 pub use effects::{
     CancelOrdersDef, DamageDef, DamageResponses, DisplaceDef, DisplaceDestination, EffectAnchor,
-    EffectContext, EffectDef, EffectId, EffectNodeDef, EffectTarget, EffectUnit, FilterAlliance,
-    LaunchMissileDef, LiftSpec, MissileView, ModifyVitalsDef, OriginPlacement, PersistentDef,
-    QueueLarvaInjectDef, SearchDef, SetDef, StatusId, StatusRefDef, StatusSpec, StructureRule,
-    TargetFilter, TargetPlane, VitalChange, MAX_FILTER_STATUSES,
+    EffectContext, EffectDef, EffectId, EffectNodeDef, EffectTarget, EffectUnit, EnumPassengersDef,
+    FilterAlliance, GarrisonRule, LaunchMissileDef, LiftSpec, MissileView, ModifyVitalsDef,
+    OriginPlacement, PersistentDef, QueueLarvaInjectDef, SearchDef, SetDef, StatusId, StatusRefDef,
+    StatusSpec, StructureRule, TargetFilter, TargetPlane, VitalChange, MAX_FILTER_STATUSES,
 };
 pub use enums::{
     AnimState, AttributeFlags, MoverType, ResourceKind, ShapeKind, SilhouetteClass,
@@ -74,7 +74,7 @@ pub use footprint::{
     FootprintShape, QuarterOutline, FOOTPRINT_QUARTERS_PER_CELL, QUARTER_OUTLINE_CAPACITY,
 };
 pub use ids::{
-    ArmorClassId, CollisionClass, EntityId, FactionId, PerPlayer, PlayerId, PlayerSlot,
+    ArmorClassId, CollisionClass, EntityId, FactionId, HoldId, PerPlayer, PlayerId, PlayerSlot,
     PlayerSlotError, ResourceNodeId, TeamId, Tick, UnitTypeId, WeaponClassId, MAX_PLAYERS,
 };
 pub use larva::{LarvaBodySpec, LarvaSpec};
@@ -87,7 +87,7 @@ pub use player_view::{
     ChannelStateView, CommandOptionView, CommandSubject, CreepGenerationView, HangarView,
     LarvaSpawnerView, ModeStateView, OptionLock, OrderPathKind, OrderPathView, PlayerView,
     PowerFieldView, QueuedItem, QueuedJobView, RallyView, RememberedStructureView, SiteRefusal,
-    StructureQueueView, UnitMorphView, VisibleNodeView, WarpGateView,
+    StructureAlertView, StructureQueueView, UnitMorphView, VisibleNodeView, WarpGateView,
 };
 pub use power::{CliffReach, PowerNetworkId, PowerRequirement, PowerSourceSpec, PowerUserSpec};
 pub use presentation::{
@@ -102,7 +102,7 @@ pub use snapshot::{
     RenderSnapshot, ResourceNodeView,
 };
 pub use supply::{AuthoredSupply, Supply, SupplyRefusal};
-pub use transport::TransportSpec;
+pub use transport::{GarrisonSpec, TransportSpec};
 pub use upgrades::{
     PlayerUpgradeState, UnitStatDeltas, UpgradeApplicationError, UpgradeEffect, UpgradeStat,
 };

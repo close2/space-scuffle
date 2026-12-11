@@ -67,11 +67,12 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     },
     FloatAllowance {
         path: "crates/sim_types/src/player_view.rs",
-        count: 4,
-        reason: "presentation: a rally's point, an order path's point and a power field's centre \
-                 and radius in `PlayerView`, the viewer's record for the HUD (plans \
-                 `2026-11-23-production-queue` D-10, `2026-12-02-small-fixes-round` N-4 and \
-                 `2026-12-02-morphs-larva-warpin-power` WP8)",
+        count: 5,
+        reason: "presentation: a rally's point, an order path's point, a power field's centre \
+                 and radius and a structure alert's position in `PlayerView`, the viewer's \
+                 record for the HUD (plans `2026-11-23-production-queue` D-10, \
+                 `2026-12-02-small-fixes-round` N-4, `2026-12-02-morphs-larva-warpin-power` WP8 \
+                 and `2026-12-09-nydus-network` D-11)",
     },
     FloatAllowance {
         path: "crates/sim_types/src/presentation.rs",
@@ -86,9 +87,10 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog.rs",
-        count: 118,
+        count: 121,
         reason: "authoring: catalog RON fields are decimal and converted to fixed-point at load \
-                 (the two detection radii: plan `2026-11-23-vision-and-detection` D-2; a missile \
+                 (a mode's regeneration: plan `2026-12-08-zerg-burrow` D-3; \
+                 the two detection radii: plan `2026-11-23-vision-and-detection` D-2; a missile \
                  mover's bound and phases: plan `2026-11-27-weapon-delivery` D-2; a hangar's \
                  leash: plan `2026-11-28-carrier-interceptors` D-2; a phase end's distance, \
                  `PhaseEndDef`: plan `2026-11-28-missile-movers-b52` D-2; an impact spawn's \
@@ -106,15 +108,17 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
                  a mode's zone radii, `ModeZoneDef`: plan \
                  `2026-12-08-liberator-defender-viking-landing` D-3; a mode's locomotion, landing \
                  and scan range, `StanceLocomotionDef`, `LandingDef`: the same plan's D-2 and D-6; \
-                 a structure's vital start, `StructureArchetypeDef`: plan \
-                 `2026-12-09-nydus-network` D-8)",
+                 a garrison's range bonus, `GarrisonSpecDef`: plan `2026-12-09-bunker-garrison` \
+                 D-1; a structure's vital start and constructing armour bonus, \
+                 `StructureArchetypeDef`: plan `2026-12-09-nydus-network` D-8)",
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog/foundation.rs",
-        count: 3,
-        reason: "authoring: a structure's `build_vital_start` is a decimal RON field, converted \
-                 at load to exact thousandths (plan `2026-12-09-nydus-network` D-8, evidence \
-                 §1.4; read for life and shields by plan `2026-12-10-faction-construction` D-8)",
+        count: 4,
+        reason: "authoring: a structure's `build_vital_start` and `constructing_armor_bonus` are \
+                 decimal RON fields, converted at load to exact thousandths and to fixed point \
+                 (plan `2026-12-09-nydus-network` D-8, evidence §1.4; the vital start read for life \
+                 and shields by plan `2026-12-10-faction-construction` D-8)",
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog/modes.rs",
@@ -133,9 +137,9 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog/validation.rs",
-        count: 55,
+        count: 56,
         reason: "authoring: range checks on catalog decimals before their fixed-point conversion \
-                 (the detection radius: plan `2026-11-23-vision-and-detection` D-2; missile \
+                 (a mode's regeneration: plan `2026-12-08-zerg-burrow` D-3; the detection radius: plan `2026-11-23-vision-and-detection` D-2; missile \
                  movers' bounds and phase ends: plans `2026-11-27-weapon-delivery` D-4 and \
                  `2026-11-28-missile-movers-b52` D-4; a throw's vector and a phase's turn rate: \
                  plan `2026-11-27-missile-throws-and-escorts` D-1)",

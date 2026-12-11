@@ -41,8 +41,13 @@
         attack: (ping_ticks: 107, life_ticks: 268, overlap_ticks: 268, overlap_global: 2, overlap_local: 1,
                  overlap_radius: 15.0, color: (1.0, 0.0, 0.0)),
         ping: (ping_ticks: 107, color: (1.0, 1.0, 0.0)), // AlertData:3-21 default PingTime 6, PingColor yellow
+        // An enemy structure's completion (plan 2026-12-09-nydus-network D-11, Amendment 1): liberty AlertData:768-772
+        // NydusDetect sets no Life and no Flags Ping, so it lives the root default Life 8 s = 143 ticks (core
+        // AlertData:14) and draws no ring; only the observers' twin pings (evidence R-2).
+        completion: (life_ticks: 143),
         ring_radius_px: (4.0, 14.0), ring_px: 2.0,
         text_town: "Your base is under attack.",
         text_unit: "Your forces are under attack.",
+        text_completion: "A {name} has emerged.",
     ),
 )

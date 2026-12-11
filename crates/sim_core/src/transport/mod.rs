@@ -5,7 +5,20 @@
 //! derive membership in stable entity order. Public transactions validate once,
 //! prepare without mutation, then commit under exclusive world access. This is a
 //! low-level lifecycle API; [`orders`] builds the player's range and capacity rules on it.
+//!
+//! A passenger that boards a carrier whose effective spec has a garrison (plan
+//! `2026-12-09-bunker-garrison` D-3) is set at the carrier's centre and given a
+//! [`GarrisonPost`] cache, from which it fires out; the unload commit clears it. The cache is
+//! derived, never hashed, and [`SimWorld::validate_transport_links`] checks it against the link.
+//!
+//! A carrier whose spec names a shared hold opens on one cargo with every other live exit of
+//! that hold and owner (plan `2026-12-09-nydus-network` D-2, the `hold` module): every inverse
+//! query reads through [`SimWorld::hold_passengers`], and a dead exit's cargo is re-linked to a
+//! surviving exit before the reap.
 
+mod garrison;
+mod hold;
+pub(crate) use hold::{hold_passengers_in, live_exit_hold};
 mod lifecycle;
 mod orders;
 #[cfg(test)]
@@ -13,8 +26,20 @@ mod tests;
 
 use crate::movement::{DisplacementAdmissionError, MovementInvariant};
 use crate::{Entity, SimWorld, SimulationDiagnostic};
-use sim_types::{EntityId, ShapeKind, SimVec2, Tick};
+use sim_types::{EntityId, GarrisonSpec, ShapeKind, SimScalar, SimVec2, Tick};
 use thiserror::Error;
+
+/// Where a passenger fires from while it is aboard a garrison (plan
+/// `2026-12-09-bunker-garrison` D-3, Amendment 1 A1.1): the carrier's garrison and the
+/// carrier's collision radius, world units, from which the passenger's reach is measured. A
+/// cache on [`Entity`], derived from the carrier link and the catalog, never hashed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GarrisonPost {
+    /// The carrier's garrison, from its effective transport spec.
+    pub spec: GarrisonSpec,
+    /// The carrier's collision radius, world units.
+    pub carrier_radius: SimScalar,
+}
 
 /// Corrupt existing identity or carrier relation; never an ordinary refused request.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -113,6 +138,16 @@ pub(crate) struct TransportWorkspace {
     pub(crate) unloading: Vec<EntityId>,
     // Load All candidates as (squared centre distance, id); rebuilt by each Load All order.
     pub(crate) load_all_candidates: Vec<((u128, u128), EntityId)>,
+    // A redirected command's recipients that are no redirecting carrier (plan
+    // `2026-12-09-bunker-garrison` D-6); rebuilt by each redirect.
+    pub(crate) redirect_others: Vec<EntityId>,
+    // A redirected command's passengers in boarding order; rebuilt by each redirect.
+    pub(crate) redirect_passengers: Vec<EntityId>,
+    // One carrier's passengers in load order; rebuilt per carrier of each redirect.
+    pub(crate) redirect_aboard: Vec<EntityId>,
+    // Carriers whose cargo fires this tick with what it threatens, ascending by carrier (plan
+    // `2026-12-09-bunker-garrison` Amendment 1, A1.2); rebuilt at the start of acquisition.
+    pub(crate) garrison_threats: Vec<(EntityId, garrison::CargoThreat)>,
 }
 
 impl SimWorld {
@@ -120,7 +155,9 @@ impl SimWorld {
     ///
     /// Dead members remain valid until controlled reap. Existing linked members
     /// must be completed, same-owner, nonnested, correctly keyed and catalogued;
-    /// passengers may own neither foundations nor paid/channel work. Complexity
+    /// passengers may own neither foundations nor paid/channel work, and a
+    /// passenger's garrison cache must equal what its carrier gives (plan
+    /// `2026-12-09-bunker-garrison` D-3); an unlinked unit has none. Complexity
     /// is O(N log N), with no inverse scan per passenger and no cached trust bit.
     ///
     /// # Errors
@@ -131,6 +168,12 @@ impl SimWorld {
             .set(self.transport_validation_count.get().saturating_add(1));
         for (&id, passenger) in &self.entities {
             let Some(carrier_id) = passenger.transport_carrier() else {
+                if passenger.garrison.is_some() {
+                    return Err(TransportInvariant::Entity {
+                        entity: id,
+                        reason: "garrison cache without a carrier",
+                    });
+                }
                 continue;
             };
             let invalid = |reason| TransportInvariant::Link {
@@ -153,7 +196,10 @@ impl SimWorld {
             if passenger.owner != carrier.owner {
                 return Err(invalid("stored owners differ"));
             }
-            if !passenger.is_completed || !carrier.is_completed {
+            // An emerging hold exit may hold cargo re-linked to it (plan
+            // `2026-12-09-nydus-network` D-2, D-6); nothing boards or leaves through it.
+            let carrier_may_be_incomplete = hold::exit_hold(&self.catalog, carrier).is_some();
+            if !passenger.is_completed || !(carrier.is_completed || carrier_may_be_incomplete) {
                 return Err(invalid("linked participant is incomplete"));
             }
             if self.map.structures().contains_key(&id) || self.transport_is_dome(id)? {
@@ -162,12 +208,29 @@ impl SimWorld {
             if passenger_busy(passenger) {
                 return Err(invalid("passenger has paid production or channel state"));
             }
+            if passenger.garrison != self.garrison_post(carrier_id) {
+                return Err(invalid("garrison cache differs from the carrier's"));
+            }
         }
         Ok(())
     }
 
+    /// The post a passenger of `carrier` fires from: its effective spec's garrison with its
+    /// collision radius, or `None` for a carrier without a garrison (plan
+    /// `2026-12-09-bunker-garrison` D-3).
+    pub(crate) fn garrison_post(&self, carrier: EntityId) -> Option<GarrisonPost> {
+        let spec = self.transport_spec(carrier)?.garrison?;
+        let entity = self.entities.get(&carrier)?;
+        let arch = self.catalog.get(entity.unit_type_id).ok()?;
+        Some(GarrisonPost {
+            spec,
+            carrier_radius: arch.collision_radius,
+        })
+    }
+
     /// Whether `carrier` has any registered passenger, including dead members
-    /// awaiting reap. This rare inverse query scans in deterministic ID order.
+    /// awaiting reap; for a hold exit, whether its hold has any (plan
+    /// `2026-12-09-nydus-network` D-2). This rare inverse query scans in deterministic ID order.
     ///
     /// # Errors
     /// Returns malformed graph or requested-carrier identity evidence.
@@ -178,9 +241,7 @@ impl SimWorld {
     }
 
     pub(crate) fn has_transport_passengers_prevalidated(&self, carrier: EntityId) -> bool {
-        self.entities
-            .values()
-            .any(|actor| actor.transport_carrier() == Some(carrier))
+        self.hold_passengers(carrier).next().is_some()
     }
 
     /// Loads one eligible same-owner passenger without inventing boarding range,
@@ -260,6 +321,8 @@ impl SimWorld {
             entity: passenger,
             reason: "the boarding order is exhausted",
         })?;
+        let post = self.garrison_post(carrier);
+        let carrier_position = source.position;
         let actor = self
             .entities
             .get_mut(&passenger)
@@ -275,9 +338,27 @@ impl SimWorld {
         actor.current_target = None;
         actor.weapon_target = None;
         actor.current_funnel_waypoints.clear();
+        if post.is_some() {
+            // A garrisoned passenger fires from the carrier's centre; the carrier is a
+            // structure, so the position stays right while it is aboard. Its swing and burst
+            // end at boarding, as a passenger's always have (plan `2026-12-09-bunker-garrison`
+            // D-3); its cooldown, heading and statuses are kept.
+            actor.position = carrier_position;
+            actor.garrison = post;
+            if matches!(
+                actor.weapon_phase,
+                crate::entity::WeaponPhase::Windup { .. }
+            ) {
+                actor.weapon_phase = crate::entity::WeaponPhase::Ready;
+            }
+            actor.pending_strikes = None;
+        }
         self.next_boarding_seq = next;
         // A carried unit's turret tracks nothing (plan `2026-11-26-turret-tracking-weapon` D-2).
         self.tracked_targets.release(passenger);
+        if post.is_some() {
+            self.refresh_status_modifiers(passenger);
+        }
         Ok(TransportReceipt {
             passenger,
             carrier,
@@ -322,7 +403,31 @@ impl SimWorld {
         let carrier = actor
             .transport_carrier()
             .ok_or(TransportAdmissionError::NotLoaded(passenger))?;
-        let source = self.transport_requested_participant(carrier)?;
+        self.unload_through_prevalidated(passenger, carrier, destination)
+    }
+
+    /// Sets the living `passenger` of `exit`'s hold down at exactly `destination` (world units)
+    /// through `exit`: the unload of [`Self::unload_transport_prevalidated`], with the exit
+    /// that unloads, not the one the passenger is linked to, required to be live and completed
+    /// (plan `2026-12-09-nydus-network` D-2, D-4). For a carrier without a hold the two are
+    /// the same entity. A structure exit then gives the passenger its rally (D-5).
+    pub(crate) fn unload_through_prevalidated(
+        &mut self,
+        passenger: EntityId,
+        exit: EntityId,
+        destination: SimVec2,
+    ) -> Result<TransportReceipt, TransportAdmissionError> {
+        let actor = self.transport_requested_participant(passenger)?;
+        if self.map.structures().contains_key(&passenger) {
+            return Err(DisplacementAdmissionError::RegisteredFoundation(passenger).into());
+        }
+        let linked = actor
+            .transport_carrier()
+            .ok_or(TransportAdmissionError::NotLoaded(passenger))?;
+        if !self.same_hold(linked, exit) {
+            return Err(TransportAdmissionError::NotLoaded(passenger));
+        }
+        let source = self.transport_requested_participant(exit)?;
         for entity in [actor, source] {
             if !entity.is_alive() {
                 return Err(TransportAdmissionError::DeadEntity(entity.id));
@@ -332,7 +437,10 @@ impl SimWorld {
             }
         }
         self.validate_displacement_destination_prevalidated(passenger, destination)?;
-        self.commit_unload(passenger, carrier, destination)
+        let receipt = self.commit_unload(passenger, exit, destination)?;
+        // A unit a structure sets down takes its rally (plan `2026-12-09-nydus-network` D-5).
+        self.rally_set_down(exit, passenger);
+        Ok(receipt)
     }
 
     /// Sets the validated `passenger` of `carrier` down at `destination`: the commit shared by
@@ -357,12 +465,21 @@ impl SimWorld {
         actor.velocity = SimVec2::ZERO;
         actor.order_queue.clear();
         actor.current_funnel_waypoints.clear();
-        // A swing frozen in the hold was bound to orders the unit no longer has.
+        // A swing frozen in the hold, or a garrisoned passenger's swing, was bound to orders the
+        // unit no longer has: it ends with no cooldown charged, and so does a garrisoned
+        // passenger's burst (plan `2026-12-09-bunker-garrison` D-9). The cooldown is kept.
         if matches!(
             actor.weapon_phase,
             crate::entity::WeaponPhase::Windup { .. }
         ) {
             actor.weapon_phase = crate::entity::WeaponPhase::Ready;
+        }
+        let garrisoned = actor.garrison.take().is_some();
+        if garrisoned {
+            actor.pending_strikes = None;
+            actor.current_target = None;
+            actor.weapon_target = None;
+            self.refresh_status_modifiers(passenger);
         }
         Ok(TransportReceipt {
             passenger,

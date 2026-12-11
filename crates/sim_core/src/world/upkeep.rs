@@ -51,6 +51,7 @@ use super::abilities::Caster;
 use crate::catalog::{UnitArchetype, UnitCatalog};
 use crate::entity::Entity;
 use crate::production::construction::Raising;
+use crate::world::stance_motion::StanceResearch;
 use crate::SimWorld;
 use sim_types::{EntityId, SimScalar};
 
@@ -87,8 +88,9 @@ impl SimWorld {
         automatic.clear();
         auto_morphs.clear();
         let (upgrades, power) = (&self.player_upgrades, &*self.power);
+        let research = StanceResearch::new(upgrades, &self.upgrade_catalog);
         for entity in self.entities.values_mut() {
-            upkeep_entity(entity, catalog);
+            upkeep_entity(entity, catalog, research);
             note_self_driven(entity, catalog, &mut raising, &mut automatic);
             note_auto_morph(entity, catalog, upgrades, power, &mut auto_morphs);
         }
@@ -257,7 +259,7 @@ fn shields_regenerate(arch: &UnitArchetype, ticks_since_last_damage: u16) -> boo
 /// regeneration (completed entities only), mode-drain, shield regeneration, strike-magazine,
 /// hit-flash and timed-life timers by one tick, in that order. Dead entities are left untouched
 /// until reap.
-fn upkeep_entity(entity: &mut Entity, catalog: &UnitCatalog) {
+fn upkeep_entity(entity: &mut Entity, catalog: &UnitCatalog, research: StanceResearch<'_>) {
     // Dead entities retain their ledger until reap; passive regeneration
     // must never resurrect them or resume their production.
     if !entity.is_alive() {
@@ -272,6 +274,8 @@ fn upkeep_entity(entity: &mut Entity, catalog: &UnitCatalog) {
                     match arch.abilities.get(usize::from(ability_index)) {
                         Some(ability) => {
                             entity.apply_mode_transition(arch, &ability.effect);
+                            // Rule M of plan `2026-12-08-zerg-burrow` D-5.
+                            SimWorld::settle_stance_anchor(research, catalog, entity, arch);
                         }
                         None => entity.leave_mode(arch),
                     }
@@ -295,6 +299,10 @@ fn upkeep_entity(entity: &mut Entity, catalog: &UnitCatalog) {
     // before tasks, so a countdown set to P on a drop at tick T reaches zero at T + P.
     entity.unload_cooldown = entity.unload_cooldown.saturating_sub(1);
 
+    // The carrier's load period (plan `2026-12-09-nydus-network` D-3), counted the same way: a
+    // boarding at T through a door of period P lets the next one board at T + P.
+    entity.load_cooldown = entity.load_cooldown.saturating_sub(1);
+
     // Buff timers
     for buff in &mut entity.active_buffs {
         buff.remaining_ticks = buff.remaining_ticks.saturating_sub(1);
@@ -310,7 +318,8 @@ fn upkeep_entity(entity: &mut Entity, catalog: &UnitCatalog) {
         // A status may change the energy rate (plan `2026-12-08-control-spells` D-6).
         if entity.is_completed {
             if entity.ticks_since_last_damage >= arch.hp_regen_delay_ticks {
-                entity.hp = (entity.hp + arch.hp_regen_per_tick).min(entity.max_hp);
+                // A stance may regenerate at its own rate (plan `2026-12-08-zerg-burrow` D-3).
+                entity.hp = (entity.hp + entity.hp_regen_per_tick(arch)).min(entity.max_hp);
             }
             let energy_regen = entity
                 .status_modifiers()

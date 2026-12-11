@@ -158,6 +158,10 @@ fn ordinary_rejections_do_not_expose_debug_id_wrappers() {
 
 /// Position of `error` in [`game_errors`]. No wildcard: a new variant stops this compiling,
 /// and the table test then fails until the new case is in the table.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one match arm per game command refusal, in the slot order of `game_errors`"
+)]
 const fn game_error_slot(error: &GameCommandError) -> usize {
     match error {
         GameCommandError::MatchOver => 0,
@@ -255,7 +259,10 @@ const fn game_error_slot(error: &GameCommandError) -> usize {
         GameCommandError::NoCancelableChannel => 80,
         GameCommandError::Uncommandable(_) => 81,
         GameCommandError::SuppressedOrder(_) => 82,
-        GameCommandError::RaisesItself(_) => 83,
+        GameCommandError::NotCargo { .. } => 83,
+        GameCommandError::NoCapablePassenger(_) => 84,
+        GameCommandError::NotCancelable(_) => 85,
+        GameCommandError::RaisesItself(_) => 86,
     }
 }
 
@@ -263,7 +270,7 @@ const fn game_error_slot(error: &GameCommandError) -> usize {
     clippy::too_many_lines,
     reason = "one table entry per game command refusal, in the slot order of `game_error_slot`"
 )]
-fn game_errors() -> [GameCommandError; 84] {
+fn game_errors() -> [GameCommandError; 87] {
     let node = ResourceNodeId(7);
     [
         GameCommandError::MatchOver,
@@ -388,6 +395,12 @@ fn game_errors() -> [GameCommandError; 84] {
         GameCommandError::NoCancelableChannel,
         GameCommandError::Uncommandable(ID),
         GameCommandError::SuppressedOrder(ID),
+        GameCommandError::NotCargo {
+            carrier: ID,
+            passenger: ID,
+        },
+        GameCommandError::NoCapablePassenger(ID),
+        GameCommandError::NotCancelable(ID),
         GameCommandError::RaisesItself(ID),
     ]
 }
@@ -541,6 +554,26 @@ fn a_morph_orders_only_refusal_says_so() {
     let mut text = String::new();
     write_game_reason(&mut text, &GameCommandError::MorphOrdersOnlyRecipient(ID));
     assert_eq!(text, "a selected unit takes no order but its morphs");
+}
+
+/// Plan `2026-12-08-zerg-burrow` C-5 and A3.2: a burrow, an unburrow and a landing share the
+/// placement refusal, so its sentence names the stance and not a landing; a move that reaches
+/// only units rule M anchors (no capable recipient) reads as the selection's refusal.
+#[test]
+fn a_refused_placement_and_an_anchored_move_say_so() {
+    let mut text = String::new();
+    write_game_reason(
+        &mut text,
+        &GameCommandError::ModeSwitch(ModeRejection::NoLandingSite),
+    );
+    assert_eq!(text, "there is no room here for that stance");
+    assert!(!text.contains("land"), "a burrow is not a landing: {text}");
+    text.clear();
+    write_submission_rejection(&mut text, &SubmissionError::EmptySelection);
+    assert!(
+        text.contains("select units that can perform this order"),
+        "{text}"
+    );
 }
 
 #[test]

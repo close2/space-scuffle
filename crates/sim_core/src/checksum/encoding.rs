@@ -354,7 +354,12 @@ fields!(ActiveBuff {
     speed_multiplier,
     attack_rate_multiplier
 });
-fields!(UnloadHere { idle_ticks });
+// Plan `2026-12-09-nydus-network` D-4 (schema 87): the stream's boarding bound, after the idle
+// ticks.
+fields!(UnloadHere {
+    idle_ticks,
+    boarded_before
+});
 fields!(BarrierState {
     raised_ticks,
     absorb_left,
@@ -429,6 +434,8 @@ fields!(Entity {
     attack_dash_cooldown,
     // Plan `2026-12-07-transport-unload-cadence` D-3 (schema 80): the carrier's unload period.
     unload_cooldown,
+    // Plan `2026-12-09-nydus-network` D-3 (schema 87): the door's load period.
+    load_cooldown,
     // Its Amendment 1, D-A1 and D-A2 (schema 81): the passenger's place in the boarding order,
     // and the carrier's unload here (an option tag, then its idle ticks).
     boarding_seq,
@@ -509,6 +516,8 @@ fields!(Entity {
 } unhashed {
     hull_turn_budget,
     status_modifiers,
+    // Plan `2026-12-09-bunker-garrison` D-3: a cache validated against the carrier link.
+    garrison,
 });
 // Plan `2026-12-08-control-spells` §6 (schema 85): a spell channel's reason to end, by tag.
 impl Canonical for ChannelEnd {

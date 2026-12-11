@@ -1387,10 +1387,13 @@ fn mode_unit(harness: &Harness, kind: ModeKind) -> (UnitTypeId, u8) {
                 && presentable_type(harness, archetype.unit_type_id)
         })
         .find_map(|archetype| {
-            let mode = archetype
-                .abilities
-                .iter()
-                .find_map(|ability| mode_of_ability(archetype, ability))?;
+            // A switch the player makes without research (plan `2026-12-08-zerg-burrow`: the
+            // Swarm burrows wait for the Burrow research).
+            let research = &harness.world().upgrade_catalog;
+            let mode = archetype.abilities.iter().find_map(|ability| {
+                mode_of_ability(archetype, ability)
+                    .filter(|_| !research.unlocks_ability(&archetype.slug, &ability.name))
+            })?;
             let index = archetype
                 .modes
                 .iter()
