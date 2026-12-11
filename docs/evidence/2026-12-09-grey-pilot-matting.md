@@ -547,3 +547,120 @@ With the model group and the weights, `~/scratch/matting-env/` holds:
 The run directories, `runs/`, add about 0.55 GiB, mostly the diagnostic alphas of §10.2. The weights were imported
 with `weights --import` from the trial's download and from the Hugging Face cache, after their hashes matched. Both
 pinned URLs answer with the pinned sizes, checked by a `HEAD` request.
+
+## 11. Amendment 5: the S-P3 remedy (owner 2026-12-11, option A)
+
+**How it was run.** As in §10: release `asset_baker` of the branch, `matanyone2_haze` with `--threads 20`, keyframe
+seeds, one model job at a time, on this notebook. The tool is `tools/matting/` at tree
+`66e0bbaae8cd8e361ef0b1d9c7eab55e194585b96bd3ac667633ffa87ac89e5a` (lock `3b613895…cfe32`). The scripts are in
+`~/scratch/matting-env/runs/scripts/`: `grid_probe.py` (the two decodes), `sp3_compare.py` (§10.2) and
+`corehole.py`, `corehole_encl.py` (the P-9 design sweep). The P-9 figures below are `plates verify --report-only` of
+the release baker.
+
+### 11.1 The two decodes lie on one grid
+
+The canonical decode (`asset_baker decode-frames`) and the model-input decode (FFmpeg's `scale` filter with BT.601
+limited range in, full range out, `spline+accurate_rnd+full_chroma_int`, to `rgb48le` at the clip's size) give the
+same frame count and size on every clip. Their BT.601 luma, per frame:
+
+| Clip | Frames | Lowest own-frame correlation | Highest correlation with the next frame | Frames aligned with their own index |
+|---|---|---|---|---|
+| `aether_automaton_idle` (the fixture) | 96 / 96 | 0.999843 | 0.999721 | 96 of 96 |
+| `siege_workshop_idle` | 96 / 96 | 0.999921 | 0.999878 | 96 of 96 |
+| `flesh_forge_idle` | 96 / 96 | 0.999958 | 0.999912 | not measured |
+| `welder_drone_idle` (g3) | 96 / 96 | 0.999930 | 0.999280 | 96 of 96 |
+
+- The bound `MIN_LUMA_CORRELATION` 0.999 refuses another clip, crop, scale or a mirrored frame. A mirrored decode
+  fails it in the test suite.
+- On these slow idles a frame correlates almost as well with its neighbour, so the bound cannot see an index shift.
+  The second condition can: at least 90 % of the frames must correlate at least as well with their own canonical
+  frame as with either neighbour. All measured frames do; the decode rolled by one frame scores near 0 and is refused
+  (`test_model_input.py`).
+- The two decodes differ by at most a mean 0.77 8-bit luma steps per frame.
+
+### 11.2 The three S-P3 clips re-matted
+
+Pilot = the v4 pilot's sets (MatAnyone 2 C2 on the spline decode, the pilot's own frame code). Canonical = the WP-T2
+tool on the canonical decode (§10.2). Model input = this amendment.
+
+| Clip | Mean \|Δα\| to the pilot, canonical → model input | Pixels with \|Δα\| > 0.05 | Edge flicker pilot → model input | P-5 | P-9 | Set, time, memory |
+|---|---|---|---|---|---|---|
+| `aether_automaton_idle` | 0.0001 → 0.00005 | 0.02 % → 0.0003 % | 0.00138 → 0.00134 | 133 ppm, frame 41 | none | `400b43dc651d109b`, 341 s, 3.49 GiB |
+| `flesh_forge_idle` | 0.0001 → 0.00003 | 0.01 % → 0.0001 % | 0.00108 → 0.00105 | 2 ppm, frame 53 | none | `fd28fc38d17105bd`, 349 s, 3.42 GiB |
+| `siege_workshop_idle` | 0.0036 → 0.00003 | 0.76 % → 0.00005 % | 0.00131 → 0.00130 | 10 ppm, frame 16 | none | `182d5054d4bd5cee`, 342 s, 3.43 GiB |
+
+- **`siege_workshop_idle` has lost its hole.** Its soft band is 12,037 px per frame (pilot 12,095, canonical 16,441),
+  Σα is 1.000 of the pilot's, and its solid share equals the pilot's to 6 decimals. The canonical set held a hole
+  through 47 frames; this one has no core hole at all.
+- **The fixture and `flesh_forge_idle` stay within the earlier tolerance** and move closer to the pilot.
+- The remaining differences from the pilot come from the frame's own steps (the haze and choke on the canonical
+  frames), not from the models.
+- Peak memory rose by about 0.4 GiB, the 16-bit frames of the whole clip.
+- The edge flicker was measured afresh on both sets, so the pilot's figures differ slightly from §10.2's.
+- The sheets are in `~/scratch/matting-env/runs/sp5_sheets/<clip>.png`, laid out as in §10.2.
+
+**The fixture regenerated.** Its plates changed (`5bc0d22a67e542fd` → `400b43dc651d109b`), so it was regenerated
+with the final tree. Two runs on two trees gave the same plate-set id; the committed record names the final tree.
+P-5 is still 133 ppm at frame 41, P-6 0, P-7 89..90 ‰, P-9 none. T-P9's atlas SHA-256 is now `76bd76a4…cf5e8` (was `3da97fc2…de2f4`).
+
+**The opt-in model test** passes on the new fixture: MatAnyone 2 on 8 frames, mean |Δα| 0.00025 (bound 0.001);
+BiRefNet's frame-0 seed against the keyframe, IoU 0.979 (bound 0.95); `birefnet_haze` on 8 frames, mean |Δα| 0.00173
+(bound 0.006).
+
+### 11.3 P-9: the core definition, measured
+
+The check follows holes inside the subject's core from frame to frame (`plates/checks/core_hole.rs`). The candidates
+were swept on the 12 MatAnyone 2 v4 sets, the g3 smoke set (`a4e80897fe031b13`) and the canonical-input siege set
+(`016f730bb88f7f7c`). The figure is the longest chain of overlapping holes of at least the size limit, in frames.
+
+**First design: every core pixel below the silhouette counts.** The core is the per-pixel minimum of the silhouette
+over the first W frames, eroded by r.
+- It does not separate. Moving parts leave the frame-0 core, and the pixels they leave count as holes.
+- With W = 1 and r = 8, at 200 px: the gargoyle's attack 58 frames and the automaton's attack 73, against the siege
+  hole's 77.
+- A longer window (W = 24) shrinks the moving parts' runs to at most 27 frames, but also cuts the siege hole to 23,
+  because the hole opens at frame 49 and its pixels are then no longer in every window frame.
+
+**Adopted: only enclosed holes count.** A hole's pixels must belong to a component of the frame's non-silhouette pixels
+that touches no edge of the frame. Pixels a limb leaves open onto the backdrop around the subject; a hole in a wall
+does not.
+
+| Longest chain (frames) at a size limit of | 50 px | 100 px | 200 px | 400 px | 900 px |
+|---|---|---|---|---|---|
+| Worst of the 13 accepted sets, W = 1, r = 8 | 53 (automaton attack) | 16 | 16 (gargoyle attack) | 10 | 9 |
+| Canonical siege set, W = 1, r = 8 | 52 | 52 | 47 | 47 | 1 |
+| Worst accepted, W = 8, r = 8 | 31 | 16 | 16 | 10 | 6 |
+| Worst accepted, W = 1, r = 4 | 58 | 19 | 16 | 16 | 9 |
+| Worst accepted, W = 1, r = 12 | 16 | 16 | 16 | 10 | 9 |
+
+- The window adds nothing measurable (W = 8 against W = 1), so the core is frame 0's silhouette, eroded: frame 0 is
+  the seeded frame, and the seed mask itself is not in the plate set.
+- At 50 px small enclosed gaps in the automaton's attack chain up for 53 frames. From 200 px every accepted set stays
+  at 16 frames or less, for any erosion from 4 to 12 px; at 100 px too, except 19 frames with r = 4.
+
+**The release baker's figures at the shipped limits** (`core_erode_px` 8, `min_core_hole_px` 200,
+`min_core_hole_frames` 24):
+
+| Set | Longest chain | Frames | Hole size | Bounding box |
+|---|---|---|---|---|
+| `dread_gargoyle_attack` | 16 | 31–46 | 372–1,263 px | x 791–836, y 345–414 |
+| `aether_automaton_walk` | 10 | 51–60 | 709–5,765 px | x 603–655, y 381–560 |
+| `dread_gargoyle_idle` | 4 | 92–95 | 229–241 px | x 973–996, y 215–243 |
+| `dread_gargoyle_damaged_idle`, `dread_gargoyle_walk` | 2 | | | |
+| the other 7 v4 sets and `welder_drone_idle` | none | | | |
+| canonical `siege_workshop_idle` (`016f730bb88f7f7c`) | **47, refused** | 49–95 | 574–634 px | x 380–404, y 302–355 |
+| model-input sets of §11.2 | none | | | |
+
+**Margins.**
+- Frames: 24 refuses the siege hole by 1.96 times (47 frames) and leaves 1.5 times the longest accepted chain (16).
+- Size: 200 px lies 2.9 times below the siege hole's smallest frame (574 px); any limit from 100 to 400 px gives the
+  same verdicts on every set.
+- The synthetic cases (`core_hole.rs`, `checks.rs`, T-H1):
+  - a persistent 30×30 hole is followed through every frame (900 px) and refused;
+  - a one-frame flicker hole chains 1 frame;
+  - a thin gap between limbs, open in frame 0, lies outside the core;
+  - a limb that moves away leaves no hole;
+  - a 196 px hole starts no chain;
+  - a drifting hole keeps its chain, and a frame without it splits the chain;
+  - in T-H1, the fixture with a 30×30 hole cut through frames 30–69 is refused with exactly those frames and that
+    box.
