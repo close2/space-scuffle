@@ -586,7 +586,8 @@ commits, and hands back. A verifier runs `cargo gate package` once on the packag
   test-catalog stand-in until the media pipeline makes a walker flipbook. Not blocking.
 - **Q0213** (filed by Amendment 2) — how to settle bar B-2 after S-C4 fired. Default: (a) re-measure the
   `64x64, 400` row by callgrind instructions per tick against the same 5 % bar, with a profile. Not blocking; this
-  plan does not merge before B-2 is settled.
+  plan does not merge before B-2 is settled. Followed on its default: B-2 passes by instructions (+1.67 %,
+  Amendment 2 follow-up); the question stays open for the owner.
 
 ## 14. Out of scope and decisions recorded (Q0002)
 
@@ -725,8 +726,12 @@ its own Veo clip set; default (a), the walker capture keeps WP4-d's test-catalog
 makes a walker flipbook.
 
 **Bar B-2 and the matrix.** The matchup matrix and the world API surface pass in release (8 of 8; P-12 holds,
-identical outcomes and traces). Bar B-2 failed twice, so S-C4 fired and the build is stopped before the package gate:
-see Amendment 2 and evidence §WP3 "Bar B-2 and the matchup matrix".
+identical outcomes and traces). Bar B-2 failed twice by wall clock, so S-C4 fired (Amendment 2). Re-measured by
+Q0213's default (a), callgrind instructions per tick on `64x64, 400`, **B-2 passes**: base `f7b38c25` 83,972,843,
+WP3 85,375,248, +1.67 % against the 5 % bar (Amendment 2 follow-up). The two wall-clock runs stay on record: 66 → 60
+ticks/s (−9.1 %, `RUN3.sh`) and the median of three alternating pairs 68 → 53 (−22.1 %, `RUN3d.sh`), both on a loaded
+host. Every row stayed at least real time in both. Q0213 stays open for the owner. The package gate is pending.
+Evidence §WP3 "Bar B-2 and the matchup matrix" and "Bar B-2 by instructions".
 
 ## Amendment 2 (orchestrator, 2026-12-11): bar B-2 fails its one re-measurement; S-C4 fires
 
@@ -776,3 +781,26 @@ follows the default (a) below.
   is re-measured the same way once.
 - **(b)** Wait for a quiet-host window (1-minute load below 16) and repeat RUN3d's wall-clock method once.
 - **(c)** Accept the measured loss and record it as a known cost of the mechanic.
+
+### Amendment 2 follow-up (orchestrator, 2026-12-11): B-2 passes by instructions under Q0213 default (a)
+
+**Method, as (a) fixed it before the run** (`~/scratch/cliff-build/RUN3e.sh`, one hold of the gate lock, log
+`RUN3e.log`, profiles `~/scratch/cliff-build/callgrind/`). A scratch driver (`cgdriver/make.sh`, no repo change)
+copies each tree's own `crates/sim_core/benches/throughput.rs` verbatim and replaces only `main`: it builds the
+`64x64, 400` row (flat 64×64 map, 400 `pulse_bot`, seed 7, both armies attack-move) with the bench's own
+`build_world` and steps it `$CG_TICKS` times with `step_with`, then prints the world checksum. Each tree's own
+`Cargo.lock` and catalog; the default release profile, as `cargo bench` uses. Base `f7b38c25` (a `git archive`);
+head `cliff-wp4` `7c1a561a` (clean; simulation crates identical to WP3 `d5c922e9`). One `valgrind --tool=callgrind`
+run each at 0 and at 300 measured ticks. Per-tick cost = (Ir at 300 − Ir at 0) / 300.
+
+| Arm | Ir at 0 ticks | Ir at 300 ticks | Per tick |
+|---|---:|---:|---:|
+| Base `f7b38c25` | 165,424,861 | 25,357,277,685 | 83,972,843 |
+| WP3 (`7c1a561a`) | 194,771,685 | 25,807,346,183 | 85,375,248 |
+| Change | | | **+1.67 %** |
+
+**Verdict: B-2 passes** (bar: head ≤ base × 1.05 = 88,171,485). The real-time half passed already in both wall-clock
+runs. With the wall-clock runs of Amendment 2 (−9.1 %, then −22.1 % by median), this records the bar as settled by
+Q0213's default (a); the question stays open, and an owner answer of (b) or (c) would supersede this verdict. The
+build resumes at the package gate. The profile and the one-off cost of the class meshes at world build (+29.3 M
+instructions at 0 ticks) are in evidence §WP3 "Bar B-2 by instructions".

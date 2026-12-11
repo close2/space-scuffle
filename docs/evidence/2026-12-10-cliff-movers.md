@@ -444,6 +444,34 @@ by as much, so wall clock on this host cannot separate the per-tick cost from lo
 Amendment 2, owner question Q0213 (default: callgrind instructions per tick against the same 5 % bar, with a
 profile).
 
+### Bar B-2 by instructions (Q0213 default (a); plan Amendment 2 follow-up)
+
+`~/scratch/cliff-build/RUN3e.sh` under one hold of the gate lock (2026-12-11, 17:00–17:07 UTC; done marker
+`callgrind=0`). The scratch driver `cgdriver/make.sh` copies each tree's `crates/sim_core/benches/throughput.rs`
+verbatim with only `main` replaced: the `64x64, 400` row, built by the bench's `build_world`, stepped `$CG_TICKS`
+times by `step_with`, checksum printed. Base `f7b38c25` (`git archive`, target `cargo-target/cliff-b2-base`, removed
+afterwards); head `cliff-wp4` `7c1a561a`, clean (simulation crates = WP3 `d5c922e9`). Each tree's own `Cargo.lock`
+and catalog, default release profile. One callgrind run each at 0 and 300 ticks; per tick = (Ir@300 − Ir@0) / 300.
+Instruction counts do not depend on host load, so the four runs ran side by side.
+
+| Arm | Ir at 0 | Ir at 300 | Per tick | Checksum at 300 |
+|---|---:|---:|---:|---|
+| Base | 165,424,861 | 25,357,277,685 | 83,972,843 | `e417d5c545aa4d40` |
+| WP3 | 194,771,685 | 25,807,346,183 | 85,375,248 | `d68205dec021325f` |
+
+**+1.67 %, bar 5 % (88,171,485): B-2 passes.** The checksums differ, as they do at 0 ticks, because WP3 changed the
+checksum format (schema 89); the bar is the per-tick count, not the checksum. The figures were checked against the callgrind `PROGRAM TOTALS` of the four
+profiles.
+
+**Where the 1.4 M per tick goes** (self cost per tick from `callgrind_annotate`, functions paired across their WP3
+`_in` renames): `terrain_step_is_connected` 1.03 → 1.27 M, `Pathfinder::is_clear_within` 0.40 → 0.61 M,
+`ground_segment_is_connected` under `bodies_touch` 1.37 → 1.58 M and under `is_position_pathable` 2.39 → 2.54 M, and
+`solve_contacts`'s step closure now out of line (0.33 M). All are the step-class threading of D-4; no single function
+grew by more than 0.25 M. The 0-tick run grew by 29.3 M instructions, the one-off build of the class meshes at world
+creation, which the per-tick figure leaves out by design. No optimisation round is needed.
+
+**Status.** B-2 is settled by Q0213's default (a); Q0213 stays open for the owner. The package gate is pending.
+
 ## WP4: presentation (2026-12-11)
 
 Built on branch `cliff-wp4` from `cliff-build` `d5c922e9` (WP0–WP3, schema 89 provisional); `origin/main` `f7b38c25`
