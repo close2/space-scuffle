@@ -262,7 +262,11 @@ use std::path::PathBuf;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 6_800_425_763_709_655_155;
+/// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 85 -> 87): each carrier's load
+/// countdown (`Entity::load_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`) and
+/// the schema number are hashed; behaviour unchanged (the trace-identity probe, that state unhashed at
+/// schema 85, reproduces the previous value).
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 16_783_962_006_737_733_894;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")

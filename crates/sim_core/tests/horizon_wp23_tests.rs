@@ -128,7 +128,11 @@ fn solver_is_unaffected_by_wp23() {
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-const SOLVER_GAP_A_CHECKSUM: u64 = 5_657_686_062_540_167_845;
+/// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 85 -> 87): each carrier's load
+/// countdown (`Entity::load_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`) and
+/// the schema number are hashed; behaviour unchanged (the trace-identity probe, that state unhashed at
+/// schema 85, reproduces the previous value).
+const SOLVER_GAP_A_CHECKSUM: u64 = 9_537_854_639_106_580_479;
 /// `Solver`'s world checksum after `gap` XD 7,065,557, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -165,7 +169,11 @@ const SOLVER_GAP_A_CHECKSUM: u64 = 5_657_686_062_540_167_845;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-const SOLVER_GAP_B_CHECKSUM: u64 = 12_110_305_229_677_797_084;
+/// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 85 -> 87): each carrier's load
+/// countdown (`Entity::load_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`) and
+/// the schema number are hashed; behaviour unchanged (the trace-identity probe, that state unhashed at
+/// schema 85, reproduces the previous value).
+const SOLVER_GAP_B_CHECKSUM: u64 = 4_820_182_267_600_795_387;
 /// `Solver`'s world checksum after `gap` development seed 759, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -202,7 +210,11 @@ const SOLVER_GAP_B_CHECKSUM: u64 = 12_110_305_229_677_797_084;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-const SOLVER_GAP_DEV_CHECKSUM: u64 = 14_870_495_681_849_352_300;
+/// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 85 -> 87): each carrier's load
+/// countdown (`Entity::load_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`) and
+/// the schema number are hashed; behaviour unchanged (the trace-identity probe, that state unhashed at
+/// schema 85, reproduces the previous value).
+const SOLVER_GAP_DEV_CHECKSUM: u64 = 8_453_221_536_577_815_406;
 /// `Solver`'s world checksum after `cross` development seed 1, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -239,7 +251,11 @@ const SOLVER_GAP_DEV_CHECKSUM: u64 = 14_870_495_681_849_352_300;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-const SOLVER_CROSS_CHECKSUM: u64 = 6_317_818_438_095_733_592;
+/// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 85 -> 87): each carrier's load
+/// countdown (`Entity::load_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`) and
+/// the schema number are hashed; behaviour unchanged (the trace-identity probe, that state unhashed at
+/// schema 85, reproduces the previous value).
+const SOLVER_CROSS_CHECKSUM: u64 = 6_908_043_937_188_136_066;
 /// `Solver`'s world checksum after `enemy-press` development seed 311, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -282,4 +298,8 @@ const SOLVER_CROSS_CHECKSUM: u64 = 6_317_818_438_095_733_592;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 7_958_291_960_753_709_633;
+/// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 85 -> 87): each carrier's load
+/// countdown (`Entity::load_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`) and
+/// the schema number are hashed; behaviour unchanged (the trace-identity probe, that state unhashed at
+/// schema 85, reproduces the previous value).
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 4_597_486_870_379_645_175;
