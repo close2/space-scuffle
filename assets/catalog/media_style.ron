@@ -815,7 +815,7 @@
     // temporal median), unmixes F = (C - (1 - a)B) / a in linear light, clamps the edge ring's
     // hue on a chromatic backdrop only, and refuses a plate set that fails P-1 to P-7. Pixel
     // sizes are pixels of the clip's own frame; distances are OKLab Euclidean distances. The
-    // limits come from the measurements of the plan's WP0 (evidence
+    // limits come from the measurements of the plan's WP0 and WP-Q (evidence
     // docs/evidence/2026-12-09-grey-pilot-matting.md) and change only by an amendment that cites
     // measurements (stop rule S-P4).
     plates: (
@@ -831,17 +831,27 @@
         ring_min_backdrop_chroma: 0.02, // the clamp runs only on a chromatic backdrop
         pad_px: 4,                  // edge-colour padding into alpha 0 (landing plan D-7)
         noise_k: 5.0,               // noise floor: median + 5 sigma(MAD) of the band distances
-        silhouette_alpha: 128,      // the silhouette of P-6
-        haze_reach_px: 40,          // haze reach from the silhouette (the pilot's haze_reach)
+        silhouette_alpha: 128,      // the silhouette of P-5 and P-6
+        haze_reach_px: 40,          // the diagnostic kept_backdrop_ppm counts beyond this reach
         backdrop_agreement: 6,      // P-3, sRGB steps
         k_far: 3.0,                 // P-5: far means farther than 3 noise floors
         far_min: 0.05,              // P-5: and farther than this (codec ringing lies within)
-        // P-5 and P-6 (WP0, Amendment 2): over the 12 MatAnyone 2 sets the worst figures are
-        // 607 ppm (P-5) and 6 ppm (P-6); over the 12 BiRefNet sets 1028 and 17330. 2000 leaves
-        // 3.3 times the worst accepted P-5; 1000 refuses the two BiRefNet sets whose matte keeps
-        // a blocky backdrop veil (8041 and 17330) and passes the next (556).
-        max_far_transparent_ppm: 2000, // P-5
-        max_kept_backdrop_ppm: 1000,   // P-6
+        // P-5 (cut subject) and P-6 (stray veil), as re-specified by the plan's Amendment 3
+        // §A3.6 (WP-Q), measured on the 24 pilot plate sets and the synthetic cases of
+        // plates/checks.rs (evidence docs/evidence/2026-12-09-grey-pilot-matting.md §7):
+        // - P-5, worst frame, ppm of the subject's neighbourhood: the 12 MatAnyone 2 sets 2 to
+        //   133, the 12 BiRefNet sets 2 to 262, the synthetic smoke, projectile, fire and
+        //   dropped sparks 0; a 30x30 hole cut in the subject 5936. 1000 leaves 7.5 times the
+        //   worst accepted set and refuses the hole by 5.9 times.
+        // - P-6, heaviest stray component, ppm of the frame: the 12 MatAnyone 2 sets and the
+        //   synthetic positives 0, BiRefNet's other 10 sets at most 17; BiRefNet's gargoyle
+        //   veils 246 (walk, frame 86) and 747 (attack, frame 49), a 120x80 block at alpha 0.1
+        //   1062, a vignette ring 8496. 100 leaves 5.9 times the worst non-veil set and refuses
+        //   the lighter gargoyle veil by 2.5 times.
+        cut_reach_px: 6,            // P-5: the subject's neighbourhood, from the silhouette
+        max_cut_subject_ppm: 1000,  // P-5
+        evidence_reach_px: 12,      // P-6: the excuse zone, from the silhouette and evidence
+        max_stray_veil_ppm: 100,    // P-6
         coverage_min_permille: 5,   // P-7, as matte v2's R-5
         coverage_max_permille: 800, // P-7, as matte v2's R-5
         // P-8: tools whose plate sets the strict audit accepts. Empty until the repository's

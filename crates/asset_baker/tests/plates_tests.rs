@@ -1,5 +1,5 @@
 //! Pre-matted alpha plates, end to end (plan `docs/plans/2026-12-09-grey-backdrop-ml-matting.md`,
-//! §6 T-P1 to T-P9).
+//! §6 T-P1 to T-P9, and Amendment 3 §A3.6 T-Q1 and T-Q2).
 //!
 //! # Fixture
 //! `tests/fixtures/plates/` holds one real pilot clip (`aether_automaton_idle.mp4`, a
@@ -15,6 +15,10 @@
 //! copy of the shipped data bundle in a temporary directory, for a combat unit chosen from the
 //! shipped catalog by capability. Nothing under `assets/` is written. The bundle declares the
 //! unit's Idle seam without a scale lock, which plated states refuse.
+//!
+//! T-Q1 and T-Q2 change a temporary copy of the fixture (a pasted veil in one plate; a band of
+//! the subject's own colour reaching the frame's edge, in the clip and its plates), re-hash it
+//! as a tool would, and measure it. The committed fixture is never changed.
 
 #![allow(
     clippy::expect_used,
@@ -28,6 +32,8 @@
 use asset_baker::canonical_decode::decode_native;
 use asset_baker::clip_review::LOOP_STEP_MARGIN;
 use asset_baker::manifest::AtlasAlpha;
+use asset_baker::plates::checks::FrameRegion;
+use asset_baker::plates::record::{load_plate_set, plate_file, LoadedPlates, PLATE_RECORD_FILE};
 use asset_baker::plates::unmix::{count_invented, ring_clamp, unmix_frame};
 use asset_baker::plates::{measure_plates, PlatesError, PlatesSpec};
 use asset_baker::provenance::{
@@ -306,8 +312,8 @@ fn t_p1_the_fixture_bakes_with_plates_and_records_them() {
             assert_eq!(alpha_source.id, "matanyone2_haze");
             assert_eq!(*params_sha256, spec.params_sha256());
             assert!(checks.backdrop_delta_srgb8 <= u32::from(spec.backdrop_agreement));
-            assert!(checks.far_transparent_ppm <= spec.max_far_transparent_ppm);
-            assert!(checks.kept_backdrop_ppm <= spec.max_kept_backdrop_ppm);
+            assert!(checks.cut_subject_ppm <= spec.max_cut_subject_ppm);
+            assert!(checks.stray_veil_ppm <= spec.max_stray_veil_ppm);
             assert!(checks.coverage_min_permille >= spec.coverage_min_permille);
             assert!(checks.coverage_max_permille <= spec.coverage_max_permille);
         }
@@ -387,7 +393,7 @@ fn t_p3_a_plate_set_of_another_clip_fails_identity() {
 
     let forged = dir.path().join(FIXTURE_SET);
     copy_tree(&fixture_set(), &forged);
-    let record = forged.join(asset_baker::plates::record::PLATE_RECORD_FILE);
+    let record = forged.join(PLATE_RECORD_FILE);
     let text = std::fs::read_to_string(&record).expect("record");
     let fixture_hash = sha256_file(&fixture_clip());
     let other_hash = sha256_file(&other);
@@ -402,7 +408,7 @@ fn t_p4_one_altered_plate_byte_fails_integrity() {
     let dir = tempfile::tempdir().expect("tempdir");
     let altered = dir.path().join(FIXTURE_SET);
     copy_tree(&fixture_set(), &altered);
-    let plate = altered.join(asset_baker::plates::record::plate_file(40));
+    let plate = altered.join(plate_file(40));
     let mut bytes = std::fs::read(&plate).expect("plate");
     let last = bytes.len() - 20;
     bytes[last] ^= 1;
@@ -643,4 +649,211 @@ fn the_contact_sheet_draws_the_plated_state() {
         *page.get_pixel(4 * FRAME_SIZE, 0),
         image::Rgba([r, g, b, 255])
     );
+}
+
+/// The fixture's figures under the shipped spec, as the evidence records them (plan
+/// Amendment 3 §A3.6, evidence §7): P-5 133 ppm in frame 41, P-6 no stray component.
+const FIXTURE_CUT_SUBJECT: (u32, FrameRegion) = (
+    133,
+    FrameRegion {
+        frame: 41,
+        x_min: 492,
+        y_min: 164,
+        x_max: 727,
+        y_max: 276,
+    },
+);
+
+/// A copy of the fixture's plate set with `planes` in place of its own, written under `root`
+/// as a tool writes one: every changed plate re-encoded, `files_sha256` and `plates_sha256`
+/// re-hashed, the directory named by the new id, and `clip_sha256` taken from `clip` when one
+/// is given.
+fn rehashed_set(
+    root: &Path,
+    fixture: &LoadedPlates,
+    planes: &[Vec<u8>],
+    clip: Option<&Path>,
+) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    let mut record = fixture.record.clone();
+    let mut hasher = Sha256::new();
+    for plane in planes {
+        hasher.update(plane);
+    }
+    record.plates_sha256 = format!("{:x}", hasher.finalize());
+    if let Some(clip) = clip {
+        record.source.clip_sha256 = sha256_file(clip);
+    }
+    let dir = root.join(record.plate_set_id());
+    std::fs::create_dir_all(dir.join("alpha")).expect("alpha dir");
+    for (index, (plane, original)) in planes.iter().zip(&fixture.planes).enumerate() {
+        let file = plate_file(index as u32);
+        if plane == original {
+            std::fs::copy(fixture.dir.join(&file), dir.join(&file)).expect("copy plate");
+        } else {
+            image::GrayImage::from_raw(record.source.width, record.source.height, plane.clone())
+                .expect("plane size")
+                .save(dir.join(&file))
+                .expect("write plate");
+            record
+                .files_sha256
+                .insert(file.clone(), sha256_file(&dir.join(&file)));
+        }
+    }
+    let text = ron::ser::to_string_pretty(&record, ron::ser::PrettyConfig::default())
+        .expect("record encodes");
+    std::fs::write(dir.join(PLATE_RECORD_FILE), text).expect("write record");
+    dir
+}
+
+/// T-Q1: the committed fixture passes P-5 and P-6 with its recorded figures; the same plate
+/// set with a 120×80 veil of alpha 26 pasted over pure backdrop in frame 40 (60 pixels and more
+/// from the subject, in a re-hashed temporary copy) is refused by P-6, at that frame and within
+/// that block.
+#[test]
+fn t_q1_a_pasted_veil_is_refused_and_the_fixture_passes() {
+    let spec = shipped_plates();
+    let measured = measure_plates(&ffmpeg(), &fixture_clip(), &fixture_set(), &spec, "fixture")
+        .expect("the fixture measures");
+    let checks = measured.checks;
+    assert_eq!(
+        checks.verdict(&spec, "fixture").map_err(|e| e.to_string()),
+        Ok(())
+    );
+    assert_eq!(
+        (checks.cut_subject_ppm, checks.cut_subject_region),
+        (FIXTURE_CUT_SUBJECT.0, Some(FIXTURE_CUT_SUBJECT.1))
+    );
+    assert_eq!((checks.stray_veil_ppm, checks.stray_veil_region), (0, None));
+
+    let fixture = load_plate_set(&fixture_set()).expect("the fixture loads");
+    let width = fixture.record.source.width as usize;
+    let mut planes = fixture.planes.clone();
+    for y in 300..380 {
+        for x in 1000..1120 {
+            assert_eq!(
+                planes[40][y * width + x],
+                0,
+                "the veil lies over pure backdrop"
+            );
+            planes[40][y * width + x] = 26;
+        }
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    let veiled = rehashed_set(dir.path(), &fixture, &planes, None);
+    let measured = measure_plates(&ffmpeg(), &fixture_clip(), &veiled, &spec, "veiled")
+        .expect("the veiled set measures");
+    println!("veiled: {:?}", measured.checks);
+    match measured.checks.verdict(&spec, "veiled") {
+        Err(PlatesError::StrayVeil {
+            ppm, limit, region, ..
+        }) => {
+            assert!(ppm > limit, "{ppm} > {limit}");
+            assert_eq!(region.frame, 40);
+            assert!(region.x_min >= 1000 && region.x_max < 1120, "{region}");
+            assert!(region.y_min >= 300 && region.y_max < 380, "{region}");
+        }
+        other => panic!("the pasted veil is not refused by P-6: {other:?}"),
+    }
+}
+
+/// The first `width`-pixel run of fully opaque columns in rows `rows` of `plane`, from the
+/// left, at an even column: an interior tile of the subject.
+fn interior_tile(
+    plane: &[u8],
+    width: usize,
+    rows: std::ops::Range<usize>,
+    tile: usize,
+) -> Option<usize> {
+    (0..width - tile).step_by(2).find(|x| {
+        rows.clone()
+            .all(|y| (*x..*x + tile).all(|c| plane[y * width + c] == 255))
+    })
+}
+
+/// T-Q2: border contact excuses nothing and condemns nothing. The fixture with its alpha
+/// extended to the frame's left edge over a 40-pixel band, filled in the clip with real subject
+/// colour copied from an interior tile of each frame (a temporary clip and plate set,
+/// re-encoded and re-hashed), passes P-5 and P-6.
+#[test]
+fn t_q2_subject_reaching_the_border_passes() {
+    const BAND: usize = 40;
+    let spec = shipped_plates();
+    let fixture = load_plate_set(&fixture_set()).expect("the fixture loads");
+    let (width, height) = (
+        fixture.record.source.width as usize,
+        fixture.record.source.height as usize,
+    );
+    // Rows through the middle of the subject's opaque body in frame 0, starting on an even row
+    // so the band's edges fall on the 4:2:0 chroma grid.
+    let opaque_rows: Vec<usize> = (0..height)
+        .filter(|y| (0..width).any(|x| fixture.planes[0][y * width + x] == 255))
+        .collect();
+    let middle = usize::midpoint(opaque_rows[0], opaque_rows[opaque_rows.len() - 1]);
+    let rows = (middle - BAND / 2) & !1..((middle - BAND / 2) & !1) + BAND;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let frames_dir = dir.path().join("frames");
+    std::fs::create_dir_all(&frames_dir).expect("frames dir");
+    let mut planes = fixture.planes.clone();
+    decode_native(&ffmpeg(), &fixture_clip(), &mut |index, rgb| {
+        let plane = &mut planes[index];
+        let tile = interior_tile(plane, width, rows.clone(), BAND)
+            .unwrap_or_else(|| panic!("frame {index} has an opaque tile in rows {rows:?}"));
+        let mut frame = image::RgbImage::from_raw(width as u32, height as u32, rgb.to_vec())
+            .expect("frame size");
+        for y in rows.clone() {
+            for x in 0..tile {
+                let from = *frame.get_pixel((tile + x % BAND) as u32, y as u32);
+                frame.put_pixel(x as u32, y as u32, from);
+                plane[y * width + x] = 255;
+            }
+        }
+        frame
+            .save(frames_dir.join(format!("f_{index:04}.png")))
+            .expect("frame png");
+    })
+    .expect("the fixture decodes");
+    let clip = dir.path().join("banded_idle.mp4");
+    let status = std::process::Command::new(ffmpeg())
+        .args(["-y", "-loglevel", "error", "-framerate", "24", "-i"])
+        .arg(frames_dir.join("f_%04d.png"))
+        .args([
+            "-c:v",
+            "libx264",
+            "-qp",
+            "0",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+        ])
+        .arg(&clip)
+        .status()
+        .expect("ffmpeg runs");
+    assert!(status.success(), "ffmpeg could not encode the banded clip");
+    let banded = rehashed_set(dir.path(), &fixture, &planes, Some(&clip));
+    let measured = measure_plates(&ffmpeg(), &clip, &banded, &spec, "banded")
+        .expect("the banded set measures");
+    let checks = measured.checks;
+    println!("banded: {checks:?}");
+    assert!(
+        checks.cut_subject_ppm <= spec.max_cut_subject_ppm,
+        "{checks:?}"
+    );
+    assert!(
+        checks.stray_veil_ppm <= spec.max_stray_veil_ppm,
+        "{checks:?}"
+    );
+    assert!(
+        checks.coverage_min_permille > measured_fixture_coverage(&spec),
+        "the band is kept: {checks:?}"
+    );
+}
+
+/// The fixture's smallest per-frame opaque share, per mille.
+fn measured_fixture_coverage(spec: &PlatesSpec) -> u32 {
+    measure_plates(&ffmpeg(), &fixture_clip(), &fixture_set(), spec, "fixture")
+        .expect("the fixture measures")
+        .checks
+        .coverage_min_permille
 }

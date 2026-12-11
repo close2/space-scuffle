@@ -45,16 +45,18 @@ use crate::loop_metrics::SeamRepair;
 use crate::matte::refine::pad_frame;
 use crate::provenance::{FrameSampling, SeamRecord};
 use backdrop::Backdrop;
-use checks::{CheckAccumulator, PlatesChecks};
+use checks::{CheckAccumulator, NoiseAccumulator, PlatesChecks};
 use image::RgbaImage;
 use record::{load_plate_set, AlphaSourceRecord, LoadedPlates, PlateTool};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-/// Version of the colour stage's algorithm; part of [`PlatesSpec::params_sha256`], so a change
-/// of the algorithm re-bakes every plated atlas (`rebake --changed-only`).
-pub const PLATES_ALGORITHM_VERSION: u32 = 1;
+/// Version of the colour stage's and the import checks' algorithms; part of
+/// [`PlatesSpec::params_sha256`], so a change of either re-bakes every plated atlas and
+/// re-records its figures (`rebake --changed-only`). Version 2: P-5 and P-6 re-specified
+/// (cut subject and stray veil, plan Amendment 3 §A3.6).
+pub const PLATES_ALGORITHM_VERSION: u32 = 2;
 
 /// The alpha route of a style generation (`media_style.ron` `routes`, D-6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,9 +135,10 @@ pub struct PlatesSpec {
     pub pad_px: u32,
     /// The noise floor is `median + noise_k·1.4826·MAD` of the band's distances.
     pub noise_k: f32,
-    /// Alpha from which a pixel belongs to the silhouette (P-6).
+    /// Alpha from which a pixel belongs to the silhouette (P-5 and P-6).
     pub silhouette_alpha: u8,
-    /// Reach of haze from the silhouette (P-6), in pixels.
+    /// Reach of haze from the silhouette, in pixels: the diagnostic `kept_backdrop_ppm`
+    /// counts only kept pixels beyond it.
     pub haze_reach_px: u32,
     /// P-3: largest channel difference between the baker's and the tool's backdrop, sRGB steps.
     pub backdrop_agreement: u8,
@@ -143,11 +146,18 @@ pub struct PlatesSpec {
     pub k_far: f32,
     /// ...and at least this far: the codec's ringing next to the subject lies within it.
     pub far_min: f32,
-    /// P-5: the largest share of far transparent pixels, ppm.
-    pub max_far_transparent_ppm: u32,
-    /// P-6: the largest share of kept backdrop-coloured pixels outside the dilated silhouette,
-    /// ppm.
-    pub max_kept_backdrop_ppm: u32,
+    /// P-5: the subject's neighbourhood is the silhouette dilated by this many pixels
+    /// (Chebyshev distance).
+    pub cut_reach_px: u32,
+    /// P-5: the largest share of the neighbourhood that may be transparent but far from the
+    /// backdrop, in the worst frame, ppm of the neighbourhood's pixels.
+    pub max_cut_subject_ppm: u32,
+    /// P-6: the excuse zone is the silhouette and every evidenced kept pixel dilated by this
+    /// many pixels (Chebyshev distance).
+    pub evidence_reach_px: u32,
+    /// P-6: the largest summed alpha of one component of unexplained kept pixels outside the
+    /// excuse zone, in any frame, in pixel-equivalents per million pixels of the frame.
+    pub max_stray_veil_ppm: u32,
     /// P-7: the smallest opaque share of a frame, per mille.
     pub coverage_min_permille: u32,
     /// P-7: the largest opaque share of a frame, per mille.
@@ -248,8 +258,10 @@ impl PlatesSpec {
             backdrop_agreement: 3,
             k_far: 3.0,
             far_min: 0.0,
-            max_far_transparent_ppm: 1000,
-            max_kept_backdrop_ppm: 1000,
+            cut_reach_px: 6,
+            max_cut_subject_ppm: 1000,
+            evidence_reach_px: 12,
+            max_stray_veil_ppm: 1000,
             coverage_min_permille: 5,
             coverage_max_permille: 800,
             accepted_tools: Vec::new(),
@@ -322,25 +334,31 @@ pub enum PlatesError {
         /// How many pixels.
         pixels: u64,
     },
-    /// P-5: too many transparent pixels are far from the backdrop (subject cut away).
-    #[error("P-5: {clip}: {ppm} ppm of the transparent pixels are far from the backdrop (limit {limit}); re-matte or regenerate the clip")]
-    FarTransparent {
+    /// P-5: the matte cut the subject: part of the subject's neighbourhood is transparent
+    /// though its colour is far from the backdrop.
+    #[error("P-5: {clip}: the matte cut the subject: {ppm} ppm of the subject's neighbourhood is transparent but far from the backdrop at {region} (limit {limit}); re-matte or regenerate the clip")]
+    CutSubject {
         /// The clip.
         clip: String,
-        /// Measured share, ppm.
+        /// The worst frame's share, ppm of the neighbourhood.
         ppm: u32,
-        /// The limit, ppm.
+        /// `max_cut_subject_ppm`.
         limit: u32,
+        /// The worst frame and the bounding box of its far transparent pixels.
+        region: checks::FrameRegion,
     },
-    /// P-6: too many kept pixels are backdrop far from the subject (a floor or vignette kept).
-    #[error("P-6: {clip}: {ppm} ppm of the kept pixels are backdrop outside the subject's reach (limit {limit}); re-matte or regenerate the clip")]
-    KeptBackdrop {
+    /// P-6: the matte kept a stray veil: a component of kept pixels with the backdrop's colour,
+    /// away from the subject and from every effect.
+    #[error("P-6: {clip}: the matte kept a stray veil of backdrop: {ppm} ppm of the frame at {region} (limit {limit}); re-matte or regenerate the clip")]
+    StrayVeil {
         /// The clip.
         clip: String,
-        /// Measured share, ppm.
+        /// The component's summed alpha, pixel-equivalents per million pixels of the frame.
         ppm: u32,
-        /// The limit, ppm.
+        /// `max_stray_veil_ppm`.
         limit: u32,
+        /// The component's frame and bounding box.
+        region: checks::FrameRegion,
     },
     /// P-7: a frame's opaque share is outside the limits.
     #[error("P-7: {clip}: per-frame opaque share {min}..{max} per mille is outside {limits:?}")]
@@ -479,13 +497,22 @@ pub fn measure_plates(
     check_stream(&native, &plates, label)?;
     let backdrops = backdrop::temporal_median(&fits, spec.backdrop_median_frames);
     let backdrop_srgb8 = mean_centre_srgb8(&backdrops);
-    let mut accumulator = CheckAccumulator::default();
+    let mut noise = NoiseAccumulator::default();
     decode_native(ffmpeg, clip, &mut |index, rgb| {
         if let (Some(plane), Some(fit)) = (plates.planes.get(index), backdrops.get(index)) {
-            accumulator.add_frame(rgb, plane, fit, spec);
+            noise.add_frame(rgb, plane, fit, spec);
         }
     })?;
-    let checks = accumulator.finish(plates.record.backdrop.srgb8, backdrop_srgb8, spec)?;
+    // P-5 and P-6 judge each frame against the clip's noise floor, known only once every
+    // frame's band has been seen: the clip is decoded once more rather than holding every
+    // frame's per-pixel distances between the passes.
+    let mut accumulator = CheckAccumulator::new(noise.finish(spec)?);
+    decode_native(ffmpeg, clip, &mut |index, rgb| {
+        if let (Some(plane), Some(fit)) = (plates.planes.get(index), backdrops.get(index)) {
+            accumulator.add_frame(index, rgb, plane, fit, spec);
+        }
+    })?;
+    let checks = accumulator.finish(plates.record.backdrop.srgb8, backdrop_srgb8);
     let transparent_profile = accumulator.transparent_profile(&PROFILE_MILLI);
     Ok(PlatesMeasurement {
         transparent_profile,
