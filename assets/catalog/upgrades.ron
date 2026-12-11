@@ -1924,9 +1924,10 @@
         // analogues as Pneumatized Carapace is; no structure requirement in the data copies (A1.4). It
         // unlocks the burrow of the units Burrow affects (swarm UpgradeData:12-31, voidmulti :59-64), whose
         // burrow-down morphs require UseBurrow (S3); the Lurker analogue's burrow requires nothing, so it is
-        // not listed.
+        // not listed. Upgrade 112: 83 to 111 are the Nocturne Coven's (plan 2026-12-09-nocturne-coven-faction
+        // D-5), so the research takes the next free ID (plan 2026-12-08-zerg-burrow Amendment on the Coven).
         (
-            upgrade_id: 83,
+            upgrade_id: 112,
             slug: "burrow",
             name: "burrow",
             display_name: "Burrow",

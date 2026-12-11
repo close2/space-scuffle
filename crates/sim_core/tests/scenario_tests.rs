@@ -1203,9 +1203,11 @@ fn shipped_maps() -> Vec<(String, MapDocument)> {
 fn every_shipped_start_clears_every_resource_reach() {
     let catalogs = sim_fixtures::shipped_catalogs();
     let rules = catalogs.units.placement_rules();
+    // The authored halls: a derived faction's are their sources' (`coven_catalog_tests.rs`).
     let halls: Vec<(u32, u32)> = catalogs
         .units
         .archetypes()
+        .filter(|arch| !catalogs.units.factions().is_derived(arch.faction))
         .filter(|arch| {
             arch.placement_excludes
                 .has(sim_types::PlacementFlag::NearResources)
@@ -1263,7 +1265,12 @@ fn every_shipped_gas_node_takes_an_extractor() {
             .filter(|arch| arch.capabilities.is_gas_extractor)
             .map(|arch| arch.unit_type_id)
             .collect();
-        assert_eq!(extractors.len(), 3, "one extractor analogue per faction");
+        let factions = world.catalog.factions().factions().count();
+        assert_eq!(
+            extractors.len(),
+            factions,
+            "one extractor analogue per faction"
+        );
         for node in doc
             .resources
             .iter()

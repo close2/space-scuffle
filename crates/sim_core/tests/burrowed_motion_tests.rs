@@ -105,7 +105,7 @@ const SPEED: f64 = 0.15;
 const RADIUS: f64 = 0.5;
 
 /// The catalog files [`RuntimeCatalogs::load_from_directory`] reads.
-const FILES: [&str; 9] = [
+const FILES: [&str; 10] = [
     "units.ron",
     "structures.ron",
     "upgrades.ron",
@@ -115,6 +115,7 @@ const FILES: [&str; 9] = [
     "placement_rules.ron",
     "creep_rules.ron",
     "factions.ron",
+    "faction_derivations.ron",
 ];
 
 fn catalog_directory() -> PathBuf {

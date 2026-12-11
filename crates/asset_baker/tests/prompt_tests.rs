@@ -468,6 +468,8 @@ fn actions_every_unit_prompt_matches_the_golden_list() {
     // 2026-12-07-transport-unload-cadence A1.7): four new lines, every other line unchanged. The
     // rows author no `veo_prompts` and no clip is planned or paid (Swarm media stays on hold, Q0174
     // (b)); these are the prompts the style would compose for them.
+    // Extended on 2026-12-10 by the Nocturne Coven's 24 derived units (plan
+    // 2026-12-09-nocturne-coven-faction T-C3): 58 new lines, every other line unchanged.
     let golden = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unit_prompts_golden.txt"),
     )

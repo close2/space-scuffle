@@ -31,12 +31,15 @@ use std::fs;
 use std::path::Path;
 
 /// Catalog files, relative to the repository root, whose `slug` fields are identities (C5).
-pub const IDENTITY_CATALOGS: [&str; 5] = [
+/// `faction_derivations.ron` defines the slugs of every derived row (plan
+/// `2026-12-09-nocturne-coven-faction` D-2).
+pub const IDENTITY_CATALOGS: [&str; 6] = [
     "assets/catalog/units.ron",
     "assets/catalog/structures.ron",
     "assets/catalog/upgrades.ron",
     "assets/catalog/start_loadouts.ron",
     "assets/catalog/factions.ron",
+    "assets/catalog/faction_derivations.ron",
 ];
 
 /// Variants of the enums that named factions and classes in Rust before Phase 9 WP12 (C5).
@@ -295,6 +298,10 @@ mod tests {
                      (factions: [(faction_id: 0, slug: \"star_league\")])",
                 ),
                 (
+                    "assets/catalog/faction_derivations.ron",
+                    "(derivations: [(units: [(from: \"lantern_moth\", slug: \"dusk_moth\")])])",
+                ),
+                (
                     "crates/sim_core/src/lib.rs",
                     "//! x\nfn f(arch: &Arch) -> bool { arch.slug == \"other\" && !arch.charge }\n",
                 ),
@@ -424,6 +431,22 @@ mod tests {
             ["spawn", "Lantern", "Moth", "v2", "assets", "HIVE", "DOME", "png"]
         );
         assert_eq!(words("__"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_derived_rows_slug_is_an_identity_too() -> Result<(), Box<dyn Error>> {
+        let dir = tree()?;
+        plant(
+            dir.path(),
+            &[(
+                "crates/client/src/dusk.rs",
+                "//! x\nconst A: &str = \"dusk_moth\";\n",
+            )],
+        )?;
+        let findings = no_catalog_identities_in_code(dir.path())?;
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(findings.iter().all(|f| f.message.contains("dusk_moth")));
+        Ok(())
     }
 
     #[test]

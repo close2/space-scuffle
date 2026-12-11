@@ -1106,6 +1106,30 @@ whole `status_gpu_tests` target passes on lavapipe (3 of 3). Logs `~/scratch/bur
 clash output identical and both showcase runs green (P-20 met; S-1 and S-2 not reached); the largest callgrind rise
 per tick is +0.584 % (row 00), every row within 1 % (P-22's bar met; S-6 not reached). Evidence §2.
 
+## Amendment 8 (merge of the Nocturne Coven, 2026-12-11): the derivation walk, the Burrow research's ID and its twin
+
+Written by the implementation agent of branch `burrow-build` when merging `main` `f7b38c25`, which carries the
+Nocturne Coven (plan [`2026-12-09-nocturne-coven-faction`](2026-12-09-nocturne-coven-faction.md)): a fourth faction
+derived at load from the Swarm's rows by an exhaustive typed walk. That plan's R-2 makes this plan, merging after its
+WP2, map its own rows.
+
+**A8.1 The walk.** `catalog/derivation.rs` names every field it visits. The stance fields of A1.5 hold no reference
+to remap: `hp_regen_per_tick` is a value, and a stance's `abilities` names abilities of its own row, keys the twin
+inherits (the same wording as branch `cloak-thor-build`'s merge). `UpgradeEffectDef::ModifyModeMotion` remaps its
+`target_slug` as every other per-archetype effect does; its `mode_name` is a key of the target row and its
+`collision_class` a class name shared by every faction.
+
+**A8.2 The Burrow research's ID.** Upgrade 83 (A5) is now the first of the Coven's block 83 to 111 (Coven plan D-5),
+so the load refused a duplicate ID. The research takes **112**, the next free; IDs are never reused, and no golden,
+fixture or test names the research by ID.
+
+**A8.3 Its twin.** The total map refused the research without a Coven twin (`UnmappedSourceRow`). The derivation
+names it: `grave_rest`, upgrade **113**, display name "Grave Rest", unlocking the Coven twins' burrow as the Swarm's
+unlocks theirs. `coven_catalog_tests.rs` checks 30 upgrades: the D-5 block and 113. The Coven twins of the nine
+burrowing rows carry the burrow stances unchanged (the mechanical projection of T-C1 compares every mode field,
+`abilities` and `hp_regen_per_tick` among them, and every upgrade effect, `ModifyModeMotion` among them, with
+references mapped to the Coven).
+
 ## As built (branch `burrow-build`)
 
 Built from `main` `b7faf1cd`, merged with `main` `edfef2b3` (WP2) and `351f8af7` (WP3). Evidence:
@@ -1115,9 +1139,10 @@ Built from `main` `b7faf1cd`, merged with `main` `edfef2b3` (WP2) and `351f8af7`
 |---|---|---|
 | WP0, WP1 | `8ae12a09` | Register rows, verify items (A1); stance data: disarm, sight, regeneration, ability list, boarding and work rules (A1.5) |
 | WP2 | `28a0ac02`, `3d28b7f3` | Burrowed motion, `ModifyModeMotion`, `stance_motion`, rule M (A2); the landing search for both burrow directions (A3, A4) |
-| WP3 | `23bbf5b7` | The Burrow research (upgrade 83), nine burrow rows, Tunneling Claws and Glial as `ModifyModeMotion` (A5) |
+| WP3 | `23bbf5b7` | The Burrow research (upgrade 83, 112 since A8), nine burrow rows, Tunneling Claws and Glial as `ModifyModeMotion` (A5) |
 | WP4 | `7c94b726`, `c3a173c9`, `1cab6cd8` | Card and admission read rule M; the trail on the two movers; C-1 to C-6 tests and the radv check (A6) |
 | WP5 | `0e49556e` | `DESIGN.md`, pointers, evidence (A6.5) |
-| Gate fix | this commit | The barrier ring test counts only pixels off its unit; P-20 and P-22 recorded (A7) |
+| Gate fix | `6bc3977f` | The barrier ring test counts only pixels off its unit; P-20 and P-22 recorded (A7) |
+| Coven merge | this commit | The derivation walk names the stance fields and `ModifyModeMotion`; Burrow is upgrade 112 with its Coven twin 113 (A8) |
 
 Open at hand-back: the package gate on the final tree; then the index row becomes `Done`.

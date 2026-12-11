@@ -1243,6 +1243,8 @@ mod tests {
 
     /// Phase 9 WP12: the badge now comes from `factions.ron`. Players must see what they saw
     /// when the names and colours were a `match` here, so the shipped data is pinned to them.
+    /// The fourth faction (plan `2026-12-09-nocturne-coven-faction`) came after the `match` and
+    /// is pinned to its `factions.ron` accent.
     #[test]
     fn shipped_faction_badges_are_unchanged_and_come_from_the_catalog() {
         let catalog = sim_fixtures::shipped_catalogs().units;
@@ -1265,6 +1267,7 @@ mod tests {
                     egui::Color32::from_rgb(60, 150, 255)
                 ),
                 ("Cosmic Enclave", egui::Color32::from_rgb(50, 230, 230)),
+                ("Nocturne Coven", egui::Color32::from_rgb(190, 30, 60)),
                 ("Sylvan Swarm", egui::Color32::from_rgb(255, 120, 40)),
             ]
         );
