@@ -404,6 +404,46 @@ The one failure, `convex_bevel_movement_tests`, was the walker sampled as a grou
 acquisition 1, sandbox 1) were then re-recorded at 89 for the schema only. The matchup matrix and bar B-2 are queued for the gate
 lock (`~/scratch/cliff-build/RUN3.sh`).
 
+### Bar B-2 and the matchup matrix
+
+**Matrix (P-12).** `RUN3.sh`, under the gate lock, release: `sc2_who_wins_matchup_matrix_tests` 4 of 4 and
+`world_api_surface_tests` 4 of 4 pass (identical outcomes and traces). `cargo gate quick` was skipped by the
+orchestrator in favour of the package gate.
+
+**Bar B-2, first measurement** (`RUN3.sh`, one run of each, base `f7b38c25` against WP3 `d5c922e9`; logs
+`~/scratch/cliff-build/b2-base.txt`, `b2-wp3.txt`): `64x64, 400` 66 → 60 ticks/s, −9.1 % (bar 5 %). Every row at
+least real time (lowest: showcase 35 on WP3). No load average was printed; the host read 49.9 / 71.6 / 84.1 at 08:53
+on 16 cores.
+
+**Bar B-2, S-C4's one re-measurement** (`RUN3d.sh`, both binaries built first, then alternating base / WP3 three
+times under one hold of the gate lock, the 1-minute load printed before each run; log
+`~/scratch/cliff-build/throughput-b2.log`). Ticks per second, median of the bench's own three repeats per run:
+
+| Row | Base 1 | WP3 1 | Base 2 | WP3 2 | Base 3 | WP3 3 |
+|---|---:|---:|---:|---:|---:|---:|
+| 1-min load before the run | 56.5 | 71.5 | 106.8 | 141.7 | 83.5 | 183.8 |
+| `64x64, 0` | 2619 | 2446 | 2444 | 3035 | 2991 | 2971 |
+| `64x64, 100` | 607 | 581 | 376 | 485 | 590 | 518 |
+| **`64x64, 400`** | **67** | **65** | **69** | **48** | **68** | **53** |
+| `128x128, 400` | 157 | 149 | 158 | 152 | 159 | 150 |
+| `256x256, 0` | 186 | 175 | 187 | 184 | 145 | 132 |
+| showcase canyon, 400 | 51 | 38 | 31 | 35 | 51 | 34 |
+| 67 casters, 400 | 94 | 54 | 100 | 74 | 100 | 101 |
+| 12 hangar units, 200 | 255 | 149 | 285 | 284 | 289 | 280 |
+| 12 spawner units, 200 | 290 | 169 | 298 | 248 | 293 | 297 |
+| 12 razed structures, 100 | 141 | 186 | 190 | 154 | 160 | 175 |
+| 160 squad units, 80 | 237 | 166 | 162 | 194 | 158 | 246 |
+| 6 creep sources, 400 | 47 | 52 | 48 | 58 | 35 | 60 |
+| 20 power fields, 30 users, 100 | 242 | 233 | 244 | 230 | 167 | 224 |
+| 4 larva spawners, 30 eggs, 0 | 1203 | 1201 | 1208 | 1170 | 813 | 1220 |
+
+`64x64, 400` per pair: −3.0 %, −30.4 %, −22.1 %; medians 68 → 53, −22.1 %; best against best 69 → 65, −5.8 %.
+**B-2 fails** (two of three pairs, the median, and the best-case reading are above 5 %); the real-time half passes
+(lowest row 31 on base, 34 on WP3). WP3's run saw the higher load in every pair, and rows WP3 does not reach swing
+by as much, so wall clock on this host cannot separate the per-tick cost from load. **S-C4 fires**: plan
+Amendment 2, owner question Q0213 (default: callgrind instructions per tick against the same 5 % bar, with a
+profile).
+
 ## WP4: presentation (2026-12-11)
 
 Built on branch `cliff-wp4` from `cliff-build` `d5c922e9` (WP0–WP3, schema 89 provisional); `origin/main` `f7b38c25`

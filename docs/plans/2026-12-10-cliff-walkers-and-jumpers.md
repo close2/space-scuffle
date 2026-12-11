@@ -584,6 +584,9 @@ commits, and hands back. A verifier runs `cargo gate package` once on the packag
   simulated arc. Not blocking.
 - **Q0212** (filed by WP5) — a Veo clip set for the walker. Default: (a) the walker capture keeps WP4-d's
   test-catalog stand-in until the media pipeline makes a walker flipbook. Not blocking.
+- **Q0213** (filed by Amendment 2) — how to settle bar B-2 after S-C4 fired. Default: (a) re-measure the
+  `64x64, 400` row by callgrind instructions per tick against the same 5 % bar, with a profile. Not blocking; this
+  plan does not merge before B-2 is settled.
 
 ## 14. Out of scope and decisions recorded (Q0002)
 
@@ -721,7 +724,55 @@ crossable (B-352), and the jumper plays its Walk flipbook in flight. Q0212 (file
 its own Veo clip set; default (a), the walker capture keeps WP4-d's test-catalog stand-in until the media pipeline
 makes a walker flipbook.
 
-**Still to record before the package gate.** Bar B-2 (throughput, `64x64, 400` loses at most 5 % and every scenario
-runs at least in real time) and the matchup matrix with the world API surface in release (P-12: identical outcomes
-and traces) run in the queued `~/scratch/cliff-build/RUN3.sh`; its reader adds them to evidence §WP3 and to this
-section.
+**Bar B-2 and the matrix.** The matchup matrix and the world API surface pass in release (8 of 8; P-12 holds,
+identical outcomes and traces). Bar B-2 failed twice, so S-C4 fired and the build is stopped before the package gate:
+see Amendment 2 and evidence §WP3 "Bar B-2 and the matchup matrix".
+
+## Amendment 2 (orchestrator, 2026-12-11): bar B-2 fails its one re-measurement; S-C4 fires
+
+**The first measurement** (`~/scratch/cliff-build/RUN3.sh`, under the gate lock, one run of each, as B-2 says):
+`64x64, 400` ran at 66 ticks/s on the base `f7b38c25` and 60 on WP3 (`d5c922e9`), a loss of 9.1 % against the 5 %
+bar. Every row stayed at least real time (lowest: the showcase, 35). The host was loaded (49.9 / 71.6 / 84.1 at
+08:53 on 16 cores, read afterwards; the run printed none), and rows no WP3 code reaches moved by −39 % to +44 %.
+
+**The one re-measurement S-C4 allows** (`~/scratch/cliff-build/RUN3d.sh`, log `throughput-b2.log`): both bench
+binaries built first, then base and WP3 head run alternately three times under one hold of the gate lock, the load
+average printed before each run. The lazy class mesh of D-3 was not switched on first: it is B-1's fallback, B-1
+passed (2.47× and 2.70×), and no benchmark scenario holds a cliff mover, so the code measured is WP3's as built.
+
+| Pair | Base `64x64, 400` (ticks/s) | 1-min load before it | WP3 `64x64, 400` (ticks/s) | 1-min load before it | Change |
+|---|---:|---:|---:|---:|---:|
+| 1 | 67 | 56.5 | 65 | 71.5 | −3.0 % |
+| 2 | 69 | 106.8 | 48 | 141.7 | −30.4 % |
+| 3 | 68 | 83.5 | 53 | 183.8 | −22.1 % |
+| Median | 68 | | 53 | | −22.1 % |
+
+Load averages are on 16 cores; the host is shared with another agent. Every row of every run stayed at least real
+time (lowest: the showcase, 31 on base and 34 on WP3).
+
+**Verdict: B-2 fails.** Read by B-2's words (one run of each, loss at most 5 %), two of the three pairs fail and the
+median fails. Even the reading most favourable to WP3, its best run against the base's best (65 against 69), loses
+5.8 %. The real-time half of B-2 passes.
+
+**Why the numbers cannot settle the cause.** WP3's runs saw higher loads than the base's in every pair (71 against
+57, 142 against 107, 184 against 83), and rows WP3 does not reach swing as much: the `64x64, 0` row ran 2,446 to
+3,035 on WP3 and 2,444 to 2,991 on the base, and the squad row ran faster on WP3 in two pairs (194 and 246 against
+162 and 158). Wall-clock ticks per second on this host cannot tell a 5 % per-tick cost from load. They do not show
+WP3 is within the bar either, and S-C4 allows no third wall-clock run.
+
+**S-C4 fires: the build stops and reports.** Nothing on `cliff-build` or `cliff-wp4` changes. The package gate is
+not run and the branch does not merge until B-2 is settled. The next step is the owner's (Q0213, not blocking):
+a changed measurement method for a pre-registered bar is the owner's call (Q0162). Meanwhile the orchestrator
+follows the default (a) below.
+
+**Proposed next step (Q0213), default (a):**
+- **(a) Re-measure B-2 by instructions, and profile.** Replace B-2's wall clock with callgrind instruction counts,
+  load-independent, as the diagonal-cliff-walkability plan's §7.5 measured throughput: `valgrind --tool=callgrind`
+  on the `64x64, 400` scenario at 300 and at 0 measured ticks, on the base `f7b38c25` and on WP3, one run each
+  under the gate lock; per-tick cost is the difference over 300. The bar stays 5 %, pre-registered here before the
+  run. The same run's profile names the functions whose per-tick cost grew. If the loss is at most 5 %, B-2 passes
+  and the As built line records the instruction counts and the two wall-clock runs. If it is above 5 %, the profile
+  decides an optimisation round (for example a ground-class fast path where the step class equals `GROUND`), which
+  is re-measured the same way once.
+- **(b)** Wait for a quiet-host window (1-minute load below 16) and repeat RUN3d's wall-clock method once.
+- **(c)** Accept the measured loss and record it as a known cost of the mechanic.
