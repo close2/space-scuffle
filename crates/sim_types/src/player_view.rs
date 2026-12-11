@@ -439,6 +439,25 @@ pub struct CarrierView {
     /// the carrier's Stim while it holds. Skipped when false, so the record keeps its bytes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cargo_stim: bool,
+    /// Whether the carrier is an exit of a shared hold (plan `2026-12-09-nydus-network` D-11):
+    /// then `slots_used`, `capacity` and `passengers` are the hold's, the same on every exit,
+    /// and the card shows the passenger count rather than slots (5.0.14 `ShowCargoSize 0`).
+    /// Skipped when false, so the record keeps its bytes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hold: bool,
+    /// Passengers aboard (the hold's, for a hold exit), dead ones awaiting reap included.
+    /// Skipped when zero.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub passengers: u32,
+}
+
+/// Whether a count is 0, for `skip_serializing_if`.
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes a reference"
+)]
+const fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
 }
 
 /// One of the viewer's units with autocast switches (plan `2026-12-07-autocast-toggle` D-7;
@@ -818,6 +837,8 @@ mod tests {
                 capacity: 8,
                 unloading: false,
                 cargo_stim: false,
+                hold: false,
+                passengers: 1,
             }],
             laden: vec![EntityId(11)],
             completed_types: vec![UnitTypeId(4), UnitTypeId(6)],

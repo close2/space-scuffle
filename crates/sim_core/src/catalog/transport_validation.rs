@@ -24,6 +24,10 @@
 //!   (a unit row naming one is refused while it is converted) or on a carrier with a garrison
 //!   (5.0.14 has neither a mobile nor a firing hold); a hold slug that is blank or outside
 //!   `[a-z0-9_]` (refused while the table is built, `holds.rs`);
+//! - an initial unload delay on a carrier that is not a structure (plan
+//!   `2026-12-09-nydus-network` D-4: a structure is in reach of an Unload All At point on the
+//!   order's first tick or never, which is where the delay is taken; 5.0.14's only
+//!   `InitialUnloadDelay` carriers are the Nydus Network's and Worm's structures);
 //! - two specs naming one hold that disagree on a field of the hold's admission
 //!   ([`CatalogError::HoldSpecMismatch`]): the hold admits, counts and kills its cargo as one,
 //!   so those fields are the hold's, not an exit's.
@@ -109,6 +113,10 @@ pub enum TransportRefusal {
     /// The catalog names more holds than a hold id can number (D-1).
     #[error("too many shared holds")]
     TooManyHolds,
+    /// `initial_unload_delay_ticks` is set on a carrier that is not a structure (plan
+    /// `2026-12-09-nydus-network` D-4).
+    #[error("only a structure carrier may have an initial unload delay")]
+    DelayOnUnit,
 }
 
 /// Two carriers of one shared hold that disagree on a field of its admission (plan
@@ -273,6 +281,10 @@ fn transport_refusal(archetype: &UnitArchetype, spec: &TransportSpec) -> Option<
             spec.hold.is_none() || spec.garrison.is_none(),
             TransportRefusal::GarrisonOnHold,
         ),
+        (
+            spec.initial_unload_delay_ticks == 0 || structure,
+            TransportRefusal::DelayOnUnit,
+        ),
     ];
     rules
         .into_iter()
@@ -393,6 +405,37 @@ mod tests {
         arch.capabilities.transport = Some(spec);
         arch.default_locomotion.max_speed = SimScalar::ZERO;
         assert_eq!(refused(&units), "ImmobileUnit");
+        Ok(())
+    }
+
+    /// Plan `2026-12-09-nydus-network` D-4: an initial unload delay on a mobile carrier is
+    /// refused `DelayOnUnit`; on a structure carrier it loads.
+    #[test]
+    fn only_a_structure_carrier_has_an_initial_unload_delay() -> TestResult {
+        let mut units = crate::test_support::shipped_catalogs().units;
+        let find = |units: &UnitCatalog, structure: bool| {
+            units
+                .archetypes()
+                .find(|a| {
+                    a.capabilities.transport.is_some()
+                        && matches!(a.shape, ShapeKind::BuildingDome { .. }) == structure
+                })
+                .map(|a| a.unit_type_id)
+                .ok_or("the shipped catalog has a carrier of each kind")
+        };
+        let (mobile, structure) = (find(&units, false)?, find(&units, true)?);
+        for (id, expected) in [(structure, "loaded"), (mobile, "DelayOnUnit")] {
+            let saved = units.get(id)?.clone();
+            units
+                .get_mut(id)?
+                .capabilities
+                .transport
+                .as_mut()
+                .ok_or("a spec")?
+                .initial_unload_delay_ticks = 9;
+            assert_eq!(refused(&units), expected);
+            *units.get_mut(id)? = saved;
+        }
         Ok(())
     }
 

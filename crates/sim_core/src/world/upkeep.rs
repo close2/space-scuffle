@@ -292,6 +292,10 @@ fn upkeep_entity(entity: &mut Entity, catalog: &UnitCatalog) {
     // before tasks, so a countdown set to P on a drop at tick T reaches zero at T + P.
     entity.unload_cooldown = entity.unload_cooldown.saturating_sub(1);
 
+    // The carrier's load period (plan `2026-12-09-nydus-network` D-3), counted the same way: a
+    // boarding at T through a door of period P lets the next one board at T + P.
+    entity.load_cooldown = entity.load_cooldown.saturating_sub(1);
+
     // Buff timers
     for buff in &mut entity.active_buffs {
         buff.remaining_ticks = buff.remaining_ticks.saturating_sub(1);
