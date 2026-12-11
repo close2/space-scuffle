@@ -2,8 +2,8 @@
 
 - **Date:** 2026-12-09
 - **Plan:** [`2026-12-09-grey-backdrop-ml-matting`](../plans/2026-12-09-grey-backdrop-ml-matting.md), WP0 and WP-1
-  (Step 1), and WP-Q (§7). Amendments 1 and 2 of the plan record the inputs, the deviations and the limits;
-  Amendment 3 §A3.6 re-specifies P-5 and P-6.
+  (Step 1), WP-Q (§7) and WP-L (§8). Amendments 1 and 2 of the plan record the inputs, the deviations and the
+  limits; Amendment 3 §A3.6 re-specifies P-5 and P-6, and §A3.5 adds the plated scale lock.
 - **Branch:** `t3/grey-backdrop-matting-plan`. Baker and client as built by WP-A (`ef0c07ce`, `918626ec`) and WP-C
   (`cc15c53a`).
 - **Everything below is scratch.** The bundle, the atlases, the captures and the plate sets live under
@@ -312,3 +312,45 @@ veil weighs 456 ppm, not the 1062 of a clean frame.
   - The pilot rows' IDs moved to 81 to 84 and 166 to 169, past the derived rows.
 - **Not refreshed.** The bundles' other directories (shaders, effects, media) were not refreshed. Before a client
   capture from these bundles, copy the branch's `assets/` over them again.
+
+## 8. WP-L: the 12 v4 states with the default seam (Amendment 3 §A3.5)
+
+**How it was run.**
+- Baker: branch `t3/grey-backdrop-matting-plan` at `089b3a3d`.
+- Bundles: `bundle`, `bundle_after` and `bundle_diag`. `bundle_v3` was not re-baked.
+- The pilot's `loops.overrides` with `scale_lock: false` were dropped by `scripts/wpl_drop_seams.py`, so the plated
+  rows take `media_style.ron`'s default seam (scale lock, cross-fade 2). The old style files are in
+  `~/scratch/grey-pilot/wpl/catalog_backups/`.
+- Fresh bakes by `scripts/wpl_bake.sh` and `scripts/wpl_bake_all.sh`. Logs are in
+  `~/scratch/grey-pilot/bake_logs/wpl/`, and the summary in `~/scratch/grey-pilot/wpl/bake_all.log`. The three
+  bundles give the same figures.
+
+**`scale_permille` per state.** "No seam" means the state does not loop, so it has no lock.
+
+| State | `scale_permille` | Bake |
+|---|---|---|
+| aether_automaton idle | 0 | baked |
+| aether_automaton walk | 0 | baked |
+| aether_automaton attack | no seam | baked |
+| aether_automaton_damaged idle | 0 | baked |
+| dread_gargoyle idle | **refused**: growth −4.15 %, departure 9.46 % | atlas refused |
+| dread_gargoyle walk | 0 (baked alone, `bake_logs/wpl/diag_dread_gargoyle_walk_alone.log`) | atlas refused |
+| dread_gargoyle attack | no seam | atlas refused |
+| dread_gargoyle_damaged idle | **refused**: growth −3.37 %, departure 11.30 % | refused |
+| siege_workshop idle | 0 | baked |
+| siege_workshop_damaged idle | 0 | baked |
+| flesh_forge idle | 0 | baked |
+| flesh_forge_damaged idle | 0 | baked |
+
+- **Every accepted looping state measures under the lock's 0.5 % threshold.** The lock applies nothing to them, so
+  their frames are the unlocked ones (a lock that applies nothing changes no byte, T-L1). Their printed plate
+  figures equal those of the §7.3 logs, line for line.
+- **The two gargoyle idles are refused by the lock**, not by a P-check. The baker's message reads, for example,
+  "seam repair refused for dread_gargoyle idle: the scale of some frames departs from a steady zoom by more than
+  0.5 % (fitted growth -4.15 %, largest departure from the fitted line 9.46 %)". The gargoyle's wings and hover move
+  its silhouette in a way the zoom measure reads as an uneven zoom, as the opaque `repair_shuttle`'s hover bob does.
+- **What the bundles hold now.** A refused state fails its whole atlas, and nothing is written. So `dread_gargoyle`
+  and `dread_gargoyle_damaged` keep their §7.3 atlases, baked without a lock (`scale_permille` 0), while the bundles'
+  styles no longer declare that seam. The other six identities carry the WP-L bakes.
+- **Open for the owner:** a `scale_lock: false` override for the two gargoyle idles, as the opaque hovering units
+  have, or a regeneration. WP-L leaves it open (plan §A3.5, as built).
