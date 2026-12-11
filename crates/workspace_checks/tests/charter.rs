@@ -67,11 +67,12 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     },
     FloatAllowance {
         path: "crates/sim_types/src/player_view.rs",
-        count: 4,
-        reason: "presentation: a rally's point, an order path's point and a power field's centre \
-                 and radius in `PlayerView`, the viewer's record for the HUD (plans \
-                 `2026-11-23-production-queue` D-10, `2026-12-02-small-fixes-round` N-4 and \
-                 `2026-12-02-morphs-larva-warpin-power` WP8)",
+        count: 5,
+        reason: "presentation: a rally's point, an order path's point, a power field's centre \
+                 and radius and a structure alert's position in `PlayerView`, the viewer's \
+                 record for the HUD (plans `2026-11-23-production-queue` D-10, \
+                 `2026-12-02-small-fixes-round` N-4, `2026-12-02-morphs-larva-warpin-power` WP8 \
+                 and `2026-12-09-nydus-network` D-11)",
     },
     FloatAllowance {
         path: "crates/sim_types/src/presentation.rs",

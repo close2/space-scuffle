@@ -20,7 +20,9 @@
 //!   attacker's state now. A remembered structure (plan `2026-12-01-minimap` D-16) is created
 //!   only from the viewer's own sight and holds the pose that sight showed, so nothing hidden
 //!   reaches the view through it. An order path's place on another player's unit is listed
-//!   only while the viewer is shown that unit (plan `2026-12-02-small-fixes-round` N-4).
+//!   only while the viewer is shown that unit (plan `2026-12-02-small-fixes-round` N-4). A
+//!   structure alert (plan `2026-12-09-nydus-network` D-11) tells an enemy of the owner only a
+//!   completed structure's type and centre, as 5.0.14's alert does, and grants no vision.
 //! - A warmed [`PlayerView`] is refilled without allocating unless a list grows.
 //! - A viewer outside the player slots gets an empty view and no panic.
 
@@ -36,8 +38,8 @@ use sim_types::{
     EntityId, HangarView, LarvaSpawnerView, ModeStateView, OptionLock, OrderPathKind,
     OrderPathView, PlacementFlag, PlayerId, PlayerStatusView, PlayerView, QueuedItem,
     QueuedJobView, RallyTarget, RallyView, RememberedStructureView, ResourceNodeId, ShapeKind,
-    SimScalar, SimVec2, SiteRefusal, StructureQueueView, Tick, UnitMorphView, UnitOrder,
-    UnitTypeId, VisibilityState, VisibleNodeView, WarpGateView,
+    SimScalar, SimVec2, SiteRefusal, StructureAlertView, StructureQueueView, Tick, UnitMorphView,
+    UnitOrder, UnitTypeId, VisibilityState, VisibleNodeView, WarpGateView,
 };
 
 impl SimWorld {
@@ -108,6 +110,7 @@ impl SimWorld {
         self.record_attack_snapshots(viewer, out);
         self.record_remembered_structures(viewer, out);
         self.record_known_creep(viewer, out);
+        self.record_structure_alerts(viewer, out);
         for (node, index) in self.map.resources().iter().zip(0_u32..) {
             if vision.visibility_at(node.cell.0, node.cell.1) == VisibilityState::Visible {
                 out.visible_nodes.push(VisibleNodeView {
@@ -116,6 +119,23 @@ impl SimWorld {
                 });
             }
         }
+    }
+
+    /// Fills `out.structure_alerts` with the alerts the latest tick raised for `viewer`: every
+    /// completion of a structure owned by one of its enemies (plan `2026-12-09-nydus-network`
+    /// D-11, Amendment 1). The game has no alliances, so every other player is an enemy and the
+    /// owner alone is left out. Nothing about the structure but its type and centre is told.
+    fn record_structure_alerts(&self, viewer: PlayerId, out: &mut PlayerView) {
+        out.structure_alerts.extend(
+            self.presentation
+                .structure_alerts()
+                .iter()
+                .filter(|alert| alert.owner != viewer)
+                .map(|alert| StructureAlertView {
+                    unit_type: alert.unit_type,
+                    position: alert.position.to_f32_array(),
+                }),
+        );
     }
 
     /// Fills `out.attack_snapshots` with `viewer`'s attack snapshots, sorted by attacker, each
