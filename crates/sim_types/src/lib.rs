@@ -53,7 +53,7 @@ pub use commands::{
     AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AbilityUsage, ArchetypeCapabilities,
     AttackCommand, AttackDashSpec, AttackOrigin, AutoRallySpec, BarrierSpec, ChannelSpec,
     DeathSpawnSpec, FollowKind, HangarDeath, HangarSpec, HarvesterSpec, LandingSpec, ModeDirection,
-    ModeZoneSpec, OverclockSpec, PlaceStructureSpec, PlayerCommand, StanceOrders,
+    ModeZoneSpec, OverclockSpec, PlaceStructureSpec, PlayerCommand, StanceAbilities, StanceOrders,
     StrikeMagazineSpec, TickBundle, TickInputBundle, UnitModeSpec, UnitOrder,
 };
 pub use creep::{CreepGenerationSpec, CreepSourceId, OffCreepDamageSpec};
