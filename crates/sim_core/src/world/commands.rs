@@ -724,7 +724,11 @@ impl SimWorld {
         };
         let arch = self.catalog.get(ent.unit_type_id).ok();
         match *order {
-            UnitOrder::Stop => arch.is_some_and(|arch| ent.settled_stance_orders(arch).stop),
+            // 5.0.14 gates a burrowed Roach's Stop on Tunneling Claws: a stance rule M anchors
+            // takes none (plan `2026-12-08-zerg-burrow` D-5).
+            UnitOrder::Stop => arch.is_some_and(|arch| {
+                ent.settled_stance_orders(arch).stop && !self.stance_cannot_move(ent, arch)
+            }),
             UnitOrder::HoldPosition => {
                 arch.is_some_and(|arch| ent.settled_stance_orders(arch).hold_position)
             }

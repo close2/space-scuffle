@@ -332,7 +332,11 @@ pub fn collect_card_keys(
     let owned = ownership.keyboard && controls_open(&lab, &session);
     let viewer = model.viewer.filter(|_| owned);
     if !events.is_empty() && viewer.is_some() {
-        model.sync_selection(&selection, session.frames.presented().bubbles.as_slice());
+        model.sync_selection(
+            session.world(),
+            &selection,
+            session.frames.presented().bubbles.as_slice(),
+        );
         card.follow_selection(&model);
     }
     for event in events.read() {
