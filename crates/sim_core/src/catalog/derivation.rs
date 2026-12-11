@@ -1263,6 +1263,7 @@ impl References for StructureArchetypeDef {
             abilities,
             modes,
             placed_by_ability: _,
+            build_vital_start: _,
             death_spawn,
             // A creep source names a rule of `creep_rules.ron`, shared by every creep faction.
             creep_source: _,
