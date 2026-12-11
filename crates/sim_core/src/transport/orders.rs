@@ -380,9 +380,9 @@ impl SimWorld {
         Ok(GameCommandReceipt::Accepted { recipients: count })
     }
 
-    /// Whether `carrier` can move to pick a passenger up: it is no immobile unit and the stance
-    /// it is in has a positive researched speed (rule M, plan `2026-12-08-zerg-burrow` D-5). A
-    /// structure carrier cannot; its passengers walk to it (D-7).
+    /// Whether `carrier` can move to pick a passenger up: it is no immobile unit and it moves at
+    /// a positive speed in the stance it is in (`SimWorld::stance_speed_positive`). A structure
+    /// carrier cannot; its passengers walk to it (D-7).
     fn carrier_moves(&self, carrier: EntityId) -> bool {
         self.entities.get(&carrier).is_some_and(|entity| {
             !entity.is_immobile
