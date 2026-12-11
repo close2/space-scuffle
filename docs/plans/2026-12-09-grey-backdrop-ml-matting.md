@@ -1576,6 +1576,74 @@ the notebook the owner installs it (O-15). This package does not install it and 
 there, check whether the lock and `--no-config` still resolve torch from it, or declare the index where `--no-config`
 reads it. The CI job must keep installing no model group.
 
+**As built (WP-T2, 2026-12-11, implementation agent).** WP-T2 is built on `t3/grey-backdrop-matting-plan` in
+`237a029a` (the model group), `eb443bce` (C4 and vendored trees), `ef1a4394` (the vendored code and the pins),
+`0fd1e085` (the sources), `d03616aa` (the opt-in model test), `871462b6` (the README), `cbc5da86` (the fixture) and
+`a4c910af` (`accepted_tools`). The figures are in the evidence file, §10.
+
+**What was built, as specified.**
+- **Vendored code.** `tools/matting/matting/vendor/matanyone2/` holds `pq-yang/MatAnyone2` at `0079197a…`: the
+  inference closure of the package, its configuration and the S-Lab licence. `vendor/birefnet/` holds
+  `ZhengPeng7/BiRefNet-matting` at `eccde0a8…`: `birefnet.py` and `BiRefNet_config.py`, with the MIT licence. Both are
+  verbatim, and each has a `SOURCE.txt`.
+- **Pins.** `matting/models.py` pins each tree's hash and each weights file's size and SHA-256. It checks them before
+  any import or load (S-P2). The weights live in `MATTING_HOME/weights/`, never in git, and `weights --fetch` or
+  `--import` puts them there.
+- **`matanyone2_haze`.** The trial's C2 loop (`ma2_run.py`), ported unchanged: the mask closed by a 10 px ellipse, 10
+  warm-up steps, two passes keeping the last, fp32 at full size.
+  - The first-frame mask is the keyframe's alpha when `--seed-mask` names one. That is the RGBA keyframe itself,
+    resized to the clip by area averaging, and its hash is `seed_mask_sha256`.
+  - Otherwise it is BiRefNet's frame-0 alpha above 0.5.
+- **`birefnet_haze`.** The pilot's BiRefNet steps. It is selectable on its own, and it is the seeder.
+- **The opt-in test.** `tests/test_model_e2e.py` (`MATTING_MODEL_TESTS=1`) runs both sources through `matte` and
+  `plates verify` on an 8-frame lossless cut of the fixture, and checks the BiRefNet seed. It is green on this
+  notebook.
+- **The fixture** is regenerated through the canonical decode: plate set `5bc0d22a67e542fd`, with `decoded_sha256`.
+  T-P9's hash is re-recorded.
+- **`accepted_tools`** lists the tool at its committed tree with `matanyone2_haze`.
+- **The smoke test.** The g3 clip `welder_drone_idle` was matted from its keyframe into a scratch plates root, and
+  `plates verify` (strict too) accepts it. The run took 338 s with a peak of 3.04 GiB.
+
+**Deviations.**
+- **BiRefNet's code depends on `transformers`.** The vendored `birefnet.py` subclasses `transformers`' `PreTrainedModel`
+  and imports `timm`, `kornia` and `einops`. So the model group carries them, at the pilot's versions. The model is
+  built directly (`BiRefNet(config=BiRefNetConfig(bb_pretrained=False))`) and loaded from the safetensors file with a
+  strict state dict. `from_pretrained` and `trust_remote_code` are never used.
+- **The licence file of BiRefNet** comes from the code's home repository (`ZhengPeng7/BiRefNet`, MIT), because the
+  Hugging Face repository holds none. Its model card declares MIT.
+- **C4 skips vendored trees.** Third-party Python under `tools/**/vendor/<name>/` with a `SOURCE.txt` keeps its upstream
+  form, without our module docstrings (`docs/guides/charter-checks.md`). C3 still reads it.
+- **The model group and the wrapper.** torch is the non-default dependency group `model`. `tools/matting/run` adds it
+  only for `matte`, `--sync-model` and `MATTING_MODEL_TESTS=1`.
+  - The WP-T1 note is answered: `--no-config` reads the project's own `[tool.uv]` index and sources, and the lock
+    records the CPU index for torch and torchvision (asserted).
+  - CI's job runs `pytest -m "not model"`: the model test fails under `CI=true` when collected without its opt-in.
+- **Two `accepted_tools` model lists.** P-8 matches a source's models exactly, so `matanyone2_haze` is listed twice:
+  keyframe-seeded (MatAnyone 2 alone) and BiRefNet-seeded (MatAnyone 2 and BiRefNet).
+- **The fixture's seed is committed as a mask**, `aether_automaton_idle_seed.png` (7.6 KB, 1280×720). The keyframe
+  itself is 8.6 MB. The mask is byte-identical to what the tool derives from the keyframe.
+- **The 8-frame model test cuts the clip losslessly** and asserts that the cut decodes to the fixture's frames, so
+  `plates verify` (which needs the clip's own frame count) can judge an 8-frame set.
+- **`rehashed_set` in `plates_tests.rs`** now records the new clip's canonical decode when a test makes one (T-Q2,
+  T-L2), because the fixture's record now carries `decoded_sha256`.
+- **The conftest finds the fixture's plate-set id on disk**, so the id is not part of the tool's own tree hash, which
+  the fixture's record carries.
+
+**S-P3 is triggered on 1 of 3 clips (evidence §10.2): brought to the owner.**
+- The fixture and `flesh_forge_idle` are unchanged by the canonical input (mean |Δα| 0.0001).
+- On `siege_workshop_idle`, a passing smoke puff makes MatAnyone 2 lose parts of the building's wall from frame 20. A
+  hole of about 590 px stays to the end. P-5 and P-6 pass it.
+- The trial's own script reproduces it on the canonical decode, and not on the spline rgb48 decode rounded to 8 bits.
+  So the cause is the canonical conversion, not the port and not the bit depth, and the foreseen remedy (a 16-bit
+  export) would not address it.
+- The tool, the fixture and `accepted_tools` are committed as specified, because the fixture is clean and the decision
+  belongs to the owner:
+  - accept the canonical input, with such clips regenerated or re-matted (S-P5);
+  - or amend the canonical conversion's chroma upsampling;
+  - or add a P-check for a hole that persists in a solid core.
+
+  Until then, WP-H's production hand-ins should judge the sheets of smoke-crossing clips by eye.
+
 **WP-H with committed plates (O-4 (a)).**
 - **Where they live.** Plate sets are committed under `assets/plates/<clip-stem>/<plate-set-id>/`, beside the clips
   in `assets/videos/` they were matted from. They are bake inputs, as the clips are.
