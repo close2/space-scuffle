@@ -76,8 +76,8 @@ class MatteRequest:
         source_params: the source's own parameters, name → text.
         backdrop: backdrop fit parameters.
         alpha: haze, combination and choke parameters.
-        seed_mask: a first-frame mask PNG (8- or 16-bit grey, the clip's size), if the hand-in has
-            one.
+        seed_mask: a first-frame mask, if the hand-in has one: a grey PNG of the clip's size, or a
+            keyframe RGBA PNG whose alpha is resized to it (``load_seed_mask``).
         threads: CPU threads for the source and OpenCV.
     """
 
@@ -128,18 +128,44 @@ def verify_plate_set(baker: Path, assets: Path, clip: Path, plate_set: Path) -> 
         raise VerifyError(f"asset_baker refused the plate set '{plate_set}':\n{error}") from error
 
 
+SEED_ASPECT_TOLERANCE = 0.005
+"""Relative difference of aspect ratio up to which a keyframe's alpha is resized to the clip."""
+
+
 def load_seed_mask(path: Path, width: int, height: int) -> np.ndarray:
-    """A seed mask PNG as float32 in [0, 1], ``(height, width)``.
+    """A seed mask as float32 in [0, 1], ``(height, width)``.
+
+    The file is either a grey PNG (8- or 16-bit) of the clip's size, used as it is, or a keyframe
+    with a real alpha channel (an RGBA PNG, as Nano Banana 3 writes them, often larger than the
+    clip). A keyframe's alpha is resized to the clip's size with area averaging on its own 8- or
+    16-bit values, as the pilot made its masks (``mask_from_keyframe.py``); its aspect ratio must be
+    the clip's. The file's SHA-256 is the record's ``seed_mask_sha256``.
 
     Raises:
-        ParameterError: for a missing file, colour, or a size other than the clip's.
+        ParameterError: for a missing or unreadable file, an RGB image without alpha, another
+            bit depth, a grey mask of another size, or a keyframe of another aspect ratio.
     """
-    mask = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
-    if mask is None or mask.ndim != 2 or mask.dtype not in (np.uint8, np.uint16):
-        raise ParameterError(f"seed mask '{path}' is not an 8- or 16-bit grey PNG")
-    if mask.shape != (height, width):
-        raise ParameterError(f"seed mask '{path}' is {mask.shape[::-1]}, the clip is {(width, height)}")
-    return (mask.astype(np.float32) / float(np.iinfo(mask.dtype).max)).astype(np.float32)
+    image = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+    if image is None or image.dtype not in (np.uint8, np.uint16):
+        raise ParameterError(f"seed mask '{path}' is not an 8- or 16-bit PNG")
+    scale = float(np.iinfo(image.dtype).max)
+    if image.ndim == 2:
+        if image.shape != (height, width):
+            raise ParameterError(f"seed mask '{path}' is {image.shape[::-1]}, the clip is {(width, height)}")
+        return (image.astype(np.float32) / scale).astype(np.float32)
+    if image.ndim != 3 or image.shape[2] != 4:
+        raise ParameterError(f"seed mask '{path}' is neither grey nor RGBA: it carries no alpha")
+    alpha = image[:, :, 3]
+    found_height, found_width = alpha.shape
+    if (found_width, found_height) != (width, height):
+        aspect, clip_aspect = found_width / found_height, width / height
+        if abs(aspect - clip_aspect) > SEED_ASPECT_TOLERANCE * clip_aspect:
+            raise ParameterError(
+                f"keyframe '{path}' is {found_width}×{found_height}, aspect {aspect:.4f}; the clip is "
+                f"{width}×{height}, aspect {clip_aspect:.4f}"
+            )
+        alpha = cv2.resize(alpha, (width, height), interpolation=cv2.INTER_AREA)
+    return (alpha.astype(np.float32) / scale).astype(np.float32)
 
 
 def library_versions(extra: Mapping[str, str]) -> dict[str, str]:
