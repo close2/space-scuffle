@@ -1794,3 +1794,77 @@ closest zoom, with a building dome and a few units.
 O-13, O-14 and O-16 are answered above. O-15 stays at its default: the repository does not carry the script, and
 the fallback-capable copy in `~/scratch/grey-pilot/bin/` is put on `PATH` only for a physical-GPU capture, never
 under `cargo gate`.
+
+## Amendment 5: S-P3 remedy (owner 2026-12-11, option A)
+
+WP-T2 triggered stop rule S-P3 on `siege_workshop_idle` (evidence §10.2). With the canonical 8-bit input, MatAnyone 2
+lost part of the wall behind a passing smoke puff and kept a hole of about 590 px open through the end of the clip.
+P-5 and P-6 passed the set. The owner chose option A with both remedies on 2026-12-11 (chat, binding). This note
+records what changed and how it is tested; the figures are in evidence §11.
+
+### A5.1 Remedy 1: the models read the trial's decode, on the canonical grid
+
+- **What changes.**
+  - The alpha source's models read FFmpeg's `scale` filter output (BT.601 limited range in, full range out,
+    `spline+accurate_rnd+full_chroma_int`, `rgb48le` at the clip's own size, read as `value / 65535`). This is the
+    trial's command, byte for byte. It covers MatAnyone 2, BiRefNet and the seeding.
+  - The new module is `tools/matting/matting/model_input.py`, and `SourceInput` gains a field, `model_frames`.
+  - The backdrop fit, the haze, the colour and every P-check stay on the canonical `asset_baker decode-frames`
+    output. D-3's one decoder of record is unchanged for everything the baker judges or colours.
+- **Why.** The S-P3 diagnostic isolated the canonical conversion itself (BT.601 matrix, bilinear chroma), not the bit
+  depth: the spline decode rounded to 8 bits keeps the wall (§10.2, run C). So a 16-bit canonical export, the plan's
+  foreseen remedy, would not help.
+- **One grid, checked.** Before any model runs, `check_grid` refuses the run unless:
+  - the two decodes have the same frame count and size;
+  - every frame's luma correlates at least 0.999 with the canonical frame of its index (measured 0.99984 or more);
+  - at least 90 % of the frames correlate best with their own index (measured 100 %).
+
+  A shifted, mirrored or truncated decode is refused (`test_model_input.py`, on the fixture).
+- **Record.**
+  - `plates.ron`'s `source` gains `model_input_decoder` and `model_input_sha256`, the SHA-256 of the raw `rgb48le`
+    stream, beside `decoded_sha256`.
+  - `params` gains the decode's parameters under `model_input.`.
+  - The baker parses both fields as optional provenance (`plates/record.rs`; absent in older records).
+- **Results.**
+  - Re-matted, `siege_workshop_idle` has no hole: mean |Δα| to the pilot fell from 0.0036 to 0.00003, and P-9 finds
+    no core hole.
+  - The fixture and `flesh_forge_idle` stay within the earlier tolerance (0.00005 and 0.00003).
+  - The fixture's plates changed, so it was regenerated (`400b43dc651d109b`) and T-P9 re-recorded.
+  - `accepted_tools` names the new tree `66e0bbaa…89e5a` in place of `937b6e06…3130`, whose sets carry the S-P3
+    defect.
+
+### A5.2 Remedy 2: P-9, persistent core hole
+
+- **Definition.** It sits with P-5 and P-6 in `crates/asset_baker/src/plates/checks/core_hole.rs`.
+  - **Core:** frame 0's silhouette (α ≥ `silhouette_alpha`), eroded by `core_erode_px`. Frame 0 is the seeded frame,
+    and the clips are locked-camera, in-place loops. A per-pixel minimum over a window of frames was measured and
+    added nothing, and the seed mask itself is not in the plate set.
+  - **Hole:** an 8-connected component of core pixels below the silhouette's alpha that is also *enclosed*: its
+    component of the frame's non-silhouette pixels touches no frame edge. This condition is a deviation from the
+    brief's "connected component of α below a threshold inside that core". Without it, the pixels a moving limb leaves
+    count as holes, and the walks and attacks chain for up to 73 frames against the siege hole's 77, so no limit
+    separates them (S-P4 measurement, evidence §11.3).
+  - **Persistence:** a hole of at least `min_core_hole_px` continues the longest chain of the previous frame's
+    qualifying holes it overlaps.
+  - **Refusal:** a chain of at least `min_core_hole_frames` frames refuses the set.
+- **Limits** (`media_style.ron`): `core_erode_px` 8, `min_core_hole_px` 200, `min_core_hole_frames` 24.
+  - The 12 v4 sets and the smoke set chain at most 16 frames. The canonical siege set chains 47 frames (49 to 95) at
+    574 to 634 px.
+  - Margins: 1.5 times and 1.96 times in frames, 2.9 times in size.
+- **Record and refusal.**
+  - `PlatesChecks.core_hole` records the longest chain: its frames, smallest and largest hole, and bounding box.
+  - `PlatesError::CoreHole` carries it with the limits, and `plates verify` prints it.
+  - `PLATES_ALGORITHM_VERSION` is 3, so plated atlases re-bake and re-record their figures.
+- **Tests.**
+  - U-H1 to U-H7 (`core_hole.rs`) cover: a persistent 30×30 hole; a drifting hole and a split chain; a one-frame
+    flicker; a thin gap between limbs; a limb that moves away; a hole below the size limit; and a merge that continues
+    the longer chain.
+  - U-H8 (`checks.rs`) sends 26 rendered frames through the accumulator and the verdict.
+  - T-H1 (`plates_tests.rs`): the fixture passes with no core hole, and a 30×30 hole cut into its core through frames
+    30 to 69 is refused with exactly those frames and that box.
+
+### A5.3 Out of scope, recorded
+
+- P-9 is not measured on the 12 BiRefNet pilot sets. `birefnet_haze` is a selectable source, not the production
+  route.
+- The full 442-clip run waits for the owner, as before.
