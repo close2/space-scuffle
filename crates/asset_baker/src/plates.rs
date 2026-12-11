@@ -58,8 +58,9 @@ use std::path::{Path, PathBuf};
 /// Version of the colour stage's and the import checks' algorithms; part of
 /// [`PlatesSpec::params_sha256`], so a change of either re-bakes every plated atlas and
 /// re-records its figures (`rebake --changed-only`). Version 2: P-5 and P-6 re-specified
-/// (cut subject and stray veil, plan Amendment 3 §A3.6).
-pub const PLATES_ALGORITHM_VERSION: u32 = 2;
+/// (cut subject and stray veil, plan Amendment 3 §A3.6). Version 3: P-9, persistent core
+/// hole (Amendment 5).
+pub const PLATES_ALGORITHM_VERSION: u32 = 3;
 
 /// The alpha route of a style generation (`media_style.ron` `routes`, D-6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -165,6 +166,13 @@ pub struct PlatesSpec {
     pub coverage_min_permille: u32,
     /// P-7: the largest opaque share of a frame, per mille.
     pub coverage_max_permille: u32,
+    /// P-9: the subject's core is the silhouette of frame 0 eroded by this many pixels
+    /// (Chebyshev distance).
+    pub core_erode_px: u32,
+    /// P-9: an enclosed hole in the core counts from this many pixels.
+    pub min_core_hole_px: u32,
+    /// P-9: a chain of counted holes through this many consecutive frames refuses the set.
+    pub min_core_hole_frames: u32,
     /// P-8: the tools and alpha sources the strict audit accepts.
     pub accepted_tools: Vec<AcceptedTool>,
 }
@@ -236,6 +244,9 @@ impl PlatesSpec {
         {
             return refuse("coverage limits must satisfy min <= max <= 1000");
         }
+        if self.min_core_hole_px == 0 || self.min_core_hole_frames == 0 {
+            return refuse("min_core_hole_px and min_core_hole_frames must be at least 1");
+        }
         Ok(())
     }
 
@@ -267,6 +278,9 @@ impl PlatesSpec {
             max_stray_veil_ppm: 1000,
             coverage_min_permille: 5,
             coverage_max_permille: 800,
+            core_erode_px: 8,
+            min_core_hole_px: 200,
+            min_core_hole_frames: 24,
             accepted_tools: Vec::new(),
         }
     }
@@ -373,6 +387,16 @@ pub enum PlatesError {
         /// Largest per-frame share, per mille.
         max: u32,
         /// `(coverage_min_permille, coverage_max_permille)`.
+        limits: (u32, u32),
+    },
+    /// P-9: the matte opened a hole inside the subject's solid core and kept it open.
+    #[error("P-9: {clip}: the matte holes the subject's core: an enclosed hole of at least {} px stays open for {} frames ({hole}) (limits: holes from {} px through {} frames); re-matte or regenerate the clip", .limits.0, .hole.frames, .limits.0, .limits.1)]
+    CoreHole {
+        /// The clip.
+        clip: String,
+        /// The longest chain of counted holes: its frames, sizes and bounding box.
+        hole: checks::CoreHole,
+        /// `(min_core_hole_px, min_core_hole_frames)`.
         limits: (u32, u32),
     },
     /// The `plates` block of `media_style.ron` is out of range.

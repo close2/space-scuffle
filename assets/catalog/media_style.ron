@@ -854,6 +854,20 @@
         max_stray_veil_ppm: 100,    // P-6
         coverage_min_permille: 5,   // P-7, as matte v2's R-5
         coverage_max_permille: 800, // P-7, as matte v2's R-5
+        // P-9 (persistent core hole), added by the plan's Amendment 5 (the owner's S-P3 remedy),
+        // measured on the 12 MatAnyone 2 pilot sets, the g3 smoke set, the canonical-input
+        // siege_workshop_idle set and the synthetic cases of plates/checks/core_hole.rs
+        // (evidence docs/evidence/2026-12-09-grey-pilot-matting.md §11). Longest chain of
+        // enclosed core holes of at least 200 px: the 13 accepted sets at most 16 frames (the
+        // gargoyle's attack, its wing against its body), and at most 16 for every size limit
+        // from 100 to 900 px; the S-P3 siege hole 47 frames (49 to 95) at 574 to 634 px; the
+        // synthetic 30x30 hole every frame, a one-frame flicker 1, a thin gap and a limb that
+        // moves away none. 24 frames refuses the siege hole by 1.96 times and leaves 1.5 times
+        // the longest accepted chain; 200 px lies 2.9 times below the siege hole's smallest
+        // frame.
+        core_erode_px: 8,           // P-9: the core is frame 0's silhouette eroded by this
+        min_core_hole_px: 200,      // P-9: an enclosed core hole counts from this size
+        min_core_hole_frames: 24,   // P-9: refused when one persists this many frames
         // P-8: tools whose plate sets the strict audit accepts; a non-strict bake records an
         // unlisted tool. The repository's tool (tools/matting/, plan WP-T2) at the tree it was
         // committed with (`tools/matting/run hashes`), with `matanyone2_haze`, the source of

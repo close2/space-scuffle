@@ -376,7 +376,7 @@ fn plated_state(
     let line = format!(
         "plate set {plate_set_id} from {} {} ({}), backdrop {backdrop_srgb8:?}, P-3 delta {} \
          noise {} milli, P-5 cut subject {} ppm, P-6 stray veil {} ppm, P-7 coverage {}..{} per \
-         mille (diagnostics: far transparent {} ppm, kept backdrop {} ppm)",
+         mille, P-9 core hole {} frames (diagnostics: far transparent {} ppm, kept backdrop {} ppm)",
         tool.id,
         tool.version,
         alpha_source.id,
@@ -386,6 +386,7 @@ fn plated_state(
         checks.stray_veil_ppm,
         checks.coverage_min_permille,
         checks.coverage_max_permille,
+        checks.core_hole.map_or(0, |hole| hole.frames),
         checks.far_transparent_ppm,
         checks.kept_backdrop_ppm,
     );

@@ -19,7 +19,7 @@
 
 use asset_baker::canonical_decode::decode_native;
 use asset_baker::clip_review::DEFAULT_FFMPEG_PATH;
-use asset_baker::plates::checks::{CheckFailure, FrameRegion, PlatesChecks};
+use asset_baker::plates::checks::{CheckFailure, CoreHole, FrameRegion, PlatesChecks};
 use asset_baker::plates::measure_plates;
 use asset_baker::prompts::MediaStyle;
 use clap::{Args, Subcommand};
@@ -105,7 +105,7 @@ pub(crate) fn run_decode_frames(args: &DecodeFramesArgs) -> RunResult {
 /// The figures of a plate set's checks as one line.
 pub(crate) fn checks_text(checks: &PlatesChecks) -> String {
     format!(
-        "P-3 backdrop delta {} sRGB steps, noise {} milli, P-5 cut subject {} ppm{}, P-6 stray veil {} ppm{}, P-7 coverage {}..{} per mille; diagnostics: far transparent {} ppm, kept backdrop {} ppm",
+        "P-3 backdrop delta {} sRGB steps, noise {} milli, P-5 cut subject {} ppm{}, P-6 stray veil {} ppm{}, P-7 coverage {}..{} per mille, P-9 core hole {}; diagnostics: far transparent {} ppm, kept backdrop {} ppm",
         checks.backdrop_delta_srgb8,
         checks.noise_milli,
         checks.cut_subject_ppm,
@@ -114,8 +114,17 @@ pub(crate) fn checks_text(checks: &PlatesChecks) -> String {
         region_text(checks.stray_veil_region),
         checks.coverage_min_permille,
         checks.coverage_max_permille,
+        core_hole_text(checks.core_hole),
         checks.far_transparent_ppm,
         checks.kept_backdrop_ppm,
+    )
+}
+
+/// P-9's longest chain of core holes, or `none`.
+fn core_hole_text(hole: Option<CoreHole>) -> String {
+    hole.map_or_else(
+        || "none".to_string(),
+        |h| format!("{} frames at {h}", h.frames),
     )
 }
 
@@ -187,6 +196,7 @@ fn run_verify(
             CheckFailure::CutSubject => "P-5",
             CheckFailure::StrayVeil => "P-6",
             CheckFailure::Coverage => "P-7",
+            CheckFailure::CoreHole => "P-9",
         };
         println!("{name} FAILS");
     }
