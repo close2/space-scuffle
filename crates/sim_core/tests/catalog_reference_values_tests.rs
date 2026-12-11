@@ -1624,9 +1624,10 @@ fn b51_neosteel_armor_raises_every_terran_structure() -> TestResult {
     Ok(())
 }
 
-/// Advanced Ballistics adds range only to the Liberator's Defender Mode weapon and its zone
-/// (`LiberatorAGRangeUpgrade`, `voidmulti` UpgradeData:154-155), which the catalog does not model
-/// (B-27, WP18): it must not lengthen the anti-air weapon (B-87).
+/// Advanced Ballistics adds range only to the Liberator's Defender Mode cannon and cast
+/// (`LiberatorAGRangeUpgrade`, `balancemulti` UpgradeData:142-152; plan
+/// `2026-12-10-weapon-and-ability-range-upgrades`): no archetype-wide range delta, which would
+/// lengthen the anti-air weapon (B-87).
 #[test]
 fn b87_advanced_ballistics_leaves_the_anti_air_range() -> TestResult {
     let effects = stat_effects("advanced_ballistics")?;
@@ -8088,5 +8089,107 @@ fn burrowed_stances_follow_starcraft() -> TestResult {
     let mut expected: Vec<&str> = SC2_BURROWED_STANCES.iter().map(|row| row.0).collect();
     expected.sort_unstable();
     assert_eq!(seen, expected);
+    Ok(())
+}
+
+/// The weapon changes an upgrade makes: (target, slot, mode, range, scan, line).
+type WeaponChange = (String, sim_types::WeaponSlot, Option<String>, f32, f32, u16);
+
+/// The cast-range changes an upgrade makes: (target, ability name, delta).
+type CastChange = (String, String, f32);
+
+/// An upgrade's weapon and cast-range changes.
+type RangeChanges = (Vec<WeaponChange>, Vec<CastChange>);
+
+/// The `ModifyWeapon` and `ModifyAbilityRange` effects of the shipped upgrade `slug`.
+fn range_changes(slug: &str) -> Result<RangeChanges, Box<dyn std::error::Error>> {
+    let catalogs = sim_fixtures::authored_catalogs();
+    let upgrade = catalogs
+        .upgrades
+        .upgrades()
+        .find(|upgrade| upgrade.slug == slug)
+        .ok_or(format!("upgrade {slug}"))?;
+    let mut weapons = Vec::new();
+    let mut casts = Vec::new();
+    for effect in &upgrade.effects {
+        match effect {
+            UpgradeEffect::ModifyWeapon {
+                target_slug,
+                weapon,
+                mode,
+                range_delta,
+                scan_range_delta,
+                line_count_delta,
+            } => weapons.push((
+                target_slug.clone(),
+                *weapon,
+                mode.clone(),
+                f(*range_delta),
+                f(*scan_range_delta),
+                *line_count_delta,
+            )),
+            UpgradeEffect::ModifyAbilityRange {
+                target_slug,
+                ability_name,
+                cast_range_delta,
+            } => casts.push((
+                target_slug.clone(),
+                ability_name.clone(),
+                f(*cast_range_delta),
+            )),
+            _ => {}
+        }
+    }
+    Ok((weapons, casts))
+}
+
+/// The slug of the shipped archetype whose analogue is `unit`.
+fn slug_of(unit: &str) -> Result<String, Box<dyn std::error::Error>> {
+    Ok(sim_fixtures::authored_catalogs()
+        .units
+        .archetypes()
+        .find(|archetype| analogue(archetype) == unit)
+        .ok_or(format!("an archetype with the analogue {unit}"))?
+        .slug
+        .clone())
+}
+
+/// Plan `2026-12-10-weapon-and-ability-range-upgrades` P-14 (B-330): Advanced Ballistics adds 3
+/// to Defender Mode's cast range and 3 to the Defender Mode cannon's range, nothing else
+/// (`LiberatorAGRangeUpgrade`, `balancemulti` UpgradeData:142-152).
+#[test]
+fn advanced_ballistics_names_the_defender_cast_and_cannon() -> TestResult {
+    let liberator = slug_of("Liberator")?;
+    let (weapons, casts) = range_changes("advanced_ballistics")?;
+    assert_eq!(
+        weapons,
+        [(
+            liberator.clone(),
+            sim_types::WeaponSlot::Primary,
+            Some("defender_mode".to_owned()),
+            3.0,
+            0.0,
+            0
+        )]
+    );
+    assert_eq!(casts, [(liberator, "Defender Mode".to_owned(), 3.0)]);
+    Ok(())
+}
+
+/// Amendment 1, A1.2 (B-356): Extended Thermal Lance adds 2 to the Colossus' `MinScanRange`
+/// (`balancemulti` UpgradeData:136) and Grooved Spines 1 to the Hydralisk's one `NeedleSpines`
+/// (UpgradeData:705), whose air spec is a copy of its `weapon`.
+#[test]
+fn the_scan_deltas_follow_min_scan_range() -> TestResult {
+    use sim_types::WeaponSlot::Primary;
+    let colossus = slug_of("Colossus")?;
+    let hydralisk = slug_of("Hydralisk")?;
+    let (weapons, casts) = range_changes("extended_thermal_lance")?;
+    assert_eq!(weapons, [(colossus, Primary, None, 0.0, 2.0, 0)]);
+    assert_eq!(casts, []);
+    let (weapons, casts) = range_changes("grooved_spines")?;
+    // One row: the air spec is the same weapon as `weapon` and carries its key.
+    assert_eq!(weapons, [(hydralisk, Primary, None, 0.0, 1.0, 0)]);
+    assert_eq!(casts, []);
     Ok(())
 }

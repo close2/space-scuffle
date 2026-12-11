@@ -515,6 +515,7 @@ SuiteCatalog(
                 "crates/sim_core/src/target_acquisition.rs",
             ],
             targets: [
+                "sim_core/range_upgrade_tests",
                 "sim_core/runtime_catalog_tests",
                 "sim_core/research_unlocks_tests",
                 "sim_core/upgrades_and_tech_tree_tests",
