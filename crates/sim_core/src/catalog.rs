@@ -334,8 +334,9 @@ pub struct UnitArchetype {
     /// The default stance's orders when authored (plan `2026-11-24-attack-orders` D-1): the
     /// archetype's `default_stance_orders` in `units.ron`, for a unit whose 5.0.14 unit type
     /// breaks the derived rule of [`Self::stance_orders`] (the unburrowed Lurker carries
-    /// `attack` without a weapon, `voidmulti` UnitData:974). `None` derives them; always `None`
-    /// for a structure. Catalog data, not hashed.
+    /// `attack` without a weapon, `voidmulti` UnitData:974). `None` derives them. A structure
+    /// row authors it the same way (`structures.ron`; the unarmed Nydus Network and Worm carry
+    /// `stop`, plan `2026-12-09-nydus-network` Amendment 3, B-349). Catalog data, not hashed.
     #[serde(default)]
     pub default_stance_orders: Option<StanceOrders>,
     /// The collision class of the archetype's default stance when authored (`collision_class:
@@ -3718,6 +3719,13 @@ struct StructureArchetypeDef {
     /// Whether the structure comes into being only by a morph (D-3); omitted, `false`.
     #[serde(default)]
     pub morph_only: bool,
+    /// The default stance's orders when authored (plan `2026-12-09-nydus-network` Amendment 3,
+    /// B-349): for a structure whose 5.0.14 unit type breaks the derived rule of
+    /// [`UnitArchetype::stance_orders`], as the unarmed Nydus Network and Worm carry `stop`
+    /// (`liberty` UnitData:9929, :9943 and :9184, :9186). `None` when omitted, which derives
+    /// them. A structure never moves, so validation refuses Hold Position and Scan Move here.
+    #[serde(default)]
+    pub default_stance_orders: Option<StanceOrders>,
     /// The power fields the structure provides (plan `2026-12-02-morphs-larva-warpin-power`
     /// D-12); omitted, none.
     #[serde(default)]
@@ -4035,9 +4043,9 @@ impl StructureArchetypeDef {
             creep_speed_multiplier: SimScalar::ONE,
             placed_by_ability: self.placed_by_ability,
             foundation,
-            // Structures always derive their default stance (plan `2026-11-24-attack-orders`
-            // D-1): every shipped one follows the rule.
-            default_stance_orders: None,
+            // Derived unless the row authors it (plan `2026-11-24-attack-orders` D-1; plan
+            // `2026-12-09-nydus-network` Amendment 3, B-349).
+            default_stance_orders: self.default_stance_orders,
             collision_class: None,
             selectable: true,
             order_targetable: true,

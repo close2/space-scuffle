@@ -506,12 +506,18 @@ fn one_command_reaches_each_named_unit_whose_stance_takes_it(
 
 /// P-4's rule (B-171, plan `2026-11-23-stance-checked-orders` D-2): the default stance takes
 /// Stop when the archetype is mobile or armed, and Hold Position when it is mobile; a unit that
-/// takes only its morphs has neither (B-298).
+/// takes only its morphs has neither (B-298). A row that authors its default stance reads it
+/// instead (the Lurker analogue; the unarmed Nydus Network and Worm, which carry `stop`, B-349);
+/// `catalog_reference_values_tests` names those rows.
 #[test]
 fn the_default_stance_takes_stop_when_mobile_or_armed_and_hold_when_mobile() {
     let catalogs = sim_fixtures::shipped_catalogs();
     let (mut armed_structures, mut unarmed_structures) = (0, 0);
     for arch in catalogs.units.archetypes() {
+        if let Some(authored) = arch.default_stance_orders {
+            assert_eq!(arch.stance_orders(None), authored, "{}", arch.slug);
+            continue;
+        }
         let mobile = !arch.is_immobile_by_default();
         let armed = arch.stance_armed(None);
         // The A command has its own derivation and table (plan `2026-11-24-attack-orders` P-1).

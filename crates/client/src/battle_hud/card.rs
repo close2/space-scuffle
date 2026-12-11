@@ -2139,8 +2139,8 @@ mod tests {
     /// does not lay (the Network analogue) shows its Summon as a point cast that lays the other
     /// exit, Load (the targeted Load mode), Set Rally Point and, while the hold has anyone, the
     /// direct Unload All; the laid exit (the Worm analogue) shows Load, Set Rally Point and
-    /// Unload All alike, and while it emerges no Cancel (its row is not cancelable). Every
-    /// role is found by capability, never by name.
+    /// Unload All alike; both show Stop (B-349), and while the Worm emerges no Cancel (its
+    /// row is not cancelable). Every role is found by capability, never by name.
     #[test]
     fn a_shared_hold_exit_offers_summon_load_rally_and_unload() -> TestResult {
         let mut world = flat_world()?;
@@ -2210,6 +2210,14 @@ mod tests {
                     .any(|label| matches!(label, CardLabel::Rally { slot: 0, .. })),
                 "Set Rally Point"
             );
+            // B-349 (Amendment 3): both exits carry 5.0.14's `stop`, from their rows' authored
+            // default stance; a structure never takes Hold Position.
+            let [Some(stop), None] = &loaded.fixed else {
+                return Err(format!("Stop and no Hold Position: {:?}", loaded.fixed).into());
+            };
+            assert_eq!(stop.label, CardLabel::Stop);
+            assert_eq!(stop.key, STOP_KEY);
+            assert_eq!(stop.action, CardAction::Order(UnitOrder::Stop));
         }
 
         // An emerging Worm analogue offers no Cancel; an ordinary foundation still does.

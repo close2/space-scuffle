@@ -3858,7 +3858,8 @@ fn b186_stances_have_the_a_command_of_their_starcraft_unit_type() -> TestResult 
 /// Plan `2026-11-24-attack-orders` D-1, P-1: the default stance's A command is derived (Attack
 /// when armed, Scan Move when mobile and unarmed, none otherwise or for a unit that takes only
 /// its morphs, B-298) for every shipped archetype
-/// but the one that authors its default stance, and only the Lurker analogue does (S7). Every
+/// but those that author their default stance: the Lurker analogue (S7) and the unarmed Nydus
+/// Network and Worm analogues, which carry `stop` (B-349), and none else. Every
 /// shipped mode authors Attack, and every one of them is armed (S8, S10).
 #[test]
 fn the_a_command_is_derived_for_every_archetype_but_the_lurker_analogue() {
@@ -3894,7 +3895,9 @@ fn the_a_command_is_derived_for_every_archetype_but_the_lurker_analogue() {
             assert_eq!(mode.orders.attack, expected, "{}", mode.mode_name);
         }
     }
-    assert_eq!(authored, ["Lurker"]);
+    // The unarmed Nydus Network and Worm carry `stop` (`liberty` UnitData:9929, :9184; plan
+    // `2026-12-09-nydus-network` Amendment 3, B-349).
+    assert_eq!(authored, ["Lurker", "Nydus Network", "Nydus Worm"]);
 }
 
 /// Unit `Acceleration` (`CUnit`, Normal units per second squared) at 5.0.14, plan

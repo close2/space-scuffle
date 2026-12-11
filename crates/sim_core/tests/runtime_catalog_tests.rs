@@ -2624,6 +2624,8 @@ fn removing_an_authored_default_stance_derives_scan_move() -> TestResult {
         .archetypes()
         .filter(|arch| !shipped.units.factions().is_derived(arch.faction))
         .filter(|arch| arch.default_stance_orders.is_some())
+        // `units.ron`'s rows only: the Nydus structures author theirs in `structures.ron` (B-349).
+        .filter(|arch| !arch.is_immobile_by_default())
         .map(|arch| (arch.unit_type_id, arch.slug.clone()))
         .collect();
     assert_eq!(
@@ -2707,6 +2709,62 @@ fn an_unarmed_walker_authored_without_an_a_command_loses_scan_move() -> TestResu
         "{}",
         walker.slug
     );
+    bundle.finish()?;
+    Ok(())
+}
+
+/// Plan `2026-12-09-nydus-network` Amendment 3 (B-349, C6): the Nydus Network and Worm
+/// analogues read their Stop from the `default_stance_orders` their rows author in
+/// `structures.ron` at run time. With the lines removed both derive none (unarmed and
+/// immobile), with no rebuild; a structure authoring Hold Position fails to load with the typed
+/// error naming the field.
+#[test]
+fn a_structure_reads_its_authored_stop_at_run_time() -> TestResult {
+    let bundle = Bundle::new("structure-stance")?;
+    let shipped = bundle.load()?;
+    let stops: Vec<_> = shipped
+        .units
+        .archetypes()
+        .filter(|arch| !shipped.units.factions().is_derived(arch.faction))
+        .filter(|arch| arch.is_immobile_by_default() && arch.default_stance_orders.is_some())
+        .map(|arch| arch.unit_type_id)
+        .collect();
+    assert_eq!(stops.len(), 2, "the Network and the Worm");
+    for &id in &stops {
+        let arch = shipped.units.get(id)?;
+        assert!(!arch.stance_armed(None), "{}", arch.slug);
+        assert!(arch.stance_orders(None).stop, "{}", arch.slug);
+    }
+    let path = bundle.directory.join(FILES[1]);
+    let text = std::fs::read_to_string(&path)?;
+    let line = "default_stance_orders: Some((stop: true, hold_position: false, attack: None)),";
+    assert_eq!(text.matches(line).count(), 2, "two authored rows");
+    std::fs::write(&path, text.replace(line, ""))?;
+    let edited = bundle.load()?;
+    for &id in &stops {
+        let arch = edited.units.get(id)?;
+        assert_eq!(arch.default_stance_orders, None, "{}", arch.slug);
+        assert_eq!(
+            arch.stance_orders(None),
+            sim_types::StanceOrders::NONE,
+            "{}: derived",
+            arch.slug
+        );
+    }
+    std::fs::write(
+        &path,
+        text.replace(
+            line,
+            &line.replace("hold_position: false", "hold_position: true"),
+        ),
+    )?;
+    assert!(matches!(
+        bundle.load(),
+        Err(CatalogLoadError::Invalid {
+            path: failed,
+            source: SimCoreError::CatalogInvalidValue { field, .. },
+        }) if failed == path && field == "default_stance_orders"
+    ));
     bundle.finish()?;
     Ok(())
 }
