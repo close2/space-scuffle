@@ -597,6 +597,7 @@ fn test_ground_unit_altitude_never_spawns_air_tether() -> Result<(), Box<dyn std
                     barrier_ratio: 0.0,
                     housed: false,
                     mode_zone: None,
+                    cliff_jump: None,
                 };
 
                 let parent = commands.spawn(Transform::default()).id();

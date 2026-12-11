@@ -127,6 +127,7 @@ fn test_render_snapshot_full_serialization() {
             barrier_ratio: if i == 5 { 0.4 } else { 0.0 },
             housed: false,
             mode_zone: None,
+            cliff_jump: None,
         });
     }
 
@@ -167,6 +168,7 @@ fn test_render_snapshot_full_serialization() {
         barrier_ratio: 0.0,
         housed: false,
         mode_zone: None,
+        cliff_jump: None,
     });
 
     bubbles.push(BubbleRenderInstance {
@@ -205,6 +207,7 @@ fn test_render_snapshot_full_serialization() {
         barrier_ratio: 0.0,
         housed: false,
         mode_zone: None,
+        cliff_jump: None,
     });
 
     // 5 combat visual events
@@ -491,6 +494,7 @@ fn attack_swing_round_trips_and_the_float_progress_lane_is_gone() {
         barrier_ratio: 0.0,
         housed: false,
         mode_zone: None,
+        cliff_jump: None,
     };
     for attack_swing in [Some(swing), None] {
         bubble.attack_swing = attack_swing;
@@ -540,6 +544,7 @@ fn plain_bubble() -> BubbleRenderInstance {
         barrier_ratio: 0.0,
         housed: false,
         mode_zone: None,
+        cliff_jump: None,
     }
 }
 

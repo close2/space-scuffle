@@ -403,3 +403,76 @@ The one failure, `convex_bevel_movement_tests`, was the walker sampled as a grou
 **S-C1 does not fire.** The goldens (20, 12 and 60 checkpoints) and the pins (pocket 1, WP21 8, WP23 5, target
 acquisition 1, sandbox 1) were then re-recorded at 89 for the schema only. The matchup matrix and bar B-2 are queued for the gate
 lock (`~/scratch/cliff-build/RUN3.sh`).
+
+## WP4: presentation (2026-12-11)
+
+Built on branch `cliff-wp4` from `cliff-build` `d5c922e9` (WP0–WP3, schema 89 provisional); `origin/main` `f7b38c25`
+was already merged below it. Plan D-9 and P-15. Presentation only: no tick reads anything added here, no checksum,
+golden or pin moves.
+
+### What was built
+
+- **Snapshot (`sim_types`, `sim_core::world::snapshot`).** `BubbleRenderInstance::cliff_jump:
+  Option<CliffJumpView>` (`#[serde(default)]`, older records read `None`), with `CliffJumpView { phase:
+  CliffJumpPhaseView, progress: f32 }` in `sim_types::presentation`. Progress is the share of the launch-to-landing
+  distance flown in `Flight`, and the share of the phase's ticks elapsed in the pauses and the move-out (read against
+  the archetype's jump spec). In `Flight` the record's `world_pos[2]` is `jump_arc_height(z_launch, z_land,
+  apex_clearance, progress)`: the parabola through both ends whose vertex is `max(z_launch, z_land) +
+  apex_clearance` (vertex at `s0 / (s0 + s1)`, `s = sqrt(apex − z)`). `ground_z` stays the terrain under the unit, so
+  its shadow stays down.
+- **Media (D-9, Q0209 default).** A flying jumper is published with `anim_state: Walk`, so it plays its existing Walk
+  flipbook along the arc; the simulation's `current_anim` is untouched. No clip is added. The walker walks across, so
+  it already plays Walk.
+- **Glide (`client::raised::cliff_glide`).** `GlideWalkers` (dense by `UnitTypeId`: `cliff_traversal` without a
+  jump, from the catalog) and `CliffGlides` (entity-sorted tracks of each walker's drawn height, buffer reserved once,
+  64 tracks). `glide_walker_records` runs once per tick after the raised and status lifts, in the tick driver and on
+  the session's initial snapshot, so previous, current and interpolated records carry it. Each tick closes
+  `1 − e^(−1/τ)` of the gap, `τ = 0.25 × 25 / 1.4 = 4.464` ticks (0.25 Normal s, C1, C2). A new walker starts at
+  its snapshot height; a housed record is skipped; a departed walker's track is dropped.
+
+### Decisions (recorded under Q0002; each can be brought back)
+
+- **WP4-a.** The glide applies to walkers only. A jumper's drawn height comes from the snapshot's arc, which starts
+  and ends on the terrain, so it needs no glide.
+- **WP4-b.** Attack-snapshot images and the minimap are not glided. They show still poses and plan positions.
+- **WP4-c.** The glide buffer is one sorted `Vec` reserved for 64 walkers and retained across ticks. It is not one
+  slot per render entity. It grows, once, only past 64 walkers on the field.
+- **WP4-d.** The walker capture uses a presentable ground archetype given the shipped walker's capability by data,
+  in the test world's catalog only. The shipped walker (`cliff_traversal: (max_level_step: 1)`) has no flipbook yet,
+  and the client refuses to present a unit without media. This follows `battle_harness::burrower`. No asset is faked,
+  and the jumper capture uses the shipped jumper and its own media.
+
+### Tests (P-15)
+
+- `sim_core::world::snapshot` unit tests: `the_jump_arc_meets_its_ends_and_peaks_above_the_higher` checks the ends,
+  the apex and the clamps. `a_jumper_halfway_through_its_flight_is_drawn_at_the_apex` checks that equal ends at half
+  the flight give `z + apex_clearance`, with Walk, `ground_z` down, the post-land view on the ground, and `None` after
+  the jump.
+- `sim_core/tests/cliff_traversal_tests.rs::the_snapshot_draws_a_jump_on_its_arc` follows a real slow jump up the
+  one-level fixture. The view is present exactly while the jump is, progress rises, the peak lies in
+  `(z_high, z_high + clearance]`, and the unit is drawn on its terrain outside the flight.
+- `client::raised::cliff_glide` unit tests check τ in ticks. After `n` ticks a step has `e^(−n/τ)` left. After one
+  time constant the drawn height is within 1/e of the step (4 ticks leave more, 5 leave less). They also cover a new,
+  a departed and a housed walker, the retained buffer, and the shipped catalog's walker and jumper.
+- `sync_steady_state_tests.rs` lists `cliff_glides.tracks` among the retained buffers.
+- GPU captures: `crates/client/tests/cliff_movers_gpu_tests.rs` (class `Gpu` in `crates/gate/suites.ron`, ignored).
+  It runs one child per capture under the harness's GPU lock and finds a straight one-level cliff edge on the shipped
+  battle map. `walker_glide` checks that the walker is drawn between the low and high ground on its first tick below
+  the edge. `jumper_flight` checks that the jumper is in flight, at least 0.4 of the way, in Walk, and above the high
+  side.
+
+### Captures (P-15)
+
+RX 580, `radv`, with `gpu_run` holding the GPU lock for each child (one capture per child). The command was
+`SPACE_SCUFFLE_CLIFF_MOVERS_OUT=~/scratch/cliff-movers-build/wp4 cargo test -p client --test
+cliff_movers_gpu_tests -- --ignored --exact --nocapture cliff_movers_captures`. The log is at
+`~/scratch/cliff-wp4/captures.log`. The files are in `~/scratch/cliff-movers-build/wp4/radv/`:
+- `walker_glide.png`: the walker just below the one-level edge. Its bubble is drawn above the new lower ground,
+  with the tether reaching down to its shadow, while it glides down. The child asserted `low < drawn < high`.
+- `jumper_flight.png`: the shipped jumper in flight up the same edge, in its Walk clip. It is drawn high above the
+  edge, with a long tether to its ground shadow. The child asserted that it was in `Flight`, at progress ≥ 0.4,
+  drawn above the high side, and in Walk.
+
+The first walker run failed. The session builds its walker table when it is prepared, and the test gave the
+stand-in archetype the capability afterwards. `BattleSession::refresh_glide_walkers` now rebuilds the table from
+the world's catalog, and the staging calls it.

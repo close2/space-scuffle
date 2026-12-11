@@ -1,5 +1,5 @@
 //! Cliff walkers and cliff jumpers through real catalog rows, full ticks and authored terrain
-//! (plan `2026-12-10-cliff-walkers-and-jumpers` §7, P-3 to P-13).
+//! (plan `2026-12-10-cliff-walkers-and-jumpers` §7, P-3 to P-13, and the snapshot half of P-15).
 //!
 //! The walker and the jumper are found by their data (`capabilities.cliff_traversal`, with and
 //! without a jump), never by name; a plain ground unit is any mobile ground row without a spec.
@@ -647,6 +647,71 @@ fn slow_world(armed: bool) -> Result<(Fixture, EntityId), Box<dyn std::error::Er
         },
     );
     Ok((f, id))
+}
+
+/// P-15 (D-9): over a real jump up the one-level cliff (slow flight, by data), every published
+/// record of the jumper carries its jump's view while it jumps and none after; in flight it plays
+/// its Walk clip, its progress rises from launch to landing, and its height follows the arc from
+/// the low ground to the high ground, peaking above the high side, while `ground_z` stays the
+/// terrain under it. Outside the flight it is drawn on its terrain.
+#[test]
+fn the_snapshot_draws_a_jump_on_its_arc() -> TestResult {
+    let (mut f, id) = slow_world(false)?;
+    let spec = f.jump_spec()?;
+    let mut flight = Vec::new();
+    let mut jumped = false;
+    for _ in 0..400 {
+        f.step();
+        let snapshot = f.world.build_render_snapshot();
+        let bubble = snapshot
+            .bubbles
+            .iter()
+            .find(|bubble| bubble.entity_id == id)
+            .ok_or("the jumper is published")?;
+        let terrain = f.world.map.terrain_altitude_at(f.at(id));
+        assert_eq!(bubble.cliff_jump.is_some(), f.jump(id).is_some());
+        assert!(
+            (bubble.ground_z - terrain).abs() < 1e-6,
+            "the shadow stays down"
+        );
+        match bubble.cliff_jump {
+            Some(view) if view.phase == sim_types::CliffJumpPhaseView::Flight => {
+                assert_eq!(bubble.anim_state, sim_types::AnimState::Walk);
+                flight.push((view.progress, bubble.world_pos[2]));
+            }
+            Some(_) => {
+                jumped = true;
+                assert!((bubble.world_pos[2] - terrain).abs() < 1e-6, "{bubble:?}");
+            }
+            None => assert!((bubble.world_pos[2] - terrain).abs() < 1e-6, "{bubble:?}"),
+        }
+        if jumped && f.jump(id).is_none() {
+            break;
+        }
+    }
+    assert!(
+        flight.len() >= 10,
+        "a slow flight lasts many ticks: {flight:?}"
+    );
+    assert!(
+        flight.windows(2).all(|pair| pair[1].0 > pair[0].0),
+        "progress rises"
+    );
+    let low = f.world.map.terrain_altitude_at(point(20.5, 10.5));
+    let high = f.world.map.terrain_altitude_at(point(20.5, 22.5));
+    assert!(high > low, "premise: the cliff rises");
+    let peak = flight.iter().map(|&(_, z)| z).fold(f32::MIN, f32::max);
+    assert!(
+        peak > high && peak <= high + spec.apex_clearance.to_f32() + 1e-4,
+        "peak {peak}"
+    );
+    let last = flight.last().ok_or("flight")?;
+    let rise = (last.1 - high).abs();
+    assert!(
+        rise <= spec.apex_clearance.to_f32(),
+        "it comes down to the high side: {last:?}"
+    );
+    Ok(())
 }
 
 /// P-8 (D-6, U-30 to U-32): in flight the jumper is hit by a ranged attack at its position,

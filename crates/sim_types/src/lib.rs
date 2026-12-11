@@ -92,9 +92,9 @@ pub use player_view::{
 };
 pub use power::{CliffReach, PowerNetworkId, PowerRequirement, PowerSourceSpec, PowerUserSpec};
 pub use presentation::{
-    AbilitySource, ArcView, AreaView, Concealment, EffectSource, LineView, LinkView,
-    ModeTransitionView, SpellMissileView, StanceView, StatusFlags, StatusKind, StatusView,
-    StrikeEnds, WeaponKey, WeaponSlot,
+    AbilitySource, ArcView, AreaView, CliffJumpPhaseView, CliffJumpView, Concealment, EffectSource,
+    LineView, LinkView, ModeTransitionView, SpellMissileView, StanceView, StatusFlags, StatusKind,
+    StatusView, StrikeEnds, WeaponKey, WeaponSlot,
 };
 pub use rally::{RallyRoute, RallySlotSpec, RallySpec, RallyTarget, RallyUsers};
 pub use resource_kind_set::ResourceKindSet;

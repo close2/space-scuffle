@@ -1079,6 +1079,7 @@ fn burrowed(
         barrier_ratio: 0.0,
         housed: false,
         mode_zone: None,
+        cliff_jump: None,
     };
     bubble.stance.mode = Some(mode);
     bubble

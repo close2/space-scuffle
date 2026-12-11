@@ -993,6 +993,7 @@ mod tests {
             barrier_ratio,
             housed: false,
             mode_zone: None,
+            cliff_jump: None,
         }
     }
 

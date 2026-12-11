@@ -191,6 +191,10 @@ SuiteCatalog(
         // (plan 2026-12-08-control-spells §7, WP5): an ignored parent that runs one child only
         // when its capture variable is set.
         "client/control_spells_gpu_tests": (class: Gpu),
+        // GPU captures of a cliff walker's glide and a cliff jumper's flight (plan
+        // 2026-12-10-cliff-walkers-and-jumpers P-15, WP4): an ignored parent that runs its
+        // children only when its capture variable is set.
+        "client/cliff_movers_gpu_tests": (class: Gpu),
         // Review captures of ground units on a straight diagonal cliff (plan
         // 2026-12-01-straight-diagonal-cliffs §5.2): an ignored parent that runs one child only
         // when its review variable is set. Its CPU twin, `client/diagonal_cliff_tests`, is a

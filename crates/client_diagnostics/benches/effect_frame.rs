@@ -244,6 +244,7 @@ fn units_at(units: &mut Vec<BubbleRenderInstance>, now: f64) {
             barrier_ratio: 0.0,
             housed: false,
             mode_zone: None,
+            cliff_jump: None,
         });
     }
 }
