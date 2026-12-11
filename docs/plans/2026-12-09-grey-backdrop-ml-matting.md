@@ -1515,6 +1515,67 @@ the notebook the owner installs it (O-15). This package does not install it and 
     (S-P3).
   - **`accepted_tools`** lists the tool with `matanyone2_haze` as the source that WP-H's `current` route uses.
 
+**As built (WP-T1, 2026-12-11, implementation agent).** WP-T1 is built on `t3/grey-backdrop-matting-plan` in
+`073692ef` (the environment), `5fc8399f` (the frame), `0dd3ddef` (the CI job and the gate rule) and `02019ba3`
+(C3 and C4). The figures are in the evidence file, §9.
+
+**What was built, as specified.**
+- `tools/matting/` holds `pyproject.toml` and `uv.lock`. The lock pins NumPy 2.5.4, SciPy 1.18.1,
+  opencv-python-headless 5.1.0.95 and pytest 9.2.0, with SHA-256 hashes for every artifact.
+- The `matting/` package:
+  - `decode.py` reads the frames through `asset_baker decode-frames` and records `decoded_sha256`;
+  - `backdrop.py`, `haze.py` and `plates.py` hold the frame logic;
+  - `preview.py` writes the review sheets;
+  - `sources/` holds the plugin registry;
+  - `pipeline.py` runs the steps and `cli.py` is the command line.
+- The frame logic is ported from the pilot's `pipeline_alpha.py`: the backdrop fit, the haze and its connectivity
+  round the loop, the edge fade, the holes rule for coloured keys, the choke and the automatic choices by backdrop
+  chroma.
+- The contained environment: `tools/matting/run` sets every variable of the list above under `MATTING_HOME` and runs
+  `uv run --locked --no-config`. `tests/test_environment.py` asserts the paths, and also that the test process itself
+  runs from an interpreter and an environment under `MATTING_HOME`.
+- The pytest suite, 45 tests without torch:
+  - the stub source is a test double that replays the committed fixture's real alpha;
+  - the round trip goes through the real `plates verify`, positive and refused.
+- The README states the licences, the time and the memory.
+- O-6: the CI job `matting-tool`.
+
+**Deviations.**
+- **The registry is empty.** The sources are WP-T2's. Until then, `matte` stops with "no alpha source", and the frame
+  is exercised by the tests' injected source.
+- **The tool verifies before it installs.** `matte` writes the set into `<work>/<clip-stem>/staging/` and runs
+  `plates verify` (P-1 to P-7, judged). Only an accepted set is copied into the plates root. A refused set stays in
+  staging until the next run of that clip, and the error carries the baker's figures (S-P5).
+- **Previews go to the work directory** (`<work>/<clip-stem>/preview/`), not to an output `preview/` beside the plates.
+  Under O-4 (a) the plates root is `assets/plates/`, and previews must not land there.
+- **Preview colour.** The preview unmixes with the plain known-background equation, with no ring hue clamp. The clamp
+  is a no-op on grey, and the baker's colour, clamp included, is the colour of record.
+- **More variables than §A3.9 lists.** The wrapper also sets:
+  - `UV_PYTHON_BIN_DIR`, `UV_TOOL_DIR` and `UV_TOOL_BIN_DIR`, so nothing can land in the user's bin or tool
+    directories;
+  - `XDG_CACHE_HOME` and `PYTHONPYCACHEPREFIX`, so no cache or byte code lands in `~/.cache` or the repository;
+  - `UV_NO_CONFIG`, `PYTHONNOUSERSITE`, `PYTHONSAFEPATH` and `UV_PYTHON_DOWNLOADS=automatic`.
+
+  It also unsets an active virtual environment. `MATTING_UV` names a `uv` other than `/usr/bin/uv`; CI uses it,
+  because `setup-uv` installs elsewhere. The default stays the system `uv`, and a missing one stops the script with
+  status 3.
+- **The baker binary is named explicitly** (`--asset-baker` or `MATTING_ASSET_BAKER`), with no search for a build that
+  might be stale. When the variable is unset, the tests build the binary with cargo.
+- **`tree_sha256`** is the SHA-256 of `<relative path> <file sha256>` lines over `tools/matting/`, sorted. Hidden
+  entries and byte code are excluded. `tools/matting/run hashes` prints it with `lock_sha256`, for WP-H's
+  `accepted_tools`.
+- **`host.libraries`.** The record names Python, NumPy, SciPy and OpenCV, plus whatever a source reports (torch in
+  WP-T2). This is the baker's `HostRecord` as built, not D-2's `torch` field.
+- **The charter checks read the tool.** C3 also covers `tools/matting/`, and C4 requires a module docstring in every
+  Python file under `tools/` (`docs/guides/charter-checks.md`). `crates/gate/suites.ron` maps `tools/matting/**` to
+  `asset_baker/plates_tests`, the Rust side of the record. `cargo gate` runs no Python.
+- **The backdrop on 8-bit input.** The tool measures (130, 131, 130) on the fixture where the pilot measured
+  (130, 130, 130) from rgb48. The baker fits (130, 130, 130), so P-3 is 1 step against a limit of 6.
+
+**For WP-T2 (verify).** `uv run --no-config` skips the configuration of `[tool.uv]`. If the CPU torch index is declared
+there, check whether the lock and `--no-config` still resolve torch from it, or declare the index where `--no-config`
+reads it. The CI job must keep installing no model group.
+
 **WP-H with committed plates (O-4 (a)).**
 - **Where they live.** Plate sets are committed under `assets/plates/<clip-stem>/<plate-set-id>/`, beside the clips
   in `assets/videos/` they were matted from. They are bake inputs, as the clips are.

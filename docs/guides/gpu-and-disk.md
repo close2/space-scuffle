@@ -68,6 +68,10 @@ Development runs on a shared VM. Its physical **AMD Radeon RX 580** (Ellesmere, 
   `cargo test` in `flock ~/scratch/gate.lock`. Before other heavy runs, check the `anon` line of
   `/sys/fs/cgroup/user.slice/user-1002.slice/memory.stat` and keep it below about 56 GiB of the 66 GiB limit
   (`memory.current` also counts reclaimable page cache).
+- **The matting tool runs on the CPU only, inside its own environment.** `tools/matting/run` keeps its Python, packages
+  and caches under `MATTING_HOME` (default `~/scratch/matting-env/`, about 0.8 GiB). The model-free frame needs about
+  1.2 GiB per clip. A model source needs several GiB per job and the threads it is given (`--threads`), so check the
+  headroom above before starting one; `tools/matting/README.md` states the measured figures.
 
 ## Disk
 

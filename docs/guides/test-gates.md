@@ -44,6 +44,12 @@ or a stricter one; a green `package` stamp counts for `merge` and `full` when th
 its gate and nothing landed since (the merged tree is the tested tree). Merge branches one at a time in that order,
 batch pushes to a few a day, and run at most one or two building agents at once.
 
+## The matting tool's tests
+
+`cargo gate` runs no Python. The matting tool's pytest suite (`tools/matting/tests/`, no torch) runs in CI's job
+`matting-tool` on every push and locally through `tools/matting/run pytest`; a change under `tools/matting/` also
+selects the `asset_baker` integration tests `plates_tests.rs`, the Rust side of the plate record (`crates/gate/suites.ron`).
+
 ## The full gate
 
 - **Full gate** (what CI runs on every push):
