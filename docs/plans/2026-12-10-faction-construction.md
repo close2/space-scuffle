@@ -609,3 +609,12 @@ commits, and hands back. A verifier runs `cargo gate package` once on the packag
 
 - `~/scratch/plan-faction-construction/`: planning notes. WP0 adds `probe.sh`, `census.sh` and their outputs.
 - `~/scratch/faction-construction-build/`: build logs and the WP5 capture.
+
+## Amendment 1 (orchestrator, 2026-12-11): a consumed builder whose site centre cannot be walked on lays from the edge (WP3)
+
+D-4 has a consumed builder (the Drone analogue) walk until its centre is inside the footprint. An extractor's site is
+a gas node the builder cannot walk onto, so that walk can never end. **Decision (as built in WP3, evidence §3.1):**
+when the site's centre cell is not walkable for the builder, it stops at the footprint's edge, within its normal
+build reach. When it lays the foundation, it is set at the site's centre and hidden, as D-4 describes for every
+consumed builder. This matches 5.0.14, where a Drone morphs into an Extractor from the geyser's edge. P-9's Drone
+test pins the extractor case. Nothing changes for builder-raised foundations, so the SCV analogue is untouched (S-C2).
