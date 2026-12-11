@@ -290,12 +290,15 @@ jobs:
       - name: Build asset_baker
         run: cargo build --locked -p asset_baker --bin asset_baker
 
+      # The model group (torch) is never installed here: the wrapper adds it only for `matte` and
+      # for MATTING_MODEL_TESTS=1, and the opt-in model test is deselected by its marker, which it
+      # turns into a failure if collected under CI unopted (plan D-13).
       - name: Run the matting tool's tests (tools/matting/run pytest)
         run: |
           export MATTING_UV="$(command -v uv)"
           export MATTING_HOME="$RUNNER_TEMP/matting-env"
           export MATTING_ASSET_BAKER="$GITHUB_WORKSPACE/target/debug/asset_baker"
-          tools/matting/run pytest -v
+          tools/matting/run pytest -v -m "not model"
 
   # The charter requires bit-for-bit identical simulation on every target. These jobs make
   # that claim executable: each target replays the same golden fixture, in debug and release,
