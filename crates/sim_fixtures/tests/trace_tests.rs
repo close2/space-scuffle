@@ -723,6 +723,10 @@ fn scratch_catalog(dir: &std::path::Path, slug: &str, period: u16) -> TestResult
         ("creep_rules.ron", sim_fixtures::CREEP_RULES_RON),
         ("statuses.ron", sim_fixtures::STATUSES_RON),
         ("ability_effects.ron", sim_fixtures::ABILITY_EFFECTS_RON),
+        (
+            "faction_derivations.ron",
+            sim_fixtures::FACTION_DERIVATIONS_RON,
+        ),
         ("start_loadouts.ron", sim_fixtures::START_LOADOUTS_RON),
     ] {
         std::fs::write(dir.join(name), text)?;

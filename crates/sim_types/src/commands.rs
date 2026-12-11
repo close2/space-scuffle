@@ -256,6 +256,12 @@ pub enum UnitOrder {
         /// Where the unit's centre appears, world units.
         point: SimVec2,
     },
+    /// End the spell channel of each selected unit that channels a cancelable ability (5.0.14's
+    /// `Cancel` button in a `CancelableArray Channel` stage; plan `2026-12-08-control-spells`
+    /// D-3). A unit that is not channelling, or channels an ability that is not cancelable, is
+    /// left exactly as it was. An instant command: it never enters an order queue, cancels no
+    /// queued order, and Shift is ignored.
+    CancelChannel,
 }
 
 impl UnitOrder {
@@ -342,7 +348,7 @@ pub struct AutoRallySpec {
 /// `cooldown_ticks`; while raised it absorbs incoming damage, before armour, until
 /// `absorb_limit` hit points have been absorbed. Times are simulation ticks (25 per Faster
 /// second); the limit is in hit points.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct BarrierSpec {
     /// Total damage, in hit points, one raised barrier absorbs before it is spent.
     pub absorb_limit: SimScalar,
@@ -350,6 +356,12 @@ pub struct BarrierSpec {
     pub duration_ticks: u16,
     /// Ticks from raising the barrier until it can be raised again.
     pub cooldown_ticks: u16,
+    /// Statuses of `statuses.ron` under any of which the barrier neither raises nor absorbs;
+    /// its cooldown and a raised barrier's window run on (5.0.14's `DisableValidatorArray` on
+    /// the barrier's behaviour, e.g. Graviton Beam's; plan `2026-12-08-control-spells` D-6,
+    /// G11). Empty: nothing disables it.
+    #[serde(default)]
+    pub disabled_by_statuses: Vec<String>,
 }
 
 /// A dash an attack order triggers by itself (`StarCraft` II's Charge: the `Charge` autocast
@@ -597,6 +609,20 @@ pub struct LandingSpec {
     pub glide_until_ticks: SimScalar,
 }
 
+/// Which of its archetype's abilities a unit may use in one stance (plan `2026-12-08-zerg-burrow`
+/// D-2): 5.0.14 gives each morphed unit type its own `AbilArray` (`QueenBurrowed` carries `stop`
+/// and `BurrowQueenUp` only, `liberty` UnitData:11523–11524), so a burrowed unit casts none of the
+/// abilities it has above ground. Catalog data, not hashed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StanceAbilities {
+    /// Every ability the archetype has (the behaviour of every mode that authors no list).
+    #[default]
+    All,
+    /// Only the named abilities (by `AbilitySpec::name`), plus the `ToggleMode` ability that
+    /// leaves this mode and any ability whose `AbilityUsage::in_mode` names this mode.
+    Only(Vec<String>),
+}
+
 /// Declarative specification of a toggleable unit stance or transformation mode
 /// (e.g., Siege Mode, Burrowed Mode, Fighter/Assault Mode, High-Impact Payload, Surveillance Mode, Cloak).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -692,6 +718,17 @@ pub struct UnitModeSpec {
     /// `sim_core`'s `UnitArchetype::stance_orders`. Catalog data, not hashed.
     #[serde(default)]
     pub orders: StanceOrders,
+    /// The abilities a unit in this stance may use (plan `2026-12-08-zerg-burrow` D-2):
+    /// [`StanceAbilities::All`] by default; read through `sim_core`'s
+    /// `UnitArchetype::stance_admits_ability`. Catalog data, not hashed.
+    #[serde(default)]
+    pub abilities: StanceAbilities,
+    /// Life regained per tick while this mode is active, in place of the archetype's
+    /// `hp_regen_per_tick` (plan `2026-12-08-zerg-burrow` D-3; plan `2026-11-23-regeneration`
+    /// §14 F-1: 5.0.14's `RoachBurrowed` has its own `LifeRegenRate`); `None` keeps the archetype's. The
+    /// archetype's regeneration delay still applies. Life per tick, not negative.
+    #[serde(default)]
+    pub hp_regen_per_tick: Option<SimScalar>,
 }
 
 /// Static ability specification in the unit archetype.
@@ -764,6 +801,35 @@ pub struct AbilitySpec {
     /// D-31-2. Catalog data, not hashed.
     #[serde(default)]
     pub transient: bool,
+    /// The spell channel this ability holds while its effect lasts (5.0.14 `CAbilEffect` with a
+    /// `Channeled` effect; plan `2026-12-08-control-spells` D-0); `None` (the default) for every
+    /// ability that holds none. Catalog validation allows it only on a `TargetEntity` ability
+    /// whose effect is an effect tree with exactly one channelled persistent. Catalog data, not
+    /// hashed.
+    #[serde(default)]
+    pub channel: Option<ChannelSpec>,
+}
+
+/// A channelled ability (5.0.14 `CAbilEffect` with a `Channeled` effect; plan
+/// `2026-12-08-control-spells` D-0): the caster holds the channel from the tick the cast commits
+/// until its channelled persistent has made its last pulse, or until one of the breaks of D-1
+/// ends it earlier. Catalog data, not hashed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChannelSpec {
+    /// `RangeSlop`: how far, in world units beyond the ability's `cast_range` (both measured
+    /// edge to edge), the target may go before the channel ends; at least zero.
+    pub range_slop: SimScalar,
+    /// `CancelableArray Channel`: the `UnitOrder::CancelChannel` command ends it.
+    #[serde(default)]
+    pub cancelable: bool,
+    /// `UninterruptibleArray Channel`: a stun on the caster does not end it.
+    #[serde(default)]
+    pub uninterruptible: bool,
+    /// The channel also ends when the target is not visible to the caster's player (a
+    /// `TargetIsVisible` periodic validator).
+    #[serde(default)]
+    pub requires_target_visible: bool,
 }
 
 impl AbilityEffectSpec {
@@ -927,6 +993,12 @@ pub struct ArchetypeCapabilities {
     /// without one.
     #[serde(default)]
     pub autocasts: Vec<crate::autocast::AutocastSpec>,
+    /// Statuses (`statuses.ron` keys of `innate_only` statuses) this archetype always carries
+    /// (5.0.14 `BehaviorArray` buffs such as the Ultralisk's `Frenzy`; plan
+    /// `2026-12-08-control-spells` D-9). They are never instances and carry no state; only
+    /// target filters' `without_statuses` read them. Empty for every other archetype.
+    #[serde(default)]
+    pub innate_statuses: Vec<String>,
 }
 
 /// What a dying unit leaves behind (plan `2026-12-01-death-spawns-and-hangar-commands` D-1):

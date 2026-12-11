@@ -821,6 +821,30 @@ mod tests {
         assert_eq!(fog.presence(&burrowed), Presence::Hidden);
     }
 
+    /// Plan `2026-12-08-zerg-burrow` C-4: a burrowed enemy moving underground (the Roach
+    /// analogue under Tunneling Claws) is hidden while undetected, moving or not, and drawn once
+    /// detected; the viewer's own moving burrowed unit is always drawn. Its trail is the effect
+    /// system's (`effects::systems`' trail request), not the fog's.
+    #[test]
+    fn a_moving_burrowed_enemy_is_hidden_until_detected_and_an_own_one_is_drawn() {
+        let mut view = view();
+        let mut fog = fog_of(&view);
+        let mut moving = unit(THEM, 4, Concealment::Burrowed, [1.5, 0.5]);
+        moving.velocity = [0.08, 0.0];
+        moving.anim_state = sim_types::AnimState::Walk;
+        assert_eq!(
+            fog.presence(&moving),
+            Presence::Hidden,
+            "undetected, moving"
+        );
+        view.revealed = vec![EntityId(4)];
+        fog.refill(SessionGeneration::FIRST, &view, std::iter::empty());
+        assert_eq!(fog.presence(&moving), Presence::Shown, "detected, moving");
+        let mut own = unit(view.viewer, 5, Concealment::Burrowed, [1.5, 0.5]);
+        own.velocity = [0.08, 0.0];
+        assert_eq!(fog.presence(&own), Presence::Shown, "the viewer's own");
+    }
+
     /// Plan `2026-11-23-vision-and-detection` D-6: the list of attack-revealed units is copied on
     /// every refill into the buffer it already holds.
     #[test]

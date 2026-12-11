@@ -16,7 +16,7 @@ use sim_types::{
     AbilityEffectSpec, AnimState, AttackCommand, AttackDashSpec, AttackOrigin, BarrierSpec,
     EffectSource, EntityId, FollowKind, MoverType, OverclockSpec, PerPlayer, PlayerId,
     ResourceKind, ResourceNodeId, ShapeKind, SimAngle, SimScalar, SimVec2, StanceOrders,
-    UnitModeSpec, UnitOrder, UnitTypeId,
+    TargetPlane, UnitModeSpec, UnitOrder, UnitTypeId,
 };
 use std::collections::VecDeque;
 
@@ -324,6 +324,10 @@ pub struct ActiveProjectile {
     /// never choose a unit in it (`ExcludeArray Target` and `Outer`). Empty for a missile whose
     /// weapon does not bounce.
     pub chain: Vec<EntityId>,
+    /// The attacker's combat plane at the release ([`Entity::combat_plane`]), kept so the hit
+    /// knows whether it comes from the air after its attacker has died or moved (plan
+    /// `2026-12-08-control-spells` D-8, P-34); a bounce's missiles keep the first's.
+    pub attacker_plane: MoverType,
 }
 
 /// The direction one missile's banded throw phase flies, drawn once at its release from the
@@ -449,6 +453,14 @@ pub struct MovementMemory {
     /// when it reaches it. `None` between passes, and under any weapon without a strafe; a new
     /// order clears it with the rest of the order's memory.
     pub strafe_exit: Option<SimVec2>,
+    /// Whether this unit's pursuit of its attack target ended the last movement phase that ran
+    /// it standing inside its weapon's band of that target (`Pursuit::aim_if_in_range` settled):
+    /// the target was in reach at the end of the previous tick. Automatic targeting reads it to
+    /// tell a target that left reach (re-sorted, B-9) from a chase never in reach (kept, plan
+    /// `2026-11-28-unified-crowd-horizon` Amendment 28, `D-H11′`). Written only by the horizon
+    /// pipeline, on every tick the pursuit runs; a swing in progress leaves it as it was, and a
+    /// new order clears it with the rest of the order's memory.
+    pub chase_in_reach: bool,
 }
 
 /// The last sighting of an attack order's target by the attacker's player (plan
@@ -830,6 +842,16 @@ pub struct Entity {
     /// when the entering channel of a mode with a `ModeZoneSpec` starts and cleared when the zone
     /// ends. `None` for every unit not in, or entering, a zoned mode. Hashed.
     pub mode_zone: Option<SimVec2>,
+    /// The spell channel this unit holds (plan `2026-12-08-control-spells` D-0): set when a cast
+    /// of an ability with a `ChannelSpec` commits, cleared when the channel ends
+    /// (`world/channels.rs`). While set the unit is action-locked. Hashed.
+    pub channel: Option<crate::world::channels::SpellChannel>,
+    /// The owner this unit returns to while another player controls it (plan
+    /// `2026-12-08-control-spells` D-7: 5.0.14 `Player Caster`, Neural Parasite): set when a
+    /// `transfers_control` status takes it and [`Self::owner`] becomes that status's player,
+    /// cleared when the status goes and the owner returns. `None` for every unit its own owner
+    /// controls. Hashed.
+    pub controlled_from: Option<PlayerId>,
     /// Independent ability cooldown timers for up to 4 ability slots.
     pub ability_cooldowns: [u16; 4],
     /// Uses so far of each of the first 4 ability slots whose ability has a charge limit
@@ -974,7 +996,12 @@ impl Entity {
             .in_mode
             .as_deref()
             .is_none_or(|mode| self.active_mode.as_deref() == Some(mode));
-        cooled && charged && in_mode
+        // A stance may keep only some abilities (plan `2026-12-08-zerg-burrow` D-2).
+        let stance = self
+            .active_mode
+            .as_deref()
+            .and_then(|mode| archetype.get_mode(mode));
+        cooled && charged && in_mode && archetype.stance_admits_ability(stance, slot)
     }
 
     /// Turns the hull towards `desired` by at most this tick's remaining budget, spends the
@@ -1089,6 +1116,8 @@ impl Entity {
             channeling_remaining_ticks: 0,
             pending_ability: None,
             mode_zone: None,
+            channel: None,
+            controlled_from: None,
             ability_cooldowns: start_cooldowns(archetype, None),
             ability_uses: [0; 4],
             is_cloaked: false,
@@ -1144,11 +1173,23 @@ impl Entity {
     }
 
     /// Whether the unit may not act of its own accord this tick: stunned by a status, locked
-    /// after a cast (`cast_lock_ticks`, D-7.4) or flown by a displacement (D-8). Such a unit
-    /// does not walk, attack, acquire or cast; its orders wait.
+    /// after a cast (`cast_lock_ticks`, D-7.4), flown by a displacement (D-8) or holding a spell
+    /// channel (plan `2026-12-08-control-spells` D-1). Such a unit does not walk, attack, acquire
+    /// or cast; its orders wait.
     #[must_use]
     pub const fn is_action_locked(&self) -> bool {
-        self.status_modifiers.stun || self.cast_lock_ticks > 0 || self.displacement.is_some()
+        self.status_modifiers.stun
+            || self.cast_lock_ticks > 0
+            || self.displacement.is_some()
+            || self.channel.is_some()
+    }
+
+    /// Whether a queued (Shift) command joins this unit's queue rather than replacing its
+    /// orders: it has orders, or it holds a spell channel, which a queued order waits for (plan
+    /// `2026-12-08-control-spells` D-3).
+    #[must_use]
+    pub fn queues_behind(&self) -> bool {
+        !self.order_queue.is_empty() || self.channel.is_some()
     }
 
     /// Relocates the unit to `destination` (world units) by a teleport: sets the position,
@@ -1245,6 +1286,15 @@ impl Entity {
     #[must_use]
     pub const fn housing(&self) -> Option<EntityId> {
         self.task.housed_in
+    }
+
+    /// The player whose supply ledger counts this unit (plan `2026-12-08-control-spells` D-7,
+    /// V-4): its own owner, who still pays for it while another player controls it. Every
+    /// reader of the captured supply, the queue reservations and a morph's increment reads
+    /// this, never [`Self::owner`].
+    #[must_use]
+    pub fn supply_owner(&self) -> PlayerId {
+        self.controlled_from.unwrap_or(self.owner)
     }
 
     /// Whether this unit is inside a structure that hides its harvesters, gathering (plan
@@ -1455,12 +1505,28 @@ impl Entity {
         }
     }
 
+    /// Clears this unit's orders, hold, targets, route and weapon swing as its owner's Stop
+    /// does, and ends its spell channel as a non-queued order does: the reset of a unit that
+    /// changes hands (plan `2026-12-08-control-spells` D-7), whose orders belong to the player
+    /// it leaves. The tick's channel pass tears the channel down (`ChannelEnd::Ordered`).
+    pub(crate) fn stop_for_control_transfer(&mut self) {
+        self.commit_order(UnitOrder::Stop, false);
+        self.engaged_target = None;
+    }
+
     // An immediate UseStim is refused by the public wrapper; the concrete movement
     // helper only constructs Move/AttackMove. No fallible work follows admission.
     fn commit_order(&mut self, order: UnitOrder, queue: bool) {
         if queue {
             self.enqueue_order(order);
             return;
+        }
+        // A non-queued order ends the unit's spell channel this tick (plan
+        // `2026-12-08-control-spells` D-3, V-1); the channel pass tears it down.
+        if let Some(channel) = self.channel.as_mut() {
+            channel
+                .pending_end
+                .get_or_insert(crate::world::channels::ChannelEnd::Ordered);
         }
 
         self.hold_through_return_wait();
@@ -1745,17 +1811,19 @@ impl Entity {
                             *slot = start;
                         }
                     }
-                    // A stance on another plane plans afresh there (plan
-                    // `2026-12-08-liberator-defender-viking-landing` D-6).
-                    if spec.locomotion.is_some() {
-                        self.forget_layer_memory();
-                    }
+                    let class_before = self.authored_class(arch);
                     self.active_mode = Some(mode_name.clone());
                     self.is_immobile = spec.is_immobile;
                     self.unpushable = spec.unpushable;
                     self.is_cloaked = spec.is_cloaked;
                     self.siege_weapon = spec.ground_weapon_override.clone().flatten().map(Box::new);
                     self.is_sieged = self.siege_weapon.is_some();
+                    // A stance on another plane, or in another collision class, plans afresh
+                    // there (plans `2026-12-08-liberator-defender-viking-landing` D-6 and
+                    // `2026-12-08-zerg-burrow` D-5).
+                    if spec.locomotion.is_some() || self.authored_class(arch) != class_before {
+                        self.forget_layer_memory();
+                    }
                 }
             }
             AbilityEffectSpec::SiegeModeToggle { sieged_weapon, .. } => {
@@ -1787,25 +1855,36 @@ impl Entity {
         self.pending_ability = Some((ability_index, target_pos, target_entity));
     }
 
-    /// Forgets every per-unit movement memory tied to a movement layer (the route, its funnel
-    /// waypoints and the movement memory), so a unit whose stance changes its plane plans afresh
-    /// on the next tick (plan `2026-12-08-liberator-defender-viking-landing` D-6).
-    fn forget_layer_memory(&mut self) {
+    /// Forgets every per-unit movement memory tied to a movement layer or collision class (the
+    /// route, its funnel waypoints and the movement memory), so a unit whose stance changes its
+    /// plane (plan `2026-12-08-liberator-defender-viking-landing` D-6) or its collision class
+    /// (plan `2026-12-08-zerg-burrow` D-5: burrow, unburrow, and a completed research that
+    /// changes a settled stance's class) plans afresh on the next tick, and no memory of one
+    /// class's crowd survives into the other's.
+    pub(crate) fn forget_layer_memory(&mut self) {
         self.movement.restart();
         self.current_funnel_waypoints.clear();
         self.velocity = SimVec2::ZERO;
     }
 
-    /// Returns to the archetype's default stance.
+    /// The collision class this unit's stance authors, research aside
+    /// ([`crate::movement::authored_collision_class`] on the plane of its stance). `arch` must
+    /// be this unit's.
+    fn authored_class(&self, arch: &UnitArchetype) -> sim_types::CollisionClass {
+        let layer = crate::movement::MovementLayer::from_mover(self.locomotion(arch).mover_type);
+        crate::movement::authored_collision_class(self, arch, layer)
+    }
+
+    /// Returns to the archetype's default stance. A unit that leaves a mode with a locomotion,
+    /// or whose collision class changes, forgets its movement memory (plan
+    /// `2026-12-08-zerg-burrow` D-5).
     pub(crate) fn leave_mode(&mut self, arch: &UnitArchetype) {
         let leaves_locomotion = self
             .active_mode
             .as_deref()
             .and_then(|mode| arch.get_mode(mode))
             .is_some_and(|mode| mode.locomotion.is_some());
-        if leaves_locomotion {
-            self.forget_layer_memory();
-        }
+        let class_before = self.authored_class(arch);
         let is_immobile_default = arch.is_immobile_by_default();
         self.active_mode = None;
         self.is_immobile = is_immobile_default;
@@ -1813,6 +1892,9 @@ impl Entity {
         self.is_cloaked = false;
         self.siege_weapon = None;
         self.is_sieged = false;
+        if leaves_locomotion || self.authored_class(arch) != class_before {
+            self.forget_layer_memory();
+        }
     }
 
     /// Whether this unit is burrowed: its active mode is a [`UnitModeSpec::burrowed`] one, or a
@@ -1909,7 +1991,8 @@ impl Entity {
     /// Whether an attack order on `target` reaches this unit (`StarCraft` II's `ToSelection`,
     /// `core` AbilData:127-129; plan `2026-11-24-attack-orders` D-2): the stance it is in or is
     /// switching to has [`AttackCommand::Attack`], `target` is another unit, and that stance's
-    /// weapon against `target`'s plane ([`UnitArchetype::stance_weapon_against`]) exists and its
+    /// weapon against `target`'s combat plane ([`Self::combat_plane`],
+    /// [`UnitArchetype::stance_weapon_against`]) exists and its
     /// `target_flags` meet `target`'s attributes, as automatic acquisition requires.
     ///
     /// The target's owner is not read: 5.0.14's attack ability leaves out own and allied units
@@ -1928,8 +2011,18 @@ impl Entity {
         target.id != self.id
             && archetype.stance_orders(stance).attack == AttackCommand::Attack
             && archetype
-                .stance_weapon_against(stance, target.locomotion(target_archetype).mover_type)
+                .stance_weapon_against(stance, target.combat_plane(target_archetype))
                 .is_some_and(|weapon| weapon.target_flags.intersects(target_archetype.attributes))
+    }
+
+    /// Whether this unit's settled stance ([`Self::settled_mode`]) lets it take a harvest, build or
+    /// construct order: the default stance does, and a mode does unless it is burrowed or
+    /// immobile (plan `2026-12-08-zerg-burrow` P-13 and §2.4: the burrowed Drone keeps none of
+    /// its commands). Read-only and allocation-free. `archetype` must be this unit's.
+    #[must_use]
+    pub fn settled_stance_goes_to_work(&self, archetype: &UnitArchetype) -> bool {
+        self.settled_mode(archetype)
+            .is_none_or(|mode| !mode.burrowed && !mode.is_immobile)
     }
 
     /// Whether this unit is armed in the stance it is in or is switching to
@@ -1963,6 +2056,28 @@ impl Entity {
         }
     }
 
+    /// The plane weapons, hits, splash, searches and sight see this unit in now (plan
+    /// `2026-12-08-control-spells` D-5): the plane a status puts it in (5.0.14 `PlaneDelta`,
+    /// e.g. Graviton Beam's lift: [`TargetPlane::Air`] reads as [`MoverType::Air`],
+    /// [`TargetPlane::Ground`] as [`MoverType::Ground`]), else its stance's
+    /// ([`Self::locomotion`]), so a cliff walker stays in both planes unless a status sets one.
+    /// `arch` must be this unit's.
+    ///
+    /// Movement, collision, pathing, transport, creep and production read the body's own
+    /// [`Self::locomotion`]; only a choice of weapon against this unit, a hit or a search on
+    /// it, or its sight reads this (and, by `Horizon` plan Amendment 36, D-H18, movement's
+    /// six weapon choices against a target). With no plane-setting status it is
+    /// `locomotion(arch).mover_type` exactly.
+    #[must_use]
+    #[inline]
+    pub fn combat_plane(&self, arch: &UnitArchetype) -> MoverType {
+        match self.status_modifiers.plane {
+            None => self.locomotion(arch).mover_type,
+            Some(TargetPlane::Air) => MoverType::Air,
+            Some(TargetPlane::Ground) => MoverType::Ground,
+        }
+    }
+
     /// The acquisition scan range of this unit's stance, world units: its active mode's
     /// `scan_range_override` when it sets one (5.0.14 `MinScanRange` of the landed Viking's
     /// Gatling, plan `2026-12-08-liberator-defender-viking-landing` D-2), else its archetype's.
@@ -1977,7 +2092,8 @@ impl Entity {
     }
 
     /// The weapons this unit's stance puts in place of its archetype's (plan
-    /// `2026-12-08-liberator-defender-viking-landing` D-2): its active replacement ground weapon
+    /// `2026-12-08-liberator-defender-viking-landing` D-2): its active replacement ground weapon,
+    /// or no ground weapon when its active mode removes it (plan `2026-12-08-zerg-burrow` D-1),
     /// and its active mode's air override. `arch` must be this unit's. A unit in no mode reads
     /// one `Option`.
     #[must_use]
@@ -1986,10 +2102,58 @@ impl Entity {
         &'a self,
         arch: &'a UnitArchetype,
     ) -> crate::catalog::StanceWeapons<'a> {
+        Self::stance_weapons_from(
+            self.active_siege_weapon(),
+            arch,
+            self.active_mode.as_deref(),
+        )
+    }
+
+    /// The stance weapons of a unit of `arch` whose active replacement ground weapon is
+    /// `replacement` (its [`Self::active_siege_weapon`] or a copy of it) and whose active mode is
+    /// `active_mode`: as ground override, the replacement when there is one, `Some(None)` when
+    /// the mode removes the ground weapon (plan `2026-12-08-zerg-burrow` D-1), else `None` (the
+    /// archetype's); as air override, the mode's.
+    #[must_use]
+    #[inline]
+    pub fn stance_weapons_from<'a>(
+        replacement: Option<&'a WeaponSpec>,
+        arch: &'a UnitArchetype,
+        active_mode: Option<&str>,
+    ) -> crate::catalog::StanceWeapons<'a> {
+        let ground = match replacement {
+            Some(weapon) => Some(Some(weapon)),
+            None => arch.removes_ground_weapon(active_mode).then_some(None),
+        };
         crate::catalog::StanceWeapons {
-            ground: self.active_siege_weapon(),
-            air: arch.air_override(self.active_mode.as_deref()),
+            ground,
+            air: arch.air_override(active_mode),
         }
+    }
+
+    /// The life this unit regains per tick (plan `2026-12-08-zerg-burrow` D-3): its active mode's
+    /// `hp_regen_per_tick` when that mode sets one, else its archetype's. The active mode is the
+    /// stance the unit is in, so a channel changes nothing until its stance applies (Q0069).
+    /// `arch` must be this unit's.
+    #[must_use]
+    #[inline]
+    pub fn hp_regen_per_tick(&self, arch: &UnitArchetype) -> SimScalar {
+        self.active_mode
+            .as_deref()
+            .and_then(|mode| arch.get_mode(mode)?.hp_regen_per_tick)
+            .unwrap_or(arch.hp_regen_per_tick)
+    }
+
+    /// The sight radius of this unit's stance before upgrades, world units (plan
+    /// `2026-12-08-zerg-burrow` D-1): its active mode's `sight_radius_override` when that mode
+    /// sets one, else its archetype's `sight_radius`. `arch` must be this unit's.
+    #[must_use]
+    #[inline]
+    pub fn stance_sight_radius(&self, arch: &UnitArchetype) -> SimScalar {
+        self.active_mode
+            .as_deref()
+            .and_then(|mode| arch.get_mode(mode)?.sight_radius_override)
+            .unwrap_or(arch.sight_radius)
     }
 
     /// Whether the front order keeps this unit anchored in place.
@@ -2247,6 +2411,7 @@ mod barrier_state_tests {
             absorb_limit: SimScalar::from_num(100),
             duration_ticks: 3,
             cooldown_ticks: 5,
+            disabled_by_statuses: Vec::new(),
         }
     }
 
@@ -2358,7 +2523,8 @@ mod order_walks_tests {
             | UnitOrder::Morph { .. }
             | UnitOrder::CancelMorph
             | UnitOrder::WarpIn { .. }
-            | UnitOrder::SetAutocast { .. } => false,
+            | UnitOrder::SetAutocast { .. }
+            | UnitOrder::CancelChannel => false,
         }
     }
 
@@ -2602,6 +2768,7 @@ mod weapon_target_tests {
                 ability: sim_types::AutocastKey::AttackDash,
                 on: false,
             },
+            UnitOrder::CancelChannel,
         ];
         for order in &orders {
             match order {
@@ -2636,7 +2803,8 @@ mod weapon_target_tests {
                 | UnitOrder::Morph { .. }
                 | UnitOrder::CancelMorph
                 | UnitOrder::WarpIn { .. }
-                | UnitOrder::SetAutocast { .. } => {}
+                | UnitOrder::SetAutocast { .. }
+                | UnitOrder::CancelChannel => {}
             }
         }
         orders
@@ -3452,8 +3620,12 @@ mod locomotion_tests {
         let mut arch = catalogs
             .units
             .archetypes()
-            .find(|arch| !arch.modes.is_empty())
-            .ok_or("a shipped archetype with a mode")?
+            .find(|arch| {
+                arch.modes
+                    .first()
+                    .is_some_and(|mode| mode.locomotion.is_none())
+            })
+            .ok_or("a shipped archetype whose first mode has no locomotion")?
             .clone();
         let walker = StanceLocomotion {
             mover_type: MoverType::Ground,

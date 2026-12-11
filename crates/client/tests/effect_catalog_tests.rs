@@ -1204,9 +1204,10 @@ fn accepted_slice_effects_are_named_by_their_shipped_units() {
     }
 }
 
-/// The effects only the lab-only entries name (a trail no shipped burrowed mode can use yet,
-/// plan Amendment 2 R5) stay in the vocabulary and under test through those entries, but no
-/// shipped unit names them, and the lab-only entries resolve against the shipped vocabulary.
+/// The effects only the lab-only entries name stay in the vocabulary and under test through
+/// those entries, but no shipped unit names them, and the lab-only entries resolve against the
+/// shipped vocabulary. The fixture may be empty: its last entry, the burrowed trail (plan
+/// Amendment 2 R5), is named by shipped units since plan `2026-12-08-zerg-burrow` C-3.
 #[test]
 fn lab_only_effects_are_defined_and_named_by_no_shipped_unit() {
     let root = ResolvedAssetsRoot::resolve().expect("the assets root resolves");
@@ -1216,7 +1217,6 @@ fn lab_only_effects_are_defined_and_named_by_no_shipped_unit() {
         .values()
         .flat_map(named_effects)
         .collect();
-    assert!(!lab_only.is_empty(), "the fixture names lab-only effects");
     for name in &lab_only {
         assert!(
             catalog.effect_id(name).is_some(),
@@ -1235,6 +1235,80 @@ fn lab_only_effects_are_defined_and_named_by_no_shipped_unit() {
     }
     UnitEffectTables::build(&effect_subjects::lab_units(), &catalog)
         .expect("every lab-only presentation entry resolves");
+}
+
+/// Plan `2026-12-08-zerg-burrow` C-3 (D-8, B-345): every shipped burrowed stance digs in,
+/// stands and breaks out with a look (its own or the concealment defaults), and every burrowed
+/// stance that moves under research (a locomotion of its own) lays a trail at its effect's
+/// period while it moves, so a burrowed unit drawn from its own clips still shows the burrow.
+#[test]
+fn every_shipped_burrowed_stance_digs_stands_emerges_and_trails_when_it_moves() {
+    let root = ResolvedAssetsRoot::resolve().expect("the assets root resolves");
+    let catalog = EffectCatalog::load(&root.as_path().join(EFFECTS_CATALOG_PATH), root.as_path())
+        .expect("the shipped vocabulary loads");
+    let units = sim_fixtures::shipped_catalogs().units;
+    let tables = UnitEffectTables::build(&units, &catalog).expect("the shipped blocks resolve");
+    let (mut burrowed, mut moving) = (0_usize, 0_usize);
+    for archetype in units.archetypes() {
+        for (index, mode) in archetype.modes.iter().enumerate() {
+            if !mode.burrowed {
+                continue;
+            }
+            burrowed += 1;
+            let at = u8::try_from(index).expect("a mode index fits the snapshot's byte");
+            let looks = tables
+                .mode(archetype.unit_type_id, at)
+                .unwrap_or_else(|| panic!("{} {}: a mode entry", archetype.slug, mode.mode_name));
+            let name = |id: Option<client::effects::catalog::EffectId>| {
+                id.and_then(|id| catalog.effect(id))
+                    .map(|effect| effect.name.clone())
+            };
+            for (slot, id) in [
+                ("enter", looks.enter),
+                ("leave", looks.leave),
+                ("stance", looks.stance),
+            ] {
+                assert!(
+                    name(id).is_some(),
+                    "{} {}: the burrowed stance has a {slot} look",
+                    archetype.slug,
+                    mode.mode_name
+                );
+            }
+            if mode.locomotion.is_some() {
+                moving += 1;
+                let trail = looks
+                    .moving
+                    .and_then(|id| catalog.effect(id))
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "{} {}: a moving burrow lays a trail",
+                            archetype.slug, mode.mode_name
+                        )
+                    });
+                assert!(
+                    trail.repeat.is_some_and(|period| period > 0.0),
+                    "{}: the trail repeats",
+                    trail.name
+                );
+            } else {
+                assert!(
+                    looks.moving.is_none(),
+                    "{}: an anchored burrow lays no trail",
+                    archetype.slug
+                );
+            }
+        }
+    }
+    assert!(
+        burrowed >= 10,
+        "the nine burrows and the Lurker analogue's: {burrowed}"
+    );
+    assert!(
+        moving >= 2,
+        "the two burrows that move under research: {moving}"
+    );
+    assert!(tables.has_trails());
 }
 
 /// Every effect name a presentation block names, in any slot.

@@ -20,8 +20,8 @@ use crate::combat_resolution::AttackCause;
 use crate::weapon_timing::SimulationDiagnostic;
 use crate::SimWorld;
 use sim_types::{
-    AttackVisibility, EffectAnchor, EffectContext, EffectId, EffectTarget, EntityId, SimScalar,
-    SimVec2, Tick,
+    AttackVisibility, EffectAnchor, EffectContext, EffectId, EffectTarget, EffectUnit, EntityId,
+    SimScalar, SimVec2, Tick,
 };
 
 /// One level of the walk stack.
@@ -107,7 +107,7 @@ impl SimWorld {
                 (index == 0).then_some(())?;
                 Some((initial?, frame.context))
             }
-            EffectNode::ApplyStatus { status } => {
+            EffectNode::ApplyStatus { status, .. } => {
                 (index == 0).then_some(())?;
                 Some((spells.status(status)?.initial_effect?, frame.context))
             }
@@ -148,7 +148,12 @@ impl SimWorld {
         };
         if let Some(filter) = node.require {
             let entity = unit_target(&self.entities, unit?)?;
-            if !passes_filter(filter, &context, entity, &self.catalog, &self.effects) {
+            if !passes_filter(
+                filter,
+                &context,
+                entity,
+                (&self.catalog, &self.effects, &self.entities),
+            ) {
                 return None;
             }
         }
@@ -185,12 +190,19 @@ impl SimWorld {
                 );
                 None
             }
-            EffectNode::ApplyStatus { status } => {
-                let first = self.apply_status(spells, unit?, status, context)?;
+            EffectNode::ApplyStatus {
+                status,
+                unit: which,
+            } => {
+                let (bearer, context) = self.status_bearer(which, unit, context)?;
+                let first = self.apply_status(spells, bearer, status, context)?;
                 first.then(|| Frame::new(id, context, context.source_point))
             }
-            EffectNode::RemoveStatus { status } => {
-                let unit = unit?;
+            EffectNode::RemoveStatus {
+                status,
+                unit: which,
+            } => {
+                let (unit, _) = self.status_bearer(which, unit, context)?;
                 if let Ok(index) = self.effects.find_status(unit, status) {
                     self.effects.statuses.remove(index);
                     self.refresh_status_modifiers(unit);
@@ -205,8 +217,11 @@ impl SimWorld {
                 self.modify_vitals(unit?, [life, shields, energy]);
                 None
             }
-            EffectNode::CancelOrders { force_unburrow } => {
-                self.cancel_orders_by_effect(unit?, force_unburrow);
+            EffectNode::CancelOrders {
+                force_unburrow,
+                stop_channel,
+            } => {
+                self.cancel_orders_by_effect(unit?, force_unburrow, stop_channel);
                 None
             }
             EffectNode::QueueLarvaInject {
@@ -218,20 +233,28 @@ impl SimWorld {
                 None
             }
             EffectNode::Displace { .. } => {
-                let entity = self.entities.get_mut(&unit?)?;
-                if entity.displacement.is_none() {
-                    entity.displacement = Some(Displacement {
-                        node: id,
-                        context,
-                        from: entity.position,
-                        to: context.origin,
-                        start_tick: Tick(self.current_tick),
-                    });
-                    entity.velocity = SimVec2::ZERO;
-                    entity.current_funnel_waypoints.clear();
-                }
+                self.start_displacement(id, unit?, context);
                 None
             }
+        }
+    }
+
+    /// Starts the flight of `unit` by the `Displace` node `id` to the context's origin, unless
+    /// it is already flying (D-8).
+    fn start_displacement(&mut self, id: EffectId, unit: EntityId, context: EffectContext) {
+        let Some(entity) = self.entities.get_mut(&unit) else {
+            return;
+        };
+        if entity.displacement.is_none() {
+            entity.displacement = Some(Displacement {
+                node: id,
+                context,
+                from: entity.position,
+                to: context.origin,
+                start_tick: Tick(self.current_tick),
+            });
+            entity.velocity = SimVec2::ZERO;
+            entity.current_funnel_waypoints.clear();
         }
     }
 
@@ -259,7 +282,12 @@ impl SimWorld {
             if !crate::movement::math::within_distance(centre, entity.position, reach) {
                 continue;
             }
-            if !passes_filter(filter, context, entity, &self.catalog, &self.effects) {
+            if !passes_filter(
+                filter,
+                context,
+                entity,
+                (&self.catalog, &self.effects, &self.entities),
+            ) {
                 continue;
             }
             buffer.push((centre.distance_sq(entity.position), *id));
@@ -342,6 +370,29 @@ impl SimWorld {
         });
         if let EffectTarget::Unit(unit) = target {
             self.record_attack_presentation(AttackCause::spell(visibility, &context), unit);
+        }
+    }
+
+    /// The unit a status node acts on and the context its status keeps (plan
+    /// `2026-12-08-control-spells` D-2): the context's target unit, or its caster with the
+    /// context retargeted to the caster at the caster's position. `None` when that unit may not
+    /// be acted on (gone, dead or hidden) or the node is reached with a point.
+    fn status_bearer(
+        &self,
+        which: EffectUnit,
+        target: Option<EntityId>,
+        context: EffectContext,
+    ) -> Option<(EntityId, EffectContext)> {
+        match which {
+            EffectUnit::Target => Some((target?, context)),
+            EffectUnit::Caster => {
+                let caster = context.caster?;
+                let position = unit_target(&self.entities, caster)?.position;
+                Some((
+                    caster,
+                    context.retarget(EffectTarget::Unit(caster), position),
+                ))
+            }
         }
     }
 

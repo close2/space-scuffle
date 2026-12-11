@@ -16,6 +16,9 @@
 //! 6. The mode timings ([`UpgradeEffect::ModifyModeTiming`]) are indexed the same way, so a mode
 //!    channel finds its archetype's re-timings without scanning every upgrade (plan
 //!    `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-1).
+//! 7. The stance motions ([`UpgradeEffect::ModifyModeMotion`]) are indexed the same way, so a
+//!    unit in a mode finds its archetype's motion changes without scanning every upgrade (plan
+//!    `2026-12-08-zerg-burrow` D-4).
 
 use crate::catalog::FactionCatalog;
 use crate::error::{SimCoreError, SimResult};
@@ -34,33 +37,35 @@ pub const ATTACK_DASH_ABILITY_SLUG: &str = "attack_dash";
 /// Unique upgrade identifier type.
 pub type UpgradeId = u32;
 
-/// The authored shape of `assets/catalog/upgrades.ron`.
-#[derive(Debug, Deserialize)]
-struct UpgradeCatalogFile {
-    upgrades: Vec<UpgradeDefFile>,
+/// The authored shape of `assets/catalog/upgrades.ron`: its raw rows, parsed and not yet
+/// resolved. The faction derivation
+/// (`catalog/derivation.rs`) appends derived rows to them before resolution.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct UpgradeCatalogFile {
+    pub(crate) upgrades: Vec<UpgradeDefFile>,
 }
 
-/// An authored upgrade, whose faction and effect classes are still slugs.
-#[derive(Debug, Deserialize)]
-struct UpgradeDefFile {
-    upgrade_id: UpgradeId,
-    slug: String,
-    name: String,
-    display_name: String,
-    faction: String,
-    level: u8,
-    mineral_cost: u32,
-    gas_cost: u32,
-    research_ticks: u32,
-    researched_at: String,
+/// An authored upgrade, whose faction, classes and references are still slugs.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct UpgradeDefFile {
+    pub(crate) upgrade_id: UpgradeId,
+    pub(crate) slug: String,
+    pub(crate) name: String,
+    pub(crate) display_name: String,
+    pub(crate) faction: String,
+    pub(crate) level: u8,
+    pub(crate) mineral_cost: u32,
+    pub(crate) gas_cost: u32,
+    pub(crate) research_ticks: u32,
+    pub(crate) researched_at: String,
     #[serde(default)]
-    requires_structures: Vec<String>,
-    effects: Vec<UpgradeEffectDef>,
+    pub(crate) requires_structures: Vec<String>,
+    pub(crate) effects: Vec<UpgradeEffectDef>,
 }
 
 /// An authored [`UpgradeEffect`]: the same shape, with weapon and armor classes named by slug.
-#[derive(Debug, Deserialize)]
-enum UpgradeEffectDef {
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) enum UpgradeEffectDef {
     WeaponDamageLevel {
         weapon_class: String,
         level: u8,
@@ -113,6 +118,16 @@ enum UpgradeEffectDef {
         cast_random_delay_max_delta: SimScalar,
         #[serde(default)]
         leave_random_delay_max_delta: SimScalar,
+    },
+    ModifyModeMotion {
+        target_slug: String,
+        mode_name: String,
+        #[serde(default)]
+        max_speed_delta: SimScalar,
+        #[serde(default)]
+        acceleration_delta: SimScalar,
+        #[serde(default)]
+        collision_class: Option<String>,
     },
 }
 
@@ -188,6 +203,19 @@ impl UpgradeEffectDef {
                 leave_cast_ticks_delta,
                 cast_random_delay_max_delta,
                 leave_random_delay_max_delta,
+            },
+            Self::ModifyModeMotion {
+                target_slug,
+                mode_name,
+                max_speed_delta,
+                acceleration_delta,
+                collision_class,
+            } => UpgradeEffect::ModifyModeMotion {
+                target_slug,
+                mode_name,
+                max_speed_delta,
+                acceleration_delta,
+                collision_class,
             },
         })
     }
@@ -287,6 +315,22 @@ pub struct ModeTimingUnlock {
     pub leave_random_delay_max_delta: SimScalar,
 }
 
+/// One stance motion change an upgrade makes for an archetype ([`UpgradeEffect::ModifyModeMotion`];
+/// plan `2026-12-08-zerg-burrow` D-4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModeMotionUnlock {
+    /// Slug of the upgrade whose completion applies the change.
+    pub upgrade_slug: String,
+    /// Name of the mode whose locomotion changes.
+    pub mode_name: String,
+    /// Added to the stance's greatest speed, world units per tick.
+    pub max_speed_delta: SimScalar,
+    /// Added to the stance's acceleration and deceleration, world units per tick per tick.
+    pub acceleration_delta: SimScalar,
+    /// Name of the authored collision class the stance takes instead of its own, if any.
+    pub collision_class: Option<String>,
+}
+
 /// Read-only indexed catalog of all registered game upgrades.
 #[derive(Debug, Clone, Default)]
 pub struct UpgradeCatalog {
@@ -298,6 +342,8 @@ pub struct UpgradeCatalog {
     transport_deltas_by_target: BTreeMap<String, Vec<TransportUnlock>>,
     /// Mode re-timings by target archetype slug, in upgrade-id then effect order.
     mode_timings_by_target: BTreeMap<String, Vec<ModeTimingUnlock>>,
+    /// Stance motion changes by target archetype slug, in upgrade-id then effect order.
+    mode_motions_by_target: BTreeMap<String, Vec<ModeMotionUnlock>>,
 }
 
 impl UpgradeCatalog {
@@ -309,8 +355,25 @@ impl UpgradeCatalog {
     /// faction or class slug `factions` does not define ([`SimCoreError::UnknownFaction`],
     /// [`SimCoreError::UnknownWeaponClass`], [`SimCoreError::UnknownArmorClass`]).
     pub fn from_ron_str(factions: &FactionCatalog, ron_data: &str) -> SimResult<Self> {
-        let catalog_file: UpgradeCatalogFile = ron::from_str(ron_data)
-            .map_err(|e| SimCoreError::RonDeserializationError(e.to_string()))?;
+        Self::from_file(factions, Self::parse_file(ron_data)?)
+    }
+
+    /// Parses the text of an `upgrades.ron` into its raw rows, unresolved.
+    ///
+    /// # Errors
+    /// [`SimCoreError::RonDeserializationError`] for malformed RON or a row of the wrong shape.
+    pub(crate) fn parse_file(ron_data: &str) -> SimResult<UpgradeCatalogFile> {
+        ron::from_str(ron_data).map_err(|e| SimCoreError::RonDeserializationError(e.to_string()))
+    }
+
+    /// Resolves parsed rows against `factions`, as [`Self::from_ron_str`] does after parsing.
+    ///
+    /// # Errors
+    /// Every error of [`Self::from_ron_str`] except the parse error.
+    pub(crate) fn from_file(
+        factions: &FactionCatalog,
+        catalog_file: UpgradeCatalogFile,
+    ) -> SimResult<Self> {
         let definitions = catalog_file
             .upgrades
             .into_iter()
@@ -398,6 +461,23 @@ impl UpgradeCatalog {
                             cast_random_delay_max_delta: *cast_random_delay_max_delta,
                             leave_random_delay_max_delta: *leave_random_delay_max_delta,
                         }),
+                    UpgradeEffect::ModifyModeMotion {
+                        target_slug,
+                        mode_name,
+                        max_speed_delta,
+                        acceleration_delta,
+                        collision_class,
+                    } => catalog
+                        .mode_motions_by_target
+                        .entry(target_slug.clone())
+                        .or_default()
+                        .push(ModeMotionUnlock {
+                            upgrade_slug: def.slug.clone(),
+                            mode_name: mode_name.clone(),
+                            max_speed_delta: *max_speed_delta,
+                            acceleration_delta: *acceleration_delta,
+                            collision_class: collision_class.clone(),
+                        }),
                     _ => {}
                 }
             }
@@ -468,6 +548,16 @@ impl UpgradeCatalog {
     #[must_use]
     pub fn mode_timings(&self, target_slug: &str) -> &[ModeTimingUnlock] {
         self.mode_timings_by_target
+            .get(target_slug)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// The stance motion changes upgrades make for the archetype `target_slug`, every mode's, in
+    /// upgrade-id order; empty when none does (plan `2026-12-08-zerg-burrow` D-4). A reader keeps
+    /// those of its mode whose upgrade the owner has completed.
+    #[must_use]
+    pub fn mode_motions(&self, target_slug: &str) -> &[ModeMotionUnlock] {
+        self.mode_motions_by_target
             .get(target_slug)
             .map_or(&[], Vec::as_slice)
     }
@@ -570,6 +660,70 @@ mod tests {
         .map_err(|error| SimCoreError::RonDeserializationError(error.to_string()))?;
         let resolved = effect.resolve(&FactionCatalog::default(), "u")?;
         assert_eq!(resolved, retime("a", "m", -12));
+        Ok(())
+    }
+
+    fn motion(target: &str, mode: &str, speed: f64, class: Option<&str>) -> UpgradeEffect {
+        UpgradeEffect::ModifyModeMotion {
+            target_slug: target.to_owned(),
+            mode_name: mode.to_owned(),
+            max_speed_delta: SimScalar::from_num(speed),
+            acceleration_delta: SimScalar::ZERO,
+            collision_class: class.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn mode_motions_are_indexed_by_target_in_upgrade_id_order() -> SimResult<()> {
+        let catalog = UpgradeCatalog::from_definitions([
+            upgrade(8, "late", vec![motion("a", "m", 0.5, None)]),
+            upgrade(
+                4,
+                "early",
+                vec![motion("a", "m", 0.25, Some("c")), retime("a", "m", 1)],
+            ),
+        ])?;
+        let motions: Vec<_> = catalog
+            .mode_motions("a")
+            .iter()
+            .map(|unlock| {
+                (
+                    unlock.upgrade_slug.as_str(),
+                    unlock.max_speed_delta,
+                    unlock.collision_class.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            motions,
+            [
+                ("early", SimScalar::from_num(0.25), Some("c")),
+                ("late", SimScalar::from_num(0.5), None)
+            ]
+        );
+        assert_eq!(
+            catalog.mode_timings("a").len(),
+            1,
+            "re-timings are kept apart"
+        );
+        assert_eq!(catalog.mode_motions("b"), []);
+        Ok(())
+    }
+
+    #[test]
+    fn a_mode_motion_is_parsed_from_ron_with_its_fields_defaulting_to_none() -> SimResult<()> {
+        let effect: UpgradeEffectDef = ron::from_str(
+            r#"ModifyModeMotion(target_slug: "a", mode_name: "m", max_speed_delta: 0.5)"#,
+        )
+        .map_err(|error| SimCoreError::RonDeserializationError(error.to_string()))?;
+        let resolved = effect.resolve(&FactionCatalog::default(), "u")?;
+        assert_eq!(resolved, motion("a", "m", 0.5, None));
+        let effect: UpgradeEffectDef = ron::from_str(
+            r#"ModifyModeMotion(target_slug: "a", mode_name: "m", collision_class: Some("c"))"#,
+        )
+        .map_err(|error| SimCoreError::RonDeserializationError(error.to_string()))?;
+        let resolved = effect.resolve(&FactionCatalog::default(), "u")?;
+        assert_eq!(resolved, motion("a", "m", 0.0, Some("c")));
         Ok(())
     }
 

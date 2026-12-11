@@ -342,6 +342,47 @@
                 upgrade_bonus_per_level: 2.0,
                 bonus_upgrade_per_level: 0.0,
             )),
+            // The burrowed stance (plan 2026-12-08-zerg-burrow D-6, §2.3, §2.4), unlocked by the Burrow research.
+            modes: [
+                (
+                    mode_name: "burrowed",
+                    // BurrowRoachDown/Up, liberty AbilData:2688-2733: down Stats 0.5556 s (9.92 ticks), up Stats
+                    // 0.4443 s (7.93), RandomDelayMax 0.1 s each
+                    cast_ticks: 10,
+                    leave_cast_ticks: 8,
+                    cast_random_delay_max_ticks: 1.7857,
+                    leave_random_delay_max_ticks: 1.7857,
+                    // RoachBurrowed: no weapon; stop and move (Stop and Scan Move once Tunneling Claws lets it move,
+                    // rule M) and BurrowRoachUp (liberty UnitData:7250-7310, AbilData:3628); Sight 5 (:7279);
+                    // LifeRegenRate 5 per Normal s = 0.28 per tick (:7262); no Speed, Acceleration 0 (voidmulti
+                    // :1468-1501), turn 720 deg per Normal s = 40.32 per tick (core :39-40)
+                    orders: (stop: true, hold_position: true, attack: ScanMove),
+                    is_cloaked: true,
+                    burrowed: true,
+                    locomotion: Some((mover_type: Ground, max_speed: 0.0, acceleration: 0.0, deceleration: 0.0, turn_rate_deg_per_tick: 40.32)),
+                    // Both directions place the body clear of what its new class touches (plan Amendment 3):
+                    // footprint radius plus one ring of 0.5; the glide ends one tick before the shorter channel's
+                    // last tick (A4.1).
+                    landing: Some((search_range: 1.0, glide_from_ticks: 0.0, glide_until_ticks: 7.0)),
+                    sight_radius_override: Some(5.0),
+                    hp_regen_per_tick: Some(0.28),
+                    ground_weapon_override: Some(None),
+                    abilities: Only([]),
+                ),
+            ],
+            abilities: [
+                (
+                    name: "Burrow",
+                    target_kind: ToggleMode,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 0,
+                    cast_range: 0.0,
+                    effect: SwitchMode(
+                        mode_name: "burrowed",
+                    ),
+                    leave_name: Some("Unburrow"),
+                ),
+            ],
             capabilities: (
                 overclock: None,
                 harvester: None,
@@ -364,6 +405,9 @@
             // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks.
             effects: (
                 weapons: [(weapon: Primary, travel: Some("acid_spit"), impact: Some("acid_hit"))],
+                // A burrowed body moving underground under Tunneling Claws heaves the ground over it (plan
+                // 2026-12-08-zerg-burrow D-8, C-3); its dig, mound and emergence are the burrow defaults.
+                modes: [(mode: "burrowed", moving: Some("burrow_trail"))],
             ),
             veo_prompts: {
                 Idle: "Bombardier Rhino-Beetle: Massive armored six-legged bio-mech insect with glowing bioluminescent abdomen.",
@@ -754,6 +798,40 @@
                 upgrade_bonus_per_level: 1.0,
                 bonus_upgrade_per_level: 0.0,
             )),
+            abilities: [
+                (
+                    // GravitonBeam, liberty AbilData:743-763 (CAbilEffectTarget); plan
+                    // 2026-12-08-control-spells D-6. A channel: the caster holds the target until the
+                    // persistent's last pulse, Cancel, a new order, or the target leaving 4 + 4
+                    // (RangeSlop 4, :762) or its sight; a stun does not end it
+                    // (UninterruptibleArray Channel, :753). ReExecutable (:748) is not modelled (B-324).
+                    name: "Graviton Beam",
+                    target_kind: TargetEntity,
+                    energy_cost: 50.0,                  // Cost Vital Energy 50, :750
+                    cooldown_ticks: 0,
+                    cast_range: 4.0,                    // Range 4 edge to edge, :752; core AbilData:48
+                    // TargetFilters "Ground,Visible;Self,Neutral,Massive,Structure,Destructible,
+                    // Invulnerable", :751: own, allied and enemy ground units; target vision required.
+                    // The plane is the combat plane, so a lifted unit is not a target again.
+                    target_filter: Some((
+                        alliance: AnyButSelf,
+                        planes: [Ground],
+                        structures: Exclude,
+                        without_attributes: [Massive],
+                    )),
+                    channel: Some((
+                        range_slop: 4.0,                // RangeSlop, :762
+                        cancelable: true,               // CancelableArray Channel, :752
+                        uninterruptible: true,          // UninterruptibleArray Channel, :753
+                        requires_target_visible: true,  // GravitonBeamValidators TargetIsVisible, libertymulti ValidatorData:8-14
+                    )),
+                    effect: Effect("graviton_beam"),
+                    // Flags AllowMovement and NoDeceleration, :746-747 (plan
+                    // 2026-12-07-ability-no-deceleration D-4).
+                    stops_without_deceleration: true,
+                    casts_while_moving: true,
+                ),
+            ],
             capabilities: (
                 overclock: None,
                 harvester: None,
@@ -764,6 +842,8 @@
                 // The Ion Cannons' two missiles fly as the Enclave's energy bolt (plan
                 // 2026-11-27-weapon-delivery D-8); a sustained beam look rides only an instant beam.
                 weapons: [(weapon: Air, travel: Some("plasma_bolt"), impact: Some("beam_burn"))],
+                // Graviton Beam's channel link (plan 2026-12-08-control-spells D-11).
+                abilities: { "Graviton Beam": "graviton_beam" },
             ),
             veo_prompts: {
                 Idle: "Roswell Flying Saucer: Spinning metallic disc with rotating perimeter lights and ventral purple anti-grav glow.",
@@ -2705,6 +2785,10 @@
                     absorb_limit: 100.0,
                     duration_ticks: 54,
                     cooldown_ticks: 804,
+                    // BarrierDamageResponse DisableValidatorArray NotGravitonBeamd, voidmulti
+                    // BehaviorData:580: no barrier under Graviton Beam (plan 2026-12-08-control-spells
+                    // D-6, G11).
+                    disabled_by_statuses: ["graviton_beam"],
                 )),
                 is_resource_dropoff: false,
             ),
@@ -3490,6 +3574,44 @@
                 // Options Melee: Drone Spines, liberty WeaponData:349-355 (Melee :355).
                 melee: true,
             )),
+            // The burrowed stance (plan 2026-12-08-zerg-burrow D-6, §2.3, §2.4), unlocked by the Burrow research.
+            modes: [
+                (
+                    mode_name: "burrowed",
+                    // BurrowDroneDown/Up, liberty AbilData:2598-2640: down Stats 1.1665 s (20.83 ticks), up Stats
+                    // 0.4443 s (7.93), RandomDelayMax 0.25 s each
+                    cast_ticks: 21,
+                    leave_cast_ticks: 8,
+                    cast_random_delay_max_ticks: 4.4643,
+                    leave_random_delay_max_ticks: 4.4643,
+                    // DroneBurrowed carries BurrowDroneUp only and no weapon (liberty UnitData:7163); Sight 4 (:7162)
+                    orders: (stop: false, hold_position: false, attack: None),
+                    is_immobile: true,
+                    unpushable: true,
+                    is_cloaked: true,
+                    burrowed: true,
+                    // Both directions place the body clear of what its new class touches (plan Amendment 3):
+                    // footprint radius plus one ring of 0.5; the glide ends one tick before the shorter channel's
+                    // last tick (A4.1).
+                    landing: Some((search_range: 0.875, glide_from_ticks: 0.0, glide_until_ticks: 7.0)),
+                    sight_radius_override: Some(4.0),
+                    ground_weapon_override: Some(None),
+                    abilities: Only([]),
+                ),
+            ],
+            abilities: [
+                (
+                    name: "Burrow",
+                    target_kind: ToggleMode,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 0,
+                    cast_range: 0.0,
+                    effect: SwitchMode(
+                        mode_name: "burrowed",
+                    ),
+                    leave_name: Some("Unburrow"),
+                ),
+            ],
             capabilities: (
                 overclock: None,
                 // Harvest time, amount and return delay are the resource's (placement_rules.ron;
@@ -3585,6 +3707,46 @@
                 // Options Melee: Zergling Claws, liberty WeaponData:357-363 (Melee :363).
                 melee: true,
             )),
+            // The burrowed stance (plan 2026-12-08-zerg-burrow D-6, §2.3, §2.4), unlocked by the Burrow research.
+            modes: [
+                (
+                    mode_name: "burrowed",
+                    // BurrowZerglingDown/Up, liberty AbilData:2734-2780, voidmulti :263-273: down Stats 1 s (17.86
+                    // ticks), RandomDelayMax 0.3703 s; up has no Stats section, so its Actor end 0.5 s (8.93 ticks,
+                    // owner Q0197 (a)), RandomDelayMax 0.1125 s
+                    cast_ticks: 18,
+                    leave_cast_ticks: 9,
+                    cast_random_delay_max_ticks: 6.6125,
+                    leave_random_delay_max_ticks: 2.0089,
+                    // ZerglingBurrowed carries BurrowZerglingUp only and no weapon (liberty UnitData:7649); Sight 4
+                    // (:7648)
+                    orders: (stop: false, hold_position: false, attack: None),
+                    is_immobile: true,
+                    unpushable: true,
+                    is_cloaked: true,
+                    burrowed: true,
+                    // Both directions place the body clear of what its new class touches (plan Amendment 3):
+                    // footprint radius plus one ring of 0.5; the glide ends one tick before the shorter channel's
+                    // last tick (A4.1).
+                    landing: Some((search_range: 0.875, glide_from_ticks: 0.0, glide_until_ticks: 8.0)),
+                    sight_radius_override: Some(4.0),
+                    ground_weapon_override: Some(None),
+                    abilities: Only([]),
+                ),
+            ],
+            abilities: [
+                (
+                    name: "Burrow",
+                    target_kind: ToggleMode,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 0,
+                    cast_range: 0.0,
+                    effect: SwitchMode(
+                        mode_name: "burrowed",
+                    ),
+                    leave_name: Some("Unburrow"),
+                ),
+            ],
             capabilities: (
                 overclock: None,
                 harvester: None,
@@ -3721,6 +3883,45 @@
                 // Options Melee: Baneling VolatileBurst, liberty WeaponData:463-472 (Melee :472); its structure strike is VolatileBurstBuilding, swarm WeaponData:200-203 (Melee :203).
                 melee: true,
             )),
+            // The burrowed stance (plan 2026-12-08-zerg-burrow D-6, §2.3, §2.4), unlocked by the Burrow research.
+            modes: [
+                (
+                    mode_name: "burrowed",
+                    // BurrowBanelingDown/Up, liberty AbilData:2554-2597: down Stats 1 s (17.86 ticks), RandomDelayMax
+                    // 0.3703 s; up has no Stats section, so its Actor end 1 s (17.86 ticks, owner Q0197 (a)),
+                    // RandomDelayMax 0.5 s
+                    cast_ticks: 18,
+                    leave_cast_ticks: 18,
+                    cast_random_delay_max_ticks: 6.6125,
+                    leave_random_delay_max_ticks: 8.9286,
+                    // BanelingBurrowed has no weapon; its Explode is not modelled (B-344) (liberty
+                    // UnitData:9411-9412); Sight 8, as unburrowed (:9410)
+                    orders: (stop: false, hold_position: false, attack: None),
+                    is_immobile: true,
+                    unpushable: true,
+                    is_cloaked: true,
+                    burrowed: true,
+                    // Both directions place the body clear of what its new class touches (plan Amendment 3):
+                    // footprint radius plus one ring of 0.5; the glide ends one tick before the shorter channel's
+                    // last tick (A4.1).
+                    landing: Some((search_range: 0.875, glide_from_ticks: 0.0, glide_until_ticks: 17.0)),
+                    ground_weapon_override: Some(None),
+                    abilities: Only([]),
+                ),
+            ],
+            abilities: [
+                (
+                    name: "Burrow",
+                    target_kind: ToggleMode,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 0,
+                    cast_range: 0.0,
+                    effect: SwitchMode(
+                        mode_name: "burrowed",
+                    ),
+                    leave_name: Some("Unburrow"),
+                ),
+            ],
             capabilities: (
                 overclock: None,
                 harvester: None,
@@ -3822,6 +4023,45 @@
                 upgrade_bonus_per_level: 2.0,
                 bonus_upgrade_per_level: 0.0,
             )),
+            // The burrowed stance (plan 2026-12-08-zerg-burrow D-6, §2.3, §2.4), unlocked by the Burrow research.
+            modes: [
+                (
+                    mode_name: "burrowed",
+                    // BurrowRavagerDown/Up, void AbilData:337-382: down Stats 0.5556 s (9.92 ticks), up Stats 0.4443
+                    // s (7.93), RandomDelayMax 0.1 s each
+                    cast_ticks: 10,
+                    leave_cast_ticks: 8,
+                    cast_random_delay_max_ticks: 1.7857,
+                    leave_random_delay_max_ticks: 1.7857,
+                    // RavagerBurrowed carries its BurrowRavagerUp only and no weapon (liberty UnitData:1067,
+                    // voidmulti :2197); Sight 5 (:1061)
+                    orders: (stop: false, hold_position: false, attack: None),
+                    is_immobile: true,
+                    unpushable: true,
+                    is_cloaked: true,
+                    burrowed: true,
+                    // Both directions place the body clear of what its new class touches (plan Amendment 3):
+                    // footprint radius plus one ring of 0.5; the glide ends one tick before the shorter channel's
+                    // last tick (A4.1).
+                    landing: Some((search_range: 1.25, glide_from_ticks: 0.0, glide_until_ticks: 7.0)),
+                    sight_radius_override: Some(5.0),
+                    ground_weapon_override: Some(None),
+                    abilities: Only([]),
+                ),
+            ],
+            abilities: [
+                (
+                    name: "Burrow",
+                    target_kind: ToggleMode,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 0,
+                    cast_range: 0.0,
+                    effect: SwitchMode(
+                        mode_name: "burrowed",
+                    ),
+                    leave_name: Some("Unburrow"),
+                ),
+            ],
             capabilities: (
                 overclock: None,
                 harvester: None,
@@ -3931,6 +4171,33 @@
                 upgrade_bonus_per_level: 1.0,
                 bonus_upgrade_per_level: 0.0,
             )),
+            // The burrowed stance (plan 2026-12-08-zerg-burrow D-6, §2.3, §2.4), unlocked by the Burrow research.
+            modes: [
+                (
+                    mode_name: "burrowed",
+                    // BurrowHydraliskDown/Up, liberty AbilData:2641-2687, voidmulti :130-144: down Stats 1.166 s
+                    // (20.82 ticks), RandomDelayMax 0.3703 s; up Stats 0.2221 s (3.97), RandomDelayMax 0.1125 s
+                    cast_ticks: 21,
+                    leave_cast_ticks: 4,
+                    cast_random_delay_max_ticks: 6.6125,
+                    leave_random_delay_max_ticks: 2.0089,
+                    // HydraliskBurrowed carries BurrowHydraliskUp only and no weapon (liberty UnitData:7766); Sight 5
+                    // (:7765)
+                    orders: (stop: false, hold_position: false, attack: None),
+                    is_immobile: true,
+                    unpushable: true,
+                    is_cloaked: true,
+                    burrowed: true,
+                    // Both directions place the body clear of what its new class touches (plan Amendment 3):
+                    // footprint radius plus one ring of 0.5; the glide ends one tick before the shorter channel's
+                    // last tick (A4.1).
+                    landing: Some((search_range: 1.125, glide_from_ticks: 0.0, glide_until_ticks: 3.0)),
+                    sight_radius_override: Some(5.0),
+                    ground_weapon_override: Some(None),
+                    air_weapon_override: Some(None),
+                    abilities: Only([]),
+                ),
+            ],
             capabilities: (
                 overclock: None,
                 harvester: None,
@@ -3962,6 +4229,18 @@
                     cooldown_ticks: 250,
                     cast_range: 0.0,
                     effect: Effect("lunge"),
+                ),
+                // Appended last, so the existing abilities keep their indices (D-6).
+                (
+                    name: "Burrow",
+                    target_kind: ToggleMode,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 0,
+                    cast_range: 0.0,
+                    effect: SwitchMode(
+                        mode_name: "burrowed",
+                    ),
+                    leave_name: Some("Unburrow"),
                 ),
             ],
             // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks.
@@ -4053,6 +4332,12 @@
                     // LurkerMPBurrowed collides only with Burrow (void UnitData:775): ground units
                     // walk over it (plan 2026-11-09-friendly-blocking R6, B-93).
                     burrowed: true,
+                    // Both directions place the body clear of what its new class touches (plan
+                    // 2026-12-08-zerg-burrow Amendment 3; 5.0.14's burrow morphs check placement,
+                    // IgnorePlacement 0): the first free point within the footprint radius 0.9375
+                    // plus one ring of 0.5, else the switch is refused. The glide runs over the
+                    // first 10 ticks, ending before the 11-tick unburrow's last tick (A3.3).
+                    landing: Some((search_range: 1.4375, glide_from_ticks: 0.0, glide_until_ticks: 10.0)),
                     ground_weapon_override: Some(Some((
                         name: "Subterranean Spines",
                         visual_kind: MeleeSlash,
@@ -4651,10 +4936,53 @@
                 // Options Melee: Ultralisk KaiserBlades, liberty WeaponData:430-439 (Melee :439).
                 melee: true,
             )),
+            // The burrowed stance (plan 2026-12-08-zerg-burrow D-6, §2.3, §2.4), unlocked by the Burrow research.
+            modes: [
+                (
+                    mode_name: "burrowed",
+                    // BurrowUltraliskDown/Up, liberty AbilData:3188-3232, voidmulti :218-260: down Stats 1.1457 s
+                    // (20.46 ticks), RandomDelayMax 0.25 s; up has no Stats section, so its Actor end 1.25 s (22.32
+                    // ticks, owner Q0197 (a)), RandomDelayMax 0.5 s
+                    cast_ticks: 20,
+                    leave_cast_ticks: 22,
+                    cast_random_delay_max_ticks: 4.4643,
+                    leave_random_delay_max_ticks: 8.9286,
+                    // UltraliskBurrowed carries BurrowUltraliskUp only and no weapon (liberty UnitData:8115); Sight 5
+                    // (:8114)
+                    orders: (stop: false, hold_position: false, attack: None),
+                    is_immobile: true,
+                    unpushable: true,
+                    is_cloaked: true,
+                    burrowed: true,
+                    // Both directions place the body clear of what its new class touches (plan Amendment 3):
+                    // footprint radius plus one ring of 0.5; the glide ends one tick before the shorter channel's
+                    // last tick (A4.1).
+                    landing: Some((search_range: 1.5, glide_from_ticks: 0.0, glide_until_ticks: 19.0)),
+                    sight_radius_override: Some(5.0),
+                    ground_weapon_override: Some(None),
+                    abilities: Only([]),
+                ),
+            ],
+            abilities: [
+                (
+                    name: "Burrow",
+                    target_kind: ToggleMode,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 0,
+                    cast_range: 0.0,
+                    effect: SwitchMode(
+                        mode_name: "burrowed",
+                    ),
+                    leave_name: Some("Unburrow"),
+                ),
+            ],
             capabilities: (
                 overclock: None,
                 harvester: None,
                 is_resource_dropoff: false,
+                // Frenzy, the Ultralisk's innate buff (BehaviorArray index 0, void UnitData:1469;
+                // plan 2026-12-08-control-spells D-9): Neural Parasite refuses it (NotFrenzied).
+                innate_statuses: ["frenzy"],
             ),
             // Presentation (plan 2026-11-09-effect-visualization §5.3): the cleave's dust front (accepted by the scale-out review in round 5).
             effects: (
@@ -4819,6 +5147,45 @@
                     target_filter: Some((alliance: Friendly, structures: Only, spawns_larva: true)),
                     effect: Effect("inject_larva"),
                 ),
+                // Appended last, so the existing abilities keep their indices (D-6).
+                (
+                    name: "Burrow",
+                    target_kind: ToggleMode,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 0,
+                    cast_range: 0.0,
+                    effect: SwitchMode(
+                        mode_name: "burrowed",
+                    ),
+                    leave_name: Some("Unburrow"),
+                ),
+            ],
+            // The burrowed stance (plan 2026-12-08-zerg-burrow D-6, §2.3, §2.4), unlocked by the Burrow research.
+            modes: [
+                (
+                    mode_name: "burrowed",
+                    // BurrowQueenDown/Up, liberty AbilData:2975-3021: down Stats 0.6665 s (11.90 ticks),
+                    // RandomDelayMax 0.25 s; up Stats 0.4443 s (7.93), RandomDelayMax 0.5 s
+                    cast_ticks: 12,
+                    leave_cast_ticks: 8,
+                    cast_random_delay_max_ticks: 4.4643,
+                    leave_random_delay_max_ticks: 8.9286,
+                    // QueenBurrowed carries stop and BurrowQueenUp and no weapon (liberty UnitData:11523-11524);
+                    // Sight 5 (:11522)
+                    orders: (stop: true, hold_position: false, attack: None),
+                    is_immobile: true,
+                    unpushable: true,
+                    is_cloaked: true,
+                    burrowed: true,
+                    // Both directions place the body clear of what its new class touches (plan Amendment 3):
+                    // footprint radius plus one ring of 0.5; the glide ends one tick before the shorter channel's
+                    // last tick (A4.1).
+                    landing: Some((search_range: 1.375, glide_from_ticks: 0.0, glide_until_ticks: 7.0)),
+                    sight_radius_override: Some(5.0),
+                    ground_weapon_override: Some(None),
+                    air_weapon_override: Some(None),
+                    abilities: Only([]),
+                ),
             ],
             capabilities: (
                 overclock: None,
@@ -4897,15 +5264,112 @@
                     cast_range: 10.0,                   // Range 10 from the caster's edge, void :674; core AbilData:48
                     effect: Effect("fungal_growth"),    // Effect FungalGrowthLaunchMissile, void :673
                 ),
+                (
+                    // NeuralParasite, liberty AbilData:946-963 (CAbilEffectTarget); libertymulti
+                    // AbilData:182-188, voidmulti :789-797. Channelled (plan
+                    // 2026-12-08-control-spells D-0, D-7): it ends on the hold's last period,
+                    // Cancel (CancelableArray Channel, liberty :962), a new order, the target
+                    // beyond 8 + 5 (RangeSlop 5, :957) or the death of either; a stun does not
+                    // end it (UninterruptibleArray Channel, :959). Unlocked by the research
+                    // (Requirements UseNeuralParasite, libertymulti :187).
+                    name: "Neural Parasite",
+                    target_kind: TargetEntity,
+                    energy_cost: 100.0,                 // Cost Vital Energy 100, libertymulti :184
+                    cooldown_ticks: 0,                  // Cooldown Link Abil/Leech with no time, liberty :950
+                    cast_range: 8.0,                    // Range 8 edge to edge, voidmulti :790
+                    // TargetFilters "Visible;Self,Player,Ally,Neutral,Structure,Heroic,Stasis,
+                    // Invulnerable", libertymulti :186: enemy ground and air units; the
+                    // missile's validators NotFrenzied, HasNoCargo, NotWarpingIn (liberty
+                    // EffectData:1007-1011) and NotHeroic (voidmulti EffectData:317). A unit
+                    // already controlled is refused too (V-10: 5.0.14 would hand it back).
+                    target_filter: Some((
+                        alliance: Enemy,
+                        planes: [Ground, Air],
+                        structures: Exclude,
+                        without_attributes: [Heroic],
+                        without_statuses: ["frenzy", "neural_parasite"],
+                        without_cargo: true,
+                        not_warping: true,
+                    )),
+                    channel: Some((
+                        range_slop: 5.0,                // RangeSlop, liberty :957
+                        cancelable: true,               // CancelableArray Channel, :962
+                        uninterruptible: true,          // UninterruptibleArray Channel, :959
+                        requires_target_visible: false, // no periodic visibility validator on NeuralParasitePersistent
+                    )),
+                    effect: Effect("neural_parasite"),  // Effect NeuralParasiteLaunchMissile, liberty :956
+                ),
+                (
+                    // AmorphousArmorcloud, voidmulti AbilData:833-846 (CAbilEffectTarget), restated
+                    // unchanged by balancemulti :690-703. No requirement (the UseAmorphousArmorcloud
+                    // button requirement is commented out, :844). A cloud at the target point (plan
+                    // 2026-12-08-control-spells D-8).
+                    name: "Microbial Shroud",
+                    target_kind: TargetPosition,
+                    energy_cost: 75.0,                  // Cost Vital Energy 75, :839
+                    cooldown_ticks: 0,                  // no Cooldown
+                    cast_range: 9.0,                    // Range 9, :841; core AbilData:48
+                    effect: Effect("microbial_shroud"), // Effect AmorphousArmorcloudCP, :835
+                    // Flags AllowMovement and NoDeceleration, :836-837 (plan
+                    // 2026-12-07-ability-no-deceleration D-4).
+                    stops_without_deceleration: true,
+                    casts_while_moving: true,
+                ),
+                // Appended last, so the existing abilities keep their indices (D-6).
+                (
+                    name: "Burrow",
+                    target_kind: ToggleMode,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 0,
+                    cast_range: 0.0,
+                    effect: SwitchMode(
+                        mode_name: "burrowed",
+                    ),
+                    leave_name: Some("Unburrow"),
+                ),
+            ],
+            // The burrowed stance (plan 2026-12-08-zerg-burrow D-6, §2.3, §2.4), unlocked by the Burrow research.
+            modes: [
+                (
+                    mode_name: "burrowed",
+                    // BurrowInfestorDown/Up, liberty AbilData:3064-3110, voidmulti :166-180: down Stats 0.5 s (8.93
+                    // ticks), RandomDelayMax 0.3703 s; up Stats 0.875 s (15.63), RandomDelayMax 0.125 s
+                    cast_ticks: 9,
+                    leave_cast_ticks: 16,
+                    cast_random_delay_max_ticks: 6.6125,
+                    leave_random_delay_max_ticks: 2.2321,
+                    // InfestorBurrowed: stop, move, BurrowInfestorUp; no FungalGrowth; Neural Parasite is R8,
+                    // deferred (liberty UnitData:10133-10199, voidmulti :838-874); Sight 8 (voidmulti :874); Speed 2
+                    // (swarm :1690-1692) = 0.112 per tick, Acceleration 1000 = 3.136, turn 999.84 deg per Normal s =
+                    // 55.99; collides with RoachBurrow only (liberty UnitData:10171), the class burrow_mover
+                    orders: (stop: true, hold_position: true, attack: ScanMove),
+                    is_cloaked: true,
+                    burrowed: true,
+                    collision_class: Some("burrow_mover"),
+                    locomotion: Some((mover_type: Ground, max_speed: 0.112, acceleration: 3.136, deceleration: 3.136, turn_rate_deg_per_tick: 55.99, terrain_radius: Some(0.5))),
+                    // Both directions place the body clear of what its new class touches (plan Amendment 3):
+                    // footprint radius plus one ring of 0.5; the glide ends one tick before the shorter channel's
+                    // last tick (A4.1).
+                    landing: Some((search_range: 1.125, glide_from_ticks: 0.0, glide_until_ticks: 8.0)),
+                    sight_radius_override: Some(8.0),
+                    abilities: Only([]),
+                ),
             ],
             capabilities: (
                 overclock: None,
                 harvester: None,
                 is_resource_dropoff: false,
             ),
-            // Presentation (plan 2026-11-09-effect-visualization WP11, F1): the Fungal Growth missile and its impact.
+            // Presentation (plan 2026-11-09-effect-visualization WP11, F1): the Fungal Growth missile and its impact;
+            // Neural Parasite's tentacle and Microbial Shroud's cloud (plan 2026-12-08-control-spells D-11).
             effects: (
-                abilities: { "Fungal Growth": "fungal_missile" },
+                abilities: {
+                    "Fungal Growth": "fungal_missile",
+                    "Neural Parasite": "neural_tentacle",
+                    "Microbial Shroud": "microbial_shroud",
+                },
+                // The burrowed stance moves underground (plan 2026-12-08-zerg-burrow D-8, C-3).
+                modes: [(mode: "burrowed", moving: Some("burrow_trail"))],
             ),
             veo_prompts: {
                 Idle: "Mycelium Shaman: one bulbous fungal creature, a round swollen body of mottled brown and olive skin dotted with opaque amber spore caps, small dark eyes at its front, four stubby legs, crouched low, seen from above at a three-quarter angle, front toward the lower right, whole and centred.",
@@ -4976,7 +5440,7 @@
                         alliance: AnyButSelf,
                         planes: [Ground, Air],
                         structures: Exclude,
-                        without_status: Some("abduct_mark"),
+                        without_statuses: ["abduct_mark"],
                     )),
                     // YoinkStartCreatePlaceholder, swarm EffectData:1447-1471: the landing point is
                     // placed on the cast 0.1 ahead of the caster (SpawnOffset 0,0.1, :1460), within

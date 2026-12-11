@@ -13,12 +13,13 @@
 //! - Every fallible check of a cast runs before any write: a refused or failed cast leaves
 //!   energy, cooldowns and the entity untouched.
 
-use crate::catalog::UnitArchetype;
+use crate::catalog::{UnitArchetype, UnitCatalog};
 use crate::economy::Footprint;
 use crate::entity::{Entity, PreparedOverclock};
 use crate::movement::{DisplacementAdmissionError, MovementInvariant, MovementMathError};
 use crate::production::construction::Knowledge;
 use crate::upgrades::ModeTimingUnlock;
+use crate::world::stance_motion::StanceResearch;
 use crate::SimWorld;
 use rand::Rng;
 use sim_types::{
@@ -63,6 +64,9 @@ struct PreparedCast {
     /// The site an entering switch of a mode with a landing lands on (D-6), kept as the
     /// channel's pending point; `None` for every other cast.
     landing: Option<SimVec2>,
+    /// The spell channel the ability holds (`AbilitySpec::channel`; plan
+    /// `2026-12-08-control-spells` D-0).
+    channel: Option<sim_types::ChannelSpec>,
 }
 
 /// What an ability effect's own admission prepared for the commit.
@@ -249,13 +253,19 @@ struct Switched {
 /// when the entering channel starts and cleared when the leaving one starts (D-3, 5.0.14 L3 and
 /// L13). The channel is the mode's, re-timed by the owner's `completed` researches of `timings`
 /// and drawn from `rng`, the world's generator; a transient switch has none and keeps the unit's
-/// orders, velocity and target (D-31-2).
+/// orders, velocity and target (D-31-2). A switch that settles at once is re-anchored by rule M
+/// with `research` and `catalog` (plan `2026-12-08-zerg-burrow` D-5).
 fn commit_switch(
     entity: &mut Entity,
     arch: &UnitArchetype,
     (effect, mode_name): (&AbilityEffectSpec, &str),
     switched: Switched,
-    (timings, completed): (&[ModeTimingUnlock], &BTreeSet<String>),
+    (timings, completed, research, catalog): (
+        &[ModeTimingUnlock],
+        &BTreeSet<String>,
+        StanceResearch<'_>,
+        &UnitCatalog,
+    ),
     rng: &mut impl Rng,
     (target_pos, target_entity): (Option<SimVec2>, Option<EntityId>),
 ) {
@@ -280,6 +290,17 @@ fn commit_switch(
         let pending = (switched.ability_index, target_pos, target_entity);
         start_mode_switch(entity, arch, effect, channel_ticks, pending);
     }
+    // The point of a switch of a mode with a landing is its site (`landing.rs`): a placing
+    // switch that settled at once stands on it now (plan `2026-12-08-zerg-burrow` A3.3); a
+    // channel glides there.
+    if let Some(site) = target_pos.filter(|_| spec.landing.is_some()) {
+        if entity.channeling_remaining_ticks == 0 {
+            entity.position = site;
+        }
+    }
+    // A switch that settles at once is anchored by rule M (plan `2026-12-08-zerg-burrow` D-5);
+    // a channel's end is upkeep's.
+    SimWorld::settle_stance_anchor(research, catalog, entity, arch);
 }
 
 /// Toggles `entity`'s cloak; a burrowing cloak also anchors it while hidden and stops it.
@@ -360,8 +381,10 @@ impl SimWorld {
             .get(actor.unit_type_id)
             .map_err(|_| MovementInvariant::MissingArchetype(id))?;
         // With the creep factor at its largest (plan `2026-12-02-creep` D-7).
-        self.effective_max_speed((arch, actor.locomotion(arch)), actor.owner)
-            .and_then(|speed| {
+        self.stance_research()
+            .entity_motion(&self.catalog, actor, arch)
+            .and_then(|stance| {
+                let speed = stance.max_speed;
                 speed
                     .checked_mul(prepared.multiplier)
                     .and_then(|speed| speed.checked_mul(arch.creep_speed_multiplier))
@@ -533,9 +556,9 @@ impl SimWorld {
         {
             return Ok(None);
         }
-        // An entering switch of a mode that lands needs a site (plan
-        // `2026-12-08-liberator-defender-viking-landing` D-6).
-        let Ok(landing) = self.entering_landing_site(entity, arch, ability_index, switch) else {
+        // A switch that places the unit on the ground needs a site (plan
+        // `2026-12-08-liberator-defender-viking-landing` D-6; plan `2026-12-08-zerg-burrow` A3.1).
+        let Ok(landing) = self.switch_landing_site(entity, arch, ability_index, switch) else {
             return Ok(None);
         };
 
@@ -610,25 +633,30 @@ impl SimWorld {
             self_target: ability.is_self_effect(),
             switch,
             landing,
+            channel: ability.channel,
         }))
     }
 
-    /// The landing site of an entering switch (`switch` is `Enter`) of the mode of the ability at
-    /// `ability_index` when that mode lands (plan `2026-12-08-liberator-defender-viking-landing`
-    /// D-6): `Ok(Some(site))`; `Ok(None)` for every other cast; `Err(())` when the mode lands and
-    /// no site fits, which refuses the switch.
-    pub(crate) fn entering_landing_site(
+    /// The site a switch in direction `switch` of the mode of the ability at `ability_index`
+    /// places the unit on, when that mode authors a landing and the switch leads into a ground
+    /// stance ([`SimWorld::switch_landing`]: a flyer landing, plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-6; either direction of a burrow, plan
+    /// `2026-12-08-zerg-burrow` A3.1): `Ok(Some(site))`; `Ok(None)` for every other cast;
+    /// `Err(())` when no site fits, which refuses the switch.
+    pub(crate) fn switch_landing_site(
         &self,
         entity: &Entity,
         arch: &UnitArchetype,
         ability_index: u8,
         switch: Option<ModeDirection>,
     ) -> Result<Option<SimVec2>, ()> {
-        if switch != Some(ModeDirection::Enter) {
+        let Some(direction) = switch else {
             return Ok(None);
-        }
+        };
         match super::mode_switch::switch_parts(arch, ability_index) {
-            Some((_, mode)) => self.switch_landing(entity, arch, mode),
+            Some((_, mode)) => {
+                self.switch_landing(entity, arch, mode, direction == ModeDirection::Leave)
+            }
             None => Ok(None),
         }
     }
@@ -722,8 +750,10 @@ impl SimWorld {
                     return Ok(EffectAdmission::Refused);
                 };
                 // With the creep factor at its largest (plan `2026-12-02-creep` D-7).
-                self.effective_max_speed((arch, entity.locomotion(arch)), entity.owner)
-                    .and_then(|base| {
+                self.stance_research()
+                    .entity_motion(&self.catalog, entity, arch)
+                    .and_then(|stance| {
+                        let base = stance.max_speed;
                         base.checked_mul(overclock.multiplier)
                             .and_then(|speed| speed.checked_mul(arch.creep_speed_multiplier))
                             .ok_or(MovementMathError::Unrepresentable)
@@ -836,8 +866,15 @@ impl SimWorld {
             self_target: _,
             switch,
             landing,
+            channel,
         } = cast;
         let owner = entity.owner;
+        entity.channel = crate::world::channels::SpellChannel::of_cast(
+            channel,
+            ability_index,
+            target_entity,
+            self.current_tick,
+        );
         entity.cast_lock_ticks = backswing_ticks;
         if let Some(prepared) = overclock {
             entity.commit_overclock(prepared);
@@ -870,6 +907,7 @@ impl SimWorld {
             }
             AbilityEffectSpec::SwitchMode { ref mode_name } => {
                 let timings = self.upgrade_catalog.mode_timings(&arch.slug);
+                let research = StanceResearch::new(&self.player_upgrades, &self.upgrade_catalog);
                 let completed =
                     &Self::upgrades_of(&self.player_upgrades, owner).completed_upgrade_slugs;
                 let switched = Switched {
@@ -882,7 +920,7 @@ impl SimWorld {
                     arch,
                     (&effect, mode_name),
                     switched,
-                    (timings, completed),
+                    (timings, completed, research, &self.catalog),
                     &mut self.rng,
                     // A landing's site rides in the channel's pending point (D-6).
                     (landing.or(target_pos), target_entity),
@@ -904,23 +942,39 @@ impl SimWorld {
             (target_pos, target_entity),
         );
         if let Some((structure, site)) = site {
-            // The foundation raises itself from the next production phase on (plan
-            // `2026-12-02-creep` D-10).
-            self.place_foundation(structure, owner, site)
-                .map_err(|rejection| match rejection {
-                    crate::production::construction::BuildRejection::Invariant(source) => {
-                        MovementInvariant::Production {
-                            entity: entity_id,
-                            source,
-                        }
-                    }
-                    _ => MovementInvariant::InvalidState {
-                        entity: entity_id,
-                        reason: "an admitted structure site refused its foundation",
-                    },
-                })?;
+            self.lay_cast_foundation(entity_id, owner, structure, site)?;
         }
         Ok(true)
+    }
+
+    /// Lays the foundation of `structure` for `owner` on the admitted `site` of a cast by
+    /// `caster`; it raises itself from the next production phase on (plan `2026-12-02-creep`
+    /// D-10).
+    ///
+    /// # Errors
+    /// The production invariant the foundation broke, or an invalid state when the admitted site
+    /// refused it.
+    fn lay_cast_foundation(
+        &mut self,
+        caster: EntityId,
+        owner: sim_types::PlayerId,
+        structure: UnitTypeId,
+        site: Footprint,
+    ) -> Result<(), MovementInvariant> {
+        self.place_foundation(structure, owner, site)
+            .map(|_| ())
+            .map_err(|rejection| match rejection {
+                crate::production::construction::BuildRejection::Invariant(source) => {
+                    MovementInvariant::Production {
+                        entity: caster,
+                        source,
+                    }
+                }
+                _ => MovementInvariant::InvalidState {
+                    entity: caster,
+                    reason: "an admitted structure site refused its foundation",
+                },
+            })
     }
 
     /// Starts the effect walks a committed cast of `effect` runs, once its caster is no longer

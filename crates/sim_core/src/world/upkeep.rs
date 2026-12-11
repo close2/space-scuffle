@@ -49,6 +49,7 @@
 use super::abilities::Caster;
 use crate::catalog::{UnitArchetype, UnitCatalog};
 use crate::entity::Entity;
+use crate::world::stance_motion::StanceResearch;
 use crate::SimWorld;
 use sim_types::{EntityId, SimScalar};
 
@@ -85,8 +86,9 @@ impl SimWorld {
         automatic.clear();
         auto_morphs.clear();
         let (upgrades, power) = (&self.player_upgrades, &*self.power);
+        let research = StanceResearch::new(upgrades, &self.upgrade_catalog);
         for entity in self.entities.values_mut() {
-            upkeep_entity(entity, catalog);
+            upkeep_entity(entity, catalog, research);
             note_self_driven(entity, catalog, &mut raising, &mut automatic);
             note_auto_morph(entity, catalog, upgrades, power, &mut auto_morphs);
         }
@@ -118,6 +120,10 @@ impl SimWorld {
 
         self.step_effects();
 
+        // Channels end after the effect sub-steps and before the unit tasks, movement and
+        // acquisition read the caster (plan `2026-12-08-control-spells` D-1).
+        self.end_broken_channels();
+
         // A zone ends on the tick its unit is carried, displaced (Abduct, cast this tick or
         // earlier) or leashed away (plan `2026-12-08-liberator-defender-viking-landing` D-3).
         self.hold_mode_zones();
@@ -146,6 +152,9 @@ fn note_auto_morph(
         || entity.is_morphing()
         || entity.active_mode.is_some()
         || entity.is_action_locked()
+        // A status that suppresses morphs stops the automatic one too (plan
+        // `2026-12-08-control-spells` D-7).
+        || entity.status_modifiers().suppress_morph
     {
         return;
     }
@@ -247,7 +256,7 @@ fn shields_regenerate(arch: &UnitArchetype, ticks_since_last_damage: u16) -> boo
 /// regeneration (completed entities only), mode-drain, shield regeneration, strike-magazine,
 /// hit-flash and timed-life timers by one tick, in that order. Dead entities are left untouched
 /// until reap.
-fn upkeep_entity(entity: &mut Entity, catalog: &UnitCatalog) {
+fn upkeep_entity(entity: &mut Entity, catalog: &UnitCatalog, research: StanceResearch<'_>) {
     // Dead entities retain their ledger until reap; passive regeneration
     // must never resurrect them or resume their production.
     if !entity.is_alive() {
@@ -262,6 +271,8 @@ fn upkeep_entity(entity: &mut Entity, catalog: &UnitCatalog) {
                     match arch.abilities.get(usize::from(ability_index)) {
                         Some(ability) => {
                             entity.apply_mode_transition(arch, &ability.effect);
+                            // Rule M of plan `2026-12-08-zerg-burrow` D-5.
+                            SimWorld::settle_stance_anchor(research, catalog, entity, arch);
                         }
                         None => entity.leave_mode(arch),
                     }
@@ -297,11 +308,16 @@ fn upkeep_entity(entity: &mut Entity, catalog: &UnitCatalog) {
         entity.ticks_since_last_damage = entity.ticks_since_last_damage.saturating_add(1);
         // A foundation gains life only from the work done on it (plan
         // `2026-11-23-regeneration` D-1); energy has no delay (no `EnergyRegenDelay` in 5.0.14).
+        // A status may change the energy rate (plan `2026-12-08-control-spells` D-6).
         if entity.is_completed {
             if entity.ticks_since_last_damage >= arch.hp_regen_delay_ticks {
-                entity.hp = (entity.hp + arch.hp_regen_per_tick).min(entity.max_hp);
+                // A stance may regenerate at its own rate (plan `2026-12-08-zerg-burrow` D-3).
+                entity.hp = (entity.hp + entity.hp_regen_per_tick(arch)).min(entity.max_hp);
             }
-            entity.energy = (entity.energy + arch.energy_regen_per_tick).min(arch.max_energy);
+            let energy_regen = entity
+                .status_modifiers()
+                .energy_regen(arch.energy_regen_per_tick);
+            entity.energy = (entity.energy + energy_regen).min(arch.max_energy);
         }
 
         // Continuous energy drain for active stance/mode

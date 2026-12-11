@@ -79,7 +79,15 @@ const POCKET_TOLERANCE: f64 = 0.1;
 /// Re-pinned for checksum schema 83 (plan `2026-12-08-liberator-defender-viking-landing` §6,
 /// 82 -> 83): each entity's zone point, the `SwitchMode` tag 31 and the schema number are hashed;
 /// behaviour unchanged (the trace-identity probe at schema 82 reproduces the previous value).
-const SOLVER_CHECKSUM: u64 = 6_703_601_253_155_025_130;
+/// Re-pinned for checksum schema 84 (plan `2026-11-28-unified-crowd-horizon` Amendment 28, `D-H11′`,
+/// re-landed under Q0200 (a), 83 -> 84): each unit's `MovementMemory::chase_in_reach` and the schema
+/// number are hashed; behaviour unchanged (the flag written but unhashed at schema 83, the rule off,
+/// reproduces the previous value; the rule leaves this value as it is).
+/// Re-pinned for checksum schema 85 (plan `2026-12-08-control-spells` §6, 84 -> 85): each entity's
+/// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
+/// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
+/// probe, that state unhashed at schema 84, reproduces the previous value).
+const SOLVER_CHECKSUM: u64 = 2_592_135_997_861_342_487;
 
 /// The attacker of the scene: radius 0.375, speed 0.1875, range 0.75, push priority 10.
 const ATTACKER: ScratchArchetype = ScratchArchetype {

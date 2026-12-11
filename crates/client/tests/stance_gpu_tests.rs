@@ -68,7 +68,7 @@ mod gpu_run;
 
 use std::path::{Path, PathBuf};
 
-use battle_harness::{assets, burrower, presentable, sim_position};
+use battle_harness::{assets, burrower, free_burrow, presentable, sim_position};
 
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
@@ -1109,8 +1109,10 @@ fn hold_own_units(session: &mut BattleSession) {
 /// shipped unit's mode-switch ability in the session's catalog. The shipped unit is armed in
 /// its mode; nothing it could target is near the spots it is put on.
 fn burrowing_unit(world: &mut SimWorld) -> (UnitTypeId, String) {
+    // A burrow the player enters without research (plan `2026-12-08-zerg-burrow`: the Swarm
+    // burrows wait for the Burrow research).
     let shipped = world.catalog.archetypes().find_map(|arch| {
-        let mode = arch.modes.iter().find(|mode| mode.burrowed)?;
+        let mode = free_burrow(world, arch)?;
         presentable(&assets(), &arch.slug).then(|| (arch.unit_type_id, mode.mode_name.clone()))
     });
     if let Some(shipped) = shipped {
@@ -1149,7 +1151,7 @@ fn plain_burrower(world: &mut SimWorld) -> (UnitTypeId, String) {
     let mode = world
         .catalog
         .archetypes()
-        .find_map(|arch| arch.modes.iter().find(|mode| mode.burrowed).cloned())
+        .find_map(|arch| free_burrow(world, arch).cloned())
         .expect("the shipped catalog has a burrowing unit");
     let in_use = |world: &SimWorld, id: UnitTypeId| {
         world.entities.values().any(|unit| unit.unit_type_id == id)

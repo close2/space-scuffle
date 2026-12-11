@@ -55,6 +55,8 @@ fn scratch_world(seed: u64) -> Result<(SimWorld, EntityId), Box<dyn Error>> {
         scan_range_override: None,
         energy_cost_per_second: SimScalar::ZERO,
         orders: StanceOrders::ALL,
+        abilities: sim_types::StanceAbilities::All,
+        hp_regen_per_tick: None,
     }];
     arch.abilities = vec![AbilitySpec {
         name: "Scratch Stance".to_owned(),
@@ -74,6 +76,7 @@ fn scratch_world(seed: u64) -> Result<(SimWorld, EntityId), Box<dyn Error>> {
         stops_without_deceleration: false,
         casts_while_moving: false,
         transient: false,
+        channel: None,
     }];
     let unit = world.spawn_unit(kind, PlayerId(0), SimVec2::from_i32(10, 16))?;
     Ok((world, unit))

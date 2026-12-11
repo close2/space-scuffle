@@ -58,8 +58,9 @@ pub enum ModeRejection {
     /// The switch gives a point, and only entering a zoned mode takes one.
     #[error("the switch takes no point")]
     PointNotTaken,
-    /// The switch lands the unit and no ground within its search range takes its body (plan
-    /// `2026-12-08-liberator-defender-viking-landing` D-6).
+    /// The switch places the unit on the ground (a landing, plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-6; either direction of a burrow, plan
+    /// `2026-12-08-zerg-burrow` A3.2) and no ground within its search range takes its body.
     #[error("no ground to land on")]
     NoLandingSite,
 }
@@ -220,16 +221,16 @@ impl SimWorld {
         if let Some(rejection) = point_rejection(mode, direction, target) {
             return Err(rejection);
         }
-        if queued && !entity.order_queue.is_empty() {
+        if queued && entity.queues_behind() {
             return Ok(true);
         }
         if let Some(rejection) = switch_rejection(entity, arch, ability_index, direction, target) {
             return Err(rejection);
         }
-        // A landing is judged where the unit stands now; after a running channel, when it runs.
+        // A placement is judged where the unit stands now; after a running channel, when it runs.
         if entity.channeling_remaining_ticks == 0
             && self
-                .entering_landing_site(entity, arch, ability_index, Some(direction))
+                .switch_landing_site(entity, arch, ability_index, Some(direction))
                 .is_err()
         {
             return Err(ModeRejection::NoLandingSite);
@@ -312,7 +313,7 @@ impl SimWorld {
         let Some(entity) = self.entities.get_mut(&id) else {
             return;
         };
-        if cmd.queue && !entity.order_queue.is_empty() {
+        if cmd.queue && entity.queues_behind() {
             self.issue_switch_order(id, order, true);
             return;
         }
@@ -320,7 +321,7 @@ impl SimWorld {
             .catalog
             .get(entity.unit_type_id)
             .is_ok_and(|arch| approaches_point(arch, ability_index, direction));
-        if entity.channeling_remaining_ticks > 0 || approaches {
+        if entity.channeling_remaining_ticks > 0 || entity.channel.is_some() || approaches {
             // The switch runs when the channel ends, or once the unit stands in reach of its
             // point, as a queued switch reaching the front does (plan D-3).
             entity.replace_orders_after_mode_switch();

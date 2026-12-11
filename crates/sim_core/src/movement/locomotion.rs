@@ -852,7 +852,8 @@ impl SimWorld {
                 entity: id,
                 reason: "movement actor is absent",
             })?;
-        let policy = MotionPolicy::resolve(&self.catalog, &self.map, actor)?;
+        let policy =
+            MotionPolicy::resolve(&self.catalog, &self.map, self.stance_research(), actor)?;
         let foundation = self.map.structures().contains_key(&id);
         if foundation && !actor.is_immobile {
             return Err(MovementInvariant::InvalidState {
@@ -873,20 +874,33 @@ impl SimWorld {
             .catalog
             .get(actor.unit_type_id)
             .map_err(|_| MovementInvariant::MissingArchetype(id))?;
-        // Base and upgrades × buffs × creep (plan `2026-12-02-creep` D-7), then statuses.
+        // The stance's motion with research (plan `2026-12-08-zerg-burrow` D-4): base and
+        // upgrades × buffs × creep (plan `2026-12-02-creep` D-7), then statuses.
         let creep = self.creep_speed_factor(arch, actor);
-        let speed = self
-            .effective_max_speed((arch, actor.locomotion(arch)), actor.owner)
-            .and_then(|base| {
-                base.checked_mul(actor.speed_multiplier()?)
+        let stance = self
+            .stance_research()
+            .entity_motion(&self.catalog, actor, arch)
+            .map_err(|e| arithmetic(id, e))?;
+        let speed = actor
+            .speed_multiplier()
+            .and_then(|multiplier| {
+                stance
+                    .max_speed
+                    .checked_mul(multiplier)
                     .and_then(|speed| speed.checked_mul(creep))
                     .ok_or(MovementMathError::Unrepresentable)
             })
             .map(|speed| actor.status_modifiers().move_speed(speed))
             .map_err(|e| arithmetic(id, e))?;
         let motion = actor.locomotion(arch);
-        let step = accelerated_speed(speed, motion.acceleration, motion.max_speed, actor.velocity);
-        let deceleration = (motion.deceleration < motion.max_speed).then_some(motion.deceleration);
+        let step = accelerated_speed(
+            speed,
+            stance.acceleration,
+            stance.stance_speed,
+            actor.velocity,
+        );
+        let deceleration =
+            (stance.deceleration < stance.stance_speed).then_some(stance.deceleration);
         Ok(MotionEntry {
             id,
             policy,
@@ -1027,10 +1041,7 @@ impl SimWorld {
         let arch = self.catalog.get(actor.unit_type_id).ok()?;
         let target_arch = self.catalog.get(target.unit_type_id).ok()?;
         let melee = arch
-            .weapon_in_stance(
-                target.locomotion(target_arch).mover_type,
-                actor.stance_weapons(arch),
-            )
+            .weapon_in_stance(target.combat_plane(target_arch), actor.stance_weapons(arch))
             .is_some_and(|weapon| weapon.melee);
         if !melee {
             return None;
@@ -1717,7 +1728,7 @@ impl SimWorld {
         let plane = self
             .catalog
             .get(target.unit_type_id)
-            .map_or(MoverType::Ground, |arch| target.locomotion(arch).mover_type);
+            .map_or(MoverType::Ground, |arch| target.combat_plane(arch));
         let Some(weapon) = arch.weapon_in_stance(plane, actor.stance_weapons(arch)) else {
             return Ok(WindUp::Hold);
         };
@@ -1911,7 +1922,10 @@ impl SimWorld {
                 *target_id = chosen_target;
                 *pursuit = next_pursuit;
                 let (target_at, _) = self.pursued_motion(chosen_target, next_target);
-                if pursuit.aim_if_in_range(&self.map, entry, actor, target_at, proposal)? {
+                let in_reach =
+                    pursuit.aim_if_in_range(&self.map, entry, actor, target_at, proposal)?;
+                self.note_chase_in_reach(proposal, in_reach);
+                if in_reach {
                     proposal.memory.slot = Some(SlotClaim {
                         target: chosen_target,
                         point: target_at,
@@ -1952,6 +1966,23 @@ impl SimWorld {
                 pursuit.gap = Some(aim_point);
                 Ok(false)
             }
+        }
+    }
+
+    /// Records in `proposal`'s memory whether the pursuit stands in its weapon's band of its
+    /// target this tick (`in_reach`, [`Pursuit::aim_if_in_range`]), under the horizon pipeline
+    /// only: automatic targeting reads it next tick to tell a target that left reach from a chase
+    /// never in reach (`MovementMemory::chase_in_reach`; plan `2026-11-28-unified-crowd-horizon`
+    /// Amendment 28, `D-H11′`). Other pipelines leave it cleared.
+    fn note_chase_in_reach(&self, proposal: &mut MotionProposal, in_reach: bool) {
+        if self
+            .catalog
+            .movement_rules()
+            .contact()
+            .pipeline
+            .runs_horizon()
+        {
+            proposal.memory.chase_in_reach = in_reach;
         }
     }
 
@@ -2013,9 +2044,13 @@ impl SimWorld {
                 gap: Some(goal),
                 ..pursuit
             };
+            self.note_chase_in_reach(&mut proposal, false);
             return Ok(PursuitStart::Chase(proposal, pass));
         }
-        if pursuit.aim_if_in_range(&self.map, entry, actor, target_at, &mut proposal)? {
+        let in_reach =
+            pursuit.aim_if_in_range(&self.map, entry, actor, target_at, &mut proposal)?;
+        self.note_chase_in_reach(&mut proposal, in_reach);
+        if in_reach {
             return Ok(PursuitStart::Settled(proposal));
         }
         Ok(PursuitStart::Chase(proposal, pursuit))
@@ -2114,7 +2149,8 @@ impl SimWorld {
         origin: AttackOrigin,
     ) -> Result<Option<Pursuit>, MovementInvariant> {
         let id = entry.id;
-        let target_policy = MotionPolicy::resolve(&self.catalog, &self.map, target)?;
+        let target_policy =
+            MotionPolicy::resolve(&self.catalog, &self.map, self.stance_research(), target)?;
         let arch = self
             .catalog
             .get(actor.unit_type_id)
@@ -2123,10 +2159,9 @@ impl SimWorld {
             .catalog
             .get(target.unit_type_id)
             .map_err(|_| MovementInvariant::MissingArchetype(target_id))?;
-        let Some(weapon) = arch.weapon_in_stance(
-            target.locomotion(target_arch).mover_type,
-            actor.stance_weapons(arch),
-        ) else {
+        let Some(weapon) =
+            arch.weapon_in_stance(target.combat_plane(target_arch), actor.stance_weapons(arch))
+        else {
             return Ok(None);
         };
         let delta = self
@@ -5270,6 +5305,47 @@ mod tests {
             "the stale name B-295 left engages the walker"
         );
         assert!(!world.engaged(entry, &actor));
+        Ok(())
+    }
+
+    /// Horizon plan Amendment 36 (D-H18): `pursuit_band` chooses the attacker's weapon against
+    /// the target's combat plane, so an attacker armed only against the air has no band against
+    /// a ground target (its attack would end) and its air weapon's band once a status lifts the
+    /// target into the air plane (control-spells P-11).
+    #[test]
+    fn the_pursuit_band_reads_a_lifted_targets_combat_plane(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use crate::test_support::{air_only_and_ground_kinds, lift_into_air};
+        use sim_map::{CliffLevel, GameMap, MapCell};
+        let map = GameMap::new(48, 48, MapCell::default_ground(CliffLevel(0)))?;
+        let mut world = crate::test_support::world(map, 0xD_4818);
+        let (air_only, ground) = air_only_and_ground_kinds(&world);
+        let target = world.spawn_unit(ground, sim_types::PlayerId(1), SimVec2::from_i32(24, 24))?;
+        let attacker =
+            world.spawn_unit(air_only, sim_types::PlayerId(0), SimVec2::from_i32(18, 24))?;
+        world.prepare_movement_snapshot_for_tests();
+        let band = |world: &crate::SimWorld| {
+            let entry = world.motion_entry(attacker)?;
+            world.pursuit_band(
+                entry,
+                &world.entities[&attacker],
+                &world.entities[&target],
+                target,
+                sim_types::AttackOrigin::Explicit,
+            )
+        };
+        assert!(
+            band(&world)?.is_none(),
+            "premise: no weapon against the ground"
+        );
+        lift_into_air(&mut world, target);
+        let lifted = band(&world)?.ok_or("a band against the lifted target")?;
+        let arch = world.catalog.get(air_only)?;
+        let reach = arch.air_weapon.as_ref().ok_or("an air weapon")?.max_range;
+        assert!(
+            lifted.max >= i128::from(reach.raw()),
+            "the band is the air weapon's reach plus both radii"
+        );
         Ok(())
     }
 

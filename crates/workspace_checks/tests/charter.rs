@@ -45,9 +45,10 @@ fn assert_clean(check: &str, findings: &[Finding]) {
 const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     FloatAllowance {
         path: "crates/sim_types/src/math.rs",
-        count: 12,
-        reason: "boundary conversions: RON/serde float input to `SimScalar`, and `to_f32` \
-                 outputs for snapshots and the renderer",
+        count: 13,
+        reason: "boundary conversions: RON/serde float input to `SimScalar` (including a rate \
+                 read as the unit catalog's `f32` rates are, plan `2026-12-08-control-spells` \
+                 Amendment 3 item 4), and `to_f32` outputs for snapshots and the renderer",
     },
     FloatAllowance {
         path: "crates/sim_types/src/supply.rs",
@@ -85,9 +86,10 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog.rs",
-        count: 117,
+        count: 118,
         reason: "authoring: catalog RON fields are decimal and converted to fixed-point at load \
-                 (the two detection radii: plan `2026-11-23-vision-and-detection` D-2; a missile \
+                 (a mode's regeneration: plan `2026-12-08-zerg-burrow` D-3; \
+                 the two detection radii: plan `2026-11-23-vision-and-detection` D-2; a missile \
                  mover's bound and phases: plan `2026-11-27-weapon-delivery` D-2; a hangar's \
                  leash: plan `2026-11-28-carrier-interceptors` D-2; a phase end's distance, \
                  `PhaseEndDef`: plan `2026-11-28-missile-movers-b52` D-2; an impact spawn's \
@@ -123,9 +125,9 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog/validation.rs",
-        count: 55,
+        count: 56,
         reason: "authoring: range checks on catalog decimals before their fixed-point conversion \
-                 (the detection radius: plan `2026-11-23-vision-and-detection` D-2; missile \
+                 (a mode's regeneration: plan `2026-12-08-zerg-burrow` D-3; the detection radius: plan `2026-11-23-vision-and-detection` D-2; missile \
                  movers' bounds and phase ends: plans `2026-11-27-weapon-delivery` D-4 and \
                  `2026-11-28-missile-movers-b52` D-4; a throw's vector and a phase's turn rate: \
                  plan `2026-11-27-missile-throws-and-escorts` D-1)",
