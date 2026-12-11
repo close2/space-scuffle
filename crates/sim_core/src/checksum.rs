@@ -270,7 +270,11 @@ use std::collections::BTreeMap;
 /// 32, `CancelChannel`, with no payload; and each projectile's attacker plane,
 /// `ActiveProjectile::attacker_plane` (a `MoverType` tag), after `chain` (plan
 /// `2026-12-08-control-spells` §6, D-8).
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 85;
+/// Schema 87 adds each carrier's load countdown, `Entity::load_cooldown` (a `u16`), after
+/// `unload_cooldown`, and an unload here's boarding bound, `UnloadHere::boarded_before` (a `u64`),
+/// after its idle ticks (plan `2026-12-09-nydus-network` §6). The number is provisional, the next
+/// the plan holds at merge (86 is the cloak/Thor schema, not on this branch's base).
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 87;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.
