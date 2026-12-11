@@ -2432,4 +2432,285 @@ mod tests {
         assert!(scratch.passage_segments.is_empty(), "no terrain is near");
         Ok(())
     }
+
+    /// The north wall's edge of the narrow-passage scenes (§45.8 tests 1–4): cells with
+    /// `y >= 11` are cliffs on a 32 × 32 map, so the wall's face is the line `y = 11`.
+    const PASSAGE_WALL_Y: i32 = 11;
+
+    /// The outcome of one step of the narrow-passage scene: the walker's position, its step and
+    /// returned side preference (world units), and the standing friend's centre.
+    struct PassageStep {
+        from: SimVec2,
+        step: SimVec2,
+        side: i16,
+        friend: SimVec2,
+    }
+
+    /// One step of the narrow-passage scene of plan Amendment 41 §45.8 (`D-H19`, B-359): a
+    /// friend of radius 1/2 that holds position (anchored, not attacking) at x = 16, its centre
+    /// `gap` thousandths of a world unit from the wall `y = 11`; the walker, radius and terrain
+    /// radius 1/2, under a `Move` at (−0.553, +0.849) from the friend (the wall side), heading
+    /// for (24, 10.5) beyond the friend along the wall at a pulse bot's top speed. `extra` adds
+    /// a second standing friend of radius 1/2 (test 4).
+    fn passage_step(gap: i32, extra: Option<SimVec2>) -> Result<PassageStep, MovementMathError> {
+        let (map, mut pathfinder) = walled(32, |_, y| y >= 11)?;
+        passage_step_on(&map, &mut pathfinder, gap, extra)
+    }
+
+    /// [`passage_step`] on `map`, whose terrain face is the line `y = 11` (blocked cells, or the
+    /// map's outer edge for test 10).
+    fn passage_step_on(
+        map: &sim_map::GameMap,
+        pathfinder: &mut Pathfinder,
+        gap: i32,
+        extra: Option<SimVec2>,
+    ) -> Result<PassageStep, MovementMathError> {
+        let friend_at = pt(16, 1, PASSAGE_WALL_Y * 1_000 - gap, 1_000);
+        let from = pt(
+            16_000 - 553,
+            1_000,
+            PASSAGE_WALL_Y * 1_000 - gap + 849,
+            1_000,
+        );
+        let mut friends = vec![friend_sized(5, friend_at, s(1, 2))];
+        if let Some(at) = extra {
+            friends.push(friend_sized(6, at, s(1, 2)));
+        }
+        let goal = pt(24, 1, 21, 2);
+        let input = walker_sized(
+            map,
+            from,
+            goal,
+            AttackWalkMode::None,
+            &friends,
+            &[],
+            s(1, 2),
+        )?;
+        let mut scratch = HorizonScratch::default();
+        let (step, side) = horizon_step(&input, pathfinder, &mut scratch, |_| true)?;
+        Ok(PassageStep {
+            from,
+            step,
+            side,
+            friend: friend_at,
+        })
+    }
+
+    /// Plan Amendment 41 §45.8 test 1 (`D-H19`; red before it, where the walker with no heading
+    /// takes a back edge, (−0.071, −0.055), away from the passage): the friend's centre is 1.544 from the wall, against the fit
+    /// 0.5 + 0.5 + 0.5 = 1.5 and below the single-file bound 1.5 + 1.0, so the walker's centre
+    /// can pass only in a lane 0.5 to 0.544 from the wall. The step is at least half the budget
+    /// long, ends at least the radius sum 1.0 from the friend and the terrain radius 0.5 from
+    /// the wall, and carries the walker round the friend on the wall side (clockwise about it,
+    /// towards the wall from the line through it).
+    #[test]
+    fn a_walker_is_stepped_into_a_single_file_passage_beside_a_standing_friend(
+    ) -> Result<(), MovementMathError> {
+        let out = passage_step(1_544, None)?;
+        let to = checked_vec_add(out.from, out.step)?;
+        let length = distance(out.step, SimVec2::ZERO)?;
+        assert!(
+            length >= s(126, 1000) * SimScalar::HALF,
+            "at least half the budget: {length:?}, step {:?}",
+            out.step
+        );
+        assert!(
+            distance(to, out.friend)? >= SimScalar::ONE,
+            "the radius sum from the friend"
+        );
+        assert!(
+            SimScalar::from_i32(PASSAGE_WALL_Y) - to.y >= SimScalar::HALF,
+            "the terrain radius from the wall: {to:?}"
+        );
+        let to_friend = checked_vec_sub(out.friend, out.from)?;
+        let (from_friend, to_from_friend) = (
+            checked_vec_sub(out.from, out.friend)?,
+            checked_vec_sub(to, out.friend)?,
+        );
+        let cross = |a: SimVec2, b: SimVec2| {
+            i128::from(a.x.raw()) * i128::from(b.y.raw())
+                - i128::from(a.y.raw()) * i128::from(b.x.raw())
+        };
+        assert!(
+            cross(to_friend, out.step) > 0,
+            "the step turns to the wall side of the line through the friend"
+        );
+        assert!(
+            cross(from_friend, to_from_friend) < 0,
+            "the walker goes round the friend clockwise, on the wall side"
+        );
+        Ok(())
+    }
+
+    /// HB's step at the narrow-passage scenes the rule must leave alone (`main` `f7b38c25`, the
+    /// base of trial Z, §45.8 tests 2–4): raw Q32.32 step components and the side preference.
+    fn assert_hb_step(out: &PassageStep, x: i64, y: i64, side: i16) {
+        assert_eq!(
+            (out.step.x.raw(), out.step.y.raw(), out.side),
+            (x, y, side),
+            "the step equals HB's bit for bit"
+        );
+    }
+
+    /// Plan Amendment 41 §45.8 test 2 (guard): test 1 with the friend 1.49 from the wall, under
+    /// the fit 1.5: the passage is shut (`D-B304′`'s domain) and the step is HB's, a back edge
+    /// away from it.
+    #[test]
+    fn a_shut_single_file_passage_is_unchanged() -> Result<(), MovementMathError> {
+        assert_hb_step(
+            &passage_step(1_490, None)?,
+            -306_139_961,
+            -234_971_636,
+            -512,
+        );
+        Ok(())
+    }
+
+    /// Plan Amendment 41 §45.8 test 3 (guard): test 1 with the friend 2.6 from the wall, past the
+    /// single-file bound 1.5 + 1.0: the passage admits two discs abreast, the polar view keeps it
+    /// and the step is HB's forward step.
+    #[test]
+    fn a_wide_passage_is_unchanged() -> Result<(), MovementMathError> {
+        assert_hb_step(&passage_step(2_600, None)?, 463_699_499, 237_208_240, 512);
+        Ok(())
+    }
+
+    /// Plan Amendment 41 §45.8 test 4 (guard): test 1 with a second standing friend of radius 1/2
+    /// on the passage's middle circle (radius 1.022 round the first) 0.3 ahead of the walker, at
+    /// (15.714, 10.437): the step is HB's.
+    #[test]
+    fn a_second_body_in_the_lane_refuses_the_step() -> Result<(), MovementMathError> {
+        let out = passage_step(1_544, Some(pt(15_714, 1_000, 10_437, 1_000)))?;
+        assert_hb_step(&out, -305_828_681, -234_732_720, -512);
+        Ok(())
+    }
+
+    /// Plan Amendment 43 §47.8 test 10 (guard; `D-H20` leaves the map's edge out of passage
+    /// terrain, §47.2): test 1's scene on a 32 × 11 map with no blocked cell, so the friend's
+    /// centre is 1.544 from the map's outer edge `y = 11` (single-file, were that edge a wall). The
+    /// step equals HB's bit for bit (`origin/main` `52ed5f2a`, the base of trial Z′).
+    #[test]
+    fn the_map_edge_is_not_a_passage() -> Result<(), MovementMathError> {
+        let map = sim_map::GameMap::new(
+            32,
+            11,
+            sim_map::MapCell::default_ground(sim_map::CliffLevel(1)),
+        )
+        .map_err(|_| MovementMathError::Unrepresentable)?;
+        let mut pathfinder = Pathfinder::new(&map);
+        pathfinder.recompute_clearance(&map);
+        let out = passage_step_on(&map, &mut pathfinder, 1_544, None)?;
+        eprintln!(
+            "test 10: step raw ({}, {}) side {}",
+            out.step.x.raw(),
+            out.step.y.raw(),
+            out.side
+        );
+        assert_hb_step(&out, -305_828_681, -234_732_720, -512);
+        Ok(())
+    }
+
+    /// Plan Amendment 43 §47.8 test 9 (`D-H20`; red before it): `corridor` 788's corner pocket at
+    /// tick 284 (§47.1). A corridor with faces `y = 6` and `y = 10` (blocked cells: interior
+    /// terrain), an enemy body of radius 2 at (54, 8), friends of radius 3/8 holding at
+    /// (51.520, 8.797), (51.438, 8.028) and (51.521, 7.198); the walker, radius and terrain
+    /// radius 3/8, at (50.735, 8.904) under a continuing `Move` with previous step
+    /// (0.0595, 0.1778), at `corridor` 788's speed 0.1875, heading for the north pocket's room
+    /// point (51.896, 9.536). The walker is 0.792 from the friend B at (51.520, 8.797), on the
+    /// passage's middle circle at bearing 172° from B, and its way to the goal crosses B's waist,
+    /// the segment from B to (51.520, 10) on the north face. HB takes a back edge, (−0.129,
+    /// 0.052), the start of §47.1's walk back; the step must end at least the radius sum 0.75
+    /// from every friend and the terrain radius 0.375 from both faces, and turn the walker's
+    /// bearing from B towards 90° (the waist) by going round B to the waist: it ends nearer the
+    /// waist than it started (the back edge turns the bearing by 2° but walks away from it).
+    #[test]
+    fn a_walker_is_held_on_the_curve_after_desired_leaves_the_friends_shadow(
+    ) -> Result<(), MovementMathError> {
+        let (map, mut pathfinder) = walled(64, |_, y| !(6..10).contains(&y))?;
+        let b_at = pt(51_520, 1_000, 8_797, 1_000);
+        let friends = [
+            friend(4, b_at),
+            friend(5, pt(51_438, 1_000, 8_028, 1_000)),
+            friend(2, pt(51_521, 1_000, 7_198, 1_000)),
+        ];
+        let pillar = SteeringObstacle {
+            id: EntityId(9),
+            pos: pt(54, 1, 8, 1),
+            radius: s(2, 1),
+            owner: PlayerId(1),
+            ..friends[0]
+        };
+        let mut all = friends.to_vec();
+        all.push(pillar);
+        all.sort_by_key(|o| o.id);
+        let from = pt(50_735, 1_000, 8_904, 1_000);
+        let goal = pt(51_896, 1_000, 9_536, 1_000);
+        let speed = s(1_875, 10_000);
+        let input = HorizonInput {
+            top_speed: speed,
+            step_budget: speed,
+            prev_velocity: pt(595, 10_000, 1_778, 10_000),
+            order_continuing: true,
+            ..walker(&map, from, goal, AttackWalkMode::None, &all, &[])?
+        };
+        let mut scratch = HorizonScratch::default();
+        let (step, _) = horizon_step(&input, &mut pathfinder, &mut scratch, |_| true)?;
+        let to = checked_vec_add(from, step)?;
+        eprintln!(
+            "test 9: step ({:.4}, {:.4}) to ({:.4}, {:.4})",
+            step.x.to_f32(),
+            step.y.to_f32(),
+            to.x.to_f32(),
+            to.y.to_f32()
+        );
+        for f in &friends {
+            assert!(
+                distance(to, f.pos)? >= s(3, 4),
+                "the radius sum from friend {:?}: {to:?}",
+                f.id
+            );
+        }
+        let terrain = s(3, 8);
+        assert!(
+            to.y <= SimScalar::from_i32(10) - terrain && to.y >= SimScalar::from_i32(6) + terrain,
+            "the terrain radius from both faces: {to:?}"
+        );
+        let waist = SimAngle::from_raw(16_384);
+        let before = angle_from(b_at, from).diff(waist).unsigned_abs();
+        let after = angle_from(b_at, to).diff(waist).unsigned_abs();
+        assert!(
+            after < before,
+            "the bearing from B turns towards 90°: {before} -> {after}, step {step:?}"
+        );
+        let waist_end = pt(51_520, 1_000, 10, 1);
+        assert!(
+            nearer_segment(to, from, b_at, waist_end),
+            "the step goes round B to its waist, not away from it: {step:?}"
+        );
+        Ok(())
+    }
+
+    /// Whether `a` lies strictly nearer the segment `[u, v]` than `b` does, on coordinates
+    /// rounded down to 2⁻¹⁶ world units (so the fourth powers fit `i128`): each squared distance
+    /// is scaled by `|v − u|²` so no division is taken.
+    fn nearer_segment(a: SimVec2, b: SimVec2, u: SimVec2, v: SimVec2) -> bool {
+        let raw = |w: SimVec2| (i128::from(w.x.raw() >> 16), i128::from(w.y.raw() >> 16));
+        let ((ux, uy), (vx, vy)) = (raw(u), raw(v));
+        let (dx, dy) = (vx - ux, vy - uy);
+        let len = dx * dx + dy * dy;
+        let scaled = |w: SimVec2| {
+            let (wx, wy) = raw(w);
+            let (px, py) = (wx - ux, wy - uy);
+            let along = px * dx + py * dy;
+            if along <= 0 {
+                (px * px + py * py) * len
+            } else if along >= len {
+                ((wx - vx) * (wx - vx) + (wy - vy) * (wy - vy)) * len
+            } else {
+                let cross = px * dy - py * dx;
+                cross * cross
+            }
+        };
+        scaled(a) < scaled(b)
+    }
 }
