@@ -7,7 +7,8 @@
 //! seen state, and a unit that has left sight leaves the selection panel. A concealed enemy the
 //! viewer does not detect shows nothing if burrowed and only its shimmer if cloaked, and is never
 //! picked, inspected or given a health bar (plan `2026-11-09-effect-visualization` D-5). The same
-//! gestures under `Sandbox` must change nothing.
+//! gestures under `Sandbox` must change nothing, except that a unit housed in a structure is hidden
+//! under every profile (plan `2026-11-24-hidden-harvesters` D-10, Amendment 2, B-357).
 //!
 //! # How it fits
 //! The policy of a single cell, node or event lives in `battle_pipeline::fog`, tested there.
@@ -1727,7 +1728,23 @@ fn housed(harness: &Harness, id: EntityId) -> bool {
 /// reach it once it is out.
 #[test]
 fn a_worker_inside_its_extractor_is_not_drawn_picked_selected_or_ordered() {
-    let mut harness = skirmish();
+    a_worker_inside_its_extractor_is_hidden(skirmish());
+}
+
+/// B-357: the same claims under the developer profile, which has no fog. A housed unit is hidden
+/// for every viewer, with or without fog (plan `2026-11-24-hidden-harvesters` D-10, Amendment 2).
+#[test]
+fn a_worker_inside_its_extractor_is_hidden_under_the_sandbox_profile_too() {
+    let harness = sandbox_skirmish();
+    assert!(
+        harness.app.world().get_resource::<BattleFog>().is_none(),
+        "the sandbox runs without fog"
+    );
+    a_worker_inside_its_extractor_is_hidden(harness);
+}
+
+/// The P-10 claims, on a booted `harness` of either profile.
+fn a_worker_inside_its_extractor_is_hidden(mut harness: Harness) {
     let node = local_extractor(&mut harness);
     let [gas, other, ..] = local_workers(&harness)[..] else {
         panic!("the skirmish gives the player workers");

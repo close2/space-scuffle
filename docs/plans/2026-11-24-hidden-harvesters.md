@@ -811,6 +811,31 @@ Read on that tree:
 
 ---
 
+## Amendment 2 (orchestrator, 2026-12-11): a housed unit is hidden under every profile (B-357)
+
+**Finding.** D-10 says a housed unit is hidden "with or without fog, for every viewer", and `presence_of` says so for
+every reader that asks it (picking, the minimap, the zone rings, the stance looks). But the one system that applies
+presence to the bubbles themselves, `battle_hud::fog::apply_battle_fog` (their `Visibility`, the `selected` flag the
+ring and health bar draw from, and `BattleSelection::leave`), ran only under the `Player` profile, as part of the HUD.
+Under `Sandbox` (the developer inspector) a worker inside its extractor was drawn with its ring and bars and stayed
+selected, though it could not be picked. Found by the faction construction diagnosis round; registered as B-357 in `DESIGN.md` §4.
+
+**Decisions.**
+
+1. **One owner, every profile.** `apply_battle_fog` reads the fog as an `Option` and judges each bubble with
+   `presence_of`, the same rule every other reader asks. With no fog (`Sandbox`) that rule
+   hides only a housed bubble, so nothing else changes there; with fog (`Player`) it is `BattleFog::presence` as
+   before, so fogged behaviour is unchanged. The system leaves the HUD's `Player`-only chain and is registered under
+   every profile, after scene sync and the fog refresh and before the HUD reads the selection.
+2. **Out of scope: the map editor's playtest.** It has its own scene chain, its own left-click picking (owner 0's
+   bubbles by ray, asking no presence rule) and no fog, and its tests run on a GPU harness. Taking the same system
+   and `presence_of` there is a separate change with its own test; proposed as a follow-up bug, not built here.
+3. **Tests.** `battle_fog_tests` runs P-10 (not drawn, ringed, picked or box-selected; leaves the selection; its
+   control group keeps it; a recall and an order skip it; drawn again once out) under `Skirmish` and under `Sandbox`.
+   No simulation change; goldens untouched.
+
+---
+
 ## As built
 
 Built on the branch `hidden-harvesters-plan`, 2026-11-24, from `main` `e313268f`, then merged with `main` `7dc356fc`
