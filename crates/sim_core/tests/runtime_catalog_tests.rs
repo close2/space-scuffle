@@ -865,12 +865,17 @@ fn invalid_numbers_fail_before_fixed_point_conversion_with_file_context() -> Tes
         ("energy_cost_per_second", "NaN"),
         ("sight_radius_override", "Some(inf)"),
     ] {
-        // These optional mode fields are absent from the current source. Insert
-        // them into a real authored mode while preserving the complete bundle.
-        let changed = replace_first_field(
-            &units,
-            "mode_name",
-            &format!("\"fixture-mode\", {field}: {value}"),
+        // Insert the field into the first authored mode that does not author it, preserving
+        // the complete bundle.
+        let at = first_mode_without(&units, field).ok_or("a mode without the field")?;
+        let changed = format!(
+            "{}{}",
+            &units[..at],
+            replace_first_field(
+                &units[at..],
+                "mode_name",
+                &format!("\"fixture-mode\", {field}: {value}"),
+            )
         );
         std::fs::write(bundle.directory.join(FILES[0]), changed)?;
         assert!(matches!(bundle.load(), Err(CatalogLoadError::Invalid {
@@ -2135,6 +2140,27 @@ fn replace_field_after(source: &str, anchor: &str, field: &str, replacement: &st
     )
 }
 
+/// The byte offset of the first mode definition's `mode_name` field in `source` (one that opens
+/// a list element, not a `SwitchMode(mode_name: …)` effect) whose mode block (the text up to the
+/// next `mode_name`) does not author `field`, `None` when every mode authors it.
+fn first_mode_without(source: &str, field: &str) -> Option<usize> {
+    let opens_element = |at: usize| {
+        source[..at]
+            .trim_end()
+            .strip_suffix('(')
+            .is_some_and(|before| before.trim_end().ends_with(['[', ',']))
+    };
+    let starts: Vec<usize> = source
+        .match_indices("mode_name:")
+        .map(|(at, _)| at)
+        .filter(|&at| opens_element(at))
+        .collect();
+    starts.iter().enumerate().find_map(|(i, &at)| {
+        let end = starts.get(i + 1).copied().unwrap_or(source.len());
+        (!source[at..end].contains(&format!("{field}:"))).then_some(at)
+    })
+}
+
 /// A world on `catalogs` with nothing in it but what the caller spawns.
 fn bare_world(catalogs: &RuntimeCatalogs) -> Result<SimWorld, Box<dyn std::error::Error>> {
     let map = GameMap::new(32, 32, MapCell::default_ground(CliffLevel(0)))?;
@@ -2351,12 +2377,20 @@ fn a_mode_without_its_replacement_weapon_in_its_file_is_unarmed() -> TestResult 
             (!arch.stance_armed(None)).then(|| (arch.clone(), mode))
         })
         .ok_or("an archetype armed only in a mode")?;
+    // Other archetypes author a mode of the same name (the burrowed stances), so the edit is
+    // anchored at this archetype's row first.
+    let row = format!("slug: \"{}\"", arch.slug);
     let anchor = format!("mode_name: \"{}\"", arch.modes[mode].mode_name);
     let path = bundle.directory.join(FILES[0]);
     let text = std::fs::read_to_string(&path)?;
+    let at = text.find(&row).ok_or("the archetype's row")?;
     std::fs::write(
         &path,
-        replace_field_after(&text, &anchor, "ground_weapon_override", "None"),
+        format!(
+            "{}{}",
+            &text[..at],
+            replace_field_after(&text[at..], &anchor, "ground_weapon_override", "None")
+        ),
     )?;
     let edited = bundle.load()?;
     for (catalogs, armed) in [(&shipped, true), (&edited, false)] {
@@ -6019,7 +6053,12 @@ fn landed_walk(catalogs: RuntimeCatalogs) -> Result<SimScalar, Box<dyn std::erro
         .catalog
         .archetypes()
         .find_map(|archetype| {
-            let mode = archetype.modes.iter().find(|mode| mode.landing.is_some())?;
+            // A flyer's landing leads into a locomotion; a burrow's placement is not a landing, even
+            // where the burrowed stance moves (the Roach and Infestor analogues).
+            let mode = archetype
+                .modes
+                .iter()
+                .find(|mode| mode.landing.is_some() && mode.locomotion.is_some() && !mode.burrowed)?;
             let index = archetype.abilities.iter().position(|ability| {
                 matches!(&ability.effect, sim_types::AbilityEffectSpec::SwitchMode { mode_name } if *mode_name == mode.mode_name)
             })?;
@@ -6077,10 +6116,16 @@ fn landed_walk(catalogs: RuntimeCatalogs) -> Result<SimScalar, Box<dyn std::erro
 fn an_edited_landed_speed_changes_the_walk() -> TestResult {
     let bundle = Bundle::new("landed-speed")?;
     let units = std::fs::read_to_string(bundle.directory.join(FILES[0]))?;
-    // The landed body is the only locomotion authored inside a mode.
+    // The landed body is the locomotion authored inside the mode with a landing that is not a
+    // burrow (the burrowed Roach and Infestor analogues author both, plan `2026-12-08-zerg-burrow`).
     let mode_body = units
-        .find("landing: Some(")
-        .and_then(|landing| units[..landing].rfind("locomotion: Some(("))
+        .match_indices("landing: Some(")
+        .map(|(landing, _)| landing)
+        .find_map(|landing| {
+            let mode = units[..landing].rfind("mode_name:")?;
+            let body = units[..landing].rfind("locomotion: Some((")?;
+            (body > mode && !units[mode..landing].contains("burrowed: true")).then_some(body)
+        })
         .ok_or("the landed body")?;
     let edited = format!(
         "{}{}",
@@ -6429,4 +6474,70 @@ fn hold_unload_steps(catalogs: RuntimeCatalogs) -> Result<Vec<u32>, Box<dyn std:
         }
     }
     Ok(steps)
+}
+
+/// P-19 of plan `2026-12-08-zerg-burrow`: which burrows the Burrow research gates is catalog
+/// data. Dropping one row's unlock from `upgrades.ron` frees that row's burrow, with nothing
+/// researched, and leaves the others locked, without recompiling.
+#[test]
+fn an_edited_burrow_research_frees_a_burrow_without_recompiling() -> TestResult {
+    let bundle = Bundle::new("burrow-unlock")?;
+    let shipped = bundle.load()?;
+    // The first unlock of a switch into a burrowed mode (the Burrow research's first row).
+    let (slug, name) = shipped
+        .upgrades
+        .upgrades()
+        .flat_map(|upgrade| &upgrade.effects)
+        .find_map(|effect| {
+            let sim_types::UpgradeEffect::UnlockAbility {
+                target_slug,
+                ability_slug,
+            } = effect
+            else {
+                return None;
+            };
+            let arch = shipped.units.get_by_slug(target_slug)?;
+            let ability = arch.abilities.iter().find(|a| a.name == *ability_slug)?;
+            let sim_types::AbilityEffectSpec::SwitchMode { mode_name } = &ability.effect else {
+                return None;
+            };
+            arch.get_mode(mode_name)?
+                .burrowed
+                .then(|| (target_slug.clone(), ability_slug.clone()))
+        })
+        .ok_or("an unlocked burrow")?;
+    let path = bundle.directory.join(FILES[2]);
+    let text = std::fs::read_to_string(&path)?;
+    let unlock = text
+        .match_indices("UnlockAbility(")
+        .map(|(at, _)| at)
+        .find(|&at| {
+            let body = &text[at..text[at..].find(')').map_or(text.len(), |end| at + end)];
+            body.contains(&format!("\"{slug}\"")) && body.contains(&format!("\"{name}\""))
+        })
+        .ok_or("the unlock in upgrades.ron")?;
+    let end = unlock + text[unlock..].find("),").ok_or("the unlock's end")? + 2;
+    std::fs::write(&path, format!("{}{}", &text[..unlock], &text[end..]))?;
+    let edited = bundle.load()?;
+    for (catalogs, locked) in [(&shipped, true), (&edited, false)] {
+        assert_eq!(catalogs.upgrades.unlocks_ability(&slug, &name), locked);
+        let map = GameMap::new(32, 32, MapCell::default_ground(CliffLevel(0)))?;
+        let world =
+            SimWorld::with_catalogs(map, 3, catalogs.units.clone(), catalogs.upgrades.clone())?;
+        let arch = world.catalog.get_by_slug(&slug).ok_or("the row")?;
+        assert_eq!(
+            world.is_ability_unlocked(arch, PlayerId(0), &name),
+            !locked,
+            "{slug}: {name} with nothing researched"
+        );
+    }
+    // The research still gates the other rows.
+    assert!(edited
+        .upgrades
+        .upgrades()
+        .flat_map(|upgrade| &upgrade.effects)
+        .any(|effect| matches!(effect, sim_types::UpgradeEffect::UnlockAbility { target_slug, ability_slug }
+            if *target_slug != slug && *ability_slug == name)));
+    bundle.finish()?;
+    Ok(())
 }

@@ -30,11 +30,46 @@ use sim_types::{
 /// Ticks a switch may take at most, its random extra included, before a test gives up.
 const PATIENCE: u32 = 400;
 
-/// A 48 × 48 flat world on the shipped catalog.
+/// A 48 × 48 flat world on the shipped catalog in which player 0 has researched every upgrade
+/// that unlocks a mode switch.
 fn flat_world(seed: u64) -> SimWorld {
     let map = GameMap::new(48, 48, MapCell::default_ground(CliffLevel(0)))
         .expect("invariant: a flat 48x48 map is valid");
-    sim_fixtures::world(map, seed)
+    let mut world = sim_fixtures::world(map, seed);
+    research_switch_unlocks(&mut world);
+    world
+}
+
+/// Researches for player 0 every upgrade that unlocks a mode switch (the Burrow research, plan
+/// `2026-12-08-zerg-burrow` D-6), so every shipped switch is admitted.
+fn research_switch_unlocks(world: &mut SimWorld) {
+    let unlocks: Vec<String> = world
+        .upgrade_catalog
+        .upgrades()
+        .filter(|upgrade| {
+            upgrade.effects.iter().any(|effect| {
+                let sim_types::UpgradeEffect::UnlockAbility {
+                    target_slug,
+                    ability_slug,
+                } = effect
+                else {
+                    return false;
+                };
+                world.catalog.get_by_slug(target_slug).is_some_and(|arch| {
+                    arch.abilities.iter().any(|ability| {
+                        ability.name == *ability_slug
+                            && matches!(ability.effect, AbilityEffectSpec::SwitchMode { .. })
+                    })
+                })
+            })
+        })
+        .map(|upgrade| upgrade.slug.clone())
+        .collect();
+    for slug in unlocks {
+        world
+            .research_upgrade(PlayerId(0), &slug)
+            .expect("invariant: a shipped research completes");
+    }
 }
 
 /// Steps `world` one tick without commands.
@@ -179,9 +214,11 @@ fn a_unit_answers_for_the_stance_it_settles_in_through_both_channels() {
 
 #[test]
 fn the_shipped_modes_differ_from_their_default_stance_in_hold_position_only_where_authored() {
-    // The shipped anchoring modes all keep Stop (5.0.14 `SiegeTankSieged` and
-    // `LurkerMPBurrowed` carry `stop`), and at least one gives up Hold Position (the sieged
-    // tank has no `move`): the rule is not the mobility rule.
+    // The shipped anchoring modes that are not burrowed all keep Stop (5.0.14
+    // `SiegeTankSieged` carries `stop`), and at least one gives up Hold Position (the sieged
+    // tank has no `move`): the rule is not the mobility rule. Burrowed ones keep Stop only where
+    // their burrowed type carries it (`LurkerMPBurrowed` and `QueenBurrowed` do, `DroneBurrowed`
+    // does not; plan `2026-12-08-zerg-burrow` §2.4).
     let world = flat_world(0x5a_0004);
     let anchoring: Vec<_> = world
         .catalog
@@ -191,7 +228,16 @@ fn the_shipped_modes_differ_from_their_default_stance_in_hold_position_only_wher
         .filter(|mode| mode.is_immobile)
         .collect();
     assert!(!anchoring.is_empty(), "a shipped mode anchors");
-    assert!(anchoring.iter().all(|mode| mode.orders.stop));
+    assert!(anchoring
+        .iter()
+        .filter(|mode| !mode.burrowed)
+        .all(|mode| mode.orders.stop));
+    assert!(anchoring
+        .iter()
+        .any(|mode| mode.burrowed && mode.orders.stop));
+    assert!(anchoring
+        .iter()
+        .any(|mode| mode.burrowed && !mode.orders.stop));
     assert!(anchoring.iter().any(|mode| !mode.orders.hold_position));
     assert!(anchoring.iter().any(|mode| mode.orders.hold_position));
 }
@@ -232,6 +278,7 @@ fn unit_in(
         catalogs.units.clone(),
         catalogs.upgrades.clone(),
     )?;
+    research_switch_unlocks(&mut world);
     let unit = if matches!(arch.shape, ShapeKind::BuildingDome { .. }) {
         world.spawn_structure(arch.unit_type_id, ME, 20, 20)?
     } else {
@@ -370,8 +417,11 @@ fn the_simulation_gives_stop_and_hold_only_to_a_stance_that_takes_them(
                     let (mut untouched, _) = unit_in(&catalogs, arch, &switches, stance)?;
                     let (mut forced, _) = unit_in(&catalogs, arch, &switches, stance)?;
                     let orders = settled_orders(&commanded, unit);
+                    // Rule M (plan `2026-12-08-zerg-burrow` D-5): a stance that moves but at
+                    // speed 0 (the burrowed Roach analogue before Tunneling Claws) takes no Stop.
+                    let speed_zero = commanded.stance_cannot_move(&commanded.entities[&unit], arch);
                     let takes = match order {
-                        UnitOrder::Stop => orders.stop,
+                        UnitOrder::Stop => orders.stop && !speed_zero,
                         _ => orders.hold_position,
                     };
                     forced
@@ -545,8 +595,8 @@ fn the_default_stance_takes_stop_when_mobile_or_armed_and_hold_when_mobile() {
 }
 
 /// P-6: `stance_armed` is true exactly when a unit spawned and switched into that stance has a
-/// weapon against ground or air, as the simulation picks it (`weapon_against` with the unit's
-/// active replacement weapon).
+/// weapon against ground or air, as the simulation picks it (`weapon_in_stance` with the unit's
+/// stance weapons: its active replacement weapon, or none where the mode removes a weapon).
 #[test]
 fn armed_in_a_stance_means_the_live_unit_has_a_weapon() -> Result<(), Box<dyn std::error::Error>> {
     let catalogs = sim_fixtures::shipped_catalogs();
@@ -572,7 +622,7 @@ fn armed_in_a_stance_means_the_live_unit_has_a_weapon() -> Result<(), Box<dyn st
             let fires = [MoverType::Ground, MoverType::Air]
                 .into_iter()
                 .any(|mover| {
-                    arch.weapon_against(mover, entity.active_siege_weapon())
+                    arch.weapon_in_stance(mover, entity.stance_weapons(arch))
                         .is_some()
                 });
             assert_eq!(arch.stance_armed(mode), fires, "{} {stance:?}", arch.slug);

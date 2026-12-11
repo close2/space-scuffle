@@ -439,7 +439,7 @@ impl SimWorld {
             && matches!(victim.order_queue.front(), None | Some(UnitOrder::Idle))
             && !victim.is_holding_position
             && !victim.is_immobile
-            && victim.locomotion(victim_arch).max_speed > SimScalar::ZERO;
+            && self.stance_speed_positive(victim, victim_arch);
 
         if helpless {
             self.flee_from_attacker(victim_id, attacker_pos);
@@ -488,7 +488,7 @@ impl SimWorld {
             && matches!(victim.order_queue.front(), None | Some(UnitOrder::Idle))
             && !victim.is_holding_position
             && !victim.is_immobile
-            && victim.locomotion(victim_arch).max_speed > SimScalar::ZERO;
+            && self.stance_speed_positive(victim, victim_arch);
         let owner = victim.owner;
         let position = victim.position;
         let visible = visible.map(|(id, _)| id);
@@ -1299,7 +1299,7 @@ impl SimWorld {
             .into_iter()
             .flatten()
         };
-        let immobile = entity.stands_fast() || entity.locomotion(arch).max_speed <= SimScalar::ZERO;
+        let immobile = entity.stands_fast() || !self.stance_speed_positive(entity, arch);
         if immobile || !weapons().any(|weapon| weapon.fires_at_other_targets) {
             return release;
         }

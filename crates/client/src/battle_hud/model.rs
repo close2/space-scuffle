@@ -19,6 +19,7 @@
 use std::fmt::Write;
 
 use bevy::prelude::*;
+use sim_core::SimWorld;
 use sim_types::snapshot::{BubbleRenderInstance, PlayerStatusView};
 use sim_types::{
     AnimState, CarrierView, EntityId, HangarView, LarvaSpawnerView, PlayerId, PlayerView,
@@ -58,6 +59,24 @@ pub struct SelectedFact {
     pub foundation: bool,
     /// A foundation's share done, from 0.0 to 1.0, and otherwise 0.0.
     pub build_progress: f32,
+    /// Whether rule M of plan `2026-12-08-zerg-burrow` D-5 anchors it: the stance it is in or
+    /// is switching to may move, yet its owner's research leaves it a speed of zero (5.0.14's
+    /// burrowed Roach before Tunneling Claws). Such a unit takes no Stop and no Scan Move, so the
+    /// card does not offer them for it. Read from the world by [`stance_anchored`].
+    pub stance_cannot_move: bool,
+}
+
+/// Whether `world`'s entity `id` is anchored by rule M (see
+/// [`SelectedFact::stance_cannot_move`]): the simulation's own `SimWorld::stance_cannot_move`,
+/// so the card and admission share one rule. False for an unknown entity or archetype.
+#[must_use]
+pub fn stance_anchored(world: &SimWorld, id: EntityId) -> bool {
+    world.entities.get(&id).is_some_and(|entity| {
+        world
+            .catalog
+            .get(entity.unit_type_id)
+            .is_ok_and(|archetype| world.stance_cannot_move(entity, archetype))
+    })
 }
 
 /// The one unit a selection is looking at, for its name and bars.
@@ -249,11 +268,12 @@ impl HudModel {
     /// must meet the selection the player just made.
     pub fn sync_selection(
         &mut self,
+        world: Option<&SimWorld>,
         selection: &BattleSelection,
         bubbles: &[BubbleRenderInstance],
     ) {
         if !self.selection_is_current(selection) {
-            self.rebuild_selection(selection, bubbles);
+            self.rebuild_selection(world, selection, bubbles);
             self.refills += 1;
         }
     }
@@ -278,8 +298,14 @@ impl HudModel {
         }
     }
 
-    /// Rebuilds the summary of `selection` from `bubbles`, which are sorted by entity ID.
-    fn rebuild_selection(&mut self, selection: &BattleSelection, bubbles: &[BubbleRenderInstance]) {
+    /// Rebuilds the summary of `selection` from `bubbles`, which are sorted by entity ID, and
+    /// each fact's rule M anchoring from `world` (none without a world).
+    fn rebuild_selection(
+        &mut self,
+        world: Option<&SimWorld>,
+        selection: &BattleSelection,
+        bubbles: &[BubbleRenderInstance],
+    ) {
         if !self.selection_is_current(selection) {
             self.selection_changes += 1;
         }
@@ -298,6 +324,7 @@ impl HudModel {
                     .build_or_queue_progress
                     .filter(|_| foundation)
                     .unwrap_or_default(),
+                stance_cannot_move: world.is_some_and(|world| stance_anchored(world, *id)),
             })
         }));
         self.selected_types.clear();
@@ -682,7 +709,7 @@ pub fn refresh_hud_model(
         model.rewrite_lines();
     }
     if tick_changed || !model.selection_is_current(&selection) {
-        model.rebuild_selection(&selection, bubbles);
+        model.rebuild_selection(Some(world), &selection, bubbles);
         model.refills += 1;
     }
 }

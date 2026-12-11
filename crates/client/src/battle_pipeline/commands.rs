@@ -924,6 +924,27 @@ fn may_board(
             })
 }
 
+/// Whether `entity`, of `archetype`, walks in the stance it is in or is switching to (its
+/// settled stance, `Entity::settled_mode`).
+///
+/// A unit leaving an anchoring mode counts as mobile: the simulation keeps a move given during
+/// the channel and walks when it ends (plan `2026-11-09-client-mode-commands` D-7). A settled
+/// stance that rule M anchors (plan `2026-12-08-zerg-burrow` D-5,
+/// [`SimWorld::stance_cannot_move`]: it may move, yet its owner's research leaves it a speed of
+/// zero) does not walk, and one with a locomotion of its own that rule M leaves free does: its
+/// researched speed is positive, whatever its authored speed (the burrowed Roach analogue under
+/// Tunneling Claws). Any other stance walks when the archetype's default locomotion has a
+/// positive speed.
+fn mobile_when_settled(world: &SimWorld, entity: &Entity, archetype: &UnitArchetype) -> bool {
+    if entity.immobile_after_channel(archetype) || world.stance_cannot_move(entity, archetype) {
+        return false;
+    }
+    entity
+        .settled_mode(archetype)
+        .is_some_and(|mode| mode.locomotion.is_some())
+        || archetype.default_locomotion.max_speed > SimScalar::ZERO
+}
+
 /// Whether `entity` has what `order` asks for. `subject` comes from [`order_subject`].
 fn capable(
     world: &SimWorld,
@@ -932,10 +953,7 @@ fn capable(
     order: &UnitOrder,
     subject: Option<&UnitArchetype>,
 ) -> bool {
-    // A unit leaving an anchoring mode counts as mobile: the simulation keeps a move given
-    // during the channel and walks when it ends (plan `2026-11-09-client-mode-commands` D-7).
-    let mobile = !entity.immobile_after_channel(archetype)
-        && entity.locomotion(archetype).max_speed > SimScalar::ZERO;
+    let mobile = mobile_when_settled(world, entity, archetype);
     // The A command of the stance the unit is in or is switching to, as Stop, Hold and the mode
     // entries ask (plans `2026-11-23-stance-checked-orders` D-4 and `2026-11-24-attack-orders`
     // D-4).
@@ -945,8 +963,13 @@ fn capable(
         // `2026-11-23-anchored-commands` D-3): a unit has Stop when its StarCraft II unit type
         // carries `stop`, and Hold Position when it carries `move`, whose `HoldPos` command it is
         // (`core` AbilData:552-554, :1362, :1371). The sieged tank has Stop only (`liberty`
-        // UnitData:5172-5174); the card reads the same rule.
-        UnitOrder::Stop => entity.settled_stance_orders(archetype).stop,
+        // UnitData:5172-5174); the card reads the same rule. A stance rule M anchors takes no
+        // Stop (5.0.14 gates the burrowed Roach's on Tunneling Claws; plan
+        // `2026-12-08-zerg-burrow` D-5, the simulation's `takes_order`).
+        UnitOrder::Stop => {
+            entity.settled_stance_orders(archetype).stop
+                && !world.stance_cannot_move(entity, archetype)
+        }
         UnitOrder::HoldPosition => entity.settled_stance_orders(archetype).hold_position,
         // Walking orders address movable actors only.
         UnitOrder::Move { .. } | UnitOrder::Idle => mobile,

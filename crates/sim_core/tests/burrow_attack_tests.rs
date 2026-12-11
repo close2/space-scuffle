@@ -140,6 +140,8 @@ fn register_burrower(world: &mut SimWorld, cast: u16, leave: u16) -> UnitTypeId 
             scan_range_override: None,
             energy_cost_per_second: SimScalar::ZERO,
             orders: sim_types::StanceOrders::ALL,
+            abilities: sim_types::StanceAbilities::All,
+            hp_regen_per_tick: None,
         }];
         arch.abilities = vec![AbilitySpec {
             name: "Burrow".to_string(),
@@ -410,6 +412,8 @@ fn register_burrow_body(
             scan_range_override: None,
             energy_cost_per_second: SimScalar::ZERO,
             orders: sim_types::StanceOrders::ALL,
+            abilities: sim_types::StanceAbilities::All,
+            hp_regen_per_tick: None,
         }];
         arch.abilities = vec![AbilitySpec {
             name: "Burrow".to_string(),

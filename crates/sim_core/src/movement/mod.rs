@@ -26,6 +26,7 @@ mod strafe;
 pub(crate) mod tuning;
 pub use math::MovementMathError;
 
+use crate::world::stance_motion::StanceResearch;
 use crate::{Entity, SimWorld, SimulationDiagnostic, SteeringObstacle, UnitCatalog};
 use sim_map::GameMap;
 use sim_types::{
@@ -380,9 +381,12 @@ pub(crate) struct MotionPolicy {
 }
 
 impl MotionPolicy {
+    /// The policy of `entity` on `map`, its archetype read from `catalog` and its stance's
+    /// researched class from `research` (plan `2026-12-08-zerg-burrow` D-4).
     pub fn resolve(
         catalog: &UnitCatalog,
         map: &GameMap,
+        research: StanceResearch<'_>,
         entity: &Entity,
     ) -> Result<Self, MovementInvariant> {
         let arch = catalog
@@ -413,7 +417,7 @@ impl MotionPolicy {
                 reason: "an air body's terrain radius must equal its collision radius",
             });
         }
-        let class = collision_class_of(entity, arch, layer);
+        let class = collision_class_of((catalog, research), entity, arch, layer);
         if class.index() >= catalog.collision_class_count() {
             return Err(MovementInvariant::InvalidState {
                 entity: entity.id,
@@ -479,7 +483,10 @@ impl MotionPolicy {
 }
 
 /// The collision class of `entity` (archetype `arch`, movement layer `layer`), resolved in the
-/// order of plan `2026-11-25-collision-classes` D-2:
+/// order of plan `2026-11-25-collision-classes` D-2, after the class its owner's research gives
+/// its stance (plan `2026-12-08-zerg-burrow` D-4, read from `research` with the class names of
+/// `catalog`):
+/// 0. the researched class of its stance, when a completed `ModifyModeMotion` sets one;
 /// 1. its active mode's authored class, when that mode authors one (the mode it is in, as
 ///    [`Entity::is_burrowed`] reads it: a unit still channelling a switch keeps its old stance's
 ///    class);
@@ -490,6 +497,21 @@ impl MotionPolicy {
 /// With no class authored anywhere this is the class the movement code always had: ground 0,
 /// air 1, burrowed 2.
 pub(crate) fn collision_class_of(
+    (catalog, research): (&UnitCatalog, StanceResearch<'_>),
+    entity: &Entity,
+    arch: &crate::UnitArchetype,
+    layer: MovementLayer,
+) -> CollisionClass {
+    research
+        .class_override(catalog, entity, arch)
+        .unwrap_or_else(|| authored_collision_class(entity, arch, layer))
+}
+
+/// The collision class of `entity` (archetype `arch`, movement layer `layer`) by its stance's
+/// data alone, steps 1 to 4 of [`collision_class_of`]: what a mode transition changes, so the
+/// transition knows whether to reset the unit's movement memory (plan `2026-12-08-zerg-burrow`
+/// D-5).
+pub(crate) fn authored_collision_class(
     entity: &Entity,
     arch: &crate::UnitArchetype,
     layer: MovementLayer,
@@ -739,13 +761,14 @@ impl SimWorld {
         self.movement.recipients.sort_unstable();
         self.movement.recipients.dedup();
         let (catalog, entities) = (&self.catalog, &self.entities);
+        let research = StanceResearch::new(&self.player_upgrades, &self.upgrade_catalog);
         // Validation resolved every recipient's archetype; a lookup that fails here would have
         // refused the command before any mutation.
         self.movement.recipients.retain(|id| {
             *id != target
-                && entities
-                    .get(id)
-                    .is_some_and(|entity| takes_follow(catalog, entity, kind).unwrap_or(false))
+                && entities.get(id).is_some_and(|entity| {
+                    takes_follow((catalog, research), entity, kind).unwrap_or(false)
+                })
         });
         let receipt = MovementReceipt {
             recipient_count: self.movement.recipients.len(),
@@ -791,7 +814,11 @@ impl SimWorld {
             if entity.is_loaded_in_transport() {
                 return Err(MovementAdmissionError::LoadedRecipient(*id));
             }
-            takes_follow(&self.catalog, entity, FollowKind::Move)?;
+            takes_follow(
+                (&self.catalog, self.stance_research()),
+                entity,
+                FollowKind::Move,
+            )?;
         }
         let followed = self
             .entities
@@ -835,16 +862,21 @@ impl SimWorld {
         self.movement.recipients.extend_from_slice(recipients);
         self.movement.recipients.sort_unstable();
         self.movement.recipients.dedup();
-        if matches!(order, UnitOrder::AttackMove { .. }) {
-            let (catalog, entities) = (&self.catalog, &self.entities);
-            // Validation resolved every recipient's archetype; a lookup that fails here
-            // would have refused the command before any mutation.
-            self.movement.recipients.retain(|id| {
-                entities
-                    .get(id)
-                    .is_some_and(|entity| takes_attack_move(catalog, entity).unwrap_or(false))
-            });
-        }
+        let (catalog, entities) = (&self.catalog, &self.entities);
+        let research = StanceResearch::new(&self.player_upgrades, &self.upgrade_catalog);
+        let attack_move = matches!(order, UnitOrder::AttackMove { .. });
+        // Validation resolved every recipient's archetype; a lookup that fails here would have
+        // refused the command before any mutation. An attack-move reaches the units of D-9, a
+        // move every unit but one anchored by rule M (plan `2026-12-08-zerg-burrow` D-5).
+        self.movement.recipients.retain(|id| {
+            entities.get(id).is_some_and(|entity| {
+                if attack_move {
+                    takes_attack_move((catalog, research), entity).unwrap_or(false)
+                } else {
+                    takes_move((catalog, research), entity).unwrap_or(false)
+                }
+            })
+        });
         let receipt = MovementReceipt {
             recipient_count: self.movement.recipients.len(),
         };
@@ -902,12 +934,13 @@ impl SimWorld {
                 return Err(MovementAdmissionError::LoadedRecipient(*id));
             }
             if matches!(order, UnitOrder::AttackMove { .. })
-                && !takes_attack_move(&self.catalog, entity)?
+                && !takes_attack_move((&self.catalog, self.stance_research()), entity)?
             {
                 // Filtered out of the selection (D-9), so its domain is not asked.
                 continue;
             }
-            let policy = MotionPolicy::resolve(&self.catalog, &self.map, entity)?;
+            let policy =
+                MotionPolicy::resolve(&self.catalog, &self.map, self.stance_research(), entity)?;
             if !policy.contains(&self.map, target) {
                 return Err(MovementAdmissionError::OutsideDomain(*id));
             }
@@ -965,7 +998,8 @@ impl SimWorld {
         if self.map.structures().contains_key(&id) {
             return Err(DisplacementAdmissionError::RegisteredFoundation(id));
         }
-        let policy = MotionPolicy::resolve(&self.catalog, &self.map, actor)?;
+        let policy =
+            MotionPolicy::resolve(&self.catalog, &self.map, self.stance_research(), actor)?;
         if !policy.contains(&self.map, point) {
             return Err(DisplacementAdmissionError::OutsideDomain(id));
         }
@@ -992,6 +1026,7 @@ impl SimWorld {
         let entity = self.entities.get(&id)?;
         let arch = self.catalog.get(entity.unit_type_id).ok()?;
         Some(collision_class_of(
+            (&self.catalog, self.stance_research()),
             entity,
             arch,
             MovementLayer::from_mover(entity.locomotion(arch).mover_type),
@@ -1012,14 +1047,16 @@ impl SimWorld {
             .entities
             .get(&id)
             .ok_or(DisplacementAdmissionError::MissingEntity(id))?;
-        let policy = MotionPolicy::resolve(&self.catalog, &self.map, actor)?;
+        let policy =
+            MotionPolicy::resolve(&self.catalog, &self.map, self.stance_research(), actor)?;
         for other in self.entities.values().filter(|e| {
             e.id != id
                 && e.is_alive()
                 && !e.is_hidden()
                 && !self.map.structures().contains_key(&e.id)
         }) {
-            let other_policy = MotionPolicy::resolve(&self.catalog, &self.map, other)?;
+            let other_policy =
+                MotionPolicy::resolve(&self.catalog, &self.map, self.stance_research(), other)?;
             if policy.class.touches(other_policy.class)
                 && circles_overlap(point, policy.radius, other.position, other_policy.radius)
             {
@@ -1033,25 +1070,49 @@ impl SimWorld {
 /// Whether an `AttackMove` reaches `entity` under `ToSelection` (5.0.14 `core`
 /// AbilData:127-129; plan `2026-11-24-attack-orders` D-9, B-176's `AttackMove` half): the unit
 /// is mobile in the stance it is in or is switching to
-/// ([`Entity::immobile_after_channel`] is false), and that stance has an A command
+/// ([`Entity::immobile_after_channel`] is false, and rule M of plan `2026-12-08-zerg-burrow`
+/// D-5 does not anchor it, [`takes_move`]), and that stance has an A command
 /// ([`Entity::settled_attack_command`] is not [`AttackCommand::None`]). Movement admission
 /// filters the others out of the selection instead of refusing the command.
 ///
 /// # Errors
 /// [`MovementInvariant::MissingArchetype`] when `entity`'s archetype is not in `catalog`.
-fn takes_attack_move(catalog: &UnitCatalog, entity: &Entity) -> Result<bool, MovementInvariant> {
+fn takes_attack_move(
+    (catalog, research): (&UnitCatalog, StanceResearch<'_>),
+    entity: &Entity,
+) -> Result<bool, MovementInvariant> {
     let archetype = catalog
         .get(entity.unit_type_id)
         .map_err(|_| MovementInvariant::MissingArchetype(entity.id))?;
     Ok(!entity.immobile_after_channel(archetype)
+        && !SimWorld::settled_stance_cannot_move(research, catalog, entity, archetype)
         && entity.settled_attack_command(archetype) != AttackCommand::None)
+}
+
+/// Whether a `Move` reaches `entity`: every unit but one whose settled stance rule M anchors
+/// (plan `2026-12-08-zerg-burrow` D-5: a stance that may move at a researched speed of zero,
+/// 5.0.14's burrowed Roach before Tunneling Claws, whose `move` does nothing). Movement admission
+/// filters such a unit out of the selection instead of refusing the command.
+///
+/// # Errors
+/// [`MovementInvariant::MissingArchetype`] when `entity`'s archetype is not in `catalog`.
+fn takes_move(
+    (catalog, research): (&UnitCatalog, StanceResearch<'_>),
+    entity: &Entity,
+) -> Result<bool, MovementInvariant> {
+    let archetype = catalog
+        .get(entity.unit_type_id)
+        .map_err(|_| MovementInvariant::MissingArchetype(entity.id))?;
+    Ok(!SimWorld::settled_stance_cannot_move(
+        research, catalog, entity, archetype,
+    ))
 }
 
 /// Whether `entity` takes a follow of `kind` (plan `2026-11-26-follow-order` D-2): it is mobile in
 /// its settled stance, and for [`FollowKind::AcquireMove`] that stance has an A command, as an
 /// `AttackMove` requires ([`takes_attack_move`]).
 fn takes_follow(
-    catalog: &UnitCatalog,
+    (catalog, research): (&UnitCatalog, StanceResearch<'_>),
     entity: &Entity,
     kind: FollowKind,
 ) -> Result<bool, MovementInvariant> {
@@ -1059,8 +1120,10 @@ fn takes_follow(
         .get(entity.unit_type_id)
         .map_err(|_| MovementInvariant::MissingArchetype(entity.id))?;
     Ok(match kind {
-        FollowKind::Move => !entity.immobile_after_channel(archetype),
-        FollowKind::AcquireMove => takes_attack_move(catalog, entity)?,
+        FollowKind::Move => {
+            !entity.immobile_after_channel(archetype) && takes_move((catalog, research), entity)?
+        }
+        FollowKind::AcquireMove => takes_attack_move((catalog, research), entity)?,
     })
 }
 
@@ -1175,7 +1238,12 @@ mod tests {
         let id = world.spawn_unit(kind, PlayerId(0), SimVec2::from_i32(10, 10))?;
         let radius = world.catalog.get(kind)?.collision_radius;
         let resolve = |world: &SimWorld| {
-            MotionPolicy::resolve(&world.catalog, &world.map, &world.entities[&id])
+            MotionPolicy::resolve(
+                &world.catalog,
+                &world.map,
+                world.stance_research(),
+                &world.entities[&id],
+            )
         };
         assert_eq!(resolve(&world)?.terrain_radius(), radius);
         world
@@ -1228,7 +1296,12 @@ mod tests {
                 .get_mut(kind)?
                 .default_locomotion
                 .terrain_radius = terrain;
-            let resolved = MotionPolicy::resolve(&world.catalog, &world.map, &world.entities[&id]);
+            let resolved = MotionPolicy::resolve(
+                &world.catalog,
+                &world.map,
+                world.stance_research(),
+                &world.entities[&id],
+            );
             if valid {
                 let policy = resolved.map_err(|e| format!("{terrain:?}: {e}"))?;
                 assert_eq!(policy.terrain_radius(), terrain);
