@@ -2,7 +2,8 @@
 
 - **Date:** 2026-12-09
 - **Plan:** [`2026-12-09-grey-backdrop-ml-matting`](../plans/2026-12-09-grey-backdrop-ml-matting.md), WP0 and WP-1
-  (Step 1). Amendments 1 and 2 of the plan record the inputs, the deviations and the limits.
+  (Step 1), and WP-Q (§7). Amendments 1 and 2 of the plan record the inputs, the deviations and the limits;
+  Amendment 3 §A3.6 re-specifies P-5 and P-6.
 - **Branch:** `t3/grey-backdrop-matting-plan`. Baker and client as built by WP-A (`ef0c07ce`, `918626ec`) and WP-C
   (`cc15c53a`).
 - **Everything below is scratch.** The bundle, the atlases, the captures and the plate sets live under
@@ -206,5 +207,108 @@ differ from run to run even with one shader, so they cannot judge G-1. The files
 3. **The scale lock on plated states.** Plated states refuse a scale lock (Amendment 1). Keep this, or let WP-H add
    a lock that moves colour and alpha together?
 4. **The limits** of §2: P-5 2000 ppm and P-6 1000 ppm. The P-6 limit refuses v3's gargoyle walk and attack.
+   Superseded by WP-Q (§7): P-5 cut subject 1000 ppm and P-6 stray veil 100 ppm.
 5. **Host setup.** This notebook has no `with-gpu-lock` and no writable `/run/lock`, so the GPU harness runs
    `lavapipe` here. Should `/run/lock/gpu.lock` (with the queue directory) be created on this host?
+
+## 7. WP-Q: P-5 and P-6 re-specified (Amendment 3 §A3.6)
+
+**What changed.** P-5 (cut subject) now counts only transparent far pixels inside the subject's neighbourhood, the
+silhouette dilated by `cut_reach_px = 6`, as a share of that neighbourhood in the worst frame. P-6 (stray veil)
+counts kept pixels within the backdrop's noise outside the excuse zone, the silhouette and every evidenced kept pixel
+dilated by `evidence_reach_px = 12`. Those pixels are grouped into 8-connected components, and the heaviest component
+of any frame, by summed alpha in ppm of the frame, is the figure. The figures of §2 stay in every record as
+diagnostics (`far_transparent_ppm`, `kept_backdrop_ppm`) and are not judged.
+
+**How it was measured.**
+- Baker: branch `t3/grey-backdrop-matting-plan` at `ed3419f3`, after the merge of `main` `9a80d910`.
+- The 24 sets: `plates verify --report-only` through `scripts/wpq_measure.sh`. The outputs are in
+  `~/scratch/grey-pilot/wpq/{v3,v4}/<clip>.txt`.
+- The re-bakes of §7.3 print the same figures.
+- The synthetic cases are the unit tests U-Q1 to U-Q3 in `crates/asset_baker/src/plates/checks.rs`: 1280×720 frames
+  over the fixture's fitted backdrop (sRGB 130). Their codec noise is −1, 0 or +1 step, which gives the fixture's
+  noise floor of 3 milli.
+- T-Q1 and T-Q2 change temporary copies of the committed fixture.
+
+### 7.1 The 24 pilot plate sets
+
+P-5 is in ppm of the subject's neighbourhood, in its worst frame. P-6 is the heaviest stray component, in ppm of the
+frame. The verdicts are under the limits of §7.2.
+
+| Clip | v4 P-5 (frame) | v4 P-6 | v4 | v3 P-5 (frame) | v3 P-6 (frame) | v3 |
+|---|---|---|---|---|---|---|
+| aether_automaton_idle | 133 (41) | 0 | pass | 32 (60) | 0 | pass |
+| aether_automaton_walk | 34 (17) | 0 | pass | 39 (68) | 1 (14) | pass |
+| aether_automaton_attack | 70 (58) | 0 | pass | 262 (61) | 5 (23) | pass |
+| aether_automaton_damaged_idle | 60 (20) | 0 | pass | 38 (69) | 0 | pass |
+| dread_gargoyle_idle | 46 (32) | 0 | pass | 47 (68) | 1 (26) | pass |
+| dread_gargoyle_walk | 122 (16) | 0 | pass | 101 (68) | **246 (86)** | **P-6 refused** |
+| dread_gargoyle_attack | 62 (21) | 0 | pass | 60 (26) | **747 (49)** | **P-6 refused** |
+| dread_gargoyle_damaged_idle | 19 (67) | 0 | pass | 60 (52) | 1 (23) | pass |
+| siege_workshop_idle | 10 (86) | 0 | pass | 2 (13) | 0 | pass |
+| siege_workshop_damaged_idle | 26 (86) | 0 | pass | 10 (0) | 17 (57) | pass |
+| flesh_forge_idle | 2 (53) | 0 | pass | 25 (86) | 0 | pass |
+| flesh_forge_damaged_idle | 15 (52) | 0 | pass | 6 (28) | 0 | pass |
+
+- The v3 gargoyle walk's refused component is frame 86, x 747..=954, y 90..=262: the veil beside the right wing that §2
+  names.
+- The v3 gargoyle attack's is frame 49, x 785..=1068, y 0..=251.
+- No v4 frame has a stray component at all, and every v4 P-3, P-7 and diagnostic equals §2.
+
+### 7.2 The synthetic cases and the limits
+
+| Case | P-5 | P-6 | Diagnostics (P-5 / P-6 of §2) | Verdict |
+|---|---|---|---|---|
+| Grey-black smoke from the subject to the top edge, tail at α 0.02 to 0.1 | 0 | 0 | 0 / **11300** | pass |
+| Orange projectile streak crossing the left border | 0 | 0 | 0 / 0 | pass |
+| Fire over 60 % of the frame | 0 | 0 | 0 / 0 | pass |
+| Sparks the matte dropped, 200 px from the subject | 0 | 0 | 21 / 0 | pass |
+| 120×80 block of backdrop at α 0.1, 60 px from the subject | 0 | **1062** | 0 / 50632 | P-6 refused |
+| Vignette ring of backdrop at α 0.05, 40 px wide | 0 | **8496** | 0 / 460431 | P-6 refused |
+| 30×30 hole cut in the subject | **5936** | 0 | **540** / 0 | P-5 refused |
+| T-Q1: the fixture with a 120×80 veil at α 26 pasted in frame 40 (real decode) | 133 | **456** | 30 / **899** | P-6 refused |
+| T-Q2: the fixture with a 40-px band of subject colour to the left edge | 106 | 0 | 31 / 3 | pass |
+
+The old checks would have got four of these wrong:
+- Their P-6 (limit 1000) would have refused the rising smoke (11300).
+- It would also have passed the pasted veil on real data (899).
+- Their P-5 (limit 2000) would have passed the hole in the subject (540).
+
+On real decoded frames, codec noise marks a few veil pixels as evidenced. Their excuse zones split the block, so T-Q1's
+veil weighs 456 ppm, not the 1062 of a clean frame.
+
+**The limits** (`media_style.ron` `plates`):
+
+| Limit | Value | Worst passing | Margin | Best refused | Margin |
+|---|---|---|---|---|---|
+| `max_cut_subject_ppm` (P-5) | 1000 | 262 (v3 aether attack); v4 worst 133 (aether idle); synthetic 0 | 3.8 × (7.5 × over v4) | 5936 (the hole) | 5.9 × |
+| `max_stray_veil_ppm` (P-6) | 100 | 17 (v3 workshop damaged); v4 and synthetic 0 | 5.9 × | 246 (v3 gargoyle walk); then 456, 747, 1062, 8496 | 2.5 × |
+
+- Both limits lie between every positive and every negative, so stop rule S-Q1 did not trigger.
+- The P-6 limit sits nearer the negatives, as the owner asked: limits must not be too strict.
+- The lighter gargoyle veil is still refused by 2.5 ×.
+
+### 7.3 The scratch bundles re-baked
+
+- **What was re-baked.** All four scratch bundles: `bundle` and its copies `bundle_after` and `bundle_diag` with v4,
+  and `bundle_v3`. The scripts are `scripts/wpq_bake.sh` and `scripts/wpq_bake_all.sh`. Logs are in
+  `~/scratch/grey-pilot/bake_logs/wpq/`.
+- **Results.**
+  - v4: 12 of 12 states baked in each bundle.
+  - v3: 10 of 12. The gargoyle's walk and attack were refused by P-6, with the baker's message naming the frame and
+    the box, e.g. "P-6: dread_gargoyle walk: the matte kept a stray veil of backdrop: 246 ppm of the frame at
+    frame 86, x 747..=954, y 90..=262 (limit 100); re-matte or regenerate the clip".
+- **Why a fresh bake, not `rebake`.** The records were written anew. `rebake --changed-only` cannot read the old
+  format-4 records, because their `PlatesChecks` lacks the new fields. A3.6 expected this: no shipped record is
+  format 4.
+- **Pixels.** The colour stage did not change; T-P9's committed fixture atlas hash holds.
+- **Catalogs.** The bundles' catalogs were refreshed to the branch's after the merge of `main`, and the pilot's
+  scratch additions were re-applied by `scripts/wpq_refresh_bundle.py`. The old catalogs are in
+  `~/scratch/grey-pilot/wpq/catalog_backups/` and `wpq/style_backups/`. On `main`:
+  - Two pilot slugs, `dread_gargoyle` and `flesh_forge`, are now identities that the Nocturne Coven derives. Their
+    scratch copies are dropped, and the derived rows carry the pilot atlases in the scratch bundles.
+  - The faction derivation needs an entry for every Swarm row, so the scratch `dread_gargoyle_damaged` row, a copy of
+    a Swarm unit, is moved to the Directorate. The faction changes no pixel of a bake.
+  - The pilot rows' IDs moved to 81 to 84 and 166 to 169, past the derived rows.
+- **Not refreshed.** The bundles' other directories (shaders, effects, media) were not refreshed. Before a client
+  capture from these bundles, copy the branch's `assets/` over them again.
