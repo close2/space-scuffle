@@ -721,7 +721,7 @@ remaining **verify** items are research in WP0 and the WPs.
 
 | # | Item | Why | Brought back by |
 |---|---|---|---|
-| F-1 | Advanced Ballistics (+3 to Defender Mode's cast range and AG weapon range) | Needs two new upgrade effects (an ability's cast range, a mode weapon's range by slug); today's `ModifyUnitStat` would also lengthen the rockets (B-87's cause) | B-311, its own short note |
+| F-1 | Advanced Ballistics (+3 to Defender Mode's cast range and AG weapon range) | Needs two new upgrade effects (an ability's cast range, a mode weapon's range by slug); today's `ModifyUnitStat` would also lengthen the rockets (B-87's cause) | B-311, its own short note; **done** by plan [`2026-12-10-weapon-and-ability-range-upgrades`](2026-12-10-weapon-and-ability-range-upgrades.md) WP2 (B-330; `ModifyAbilityRange` and `ModifyWeapon`, branch `range-build`) |
 | F-2 | Smart Servos (shorter Viking transformation sections) | B-68's row; needs an upgrade effect on a mode's channel ticks | B-68 |
 | F-3 | Abduct's Viking-specific mode orders | A Viking branch in the Abduct tree; edge case | B-314 |
 | F-4 | Separate timings for the `Collide` and `Facing` sections, `WaitUntilStopped 0`, the zone's sampling, the 0.125 s re-morph delay | Each needs per-unit timers for a few ticks of difference | B-312, B-313 (minor deviations kept) |
