@@ -582,6 +582,8 @@ commits, and hands back. A verifier runs `cargo gate package` once on the packag
   - Not blocking.
 - **Q0209** — a dedicated `Jump` clip for the jumper. Default: (a) no new clip; the Walk flipbook plays along the
   simulated arc. Not blocking.
+- **Q0212** (filed by WP5) — a Veo clip set for the walker. Default: (a) the walker capture keeps WP4-d's
+  test-catalog stand-in until the media pipeline makes a walker flipbook. Not blocking.
 
 ## 14. Out of scope and decisions recorded (Q0002)
 
@@ -672,3 +674,54 @@ scenario or scenario loadout holds either unit; matrix battles hold them on flat
 
 **Scope.** WP1 is unchanged and can start. WP2 gains C-1's two fields and C-5's units. WP3 gains C-3 and C-4.
 Q0208 and Q0209 stay open with their defaults; nothing here changes them.
+
+## As built
+
+Built on branches `cliff-build` (WP0–WP3) and `cliff-wp4` (WP4, WP5, from `cliff-build` `d5c922e9`), with
+`origin/main` `f7b38c25` merged below WP3. The records are in
+[`docs/evidence/2026-12-10-cliff-movers.md`](../evidence/2026-12-10-cliff-movers.md), one section per WP.
+
+| WP | Commit | What was built |
+|---|---|---|
+| WP0 | `818ca5df` | B-352 registered, B-213 restated, V-1 to V-5 and Abduct resolved (Amendment 1), consumer inventory, probe |
+| WP1 | `5a7d3dfb`, `89fa36da` | `TerrainClass`, class predicates, the face rule, `NavMesh::build_for`, `Pathfinder::with_classes`; bar B-1 2.47× and 2.70× (≤ 3.3×, locked run) |
+| WP2 | `ae29e1d8` | `CliffTraversalSpec` / `CliffJumpSpec` in `ArchetypeCapabilities`, typed validation (`CatalogError::InvalidCliffTraversal`), the two rows, the world's class meshes |
+| WP3 | `d5c922e9` | Route and step classes at every terrain consumer (D-4), the hashed timed jump in `movement/cliff_jump.rs` (D-5, D-6), C-3 and C-4; goldens and pins re-recorded for the schema only (P-12: S-C1 did not fire) |
+| WP4 | `6095e2a4` | `CliffJumpView` and the parabola height in the snapshot, Walk in flight, the walker glide (`client::raised::cliff_glide`), the GPU captures |
+| WP5 | this commit | `DESIGN.md` (B-213 fixed, B-352 kept open, the Movement and rendering rows), this section, the index row, Q0212 |
+
+**Decisions taken while building** (Q0002; each can be brought back; the full text is in the evidence):
+
+- **WP1-a** a half-open clip also refuses cardinal crossings along the open part of its closed leg, so the segment
+  predicate equals the mesh. **WP1-b** queries without a `Result` answer an unknown class as a map with no mesh
+  would. **WP1-c** the lane search for a cliff class uses the class mesh with ground lane cuts (not called: cliff
+  classes route alone).
+- **WP2-a** `apex_clearance` is a `SimScalar` (D-1 sketched `f32`). **WP2-b** refusals are a typed enum.
+  **WP2-c** a mode's locomotion may not be a cliff mover. **WP2-d** P-13's data variants keep D-1's validation.
+- **WP3-a** `MotionPolicy` carries a `jumps` flag, not the spec. **WP3-b** the jumpable edge is found on the map by
+  bisection, not by walking the mesh. **WP3-c** a leg ends at the next waypoint or the order's point; no jump
+  begins in a swing or in range of the attacked unit. **WP3-d** the load refusal is
+  `TransportAdmissionError::InCliffJump` (Amendment 1 C-4 named the movement error). **WP3-e** Graviton Beam ends a
+  jump through its `CancelOrders` node; `Displace` ends it too. **WP3-f** C-3 is judged on the truth only.
+  **WP3-g** transport pursuit goals, two `sim_fixtures` traces and production egress are unchanged. **WP3-h**
+  clearance early-outs take the step class and stay bit-identical for ground. Seam slides (§16) were not measured.
+- **WP4-a** the glide applies to walkers only. **WP4-b** attack-snapshot images and the minimap are not glided.
+  **WP4-c** the glide buffer is one sorted `Vec` reserved for 64 walkers. **WP4-d** the walker capture uses a
+  presentable ground archetype given the walker's capability in the test catalog, because the shipped walker has
+  no flipbook; Q0212 asks whether it gets one.
+
+**Schema.** 89, provisional. `main` is at 85; 86 (cloak/Thor), 87 (Nydus) and 88 (faction construction) are
+reserved for plans not yet on `main`. At merge this plan takes the next free number if 86–88 are not all on `main`,
+renumbers `CHECKSUM_SCHEMA_VERSION` and its doc, and re-runs the probe (`~/scratch/cliff-build/probe.py`) with the
+new numbers before re-recording goldens and pins.
+
+**Owner questions.** Q0208 (U-29–U-33) and Q0209 stay open on their defaults: the walker crosses one level, orders
+wait for the landing, no acquisition, fire or collision in the air, cut faces open only where every faced cliff is
+crossable (B-352), and the jumper plays its Walk flipbook in flight. Q0212 (filed by WP5): whether the walker gets
+its own Veo clip set; default (a), the walker capture keeps WP4-d's test-catalog stand-in until the media pipeline
+makes a walker flipbook.
+
+**Still to record before the package gate.** Bar B-2 (throughput, `64x64, 400` loses at most 5 % and every scenario
+runs at least in real time) and the matchup matrix with the world API surface in release (P-12: identical outcomes
+and traces) run in the queued `~/scratch/cliff-build/RUN3.sh`; its reader adds them to evidence §WP3 and to this
+section.
