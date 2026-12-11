@@ -2103,7 +2103,8 @@ impl StructureArchetypeDef {
         distinct_flags(&self.slug, "placement_excludes", &self.placement_excludes)?;
         self.validate_creep()?;
         self.validate_modes()?;
-        self.validate_placed_by_ability()
+        self.validate_placed_by_ability()?;
+        self.validate_foundation()
     }
 
     /// A structure's modes (plan `2026-12-02-creep` D-10) validate as a unit's and override no
@@ -2152,6 +2153,12 @@ impl StructureArchetypeDef {
             ));
         }
         Ok(())
+    }
+
+    /// The foundation fields (plan `2026-12-09-nydus-network` D-8): `build_vital_start` a whole
+    /// number of thousandths in (0, 1].
+    fn validate_foundation(&self) -> SimResult<()> {
+        self.foundation().map(|_| ())
     }
 
     /// The creep fields (plan `2026-12-02-creep` D-2, D-6, D-9): required flags distinct, none

@@ -16,10 +16,12 @@
 //!    `PeonMaintained 0`) raises itself one tick per production phase, and its builder's
 //!    `Build` ends as the foundation is laid (D-3). A consumed builder's (the Drone analogue's,
 //!    `PeonHide 1`) raises itself too, and its builder is hidden inside it with no supply
-//!    until it completes, is cancelled or dies (D-4, `production::consumed`). Hit points rise with it from a tenth of the
-//!    maximum, and damage taken stays taken. Nothing regenerates until completion: life moves
-//!    only with the work and with damage, and energy holds the archetype's start energy.
-//!    Shields, supply, weapons and production wait for completion.
+//!    until it completes, is cancelled or dies (D-4, `production::consumed`). Hit points and
+//!    shields rise with it from the row's `build_vital_start` (0.1 by default) of their maxima
+//!    (plan `2026-12-10-faction-construction` D-8, B-350), and damage taken stays taken. Nothing
+//!    regenerates until completion: life and shields move only with the work and with damage,
+//!    and energy holds the archetype's start energy. Supply, weapons and production wait for
+//!    completion.
 //! 5. **Completion.** Each builder's `Construct` order ends. A builder at the edge of a gas
 //!    extractor that has just completed, able to gather and with nothing queued behind its
 //!    order, gathers from it instead (plan `2026-12-03-worker-to-unfinished-extractor` D-5).
@@ -51,6 +53,7 @@
 //!   where the player does not see now. The flags are derived on demand, never stored.
 
 use super::{PreparedSpawn, ProductionInvariant, STANDARD_SUPPLY_CAP};
+use crate::catalog::VitalStartFactor;
 use crate::economy::{Footprint, GameCommandError, GameCommandReceipt, TaskEventKind};
 use crate::{SimWorld, UnitArchetype};
 use sim_map::PlacementFailureReason;
@@ -73,9 +76,6 @@ pub(crate) enum Knowledge {
 
 /// Share of a foundation's payment that `CancelConstruction` returns, rounded down.
 pub const CONSTRUCTION_CANCEL_REFUND_PERCENT: u32 = 75;
-
-/// A foundation starts at one part in this many of its maximum hit points.
-const FOUNDATION_HP_DIVISOR: i32 = 10;
 
 /// Ticks a builder waits at its site for bodies to leave before giving the order up.
 const SITE_PATIENCE_TICKS: u16 = 50;
@@ -104,11 +104,11 @@ pub struct Construction {
     /// D-4: a `PeonRule::Consumed` builder, 5.0.14 `PeonHide`). `None` for every foundation a
     /// maintained or released builder or an ability lays.
     pub consumed_builder: Option<ConsumedBuilder>,
-    /// Shields gained per worked tick (plan `2026-12-10-faction-construction` D-8, B-350).
-    /// Zero until shields rise with construction.
+    /// Shields gained per worked tick (plan `2026-12-10-faction-construction` D-8, B-350): the
+    /// shields a foundation lacks at laying spread over its worked ticks, as life is. Zero for a
+    /// structure without shields.
     pub shields_per_tick: SimScalar,
     /// Shields the final worked tick adds beyond `shields_per_tick` to absorb rounding (D-8).
-    /// Zero until shields rise with construction.
     pub final_shields_residue: SimScalar,
 }
 
@@ -161,6 +161,54 @@ impl Construction {
         }
         let remaining = i32::try_from(self.remaining_ticks).unwrap_or(i32::MAX);
         max_hp - self.final_hp_residue - self.hp_per_tick * SimScalar::from_i32(remaining)
+    }
+
+    /// Shields this construction has built so far on a structure whose maximum shields are
+    /// `max_shields` (plan `2026-12-10-faction-construction` D-8, B-350): the shields an unhurt
+    /// foundation has now, `max_shields` less what its `remaining_ticks` would still add (every
+    /// tick `shields_per_tick`, the last also `final_shields_residue`). It mirrors
+    /// [`Self::built_hp`] for presentation; the simulation's own growth is
+    /// `SimWorld::work_on_foundation`'s.
+    #[must_use]
+    pub fn built_shields(&self, max_shields: SimScalar) -> SimScalar {
+        if self.remaining_ticks == 0 {
+            return max_shields;
+        }
+        let remaining = i32::try_from(self.remaining_ticks).unwrap_or(i32::MAX);
+        max_shields
+            - self.final_shields_residue
+            - self.shields_per_tick * SimScalar::from_i32(remaining)
+    }
+}
+
+/// How one vital of a foundation grows (plan `2026-12-10-faction-construction` D-8): the value it
+/// is laid with, what each worked tick adds and what the final tick adds beyond that.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct VitalGrowth {
+    /// The vital at laying: `factor` of the maximum.
+    start: SimScalar,
+    /// Gained on every worked tick.
+    per_tick: SimScalar,
+    /// Added by the final worked tick beyond `per_tick`, so the last tick reaches the maximum
+    /// exactly.
+    final_residue: SimScalar,
+}
+
+impl VitalGrowth {
+    /// The growth of a vital of maximum `max` that starts at `factor` of it and is built over
+    /// `ticks` worked ticks (at least one). Life and shields share it, so both start at the
+    /// same fraction (5.0.14 `VitalStartFactor`, one field for both; plan
+    /// `2026-12-09-nydus-network` D-8) and reach their maxima on the same tick.
+    fn of(max: SimScalar, factor: VitalStartFactor, ticks: u32) -> Self {
+        let start = factor.of(max);
+        let gained = max - start;
+        let divisor = i32::try_from(ticks.max(1)).unwrap_or(i32::MAX);
+        let per_tick = gained / SimScalar::from_i32(divisor);
+        Self {
+            start,
+            per_tick,
+            final_residue: gained - per_tick * SimScalar::from_i32(divisor),
+        }
     }
 }
 
@@ -723,28 +771,30 @@ impl SimWorld {
         prepared.economy.gas -= arch.gas_cost;
 
         let entity = &mut prepared.entity;
-        let start_hp = entity.max_hp / SimScalar::from_i32(FOUNDATION_HP_DIVISOR);
-        let gained = entity.max_hp - start_hp;
         let ticks = arch.build_time_ticks;
-        let divisor = i32::try_from(ticks.max(1)).unwrap_or(i32::MAX);
-        let hp_per_tick = gained / SimScalar::from_i32(divisor);
-        entity.hp = start_hp;
-        entity.shields = SimScalar::ZERO;
+        // Life and shields start at the row's `build_vital_start` of their maxima and rise with
+        // each worked tick (plan `2026-12-10-faction-construction` D-8, B-350; 5.0.14
+        // `VitalStartFactor Life 0.1`, `Shields 0.1`).
+        let factor = arch.foundation.build_vital_start;
+        let life = VitalGrowth::of(entity.max_hp, factor, ticks);
+        let shields = VitalGrowth::of(arch.max_shields, factor, ticks);
+        entity.hp = life.start;
+        entity.shields = shields.start;
         entity.is_completed = false;
         entity.captured_supply_provided = Supply::ZERO;
         entity.current_anim = AnimState::Constructing;
         entity.construction = Some(Construction {
             remaining_ticks: ticks,
             total_ticks: ticks,
-            hp_per_tick,
-            final_hp_residue: gained - hp_per_tick * SimScalar::from_i32(divisor),
+            hp_per_tick: life.per_tick,
+            final_hp_residue: life.final_residue,
             paid_minerals: arch.mineral_cost,
             paid_gas: arch.gas_cost,
             last_worked_tick: None,
             raising,
             consumed_builder: None,
-            shields_per_tick: SimScalar::ZERO,
-            final_shields_residue: SimScalar::ZERO,
+            shields_per_tick: shields.per_tick,
+            final_shields_residue: shields.final_residue,
         });
         Ok(prepared)
     }
@@ -1018,8 +1068,20 @@ impl SimWorld {
     }
 
     /// Advances `foundation` by one worked tick at most once per tick; true when it completes.
+    /// Each worked tick adds the record's life and shield gains, each capped at its maximum
+    /// (plan `2026-12-10-faction-construction` D-8, B-350); damage taken meanwhile stays taken.
     pub(crate) fn work_on_foundation(&mut self, foundation: EntityId) -> bool {
         let tick = Tick(self.current_tick);
+        let Some(unit_type) = self.entities.get(&foundation).map(|e| e.unit_type_id) else {
+            return false;
+        };
+        let Ok(max_shields) = self.catalog.get(unit_type).map(|arch| arch.max_shields) else {
+            self.report_production_failure(ProductionInvariant::MissingArchetype {
+                entity: foundation,
+                unit_type,
+            });
+            return false;
+        };
         let Some(entity) = self.entities.get_mut(&foundation) else {
             return false;
         };
@@ -1032,12 +1094,16 @@ impl SimWorld {
         record.last_worked_tick = Some(tick);
         record.remaining_ticks = record.remaining_ticks.saturating_sub(1);
         let finished = record.remaining_ticks == 0;
-        let gain = if finished {
-            record.hp_per_tick + record.final_hp_residue
+        let (hp_gain, shield_gain) = if finished {
+            (
+                record.hp_per_tick + record.final_hp_residue,
+                record.shields_per_tick + record.final_shields_residue,
+            )
         } else {
-            record.hp_per_tick
+            (record.hp_per_tick, record.shields_per_tick)
         };
-        entity.hp = (entity.hp + gain).min(entity.max_hp);
+        entity.hp = (entity.hp + hp_gain).min(entity.max_hp);
+        entity.shields = (entity.shields + shield_gain).min(max_shields);
         if finished {
             self.finish_structure(foundation);
         }
@@ -1056,7 +1122,7 @@ impl SimWorld {
             });
             return;
         };
-        let (shields, provided) = (arch.max_shields, arch.supply_provided);
+        let provided = arch.supply_provided;
         let consumed = entity
             .construction
             .and_then(|record| record.consumed_builder);
@@ -1084,7 +1150,8 @@ impl SimWorld {
             entity.construction = None;
             entity.is_completed = true;
             entity.captured_supply_provided = provided;
-            entity.shields = shields;
+            // Shields are what the construction built less the damage taken (D-8, B-350);
+            // regeneration starts from there as on any completed structure.
             entity.current_anim = AnimState::Idle;
         }
         // The builder hidden inside leaves the world with its completion (D-4, 5.0.14
@@ -1118,15 +1185,13 @@ mod tests {
     /// A record laid for `max_hp` over `ticks` worked ticks, exactly as `prepare_foundation`
     /// lays it, and the health it starts with.
     fn laid(max_hp: SimScalar, ticks: u32) -> (Construction, SimScalar) {
-        let start = max_hp / SimScalar::from_i32(FOUNDATION_HP_DIVISOR);
-        let gained = max_hp - start;
-        let divisor = i32::try_from(ticks).unwrap_or(i32::MAX);
-        let hp_per_tick = gained / SimScalar::from_i32(divisor);
+        let life = VitalGrowth::of(max_hp, VitalStartFactor::DEFAULT, ticks);
+        let start = life.start;
         let record = Construction {
             remaining_ticks: ticks,
             total_ticks: ticks,
-            hp_per_tick,
-            final_hp_residue: gained - hp_per_tick * SimScalar::from_i32(divisor),
+            hp_per_tick: life.per_tick,
+            final_hp_residue: life.final_residue,
             paid_minerals: 0,
             paid_gas: 0,
             last_worked_tick: None,

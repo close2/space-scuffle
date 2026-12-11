@@ -10,7 +10,9 @@
 //! the site's centre with no supply, removed at completion, returned by a cancel even above the
 //! cap, killed with a destroyed foundation, obstructed only by others, its queue dropped (P-4 to
 //! P-8, P-9's consumed half), with the supply ledger checked on every tick (P-12) and the same
-//! checksums under movement-order rotations 0, 1 and 7 (P-16).
+//! checksums under movement-order rotations 0, 1 and 7 (P-16), and shields rise with
+//! construction from a tenth, keep the damage taken and regenerate only after completion (P-11,
+//! B-350).
 //!
 //! # Invariants
 //! Setup may place entities and set a bank directly. The behaviour under test is reached only
@@ -1160,5 +1162,143 @@ fn movement_order_rotations_agree_on_faction_construction() -> TestResult {
             "rotation {rotation}"
         );
     }
+    Ok(())
+}
+
+/// Lays the plain supply provider of the faction whose worker builds by `peon` and returns the
+/// world, the foundation and its archetype's maximum life and shields.
+fn laid_provider(
+    peon: PeonRule,
+) -> Result<(SimWorld, EntityId, SimScalar, SimScalar), Box<dyn Error>> {
+    let (mut world, rows, [worker, _]) = faction_world(peon)?;
+    command(
+        &mut world,
+        vec![worker],
+        build(rows.provider, 24, 12),
+        false,
+    );
+    let foundation = until_laid(&mut world, rows.provider, 1)?;
+    let arch = world.catalog.get(rows.provider)?;
+    let (max_hp, max_shields) = (arch.max_hp, arch.max_shields);
+    Ok((world, foundation, max_hp, max_shields))
+}
+
+/// P-11 (D-8, B-350; 5.0.14 `VitalStartFactor Shields 0.1`): a Protoss foundation starts at a
+/// tenth of its life and of its shields, rounded as life is; after k worked ticks its shields
+/// are the start plus k × `shields_per_tick` (the record's `built_shields`), and undamaged it
+/// completes at exactly its maximum shields and life.
+#[test]
+fn shields_rise_with_construction_from_a_tenth() -> TestResult {
+    let (mut world, pylon, max_hp, max_shields) = laid_provider(PeonRule::Released)?;
+    assert!(max_shields > SimScalar::ZERO, "the provider has shields");
+    let tenth = SimScalar::from_i32(10);
+    let record = world.entities[&pylon]
+        .construction
+        .ok_or("the foundation is unfinished")?;
+    let start = max_shields / tenth;
+    assert_eq!(world.entities[&pylon].shields, start);
+    assert_eq!(world.entities[&pylon].hp, max_hp / tenth);
+    assert_eq!(record.built_shields(max_shields), start);
+    assert!(record.shields_per_tick > SimScalar::ZERO);
+    let ticks = record.remaining_ticks;
+    for k in 1..ticks {
+        idle(&mut world, 1);
+        let entity = &world.entities[&pylon];
+        let record = entity.construction.ok_or("completed early")?;
+        let k_scalar = SimScalar::from_i32(i32::try_from(k)?);
+        assert_eq!(
+            entity.shields,
+            start + record.shields_per_tick * k_scalar,
+            "after {k} worked ticks"
+        );
+        assert_eq!(entity.shields, record.built_shields(max_shields));
+        assert_eq!(entity.hp, record.built_hp(max_hp));
+    }
+    idle(&mut world, 1);
+    let entity = &world.entities[&pylon];
+    assert!(entity.is_completed);
+    assert_eq!(
+        entity.shields, max_shields,
+        "the last tick reaches the maximum"
+    );
+    assert_eq!(entity.hp, max_hp);
+    Ok(())
+}
+
+/// P-11 (D-8): shield damage taken during construction is still missing at completion (nothing
+/// regenerates before it, and completion no longer fills the shields), and the shields
+/// regenerate afterwards at the row's rate.
+#[test]
+fn shield_damage_during_construction_stays_taken_until_regeneration() -> TestResult {
+    let (mut world, pylon, _, max_shields) = laid_provider(PeonRule::Released)?;
+    let arch = world.catalog.get(world.entities[&pylon].unit_type_id)?;
+    let (rate, delay) = (
+        arch.shield_regen_per_tick,
+        arch.shield_regen_delay_ticks.ok_or("shields regenerate")?,
+    );
+    let ticks = world.entities[&pylon]
+        .construction
+        .ok_or("the foundation is unfinished")?
+        .remaining_ticks;
+    assert!(
+        ticks > u32::from(delay) + 20,
+        "the delay passes before completion"
+    );
+    idle(&mut world, 10);
+    let damage = world.entities[&pylon].shields / SimScalar::from_i32(2);
+    assert!(damage > SimScalar::ZERO);
+    world
+        .entities
+        .get_mut(&pylon)
+        .ok_or("the foundation stands")?
+        .apply_damage(damage, SimScalar::ZERO, sim_types::SimAngle::ZERO);
+    idle(&mut world, ticks - 11);
+    let shields = world.entities[&pylon].shields;
+    assert_eq!(
+        world.entities[&pylon]
+            .construction
+            .map(|r| r.remaining_ticks),
+        Some(1)
+    );
+    idle(&mut world, 1);
+    let entity = &world.entities[&pylon];
+    assert!(entity.is_completed);
+    assert_eq!(
+        entity.shields,
+        max_shields - damage,
+        "the damage is still missing at completion"
+    );
+    assert!(
+        shields < max_shields - damage,
+        "the work raised it to there"
+    );
+    let mut before = entity.shields;
+    while before < max_shields {
+        idle(&mut world, 1);
+        let now = world.entities[&pylon].shields;
+        assert_eq!(
+            now,
+            (before + rate).min(max_shields),
+            "regenerates at the row's rate"
+        );
+        before = now;
+    }
+    Ok(())
+}
+
+/// P-11 (D-8): a foundation without shields (the Terran analogue's) gains none; its record's
+/// shield pair is zero and its life rises as before.
+#[test]
+fn a_foundation_without_shields_gains_none() -> TestResult {
+    let (mut world, depot, max_hp, max_shields) = laid_provider(PeonRule::Maintained)?;
+    assert_eq!(max_shields, SimScalar::ZERO);
+    let record = world.entities[&depot]
+        .construction
+        .ok_or("the foundation is unfinished")?;
+    assert_eq!(record.shields_per_tick, SimScalar::ZERO);
+    assert_eq!(record.final_shields_residue, SimScalar::ZERO);
+    assert_eq!(world.entities[&depot].hp, max_hp / SimScalar::from_i32(10));
+    idle(&mut world, 30);
+    assert_eq!(world.entities[&depot].shields, SimScalar::ZERO);
     Ok(())
 }

@@ -46,6 +46,7 @@ mod creep_rules;
 mod derivation;
 mod effects;
 mod factions;
+mod foundation;
 mod hangar_validation;
 mod larva;
 mod modes;
@@ -67,6 +68,7 @@ pub use creep_rules::{CreepDecay, CreepMask, CreepRules, CreepSourceRule, MAX_CR
 pub use derivation::FactionDerivationError;
 pub use effects::{ArchetypeEffects, ModeEffects, WeaponEffects};
 pub use factions::{ArmorClassDef, FactionCatalog, FactionDef, WeaponClassDef};
+pub use foundation::{FoundationSpec, VitalStartFactor};
 pub use morphs::MorphIncrement;
 pub use movement_rules::{
     ContactRules, MovementPipeline, MovementRules, MAX_CROWD_ITERATIONS,
@@ -316,6 +318,12 @@ pub struct UnitArchetype {
     /// tick, with no builder. `false` for every other archetype. Catalog data, not hashed.
     #[serde(default)]
     pub placed_by_ability: bool,
+    /// What the structure's foundation does while it is built (plan `2026-12-09-nydus-network`
+    /// D-8): the fraction of its vitals it starts with (plan `2026-12-10-faction-construction`
+    /// D-8 reads it for life and shields, B-350). The default (0.1) for every unit and for a
+    /// structure that authors none. Catalog data, not hashed.
+    #[serde(default)]
+    pub foundation: FoundationSpec,
     /// The default stance's orders when authored (plan `2026-11-24-attack-orders` D-1): the
     /// archetype's `default_stance_orders` in `units.ron`, for a unit whose 5.0.14 unit type
     /// breaks the derived rule of [`Self::stance_orders`] (the unburrowed Lurker carries
@@ -3304,6 +3312,7 @@ impl UnitArchetypeDef {
             placement_requires: PlacementFlags::empty(),
             creep_speed_multiplier: self.creep_speed_multiplier,
             placed_by_ability: false,
+            foundation: FoundationSpec::default(),
             default_stance_orders: self.default_stance_orders,
             collision_class,
             selectable: self.selectable,
@@ -3523,6 +3532,11 @@ struct StructureArchetypeDef {
     /// [`UnitArchetype::placed_by_ability`]); `false` when omitted.
     #[serde(default)]
     pub placed_by_ability: bool,
+    /// The fraction of its maximum life and shields a foundation starts with (5.0.14
+    /// `VitalStartFactor` Life and Shields, equal in every definition; plan
+    /// `2026-12-09-nydus-network` D-8); omitted, 0.1. A whole number of thousandths in (0, 1].
+    #[serde(default = "foundation::default_vital_start")]
+    pub build_vital_start: f64,
     /// The units the structure leaves when it dies (plan
     /// `2026-12-01-death-spawns-and-hangar-commands` D-1); `None` when omitted.
     #[serde(default)]
@@ -3691,6 +3705,31 @@ impl StructureArchetypeDef {
             .collect()
     }
 
+    /// The row's foundation fields (plan `2026-12-09-nydus-network` D-8), converted.
+    ///
+    /// # Errors
+    /// [`SimCoreError::CatalogInvalidValue`] naming the field that is out of range.
+    pub(crate) fn foundation(&self) -> SimResult<FoundationSpec> {
+        foundation::FoundationDef {
+            build_vital_start: self.build_vital_start,
+        }
+        .resolve(&self.slug)
+    }
+
+    /// A structure's stance: on the ground, never moving or turning, with `terrain_radius`.
+    fn locomotion(terrain_radius: SimScalar) -> StanceLocomotion {
+        StanceLocomotion {
+            mover_type: MoverType::Ground,
+            max_speed: SimScalar::ZERO,
+            acceleration: SimScalar::ZERO,
+            deceleration: SimScalar::ZERO,
+            turn_rate: SimAngle::ZERO,
+            stationary_turn_rate: SimAngle::ZERO,
+            turn_before_move: false,
+            terrain_radius,
+        }
+    }
+
     /// Every power network name the row mentions, in authored order (plan
     /// `2026-12-02-morphs-larva-warpin-power` D-12).
     fn power_network_names(&self) -> impl Iterator<Item = &str> {
@@ -3723,6 +3762,7 @@ impl StructureArchetypeDef {
         let radius = SimScalar::from_num(self.radius);
         let modes = self.take_modes(factions, unit_ids)?;
         let capabilities = self.capabilities(unit_ids, &modes, networks)?;
+        let foundation = self.foundation()?;
         // No rule reads a structure's terrain radius (units meet its shape, B-131, B-134, and it
         // never moves). The shape's smaller half-extent keeps `motion_entry`'s map-edge domain
         // check true for a footprint flush with the border (it is at most half the footprint's
@@ -3767,16 +3807,7 @@ impl StructureArchetypeDef {
                 shape: self.footprint_shape.resolve(),
             },
             silhouette: SilhouetteClass::StructureBase,
-            default_locomotion: StanceLocomotion {
-                mover_type: MoverType::Ground,
-                max_speed: SimScalar::ZERO,
-                acceleration: SimScalar::ZERO,
-                deceleration: SimScalar::ZERO,
-                turn_rate: SimAngle::ZERO,
-                stationary_turn_rate: SimAngle::ZERO,
-                turn_before_move: false,
-                terrain_radius,
-            },
+            default_locomotion: Self::locomotion(terrain_radius),
             attributes,
             max_hp: SimScalar::from_num(self.max_hp),
             max_shields: SimScalar::from_num(self.max_shields),
@@ -3827,6 +3858,7 @@ impl StructureArchetypeDef {
             placement_requires: PlacementFlags::of(&self.placement_requires),
             creep_speed_multiplier: SimScalar::ONE,
             placed_by_ability: self.placed_by_ability,
+            foundation,
             // Structures always derive their default stance (plan `2026-11-24-attack-orders`
             // D-1): every shipped one follows the rule.
             default_stance_orders: None,
