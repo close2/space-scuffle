@@ -550,6 +550,12 @@ fn the_emergence_alerts_the_enemy_only() -> TestResult {
                 alert.position,
                 field.world.entities[&worm].position.to_f32_array()
             );
+            // The per-tick record a client collects (WP4) is the same alert, with its owner,
+            // and the shared rule lets it reach the enemy only.
+            let raised: Vec<_> = field.world.raised_structure_alerts().collect();
+            assert_eq!(raised, [(ME, alert)]);
+            assert!(SimWorld::structure_alert_reaches(ME, FOE));
+            assert!(!SimWorld::structure_alert_reaches(ME, ME));
             completed = Some(field.world.current_tick);
             break;
         }
@@ -565,6 +571,65 @@ fn the_emergence_alerts_the_enemy_only() -> TestResult {
         field.view(FOE).structure_alerts.is_empty(),
         "the alert lasts one tick"
     );
+    assert_eq!(field.world.raised_structure_alerts().count(), 0);
+    Ok(())
+}
+
+/// WP4 (plan D-11, the summon's placement ghost): the preview of a summon site uses the cast's
+/// own site rule. A seen site is accepted and its corner is the footprint centred on the
+/// target's cell, where the cast then lays the Worm; a fogged one is refused `NotVisible` (the
+/// Worm's row refuses `Fogged`); and the preview judges no money, as the card shows that.
+#[test]
+fn the_summon_preview_judges_the_casts_own_site() -> TestResult {
+    let mut field = Field::new()?;
+    let network_kind = field.world.entities[&field.network].unit_type_id;
+    let AbilityEffectSpec::PlaceStructure(spec) = field.world.catalog.get(network_kind)?.abilities
+        [usize::from(field.summon)]
+    .effect
+    .clone() else {
+        return Err("the summon lays a structure".into());
+    };
+    let (half_w, half_h) = match field.worm_arch()?.shape {
+        sim_types::ShapeKind::BuildingDome {
+            footprint_w,
+            footprint_h,
+            ..
+        } => (u32::from(footprint_w) / 2, u32::from(footprint_h) / 2),
+        sim_types::ShapeKind::UnitSphere => return Err("the Worm has a footprint".into()),
+    };
+    let corner = (SITE.0 - half_w, SITE.1 - half_h);
+    assert_eq!(
+        field.world.placed_site_corner(&spec, centre(SITE)),
+        Some(corner)
+    );
+    assert_eq!(
+        field.world.preview_placed_site(ME, &spec, centre(SITE)),
+        Ok(())
+    );
+    assert_eq!(
+        field.world.preview_placed_site(ME, &spec, centre(FOGGED)),
+        Err(SiteRefusal::NotVisible)
+    );
+    assert_eq!(
+        field
+            .world
+            .preview_placed_site(PlayerId(99), &spec, centre(SITE)),
+        Err(SiteRefusal::InvalidRequest)
+    );
+    // Off the map there is no site to stand a ghost on.
+    let outside = at(f64::from(SIDE) - 0.5, f64::from(SIDE) - 0.5);
+    assert_eq!(field.world.placed_site_corner(&spec, outside), None);
+    // A purse too small for the Worm leaves the site legal: the card judges the price.
+    field.world.player_resources[PlayerSlot::ALL[0]].minerals = 0;
+    assert_eq!(
+        field.world.preview_placed_site(ME, &spec, centre(SITE)),
+        Ok(())
+    );
+    field.world.player_resources[PlayerSlot::ALL[0]].minerals = 5_000;
+    // The cast lays the Worm where the preview stood its ghost.
+    let (worm, _) = field.lay()?;
+    let laid = field.world.entities[&worm].position;
+    assert_eq!(laid, centre(SITE));
     Ok(())
 }
 

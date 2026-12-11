@@ -7,9 +7,13 @@
 //!
 //! # How it fits
 //! The client writes a view once per executed tick and its HUD reads that record, never the
-//! world. The placement ghost is the one exception: it calls [`SimWorld::preview_site`], because
-//! its input is a cursor cell and not a tick. Both share the admission rules in
-//! `production::construction`.
+//! world. The placement ghost is the one exception: it calls [`SimWorld::preview_site`] (a
+//! builder's site) or [`SimWorld::preview_placed_site`] (a site an ability lays a structure on),
+//! because its input is a cursor and not a tick. They share the admission rules in
+//! `production::construction` and `production::placed`. The structure alerts a tick raised are
+//! also offered per tick ([`SimWorld::raised_structure_alerts`]), for a client that steps several
+//! ticks between two views; [`SimWorld::structure_alert_reaches`] is the one rule of who hears
+//! them.
 //!
 //! # Invariants
 //! - Both entry points take `&self`, so reading them cannot change a checksum.
@@ -36,10 +40,11 @@ use sim_types::{
     AbilityLockView, AttackSnapshotView, AutocastMask, AutocastSource, AutocastView, CarrierView,
     CastStateView, ChannelStateView, CommandOptionView, CommandSubject, CreepGenerationView,
     EntityId, HangarView, LarvaSpawnerView, ModeStateView, OptionLock, OrderPathKind,
-    OrderPathView, PlacementFlag, PlayerId, PlayerStatusView, PlayerView, QueuedItem,
-    QueuedJobView, RallyTarget, RallyView, RememberedStructureView, ResourceNodeId, ShapeKind,
-    SimScalar, SimVec2, SiteRefusal, StructureAlertView, StructureQueueView, Tick, UnitMorphView,
-    UnitOrder, UnitTypeId, VisibilityState, VisibleNodeView, WarpGateView,
+    OrderPathView, PlaceStructureSpec, PlacementFlag, PlacementFlags, PlayerId, PlayerStatusView,
+    PlayerView, QueuedItem, QueuedJobView, RallyTarget, RallyView, RememberedStructureView,
+    ResourceNodeId, ShapeKind, SimScalar, SimVec2, SiteRefusal, StructureAlertView,
+    StructureQueueView, Tick, UnitMorphView, UnitOrder, UnitTypeId, VisibilityState,
+    VisibleNodeView, WarpGateView,
 };
 
 impl SimWorld {
@@ -127,15 +132,39 @@ impl SimWorld {
     /// owner alone is left out. Nothing about the structure but its type and centre is told.
     fn record_structure_alerts(&self, viewer: PlayerId, out: &mut PlayerView) {
         out.structure_alerts.extend(
-            self.presentation
-                .structure_alerts()
-                .iter()
-                .filter(|alert| alert.owner != viewer)
-                .map(|alert| StructureAlertView {
+            self.raised_structure_alerts()
+                .filter(|(owner, _)| Self::structure_alert_reaches(*owner, viewer))
+                .map(|(_, alert)| alert),
+        );
+    }
+
+    /// Every structure alert the latest tick raised, with the player whose structure completed
+    /// (plan `2026-12-09-nydus-network` D-11): the per-tick record a client that steps several
+    /// ticks in one frame collects, as it collects channel ends, before it knows whose screen
+    /// shows them. Filter each with [`Self::structure_alert_reaches`]; nothing hidden is in the
+    /// record but its owner, which the filter consumes. Positions are world units, converted
+    /// from fixed point for presentation (charter §3.2).
+    pub fn raised_structure_alerts(
+        &self,
+    ) -> impl Iterator<Item = (PlayerId, StructureAlertView)> + '_ {
+        self.presentation.structure_alerts().iter().map(|alert| {
+            (
+                alert.owner,
+                StructureAlertView {
                     unit_type: alert.unit_type,
                     position: alert.position.to_f32_array(),
-                }),
-        );
+                },
+            )
+        })
+    }
+
+    /// Whether a structure alert raised for `owner`'s structure reaches `viewer` (plan
+    /// `2026-12-09-nydus-network` Amendment 1, 5.0.14 `Display Enemy 1, Self 0, Other 0`): only
+    /// an enemy of the owner hears it. The game has no alliances, so every other player is an
+    /// enemy; the one rule the player view and a client's per-tick collection share.
+    #[must_use]
+    pub fn structure_alert_reaches(owner: PlayerId, viewer: PlayerId) -> bool {
+        owner != viewer
     }
 
     /// Fills `out.attack_snapshots` with `viewer`'s attack snapshots, sorted by attacker, each
@@ -757,6 +786,52 @@ impl SimWorld {
             .get(structure)
             .map_err(|_| SiteRefusal::InvalidRequest)?;
         self.check_site(viewer, arch, site, Knowledge::Player)
+            .map_err(|rejection| site_refusal(&rejection))
+    }
+
+    /// The minimum corner, in grid cells, of the site a cast of the ability `spec` at `point`
+    /// (world units) would lay its structure on: the rule the cast itself applies (plan
+    /// `2026-12-02-creep` D-10, the footprint centred on the cell under the point). `None` for a
+    /// structure no ability lays, one without a footprint, or a site that leaves the map. The
+    /// placement ghost of a `PlaceStructure` cast stands here (plan `2026-12-09-nydus-network`
+    /// D-11).
+    #[must_use]
+    pub fn placed_site_corner(
+        &self,
+        spec: &PlaceStructureSpec,
+        point: SimVec2,
+    ) -> Option<(u32, u32)> {
+        let arch = self.placed_structure(spec)?;
+        let site = self.placed_site(arch, point).ok()?;
+        Some((site.left, site.bottom))
+    }
+
+    /// Whether `viewer` may lay the structure `spec` names at `point` (world units) by an
+    /// ability, by what `viewer` knows: the site rule of [`Self::preview_site`] with the
+    /// ability's own refused flags (`site_excludes`) added, on the site of
+    /// [`Self::placed_site_corner`]. Money, prerequisites and units standing on the site are not
+    /// judged here: the card shows the first two, and the cast judges the third with the truth.
+    ///
+    /// # Errors
+    /// The [`SiteRefusal`] saying why the site cannot be ordered; `InvalidRequest` for a viewer
+    /// outside the player slots or a structure no ability lays.
+    pub fn preview_placed_site(
+        &self,
+        viewer: PlayerId,
+        spec: &PlaceStructureSpec,
+        point: SimVec2,
+    ) -> Result<(), SiteRefusal> {
+        if viewer.slot().is_none() {
+            return Err(SiteRefusal::InvalidRequest);
+        }
+        let arch = self
+            .placed_structure(spec)
+            .ok_or(SiteRefusal::InvalidRequest)?;
+        let site = self
+            .placed_site(arch, point)
+            .map_err(|rejection| site_refusal(&rejection))?;
+        let extra = PlacementFlags::of(&spec.site_excludes);
+        self.check_site_excluding(viewer, arch, site, Knowledge::Player, extra)
             .map_err(|rejection| site_refusal(&rejection))
     }
 }

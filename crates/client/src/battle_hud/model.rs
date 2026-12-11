@@ -21,8 +21,8 @@ use std::fmt::Write;
 use bevy::prelude::*;
 use sim_types::snapshot::{BubbleRenderInstance, PlayerStatusView};
 use sim_types::{
-    AnimState, EntityId, HangarView, LarvaSpawnerView, PlayerId, PlayerView, QueuedItem, Tick,
-    UnitMorphView, UnitTypeId,
+    AnimState, CarrierView, EntityId, HangarView, LarvaSpawnerView, PlayerId, PlayerView,
+    QueuedItem, Tick, UnitMorphView, UnitTypeId,
 };
 
 use super::catalog::CommandCatalog;
@@ -81,6 +81,10 @@ pub struct FocusedUnit {
     pub morph: Option<MorphFocus>,
     /// Its larva and injects, for one of the viewer's own larva spawners only (plan WP8).
     pub larva: Option<LarvaSpawnerView>,
+    /// Its passengers, for one of the viewer's own carriers only (plan
+    /// `2026-12-09-nydus-network` D-11, C-3): an exit of a shared hold reports the hold's, the
+    /// same on every exit. `PlayerView` holds no other player's carrier.
+    pub cargo: Option<CarrierView>,
 }
 
 /// The morph a focused structure or unit is making: what it becomes and how far it has come.
@@ -132,6 +136,14 @@ pub struct HudModel {
     pub larva_line: String,
     /// The numbers `larva_line` was written for.
     shown_larva: Option<LarvaLineFacts>,
+    /// Cached passengers line of the focused carrier (plan `2026-12-09-nydus-network` D-11,
+    /// C-3): "Passengers 3" for an exit of a shared hold, whose slot sizes 5.0.14 hides
+    /// (`ShowCargoSize 0`), and "Cargo 4 / 8" (slots in use of slots in all) for any other
+    /// carrier; rewritten only when one of its numbers changes, empty when the focus is no
+    /// carrier of the viewer's.
+    pub cargo_line: String,
+    /// The numbers `cargo_line` was written for.
+    shown_cargo: Option<CargoLineFacts>,
     generation: Option<SessionGeneration>,
     /// Viewer and tick `view` was written for.
     written: Option<(PlayerId, u32)>,
@@ -195,6 +207,7 @@ impl HudModel {
             buffer!("hud.hangar_line", self.hangar_line),
             buffer!("hud.morph_line", self.morph_line),
             buffer!("hud.larva_line", self.larva_line),
+            buffer!("hud.cargo_line", self.cargo_line),
             buffer!("hud.view.visibility", view.visibility),
             buffer!("hud.view.queues", view.queues),
             buffer!("hud.view.jobs", view.jobs),
@@ -350,6 +363,7 @@ impl HudModel {
             let larva = (!foreign)
                 .then(|| self.view.larva_spawner(id).copied())
                 .flatten();
+            let cargo = (!foreign).then(|| carrier_of(&self.view, id)).flatten();
             Some(FocusedUnit {
                 unit_type: bubble.unit_type,
                 health: bubble.hp_ratio,
@@ -357,11 +371,37 @@ impl HudModel {
                 hangar,
                 morph,
                 larva,
+                cargo,
             })
         });
         self.rewrite_hangar_line();
         self.rewrite_morph_line();
         self.rewrite_larva_line();
+        self.rewrite_cargo_line();
+    }
+
+    /// Rewrites `cargo_line` when the focused carrier's numbers changed (plan
+    /// `2026-12-09-nydus-network` D-11, C-3): "Passengers 3" for a shared hold's exit (the
+    /// hold's count; 5.0.14 shows no slot sizes there), "Cargo 4 / 8" for any other carrier.
+    fn rewrite_cargo_line(&mut self) {
+        let shown = self
+            .focus
+            .and_then(|focus| focus.cargo)
+            .map(CargoLineFacts::of);
+        if shown == self.shown_cargo {
+            return;
+        }
+        self.shown_cargo = shown;
+        self.cargo_line.clear();
+        let _ = match shown {
+            None => Ok(()),
+            Some(CargoLineFacts::Hold { passengers }) => {
+                write!(self.cargo_line, "Passengers {passengers}")
+            }
+            Some(CargoLineFacts::Slots { used, capacity }) => {
+                write!(self.cargo_line, "Cargo {used} / {capacity}")
+            }
+        };
     }
 
     /// Rewrites `morph_line` when the focused morph's target, count or kind changed: "Morphing
@@ -481,6 +521,39 @@ impl LarvaLineFacts {
             releasing: spawner.releasing,
         }
     }
+}
+
+/// The numbers of one cargo line, so it is rewritten only when one changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CargoLineFacts {
+    /// An exit of a shared hold: the hold's passengers.
+    Hold { passengers: u32 },
+    /// Any other carrier: slots in use of slots in all.
+    Slots { used: u32, capacity: u32 },
+}
+
+impl CargoLineFacts {
+    const fn of(carrier: CarrierView) -> Self {
+        if carrier.hold {
+            Self::Hold {
+                passengers: carrier.passengers,
+            }
+        } else {
+            Self::Slots {
+                used: carrier.slots_used,
+                capacity: carrier.capacity,
+            }
+        }
+    }
+}
+
+/// The viewer's carrier `id` in `view`, if it is one (`carriers` is sorted by entity).
+fn carrier_of(view: &PlayerView, id: EntityId) -> Option<CarrierView> {
+    view.carriers
+        .binary_search_by_key(&id, |carrier| carrier.entity)
+        .ok()
+        .and_then(|index| view.carriers.get(index))
+        .copied()
 }
 
 /// Whole match seconds of `ticks` simulation ticks, rounded up.
@@ -648,6 +721,7 @@ mod tests {
             hangar: None,
             morph,
             larva,
+            cargo: None,
         }
     }
 
@@ -691,6 +765,51 @@ mod tests {
 
     /// Plan WP8: a cocoon morphs into its target; an egg hatches its product, with the count
     /// when it makes several.
+    /// C-3 (plan `2026-12-09-nydus-network` D-11): a shared hold's exit shows the hold's
+    /// passenger count and no slot sizes (5.0.14 `ShowCargoSize 0`), so every exit of one hold
+    /// shows the same line; any other carrier shows its slots; the line is rewritten only on a
+    /// change and emptied when the focus carries nothing.
+    #[test]
+    fn the_cargo_line_counts_a_holds_passengers_and_a_carriers_slots() {
+        let exit = |entity: u32| sim_types::CarrierView {
+            entity: EntityId(entity),
+            slots_used: 6,
+            capacity: 1020,
+            unloading: false,
+            cargo_stim: false,
+            hold: true,
+            passengers: 3,
+        };
+        let mut model = HudModel::default();
+        for entity in [7, 9] {
+            model.focus = Some(FocusedUnit {
+                cargo: Some(exit(entity)),
+                ..focused(None, None)
+            });
+            model.rewrite_cargo_line();
+            assert_eq!(model.cargo_line, "Passengers 3", "exit {entity}");
+        }
+        model.cargo_line.push_str(" kept");
+        model.rewrite_cargo_line();
+        assert_eq!(model.cargo_line, "Passengers 3 kept", "nothing changed");
+        let carrier = sim_types::CarrierView {
+            hold: false,
+            slots_used: 4,
+            capacity: 8,
+            passengers: 2,
+            ..exit(5)
+        };
+        model.focus = Some(FocusedUnit {
+            cargo: Some(carrier),
+            ..focused(None, None)
+        });
+        model.rewrite_cargo_line();
+        assert_eq!(model.cargo_line, "Cargo 4 / 8");
+        model.focus = Some(focused(None, None));
+        model.rewrite_cargo_line();
+        assert_eq!(model.cargo_line, "");
+    }
+
     #[test]
     fn the_morph_line_tells_a_cocoon_from_an_egg() {
         let mut model = HudModel::default();
