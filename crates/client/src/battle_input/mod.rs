@@ -1260,6 +1260,7 @@ mod raised_pick_tests {
             stance: sim_types::StanceView::default(),
             status: sim_types::StatusFlags::default(),
             construction_hp_ratio: None,
+            raises_itself: false,
             barrier_ratio: 0.0,
             housed: false,
             mode_zone: None,

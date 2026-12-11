@@ -989,6 +989,7 @@ mod tests {
             stance: StanceView::default(),
             status: StatusFlags::default(),
             construction_hp_ratio: None,
+            raises_itself: false,
             barrier_ratio: 0.0,
             housed: false,
             mode_zone: None,

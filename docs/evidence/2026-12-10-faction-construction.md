@@ -152,3 +152,62 @@ effects and searches, vision, casting, steering pairs, follow, landing and exits
 - **P-16 rotations.** `movement_order_rotations_agree_on_faction_construction`: 18 checkpoints over 900 ticks of two
   consumed builders (one with a queued order, one at an extractor), a released builder and a cancel agree under
   rotations 0, 1 and 7.
+
+## 4. WP4: shields rise with construction (B-350)
+
+`build_vital_start` is not on `origin/main` (the Nydus WP1 that defines it sits on `nydus-build`, unmerged), so WP4
+adds it with Nydus's definition word for word: `catalog/foundation.rs` holds `VitalStartFactor`, and
+`FoundationSpec`/`FoundationDef` carry only `build_vital_start` (Nydus adds `cancelable`, `constructing_armor_bonus`
+and `completion_alert` beside it). When the two branches meet, Nydus's side wins for `foundation.rs`, the
+`FoundationSpec` field docs, `validate_foundation` and the C7 allowlist. Construction reads the factor for life and
+shields; the default reproduces the old tenth of life bit for bit (S-N10). `work_on_foundation` adds the shield gain
+capped at the row's `max_shields`; `finish_structure` no longer fills shields. No hashed field changed, so the schema
+stays 88 and the goldens are byte-identical. P-11: `shields_rise_with_construction_from_a_tenth`,
+`shield_damage_during_construction_stays_taken_until_regeneration`, `a_foundation_without_shields_gains_none`.
+
+## 5. WP5: presentation and client (D-11, P-17)
+
+### 5.1 What changed
+
+| Where | Change |
+|---|---|
+| `sim_types` `BubbleRenderInstance` | `raises_itself: bool` (serde default `false`) beside `construction_hp_ratio`; `housed` doc covers a unit inside a foundation |
+| `sim_core` `world/snapshot.rs` | `housed: is_housed() \|\| is_inside_foundation()`; `raises_itself` from `Construction::raises_itself()` (new); `false` on a remembered image |
+| `client` `battle_input/context_order.rs` | `Construct`, and the wait at an unfinished extractor, only on a foundation its builders raise |
+| `client` `battle_pipeline/commands.rs` | `can_receive_order` refuses every hidden unit |
+| `client` fog, selection docs | name the builder inside a foundation beside the housed gatherer |
+
+Tests (P-17 and D-11): `faction_construction_tests::the_snapshot_publishes_who_raises_a_foundation_and_hides_the_builder_inside`
+(consumed, released and maintained builders through the tick API); `context_order::a_foundation_that_raises_itself_is_walked_to_not_constructed`
+(a released builder on its own warp-in and assimilator gets `Move`, a maintained builder on a paused foundation
+`Construct`); `card::a_self_raising_foundation_offers_cancel_and_no_construct` (the foundation laid through the
+simulation); `battle_pipeline::fog::a_builder_inside_its_foundation_leaves_the_selection_and_is_not_drawn` (the real
+`apply_battle_fog` system on a synthetic snapshot: hidden, out of the selection, kept in its control group; the
+foundation and a free worker stay drawn and selected). `snapshot_serialization` reads an old record without the new key.
+
+Runs (logs in `~/scratch/faction-wp4/`): clippy `--workspace --all-targets -D warnings` clean (`wp5-clippy.log`);
+`sim_types` `snapshot_serialization` 11/11; `sim_core` release `faction_construction_tests` 18,
+`construction_lifecycle_tests` 18, `player_view_tests` 37, `remembered_structure_tests` 7 (`wp5-simcore.log`);
+`client` lib, the touched modules, 221/221 (`wp5-client.log`).
+
+### 5.2 The capture (plan §10): open
+
+The shipped consumed builder (`nectar_worker`) has no flipbook, and the client refuses a unit without media, so no
+picture of it can be made without new media (Q0207 U-28, charter §1.2). The review child (an ignored, env-gated GPU
+test like `air_indicator_review_gpu_tests.rs`) staged the role instead: it gave `PeonRule::Consumed` /
+`BuildApproach::Centre` to the first worker row with media (`welder_drone`) and ordered it to build its plain supply
+structure (`capacitor_dome`, 2×2) at cell (32, 32) of the shipped battle map, every cell from (31, 31) to (35, 35)
+`BUILDABLE | GROUND_PATHABLE`. Under the developer profile (switching to `Player` after boot is not possible: the
+Player-only resources are not there) on the RX 580 (radv, `with-gpu-lock` through `gpu_run`):
+
+- The build is admitted. From its first tick the builder's task goal is (35.5, 33.5), not the site's centre
+  (33, 33) that `approach_site_centre` sets for a 2×2 site at (32, 32). It walks there and, on reaching it, its
+  `Build` ends `Unreachable` with no foundation.
+- The same staging in `sim_core` (the SCV analogue made consumed, building the same row at (24, 12) of the flat test
+  map) lays the foundation at (25, 13) as D-4 says.
+
+So the goal comes from somewhere the flat-map test does not reach. It is not yet settled whether that is in the
+client's path (how the battle session submits or steps the order) or in the simulation on this map. Only
+`01-walking.png` exists (`~/scratch/faction-construction-build/review/radv/`). The child and the run log are in
+`~/scratch/faction-wp4/` (`faction_construction_review_gpu_tests.rs.wip`, `wp5-review-run.log`). They are not
+committed, so no failing review test ships.
