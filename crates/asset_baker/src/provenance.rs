@@ -326,6 +326,12 @@ pub struct SeamRecord {
     pub scale_permille: u32,
     /// How many of the last kept frames were blended toward frame 0.
     pub crossfade_frames: u8,
+    /// Whether the seam asked for the scale lock. Recorded by plated bakes (format 4, plan
+    /// `2026-12-09-grey-backdrop-ml-matting.md` Amendment 3 §A3.5), whose lock may measure no
+    /// zoom and record `scale_permille` 0 either way; absent from opaque and keyed records,
+    /// which keep their bytes, and for which a re-bake reads the lock from `scale_permille`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale_lock: Option<bool>,
 }
 
 /// How the atlas was baked.
@@ -2152,6 +2158,7 @@ mod tests {
                     seam: Some(SeamRecord {
                         sampling: FrameSampling::Loop,
                         scale_permille: 61,
+                        scale_lock: None,
                         crossfade_frames: 2,
                     }),
                     decode: None,

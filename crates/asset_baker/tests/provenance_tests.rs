@@ -1292,6 +1292,7 @@ fn a_record_written_before_seam_repair_existed_still_loads() {
             sampling: FrameSampling::Loop,
             scale_permille: 61,
             crossfade_frames: 2,
+            scale_lock: None,
         }),
         ..record
     };

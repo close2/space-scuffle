@@ -1,5 +1,5 @@
 //! Pre-matted alpha plates, end to end (plan `docs/plans/2026-12-09-grey-backdrop-ml-matting.md`,
-//! §6 T-P1 to T-P9, and Amendment 3 §A3.6 T-Q1 and T-Q2).
+//! §6 T-P1 to T-P9, Amendment 3 §A3.5 T-L1 to T-L3 and §A3.6 T-Q1 and T-Q2).
 //!
 //! # Fixture
 //! `tests/fixtures/plates/` holds one real pilot clip (`aether_automaton_idle.mp4`, a
@@ -14,17 +14,21 @@
 //! The bake runs through the built `asset_baker` binary (`bake-unit-videos --plates`), on a
 //! copy of the shipped data bundle in a temporary directory, for a combat unit chosen from the
 //! shipped catalog by capability. Nothing under `assets/` is written. The bundle declares the
-//! unit's Idle seam without a scale lock, which plated states refuse.
+//! unit's Idle seam with a cross-fade and, unless a test asks for one, without a scale lock, so
+//! that T-P9's committed hash stays that of the unlocked bake.
 //!
 //! T-Q1 and T-Q2 change a temporary copy of the fixture (a pasted veil in one plate; a band of
 //! the subject's own colour reaching the frame's edge, in the clip and its plates), re-hash it
-//! as a tool would, and measure it. The committed fixture is never changed.
+//! as a tool would, and measure it. T-L2 makes a zooming clip from the fixture (every frame and
+//! its plate pushed in by the same map, re-encoded and re-hashed) and bakes it with the scale
+//! lock (Amendment 3 §A3.5). The committed fixture is never changed.
 
 #![allow(
     clippy::expect_used,
     clippy::panic,
     clippy::unwrap_used,
     clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
     clippy::cast_sign_loss,
     clippy::doc_markdown
 )]
@@ -118,8 +122,14 @@ struct Work {
 
 impl Work {
     /// A fresh bundle under a temporary directory, or under `fixed` (emptied first) when
-    /// given: the shared bake lives at a fixed path because a static keeps no `TempDir`.
+    /// given: the shared bake lives at a fixed path because a static keeps no `TempDir`. The
+    /// Idle seam has no scale lock.
     fn new(fixed: Option<PathBuf>) -> Self {
+        Self::with_seam(fixed, false)
+    }
+
+    /// As [`Work::new`], with the Idle seam's scale lock as `scale_lock` says.
+    fn with_seam(fixed: Option<PathBuf>, scale_lock: bool) -> Self {
         let (root, path) = if let Some(path) = fixed {
             if path.exists() {
                 std::fs::remove_dir_all(&path).expect("empty the shared bake");
@@ -143,7 +153,7 @@ impl Work {
             path,
             slug,
         };
-        work.declare_idle_without_scale_lock();
+        work.declare_idle_seam(scale_lock);
         std::fs::copy(fixture_clip(), work.clip()).expect("copy clip");
         copy_tree(&fixture_set(), &work.set_dir());
         std::fs::write(
@@ -164,9 +174,17 @@ impl Work {
         work
     }
 
-    /// Adds the unit to the `loops` overrides with an Idle seam that cross-fades but does not
-    /// lock the scale.
-    fn declare_idle_without_scale_lock(&self) {
+    /// The unit's `loops` override: an Idle seam that cross-fades 2 frames, with or without the
+    /// scale lock.
+    fn idle_override(&self, scale_lock: bool) -> String {
+        format!(
+            "\n            \"{}\": {{\n                Idle: (pin_end: true, seam: Some((scale_lock: {scale_lock}, crossfade_frames: 2))),\n            }},",
+            self.slug
+        )
+    }
+
+    /// Adds [`Work::idle_override`] to the `loops` overrides.
+    fn declare_idle_seam(&self, scale_lock: bool) {
         let style = self.style_file();
         let text = std::fs::read_to_string(&style).expect("style");
         let loops = text.find("loops: (").expect("the style has loops");
@@ -175,12 +193,18 @@ impl Work {
                 .find("overrides: {")
                 .expect("the loops have overrides")
             + "overrides: {".len();
-        let entry = format!(
-            "\n            \"{}\": {{\n                Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),\n            }},",
-            self.slug
-        );
+        let entry = self.idle_override(scale_lock);
         std::fs::write(&style, format!("{}{entry}{}", &text[..at], &text[at..]))
             .expect("write style");
+    }
+
+    /// Changes the declared Idle seam's scale lock in the bundle's style.
+    fn set_idle_scale_lock(&self, from: bool, to: bool) {
+        let style = self.style_file();
+        let text = std::fs::read_to_string(&style).expect("style");
+        let (old, new) = (self.idle_override(from), self.idle_override(to));
+        assert!(text.contains(&old), "the style declares the Idle seam");
+        std::fs::write(&style, text.replacen(&old, &new, 1)).expect("write style");
     }
 
     fn style_file(&self) -> PathBuf {
@@ -856,4 +880,182 @@ fn measured_fixture_coverage(spec: &PlatesSpec) -> u32 {
         .expect("the fixture measures")
         .checks
         .coverage_min_permille
+}
+
+/// The Idle's plate checks in `work`'s record.
+fn idle_checks(work: &Work) -> asset_baker::plates::checks::PlatesChecks {
+    match &work.record().states[&AnimState::Idle].matte {
+        Some(StateMatte::Plates { checks, .. }) => *checks,
+        other => panic!("the Idle state is not plated: {other:?}"),
+    }
+}
+
+/// T-L1: the fixture bakes with the scale lock asked: no refusal; the record says the lock was
+/// asked and records its enlargement, 0 because the fixture's camera holds still; the P-figures equal those of the shared bake without a
+/// lock, because the checks run on the clip's unmoved frames, before the lock.
+#[test]
+fn t_l1_the_fixture_bakes_with_a_scale_lock_and_unchanged_figures() {
+    let work = Work::with_seam(None, true);
+    let stdout = work.bake();
+    let seam = work.record().states[&AnimState::Idle]
+        .seam
+        .expect("the Idle has a seam repair");
+    println!("fixture with the scale lock: {seam:?}");
+    assert_eq!(seam.scale_lock, Some(true));
+    assert_eq!(seam.crossfade_frames, 2);
+    // The fixture's camera holds still: its fitted zoom is under the lock's threshold, so the
+    // lock applies nothing (Amendment 3 §A3.5: T-L2 carries the zoom case).
+    assert_eq!(seam.scale_permille, 0);
+    assert!(stdout.contains("scale lock 0 per mille"), "{stdout}");
+    assert_eq!(idle_checks(&work), idle_checks(shared()));
+    assert_eq!(
+        std::fs::read(work.png()).expect("atlas bytes"),
+        std::fs::read(shared().png()).expect("atlas bytes"),
+        "a lock that applies nothing leaves the atlas's bytes"
+    );
+    let unlocked = shared().record().states[&AnimState::Idle]
+        .seam
+        .expect("the shared Idle has a seam repair");
+    assert_eq!(
+        (unlocked.scale_lock, unlocked.scale_permille),
+        (Some(false), 0)
+    );
+}
+
+/// `values` (`channels` per pixel, `width`×`height`) pushed in by `magnification` about the
+/// frame's centre: output pixel `q` samples `c + (q − c) / magnification` bilinearly, a sample
+/// beyond the frame repeating its edge pixel. A camera push-in, applied alike to a frame and
+/// its plate.
+fn pushed_in(
+    values: &[u8],
+    channels: usize,
+    (width, height): (usize, usize),
+    magnification: f64,
+) -> Vec<u8> {
+    let centre = [(width - 1) as f64 / 2.0, (height - 1) as f64 / 2.0];
+    let source = |q: usize, axis: usize, side: usize| {
+        let s = (centre[axis] + (q as f64 - centre[axis]) / magnification)
+            .clamp(0.0, (side - 1) as f64);
+        let s0 = s.floor() as usize;
+        (s0, (s0 + 1).min(side - 1), s - s0 as f64)
+    };
+    let mut out = vec![0_u8; values.len()];
+    for y in 0..height {
+        let (y0, y1, fy) = source(y, 1, height);
+        for x in 0..width {
+            let (x0, x1, fx) = source(x, 0, width);
+            for c in 0..channels {
+                let at = |sx: usize, sy: usize| f64::from(values[(sy * width + sx) * channels + c]);
+                let upper = at(x0, y0) + (at(x1, y0) - at(x0, y0)) * fx;
+                let lower = at(x0, y1) + (at(x1, y1) - at(x0, y1)) * fx;
+                out[(y * width + x) * channels + c] =
+                    (upper + (lower - upper) * fy).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    out
+}
+
+/// The zoom of T-L2's clip from its first frame to its last (6 %).
+const PUSH_IN_GROWTH: f64 = 0.06;
+
+/// T-L2: a zooming clip made from the fixture (every frame and its plate pushed in by the same
+/// steady 6 % zoom, the clip re-encoded losslessly and the plate set re-hashed, in a temporary
+/// directory) bakes with the scale lock: the lock measures the zoom and records an
+/// enlargement near the kept frames' share of it, the P-checks pass, and the loop's wrap is
+/// within the loop check's bound, as T-P7 asks of the unmoved fixture.
+#[test]
+fn t_l2_a_zooming_plated_clip_bakes_with_the_lock_and_wraps() {
+    let fixture = load_plate_set(&fixture_set()).expect("the fixture loads");
+    let size = (
+        fixture.record.source.width as usize,
+        fixture.record.source.height as usize,
+    );
+    let last = (fixture.planes.len() - 1) as f64;
+    let magnification = |index: usize| (1.0 + PUSH_IN_GROWTH).powf(index as f64 / last);
+    let dir = tempfile::tempdir().expect("tempdir");
+    let frames_dir = dir.path().join("frames");
+    std::fs::create_dir_all(&frames_dir).expect("frames dir");
+    let mut planes = fixture.planes.clone();
+    decode_native(&ffmpeg(), &fixture_clip(), &mut |index, rgb| {
+        let m = magnification(index);
+        planes[index] = pushed_in(&fixture.planes[index], 1, size, m);
+        image::RgbImage::from_raw(size.0 as u32, size.1 as u32, pushed_in(rgb, 3, size, m))
+            .expect("frame size")
+            .save(frames_dir.join(format!("f_{index:04}.png")))
+            .expect("frame png");
+    })
+    .expect("the fixture decodes");
+    let zooming = dir.path().join("zooming_idle.mp4");
+    let status = std::process::Command::new(ffmpeg())
+        .args(["-y", "-loglevel", "error", "-framerate", "24", "-i"])
+        .arg(frames_dir.join("f_%04d.png"))
+        .args([
+            "-c:v",
+            "libx264",
+            "-qp",
+            "0",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+        ])
+        .arg(&zooming)
+        .status()
+        .expect("ffmpeg runs");
+    assert!(status.success(), "ffmpeg could not encode the zooming clip");
+    let set = rehashed_set(dir.path(), &fixture, &planes, Some(&zooming));
+
+    let work = Work::with_seam(None, true);
+    std::fs::copy(&zooming, work.clip()).expect("copy the zooming clip");
+    let output = work.bake_with(&set);
+    assert!(output.status.success(), "{}", common::cli::text(&output));
+    let seam = work.record().states[&AnimState::Idle]
+        .seam
+        .expect("the Idle has a seam repair");
+    let checks = idle_checks(&work);
+    println!("zooming clip: {seam:?}, {checks:?}");
+    assert_eq!(seam.scale_lock, Some(true));
+    // The kept frames span nearly the whole clip, so the lock undoes nearly the whole zoom.
+    let expected = (PUSH_IN_GROWTH * 1000.0) as u32;
+    assert!(
+        seam.scale_permille.abs_diff(expected) <= 8,
+        "{} per mille, the push-in is about {expected}",
+        seam.scale_permille
+    );
+    let measures =
+        asset_baker::clip_review::measure_loop(&idle_frames(&work)).expect("the loop measures");
+    println!("zooming clip loop: {measures:?}");
+    assert!(
+        measures.wrap >= measures.step - LOOP_STEP_MARGIN,
+        "{measures:?}"
+    );
+}
+
+/// T-L3: `rebake --changed-only` leaves a plated atlas alone while its seam is unchanged,
+/// re-bakes it when the seam's scale lock changes from off to on (the record says which was
+/// asked, since a lock that measures no zoom records 0 per mille as no lock does), and leaves
+/// it alone again afterwards.
+#[test]
+fn t_l3_rebake_follows_a_plated_seams_scale_lock() {
+    let work = Work::new(None);
+    work.bake();
+    let first = std::fs::read(work.png()).expect("atlas bytes");
+    let unchanged = rebake(&work, true);
+    assert!(unchanged.contains("unchanged; not re-baked"), "{unchanged}");
+    assert_eq!(std::fs::read(work.png()).expect("atlas bytes"), first);
+
+    work.set_idle_scale_lock(false, true);
+    let changed = rebake(&work, true);
+    assert!(changed.contains("Re-baked 1 atlas"), "{changed}");
+    let seam = work.record().states[&AnimState::Idle]
+        .seam
+        .expect("the Idle has a seam repair");
+    assert_eq!(seam.scale_lock, Some(true));
+
+    let locked = std::fs::read(work.png()).expect("atlas bytes");
+    assert_eq!(locked, first, "the fixture's lock applies nothing (T-L1)");
+    let again = rebake(&work, true);
+    assert!(again.contains("unchanged; not re-baked"), "{again}");
+    assert_eq!(std::fs::read(work.png()).expect("atlas bytes"), locked);
 }

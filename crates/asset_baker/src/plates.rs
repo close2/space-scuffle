@@ -26,7 +26,10 @@
 //!
 //! # Invariants
 //! - **Bit-identical.** The same clip, plate set and spec give the same atlas bytes on every
-//!   host: integer decode, checked-in colour tables, IEEE `+ − × ÷ sqrt` in a fixed order.
+//!   host: integer decode, checked-in colour tables, IEEE `+ − × ÷ sqrt` in a fixed order. A
+//!   state whose seam repair applies a scale lock adds `loop_metrics`' zoom fit and its
+//!   magnification (`ln`, `exp`), which give the same bytes on the same platform, as for opaque
+//!   states.
 //! - **No identity, model or tool is named in code.** Ids are opaque data (charter §3.3).
 //! - **No fallback.** A refused plate set is refused; the state is never keyed or baked opaque
 //!   instead (stop rule S-P5).
@@ -41,7 +44,7 @@ use crate::canonical_decode::{decode_native, output_sources, DecodeRecord, Decod
 use crate::error::BakerError;
 use crate::ffmpeg_importer::{clip_duration_ms, keyed_crossfade, FrameSpec};
 use crate::ledger::sha256_hex;
-use crate::loop_metrics::SeamRepair;
+use crate::loop_metrics::{apply_scale_lock_premultiplied, plan_scale_lock, SeamRepair};
 use crate::matte::refine::pad_frame;
 use crate::provenance::{FrameSampling, SeamRecord};
 use backdrop::Backdrop;
@@ -372,13 +375,6 @@ pub enum PlatesError {
         /// `(coverage_min_permille, coverage_max_permille)`.
         limits: (u32, u32),
     },
-    /// The seam repair's scale lock was asked for on a plated state; plates are matted on the
-    /// clip's own frames, which the lock would move.
-    #[error("{clip}: a plated state cannot have a scale lock (plates are matted on the clip's unmoved frames); set the state's seam to scale_lock: false")]
-    ScaleLock {
-        /// The clip.
-        clip: String,
-    },
     /// The `plates` block of `media_style.ron` is out of range.
     #[error("the plates spec is invalid: {0}")]
     Spec(String),
@@ -596,24 +592,22 @@ fn mean_centre_srgb8(backdrops: &[Backdrop]) -> [u8; 3] {
     })
 }
 
-/// Bakes one plated state (D-4, D-5): [`measure_plates`] and the refusals P-3 and P-5 to P-7,
-/// then the kept frames unmixed at the clip's size (P-4 checked), cropped and scaled to the
-/// decode geometry in premultiplied linear light, padded, and cross-faded as the seam says.
+/// Bakes one plated state (D-4, D-5; Amendment 3 §A3.5): [`measure_plates`] and the refusals
+/// P-3 and P-5 to P-7 on the clip's unmoved frames, then the kept frames unmixed at the clip's
+/// size (P-4 checked); when the seam asks for a scale lock, the lock is planned on the decoded
+/// kept frames and applied to the unmixed ones in premultiplied linear light
+/// ([`apply_scale_lock_premultiplied`]); last, the frames are cropped and scaled to the decode
+/// geometry in premultiplied linear light, padded, and cross-faded as the seam says.
 ///
 /// # Errors
-/// As [`measure_plates`]; every [`PlatesError`] refusal; [`PlatesError::ScaleLock`] for a seam
-/// with a scale lock.
+/// As [`measure_plates`]; every [`PlatesError`] refusal; [`BakerError::SeamRepairRefused`] when
+/// the clip's zoom is not a steady camera zoom the lock may undo.
 pub fn bake_plated_clip(
     request: PlatedRequest<'_>,
     frame: FrameSpec,
 ) -> Result<PlatedClip, BakerError> {
     let label = request.label;
-    if request.seam.is_some_and(|seam| seam.scale_lock) {
-        return Err(PlatesError::ScaleLock {
-            clip: label.to_string(),
-        }
-        .into());
-    }
+    let lock = request.seam.is_some_and(|seam| seam.scale_lock);
     let measured = measure_plates(
         request.ffmpeg,
         request.clip,
@@ -648,36 +642,19 @@ pub fn bake_plated_clip(
         supersampled: false,
     }
     .geometry(source.width, source.height);
-    let mut unmixed: BTreeMap<usize, RgbaImage> = BTreeMap::new();
-    let mut invented: Option<(usize, u64)> = None;
-    decode_native(request.ffmpeg, request.clip, &mut |index, rgb| {
-        if !wanted.contains(&index) {
-            return;
-        }
-        let (Some(plane), Some(fit)) = (plates.planes.get(index), measured.backdrops.get(index))
-        else {
-            return;
-        };
-        let straight = unmix::unmix_frame(rgb, plane, fit, request.spec);
-        let count = unmix::count_invented(&straight, rgb, request.spec);
-        if count > 0 && invented.is_none() {
-            invented = Some((index, count));
-        }
-        unmixed.insert(index, straight);
-    })?;
-    if let Some((frame, pixels)) = invented {
-        return Err(PlatesError::Invented {
-            clip: label.to_string(),
-            frame,
-            pixels,
-        }
-        .into());
-    }
-    let mut frames = Vec::with_capacity(kept_sources.len());
-    for index in &kept_sources {
-        let native = unmixed
-            .get(index)
-            .ok_or_else(|| identity(label, format!("source frame {index} was never decoded")))?;
+    let (unmixed, decoded) = unmix_kept(request, &measured, &wanted, lock)?;
+    let kept_frames = in_kept_order(&unmixed, &kept_sources, label)?;
+    let (kept_frames, scale_permille) = if lock {
+        let plan = plan_scale_lock(&in_kept_order(&decoded, &kept_sources, label)?, label)?;
+        (
+            apply_scale_lock_premultiplied(&kept_frames, &plan),
+            plan.enlargement_permille(),
+        )
+    } else {
+        (kept_frames, 0)
+    };
+    let mut frames = Vec::with_capacity(kept_frames.len());
+    for native in &kept_frames {
         let mut scaled =
             unmix::scale_premultiplied(native, geometry.crop, (geometry.width, geometry.height));
         pad_frame(&mut scaled, request.spec.pad_px);
@@ -692,8 +669,9 @@ pub fn bake_plated_clip(
         frames,
         seam: request.seam.map(|seam| SeamRecord {
             sampling,
-            scale_permille: 0,
+            scale_permille,
             crossfade_frames: seam.crossfade_frames,
+            scale_lock: Some(seam.scale_lock),
         }),
         duration_ms,
         decode: measured.decode.clone(),
@@ -707,6 +685,90 @@ pub fn bake_plated_clip(
             checks: measured.checks,
         },
     })
+}
+
+/// Frames keyed by their source frame index.
+type FramesBySource = BTreeMap<usize, RgbaImage>;
+
+/// The source frames `wanted`, decoded and unmixed at the clip's size, keyed by source index,
+/// with P-4 checked on each; with `lock`, also the decoded frames themselves, opaque, which the
+/// scale lock measures.
+///
+/// # Errors
+/// A decode error, or [`PlatesError::Invented`] for the first frame where P-4 fails.
+fn unmix_kept(
+    request: PlatedRequest<'_>,
+    measured: &PlatesMeasurement,
+    wanted: &BTreeSet<usize>,
+    lock: bool,
+) -> Result<(FramesBySource, FramesBySource), BakerError> {
+    let size = (
+        measured.plates.record.source.width,
+        measured.plates.record.source.height,
+    );
+    let mut unmixed: BTreeMap<usize, RgbaImage> = BTreeMap::new();
+    let mut decoded: BTreeMap<usize, RgbaImage> = BTreeMap::new();
+    let mut invented: Option<(usize, u64)> = None;
+    decode_native(request.ffmpeg, request.clip, &mut |index, rgb| {
+        if !wanted.contains(&index) {
+            return;
+        }
+        let (Some(plane), Some(fit)) = (
+            measured.plates.planes.get(index),
+            measured.backdrops.get(index),
+        ) else {
+            return;
+        };
+        if lock {
+            decoded.insert(index, opaque_frame(rgb, size));
+        }
+        let straight = unmix::unmix_frame(rgb, plane, fit, request.spec);
+        let count = unmix::count_invented(&straight, rgb, request.spec);
+        if count > 0 && invented.is_none() {
+            invented = Some((index, count));
+        }
+        unmixed.insert(index, straight);
+    })?;
+    if let Some((frame, pixels)) = invented {
+        return Err(PlatesError::Invented {
+            clip: request.label.to_string(),
+            frame,
+            pixels,
+        }
+        .into());
+    }
+    Ok((unmixed, decoded))
+}
+
+/// A decoded frame (packed 8-bit sRGB, `size` = width and height) as an opaque RGBA image, the
+/// form [`plan_scale_lock`] measures.
+fn opaque_frame(rgb: &[u8], size: (u32, u32)) -> RgbaImage {
+    let mut frame = RgbaImage::new(size.0, size.1);
+    for (pixel, colour) in frame.pixels_mut().zip(rgb.as_chunks::<3>().0) {
+        *pixel = image::Rgba([colour[0], colour[1], colour[2], u8::MAX]);
+    }
+    frame
+}
+
+/// The frames of `by_source` for `kept_sources`, in kept order (a source frame kept twice
+/// appears twice).
+///
+/// # Errors
+/// [`PlatesError::Identity`] for a kept source frame the decode never produced.
+fn in_kept_order(
+    by_source: &FramesBySource,
+    kept_sources: &[usize],
+    label: &str,
+) -> Result<Vec<RgbaImage>, PlatesError> {
+    kept_sources
+        .iter()
+        .map(|index| {
+            by_source
+                .get(index)
+                .cloned()
+                .ok_or_else(|| identity(label, format!("source frame {index} was never decoded")))
+        })
+        .collect()
 }
 
 impl From<PlatesError> for BakerError {

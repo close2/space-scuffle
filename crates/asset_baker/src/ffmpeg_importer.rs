@@ -1210,6 +1210,7 @@ pub fn decode_repaired_source(
             sampling: FrameSampling::Loop,
             scale_permille,
             crossfade_frames: seam.crossfade_frames,
+            scale_lock: None,
         }),
         duration_ms,
         decode: decoded.record,
