@@ -106,6 +106,7 @@ fn last_outcome(world: &SimWorld) -> Result<(), GameCommandError> {
 /// A hitscan weapon dealing 10 every 10 ticks at range 6, without random delay.
 fn rifle() -> WeaponSpec {
     WeaponSpec {
+        key: sim_types::WeaponKey::default(),
         name: "BurrowStanceTestRifle".to_string(),
         visual_kind: WeaponVisualKind::Hitscan,
         target_flags: AttributeFlags::all(),

@@ -191,7 +191,9 @@ impl SimWorld {
     }
 
     /// The greatest distance between `caster`'s centre and its target's centre at which the cast
-    /// is in range, world units: the ability's `cast_range` plus the caster's radius plus the
+    /// is in range, world units: the ability's cast range with the caster's owner's research
+    /// ([`Self::effective_cast_range`], plan `2026-12-10-weapon-and-ability-range-upgrades`
+    /// D-4) plus the caster's radius plus the
     /// target body's `target_radius` (`RangeUseCasterRadius`, plan D-7.1). [`Self::cast_in_range`]
     /// tests it, and a cast's approach brakes into it (plan
     /// `2026-12-07-ability-no-deceleration` D-2), so both measure the same reach.
@@ -201,8 +203,7 @@ impl SimWorld {
         ability: &AbilitySpec,
         target_radius: SimScalar,
     ) -> SimScalar {
-        ability
-            .cast_range
+        self.effective_cast_range(caster, ability)
             .saturating_add(self.radius_of(caster))
             .saturating_add(target_radius)
     }

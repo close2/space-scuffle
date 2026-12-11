@@ -35,6 +35,7 @@ fn flat_world() -> SimWorld {
 /// A hitscan weapon dealing `damage` every `period` ticks at range 5, without random delay.
 fn weapon(damage: i32, period: u16) -> WeaponSpec {
     WeaponSpec {
+        key: sim_types::WeaponKey::default(),
         name: "BarrierTestGun".to_string(),
         visual_kind: WeaponVisualKind::Hitscan,
         target_flags: AttributeFlags::all(),

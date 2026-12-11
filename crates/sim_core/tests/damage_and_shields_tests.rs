@@ -124,6 +124,7 @@ fn dummy_weapon_spec(
     bonus_light: SimScalar,
 ) -> WeaponSpec {
     WeaponSpec {
+        key: sim_types::WeaponKey::default(),
         name: "TestGun".to_string(),
         visual_kind: WeaponVisualKind::Hitscan,
         target_flags: AttributeFlags::all(),
@@ -759,6 +760,7 @@ fn test_friendly_fire_splash_damages_allies_vs_enemy_only_splash() {
 
     // Case A: Weapon with friendly_fire: true
     let friendly_fire_weapon = WeaponSpec {
+        key: sim_types::WeaponKey::default(),
         name: "Artillery Shell (Friendly Fire)".to_string(),
         visual_kind: WeaponVisualKind::Hitscan,
         target_flags: AttributeFlags::all(),

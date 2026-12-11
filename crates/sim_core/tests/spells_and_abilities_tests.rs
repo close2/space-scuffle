@@ -267,6 +267,7 @@ fn test_siege_mode_toggle_immobility_and_long_range_splash() {
         .expect("spawn tank");
 
     let sieged_weapon = WeaponSpec {
+        key: sim_types::WeaponKey::default(),
         name: "Shock Cannon".to_string(),
         visual_kind: WeaponVisualKind::Hitscan,
         target_flags: AttributeFlags::all(),

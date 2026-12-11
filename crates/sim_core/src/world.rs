@@ -37,6 +37,7 @@ pub(crate) mod landing;
 pub mod mode_switch;
 pub(crate) mod mode_zone;
 pub(crate) mod presentation;
+pub(crate) mod range_research;
 pub(crate) mod snapshot;
 pub(crate) mod spawns;
 pub mod stance_motion;

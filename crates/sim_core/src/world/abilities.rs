@@ -571,7 +571,7 @@ impl SimWorld {
         if ability.energy_cost < SimScalar::ZERO {
             return Err(admission(crate::entity::EntityAdmissionError::NegativeCost));
         }
-        if ability.cast_range < SimScalar::ZERO {
+        if self.effective_cast_range(entity, ability) < SimScalar::ZERO {
             return Err(MovementInvariant::Arithmetic {
                 entity: entity_id,
                 operation: "ability range",
@@ -674,13 +674,15 @@ impl SimWorld {
         target_pos: Option<SimVec2>,
         switch: bool,
     ) -> bool {
+        // An authored range of 0 means no range limit; research adds to a positive one only
+        // (catalog validation, plan `2026-12-10-weapon-and-ability-range-upgrades` D-5).
         let Some(pos) = target_pos.filter(|_| ability.cast_range > SimScalar::ZERO) else {
             return true;
         };
         let reach = if switch {
             self.cast_reach(entity, ability, SimScalar::ZERO)
         } else {
-            ability.cast_range
+            self.effective_cast_range(entity, ability)
         };
         crate::movement::math::within_distance(entity.position, pos, i128::from(reach.raw()))
     }

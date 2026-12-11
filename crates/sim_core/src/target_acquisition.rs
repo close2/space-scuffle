@@ -1003,7 +1003,7 @@ impl SimWorld {
             return false;
         };
         let radii = entity.firing_radius(arch) + target_arch.collision_radius;
-        let reach = self.entity_weapon_range(entity, weapon, &arch.slug) + radii;
+        let reach = self.entity_weapon_range_of(entity, weapon, arch) + radii;
         let distance = entity.position.distance(target.position);
         distance <= reach
             && (weapon.min_range <= SimScalar::ZERO || distance >= weapon.min_range + radii)
@@ -1431,9 +1431,11 @@ impl SimWorld {
             })
     }
 
-    /// The farthest `entity` scans beyond both edges against any candidate, in world units: its
-    /// archetype's scan range, or the effective range (upgrades included) of its longest weapon,
-    /// the siege weapon while sieged, when that is greater.
+    /// The farthest `entity` scans beyond both edges against any candidate, in world units: the
+    /// greatest, over its weapons (the siege weapon while sieged), of the scan range it scans
+    /// with that weapon (its stance's, plus the weapon's researched scan delta, plan
+    /// `2026-12-10-weapon-and-ability-range-upgrades` Amendment 1, A1.2) and that weapon's
+    /// effective range (upgrades included); its stance's scan range without a weapon.
     fn scan_extent(&self, entity: &Entity, arch: &UnitArchetype) -> SimScalar {
         [
             arch.ground_weapon.as_ref(),
@@ -1443,7 +1445,10 @@ impl SimWorld {
         ]
         .into_iter()
         .flatten()
-        .map(|weapon| self.entity_weapon_range(entity, weapon, &arch.slug))
+        .map(|weapon| {
+            let (range, scan) = self.acquisition_reach(entity, arch, weapon);
+            range.max(scan)
+        })
         .fold(entity.scan_range(arch), SimScalar::max)
     }
 
@@ -1452,7 +1457,8 @@ impl SimWorld {
     /// An enemy is a candidate when its edge lies within the scan range of `entity`'s edge: the
     /// centre distance minus both collision radii, as weapon reach is measured (`StarCraft` II
     /// `MinScanRange`, Q0057). The scan range against a candidate is the archetype's, or the
-    /// effective range of the weapon `entity` would use against it when that is greater: in
+    /// effective range of the weapon `entity` would use against it when that is greater, the
+    /// scan raised by the weapon's researched scan delta (`SimWorld::effective_scan_range`): in
     /// `StarCraft` II a weapon scans to its `MinScanRange` or its `Range`, whichever is greater
     /// (audit §11.1), so a sieged unit scans as far as its siege weapon reaches. The catalog's
     /// largest collision radius in `scope` bounds how far beyond that range a candidate's centre
@@ -1504,9 +1510,10 @@ impl SimWorld {
                 continue;
             };
             let radii = entity.firing_radius(arch) + target_arch.collision_radius;
-            let scan_range = entity
-                .scan_range(arch)
-                .max(self.entity_weapon_range(entity, weapon, &arch.slug));
+            // The weapon's scan (with its researched `MinScanRange` delta) or its range,
+            // whichever is greater (plan `2026-12-10-weapon-and-ability-range-upgrades` A1.2).
+            let (range, scan) = self.acquisition_reach(entity, arch, weapon);
+            let scan_range = scan.max(range);
             if dist > scan_range + radii {
                 continue;
             }

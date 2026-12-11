@@ -35,7 +35,7 @@ use sim_types::{
     SimAngle, SimScalar, SimVec2, SpawnOrder, SplashArc, SplashCliff, SplashImpact, SplashLine,
     SplashLineAxis, SplashLineOrigin, SplashShape, StanceAbilities, StanceLocomotion, StanceOrders,
     StrafeSpec, StrikeIntervals, StrikeMagazineSpec, StructureStrike, Supply, ThrowSpec,
-    TimedLifeSpec, TransportSpec, TurretIdle, UnitModeSpec, UnitTypeId, UpgradeEffect,
+    TimedLifeSpec, TransportSpec, TurretIdle, UnitModeSpec, UnitTypeId, UpgradeEffect, WeaponKey,
     WeaponVisualKind,
 };
 pub use sim_types::{SplashSpec, SplashZone, WeaponSpec};
@@ -55,6 +55,7 @@ mod movement_rules;
 mod placement_rules;
 mod power;
 mod raised_body;
+pub(crate) mod range_upgrades;
 mod runtime;
 mod spells;
 mod strike_validation;
@@ -1061,7 +1062,10 @@ impl UnitCatalog {
     ///
     /// Unlike authored file loading, this compatibility API permits duplicate slugs;
     /// slug lookup then chooses the lowest storage ID, matching historical behavior.
-    pub fn register(&mut self, archetype: UnitArchetype) {
+    /// Every weapon of the archetype is given the key it is authored under (plan
+    /// `2026-12-10-weapon-and-ability-range-upgrades` D-2).
+    pub fn register(&mut self, mut archetype: UnitArchetype) {
+        range_upgrades::assign_weapon_keys(&mut archetype);
         self.slug_index.take();
         let idx = archetype.unit_type_id.0 as usize;
         if idx >= self.archetypes.len() {
@@ -1085,9 +1089,11 @@ impl UnitCatalog {
             .map(|entry| entry.slug.to_ascii_lowercase())
             .collect();
         for definition in definitions {
-            let archetype = definition?;
+            let mut archetype = definition?;
+            range_upgrades::assign_weapon_keys(&mut archetype);
             validation::transient_abilities(&archetype)?;
             modes::validate_stances(&archetype)?;
+            range_upgrades::validate_weapon_keys(&archetype)?;
             if !ids.insert(usize::from(archetype.unit_type_id.0)) {
                 return Err(SimCoreError::CatalogDuplicateId {
                     kind: "unit or structure",
@@ -1355,6 +1361,7 @@ impl UnitCatalog {
         }
         self.validate_mode_timings(upgrades)?;
         self.validate_mode_motions(upgrades)?;
+        self.validate_range_upgrades(upgrades)?;
         self.validate_upgraded_sight(upgrades)
     }
 
@@ -3153,6 +3160,9 @@ impl UnitArchetypeDef {
         let uneven_strike_intervals = Self::uneven_gaps(&w, definition)?;
         Ok(WeaponSpec {
             name: w.name,
+            // Set when the archetype is registered (plan
+            // `2026-12-10-weapon-and-ability-range-upgrades` D-2, `assign_weapon_keys`).
+            key: WeaponKey::default(),
             visual_kind: w.visual_kind,
             target_flags: w.target_flags.into_flags(),
             acquire_excludes: w.acquire_excludes.into_flags(),
