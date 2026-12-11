@@ -24,9 +24,18 @@ const UPGRADES: &str = include_str!("../../../assets/catalog/upgrades.ron");
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
+/// A flat `side`-cell world with the authored catalog (`sim_fixtures::authored_catalogs`): the
+/// tables here list each analogue once, and a derived faction's rows are their sources'
+/// (`coven_catalog_tests.rs`).
 fn flat_world(side: u32) -> Result<SimWorld, Box<dyn std::error::Error>> {
     let map = GameMap::new(side, side, MapCell::default_ground(CliffLevel(0)))?;
-    Ok(sim_fixtures::world(map, 7))
+    let catalogs = sim_fixtures::authored_catalogs();
+    Ok(SimWorld::with_catalogs(
+        map,
+        7,
+        catalogs.units,
+        catalogs.upgrades,
+    )?)
 }
 
 fn run(world: &mut SimWorld, ticks: u32) {

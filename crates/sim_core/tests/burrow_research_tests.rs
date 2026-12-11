@@ -35,10 +35,11 @@ use sim_core::checksum::compute_simulation_checksum;
 use sim_core::{SimWorld, UnitArchetype};
 use sim_map::{CliffLevel, GameMap, MapCell};
 use sim_types::{
-    AbilityEffectSpec, AbilityTargetKind, CollisionClass, EntityId, ModeDirection, PlayerCommand,
-    PlayerId, ShapeKind, SimScalar, SimVec2, Tick, TickBundle, UnitOrder, UnitTypeId,
-    UpgradeEffect,
+    AbilityEffectSpec, AbilityTargetKind, CollisionClass, EntityId, FactionId, ModeDirection,
+    PlayerCommand, PlayerId, ShapeKind, SimScalar, SimVec2, Tick, TickBundle, UnitOrder,
+    UnitTypeId, UpgradeEffect,
 };
+use std::collections::BTreeSet;
 use std::error::Error;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -292,8 +293,9 @@ fn p14_each_burrow_channel_is_its_ticks_plus_a_draw_in_each_direction() -> TestR
     Ok(())
 }
 
-/// P-14: the one mobile row that burrows without being unlocked by any research (the Lurker
-/// analogue, whose 5.0.14 morph has no `UseBurrow`, S3) burrows with nothing researched.
+/// P-14: the one mobile row per faction that burrows without being unlocked by any research (the
+/// Lurker analogue, whose 5.0.14 morph has no `UseBurrow`, S3, and its Nocturne Coven twin,
+/// derived from it) burrows with nothing researched.
 #[test]
 fn p14_the_lurker_analogue_burrow_is_never_locked() -> TestResult {
     let mut world = world(1)?;
@@ -308,19 +310,34 @@ fn p14_the_lurker_analogue_burrow_is_never_locked() -> TestResult {
                 .then(|| (arch.clone(), index))
         })
         .collect();
-    assert_eq!(free.len(), 1, "only the Lurker analogue burrows freely");
-    let (arch, ability) = &free[0];
-    let unit = world.spawn_unit(arch.unit_type_id, BLUE, at(32.0, 32.0))?;
+    assert!(!free.is_empty(), "the Lurker analogue burrows freely");
+    let factions: BTreeSet<FactionId> = free.iter().map(|(arch, _)| arch.faction).collect();
     assert_eq!(
-        world.switch_order_admission(unit, *ability, ModeDirection::Enter, None, false),
-        Ok(true)
+        factions.len(),
+        free.len(),
+        "only the Lurker analogue (and its twin) burrows freely, one per faction"
     );
-    step(
-        &mut world,
-        vec![switch(unit, *ability, ModeDirection::Enter)],
-    )?;
-    run(&mut world, 60)?;
-    assert!(world.entities[&unit].active_mode.is_some(), "burrowed");
+    for (offset, (arch, ability)) in (0_u8..).zip(&free) {
+        // Each faction's row on its own spot, eight cells apart, so the burrows do not meet.
+        let x = 32.0 + 8.0 * f64::from(offset);
+        let unit = world.spawn_unit(arch.unit_type_id, BLUE, at(x, 32.0))?;
+        assert_eq!(
+            world.switch_order_admission(unit, *ability, ModeDirection::Enter, None, false),
+            Ok(true),
+            "{}",
+            arch.slug
+        );
+        step(
+            &mut world,
+            vec![switch(unit, *ability, ModeDirection::Enter)],
+        )?;
+        run(&mut world, 60)?;
+        assert!(
+            world.entities[&unit].active_mode.is_some(),
+            "{} burrowed",
+            arch.slug
+        );
+    }
     Ok(())
 }
 

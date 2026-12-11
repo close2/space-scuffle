@@ -37,33 +37,35 @@ pub const ATTACK_DASH_ABILITY_SLUG: &str = "attack_dash";
 /// Unique upgrade identifier type.
 pub type UpgradeId = u32;
 
-/// The authored shape of `assets/catalog/upgrades.ron`.
-#[derive(Debug, Deserialize)]
-struct UpgradeCatalogFile {
-    upgrades: Vec<UpgradeDefFile>,
+/// The authored shape of `assets/catalog/upgrades.ron`: its raw rows, parsed and not yet
+/// resolved. The faction derivation
+/// (`catalog/derivation.rs`) appends derived rows to them before resolution.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct UpgradeCatalogFile {
+    pub(crate) upgrades: Vec<UpgradeDefFile>,
 }
 
-/// An authored upgrade, whose faction and effect classes are still slugs.
-#[derive(Debug, Deserialize)]
-struct UpgradeDefFile {
-    upgrade_id: UpgradeId,
-    slug: String,
-    name: String,
-    display_name: String,
-    faction: String,
-    level: u8,
-    mineral_cost: u32,
-    gas_cost: u32,
-    research_ticks: u32,
-    researched_at: String,
+/// An authored upgrade, whose faction, classes and references are still slugs.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct UpgradeDefFile {
+    pub(crate) upgrade_id: UpgradeId,
+    pub(crate) slug: String,
+    pub(crate) name: String,
+    pub(crate) display_name: String,
+    pub(crate) faction: String,
+    pub(crate) level: u8,
+    pub(crate) mineral_cost: u32,
+    pub(crate) gas_cost: u32,
+    pub(crate) research_ticks: u32,
+    pub(crate) researched_at: String,
     #[serde(default)]
-    requires_structures: Vec<String>,
-    effects: Vec<UpgradeEffectDef>,
+    pub(crate) requires_structures: Vec<String>,
+    pub(crate) effects: Vec<UpgradeEffectDef>,
 }
 
 /// An authored [`UpgradeEffect`]: the same shape, with weapon and armor classes named by slug.
-#[derive(Debug, Deserialize)]
-enum UpgradeEffectDef {
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) enum UpgradeEffectDef {
     WeaponDamageLevel {
         weapon_class: String,
         level: u8,
@@ -353,8 +355,25 @@ impl UpgradeCatalog {
     /// faction or class slug `factions` does not define ([`SimCoreError::UnknownFaction`],
     /// [`SimCoreError::UnknownWeaponClass`], [`SimCoreError::UnknownArmorClass`]).
     pub fn from_ron_str(factions: &FactionCatalog, ron_data: &str) -> SimResult<Self> {
-        let catalog_file: UpgradeCatalogFile = ron::from_str(ron_data)
-            .map_err(|e| SimCoreError::RonDeserializationError(e.to_string()))?;
+        Self::from_file(factions, Self::parse_file(ron_data)?)
+    }
+
+    /// Parses the text of an `upgrades.ron` into its raw rows, unresolved.
+    ///
+    /// # Errors
+    /// [`SimCoreError::RonDeserializationError`] for malformed RON or a row of the wrong shape.
+    pub(crate) fn parse_file(ron_data: &str) -> SimResult<UpgradeCatalogFile> {
+        ron::from_str(ron_data).map_err(|e| SimCoreError::RonDeserializationError(e.to_string()))
+    }
+
+    /// Resolves parsed rows against `factions`, as [`Self::from_ron_str`] does after parsing.
+    ///
+    /// # Errors
+    /// Every error of [`Self::from_ron_str`] except the parse error.
+    pub(crate) fn from_file(
+        factions: &FactionCatalog,
+        catalog_file: UpgradeCatalogFile,
+    ) -> SimResult<Self> {
         let definitions = catalog_file
             .upgrades
             .into_iter()

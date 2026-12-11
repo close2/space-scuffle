@@ -34,6 +34,15 @@
             accent_srgb: (255, 120, 40),
             lore: "Bioluminescent predators, armoured beetles and corrosive bio-acid.",
         ),
+        // Derived from the Sylvan Swarm by faction_derivations.ron (plan
+        // 2026-12-09-nocturne-coven-faction): its rows are the Swarm's under its own identities.
+        (
+            faction_id: 3,
+            slug: "nocturne_coven",
+            display_name: "Nocturne Coven",
+            accent_srgb: (190, 30, 60),
+            lore: "Risen ghouls, gothic vampires, stitched abominations and gargoyles of black stone.",
+        ),
     ],
     weapon_classes: [
         (class_id: 0, slug: "directorate_infantry_weapons", faction: "automaton_directorate", display_name: "Infantry Weapons"),
@@ -44,6 +53,9 @@
         (class_id: 5, slug: "swarm_melee_attacks", faction: "sylvan_swarm", display_name: "Melee Attacks"),
         (class_id: 6, slug: "swarm_missile_attacks", faction: "sylvan_swarm", display_name: "Missile Attacks"),
         (class_id: 7, slug: "swarm_flyer_attacks", faction: "sylvan_swarm", display_name: "Flyer Attacks"),
+        (class_id: 8, slug: "coven_melee_attacks", faction: "nocturne_coven", display_name: "Bone Claws"),
+        (class_id: 9, slug: "coven_missile_attacks", faction: "nocturne_coven", display_name: "Blood Spit"),
+        (class_id: 10, slug: "coven_flyer_attacks", faction: "nocturne_coven", display_name: "Night Talons"),
     ],
     armor_classes: [
         (class_id: 0, slug: "directorate_infantry_armor", faction: "automaton_directorate", display_name: "Infantry Armor"),
@@ -52,5 +64,7 @@
         (class_id: 3, slug: "enclave_air_armor", faction: "cosmic_enclave", display_name: "Air Armor"),
         (class_id: 4, slug: "swarm_ground_carapace", faction: "sylvan_swarm", display_name: "Ground Carapace"),
         (class_id: 5, slug: "swarm_flyer_carapace", faction: "sylvan_swarm", display_name: "Flyer Carapace"),
+        (class_id: 6, slug: "coven_ground_armor", faction: "nocturne_coven", display_name: "Grave Hide"),
+        (class_id: 7, slug: "coven_flyer_armor", faction: "nocturne_coven", display_name: "Leathern Wings"),
     ],
 )
