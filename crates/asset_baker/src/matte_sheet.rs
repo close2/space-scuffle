@@ -375,16 +375,19 @@ fn plated_state(
     };
     let line = format!(
         "plate set {plate_set_id} from {} {} ({}), backdrop {backdrop_srgb8:?}, P-3 delta {} \
-         noise {} milli, P-5 {} ppm, P-6 {} ppm, P-7 coverage {}..{} per mille",
+         noise {} milli, P-5 cut subject {} ppm, P-6 stray veil {} ppm, P-7 coverage {}..{} per \
+         mille (diagnostics: far transparent {} ppm, kept backdrop {} ppm)",
         tool.id,
         tool.version,
         alpha_source.id,
         checks.backdrop_delta_srgb8,
         checks.noise_milli,
-        checks.far_transparent_ppm,
-        checks.kept_backdrop_ppm,
+        checks.cut_subject_ppm,
+        checks.stray_veil_ppm,
         checks.coverage_min_permille,
         checks.coverage_max_permille,
+        checks.far_transparent_ppm,
+        checks.kept_backdrop_ppm,
     );
     Some((state, *backdrop_srgb8, line))
 }
