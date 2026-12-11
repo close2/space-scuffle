@@ -970,18 +970,13 @@ fn resample(frame: &RgbaImage, map: &BilinearMap) -> RgbaImage {
     let mut resampled = RgbaImage::new(frame.width(), frame.height());
     let out: &mut [u8] = &mut resampled;
     // PERFORMANCE RATIONALE:
-    // Why: A twice-size Veo state is 16 frames of 1024×576 pixels: 9.4 million bilinear samples
-    // of four channels per bake; `get_pixel`/`put_pixel` bounds-check and copy every access.
-    // A plated state locks its full 1280×720 frames: 0.9 million samples per frame, each first
-    // converted to premultiplied linear light.
-    // What: The source columns and weights of every output column are computed once per frame
-    // (the map is the same for every row, `BilinearMap`), each row's source rows once, and the
-    // loop reads and writes the raw RGBA bytes through row slices. The premultiplied lock
-    // converts each source pixel to premultiplied linear `f32` once per frame, not once per tap,
-    // and shares the column table.
-    // Trade-off: A per-frame column table and index arithmetic in place of pixel accessors, and
-    // for the premultiplied lock one `f32` copy of the frame (14.7 MB at 1280×720), for a repair
-    // well under a second per frame.
+    // Why: A twice-size Veo state takes 9.4 million bilinear samples of four channels, a plated
+    // lock 0.9 million per 1280×720 frame; pixel accessors bounds-check and copy every access.
+    // What: `BilinearMap` computes each output column's source columns and weights once per
+    // frame and each row's source rows once; the loops walk raw row slices. The premultiplied
+    // lock converts each source pixel to premultiplied linear `f32` once, not once per tap.
+    // Trade-off: A per-frame column table, index arithmetic in place of accessors, and for the
+    // premultiplied lock one `f32` copy of the frame (14.7 MB at 1280×720).
     for (y, out_row) in out.chunks_exact_mut(row_bytes).enumerate() {
         let (y0, y1, fy) = map.row(y);
         let top = &source[y0 * row_bytes..(y0 + 1) * row_bytes];
