@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# The contained environment of the matting tool (plan docs/plans/2026-12-09-grey-backdrop-ml-matting.md,
+# Amendment 3 §A3.9, owner rule O-5: "allowed, but contained (uv), don't clutter my normal user").
+#
+# Responsibility: every file the tool's environment needs (the managed Python, the virtual
+# environment, uv's cache, model caches, byte code, the work directory) lives under one root,
+# MATTING_HOME (default ~/scratch/matting-env). Dependencies come only from uv.lock, with hashes,
+# through `uv run --locked --no-config`. Nothing is installed elsewhere: no `pip --user`, no global
+# tool install, no change to a shell profile or PATH. tests/test_environment.py asserts that every
+# variable set here points under MATTING_HOME.
+#
+# uv itself is the system one (/usr/bin/uv, or MATTING_UV where a runner installs it elsewhere, as
+# CI does). If it is missing, this script stops and says so; it never installs uv.
+#
+# Usage:
+#   tools/matting/run [matting arguments]   python -m matting ... (see README.md)
+#   tools/matting/run pytest [arguments]    the test suite (default: tools/matting/tests)
+#   tools/matting/run python [arguments]    the environment's Python
+#   tools/matting/run --sync                create or update the environment from uv.lock
+#   tools/matting/run --relock              re-resolve uv.lock after a pyproject.toml change
+#   tools/matting/run --print-env           print the variables this script sets, NAME=value
+set -euo pipefail
+
+TOOL_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+
+MATTING_HOME="${MATTING_HOME:-${HOME}/scratch/matting-env}"
+case "${MATTING_HOME}" in
+    /*) ;;
+    *)
+        echo "matting: MATTING_HOME must be an absolute path, not '${MATTING_HOME}'" >&2
+        exit 2
+        ;;
+esac
+MATTING_HOME="${MATTING_HOME%/}"
+
+MATTING_UV="${MATTING_UV:-/usr/bin/uv}"
+if [[ ! -x "${MATTING_UV}" ]]; then
+    {
+        echo "matting: uv is required at '${MATTING_UV}' and is missing."
+        echo "matting: install the system package (or set MATTING_UV to an installed uv) and ask the"
+        echo "matting: owner first; this tool never installs uv itself (owner rule O-5)."
+    } >&2
+    exit 3
+fi
+
+# Everything below lives under MATTING_HOME. The list is what --print-env prints.
+CONTAINED_VARS=(
+    MATTING_HOME
+    MATTING_WORK
+    UV_PROJECT_ENVIRONMENT
+    UV_CACHE_DIR
+    UV_PYTHON_INSTALL_DIR
+    UV_PYTHON_BIN_DIR
+    UV_TOOL_DIR
+    UV_TOOL_BIN_DIR
+    HF_HOME
+    TORCH_HOME
+    XDG_CACHE_HOME
+    PYTHONPYCACHEPREFIX
+)
+export MATTING_HOME
+export MATTING_WORK="${MATTING_WORK:-${MATTING_HOME}/work}"
+export UV_PROJECT_ENVIRONMENT="${MATTING_HOME}/venv"
+export UV_CACHE_DIR="${MATTING_HOME}/uv-cache"
+export UV_PYTHON_INSTALL_DIR="${MATTING_HOME}/python"
+export UV_PYTHON_BIN_DIR="${MATTING_HOME}/python-bin"
+export UV_TOOL_DIR="${MATTING_HOME}/uv-tools"
+export UV_TOOL_BIN_DIR="${MATTING_HOME}/uv-tools-bin"
+export HF_HOME="${MATTING_HOME}/huggingface"
+export TORCH_HOME="${MATTING_HOME}/torch"
+export XDG_CACHE_HOME="${MATTING_HOME}/xdg-cache"
+export PYTHONPYCACHEPREFIX="${MATTING_HOME}/pycache"
+
+# Settings that are not paths.
+SETTING_VARS=(
+    UV_PYTHON_PREFERENCE
+    UV_PYTHON_DOWNLOADS
+    UV_NO_CONFIG
+    PIP_NO_INPUT
+    PYTHONNOUSERSITE
+    PYTHONSAFEPATH
+    PYTHONPATH
+    MATTING_UV
+    MATTING_TOOL_DIR
+)
+export UV_PYTHON_PREFERENCE=only-managed
+export UV_PYTHON_DOWNLOADS=automatic
+export UV_NO_CONFIG=1
+export PIP_NO_INPUT=1
+export PYTHONNOUSERSITE=1
+export PYTHONSAFEPATH=1
+export PYTHONPATH="${TOOL_DIR}"
+export MATTING_UV
+export MATTING_TOOL_DIR="${TOOL_DIR}"
+
+# A caller's own Python or virtual environment must not leak in.
+unset VIRTUAL_ENV PYTHONHOME PYTHONSTARTUP PYTHONUSERBASE CONDA_PREFIX
+
+UV_RUN=("${MATTING_UV}" run --locked --no-config --project "${TOOL_DIR}")
+
+case "${1:-}" in
+    --print-env)
+        for name in "${CONTAINED_VARS[@]}" "${SETTING_VARS[@]}"; do
+            printf '%s=%s\n' "${name}" "${!name}"
+        done
+        exit 0
+        ;;
+esac
+
+mkdir -p -- "${MATTING_HOME}"
+
+case "${1:-}" in
+    --sync)
+        exec "${MATTING_UV}" sync --locked --no-config --project "${TOOL_DIR}"
+        ;;
+    --relock)
+        exec "${MATTING_UV}" lock --no-config --project "${TOOL_DIR}"
+        ;;
+    pytest)
+        shift
+        if [[ $# -eq 0 ]]; then
+            set -- "${TOOL_DIR}/tests"
+        fi
+        exec "${UV_RUN[@]}" pytest --rootdir="${TOOL_DIR}" -c "${TOOL_DIR}/pyproject.toml" "$@"
+        ;;
+    python)
+        shift
+        exec "${UV_RUN[@]}" python "$@"
+        ;;
+    *)
+        exec "${UV_RUN[@]}" python -m matting "$@"
+        ;;
+esac
