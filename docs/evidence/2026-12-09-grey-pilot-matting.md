@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-09
 - **Plan:** [`2026-12-09-grey-backdrop-ml-matting`](../plans/2026-12-09-grey-backdrop-ml-matting.md), WP0 and WP-1
-  (Step 1), WP-Q (§7), WP-L (§8) and WP-T1 (§9). Amendments 1 and 2 of the plan record the inputs, the deviations and the
+  (Step 1), WP-Q (§7), WP-L (§8), WP-T1 (§9) and WP-T2 (§10). Amendments 1 and 2 of the plan record the inputs, the deviations and the
   limits; Amendment 3 §A3.6 re-specifies P-5 and P-6, and §A3.5 adds the plated scale lock.
 - **Branch:** `t3/grey-backdrop-matting-plan`. Baker and client as built by WP-A (`ef0c07ce`, `918626ec`) and WP-C
   (`cc15c53a`).
@@ -417,3 +417,133 @@ lie under `MATTING_HOME`.
 - S-P3, whether the canonical 8-bit input changes a model's edges;
 - the model's time and memory through the tool;
 - the fixture's plate set regenerated through the canonical decode.
+
+## 10. WP-T2: the alpha sources through the tool (Amendment 3 §A3.9)
+
+**How it was run.**
+- The tool is `tools/matting/` at tree `937b6e06872ba20a3d0dd1822e02731abee516253faba780128fb234c59b3130` (lock
+  `3b613895…cfe32`), on branch `t3/grey-backdrop-matting-plan` after commit `871462b6`.
+- The baker is a release `asset_baker` built from the same tree.
+- The source is `matanyone2_haze` with `--threads 20`, one model job at a time, on AC power, on this notebook (Ryzen
+  AI 9 HX 370, 24 threads).
+- The environment is `MATTING_HOME=~/scratch/matting-env/`. The run directories are `~/scratch/matting-env/runs/`,
+  and the comparison and measuring scripts are kept in `runs/scripts/`.
+- Wall time and peak memory come from `runs/scripts/measure.py`: the wall clock of the whole `tools/matting/run matte`,
+  and the largest `ru_maxrss` of its processes.
+
+### 10.1 The fixture regenerated
+
+The fixture clip was matted with `--seed-mask aether_automaton_idle_seed.png`, its keyframe's alpha at 1280×720. That
+mask is byte-identical to the pilot's mask `3d64304c…`; the tool's own keyframe loader reproduces it exactly from the
+2720×1530 RGBA keyframe.
+
+| Figure | Pilot `1895980a9adadc8a` (spline rgb48 input) | Tool `5bc0d22a67e542fd` (canonical 8-bit input) |
+|---|---|---|
+| `decoded_sha256` | `None` | `a16c25ea…12c0f1` (P-2 checked) |
+| Backdrop: baker / tool sRGB | (130, 130, 130) / (130, 130, 130) | (130, 130, 130) / (130, 131, 130) |
+| P-5 cut subject | 133 ppm, frame 41 | 133 ppm, frame 41 |
+| P-6 stray veil | 0 | 0 |
+| P-7 coverage | 89..90 ‰ | 89..90 ‰ |
+| T-P9 atlas SHA-256 | `a0d59956…068ff` | `3da97fc2…de2f4` |
+
+- **Determinism.** Two runs on two trees of the tool gave the same plate-set id and identical plates. The committed set
+  is the second run, whose record names the committed tree.
+- **Time and memory.** 336 s and 3.03 GiB (first run), 342 s and 2.96 GiB (second run).
+
+### 10.2 S-P3: the canonical 8-bit input against the spline rgb48 input
+
+Three pilot v4 clips were matted through the tool with keyframe seeds, and compared with the pilot's plate sets, which
+were matted with MatAnyone 2 C2 on FFmpeg's spline rgb48 decode. The comparison script is
+`runs/scripts/sp3_compare.py`:
+- the edge flicker is the mean |α_t − α_{t−1}| on the soft band of either set, dilated 2 px, where the source is
+  static (blurred luma change below 1.5/255, eroded 2 px);
+- the soft band is the count of pixels with 0.02 < α < 0.98 per frame.
+
+The sheets are in `~/scratch/matting-env/runs/sp3_sheets/<clip>.png`. Each shows 3 frames, cropped at the densest
+edge area: the source, the pilot alpha, the tool alpha, each over dark, and |Δα|×4.
+
+| Clip | Mean \|Δα\| | Pixels with \|Δα\| > 0.05 | Edge flicker pilot → tool | Soft band pilot → tool (px/frame) | Σα tool / pilot | Time, memory |
+|---|---|---|---|---|---|---|
+| `aether_automaton_idle` | 0.0001 | 0.02 % | 0.00138 → 0.00142 | 14,247 → 14,261 | 0.999 | 336 s, 3.03 GiB |
+| `flesh_forge_idle` | 0.0001 | 0.01 % | 0.00107 → 0.00106 | 14,186 → 14,199 | 1.000 | 389 s, 3.05 GiB |
+| `siege_workshop_idle` | 0.0036 | 0.76 % | 0.00127 → 0.00136 | 12,095 → 16,441 | 0.989 | 354 s, 2.90 GiB |
+
+- **Two clips are unchanged.** On the fixture and on `flesh_forge_idle` the edges are the same on the sheets and in
+  the figures.
+- **`siege_workshop_idle` is worse with the canonical input.**
+  - Frames 0–19 agree. From frame 20 a smoke puff drifts across the building's left wall. The pilot's matte keeps the
+    puff as solid subject. The tool's matte drops it to haze and loses parts of the half-timbered wall behind it.
+  - In the pilot's always-solid core, eroded 3 px, the tool's alpha falls below 0.5 on 257 px at frame 20, rising to
+    4,984 px at frame 44.
+  - A hole of about 590 px then stays in the wall from frame 52 to the end of the clip.
+  - The P-checks do not catch it: P-5 is 21 ppm (frame 44) and P-6 is 0. The set passes `plates verify`.
+- **The cause is the input, not the port.** All three runs below use the trial's own script (`ma2_run.py`, copied as
+  `runs/scripts/ma2_run_diag.py`, which only also reads frames from a `.npy`), the trial's environment and 20 threads.
+  The outputs are in `runs/diag/`.
+
+  | Run | Input | Holes in the pilot's solid core |
+  |---|---|---|
+  | A | FFmpeg spline rgb48 (the trial's decode) | none; bit-identical to the pilot's raw alpha (max \|Δ\| 0), so the trial path is deterministic |
+  | B | the canonical 8-bit decode | the same holes as the tool, e.g. 5,428 px at frame 40 and 589 px at frame 88 |
+  | C | the spline rgb48 decode rounded to 8 bits | none |
+
+  So the trial's loop reproduces the tool's matte when it is fed the canonical decode. And 8-bit quantisation alone
+  does not cause it: run C has no holes. The difference lies in the canonical conversion itself (BT.601 matrix,
+  bilinear chroma upsampling) against FFmpeg's spline. MatAnyone 2's memory then amplifies a small input difference
+  into a different track while the smoke passes.
+- **Stop rule S-P3 is triggered on 1 of the 3 clips.** It is brought to the orchestrator and the owner with the sheets.
+  Note that the plan's foreseen remedy, a 16-bit canonical export, would not address what run C isolates. The
+  candidates are the canonical conversion's chroma upsampling, or MatAnyone's sensitivity on smoke, which a
+  regeneration without the passing puff avoids.
+
+### 10.3 The g3 smoke test
+
+`~/scratch/video-qa/videos_g3/welder_drone_idle.mp4` was matted with its keyframe
+`~/scratch/video-qa/keyframes_g3/welder_drone_idle.png` (2720×1530 RGBA) as the seed, into the scratch plates root
+`~/scratch/matting-env/runs/smoke_g3/plates/`, on the committed tree.
+
+| Figure | Value |
+|---|---|
+| Plate set | `a4e80897fe031b13` |
+| `decoded_sha256` | `4b9a6b06…771cb2` |
+| Backdrop: baker / tool sRGB | (132, 132, 132) / (132, 132, 132); P-3 delta 0; noise 0 milli |
+| P-5 cut subject | 5 ppm, frame 38 |
+| P-6 stray veil | 0 ppm |
+| P-7 coverage | 175..177 ‰ |
+| Diagnostics | far transparent 0 ppm, kept backdrop 0 ppm |
+| Verdict | `plates verify` passes. `plates verify --strict` passes with this branch's `accepted_tools`, and refuses with P-8 without the entry |
+| Time | 338.5 s wall for the whole run (model about 5 min, at 1.25–1.4 s per step over 202 steps) |
+| Peak memory | 3.04 GiB |
+
+The preview sheet is `runs/smoke_g3/work/welder_drone_idle/preview/welder_drone_idle_a4e80897fe031b13_sheet.png`. It
+shows a clean outline and keeps the thruster glow as haze.
+
+### 10.4 The opt-in model test
+
+`MATTING_MODEL_TESTS=1 tools/matting/run pytest tools/matting/tests/test_model_e2e.py`: 3 passed in 161 s, with a peak
+of 3.32 GiB.
+
+| Check | Measured | Bound |
+|---|---|---|
+| `matanyone2_haze` on the 8-frame lossless cut vs the fixture's frames 0–7, mean \|Δα\| | 0.00022 | ≤ 0.001 |
+| `birefnet_haze` on the same cut vs the fixture, mean \|Δα\| | 0.00177 | ≤ 0.006 |
+| BiRefNet's frame-0 seed vs the keyframe mask, IoU | 0.980 | ≥ 0.95 |
+
+Both plate sets pass `plates verify`. The cut decodes to exactly the fixture's first 8 canonical frames.
+
+### 10.5 The environment
+
+With the model group and the weights, `~/scratch/matting-env/` holds:
+
+| Part | Size |
+|---|---|
+| `python/` | 108 MiB |
+| `venv/` | 1.3 GiB |
+| `uv-cache/` | 1.3 GiB |
+| `pycache/` | 92 MiB |
+| `weights/` (MatAnyone 2, 135 MiB; BiRefNet, 844 MiB) | 979 MiB |
+| Total, without the run directories | about 3.7 GiB |
+
+The run directories, `runs/`, add about 0.55 GiB, mostly the diagnostic alphas of §10.2. The weights were imported
+with `weights --import` from the trial's download and from the Hugging Face cache, after their hashes matched. Both
+pinned URLs answer with the pinned sizes, checked by a `HEAD` request.
