@@ -114,6 +114,8 @@ fn grant_defence(world: &mut SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
         locomotion: None,
         landing: None,
         scan_range_override: None,
+        abilities: sim_types::StanceAbilities::All,
+        hp_regen_per_tick: None,
         zone: Some(ModeZoneSpec {
             radius: SimScalar::from_num(RADIUS),
             filter: TargetFilter {
@@ -143,6 +145,7 @@ fn grant_defence(world: &mut SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
         stops_without_deceleration: false,
         casts_while_moving: false,
         transient: false,
+        channel: None,
     }];
     Ok(kind)
 }

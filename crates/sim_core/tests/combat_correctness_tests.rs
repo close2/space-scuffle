@@ -645,6 +645,8 @@ fn author_stances(arena: &mut Arena, cast_ticks: u16) -> EntityId {
         scan_range_override: None,
         energy_cost_per_second: SimScalar::ZERO,
         orders: sim_types::StanceOrders::ALL,
+        abilities: sim_types::StanceAbilities::All,
+        hp_regen_per_tick: None,
     };
     let switch = |name: &str| AbilitySpec {
         name: name.to_owned(),
@@ -664,6 +666,7 @@ fn author_stances(arena: &mut Arena, cast_ticks: u16) -> EntityId {
         stops_without_deceleration: false,
         casts_while_moving: false,
         transient: false,
+        channel: None,
     };
     arch.modes = vec![stance("armed", Some(weapon)), stance("plain", None)];
     arch.abilities = vec![switch("armed"), switch("plain")];

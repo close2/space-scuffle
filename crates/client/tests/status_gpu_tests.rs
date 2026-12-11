@@ -293,18 +293,26 @@ fn the_outer_shell_is_drawn_only_while_the_barrier_has_absorption_left() -> Test
     let ring = ring_pixels(&base, unit);
     let changed =
         |other: Shot| -> TestResult<usize> { Ok(ring_changes(&base, &shot(other)?, unit)) };
+    let empty = shot(Shot::Empty)?;
+    // Where nothing may be drawn, only the ring pixels the unit itself leaves as bare ground
+    // count: its own body and the shadow it casts may differ between two shots with its pose
+    // (a large unit's shadow reaches into the ring just under its outline), and a lingering
+    // shell would show all round the ring, not only where the unit paints.
+    let changed_off_unit = |other: Shot| -> TestResult<usize> {
+        Ok(ring_changed_pixels_off_unit(&base, &shot(other)?, &empty, unit).len())
+    };
     let (up_px, bare_px, low_px, down_px) = (
         changed(Shot::BarrierUp)?,
-        changed(Shot::BarrierUpBare)?,
+        changed_off_unit(Shot::BarrierUpBare)?,
         changed(Shot::BarrierLow)?,
-        changed(Shot::BarrierDown)?,
+        changed_off_unit(Shot::BarrierDown)?,
     );
-    let empty_px = ring_changes(&shot(Shot::Empty)?, &base, unit);
+    let empty_px = ring_changes(&empty, &base, unit);
     eprintln!(
         "driver {driver}: ring of {ring} pixels round the unit ({:.2}..{:.2} radii, {:.1} px \
          radius): barrier at {RATIO_UP} changes {up_px} ({:.1} %), without its layers \
-         {bare_px}, at {RATIO_LOW} {low_px}, down {down_px}; the unit itself changes {empty_px} \
-         of the ring against empty ground",
+         {bare_px}, at {RATIO_LOW} {low_px}, down {down_px} (these two off the unit); the unit \
+         itself changes {empty_px} of the ring against empty ground",
         SHELL_RING.0,
         SHELL_RING.1,
         unit.radius_px,
@@ -328,6 +336,15 @@ fn the_outer_shell_is_drawn_only_while_the_barrier_has_absorption_left() -> Test
         100.0 * up_strong as f64 / ring.max(1) as f64,
         100.0 * low_strong as f64 / ring.max(1) as f64
     );
+    // Review 1, E1-4: which pixels "down" changes, so the margin is not luck: those off the
+    // unit, which the assertion counts, and all of them, the unit's own included.
+    let down = shot(Shot::BarrierDown)?;
+    let down_pixels = ring_changed_pixels_off_unit(&base, &down, &empty, unit);
+    let down_all = ring_changed_pixels(&base, &down, unit);
+    eprintln!(
+        "driver {driver}: barrier down, changed ring pixels round {unit:?} (x, y, largest \
+         channel change): off the unit {down_pixels:?}; all {down_all:?}"
+    );
     assert!(
         up_px as f64 >= SHELL_RING_SHARE * ring as f64,
         "the outer shell is drawn while the barrier holds half: {up_px} of {ring}"
@@ -344,9 +361,6 @@ fn the_outer_shell_is_drawn_only_while_the_barrier_has_absorption_left() -> Test
         bare_px <= TOLERATED_PIXELS,
         "the outer shell is the effect's own layer, not the bubble's: {bare_px}"
     );
-    // Review 1, E1-4: which pixels "down" changes, so the margin is not luck.
-    let down_pixels = ring_changed_pixels(&base, &shot(Shot::BarrierDown)?, unit);
-    eprintln!("driver {driver}: barrier down, changed ring pixels (x, y, largest channel change): {down_pixels:?}");
 
     // Review 1, A1-6: a death's ground marks beside a resource node leave the node unpainted.
     assert!(
@@ -415,6 +429,26 @@ fn ring_changed_pixels(
     for_ring(a, unit, |x, y| {
         let delta = change(a.get_pixel(x, y).0, b.get_pixel(x, y).0);
         if delta > CHANGE_LEVEL {
+            changed.push((x, y, delta));
+        }
+    });
+    changed
+}
+
+/// The pixels of the ring round `unit` that change by more than [`CHANGE_LEVEL`] from `a` to
+/// `b` and that the unit itself does not paint: where `a` (the unit standing) differs from `empty`
+/// (the same ground without it) by at most [`CHANGE_LEVEL`]. As [`ring_changed_pixels`].
+fn ring_changed_pixels_off_unit(
+    a: &image::RgbImage,
+    b: &image::RgbImage,
+    empty: &image::RgbImage,
+    unit: UnitView,
+) -> Vec<(u32, u32, u8)> {
+    let mut changed = Vec::new();
+    for_ring(a, unit, |x, y| {
+        let own = change(a.get_pixel(x, y).0, empty.get_pixel(x, y).0) > CHANGE_LEVEL;
+        let delta = change(a.get_pixel(x, y).0, b.get_pixel(x, y).0);
+        if !own && delta > CHANGE_LEVEL {
             changed.push((x, y, delta));
         }
     });
@@ -656,7 +690,7 @@ fn barrier_unit(world: &mut SimWorld, taken: &[UnitTypeId]) -> UnitTypeId {
     let barrier = world
         .catalog
         .archetypes()
-        .find_map(|arch| arch.capabilities.barrier)
+        .find_map(|arch| arch.capabilities.barrier.clone())
         .expect("the shipped catalog has a barrier");
     let id = presentable_ground(world, taken, plain)
         .expect("the catalog ships a presentable ground unit");

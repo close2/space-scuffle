@@ -132,15 +132,13 @@ impl SimWorld {
             .get(target.unit_type_id)
             .map_err(|_| MovementInvariant::MissingArchetype(target.id))?;
         let strafe = arch
-            .weapon_in_stance(
-                target.locomotion(target_arch).mover_type,
-                actor.stance_weapons(arch),
-            )
+            .weapon_in_stance(target.combat_plane(target_arch), actor.stance_weapons(arch))
             .and_then(|weapon| weapon.strafe);
         let Some(strafe) = strafe else {
             return Ok(None);
         };
-        let target_policy = MotionPolicy::resolve(&self.catalog, &self.map, target)?;
+        let target_policy =
+            MotionPolicy::resolve(&self.catalog, &self.map, self.stance_research(), target)?;
         Ok(Some((strafe, target_policy.radius)))
     }
 }

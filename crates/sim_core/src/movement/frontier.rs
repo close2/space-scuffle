@@ -1763,7 +1763,8 @@ impl SimWorld {
         else {
             return Ok(None);
         };
-        let target_policy = MotionPolicy::resolve(&self.catalog, &self.map, target)?;
+        let target_policy =
+            MotionPolicy::resolve(&self.catalog, &self.map, self.stance_research(), target)?;
         let actor_arch = self
             .catalog
             .get(actor.unit_type_id)
@@ -1775,7 +1776,7 @@ impl SimWorld {
         let rank = (
             self.threatens(target_arch, target, (actor_arch, actor)),
             target_arch.attack_target_priority,
-            actor_arch.primary_weapon_reaches(target.locomotion(target_arch).mover_type),
+            actor_arch.primary_weapon_reaches(target.combat_plane(target_arch)),
         );
         let r_eng = engagement_ring_radius(
             query.entry.policy.radius,
@@ -1943,6 +1944,34 @@ mod tests {
 
     fn pt(x_num: i32, x_den: i32, y_num: i32, y_den: i32) -> SimVec2 {
         SimVec2::new(s(x_num, x_den), s(y_num, y_den))
+    }
+
+    /// Horizon plan Amendment 36 (D-H18): the frontier's target spec and rank choose the
+    /// pursuer's weapon against the target's combat plane, so a pursuer armed only against the
+    /// air has none against a ground target, and one, which its rank counts as reaching, once a
+    /// status lifts the target into the air plane.
+    #[test]
+    fn the_target_spec_and_rank_read_a_lifted_targets_combat_plane(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use crate::test_support::{air_only_and_ground_kinds, lift_into_air};
+        use sim_map::{CliffLevel, GameMap, MapCell};
+        let map = GameMap::new(48, 48, MapCell::default_ground(CliffLevel(0)))?;
+        let mut world = crate::test_support::world(map, 0xD_4818);
+        let (air_only, ground) = air_only_and_ground_kinds(&world);
+        let target = world.spawn_unit(ground, PlayerId(1), pt(24, 1, 24, 1))?;
+        let pursuer = world.spawn_unit(air_only, PlayerId(0), pt(18, 1, 24, 1))?;
+        world.prepare_movement_snapshot_for_tests();
+        let query = cliff_ring_query(&world, pursuer, target)?;
+        assert!(
+            world.build_target_spec(&query, target)?.is_none(),
+            "premise: no weapon against a ground target"
+        );
+        lift_into_air(&mut world, target);
+        let (_, rank) = world
+            .build_target_spec(&query, target)?
+            .ok_or("a weapon against the lifted target")?;
+        assert!(rank.2, "the primary weapon reaches the lifted target");
+        Ok(())
     }
 
     #[test]

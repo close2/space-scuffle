@@ -216,6 +216,30 @@ impl UnitCatalog {
     }
 }
 
+impl super::derivation::References for WarpTrainDef {
+    fn walk<V: super::derivation::ReferenceVisitor>(
+        &mut self,
+        visitor: &mut V,
+    ) -> super::derivation::VisitResult {
+        // The network name is a key shared by every row on the network.
+        let Self {
+            network: _,
+            ticks: _,
+            fast_level: _,
+            fast_rate: _,
+            vital_start: _,
+            products,
+        } = self;
+        products.iter_mut().try_for_each(|product| {
+            let WarpProductDef {
+                unit,
+                charge_ticks: _,
+            } = product;
+            visitor.archetype("warp_train.products.unit", unit)
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::WarpTrainDef;

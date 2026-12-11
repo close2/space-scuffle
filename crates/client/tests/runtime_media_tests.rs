@@ -580,6 +580,69 @@ fn shipped_mode_atlases_are_admitted_with_their_identity() -> TestResult {
     Ok(())
 }
 
+/// Plan `2026-12-08-zerg-burrow` C-6 (D-8, B-345, the interim of Q0182): every shipped burrowed
+/// stance without an atlas of its own is drawn from its unit's own clips. No mode atlas, texture
+/// or clip names the stance (no media was made for it), no mode atlas is admitted for it, and its
+/// unit is presentable exactly when the unit's own media ship. At least one such stance is
+/// playable (the burrowed Roach analogue), and every stance with an atlas of its own is the
+/// existing mode media (the Lurker analogue's).
+#[test]
+fn burrowed_stances_without_an_atlas_are_drawn_from_their_units_clips() -> TestResult {
+    let (app, catalog) = shipped_media()?;
+    let registry = app.world().resource::<FlipbookRegistry>();
+    let with_atlas = shipped_mode_atlases(&catalog);
+    let videos = std::fs::read_dir(root().join("videos"))?
+        .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut playable = 0_usize;
+    for arch in catalog.archetypes() {
+        for (index, mode) in arch.modes.iter().enumerate() {
+            let index = u8::try_from(index)?;
+            if !mode.burrowed
+                || with_atlas
+                    .iter()
+                    .any(|(_, id, at, _)| (*id, *at) == (arch.unit_type_id, index))
+            {
+                continue;
+            }
+            let name = asset_baker::mode_media::ModeAtlasId {
+                slug: &arch.slug,
+                stance: &mode.mode_name,
+            }
+            .atlas_name();
+            assert!(!ships_media(&name), "{name}: no atlas metadata");
+            assert!(
+                !root().join("textures").join(format!("{name}.png")).exists(),
+                "{name}: no atlas texture"
+            );
+            let prefix = format!("{name}_");
+            assert!(
+                videos.iter().all(|file| !file.starts_with(&prefix)),
+                "{name}: no clip"
+            );
+            assert!(
+                registry.get_mode(arch.unit_type_id, index).is_none(),
+                "{name}"
+            );
+            if ships_media(&arch.slug) {
+                presentable(&app, arch.unit_type_id)?;
+                playable += 1;
+            } else {
+                assert!(
+                    presentable(&app, arch.unit_type_id).is_err(),
+                    "{}",
+                    arch.slug
+                );
+            }
+        }
+    }
+    assert!(
+        playable >= 1,
+        "a burrowed stance is drawn from its unit's clips"
+    );
+    Ok(())
+}
+
 /// Boots the media registry on a temporary root holding `slug`'s default and mode files, after
 /// `damage` edits the mode atlas's metadata. The directory must outlive the app.
 fn mode_media_with(

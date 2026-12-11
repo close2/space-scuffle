@@ -10,7 +10,9 @@
 //! - [`BattleSession::rejected`], the orders that failed revalidation on their tick, including
 //!   every order still pending when the match ended;
 //! - [`BattleSession::notices`] carrying a simulation refusal or a refund;
-//! - [`BattleSession::task_events`], how each of the viewer's unit tasks ended.
+//! - [`BattleSession::task_events`], how each of the viewer's unit tasks ended;
+//! - [`BattleSession::channel_ends`], why each of the viewer's spell channels was broken (plan
+//!   `2026-12-08-control-spells` §5).
 //!
 //! The wording comes from [`status`], so the feed and the inspector say the same thing.
 //!
@@ -167,6 +169,17 @@ impl BattleFeed {
             let line = self.begin_line(task_tone(&event.kind), now);
             status::write_task_event(line, &event.kind);
             capitalize(line);
+        }
+        for &(_, reason) in session
+            .channel_ends
+            .iter()
+            .filter(|(owner, _)| *owner == viewer)
+        {
+            if let Some(text) = status::channel_end_text(reason) {
+                let line = self.begin_line(FeedTone::Notice, now);
+                line.push_str(text);
+                capitalize(line);
+            }
         }
     }
 }

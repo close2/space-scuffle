@@ -268,6 +268,7 @@ fn invalid_overclock_admission_preserves_costs_cooldowns_and_existing_buffs() ->
             stops_without_deceleration: false,
             casts_while_moving: false,
             transient: false,
+            channel: None,
         }];
         assert!(!world.execute_ability(attacker, 0, None, None));
         assert_eq!(world.entities[&attacker], before);

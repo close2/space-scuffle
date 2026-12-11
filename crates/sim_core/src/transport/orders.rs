@@ -214,13 +214,16 @@ impl SimWorld {
             .sum()
     }
 
-    /// Whether this entity walks and may therefore board.
+    /// Whether this entity walks on the ground above it and may therefore board: it is not
+    /// immobile, walks on the ground layer and is not burrowed (plan `2026-12-08-zerg-burrow`
+    /// D-9: 5.0.14's burrowed unit types cannot be loaded, whether or not they move).
     fn can_board(&self, id: EntityId) -> bool {
         self.entities.get(&id).is_some_and(|entity| {
             !entity.is_immobile
                 && self.catalog.get(entity.unit_type_id).is_ok_and(|arch| {
                     MovementLayer::from_mover(entity.locomotion(arch).mover_type)
                         == MovementLayer::Ground
+                        && !entity.is_burrowed(arch)
                 })
         })
     }
@@ -249,6 +252,11 @@ impl SimWorld {
         }
         if !target.is_completed {
             return Err(TransportAdmissionError::IncompleteEntity(carrier).into());
+        }
+        // A carrier a status keeps from transporting takes nobody aboard (plan
+        // `2026-12-08-control-spells` D-7).
+        if target.status_modifiers().suppress_transport {
+            return Err(GameCommandError::SuppressedOrder(carrier));
         }
         let spec = self
             .transport_spec(carrier)
@@ -403,7 +411,7 @@ impl SimWorld {
             && self
                 .catalog
                 .get(entity.unit_type_id)
-                .is_ok_and(|arch| entity.locomotion(arch).max_speed > SimScalar::ZERO);
+                .is_ok_and(|arch| self.stance_speed_positive(entity, arch));
         if !mobile {
             return Some(GameCommandError::NotACarrier(carrier));
         }
@@ -1004,7 +1012,7 @@ impl SimWorld {
         let arch = self.catalog.get(actor.unit_type_id).ok()?;
         let reach = spec.max_unload_range.saturating_add(arch.collision_radius);
         let in_reach = within_distance(actor.position, point, i128::from(reach.raw()));
-        let mobile = !actor.is_immobile && actor.locomotion(arch).max_speed > SimScalar::ZERO;
+        let mobile = !actor.is_immobile && self.stance_speed_positive(actor, arch);
         if !mobile {
             return in_reach.then_some(true);
         }
