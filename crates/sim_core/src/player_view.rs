@@ -239,9 +239,12 @@ impl SimWorld {
             // The effective spec, with the owner's upgrades' slots (plan
             // `2026-12-07-transport-unload-cadence` Amendment 1, D-A9).
             if let Some(spec) = self.transport_spec(entity.id) {
+                let (slots_used, passengers) = self.carrier_counts(entity, out);
                 out.carriers.push(CarrierView {
                     entity: entity.id,
-                    slots_used: self.carrier_slots_used(entity.id),
+                    slots_used,
+                    passengers,
+                    hold: spec.hold.is_some(),
                     capacity: spec.cargo_space,
                     unloading: entity.unload_here.is_some()
                         || matches!(entity.order_queue.front(), Some(UnitOrder::UnloadAt { .. })),
@@ -293,6 +296,34 @@ impl SimWorld {
     /// Adds `entity`'s unit morph, larva spawner and warp gate records to `out` (plan
     /// `2026-12-02-morphs-larva-warpin-power` WP8), each list in entity order because
     /// `record_entity` is called in that order.
+    /// The slots used and passengers aboard carrier `entity`, for its [`CarrierView`]: a hold
+    /// exit's are its hold's (plan `2026-12-09-nydus-network` D-11), copied from an exit of the
+    /// same hold already in `out` when there is one.
+    // PERFORMANCE RATIONALE:
+    // Why: Every exit of a hold shows the same counts, and each count is a scan of the entity
+    //      map; scanning once per exit would repeat the same scan for every exit of a hold.
+    // What: The view is filled in id order, so an exit looks back over the hold exits already
+    //       recorded and copies the first one of its hold; only the first exit of a hold scans.
+    // Trade-off: One O(N) scan per hold and per carrier without one (as before), plus an O(H)
+    //            look-back over the recorded hold exits; no buffer and no allocation.
+    fn carrier_counts(&self, entity: &Entity, out: &PlayerView) -> (u32, u32) {
+        let key = crate::transport::live_exit_hold(&self.entities, &self.catalog, entity.id);
+        if key.is_some() {
+            let recorded = out.carriers.iter().find(|view| {
+                view.hold
+                    && crate::transport::live_exit_hold(&self.entities, &self.catalog, view.entity)
+                        == key
+            });
+            if let Some(view) = recorded {
+                return (view.slots_used, view.passengers);
+            }
+        }
+        (
+            self.carrier_slots_used(entity.id),
+            self.carrier_passenger_count(entity.id),
+        )
+    }
+
     fn record_morph_larva_and_warp(
         &self,
         entity: &Entity,

@@ -590,6 +590,11 @@ pub struct UnloadHere {
     /// Consecutive ticks the carrier has rested (zero velocity, no goal) with the period elapsed
     /// and found ground for nobody; reset by any drop and by any tick it moves.
     pub idle_ticks: u16,
+    /// The world's next boarding place ([`crate::SimWorld::next_boarding_seq`]) when the stream
+    /// started, or when the player last re-issued it: the stream sets down only passengers with
+    /// a lower [`Entity::boarding_seq`], so a unit boarding while it runs stays aboard (plan
+    /// `2026-12-09-nydus-network` D-4; 5.0.14 unloads the cargo held when the order was given).
+    pub boarded_before: u64,
 }
 
 /// The state of a unit's damage-absorbing barrier ([`BarrierSpec`], B-41).
@@ -747,6 +752,12 @@ pub struct Entity {
     /// nobody. It belongs to the carrier, not to an unload order, so re-issuing the order does not
     /// reset it.
     pub unload_cooldown: u16,
+    /// Ticks until this carrier may take its next passenger aboard
+    /// ([`sim_types::TransportSpec::load_period_ticks`], 5.0.14 `LoadPeriod`; plan
+    /// `2026-12-09-nydus-network` D-3); 0 when it may and for a unit that carries nobody. Set on
+    /// each boarding through this carrier and counted down by upkeep, so a door takes one
+    /// passenger per period.
+    pub load_cooldown: u16,
     /// This passenger's place in the world's boarding order
     /// ([`crate::SimWorld::next_boarding_seq`] when it boarded; plan
     /// `2026-12-07-transport-unload-cadence` Amendment 1, D-A1): passengers leave in ascending
@@ -1087,6 +1098,7 @@ impl Entity {
             barrier: BarrierState::default(),
             attack_dash_cooldown: 0,
             unload_cooldown: 0,
+            load_cooldown: 0,
             boarding_seq: 0,
             unload_here: None,
             pending_strikes: None,
