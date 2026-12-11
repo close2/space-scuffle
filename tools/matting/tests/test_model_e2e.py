@@ -63,14 +63,16 @@ THREADS = min(20, os.cpu_count() or 1)
 
 MATANYONE2_MEAN_DELTA_MAX = 0.001
 """Mean |Δα| (alpha in [0, 1]) between the eight-frame run and the fixture's frames 0–7: measured
-0.00022 on 2026-12-11 (evidence §10), bound at about 4.5×."""
+0.00022 on 2026-12-11 on the canonical input (evidence §10), 0.00025 with the model-input decode
+(Amendment 5, evidence §11); bound at about 4×."""
 
 BIREFNET_SEED_IOU_MIN = 0.95
-"""IoU of BiRefNet's frame-0 seed with the keyframe mask: measured 0.980 on 2026-12-11."""
+"""IoU of BiRefNet's frame-0 seed with the keyframe mask: measured 0.980 on 2026-12-11, 0.979 with the model-input decode."""
 
 BIREFNET_MEAN_DELTA_MAX = 0.006
 """Mean |Δα| between ``birefnet_haze`` on eight frames and the fixture's MatAnyone 2 plates:
-measured 0.00177 on 2026-12-11, bound at about 3.4× (another model, so a looser bound)."""
+measured 0.00177 on 2026-12-11, 0.00173 with the model-input decode; bound at about 3.4× (another
+model, so a looser bound)."""
 
 
 @pytest.fixture(autouse=True)
