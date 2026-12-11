@@ -873,12 +873,14 @@
         // committed with (`tools/matting/run hashes`), with `matanyone2_haze`, the source of
         // WP-H's `current` route: seeded by a keyframe's alpha (MatAnyone 2 alone), or by
         // BiRefNet's frame 0 when the hand-in has no keyframe alpha. A change to the tool's tree
-        // makes a new entry, by review (D-6).
+        // makes a new entry, by review (D-6). The tree is the one whose models read the spline
+        // model-input decode (Amendment 5); it replaces tree 937b6e06…3130, whose models read
+        // the canonical decode and opened the S-P3 hole, so no plate set of that tree is accepted.
         accepted_tools: [
             (
                 tool_id: "space-scuffle-matting",
                 version: "1.0.0",
-                tree_sha256: "937b6e06872ba20a3d0dd1822e02731abee516253faba780128fb234c59b3130",
+                tree_sha256: "66e0bbaae8cd8e361ef0b1d9c7eab55e194585b96bd3ac667633ffa87ac89e5a",
                 alpha_sources: [
                     (
                         id: "matanyone2_haze",

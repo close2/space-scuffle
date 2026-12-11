@@ -1,14 +1,15 @@
 //! Pre-matted alpha plates, end to end (plan `docs/plans/2026-12-09-grey-backdrop-ml-matting.md`,
-//! §6 T-P1 to T-P9, Amendment 3 §A3.5 T-L1 to T-L3 and §A3.6 T-Q1 and T-Q2).
+//! §6 T-P1 to T-P9, Amendment 3 §A3.5 T-L1 to T-L3 and §A3.6 T-Q1 and T-Q2, Amendment 5 T-H1).
 //!
 //! # Fixture
 //! `tests/fixtures/plates/` holds one real pilot clip (`aether_automaton_idle.mp4`, a
 //! 1280×720, 24 fps, 96-frame Idle shot on the grey backdrop) and its real plate set
-//! (`5bc0d22a67e542fd/`: 96 8-bit alpha PNGs and `plates.ron`), written by the repository's
+//! (`400b43dc651d109b/`: 96 8-bit alpha PNGs and `plates.ron`), written by the repository's
 //! matting tool (`tools/matting/`, WP-T2) with the alpha source `matanyone2_haze`, seeded by the
-//! clip's keyframe mask (`aether_automaton_idle_seed.png`) and fed the canonical decode, so its
-//! record carries `decoded_sha256`. Both are real tool output, never drawn or edited by a test
-//! (charter §1.2).
+//! clip's keyframe mask (`aether_automaton_idle_seed.png`). Its models read the spline
+//! model-input decode (Amendment 5) and its colour and checks the canonical decode, so its record
+//! carries both `model_input_sha256` and `decoded_sha256`. Both are real tool output, never drawn
+//! or edited by a test (charter §1.2).
 //!
 //! # What runs
 //! The bake runs through the built `asset_baker` binary (`bake-unit-videos --plates`), on a
@@ -19,7 +20,8 @@
 //!
 //! T-Q1 and T-Q2 change a temporary copy of the fixture (a pasted veil in one plate; a band of
 //! the subject's own colour reaching the frame's edge, in the clip and its plates), re-hash it
-//! as a tool would, and measure it. T-L2 makes a zooming clip from the fixture (every frame and
+//! as a tool would, and measure it; T-H1 cuts a persistent hole into the subject's core the
+//! same way. T-L2 makes a zooming clip from the fixture (every frame and
 //! its plate pushed in by the same map, re-encoded and re-hashed) and bakes it with the scale
 //! lock (Amendment 3 §A3.5). The committed fixture is never changed.
 
@@ -54,13 +56,13 @@ use std::sync::OnceLock;
 mod common;
 
 /// The fixture's plate-set id (the first 16 hex digits of its `plates_sha256`).
-const FIXTURE_SET: &str = "5bc0d22a67e542fd";
+const FIXTURE_SET: &str = "400b43dc651d109b";
 
 /// SHA-256 of the atlas PNG the fixture bakes to at [`FRAME_SIZE`] and [`FPS`] (T-P9). It
 /// changes only when the bake's algorithm, the shipped `plates` parameters or the fixture
 /// change, and then by an amendment.
 const FIXTURE_ATLAS_SHA256: &str =
-    "3da97fc242a02be6320b0489b9de377897cd4f182e676219dd1f2318ff3de2f4";
+    "76bd76a40d4bd99f222c26aa708da9b552960f131505c43054f1adbcfb5cf5e8";
 
 /// Frame side of the test bakes, in pixels.
 const FRAME_SIZE: u32 = 128;

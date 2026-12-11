@@ -59,10 +59,11 @@ SAMPLE_MAX = 65535
 """The largest 16-bit sample: the models read ``value / SAMPLE_MAX`` as float32."""
 
 MIN_LUMA_CORRELATION = 0.999
-"""The smallest per-frame Pearson correlation of the two decodes' luma. Measured 0.99984 to
-0.99996 on the fixture, ``siege_workshop_idle``, ``flesh_forge_idle`` and ``welder_drone_idle``
-(evidence §11), while a frame and its neighbour in the other decode reach 0.99972: the bound
-catches another clip, crop or scale; ``check_grid``'s alignment test catches an index shift."""
+"""The smallest per-frame Pearson correlation of the two decodes' luma. Measured: the lowest frame
+of each clip 0.99984 (the fixture) to 0.99996 (``flesh_forge_idle``), over the fixture,
+``siege_workshop_idle``, ``flesh_forge_idle`` and ``welder_drone_idle`` (evidence §11). A frame
+and the other decode's next frame reach up to 0.99991 on these slow idles, so the bound catches
+another clip, crop, scale or mirror, not an index shift; ``MIN_ALIGNED_SHARE`` catches that."""
 
 MIN_ALIGNED_SHARE = 0.9
 """The smallest share of frames whose own canonical frame correlates at least as well as either

@@ -165,7 +165,7 @@ fn bake_fixture(dir: &Path) -> TestResult {
     let clip = fixture_dir().join("aether_automaton_idle.mp4");
     let sets = BTreeMap::from([(
         SliceKey::Action(AnimState::Idle),
-        fixture_dir().join("5bc0d22a67e542fd"),
+        fixture_dir().join("400b43dc651d109b"),
     )]);
     let bake = bake_slices_with_plates(
         ATLAS,
