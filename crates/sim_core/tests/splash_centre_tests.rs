@@ -864,7 +864,10 @@ fn a_sieged_shot_at_a_large_structure_has_no_area() {
 }
 
 /// P-3, P-4 (B-84): a sieged shot at a shipped structure of radius below 1.25 opens its area:
-/// one `SplashVisual`, and a bystander touching its footprint is struck.
+/// one `SplashVisual`, and a bystander touching its footprint is struck whenever the area can
+/// reach it. A small structure with a wide footprint (the Nydus Worm analogue: radius 1.1181 on
+/// a 3×3 footprint) opens the area, but its north face lies beyond the area's reach, so no
+/// bystander is placed for it; at least one small structure must place one.
 #[test]
 fn a_sieged_shot_at_a_small_structure_splashes() {
     let world = world();
@@ -877,15 +880,18 @@ fn a_sieged_shot_at_a_small_structure_splashes() {
         !small.is_empty(),
         "the shipped catalog has small structures"
     );
+    let mut struck = 0;
     for (kind, radius, half) in small {
         let (visuals, bystander) = sieged_shot_at(kind, radius, half);
         assert_eq!(visuals, 1, "{kind:?} (radius {radius}): the area opens");
-        assert_eq!(
+        assert_ne!(
             bystander,
-            Some(true),
+            Some(false),
             "{kind:?} (radius {radius}): the bystander is struck"
         );
+        struck += usize::from(bystander == Some(true));
     }
+    assert!(struck > 0, "a small structure's bystander is placed and struck");
 }
 
 /// P-4: no shipped mobile ground unit has a radius of 1.25 or more, so the sieged cannon's
