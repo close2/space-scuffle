@@ -1,4 +1,4 @@
-# Evidence: range upgrades that name one weapon or one ability (WP0)
+# Evidence: range upgrades that name one weapon or one ability (WP0–WP4)
 
 Records for plan [`2026-12-10-weapon-and-ability-range-upgrades`](../plans/2026-12-10-weapon-and-ability-range-upgrades.md)
 WP0 (§11): the static probe of §8, the census of 5.0.14 upgrade effects that name a weapon, an ability or an effect,
@@ -95,3 +95,22 @@ the "after" arm on the head catalog. Outputs in `~/scratch/range-build/`.
   (`the_showcase_effects_battle_anchors_burrows_and_fights`) and `mode_switch_direction_tests` pass.
 - **Goldens and pinned checksums:** `golden_replay_tests` and `checksum_state_tests` pass unchanged after WP1, WP2 and
   WP3 (S-R1 not triggered).
+
+## 6. WP1–WP4: the build's decisions and pending runs
+
+Branch `range-build`: WP1 `ad258b42`, WP2 `ec57b04d`, WP3 `81fdc548`, WP4 the bookkeeping commit. The plan's
+`## As built` states each decision in full.
+
+- **Copied weapons share a key.** A slot that defaults to `weapon` carries that weapon's key; uniqueness is proven over
+  distinct weapons (`assign_weapon_keys`, `validate_weapon_keys` in `crates/sim_core/src/catalog/range_upgrades.rs`).
+- **Grooved Spines: one row.** `thorn_viper`'s air spec is a copy of `weapon`, so one `ModifyWeapon(weapon: Primary,
+  scan_range_delta: 1.0)` row reaches both specs of 5.0.14's `NeedleSpines`, not Amendment 1 A1.2's two.
+- **Legacy `SiegeModeToggle`.** A `ModifyWeapon` whose target has a `SiegeModeToggle` ability is refused at load (its
+  sieged weapon has no key). No shipped upgrade names such a target.
+- **Before arm (§5).** WP3's code is inert without its data, so the head binary on WP2's catalog is the before world;
+  battle 21 and `showcase_effects` are identical in both arms.
+- **No schema number**; goldens and pinned checksums unchanged after every WP (S-R1, S-R6 not fired).
+- **Pending:** `cargo gate quick` (`~/scratch/range-build/RUN-gate.sh`, log `gate-quick.log`); the S-R5 throughput
+  bench, base `516c40b0` against head `81fdc548`, three runs each, queued as unit `ss-range-bench`, results in
+  `~/scratch/range-build/bench/` (`bench.log`, marker `DONE`), read on the `sky_bastion` and `64x64, 400` rows
+  (medians, bar 2 %); the verifier's `cargo gate package`. The figures are added here when they land.
