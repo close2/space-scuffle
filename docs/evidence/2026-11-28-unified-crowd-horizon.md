@@ -3175,6 +3175,7 @@ tuned: both rules were written in `PREBARS.md` before any rule arm was built.
 - **Not run:** any family row, the matrix, `--permute`, C-0, the bench and XD (`WP88`, `WP89`). At hand-back the
   scratch trees `wt`, `wt79` and `wt33` and `/home/spacescuffle/cargo-target/a33-plan` are removed; the binaries stay in
   `bin/` for `WP88`.
+- **`WP88`'s probe block** is §10.56 (trial Y stopped; plan §43).
 
 ### 10.51 Amendment 32 (`WP86`, trials P′ and V: the probe's per-arm rows, verdicts and traces; plan §36.10, §36.11, §38)
 
@@ -3559,3 +3560,88 @@ fields 157; larva 880. Every scenario ≥ 25. **(v)** `Solver` and `Legacy` matr
 
 **Verdict.** Trial G fails on G2 alone (flip-flops 165 > 41, two-cycles 116 > 36); every other bar passes. S-H87:
 `D-H12` is not built and `WP77` does not run (plan §42).
+
+### 10.56 Amendment 39 (`WP88`, trial Y: the probe's per-arm rows, verdict and traces; plan §37.10–§37.12, §43)
+
+Phase 1: implementation agent, 2026-12-10, branch `hz-wp88` (`main` `f7b38c25`, schema 85, plus the red tests
+`58922a90`). Phase 2: the orchestrator's session ran `RUN.sh` (gate lock held), 2026-12-11 04:47:28 to 06:20:07 UTC,
+`RUN.done` = `done`, no `FAIL` line. Phase 3: a fresh agent applying `PREREG.md` unchanged (sha256
+`214cdcd9c01833c84c8e07da931b4aedbf1bb37db5a32c28f22f36267f50ec13`, first `0697508dc41553c9…` before the
+records-only addendum §7; `mkruleY.py` `20ea47ef0f73f3c0…`, `HBY.diff` `7552fe7d0f3ddfd6…`, `rock2.py`
+`0cdb22a5…`; `sha256sum -c PREREG.sha256` OK). Development seeds 1–1,000 and the tree's matrix fixture only. **No
+held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016), and XD was
+not played. Nothing was tuned.
+
+- **Scratch** `~/scratch/hz-wp88/` (never committed): `PREREG.md`, `PREREG.sha256`, `PREREG.sha256.first`,
+  `HBY.diff`; `scripts/` (`mkruleY.py`, `mkrule2.py`, `mkdbg88.py`, `rock2.py`, `measure.sh`, `tests.sh`,
+  `traces.sh`, `post.sh`, `RUN.sh`); `py/` (`rows.py`, `yrows.py`, `y2.py`, `census.py`, `firstdiff.py`, `y4.py`,
+  `matcmp.py`, `p2rock.py`); `bin/` (HB, HBY, HBN, HBNY and the print arms HBd, HBYd); `o/<arm>/` (harness 1–1,000
+  with the mirror, `hmatrix`, `smatrix`, `lmatrix`, `stall.txt`, `cstall.txt`, `probe.txt`, `lane.txt`;
+  `o/HBY/permute/`, `o/HBYd/census/`); `o/bars.txt`, `o/rows.md`, `o/y2.txt`, `o/census.txt`, `o/census.list`,
+  `o/moved.txt`, `o/matcmp.txt`, `o/attr-harness.txt`, `o/attr-matrix.txt`; `tr/rock/`, `tr/scene/`;
+  `logs/RUN.log`, `logs/tests-<arm>-{int,unit}.log`, `logs/instr-trace.txt`; `tests/` (the red tests removed from
+  the branch tip, §43.3).
+
+**Instruments.** Traced single-scene rows differing from the batch rows: 0 (803 scenes, both arms). HBYd's census
+rows equal HBY's harness rows file for file. Phase 3 re-ran four scenes on the print arms (below); each reproduces
+its batch row. `kp_detour_probe-HBY` under `A33F` reproduces `o/HBY/probe.txt` byte for byte.
+
+**Per-arm rows.**
+
+| measure | HB | HBY | bar |
+|---|---:|---:|---|
+| `corridor` 314 stuck with room / give-ups / done | 28 / 0 / 4 | 0 / 0 / 4 | Y1 0 / 0: pass |
+| `corridor` 96 stuck with room / give-ups / done | 0 / 0 / 4 | 0 / 0 / 5 | Y1 0 / 0: pass |
+| `corridor` summed stuck with room | 11,109 | **11,891** | Y1 ≤ HB: **miss** |
+| `corridor` summed give-ups | 0 | 0 | Y1: pass |
+| test 5 (release) | red (back t36) | **red** (back t34, never in band, rocking from t39) | Y1 green: **miss** |
+| test 1 / test 7 (information) | red / green | green / green | — |
+| `corridor` `fo_move_max` | 0.0269 | **0.0296** | Y3 not above: **miss** |
+| `corridor` done (sum) | 1,555 | 1,608 | in [1,500, 1,613] |
+| `deep-queue` stuck with room (sum) | 425,777 | 304,336 | in [320,015, 543,123] |
+| `deep-queue` done / M1 / `fo_move_max` | 3,531 / 0 / 0.0634 | 3,601 / 3 / 0.0455 | M1 reported |
+| `enemy-press` deadlocks + give-ups | 36,650 | 36,805 | in [35,738, 37,558] |
+| `enemy-press` `shove_e` | 200.866 | **199.290** | Y4 equal: **miss (S-H113)** |
+| `hold_moved_clean_ticks` (harness / matrix C1) | 0 / 432 | 0 / 432 | Y4: pass |
+| `attack_left_band_ticks` (harness / matrix C1) | 0 / 0 | 0 / 0 | Y4: pass |
+| predicted byte-identical families moved | — | **`enemy-press` (167)** | S-H89 |
+| moved scenes (`corridor` / `deep-queue` / `enemy-press`) | — | 258 / 378 / 167, all with firings | — |
+| `Horizon` matrix moved battles / misses / clock ends | — / 2 / 187 | 0 / 2 / 187 | pass |
+| stall and clash flags | 0 / 0 | 0 / 0 | pass |
+| `Solver`, `Legacy`, clashes | — | byte-identical | pass |
+| H-3 `--permute 7` | — | 0 of 14,000 | pass |
+| battle 26 engaged / strikes | 0.33446 / 28.3964 | 0.33446 / 28.3964 | floor holds |
+| showcase `probe.txt` | — | differs from tick 442; lane fight P0 4 → 3 left | attributed (first `A33Y` t355) |
+| Y6 `corridor` stuck / give-ups (HBN → HBNY) | 10,716 / 1 | 9,623 / 0 | information |
+
+**Census (`A33Y`, HBYd).** `corridor` 258 scenes, 9,169 firings, 884 walker-firing entries; `enemy-press` 167, 24,729,
+2,999; `deep-queue` 378, 56,324, 6,050; every other family 0.
+
+**Y2 (`rock2.py`, W = 30).** New windows of 100 ticks or more, each traced by replaying the scene on HBd and HBYd
+(`A33F=1 Y88P=<id>`; positions in world units):
+
+- `deep-queue` 368 #8, t30–144 (114 ticks). HB: no window; #8 parks at (47.928, 8.058) by tick 87 and stands. HBY:
+  first `A33Y` at t17; 104 firings inside the window with 67 distinct aims, the last at t133; #8 moves between
+  (48.09, 10.02) and (48.35, 10.30) and settles at (48.275, 10.426). Scene row: done 4 on both.
+- `deep-queue` 601 #8, t45–258 (213 ticks). HB: no window; parks at (46.808, 9.480). HBY: 195 firings inside the
+  window, 62 distinct aims, the last at t252; #8 hovers at (46.9–47.7, 10.28–10.42), then reaches (48.231, 10.422) by
+  t278. Scene row: done 4 → 5.
+- `enemy-press` 312 #24, t514–775 (261 ticks, to the scene's end). One firing only, at t315 (aim (43.249, 35.772)).
+  HB: #24 stands at (44.087, 37.305) from before t504 with no window. HBY: #24 ends near (45.8, 37.45) and rocks there
+  with no firing in the window: the world parted at the earlier firings of this scene.
+- Shorter new windows (30–73 ticks): `enemy-press` 1,157, `deep-queue` 129, `corridor` 0 (`o/y2.txt`).
+
+**`corridor` 132** (stuck with room 0 → 786; also 150: 0 → 746, 624: 0 → 736). HBYd: 71 firings on walkers 2, 3, 4,
+5, 7 and 8 in ticks 376–408. Walkers 2–5 end in a file at (46.69, 7.81), (47.51, 7.75), (48.25, 7.63),
+(48.99, 7.61) and stand with room to t1,440; done 5 → 4. On HB they end in the ring's queue, none standing with room.
+
+**Test 5 on HBY** (`logs/tests-HBY-int.log`): "in band at None, ring's back at 34; last position (45.823, 7.290);
+rocking windows from Some(39)". The test fails at its in-band assertion; its order assertion is not reached.
+
+**Attribution (S-H89).** First moved scenes: `corridor` 3 (parted in t344, first `A33Y` t344), `enemy-press` 8 (t282,
+t282), `deep-queue` 1 (t17, t17): all `D-H17`. Moved without a firing: 0 in every family. The `Horizon` matrix has no
+moved battle, so `o/attr-matrix.txt` is empty.
+
+**Verdict.** Trial Y stops: S-H111 on Y1 (`corridor`'s sum, test 5), Y2 (three new windows of 100 ticks or more) and
+Y3 (`corridor` `fo_move_max`); S-H113 on Y4 (`enemy-press` `shove_e`); S-H89 on `enemy-press` (predicted
+byte-identical, moved). `D-H17` is not built, `WP89` does not run, and B-318 stays open (plan §43).

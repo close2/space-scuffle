@@ -11651,3 +11651,76 @@ showed, not a new mechanism.
 
 The next `Horizon` amendment is **Amendment 39** (§43), stop rules from **S-H122**; `WP92`, rule name `D-H19` and
 evidence §10.56 are next free.
+
+## 43. Amendment 39 (measurement agent for the orchestrator, 2026-12-11) — `WP88`'s Verdict: Trial Y Stops (S-H111 on Y1, Y2 and Y3; S-H113 on Y4's Enemy Push; S-H89 on `enemy-press`); `D-H17` Is Not Built, `WP89` Does Not Run and B-318 Stays Open
+
+- **Author:** the `WP88` phase-3 agent, for the orchestrator. Charter §6, short note: this amendment records a probe's
+  pre-registered verdict. It adds no rule, changes no bar and tunes nothing (S-H111, Q0162). **Arms:** HB (`main`
+  `f7b38c25`, schema 85), HBY (HB + `mkruleY.py`, `D-H17`), HBN and HBNY (Y6 only), print arms HBd and HBYd.
+  **Branch:** `hz-wp88`.
+- **Inputs:** §37.6 and §37.10–§37.12, applied as `WP88`'s `PREREG.md` registered them (sha256
+  `214cdcd9c01833c8…`, after its records-only addendum §7; first hash `0697508dc41553c9…`; `mkruleY.py`
+  `20ea47ef0f73f3c0…` as §37.8; `HBY.diff` `7552fe7d0f3ddfd6…`; `sha256sum -c PREREG.sha256` OK before reading);
+  evidence §10.56 (the per-arm table and the traces); `~/scratch/hz-wp88/`. Development seeds 1–1,000 and the tree's
+  matrix fixture only; no held-out set and no XD was played, traced or read.
+- **Order (PREREG §5).** The instruments were read first: every traced single-scene row equals its arm's batch row
+  (0 differing), HBYd's census rows equal HBY's harness rows file for file, and `RUN.log` has no `FAIL` line. Then
+  S-H110, then Y1–Y6 in order. The bars were read once, as registered.
+
+### 43.1 Verdict per bar (HBY against HB)
+
+| Bar | Reading | Verdict |
+|---|---|---|
+| S-H110 (premise) | HB `corridor` 314: stuck with room **28**, give-ups 0 (§37.8's 28); 96: 0, 0. Test 5 red on HB (release). `mkruleY.py` applied unchanged, hash equal to §37.8's; no re-anchor | holds |
+| Y1: 314 and 96 | HBY 314: stuck with room 0, give-ups 0 (done 4, `path` 213.32 → 180.40); 96: 0, 0 (done 4 → 5) | pass |
+| Y1: `corridor` sums | Stuck with room **11,109 → 11,891** (bar ≤ 11,109); give-ups 0 → 0. Four scenes fell and three rose; the rise is three scenes that go from 0 to 736–786 (132, 150, 624) | **miss** |
+| Y1: test 5 | **Red on HBY:** the fifth attacker reaches the ring's back at tick 34 and is never in its band in 500 ticks; a rocking window from tick 39. Test 1 (information) turns green: the aim is the tangent point. Test 7 green on both | **miss** |
+| Y2 (no new rocking) | 803 firing scenes (`corridor` 258, `deep-queue` 378, `enemy-press` 167; none elsewhere). **Three new windows of 100 ticks or more:** `deep-queue` 368 #8 t30–144 (114), `deep-queue` 601 #8 t45–258 (213), `enemy-press` 312 #24 t514–775 (261). 1,286 shorter new windows (`enemy-press` 1,157, `deep-queue` 129, `corridor` 0), 30–73 ticks each | **miss** |
+| Y3 (rows) | `rows.py`: **`corridor` `fo_move_max` 0.0269 → 0.0296** (not above HB's: miss). `deep-queue` M1 0 → 3 (reported column). `yrows.py`: no failure (deadlocks + give-ups and `attack_left_band_ticks`). Done, stuck with room, deadlocks + give-ups inside HB's interval in every family | **miss** |
+| Y3 / S-H89 | Seven predicted byte-identical families identical; **`enemy-press` moved (167 scenes)**, predicted byte-identical (§37.10). Every moved scene of every family has a firing (moved without a firing: 0). First moved scenes attributed to `D-H17` (`corridor` 3, `enemy-press` 8, `deep-queue` 1: first `A33Y` tick = parting tick) | **S-H89** (first clause) |
+| Y4 (owner's rules) | `hold_moved_clean_ticks` 0 = 0 (matrix C1 432 = 432); `attack_left_band_ticks` 0 = 0 (C1 0 = 0); matrix `shove_e_pair` 0 = 0. **Harness `shove_e` (enemy push) changes in `enemy-press`: 200.866 → 199.290** (163 scenes differ, 71 higher, 92 lower; the largest rise 0.685 → 1.885 in scene 559). `mirror` and `surround-moving` equal | **miss: S-H113** (a changed enemy push) |
+| Y5: `Horizon` matrix | 1,464 runs; 0 moved battles; misses 2 → 2 (`16b` seeds 5, 8 on both); clock ends 187 → 187, none new; stall flags 0 / 0, clash flags 0 / 0; no stall verdict line differs | pass |
+| Y5: clashes, H-3 | `pulse_bot`, `razor_mantis` byte-identical under all three pipelines; `--permute 7` 0 of 14,000 | pass |
+| Y5: `Solver`, `Legacy` | Every CSV byte-identical | pass |
+| Y5: showcase | **Differs** from tick 442 (predicted byte-identical, §37.10, measured on MY). Traced: `A33F` on HBY reproduces `probe.txt` byte for byte and prints 22 `A33Y` lines, the first at tick 355, at or before the parting; so it is `D-H17`'s, not S-H89 (PREREG §5). Lane fight: winner P0 on both; P0 4 → 3 left, ending t620 → t634 (no flip; S-H51 does not fire) | moved, attributed; reported |
+| Y5: battle 26 | `horizon_guard_tests` passes on HBY; means identical to HB's (engaged 0.33446, strikes 28.3964) | pass |
+| Y6 (information) | `corridor` stuck with room HBN 10,716 → HBNY **9,623**; give-ups 1 → 0; 314: 547 → 0 (give-up 1 → 0); 96: 546 → 0 | reported |
+
+**Trial Y stops.** S-H111 fires on Y1 (`corridor`'s sum and test 5), Y2 (three new windows of 100 ticks or more) and
+Y3 (`corridor` `fo_move_max`); S-H113 fires on Y4 (the harness's enemy push changes in `enemy-press`); S-H89 fires
+on `enemy-press`, a family predicted byte-identical that moved (every one of its moved scenes has a firing). `D-H17`
+is recorded as missed in the probe and is not built; `WP89` does not run; B-318 stays open with the traces of §10.56.
+
+### 43.2 What the traces show (§10.56)
+
+- **The aim is right, the walk is not.** Test 1 turns green on HBY (the `Gap` aim is the tangent point round B at
+  ρ), and 314 and 96 clear. But test 5's walker still never enters its band. In `deep-queue` 368 and 601 walker #8
+  fires 104 and 195 times inside its new window, with 67 and 62 distinct aims: the tangent point moves with B and
+  with the walker, and the walker follows it in place for 114 and 213 ticks. On HB the same walker parks and stands
+  (no window). §37.6's "the walker follows the circle as the tangent point moves round B, until clause 1 holds" does
+  not happen when B and the queue behind keep the walker from making headway round the circle.
+- **`corridor` 132** (0 → 786 stuck with room): `A33Y` fires 71 times on six walkers in ticks 376–408. Four of them settle
+  in a file along the corridor west of the ring, done 5 → 4, and stand with room for the rest of the scene.
+- **`enemy-press`.** §37.10 listed it among the families without terrain by a ring, yet 24,729 firings occur in 167
+  scenes, and `enemy-press` 312 #24's long window (t514–775) comes after a single firing at tick 315: the world
+  parted, and the walker ends elsewhere and rocks there. The changed enemy push is a by-product of the same
+  divergence; Y4 bars any change, so S-H113 fires regardless of the direction (the family's total fell).
+- `enemy-press` flees its unarmed enemies along the map edge (B-311's row), which is one plausible bound of a
+  clause-3-only arc; the census does not record the bound, and the reading agent did not trace it further.
+
+### 43.3 What follows
+
+- **Records.** `DESIGN.md` B-318 stays open and cites this amendment and §10.56. The plan names no owner question for a
+  stopped trial Y (§37.15 decision 4), and S-H113's "goes to the orchestrator" is this record.
+- **Red tests.** `WP88`'s commit `58922a90` (§37.9 tests 1, 5 and 7) tests `D-H17`'s target and was to merge only with
+  `WP89`. With `WP89` not running, they leave `hz-wp88`'s tip so the branch can merge its records, as `WP86` did
+  (§38.4). They stay in the branch history and in `~/scratch/hz-wp88/tests/` (`horizon_pocket_walk_tests.rs`,
+  `pocket-test1.diff`) for B-318's successor: test 1 red on HB, green on HBY; test 5 red on both; test 7 green on both.
+- **§37.13 applies:** trial Y did not land, so a successor of `D-H13` is not planned on Y6's figures. Y6 is recorded for
+  information only. B-318's successor needs another way to keep the corner from being offered, or a walk that
+  makes headway round B; no such rule is planned here. It is a new amendment with its own pre-registration, not a
+  change to this one.
+- **No other work starts from this trial.** Nothing is re-run with a change (S-H111).
+
+The next `Horizon` amendment is **Amendment 40** (§44), stop rules from **S-H122**; `WP92`, rule name `D-H19` and
+evidence §10.57 are next free.
