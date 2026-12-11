@@ -276,5 +276,11 @@ charter's 25 ticks/s.
 
 Instruction counts (callgrind, the cliff build's method: `~/scratch/factionmerge/RUN-cg.sh`, base `nydus-wp4`
 `06402829`, head this merged tree, per-tick cost = (Ir at 300 measured ticks − Ir at 0) / 300). Bar, fixed before the
-run (§6 of the plan names the row but no number; this is the cliff build's): head ≤ base × 1.05. Result: pending (the
-run waits for the gate lock).
+run (§6 of the plan names the row but no number; this is the cliff build's): head ≤ base × 1.05. Result (run
+2026-12-11 under the gate lock, head tree `95189ee4` clean, log `~/scratch/factionmerge/RUN-cg.log`, profiles
+`~/scratch/factionmerge/callgrind/`): base Ir 169,622,113 at 0 ticks and 25,399,338,410 at 300, per tick 84,099,054;
+head Ir 169,795,555 and 25,414,701,330, per tick 84,149,686. Change **+0.06 %**, under the bar of 88,304,007:
+**PASS**. The two arms' checksums differ only because the head hashes schema 88's extra state (§6.2).
+
+The package gate is pending: it runs once the cloak/Thor build's schema 86 is merged into this branch (the next
+merge round), on that tree.

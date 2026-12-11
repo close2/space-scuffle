@@ -651,4 +651,6 @@ Built on branch `faction-wp4` (worktree `.claude/worktrees/faction-wp4`): WP0 `7
 - **Merge of the Nydus build (`nydus-wp4` `06402829`).** Both features kept whole; Nydus's `catalog/foundation.rs` is
   taken (it carries WP4's `build_vital_start`), schema 88 now follows Nydus's 87, and the goldens and pins are
   re-recorded at 88 with the trace-identity proof (evidence §6). The `64x64, 400` row is measured by callgrind
-  instruction counts (evidence §6.3). The cloak/Thor schema (86) arrives with the next merge round.
+  instruction counts (evidence §6.3): per tick 84,099,054 base, 84,149,686 head, +0.06 %, under the bar
+  head ≤ base × 1.05: pass. The cloak/Thor schema (86) arrives with the next merge round; the package gate runs on
+  that tree.
