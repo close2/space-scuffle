@@ -317,7 +317,9 @@ const fn autocast_reason(rejection: AutocastRejection) -> &'static str {
 }
 
 /// Why the simulation refused a mode switch, or a cast naming a mode toggle (plan
-/// `2026-12-08-liberator-defender-viking-landing` D-1), in the feed's style.
+/// `2026-12-08-liberator-defender-viking-landing` D-1), in the feed's style. A landing and a
+/// burrow or unburrow (plan `2026-12-08-zerg-burrow` A3.2) share the placement refusal, so its
+/// text names neither.
 const fn mode_reason(rejection: ModeRejection) -> &'static str {
     match rejection {
         ModeRejection::UseSwitchMode => "that stance change needs its own command",
@@ -325,7 +327,7 @@ const fn mode_reason(rejection: ModeRejection) -> &'static str {
         ModeRejection::StanceRefuses => "the selected units are already in that stance",
         ModeRejection::PointRequired => "that stance needs a target point",
         ModeRejection::PointNotTaken => "that stance takes no target point",
-        ModeRejection::NoLandingSite => "cannot land here",
+        ModeRejection::NoLandingSite => "there is no room here for that stance",
     }
 }
 
@@ -394,6 +396,7 @@ pub fn write_game_reason(output: &mut String, error: &GameCommandError) {
         }
         GameCommandError::NoCapableBuilder => "no selected unit can build this",
         GameCommandError::NotAFoundation(_) => "that is not one of your foundations",
+        GameCommandError::RaisesItself(_) => "that structure builds itself",
         GameCommandError::NoCapableHarvester => "no selected unit can harvest",
         GameCommandError::UnknownResourceNode(_) => "that resource node is unavailable",
         GameCommandError::ResourceExhausted(_) => "that resource node is exhausted",
@@ -421,6 +424,9 @@ pub fn write_game_reason(output: &mut String, error: &GameCommandError) {
         GameCommandError::PassengerNotAccepted { .. } => {
             "that carrier does not take this kind of unit aboard"
         }
+        GameCommandError::NotCargo { .. } => "that unit cannot be carried",
+        GameCommandError::NoCapablePassenger(_) => "no unit inside can do that",
+        GameCommandError::NotCancelable(_) => "that structure cannot be cancelled",
         GameCommandError::NothingToUnload => "no selected carrier holds passengers",
         GameCommandError::NoCapableProducer => "no selected structure can set a rally",
         GameCommandError::RallyOutsideMap(_) => "the rally point lies outside the map",

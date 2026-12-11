@@ -451,6 +451,7 @@ mod tests {
         Ok(MotionPolicy::resolve(
             &world.catalog,
             &world.map,
+            world.stance_research(),
             &world.entities[&id],
         )?)
     }

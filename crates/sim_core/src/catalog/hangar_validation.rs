@@ -431,7 +431,13 @@ mod tests {
             smart_load: true,
             load_all_radius: None,
             passenger_types: std::sync::Arc::from([]),
+            passenger_factions: std::sync::Arc::from([]),
+            passenger_attributes: sim_types::AttributeFlags::empty(),
             targeted_unload: true,
+            garrison: None,
+            hold: None,
+            load_period_ticks: 0,
+            initial_unload_delay_ticks: 0,
         }
     }
 

@@ -126,7 +126,7 @@ fn soldier_kind(world: &SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
             !is_structure(a)
                 && a.default_locomotion.mover_type == MoverType::Ground
                 && a.capabilities.harvester.is_none()
-                && !a.capabilities.can_construct
+                && !a.capabilities.can_construct()
                 && a.ground_weapon.is_some()
         })
         .map(|a| a.unit_type_id)

@@ -53,8 +53,15 @@ fn assert_launched_by_gpu_run() {
 
 /// Boots the production client on `scenario` (a path beneath the assets root) with a real
 /// renderer, drawing into an offscreen canvas of `size` physical pixels, the smog volume off,
-/// paused. Only a child that `gpu_run` launched may call it.
+/// paused, under the developer profile (`ClientMode::LiveBattle`). Only a child that `gpu_run`
+/// launched may call it.
 pub fn boot_on_gpu(scenario: &str, size: UVec2) -> Harness {
+    boot_on_gpu_in(scenario, size, ClientMode::LiveBattle)
+}
+
+/// [`boot_on_gpu`] in `mode`: `ClientMode::Skirmish` presents the battle as a person playing
+/// sees it (`BattleProfile::Player`: fog, HUD, housed units hidden).
+pub fn boot_on_gpu_in(scenario: &str, size: UVec2, mode: ClientMode) -> Harness {
     assert_launched_by_gpu_run();
     let root =
         client::ResolvedAssetsRoot::from_directory(&battle_harness::assets()).expect("assets root");
@@ -87,7 +94,7 @@ pub fn boot_on_gpu(scenario: &str, size: UVec2) -> Harness {
         )
         .add_plugins(bevy_egui::EguiPlugin)
         .add_plugins(client::ClientAppPlugin {
-            mode: ClientMode::LiveBattle,
+            mode,
             max_frames: None,
             screenshot_out: None,
         })

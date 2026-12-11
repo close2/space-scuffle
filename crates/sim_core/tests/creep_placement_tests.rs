@@ -556,8 +556,9 @@ fn arrival_rechecks_the_creep() -> TestResult {
 
 /// The shipped sources (plan census, `docs/evidence/2026-12-02-creep.md`): exactly the town hall
 /// analogues that accept creep name a source, and each names the town hall rule, the one with a
-/// build mask (`makeCreep8x6`); the one row only an ability lays (the Creep Tumor analogue, plan
-/// D-10) names the rule with neither a build mask nor a delay (`makeCreep4x4`). No other
+/// build mask (`makeCreep8x6`); each row only an ability lays (the Creep Tumor analogue, plan
+/// D-10, and the Nydus Worm analogue, plan `2026-12-09-nydus-network` D-8) names a rule with
+/// neither a build mask nor a delay (`makeCreep4x4`, the Worm's own growth). No other
 /// structure and no unit names one.
 #[test]
 fn the_town_halls_that_accept_creep_name_the_town_hall_source() -> TestResult {
@@ -571,29 +572,39 @@ fn the_town_halls_that_accept_creep_name_the_town_hall_source() -> TestResult {
         .ok_or("no creep rule with a build mask")?
         .name
         .clone();
-    let tumor_rule = catalogs
+    let laid_rules: Vec<_> = catalogs
         .units
         .creep_rules()
         .sources()
         .iter()
-        .find(|rule| rule.build.is_none() && rule.delay_ticks == SimScalar::ZERO)
-        .ok_or("no creep rule without a build mask and a delay")?
-        .name
-        .clone();
+        .filter(|rule| rule.build.is_none() && rule.delay_ticks == SimScalar::ZERO)
+        .map(|rule| Some(rule.name.clone()))
+        .collect();
+    assert!(
+        !laid_rules.is_empty(),
+        "no creep rule without a build mask and a delay"
+    );
+    let mut laid = 0;
     let mut named = 0;
     for arch in catalogs.units.archetypes() {
         let hall = footprint(arch).is_some()
             && accepts_either(arch)
             && arch.placement_excludes.has(PlacementFlag::NearResources);
-        let expected = if arch.placed_by_ability {
-            Some(tumor_rule.clone())
+        if arch.placed_by_ability {
+            assert!(
+                laid_rules.contains(&arch.capabilities.creep_source),
+                "{}",
+                arch.slug
+            );
+            laid += usize::from(!catalogs.units.factions().is_derived(arch.faction));
         } else {
-            hall.then(|| rule.clone())
-        };
-        assert_eq!(arch.capabilities.creep_source, expected, "{}", arch.slug);
+            let expected = hall.then(|| rule.clone());
+            assert_eq!(arch.capabilities.creep_source, expected, "{}", arch.slug);
+        }
         named += usize::from(hall && !catalogs.units.factions().is_derived(arch.faction));
     }
     assert_eq!(named, 3, "the authored Hatchery, Lair and Hive analogues");
+    assert_eq!(laid, 2, "the authored Creep Tumor and Nydus Worm analogues");
     Ok(())
 }
 

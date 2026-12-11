@@ -50,7 +50,7 @@ use client::battle_pipeline::session::BattleSession;
 use client::input_bindings::{HOLD_POSITION_KEY, SHIFT_MODIFIERS, STOP_KEY};
 use client::runtime_battle::SKIRMISH_SCENARIO;
 use client::ClientMode;
-use sim_core::UnitArchetype;
+use sim_core::{UnitArchetype, UpgradeCatalog};
 use sim_types::{EntityId, PlayerCommand, PlayerId, ShapeKind, SimScalar, UnitOrder, UnitTypeId};
 
 #[allow(
@@ -86,18 +86,20 @@ fn worker(harness: &Harness) -> EntityId {
                 && world
                     .catalog
                     .get(unit.unit_type_id)
-                    .is_ok_and(|archetype| archetype.capabilities.can_construct)
+                    .is_ok_and(|archetype| archetype.capabilities.can_construct())
         })
         .expect("the skirmish starts with workers")
         .id
 }
 
-/// The first mode ability's mode of `archetype`, if it has one.
-fn mode_of(archetype: &UnitArchetype) -> Option<&str> {
-    archetype
-        .abilities
-        .iter()
-        .find_map(|ability| mode_of_ability(archetype, ability))
+/// The mode of `archetype`'s first mode ability that `research` (the session's upgrade catalog)
+/// does not lock, if it has one: the Swarm burrows wait for the Burrow research (plan
+/// `2026-12-08-zerg-burrow`), so they are not the switches these tests press at once.
+fn mode_of<'a>(archetype: &'a UnitArchetype, research: &UpgradeCatalog) -> Option<&'a str> {
+    archetype.abilities.iter().find_map(|ability| {
+        mode_of_ability(archetype, ability)
+            .filter(|_| !research.unlocks_ability(&archetype.slug, &ability.name))
+    })
 }
 
 /// Whether the client can present `unit_type`: the HUD catalog records why it cannot.
@@ -112,8 +114,8 @@ fn presentable(harness: &Harness, unit_type: UnitTypeId) -> bool {
 }
 
 /// Whether `archetype`'s mode replaces its ground weapon with one.
-fn mode_arms(archetype: &UnitArchetype) -> bool {
-    mode_of(archetype).is_some_and(|mode| {
+fn mode_arms(archetype: &UnitArchetype, research: &UpgradeCatalog) -> bool {
+    mode_of(archetype, research).is_some_and(|mode| {
         archetype
             .get_mode(mode)
             .is_some_and(|spec| matches!(spec.ground_weapon_override, Some(Some(_))))
@@ -123,6 +125,7 @@ fn mode_arms(archetype: &UnitArchetype) -> bool {
 /// A presentable mobile archetype with a mode ability, armed by default exactly when `armed`;
 /// when not armed, its mode must arm it.
 fn find_mode_type(harness: &Harness, armed: bool) -> Option<UnitTypeId> {
+    let research = &harness.world().upgrade_catalog;
     harness
         .world()
         .catalog
@@ -130,8 +133,8 @@ fn find_mode_type(harness: &Harness, armed: bool) -> Option<UnitTypeId> {
         .find(|archetype| {
             archetype.default_locomotion.max_speed > SimScalar::ZERO
                 && is_armed(archetype) == armed
-                && mode_of(archetype).is_some()
-                && (armed || mode_arms(archetype))
+                && mode_of(archetype, research).is_some()
+                && (armed || mode_arms(archetype, research))
                 && presentable(harness, archetype.unit_type_id)
         })
         .map(|archetype| archetype.unit_type_id)
@@ -149,13 +152,14 @@ fn armed_only_in_mode_type(harness: &mut Harness) -> UnitTypeId {
     if let Some(unit_type) = find_mode_type(harness, false) {
         return unit_type;
     }
+    let research = &harness.world().upgrade_catalog;
     let unit_type = harness
         .world()
         .catalog
         .archetypes()
         .find(|archetype| {
             archetype.default_locomotion.max_speed > SimScalar::ZERO
-                && mode_arms(archetype)
+                && mode_arms(archetype, research)
                 && presentable(harness, archetype.unit_type_id)
         })
         .expect("the catalog ships a presentable unit whose mode arms it")
@@ -306,7 +310,7 @@ fn ability_index(harness: &Harness, unit: EntityId) -> u8 {
         .catalog
         .get(world.entities[&unit].unit_type_id)
         .unwrap();
-    let mode = mode_of(archetype).unwrap();
+    let mode = mode_of(archetype, &world.upgrade_catalog).unwrap();
     client::battle_pipeline::commands::mode_ability_index(archetype, mode).unwrap()
 }
 
@@ -583,14 +587,15 @@ fn a_click_on_the_mode_slot_does_the_same_as_its_key() {
 /// A presentable mobile archetype with a mode ability whose mode anchors it, arms it, accepts
 /// Stop, and accepts Hold Position exactly when `hold`; found by the mode's data.
 fn anchoring_type(harness: &Harness, hold: bool) -> UnitTypeId {
+    let research = &harness.world().upgrade_catalog;
     harness
         .world()
         .catalog
         .archetypes()
         .find(|archetype| {
             archetype.default_locomotion.max_speed > SimScalar::ZERO
-                && mode_arms(archetype)
-                && mode_of(archetype)
+                && mode_arms(archetype, research)
+                && mode_of(archetype, research)
                     .and_then(|mode| archetype.get_mode(mode))
                     .is_some_and(|mode| {
                         mode.is_immobile && mode.orders.stop && mode.orders.hold_position == hold

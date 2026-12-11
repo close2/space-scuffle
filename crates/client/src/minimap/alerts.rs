@@ -4,7 +4,10 @@
 //! [`AlertLog`] keeps three bounded, retained lists:
 //! - **alerts**: "under attack" alerts, newest last, each a [`AlertKind`] (a structure struck,
 //!   5.0.14's `AttackTown`, or a unit, `AttackUnit`; `core` `AlertData:93–115`), the struck
-//!   position and the presented tick it was raised on, pruned after `life_ticks`;
+//!   position and the presented tick it was raised on, pruned after `life_ticks`; and the
+//!   completion of an enemy structure that alerts its owner's enemies (5.0.14's `NydusDetect`;
+//!   plan `2026-12-09-nydus-network` D-11, Amendment 1), which plays no ping, joins no overlap
+//!   count and lives its own `completion.life_ticks`;
 //! - **pings**: rings on the minimap, an alert's red one or the player's own, pruned after their
 //!   `ping_ticks`;
 //! - **struck**: each of the viewer's units struck within `flash_ticks`, sorted by entity, so its
@@ -29,7 +32,9 @@
 //!
 //! # Invariants
 //! - Every list keeps its capacity: a steady state allocates nothing.
-//! - Only strikes on the viewer's own units are read; nothing of another player raises an alert.
+//! - Only strikes on the viewer's own units raise "under attack" alerts; another player's
+//!   structure raises a completion alert only when the simulation's own rule says it reaches
+//!   the viewer (`SimWorld::structure_alert_reaches`), so nothing hidden is learned here.
 
 use bevy::prelude::*;
 use sim_types::EntityId;
@@ -43,6 +48,24 @@ pub enum AlertKind {
     Town,
     /// One of the viewer's units was struck (5.0.14's `AttackUnit`).
     Unit,
+    /// An enemy's structure that alerts on completion completed (5.0.14's `NydusDetect`; plan
+    /// `2026-12-09-nydus-network` D-11, Amendment 1). It plays no ping.
+    Completion,
+}
+
+impl AlertKind {
+    /// Whether the alert is an "under attack" one, which the overlap rule counts.
+    const fn is_attack(self) -> bool {
+        matches!(self, Self::Town | Self::Unit)
+    }
+
+    /// How many presented ticks an alert of this kind stays in the list (`Life`).
+    const fn life_ticks(self, style: &AlertStyle) -> u32 {
+        match self {
+            Self::Town | Self::Unit => style.attack.life_ticks,
+            Self::Completion => style.completion.life_ticks,
+        }
+    }
 }
 
 /// One live alert.
@@ -158,10 +181,9 @@ impl AlertLog {
         }
         self.generation += 1;
         let attack = &style.attack;
-        let window = self
-            .alerts
-            .iter()
-            .filter(|alert| tick.saturating_sub(alert.tick) < attack.overlap_ticks);
+        let window = self.alerts.iter().filter(|alert| {
+            alert.kind.is_attack() && tick.saturating_sub(alert.tick) < attack.overlap_ticks
+        });
         let (mut global, mut local) = (0_u32, 0_u32);
         for alert in window {
             global += 1;
@@ -181,6 +203,20 @@ impl AlertLog {
         true
     }
 
+    /// Records the completion of an enemy structure that alerts on completion, standing at `at`,
+    /// on presented tick `tick` (plan `2026-12-09-nydus-network` D-11, Amendment 1): an alert
+    /// Space can jump to, and no ping, as 5.0.14's `NydusDetect` sets no `Flags Ping`. The
+    /// attack alerts' overlap rule does not hold it back (`NydusDetect` has none of its own).
+    pub fn record_completion(&mut self, at: Vec2, tick: u32) {
+        self.alerts.push(Alert {
+            kind: AlertKind::Completion,
+            at,
+            tick,
+        });
+        self.cursor = None;
+        self.generation += 1;
+    }
+
     /// Adds the player's own ping at `at` on tick `tick`.
     pub fn ping(&mut self, style: &AlertStyle, at: Vec2, tick: u32) {
         self.pings.push(Ping {
@@ -192,14 +228,14 @@ impl AlertLog {
         self.generation += 1;
     }
 
-    /// Drops what ended by presented tick `tick`: alerts older than `life_ticks`, finished pings
-    /// and struck units past `flash_ticks`.
+    /// Drops what ended by presented tick `tick`: alerts older than their kind's `life_ticks`,
+    /// finished pings and struck units past `flash_ticks`.
     pub fn prune(&mut self, style: &MinimapStyle, tick: u32) {
         let (before_alerts, before_pings, before_struck) =
             (self.alerts.len(), self.pings.len(), self.struck.len());
-        let life = style.alerts.attack.life_ticks;
+        let alerts = &style.alerts;
         self.alerts
-            .retain(|alert| tick.saturating_sub(alert.tick) < life);
+            .retain(|alert| tick.saturating_sub(alert.tick) < alert.kind.life_ticks(alerts));
         self.pings
             .retain(|ping| tick.saturating_sub(ping.tick) < ping.ticks);
         let flash = style.flash_ticks;
@@ -325,6 +361,41 @@ mod tests {
         assert_eq!(log.alerts()[0].tick, 40);
         assert_eq!(log.pings()[0].tick, 42);
         assert!(log.flashes(EntityId(7), 40, 1));
+    }
+
+    /// Plan `2026-12-09-nydus-network` Amendment 1 (A1.3): an enemy structure's completion is an
+    /// alert Space jumps to, with no ping (5.0.14 `NydusDetect` sets no `Flags Ping`); it joins
+    /// no overlap count, and it ends after its own life.
+    #[test]
+    fn a_completion_alert_plays_no_ping_and_lives_its_own_life() {
+        let style = style();
+        let mut log = AlertLog::default();
+        let here = Vec2::new(30.0, 30.0);
+        log.record_completion(here, 10);
+        log.record_completion(here, 11);
+        assert_eq!(log.pings(), [], "no ring on the minimap");
+        assert_eq!(log.alerts().len(), 2);
+        assert!(log
+            .alerts()
+            .iter()
+            .all(|alert| alert.kind == AlertKind::Completion && alert.at == here));
+        assert_eq!(log.next_jump(), Some(here));
+        // Two completions nearby do not hold back a strike there.
+        assert!(log.record_strike(&style.alerts, EntityId(1), AlertKind::Unit, here, (12, 12)));
+        let life = style.alerts.completion.life_ticks;
+        log.prune(&style, 11 + life - 1);
+        assert_eq!(
+            log.alerts()
+                .iter()
+                .filter(|alert| alert.kind == AlertKind::Completion)
+                .count(),
+            1
+        );
+        log.prune(&style, 11 + life);
+        assert!(log
+            .alerts()
+            .iter()
+            .all(|alert| alert.kind != AlertKind::Completion));
     }
 
     #[test]

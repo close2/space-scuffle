@@ -13,7 +13,8 @@
 //! - Everything here names entities of one session and one owner. Entity IDs restart with each
 //!   session, so a new generation or owner clears all of it.
 //! - A unit that leaves the snapshot is forgotten everywhere, including control groups.
-//! - A housed unit (inside a structure while it gathers) is in no selection; control groups keep
+//! - A housed unit (inside a structure while it gathers, or inside the foundation it became,
+//!   plan `2026-12-10-faction-construction` D-11) is in no selection; control groups keep
 //!   it (plan `2026-11-24-hidden-harvesters` D-10, Q0108's default (a)). A recall copies the group,
 //!   and the next fog pass drops its housed members again.
 //! - A unit of anyone else that the fog hides stops being inspected, through
@@ -360,6 +361,7 @@ mod tests {
             attack_swing: None,
             hp_ratio: 1.0,
             construction_hp_ratio: None,
+            raises_itself: false,
             shield_ratio: 0.0,
             shield_hit_flash: 0.0,
             hull_hit_angle_rad: 0.0,

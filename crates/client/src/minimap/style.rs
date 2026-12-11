@@ -120,10 +120,21 @@ struct OrderPathFile {
 struct AlertsFile {
     attack: AttackFile,
     ping: PingFile,
+    completion: CompletionFile,
     ring_radius_px: (f32, f32),
     ring_px: f32,
     text_town: String,
     text_unit: String,
+    text_completion: String,
+}
+
+/// `alerts.completion` as authored (plan `2026-12-09-nydus-network` D-11, Amendment 1; 5.0.14
+/// `NydusDetect`, which sets no life of its own and so takes the root default, `core`
+/// `AlertData:3–22`).
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CompletionFile {
+    life_ticks: u32,
 }
 
 /// `alerts.attack` as authored (`core` `AlertData:22–35`, the `Attack` alert).
@@ -175,6 +186,21 @@ pub struct PingStyle {
     pub color: MinimapColor,
 }
 
+/// The alert an enemy structure's completion raises (plan `2026-12-09-nydus-network` D-11,
+/// Amendment 1): an alert-log entry and a feed line, with no ping on the minimap.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CompletionAlertStyle {
+    /// How long it stays in the alert list, presented ticks (`Life`).
+    pub life_ticks: u32,
+    /// The feed line before the structure's display name.
+    pub text_before: String,
+    /// The feed line after the structure's display name.
+    pub text_after: String,
+}
+
+/// The placeholder `alerts.text_completion` names the structure with.
+pub const COMPLETION_NAME_PLACEHOLDER: &str = "{name}";
+
 /// Alerts and pings (plan D-13).
 #[derive(Debug, Clone, PartialEq)]
 pub struct AlertStyle {
@@ -182,6 +208,8 @@ pub struct AlertStyle {
     pub attack: AttackAlertStyle,
     /// The player's ping.
     pub ping: PingStyle,
+    /// An enemy structure's completion alert (plan `2026-12-09-nydus-network` D-11).
+    pub completion: CompletionAlertStyle,
     /// A ring's radius at its start and its end, image pixels.
     pub ring_radius_px: (f32, f32),
     /// A ring's width, image pixels.
@@ -532,6 +560,7 @@ fn alert_style(file: &AlertsFile) -> Result<AlertStyle, (&'static str, &'static 
     let attack = file.attack;
     if [attack.ping_ticks, attack.life_ticks, attack.overlap_ticks].contains(&0)
         || file.ping.ping_ticks == 0
+        || file.completion.life_ticks == 0
     {
         return Err(("alerts", "ticks must be at least one"));
     }
@@ -545,6 +574,18 @@ fn alert_style(file: &AlertsFile) -> Result<AlertStyle, (&'static str, &'static 
         return Err(("alerts", "ring_radius_px must grow: start <= end"));
     }
     positive("alerts", file.ring_px)?;
+    let mut parts = file.text_completion.split(COMPLETION_NAME_PLACEHOLDER);
+    let (Some(before), Some(after), None) = (parts.next(), parts.next(), parts.next()) else {
+        return Err((
+            "alerts",
+            "text_completion must name the structure with {name} exactly once",
+        ));
+    };
+    let completion = CompletionAlertStyle {
+        life_ticks: file.completion.life_ticks,
+        text_before: before.to_owned(),
+        text_after: after.to_owned(),
+    };
     Ok(AlertStyle {
         attack: AttackAlertStyle {
             ping_ticks: attack.ping_ticks,
@@ -559,6 +600,7 @@ fn alert_style(file: &AlertsFile) -> Result<AlertStyle, (&'static str, &'static 
             ping_ticks: file.ping.ping_ticks,
             color: MinimapColor::prepare("alerts", file.ping.color)?,
         },
+        completion,
         ring_radius_px: file.ring_radius_px,
         ring_px: file.ring_px,
         text_town: file.text_town.clone(),
@@ -658,9 +700,11 @@ mod tests {
             attack: (ping_ticks: 107, life_ticks: 268, overlap_ticks: 268, overlap_global: 2,
                      overlap_local: 1, overlap_radius: 15.0, color: (1.0, 0.0, 0.0)),
             ping: (ping_ticks: 107, color: (1.0, 1.0, 0.0)),
+            completion: (life_ticks: 143),
             ring_radius_px: (4.0, 14.0), ring_px: 2.0,
             text_town: "Your base is under attack.",
             text_unit: "Your forces are under attack.",
+            text_completion: "A {name} has emerged.",
         ),
     )"#;
 
@@ -760,6 +804,33 @@ mod tests {
         assert_eq!(
             field_of(&GOOD.replace("format_version: 1", "format_version: 2")),
             "format_version"
+        );
+    }
+
+    /// Plan `2026-12-09-nydus-network` D-11: the completion line splits around its one
+    /// `{name}`; a line without it, or with two, and a zero life are refused.
+    #[test]
+    fn the_completion_alert_names_its_structure_once_and_lives() {
+        let style = parse(GOOD).expect("the sample is valid");
+        let completion = &style.alerts.completion;
+        assert_eq!(completion.life_ticks, 143);
+        assert_eq!(
+            (
+                completion.text_before.as_str(),
+                completion.text_after.as_str()
+            ),
+            ("A ", " has emerged.")
+        );
+        for bad in ["\"Something emerged.\"", "\"{name} and {name}\""] {
+            let text = GOOD.replace("\"A {name} has emerged.\"", bad);
+            assert_eq!(field_of(&text), "alerts", "{bad}");
+        }
+        assert_eq!(
+            field_of(&GOOD.replace(
+                "completion: (life_ticks: 143)",
+                "completion: (life_ticks: 0)"
+            )),
+            "alerts"
         );
     }
 

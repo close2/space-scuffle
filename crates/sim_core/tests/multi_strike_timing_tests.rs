@@ -168,6 +168,7 @@ fn unit_ron(slug: &str, id: u16, life: f32, weapon: &str) -> String {
             gas_cost: 0,
             supply_cost: 1,
             supply_provided: 0,
+            cargo_size: 1,
             build_time_ticks: 100,
             weapon: {weapon},
         )"#

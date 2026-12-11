@@ -716,9 +716,19 @@
 // attacker plane (`ActiveProjectile::attacker_plane`, after `chain`), the `UnitOrder` tag 32 (`CancelChannel`) and the
 // schema number are hashed. Behaviour: none. The trace-identity probe (that state unhashed, at schema 84) reproduces
 // the previous list at every checkpoint, on native release.
-// Re-recorded for plan 2026-12-10-cliff-walkers-and-jumpers WP3 (checksum schema 85 -> 89): each entity's cliff jump
-// and the schema number are hashed. Behaviour: none. The latency probe (the jump unhashed, at schema 85) reproduces the
-// previous list at every checkpoint (evidence 2026-12-10-cliff-movers §WP3).
+// Re-recorded for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 85 -> 87): each carrier's load countdown
+// (`Entity::load_cooldown`, after `unload_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`,
+// after its idle ticks) and the schema number are hashed. Behaviour: none. The trace-identity probe (that state
+// unhashed, at schema 85) reproduces the previous list at every checkpoint, on native release.
+// Re-recorded for checksum schema 88 (plan `2026-12-10-faction-construction` §6, 87 -> 88, provisional): each
+// construction record's raiser (`Construction::raising`), hidden builder (`consumed_builder`) and shield gain
+// (`shields_per_tick`, `final_shields_residue`, after `last_worked_tick`), each entity's foundation
+// (`Entity::inside_foundation`, after `controlled_from`) and the schema number are hashed. Behaviour: none. The
+// trace-identity probe (that state unhashed, at schema 87) reproduces the previous list at every checkpoint, on
+// native debug and release.
+// Re-recorded for plan 2026-12-10-cliff-walkers-and-jumpers (checksum schema 88 -> 89, provisional): each entity's
+// cliff jump (`Entity::cliff_jump`, after `movement`) and the schema number are hashed. Behaviour: none. The latency
+// probe (the jump unhashed, at schema 88) reproduces the previous list at every checkpoint.
 (
     checksum_schema: 89,
     seed: 0x5EED_0F_5CAFF1E,
@@ -746,25 +756,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
 checksums: [
-        0xa60111bd45019dde,
-        0x2e1d202da4fc6424,
-        0xb8803cdb6251a48d,
-        0xe7c91ce188875b68,
-        0xeea4457972c52883,
-        0xfa564cff49a4af76,
-        0xaab61725a8fda62c,
-        0xb54cc5e8ec35761c,
-        0xb57d8e67377bd715,
-        0x1a9053656c5ddcbb,
-        0x5a2465dd45edaa39,
-        0x3d127dce4576c03d,
-        0xc228e2c1dae4e95d,
-        0xb0dddfab00dcb129,
-        0xd6d4e0436ac97712,
-        0x9089ccc5fa5f3641,
-        0x5c753c4e06bf9aa4,
-        0xc1aa7ff70788c039,
-        0x8ef90930aec540cc,
-        0x36deebfb72155eef,
+    0x2a37eddd84dc574e,
+    0xdca980cacfbd31e8,
+    0x6c1d01131886caf1,
+    0x843c786b33691acc,
+    0x7d139bc989dd99c7,
+    0xcdc1da30a3e8ca6e,
+    0x1bc069e47d5d9778,
+    0x03fe76d4d2e6d251,
+    0x13a5f4aa2a2873d8,
+    0x4edc95309061c3dc,
+    0x6b3fa20044aa6c0e,
+    0xffec42c5a9f33d41,
+    0xc238e693d9f7493f,
+    0x8e51130faace3fb8,
+    0x2a404207aa2a24e2,
+    0xfccda6925c68b593,
+    0xc1823095cfe9e3b8,
+    0x11476373c743d25a,
+    0xa719bdc7c8bc12fe,
+    0x4d858186ce0e64d7,
 ],
 )

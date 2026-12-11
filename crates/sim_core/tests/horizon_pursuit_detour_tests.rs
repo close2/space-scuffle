@@ -71,7 +71,7 @@ fn gunner(slug: &str, id: u16, speed: &str) -> String {
             deceleration: 0.1, turn_rate_deg_per_tick: 180.0, collision_radius: 0.5,
             separation_radius: 0.5, push_priority: 20, sight_radius: 12.0, scan_range: 8.0,
             attack_target_priority: 20, primary_weapon: Either, acquire_tie_break: Closest,
-            mineral_cost: 50, gas_cost: 0, supply_cost: 1, supply_provided: 0,
+            mineral_cost: 50, gas_cost: 0, supply_cost: 1, supply_provided: 0, cargo_size: 1,
             build_time_ticks: 100, ground_weapon: {RIFLE}, air_weapon: None,
         )"#
     )

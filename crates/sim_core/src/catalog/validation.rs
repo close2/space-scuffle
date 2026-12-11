@@ -10,6 +10,7 @@
 use super::placement_rules::{
     PlacementRulesFile, ResourceFootprintDef, MAX_REACH_SIDE, MAX_RESOURCE_SIDE,
 };
+use super::transport_validation::MAX_CARGO_SIZE;
 use super::CatalogError;
 use super::{
     MissilePhaseDef, PhaseEndDef, PrimaryWeapon, SplashShapeDef, SplashSpecDef,
@@ -874,6 +875,13 @@ impl UnitArchetypeDef {
             f64::from(self.max_energy),
             f64::from(self.energy_regen_per_tick),
         )?;
+        if self.cargo_size > MAX_CARGO_SIZE {
+            return Err(invalid(
+                &self.slug,
+                "cargo_size",
+                "must be at most MAX_CARGO_SIZE (8, the largest 5.0.14 CargoSize)",
+            ));
+        }
         self.validate_terrain_radius()?;
         self.validate_hull_turning()?;
         self.validate_regeneration_delays()?;
@@ -1078,6 +1086,15 @@ pub(super) fn transient_abilities(archetype: &super::UnitArchetype) -> SimResult
             ("locomotion", mode.locomotion.is_some()),
             ("landing", mode.landing.is_some()),
             ("scan_range_override", mode.scan_range_override.is_some()),
+            (
+                "sight_radius_override",
+                mode.sight_radius_override.is_some(),
+            ),
+            ("hp_regen_per_tick", mode.hp_regen_per_tick.is_some()),
+            (
+                "abilities",
+                mode.abilities != sim_types::StanceAbilities::All,
+            ),
             ("cast_ticks", mode.cast_ticks > 0),
             ("leave_cast_ticks", mode.leave_cast_ticks > 0),
             (
@@ -1795,6 +1812,13 @@ impl UnitModeSpecDef {
                 f64::from(radius),
             )?;
         }
+        if let Some(rate) = self.hp_regen_per_tick {
+            nonnegative(
+                definition,
+                &format!("{prefix}.hp_regen_per_tick"),
+                f64::from(rate),
+            )?;
+        }
         for (name, weapon) in [
             ("ground_weapon_override", &self.ground_weapon_override),
             ("air_weapon_override", &self.air_weapon_override),
@@ -1803,28 +1827,16 @@ impl UnitModeSpecDef {
                 weapon.validate(definition, &format!("{prefix}.{name}"))?;
             }
         }
-        // The simulation applies a mode's stance flags, zone and replacement weapons (plan
-        // `2026-12-08-liberator-defender-viking-landing` D-2). Data asking for anything else must
-        // fail here rather than silently do nothing in a match.
-        let unsupported = [
-            ("mover_type_override", self.mover_type_override.is_some()),
-            (
-                "sight_radius_override",
-                self.sight_radius_override.is_some(),
-            ),
-            (
-                "ground_weapon_override",
-                matches!(self.ground_weapon_override, Some(None)),
-            ),
-        ];
-        for (name, authored) in unsupported {
-            if authored {
-                return Err(invalid(
-                    definition,
-                    &format!("{prefix}.{name}"),
-                    "this mode override has no simulation effect",
-                ));
-            }
+        // The simulation applies a mode's stance flags, zone, weapons (replaced or removed), sight,
+        // regeneration and ability list (plans `2026-12-08-liberator-defender-viking-landing`
+        // D-2, `2026-12-08-zerg-burrow` D-1 to D-3). Data asking for anything else must fail
+        // here rather than silently do nothing in a match.
+        if self.mover_type_override.is_some() {
+            return Err(invalid(
+                definition,
+                &format!("{prefix}.mover_type_override"),
+                "this mode override has no simulation effect",
+            ));
         }
         Ok(())
     }
@@ -1925,19 +1937,20 @@ impl StructureArchetypeDef {
     }
 
     /// Checks the authored rally ability (plan `2026-11-25-rallies` D-1): only on a structure that
-    /// trains units, at least one waypoint, between one and `u8::MAX` slots, every label
-    /// non-empty, every exclusion named once and not blank, and the auto-rally's slot below the
-    /// slot count (one slot without a spec). Whether an exclusion names a unit is checked
+    /// trains units or carries passengers (5.0.14 gives every structure carrier a `Rally` for the
+    /// units it sets down; plan `2026-12-09-nydus-network` D-5), at least one waypoint, between
+    /// one and `u8::MAX` slots, every label non-empty, every exclusion named once and not blank,
+    /// and the auto-rally's slot below the slot count (one slot without a spec). Whether an exclusion names a unit is checked
     /// against the complete catalog ([`super::UnitCatalog::validate_production_references`]).
     fn validate_rally(&self) -> SimResult<()> {
         let slots = match &self.rally {
             None => 1,
             Some(rally) => {
-                if self.trains_units.is_empty() {
+                if self.trains_units.is_empty() && self.transport.is_none() {
                     return Err(invalid(
                         &self.slug,
                         "rally",
-                        "only a structure that trains units has a rally",
+                        "only a structure that trains units or carries passengers has a rally",
                     ));
                 }
                 if rally.max_waypoints == 0 {
@@ -1994,6 +2007,36 @@ impl StructureArchetypeDef {
         Ok(())
     }
 
+    /// A structure never moves, so its authored default stance (plan `2026-12-09-nydus-network`
+    /// Amendment 3, B-349) carries neither Hold Position nor Scan Move, both commands of
+    /// `StarCraft` II's `move` ability, which no structure has (`core` AbilData:555-557).
+    fn validate_stance_orders(&self) -> SimResult<()> {
+        let Some(orders) = self.default_stance_orders else {
+            return Ok(());
+        };
+        if orders.hold_position || orders.attack == AttackCommand::ScanMove {
+            return Err(invalid(
+                &self.slug,
+                "default_stance_orders",
+                "a structure never moves; it takes neither hold_position nor ScanMove",
+            ));
+        }
+        Ok(())
+    }
+
+    /// A structure is never cargo, so its row authors no `cargo_size` (plan
+    /// `2026-12-09-bunker-garrison` D-2); the conversion sets it to 0.
+    fn validate_not_cargo(&self) -> SimResult<()> {
+        if self.cargo_size.is_some() {
+            return Err(invalid(
+                &self.slug,
+                "cargo_size",
+                "a structure is never cargo; omit cargo_size on a structure row",
+            ));
+        }
+        Ok(())
+    }
+
     /// Checks that only a gas extractor hides its harvesters (plan `2026-11-24-hidden-harvesters`
     /// D-1): in 5.0.14 `HideHarvesters` is a flag of a resource behaviour, which only a structure
     /// holding a resource carries.
@@ -2009,6 +2052,8 @@ impl StructureArchetypeDef {
 
     pub(super) fn validate(&self) -> SimResult<()> {
         validate_slug(&self.slug)?;
+        self.validate_not_cargo()?;
+        self.validate_stance_orders()?;
         if self.raised_body.is_present() {
             return Err(CatalogError::RaisedBodyRequiresUnitSphere {
                 definition: self.slug.clone(),
@@ -2103,7 +2148,7 @@ impl StructureArchetypeDef {
         distinct_flags(&self.slug, "placement_excludes", &self.placement_excludes)?;
         self.validate_creep()?;
         self.validate_modes()?;
-        self.validate_placed_by_ability()
+        self.validate_foundation()
     }
 
     /// A structure's modes (plan `2026-12-02-creep` D-10) validate as a unit's and override no
@@ -2121,12 +2166,13 @@ impl StructureArchetypeDef {
                 || mode.locomotion.is_some()
                 || mode.landing.is_some()
                 || mode.scan_range_override.is_some()
+                || mode.hp_regen_per_tick.is_some()
             {
                 return Err(invalid(
                     &self.slug,
                     &format!("modes.{}", mode.mode_name),
-                    "a structure's mode overrides no weapon, locomotion, sight, scan range or \
-                     collision class and has no zone or landing",
+                    "a structure's mode overrides no weapon, locomotion, sight, scan range, \
+                     regeneration or collision class and has no zone or landing",
                 ));
             }
         }
@@ -2141,17 +2187,13 @@ impl StructureArchetypeDef {
         Ok(())
     }
 
-    /// A structure only an ability lays (plan `2026-12-02-creep` D-10) costs nothing: the
-    /// ability pays (the Queen's 25 energy), and 5.0.14's Creep Tumor has no `CostResource`.
-    fn validate_placed_by_ability(&self) -> SimResult<()> {
-        if self.placed_by_ability && (self.mineral_cost != 0 || self.gas_cost != 0) {
-            return Err(invalid(
-                &self.slug,
-                "placed_by_ability",
-                "a structure only an ability lays costs no minerals or gas",
-            ));
-        }
-        Ok(())
+    /// The foundation fields (plan `2026-12-09-nydus-network` D-8): `build_vital_start` a whole
+    /// number of thousandths in (0, 1] and `constructing_armor_bonus` finite and not negative.
+    /// A structure only an ability lays may cost minerals and gas, which the cast pays (D-7: the
+    /// Nydus Worm's 75/75; the Creep Tumor has no `CostResource` and costs nothing); the rule of
+    /// plan `2026-12-02-creep` D-10 that it costs nothing is relaxed, so nothing is checked for it.
+    fn validate_foundation(&self) -> SimResult<()> {
+        self.foundation().map(|_| ())
     }
 
     /// The creep fields (plan `2026-12-02-creep` D-2, D-6, D-9): required flags distinct, none
@@ -2578,8 +2620,9 @@ mod tests {
         Ok(())
     }
 
-    /// Plan `2026-11-25-rallies` D-1: a rally ability sits only on a structure that trains units,
-    /// holds at least one waypoint, has a slot, labels every slot and names each exclusion once,
+    /// Plan `2026-11-25-rallies` D-1: a rally ability sits only on a structure that trains units
+    /// or, by plan `2026-12-09-nydus-network` D-5, carries passengers, holds at least one
+    /// waypoint, has a slot, labels every slot and names each exclusion once,
     /// and the auto-rally fills one of its slots. Each refusal names its field.
     #[test]
     fn a_rally_ability_is_refused_unless_its_slots_cap_and_owner_are_valid(
@@ -2596,8 +2639,17 @@ mod tests {
         let idle = file
             .structures
             .iter()
-            .position(|structure| structure.trains_units.is_empty())
-            .ok_or("real catalog has no structure that trains nothing")?;
+            .position(|structure| {
+                structure.trains_units.is_empty() && structure.transport.is_none()
+            })
+            .ok_or("real catalog has no structure that trains and carries nothing")?;
+        let carrier = file
+            .structures
+            .iter()
+            .position(|structure| {
+                structure.trains_units.is_empty() && structure.transport.is_some()
+            })
+            .ok_or("real catalog has no carrier that trains nothing")?;
         let slot = |label: &str, excludes: &[&str]| RallySlotSpec {
             label: label.to_owned(),
             used_by: RallyUsers::All,
@@ -2620,6 +2672,7 @@ mod tests {
         };
         let cases = [
             (idle, spec(4, vec![slot("a", &[])]), None, Some("rally")),
+            (carrier, spec(4, vec![slot("a", &[])]), None, None),
             (
                 trainer,
                 spec(0, vec![slot("a", &[])]),

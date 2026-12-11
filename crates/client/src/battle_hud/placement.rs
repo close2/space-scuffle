@@ -2,12 +2,16 @@
 //!
 //! # Responsibility
 //! Owns [`PlacementPreview`] and the pooled ghost entity. While a
-//! [`CommandMode::Place`] is armed, [`update_placement_preview`] finds the site under the pointer
-//! and asks the simulation whether the player knows of a reason it cannot be used.
+//! [`CommandMode::Place`] is armed, or a [`CommandMode::CastAtPoint`] whose ability lays a
+//! structure (plan `2026-12-09-nydus-network` D-11), [`update_placement_preview`] finds the site
+//! under the pointer and asks the simulation whether the player knows of a reason it cannot be
+//! used.
 //!
 //! # How it fits
 //! Issuing belongs to [`CommandMode::order_at`]. The ghost is only sight, but both go through
-//! [`placement_cell`] and `SimWorld::preview_site`, so what the player sees is what the click does.
+//! one site rule: a builder's [`placement_cell`] and `SimWorld::preview_site`, or a laying
+//! cast's `SimWorld::placed_site_corner` and `SimWorld::preview_placed_site`, the cast's own
+//! rule, so what the player sees is what the click does.
 //! This is the HUD's one read of the world outside the model (D-2), because its input is a cursor
 //! cell and not a tick.
 //!
@@ -18,9 +22,11 @@
 //! - One ghost is spawned at startup, so previewing spawns and allocates nothing.
 
 use bevy::prelude::*;
-use sim_types::{SiteRefusal, UnitTypeId};
+use sim_core::{SimWorld, UnitArchetype};
+use sim_types::{AbilityEffectSpec, PlaceStructureSpec, PlayerId, SiteRefusal, UnitTypeId};
 
 use crate::battle_input::command_mode::{footprint, placement_cell, site_center, CommandMode};
+use crate::battle_input::context_order::sim_point;
 use crate::battle_input::BattleView;
 use crate::battle_pipeline::session::BattleSession;
 use crate::battle_pipeline::status::site_reason;
@@ -115,7 +121,63 @@ fn hide(ghosts: &mut GhostQuery<'_, '_>) {
     }
 }
 
-/// Moves the ghost to the site under the pointer, and judges that site.
+/// What the armed mode places, if it places a structure: a builder's [`CommandMode::Place`], or
+/// a [`CommandMode::CastAtPoint`] whose ability lays one (`AbilityEffectSpec::PlaceStructure`,
+/// plan `2026-12-09-nydus-network` D-11: the Summon, and the Creep Tumor's spawn).
+#[derive(Debug, Clone, Copy)]
+enum GhostSubject<'a> {
+    /// A builder raises this structure on a site chosen by cell.
+    Raise(UnitTypeId),
+    /// An ability lays the structure of this spec on the site around the clicked point.
+    Lay(&'a PlaceStructureSpec),
+}
+
+impl<'a> GhostSubject<'a> {
+    /// The subject of `mode` in `world`, if the mode places a structure.
+    fn of(mode: CommandMode, world: &'a SimWorld) -> Option<Self> {
+        match mode {
+            CommandMode::Place(structure) => Some(Self::Raise(structure)),
+            CommandMode::CastAtPoint(key) => match key.ability(world)?.0.effect {
+                AbilityEffectSpec::PlaceStructure(ref spec) => Some(Self::Lay(spec)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The structure placed.
+    fn structure(self, world: &SimWorld) -> Option<&UnitArchetype> {
+        match self {
+            Self::Raise(structure) => world.catalog.get(structure).ok(),
+            Self::Lay(spec) => world.catalog.get_by_slug(&spec.structure),
+        }
+    }
+
+    /// The site's minimum corner for the ground point `ground` (Bevy world units), by the rule
+    /// the order itself applies, and the simulation's verdict on it by what `owner` knows.
+    fn judge(
+        self,
+        world: &SimWorld,
+        owner: PlayerId,
+        archetype: &UnitArchetype,
+        ground: Vec3,
+    ) -> Option<((u32, u32), Result<(), SiteRefusal>)> {
+        match self {
+            Self::Raise(structure) => {
+                let cell = placement_cell(world, archetype, ground.x, ground.z)?;
+                Some((cell, world.preview_site(owner, structure, cell.0, cell.1)))
+            }
+            Self::Lay(spec) => {
+                let point = sim_point(ground);
+                let cell = world.placed_site_corner(spec, point)?;
+                Some((cell, world.preview_placed_site(owner, spec, point)))
+            }
+        }
+    }
+}
+
+/// Moves the ghost to the site under the pointer, and judges that site: a builder's site, or
+/// the site a structure-laying cast would lay its structure on ([`GhostSubject`]).
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -128,9 +190,9 @@ pub fn update_placement_preview(
     mut preview: ResMut<'_, PlacementPreview>,
     mut ghosts: GhostQuery<'_, '_>,
 ) {
-    let (CommandMode::Place(structure), Some(world), Some(owner)) =
-        (*mode, session.world(), view.owner())
-    else {
+    let world = session.world();
+    let subject = world.and_then(|world| GhostSubject::of(*mode, world));
+    let (Some(subject), Some(world), Some(owner)) = (subject, world, view.owner()) else {
         if preview.cell.is_some() || preview.verdict.is_some() {
             *preview = PlacementPreview::default();
         }
@@ -140,26 +202,25 @@ pub fn update_placement_preview(
     if !view.pointer_owned() {
         return;
     }
-    let Ok(archetype) = world.catalog.get(structure) else {
+    let Some(archetype) = subject.structure(world) else {
         return;
     };
-    let cell = view
+    let judged = view
         .cursor_in_viewport()
         .and_then(|cursor| view.ray(cursor))
         .and_then(|ray| view.ground_point(ray))
-        .and_then(|ground| placement_cell(world, archetype, ground.x, ground.z));
-    let Some(cell) = cell else {
+        .and_then(|ground| subject.judge(world, owner, archetype, ground));
+    let Some((cell, verdict)) = judged else {
         preview.cell = None;
         preview.verdict = None;
         preview.asked = None;
         hide(&mut ghosts);
         return;
     };
-    let question = (structure, cell, world.current_tick);
+    let question = (archetype.unit_type_id, cell, world.current_tick);
     if preview.asked == Some(question) {
         return;
     }
-    let verdict = world.preview_site(owner, structure, cell.0, cell.1);
     preview.asked = Some(question);
     preview.cell = Some(cell);
     preview.verdict = Some(verdict);

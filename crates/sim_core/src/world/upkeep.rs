@@ -40,8 +40,9 @@
 //!   unit's life and shields are set to 0 with no damage source, after regeneration, so the reap
 //!   of the same tick removes it with its ordinary death. A unit created on tick T with `n` ticks
 //!   dies on tick T + n.
-//! - A foundation laid by an ability (its archetype `placed_by_ability`; plan `2026-12-02-creep`
-//!   D-10) gains one worked tick per tick after the per-entity upkeep, with no builder, so a
+//! - A foundation whose record raises itself (`Raising::Itself`: laid by an ability, plan
+//!   `2026-12-02-creep` D-10, or by a released builder, plan `2026-12-10-faction-construction`
+//!   D-2) gains one worked tick per tick after the per-entity upkeep, with no builder, so a
 //!   foundation laid on tick T with `n` build ticks completes on tick T + n. A completed unit
 //!   in its default stance whose archetype has an automatic ability casts it next, by itself,
 //!   in entity order: a structure completed on tick T casts on tick T + 1.
@@ -49,6 +50,8 @@
 use super::abilities::Caster;
 use crate::catalog::{UnitArchetype, UnitCatalog};
 use crate::entity::Entity;
+use crate::production::construction::Raising;
+use crate::world::stance_motion::StanceResearch;
 use crate::SimWorld;
 use sim_types::{EntityId, SimScalar};
 
@@ -85,14 +88,16 @@ impl SimWorld {
         automatic.clear();
         auto_morphs.clear();
         let (upgrades, power) = (&self.player_upgrades, &*self.power);
+        let research = StanceResearch::new(upgrades, &self.upgrade_catalog);
         for entity in self.entities.values_mut() {
-            upkeep_entity(entity, catalog);
+            upkeep_entity(entity, catalog, research);
             note_self_driven(entity, catalog, &mut raising, &mut automatic);
             note_auto_morph(entity, catalog, upgrades, power, &mut auto_morphs);
         }
-        // Plan `2026-12-02-creep` D-10: a foundation laid by an ability raises itself, and a
-        // unit casts its automatic ability by itself, both after the per-entity upkeep.
-        self.raise_placed_foundations(&raising);
+        // Plan `2026-12-02-creep` D-10: a foundation that raises itself advances (plan
+        // `2026-12-10-faction-construction` D-2: whoever laid it), and a unit casts its automatic
+        // ability by itself, both after the per-entity upkeep.
+        self.raise_unattended_foundations(&raising);
         for &(id, index) in &automatic {
             if let Err(source) = self.try_cast_as(
                 Caster::Itself,
@@ -189,10 +194,10 @@ fn note_auto_morph(
     auto_morphs.push((entity.id, target.unit_type_id));
 }
 
-/// Notes `entity` in `raising` when it is a living foundation that raises itself (its archetype
-/// is `placed_by_ability`), and in `automatic`, with the index, when it is a completed living
-/// unit in its default stance, free of any channel, whose archetype has an automatic ability
-/// (plan `2026-12-02-creep` D-10). A unit leaves its default stance by that cast, so it is noted
+/// Notes `entity` in `raising` when it is a living foundation whose record raises itself
+/// (`Raising::Itself`; plan `2026-12-10-faction-construction` D-2), and in `automatic`, with
+/// the index, when it is a completed living unit in its default stance, free of any channel,
+/// whose archetype has an automatic ability (plan `2026-12-02-creep` D-10). A unit leaves its default stance by that cast, so it is noted
 /// once.
 fn note_self_driven(
     entity: &Entity,
@@ -203,15 +208,15 @@ fn note_self_driven(
     if !entity.is_alive() {
         return;
     }
-    let Ok(arch) = catalog.get(entity.unit_type_id) else {
-        return;
-    };
-    if entity.construction.is_some() {
-        if arch.placed_by_ability {
+    if let Some(record) = &entity.construction {
+        if record.raising == Raising::Itself {
             raising.push(entity.id);
         }
         return;
     }
+    let Ok(arch) = catalog.get(entity.unit_type_id) else {
+        return;
+    };
     if entity.active_mode.is_some() || entity.channeling_remaining_ticks > 0 {
         return;
     }
@@ -254,7 +259,7 @@ fn shields_regenerate(arch: &UnitArchetype, ticks_since_last_damage: u16) -> boo
 /// regeneration (completed entities only), mode-drain, shield regeneration, strike-magazine,
 /// hit-flash and timed-life timers by one tick, in that order. Dead entities are left untouched
 /// until reap.
-fn upkeep_entity(entity: &mut Entity, catalog: &UnitCatalog) {
+fn upkeep_entity(entity: &mut Entity, catalog: &UnitCatalog, research: StanceResearch<'_>) {
     // Dead entities retain their ledger until reap; passive regeneration
     // must never resurrect them or resume their production.
     if !entity.is_alive() {
@@ -269,6 +274,8 @@ fn upkeep_entity(entity: &mut Entity, catalog: &UnitCatalog) {
                     match arch.abilities.get(usize::from(ability_index)) {
                         Some(ability) => {
                             entity.apply_mode_transition(arch, &ability.effect);
+                            // Rule M of plan `2026-12-08-zerg-burrow` D-5.
+                            SimWorld::settle_stance_anchor(research, catalog, entity, arch);
                         }
                         None => entity.leave_mode(arch),
                     }
@@ -292,6 +299,10 @@ fn upkeep_entity(entity: &mut Entity, catalog: &UnitCatalog) {
     // before tasks, so a countdown set to P on a drop at tick T reaches zero at T + P.
     entity.unload_cooldown = entity.unload_cooldown.saturating_sub(1);
 
+    // The carrier's load period (plan `2026-12-09-nydus-network` D-3), counted the same way: a
+    // boarding at T through a door of period P lets the next one board at T + P.
+    entity.load_cooldown = entity.load_cooldown.saturating_sub(1);
+
     // Buff timers
     for buff in &mut entity.active_buffs {
         buff.remaining_ticks = buff.remaining_ticks.saturating_sub(1);
@@ -307,7 +318,8 @@ fn upkeep_entity(entity: &mut Entity, catalog: &UnitCatalog) {
         // A status may change the energy rate (plan `2026-12-08-control-spells` D-6).
         if entity.is_completed {
             if entity.ticks_since_last_damage >= arch.hp_regen_delay_ticks {
-                entity.hp = (entity.hp + arch.hp_regen_per_tick).min(entity.max_hp);
+                // A stance may regenerate at its own rate (plan `2026-12-08-zerg-burrow` D-3).
+                entity.hp = (entity.hp + entity.hp_regen_per_tick(arch)).min(entity.max_hp);
             }
             let energy_regen = entity
                 .status_modifiers()

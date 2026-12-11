@@ -206,7 +206,7 @@ fn a_fourth_faction_added_in_data_builds_its_own_structure() -> TestResult {
     bundle.write("factions.ron", &factions)?;
 
     let units = bundle.read("units.ron")?;
-    let builder_slug = first_slug_with(&units, "can_construct: true")?.to_owned();
+    let builder_slug = first_slug_with(&units, "builder: Some(")?.to_owned();
     let builder = definition(&units, &builder_slug)?;
     let builder = with_field(builder, "slug", "\"test_fourth_builder\"")?;
     let builder = with_field(&builder, "unit_type_id", "200")?;

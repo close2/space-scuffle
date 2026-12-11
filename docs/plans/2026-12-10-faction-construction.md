@@ -609,3 +609,46 @@ commits, and hands back. A verifier runs `cargo gate package` once on the packag
 
 - `~/scratch/plan-faction-construction/`: planning notes. WP0 adds `probe.sh`, `census.sh` and their outputs.
 - `~/scratch/faction-construction-build/`: build logs and the WP5 capture.
+
+## Amendment 1 (orchestrator, 2026-12-11): a consumed builder whose site centre cannot be walked on lays from the edge (WP3)
+
+D-4 has a consumed builder (the Drone analogue) walk until its centre is inside the footprint. An extractor's site is
+a gas node the builder cannot walk onto, so that walk can never end. **Decision (as built in WP3, evidence §3.1):**
+when the site's centre cell is not walkable for the builder, it stops at the footprint's edge, within its normal
+build reach. When it lays the foundation, it is set at the site's centre and hidden, as D-4 describes for every
+consumed builder. This matches 5.0.14, where a Drone morphs into an Extractor from the geyser's edge. P-9's Drone
+test pins the extractor case. Nothing changes for builder-raised foundations, so the SCV analogue is untouched (S-C2).
+
+## As built (WP6, 2026-12-11; package gate pending)
+
+Built on branch `faction-wp4` (worktree `.claude/worktrees/faction-wp4`): WP0 `7ca01f4a`, WP1 `1eb807ea`, WP2
+`9079065c`, WP3 `a7e171d5` with Amendment 1 (`20132c3e`), WP4 `2c07faf3`, and WP5 with these records. Evidence:
+[`2026-12-10-faction-construction`](../evidence/2026-12-10-faction-construction.md) §2 to §5.
+
+- **D-1 to D-5, D-9 (WP1 to WP3).** As planned, with Amendment 1: a consumed builder whose site centre cannot be walked
+  on (an extractor) lays from the edge and is set at the centre.
+- **D-8 (WP4, B-350).** `build_vital_start` was not on `main` when WP4 ran, so WP4 added it with the Nydus build's
+  definition word for word (`catalog/foundation.rs`); the evidence §4 says which side wins when the two meet.
+- **D-11 (WP5).**
+  - The snapshot publishes `housed` for a unit inside a foundation, so every client reader of `housed` (the fog pass,
+    picking, the selection) hides it at once. `BubbleRenderInstance::raises_itself` is published beside
+    `construction_hp_ratio`; a remembered image publishes `false`. `PlayerView` needed no change (V-5: it lists the
+    viewer's own units with their bubble's flag).
+  - **Right click.** `Construct` is offered only on a foundation its builders raise. A self-raising extractor is not
+    waited at either: the D-6 row of plan `2026-12-03-worker-to-unfinished-extractor` reads "a builder worked at it",
+    and no builder works at one that raises itself, so its right click is the plain move.
+  - **Card.** It never offered `Construct`; P-17 pins Cancel alone on a foundation a released builder laid through
+    the simulation.
+  - **Orders.** The client's recipient filter (`can_receive_order`) refuses every hidden unit (`is_hidden`), not only
+    the carried and the housed, matching the simulation's dropped recipients.
+  - **Feed.** The `RaisesItself` sentence was added by WP2; the completion events use the existing sentence (V-6).
+  - **Capture (§10): taken.** The shipped Drone analogue has no flipbook, so the client cannot present it (charter
+    §1.2). The review child (`faction_construction_review_gpu_tests.rs`) gives the consumed rule to a worker row with
+    media, as `creep_gpu_tests.rs` stages a creep source, under the `Player` profile, on the RX 580. Its first
+    staging chose a site on the battle map's mesa, which no ramp climbs: the build ended `Unreachable` for the
+    consumed builder as it does for a maintained one (the simulation was right; not a bug). The site is now one
+    the builder reaches without crossing a cliff (evidence §5.2).
+- **Merge of the Nydus build (`nydus-wp4` `06402829`).** Both features kept whole; Nydus's `catalog/foundation.rs` is
+  taken (it carries WP4's `build_vital_start`), schema 88 now follows Nydus's 87, and the goldens and pins are
+  re-recorded at 88 with the trace-identity proof (evidence §6). The `64x64, 400` row is measured by callgrind
+  instruction counts (evidence §6.3). The cloak/Thor schema (86) arrives with the next merge round.

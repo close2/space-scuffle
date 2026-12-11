@@ -32,12 +32,14 @@ mod casts;
 pub mod channels;
 mod commands;
 pub mod death_spawns;
+mod garrison_orders;
 pub(crate) mod landing;
 pub mod mode_switch;
 pub(crate) mod mode_zone;
 pub(crate) mod presentation;
 pub(crate) mod snapshot;
 pub(crate) mod spawns;
+pub mod stance_motion;
 pub mod tracked_targets;
 mod upgrade_stats;
 pub(crate) mod upkeep;
@@ -468,6 +470,7 @@ impl SimWorld {
         self.movement.outcomes.clear();
         self.movement.route_outcomes.clear();
         self.effect_scratch.channel_ends.clear();
+        self.presentation.clear_structure_alerts();
         self.current_tick = self.current_tick.wrapping_add(1);
         self.sync_corner_rule();
 
@@ -600,6 +603,9 @@ impl SimWorld {
         // D-9), before the reap takes either.
         self.reap_hangar_members();
         self.release_housed_harvesters();
+        // A builder hidden inside a fallen foundation comes out or dies with it (plan
+        // `2026-12-10-faction-construction` D-4), before the reap removes the dead.
+        self.release_consumed_builders();
         self.reap_transport_groups();
         // A reaped unit's turret tracks nothing (plan `2026-11-26-turret-tracking-weapon`
         // Amendment 1).

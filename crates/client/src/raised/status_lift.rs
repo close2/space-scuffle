@@ -290,6 +290,7 @@ mod tests {
             attack_swing: None,
             hp_ratio: 1.0,
             construction_hp_ratio: None,
+            raises_itself: false,
             shield_ratio: 0.0,
             shield_hit_flash: 0.0,
             hull_hit_angle_rad: 0.0,

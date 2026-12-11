@@ -1776,7 +1776,8 @@ impl SimWorld {
         else {
             return Ok(None);
         };
-        let target_policy = MotionPolicy::resolve(&self.catalog, &self.map, target)?;
+        let target_policy =
+            MotionPolicy::resolve(&self.catalog, &self.map, self.stance_research(), target)?;
         let actor_arch = self
             .catalog
             .get(actor.unit_type_id)

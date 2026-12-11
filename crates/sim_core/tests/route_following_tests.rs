@@ -105,6 +105,7 @@ fn scratch_unit(slug: &str, id: u16, radius: f32) -> String {
             gas_cost: 0,
             supply_cost: 1,
             supply_provided: 0,
+            cargo_size: 1,
             build_time_ticks: 100,
             weapon: None,
         )"#

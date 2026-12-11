@@ -183,6 +183,13 @@ pub struct PlayerView {
     /// without a channel keeps its serialized bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub channel_states: Vec<ChannelStateView>,
+    /// The completions of the viewer's enemies' structures that raised an alert on the presented
+    /// tick, in completion order (plan `2026-12-09-nydus-network` D-11, Amendment 1; 5.0.14
+    /// `NydusDetect`, `Display Enemy 1`, `Self 0`). The owner and its allies get none, and the
+    /// record grants no vision. Skipped when empty, so a record without an alert keeps its
+    /// serialized bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub structure_alerts: Vec<StructureAlertView>,
 }
 
 /// Whether a revision is the initial 0, for `skip_serializing_if`.
@@ -230,6 +237,7 @@ impl PlayerView {
         self.warp_gates.clear();
         self.autocasts.clear();
         self.channel_states.clear();
+        self.structure_alerts.clear();
     }
 
     /// The spell channel the viewer's unit `entity` holds, if the view lists one (plan
@@ -300,6 +308,17 @@ impl PlayerView {
             .ok()
             .and_then(|index| self.queues.get(index))
     }
+}
+
+/// An enemy structure's completion that raised an alert (plan `2026-12-09-nydus-network` D-11):
+/// what completed and where, and nothing else.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StructureAlertView {
+    /// The structure's catalog type.
+    pub unit_type: UnitTypeId,
+    /// Its centre on the map plane, world units `[x, y]`: presentation output, converted from
+    /// fixed point (charter §3.2).
+    pub position: [f32; 2],
 }
 
 /// An attacker that struck the viewer's units from where the viewer did not see it, shown as it
@@ -434,6 +453,30 @@ pub struct CarrierView {
     /// order, or an `UnloadAt` at the front of its queue (plan
     /// `2026-12-07-transport-unload-cadence` Amendment 1, D-A2). Presentation only.
     pub unloading: bool,
+    /// Whether a Stim given to this garrison carrier reaches a passenger: one aboard has an
+    /// overclock its owner has unlocked (plan `2026-12-09-bunker-garrison` D-12). The card shows
+    /// the carrier's Stim while it holds. Skipped when false, so the record keeps its bytes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cargo_stim: bool,
+    /// Whether the carrier is an exit of a shared hold (plan `2026-12-09-nydus-network` D-11):
+    /// then `slots_used`, `capacity` and `passengers` are the hold's, the same on every exit,
+    /// and the card shows the passenger count rather than slots (5.0.14 `ShowCargoSize 0`).
+    /// Skipped when false, so the record keeps its bytes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hold: bool,
+    /// Passengers aboard (the hold's, for a hold exit), dead ones awaiting reap included.
+    /// Skipped when zero.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub passengers: u32,
+}
+
+/// Whether a count is 0, for `skip_serializing_if`.
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes a reference"
+)]
+const fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
 }
 
 /// One of the viewer's units with autocast switches (plan `2026-12-07-autocast-toggle` D-7;
@@ -812,6 +855,9 @@ mod tests {
                 slots_used: 2,
                 capacity: 8,
                 unloading: false,
+                cargo_stim: false,
+                hold: false,
+                passengers: 1,
             }],
             laden: vec![EntityId(11)],
             completed_types: vec![UnitTypeId(4), UnitTypeId(6)],
@@ -953,6 +999,10 @@ mod tests {
                 target: EntityId(56),
                 cancelable: true,
             }],
+            structure_alerts: vec![StructureAlertView {
+                unit_type: UnitTypeId(166),
+                position: [41.5, 41.5],
+            }],
         }
     }
 
@@ -989,6 +1039,7 @@ mod tests {
             stance: StanceView::default(),
             status: StatusFlags::default(),
             construction_hp_ratio: None,
+            raises_itself: false,
             barrier_ratio: 0.0,
             housed: false,
             mode_zone: None,
@@ -1138,6 +1189,28 @@ mod tests {
         let text = ron::to_string(&view).expect("the view has no unserializable field");
         assert!(
             !text.contains("channel_states"),
+            "an empty list is skipped: {text}"
+        );
+        let back: PlayerView = ron::from_str(&text).expect("a missing list reads as empty");
+        assert_eq!(back, view);
+    }
+
+    /// Plan `2026-12-09-nydus-network` D-11: a view without a structure alert keeps the bytes a
+    /// record had before the list existed, and one with an alert round-trips.
+    #[test]
+    fn a_view_without_structure_alerts_keeps_its_bytes() {
+        let mut view = populated();
+        let with = ron::to_string(&view).expect("the view has no unserializable field");
+        assert!(
+            with.contains("structure_alerts"),
+            "a non-empty list is written"
+        );
+        let back: PlayerView = ron::from_str(&with).expect("its own output parses");
+        assert_eq!(back, view);
+        view.structure_alerts.clear();
+        let text = ron::to_string(&view).expect("the view has no unserializable field");
+        assert!(
+            !text.contains("structure_alerts"),
             "an empty list is skipped: {text}"
         );
         let back: PlayerView = ron::from_str(&text).expect("a missing list reads as empty");

@@ -239,7 +239,9 @@ fn capabilities(units: &[UnitArchetypeDef]) -> Result<CapabilitiesDef, Box<dyn s
             r#"(cargo_space: 8, max_cargo_count: 8, max_cargo_size: 8, load_range: 1.0,
                 max_unload_range: 1.0, unload_period_ticks: 1, cargo_death: true,
                 smart_load: true, load_all_radius: None,
-                passenger_types: ["src_unit_b", "other_unit"], targeted_unload: false)"#,
+                passenger_types: ["src_unit_b", "other_unit"], passenger_factions: ["src", "other"],
+                passenger_attributes: [], targeted_unload: false, garrison: None,
+                hold: None, load_period_ticks: 0, initial_unload_delay_ticks: 0)"#,
         )?),
         hangar: Some(ron::from_str(
             r#"(member: "src_unit_d", max_count: 1, start_count: 0, build_ticks: 1,
@@ -381,7 +383,9 @@ fn hall() -> Result<StructureArchetypeDef, Box<dyn std::error::Error>> {
         r#"(cargo_space: 8, max_cargo_count: 8, max_cargo_size: 8, load_range: 1.0,
             max_unload_range: 1.0, unload_period_ticks: 1, cargo_death: true,
             smart_load: true, load_all_radius: None,
-            passenger_types: ["src_unit_a"], targeted_unload: false)"#,
+            passenger_types: ["src_unit_a"], passenger_factions: [], passenger_attributes: [],
+            targeted_unload: false, garrison: None,
+                hold: None, load_period_ticks: 0, initial_unload_delay_ticks: 0)"#,
     )?);
     Ok(row)
 }
@@ -423,6 +427,11 @@ impl ReferenceVisitor for Census {
         Ok(())
     }
 
+    fn faction(&mut self, field: &'static str, slug: &mut String) -> VisitResult {
+        self.seen.push((field, slug.clone()));
+        Ok(())
+    }
+
     fn weapon_name(&mut self, name: &mut String) -> VisitResult {
         self.seen.push(("weapon.name", name.clone()));
         Ok(())
@@ -459,6 +468,9 @@ fn derived_census(source: &[(&'static str, String)]) -> Vec<(&'static str, Strin
             }
             if value == "class #0" {
                 value = "class #1".to_owned();
+            }
+            if value == "src" {
+                value = "dst".to_owned();
             }
             (*field, value)
         })
@@ -621,6 +633,7 @@ fn every_reference_kind_is_remapped() -> TestResult {
         "effects.weapon_class",
         "effects.armor_class",
         "transport.passenger_types",
+        "transport.passenger_factions",
         "hangar.member",
         "abilities.effect.structure",
         "autocasts.source",
@@ -642,6 +655,16 @@ fn every_reference_kind_is_remapped() -> TestResult {
     assert_eq!(
         kept,
         BTreeSet::from(["other_hall", "other_unit", "other_up"])
+    );
+    let factions: Vec<&str> = unit
+        .iter()
+        .filter(|(field, _)| *field == "transport.passenger_factions")
+        .map(|(_, value)| value.as_str())
+        .collect();
+    assert_eq!(
+        factions,
+        ["dst", "other"],
+        "the source faction maps, another is kept"
     );
     assert!(unit.contains(&("weapon.impact_spawn.unit", "#33".to_owned())));
     assert!(unit.contains(&("weapon.weapon_class", "class #1".to_owned())));
