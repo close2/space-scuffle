@@ -336,6 +336,16 @@ SuiteCatalog(
             targets: ["workspace_checks/@fast"],
         ),
         (
+            // The matting tool (plan 2026-12-09-grey-backdrop-ml-matting WP-T1, D-13). Its pytest
+            // suite runs in CI's `matting-tool` job and through `tools/matting/run pytest`, not in
+            // `cargo gate`, which runs no Python. The Rust side of its contract, the plate record
+            // and the checks `plates verify` runs, is proved by the plates import tests; C3 and C4
+            // (`always`) read its Python.
+            name: "matting tool",
+            paths: ["tools/matting/**"],
+            targets: ["asset_baker/plates_tests"],
+        ),
+        (
             // `offscreen.rs` is the canvas and capture target of every offscreen child (plan
             // 2026-11-17-gpu-test-readback D-1). No `client_diagnostics` GPU target uses it: its
             // one user there, `effect_lab`, is a review tool with no GPU test of its own.

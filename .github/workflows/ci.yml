@@ -255,6 +255,48 @@ jobs:
           find target/debug -type f -size +100M -printf '%s %f\n' 2>/dev/null \
             | sort -rn | head -5 | awk '{ printf "%6.0f MiB  %s\n", $1 / 1048576, $2 }'
 
+  # The matting tool's model-free tests (plan docs/plans/2026-12-09-grey-backdrop-ml-matting.md,
+  # D-13, owner decision O-6): backdrop fit, haze, choke, the plate writer and its record, the
+  # contained environment, and the round trip of a stub source's plate set through the real
+  # `asset_baker plates verify` on the committed fixture clip. No torch: the lock's model group is
+  # never installed here. Everything uv fetches goes under MATTING_HOME (tools/matting/run).
+  matting-tool:
+    name: Matting tool (model-free pytest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # The canonical decode reads the clip through /usr/bin/ffmpeg.
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1.100.0
+
+      - name: Rust Cargo Cache
+        uses: Swatinem/rust-cache@v2
+
+      # The same uv as the bake machine's system package, so the lock reads the same.
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.13"
+
+      - name: Build asset_baker
+        run: cargo build --locked -p asset_baker --bin asset_baker
+
+      - name: Run the matting tool's tests (tools/matting/run pytest)
+        run: |
+          export MATTING_UV="$(command -v uv)"
+          export MATTING_HOME="$RUNNER_TEMP/matting-env"
+          export MATTING_ASSET_BAKER="$GITHUB_WORKSPACE/target/debug/asset_baker"
+          tools/matting/run pytest -v
+
   # The charter requires bit-for-bit identical simulation on every target. These jobs make
   # that claim executable: each target replays the same golden fixture, in debug and release,
   # so a platform or build-profile divergence fails with the first differing checkpoint.
