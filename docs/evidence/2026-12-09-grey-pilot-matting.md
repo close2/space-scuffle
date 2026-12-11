@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-09
 - **Plan:** [`2026-12-09-grey-backdrop-ml-matting`](../plans/2026-12-09-grey-backdrop-ml-matting.md), WP0 and WP-1
-  (Step 1), WP-Q (§7) and WP-L (§8). Amendments 1 and 2 of the plan record the inputs, the deviations and the
+  (Step 1), WP-Q (§7), WP-L (§8) and WP-T1 (§9). Amendments 1 and 2 of the plan record the inputs, the deviations and the
   limits; Amendment 3 §A3.6 re-specifies P-5 and P-6, and §A3.5 adds the plated scale lock.
 - **Branch:** `t3/grey-backdrop-matting-plan`. Baker and client as built by WP-A (`ef0c07ce`, `918626ec`) and WP-C
   (`cc15c53a`).
@@ -354,3 +354,66 @@ veil weighs 456 ppm, not the 1062 of a clean frame.
 - **The override.** By the orchestrator's decision (plan §A3.5, as built), both idles got `scale_lock: false`, as the
   opaque hovering units have. Both atlases were re-baked, and the records say `scale_lock: Some(false)` for the idles
   and `Some(true)` for the gargoyle's walk.
+
+## 9. WP-T1: the matting tool's frame, end to end without a model (Amendment 3 §A3.9)
+
+**How it was run.**
+- The tool: `tools/matting/` on branch `t3/grey-backdrop-matting-plan`, commits `073692ef` and `5fc8399f`.
+- The baker: a debug `asset_baker` built from the same tree.
+- The environment: `tools/matting/run` with `MATTING_HOME=~/scratch/matting-env/`.
+- The input: the committed fixture clip `aether_automaton_idle.mp4`.
+- The source: the test double `ReplaySource` of `tools/matting/tests/conftest.py`. It returns the committed real
+  MatAnyone 2 plate set `1895980a9adadc8a` as the subject alpha. The frame then runs its own steps over that alpha:
+  canonical decode, backdrop fit, haze, connectivity, choke, plate writer and preview. It ends with
+  `asset_baker plates verify` against the branch's `media_style.ron`.
+- The scratch script is `smoke.py` in the session scratchpad and was not retained. The same run is
+  `tests/test_round_trip.py`.
+
+**The accepted set.**
+
+| Figure | Fixture `1895980a9adadc8a` (pilot script, spline rgb48 input) | Tool `f5e9728232f4d225` (this frame, canonical 8-bit input) |
+|---|---|---|
+| `decoded_sha256` in the record | `None` | `a16c25ea…12c0f1`, equal to the baker's decode (P-2) |
+| Backdrop: baker / tool sRGB | (130, 130, 130) / (130, 130, 130) | (130, 130, 130) / (130, 131, 130) |
+| P-3 delta (limit 6) | 0 | 1 |
+| P-5 cut subject (limit 1000 ppm) | 133 ppm, frame 41 | 126 ppm, frame 41 |
+| P-6 stray veil (limit 100 ppm) | 0 | 0 |
+| P-7 coverage | 89..90 ‰ | 85..85 ‰ |
+| Verdict | passes | passes |
+
+- **The frame's own effect on the replayed alpha.** The tool's haze pass and its 0.5 px choke ran again over an alpha
+  the pilot had already hazed and choked:
+  - mean |Δα| is 0.0015;
+  - 1.66 % of the pixels changed, by at most 64 levels;
+  - the summed alpha is 1.5 % lower, which is the second choke;
+  - the solid interior, eroded by 2 px, is unchanged (asserted by the test).
+- **Repeatability.** Two runs on this host gave the same plate-set id `f5e9728232f4d225`.
+- **Time:** 28 s for the clip at `--threads 8`:
+  - the decode, about 3 s;
+  - the Python steps, about 15 s;
+  - `plates verify` on the debug baker, about 9 s.
+- **Peak memory:** 1.2 GiB resident in the Python process.
+
+**The refused set.** The same alpha moved 300 px to the right (`np.roll`) is refused with P-6 stray veil 113 ppm
+(frame 55, x 1025..=1068, y 122..=159; limit 100). The run's other figures:
+- P-5 is 64 ppm, P-7 is 85 ‰, and the kept-backdrop diagnostic is 1222 ppm;
+- P-5 stays low because the haze pass rebuilds the real subject: its colour is far from the backdrop, and its
+  component touches the moved silhouette's 40 px reach;
+- the moved solid over plain backdrop is the veil.
+
+The set stayed in the work directory's staging area, and the plates root was never created.
+
+**The environment.** `~/scratch/matting-env/` is 0.8 GiB:
+- `python/` (uv-managed CPython 3.12.16), 108 MiB;
+- `venv/`, 346 MiB;
+- `uv-cache/`, 348 MiB;
+- `pycache/`, 13 MiB.
+
+After the runs, nothing new was found in `~/.cache/uv`, `~/.local/share/uv`, `~/.local/bin` or `~/.local/state`, and
+the repository holds no `__pycache__` or `.pytest_cache`. The suite asserts that its own interpreter and environment
+lie under `MATTING_HOME`.
+
+**Not measured here (WP-T2):**
+- S-P3, whether the canonical 8-bit input changes a model's edges;
+- the model's time and memory through the tool;
+- the fixture's plate set regenerated through the canonical decode.
