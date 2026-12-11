@@ -14,10 +14,11 @@ How it fits
     The source id, its models and its parameters go into ``plates.ron``; the baker treats them as
     opaque data and checks them against ``accepted_tools`` in strict mode only (P-8).
 
-    WP-T1 builds the frame only, so ``REGISTRY`` starts empty. WP-T2 registers ``matanyone2_haze``
-    (the production default, owner 2026-12-09) and ``birefnet_haze`` (its first-frame seeder), each
-    in its own module beside this one with its licence in ``tools/matting/README.md``. The tests
-    inject a test double through ``pipeline.matte_clip``'s ``sources`` argument.
+    ``REGISTRY`` holds ``matanyone2_haze`` (the production source, owner 2026-12-09) and
+    ``birefnet_haze`` (its first-frame seeder, selectable on its own), each in its own module
+    beside this one, with its licence in ``tools/matting/README.md``. The factories import their
+    module only when called, so listing or choosing a source needs no torch. The tests inject a
+    test double through ``pipeline.matte_clip``'s ``sources`` argument.
 
 Invariants
     - A source id is ``[A-Za-z0-9_.-]`` and never empty, as the baker requires.
@@ -114,8 +115,23 @@ SourceFactory = Callable[[], AlphaSource]
 """A callable that builds a source; the registry holds factories so that a source's heavy imports
 (torch) happen only when it is chosen."""
 
-REGISTRY: dict[str, SourceFactory] = {}
-"""Source id → factory. Empty in WP-T1; WP-T2 adds ``matanyone2_haze`` and ``birefnet_haze``."""
+def _matanyone2_haze() -> AlphaSource:
+    from matting.sources.matanyone2_haze import MatAnyone2Haze
+
+    return MatAnyone2Haze()
+
+
+def _birefnet_haze() -> AlphaSource:
+    from matting.sources.birefnet_haze import BiRefNetHaze
+
+    return BiRefNetHaze()
+
+
+REGISTRY: dict[str, SourceFactory] = {
+    "matanyone2_haze": _matanyone2_haze,
+    "birefnet_haze": _birefnet_haze,
+}
+"""Source id → factory."""
 
 
 def create(source_id: str, sources: Mapping[str, SourceFactory] | None = None) -> AlphaSource:

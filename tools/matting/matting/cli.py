@@ -7,7 +7,9 @@ Responsibility
     - ``verify``: ``asset_baker plates verify`` on an existing plate set, printed;
     - ``sources``: the registered alpha sources;
     - ``hashes``: the tool's id, version, ``tree_sha256`` and ``lock_sha256``, the values an
-      ``accepted_tools`` entry of ``media_style.ron`` names (P-8, WP-H).
+      ``accepted_tools`` entry of ``media_style.ron`` names (P-8, WP-H);
+    - ``weights``: the pinned models' weights under ``MATTING_HOME``: their state, ``--fetch`` to
+      download the missing ones, ``--import ID=FILE`` to copy a local file (``models``).
 
 How it fits
     ``__main__`` calls ``main``. Every ``MattingError`` becomes one ``matting: error:`` message on
@@ -32,6 +34,14 @@ from matting.backdrop import BackdropParams
 from matting.baker import repo_root, resolve_baker, run_baker, tool_dir
 from matting.errors import MattingError, ParameterError
 from matting.haze import HOLES_CHOICES, AlphaParams, HazeParams
+from matting.models import (
+    PINS,
+    check_weights_file,
+    fetch_weights,
+    import_weights,
+    matting_home,
+    weights_path,
+)
 from matting.pipeline import MatteRequest, matte_clip
 from matting.plates import lock_sha256, tree_sha256
 from matting.sources import REGISTRY, SourceFactory
@@ -52,7 +62,9 @@ def _parser() -> argparse.ArgumentParser:
     matte.add_argument("--plates-root", type=Path, required=True, help="where accepted sets go")
     matte.add_argument("--work", type=Path, help=f"scratch directory (default ${WORK_ENV})")
     matte.add_argument("--source-param", action="append", default=[], metavar="NAME=VALUE")
-    matte.add_argument("--seed-mask", type=Path, help="first-frame mask PNG, the clip's size")
+    matte.add_argument(
+        "--seed-mask", type=Path, help="first-frame mask: a grey PNG of the clip's size or a keyframe RGBA PNG"
+    )
     matte.add_argument("--threads", type=int, default=os.cpu_count() or 1)
     matte.add_argument("--border-px", type=int, default=BackdropParams.border_px)
     matte.add_argument("--median-frames", type=int, default=BackdropParams.median_frames)
@@ -74,6 +86,11 @@ def _parser() -> argparse.ArgumentParser:
 
     commands.add_parser("sources", help="list the registered alpha sources")
     commands.add_parser("hashes", help="print the tool's id, version, tree and lock hashes")
+
+    weights = commands.add_parser("weights", help="the pinned models' weights: state, fetch, import")
+    weights.add_argument("--fetch", action="store_true", help="download every missing weights file")
+    weights.add_argument("--import", dest="imports", action="append", default=[], metavar="ID=FILE",
+                         help="copy a local weights file after checking its hash")
     return parser
 
 
@@ -146,6 +163,27 @@ def _verify(args: argparse.Namespace) -> int:
     return 0
 
 
+def _weights(args: argparse.Namespace) -> int:
+    home = matting_home()
+    for model_id, source in parse_assignments(args.imports).items():
+        pin = PINS.get(model_id)
+        if pin is None:
+            raise ParameterError(f"no pinned model '{model_id}' (pinned: {', '.join(sorted(PINS))})")
+        print(f"imported {model_id}: {import_weights(pin, Path(source), home)}")
+    for pin in PINS.values():
+        path = weights_path(pin, home)
+        if args.fetch and not path.is_file():
+            print(f"fetching {pin.id} from {pin.weights_url}", flush=True)
+            fetch_weights(pin, home)
+        if path.is_file():
+            check_weights_file(pin, path)
+            state = "verified"
+        else:
+            state = "missing (tools/matting/run weights --fetch)"
+        print(f"{pin.id} @ {pin.revision[:12]}: {path}: {state}")
+    return 0
+
+
 def main(argv: Sequence[str], sources: Mapping[str, SourceFactory] | None = None) -> int:
     """Run one command and return the exit status.
 
@@ -160,6 +198,8 @@ def main(argv: Sequence[str], sources: Mapping[str, SourceFactory] | None = None
             return _matte(args, registry)
         if args.command == "verify":
             return _verify(args)
+        if args.command == "weights":
+            return _weights(args)
         if args.command == "sources":
             print("\n".join(sorted(registry)) if registry else "(no alpha source registered)")
             return 0
