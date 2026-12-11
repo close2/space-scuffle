@@ -184,7 +184,7 @@ impl RingTerrain<'_> {
         let point = slot_point(self.spec.pred, self.spec.r_eng, angle)?;
         let disconnected = self.spec.is_melee
             && self.spec.ground
-            && !on_connected_ground(self.map, self.ref_pt, point);
+            && !on_connected_ground(self.map, self.policy.step_class, self.ref_pt, point);
         Ok(!disconnected && disc_fits_at(self.map, pathfinder, self.policy, point))
     }
 

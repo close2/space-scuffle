@@ -265,10 +265,12 @@ fn cast_wall_shadows(
     //      zero blocking edges lie within `max_reach` of `origin`.
     // Trade-off: None — `blocking_segments_within` produces an empty slice whenever `is_clear_within`
     //      returns `true`, keeping results bit-identical.
-    if pathfinder.navmesh().is_none() || pathfinder.is_clear_within(input.map, origin, max_reach) {
+    if pathfinder.navmesh().is_none()
+        || pathfinder.is_clear_within_in(input.policy.step_class, input.map, origin, max_reach)
+    {
         return Ok(());
     }
-    let req = contact_request(origin, max_reach);
+    let req = contact_request(input.policy.step_class, origin, max_reach);
     pathfinder.blocking_segments_within(input.map, &req, origin, wall_segments);
 
     for seg in wall_segments.iter() {
@@ -483,7 +485,8 @@ fn cast_lone_idle_ally_shadow(
         return Ok(());
     }
     if input.policy.layer == MovementLayer::Ground
-        && !pathfinder.is_clear_within(
+        && !pathfinder.is_clear_within_in(
+            input.policy.step_class,
             input.map,
             other.pos,
             other.radius.saturating_add(HORIZON_IDLE_CLEAR_MARGIN),
@@ -1204,7 +1207,7 @@ fn edge_passage_shut(
         .ok_or(MovementMathError::Unrepresentable)?;
     pathfinder.blocking_segments_within(
         input.map,
-        &contact_request(edge.pos, reach),
+        &contact_request(input.policy.step_class, edge.pos, reach),
         edge.pos,
         &mut scratch.passage_segments,
     );
@@ -1241,6 +1244,9 @@ mod tests {
             radius: r,
             terrain: r,
             class: CollisionClass::GROUND,
+            route_class: sim_map::TerrainClass::GROUND,
+            step_class: sim_map::TerrainClass::GROUND,
+            jumps: false,
         }
     }
 
@@ -1269,6 +1275,7 @@ mod tests {
             idle: false,
             settled_on: None,
             resting_on: None,
+            step_class: sim_map::TerrainClass::GROUND,
         };
         let b_obs = SteeringObstacle {
             id: EntityId(2),
@@ -1373,6 +1380,7 @@ mod tests {
             idle: true,
             settled_on: None,
             resting_on: None,
+            step_class: sim_map::TerrainClass::GROUND,
         };
         let (vel_into_idle, _) = horizon_step(
             &HorizonInput {
@@ -1472,6 +1480,7 @@ mod tests {
             idle: true,
             settled_on: None,
             resting_on: None,
+            step_class: sim_map::TerrainClass::GROUND,
         };
         let base_input = HorizonInput {
             map: &map,
@@ -1576,6 +1585,7 @@ mod tests {
             idle: false,
             settled_on: None,
             resting_on: None,
+            step_class: sim_map::TerrainClass::GROUND,
         };
         let attacking = [(
             EntityId(2),
@@ -1699,6 +1709,7 @@ mod tests {
             idle: false,
             settled_on: None,
             resting_on: None,
+            step_class: sim_map::TerrainClass::GROUND,
         }
     }
 

@@ -33,12 +33,17 @@ use super::math::{
 };
 use super::tuning::{WALL_CONTACT_PASSES, WALL_CONTACT_TOLERANCE, WALL_PROBE_SLACK};
 use super::{MotionPolicy, MovementLayer};
-use sim_map::{PathRequestWithVision, Pathfinder, SimMap, WallContact};
+use sim_map::{PathRequestWithVision, Pathfinder, SimMap, TerrainClass, WallContact};
 use sim_types::{SimScalar, SimVec2};
 
-/// The physical request of a body of `radius` at `point`: true terrain and every structure, no
-/// vision, as the segment predicate of movement uses.
-pub(crate) fn contact_request(point: SimVec2, radius: SimScalar) -> PathRequestWithVision<'static> {
+/// The physical request of a body of terrain class `class` and `radius` at `point`: true terrain
+/// in `class`'s mesh (plan `2026-12-10-cliff-walkers-and-jumpers` D-4: the body's step class)
+/// and every structure, no vision, as the segment predicate of movement uses.
+pub(crate) fn contact_request(
+    class: TerrainClass,
+    point: SimVec2,
+    radius: SimScalar,
+) -> PathRequestWithVision<'static> {
     PathRequestWithVision {
         start: point,
         goal: point,
@@ -46,19 +51,21 @@ pub(crate) fn contact_request(point: SimVec2, radius: SimScalar) -> PathRequestW
         vision: None,
         block_unexplored_ramps: false,
         known_structures: None,
-        class: sim_map::TerrainClass::GROUND,
+        class,
     }
 }
 
-/// The clearance of a disc of `radius` at `point`: its distance to the nearest wall in world
-/// units, `radius` when no wall lies within it, with the contact found.
+/// The clearance of a disc of `radius` at `point` among the walls of terrain class `class`: its
+/// distance to the nearest wall in world units, `radius` when no wall lies within it, with the
+/// contact found.
 pub(crate) fn clearance(
     map: &SimMap,
     pathfinder: &mut Pathfinder,
+    class: TerrainClass,
     radius: SimScalar,
     point: SimVec2,
 ) -> (SimScalar, Option<WallContact>) {
-    match pathfinder.wall_contact(map, &contact_request(point, radius), point) {
+    match pathfinder.wall_contact(map, &contact_request(class, point, radius), point) {
         None => (radius, None),
         Some(contact) => {
             let root = contact.distance_sq.max(0).unsigned_abs().isqrt();
@@ -78,6 +85,7 @@ pub(crate) fn clearance(
 pub(crate) fn project_out(
     map: &SimMap,
     pathfinder: &mut Pathfinder,
+    class: TerrainClass,
     radius: SimScalar,
     target: SimScalar,
     mut point: SimVec2,
@@ -92,7 +100,7 @@ pub(crate) fn project_out(
             checked_normalize(away)?
         };
         point = checked_vec_add(contact.point, checked_vec_scale(normal, target)?)?;
-        match clearance(map, pathfinder, radius, point) {
+        match clearance(map, pathfinder, class, radius, point) {
             (now, _) if now >= floor => return Ok(Some(point)),
             (_, Some(next)) => contact = next,
             (_, None) => return Ok(Some(point)),
@@ -125,9 +133,10 @@ pub(crate) fn settle_on_terrain(
         return Ok(Some(to));
     }
     let radius = policy.terrain_radius();
-    let (allowed, _) = clearance(map, pathfinder, radius, from);
+    let class = policy.step_class;
+    let (allowed, _) = clearance(map, pathfinder, class, radius, from);
     let floor = allowed.saturating_sub(WALL_CONTACT_TOLERANCE);
-    let (reached, contact) = clearance(map, pathfinder, radius, to);
+    let (reached, contact) = clearance(map, pathfinder, class, radius, to);
     if reached >= floor {
         return Ok(Some(to));
     }
@@ -135,7 +144,7 @@ pub(crate) fn settle_on_terrain(
         policy.permits_segment(map, from, end) && policy.permits_segment(map, tick_start, end)
     };
     if let Some(contact) = contact {
-        if let Some(end) = project_out(map, pathfinder, radius, allowed, to, contact)? {
+        if let Some(end) = project_out(map, pathfinder, class, radius, allowed, to, contact)? {
             if squared_distance(from, end) <= squared_distance(from, to) && walkable(end) {
                 return Ok(Some(end));
             }
@@ -150,7 +159,8 @@ pub(crate) fn settle_on_terrain(
         [along_y, along_x]
     };
     for end in slides {
-        if end != from && walkable(end) && clearance(map, pathfinder, radius, end).0 >= floor {
+        if end != from && walkable(end) && clearance(map, pathfinder, class, radius, end).0 >= floor
+        {
             return Ok(Some(end));
         }
     }
@@ -182,13 +192,14 @@ pub(crate) fn probe_permits(
         return true;
     }
     let radius = policy.terrain_radius();
-    if pathfinder.segment_is_passable(map, &contact_request(from, radius), from, to) {
+    let class = policy.step_class;
+    if pathfinder.segment_is_passable(map, &contact_request(class, from, radius), from, to) {
         return true;
     }
-    let (allowed, _) = clearance(map, pathfinder, radius, from);
+    let (allowed, _) = clearance(map, pathfinder, class, radius, from);
     let swept = allowed.saturating_sub(WALL_PROBE_SLACK);
     swept <= SimScalar::ZERO
-        || pathfinder.segment_is_passable(map, &contact_request(from, swept), from, to)
+        || pathfinder.segment_is_passable(map, &contact_request(class, from, swept), from, to)
 }
 
 /// The step `velocity` (world units per tick) of a ground body at `from` with the part that
@@ -219,7 +230,9 @@ pub(crate) fn slide_along_wall(
         .terrain_radius()
         .checked_add(velocity.length())
         .ok_or(MovementMathError::Unrepresentable)?;
-    let Some(contact) = pathfinder.wall_contact(map, &contact_request(from, reach), from) else {
+    let Some(contact) =
+        pathfinder.wall_contact(map, &contact_request(policy.step_class, from, reach), from)
+    else {
         return Ok(None);
     };
     let away = checked_vec_sub(from, contact.point)?;
@@ -274,6 +287,9 @@ mod tests {
             radius: s(radius),
             terrain: s(radius),
             class: sim_types::CollisionClass::GROUND,
+            route_class: TerrainClass::GROUND,
+            step_class: TerrainClass::GROUND,
+            jumps: false,
         }
     }
 
@@ -319,6 +335,7 @@ mod tests {
         let projected = project_out(
             &map,
             &mut pathfinder,
+            TerrainClass::GROUND,
             s(0.375),
             s(0.375),
             at(9.9, 5.0),
@@ -379,13 +396,15 @@ mod tests {
                     continue;
                 }
                 let radius = policy.terrain_radius();
-                let (before, _) = clearance(&map, &mut pathfinder, radius, from);
+                let (before, _) =
+                    clearance(&map, &mut pathfinder, TerrainClass::GROUND, radius, from);
                 let settled = settle_on_terrain(&map, &mut pathfinder, policy, from, from, to)
                     .expect("representable");
                 let Some(end) = settled else {
                     continue;
                 };
-                let (after, _) = clearance(&map, &mut pathfinder, radius, end);
+                let (after, _) =
+                    clearance(&map, &mut pathfinder, TerrainClass::GROUND, radius, end);
                 assert!(
                     after >= before - WALL_CONTACT_TOLERANCE,
                     "{from:?} to {to:?} settled at {end:?}: {before:?} to {after:?}"
@@ -442,18 +461,26 @@ mod tests {
                     continue;
                 }
                 let terrain = policy.terrain_radius();
-                let (before, _) = clearance(&map, &mut pathfinder, terrain, from);
+                let (before, _) =
+                    clearance(&map, &mut pathfinder, TerrainClass::GROUND, terrain, from);
                 let settled = settle_on_terrain(&map, &mut pathfinder, policy, from, from, to)
                     .expect("representable");
                 let Some(end) = settled else {
                     continue;
                 };
-                let (after, _) = clearance(&map, &mut pathfinder, terrain, end);
+                let (after, _) =
+                    clearance(&map, &mut pathfinder, TerrainClass::GROUND, terrain, end);
                 assert!(
                     after >= before - WALL_CONTACT_TOLERANCE,
                     "{from:?} to {to:?} settled at {end:?}: {before:?} to {after:?}"
                 );
-                let (at_radius, _) = clearance(&map, &mut pathfinder, policy.radius, end);
+                let (at_radius, _) = clearance(
+                    &map,
+                    &mut pathfinder,
+                    TerrainClass::GROUND,
+                    policy.radius,
+                    end,
+                );
                 inside_collision_radius += usize::from(at_radius < policy.radius);
             }
         }
@@ -556,7 +583,13 @@ mod tests {
             slid.x < SimScalar::ZERO && slid.y > SimScalar::ZERO,
             "{slid:?}"
         );
-        let (after, _) = clearance(&map, &mut pathfinder, s(0.375), corner + slid);
+        let (after, _) = clearance(
+            &map,
+            &mut pathfinder,
+            TerrainClass::GROUND,
+            s(0.375),
+            corner + slid,
+        );
         assert!(after >= s(0.375) - WALL_CONTACT_TOLERANCE, "{after:?}");
         // A body in the open has no wall in reach.
         let open = slide_along_wall(&map, &mut pathfinder, policy, at(15.0, 15.0), step)

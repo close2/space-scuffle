@@ -716,8 +716,11 @@
 // attacker plane (`ActiveProjectile::attacker_plane`, after `chain`), the `UnitOrder` tag 32 (`CancelChannel`) and the
 // schema number are hashed. Behaviour: none. The trace-identity probe (that state unhashed, at schema 84) reproduces
 // the previous list at every checkpoint, on native release.
+// Re-recorded for plan 2026-12-10-cliff-walkers-and-jumpers WP3 (checksum schema 85 -> 89): each entity's cliff jump
+// and the schema number are hashed. Behaviour: none. The latency probe (the jump unhashed, at schema 85) reproduces the
+// previous list at every checkpoint (evidence 2026-12-10-cliff-movers §WP3).
 (
-    checksum_schema: 85,
+    checksum_schema: 89,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -743,25 +746,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
 checksums: [
-        0x4bf91920cd33bd86,
-        0x354a95811f9a9861,
-        0x7acad7f5efe8d121,
-        0xf9e76fc7fe519def,
-        0x35a7bed1721b7017,
-        0xbca6243d9924f80e,
-        0x72c7cfd5da58dadf,
-        0x2789543e5f0dc730,
-        0x144033485f612d5b,
-        0x39f35dfa476c9f24,
-        0x1f997ee5321b6072,
-        0xfef61d9ae0166ce6,
-        0xfc6caa39cabb9cce,
-        0x0cd9a719bd8ec4c0,
-        0x4052d8eaf72fd37b,
-        0x59bc75eeed8d1fc9,
-        0xf23d56d204271e49,
-        0xc12cf8603d423175,
-        0x261cf57502811945,
-        0xc331061ea8a5e26b,
+        0xa60111bd45019dde,
+        0x2e1d202da4fc6424,
+        0xb8803cdb6251a48d,
+        0xe7c91ce188875b68,
+        0xeea4457972c52883,
+        0xfa564cff49a4af76,
+        0xaab61725a8fda62c,
+        0xb54cc5e8ec35761c,
+        0xb57d8e67377bd715,
+        0x1a9053656c5ddcbb,
+        0x5a2465dd45edaa39,
+        0x3d127dce4576c03d,
+        0xc228e2c1dae4e95d,
+        0xb0dddfab00dcb129,
+        0xd6d4e0436ac97712,
+        0x9089ccc5fa5f3641,
+        0x5c753c4e06bf9aa4,
+        0xc1aa7ff70788c039,
+        0x8ef90930aec540cc,
+        0x36deebfb72155eef,
 ],
 )

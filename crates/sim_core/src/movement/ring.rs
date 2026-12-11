@@ -86,7 +86,7 @@ pub(super) fn disc_sweeps(
     if policy.layer != MovementLayer::Ground || pathfinder.navmesh().is_none() {
         return true;
     }
-    let request = contact_request(a, policy.terrain_radius());
+    let request = contact_request(policy.step_class, a, policy.terrain_radius());
     pathfinder.segment_is_passable(map, &request, a, b)
 }
 

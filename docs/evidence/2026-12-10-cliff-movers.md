@@ -292,3 +292,114 @@ them (plan §11 WP2). WP2 merges together with WP3.
   `the_shipped_world_builds_a_mesh_per_cliff_step`, `the_jumpers_spec_removed_by_data_makes_it_ground`,
   `cliff_traversal_on_air_or_a_jump_on_a_walker_is_refused`.
 - P-14: `catalog_reference_values_tests.rs` `cliff_traversal_follows_starcraft` (by analogue).
+
+## WP3: movement threading and the jump (2026-12-10)
+
+Built on `cliff-build` after merging `origin/main` `f7b38c25` (WP87's D-H15, the range-upgrade plan, trial G's
+verdict; checksum schema 85 on `main`). Plan D-4 to D-7 with Amendment 1 C-3 and C-4; schema 89, provisional.
+
+### What was built
+
+- **Classes in the policy (D-4).** `MotionPolicy` gains `route_class`, `step_class` and `jumps` (a flag; the jump
+  spec is read from the catalog where a jump begins). `cliff_traversal_of` gives the archetype's spec to a ground body
+  in a stance without locomotion of its own, and `terrain_classes_for` turns it into the two classes: the step for a
+  walker, the step and ground for a jumper, ground and ground otherwise. `SimWorld::step_class` and
+  `SimWorld::route_class` publish them (read by `sim_fixtures` and the tests).
+- **Step class** reaches every step test: `MotionPolicy::permits_segment` and `validate_origin` through
+  `SimWorld::is_position_pathable_in`; `contact::{contact_request, clearance, project_out, settle_on_terrain,
+  probe_permits, slide_along_wall}`; `collision::horizon_terrain_step`; `horizon`'s wall shadows, lone idle ally
+  shadow and passage test; `frontier::{disc_fits_at, maybe_ring_walk}`, `frontier/terrain`'s ring fit; `ring::disc_sweeps`;
+  `locomotion`'s assist gates, `wall_within_horizon` and `keep_terrain_view`; placement through
+  `geometry::ground_footprint_connected(class, …)` (`validate_placement_terrain`, so unload, blink and
+  `first_valid_placement`; `landing_site`; spawn reservation). Production egress keeps ground (products stay on their
+  producer's level, D-4).
+- **Pairs** touch where the larger of the two step classes connects the centres: `solver::bodies_touch`, the legacy
+  phase (`collision::legacy_pair_touches`), and every steering reader through `SteeringObstacle::step_class` (new
+  public field): `gather_neighbours`, `StepContext::admits`, the arrival witness, the frontier's chord cost and ring
+  ground.
+- **Route class** reaches `route_request` (move, pursuit, follow), the reach cache key, `route_is_usable`'s wedged
+  legs (`MotionPolicy::route_permits_segment`) and the attack dash's path check. Route groups admit only ground-class
+  members, so a cliff unit routes alone (D-3, D-4).
+- **Caches.** `ReachCache` gains the class; `FrontierRingKey` gains the step class; `RingCacheEntry` keeps its key (it
+  caches body intervals only, no terrain).
+- **The jump (D-5, D-6)** lives in `movement/cliff_jump.rs`: `CliffJump { phase, ticks_left, launch, land }` on
+  `Entity::cliff_jump` (hashed after `movement`, schema 89). The movement phase advances every jump in entity order
+  after validating its actors and before any walks, and asks each jumper before its step whether its leg begins one.
+  An airborne jump (pre-launch, flight, post-land) takes the unit out of movement and contact
+  (`takes_part_in_movement`), off every steering and placement occupancy (`passes_through_units`, the placement
+  occupancy check) and action-locks it (`is_action_locked`: no acquisition, swing or cast; orders wait). A dead unit's
+  jump does not advance.
+- **C-3.** `check_site_excluding` refuses, on the truth (`Knowledge::Full`), a site whose footprint meets the disc of an
+  airborne jumper's terrain radius at its landing point, with `Blocked(OccupiedByStructure(jumper))`.
+- **C-4.** `cancel_orders_by_effect` (the `CancelOrders` node of Abduct's and Graviton Beam's sets) and
+  `start_displacement` end a jump where the unit stands. Boarding refuses a jumping passenger with
+  `TransportAdmissionError::InCliffJump`, and a carrier's pickup task waits for the landing.
+- **`sim_fixtures`.** The trace invariant `walkable` takes the chaser's step class.
+
+### Decisions (recorded under Q0002; each can be brought back)
+
+- **WP3-a: the policy carries a flag, not the jump spec.** The spec (ten fields) made `MotionPolicy`, copied through
+  every hot loop, larger than clippy's pass-by-value bound; the spec is read from the catalog where a jump begins.
+- **WP3-b: the jumpable edge is found on the map, not the mesh.** D-5's last bullet suggested walking the leg through
+  the route-class mesh with `navmesh::segment`. The build bisects (24 steps) the first point within the larger
+  initiate range where `GameMap::ground_segment_is_connected_in(GROUND, …)` from the unit fails, reads the cliff
+  levels on both sides, and requires the launch-to-landing segment to be connected in the route class. No new
+  `sim_map` API; the same edges (flat cliffs within the step, cut faces included) qualify. The landing point carries the
+  bisection's error, below 1e-7 world units.
+- **WP3-c: what a leg is.** The leg ends at the route's next waypoint, else at the front order's point or the attacked
+  or followed unit. No jump begins while the weapon swings or the unit stands in range of the unit it attacks (D-6: a
+  swing cannot be in progress at launch).
+- **WP3-d: the load refusal is the transport's own error.** Amendment 1 C-4 named
+  `MovementAdmissionError::InCliffJump`; boarding returns `TransportAdmissionError`, so the variant lives there.
+- **WP3-e: Graviton Beam ends the jump through its `CancelOrders` node**, which its initial set shares with Abduct's;
+  `Displace` ends it too, for a displacement authored without one.
+- **WP3-f: C-3 is judged on the truth only.** A placement preview under a player's knowledge does not read other
+  players' jumps; the site is refused where it is placed. The occupied-site error names the jumper.
+- **WP3-g: unchanged consumers.** The transport pursuit goal (`approach_cell`, a point; the route to it is searched in
+  the route class); `sim_fixtures`' route-overlap and route-clearance traces, which read `MoverType::Ground` bodies
+  only; production egress (D-4).
+- **WP3-h: clearance early-outs take the step class.** `Pathfinder::is_clear_within_in` is exact for every class (a
+  cliff class's walls are a subset of ground's), so the early-outs stay bit-identical for ground bodies.
+- **Splash in flight** is not tested on its own: splash searches gather units by position and no rule reads the jump;
+  P-8 tests the ranged hit.
+- **Slides along seams (risk table of §16)** were not measured as a share of jumper ticks; P-9's invariant held on
+  every crowd. A follow-up can count them if a matrix or a capture shows jumpers hugging cliffs.
+
+### Tests (plan §7)
+
+- `crates/sim_core/tests/cliff_traversal_tests.rs` (new; units found by data):
+  P-3 `a_ground_unit_takes_the_ramp_by_its_old_route` (the world's ground route equals a ground-only pathfinder's,
+  waypoint for waypoint, and the unit crosses by the ramp); P-4 `the_walker_steps_one_level_straight_and_takes_the_ramp_for_two`
+  (route `[goal]`, crossing time equal to the flat-map walk ± 1 tick; on a stepped map, 0 → ramp → 1 → step → 2, it
+  never changes more than one level per tick; an `UNPASSABLE_CLIFF` column stops it); P-5
+  `the_walker_climbs_and_fights_and_passes_ground_bodies`; P-6 `the_jumper_jumps_up_by_the_closed_form`; P-7
+  `the_jumper_jumps_down_and_two_levels_but_not_three_or_into_a_structure`; P-8
+  `a_flying_jumper_is_hit_but_does_not_fight_and_orders_wait_for_the_landing`,
+  `a_flying_jumper_is_not_loaded_and_dies_where_it_flies`, `abduct_ends_a_jump_and_pulls_the_jumper` (C-4); P-9
+  `no_body_ever_stands_across_a_cliff_its_class_does_not_cross` (seeds 1–200, about 30 s in debug; a body stands
+  across a cliff when a rim point at 0.9 of its terrain radius that its step class does not reach lies on a flat
+  cell of another level; ramp side walls are B-352's and not judged, and a spawn already across one is left out); P-10
+  `a_mixed_selection_splits_by_route_class`; P-11 `movement_order_rotations_agree_on_cliff_crossings` (rotations 0,
+  1, 7).
+- `movement::cliff_jump::tests`: the flight's closed form, the phase sequence, every refusal branch of D-5, and C-3's
+  reservation (truth only, airborne only, the jumper named).
+- P-13 behaviour half: `runtime_catalog_tests.rs`'s two WP2 tests now also play the edited catalogs: the ground row
+  given a spec by data steps up a one-level cliff; the jumper with its spec removed (and mover `Ground`) stays below,
+  and the walker still steps up.
+- `movement_layers_tests.rs`: `specialized_cliff_movers_do_not_acquire_air_traversal` renamed
+  `cliff_movers_without_a_spec_stop_at_an_unpassable_cliff` (plan §12).
+- `convex_bevel_movement_tests.rs` and `diagonal_cliff_movement_tests.rs`: `ground_bodies` now samples rows without a
+  cliff traversal. Its radius 0.5625 was the
+  walker's, which D-2 lets into a bevel or cut that faces a one-level cliff, by design.
+
+### P-12: the latency probe and the re-records
+
+`~/scratch/cliff-build/probe.py` (schema 85, `Entity::cliff_jump` unhashed; applied, run, reverted, never committed)
+on the WP3 tree, debug: `golden_replay_tests` (all three fixtures), `checksum_state_tests`,
+`determinism_lockstep_tests`, `horizon_pocket_tests`, `horizon_wp21_tests`, `horizon_wp23_tests`,
+`movement_contact_tests`, `ability_deceleration_tests`, `crowd_edge_tests`, `missile_mover_tests`, `sim_fixtures`
+(all targets), and the lib pin `battle_27_in_small_switches_as_before`: all green against `main`'s schema-85 values.
+The one failure, `convex_bevel_movement_tests`, was the walker sampled as a ground body (above), not a moved world.
+**S-C1 does not fire.** The goldens (20, 12 and 60 checkpoints) and the pins (pocket 1, WP21 8, WP23 5, target
+acquisition 1, sandbox 1) were then re-recorded at 89 for the schema only. The matchup matrix and bar B-2 are queued for the gate
+lock (`~/scratch/cliff-build/RUN3.sh`).

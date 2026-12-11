@@ -82,13 +82,16 @@ fn shipped(file: &str) -> Result<GameMap, Box<dyn Error>> {
     Ok(MapFile::load(&path)?.decode()?.to_game_map()?)
 }
 
-/// Every mobile ground archetype's terrain radius, with the lowest archetype id that has it.
+/// Every mobile ground-class archetype's terrain radius, with the lowest archetype id that has it.
 fn ground_bodies(world: &SimWorld) -> BTreeMap<SimScalar, UnitTypeId> {
     let mut bodies = BTreeMap::new();
     for a in world.catalog.archetypes() {
+        // Ground-class bodies only: a cliff walker's class opens a bevel that faces a cliff it
+        // crosses (plan `2026-12-10-cliff-walkers-and-jumpers` D-2), so it may stand there.
         if matches!(a.shape, ShapeKind::UnitSphere)
             && a.default_locomotion.mover_type != MoverType::Air
             && a.default_locomotion.max_speed > SimScalar::ZERO
+            && a.capabilities.cliff_traversal.is_none()
         {
             let slot = bodies
                 .entry(a.default_locomotion.terrain_radius)
