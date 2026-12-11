@@ -190,24 +190,42 @@ Runs (logs in `~/scratch/faction-wp4/`): clippy `--workspace --all-targets -D wa
 `construction_lifecycle_tests` 18, `player_view_tests` 37, `remembered_structure_tests` 7 (`wp5-simcore.log`);
 `client` lib, the touched modules, 221/221 (`wp5-client.log`).
 
-### 5.2 The capture (plan §10): open
+### 5.2 The capture (plan §10)
 
 The shipped consumed builder (`nectar_worker`) has no flipbook, and the client refuses a unit without media, so no
-picture of it can be made without new media (Q0207 U-28, charter §1.2). The review child (an ignored, env-gated GPU
-test like `air_indicator_review_gpu_tests.rs`) staged the role instead: it gave `PeonRule::Consumed` /
-`BuildApproach::Centre` to the first worker row with media (`welder_drone`) and ordered it to build its plain supply
-structure (`capacitor_dome`, 2×2) at cell (32, 32) of the shipped battle map, every cell from (31, 31) to (35, 35)
-`BUILDABLE | GROUND_PATHABLE`. Under the developer profile (switching to `Player` after boot is not possible: the
-Player-only resources are not there) on the RX 580 (radv, `with-gpu-lock` through `gpu_run`):
+picture of it can be made without new media (Q0207 U-28, charter §1.2). The review child
+(`crates/client/tests/faction_construction_review_gpu_tests.rs`, an ignored, env-gated GPU test like
+`air_indicator_review_gpu_tests.rs`) stages the role instead: it gives `PeonRule::Consumed` /
+`BuildApproach::Centre` to the first worker row with media (`welder_drone`) and orders it to build its plain supply
+structure (`capacitor_dome`, 2×2) on the shipped battle map.
 
-- The build is admitted. From its first tick the builder's task goal is (35.5, 33.5), not the site's centre
-  (33, 33) that `approach_site_centre` sets for a 2×2 site at (32, 32). It walks there and, on reaching it, its
-  `Build` ends `Unreachable` with no foundation.
-- The same staging in `sim_core` (the SCV analogue made consumed, building the same row at (24, 12) of the flat test
-  map) lays the foundation at (25, 13) as D-4 says.
+**First staging: a site no ground unit reaches.** The first child took the site nearest the map's middle that the
+placement preview admits, (32, 32), with every cell from (31, 31) to (35, 35) `BUILDABLE | GROUND_PATHABLE`. The
+builder's task goal became (35.5, 33.5), not the site's centre (33, 33), and its `Build` ended `Unreachable` at the
+walk's end with no foundation. The same staging run in `sim_core` alone, on the shipped scenario
+(`load_scenario_battle`) with no client, reproduced it tick for tick, so the client's submission and stepping were
+not the cause. The cause is the map: cells (29..=34, 29..=37) of `showcase_canyon` are a level-3 mesa that no ramp
+climbs (level 2 to the west, south and east, level 1 to the north; the map's ramps are at (35..=37, 8..=11) and
+(31..=33, 38..=40), both off the mesa). `approach_site_centre` set the centre as the goal; the route search found no
+path to it and, as for any unreachable goal, `search_route` retargeted the leg to the nearest reachable point,
+(35.5, 33.5) on the level-2 rim. There the builder is outside the footprint, its leg is spent, and the order ends
+`Unreachable`. The unmodified `welder_drone` (a maintained edge builder) ordered to the same site also ends
+`Unreachable`, at (28.5, 32.5). A site on unreachable high ground cannot be built by a ground worker in 5.0.14
+either, so this is the simulation behaving as it should: **no bug, no B-number**. The placement preview admits the
+site because placement does not ask about reachability, which is also true of 5.0.14.
 
-So the goal comes from somewhere the flat-map test does not reach. It is not yet settled whether that is in the
-client's path (how the battle session submits or steps the order) or in the simulation on this map. Only
-`01-walking.png` exists (`~/scratch/faction-construction-build/review/radv/`). The child and the run log are in
-`~/scratch/faction-wp4/` (`faction_construction_review_gpu_tests.rs.wip`, `wp5-review-run.log`). They are not
-committed, so no failing review test ships.
+The reproduction is kept, on a small map, as the regression test
+`a_site_on_a_mesa_without_a_ramp_is_unreachable_for_every_builder` (`faction_construction_tests.rs`): a 2×2 site on
+a mesa with no ramp ends `Unreachable` for a maintained and for a consumed builder, with nothing laid, nothing paid,
+the supply unchanged and the builder not hidden.
+
+**Second staging, the capture.** The child now takes the nearest site whose footprint, the ring round it and the row
+the builder walks from its start, five cells west, are all open ground on one cliff level, so the walk crosses no
+cliff. It also boots `ClientMode::Skirmish` (`gpu_battle::boot_on_gpu_in`), the `Player` profile a person playing
+sees. Under the developer profile (`LiveBattle`) `apply_battle_fog` does not run, so the housed builder's bubble is
+drawn, and the child's assertion that nothing of the hidden builder is drawn fails. Under `Player` it passes. On the
+RX 580 (radv, the GPU lock taken per child by `gpu_run`) the child passes, with its assertions: from the tick of
+laying until completion the builder is inside the foundation, published `housed`, and no part of its bubble would be
+drawn; at completion it is gone. The four shots are in `~/scratch/faction-wp4/review/radv/` (`01-walking`,
+`02-laid`, `03-half`, `04-complete`, and `sheet.png`, the four side by side): the worker walking, the foundation
+with its row's `Constructing` media and no worker, the same at half, and the completed structure.

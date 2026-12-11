@@ -642,8 +642,9 @@ Built on branch `faction-wp4` (worktree `.claude/worktrees/faction-wp4`): WP0 `7
   - **Orders.** The client's recipient filter (`can_receive_order`) refuses every hidden unit (`is_hidden`), not only
     the carried and the housed, matching the simulation's dropped recipients.
   - **Feed.** The `RaisesItself` sentence was added by WP2; the completion events use the existing sentence (V-6).
-  - **Capture (§10): open.** The shipped Drone analogue has no flipbook, so the client cannot present it (charter §1.2).
-    WP5 staged the capture by giving the consumed rule to a worker row with media, as `creep_gpu_tests.rs` stages a
-    creep source. On the shipped battle map the staged builder ended `Unreachable` at the walk's end without laying,
-    though the same staging lays correctly on a flat map in `sim_core` (evidence §5.2). Neither the cause nor a
-    picture is settled; the WIP child is kept in scratch for the next round, not committed.
+  - **Capture (§10): taken.** The shipped Drone analogue has no flipbook, so the client cannot present it (charter
+    §1.2). The review child (`faction_construction_review_gpu_tests.rs`) gives the consumed rule to a worker row with
+    media, as `creep_gpu_tests.rs` stages a creep source, under the `Player` profile, on the RX 580. Its first
+    staging chose a site on the battle map's mesa, which no ramp climbs: the build ended `Unreachable` for the
+    consumed builder as it does for a maintained one (the simulation was right; not a bug). The site is now one
+    the builder reaches without crossing a cliff (evidence §5.2).
