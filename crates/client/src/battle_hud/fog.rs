@@ -29,8 +29,9 @@
 //! - [`refresh_battle_fog`] runs only under the `Player` profile; without it there is no
 //!   [`BattleFog`]. [`apply_battle_fog`] runs under every profile, so that a housed unit, inside a
 //!   structure while it gathers, is never drawn or selected, with or without fog (plan
-//!   `2026-11-24-hidden-harvesters` D-10, Amendment 2, B-357). Without fog it changes no other
-//!   bubble, so `Sandbox` keeps every other bubble as it was.
+//!   `2026-11-24-hidden-harvesters` D-10, Amendment 2, B-357), and the map editor's playtest
+//!   registers it too (Amendment 3, B-358). Without fog it changes no other bubble, so `Sandbox`
+//!   and the playtest keep every other bubble as they were.
 //! - The viewer's own bubbles are always shown. A bubble of anyone else is shown only in sight,
 //!   and a concealed one only where the viewer detects it (plan
 //!   `2026-11-09-effect-visualization` D-5).

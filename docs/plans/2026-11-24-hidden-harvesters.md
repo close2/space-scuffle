@@ -834,6 +834,28 @@ selected, though it could not be picked. Found by the faction construction diagn
    control group keeps it; a recall and an order skip it; drawn again once out) under `Skirmish` and under `Sandbox`.
    No simulation change; goldens untouched.
 
+## Amendment 3 (orchestrator, 2026-12-11): the map editor's playtest hides housed units too (B-358)
+
+**Finding.** Amendment 2 decision 2 left the editor's playtest out. It has its own scene chain, which did not run
+`apply_battle_fog`, and its own left-click picking, a ray against owner 0's bubbles that asked no presence rule, so a
+housed unit was drawn there and could be picked. Registered as B-358 in `DESIGN.md` §4.
+
+**Decisions.**
+
+1. **Reuse, not a copy.** The playtest chain registers the same `apply_battle_fog`, after scene sync, in its
+   `PreparePresentation` stage. The editor has no `BattleFog`, so the system runs as under `Sandbox`: it hides only a
+   housed bubble, clears its `selected` flag and takes it out of the selection.
+2. **Picking asks the rule.** The playtest's left click, now the function `editor::playtest::pick_playtest_unit`,
+   skips a bubble that `presence_of(None, …)` does not call pickable, as battle picking does. With no fog that is
+   exactly a housed bubble.
+3. **Tests.** `editor_app_tests::a_housed_worker_is_neither_drawn_nor_picked_in_the_playtest` drives the real
+   `MapEditorPlugin` on its windowless harness (no GPU): a worker picked by a click while out (the control) is sent to
+   gather from an extractor that hides its harvesters; inside, its bubble is hidden, it has left the selection and a
+   click on it picks nothing; once out it is drawn again (red without decision 1). Within one frame
+   `apply_battle_fog` takes a picked housed unit back out of the selection, so the app cannot tell decision 2 apart;
+   the unit tests of `pick_playtest_unit` can (`a_housed_unit_is_not_picked`: the ray passes a housed unit to the one
+   below it; red without decision 2). No simulation change; goldens untouched.
+
 ---
 
 ## As built
