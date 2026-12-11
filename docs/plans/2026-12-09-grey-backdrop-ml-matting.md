@@ -1343,6 +1343,38 @@ figures. Do not keep a check that refuses real effects.
 **g3's prompt sentence (WP-H)** keeps "effects fading before the frame edge" as a wish, not a rule. A clip whose
 effect touches the border is accepted.
 
+**As built (WP-Q, 2026-12-11, implementation agent).** WP-Q is built on `t3/grey-backdrop-matting-plan` in
+`ed3419f3`, after the merge of `main` `9a80d910` (`cdc174e2`). The figures are in the evidence file, §7.
+
+**Limits.** These were measured before they were set (S-P4).
+- `max_cut_subject_ppm` is 1000. Passing sets reach at most 262 (v3; v4's worst is 133), so the margin is 3.8 ×. The
+  30×30 hole measures 5936, which it refuses by 5.9 ×.
+- `max_stray_veil_ppm` is 100. Passing sets reach at most 17 (v3; v4 and every synthetic positive measure 0), so the
+  margin is 5.9 ×. The v3 gargoyle walk measures 246 and the attack 747, so the closer negative is refused by 2.5 ×.
+- `cut_reach_px` is 6 and `evidence_reach_px` is 12, as specified.
+- All 12 v4 states pass. The v3 gargoyle walk (frame 86) and attack (frame 49) are refused by P-6, and v3's other 10
+  pass. S-Q1 did not trigger.
+
+**Deviations from §A3.6.** All of them are recorded here and none moves a figure the section fixes:
+- **Regions in the record.** `PlatesChecks` also records `cut_subject_region` and `stray_veil_region` (frame and
+  bounding box, `FrameRegion`). The record therefore says where its worst figure lies, not only the refusal.
+- **Region of a zero figure.** A frame whose heaviest stray component rounds to 0 ppm still names its region when no
+  earlier frame had one. Earlier frames win ties.
+- **A third decode.** The noise floor is measured in its own decode pass (`NoiseAccumulator`), so the per-frame
+  checks know it: each measurement decodes the clip three times, not twice.
+- **Algorithm version.** `PLATES_ALGORITHM_VERSION` is 2, so a plated atlas re-bakes and re-records its figures.
+- **Holes are not filled.** The neighbourhood is the silhouette dilated by `cut_reach_px` and nothing more. A hole
+  wider than twice that reach counts only its ring within 6 px of the silhouette: the 30×30 hole counts 576 of its 900
+  pixels.
+- **Tests.** U-P4's P-5 and P-6 cases are replaced by U-Q1. Two more tests pin the component labelling (joining
+  through corners, two labels merged, ties to the first in scan order). The synthetic frames model the fixture's codec
+  noise as −1, 0 or +1 step, which gives its noise floor of 3 milli.
+
+**Scratch bundles.** All four were re-baked with fresh bakes. `rebake` cannot read the old format-4 records, which lack
+the new fields, as expected. Their catalogs were refreshed to the branch's after the merge with `main`. On `main`,
+`dread_gargoyle` and `flesh_forge` are now the Nocturne Coven's derived identities, so the derived rows carry the
+pilot atlases in the scratch bundles. Evidence §7.3 has the details.
+
 ### A3.7 WP-K: the GPU lock's fallback directory
 
 **One resolution for the harness, the test and the guide.** `gpu_run.rs` replaces the three `/run/lock` constants
