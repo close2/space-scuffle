@@ -13,7 +13,8 @@
 //! checksums under movement-order rotations 0, 1 and 7 (P-16), and shields rise with
 //! construction from a tenth, keep the damage taken and regenerate only after completion (P-11,
 //! B-350). The snapshot publishes the builder inside a foundation as housed and says which
-//! foundations raise themselves (D-11).
+//! foundations raise themselves (D-11). A site no ground unit can reach is `Unreachable` for a
+//! consumed builder as for a maintained one (evidence §5.2).
 //!
 //! # Invariants
 //! Setup may place entities and set a bank directly. The behaviour under test is reached only
@@ -25,8 +26,8 @@ use sim_core::production::construction::Raising;
 use sim_core::{SimWorld, UnitArchetype};
 use sim_map::{CliffLevel, GameMap, MapCell, ResourceKind, ResourceNode};
 use sim_types::{
-    EntityId, PeonRule, PlayerCommand, PlayerId, PlayerSlot, ResourceNodeId, ShapeKind, SimScalar,
-    SimVec2, Tick, TickBundle, UnitOrder, UnitTypeId,
+    BuildApproach, BuilderSpec, EntityId, PeonRule, PlayerCommand, PlayerId, PlayerSlot,
+    ResourceNodeId, ShapeKind, SimScalar, SimVec2, Tick, TickBundle, UnitOrder, UnitTypeId,
 };
 use std::error::Error;
 
@@ -1363,5 +1364,68 @@ fn the_snapshot_publishes_who_raises_a_foundation_and_hides_the_builder_inside()
             .ok_or("the depot")?
             .raises_itself
     );
+    Ok(())
+}
+
+/// A flat 40×40 map at cliff level 0 with a mesa at level 1 over cells (19..=26, 9..=16) that no
+/// ramp climbs: ground units cannot reach it.
+fn map_with_mesa() -> Result<GameMap, Box<dyn Error>> {
+    let mut cells = vec![MapCell::default_ground(CliffLevel(0)); 1600];
+    for y in 9..=16 {
+        for x in 19..=26 {
+            cells[y * 40 + x] = MapCell::default_ground(CliffLevel(1));
+        }
+    }
+    Ok(GameMap::from_cells(40, 40, cells, Vec::new(), Vec::new())?)
+}
+
+/// A site no ground unit can reach (its footprint and ring on a mesa without a ramp) ends the
+/// `Build` order `Unreachable` for a consumed builder as for a maintained one, with nothing
+/// laid, nothing paid and the builder still standing visible below (faction construction
+/// evidence §5.2: the WP5 review staging's site on the shipped battle map's mesa; not a bug).
+#[test]
+fn a_site_on_a_mesa_without_a_ramp_is_unreachable_for_every_builder() -> TestResult {
+    for peon in [PeonRule::Maintained, PeonRule::Consumed] {
+        let mut world = sim_fixtures::world(map_with_mesa()?, 7);
+        let rows = Rows::of(&world, PeonRule::Maintained)?;
+        world.catalog.get_mut(rows.builder)?.capabilities.builder = Some(BuilderSpec {
+            peon,
+            approach: if peon == PeonRule::Consumed {
+                BuildApproach::Centre
+            } else {
+                BuildApproach::Edge
+            },
+        });
+        world.spawn_structure(rows.hall, ME, 2, 2)?;
+        let builder = world.spawn_unit(rows.builder, ME, at(12, 12))?;
+        world.player_resources[PlayerSlot::ALL[0]].minerals = 2000;
+        let bank = world.player_resources[PlayerSlot::ALL[0]].minerals;
+        let used = supply_used(&world);
+        command(
+            &mut world,
+            vec![builder],
+            build(rows.provider, 22, 12),
+            false,
+        );
+        let mut unreachable = false;
+        for _ in 0..800 {
+            idle(&mut world, 1);
+            if world
+                .task_events()
+                .iter()
+                .any(|event| event.entity == builder && event.kind == TaskEventKind::Unreachable)
+            {
+                unreachable = true;
+                break;
+            }
+        }
+        assert!(unreachable, "{peon:?}: the order ended Unreachable");
+        assert_eq!(foundations(&world, rows.provider), Vec::<EntityId>::new());
+        let actor = &world.entities[&builder];
+        assert!(!actor.is_hidden(), "{peon:?}: the builder was not consumed");
+        assert!(actor.order_queue.is_empty());
+        assert_eq!(world.player_resources[PlayerSlot::ALL[0]].minerals, bank);
+        assert_eq!(supply_used(&world), used);
+    }
     Ok(())
 }
