@@ -283,3 +283,40 @@ shared holds), the plan's `## As built`, and the index row (`Active`).
 **Still waiting for the schema-87 re-record:** the trace-identity probe's verdict on the goldens (P-23's goldens
 half), the restated goldens and pins, the P-23 matrix comparison on the final tree, and the `64x64, 400` throughput
 row.
+
+## 7. The schema-87 restatement, the final merges and the test census (2026-12-11)
+
+**Trace-identity probe (§6, P-23's goldens half).** On `a1ee3d4c` (WP1–WP3, `load_cooldown` and `boarded_before`
+written but unhashed, schema 85), native release: `golden_replay_tests`, `horizon_pocket_tests`,
+`horizon_wp21_tests`, `horizon_wp23_tests`, `determinism_lockstep_tests`, `movement_contact_tests`,
+`checksum_state_tests`, the `sim_core` lib's `melee_scope` tests and all of `sim_fixtures` pass unchanged (every exit
+0). Every golden checkpoint and pinned checksum is byte-identical at the old schema: S-N1 does not fire.
+
+**Restatement at 87** (`nydus-wp2` `769a7aa0`, bytes only): `golden_replay.ron` (20 checkpoints),
+`golden_replay_orders.ron` (60), `golden_replay_coven.ron` (12), the pocket pin, the WP21 (8) and WP23 (5) pins,
+`SMALL_BATTLE_27_CHECKSUM` and `DEFAULT_SANDBOX_CHECKSUM`; green on native release and `wasm32-wasip1` release.
+
+**Merges.** `nydus-wp2` into `nydus-wp4`; `origin/main` `9a80d910` (Zerg burrow, Horizon Amendment 41), whose schema
+is 85, so Nydus keeps 87; then `bunker-build` `647ef9a6` (bunker's own merge of `9a80d910`), so the final tree
+without Nydus is exactly `647ef9a6`, the base of P-23 and of the throughput row. The conflict resolutions are those
+of bunker's merge plus the Nydus additions; the only joined rule is `carrier_moves`, which reads burrow's rule M
+(`stance_speed_positive`) as bunker's merge does. Main changed no golden fixture or pin since the Nydus base, so the
+restated values stand on the merged tree.
+
+**WP1's red quick gate.** Three `sim_core` tests on `ae5f2d41` were real census failures, not flakes, and no later
+WP had fixed them. Each assumed the catalog before the Worm row; the Worm's data is as planned (D-8, N11, N13).
+
+| Test | Assumption | Fix (test only) |
+|---|---|---|
+| `footprint_flag_tests` (`a_crawler_needs_sight`, `an_unexplored_site_is_refused_only_by_fogged`) | every row that refuses `Fogged` is a crawler a unit raises | the crawler census takes the rows a unit raises; the Worm, laid only by the summon, has its `Fogged` site tested in `nydus_emergence_tests` |
+| `splash_centre_tests` (`a_sieged_shot_at_a_small_structure_splashes`) | every structure below the sieged radius places a bystander inside the area's reach | the Worm (radius 1.125 on a 3×3 footprint) opens the area, but its north face is beyond the reach, so none is placed; a placed bystander must be struck, and at least one small structure must place one |
+| `creep_placement_tests` (`the_town_halls_that_accept_creep_name_the_town_hall_source`) | the one ability-laid row names the Creep Tumor rule | each ability-laid row names a rule with neither a build mask nor a delay; exactly two authored rows (Creep Tumor and Nydus Worm analogues) |
+
+**Runs on the merged tree `7697768d`.** Native release: all of `sim_core` and `sim_fixtures` (lib, every integration
+target, doc tests), green. Native debug: `golden_replay_tests`, `horizon_pocket_tests`, `horizon_wp21_tests`,
+`horizon_wp23_tests`, green. `wasm32-wasip1` release: `golden_replay_tests`, green. `workspace_checks` and
+`client_diagnostics` `showcase_storyboard_tests`, green.
+
+**Pending** (queued as `~/scratch/nydusfinish/RUN.sh`, under the gate lock): P-23's matrix comparison and the movement
+harness against `647ef9a6`, the `64x64, 400` throughput row by wall clock (three alternating runs with load
+averages) and by callgrind instruction counts, then `cargo gate quick`.
