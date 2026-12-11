@@ -990,6 +990,7 @@ mod tests {
             stance: StanceView::default(),
             status,
             construction_hp_ratio: None,
+            raises_itself: false,
             barrier_ratio,
             housed: false,
             mode_zone: None,

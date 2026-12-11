@@ -618,3 +618,32 @@ when the site's centre cell is not walkable for the builder, it stops at the foo
 build reach. When it lays the foundation, it is set at the site's centre and hidden, as D-4 describes for every
 consumed builder. This matches 5.0.14, where a Drone morphs into an Extractor from the geyser's edge. P-9's Drone
 test pins the extractor case. Nothing changes for builder-raised foundations, so the SCV analogue is untouched (S-C2).
+
+## As built (WP6, 2026-12-11; package gate pending)
+
+Built on branch `faction-wp4` (worktree `.claude/worktrees/faction-wp4`): WP0 `7ca01f4a`, WP1 `1eb807ea`, WP2
+`9079065c`, WP3 `a7e171d5` with Amendment 1 (`20132c3e`), WP4 `2c07faf3`, and WP5 with these records. Evidence:
+[`2026-12-10-faction-construction`](../evidence/2026-12-10-faction-construction.md) §2 to §5.
+
+- **D-1 to D-5, D-9 (WP1 to WP3).** As planned, with Amendment 1: a consumed builder whose site centre cannot be walked
+  on (an extractor) lays from the edge and is set at the centre.
+- **D-8 (WP4, B-350).** `build_vital_start` was not on `main` when WP4 ran, so WP4 added it with the Nydus build's
+  definition word for word (`catalog/foundation.rs`); the evidence §4 says which side wins when the two meet.
+- **D-11 (WP5).**
+  - The snapshot publishes `housed` for a unit inside a foundation, so every client reader of `housed` (the fog pass,
+    picking, the selection) hides it at once. `BubbleRenderInstance::raises_itself` is published beside
+    `construction_hp_ratio`; a remembered image publishes `false`. `PlayerView` needed no change (V-5: it lists the
+    viewer's own units with their bubble's flag).
+  - **Right click.** `Construct` is offered only on a foundation its builders raise. A self-raising extractor is not
+    waited at either: the D-6 row of plan `2026-12-03-worker-to-unfinished-extractor` reads "a builder worked at it",
+    and no builder works at one that raises itself, so its right click is the plain move.
+  - **Card.** It never offered `Construct`; P-17 pins Cancel alone on a foundation a released builder laid through
+    the simulation.
+  - **Orders.** The client's recipient filter (`can_receive_order`) refuses every hidden unit (`is_hidden`), not only
+    the carried and the housed, matching the simulation's dropped recipients.
+  - **Feed.** The `RaisesItself` sentence was added by WP2; the completion events use the existing sentence (V-6).
+  - **Capture (§10): open.** The shipped Drone analogue has no flipbook, so the client cannot present it (charter §1.2).
+    WP5 staged the capture by giving the consumed rule to a worker row with media, as `creep_gpu_tests.rs` stages a
+    creep source. On the shipped battle map the staged builder ended `Unreachable` at the walk's end without laying,
+    though the same staging lays correctly on a flat map in `sim_core` (evidence §5.2). Neither the cause nor a
+    picture is settled; the WIP child is kept in scratch for the next round, not committed.

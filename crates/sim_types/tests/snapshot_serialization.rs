@@ -124,6 +124,7 @@ fn test_render_snapshot_full_serialization() {
                 controlled: i == 1,
             },
             construction_hp_ratio: None,
+            raises_itself: false,
             barrier_ratio: if i == 5 { 0.4 } else { 0.0 },
             housed: false,
             mode_zone: None,
@@ -164,6 +165,7 @@ fn test_render_snapshot_full_serialization() {
         stance: StanceView::default(),
         status: StatusFlags::default(),
         construction_hp_ratio: None,
+        raises_itself: false,
         barrier_ratio: 0.0,
         housed: false,
         mode_zone: None,
@@ -202,6 +204,7 @@ fn test_render_snapshot_full_serialization() {
         stance: StanceView::default(),
         status: StatusFlags::default(),
         construction_hp_ratio: None,
+        raises_itself: false,
         barrier_ratio: 0.0,
         housed: false,
         mode_zone: None,
@@ -488,6 +491,7 @@ fn attack_swing_round_trips_and_the_float_progress_lane_is_gone() {
         stance: StanceView::default(),
         status: StatusFlags::default(),
         construction_hp_ratio: None,
+        raises_itself: false,
         barrier_ratio: 0.0,
         housed: false,
         mode_zone: None,
@@ -537,6 +541,7 @@ fn plain_bubble() -> BubbleRenderInstance {
         stance: StanceView::default(),
         status: StatusFlags::default(),
         construction_hp_ratio: None,
+        raises_itself: false,
         barrier_ratio: 0.0,
         housed: false,
         mode_zone: None,
@@ -555,12 +560,14 @@ fn a_bubble_written_before_the_effect_fields_still_reads() {
             "",
         )
         .replace(",barrier_ratio:0.0", "")
-        .replace(",construction_hp_ratio:None", "");
+        .replace(",construction_hp_ratio:None", "")
+        .replace(",raises_itself:false", "");
     assert!(
         !old.contains("stance")
             && !old.contains("status")
             && !old.contains("barrier_ratio")
-            && !old.contains("construction_hp_ratio"),
+            && !old.contains("construction_hp_ratio")
+            && !old.contains("raises_itself"),
         "every new field was removed from {old}"
     );
     for (flag, concealment) in [("false", Concealment::None), ("true", Concealment::Cloaked)] {

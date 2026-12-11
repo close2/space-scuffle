@@ -137,6 +137,15 @@ pub struct ConsumedBuilder {
 }
 
 impl Construction {
+    /// Whether this foundation advances by itself, with no builder ([`Raising::Itself`]): a
+    /// Probe's warp-in, a Drone's morph or a structure an ability lays. Presentation reads it
+    /// (plan `2026-12-10-faction-construction` D-11): `Construct` on such a foundation is
+    /// refused, so the client never offers it.
+    #[must_use]
+    pub fn raises_itself(&self) -> bool {
+        self.raising == Raising::Itself
+    }
+
     /// Whether a builder advanced this foundation on `latest_tick`, the world's latest simulated
     /// tick (`SimWorld::current_tick` between steps): someone is working at it now, rather than
     /// it standing paused. Presentation reads it to choose a right click's order on one's own

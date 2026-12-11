@@ -12,7 +12,8 @@
 //! P-8, P-9's consumed half), with the supply ledger checked on every tick (P-12) and the same
 //! checksums under movement-order rotations 0, 1 and 7 (P-16), and shields rise with
 //! construction from a tenth, keep the damage taken and regenerate only after completion (P-11,
-//! B-350).
+//! B-350). The snapshot publishes the builder inside a foundation as housed and says which
+//! foundations raise themselves (D-11).
 //!
 //! # Invariants
 //! Setup may place entities and set a bank directly. The behaviour under test is reached only
@@ -1300,5 +1301,67 @@ fn a_foundation_without_shields_gains_none() -> TestResult {
     assert_eq!(world.entities[&depot].hp, max_hp / SimScalar::from_i32(10));
     idle(&mut world, 30);
     assert_eq!(world.entities[&depot].shields, SimScalar::ZERO);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Presentation (plan `2026-12-10-faction-construction` WP5, D-11).
+// ---------------------------------------------------------------------------------------------
+
+/// The render record of `id` on one idle tick's snapshot, or `None` when it is not published.
+fn bubble_of(world: &mut SimWorld, id: EntityId) -> Option<sim_types::BubbleRenderInstance> {
+    let tick = world.current_tick;
+    world
+        .step(&TickBundle {
+            tick: Tick(tick),
+            commands: Vec::new(),
+            state_checksum: None,
+        })
+        .bubbles
+        .into_iter()
+        .find(|bubble| bubble.entity_id == id)
+}
+
+/// D-11: a consumed builder inside its foundation is published `housed`, so no client draws,
+/// picks or selects it, and the foundation says it raises itself. Once a cancel returns the
+/// builder, it is published as any unit again. The control: a released builder's foundation
+/// raises itself too and the free builder is not housed, and a foundation its builders raise
+/// does not.
+#[test]
+fn the_snapshot_publishes_who_raises_a_foundation_and_hides_the_builder_inside() -> TestResult {
+    let mut cw = creep_world(0)?;
+    let drone = cw.drones[0];
+    let (pool, _, _) = lay_pool(&mut cw)?;
+    let inside = bubble_of(&mut cw.world, drone).ok_or("the hidden builder is published")?;
+    assert!(inside.housed, "hidden inside its foundation");
+    let foundation = bubble_of(&mut cw.world, pool).ok_or("the foundation")?;
+    assert!(foundation.raises_itself && !foundation.housed);
+    let free = bubble_of(&mut cw.world, cw.drones[1]).ok_or("the other worker")?;
+    assert!(!free.housed && !free.raises_itself, "the control");
+    cancel_halfway(&mut cw, pool)?;
+    let back = bubble_of(&mut cw.world, drone).ok_or("the returned builder")?;
+    assert!(!back.housed, "returned by the cancel");
+
+    let (mut world, rows, [probe, _]) = faction_world(PeonRule::Released)?;
+    command(&mut world, vec![probe], build(rows.provider, 24, 12), false);
+    let pylon = until_laid(&mut world, rows.provider, 1)?;
+    assert!(
+        bubble_of(&mut world, pylon)
+            .ok_or("the warp-in")?
+            .raises_itself
+    );
+    assert!(!bubble_of(&mut world, probe).ok_or("the probe")?.housed);
+    let hall = *foundations(&world, rows.hall).first().ok_or("the hall")?;
+    let finished = bubble_of(&mut world, hall).ok_or("the hall's record")?;
+    assert!(!finished.raises_itself, "a completed structure");
+
+    let (mut world, rows, [scv, _]) = faction_world(PeonRule::Maintained)?;
+    command(&mut world, vec![scv], build(rows.provider, 24, 12), false);
+    let depot = until_laid(&mut world, rows.provider, 1)?;
+    assert!(
+        !bubble_of(&mut world, depot)
+            .ok_or("the depot")?
+            .raises_itself
+    );
     Ok(())
 }

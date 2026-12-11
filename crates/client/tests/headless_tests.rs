@@ -152,6 +152,7 @@ fn sample_instance() -> BubbleRenderInstance {
         stance: sim_types::StanceView::default(),
         status: sim_types::StatusFlags::default(),
         construction_hp_ratio: None,
+        raises_itself: false,
         barrier_ratio: 0.0,
         housed: false,
         mode_zone: None,
@@ -183,6 +184,7 @@ fn a_foundation_packs_damage_not_build_progress() -> Result<(), Box<dyn std::err
         build_or_queue_progress: Some(0.1),
         hp_ratio: 0.19,
         construction_hp_ratio: Some(1.0),
+        raises_itself: false,
         ..instance.clone()
     };
     let style = definition.palette.resolve(instance.owner)?;
@@ -194,6 +196,7 @@ fn a_foundation_packs_damage_not_build_progress() -> Result<(), Box<dyn std::err
     );
     let hurt = BubbleRenderInstance {
         construction_hp_ratio: Some(0.25),
+        raises_itself: false,
         ..foundation
     };
     let packed = BubbleUniformGpu::from_instance(&hurt, style, lanes);

@@ -4,7 +4,9 @@
 //! Writes the world's visible state into a [`RenderSnapshot`]: player status, resource nodes,
 //! one bubble per entity not carried in a transport (a gatherer inside a structure is published
 //! with `housed` set, so its client keeps one render entity through every gas trip; plan
-//! `2026-11-24-hidden-harvesters` D-9), the catalog statuses each such bubble
+//! `2026-11-24-hidden-harvesters` D-9; so is a builder hidden inside the foundation it became,
+//! plan `2026-12-10-faction-construction` D-11, and a foundation says whether it raises
+//! itself), the catalog statuses each such bubble
 //! bears, the entities damaged on the tick (`struck`, including those reaped on it), the effect
 //! engine's areas, links and spell missiles, and the tick's visual events,
 //! including a `SpellImpact` per spell missile that landed during the tick. A bubble's attack
@@ -32,6 +34,7 @@ use super::presentation::{self, SnapshotPose};
 use super::AIR_UNIT_ALTITUDE;
 use crate::catalog::UnitArchetype;
 use crate::entity::{Entity, WeaponPhase, OVERCLOCK_BUFF_ID};
+use crate::production::construction::Construction;
 use crate::SimWorld;
 use sim_map::SimMap;
 use sim_types::{
@@ -577,6 +580,10 @@ fn bubble_instance(
         attack_swing,
         hp_ratio: published_share(fraction(entity.hp, entity.max_hp)),
         construction_hp_ratio: construction_hp_ratio(entity),
+        raises_itself: entity
+            .construction
+            .as_ref()
+            .is_some_and(Construction::raises_itself),
         shield_ratio: published_share(fraction(entity.shields, arch.max_shields)),
         shield_hit_flash: shield_flash,
         hull_hit_angle_rad: entity.last_hit_angle.to_radians_f32(),
@@ -588,7 +595,7 @@ fn bubble_instance(
         status: presentation::status(entity, barrier_hit),
         barrier_ratio: presentation::barrier_ratio(entity, arch),
         speed_boosted,
-        housed: entity.is_housed(),
+        housed: entity.is_housed() || entity.is_inside_foundation(),
         mode_zone: entity.mode_zone.map(SimVec2::to_f32_array),
     }
 }
@@ -663,6 +670,7 @@ pub(crate) fn snapshot_bubble(
         },
         status: StatusFlags::default(),
         construction_hp_ratio: construction.map(|(_, share)| published_share(share)),
+        raises_itself: false,
         barrier_ratio: 0.0,
         speed_boosted: false,
         housed: false,

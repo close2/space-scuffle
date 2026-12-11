@@ -1737,8 +1737,8 @@ mod tests {
     use sim_core::entity::Cargo;
     use sim_core::{SimWorld, UnitArchetype};
     use sim_map::{CliffLevel, GameMap, MapCell, ResourceKind};
-    use sim_types::PlayerSlot;
     use sim_types::{MatchResult, PlayerId, ShapeKind, SimScalar, SimVec2, Tick};
+    use sim_types::{PeonRule, PlayerSlot};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
     type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
@@ -1931,6 +1931,74 @@ mod tests {
             card.slots[0].as_ref().ok_or("slot")?.action,
             CardAction::Order(UnitOrder::CancelConstruction)
         );
+        Ok(())
+    }
+
+    /// Plan `2026-12-10-faction-construction` P-17 (D-11): the card of a foundation that raises
+    /// itself, laid through the simulation by a released builder (the Probe analogue), lists
+    /// Cancel and no `Construct`, alone and beside its builder.
+    #[test]
+    fn a_self_raising_foundation_offers_cancel_and_no_construct() -> TestResult {
+        let mut world = flat_world()?;
+        let probe = unit_where(&mut world, |a| {
+            a.capabilities.harvester.is_some()
+                && a.capabilities
+                    .builder
+                    .is_some_and(|spec| spec.peon == PeonRule::Released)
+        })?;
+        let faction = world
+            .catalog
+            .get(world.entities[&probe].unit_type_id)?
+            .faction;
+        let provider = type_where(&world, |a| {
+            is_dome(a)
+                && a.faction == faction
+                && a.requires_structures.is_empty()
+                && !a.supply_provided.is_zero()
+                && !a.capabilities.is_resource_dropoff
+                && a.placement_requires.is_empty()
+        })?;
+        world.player_resources[PlayerSlot::ALL[0]].minerals = 1000;
+        let mut commands = vec![sim_types::PlayerCommand {
+            player_id: ME,
+            entities: vec![probe],
+            order: UnitOrder::Build {
+                structure_type: provider,
+                cell_x: 30,
+                cell_y: 30,
+            },
+            queue: false,
+        }];
+        let foundation = (0..800)
+            .find_map(|_| {
+                let tick = world.current_tick;
+                world.step(&sim_types::TickBundle {
+                    tick: Tick(tick),
+                    commands: std::mem::take(&mut commands),
+                    state_checksum: None,
+                });
+                world
+                    .entities
+                    .values()
+                    .find(|e| e.unit_type_id == provider)
+                    .map(|e| e.id)
+            })
+            .ok_or("the foundation was never laid")?;
+        assert!(world.entities[&foundation]
+            .construction
+            .is_some_and(|record| record.raises_itself()));
+        let construct = |card: &CommandCard| {
+            card.slots
+                .iter()
+                .flatten()
+                .any(|slot| matches!(slot.action, CardAction::Order(UnitOrder::Construct { .. })))
+        };
+        let card = card_for(&world, &[foundation]);
+        assert_eq!(labels(&card), [CardLabel::CancelBuild]);
+        assert!(!construct(&card));
+        let both = card_for(&world, &[probe, foundation]);
+        assert!(labels(&both).contains(&CardLabel::CancelBuild));
+        assert!(!construct(&both));
         Ok(())
     }
 
