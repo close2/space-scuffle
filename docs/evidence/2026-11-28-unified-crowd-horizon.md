@@ -3700,3 +3700,50 @@ replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016). XD
 **Decision.** No successor rule is trialled (plan §44.4). B-318 is deferred behind B-359 (§44.5), D-S's limitation is
 recorded (§44.6), and `D-H19`, `WP92` and S-H122 stay next free. No `RUN.sh` was written because nothing is to be
 measured.
+
+### 10.58 Amendment 41 (planning: B-359 traced on `horizon_step` dumps; rule `D-H19`, trial Z; plan §45)
+
+Planning agent, 2026-12-11, branch `hz-plan41` from `hz-plan40` `6b0fb6cc`. The code is identical to `main`
+`f7b38c25` (`WP88`'s HB). **No rule arm was built or run, and no held-out set was played, traced, replayed or read**
+(HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016). XD was not played, and no family row or matrix was run.
+Nothing was tuned: §45.5 was written from the traces and the fit, and it contains no constant read from them.
+
+- **Print arms** (release, `CARGO_INCREMENTAL=0`, target `cargo-target/hz-plan41`, removed at hand-back), each a
+  `git archive` of `6b0fb6cc`:
+  - **HBYh** = `mkruleY.py` (`20ea47ef…`, unchanged) + `mkdbg88.py` + `mkdbg41.py`, binary sha256
+    `8d7de3cfaa2e354d…`;
+  - **HBh** = `mkdbg88.py` + `mkdbg41.py`, binary `e727adb9a967939c…`.
+
+  `mkdbg41.py` (`5fa0023c1ef5341a…`) is print-only. Under env `H41=<ids>` it prints, for each `horizon_step` of the
+  ids: the neighbours within 3, each shadow interval (B or W), each free arc, the search's choice and the returned
+  step. `py/h41sum.py` (`69452fba586e3114…`) classifies the steps.
+- **Runs.** One single-scene run each, one thread, at `nice`, of 1–2 s:
+  - HBYh on `deep-queue` 601;
+  - HBh on `corridor` 788 and 314 and `deep-queue` 601.
+
+  The gate lock was held throughout by two package gates and `nydus-wp2`'s `RUN.sh` (3–5 h old at the time), as in
+  §10.57. These single-thread probes, and the two builds (`-j 4`, `nice 15`), therefore ran without it, with the
+  slice's `anon` at 13.7–15.5 GiB.
+- **Instrument.** Each replayed row equals `WP88`'s batch row of its arm (`~/scratch/hz-wp88/o/<arm>/harness/`): 4 of
+  4 identical.
+- **`deep-queue` 601, HBYh, #8, ticks 30–262:** 233 steps, of which 166 boxed, 56 back edges, 9 zero and 2 forward.
+  At tick 100 the walker is at (47.348, 10.305):
+  - #5's shadow is 55,175 ± 15,110 (at 1.013, cast at 1.005);
+  - the wall's union is 2,328–30,440;
+  - `desired` is 2,649; there is no free arc, and the step is (0.0272, 0.0071), the boxed push.
+
+  At tick 102 the free arc 29,630–38,233 gives a back edge (−0.1056, 0.0271), and at tick 103 the continuity stop
+  gives zero.
+- **`corridor` 788, HBh, #2, ticks 300–1,000:** 701 steps, of which 370 forward, 243 back edges and 88 zero. At tick
+  400 the walker is at (49.674, 7.211):
+  - `desired` is 62,035;
+  - #3's interval (1,882 ± 5,965) and the wall's lowest edge (61,933) leave no forward arc;
+  - the free arcs are 9,180–12,278 and 20,491–36,371.
+- **`corridor` 314 and `deep-queue` 601, HBh:** recorded for B-318's premise.
+  - 314's #3: 43 free, 99 inset, 134 back edges and 25 zero steps (ticks 300–600).
+  - 601's #8: 18 horizon steps in ticks 30–600. It stands parked otherwise.
+- **Scratch** `~/scratch/hz-plan41/` (never committed):
+  - `scripts/mkdbg41.py`, `py/h41sum.py`, `bin/`, `tr/` (CSVs and dumps), `logs/` (`hashes.txt`, the cargo logs);
+  - `run/RUN.sh` (`WP92`'s registered run phase, §45.14).
+- **Not run:** any family row, the matrix, `--permute`, C-0, the bench, XD and the goldens (`WP92`, `WP93`).
+- **`WP92`'s probe block** will be §10.59.
