@@ -1283,8 +1283,14 @@ T-P9's committed hash is of a `scale_lock: false` bake and stays. If the fixture
   a steady zoom by 9.46 % and 11.30 % (limit 0.5 %). Their motion (wings, hover) is not a camera zoom, like the opaque
   `repair_shuttle`'s hover bob. The refusal fails the whole gargoyle atlas, so the gargoyle's and the damaged
   gargoyle's WP-Q atlases (no lock) stay in the scratch bundles. The gargoyle's walk, baked alone, measures 0 per mille.
-- **Open for the owner:** whether those two states get a `scale_lock: false` override, as the opaque hovering units
-  have. WP-L does not add one.
+- **Decision (orchestrator, 2026-12-11, scoping).** The two gargoyle idles get a `scale_lock: false` seam override in
+  the scratch bundles, as the opaque hovering units have: a hover or a wing beat is not a camera zoom. With it, all 12
+  v4 states bake (evidence §8).
+
+**Decision: plated hovering states.** Plated clips of hovering or flying states whose bob reads as an uneven zoom get
+`scale_lock: false` per state, in `loops.overrides`, as opaque hovering units do. WP-H's production hand-in sets it
+from the lock's refusal: the refusal names the state, and the override is added to the data. A refusal is never
+silently skipped (§A3.9, WP-H).
 
 ### A3.6 WP-Q: P-5 and P-6 refuse only residue and junk far from the subject
 
@@ -1522,6 +1528,10 @@ the notebook the owner installs it (O-15). This package does not install it and 
 - **Replacing a plate set.** A re-matte replaces it in the same commit as its re-bake, and history keeps the old
   one.
 - **The scratch store** `~/scratch/media-plates/` stays the working area of scratch bakes only.
+- **Hovering states and the scale lock (§A3.5, as built).** A plated state whose bake the scale lock refuses
+  (`SeamRepairRefused`, which names the state) because its hover or wing beat reads as an uneven zoom gets
+  `scale_lock: false` in `loops.overrides` for that state, as opaque hovering units do. The override is added to the
+  data with the hand-in; a refusal is never silently skipped.
 
 **WP-R1 additions.**
 - **The landing plan's Amendment 8** also records:
