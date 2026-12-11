@@ -86,7 +86,7 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog.rs",
-        count: 119,
+        count: 120,
         reason: "authoring: catalog RON fields are decimal and converted to fixed-point at load \
                  (a mode's regeneration: plan `2026-12-08-zerg-burrow` D-3; a mode's detection \
                  radius: plan `2026-12-09-permanent-cloak-and-thor-modes` D-6; \
