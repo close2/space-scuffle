@@ -7,9 +7,10 @@ Responsibility
 
 How it fits
     The tool mattes exactly the pixels the baker will unmix, so P-2 can compare the record's
-    ``decoded_sha256`` with the bake's own decode. ``pipeline`` calls this first. The pilot's
-    FFmpeg spline decode to rgb48 is not ported: a second decoder is what D-3 removes (S-P3 judges
-    whether the 8-bit input changes edges, in WP-T2).
+    ``decoded_sha256`` with the bake's own decode. ``pipeline`` calls this first. The backdrop, the
+    haze, the colour and every check use these frames; only the alpha source's models read the
+    pilot's FFmpeg spline decode to rgb48, on the same grid (``model_input``, Amendment 5: S-P3
+    showed the canonical 8-bit conversion opening a hole in a wall behind smoke).
 
 Invariants
     - The frame PNGs live in a temporary directory under the work directory and are removed once

@@ -4,13 +4,15 @@ Responsibility
     ``matte_clip`` runs the steps in order and owns their hand-offs:
 
     1. ``decode.decode_clip``: the canonical frames through ``asset_baker decode-frames``;
-    2. ``backdrop.fit_backdrop``: the backdrop and noise floor;
-    3. the alpha source (``sources``): the subject alpha, checked by ``sources.check_output``;
-    4. ``haze.compose_alpha``: haze, connectivity, combination and choke, to 8-bit plates;
-    5. ``plates.write_plate_set``: the plate set and its record, into a staging directory;
-    6. ``preview.write_preview_sheet``: the review sheet, beside the staging directory;
-    7. ``verify_plate_set``: ``asset_baker plates verify`` judges the staged set (P-1 to P-7);
-    8. ``plates.install_plate_set``: only a set the baker accepted is copied into the plates root.
+    2. ``model_input.decode_model_input``: the frames the source's models read, FFmpeg's spline
+       decode to rgb48 on the canonical grid, checked by ``model_input.check_grid`` (Amendment 5);
+    3. ``backdrop.fit_backdrop``: the backdrop and noise floor, on the canonical frames;
+    4. the alpha source (``sources``): the subject alpha, checked by ``sources.check_output``;
+    5. ``haze.compose_alpha``: haze, connectivity, combination and choke, to 8-bit plates;
+    6. ``plates.write_plate_set``: the plate set and its record, into a staging directory;
+    7. ``preview.write_preview_sheet``: the review sheet, beside the staging directory;
+    8. ``verify_plate_set``: ``asset_baker plates verify`` judges the staged set (P-1 to P-7, P-9);
+    9. ``plates.install_plate_set``: only a set the baker accepted is copied into the plates root.
 
 How it fits
     ``cli`` builds a ``MatteRequest`` from the command line and calls ``matte_clip``; tests call it
@@ -41,6 +43,7 @@ from matting.baker import run_baker
 from matting.decode import DecodedClip, decode_clip, file_sha256
 from matting.errors import BakerError, ParameterError, VerifyError
 from matting.haze import AlphaParams, compose_alpha
+from matting.model_input import DEFAULT_FFMPEG, ModelInput, check_grid, decode_model_input
 from matting.plates import (
     AlphaSourceRecord,
     HostRecord,
@@ -79,6 +82,7 @@ class MatteRequest:
         seed_mask: a first-frame mask, if the hand-in has one: a grey PNG of the clip's size, or a
             keyframe RGBA PNG whose alpha is resized to it (``load_seed_mask``).
         threads: CPU threads for the source and OpenCV.
+        ffmpeg: the FFmpeg executable of the model-input decode.
     """
 
     clip: Path
@@ -93,6 +97,7 @@ class MatteRequest:
     alpha: AlphaParams = AlphaParams()
     seed_mask: Path | None = None
     threads: int = 1
+    ffmpeg: Path = DEFAULT_FFMPEG
 
 
 @dataclass(frozen=True)
@@ -180,6 +185,7 @@ def library_versions(extra: Mapping[str, str]) -> dict[str, str]:
 def _record_parts(
     request: MatteRequest,
     decoded: DecodedClip,
+    model_input: ModelInput,
     params: dict[str, str],
     output: SourceOutput,
     backdrop_record: ToolBackdrop,
@@ -195,6 +201,8 @@ def _record_parts(
             frames=report.frames,
             width=report.width,
             height=report.height,
+            model_input_sha256=model_input.sha256,
+            model_input_decoder=model_input.decoder,
         ),
         tool=PlateTool(
             id=TOOL_ID,
@@ -235,17 +243,21 @@ def matte_clip(request: MatteRequest, sources: Mapping[str, SourceFactory] | Non
     decoded = decode_clip(request.clip, request.work_dir / stem, request.baker)
     frames = decoded.frames
     count, height, width, _ = frames.shape
+    model_input = decode_model_input(request.clip, request.ffmpeg, count, width, height)
+    check_grid(model_input.frames, frames)
     backdrop = fit_backdrop(frames, request.backdrop)
     seed = load_seed_mask(request.seed_mask, width, height) if request.seed_mask else None
     output = source.run(
-        SourceInput(frames, backdrop, dict(request.source_params), seed, request.threads)
+        SourceInput(
+            frames, model_input.frames, backdrop, dict(request.source_params), seed, request.threads
+        )
     )
     subject = check_output(output, count, height, width)
     resolved = request.alpha.resolve(backdrop)
     alpha = compose_alpha(frames, backdrop, subject, resolved)
-    params = {**request.backdrop.as_params(), **resolved.as_params()}
+    params = {**request.backdrop.as_params(), **resolved.as_params(), **model_input.params()}
     params.update({f"source.{name}": value for name, value in output.params.items()})
-    parts = _record_parts(request, decoded, params, output, backdrop.record())
+    parts = _record_parts(request, decoded, model_input, params, output, backdrop.record())
     staging = request.work_dir / stem / "staging"
     if staging.exists():
         shutil.rmtree(staging)

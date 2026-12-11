@@ -61,6 +61,15 @@ pub struct PlateSource {
     pub width: u32,
     /// Frame height, in pixels.
     pub height: u32,
+    /// SHA-256 of the raw stream of the decode the alpha source's models read, when it is not
+    /// the canonical one (plan Amendment 5: FFmpeg's spline scaler to rgb48 on the canonical
+    /// decode's grid); `None` when the models read the decode above. Provenance only: the
+    /// colour and every check use the canonical decode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_input_sha256: Option<String>,
+    /// That decode, as text; `None` with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_input_decoder: Option<String>,
 }
 
 /// The matting tool that wrote a plate set.
@@ -192,6 +201,10 @@ impl PlateRecord {
             (
                 "source.decoded_sha256",
                 record.source.decoded_sha256.as_ref(),
+            ),
+            (
+                "source.model_input_sha256",
+                record.source.model_input_sha256.as_ref(),
             ),
             ("tool.tree_sha256", Some(&record.tool.tree_sha256)),
             ("tool.lock_sha256", record.tool.lock_sha256.as_ref()),
@@ -395,6 +408,23 @@ mod tests {
     }
 
     #[test]
+    fn the_model_input_decode_is_optional_and_parsed_when_present() {
+        let without = PlateRecord::parse(&record_text(2, "tool"), Path::new("p")).unwrap();
+        assert_eq!(without.source.model_input_sha256, None);
+        let text = record_text(2, "tool").replacen(
+            "height: 2)",
+            &format!(
+                "height: 2, model_input_sha256: Some(\"{}\"), model_input_decoder: Some(\"ffmpeg\"))",
+                hash('c')
+            ),
+            1,
+        );
+        let with = PlateRecord::parse(&text, Path::new("p")).unwrap();
+        assert_eq!(with.source.model_input_sha256, Some(hash('c')));
+        assert_eq!(with.source.model_input_decoder.as_deref(), Some("ffmpeg"));
+    }
+
+    #[test]
     fn unknown_fields_bad_ids_bad_hashes_and_missing_frames_are_refused() {
         let good = record_text(2, "tool");
         let cases = [
@@ -413,6 +443,11 @@ mod tests {
                 1,
             ),
             good.replacen("frames: 2", "frames: 3", 1),
+            good.replacen(
+                "height: 2)",
+                "height: 2, model_input_sha256: Some(\"ABC\"))",
+                1,
+            ),
         ];
         for (index, text) in cases.iter().enumerate() {
             let result = PlateRecord::parse(text, Path::new("p"));

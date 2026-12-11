@@ -66,6 +66,9 @@ class PlateSource:
         frames: number of source frames.
         width: frame width in pixels.
         height: frame height in pixels.
+        model_input_sha256: SHA-256 of the raw stream of the decode the alpha source's models
+            read (``model_input``), when it is not the canonical one; ``None`` otherwise.
+        model_input_decoder: that decode, as text; ``None`` with it.
     """
 
     clip_file: str
@@ -75,6 +78,8 @@ class PlateSource:
     frames: int
     width: int
     height: int
+    model_input_sha256: str | None = None
+    model_input_decoder: str | None = None
 
 
 @dataclass(frozen=True)
@@ -220,6 +225,7 @@ def check_parts(parts: RecordParts) -> None:
     for name, value in (
         ("source.clip_sha256", parts.source.clip_sha256),
         ("source.decoded_sha256", parts.source.decoded_sha256),
+        ("source.model_input_sha256", parts.source.model_input_sha256),
         ("tool.tree_sha256", parts.tool.tree_sha256),
         ("tool.lock_sha256", parts.tool.lock_sha256),
         ("alpha_source.seed_mask_sha256", parts.alpha_source.seed_mask_sha256),
@@ -255,6 +261,8 @@ def record_text(parts: RecordParts, planes_hash: str, files: Mapping[str, str]) 
         frames: {source.frames},
         width: {source.width},
         height: {source.height},
+        model_input_sha256: {_option(source.model_input_sha256)},
+        model_input_decoder: {_option(source.model_input_decoder)},
     ),
     tool: (
         id: {ron_string(tool.id)},

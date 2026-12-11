@@ -46,7 +46,9 @@ from matting.sources.matanyone2_haze import MatAnyone2Haze, MatAnyone2Params, cl
 
 def plain_input(seed: np.ndarray | None, params: dict[str, str] | None = None) -> SourceInput:
     frames = np.full((3, 72, 128, 3), 130, np.uint8)
-    return SourceInput(frames, fit_backdrop(frames, BackdropParams(border_px=8)), params or {}, seed, 1)
+    model_frames = frames.astype(np.uint16) * 257
+    backdrop = fit_backdrop(frames, BackdropParams(border_px=8))
+    return SourceInput(frames, model_frames, backdrop, params or {}, seed, 1)
 
 
 def test_the_registry_builds_both_sources_without_torch() -> None:
