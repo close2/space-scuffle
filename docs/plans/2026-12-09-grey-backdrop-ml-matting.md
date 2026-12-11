@@ -1246,6 +1246,46 @@ T-P9's committed hash is of a `scale_lock: false` bake and stays. If the fixture
   - `crates/asset_baker/src/{plates.rs, loop_metrics.rs, error.rs}`;
   - `tests/plates_tests.rs` and the rebake tests.
 
+**As built (WP-L, 2026-12-11, implementation agent).** WP-L is built on `t3/grey-backdrop-matting-plan` in
+`089b3a3d`, on top of WP-Q. The scratch figures are in the evidence file, §8.
+
+**What was built, as specified.**
+- `bake_plated_clip` runs the P-checks on the unmoved frames, unmixes the kept frames (P-4), and then, when the seam
+  asks for `scale_lock`, plans the lock on the decoded kept frames at 1280×720 and applies it to the unmixed ones.
+  Scaling, padding and the cross-fade follow as before.
+- `apply_scale_lock_premultiplied` sits beside `apply_scale_lock` in `loop_metrics.rs`. Both build each frame's map
+  through one `BilinearMap` (the per-frame column table and the row map, with the same expressions as before, so opaque
+  bakes keep their bytes). It converts each source pixel once to premultiplied linear `f32` and returns straight sRGB
+  bytes. Its `// PERFORMANCE RATIONALE:` block is the extended one of `resample`.
+- `PlatesError::ScaleLock` is removed. `SeamRecord.scale_permille` records the enlargement.
+- Tests: U-L1 to U-L3 in `loop_metrics.rs`, T-L1 to T-L3 in `plates_tests.rs` (T-L3 sits beside T-P8, the plated
+  rebake test). T-P9's committed hash is unchanged.
+
+**Deviations.**
+- **`SeamRecord.scale_lock` (new, optional).** T-L3 asks `rebake --changed-only` to re-bake a plated state whose seam
+  changes from `scale_lock: false` to `true`. `seam_matches` cannot see that from `scale_permille`: a lock that measures
+  no zoom records 0, as no lock does, and the fixture's lock measures 0. So `SeamRecord` gains
+  `scale_lock: Option<bool>` (serde default, skipped when absent). Plated bakes write it; opaque and keyed bakes do not,
+  so their records keep their bytes. `seam_matches` compares it when present and keeps the old rule otherwise. The old
+  rule's blind spot for opaque states (false to true with a real zoom is not re-baked) is unchanged and out of scope.
+- **T-L2's zoom.** The plan proposed an ffmpeg `zoompan` push-in with the plates warped "by the same map". The test
+  instead pushes in each decoded frame and its plate with one bilinear map in Rust (6 % over the 96 frames), then
+  encodes the clip with lossless x264, as T-Q2 does. `zoompan`'s own filter cannot be matched exactly on the plates. The
+  lock records 61 per mille, and the wrap passes.
+- **Determinism.** A state whose lock applies adds `loop_metrics`' zoom fit and `ln`/`exp`, so its bytes are the same
+  on one platform, as for opaque states. `plates.rs`'s invariant says so. A lock that applies nothing changes no byte
+  (T-L1).
+
+**The 12 v4 states with the default seam (evidence §8).**
+- Every accepted looping state measures **0 per mille**: the aether automaton's idle and walk, its damaged idle, and the
+  four structure idles. The attacks have no seam.
+- **The gargoyle's idle and its damaged idle are refused by the lock** (`SeamRepairRefused`): their scale departs from
+  a steady zoom by 9.46 % and 11.30 % (limit 0.5 %). Their motion (wings, hover) is not a camera zoom, like the opaque
+  `repair_shuttle`'s hover bob. The refusal fails the whole gargoyle atlas, so the gargoyle's and the damaged
+  gargoyle's WP-Q atlases (no lock) stay in the scratch bundles. The gargoyle's walk, baked alone, measures 0 per mille.
+- **Open for the owner:** whether those two states get a `scale_lock: false` override, as the opaque hovering units
+  have. WP-L does not add one.
+
 ### A3.6 WP-Q: P-5 and P-6 refuse only residue and junk far from the subject
 
 **What each check is for.**
