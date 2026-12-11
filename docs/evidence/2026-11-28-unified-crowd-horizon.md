@@ -3645,3 +3645,58 @@ moved battle, so `o/attr-matrix.txt` is empty.
 **Verdict.** Trial Y stops: S-H111 on Y1 (`corridor`'s sum, test 5), Y2 (three new windows of 100 ticks or more) and
 Y3 (`corridor` `fo_move_max`); S-H113 on Y4 (`enemy-press` `shove_e`); S-H89 on `enemy-press` (predicted
 byte-identical, moved). `D-H17` is not built, `WP89` does not run, and B-318 stays open (plan §43).
+
+### 10.57 Amendment 40 (planning: trial Y's two failures traced; B-318 deferred behind B-357; plan §44)
+
+Planning agent, 2026-12-11, branch `hz-plan40` from `hz-wp88` `de39b0b1` (`main` `f7b38c25`, schema 85). **No arm was
+built, no patch was written, no cargo command was run for a measurement, and no held-out set was played, traced,
+replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016). XD was not played. Nothing was tuned.
+
+- **Probes.** These were single-scene replays of `WP88`'s print arms, `~/scratch/hz-wp88/bin/movement_harness-HBd`
+  (sha256 `8f399a56bf793089…`) and `-HBYd` (`9b6ad547c3b245bf…`), both of which play as their arms (§10.56):
+  `A33F=1 Y88P=all movement_harness-<arm>d --family <f> --from <seed> --count 1 --jobs 1 --pipeline horizon`.
+  - They ran on development seeds `deep-queue` 368 and 601 and `corridor` 132, 150, 314, 624 and 788, on HB and HBY:
+    14 runs of 1–2 s each on one thread.
+  - The gate lock was held throughout by package gates of other branches that had been running for hours. These
+    single-thread probes were therefore run without it, at `nice`, with the slice's `anon` at 10.8 GiB.
+  - **Instrument:** every traced row equals `WP88`'s batch row of its arm (`o/<arm>/harness/<family>.csv`): 0 of 14
+    differ (`~/scratch/hz-plan40/instr.txt`).
+- **Scratch** `~/scratch/hz-plan40/` (never committed):
+  - `tr/<family>-<seed>.<arm>.{csv,err.gz}` (P lines of every entity each tick, `A33Y` firings);
+  - `py/walk.py` (sha256 `2ad66175350dd0b0…`: a walker's positions, chosen others, its `A33Y` aims);
+  - `py/snap.py` (`a59f838ab6b2659c…`: every entity at chosen ticks);
+  - `py.sha256` and `instr.txt`.
+- **`deep-queue` 601, HBY** (§44.1):
+  - #5 at (47.901, 9.456) from tick 80 to tick 252; north wall y = 11; 223 `A33Y` firings of #8, all with B = #5.
+  - Ticks 30–250: #8's minimum distance to #5 is 0.9906 and its centre's minimum distance to the wall is 0.5771.
+  - Steps of 0.028, 0.108 or 0; aims alternating near (47.66, 10.386) and (47.78, 10.409).
+  - #5 is nudged to (47.893, 9.435) by tick 261; #8 passes at ticks 262–265 to (48.231, 10.422).
+  - Done: HB 4, HBY 5. Stuck with room: 0 on both.
+- **`deep-queue` 368, HBY:** #8 against #5 at 0.980 (tick 30), 0.991 (60), 0.993 (100) and 1.084 (144). The passage
+  between #5 and the wall is 1.506, 1.527, 1.561 and 1.428 at those ticks; it falls 1.504 (tick 129) → 1.466 (132) →
+  1.428 (135). #8 fires 117 times, B = #5, in ticks 17–133 (104 inside the rocking window 30–144), and not after the
+  passage falls below 1.46. Done 4 on both arms.
+- **`corridor` 150** (and 132, 624: the same scene translated, final positions equal to 0.001 relative to the pillar):
+  - HB's and HBY's final ring members are as in §44.2's table.
+  - HBY firings: ticks 316–324, walkers #4, #5, #6, #8 and #9 with B = #10; ticks 346–348, walkers #2, #3, #4, #5, #6
+    and #8 with B = #7.
+  - #7 settles at (46.303, 7.080) at tick 350.
+  - D-S room point: (46.628, 6.375), at 0.776 from #7.
+  - Stuck with room on HBY: 746, 786 (132) and 736 (624); 0 on HB.
+  - Done: HB 5, 5, 5; HBY 4, 4, 4; expected 4 in all three.
+- **`corridor` 788:**
+  - HB: #2 between (49.67, 7.21) and (50.01, 7.77) at ticks 300–1,001; stuck with room 513; done 3 of 4.
+  - HBY: #3 is aimed round #4 at ticks 229–235 (21 firings), while #4 moves (51.520, 8.797) → (51.510, 8.764). #3
+    stands at (51.867, 9.495) from tick 240. Done 4 of 4, stuck with room 0.
+- **`corridor` 314:**
+  - HB: done 4, stuck with room 28.
+  - HBY: done 4, stuck with room 0. #3 never passes #2; its minimum distance to #2 is 0.744. #2 settles at
+    (46.606, 7.031), a passage of 1.031, which is closed.
+- **From `WP88`'s rows (read, not re-run).** `corridor` stuck with room by scene shape:
+  - `w=3;r=0.5;cap=2`, done 1 of 2: 9,623 on both arms (eight scenes);
+  - 788, 673, 839 and 314: 1,486 → 0;
+  - 132, 150 and 624: 0 → 2,268.
+
+**Decision.** No successor rule is trialled (plan §44.4). B-318 is deferred behind B-357 (§44.5), D-S's limitation is
+recorded (§44.6), and `D-H19`, `WP92` and S-H122 stay next free. No `RUN.sh` was written because nothing is to be
+measured.
