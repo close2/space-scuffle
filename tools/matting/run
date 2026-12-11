@@ -12,11 +12,16 @@
 # uv itself is the system one (/usr/bin/uv, or MATTING_UV where a runner installs it elsewhere, as
 # CI does). If it is missing, this script stops and says so; it never installs uv.
 #
+# The model stack (torch and the vendored models' libraries) is uv.lock's dependency group `model`.
+# Only the commands that run a model install it: `matte`, and `pytest` when MATTING_MODEL_TESTS=1
+# (the opt-in model test). Every other command, and CI's job, runs without it.
+#
 # Usage:
 #   tools/matting/run [matting arguments]   python -m matting ... (see README.md)
 #   tools/matting/run pytest [arguments]    the test suite (default: tools/matting/tests)
-#   tools/matting/run python [arguments]    the environment's Python
+#   tools/matting/run python [arguments]    the environment's Python (no model group)
 #   tools/matting/run --sync                create or update the environment from uv.lock
+#   tools/matting/run --sync-model          the same, with the model group
 #   tools/matting/run --relock              re-resolve uv.lock after a pyproject.toml change
 #   tools/matting/run --print-env           print the variables this script sets, NAME=value
 set -euo pipefail
@@ -97,6 +102,7 @@ export MATTING_TOOL_DIR="${TOOL_DIR}"
 unset VIRTUAL_ENV PYTHONHOME PYTHONSTARTUP PYTHONUSERBASE CONDA_PREFIX
 
 UV_RUN=("${MATTING_UV}" run --locked --no-config --project "${TOOL_DIR}")
+MODEL_GROUP=(--group model)
 
 case "${1:-}" in
     --print-env)
@@ -113,6 +119,9 @@ case "${1:-}" in
     --sync)
         exec "${MATTING_UV}" sync --locked --no-config --project "${TOOL_DIR}"
         ;;
+    --sync-model)
+        exec "${MATTING_UV}" sync --locked --no-config --project "${TOOL_DIR}" "${MODEL_GROUP[@]}"
+        ;;
     --relock)
         exec "${MATTING_UV}" lock --no-config --project "${TOOL_DIR}"
         ;;
@@ -121,11 +130,17 @@ case "${1:-}" in
         if [[ $# -eq 0 ]]; then
             set -- "${TOOL_DIR}/tests"
         fi
+        if [[ "${MATTING_MODEL_TESTS:-}" == "1" ]]; then
+            UV_RUN+=("${MODEL_GROUP[@]}")
+        fi
         exec "${UV_RUN[@]}" pytest --rootdir="${TOOL_DIR}" -c "${TOOL_DIR}/pyproject.toml" "$@"
         ;;
     python)
         shift
         exec "${UV_RUN[@]}" python "$@"
+        ;;
+    matte)
+        exec "${UV_RUN[@]}" "${MODEL_GROUP[@]}" python -m matting "$@"
         ;;
     *)
         exec "${UV_RUN[@]}" python -m matting "$@"
