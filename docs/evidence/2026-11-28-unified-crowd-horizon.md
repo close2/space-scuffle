@@ -3747,3 +3747,93 @@ Nothing was tuned: §45.5 was written from the traces and the fit, and it contai
   - `run/RUN.sh` (`WP92`'s registered run phase, §45.14).
 - **Not run:** any family row, the matrix, `--permute`, C-0, the bench, XD and the goldens (`WP92`, `WP93`).
 - **`WP92`'s probe block** will be §10.59.
+
+### 10.59 Amendment 42 (`WP92`, trial Z: the probe's per-arm rows, verdict and traces; plan §45.8–§45.11, §46)
+
+Phase 1: implementation agent, 2026-12-11, branch `hz-wp92` (`main` `f7b38c25`, plus the red tests `d5952eb0`).
+Phase 2: the orchestrator's session ran `RUN.sh` (gate lock held), 2026-12-11 11:02:27 to 12:45:02 UTC, `RUN.done` =
+`done`, no `FAIL` line. Phase 3: a fresh agent applying `PREREG.md` unchanged (sha256
+`fa1c46c315c47936fda00c1c5b739cc138f9dd60cf9df0f0f723cd9a697612ba`, first `fae4c8f2ac3acd75…` before the
+records-only addendum §7; `mkruleZ.py` `57cc48d96a71118a…`, `HBZ.diff` `3263e4a6a7665d57…`, `RUN.sh`
+`5ab60b2b9e6f15a3…`, `rock2.py` `0cdb22a5…`; `sha256sum -c PREREG.sha256` OK). Development seeds 1–1,000 and the
+tree's matrix fixture only. **No held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC,
+HF, HE, 500,001–500,016), and XD was not played. Nothing was tuned.
+
+- **Scratch** `~/scratch/hz-wp92/` (never committed): `PREREG.md`, `PREREG.sha256`, `PREREG.sha256.first`,
+  `HBZ.diff`; `scripts/` (`mkruleZ.py`, `mkdbg92.py`, `rock2.py`, `measure.sh`, `tests.sh`, `traces.sh`, `post.sh`,
+  `buildall.sh`); `RUN.sh`; `py/`; `bin/` (HB, HBZ and the print arms HBd, HBZd); `o/<arm>/` (harness 1–1,000 with
+  the mirror, `hmatrix`, `smatrix`, `lmatrix`, `stall.txt`, `cstall.txt`, `probe.txt`, `lane.txt`; `o/HBZ/permute/`,
+  `o/HBZd/census/`, `o/HBd/census/`); `o/bars.txt`, `o/rows.md`, `o/y2.txt`, `o/z4.txt`, `o/census.txt`,
+  `o/census.list`, `o/moved.txt`, `o/matcmp.txt`, `o/attr-harness.txt`, `o/attr-matrix.txt`; `tr/rock/`,
+  `tr/scene/`, `tr/battle/`, `tr/showcase/` (phase 3's `A41F` showcase run); `logs/RUN.log`,
+  `logs/tests-<arm>-{int,unit}.log`, `logs/red-HB-{int,unit}.log`, `logs/instr-trace.txt`; `tests/` (the red tests
+  removed from the branch tip, §46.3).
+
+**Instruments.** Traced single-scene rows differing from the batch rows: 0. The census rows (harness and `Horizon`
+matrix) equal HBZ's and HB's rows. `kp_detour_probe-HBZ` under `A41F` reproduces `o/HBZ/probe.txt` byte for byte.
+
+**Per-arm rows.**
+
+| measure | HB | HBZ | bar |
+|---|---:|---:|---|
+| `corridor` 788 done / give-ups / stuck with room | 3 / 0 / 513 | 3 / 0 / **522** (151 firings) | Z1 below HB: **miss** |
+| `corridor` 673 | 3 / 0 / 497 | 3 / 0 / **506** (149) | Z1: **miss** |
+| `corridor` 839 | 3 / 0 / 448 | 3 / 0 / **467** (133) | Z1: **miss** |
+| tests 1 and 5 (release) | red / red (6 of 6 cases) | green / green (6 of 6) | Z1: pass |
+| tests 2, 3, 4, 6, 7 | green | green | Z1: pass |
+| `corridor` stuck with room (sum) | 11,109 | 12,874 | in [4,485, 20,151] |
+| `corridor` `answer`s | 726 | **724** | Z3 strict: **miss** |
+| `corridor` `fo_move_max` | 0.0269 | 0.0165 | pass |
+| `deep-queue` done / stuck with room / `answer`s | 3,531 / 425,777 / 640 | 3,567 / 395,945 / 671 | inside the intervals |
+| `enemy-press` deadlocks + give-ups | 36,650 | 37,042 | in [35,738, 37,558] |
+| `enemy-press` `attack_left_band_ticks` | 0 | **1** | Z3, Z4: **miss (S-H125)** |
+| `enemy-press` `shove_e` | 200.866 | **189.904** | Z4 equal: **miss (S-H125)** |
+| `surround-moving` `shove_e` | 234.442 | **234.347** | Z4 equal: **miss (S-H125)** |
+| `hold_moved_clean_ticks` (harness / matrix C1) | 0 / 432 | 0 / 432 | pass |
+| matrix C1 `attack_left_band_ticks` / `shove_e_pair` | 0 / 0 | 0 / 0 | pass |
+| Z4 census segment test | — | 17,990 steps, 0 failing | pass |
+| Z2 new windows ≥ 100 ticks | — | **33** (all `enemy-press`) | **miss** |
+| predicted byte-identical families moved | — | **`enemy-press` (303), `surround-moving` (5)** | S-H89 |
+| moved scenes (`gap` / `corridor` / `deep-queue` / `enemy-press` / `surround-moving`) | — | 14 / 41 / 174 / 303 / 5, all with firings | — |
+| `Horizon` matrix moved battles / misses / clock ends | — / 2 / 187 | 1 / 2 / 187 | attributed |
+| stall and clash flags | 0 / 0 | 0 / 0 | pass |
+| `Solver`, `Legacy`, clashes | — | byte-identical | pass |
+| H-3 `--permute 7` | — | 0 of 14,000 | pass |
+| battle 26 engaged / strikes | 0.33446 / 28.3964 | 0.33446 / 28.3964 | floor holds |
+| showcase `probe.txt` | — | differs from tick 311 | attributed (first `A41Z` t311) |
+| Z6 `corridor` 314 / 96 stuck with room | 28 / 0 | 498 / 609 | information |
+| Z6 `deep-queue` 601 / 368 done | 4 / 4 | 5 / 5 | information |
+| Z6 test 8 (`WP88`'s B-318 test 5) | red | green | information |
+
+**Census (`A41Z`, HBZd).** `enemy-press` 303 scenes, 15,482 firings, 1,803 walker-firing entries; `deep-queue` 174,
+1,702, 473; `corridor` 53, 741, 77; `gap` 14, 33, 21; `surround-moving` 6, 23, 10; every other family 0. `Horizon`
+matrix: 9 firings, all in `41_void_ray_above_a_cliff_vs_hydras` (seeds 3, 4, 5, 12, 13, 16, 20, 22). HBd: 0.
+Companion (`A41C`, reachable stuck-with-room ticks): `arc` 8 and `stutter` 65 on both arms, every other family 0.
+
+**Z2 (`rock2.py`, W = 30).** 550 firing scenes, 0 missing traces. The 33 new windows of 100 ticks or more are all in
+`enemy-press` (`o/y2.txt`), 100–261 ticks: 28 #3 t456–717 (261), 120 #3 t645–891 (246), 937 #3 t333–577 (244),
+111 #6 t626–856 (230), 723 #1 t471–697 (226), 862 #2 t398–616 (218), and 27 more. Traced: `enemy-press` 28 #3 (scene
+`stance=idle;e=7;R=1;k=24;r=0.625`) fires 117 times in ticks 461–709 beside B = #30 at about (44.9, 18.4), alternating
+zero steps and steps of about 0.1 (first two: (0, 0) at t461, (0.0955, −0.0296) at t462); HB has no window for #3,
+HBZ's window walks at most 1.6 for a net 0.02. Shorter new windows: 2,757 (`enemy-press` 2,616, `corridor` 98,
+`deep-queue` 34, `gap` 6, `surround-moving` 3), 30–99 ticks; listed in `o/y2.txt`, rock files in `tr/rock/`.
+
+**`corridor` 788 (Z1).** HB: no rocking window for the traced walkers. HBZ: walker #3 fires 151 times in ticks
+229–987 and walks 18 windows of 30–31 ticks, one every 42–46 ticks from t229 to t998, each walking 4.06–4.44 for a
+net 0.07–0.30 (`tr/rock/corridor-788.HBZ.rock`). Stuck with room 513 → 522, `path` 275.38 → 283.04.
+
+**`enemy-press` firings by distance from the scene's edge** (48 × 48, firing walker's position): within 4 world
+units 14,463 of 15,482; 4 or more 1,019 (not traced further).
+
+**Attribution (S-H89).** First moved scenes: `gap` 149 (parted in t85, first `A41Z` t85), `corridor` 5 (t271, t271),
+`enemy-press` 1 (t228, t228), `deep-queue` 1 (t17, t17), `surround-moving` 267 (t317, t317): all `D-H19`. Moved
+without a firing: 0 in every family. Matrix: `41_void_ray_above_a_cliff_vs_hydras` seed 3 parts in t82, first
+`A41Z` t82; the six stall verdict lines that differ are this battle's seeds 3, 4, 5, 12, 16 and 20, each still
+decisive with blue 6 red 0 (end tick 103 = 103, 113 = 113, 104 → 103, 102 = 102, 112 → 111, 113 → 107). Showcase:
+38 `A41Z` lines under `A41F`, the first at t311 (walker 11, B = 10), the first differing row.
+
+**Verdict.** Trial Z stops: S-H123 on Z1 (`corridor` 788, 673, 839 stuck with room above HB's), Z2 (33 new windows of
+100 ticks or more) and Z3 (`corridor` `answer`s 726 → 724, `enemy-press` `attack_left_band_ticks` 0 → 1); S-H125 on
+Z4 (that tick out of band, and the enemy push changed in `enemy-press` and `surround-moving`); S-H89 on `enemy-press`
+and `surround-moving` (predicted byte-identical, moved). `D-H19` is not built, `WP93` does not run, and B-359 stays
+open (plan §46).
