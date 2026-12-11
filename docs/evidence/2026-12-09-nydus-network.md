@@ -185,3 +185,101 @@ factor gives `max`.
   and compares every output (`run1/compare.txt`; predicted all identical, S-N1), then `cargo gate quick`. The
   golden checkpoints and pins at schema 85 are covered by the gate. The WP0 base records (`~/scratch/nydus/base/`)
   predate the spells and Coven merges, so the comparison is against the merged base, not them.
+
+## 3. WP2: the shared hold (2026-12-11)
+
+**Base.** Branch `nydus-wp2`: WP2 (1) `edc8da28` on WP1 with `origin/main` merged (`6e5fb2fc`); WP2 (2) `83335e60`
+after WP3.
+
+### 3.1 What was built (plan §11 WP2)
+
+- **The hold** (`transport/hold.rs`): the exits of one hold per owner, `same_hold`, and `hold_passengers`, through
+  which every inverse query goes (counts, room, load order, "carries anyone", the `HasNoCargo` filter).
+  `hold_successor` and `relink_hold_cargo` move a dead exit's cargo before the reap, to completed exits first, then
+  emerging ones, lowest id first (D-6).
+- **D-3:** `Entity::load_cooldown` is set at each boarding and counted down in upkeep. A passenger at a closed door
+  keeps its Load and waits.
+- **D-4:** a new stream waits the initial unload delay. `UnloadHere::boarded_before` (the snapshot) is raised by a
+  re-issued Unload All. Several exits stream one hold. Loading never ends a hold exit's stream.
+- **Validation:** a link to an incomplete carrier is valid for a hold exit; `admit_unload` refuses an emerging exit
+  with `IncompleteEntity`; `TransportRefusal::DelayOnUnit`.
+- **View:** `CarrierView` gains `hold` and `passengers` (hold-wide counts, one scan per hold).
+- **Schema (WP2 (2)):** checksum schema 87 hashes `load_cooldown` after `unload_cooldown` and `boarded_before` after
+  `idle_ticks` (§6, P-21).
+
+### 3.2 Decisions
+
+Recorded as plan Amendment 2: D-9's edge case on every carrier, Unload All At with a delay, `CarrierView::passengers`,
+and P-16's refusals through the existing errors.
+
+### 3.3 The periods (P-3, P-4)
+
+The shipped exits read `load_period_ticks` 4 (`LoadPeriod` 0.25 Normal s = 4.46 ticks), `initial_unload_delay_ticks`
+9 (`InitialUnloadDelay` 0.5 = 8.93) and `unload_period_ticks` 9 (`UnloadPeriod` 0.5), all from `liberty`
+AbilData:3027–3029. `nydus_tests.rs` asserts the ticks the spec gives, never typed numbers. For example, with four
+aboard and Unload All at tick T, the passengers land at T + 9, T + 18, T + 27 and T + 36, in load order, and
+re-issuing Unload All at T + 10 does not move the next drop earlier (P-4). A door takes one passenger every 4 ticks
+(P-3).
+
+## 4. WP3: summon, emergence, rally and alert (2026-12-11)
+
+`a1ee3d4c` on `nydus-wp2`. The schema stays unchanged in this commit; WP2 (2) brings it to 87.
+
+- **D-8:** a foundation starts at its row's `build_vital_start` of its life (the 0.1 default is exactly the former
+  tenth; the Worm's is 1.0). `CancelConstruction` on a row that is not `cancelable` is refused with
+  `GameCommandError::NotCancelable`, which has a client feed sentence. A foundation holds its row's
+  `constructing_armor_bonus` against weapon strikes (`combat::constructing_armor`). A completion with
+  `completion_alert` records a presentation-only `StructureAlert`, which goes to the owner's enemies as
+  `PlayerView::structure_alerts` (Amendment 1) and is cleared when the next tick begins.
+- **D-7:** the summon pays the Worm's cost and starts its cooldown through WP1's rules. A summon ordered while the
+  ability cools down is refused at the order, as every cast is.
+- **D-5:** a unit that a structure exit sets down takes the exit's rally (`rally_set_down`). `rally_ability_of`
+  admits a row that authors a rally without training (B-347). The Bunker's rally line was not added, because D-5's
+  condition (owner agreement) is absent; B-337 stays open.
+- **Tests:** `nydus_emergence_tests.rs` (P-11 to P-15, P-22 rotations), `runtime_catalog_tests.rs` (P-20's
+  cadence half), and the view's byte test.
+- **Finding B-348:** melee attackers abandon their pursuit of the Worm. Its cells are blocked to half-extent 1.5,
+  but its contour is half-extent 1.0 and its radius 1.125, so melee reach (0.1 + 0.375 + 1.125 = 1.6) falls short
+  of the nearest free cell centre (2.0). This is movement code, so S-N3 applies and it is not touched here.
+  Registered in `DESIGN.md` §4 (`5ee54f1f`) and planned on branch `plan-b348`
+  (`2026-12-11-melee-reach-to-small-structures`).
+
+## 5. WP4: client (2026-12-11)
+
+`c97b667b` on `nydus-wp4` (from `nydus-wp2` `5ee54f1f`). C-1 to C-7 are built as plan Amendment 3 items 1 to 4
+record: the Load mode for a smart-loading structure carrier, rally entries for rows that author a rally, no Cancel
+for an uncancelable foundation, the Summon's placement ghost (`SimWorld::placed_site_corner`,
+`preview_placed_site`), the cargo line on every carrier, and the emergence alert (`raised_structure_alerts`,
+`structure_alert_reaches`, minimap `AlertKind::Completion` with no ping and a life of 143 ticks, and the feed line
+`text_completion` in `minimap.ron`).
+
+**No GPU capture (S-N5).** No Swarm entity has media and nothing requests a clip, so the cards and the alert are
+proven by unit and integration tests only: the card, context-order, model, minimap, alert-style and
+`nydus_emergence_tests` tests named in the commit, plus `sync_steady_state_tests` (C-5).
+
+**Deferred to after the schema-87 re-record:** the final tree's matrix comparison (P-23) and the `64x64, 400`
+throughput row (§6).
+
+## 6. WP5: B-349 and bookkeeping (2026-12-11)
+
+**B-349.** C-1's Stop on the exits was missing. 5.0.14 keeps `stop` on both the Network (`liberty`
+UnitData:9929, card `Stop` Row 0 Column 1 :9943) and the Worm (`liberty` UnitData:9184, card :9186). No later
+layer removes it: `swarm` UnitData:1739–1749 adds the alert behaviour and the Summon buttons, `void` :1917–1922
+replaces the Worm's transport at `AbilArray` index 2 (the `stop` entry is index 3) and moves two buttons, and
+`voidmulti` :1098–1124 changes costs, life and button columns. The fix is plan Amendment 3: structure rows author
+`default_stance_orders`, and both Nydus rows author Stop alone. It is catalog data and is not hashed, so no world
+moves (no world has a Network or a Worm, §1.5).
+
+**Runs on the WP5 tree (debug):** `sim_core` `nydus_tests` (14), `nydus_emergence_tests`, `runtime_catalog_tests`,
+`catalog_reference_values_tests`, `stance_orders_tests`, `structure_transport_tests`, `transport_ownership_tests`;
+`client` lib (768), `battle_card_tests`, `battle_card_path_tests`; workspace clippy `-D warnings`, `cargo fmt
+--check`, `workspace_checks`, `client_diagnostics` `showcase_storyboard_tests`. The `sim_core` lib's
+`battle_27_in_small_switches_as_before` is red, as are the golden and pin tests: their values are still at schema
+85, waiting for WP2 (2)'s re-record.
+
+**Bookkeeping:** `DESIGN.md` §4 (B-309 closed, B-347 and B-349 fixed, B-346 and B-348 open, the Transport row's
+shared holds), the plan's `## As built`, and the index row (`Active`).
+
+**Still waiting for the schema-87 re-record:** the trace-identity probe's verdict on the goldens (P-23's goldens
+half), the restated goldens and pins, the P-23 matrix comparison on the final tree, and the `64x64, 400` throughput
+row.

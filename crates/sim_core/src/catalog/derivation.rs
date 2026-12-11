@@ -1259,6 +1259,7 @@ impl References for StructureArchetypeDef {
             cancelable: _,
             constructing_armor_bonus: _,
             completion_alert: _,
+            default_stance_orders: _,
             footprint: _,
             radius: _,
             footprint_shape: _,

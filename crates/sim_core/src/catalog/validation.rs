@@ -2003,9 +2003,23 @@ impl StructureArchetypeDef {
         Ok(())
     }
 
-    /// Checks that only a gas extractor hides its harvesters (plan `2026-11-24-hidden-harvesters`
-    /// D-1): in 5.0.14 `HideHarvesters` is a flag of a resource behaviour, which only a structure
-    /// holding a resource carries.
+    /// A structure never moves, so its authored default stance (plan `2026-12-09-nydus-network`
+    /// Amendment 3, B-349) carries neither Hold Position nor Scan Move, both commands of
+    /// `StarCraft` II's `move` ability, which no structure has (`core` AbilData:555-557).
+    fn validate_stance_orders(&self) -> SimResult<()> {
+        let Some(orders) = self.default_stance_orders else {
+            return Ok(());
+        };
+        if orders.hold_position || orders.attack == AttackCommand::ScanMove {
+            return Err(invalid(
+                &self.slug,
+                "default_stance_orders",
+                "a structure never moves; it takes neither hold_position nor ScanMove",
+            ));
+        }
+        Ok(())
+    }
+
     /// A structure is never cargo, so its row authors no `cargo_size` (plan
     /// `2026-12-09-bunker-garrison` D-2); the conversion sets it to 0.
     fn validate_not_cargo(&self) -> SimResult<()> {
@@ -2019,6 +2033,9 @@ impl StructureArchetypeDef {
         Ok(())
     }
 
+    /// Checks that only a gas extractor hides its harvesters (plan `2026-11-24-hidden-harvesters`
+    /// D-1): in 5.0.14 `HideHarvesters` is a flag of a resource behaviour, which only a structure
+    /// holding a resource carries.
     fn validate_hidden_harvesters(&self) -> SimResult<()> {
         if self.hides_harvesters && !self.is_gas_extractor {
             return Err(CatalogError::HidesHarvestersWithoutExtractor {
@@ -2032,6 +2049,7 @@ impl StructureArchetypeDef {
     pub(super) fn validate(&self) -> SimResult<()> {
         validate_slug(&self.slug)?;
         self.validate_not_cargo()?;
+        self.validate_stance_orders()?;
         if self.raised_body.is_present() {
             return Err(CatalogError::RaisedBodyRequiresUnitSphere {
                 definition: self.slug.clone(),

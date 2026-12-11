@@ -3070,6 +3070,9 @@
             trains_units: [],
             // Rally (liberty UnitData:9930, card :9941; AbilData Rally as the Command Center row's): the units it
             // sets down take it (plan 2026-12-09-nydus-network D-5, B-347).
+            // Stop (liberty UnitData:9929, card :9943 Row 0 Column 1; no later layer removes it): unarmed, so the
+            // derived rule would give none (plan 2026-12-09-nydus-network C-1, Amendment 3, B-349). Stop ends its unload.
+            default_stance_orders: Some((stop: true, hold_position: false, attack: None)),
             rally: Some((max_waypoints: 32, slots: [(label: "Set Rally Point")])),
             researches_upgrades: [],
             ground_weapon: None,
@@ -3370,6 +3373,9 @@
             requires_structures: [],
             trains_units: [],
             // Rally (liberty UnitData:9181, card :9187; plan D-5): the units it sets down take it.
+            // Stop (liberty UnitData:9184, card :9186 Row 0 Column 1; no later layer removes it): unarmed, so the
+            // derived rule would give none (plan 2026-12-09-nydus-network C-1, Amendment 3, B-349). Stop ends its unload.
+            default_stance_orders: Some((stop: true, hold_position: false, attack: None)),
             rally: Some((max_waypoints: 32, slots: [(label: "Set Rally Point")])),
             researches_upgrades: [],
             ground_weapon: None,

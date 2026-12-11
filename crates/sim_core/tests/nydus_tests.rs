@@ -945,6 +945,62 @@ fn who_may_enter_the_hold() -> TestResult {
     Ok(())
 }
 
+/// B-349 (plan C-1, Amendment 3): both exits take Stop, read from their rows' authored
+/// `default_stance_orders` (5.0.14 `stop` on the unarmed `NydusNetwork` and `NydusCanal`), and a
+/// Stop ends the exit's stream (D-4, D-A2 rule 2) with the cargo still aboard. With the authored
+/// line removed the rows derive no Stop, and the same command leaves the stream running.
+#[test]
+fn stop_on_either_exit_ends_its_stream() -> TestResult {
+    for authored in [true, false] {
+        let mut nydus = Nydus::new(0)?;
+        let (network, worm) = (nydus.network, nydus.worm);
+        for exit in [network, worm] {
+            let kind = nydus.world.entities[&exit].unit_type_id;
+            let arch = nydus.world.catalog.get_mut(kind)?;
+            assert!(!arch.stance_armed(None), "the exits are unarmed");
+            assert!(arch.default_stance_orders.is_some(), "the row authors Stop");
+            if !authored {
+                arch.default_stance_orders = None;
+            }
+            assert_eq!(arch.stance_orders(None).stop, authored);
+            assert!(
+                !arch.stance_orders(None).hold_position,
+                "a structure never moves"
+            );
+        }
+        let lings = loaded(&mut nydus, 2)?;
+        for exit in [network, worm] {
+            nydus
+                .order(&[exit], UnitOrder::UnloadAll)?
+                .map_err(|e| format!("{e:?}"))?;
+            assert!(nydus.world.entities[&exit].unload_here.is_some());
+            nydus.step(vec![PlayerCommand {
+                player_id: ME,
+                entities: vec![exit],
+                order: UnitOrder::Stop,
+                queue: false,
+            }])?;
+            assert_eq!(
+                nydus.world.entities[&exit].unload_here.is_none(),
+                authored,
+                "Stop ends the stream exactly when the row takes it"
+            );
+            if authored {
+                nydus.idle(60)?;
+                assert_eq!(
+                    nydus.aboard(&[network, worm]).len(),
+                    lings.len(),
+                    "nobody left"
+                );
+            } else {
+                nydus.drain(&lings)?;
+                return Ok(());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// P-22: every scenario above gives one checksum under the movement order rotations.
 #[test]
 fn every_scenario_is_independent_of_the_movement_order() -> TestResult {
