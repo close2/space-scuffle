@@ -12295,3 +12295,78 @@ not a sanctioned deviation (Q0052). The local wiki mirror was not needed.
 The next `Horizon` amendment is **Amendment 42** (§46, reserved for `WP92`'s verdict), stop rules from **S-H127**,
 work packages from **`WP94`**, rule name **`D-H20`**, evidence §10.59 (`WP92`) then **§10.60**. New bugs take numbers
 from **B-360**.
+
+## 46. Amendment 42 (measurement agent for the orchestrator, 2026-12-11) — `WP92`'s Verdict: Trial Z Stops (S-H123 on Z1, Z2 and Z3; S-H125 on Z4's Enemy Push and Band; S-H89 on `enemy-press` and `surround-moving`); `D-H19` Is Not Built, `WP93` Does Not Run and B-359 Stays Open
+
+- **Author:** the `WP92` phase-3 agent, for the orchestrator. Charter §6, short note: this amendment records a probe's
+  pre-registered verdict. It adds no rule, changes no bar and tunes nothing (S-H123, Q0162). **Arms:** HB (`main`
+  `f7b38c25`), HBZ (HB + `mkruleZ.py`, `D-H19`), print arms HBd and HBZd. **Branch:** `hz-wp92`.
+- **Inputs:** §45.5 and §45.8–§45.11, applied as `WP92`'s `PREREG.md` registered them (sha256
+  `fa1c46c315c47936…`, after its records-only addendum §7; first hash `fae4c8f2ac3acd75…`; `mkruleZ.py`
+  `57cc48d96a71118a…`; `HBZ.diff` `3263e4a6a7665d57…`; `RUN.sh` `5ab60b2b9e6f15a3…` as §45.14; `rock2.py`
+  `0cdb22a5…`; `sha256sum -c PREREG.sha256` OK before reading); evidence §10.59; `~/scratch/hz-wp92/`. Development
+  seeds 1–1,000 and the tree's matrix fixture only; no held-out set and no XD was played, traced or read.
+- **Order (PREREG §5).** The instruments were read first: every traced single-scene row equals its arm's batch row
+  (0 differing), no "census rows DIFFER" line, and `RUN.log` has no `FAIL` line. Then S-H122, then Z1–Z6 in order.
+  The bars were read once, as registered.
+
+### 46.1 Verdict per bar (HBZ against HB)
+
+| Bar | Reading | Verdict |
+|---|---|---|
+| S-H122 (premise) | HB `corridor` 788: done 3, give-ups 0, stuck with room **513**; 673: 3 / 0 / 497; 839: 3 / 0 / 448 (§44.3's figures). Test 1 red and test 5 red in all six cases on HB, debug before any arm and again in release. `mkruleZ.py` applies to `BASE` | holds |
+| Z1: tests | Tests 1 and 5 green on HBZ, all six `case` lines `pass` (arrived t49–69, nearest centre 0.759–1.009 against sums 0.75 and 1, friend never moved). Tests 2, 3, 4, 6 and 7 green on both arms | pass |
+| Z1: `corridor` 788, 673, 839 | Done 3 = 3, give-ups 0 = 0, each with `A41Z` firings (151, 149, 133). **Stuck with room rises: 513 → 522, 497 → 506, 448 → 467** (bar: strictly below HB's) | **miss** |
+| Z2 (no new rocking) | 550 firing scenes. **33 new windows of 100 ticks or more, all in `enemy-press`** (100–261 ticks; the longest `enemy-press` 28 #3 t456–717). 2,757 shorter new windows (`enemy-press` 2,616, `corridor` 98, `deep-queue` 34, `gap` 6, `surround-moving` 3), 30–99 ticks each | **miss** |
+| Z3: rows | `rows.py`: no family outside HB's interval in done, deadlocks + give-ups or stuck with room; `fo_move_max` not above HB's anywhere. `yrows.py`: **`enemy-press` `attack_left_band_ticks` 0 → 1**. `answers.py`: **`corridor` 726 → 724** (strict count); `deep-queue` 640 → 671 | **miss** |
+| Z3 / S-H89 | Six predicted byte-identical families identical; **`enemy-press` (303 scenes) and `surround-moving` (5) moved**, predicted byte-identical (§45.9). Every moved scene of every family has a firing (moved without a firing: 0). Each family's first moved scene parts in the tick of its first `A41Z` (`gap` 149 t85, `corridor` 5 t271, `enemy-press` 1 t228, `deep-queue` 1 t17, `surround-moving` 267 t317) | **S-H89** (first clause) |
+| Z4 (owner's rules) | `hold_moved_clean_ticks` 0 = 0 (matrix C1 432 = 432); matrix `attack_left_band_ticks` 0 = 0 and `shove_e_pair` 0 = 0. **Harness `attack_left_band_ticks` 0 → 1 (`enemy-press`)**; **harness `shove_e` (enemy push) changes: `enemy-press` 200.866 → 189.904, `surround-moving` 234.442 → 234.347** (`mirror` equal). Census: 17,990 `A41Z` steps recomputed, 0 failing rule step 5's segment test | **miss: S-H125** (an attacker out of its band beyond HB's count; a changed enemy push) |
+| Z5: `Horizon` matrix | 1,464 runs; one moved battle, `41_void_ray_above_a_cliff_vs_hydras` (7 seeds; first seed 3 parts in tick 82, first `A41Z` tick 82: `D-H19`'s). Verdicts unchanged (decisive, blue 6 red 0 on each moved seed; only end ticks and last-release ticks differ); misses 2 → 2; clock ends 187 → 187, none new; stall flags 0 / 0, clash flags 0 / 0 | pass (moved, attributed) |
+| Z5: clashes, H-3 | `pulse_bot`, `razor_mantis` byte-identical under all three pipelines; `--permute 7` 0 of 14,000 | pass |
+| Z5: `Solver`, `Legacy` | Every CSV byte-identical | pass |
+| Z5: showcase | **Differs** from tick 311 (may move, §45.9). Traced: `kp_detour_probe-HBZ` under `A41F` reproduces `o/HBZ/probe.txt` byte for byte and prints 38 `A41Z` lines, the first at tick 311 (walker 11, B = 10), the parting tick: `D-H19`'s, not S-H89 | moved, attributed |
+| Z5: guards | `horizon_guard_tests` passes on HBZ; battle 26 engaged 0.33446, strikes 28.3964, as HB | pass |
+| Z6 (information) | Firings: `enemy-press` 15,482 in 303 scenes, `deep-queue` 1,702 / 174, `corridor` 741 / 53, `gap` 33 / 14, `surround-moving` 23 / 6, others 0; matrix 9 in one battle. Stuck with room HBd → HBZd: `corridor` 11,109 → 12,874, `deep-queue` 425,777 → 395,945; companion (reachable) counts equal on both arms (`arc` 8, `stutter` 65, others 0). `corridor` 314: 28 → **498**; 96: 0 → **609** (done 4 = 4); `deep-queue` 601 and 368: done 4 → 5, stuck with room 0 = 0. Test 8 (`WP88`'s B-318 test 5): red on HB, green on HBZ | reported |
+
+**Trial Z stops.** S-H123 fires on Z1 (`corridor` 788, 673 and 839 stand with room longer, not shorter), Z2 (33 new
+windows of 100 ticks or more) and Z3 (`corridor` loses two `answer`s; `enemy-press` `attack_left_band_ticks`); S-H125
+fires on Z4 (an attacker out of its band where HB has none, and a changed enemy push in `enemy-press` and
+`surround-moving`); S-H89 fires on `enemy-press` and `surround-moving`, families predicted byte-identical that moved
+(every one of their moved scenes has a firing). The rule's own geometry holds: every `A41Z` step passes its segment
+test, and the unit tests the rule was written for turn green. `D-H19` is recorded as missed in the probe and is not
+built; `WP93` does not run; B-359 stays open with the traces of §10.59.
+
+### 46.2 What the traces show (§10.59)
+
+- **The passage is entered in the tests but not held in the scenes.** In `corridor` 788 HB's walker #3 has no rocking
+  window; on HBZ it fires 151 times in ticks 229–987 and walks a cycle of about 43 ticks for the rest of the scene
+  (18 windows of 30–31 ticks, each walking 4.2–4.4 world units for a net 0.07–0.30). Each window is shorter than
+  Z2's 100 ticks, so Z2 counts them as short; the stuck-with-room meter counts them in Z1. The step into the passage is
+  made, and the scene's queue pushes the walker back out, and the rule fires again.
+- **`enemy-press` is not terrain-free for this rule.** §45.9 predicted it byte-identical because it has no blocking
+  terrain in the play area, but 15,482 firings occur in 303 of its scenes. 93 % of them (14,463) are by walkers
+  within 4 world units of the 48 × 48 scene's outer edge, whose navigation-mesh boundary is a blocking segment for
+  rule step 3; the remaining 1,019 were not traced further. §43.2 named the map edge as a plausible
+  bound of trial Y's `enemy-press` firings without tracing it; this census measures it. The 33 long windows follow: in `enemy-press` 28, walker #3 fires 117 times in ticks 461–709 beside B = #30
+  near (44.9, 18.4), alternating zero steps and 0.1 steps, inside its new window t456–717 (net ≤ 0.02).
+- The changed enemy push and the one tick out of band are by-products of the same `enemy-press` divergence. Z4 bars any
+  change, so S-H125 fires regardless of direction (the family's `shove_e` total fell).
+
+### 46.3 What follows
+
+- **Records.** `DESIGN.md` B-359 stays open and cites this amendment and §10.59. S-H125's "goes to the orchestrator" is
+  this record. No owner question is filed (§45.15 decision 4).
+- **Red tests.** `WP92`'s commit `d5952eb0` (§45.8 tests 1–7) tests `D-H19`'s target and was to merge only with
+  `WP93` (§45.13). With `WP93` not running, they leave `hz-wp92`'s tip so the branch can merge its records, as `WP86`
+  and `WP88` did (§38.4, §43.3); the tip's tree equals `hz-plan41` `556a4cff` outside `docs/` and `DESIGN.md`. They stay
+  in the branch history and in `~/scratch/hz-wp92/tests/` (`narrow-passage-tests.d5952eb0.patch`,
+  `horizon_narrow_passage_tests.rs`) for B-359's successor: tests 1 and 5 red on HB, green on HBZ; tests 2, 3, 4, 6
+  and 7 green on both.
+- **§45.12 applies:** trial Z stopped, so B-318 and B-310 stay deferred and a new plan for B-359 is needed first. That
+  plan must count the scene's outer boundary as terrain when it predicts unmoved families, and must hold the walker in
+  the passage against the queue behind it, not only step it in. It is a new amendment with its own pre-registration,
+  not a change to this one.
+- **No other work starts from this trial.** Nothing is re-run with a change (S-H123).
+
+The next `Horizon` amendment is **Amendment 43** (§47), stop rules from **S-H127**, work packages from **`WP94`**,
+rule name **`D-H20`**, evidence **§10.60**. New bugs take numbers from **B-360**.
