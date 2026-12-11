@@ -8,6 +8,8 @@
 //!   `SimWorld::step_into` the broad battle does not: vision before target acquisition, and
 //!   route upkeep before the arrival decision (Phase 9 §9 gap 4). Swapping either pair makes
 //!   it diverge at a named checkpoint.
+//! - `fixtures/golden_replay_coven.ron`: the derived faction against its source, two creep
+//!   factions in one world (plan `2026-12-09-nocturne-coven-faction` T-M4).
 //!
 //! # How it fits
 //! This is the charter's cross-platform determinism claim made executable. CI runs this
@@ -39,6 +41,7 @@ use std::error::Error;
 
 const FIXTURE: &str = include_str!("fixtures/golden_replay.ron");
 const ORDERS_FIXTURE: &str = include_str!("fixtures/golden_replay_orders.ron");
+const COVEN_FIXTURE: &str = include_str!("fixtures/golden_replay_coven.ron");
 const MAP: &str = include_str!("../../../assets/maps/default_arena.scmap.ron");
 
 /// Decoded replay script and its recorded checksums.
@@ -418,6 +421,12 @@ fn golden_replay_reproduces_every_checkpoint() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
+fn golden_replay_coven_reproduces_every_checkpoint() -> Result<(), Box<dyn Error>> {
+    assert_reproduces("golden_replay_coven", COVEN_FIXTURE, &mut ChecksumsOnly)?;
+    Ok(())
+}
+
+#[test]
 fn golden_replay_orders_reproduces_every_checkpoint() -> Result<(), Box<dyn Error>> {
     let mut evidence = PhaseOrderEvidence::default();
     assert_reproduces("golden_replay_orders", ORDERS_FIXTURE, &mut evidence)?;
@@ -436,7 +445,7 @@ fn golden_replay_orders_reproduces_every_checkpoint() -> Result<(), Box<dyn Erro
 
 #[test]
 fn golden_replay_is_stable_within_one_process() -> Result<(), Box<dyn Error>> {
-    for source in [FIXTURE, ORDERS_FIXTURE] {
+    for source in [FIXTURE, ORDERS_FIXTURE, COVEN_FIXTURE] {
         let mut replay: GoldenReplay = ron::from_str(source)?;
         replay.total_ticks = replay.checkpoint_interval * 4;
         let (first, _) = replay_checksums(&replay, &mut ChecksumsOnly)?;
