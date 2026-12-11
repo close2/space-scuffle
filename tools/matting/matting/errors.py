@@ -44,3 +44,8 @@ class PlateSetError(MattingError):
 
 class VerifyError(MattingError):
     """``asset_baker plates verify`` refused a plate set; the message carries its figures."""
+
+
+class ModelError(MattingError):
+    """A model's vendored code, weights or libraries are missing or differ from their pins (stop
+    rule S-P2: a mismatch stops the run; nothing is re-pinned to what was found)."""
