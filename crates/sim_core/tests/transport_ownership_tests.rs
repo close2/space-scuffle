@@ -94,6 +94,8 @@ impl Fixture {
             scan_range_override: None,
             energy_cost_per_second: SimScalar::ZERO,
             orders: sim_types::StanceOrders::ALL,
+            abilities: sim_types::StanceAbilities::All,
+            hp_regen_per_tick: None,
         }];
         let map = GameMap::new(40, 40, MapCell::default_ground(CliffLevel(0)))?;
         Ok(Self {

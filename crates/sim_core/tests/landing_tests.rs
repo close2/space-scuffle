@@ -125,6 +125,8 @@ fn grant_landing(map: GameMap, seed: u64) -> Result<(SimWorld, UnitTypeId), Box<
             glide_until_ticks: SimScalar::from_num(30.946),
         }),
         scan_range_override: Some(SimScalar::from_num(6.5)),
+        abilities: sim_types::StanceAbilities::All,
+        hp_regen_per_tick: None,
     }];
     arch.abilities = vec![AbilitySpec {
         name: "Scratch Assault".to_owned(),
@@ -512,7 +514,12 @@ fn shipped_lander(world: &SimWorld) -> Result<(UnitTypeId, String, u8), Box<dyn 
         .catalog
         .archetypes()
         .find_map(|arch| {
-            let mode = arch.modes.iter().find(|mode| mode.landing.is_some())?;
+            // A flyer's landing leads into a locomotion; a burrow's placement is not a landing, even
+            // where the burrowed stance moves (the Roach and Infestor analogues).
+            let mode = arch
+                .modes
+                .iter()
+                .find(|mode| mode.landing.is_some() && mode.locomotion.is_some() && !mode.burrowed)?;
             let ability = arch.abilities.iter().position(|ability| {
                 matches!(&ability.effect, AbilityEffectSpec::SwitchMode { mode_name } if *mode_name == mode.mode_name)
             })?;
@@ -550,7 +557,7 @@ fn the_walker_has_the_gatling() -> TestResult {
         matches!(weapons.air, Some(None)),
         "no air weapon when landed"
     );
-    let gun = weapons.ground.ok_or("the landed gun")?;
+    let gun = weapons.ground.flatten().ok_or("the landed gun")?;
     assert_eq!(gun.base_damage, SimScalar::from_num(12));
     assert_eq!(
         gun.attribute_bonuses.get(sim_types::Attribute::Mechanical),
