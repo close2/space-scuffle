@@ -718,3 +718,18 @@ WP0's research (evidence §1.2, R-2) shows that 5.0.14's `NydusDetect` alert inh
 - **A1.3 (tests).** WP3's sim-side test asserts the enemy-only delivery: an ally and the owner get nothing. WP4's test
   asserts that the minimap alert does not use the `ping` style.
 - WP1 and WP2 are unchanged.
+
+## Amendment 2 (orchestrator, 2026-12-11): four decisions from WP2 (1), the shared hold
+
+1. **D-9 is narrowed for one edge case.** D-4's rule, that an Unload All sets down only units that were aboard when
+   it was ordered, applies to every carrier. So on an ordinary carrier, a unit whose Load was given before an Unload
+   All, and which boards during it, now stays aboard instead of being set down. This matches 5.0.14. No shipped world
+   loads a carrier, so no recorded world moves; D-9's byte-for-byte claim holds for every recorded world.
+2. **Unload All At on a structure with an initial delay** hands over to Unload All once the structure is in reach.
+   The drops are the same, and the delay applies. A new catalog check, `DelayOnUnit`, lets only structures author an
+   unload delay.
+3. **`CarrierView::passengers`** is added in WP2, because the WP4 client needs it for C-3.
+4. **P-16's refusals use the existing errors.** A flyer gets `NotACarrier`, and another player's units get
+   `ForeignRecipient` (or `DifferentOwners` through LoadUnit), instead of the `NotCapable` the plan named.
+
+WP2 (1) skips its separate `cargo gate quick`; the package gate after WP4 covers it (charter §4: quick is optional).
