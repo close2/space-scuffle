@@ -727,6 +727,7 @@ mod tests {
             barrier_ratio: 1.0,
             housed: false,
             mode_zone: None,
+            cliff_jump: None,
         }
     }
 

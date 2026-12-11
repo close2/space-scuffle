@@ -303,6 +303,7 @@ mod tests {
             speed_boosted: false,
             housed: false,
             mode_zone: None,
+            cliff_jump: None,
         }
     }
 

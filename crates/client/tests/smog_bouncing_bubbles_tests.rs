@@ -843,6 +843,7 @@ fn make_test_battle_unit(
         barrier_ratio: 0.0,
         housed: false,
         mode_zone: None,
+        cliff_jump: None,
     })
 }
 

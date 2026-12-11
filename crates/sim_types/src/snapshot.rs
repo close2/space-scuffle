@@ -3,7 +3,7 @@
 use crate::enums::{AnimState, ResourceKind, ShapeKind, SilhouetteClass, WeaponVisualKind};
 use crate::ids::{EntityId, PlayerId, ResourceNodeId, Tick, UnitTypeId, MAX_PLAYERS};
 use crate::presentation::{
-    AbilitySource, ArcView, AreaView, Concealment, EffectSource, LineView, LinkView,
+    AbilitySource, ArcView, AreaView, CliffJumpView, Concealment, EffectSource, LineView, LinkView,
     SpellMissileView, StanceView, StatusFlags, StatusView, StrikeEnds,
 };
 use crate::supply::Supply;
@@ -103,6 +103,10 @@ pub struct BubbleRenderInstance {
     /// `None`.
     #[serde(default)]
     pub mode_zone: Option<[f32; 2]>,
+    /// The cliff jump this unit is in, if any (plan `2026-12-10-cliff-walkers-and-jumpers` D-9).
+    /// While it flies, `world_pos[2]` is the drawn arc's height. Older records read it as `None`.
+    #[serde(default)]
+    pub cliff_jump: Option<CliffJumpView>,
 }
 
 impl BubbleRenderInstance {
@@ -608,6 +612,7 @@ mod tests {
             barrier_ratio: 0.0,
             housed: false,
             mode_zone: None,
+            cliff_jump: None,
         };
 
         let event = CombatEventVisual::HitscanTracer {

@@ -12,6 +12,10 @@
 //! resolution combat uses, with no state of its own; its concealment, stance, status and
 //! barrier fraction come from `world::presentation`.
 //!
+//! A unit in a cliff jump carries its jump's view (`CliffJumpView`); while it flies it is
+//! published on the jump's drawn arc ([`jump_arc_height`]) in its Walk clip, its `ground_z` still
+//! the terrain under it (plan `2026-12-10-cliff-walkers-and-jumpers` D-9).
+//!
 //! It also builds the render record of an attack snapshot ([`snapshot_bubble`]) for the player
 //! view, from the same archetype-and-position parts as a live unit's (plan
 //! `2026-11-24-attacker-snapshot` D-4).
@@ -32,13 +36,14 @@ use super::presentation::{self, SnapshotPose};
 use super::AIR_UNIT_ALTITUDE;
 use crate::catalog::UnitArchetype;
 use crate::entity::{Entity, WeaponPhase, OVERCLOCK_BUFF_ID};
+use crate::movement::cliff_jump::{CliffJump, CliffJumpPhase};
 use crate::SimWorld;
 use sim_map::SimMap;
 use sim_types::{
-    AnimState, AreaView, AttackSwing, BubbleRenderInstance, CombatEventVisual, Concealment,
-    EntityId, MoverType, PlayerSlot, PlayerStatusView, RenderSnapshot, ResourceNodeId,
-    ResourceNodeView, SimScalar, SimVec2, StanceView, StatusFlags, StatusKind, StatusView, Tick,
-    WeaponSpec, WeaponVisualKind,
+    AnimState, AreaView, AttackSwing, BubbleRenderInstance, CliffJumpPhaseView, CliffJumpView,
+    CombatEventVisual, Concealment, EntityId, MoverType, PlayerSlot, PlayerStatusView,
+    RenderSnapshot, ResourceNodeId, ResourceNodeView, SimScalar, SimVec2, StanceView, StatusFlags,
+    StatusKind, StatusView, Tick, WeaponSpec, WeaponVisualKind,
 };
 
 impl SimWorld {
@@ -541,12 +546,21 @@ fn bubble_instance(
     barrier_hit: bool,
 ) -> BubbleRenderInstance {
     let stance = presentation::stance(entity, arch);
-    let placed = Placed::new(
+    let mut placed = Placed::new(
         (arch, air_share(entity, arch, stance)),
         entity.siege_weapon.as_deref(),
         entity.position,
         map,
     );
+    let cliff_jump = cliff_jump_view(entity, arch);
+    let mut anim_state = entity.current_anim;
+    if let (Some(view), Some(jump)) = (cliff_jump, entity.cliff_jump) {
+        if view.phase == CliffJumpPhaseView::Flight {
+            // D-9: the jumper is drawn on the arc and plays its Walk clip while it flies.
+            placed.world_pos[2] = flight_height(arch, &jump, map, view.progress);
+            anim_state = AnimState::Walk;
+        }
+    }
     let is_attacking = matches!(
         entity.weapon_phase,
         WeaponPhase::Windup { .. } | WeaponPhase::Backswing { .. }
@@ -573,7 +587,7 @@ fn bubble_instance(
         is_attacking,
         weapon_visual: placed.weapon_visual,
         attack_target_pos: None,
-        anim_state: entity.current_anim,
+        anim_state,
         attack_swing,
         hp_ratio: published_share(fraction(entity.hp, entity.max_hp)),
         construction_hp_ratio: construction_hp_ratio(entity),
@@ -590,7 +604,104 @@ fn bubble_instance(
         speed_boosted,
         housed: entity.is_housed(),
         mode_zone: entity.mode_zone.map(SimVec2::to_f32_array),
+        cliff_jump,
     }
+}
+
+/// The presentation record of `entity`'s cliff jump (plan `2026-12-10-cliff-walkers-and-jumpers`
+/// D-9), `None` when it is in none. In flight the progress is the share of the launch-to-landing
+/// distance flown; in a pause or the move-out it is the share of the phase's ticks elapsed, read
+/// against the archetype's jump spec (`arch`). A jump whose archetype has lost its spec shows the
+/// phase at progress 0; the movement phase reports and ends such a jump on its next tick.
+fn cliff_jump_view(entity: &Entity, arch: &UnitArchetype) -> Option<CliffJumpView> {
+    let jump = entity.cliff_jump?;
+    let spec = arch
+        .capabilities
+        .cliff_traversal
+        .and_then(|traversal| traversal.jump);
+    let elapsed = |total: Option<u32>| {
+        total.map_or(0.0, |total| {
+            let total = total.max(1);
+            f32_ratio(total.saturating_sub(jump.ticks_left), total)
+        })
+    };
+    let (phase, progress) = match jump.phase {
+        CliffJumpPhase::PreLaunch => (
+            CliffJumpPhaseView::PreLaunch,
+            elapsed(spec.map(|spec| spec.pre_launch_ticks)),
+        ),
+        CliffJumpPhase::Flight => {
+            let [lx, ly] = jump.launch.to_f32_array();
+            let [dx, dy] = jump.land.to_f32_array();
+            let [px, py] = entity.position.to_f32_array();
+            let span = (dx - lx).hypot(dy - ly);
+            let flown = (px - lx).hypot(py - ly);
+            let progress = if span > 0.0 { flown / span } else { 1.0 };
+            (CliffJumpPhaseView::Flight, progress)
+        }
+        CliffJumpPhase::PostLand => (
+            CliffJumpPhaseView::PostLand,
+            elapsed(spec.map(|spec| spec.post_land_ticks)),
+        ),
+        CliffJumpPhase::MoveOut => (
+            CliffJumpPhaseView::MoveOut,
+            elapsed(spec.map(|spec| spec.move_out_ticks)),
+        ),
+    };
+    Some(CliffJumpView {
+        phase,
+        progress: progress.clamp(0.0, 1.0),
+    })
+}
+
+/// `part / whole` as a presentation share; `whole` is positive.
+fn f32_ratio(part: u32, whole: u32) -> f32 {
+    // Tick counts of a jump are a few dozen at most, far inside f32's exact integer range.
+    #[allow(clippy::cast_precision_loss)]
+    let (part, whole) = (part as f32, whole as f32);
+    part / whole
+}
+
+/// The drawn height of a unit of archetype `arch` flying `jump` on `map`, at `progress` of its
+/// flight (D-9): the arc from the terrain height at the launch point to that at the landing point
+/// whose apex lies the jump spec's `apex_clearance` above the higher end ([`jump_arc_height`]).
+/// World units. An archetype without a jump spec draws the arc with no clearance.
+fn flight_height(arch: &UnitArchetype, jump: &CliffJump, map: &SimMap, progress: f32) -> f32 {
+    let clearance = arch
+        .capabilities
+        .cliff_traversal
+        .and_then(|traversal| traversal.jump)
+        .map_or(0.0, |spec| spec.apex_clearance.to_f32());
+    jump_arc_height(
+        map.terrain_altitude_at(jump.launch),
+        map.terrain_altitude_at(jump.land),
+        clearance,
+        progress,
+    )
+}
+
+/// The height of a cliff jump's drawn arc at `progress` (`0..=1`) of its flight, world units
+/// (plan `2026-12-10-cliff-walkers-and-jumpers` D-9; 5.0.14's `AdaptableParabola` mover draws its
+/// first clearance above the higher end).
+///
+/// The arc is the parabola through `(0, z_launch)` and `(1, z_land)` whose vertex height is
+/// `apex = max(z_launch, z_land) + clearance`. Writing `s0 = sqrt(apex - z_launch)` and
+/// `s1 = sqrt(apex - z_land)`, the vertex lies at `t* = s0 / (s0 + s1)` and the curvature is
+/// `(s0 + s1)^2`, so `z(t) = apex - (s0 + s1)^2 (t - t*)^2`. With equal ends the vertex is at
+/// half the flight; with no clearance and equal ends the arc is flat. A negative clearance reads
+/// as 0, and a progress outside `0..=1` is clamped.
+#[must_use]
+pub(crate) fn jump_arc_height(z_launch: f32, z_land: f32, clearance: f32, progress: f32) -> f32 {
+    let t = progress.clamp(0.0, 1.0);
+    let apex = z_launch.max(z_land) + clearance.max(0.0);
+    let s0 = (apex - z_launch).max(0.0).sqrt();
+    let s1 = (apex - z_land).max(0.0).sqrt();
+    let sum = s0 + s1;
+    if sum <= 0.0 {
+        return z_launch;
+    }
+    let offset = t - s0 / sum;
+    (sum * sum * offset).mul_add(-offset, apex)
 }
 
 /// A foundation's build progress and its construction health share, both in `0..=1` and both
@@ -667,6 +778,7 @@ pub(crate) fn snapshot_bubble(
         speed_boosted: false,
         housed: false,
         mode_zone: None,
+        cliff_jump: None,
     }
 }
 
@@ -1455,5 +1567,105 @@ mod tests {
             casts.iter().all(|(_, caster, _)| kept.contains(caster)),
             "premise: the keeping world kept images of both casters, got {kept:?}"
         );
+    }
+
+    /// P-15 (D-9): the arc meets both ends, peaks `apex_clearance` above the higher one, and at
+    /// half a flight with equal ends stands `z + apex_clearance`.
+    #[test]
+    fn the_jump_arc_meets_its_ends_and_peaks_above_the_higher() {
+        assert!((jump_arc_height(2.0, 2.0, 1.25, 0.5) - 3.25).abs() < 1e-6);
+        for (launch, land) in [(0.0_f32, 2.0_f32), (4.0, 0.0), (1.0, 1.0)] {
+            assert!((jump_arc_height(launch, land, 1.25, 0.0) - launch).abs() < 1e-6);
+            assert!((jump_arc_height(launch, land, 1.25, 1.0) - land).abs() < 1e-6);
+            let peak = (0_u16..=1000)
+                .map(|step| jump_arc_height(launch, land, 1.25, f32::from(step) / 1000.0))
+                .fold(f32::MIN, f32::max);
+            assert!(
+                (peak - (launch.max(land) + 1.25)).abs() < 1e-3,
+                "peak {peak}"
+            );
+        }
+        assert!(
+            (jump_arc_height(1.0, 1.0, 0.0, 0.3) - 1.0).abs() < 1e-6,
+            "flat"
+        );
+        assert!(
+            (jump_arc_height(1.0, 3.0, -2.0, 1.0) - 3.0).abs() < 1e-6,
+            "clamped"
+        );
+        assert!(
+            (jump_arc_height(1.0, 3.0, 1.0, 7.0) - 3.0).abs() < 1e-6,
+            "clamped"
+        );
+    }
+
+    /// P-15 (D-9): a jumper halfway through a flight between equal ends is published at its
+    /// terrain height plus the clearance, in its Walk clip, with the flight's view; once it
+    /// lands it stands on the ground again with the post-land view.
+    #[test]
+    fn a_jumper_halfway_through_its_flight_is_drawn_at_the_apex() {
+        let map = GameMap::new(32, 32, MapCell::default_ground(CliffLevel(0)))
+            .expect("invariant: a flat 32x32 map is valid");
+        let mut world = crate::test_support::world(map, 7);
+        let (jumper, spec) = world
+            .catalog
+            .archetypes()
+            .find_map(|arch| {
+                let jump = arch.capabilities.cliff_traversal?.jump?;
+                Some((arch.unit_type_id, jump))
+            })
+            .expect("the shipped catalog has a cliff jumper");
+        let launch = SimVec2::new(SimScalar::from_i32(10), SimScalar::from_i32(10));
+        let land = SimVec2::new(SimScalar::from_i32(10), SimScalar::from_i32(14));
+        let middle = SimVec2::new(SimScalar::from_i32(10), SimScalar::from_i32(12));
+        let id = world
+            .spawn_unit(jumper, PlayerId(0), middle)
+            .expect("the jumper spawns");
+        let entity = world.entities.get_mut(&id).expect("the jumper");
+        entity.current_anim = AnimState::Idle;
+        entity.cliff_jump = Some(CliffJump {
+            phase: CliffJumpPhase::Flight,
+            ticks_left: 6,
+            launch,
+            land,
+        });
+        let ground = world.map.terrain_altitude_at(middle);
+        let bubble = |world: &mut SimWorld| {
+            world
+                .build_render_snapshot()
+                .bubbles
+                .into_iter()
+                .find(|bubble| bubble.entity_id == id)
+                .expect("the jumper is published")
+        };
+        let flying = bubble(&mut world);
+        let view = flying.cliff_jump.expect("the jump is published");
+        assert_eq!(view.phase, CliffJumpPhaseView::Flight);
+        assert!((view.progress - 0.5).abs() < 1e-6, "{view:?}");
+        let apex = ground + spec.apex_clearance.to_f32();
+        assert!((flying.world_pos[2] - apex).abs() < 1e-5, "{flying:?}");
+        assert!(
+            (flying.ground_z - ground).abs() < 1e-6,
+            "the shadow stays down"
+        );
+        assert_eq!(flying.anim_state, AnimState::Walk);
+
+        let entity = world.entities.get_mut(&id).expect("the jumper");
+        entity.position = land;
+        entity.cliff_jump = Some(CliffJump {
+            phase: CliffJumpPhase::PostLand,
+            ticks_left: spec.post_land_ticks,
+            launch,
+            land,
+        });
+        let landed = bubble(&mut world);
+        let view = landed.cliff_jump.expect("the jump is published");
+        assert_eq!(view.phase, CliffJumpPhaseView::PostLand);
+        assert!(view.progress.abs() < 1e-6, "{view:?}");
+        assert!((landed.world_pos[2] - world.map.terrain_altitude_at(land)).abs() < 1e-6);
+        assert_eq!(landed.anim_state, AnimState::Idle);
+
+        world.entities.get_mut(&id).expect("the jumper").cliff_jump = None;
+        assert_eq!(bubble(&mut world).cliff_jump, None);
     }
 }

@@ -144,6 +144,11 @@ pub struct BattleSession {
     pub(super) status_lifts: crate::raised::StatusLifts,
     /// How far each lifted unit has risen or fallen, advanced once per tick.
     pub(super) lift_tracks: crate::raised::LiftTracks,
+    /// The archetypes whose drawn height glides over cliffs, built once from this session's
+    /// catalog (plan `2026-12-10-cliff-walkers-and-jumpers` D-9).
+    pub(super) glide_walkers: crate::raised::GlideWalkers,
+    /// Each cliff walker's drawn height, advanced once per tick.
+    pub(super) cliff_glides: crate::raised::CliffGlides,
     pub(super) input: TickBundle,
     pub(super) sequences: Vec<SubmissionSequence>,
     pub(super) ready: bool,
@@ -171,6 +176,8 @@ impl Default for BattleSession {
             strike_planes: crate::raised::StrikePlanes::default(),
             status_lifts: crate::raised::StatusLifts::default(),
             lift_tracks: crate::raised::LiftTracks::default(),
+            glide_walkers: crate::raised::GlideWalkers::default(),
+            cliff_glides: crate::raised::CliffGlides::default(),
             input: TickBundle {
                 tick: Tick(0),
                 commands: Vec::new(),
@@ -212,6 +219,7 @@ impl BattleSession {
         session.raised_looks = crate::raised::RaisedLooks::from_catalog(&world.catalog);
         session.strike_planes = crate::raised::StrikePlanes::from_catalog(&world.catalog);
         session.status_lifts = crate::raised::StatusLifts::from_catalog(&world.catalog);
+        session.glide_walkers = crate::raised::GlideWalkers::from_catalog(&world.catalog);
         let initial = session.frames.initialize(generation)?;
         world.write_render_snapshot(initial);
         crate::raised::lift_raised_records(&mut initial.bubbles, &session.raised_looks, &world.map);
@@ -220,6 +228,11 @@ impl BattleSession {
             &initial.statuses,
             &session.status_lifts,
             &mut session.lift_tracks,
+        );
+        crate::raised::glide_walker_records(
+            &mut initial.bubbles,
+            &session.glide_walkers,
+            &mut session.cliff_glides,
         );
         session.frames.finish_initialization()?;
         Ok(session)
@@ -233,6 +246,8 @@ impl BattleSession {
             self.strike_planes = crate::raised::StrikePlanes::from_catalog(&world.catalog);
             self.status_lifts = crate::raised::StatusLifts::from_catalog(&world.catalog);
             self.lift_tracks.clear();
+            self.glide_walkers = crate::raised::GlideWalkers::from_catalog(&world.catalog);
+            self.cliff_glides.clear();
         }
         let mut published = PublishedBattleState::default();
         published.refresh(&world);
@@ -252,6 +267,21 @@ impl BattleSession {
     #[must_use]
     pub fn lift_tracks(&self) -> &crate::raised::LiftTracks {
         &self.lift_tracks
+    }
+
+    /// Rebuilds the table of archetypes whose drawn height glides over cliffs from the world's
+    /// current catalog, for a catalog edited after the session was prepared (a staged test or a
+    /// tool); a session without a world keeps its table. Existing glides are kept.
+    pub fn refresh_glide_walkers(&mut self) {
+        if let Some(world) = self.world.as_ref() {
+            self.glide_walkers = crate::raised::GlideWalkers::from_catalog(&world.catalog);
+        }
+    }
+
+    /// Each cliff walker's drawn height (plan `2026-12-10-cliff-walkers-and-jumpers` D-9).
+    #[must_use]
+    pub fn cliff_glides(&self) -> &crate::raised::CliffGlides {
+        &self.cliff_glides
     }
 
     /// The per-weapon strike-plane table built from this session's unit catalog.
