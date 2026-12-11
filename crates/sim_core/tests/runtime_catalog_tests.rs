@@ -6248,11 +6248,13 @@ fn hold_carriers(catalogs: &RuntimeCatalogs) -> Vec<(String, String, u16)> {
 /// periods are read from `structures.ron` at run time. With the unload period edited to 3 on
 /// both Nydus rows, both specs carry 3; with a second hold slug on one row, that row opens on a
 /// hold of its own, numbered by sorted slug; both load in the same binary. Each authored row's
-/// Coven twin (`faction_derivations.ron`) carries its source's spec, hold slug included.
+/// Coven twin (`faction_derivations.ron`) carries its source's spec, hold slug included. The
+/// cadence half: the edited period sets the hold's passengers down 3 steps apart.
 #[test]
 fn an_edited_shared_hold_applies() -> TestResult {
     let bundle = Bundle::new("shared-hold")?;
     let shipped = hold_carriers(&bundle.load()?);
+    let shipped_steps = hold_unload_steps(bundle.load()?)?;
     let path = bundle.directory.join(FILES[1]);
     let text = std::fs::read_to_string(&path)?;
     let (period, hold) = ("unload_period_ticks: 9,", "hold: Some(\"nydus_hold\"),");
@@ -6260,6 +6262,7 @@ fn an_edited_shared_hold_applies() -> TestResult {
     assert_eq!(text.matches(hold).count(), 2, "the two Nydus rows");
     std::fs::write(&path, text.replace(period, "unload_period_ticks: 3,"))?;
     let faster = hold_carriers(&bundle.load()?);
+    let faster_steps = hold_unload_steps(bundle.load()?)?;
     let at = text.rfind(hold).ok_or("a second hold row")?;
     let split = format!(
         "{}hold: Some(\"another_hold\"),{}",
@@ -6292,5 +6295,80 @@ fn an_edited_shared_hold_applies() -> TestResult {
         ["nydus_hold", "nydus_hold", "another_hold", "another_hold"],
         "the last authored row, and its twin, open on a hold of their own"
     );
+    // P-20, cadence half: the same binary sets the hold's passengers down at the edited period,
+    // after the same initial delay.
+    let delay = shipped_steps.first().copied().ok_or("a first drop")?;
+    assert_eq!(shipped_steps, [delay, delay + 9, delay + 18]);
+    assert_eq!(faster_steps, [delay, delay + 3, delay + 6]);
     Ok(())
+}
+
+/// The steps, from an `UnloadAll` at step 0 on the first shared-hold carrier of `catalogs` (the
+/// Nydus Network analogue), on which it sets down each of three passengers on an open map.
+fn hold_unload_steps(catalogs: RuntimeCatalogs) -> Result<Vec<u32>, Box<dyn std::error::Error>> {
+    let map = GameMap::new(32, 32, MapCell::default_ground(CliffLevel(0)))?;
+    let mut world = SimWorld::with_catalogs(map, 9, catalogs.units, catalogs.upgrades)?;
+    let carrier_type = world
+        .catalog
+        .archetypes()
+        .find(|arch| {
+            arch.capabilities
+                .transport
+                .as_ref()
+                .is_some_and(|spec| spec.hold.is_some())
+        })
+        .map(|arch| (arch.unit_type_id, arch.faction))
+        .ok_or("a shared-hold carrier")?;
+    let walker_type = world
+        .catalog
+        .archetypes()
+        .find(|arch| {
+            arch.faction == carrier_type.1
+                && arch.default_locomotion.mover_type == sim_types::MoverType::Ground
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
+                && !arch.is_immobile_by_default()
+                && arch.capabilities.transport.is_none()
+                && arch.cargo_size == 1
+        })
+        .map(|arch| arch.unit_type_id)
+        .ok_or("a walker of the carrier's faction")?;
+    let carrier = world.spawn_structure(carrier_type.0, PlayerId(0), 10, 10)?;
+    for x in [9.5, 11.5, 13.5] {
+        let walker = world.spawn_unit(
+            walker_type,
+            PlayerId(0),
+            SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(14.0)),
+        )?;
+        world.try_load_unit_into_transport(walker, carrier)?;
+    }
+    let aboard = |world: &SimWorld| {
+        world
+            .entities
+            .values()
+            .filter(|e| e.transport_carrier() == Some(carrier))
+            .count()
+    };
+    let mut steps = Vec::new();
+    for step in 0..100 {
+        let commands = if step == 0 {
+            vec![sim_types::PlayerCommand {
+                player_id: PlayerId(0),
+                entities: vec![carrier],
+                order: sim_types::UnitOrder::UnloadAll,
+                queue: false,
+            }]
+        } else {
+            Vec::new()
+        };
+        let before = aboard(&world);
+        world.step(&sim_types::TickBundle {
+            tick: sim_types::Tick(world.current_tick),
+            commands,
+            state_checksum: None,
+        });
+        if aboard(&world) < before {
+            steps.push(step);
+        }
+    }
+    Ok(steps)
 }

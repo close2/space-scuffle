@@ -64,9 +64,9 @@
 use crate::catalog::UnitCatalog;
 use crate::catalog::{SplashSpec, UnitArchetype, WeaponSpec};
 use crate::combat::{
-    charge_random_delay, fires_without_attack_order, mitigate_weapon_strike, motion_allows_swing,
-    raw_strike_damage, shares_combat_plane, splash_raw_damage, step_resolved_weapon, within_band,
-    Mandate, ResolvedWeapon, TrackingAim, WeaponTarget,
+    charge_random_delay, constructing_armor, fires_without_attack_order, mitigate_weapon_strike,
+    motion_allows_swing, raw_strike_damage, shares_combat_plane, splash_raw_damage,
+    step_resolved_weapon, within_band, Mandate, ResolvedWeapon, TrackingAim, WeaponTarget,
 };
 use crate::entity::{
     ActiveProjectile, Entity, PendingLine, PendingLineView, PendingStrikes, WeaponPhase,
@@ -472,7 +472,10 @@ fn strike_through_barrier(
     let resolution = mitigate_weapon_strike(
         raw,
         source.weapon,
-        target_arch,
+        (
+            target_arch,
+            constructing_armor(target_arch, target.construction.is_some()),
+        ),
         target_upgrades,
         target.shields,
         target.hp,

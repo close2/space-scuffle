@@ -410,7 +410,7 @@ impl SimWorld {
     /// through `exit`: the unload of [`Self::unload_transport_prevalidated`], with the exit
     /// that unloads, not the one the passenger is linked to, required to be live and completed
     /// (plan `2026-12-09-nydus-network` D-2, D-4). For a carrier without a hold the two are
-    /// the same entity.
+    /// the same entity. A structure exit then gives the passenger its rally (D-5).
     pub(crate) fn unload_through_prevalidated(
         &mut self,
         passenger: EntityId,
@@ -437,7 +437,10 @@ impl SimWorld {
             }
         }
         self.validate_displacement_destination_prevalidated(passenger, destination)?;
-        self.commit_unload(passenger, exit, destination)
+        let receipt = self.commit_unload(passenger, exit, destination)?;
+        // A unit a structure sets down takes its rally (plan `2026-12-09-nydus-network` D-5).
+        self.rally_set_down(exit, passenger);
+        Ok(receipt)
     }
 
     /// Sets the validated `passenger` of `carrier` down at `destination`: the commit shared by

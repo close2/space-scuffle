@@ -8,8 +8,9 @@
 //!    transaction with its payment. This is the moment resources are spent. If the site or
 //!    the money has gone, the order ends with a [`TaskEventKind::BuildAbandoned`] event.
 //! 4. **Raising.** The foundation's countdown advances one tick for each tick a builder works
-//!    at its edge, however many are there. Hit points rise with it from a tenth of the
-//!    maximum, and damage taken stays taken. Nothing regenerates until completion: life moves
+//!    at its edge, however many are there. Hit points rise with it from the row's
+//!    `build_vital_start` of the maximum (a tenth by default; the whole for a structure that
+//!    emerges at full life, plan `2026-12-09-nydus-network` D-8), and damage taken stays taken. Nothing regenerates until completion: life moves
 //!    only with the work and with damage, and energy holds the archetype's start energy.
 //!    Shields, supply, weapons and production wait for completion.
 //! 5. **Completion.** Each builder's `Construct` order ends. A builder at the edge of a gas
@@ -21,7 +22,8 @@
 //!   stays damageable and counts as a structure, and any capable unit resumes it with
 //!   `Construct`.
 //! - **`CancelConstruction`:** the foundation is removed through the normal death path and
-//!   [`CONSTRUCTION_CANCEL_REFUND_PERCENT`] of its payment returns.
+//!   [`CONSTRUCTION_CANCEL_REFUND_PERCENT`] of its payment returns, unless its row is not
+//!   `cancelable` (plan `2026-12-09-nydus-network` D-8), which refuses the whole command.
 //! - **Foundation destroyed:** nothing is refunded, and its builder's order ends.
 //!
 //! # Invariants
@@ -39,6 +41,7 @@
 
 use super::{PreparedSpawn, ProductionInvariant, STANDARD_SUPPLY_CAP};
 use crate::economy::{Footprint, GameCommandError, GameCommandReceipt, TaskEventKind};
+use crate::world::presentation::StructureAlertRecord;
 use crate::{SimWorld, UnitArchetype};
 use sim_map::PlacementFailureReason;
 use sim_types::Supply;
@@ -59,9 +62,6 @@ pub(crate) enum Knowledge {
 
 /// Share of a foundation's payment that `CancelConstruction` returns, rounded down.
 pub const CONSTRUCTION_CANCEL_REFUND_PERCENT: u32 = 75;
-
-/// A foundation starts at one part in this many of its maximum hit points.
-const FOUNDATION_HP_DIVISOR: i32 = 10;
 
 /// Ticks a builder waits at its site for bodies to leave before giving the order up.
 const SITE_PATIENCE_TICKS: u16 = 50;
@@ -599,11 +599,23 @@ impl SimWorld {
             if cancelled.contains(&id) {
                 continue;
             }
-            let record = self
+            let entity = self
                 .entities
                 .get(&id)
-                .and_then(|entity| entity.construction)
+                .filter(|entity| entity.construction.is_some())
                 .ok_or(GameCommandError::NotAFoundation(id))?;
+            // A row that may not be cancelled refuses the whole command (plan
+            // `2026-12-09-nydus-network` D-8; 5.0.14 `Cancelable 0` on the Worm's build).
+            if self
+                .catalog
+                .get(entity.unit_type_id)
+                .is_ok_and(|arch| !arch.foundation.cancelable)
+            {
+                return Err(GameCommandError::NotCancelable(id));
+            }
+            let Some(record) = entity.construction else {
+                return Err(GameCommandError::NotAFoundation(id));
+            };
             let overflow = ProductionInvariant::Arithmetic {
                 operation: "construction refund",
             };
@@ -669,7 +681,9 @@ impl SimWorld {
         prepared.economy.gas -= arch.gas_cost;
 
         let entity = &mut prepared.entity;
-        let start_hp = entity.max_hp / SimScalar::from_i32(FOUNDATION_HP_DIVISOR);
+        // The row's share of its maximum (plan `2026-12-09-nydus-network` D-8; 5.0.14
+        // `VitalStartFactor`, 0.1 by default, exactly the former tenth).
+        let start_hp = arch.foundation.build_vital_start.of(entity.max_hp);
         let gained = entity.max_hp - start_hp;
         let ticks = arch.build_time_ticks;
         let divisor = i32::try_from(ticks.max(1)).unwrap_or(i32::MAX);
@@ -925,6 +939,11 @@ impl SimWorld {
             return;
         };
         let (shields, provided) = (arch.max_shields, arch.supply_provided);
+        let alert = arch.foundation.completion_alert.then_some((
+            entity.owner,
+            entity.unit_type_id,
+            entity.position,
+        ));
         let Some(slot) = entity.supply_owner().slot() else {
             self.report_production_failure(ProductionInvariant::InvalidPlayer {
                 player: entity.supply_owner(),
@@ -952,6 +971,16 @@ impl SimWorld {
             entity.shields = shields;
             entity.current_anim = AnimState::Idle;
         }
+        // Plan `2026-12-09-nydus-network` D-8, Amendment 1: a completion that raises an alert
+        // tells its owner's enemies where (presentation only, never hashed).
+        if let Some((owner, unit_type, position)) = alert {
+            self.presentation
+                .record_structure_alert(StructureAlertRecord {
+                    owner,
+                    unit_type,
+                    position,
+                });
+        }
     }
 
     /// Walks `id` off a site it is standing on.
@@ -978,7 +1007,7 @@ mod tests {
     /// A record laid for `max_hp` over `ticks` worked ticks, exactly as `prepare_foundation`
     /// lays it, and the health it starts with.
     fn laid(max_hp: SimScalar, ticks: u32) -> (Construction, SimScalar) {
-        let start = max_hp / SimScalar::from_i32(FOUNDATION_HP_DIVISOR);
+        let start = crate::catalog::VitalStartFactor::DEFAULT.of(max_hp);
         let gained = max_hp - start;
         let divisor = i32::try_from(ticks).unwrap_or(i32::MAX);
         let hp_per_tick = gained / SimScalar::from_i32(divisor);

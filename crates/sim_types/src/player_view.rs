@@ -183,6 +183,13 @@ pub struct PlayerView {
     /// without a channel keeps its serialized bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub channel_states: Vec<ChannelStateView>,
+    /// The completions of the viewer's enemies' structures that raised an alert on the presented
+    /// tick, in completion order (plan `2026-12-09-nydus-network` D-11, Amendment 1; 5.0.14
+    /// `NydusDetect`, `Display Enemy 1`, `Self 0`). The owner and its allies get none, and the
+    /// record grants no vision. Skipped when empty, so a record without an alert keeps its
+    /// serialized bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub structure_alerts: Vec<StructureAlertView>,
 }
 
 /// Whether a revision is the initial 0, for `skip_serializing_if`.
@@ -230,6 +237,7 @@ impl PlayerView {
         self.warp_gates.clear();
         self.autocasts.clear();
         self.channel_states.clear();
+        self.structure_alerts.clear();
     }
 
     /// The spell channel the viewer's unit `entity` holds, if the view lists one (plan
@@ -300,6 +308,17 @@ impl PlayerView {
             .ok()
             .and_then(|index| self.queues.get(index))
     }
+}
+
+/// An enemy structure's completion that raised an alert (plan `2026-12-09-nydus-network` D-11):
+/// what completed and where, and nothing else.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StructureAlertView {
+    /// The structure's catalog type.
+    pub unit_type: UnitTypeId,
+    /// Its centre on the map plane, world units `[x, y]`: presentation output, converted from
+    /// fixed point (charter §3.2).
+    pub position: [f32; 2],
 }
 
 /// An attacker that struck the viewer's units from where the viewer did not see it, shown as it
@@ -980,6 +999,10 @@ mod tests {
                 target: EntityId(56),
                 cancelable: true,
             }],
+            structure_alerts: vec![StructureAlertView {
+                unit_type: UnitTypeId(166),
+                position: [41.5, 41.5],
+            }],
         }
     }
 
@@ -1164,6 +1187,28 @@ mod tests {
         let text = ron::to_string(&view).expect("the view has no unserializable field");
         assert!(
             !text.contains("channel_states"),
+            "an empty list is skipped: {text}"
+        );
+        let back: PlayerView = ron::from_str(&text).expect("a missing list reads as empty");
+        assert_eq!(back, view);
+    }
+
+    /// Plan `2026-12-09-nydus-network` D-11: a view without a structure alert keeps the bytes a
+    /// record had before the list existed, and one with an alert round-trips.
+    #[test]
+    fn a_view_without_structure_alerts_keeps_its_bytes() {
+        let mut view = populated();
+        let with = ron::to_string(&view).expect("the view has no unserializable field");
+        assert!(
+            with.contains("structure_alerts"),
+            "a non-empty list is written"
+        );
+        let back: PlayerView = ron::from_str(&with).expect("its own output parses");
+        assert_eq!(back, view);
+        view.structure_alerts.clear();
+        let text = ron::to_string(&view).expect("the view has no unserializable field");
+        assert!(
+            !text.contains("structure_alerts"),
             "an empty list is skipped: {text}"
         );
         let back: PlayerView = ron::from_str(&text).expect("a missing list reads as empty");
