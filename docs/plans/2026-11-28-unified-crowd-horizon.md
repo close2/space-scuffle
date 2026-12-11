@@ -11725,7 +11725,7 @@ is recorded as missed in the probe and is not built; `WP89` does not run; B-318 
 The next `Horizon` amendment is **Amendment 40** (§44), stop rules from **S-H122**; `WP92`, rule name `D-H19` and
 evidence §10.57 are next free.
 
-## 44. Amendment 40 (planning agent, 2026-12-11) — B-318's Successor: Trial Y's Two Failures Traced (a Certified Walk Narrower Than the Step Can Pass, and a Repacked Ring Whose Last Room Lies Behind a Closed Passage); No Rule Is Trialled; B-318 Deferred Behind B-357, the Horizon's Narrow-Gap Clearance
+## 44. Amendment 40 (planning agent, 2026-12-11) — B-318's Successor: Trial Y's Two Failures Traced (a Certified Walk Narrower Than the Step Can Pass, and a Repacked Ring Whose Last Room Lies Behind a Closed Passage); No Rule Is Trialled; B-318 Deferred Behind B-359, the Horizon's Narrow-Gap Clearance
 
 - **Author:** a planning agent for the orchestrator. Charter §6, short note: this amendment adds no rule, changes no
   bar and moves no world. It records traces, a deferral (charter §8, the agent's scoping call) and one new bug.
@@ -11782,7 +11782,7 @@ Walker #8 pursues the pillar. Its pocket is the corner arc north of ring member 
   601.
 
 So failure 1 is not the aim. `D-H7h` certifies a walk at ρ against the bare terrain radius, `D-H17` hands the walker
-that walk, and the horizon step cannot take a gap that clears the disc by less than about 0.07. That limit is B-357
+that walk, and the horizon step cannot take a gap that clears the disc by less than about 0.07. That limit is B-359
 (§44.5).
 
 ### 44.2 Failure 2, traced: the `corridor` rise is a ring packed differently, whose last room lies behind a closed passage (`corridor` 150, 132 and 624)
@@ -11852,18 +11852,18 @@ failure 2 only with a reading of the meter that is registered before the run. Th
 4. **Scope `D-H17` to a stationary target** (`enemy-press`'s pursuits of fleeing enemies leave a ring that moves every
    tick). This answers S-H89 and S-H113 on `enemy-press` but neither Y1 nor Y2. **Not sufficient alone**; it is
    recorded for the successor.
-5. **Fix the limit itself: B-357** (§44.5), so that the horizon step passes a gap that admits its disc. This is the
+5. **Fix the limit itself: B-359** (§44.5), so that the horizon step passes a gap that admits its disc. This is the
    root of failure 1 and of B-318's own sub-margin slivers (§37.2). It is a change to the horizon pass's wall and body
    shadows or margins, so it moves every crowded world. §37.15 put it out of B-318's scope for that reason, and it
    needs a plan of its own.
 
-**Decision (agent's call, charter §8): no rule is trialled.** B-318 is deferred behind B-357. `D-H19`, `WP92` and
-S-H122 are not used by this amendment and stay next free. B-318's successor is planned only after B-357 is fixed on
+**Decision (agent's call, charter §8): no rule is trialled.** B-318 is deferred behind B-359. `D-H19`, `WP92` and
+S-H122 are not used by this amendment and stay next free. B-318's successor is planned only after B-359 is fixed on
 `main`. That amendment first re-measures `D-H17` unchanged (§37.6; `mkruleY.py` re-anchored only with an identical
 diff of its added lines), with option 4's scope written into its own pre-registration and the meter reading of §44.6
 registered before the run. It is a new amendment with its own bars.
 
-### 44.5 B-357, filed: the horizon step cannot pass a gap that admits its disc by less than about 0.07
+### 44.5 B-359, filed: the horizon step cannot pass a gap that admits its disc by less than about 0.07
 
 - **The defect.** Under `Horizon`, a walker cannot step through a gap between a standing friend and a wall that admits
   its disc (5.0.14's fit, §37.7) by less than about 0.07 world units. In 5.0.14 such a unit passes. It was measured in
@@ -11893,12 +11893,12 @@ amendment before any arm is run.
 ### 44.7 What follows
 
 - **Records.**
-  - `DESIGN.md` B-318 is marked deferred behind B-357, citing §44 and §10.57.
-  - B-357 is filed (§44.5).
+  - `DESIGN.md` B-318 is marked deferred behind B-359, citing §44 and §10.57.
+  - B-359 is filed (§44.5).
   - No owner question is filed. The deferral is a scoping call (charter §8), and Q0211 does not bear on it.
 - **Dependants.**
   - §37.13 holds: a successor of `D-H13` (B-310) is planned only on a landed handling of B-318. B-310 therefore stays
-    open behind B-318, and so behind B-357.
+    open behind B-318, and so behind B-359.
   - B-312's successor (`D-H16′`, §39) does not depend on B-318 (§37.3) and is unaffected.
 - **Red tests.** `WP88`'s tests stay in `~/scratch/hz-wp88/tests/` (§43.3) for B-318's successor. Test 5 is the scene
   §44.1 describes at radius 0.375; it remains red on HB and HBY alike.

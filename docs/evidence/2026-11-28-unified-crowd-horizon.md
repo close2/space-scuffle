@@ -3646,7 +3646,7 @@ moved battle, so `o/attr-matrix.txt` is empty.
 Y3 (`corridor` `fo_move_max`); S-H113 on Y4 (`enemy-press` `shove_e`); S-H89 on `enemy-press` (predicted
 byte-identical, moved). `D-H17` is not built, `WP89` does not run, and B-318 stays open (plan §43).
 
-### 10.57 Amendment 40 (planning: trial Y's two failures traced; B-318 deferred behind B-357; plan §44)
+### 10.57 Amendment 40 (planning: trial Y's two failures traced; B-318 deferred behind B-359; plan §44)
 
 Planning agent, 2026-12-11, branch `hz-plan40` from `hz-wp88` `de39b0b1` (`main` `f7b38c25`, schema 85). **No arm was
 built, no patch was written, no cargo command was run for a measurement, and no held-out set was played, traced,
@@ -3697,6 +3697,6 @@ replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016). XD
   - 788, 673, 839 and 314: 1,486 → 0;
   - 132, 150 and 624: 0 → 2,268.
 
-**Decision.** No successor rule is trialled (plan §44.4). B-318 is deferred behind B-357 (§44.5), D-S's limitation is
+**Decision.** No successor rule is trialled (plan §44.4). B-318 is deferred behind B-359 (§44.5), D-S's limitation is
 recorded (§44.6), and `D-H19`, `WP92` and S-H122 stay next free. No `RUN.sh` was written because nothing is to be
 measured.
