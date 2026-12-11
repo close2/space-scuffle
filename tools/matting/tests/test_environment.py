@@ -129,3 +129,39 @@ def test_every_locked_package_is_pinned_with_hashes() -> None:
 def test_the_version_matches_pyproject() -> None:
     project = tomllib.loads((tool_dir() / "pyproject.toml").read_text("utf-8"))["project"]
     assert project["version"] == matting.__version__
+
+
+CPU_INDEX = "https://download.pytorch.org/whl/cpu"
+"""The PyTorch index of the CPU wheels."""
+
+
+def test_torch_is_locked_as_the_cpu_wheel_from_the_pytorch_index() -> None:
+    # `uv run --no-config` skips discovered configuration files, not the project's own
+    # `[tool.uv]` tables: the lock must therefore carry the index for torch and torchvision.
+    lock = tomllib.loads((tool_dir() / "uv.lock").read_text("utf-8"))
+    by_name = {package["name"]: package for package in lock["package"]}
+    for name in ("torch", "torchvision"):
+        package = by_name[name]
+        assert package["source"] == {"registry": CPU_INDEX}, package["source"]
+        assert package["version"].endswith("+cpu"), package["version"]
+        for wheel in package["wheels"]:
+            assert wheel["url"].startswith("https://download-r2.pytorch.org/") or wheel["url"].startswith(
+                "https://download.pytorch.org/"
+            ), wheel["url"]
+
+
+def test_the_model_group_is_never_installed_by_default() -> None:
+    project = tomllib.loads((tool_dir() / "pyproject.toml").read_text("utf-8"))
+    model = project["dependency-groups"]["model"]
+    assert "torch==2.15.0+cpu" in model and "torchvision==0.29.2+cpu" in model
+    assert all(not dependency.startswith("torch") for dependency in project["project"]["dependencies"])
+    assert "model" not in project.get("tool", {}).get("uv", {}).get("default-groups", ["dev"])
+    assert project["tool"]["uv"]["index"] == [{"name": "pytorch-cpu", "url": CPU_INDEX, "explicit": True}]
+
+
+def test_only_matte_and_the_opt_in_model_tests_install_the_model_group() -> None:
+    code = WRAPPER.read_text("utf-8")
+    assert 'MODEL_GROUP=(--group model)' in code
+    assert code.count('"${MODEL_GROUP[@]}"') == 3, "matte, --sync-model and pytest with MATTING_MODEL_TESTS=1"
+    assert '    matte)\n        exec "${UV_RUN[@]}" "${MODEL_GROUP[@]}" python -m matting "$@"' in code
+    assert 'if [[ "${MATTING_MODEL_TESTS:-}" == "1" ]]; then\n            UV_RUN+=("${MODEL_GROUP[@]}")' in code
