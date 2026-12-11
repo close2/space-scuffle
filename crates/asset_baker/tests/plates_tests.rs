@@ -36,7 +36,7 @@
 use asset_baker::canonical_decode::decode_native;
 use asset_baker::clip_review::LOOP_STEP_MARGIN;
 use asset_baker::manifest::AtlasAlpha;
-use asset_baker::plates::checks::FrameRegion;
+use asset_baker::plates::checks::{CheckFailure, FrameRegion};
 use asset_baker::plates::record::{load_plate_set, plate_file, LoadedPlates, PLATE_RECORD_FILE};
 use asset_baker::plates::unmix::{count_invented, ring_clamp, unmix_frame};
 use asset_baker::plates::{measure_plates, PlatesError, PlatesSpec};
@@ -782,6 +782,67 @@ fn t_q1_a_pasted_veil_is_refused_and_the_fixture_passes() {
         }
         other => panic!("the pasted veil is not refused by P-6: {other:?}"),
     }
+}
+
+/// T-H1: the committed fixture passes P-9 with no core hole; the same plate set with a 30×30
+/// hole cut into the subject's core through frames 30 to 69 (in a re-hashed temporary copy)
+/// fails P-9, which follows the hole through exactly those frames and within that square.
+#[test]
+fn t_h1_a_persistent_core_hole_is_refused_and_the_fixture_passes() {
+    let spec = shipped_plates();
+    let measured = measure_plates(&ffmpeg(), &fixture_clip(), &fixture_set(), &spec, "fixture")
+        .expect("the fixture measures");
+    assert_eq!(measured.checks.core_hole, None, "{:?}", measured.checks);
+
+    let fixture = load_plate_set(&fixture_set()).expect("the fixture loads");
+    let (width, height) = (
+        fixture.record.source.width as usize,
+        fixture.record.source.height as usize,
+    );
+    // A 30×30 square with a margin wider than the core's erosion, opaque in frame 0 and in
+    // every frame it is cut from: it lies inside the core and the cut is enclosed.
+    let (cut, margin) = (30, spec.core_erode_px as usize + 2);
+    let span = cut + 2 * margin;
+    let frames: Vec<usize> = std::iter::once(0).chain(30..70).collect();
+    let opaque = |x: usize, y: usize| {
+        frames.iter().all(|f| {
+            (y..y + span).all(|r| (x..x + span).all(|c| fixture.planes[*f][r * width + c] == 255))
+        })
+    };
+    let (x0, y0) = (0..height - span)
+        .step_by(4)
+        .flat_map(|y| (0..width - span).step_by(4).map(move |x| (x, y)))
+        .find(|(x, y)| opaque(*x, *y))
+        .map(|(x, y)| (x + margin, y + margin))
+        .expect("the subject has an opaque square inside its core");
+    let mut planes = fixture.planes.clone();
+    for plane in &mut planes[30..70] {
+        for y in y0..y0 + cut {
+            plane[y * width + x0..y * width + x0 + cut].fill(0);
+        }
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    let holed = rehashed_set(dir.path(), &fixture, &planes, None);
+    let measured = measure_plates(&ffmpeg(), &fixture_clip(), &holed, &spec, "holed")
+        .expect("the holed set measures");
+    let checks = measured.checks;
+    println!("holed: {checks:?}");
+    assert!(checks.failures(&spec).contains(&CheckFailure::CoreHole));
+    let hole = checks.core_hole.expect("P-9 follows the hole");
+    let as_u32 = |v: usize| u32::try_from(v).expect("invariant: frame sizes fit u32");
+    assert_eq!(
+        (hole.first_frame, hole.last_frame, hole.frames, hole.min_px),
+        (30, 69, 40, 900)
+    );
+    assert_eq!(
+        [hole.x_min, hole.y_min, hole.x_max, hole.y_max],
+        [
+            as_u32(x0),
+            as_u32(y0),
+            as_u32(x0 + cut - 1),
+            as_u32(y0 + cut - 1)
+        ]
+    );
 }
 
 /// The first `width`-pixel run of fully opaque columns in rows `rows` of `plane`, from the

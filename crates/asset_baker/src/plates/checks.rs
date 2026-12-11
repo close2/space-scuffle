@@ -1,6 +1,6 @@
-//! The measured import checks P-3 and P-5 to P-7 of a plate set (plan
+//! The measured import checks P-3, P-5 to P-7 and P-9 of a plate set (plan
 //! `docs/plans/2026-12-09-grey-backdrop-ml-matting.md`, D-4; P-5 and P-6 as re-specified by
-//! Amendment 3 §A3.6, WP-Q).
+//! Amendment 3 §A3.6, WP-Q; P-9 added by Amendment 5, the S-P3 remedy).
 //!
 //! # Responsibility
 //! - [`NoiseAccumulator`] collects the OKLab distances of the transparent border-band pixels to
@@ -13,6 +13,9 @@
 //!     `evidence_reach_px`), grouped into 8-connected components; the heaviest component of
 //!     any frame counts, by summed alpha in ppm of the frame's area.
 //!   - **P-7:** each frame's opaque share.
+//!   - **P-9, persistent core hole:** the longest run of frames through which an enclosed
+//!     hole of at least `min_core_hole_px` pixels stays open inside the subject's core (the
+//!     silhouette of frame 0 eroded by `core_erode_px`); see [`core_hole`].
 //!   - The figures P-5 and P-6 had before WP-Q, whole-clip shares, kept as recorded
 //!     diagnostics (`far_transparent_ppm`, `kept_backdrop_ppm`) and never refused.
 //! - [`PlatesChecks`] holds the integer figures provenance keeps, and
@@ -38,6 +41,10 @@ use super::{PlatesError, PlatesSpec};
 use crate::canonical_decode::colour::{oklab_distance, oklab_from_linear, srgb_to_linear};
 use serde::{Deserialize, Serialize};
 use std::fmt;
+
+pub mod core_hole;
+
+pub use core_hole::{CoreHole, CoreHoleTracker};
 
 /// Histogram bins per OKLab unit.
 pub const BINS_PER_UNIT: u32 = 10_000;
@@ -103,7 +110,7 @@ impl Bounds {
     }
 }
 
-/// The figures of P-3 and P-5 to P-7 for one plate set, as provenance records them.
+/// The figures of P-3, P-5 to P-7 and P-9 for one plate set, as provenance records them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlatesChecks {
@@ -136,6 +143,10 @@ pub struct PlatesChecks {
     pub coverage_min_permille: u32,
     /// P-7: the largest per-frame opaque share, per mille.
     pub coverage_max_permille: u32,
+    /// P-9: the longest run of frames through which an enclosed hole of at least
+    /// `min_core_hole_px` pixels stayed open inside the subject's core, and where; `None`
+    /// when no frame had one.
+    pub core_hole: Option<CoreHole>,
 }
 
 /// The bin of OKLab distance `d`.
@@ -223,17 +234,14 @@ fn union(parent: &mut [u32], a: u32, b: u32) -> u32 {
     low
 }
 
-/// The heaviest 8-connected component of `mask`, weighted by `alpha`; on equal weights the
-/// first in scan order. `None` when the mask is empty.
+/// The 8-connected components of `mask` (`width` pixels per row): each pixel's component
+/// number, 0 outside the mask and 1, 2, … in the scan order of each component's first pixel,
+/// and the number of components.
 ///
 /// Labelling is one scan with a union-find over the already-visited neighbours (west,
-/// north-west, north, north-east), then one pass that sums each root's weight and box.
+/// north-west, north, north-east), then one pass that numbers the roots.
 #[must_use]
-pub fn heaviest_component(
-    mask: &[bool],
-    alpha: &[u8],
-    (width, _): (u32, u32),
-) -> Option<Component> {
+pub fn label_components(mask: &[bool], width: u32) -> (Vec<u32>, usize) {
     let w = width as usize;
     let mut labels = vec![0_u32; mask.len()];
     // Label 0 means "no component"; parent[0] is never used.
@@ -268,20 +276,49 @@ pub fn heaviest_component(
         }
         labels[index] = label;
     }
-    let mut weights = vec![0_u64; parent.len()];
-    let mut bounds = vec![Bounds::default(); parent.len()];
+    // A root is the smallest label of its set, and labels are handed out in scan order, so
+    // numbering the roots in label order numbers the components in scan order.
+    let mut number = vec![0_u32; parent.len()];
+    let mut count = 0_u32;
+    for (label, slot) in number.iter_mut().enumerate().skip(1) {
+        let root = find(&mut parent, u32::try_from(label).unwrap_or(u32::MAX)) as usize;
+        if root == label {
+            count += 1;
+            *slot = count;
+        }
+    }
+    for label in labels.iter_mut().filter(|l| **l != 0) {
+        *label = number[find(&mut parent, *label) as usize];
+    }
+    (labels, count as usize)
+}
+
+/// The heaviest 8-connected component of `mask`, weighted by `alpha`; on equal weights the
+/// first in scan order. `None` when the mask is empty.
+#[must_use]
+pub fn heaviest_component(
+    mask: &[bool],
+    alpha: &[u8],
+    (width, _): (u32, u32),
+) -> Option<Component> {
+    let w = width as usize;
+    let (labels, count) = label_components(mask, width);
+    let mut weights = vec![0_u64; count + 1];
+    let mut bounds = vec![Bounds::default(); count + 1];
     for (index, label) in labels.iter().enumerate().filter(|(_, l)| **l != 0) {
-        let root = find(&mut parent, *label) as usize;
-        weights[root] += u64::from(alpha[index]);
+        let label = *label as usize;
+        weights[label] += u64::from(alpha[index]);
         let (x, y) = (index % w, index / w);
-        bounds[root].include(
+        bounds[label].include(
             u32::try_from(x).unwrap_or(u32::MAX),
             u32::try_from(y).unwrap_or(u32::MAX),
         );
     }
     let mut best: Option<Component> = None;
-    for (root, weight) in weights.iter().enumerate().skip(1) {
-        let Some(box_) = bounds[root].0 else { continue };
+    for (label, weight) in weights.iter().enumerate().skip(1) {
+        let Some(box_) = bounds[label].0 else {
+            continue;
+        };
         if best.is_none_or(|b| *weight > b.alpha_sum) {
             best = Some(Component {
                 alpha_sum: *weight,
@@ -397,6 +434,7 @@ pub struct CheckAccumulator {
     cut_subject: Worst,
     stray_veil: Worst,
     coverage_permille: Vec<u32>,
+    core_hole: CoreHoleTracker,
 }
 
 /// A distance not measured: the pixel is in the silhouette, where no check needs it.
@@ -416,11 +454,12 @@ impl CheckAccumulator {
             cut_subject: Worst::default(),
             stray_veil: Worst::default(),
             coverage_permille: Vec::new(),
+            core_hole: CoreHoleTracker::default(),
         }
     }
 
     /// Adds source frame `frame`: its decoded `rgb`, its plate `alpha` and its smoothed
-    /// `backdrop`.
+    /// `backdrop`. Frames arrive in order from frame 0, which defines P-9's core.
     pub fn add_frame(
         &mut self,
         frame: usize,
@@ -438,6 +477,7 @@ impl CheckAccumulator {
         self.cut_subject.offer(ppm, region);
         let (ppm, region) = self.stray_veil(frame, alpha, &bins, &silhouette, size, spec);
         self.stray_veil.offer(ppm, region);
+        self.core_hole.add_frame(frame, &silhouette, size, spec);
         let opaque = alpha.iter().filter(|a| **a >= spec.opaque_alpha).count() as u64;
         let total = alpha.len().max(1) as u64;
         self.coverage_permille
@@ -588,6 +628,7 @@ impl CheckAccumulator {
             kept_backdrop_ppm: share(self.kept_backdrop, self.kept_total),
             coverage_min_permille: self.coverage_permille.iter().copied().min().unwrap_or(0),
             coverage_max_permille: self.coverage_permille.iter().copied().max().unwrap_or(0),
+            core_hole: self.core_hole.longest(),
         }
     }
 
@@ -636,10 +677,13 @@ pub enum CheckFailure {
     StrayVeil,
     /// P-7 coverage.
     Coverage,
+    /// P-9 persistent core hole.
+    CoreHole,
 }
 
 impl PlatesChecks {
-    /// The checks these figures fail, in the order P-3, P-5, P-6, P-7 (empty when all pass).
+    /// The checks these figures fail, in the order P-3, P-5, P-6, P-7, P-9 (empty when all
+    /// pass).
     /// The diagnostics `far_transparent_ppm` and `kept_backdrop_ppm` are never judged.
     #[must_use]
     pub fn failures(&self, spec: &PlatesSpec) -> Vec<CheckFailure> {
@@ -658,6 +702,12 @@ impl PlatesChecks {
         {
             failures.push(CheckFailure::Coverage);
         }
+        if self
+            .core_hole
+            .is_some_and(|hole| hole.frames >= spec.min_core_hole_frames)
+        {
+            failures.push(CheckFailure::CoreHole);
+        }
         failures
     }
 
@@ -666,7 +716,7 @@ impl PlatesChecks {
     ///
     /// # Errors
     /// [`PlatesError::BackdropDisagrees`], [`PlatesError::CutSubject`],
-    /// [`PlatesError::StrayVeil`] or [`PlatesError::Coverage`].
+    /// [`PlatesError::StrayVeil`], [`PlatesError::Coverage`] or [`PlatesError::CoreHole`].
     pub fn verdict(&self, spec: &PlatesSpec, clip: &str) -> Result<(), PlatesError> {
         let clip = clip.to_string();
         match self.failures(spec).first() {
@@ -693,6 +743,11 @@ impl PlatesChecks {
                 min: self.coverage_min_permille,
                 max: self.coverage_max_permille,
                 limits: (spec.coverage_min_permille, spec.coverage_max_permille),
+            }),
+            Some(CheckFailure::CoreHole) => Err(PlatesError::CoreHole {
+                clip,
+                hole: self.core_hole.unwrap_or_default(),
+                limits: (spec.min_core_hole_px, spec.min_core_hole_frames),
             }),
         }
     }
@@ -1149,6 +1204,65 @@ mod tests {
         let checks = measure(&[smoke_plume()], &spec);
         assert!(checks.kept_backdrop_ppm > 1000, "{checks:?}");
         assert_eq!(checks.failures(&spec), vec![]);
+    }
+
+    #[test]
+    fn u_h8_p9_refuses_a_persistent_core_hole_through_the_accumulator() {
+        // The shipped limits on 26 rendered frames: the clean subject, then the 30×30 hole of
+        // P-5's negative for 25 frames, which P-9 follows from frame 1 to 25.
+        let spec = shipped();
+        let mut scenes = vec![Scene::with_subject()];
+        scenes.extend(std::iter::repeat_n(hole(), 25));
+        let checks = measure(&scenes, &spec);
+        let hole = checks.core_hole.expect("the hole is followed");
+        assert_eq!(
+            (hole.first_frame, hole.last_frame, hole.frames, hole.min_px),
+            (1, 25, 25, 900)
+        );
+        assert_eq!(
+            [hole.x_min, hole.y_min, hole.x_max, hole.y_max],
+            [625, 385, 654, 414]
+        );
+        assert!(checks.failures(&spec).contains(&CheckFailure::CoreHole));
+        // A chain one frame short of the limit passes P-9.
+        let short = PlatesChecks {
+            core_hole: Some(CoreHole {
+                frames: spec.min_core_hole_frames - 1,
+                ..hole
+            }),
+            cut_subject_ppm: 0,
+            ..checks
+        };
+        assert!(!short.failures(&spec).contains(&CheckFailure::CoreHole));
+        let only_p9 = PlatesChecks {
+            cut_subject_ppm: 0,
+            cut_subject_region: None,
+            ..checks
+        };
+        match only_p9.verdict(&spec, "c") {
+            Err(PlatesError::CoreHole {
+                hole: refused,
+                limits,
+                ..
+            }) => {
+                assert_eq!(refused, hole);
+                assert_eq!(limits, (spec.min_core_hole_px, spec.min_core_hole_frames));
+            }
+            other => panic!("expected P-9, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn labels_number_components_in_scan_order() {
+        // Two blocks: the right one starts on an earlier row, so it is component 1.
+        let mut mask = vec![false; 64];
+        for (x, y) in [(5, 1), (6, 1), (5, 2), (1, 3), (1, 4), (2, 4)] {
+            mask[y * 8 + x] = true;
+        }
+        let (labels, count) = label_components(&mask, 8);
+        assert_eq!(count, 2);
+        assert_eq!((labels[8 + 5], labels[2 * 8 + 5]), (1, 1));
+        assert_eq!((labels[3 * 8 + 1], labels[4 * 8 + 2]), (2, 2));
     }
 
     #[test]
