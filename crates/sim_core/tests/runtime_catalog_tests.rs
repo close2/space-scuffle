@@ -6042,3 +6042,133 @@ fn an_edited_landed_speed_changes_the_walk() -> TestResult {
     bundle.finish()?;
     Ok(())
 }
+
+/// The authored worker whose shipped `BuilderSpec` has `peon`, and the first structure of its
+/// faction it raises that is a gas extractor.
+fn builder_and_extractor(
+    catalog: &UnitCatalog,
+    peon: sim_types::PeonRule,
+) -> Result<(UnitTypeId, UnitTypeId), Box<dyn std::error::Error>> {
+    let builder = catalog
+        .archetypes()
+        .filter(|arch| !catalog.factions().is_derived(arch.faction))
+        .find(|arch| {
+            arch.capabilities
+                .builder
+                .is_some_and(|spec| spec.peon == peon)
+        })
+        .ok_or("an authored builder with this rule")?;
+    let extractor = catalog
+        .archetypes()
+        .find(|arch| arch.capabilities.is_gas_extractor && builder.can_raise(arch))
+        .ok_or("its extractor")?;
+    Ok((builder.unit_type_id, extractor.unit_type_id))
+}
+
+/// Plan `2026-12-10-faction-construction` P-14 (charter §3.3, C6): the construction model is the
+/// worker's data. A `units.ron` with the Probe and Drone analogues' builder specs swapped loads
+/// with no code change, and then the Probe analogue is consumed by the extractor it lays and the
+/// Drone analogue is free once it lays its own.
+#[test]
+fn swapped_builder_specs_swap_the_construction_models() -> TestResult {
+    use sim_types::PeonRule;
+    let bundle = Bundle::new("swapped-builders")?;
+    let shipped = bundle.load()?;
+    let (probe, probe_gas) = builder_and_extractor(&shipped.units, PeonRule::Released)?;
+    let (drone, drone_gas) = builder_and_extractor(&shipped.units, PeonRule::Consumed)?;
+    let path = bundle.directory.join(FILES[0]);
+    let text = std::fs::read_to_string(&path)?;
+    let released = "builder: Some((peon: Released, approach: Edge))";
+    let consumed = "builder: Some((peon: Consumed, approach: Centre))";
+    assert_eq!(
+        (
+            text.matches(released).count(),
+            text.matches(consumed).count()
+        ),
+        (1, 1)
+    );
+    let swapped = text
+        .replace(released, "SWAP_MARKER")
+        .replace(consumed, released)
+        .replace("SWAP_MARKER", consumed);
+    std::fs::write(&path, swapped)?;
+    let edited = bundle.load()?;
+    bundle.finish()?;
+    let rule = |id| {
+        edited
+            .units
+            .get(id)
+            .ok()
+            .and_then(|arch| arch.capabilities.builder)
+            .map(|spec| spec.peon)
+    };
+    assert_eq!(rule(probe), Some(PeonRule::Consumed));
+    assert_eq!(rule(drone), Some(PeonRule::Released));
+
+    let side = 32_u32;
+    let cells = vec![MapCell::default_ground(CliffLevel(0)); (side * side) as usize];
+    let gas = |x: u32| sim_map::ResourceNode {
+        pos: SimVec2::new(
+            SimScalar::from_num(x) + SimScalar::HALF,
+            SimScalar::from_num(16.5),
+        ),
+        kind: sim_types::ResourceKind::Gas,
+        remaining: 1_000,
+        cell: (x, 16),
+        placed: None,
+    };
+    let map = GameMap::from_cells(side, side, cells, vec![gas(8), gas(24)], Vec::new())?;
+    let mut world = SimWorld::with_catalogs(map, 7, edited.units, edited.upgrades)?;
+    let me = PlayerId(0);
+    world.player_resources[sim_types::PlayerSlot::ALL[0]].minerals = 1_000;
+    let point = |x: i32, y: i32| SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y));
+    let probe_unit = world.spawn_unit(probe, me, point(8, 8))?;
+    let drone_unit = world.spawn_unit(drone, me, point(24, 8))?;
+    let order = |unit, structure_type, cell_x| sim_types::PlayerCommand {
+        player_id: me,
+        entities: vec![unit],
+        order: sim_types::UnitOrder::Build {
+            structure_type,
+            cell_x,
+            cell_y: 15,
+        },
+        queue: false,
+    };
+    let tick = world.current_tick;
+    world.step(&sim_types::TickBundle {
+        tick: sim_types::Tick(tick),
+        commands: vec![
+            order(probe_unit, probe_gas, 7),
+            order(drone_unit, drone_gas, 23),
+        ],
+        state_checksum: None,
+    });
+    for _ in 0..400 {
+        let tick = world.current_tick;
+        world.step(&sim_types::TickBundle {
+            tick: sim_types::Tick(tick),
+            commands: Vec::new(),
+            state_checksum: None,
+        });
+    }
+    let laid = |kind| {
+        world
+            .entities
+            .values()
+            .find(|entity| entity.unit_type_id == kind)
+            .map(|entity| entity.id)
+    };
+    let probe_site = laid(probe_gas).ok_or("the Probe analogue laid its extractor")?;
+    assert!(
+        laid(drone_gas).is_some(),
+        "the Drone analogue laid its extractor"
+    );
+    assert_eq!(
+        world.entities[&probe_unit].inside_foundation,
+        Some(probe_site)
+    );
+    let free = &world.entities[&drone_unit];
+    assert!(free.inside_foundation.is_none() && !free.is_hidden());
+    assert!(free.order_queue.is_empty());
+    Ok(())
+}

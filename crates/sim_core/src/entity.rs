@@ -855,8 +855,7 @@ pub struct Entity {
     /// The foundation this unit became and is hidden inside (plan
     /// `2026-12-10-faction-construction` D-4: a `PeonRule::Consumed` builder, 5.0.14
     /// `PeonHide 1`), until the foundation completes, is cancelled or dies. `None` for every
-    /// other unit, and for every unit until the consumed builder is laid (the plan's WP3).
-    /// Hashed.
+    /// other unit. Hashed.
     pub inside_foundation: Option<EntityId>,
     /// Independent ability cooldown timers for up to 4 ability slots.
     pub ability_cooldowns: [u16; 4],
@@ -1227,11 +1226,16 @@ impl Entity {
         self.is_cloaked && !self.status_modifiers.reveal
     }
 
-    /// Whether the unit takes part in the movement and collision phases: alive, in the world
-    /// and not flown by a displacement, whose position the effect engine drives (D-8).
+    /// Whether the unit takes part in the movement and collision phases: alive, in the world,
+    /// not flown by a displacement, whose position the effect engine drives (D-8), and not
+    /// hidden inside the foundation it became, which holds it at the site's centre (plan
+    /// `2026-12-10-faction-construction` D-4).
     #[must_use]
     pub fn takes_part_in_movement(&self) -> bool {
-        self.is_alive() && !self.is_loaded_in_transport() && self.displacement.is_none()
+        self.is_alive()
+            && !self.is_loaded_in_transport()
+            && self.displacement.is_none()
+            && !self.is_inside_foundation()
     }
 
     /// The unit's hangar, if its archetype has one (plan `2026-11-28-carrier-interceptors` D-3).
@@ -1306,16 +1310,24 @@ impl Entity {
         self.task.housed_in.is_some()
     }
 
+    /// Whether this unit became a foundation and is hidden inside it (plan
+    /// `2026-12-10-faction-construction` D-4; see [`Self::inside_foundation`]).
+    #[must_use]
+    pub const fn is_inside_foundation(&self) -> bool {
+        self.inside_foundation.is_some()
+    }
+
     /// Whether this unit is in the editor's filter state `Hidden` (plan
-    /// `2026-11-24-hidden-harvesters` D-4): carried in a transport, or inside a structure that
-    /// hides its harvesters. In `StarCraft` II 5.0.14 weapons (144 of 146 `TargetFilters`),
+    /// `2026-11-24-hidden-harvesters` D-4): carried in a transport, inside a structure that
+    /// hides its harvesters, or inside the foundation it became (plan
+    /// `2026-12-10-faction-construction` D-4, 5.0.14 `PeonHide`). In `StarCraft` II 5.0.14 weapons (144 of 146 `TargetFilters`),
     /// acquisition (`AcquireFilters`), effect searches (199 of 247 `SearchFilters`), loading and
     /// the `CasterIsNotHidden` validator exclude `Hidden` units, so a hidden unit is not
     /// acquired, attacked, splashed, found by a search or loaded, and it casts, acquires and
     /// sees nothing.
     #[must_use]
     pub const fn is_hidden(&self) -> bool {
-        self.is_loaded_in_transport() || self.is_housed()
+        self.is_loaded_in_transport() || self.is_housed() || self.is_inside_foundation()
     }
 
     /// Whether other units pass through this one in the movement phase: it is no collision pair
@@ -1435,7 +1447,9 @@ impl Entity {
         mut order: UnitOrder,
         queue: bool,
     ) -> Result<bool, EntityAdmissionError> {
-        if self.is_loaded_in_transport() {
+        // A unit inside the foundation it became takes no order until a cancel returns it
+        // (plan `2026-12-10-faction-construction` D-4).
+        if self.is_loaded_in_transport() || self.is_inside_foundation() {
             return Ok(false);
         }
         if let UnitOrder::AttackTarget { origin, .. } = &mut order {

@@ -3,7 +3,8 @@
 //! # The life of a building
 //! 1. **Order.** `Build` is admitted against cost, tech, a capable builder and the site, all
 //!    before anything changes. Nothing is paid yet; two orders may promise the same minerals.
-//! 2. **Walk.** The builder walks to the edge of the site.
+//! 2. **Walk.** The builder walks to the edge of the site, or, if its `BuilderSpec` lays from
+//!    the centre (the Drone analogue's, plan `2026-12-10-faction-construction` D-4), onto it.
 //! 3. **Payment.** On arrival every check is repeated, and the foundation appears in one
 //!    transaction with its payment. This is the moment resources are spent. If the site or
 //!    the money has gone, the order ends with a [`TaskEventKind::BuildAbandoned`] event.
@@ -13,14 +14,17 @@
 //!    is raised by its builders: its countdown advances one tick for each tick a builder works
 //!    at its edge, however many are there. A released builder's (the Probe analogue's,
 //!    `PeonMaintained 0`) raises itself one tick per production phase, and its builder's
-//!    `Build` ends as the foundation is laid (D-3). Hit points rise with it from a tenth of the
+//!    `Build` ends as the foundation is laid (D-3). A consumed builder's (the Drone analogue's,
+//!    `PeonHide 1`) raises itself too, and its builder is hidden inside it with no supply
+//!    until it completes, is cancelled or dies (D-4, `production::consumed`). Hit points rise with it from a tenth of the
 //!    maximum, and damage taken stays taken. Nothing regenerates until completion: life moves
 //!    only with the work and with damage, and energy holds the archetype's start energy.
 //!    Shields, supply, weapons and production wait for completion.
 //! 5. **Completion.** Each builder's `Construct` order ends. A builder at the edge of a gas
 //!    extractor that has just completed, able to gather and with nothing queued behind its
 //!    order, gathers from it instead (plan `2026-12-03-worker-to-unfinished-extractor` D-5).
-//!    A foundation that raises itself reports its own completion (D-9).
+//!    A foundation that raises itself reports its own completion (D-9). The builder hidden
+//!    inside a consumed builder's foundation leaves the world (`PeonKillFinish 1`).
 //!
 //! # Interruptions
 //! - **Builder lost or called away:** construction of a foundation raised by its builders
@@ -28,8 +32,10 @@
 //!   any capable unit resumes it with `Construct`. A foundation that raises itself never pauses,
 //!   and `Construct` on it is refused (D-5).
 //! - **`CancelConstruction`:** the foundation is removed through the normal death path and
-//!   [`CONSTRUCTION_CANCEL_REFUND_PERCENT`] of its payment returns.
-//! - **Foundation destroyed:** nothing is refunded, and its builder's order ends.
+//!   [`CONSTRUCTION_CANCEL_REFUND_PERCENT`] of its payment returns. A builder hidden inside
+//!   comes back out at the site's centre with its supply.
+//! - **Foundation destroyed:** nothing is refunded, and its builder's order ends. A builder
+//!   hidden inside dies with it.
 //!
 //! # Invariants
 //! - A foundation contributes no supply until it completes, so the supply ledger only ever
@@ -50,8 +56,9 @@ use crate::{SimWorld, UnitArchetype};
 use sim_map::PlacementFailureReason;
 use sim_types::Supply;
 use sim_types::{
-    AnimState, EntityId, PlacementFlag, PlacementFlags, PlayerId, ResourceKind, ResourceNodeId,
-    ShapeKind, SimScalar, Tick, UnitOrder, UnitTypeId, VisibilityState,
+    AnimState, BuildApproach, BuilderSpec, EntityId, PeonRule, PlacementFlag, PlacementFlags,
+    PlayerId, ResourceKind, ResourceNodeId, ShapeKind, SimScalar, Tick, UnitOrder, UnitTypeId,
+    VisibilityState,
 };
 use thiserror::Error;
 
@@ -664,9 +671,17 @@ impl SimWorld {
             .ok_or_else(|| overflow.clone())?;
         economy.gas = economy.gas.checked_add(refund.1).ok_or(overflow)?;
         for id in cancelled {
-            // The normal reap removes it this tick, releasing the footprint and any watcher.
+            // The normal reap removes it this tick, releasing the footprint and any watcher,
+            // and returns the builder hidden inside, if any (D-4).
             if let Some(entity) = self.entities.get_mut(&id) {
                 entity.hp = SimScalar::ZERO;
+                if let Some(builder) = entity
+                    .construction
+                    .as_mut()
+                    .and_then(|record| record.consumed_builder.as_mut())
+                {
+                    builder.release = true;
+                }
             }
         }
         self.player_resources[slot] = economy;
@@ -813,16 +828,24 @@ impl SimWorld {
                 return;
             }
         };
-        if self
-            .entities
-            .get(&id)
-            .is_some_and(|actor| self.stands_on(actor, site))
+        let spec = self.builder_spec(id);
+        let from_centre = spec.is_some_and(|spec| spec.approach == BuildApproach::Centre);
+        if !from_centre
+            && self
+                .entities
+                .get(&id)
+                .is_some_and(|actor| self.stands_on(actor, site))
         {
             // The builder has wandered onto its own site: step off before laying anything.
             self.leave_footprint(id, site);
             return;
         }
-        match self.approach_footprint(id, site, Self::approach_edge) {
+        let approach = if from_centre {
+            self.approach_site_centre(id, site)
+        } else {
+            self.approach_footprint(id, site, Self::approach_edge)
+        };
+        match approach {
             crate::economy::Approach::Walking => return,
             crate::economy::Approach::Unreachable => {
                 self.end_task(id, Some(TaskEventKind::Unreachable));
@@ -836,10 +859,12 @@ impl SimWorld {
             self.end_task(id, Some(TaskEventKind::BuildAbandoned(reason)));
             return;
         }
+        // A builder that lays from the centre stands on its own site and is about to be hidden
+        // inside it, so it never obstructs it (D-4); every other body does.
         if self
             .entities
             .values()
-            .any(|body| self.stands_on(body, site))
+            .any(|body| !(from_centre && body.id == id) && self.stands_on(body, site))
         {
             let waited = self.entities.get_mut(&id).map_or(u16::MAX, |actor| {
                 actor.task.wait_ticks = actor.task.wait_ticks.saturating_add(1);
@@ -850,7 +875,12 @@ impl SimWorld {
             }
             return;
         }
-        let raising = self.raising_by(id);
+        if spec.is_some_and(|spec| spec.peon == PeonRule::Consumed) {
+            // The builder becomes the foundation (D-4).
+            self.lay_consumed_foundation(id, structure_type, owner, site);
+            return;
+        }
+        let raising = Self::raising_of(spec);
         match self.place_foundation(structure_type, owner, site, raising) {
             // A maintained builder stays to work the foundation it laid.
             Ok(foundation) if raising == Raising::Builders => {
@@ -869,24 +899,52 @@ impl SimWorld {
         }
     }
 
-    /// Who advances a foundation builder `id` lays, by its archetype's `BuilderSpec` (plan
-    /// `2026-12-10-faction-construction` D-2, D-3). A `Released` builder's foundation raises
-    /// itself. A `Maintained` builder's is raised by its builders, and so, until the consumed
-    /// builder becomes its foundation (the plan's WP3, D-4), is a `Consumed` builder's. A unit
-    /// with no spec cannot hold an admitted `Build`; it is answered as a maintained builder.
-    fn raising_by(&self, id: EntityId) -> Raising {
-        let peon = self
-            .entities
+    /// The `BuilderSpec` of builder `id`'s archetype, if it has one (D-1).
+    fn builder_spec(&self, id: EntityId) -> Option<BuilderSpec> {
+        self.entities
             .get(&id)
             .and_then(|actor| self.catalog.get(actor.unit_type_id).ok())
             .and_then(|arch| arch.capabilities.builder)
-            .map(|spec| spec.peon);
-        match peon {
-            Some(sim_types::PeonRule::Released) => Raising::Itself,
-            Some(sim_types::PeonRule::Maintained | sim_types::PeonRule::Consumed) | None => {
-                Raising::Builders
-            }
+    }
+
+    /// Who advances a foundation laid by a builder with `spec` (plan
+    /// `2026-12-10-faction-construction` D-2 to D-4): a `Released` or `Consumed` builder's
+    /// foundation raises itself, a `Maintained` builder's is raised by its builders. A unit
+    /// with no spec cannot hold an admitted `Build`; it is answered as a maintained builder.
+    fn raising_of(spec: Option<BuilderSpec>) -> Raising {
+        match spec.map(|spec| spec.peon) {
+            Some(PeonRule::Released | PeonRule::Consumed) => Raising::Itself,
+            Some(PeonRule::Maintained) | None => Raising::Builders,
         }
+    }
+
+    /// Walks builder `id`, which lays from the site's centre (`BuildApproach::Centre`, 5.0.14
+    /// `RangeIncludesBuilding 0`), onto `site`, reporting how that stands this tick (D-4). It
+    /// has arrived once its centre lies inside the footprint (`Footprint::contains`). A site
+    /// whose centre cell no ground unit can stand on (a gas node under an extractor) is
+    /// approached at its edge as an edge builder's is, and the builder is set at the centre
+    /// when it lays the foundation.
+    fn approach_site_centre(&mut self, id: EntityId, site: Footprint) -> crate::economy::Approach {
+        let centre = site.centre();
+        let cell = (site.left + site.width / 2, site.bottom + site.height / 2);
+        if !self.cell_is_walkable(cell.0, cell.1) {
+            return self.approach_footprint(id, site, Self::approach_edge);
+        }
+        let Some(actor) = self.entities.get(&id) else {
+            return crate::economy::Approach::Unreachable;
+        };
+        if site.contains(actor.position) {
+            self.halt_task(id);
+            return crate::economy::Approach::Arrived;
+        }
+        if actor.task.goal.is_some() {
+            return crate::economy::Approach::Walking;
+        }
+        if actor.task.legs >= crate::economy::MAX_TASK_LEGS {
+            return crate::economy::Approach::Unreachable;
+        }
+        self.set_task_goal(id, centre);
+        crate::economy::Approach::Walking
     }
 
     /// One tick of a `Construct` order at the front of `id`'s queue.
@@ -999,6 +1057,9 @@ impl SimWorld {
             return;
         };
         let (shields, provided) = (arch.max_shields, arch.supply_provided);
+        let consumed = entity
+            .construction
+            .and_then(|record| record.consumed_builder);
         let Some(slot) = entity.supply_owner().slot() else {
             self.report_production_failure(ProductionInvariant::InvalidPlayer {
                 player: entity.supply_owner(),
@@ -1025,6 +1086,11 @@ impl SimWorld {
             entity.captured_supply_provided = provided;
             entity.shields = shields;
             entity.current_anim = AnimState::Idle;
+        }
+        // The builder hidden inside leaves the world with its completion (D-4, 5.0.14
+        // `PeonKillFinish`).
+        if let Some(builder) = consumed {
+            self.remove_consumed_builder(builder);
         }
     }
 

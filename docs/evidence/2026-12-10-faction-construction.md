@@ -99,3 +99,56 @@ yet, so behaviour and checksums are unchanged; the proof is in §2.1.
 - Catalog data are not hashed: no `checksum/` file reads `ArchetypeCapabilities`.
 - P-13: `catalog::builders` unit tests (5) refuse each typed error and accept every other combination; a units-only
   parse refuses a `Maintained/Centre` row at conversion.
+
+## 3. WP3: the consumed builder
+
+D-4 is built in `production/consumed.rs` (laying, removal at completion, the reap hook
+`release_consumed_builders`) with the walk, the obstruction exemption and the dispatch in `production/construction.rs`
+(`approach_site_centre`, `raising_of`), `Footprint::contains` beside `gap` (V-4), and `Entity::inside_foundation`
+read by `Entity::is_inside_foundation` and `Entity::is_hidden`. No hashed field was added (WP2 hashed
+`inside_foundation` ahead), so the goldens are byte-identical (§3.3).
+
+### 3.1 A decision the plan did not state: a site the builder cannot walk onto
+
+D-4 has a `Centre` builder arrive when its centre lies inside the footprint. An extractor's site is a gas node's
+footprint, whose cells are not ground-pathable, so no walk can end inside it. WP3 decides: when the site's centre
+cell is not walkable, the `Centre` builder approaches the site's edge as an `Edge` builder does, and is set at the
+centre when it lays the foundation (as on every site). 5.0.14's Drone behaves this way at a Vespene Geyser: it stops
+at the geyser and the Extractor's morph starts there. Proposed for the plan as an amendment by the orchestrator; P-9's
+consumed half (`a_consumed_builder_becomes_its_extractor`) pins it.
+
+### 3.2 Readers of the hidden link (§16 risk)
+
+`is_hidden` gains the builder inside a foundation for every reader at once (acquisition, the spatial hash, weapons,
+effects and searches, vision, casting, steering pairs, follow, landing and exits). The readers that key on
+`is_housed` or `is_loaded_in_transport` directly were each read:
+
+| Reader | Disposition |
+|---|---|
+| `Entity::issue_order` (`is_loaded_in_transport`) | also refuses a unit inside a foundation |
+| `Entity::takes_part_in_movement` | excludes it: the movement and contact phases never move it off its site's centre |
+| `world/commands.rs` `is_dropped_recipient` (`is_housed`) | also drops it, so no player command reaches it |
+| `transport/orders.rs` load target, `LoadAll` answerers, the loader's step (`is_housed`) | also refuse it |
+| `combat_resolution/impact_spawn.rs`, `hangar/phase.rs` (`loaded \|\| housed`) | now `is_hidden`: same set plus the new case |
+| `transport/lifecycle.rs` death group shatter (`is_loaded_in_transport`) | no shatter for it either (U-26) |
+| `movement/groups.rs` route-group retain (`is_loaded_in_transport`) | also leaves the group |
+| `economy/harvest.rs` `release_housed_harvesters` (`housing`) | unchanged: the new hook runs beside it |
+| `player_view.rs` own units, `world/snapshot.rs` `housed` | WP5 (D-11, V-5) |
+| `power.rs`, `creep/*`, `tech_tree.rs`, `production/mod.rs` prerequisites and admission, `production/rally.rs`, `economy/mod.rs` selection and task list, `combat_resolution.rs` missile follow, `movement/mod.rs` admission | unchanged: the hidden unit is no power or creep source, no completed structure, holds no order and is never a recipient (dropped first); a missile that follows any hidden unit leaves the filters to the impact, as for a housed harvester |
+
+### 3.3 Proofs
+
+- **S-C1, goldens.** No `*.ron` fixture under `crates/*/tests/` and no pinned checksum constant is edited by the WP3
+  commit; `golden_replay_tests` and `checksum_state_tests` pass on it unchanged.
+- **S-C2.** No test that builds with the SCV analogue changed an expectation; P-1's 900-tick trace still matches.
+- **S-C3, P-12.** Every new Drone test steps through `step_checked`, which asserts `validate_supply_ledger` after
+  every tick, including the cancel above the cap (P-5).
+- **S-C4.** The cancelled builder's cell holds no structure after the reap, and it walks away on its next order.
+- **Training over the cap.** `charge_job` refuses a job that reserves supply while `supply_used + reserved > supply_max`
+  (`production/mod.rs`), so a player above the cap after a cancel trains nothing until supply frees, as 5.0.14
+  refuses.
+- **P-14.** `runtime_catalog_tests::swapped_builder_specs_swap_the_construction_models` swaps the two specs in a
+  copied `units.ron` (the Coven's Ghoul Thrall follows its source through the derivation) and plays both models.
+- **P-16 rotations.** `movement_order_rotations_agree_on_faction_construction`: 18 checkpoints over 900 ticks of two
+  consumed builders (one with a queued order, one at an extractor), a released builder and a cancel agree under
+  rotations 0, 1 and 7.

@@ -338,6 +338,7 @@ impl SimWorld {
                 entities.get(&id).is_some_and(|entity| {
                     entity.is_alive()
                         && !entity.is_loaded_in_transport()
+                        && !entity.is_inside_foundation()
                         && !ordinal_consumed(ordinal, entity.active_route_ordinal())
                 })
             });
