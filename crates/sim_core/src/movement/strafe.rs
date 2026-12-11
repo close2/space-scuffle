@@ -137,7 +137,8 @@ impl SimWorld {
         let Some(strafe) = strafe else {
             return Ok(None);
         };
-        let target_policy = MotionPolicy::resolve(&self.catalog, &self.map, target)?;
+        let target_policy =
+            MotionPolicy::resolve(&self.catalog, &self.map, self.stance_research(), target)?;
         Ok(Some((strafe, target_policy.radius)))
     }
 }
