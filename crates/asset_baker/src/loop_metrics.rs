@@ -11,14 +11,17 @@
 //!   state's treatment. [`plan_scale_lock`] measures every
 //!   kept frame against the first, fits the zoom as a straight line in `ln(magnification)` and
 //!   decides whether to lock it, leave it, or refuse the clip; [`apply_scale_lock`] enlarges
-//!   every frame to the framing of the most zoomed-in one with sub-pixel bilinear sampling;
+//!   every frame to the framing of the most zoomed-in one with sub-pixel bilinear sampling, and
+//!   [`apply_scale_lock_premultiplied`] does the same to straight-alpha frames in premultiplied
+//!   linear light, so that a plated state's colour and alpha move together;
 //!   [`downsample_half`] brings the twice-size frames to the frame size; and
 //!   [`crossfade_into_first`] blends the last frames toward frame 0 in linear light.
 //!
 //! # How it fits
 //! `ffmpeg_importer::decode_repaired_clip` runs the repair on the frames a state keeps, before
 //! `framing::frame_to_square` completes them to squares, and `provenance` records what it did
-//! (`SeamRecord`). Nothing here knows any catalog identity: which states are repaired is data
+//! (`SeamRecord`). `plates::bake_plated_clip` runs [`plan_scale_lock`] on a plated state's
+//! decoded kept frames and [`apply_scale_lock_premultiplied`] on their unmixed ones. Nothing here knows any catalog identity: which states are repaired is data
 //! (`media_style.ron`, charter §3.3).
 //!
 //! # Coordinates and units
@@ -885,53 +888,107 @@ pub fn apply_scale_lock(frames: &[RgbaImage], plan: &ScaleLockPlan) -> Vec<RgbaI
     if !plan.apply {
         return frames.to_vec();
     }
-    let target = index_f64(plan.target());
-    let target_offset = [plan.offset_x.at(target), plan.offset_y.at(target)];
     frames
         .iter()
         .enumerate()
-        .map(|(k, frame)| {
-            let k = index_f64(k);
-            let ratio = (plan.log_magnification.at(k) - plan.log_magnification.at(target)).exp();
-            let offset = [plan.offset_x.at(k), plan.offset_y.at(k)];
-            resample(frame, ratio, target_offset, offset)
-        })
+        .map(|(k, frame)| resample(frame, &frame_map(plan, k, frame.dimensions())))
         .collect()
 }
 
-/// `frame` sampled at `c + ratio (q - c - before) + after` for every pixel `q`.
-fn resample(frame: &RgbaImage, ratio: f64, before: [f64; 2], after: [f64; 2]) -> RgbaImage {
-    let (w, h) = (frame.width() as usize, frame.height() as usize);
-    let cx = index_f64(w.saturating_sub(1)) / 2.0;
-    let cy = index_f64(h.saturating_sub(1)) / 2.0;
-    let (max_x, max_y) = (index_f64(w - 1), index_f64(h - 1));
+/// The plan's bilinear map of kept frame `k` of `width`×`height` pixels: output pixel `q`
+/// samples the frame at `c + (M_k / M_t)(q - c - D_t) + D_k` ([`apply_scale_lock`]).
+fn frame_map(plan: &ScaleLockPlan, k: usize, (width, height): (u32, u32)) -> BilinearMap {
+    let target = index_f64(plan.target());
+    let k = index_f64(k);
+    let ratio = (plan.log_magnification.at(k) - plan.log_magnification.at(target)).exp();
+    BilinearMap::new(
+        (width as usize, height as usize),
+        ratio,
+        [plan.offset_x.at(target), plan.offset_y.at(target)],
+        [plan.offset_x.at(k), plan.offset_y.at(k)],
+    )
+}
+
+/// One frame's sampling map, `c + ratio (q - c - before) + after` for every output pixel `q`,
+/// with the source positions clamped to the frame so that a sample beyond it repeats the edge
+/// pixel. The positions are those of [`apply_scale_lock`]'s module-level coordinates.
+struct BilinearMap {
+    /// Per output column: the offset of the left source pixel's first channel in a row of four
+    /// channels per pixel, that of the right one, and the right one's weight.
+    columns: Vec<(usize, usize, f64)>,
+    /// Frame height, in pixels.
+    height: usize,
+    /// The vertical centre `(height - 1) / 2`.
+    centre_y: f64,
+    /// The map's ratio.
+    ratio: f64,
+    /// The vertical `before`.
+    before_y: f64,
+    /// The vertical `after`.
+    after_y: f64,
+}
+
+impl BilinearMap {
+    /// The map of a `width`×`height` frame (both non-zero).
+    fn new((width, height): (usize, usize), ratio: f64, before: [f64; 2], after: [f64; 2]) -> Self {
+        let cx = index_f64(width.saturating_sub(1)) / 2.0;
+        let max_x = index_f64(width - 1);
+        let columns = (0..width)
+            .map(|x| {
+                let sx =
+                    (cx + ratio * (index_f64(x) - cx - before[0]) + after[0]).clamp(0.0, max_x);
+                let x0 = to_index(sx);
+                (4 * x0, 4 * (x0 + 1).min(width - 1), sx - index_f64(x0))
+            })
+            .collect();
+        Self {
+            columns,
+            height,
+            centre_y: index_f64(height.saturating_sub(1)) / 2.0,
+            ratio,
+            before_y: before[1],
+            after_y: after[1],
+        }
+    }
+
+    /// Output row `y`'s source rows, upper and lower, and the lower one's weight.
+    fn row(&self, y: usize) -> (usize, usize, f64) {
+        let max_y = index_f64(self.height - 1);
+        let sy = (self.centre_y
+            + self.ratio * (index_f64(y) - self.centre_y - self.before_y)
+            + self.after_y)
+            .clamp(0.0, max_y);
+        let y0 = to_index(sy);
+        (y0, (y0 + 1).min(self.height - 1), sy - index_f64(y0))
+    }
+}
+
+/// `frame` sampled through `map`, each byte channel interpolated as it is (straight bytes).
+fn resample(frame: &RgbaImage, map: &BilinearMap) -> RgbaImage {
+    let row_bytes = 4 * frame.width() as usize;
     let source = frame.as_raw();
     let mut resampled = RgbaImage::new(frame.width(), frame.height());
     let out: &mut [u8] = &mut resampled;
     // PERFORMANCE RATIONALE:
     // Why: A twice-size Veo state is 16 frames of 1024×576 pixels: 9.4 million bilinear samples
     // of four channels per bake; `get_pixel`/`put_pixel` bounds-check and copy every access.
+    // A plated state locks its full 1280×720 frames: 0.9 million samples per frame, each first
+    // converted to premultiplied linear light.
     // What: The source columns and weights of every output column are computed once per frame
-    // (the map is the same for every row), each row's source rows once, and the loop reads and
-    // writes the raw RGBA bytes through row slices.
-    // Trade-off: A per-frame column table and index arithmetic in place of pixel accessors, for
-    // a repair well under a second.
-    let columns: Vec<(usize, usize, f64)> = (0..w)
-        .map(|x| {
-            let sx = (cx + ratio * (index_f64(x) - cx - before[0]) + after[0]).clamp(0.0, max_x);
-            let x0 = to_index(sx);
-            (4 * x0, 4 * (x0 + 1).min(w - 1), sx - index_f64(x0))
-        })
-        .collect();
-    let row_bytes = 4 * w;
+    // (the map is the same for every row, `BilinearMap`), each row's source rows once, and the
+    // loop reads and writes the raw RGBA bytes through row slices. The premultiplied lock
+    // converts each source pixel to premultiplied linear `f32` once per frame, not once per tap,
+    // and shares the column table.
+    // Trade-off: A per-frame column table and index arithmetic in place of pixel accessors, and
+    // for the premultiplied lock one `f32` copy of the frame (14.7 MB at 1280×720), for a repair
+    // well under a second per frame.
     for (y, out_row) in out.chunks_exact_mut(row_bytes).enumerate() {
-        let sy = (cy + ratio * (index_f64(y) - cy - before[1]) + after[1]).clamp(0.0, max_y);
-        let y0 = to_index(sy);
-        let fy = sy - index_f64(y0);
+        let (y0, y1, fy) = map.row(y);
         let top = &source[y0 * row_bytes..(y0 + 1) * row_bytes];
-        let y1 = (y0 + 1).min(h - 1);
         let bottom = &source[y1 * row_bytes..(y1 + 1) * row_bytes];
-        for (pixel, &(left, right, fx)) in out_row.as_chunks_mut::<4>().0.iter_mut().zip(&columns) {
+        for (pixel, &(left, right, fx)) in
+            out_row.as_chunks_mut::<4>().0.iter_mut().zip(&map.columns)
+        {
             for (c, channel) in pixel.iter_mut().enumerate() {
                 let upper = lerp(top[left + c], top[right + c], fx);
                 let lower = lerp(bottom[left + c], bottom[right + c], fx);
@@ -940,6 +997,84 @@ fn resample(frame: &RgbaImage, ratio: f64, before: [f64; 2], after: [f64; 2]) ->
         }
     }
     resampled
+}
+
+/// As [`apply_scale_lock`], for frames with straight alpha (a plated state's unmixed frames,
+/// plan `2026-12-09-grey-backdrop-ml-matting.md` Amendment 3 §A3.5): every frame is sampled
+/// through the same bilinear map, but in premultiplied linear light, so that colour and alpha
+/// move together and an edge toward transparency neither darkens nor brightens. The frames are
+/// returned unchanged, byte for byte, when the plan applies nothing.
+///
+/// Each source pixel becomes `(α·L(r), α·L(g), α·L(b), α)`, `L` the sRGB curve's checked-in
+/// table and `α` the byte over 255; the four channels are interpolated, and the result returns
+/// to straight sRGB bytes by dividing the colour by the interpolated `α`. A pixel whose alpha
+/// rounds to 0 is `(0, 0, 0, 0)`. A sample beyond the frame repeats its edge pixel.
+#[must_use]
+pub fn apply_scale_lock_premultiplied(
+    frames: &[RgbaImage],
+    plan: &ScaleLockPlan,
+) -> Vec<RgbaImage> {
+    if !plan.apply {
+        return frames.to_vec();
+    }
+    frames
+        .iter()
+        .enumerate()
+        .map(|(k, frame)| resample_premultiplied(frame, &frame_map(plan, k, frame.dimensions())))
+        .collect()
+}
+
+/// `frame` (straight alpha) sampled through `map` in premultiplied linear light, back to
+/// straight sRGB bytes ([`apply_scale_lock_premultiplied`]).
+fn resample_premultiplied(frame: &RgbaImage, map: &BilinearMap) -> RgbaImage {
+    let row_values = 4 * frame.width() as usize;
+    let source: Vec<f32> = frame
+        .as_raw()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|&[r, g, b, a]| {
+            let coverage = f32::from(a) / 255.0;
+            [
+                srgb_to_linear(r) * coverage,
+                srgb_to_linear(g) * coverage,
+                srgb_to_linear(b) * coverage,
+                coverage,
+            ]
+        })
+        .collect();
+    let mut resampled = RgbaImage::new(frame.width(), frame.height());
+    let out: &mut [u8] = &mut resampled;
+    for (y, out_row) in out.chunks_exact_mut(row_values).enumerate() {
+        let (y0, y1, fy) = map.row(y);
+        let top = &source[y0 * row_values..(y0 + 1) * row_values];
+        let bottom = &source[y1 * row_values..(y1 + 1) * row_values];
+        for (pixel, &(left, right, fx)) in
+            out_row.as_chunks_mut::<4>().0.iter_mut().zip(&map.columns)
+        {
+            let value = |c: usize| {
+                let upper = lerp_f32(top[left + c], top[right + c], fx);
+                let lower = lerp_f32(bottom[left + c], bottom[right + c], fx);
+                upper + (lower - upper) * fy
+            };
+            let coverage = value(3);
+            let alpha = to_byte(coverage * 255.0);
+            *pixel = if alpha == 0 {
+                [0; 4]
+            } else {
+                let straight =
+                    |c: usize| linear_to_srgb(narrow((value(c) / coverage).clamp(0.0, 1.0)));
+                [straight(0), straight(1), straight(2), alpha]
+            };
+        }
+    }
+    resampled
+}
+
+/// `a + (b - a) · t` for two linear values.
+fn lerp_f32(a: f32, b: f32, t: f64) -> f64 {
+    let a = f64::from(a);
+    a + (f64::from(b) - a) * t
 }
 
 /// `a + (b - a) · t` for two bytes.
@@ -1144,7 +1279,155 @@ mod tests {
         let frame = RgbaImage::from_fn(9, 5, |x, y| {
             image::Rgba([u8::try_from(x * 20 + y).unwrap_or(0), 7, 9, 255])
         });
-        assert_eq!(resample(&frame, 1.0, [0.0, 0.0], [0.0, 0.0]), frame);
+        let map = BilinearMap::new((9, 5), 1.0, [0.0, 0.0], [0.0, 0.0]);
+        assert_eq!(resample(&frame, &map), frame);
+    }
+
+    /// A line through `intercept` with `slope` per frame, fitted exactly.
+    fn line(intercept: f64, slope: f64) -> LineFit {
+        LineFit {
+            intercept,
+            slope,
+            max_residual: 0.0,
+        }
+    }
+
+    /// A plan that applies the given lines over `frame_count` frames.
+    fn applying(frame_count: usize, log_slope: f64, offset_slope: [f64; 2]) -> ScaleLockPlan {
+        let span = index_f64(frame_count - 1);
+        ScaleLockPlan {
+            frame_count,
+            log_magnification: line(0.0, log_slope),
+            offset_x: line(0.0, offset_slope[0]),
+            offset_y: line(0.0, offset_slope[1]),
+            growth: (log_slope * span).exp() - 1.0,
+            residual: 0.0,
+            apply: true,
+        }
+    }
+
+    /// Side of the U-L1 frames, in pixels.
+    const DISC_FRAME: u32 = 96;
+
+    /// U-L1's frame `k` of a push-in: a disc of colour `[200, 80, 40]`, radius 24 px with an
+    /// alpha ramp of 4 px inside its rim, centred 6 px right of and 4 px above the frame's
+    /// centre in frame 0, over transparency; the camera magnifies by `m_k` about the frame's
+    /// centre and drifts by `d_k`, as `plan`'s lines say.
+    fn disc_frame(plan: &ScaleLockPlan, k: usize) -> RgbaImage {
+        let c = index_f64(DISC_FRAME as usize - 1) / 2.0;
+        let m = plan.log_magnification.at(index_f64(k)).exp();
+        let d = [
+            plan.offset_x.at(index_f64(k)),
+            plan.offset_y.at(index_f64(k)),
+        ];
+        let centre = [c + m * 6.0 + d[0], c - m * 4.0 + d[1]];
+        let (radius, ramp) = (24.0 * m, 4.0 * m);
+        RgbaImage::from_fn(DISC_FRAME, DISC_FRAME, |x, y| {
+            let dx = f64::from(x) - centre[0];
+            let dy = f64::from(y) - centre[1];
+            let coverage = ((radius - (dx * dx + dy * dy).sqrt()) / ramp).clamp(0.0, 1.0);
+            let alpha = to_byte(coverage * 255.0);
+            if alpha == 0 {
+                image::Rgba([0, 0, 0, 0])
+            } else {
+                image::Rgba([200, 80, 40, alpha])
+            }
+        })
+    }
+
+    /// The centroid of `weight` over a frame's pixels, and the weights' sum.
+    fn centroid(frame: &RgbaImage, weight: impl Fn(&image::Rgba<u8>) -> f64) -> ([f64; 2], f64) {
+        let (mut sum, mut sx, mut sy) = (0.0, 0.0, 0.0);
+        for (x, y, pixel) in frame.enumerate_pixels() {
+            let w = weight(pixel);
+            sum += w;
+            sx += w * f64::from(x);
+            sy += w * f64::from(y);
+        }
+        ([sx / sum, sy / sum], sum)
+    }
+
+    #[test]
+    fn u_l1_the_premultiplied_lock_keeps_colour_and_alpha_registered_and_the_disc_still() {
+        // A 4 % push-in over 16 frames with a drift of 0.1 px right and 0.05 px down per frame.
+        let plan = applying(16, 1.04_f64.ln() / 15.0, [0.1, 0.05]);
+        let frames: Vec<RgbaImage> = (0..16).map(|k| disc_frame(&plan, k)).collect();
+        let locked = apply_scale_lock_premultiplied(&frames, &plan);
+        assert_eq!(locked.len(), 16);
+        let (target_centre, _) = centroid(&locked[15], |p| f64::from(p[3]));
+        let mut radii = Vec::new();
+        for (k, frame) in locked.iter().enumerate() {
+            let (alpha_centre, alpha_sum) = centroid(frame, |p| f64::from(p[3]));
+            let (colour_centre, _) = centroid(frame, |p| f64::from(p[0]));
+            for axis in 0..2 {
+                assert!(
+                    (alpha_centre[axis] - colour_centre[axis]).abs() <= 0.25,
+                    "frame {k}: alpha centroid {alpha_centre:?}, colour centroid {colour_centre:?}"
+                );
+                assert!(
+                    (alpha_centre[axis] - target_centre[axis]).abs() <= 0.25,
+                    "frame {k}: centroid {alpha_centre:?}, the target's {target_centre:?}"
+                );
+            }
+            radii.push((alpha_sum / 255.0 / std::f64::consts::PI).sqrt());
+        }
+        let (least, most) = radii
+            .iter()
+            .fold((f64::MAX, f64::MIN), |(lo, hi), r| (lo.min(*r), hi.max(*r)));
+        assert!(most - least <= 0.5, "equivalent radii {radii:?}");
+        // Without the lock the disc grows by about 1 px from the first frame to the last.
+        let (_, first) = centroid(&frames[0], |p| f64::from(p[3]));
+        let (_, last) = centroid(&frames[15], |p| f64::from(p[3]));
+        let grown = ((last / first).sqrt() - 1.0) * 24.0;
+        assert!(grown > 0.8, "the synthetic push-in grows by {grown} px");
+    }
+
+    #[test]
+    fn u_l2_premultiplied_resampling_leaves_no_dark_fringe() {
+        // An opaque red left half beside alpha 0; a lock with a fractional shift and scale puts
+        // sample positions between the two.
+        let frame = RgbaImage::from_fn(32, 8, |x, _| {
+            if x < 16 {
+                image::Rgba([255, 0, 0, 255])
+            } else {
+                image::Rgba([0, 0, 0, 0])
+            }
+        });
+        let plan = applying(2, 0.01, [0.5, 0.0]);
+        let frames = vec![frame.clone(), frame];
+        let premultiplied = apply_scale_lock_premultiplied(&frames, &plan);
+        let partial: Vec<&image::Rgba<u8>> = premultiplied[0]
+            .pixels()
+            .filter(|p| p[3] > 0 && p[3] < 255)
+            .collect();
+        assert!(!partial.is_empty(), "the edge is resampled between pixels");
+        for frame in &premultiplied {
+            for pixel in frame.pixels().filter(|p| p[3] > 0) {
+                assert_eq!([pixel[0], pixel[1], pixel[2]], [255, 0, 0], "{pixel:?}");
+            }
+        }
+        let straight = apply_scale_lock(&frames, &plan);
+        assert!(
+            straight[0]
+                .pixels()
+                .any(|p| p[3] > 0 && p[3] < 255 && p[0] < 255),
+            "the straight-byte resample darkens the edge"
+        );
+    }
+
+    #[test]
+    fn u_l3_a_plan_that_applies_nothing_leaves_the_frames_byte_identical() {
+        let frames: Vec<RgbaImage> = (0..3_u32)
+            .map(|k| {
+                RgbaImage::from_fn(11, 7, |x, y| {
+                    let v = u8::try_from((x * 23 + y * 7 + k * 5) % 256).unwrap_or(0);
+                    image::Rgba([v, v / 2, 255 - v, v / 3])
+                })
+            })
+            .collect();
+        let mut plan = applying(3, 0.02, [0.3, -0.2]);
+        plan.apply = false;
+        assert_eq!(apply_scale_lock_premultiplied(&frames, &plan), frames);
     }
 
     #[test]

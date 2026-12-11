@@ -166,13 +166,18 @@ fn matte_matches(
     }
 }
 
-/// Whether `seam`, the repair asked for now, would repeat the recorded one.
+/// Whether `seam`, the repair asked for now, would repeat the recorded one. A record that says
+/// whether the lock was asked (a plated state's) is compared with it; an older one is read from
+/// its enlargement, which is 0 without a lock.
 fn seam_matches(recorded: &StateProvenance, seam: Option<&SeamRepair>) -> bool {
     match (recorded.seam, seam) {
         (None, None) => true,
         (Some(record), Some(seam)) => {
             record.crossfade_frames == seam.crossfade_frames
-                && (seam.scale_lock || record.scale_permille == 0)
+                && match record.scale_lock {
+                    Some(asked) => asked == seam.scale_lock,
+                    None => seam.scale_lock || record.scale_permille == 0,
+                }
         }
         _ => false,
     }
