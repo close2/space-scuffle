@@ -429,3 +429,26 @@ It would be a follow-up amendment, not this build.
 - `~/scratch/plan-b360/zz_probe_b360.rs`: the probe test (§3.1). Set `B360_ROW` to the analogue name.
 - `~/scratch/plan-b360/dbg.patch`: the temporary give-up print in `reroute_pursuit`, `check_pursuit_progress` and
   the leash.
+
+## Amendment 1 (orchestrator, 2026-12-12): arrival is "the search answers from inside the reachable cell" (S-UA2)
+
+S-UA2 fired after WP1 (`224ea883`). In the §3.1 field, all 14 melee rows walk toward the nearest reachable point and end with
+`PursuitAbandoned` inside that point's cell, 12 of them on the point itself. The Zergling analogue `razor_mantis` and its Coven twin
+`crypt_stalker` stop 0.423 short of the point (13.5, 10.5) at y = 10.077, while one step is 0.215, so P-1's bar ("within `entry.step`
+of `reachable`") fails. Trace (`~/scratch/b360-build/STATE.md`): after 12 ticks the drift rule drops the route because its end lies
+3.0 from the target; Horizon's pre-step search runs again from inside the reachable cell; the nearest-point search answers "already
+in that cell", `search_route` reports that as `Blocked`, and the `Blocked` branch ends the order. D-2's arrival test as written ("within
+one step of the point") cannot end the order in practice: with steps under 0.5 a unit outside the cell is never within one step of the
+cell's centre.
+
+Decision (option (a) of the builder's hand-back; no margin or constant is added, Q0162):
+- **D-2, restated.** An explicit chase walking to the nearest reachable point has arrived when the route search answers from inside
+  the reachable point's cell. This is the rule a move order already follows when it is issued inside that cell, so attack and move
+  orders end alike. No code change follows from it: WP1's branches already end the order there.
+- **P-1, restated.** "…walks to the nearest reachable point: `Retargeted { reachable }` is reported, and the order ends with the
+  attacker inside the reachable point's cell." The WP1 unit test of the arrival test checks that cell rule.
+- **Option (b) is not taken.** Reaching the point itself would need `search_route` to tell "already in the cell" from a real error
+  (outside S-UA3's scope) or a stored route kept past the drift rule (alternative A2: hashed state and a schema number). It is
+  recorded here so it can be brought back.
+
+Q0214 stays on its default (a): the order ends on arrival.
