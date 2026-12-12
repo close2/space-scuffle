@@ -85,7 +85,7 @@ pub enum AutocastSource {
 
 impl AutocastSource {
     /// Whether `self` and `other` gate the same capability: both the attack dash, both the
-    /// acquisition exclusions, or morphs into
+    /// acquisition exclusions, leaves of the same mode name, or morphs into
     /// the same slug under the catalog's lookup semantics (ASCII case ignored). On a loaded
     /// catalog this is exactly "they resolve to the same [`AutocastKey`]", so an archetype switch
     /// can compare two archetypes' lists without the catalog.

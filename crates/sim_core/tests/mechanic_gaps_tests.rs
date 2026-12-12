@@ -10,7 +10,12 @@
 //!   non-queued switch back ends the channel the same way (evidence F-W1).
 //! - P-11 (WP1, D-5, Q0216 U-40): a non-queued move ends a burrow-down and the unit moves on the
 //!   same tick; a queued move waits for the burrow.
-//! - P-20 (WP1 part): the derived faction's twins carry the same mode channel flags.
+//! - P-6 (WP2, D-3): Explode bursts a Baneling analogue, idle, moving or burrowed, with the
+//!   attack's damage, and kills it.
+//! - P-8 (WP2, D-3, on a scratch row with the death burst on): a chain of death bursts resolves
+//!   in one tick, whatever the `EntityId` order; an attack's suicide is the only burst.
+//! - P-20 (WP1, WP2 parts): the derived faction's twins carry the same mode channel flags,
+//!   detonation and abilities.
 //!
 //! # How it fits
 //! Worlds come from the shipped catalogs on a flat map. Rows are found by their data (the
@@ -198,7 +203,10 @@ fn finish_channel(world: &mut SimWorld, unit: EntityId, limit: u32) -> TestResul
 fn cancel_mode_channel() -> TestResult {
     let mut world = world(7)?;
     let (zergling, burrow) = spawn(&mut world, "Zergling")?;
-    step(&mut world, vec![switch(zergling, burrow, ModeDirection::Enter)])?;
+    step(
+        &mut world,
+        vec![switch(zergling, burrow, ModeDirection::Enter)],
+    )?;
     run(&mut world, 3)?;
     assert!(world.entities[&zergling].channeling_remaining_ticks > 0);
     assert!(world.channel_is_cancelable(zergling));
@@ -212,10 +220,16 @@ fn cancel_mode_channel() -> TestResult {
     assert!(world.entities[&zergling].active_mode.is_none(), "stays up");
 
     // Burrowed, then unburrowing: the burrow-up is not interruptible (M3).
-    step(&mut world, vec![switch(zergling, burrow, ModeDirection::Enter)])?;
+    step(
+        &mut world,
+        vec![switch(zergling, burrow, ModeDirection::Enter)],
+    )?;
     finish_channel(&mut world, zergling, 60)?;
     assert!(world.entities[&zergling].active_mode.is_some());
-    step(&mut world, vec![switch(zergling, burrow, ModeDirection::Leave)])?;
+    step(
+        &mut world,
+        vec![switch(zergling, burrow, ModeDirection::Leave)],
+    )?;
     assert!(world.entities[&zergling].channeling_remaining_ticks > 0);
     assert!(!world.channel_is_cancelable(zergling));
     step(
@@ -230,7 +244,10 @@ fn cancel_mode_channel() -> TestResult {
 
     // The Ultralisk analogue's burrow-down is not interruptible (M2).
     let (ultralisk, dig) = spawn(&mut world, "Ultralisk")?;
-    step(&mut world, vec![switch(ultralisk, dig, ModeDirection::Enter)])?;
+    step(
+        &mut world,
+        vec![switch(ultralisk, dig, ModeDirection::Enter)],
+    )?;
     step(
         &mut world,
         vec![order(ultralisk, UnitOrder::CancelChannel, false)],
@@ -251,25 +268,43 @@ fn cancel_mode_channel() -> TestResult {
 fn cancel_thor_switch_both_ways() -> TestResult {
     let mut world = world(11)?;
     let (thor, payload) = spawn(&mut world, "Thor")?;
-    let arch = world.catalog.get(world.entities[&thor].unit_type_id)?.clone();
+    let arch = world
+        .catalog
+        .get(world.entities[&thor].unit_type_id)?
+        .clone();
     let mode = arch.modes.first().ok_or("the Thor analogue's mode")?;
     assert!(mode.interruptible_enter && mode.interruptible_leave);
-    step(&mut world, vec![switch(thor, payload, ModeDirection::Enter)])?;
+    step(
+        &mut world,
+        vec![switch(thor, payload, ModeDirection::Enter)],
+    )?;
     run(&mut world, 2)?;
-    step(&mut world, vec![order(thor, UnitOrder::CancelChannel, false)])?;
+    step(
+        &mut world,
+        vec![order(thor, UnitOrder::CancelChannel, false)],
+    )?;
     assert_eq!(last_game_outcome(&world), Some(Ok(())));
     assert!(settled_default(&world, thor));
 
-    step(&mut world, vec![switch(thor, payload, ModeDirection::Enter)])?;
+    step(
+        &mut world,
+        vec![switch(thor, payload, ModeDirection::Enter)],
+    )?;
     finish_channel(&mut world, thor, 100)?;
     assert_eq!(
         world.entities[&thor].active_mode.as_deref(),
         Some(mode.mode_name.as_str())
     );
-    step(&mut world, vec![switch(thor, payload, ModeDirection::Leave)])?;
+    step(
+        &mut world,
+        vec![switch(thor, payload, ModeDirection::Leave)],
+    )?;
     run(&mut world, 2)?;
     assert!(world.entities[&thor].channeling_remaining_ticks > 0);
-    step(&mut world, vec![order(thor, UnitOrder::CancelChannel, false)])?;
+    step(
+        &mut world,
+        vec![order(thor, UnitOrder::CancelChannel, false)],
+    )?;
     assert_eq!(last_game_outcome(&world), Some(Ok(())));
     let entity = &world.entities[&thor];
     assert_eq!(entity.active_mode.as_deref(), Some(mode.mode_name.as_str()));
@@ -277,7 +312,9 @@ fn cancel_thor_switch_both_ways() -> TestResult {
     assert_eq!(entity.is_immobile, mode.is_immobile);
     let weapons = entity.stance_weapons(&arch);
     assert_eq!(
-        weapons.air.map(|weapon| weapon.map(|spec| spec.name.clone())),
+        weapons
+            .air
+            .map(|weapon| weapon.map(|spec| spec.name.clone())),
         mode.air_weapon_override
             .as_ref()
             .map(|weapon| weapon.as_ref().map(|spec| spec.name.clone())),
@@ -293,8 +330,14 @@ fn cancel_thor_switch_both_ways() -> TestResult {
 fn a_switch_back_ends_an_interruptible_channel() -> TestResult {
     let mut world = world(13)?;
     let (zergling, burrow) = spawn(&mut world, "Zergling")?;
-    step(&mut world, vec![switch(zergling, burrow, ModeDirection::Enter)])?;
-    step(&mut world, vec![switch(zergling, burrow, ModeDirection::Enter)])?;
+    step(
+        &mut world,
+        vec![switch(zergling, burrow, ModeDirection::Enter)],
+    )?;
+    step(
+        &mut world,
+        vec![switch(zergling, burrow, ModeDirection::Enter)],
+    )?;
     assert!(
         matches!(
             last_game_outcome(&world),
@@ -303,7 +346,10 @@ fn a_switch_back_ends_an_interruptible_channel() -> TestResult {
         "a second Burrow is refused"
     );
     assert!(world.entities[&zergling].channeling_remaining_ticks > 0);
-    step(&mut world, vec![switch(zergling, burrow, ModeDirection::Leave)])?;
+    step(
+        &mut world,
+        vec![switch(zergling, burrow, ModeDirection::Leave)],
+    )?;
     assert_eq!(last_game_outcome(&world), None, "the switch back is taken");
     assert!(settled_default(&world, zergling));
     Ok(())
@@ -319,7 +365,10 @@ fn a_switch_back_ends_an_interruptible_channel() -> TestResult {
 fn interrupt_mode_channel() -> TestResult {
     let mut world = world(17)?;
     let (roach, burrow) = spawn(&mut world, "Roach")?;
-    step(&mut world, vec![switch(roach, burrow, ModeDirection::Enter)])?;
+    step(
+        &mut world,
+        vec![switch(roach, burrow, ModeDirection::Enter)],
+    )?;
     run(&mut world, 2)?;
     assert!(world.entities[&roach].channeling_remaining_ticks > 0);
     let before = world.entities[&roach].position;
@@ -364,7 +413,10 @@ fn world_with_roach_burrowing(
     let mut world = world(seed)?;
     let (roach, index) = spawn(&mut world, "Roach")?;
     assert_eq!(index, burrow);
-    step(&mut world, vec![switch(roach, burrow, ModeDirection::Enter)])?;
+    step(
+        &mut world,
+        vec![switch(roach, burrow, ModeDirection::Enter)],
+    )?;
     run(&mut world, 2)?;
     Ok((world, roach))
 }
@@ -373,8 +425,9 @@ fn world_with_roach_burrowing(
 // P-20: the derived twins.
 // ---------------------------------------------------------------------------------------------
 
-/// P-20 (WP1): every derived row's modes carry its source row's interruptible flags, and the
-/// source faction has interruptible modes to carry.
+/// P-20 (WP1, WP2): every derived row's modes carry its source row's interruptible flags, and
+/// its detonation and abilities are its source row's; the source faction has interruptible
+/// modes and a detonation to carry.
 #[test]
 fn twins_carry_the_mode_channel_flags() -> TestResult {
     let (catalogs, derivation) = support::shipped()?;
@@ -395,12 +448,292 @@ fn twins_carry_the_mode_channel_flags() -> TestResult {
                 .collect()
         };
         assert_eq!(flags(source), flags(derived), "{}", twin.slug);
+        // WP2: the detonation and the abilities (Explode) are the source's.
+        assert_eq!(
+            source.capabilities.detonation, derived.capabilities.detonation,
+            "{}",
+            twin.slug
+        );
+        let kinds = |arch: &UnitArchetype| -> Vec<(String, AbilityTargetKind, bool)> {
+            arch.abilities
+                .iter()
+                .map(|ability| {
+                    (
+                        ability.name.clone(),
+                        ability.target_kind,
+                        matches!(ability.effect, AbilityEffectSpec::Detonate),
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(kinds(source), kinds(derived), "{}", twin.slug);
         carried += source
             .modes
             .iter()
             .filter(|mode| mode.interruptible_enter)
             .count();
     }
-    assert!(carried >= 8, "the source faction's burrows are interruptible");
+    assert!(
+        carried >= 8,
+        "the source faction's burrows are interruptible"
+    );
+    assert!(
+        derivation
+            .units
+            .iter()
+            .any(|twin| support::slug_row(&catalogs, &twin.slug)
+                .is_ok_and(|row| row.capabilities.detonation.is_some())),
+        "a twin detonates"
+    );
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// P-6, P-8: detonation (WP2, D-3).
+// ---------------------------------------------------------------------------------------------
+
+const RED: PlayerId = PlayerId(1);
+
+/// The index of `arch`'s `Detonate` ability.
+fn explode_index(arch: &UnitArchetype) -> Result<u8, Box<dyn Error>> {
+    arch.abilities
+        .iter()
+        .zip(0_u8..)
+        .find_map(|(ability, index)| {
+            matches!(ability.effect, AbilityEffectSpec::Detonate).then_some(index)
+        })
+        .ok_or_else(|| format!("{} has no Detonate ability", arch.slug).into())
+}
+
+fn explode(unit: EntityId, index: u8) -> PlayerCommand {
+    order(
+        unit,
+        UnitOrder::CastAbility {
+            ability_index: index,
+            target_pos: None,
+            target_entity: None,
+        },
+        false,
+    )
+}
+
+/// The row of any faction whose structure analogue is `name` (structures carry their
+/// inspiration in the same field).
+fn type_of(world: &SimWorld, name: &str) -> Result<sim_types::UnitTypeId, Box<dyn Error>> {
+    Ok(row_any(world, name)?.unit_type_id)
+}
+
+/// The lowest-id row whose analogue is `name`.
+fn row_any(world: &SimWorld, name: &str) -> Result<UnitArchetype, Box<dyn Error>> {
+    world
+        .catalog
+        .archetypes()
+        .filter(|arch| analogue(arch) == name)
+        .min_by_key(|arch| arch.unit_type_id)
+        .cloned()
+        .ok_or_else(|| format!("no row with the analogue {name}").into())
+}
+
+fn life(world: &SimWorld, unit: EntityId) -> f64 {
+    f64::from(world.entities[&unit].hp.to_f32())
+}
+
+/// The targets a burst at (32, 32) reaches: a Marine analogue (Light), a Supply Depot analogue
+/// and a Viking analogue in the air, all `RED`'s.
+struct Targets {
+    marine: EntityId,
+    depot: EntityId,
+    viking: EntityId,
+}
+
+fn targets(world: &mut SimWorld, marine_at: SimVec2) -> Result<Targets, Box<dyn Error>> {
+    let marine = world.spawn_unit(type_of(world, "Marine")?, RED, marine_at)?;
+    let depot = world.spawn_structure(type_of(world, "Supply Depot")?, RED, 33, 31)?;
+    let viking = world.spawn_unit(type_of(world, "Viking")?, RED, at(32.0, 33.0))?;
+    Ok(Targets {
+        marine,
+        depot,
+        viking,
+    })
+}
+
+/// Asserts the burst's damage (P-6): the Marine analogue loses 16 + 19 (Light), the depot 80
+/// (the structure strike, armour ignored), the Viking analogue nothing; `before` holds their
+/// lives before the burst.
+fn assert_burst(world: &SimWorld, hit: &Targets, before: [f64; 3]) {
+    let after = [
+        life(world, hit.marine),
+        life(world, hit.depot),
+        life(world, hit.viking),
+    ];
+    assert!(
+        (before[0] - after[0] - 35.0).abs() < 1e-3,
+        "{before:?} {after:?}"
+    );
+    assert!(
+        (before[1] - after[1] - 80.0).abs() < 1e-3,
+        "{before:?} {after:?}"
+    );
+    assert!((before[2] - after[2]).abs() < 1e-6, "{before:?} {after:?}");
+}
+
+fn lives(world: &SimWorld, hit: &Targets) -> [f64; 3] {
+    [
+        life(world, hit.marine),
+        life(world, hit.depot),
+        life(world, hit.viking),
+    ]
+}
+
+/// P-6: a Baneling analogue, idle, moving or burrowed, bursts at its position on the tick of
+/// its Explode with the attack's damage to units and structures and none to air, and is dead.
+#[test]
+fn explode_command_bursts() -> TestResult {
+    // Idle.
+    let mut world = world(23)?;
+    let baneling_arch = row_any(&world, "Baneling")?;
+    let index = explode_index(&baneling_arch)?;
+    let baneling = world.spawn_unit(baneling_arch.unit_type_id, BLUE, at(32.0, 32.0))?;
+    let hit = targets(&mut world, at(31.0, 32.0))?;
+    let before = lives(&world, &hit);
+    step(&mut world, vec![explode(baneling, index)])?;
+    assert!(
+        !world.entities.contains_key(&baneling),
+        "the Baneling is reaped"
+    );
+    assert_burst(&world, &hit, before);
+
+    // Moving: ordered away, it bursts where it stands on the Explode's tick.
+    let mut world = crate::world(29)?;
+    let baneling = world.spawn_unit(baneling_arch.unit_type_id, BLUE, at(28.0, 32.0))?;
+    step(
+        &mut world,
+        vec![order(
+            baneling,
+            UnitOrder::Move {
+                target: at(40.0, 32.0),
+            },
+            false,
+        )],
+    )?;
+    while world.entities[&baneling].position.x < SimScalar::from_num(32) {
+        step(&mut world, Vec::new())?;
+    }
+    assert!(world.entities[&baneling].velocity.length() > SimScalar::ZERO);
+    let position = world.entities[&baneling].position;
+    let hit = targets(&mut world, position - at(1.0, 0.0))?;
+    let before = lives(&world, &hit);
+    step(&mut world, vec![explode(baneling, index)])?;
+    assert!(!world.entities.contains_key(&baneling));
+    assert_burst(&world, &hit, before);
+
+    // Burrowed.
+    let mut world = crate::world(31)?;
+    let (baneling, burrow) = spawn(&mut world, "Baneling")?;
+    step(
+        &mut world,
+        vec![switch(baneling, burrow, ModeDirection::Enter)],
+    )?;
+    finish_channel(&mut world, baneling, 60)?;
+    assert!(world.entities[&baneling].active_mode.is_some());
+    let position = world.entities[&baneling].position;
+    let hit = targets(&mut world, position - at(1.0, 0.0))?;
+    let before = lives(&world, &hit);
+    step(&mut world, vec![explode(baneling, index)])?;
+    assert!(!world.entities.contains_key(&baneling));
+    assert_burst(&world, &hit, before);
+    Ok(())
+}
+
+/// The world of the chain test: the Baneling analogue's row given a death burst and 10 life
+/// (a scratch row: the shipped row's burst on death comes at WP7), and the units of
+/// `order` spawned in that order: `BLUE`'s A at x 20, `RED`'s B at x 22, `BLUE`'s C at x 24,
+/// with `RED`'s Supply Depot analogue beside C. Returns the world, [A, B, C] and the depot.
+fn chain_world(order: [usize; 3]) -> Result<(SimWorld, [EntityId; 3], EntityId), Box<dyn Error>> {
+    let (mut world, id) = bursting_world(37)?;
+    let places = [(BLUE, 20.0), (RED, 22.0), (BLUE, 24.0)];
+    let mut units = [EntityId(0); 3];
+    for index in order {
+        let (owner, x) = places[index];
+        units[index] = world.spawn_unit(id, owner, at(x, 32.0))?;
+    }
+    let depot = world.spawn_structure(type_of(&world, "Supply Depot")?, RED, 25, 31)?;
+    Ok((world, units, depot))
+}
+
+/// A world drawing from `seed` whose Baneling analogue row bursts on death and has 10 life (a
+/// scratch row: the shipped row's burst on death comes at WP7); and that row's id.
+fn bursting_world(seed: u64) -> Result<(SimWorld, sim_types::UnitTypeId), Box<dyn Error>> {
+    let mut world = world(seed)?;
+    let mut arch = row_any(&world, "Baneling")?;
+    arch.max_hp = SimScalar::from_num(10);
+    if let Some(spec) = arch.capabilities.detonation.as_mut() {
+        spec.on_death = true;
+    }
+    let id = arch.unit_type_id;
+    world.catalog.register(arch);
+    Ok((world, id))
+}
+
+/// P-8: A explodes; its burst kills B, whose death burst kills C, whose death burst strikes the
+/// depot: all on the Explode's tick, with the same result for every spawn order (so every
+/// `EntityId` order of the three).
+#[test]
+fn death_burst_chain_is_deterministic() -> TestResult {
+    let mut outcomes = Vec::new();
+    for order_of_spawn in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        let (mut world, [a, b, c], depot) = chain_world(order_of_spawn)?;
+        let index = explode_index(world.catalog.get(world.entities[&a].unit_type_id)?)?;
+        let full = life(&world, depot);
+        step(&mut world, vec![explode(a, index)])?;
+        for unit in [a, b, c] {
+            assert!(
+                !world.entities.contains_key(&unit),
+                "{order_of_spawn:?}: {unit:?}"
+            );
+        }
+        let lost = full - life(&world, depot);
+        assert!(
+            (lost - 80.0).abs() < 1e-3,
+            "{order_of_spawn:?}: C's burst struck {lost}"
+        );
+        outcomes.push(lost.to_bits());
+    }
+    assert!(outcomes.windows(2).all(|pair| pair[0] == pair[1]));
+    Ok(())
+}
+
+/// D-3: a Baneling analogue that attacks does not burst again on death; with the death burst
+/// on, its attack's suicide marks it detonated, so only the attack's area lands (one 35 on the
+/// Marine analogue, not two).
+#[test]
+fn an_attack_is_the_only_burst() -> TestResult {
+    let (mut world, id) = bursting_world(41)?;
+    let baneling = world.spawn_unit(id, BLUE, at(40.0, 40.0))?;
+    let marine = world.spawn_unit(type_of(&world, "Marine")?, RED, at(40.8, 40.0))?;
+    let before = life(&world, marine);
+    for _ in 0..40 {
+        if !world.entities.contains_key(&baneling) {
+            break;
+        }
+        step(&mut world, Vec::new())?;
+    }
+    assert!(
+        !world.entities.contains_key(&baneling),
+        "the Baneling attacked"
+    );
+    let lost = before
+        - world
+            .entities
+            .get(&marine)
+            .map_or(0.0, |m| f64::from(m.hp.to_f32()));
+    assert!((lost - 35.0).abs() < 1e-3, "one burst: {lost}");
     Ok(())
 }

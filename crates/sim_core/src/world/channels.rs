@@ -359,9 +359,9 @@ impl SimWorld {
     pub fn channel_is_cancelable(&self, unit: EntityId) -> bool {
         self.spell_channel_is_cancelable(unit)
             || self.entities.get(&unit).is_some_and(|entity| {
-                self.catalog.get(entity.unit_type_id).is_ok_and(|arch| {
-                    super::mode_switch::mode_channel_interruptible(entity, arch)
-                })
+                self.catalog
+                    .get(entity.unit_type_id)
+                    .is_ok_and(|arch| super::mode_switch::mode_channel_interruptible(entity, arch))
             })
     }
 

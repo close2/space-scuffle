@@ -470,11 +470,17 @@ mod tests {
             // Plan `2026-12-12-sc2-mechanic-gaps` D-5: a zoned mode's channel is not
             // interruptible, in either direction.
             (
-                ("unpushable: true", "unpushable: true, interruptible_enter: true"),
+                (
+                    "unpushable: true",
+                    "unpushable: true, interruptible_enter: true",
+                ),
                 "modes.zoned.zone",
             ),
             (
-                ("unpushable: true", "unpushable: true, interruptible_leave: true"),
+                (
+                    "unpushable: true",
+                    "unpushable: true, interruptible_leave: true",
+                ),
                 "modes.zoned.zone",
             ),
             (

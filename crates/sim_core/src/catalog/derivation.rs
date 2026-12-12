@@ -1605,6 +1605,8 @@ impl References for CapabilitiesDef {
             innate_statuses: _,
             // Numbers only: a step and a jump's motion name nothing.
             cliff_traversal: _,
+            // A weapon slot and a flag name nothing.
+            detonation: _,
         } = self;
         transport.walk(visitor)?;
         abilities.walk(visitor)?;
@@ -1836,7 +1838,8 @@ impl References for AbilityEffectSpec {
             | Self::BlinkTeleport { .. }
             | Self::CloakToggle { .. }
             | Self::SwitchMode { .. }
-            | Self::Effect(_) => Ok(()),
+            | Self::Effect(_)
+            | Self::Detonate => Ok(()),
         }
     }
 }

@@ -4161,8 +4161,8 @@
                     leave_cast_ticks: 18,
                     cast_random_delay_max_ticks: 6.6125,
                     leave_random_delay_max_ticks: 8.9286,
-                    // BanelingBurrowed has no weapon; its Explode is not modelled (B-344) (liberty
-                    // UnitData:9411-9412); Sight 8, as unburrowed (:9410)
+                    // BanelingBurrowed has no weapon and keeps Explode (liberty UnitData:9411-9412, :9418;
+                    // plan 2026-12-12-sc2-mechanic-gaps D-3, E2); Sight 8, as unburrowed (:9410)
                     orders: (stop: false, hold_position: false, attack: None),
                     is_immobile: true,
                     unpushable: true,
@@ -4173,7 +4173,7 @@
                     // last tick (A4.1).
                     landing: Some((search_range: 0.875, glide_from_ticks: 0.0, glide_until_ticks: 17.0)),
                     ground_weapon_override: Some(None),
-                    abilities: Only([]),
+                    abilities: Only(["Explode"]),
                 ),
             ],
             abilities: [
@@ -4188,10 +4188,26 @@
                     ),
                     leave_name: Some("Unburrow"),
                 ),
+                (
+                    // Explode: a CAbilEffectInstant running VolatileBurst, no cost, cooldown, range
+                    // or validator, on Baneling and BanelingBurrowed (liberty AbilData:460-464,
+                    // UnitData:9346, :9355, :9411, :9418; plan 2026-12-12-sc2-mechanic-gaps D-3, E1, E2).
+                    name: "Explode",
+                    target_kind: InstantSelf,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 0,
+                    cast_range: 0.0,
+                    effect: Detonate,
+                ),
             ],
             capabilities: (
                 overclock: None,
                 harvester: None,
+                // The weapon's area is released with no target by Explode and, from WP7 of plan
+                // 2026-12-12-sc2-mechanic-gaps, on death (BanelingExplode's DeathResponse, liberty
+                // BehaviorData:1141-1149, B-361); on_death stays false until then so that WP2 moves no
+                // battle (plan §11).
+                detonation: Some((weapon: Primary, on_death: false)),
                 // 5.0.14 VolatileBurstBuilding: CAbilBehavior Flags Toggle (libertymulti
                 // AbilData:269-284), off at creation (no BehaviorArray applies it, voidmulti
                 // UnitData:2191); on, the behaviour swaps in the weapon without the Structure

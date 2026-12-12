@@ -47,6 +47,7 @@ mod cliff_validation;
 mod collision_classes;
 mod creep_rules;
 mod derivation;
+mod detonation_validation;
 mod effects;
 mod factions;
 mod foundation;
@@ -639,6 +640,18 @@ impl UnitArchetype {
     pub fn air_override(&self, active_mode: Option<&str>) -> Option<Option<&WeaponSpec>> {
         let mode = self.get_mode(active_mode?)?;
         mode.air_weapon_override.as_ref().map(Option::as_ref)
+    }
+
+    /// The weapon this archetype authors in `slot` of its default stance: `weapon` for
+    /// [`sim_types::WeaponSlot::Primary`], `ground_weapon` for `Ground`, `air_weapon` for `Air`
+    /// (read by a detonation, plan `2026-12-12-sc2-mechanic-gaps` D-3).
+    #[must_use]
+    pub const fn weapon_in_slot(&self, slot: sim_types::WeaponSlot) -> Option<&WeaponSpec> {
+        match slot {
+            sim_types::WeaponSlot::Primary => self.weapon.as_ref(),
+            sim_types::WeaponSlot::Ground => self.ground_weapon.as_ref(),
+            sim_types::WeaponSlot::Air => self.air_weapon.as_ref(),
+        }
     }
 
     /// The weapon against a target of locomotion `target_mover` for a unit whose stance has the
@@ -1285,6 +1298,7 @@ impl UnitCatalog {
         self.validate_strafes()?;
         self.validate_bounces()?;
         self.validate_death_spawns()?;
+        self.validate_detonations()?;
         self.validate_morphs()?;
         self.validate_autocasts()?;
         self.validate_transports()?;
@@ -2132,6 +2146,9 @@ struct CapabilitiesDef {
     /// none.
     #[serde(default)]
     innate_statuses: Vec<String>,
+    /// How the unit detonates (plan `2026-12-12-sc2-mechanic-gaps` D-3); omitted, it does not.
+    #[serde(default)]
+    detonation: Option<sim_types::DetonationSpec>,
     /// How the unit crosses cliffs (plan `2026-12-10-cliff-walkers-and-jumpers` D-1), authored in
     /// the simulation's units (Amendment 1 C-5); omitted, it crosses none. Validation requires it
     /// exactly on a `CliffWalker` or `CliffJumper`.
@@ -3473,6 +3490,7 @@ impl UnitArchetypeDef {
             autocasts: authored.autocasts,
             innate_statuses: authored.innate_statuses,
             cliff_traversal: authored.cliff_traversal,
+            detonation: authored.detonation,
         };
         Ok((capabilities, abilities, modes))
     }
@@ -4028,6 +4046,8 @@ impl StructureArchetypeDef {
             innate_statuses: Vec::new(),
             // A structure never moves, so it crosses no cliff.
             cliff_traversal: None,
+            // A structure never detonates.
+            detonation: None,
         })
     }
 

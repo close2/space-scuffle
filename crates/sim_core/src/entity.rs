@@ -874,6 +874,11 @@ pub struct Entity {
     /// `PeonHide 1`), until the foundation completes, is cancelled or dies. `None` for every
     /// other unit. Hashed.
     pub inside_foundation: Option<EntityId>,
+    /// Whether this unit has released its detonation (plan `2026-12-12-sc2-mechanic-gaps` D-3):
+    /// set by a `Detonate` command, by its death burst and by the suicide of its attack, so it
+    /// bursts at most once. Set only as its life drops to 0, so the same tick's reap removes it
+    /// and the checksum never reads it. Not hashed.
+    pub detonated: bool,
     /// Independent ability cooldown timers for up to 4 ability slots.
     pub ability_cooldowns: [u16; 4],
     /// Uses so far of each of the first 4 ability slots whose ability has a charge limit
@@ -1098,7 +1103,7 @@ impl Entity {
     ) -> Self {
         let is_immobile_archetype = matches!(archetype.shape, ShapeKind::BuildingDome { .. })
             || archetype.default_locomotion().max_speed <= SimScalar::ZERO;
-
+        let capabilities = &archetype.capabilities;
         Self {
             id,
             unit_type_id: archetype.unit_type_id,
@@ -1163,6 +1168,7 @@ impl Entity {
             controlled_from: None,
             cliff_jump: None,
             inside_foundation: None,
+            detonated: false,
             ability_cooldowns: start_cooldowns(archetype, None),
             ability_uses: [0; 4],
             is_cloaked: stance_cloak(archetype, None),
@@ -1180,13 +1186,11 @@ impl Entity {
             hull_turn_budget: archetype.default_locomotion().turn_rate.raw(),
             // The spawn stocks the free start members (`SimWorld::prepare_spawn`), which needs
             // the member's archetype (plan `2026-11-28-carrier-interceptors` D-3).
-            hangar: archetype
-                .capabilities
+            hangar: capabilities
                 .hangar
                 .map(|spec| crate::hangar::HangarState::new(&spec)),
             hangar_link: None,
-            strike_magazine: archetype
-                .capabilities
+            strike_magazine: capabilities
                 .strike_magazine
                 .map(StrikeMagazineState::stocked),
             timed_life: None,

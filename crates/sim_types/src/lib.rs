@@ -54,10 +54,10 @@ pub use cliff::{CliffJumpSpec, CliffTraversalSpec};
 pub use commands::{
     AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AbilityUsage, ArchetypeCapabilities,
     AttackCommand, AttackDashSpec, AttackOrigin, AutoRallySpec, BarrierSpec, BuildApproach,
-    BuilderSpec, ChannelSpec, DeathSpawnSpec, FollowKind, HangarDeath, HangarSpec, HarvesterSpec,
-    LandingSpec, ModeDirection, ModeZoneSpec, OverclockSpec, PeonRule, PlaceStructureSpec,
-    PlayerCommand, StanceAbilities, StanceOrders, StrikeMagazineSpec, TickBundle, TickInputBundle,
-    UnitModeSpec, UnitOrder,
+    BuilderSpec, ChannelSpec, DeathSpawnSpec, DetonationSpec, FollowKind, HangarDeath, HangarSpec,
+    HarvesterSpec, LandingSpec, ModeDirection, ModeZoneSpec, OverclockSpec, PeonRule,
+    PlaceStructureSpec, PlayerCommand, StanceAbilities, StanceOrders, StrikeMagazineSpec,
+    TickBundle, TickInputBundle, UnitModeSpec, UnitOrder,
 };
 pub use creep::{CreepGenerationSpec, CreepSourceId, OffCreepDamageSpec};
 pub use effects::{

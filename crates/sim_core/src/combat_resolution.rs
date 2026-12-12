@@ -89,6 +89,7 @@ use sim_types::{
 };
 
 mod bounce;
+mod detonation;
 mod impact_spawn;
 mod missile_flight;
 
@@ -254,6 +255,9 @@ pub(crate) struct CombatWorkspace {
     splash_hits: Vec<(EntityId, SimScalar)>,
     /// Centres of the current splash's searches (one for a circle, one per offset for a line).
     splash_points: Vec<SimVec2>,
+    /// The dead units the reap's death-burst pass releases (plan `2026-12-12-sc2-mechanic-gaps`
+    /// D-3, `detonation.rs`); empty between ticks.
+    bursters: Vec<EntityId>,
     // PERFORMANCE RATIONALE:
     // Why: An area kept to its level compares each unit in reach with the level of every search
     // point, and a strike must not allocate.
@@ -1226,6 +1230,9 @@ impl SimWorld {
             if let Some(attacker) = self.entities.get_mut(&attacker) {
                 attacker.hp = SimScalar::ZERO;
                 attacker.shields = SimScalar::ZERO;
+                // Its weapon was its burst: it does not burst again on death (plan
+                // `2026-12-12-sc2-mechanic-gaps` D-3, 5.0.14 `BanelingDontExplode`).
+                attacker.detonated = true;
             }
         }
     }

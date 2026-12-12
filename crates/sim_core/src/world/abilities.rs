@@ -535,7 +535,6 @@ impl SimWorld {
         // `2026-11-23-regeneration` D-1 invariant 3).
         if !entity.is_completed
             || entity.is_hidden()
-            || entity.channeling_remaining_ticks > 0
             || entity.is_action_locked()
             || entity.is_morphing()
             || self.power.is_unpowered(entity_id)
@@ -551,6 +550,13 @@ impl SimWorld {
         let Some(ability) = arch.abilities.get(ability_index as usize) else {
             return Ok(None);
         };
+        // A mode channel holds every cast but a detonation, which 5.0.14's `CAbilEffectInstant`
+        // runs at once (plan `2026-12-12-sc2-mechanic-gaps` D-3).
+        if entity.channeling_remaining_ticks > 0
+            && !matches!(ability.effect, AbilityEffectSpec::Detonate)
+        {
+            return Ok(None);
+        }
         if !self.is_ability_unlocked(arch, entity.owner, &ability.name)
             || ability.usage.automatic != (caster == Caster::Itself)
             || !entity.ability_ready(arch, ability_index)
@@ -771,7 +777,8 @@ impl SimWorld {
             }
             AbilityEffectSpec::SiegeModeToggle { .. }
             | AbilityEffectSpec::CloakToggle { .. }
-            | AbilityEffectSpec::SwitchMode { .. } => {}
+            | AbilityEffectSpec::SwitchMode { .. }
+            | AbilityEffectSpec::Detonate => {}
             AbilityEffectSpec::BlinkTeleport {
                 max_range,
                 placement_range,
@@ -896,9 +903,10 @@ impl SimWorld {
         match effect {
             AbilityEffectSpec::Overclock(_)
             | AbilityEffectSpec::Effect(_)
-            | AbilityEffectSpec::PlaceStructure(_) => {
+            | AbilityEffectSpec::PlaceStructure(_)
+            | AbilityEffectSpec::Detonate => {
                 // The prepared buff committed atomically with resources above; an effect's
-                // walk starts below, once the caster is no longer borrowed.
+                // walk and a detonation start below, once the caster is no longer borrowed.
             }
             AbilityEffectSpec::SiegeModeToggle { cast_ticks, .. } => {
                 if cast_ticks > 0 {
@@ -947,6 +955,10 @@ impl SimWorld {
         );
         if let Some((structure, site)) = site {
             self.lay_cast_foundation(entity_id, owner, structure, site)?;
+        }
+        // The caster releases its weapon's area where it stands and dies (D-3).
+        if matches!(effect, AbilityEffectSpec::Detonate) {
+            self.resolve_detonation(entity_id);
         }
         Ok(true)
     }

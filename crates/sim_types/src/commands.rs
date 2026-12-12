@@ -462,6 +462,12 @@ pub enum AbilityEffectSpec {
     /// `CAbilBuild` with `PeonMaintained 0`: the Queen's and the Creep Tumor's Spawn Creep Tumor;
     /// plan `2026-12-02-creep` D-10). Only for `TargetPosition` abilities.
     PlaceStructure(PlaceStructureSpec),
+    /// Releases the caster's detonation at once and kills it (5.0.14 `CAbilEffectInstant` whose
+    /// effect is the unit's weapon effect: the Baneling's `Explode`, `liberty` AbilData:460–464;
+    /// plan `2026-12-12-sc2-mechanic-gaps` D-3). Only on an `InstantSelf` ability of an
+    /// archetype with [`ArchetypeCapabilities::detonation`], as catalog validation checks; usable
+    /// while moving, burrowed or in a mode channel.
+    Detonate,
 }
 
 /// The structure an [`AbilityEffectSpec::PlaceStructure`] ability lays and the extra placement
@@ -973,6 +979,12 @@ pub struct ArchetypeCapabilities {
     /// nothing.
     #[serde(default)]
     pub death_spawn: Option<DeathSpawnSpec>,
+    /// The weapon whose attacker-centred area this unit releases at its own position with no
+    /// target, by an [`AbilityEffectSpec::Detonate`] command and, when [`DetonationSpec::on_death`]
+    /// says so, when it dies (5.0.14 `VolatileBurst` and `BanelingExplode`; plan
+    /// `2026-12-12-sc2-mechanic-gaps` D-3). `None` for every unit that does not detonate.
+    #[serde(default)]
+    pub detonation: Option<DetonationSpec>,
     /// The name of the creep source rule (`assets/catalog/creep_rules.ron`) this structure
     /// spreads creep by (5.0.14 `CBehaviorCreepSource` on the unit, e.g. `makeCreep8x6`; plan
     /// `2026-12-02-creep` D-2). `None` for every archetype that spreads no creep.
@@ -1090,6 +1102,22 @@ pub enum BuildApproach {
     /// From the site's centre: the build range is measured to the footprint's centre point
     /// (`RangeIncludesBuilding 0`; the Drone's `ZergBuild`).
     Centre,
+}
+
+/// How a unit detonates (plan `2026-12-12-sc2-mechanic-gaps` D-3): the weapon of its default
+/// stance whose area it releases at its own position with no target, and whether a death by any
+/// other cause releases it once (5.0.14 `BanelingExplode`'s `DeathResponse`, `liberty`
+/// BehaviorData:1141–1149). Catalog validation requires the weapon to exist, to be a
+/// `suicide_on_attack` weapon and to have an attacker-centred splash. Catalog data, not hashed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DetonationSpec {
+    /// The archetype's weapon slot whose area is released (`weapon`, `ground_weapon` or
+    /// `air_weapon` of the default stance).
+    pub weapon: crate::presentation::WeaponSlot,
+    /// Whether the unit detonates when it dies of anything but its own detonation, unless it is
+    /// hidden (5.0.14 `CasterIsNotHidden`, `liberty` EffectData:1740).
+    pub on_death: bool,
 }
 
 /// What a dying unit leaves behind (plan `2026-12-01-death-spawns-and-hangar-commands` D-1):
