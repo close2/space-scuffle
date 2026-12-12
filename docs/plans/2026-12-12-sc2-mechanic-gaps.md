@@ -773,7 +773,7 @@ Branch `gaps-build`, round A's tree `2815d1a5` plus Amendment 1. WP5–WP10 in o
 | WP7 | `3939a8d7` | `on_death: true` on the Baneling analogue |
 | WP8 | `a057b746` | Explode and Salvage as instant casts on the card; Cancel for an interruptible mode channel through `channel_states`; `PlayerView::salvages` and the queue column's Salvaging bar. See R-B6 |
 | WP9 | `6f52df7d` | The one re-record at schema 90 (three goldens, eight Horizon pins, battle 27, the default sandbox); matrix battles 11a (seed 11) and 32 (every seed) restated with their first difference (tick 2); evidence §5–§6 |
-| WP10 | this commit | `DESIGN.md` rows, this section, the index row, evidence |
+| WP10 | `738612c4` | `DESIGN.md` rows, this section, the index row, evidence |
 
 **Findings.**
 
