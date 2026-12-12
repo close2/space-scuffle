@@ -166,6 +166,9 @@ mod tests {
             radius,
             terrain: radius,
             class: sim_types::CollisionClass::GROUND,
+            route_class: sim_map::TerrainClass::GROUND,
+            step_class: sim_map::TerrainClass::GROUND,
+            jumps: false,
         }
     }
 
