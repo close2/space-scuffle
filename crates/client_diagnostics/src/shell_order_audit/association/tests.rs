@@ -311,6 +311,74 @@ fn every_actual_material_content_revision_remains_semantically_distinct() {
         description: "source B".into(),
     };
     assert!(!baseline.same_draw(&changed));
+    baseline.material = MaterialSource::GlassShadow {
+        id: "same".into(),
+        uniform: vec![0; 48],
+    };
+    for material in [
+        MaterialSource::GlassShadow {
+            id: "other".into(),
+            uniform: vec![0; 48],
+        },
+        MaterialSource::GlassShadow {
+            id: "same".into(),
+            uniform: vec![1; 48],
+        },
+    ] {
+        let mut changed = baseline.clone();
+        changed.material = material;
+        assert!(!baseline.same_draw(&changed));
+    }
+}
+
+/// A bubble's glass shadow decal (plan `2026-12-09-grey-backdrop-ml-matting` A4.4) is admitted
+/// as a temporary proxy only through its own registered material tuple: the shell or standard
+/// tuple does not admit it, and once admitted only its raw proxy ID may churn between epochs.
+#[test]
+fn a_glass_shadow_decal_is_admitted_only_through_its_own_material_tuple(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut world = World::new();
+    let standard = registry(&mut world);
+    let command = RenderCommandState::<Transparent3d, ()>::new(&mut world);
+    let decal_draw = world
+        .resource::<DrawFunctions<Transparent3d>>()
+        .write()
+        .add_with::<MaterialDraw<client::glass_shadow::GlassShadowMaterial>, _>(command);
+    let main = world.spawn_empty().id();
+    let proxy = world.spawn(TemporaryRenderEntity).id();
+    let pairs = VisiblePairs::new(&visible(&[(proxy, main.into())]), 8)?;
+    let decal = MaterialSource::GlassShadow {
+        id: "fixture".into(),
+        uniform: vec![0; 48],
+    };
+    assert_eq!(
+        pairs
+            .inspect(&world, proxy, main.into(), decal_draw, &decal)?
+            .kind,
+        AssociationKind::Temporary(DrawAdapter::GlassShadow)
+    );
+    assert!(matches!(
+        pairs
+            .inspect(&world, proxy, main.into(), standard, &decal)?
+            .kind,
+        AssociationKind::Unsupported(_)
+    ));
+    assert!(matches!(
+        pairs
+            .inspect(&world, proxy, main.into(), decal_draw, &material())?
+            .kind,
+        AssociationKind::Unsupported(_)
+    ));
+    let mut a = item();
+    a.logical = None;
+    a.material = decal;
+    a.association.kind = AssociationKind::Temporary(DrawAdapter::GlassShadow);
+    let mut b = a.clone();
+    b.render_entity += 1;
+    assert!(a.same_draw(&b));
+    b.association.kind = AssociationKind::Unsupported("unsupported material draw association");
+    assert!(!a.same_draw(&b));
+    Ok(())
 }
 
 #[test]

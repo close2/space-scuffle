@@ -7,6 +7,7 @@ use super::model::{AuditError, LogicalIdentity, MaterialSource, SourceFrame, Sou
 use bevy::prelude::*;
 use bevy::render::primitives::Aabb;
 use bevy::render::view::ViewVisibility;
+use client::glass_shadow::GlassShadowMaterial;
 use client::{BubbleDomeMaterial, BubbleInstance, LabPreviewBubble, LiveBattleBubble, SwarmBubble};
 
 /// Captures actual visible Swarm and background CPU sources, or None outside that scene.
@@ -105,6 +106,7 @@ fn inventory_meshes(
         Option<&client::smog::BouncingSmogBubble>,
         Option<&MeshMaterial3d<BubbleDomeMaterial>>,
         Option<&MeshMaterial3d<StandardMaterial>>,
+        Option<&MeshMaterial3d<GlassShadowMaterial>>,
     )>();
     let mut images = Vec::new();
     let mut identities = std::collections::BTreeSet::new();
@@ -121,6 +123,7 @@ fn inventory_meshes(
         smog,
         shell,
         standard,
+        glass_shadow,
     ) in query.iter(world)
     {
         let Some(visibility) = visibility else {
@@ -144,7 +147,12 @@ fn inventory_meshes(
                 .limitations
                 .push(format!("visible mesh {entity:?} missing bounds"));
         }
-        if shell.is_some() && standard.is_some() {
+        if [shell.is_some(), standard.is_some(), glass_shadow.is_some()]
+            .into_iter()
+            .filter(|present| *present)
+            .count()
+            > 1
+        {
             frame.limitations.push(format!("multiple material associations on visible mesh {entity:?}; adapter precedence cannot establish all draw sources"));
         }
         let domains = ShellTags([
@@ -161,7 +169,7 @@ fn inventory_meshes(
             matrix,
             instance,
             domains.has(ShellDomain::Swarm),
-            (shell, standard),
+            (shell, standard, glass_shadow),
             &mut images,
         )?
         .unwrap_or_else(|| {
@@ -169,7 +177,7 @@ fn inventory_meshes(
                 "visible material adapter unsupported for {entity:?}"
             ));
             MaterialSource::Unsupported {
-                reason: "no shell or standard material association",
+                reason: "no shell, standard or glass shadow material association",
             }
         });
         frame.items.push(SourceItem {
@@ -251,10 +259,17 @@ fn logical_identity(
     Ok(Some(identity))
 }
 
+/// The supported material handles of one mesh: a shell, a standard material, a glass shadow.
+type MaterialHandles<'a> = (
+    Option<&'a MeshMaterial3d<BubbleDomeMaterial>>,
+    Option<&'a MeshMaterial3d<StandardMaterial>>,
+    Option<&'a MeshMaterial3d<GlassShadowMaterial>>,
+);
+
 /// Describes the material of one visible mesh and queues its images onto `images`, or
-/// returns None for a mesh with neither a shell nor a standard material.
+/// returns None for a mesh with none of a shell, a standard or a glass shadow material.
 ///
-/// A shell takes precedence over a standard material. Under the controlled fixture, a Swarm
+/// A shell takes precedence over a standard material, and both over a glass shadow. Under the controlled fixture, a Swarm
 /// shell's transform, snapshot and uniform centers must agree.
 fn material_source(
     world: &World,
@@ -262,10 +277,7 @@ fn material_source(
     matrix: Mat4,
     instance: Option<&BubbleInstance>,
     swarm: bool,
-    (shell, standard): (
-        Option<&MeshMaterial3d<BubbleDomeMaterial>>,
-        Option<&MeshMaterial3d<StandardMaterial>>,
-    ),
+    (shell, standard, glass_shadow): MaterialHandles<'_>,
     images: &mut Vec<Handle<Image>>,
 ) -> Result<Option<MaterialSource>, AuditError> {
     if let Some(shell) = shell {
@@ -315,6 +327,15 @@ fn material_source(
         Ok(Some(MaterialSource::Standard {
             id: format!("{:?}", standard.0.id()),
             description: format!("{material:?}"),
+        }))
+    } else if let Some(glass_shadow) = glass_shadow {
+        let material = world
+            .resource::<Assets<GlassShadowMaterial>>()
+            .get(&glass_shadow.0)
+            .ok_or_else(|| AuditError::NotReady(format!("glass shadow material {entity:?}")))?;
+        Ok(Some(MaterialSource::GlassShadow {
+            id: format!("{:?}", glass_shadow.0.id()),
+            uniform: bytemuck::bytes_of(&material.uniform).to_vec(),
         }))
     } else {
         Ok(None)

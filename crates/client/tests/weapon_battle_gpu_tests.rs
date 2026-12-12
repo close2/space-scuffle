@@ -31,10 +31,11 @@
 //! they open fire. The parent checks that each staged family's looks were spawned while its
 //! wave ran; that, against the baseline and outside every bubble's interior, they changed at
 //! least [`SEEN_PIXELS`] round the path and the target; and that its impact, from its birth,
-//! changed beside the struck bubble on the attacker's side at least twice what the same
-//! subject changes there in a blank run of the wave (every impact drawn as nothing), plus
-//! [`IMPACT_MARGIN`] (reviews 2 to 4, E2-2, E2-3, E3-1, E4-1: a look drawn inside the struck
-//! bubble, or not at all, fails). It
+//! changed beside the struck bubble on the attacker's side at least [`IMPACT_MARGIN`] pixels
+//! against the same frame of a blank run of the wave (every impact drawn as nothing), so what
+//! the units' animations change on both runs cancels (reviews 2 to 4, E2-2, E2-3, E3-1, E4-1:
+//! a look drawn inside the struck bubble, or not at all, fails; plan
+//! `2026-12-09-grey-backdrop-ml-matting` A4.4). It
 //! prints per family what it saw, and with
 //! `SPACE_SCUFFLE_WEAPON_BATTLE_EVIDENCE_DIR` set writes a sheet per family: a 40 ms sequence
 //! at 1:1 and the same frames at 2x.
@@ -201,9 +202,17 @@ const SEEN_LEVEL: u8 = 32;
 /// some frame against the baseline (review 2, E2-3).
 const SEEN_PIXELS: usize = 30;
 /// Pixels beside the struck bubble on the attacker's side, outside every bubble's interior,
-/// by which a subject's impact must exceed twice what its blank run leaves there (review 4,
-/// E4-1: the units' animations, the attacker's rim turning as it strikes among them, change
-/// those pixels on both runs; a blank melee impact left up to 33 there, on the blow from below).
+/// that a subject's impact must change against the same frame of its blank run.
+///
+/// The units' animations (review 4, E4-1: the attacker's rim turning as it strikes among them)
+/// change those pixels on both runs, by up to 36 against the baseline on the blow from below.
+/// Until plan `2026-12-09-grey-backdrop-ml-matting` A4.4 each run was compared with its own
+/// baseline and the impact had to exceed twice its blank's count plus this margin; that rule
+/// also scaled with how bright the ground beside the bubble is (the glow of a weld changed 112
+/// px there over a bubble's opaque shadow-map shadow and 72 px over the bare floor the glass
+/// shadow leaves). Compared frame for frame with the blank, the animations cancel exactly and
+/// only the margin is left: 20 px, what the old rule asked of an impact whose blank changed
+/// nothing there. An impact drawn inside the struck bubble, or not at all, changes 0.
 const IMPACT_MARGIN: usize = 20;
 /// Frames, of [`FRAME_STEP`] each, the staged units stand, unarmed, before the baseline
 /// picture: they appear and settle (review 2, E2-3). 0.4 seconds.
@@ -1772,8 +1781,19 @@ struct Seen {
     under: usize,
 }
 
-/// [`Seen`] of `subject` from its pictures in `directory`.
+/// [`Seen`] of `subject` from its pictures in `directory`, each frame compared with its baseline.
 fn seen_against_base(directory: &Path, subject: &SubjectReport) -> TestResult<Seen> {
+    seen_against(directory, subject, None)
+}
+
+/// [`Seen`] of `subject` from its pictures in `directory`: each frame is compared with the same
+/// frame of `reference` (the subject's blank run, its directory and report) when one is given,
+/// else with the subject's own baseline. The regions measured are always `subject`'s.
+fn seen_against(
+    directory: &Path,
+    subject: &SubjectReport,
+    reference: Option<(&Path, &SubjectReport)>,
+) -> TestResult<Seen> {
     let base = image::open(directory.join(&subject.base))?.to_rgb8();
     let crop = Vec2::new(subject.crop[0] as f32, subject.crop[1] as f32);
     let shooter = Vec2::new(subject.shooter_px[0], subject.shooter_px[1]) - crop;
@@ -1868,9 +1888,24 @@ fn seen_against_base(directory: &Path, subject: &SubjectReport) -> TestResult<Se
         if frame.width() < width || frame.height() < height {
             continue;
         }
+        let reference_frame;
+        let against = match reference {
+            Some((other, report)) => {
+                let file = report
+                    .frames
+                    .get(index)
+                    .ok_or("the blank run pictures as many frames")?;
+                reference_frame = image::open(other.join(file))?.to_rgb8();
+                &reference_frame
+            }
+            None => &base,
+        };
+        if against.width() < width || against.height() < height {
+            continue;
+        }
         let (mut around, mut impact, mut under) = (0, 0, 0);
         for (x, y, near, beside, below) in &class {
-            if changed(&frame, &base, *x, *y) {
+            if changed(&frame, against, *x, *y) {
                 around += usize::from(*near);
                 impact += usize::from(*beside);
                 under += usize::from(*below);
@@ -2024,8 +2059,8 @@ fn impact_of(subject: &SubjectReport) -> Option<&str> {
 /// and the lab ones lent to a real bubble, an instant shot and a blow from above and below the
 /// target on screen, and an anti-air weapon at a flyer. Each wave is run twice, the second time
 /// with every impact of the wave drawn as nothing (its blank): each subject's impact must change
-/// beside the struck bubble at least twice what its own blank changes there, plus
-/// [`IMPACT_MARGIN`], so what the units' animations change on both runs cancels.
+/// beside the struck bubble at least [`IMPACT_MARGIN`] pixels against the same frame of its
+/// blank, so what the units' animations change on both runs cancels.
 #[test]
 fn weapon_looks_fire_in_a_staged_battle() -> TestResult {
     if gpu_run::gpu_tests_opted_out() {
@@ -2085,7 +2120,28 @@ fn weapon_looks_fire_in_a_staged_battle() -> TestResult {
                     .ok_or("the blank run stages the same subjects")?;
                 let blank = seen_against_base(blank_directory.path(), blank_subject)?;
                 let blank_seen = blank.impact;
-                let needed = 2 * blank_seen + IMPACT_MARGIN;
+                // The frame-for-frame comparison holds only if both runs start from the same
+                // picture: no pixel of the two baselines differs by SEEN_LEVEL.
+                let base = image::open(directory.path().join(&subject.base))?.to_rgb8();
+                let blank_base =
+                    image::open(blank_directory.path().join(&blank_subject.base))?.to_rgb8();
+                let differing = (0..base.width().min(blank_base.width()))
+                    .flat_map(|x| (0..base.height().min(blank_base.height())).map(move |y| (x, y)))
+                    .filter(|(x, y)| changed(&base, &blank_base, *x, *y))
+                    .count();
+                if base.dimensions() != blank_base.dimensions() || differing > 0 {
+                    failures.push(format!(
+                        "{} ({:?}): its run and its blank start from different pictures \
+                         ({differing} px differ)",
+                        subject.family, subject.approach
+                    ));
+                }
+                let own = seen_against(
+                    directory.path(),
+                    subject,
+                    Some((blank_directory.path(), blank_subject)),
+                )?
+                .impact;
                 // B-125 (plan `2026-11-17-effect-snapshot-identity` WP4): the flyer's impact is
                 // drawn on the flyer, not on a ground unit under it.
                 if subject.approach == Approach::CrossPlane {
@@ -2114,14 +2170,16 @@ fn weapon_looks_fire_in_a_staged_battle() -> TestResult {
                     }
                 }
                 eprintln!(
-                    "driver {driver}: wave {wave} {} ({:?}): impact {impact_seen} px beside the \
-                     struck bubble, its blank {blank_seen} px (needs {needed})",
+                    "driver {driver}: wave {wave} {} ({:?}): beside the struck bubble, against \
+                     the baseline the impact's run changed {impact_seen} px and its blank \
+                     {blank_seen} px; against its blank frame for frame the impact changed \
+                     {own} px (needs {IMPACT_MARGIN})",
                     subject.family, subject.approach
                 );
-                if impact_seen < needed {
+                if own < IMPACT_MARGIN {
                     failures.push(format!(
-                        "{} ({:?}): its impact changed {impact_seen} px beside the struck \
-                         bubble, its blank {blank_seen}",
+                        "{} ({:?}): its impact changed {own} px beside the struck bubble \
+                         against its blank",
                         subject.family, subject.approach
                     ));
                 }
