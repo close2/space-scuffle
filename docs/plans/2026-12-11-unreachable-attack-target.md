@@ -472,3 +472,30 @@ Decision (option (a) of the builder's hand-back):
 - **Option (b) is not taken.** `#[inline]` on the two `horizon_pass` functions would edit code outside `reroute_pursuit`
   and its helper (S-UA3) to steer one compiler's inlining, which a later unrelated change can undo; it is recorded so it
   can be brought back if a later measurement shows a lasting cost in the solver.
+
+## As built
+
+Branch `b360-build`, on base `2095f1dc` (`b348-build` `9369eece` plus `plan-b360` `ced69c9f` plus `origin/main`
+`f133fb64`). Figures are in [`docs/evidence/2026-12-11-unreachable-attack-target.md`](../evidence/2026-12-11-unreachable-attack-target.md).
+
+- **WP0** (evidence §1): the counter found 63 events, 61 `Explicit` and 2 `Acquired`, all in behaviour tests; no
+  pinned world, Horizon harness family or bench scenario has one, so nothing was predicted to move and S-UA7 was not
+  reached.
+- **WP1** (`224ea883`): `walk_to_reachable` and the new `RouteSearch::Retargeted` arm of `reroute_pursuit`, for
+  `AttackOrigin::Explicit` only; the `RouteOutcomeKind::Retargeted` doc comment. S-UA3 did not fire: nothing outside
+  `reroute_pursuit`, its helper and the doc comment changed.
+- **Amendment 1** (`1ff8ade8`, S-UA2): arrival is the route search answering from inside the reachable point's cell,
+  the move order's own rule; P-1 restated to "ends inside the reachable point's cell". No code change followed;
+  WP1's arrival unit test (`98b776bc`) checks the cell rule.
+- **WP2** (`796c01d1`): `unreachable_attack_tests.rs` (P-1 to P-5, P-7, P-8; 7 tests, `suites.ron` Slow and the
+  melee reach rule), B-348's P-4 doc comment restated (P-10). P-1 to P-3 fail on the base and pass on the head; P-4's
+  give-up updates are identical ([3, 54]).
+- **P-6**: every pinned world byte-identical in release, debug and `wasm32-wasip1`, as predicted (S-UA1 not fired).
+- **Amendment 2** (`cf4f2761`, S-UA4): callgrind on the `64x64`/400 row gave +0.611 % per tick, all of it in solver
+  functions whose source did not change (LLVM stopped inlining two `horizon_pass` functions into
+  `solve_horizon`), with the same checksum; the functions the plan changes show no change. P-9 restated to read those
+  functions; on that reading it holds. Every native bench scenario runs at least in real time.
+- **No hashed field, no schema number** (S-UA6 not reached): goldens and pins are those of the tree the branch is
+  merged onto.
+- **Q0214** stays on its default (a): the order ends on arrival.
+- B-360 is fixed in `DESIGN.md` §4; the README row is Done.
