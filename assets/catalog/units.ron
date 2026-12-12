@@ -4238,11 +4238,11 @@
             capabilities: (
                 overclock: None,
                 harvester: None,
-                // The weapon's area is released with no target by Explode and, from WP7 of plan
-                // 2026-12-12-sc2-mechanic-gaps, on death (BanelingExplode's DeathResponse, liberty
-                // BehaviorData:1141-1149, B-361); on_death stays false until then so that WP2 moves no
-                // battle (plan §11).
-                detonation: Some((weapon: Primary, on_death: false)),
+                // The weapon's area is released with no target by Explode and on death, unless
+                // hidden (BanelingExplode's DeathResponse, liberty BehaviorData:1141-1149;
+                // VolatileBurst's CasterIsNotHidden, EffectData:1740; plan
+                // 2026-12-12-sc2-mechanic-gaps D-3, WP7, B-361).
+                detonation: Some((weapon: Primary, on_death: true)),
                 // 5.0.14 VolatileBurstBuilding: CAbilBehavior Flags Toggle (libertymulti
                 // AbilData:269-284), off at creation (no BehaviorArray applies it, voidmulti
                 // UnitData:2191); on, the behaviour swaps in the weapon without the Structure

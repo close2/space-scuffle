@@ -1728,3 +1728,105 @@ fn foundation_armor() -> TestResult {
     );
     Ok(())
 }
+
+// ---------------------------------------------------------------------------------------------
+// WP7: the death burst on the shipped row (D-3, B-361).
+// ---------------------------------------------------------------------------------------------
+
+/// P-7 (D-3, E3, E4): on the shipped Baneling analogue, a Baneling killed by a Marine analogue
+/// bursts once where it died (a depot beside it loses the structure strike, 80, once); one that
+/// attacked bursts once (its target loses 16 + 19); one killed inside an Overlord transport
+/// analogue does not burst.
+#[test]
+fn death_burst_once() -> TestResult {
+    // Killed by a Marine analogue, holding position beside a depot it does not attack.
+    let mut world = world(81)?;
+    let baneling_type = type_of(&world, "Baneling")?;
+    let depot = world.spawn_structure(type_of(&world, "Supply Depot")?, BLUE, 40, 38)?;
+    let baneling = world.spawn_unit(baneling_type, RED, at(41.0, 41.0))?;
+    world
+        .entities
+        .get_mut(&baneling)
+        .ok_or("the Baneling")?
+        .issue_order(UnitOrder::HoldPosition, false)?;
+    let marine = world.spawn_unit(type_of(&world, "Marine")?, BLUE, at(41.0, 46.0))?;
+    world
+        .entities
+        .get_mut(&marine)
+        .ok_or("the Marine")?
+        .issue_order(UnitOrder::HoldPosition, false)?;
+    let depot_life = life(&world, depot);
+    for _ in 0..200 {
+        if !world.entities.contains_key(&baneling) {
+            break;
+        }
+        step(&mut world, Vec::new())?;
+    }
+    assert!(
+        !world.entities.contains_key(&baneling),
+        "the Marine kills it"
+    );
+    assert!(
+        (depot_life - life(&world, depot) - 80.0).abs() < 1e-3,
+        "one burst strikes the depot: {} -> {}",
+        depot_life,
+        life(&world, depot)
+    );
+    run(&mut world, 5)?;
+    assert!(
+        (depot_life - life(&world, depot) - 80.0).abs() < 1e-3,
+        "only one"
+    );
+
+    // An attack is its only burst.
+    let mut world = self::world(82)?;
+    let baneling = world.spawn_unit(baneling_type, BLUE, at(40.0, 40.0))?;
+    let target = world.spawn_unit(type_of(&world, "Marine")?, RED, at(40.8, 40.0))?;
+    let before = life(&world, target);
+    for _ in 0..40 {
+        if !world.entities.contains_key(&baneling) {
+            break;
+        }
+        step(&mut world, Vec::new())?;
+    }
+    assert!(
+        !world.entities.contains_key(&baneling),
+        "the Baneling attacked"
+    );
+    let lost = before
+        - world
+            .entities
+            .get(&target)
+            .map_or(0.0, |m| f64::from(m.hp.to_f32()));
+    assert!((lost - 35.0).abs() < 1e-3, "one burst: {lost}");
+
+    // Killed inside an Overlord transport analogue.
+    let mut world = self::world(83)?;
+    let overlord_arch = world
+        .catalog
+        .archetypes()
+        .filter(|arch| {
+            analogue(arch) == "Overlord Transport" && arch.capabilities.transport.is_some()
+        })
+        .min_by_key(|arch| arch.unit_type_id)
+        .cloned();
+    let Some(overlord_arch) = overlord_arch else {
+        return Err("an Overlord analogue that transports".into());
+    };
+    let overlord = world.spawn_unit(overlord_arch.unit_type_id, BLUE, at(30.0, 30.0))?;
+    let baneling = world.spawn_unit(baneling_type, BLUE, at(30.0, 31.0))?;
+    let foe = world.spawn_unit(type_of(&world, "Zergling")?, RED, at(30.5, 30.0))?;
+    world.try_load_unit_into_transport(baneling, overlord)?;
+    let foe_life = life(&world, foe);
+    world.entities.get_mut(&baneling).ok_or("the Baneling")?.hp = SimScalar::ZERO;
+    step(&mut world, Vec::new())?;
+    assert!(!world.entities.contains_key(&baneling), "reaped");
+    assert!(
+        world
+            .entities
+            .get(&foe)
+            .is_some_and(|z| (life(&world, foe) - foe_life).abs() < 1e-6 && z.is_alive()),
+        "a hidden Baneling does not burst"
+    );
+    Ok(())
+}

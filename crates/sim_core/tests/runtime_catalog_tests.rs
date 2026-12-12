@@ -1585,7 +1585,7 @@ fn without_detonation(units: &str) -> Result<String, Box<dyn std::error::Error>>
         .replacen("impact: Attacker", "impact: Target", 1)
         .replacen("strike_target_on_other_level: true,", "", 1)
         .replacen(
-            "detonation: Some((weapon: Primary, on_death: false)),",
+            "detonation: Some((weapon: Primary, on_death: true)),",
             "",
             1,
         )
