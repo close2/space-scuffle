@@ -3,7 +3,8 @@
 //! # Responsibility
 //! Defines the small, fixed-size records the render snapshot carries for the effect system
 //! (plan `2026-11-09-effect-visualization` §5.4, D-1, D-3, D-8): how a bubble is concealed
-//! ([`Concealment`]), which stance it is in or channelling into ([`StanceView`]), which status
+//! ([`Concealment`]), which stance it is in or channelling into ([`StanceView`]), which part of
+//! a cliff jump it is in ([`CliffJumpView`]), which status
 //! effects are on it ([`StatusFlags`]), which unit and weapon caused a weapon event
 //! ([`EffectSource`], [`WeaponKey`]), which entities a strike joined ([`StrikeEnds`]), which
 //! catalog statuses an entity bears ([`StatusView`]), the geometry of a line splash
@@ -81,6 +82,36 @@ pub struct StanceView {
     /// The mode switch being channelled, if any.
     #[serde(default)]
     pub transition: Option<ModeTransitionView>,
+}
+
+/// The phase of a cliff jump as presentation sees it (plan `2026-12-10-cliff-walkers-and-jumpers`
+/// D-6, D-9): the same four phases as the simulation's hashed jump state, without its points.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CliffJumpPhaseView {
+    /// The jumper holds still before it leaves the ground.
+    PreLaunch,
+    /// The jumper flies from its launch point to its landing point.
+    Flight,
+    /// The jumper holds still after it lands.
+    PostLand,
+    /// The jumper walks as usual but may not begin another jump yet.
+    MoveOut,
+}
+
+/// A cliff jump in progress on a bubble (plan `2026-12-10-cliff-walkers-and-jumpers` D-9).
+///
+/// Presentation output only: the simulation publishes it from its hashed jump state and never
+/// reads it back. The bubble's `world_pos[2]` already carries the drawn arc during
+/// [`CliffJumpPhaseView::Flight`]; this record tells a client which part of the jump it shows.
+#[derive(Copy, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CliffJumpView {
+    /// The phase the jump is in.
+    pub phase: CliffJumpPhaseView,
+    /// How far through [`Self::phase`] the jump has come, `0..=1`: in flight the share of the
+    /// distance from launch to landing flown, in the pauses and the move-out the share of the
+    /// phase's ticks elapsed.
+    pub progress: f32,
 }
 
 /// The status effects a presentation block can name (`status: { <kind>: "<effect>" }`).

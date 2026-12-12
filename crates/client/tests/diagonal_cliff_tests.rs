@@ -722,6 +722,7 @@ fn simulation_admits(map: &GameMap, pathfinder: &mut Pathfinder, p: (f32, f32), 
         vision: None,
         block_unexplored_ramps: false,
         known_structures: None,
+        class: sim_map::TerrainClass::GROUND,
     };
     pathfinder.wall_contact(map, &request, at).is_none()
         && pathfinder.segment_is_passable(map, &request, at, at)

@@ -71,7 +71,9 @@ use crate::steering::{
     SteeringObstacle,
 };
 use crate::{SimWorld, WeaponPhase};
-use sim_map::{MapError, PathRequestWithVision, PathResult, Pathfinder, PlayerVisionMap, SimMap};
+use sim_map::{
+    MapError, PathRequestWithVision, PathResult, Pathfinder, PlayerVisionMap, SimMap, TerrainClass,
+};
 use sim_types::{
     AbilitySpec, AllowedMovement, AnimState, AttackOrigin, EntityId, ModeDirection, MoverType,
     PerPlayer, PlayerSlot, SimAngle, SimScalar, SimVec2, Tick, UnitOrder, MAX_PLAYERS,
@@ -124,6 +126,9 @@ pub(super) struct ReachCache {
     goal: SimVec2,
     /// The radius the point was found for: the mesh answers per disc size.
     radius: SimScalar,
+    /// The terrain class the point was found in (plan `2026-12-10-cliff-walkers-and-jumpers`
+    /// D-4): each class has its own mesh, so its own reachable set.
+    class: TerrainClass,
     owner: u8,
     reachable: SimVec2,
 }
@@ -448,7 +453,12 @@ impl StepContext<'_> {
     fn admits(&self, obstacle: &SteeringObstacle) -> bool {
         self.policy.layer == MovementLayer::Air
             || self.is_near(obstacle)
-            || on_connected_ground(self.map, self.body.pos, obstacle.pos)
+            || on_connected_ground(
+                self.map,
+                self.policy.step_class.max(obstacle.step_class),
+                self.body.pos,
+                obstacle.pos,
+            )
     }
 }
 
@@ -528,10 +538,18 @@ fn arithmetic(id: EntityId, source: MovementMathError) -> MovementInvariant {
     }
 }
 
-/// Whether two ground points lie on terrain that connects them directly.
-pub(super) fn on_connected_ground(map: &SimMap, a: SimVec2, b: SimVec2) -> bool {
+/// Whether two ground points lie on terrain that connects them directly for bodies of terrain
+/// class `class`: the larger of the two bodies' step classes (plan
+/// `2026-12-10-cliff-walkers-and-jumpers` D-4), so a cliff walker crossing an edge meets the
+/// bodies on both levels while two ground bodies on two levels never touch.
+pub(super) fn on_connected_ground(
+    map: &SimMap,
+    class: TerrainClass,
+    a: SimVec2,
+    b: SimVec2,
+) -> bool {
     map.world_to_cell(a).ok() == map.world_to_cell(b).ok()
-        || map.ground_segment_is_connected(a, b, |_, _| true)
+        || map.ground_segment_is_connected_in(class, a, b, |_, _| true)
 }
 
 /// The tick-start bodies one actor reads its neighbours from.
@@ -592,7 +610,12 @@ fn gather_neighbours(
             && !within_distance(position, obstacle.pos, radii + i128::from(near.raw()));
         if entry.policy.layer == MovementLayer::Air
             || deferred
-            || on_connected_ground(map, position, obstacle.pos)
+            || on_connected_ground(
+                map,
+                entry.policy.step_class.max(obstacle.step_class),
+                position,
+                obstacle.pos,
+            )
         {
             out.push(*obstacle);
         }
@@ -647,8 +670,8 @@ fn search_route(
         Err(MapError::InvalidGoal(_) | MapError::NoPathFound { .. }) => {
             let cached = cache
                 .filter(|c| {
-                    (c.tick, c.goal, c.radius, c.owner)
-                        == (tick, request.goal, request.radius, owner)
+                    (c.tick, c.goal, c.radius, c.class, c.owner)
+                        == (tick, request.goal, request.radius, request.class, owner)
                 })
                 .map(|c| c.reachable);
             let reachable = match cached {
@@ -665,6 +688,7 @@ fn search_route(
                 tick,
                 goal: request.goal,
                 radius: request.radius,
+                class: request.class,
                 owner,
                 reachable,
             });
@@ -682,7 +706,8 @@ fn search_route(
     }
 }
 
-/// The route query for `actor`, seeing the map through the owner's `knowledge`, if any.
+/// The route query for `actor`, seeing the map through the owner's `knowledge`, if any, in the
+/// body's route class (plan `2026-12-10-cliff-walkers-and-jumpers` D-4).
 fn route_request<'a>(
     actor: &Entity,
     policy: MotionPolicy,
@@ -696,6 +721,7 @@ fn route_request<'a>(
         vision: knowledge.map(|(vision, _)| vision),
         block_unexplored_ramps: false,
         known_structures: knowledge.map(|(_, known)| known.as_slice()),
+        class: policy.route_class,
     }
 }
 
@@ -759,7 +785,7 @@ fn route_is_usable(
             wedged = !pathfinder.segment_is_passable(map, request, leg[0], leg[0]);
         }
         if wedged {
-            policy.permits_segment(map, leg[0], leg[1])
+            policy.route_permits_segment(map, leg[0], leg[1])
         } else {
             pathfinder.segment_is_passable(map, request, leg[0], leg[1])
         }
@@ -960,7 +986,7 @@ impl SimWorld {
 
     /// Whether `actor` stands within its weapon's band of a live target: its current target, or
     /// the target of its attack order.
-    fn in_range_of_live_target(&self, entry: MotionEntry, actor: &Entity) -> bool {
+    pub(super) fn in_range_of_live_target(&self, entry: MotionEntry, actor: &Entity) -> bool {
         let Some((id, target)) = engaged_target(actor).and_then(|id| {
             self.entities
                 .get(&id)
@@ -1103,6 +1129,7 @@ impl SimWorld {
             idle: actor.stands_idle(),
             settled_on: actor.movement.arrived_at.filter(|_| idle),
             resting_on: self.resting_on(actor),
+            step_class: entry.policy.step_class,
         }
     }
 
@@ -1224,10 +1251,23 @@ impl SimWorld {
         let mut casts = std::mem::take(&mut self.movement.casts);
         casts.clear();
         self.prepare_movement_snapshot(&mut entries);
+        // Cliff jumps advance in entity order before anyone walks (plan
+        // `2026-12-10-cliff-walkers-and-jumpers` D-6); an airborne jumper is in no entry.
+        self.advance_cliff_jumps();
         self.movement.proposed_steps.clear();
         // The determinism probe (`set_movement_order_rotation`): the visit starts `offset` places
         // in and wraps round; offset 0 visits in entity order, as shipped.
         for &entry in super::rotated(&entries, self.movement.order_rotation) {
+            // A jumper whose leg reaches a cliff it may jump leaves the ground instead of
+            // walking (D-5); it reads only its own state and the map, so the order is moot.
+            match self.try_begin_cliff_jump(entry) {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(error) => {
+                    self.report_movement_invariant(error);
+                    continue;
+                }
+            }
             let mut action = self.prepare_actor_motion(entry);
             // Each drop shortens the queue, so this ends.
             while matches!(action, Ok(MotionAction::DropSwitch)) {
@@ -1298,6 +1338,12 @@ impl SimWorld {
         self.movement
             .proposed_steps
             .sort_unstable_by_key(|&(id, _)| id);
+        // A jumper that left the ground this tick is no contact body (D-6, U-32).
+        entries.retain(|entry| {
+            self.entities
+                .get(&entry.id)
+                .is_some_and(|actor| !actor.is_cliff_jumping())
+        });
         self.movement.entries = entries;
         self.movement.entries_are_fresh = true;
         self.movement.pursuits = pursuits;
@@ -2557,7 +2603,8 @@ fn engaged_ally_assist_goal(
         return Ok(None);
     }
     if ground
-        && !pathfinder.is_clear_within(
+        && !pathfinder.is_clear_within_in(
+            entry.policy.step_class,
             map,
             pos,
             entry
@@ -2603,7 +2650,7 @@ fn engaged_ally_assist_goal(
         return Ok(None);
     }
     if ground
-        && (!on_connected_ground(map, pos, target_pos)
+        && (!on_connected_ground(map, entry.policy.step_class, pos, target_pos)
             || (wall_within_horizon(map, pathfinder, entry, pos)
                 && !probe_permits(map, pathfinder, entry.policy, pos, target_pos)))
     {
@@ -2741,7 +2788,8 @@ impl MotionDraft<'_> {
             && attack_moving
             && self.proposal.route(self.actor).len() <= 1
             && (!self.ground
-                || scene.pathfinder.is_clear_within(
+                || scene.pathfinder.is_clear_within_in(
+                    self.entry.policy.step_class,
                     scene.map,
                     self.actor.position,
                     self.entry
@@ -3009,7 +3057,13 @@ impl MotionDraft<'_> {
         let priority = self.entry.push_priority;
         let witness = |witness: &SteeringObstacle| {
             witness.owner == actor.owner
-                && (!ground || on_connected_ground(context.map, witness.pos, goal))
+                && (!ground
+                    || on_connected_ground(
+                        context.map,
+                        self.entry.policy.step_class.max(witness.step_class),
+                        witness.pos,
+                        goal,
+                    ))
         };
         let arrived = |reach, unpushable_only: bool| {
             check_cluster_arrival_with(
@@ -3544,7 +3598,7 @@ fn wall_within_horizon(
         .max(TERRAIN_GUARD_HORIZON)
         .saturating_add(entry.policy.terrain_radius())
         .saturating_add(SimScalar::HALF);
-    let req = super::contact::contact_request(origin, reach);
+    let req = super::contact::contact_request(entry.policy.step_class, origin, reach);
     pathfinder.wall_contact(map, &req, origin).is_some()
 }
 
@@ -4369,8 +4423,18 @@ fn keep_terrain_view(
     )?;
     let stepped = checked_vec_add(origin, velocity)?;
     let loses_view = probe_permits(map, pathfinder, context.policy, origin, stepped)
-        && map.ground_segment_is_connected(origin, horizon, |_, _| true)
-        && !map.ground_segment_is_connected(stepped, horizon, |_, _| true);
+        && map.ground_segment_is_connected_in(
+            context.policy.step_class,
+            origin,
+            horizon,
+            |_, _| true,
+        )
+        && !map.ground_segment_is_connected_in(
+            context.policy.step_class,
+            stepped,
+            horizon,
+            |_, _| true,
+        );
     Ok(if loses_view {
         straight_velocity
     } else {
@@ -4529,6 +4593,9 @@ mod tests {
             radius: SimScalar::from_num(0.5),
             terrain: SimScalar::from_num(0.3125),
             class: sim_types::CollisionClass::GROUND,
+            route_class: sim_map::TerrainClass::GROUND,
+            step_class: sim_map::TerrainClass::GROUND,
+            jumps: false,
         };
         assert_eq!(
             clamp_into_domain(policy, &map, v(-3.0, 0.1)),
@@ -4663,6 +4730,9 @@ mod tests {
                 radius,
                 terrain: radius,
                 class: sim_types::CollisionClass::GROUND,
+                route_class: sim_map::TerrainClass::GROUND,
+                step_class: sim_map::TerrainClass::GROUND,
+                jumps: false,
             },
             speed: SimScalar::from_num(0.126),
             body: ContactBody {
@@ -5119,6 +5189,9 @@ mod tests {
                 radius,
                 terrain: radius,
                 class: sim_types::CollisionClass::GROUND,
+                route_class: sim_map::TerrainClass::GROUND,
+                step_class: sim_map::TerrainClass::GROUND,
+                jumps: false,
             };
             let request = PathRequestWithVision {
                 start,
@@ -5127,6 +5200,7 @@ mod tests {
                 vision: None,
                 block_unexplored_ramps: false,
                 known_structures: Some(&known),
+                class: sim_map::TerrainClass::GROUND,
             };
             let Ok(path) = pathfinder.find_path_with_vision(&map, &request) else {
                 continue;

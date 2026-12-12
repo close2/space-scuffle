@@ -445,7 +445,16 @@ impl SimWorld {
         radius: SimScalar,
         exempt: Option<EntityId>,
     ) -> bool {
-        crate::movement::geometry::ground_footprint_connected(&self.map, start, end, radius, exempt)
+        // Products keep their producer's level (plan `2026-12-10-cliff-walkers-and-jumpers` D-4):
+        // egress is judged as ground whatever the product's class.
+        crate::movement::geometry::ground_footprint_connected(
+            &self.map,
+            sim_map::TerrainClass::GROUND,
+            start,
+            end,
+            radius,
+            exempt,
+        )
     }
 }
 

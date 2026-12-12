@@ -20,6 +20,7 @@
 #![deny(clippy::unreachable)]
 
 pub mod autocast;
+pub mod cliff;
 pub mod commands;
 pub mod creep;
 pub mod effects;
@@ -49,12 +50,14 @@ pub mod weapon;
 pub use autocast::{
     AutocastKey, AutocastMask, AutocastSource, AutocastSpec, ToggleNames, MAX_AUTOCASTS,
 };
+pub use cliff::{CliffJumpSpec, CliffTraversalSpec};
 pub use commands::{
     AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AbilityUsage, ArchetypeCapabilities,
-    AttackCommand, AttackDashSpec, AttackOrigin, AutoRallySpec, BarrierSpec, ChannelSpec,
-    DeathSpawnSpec, FollowKind, HangarDeath, HangarSpec, HarvesterSpec, LandingSpec, ModeDirection,
-    ModeZoneSpec, OverclockSpec, PlaceStructureSpec, PlayerCommand, StanceAbilities, StanceOrders,
-    StrikeMagazineSpec, TickBundle, TickInputBundle, UnitModeSpec, UnitOrder,
+    AttackCommand, AttackDashSpec, AttackOrigin, AutoRallySpec, BarrierSpec, BuildApproach,
+    BuilderSpec, ChannelSpec, DeathSpawnSpec, FollowKind, HangarDeath, HangarSpec, HarvesterSpec,
+    LandingSpec, ModeDirection, ModeZoneSpec, OverclockSpec, PeonRule, PlaceStructureSpec,
+    PlayerCommand, StanceAbilities, StanceOrders, StrikeMagazineSpec, TickBundle, TickInputBundle,
+    UnitModeSpec, UnitOrder,
 };
 pub use creep::{CreepGenerationSpec, CreepSourceId, OffCreepDamageSpec};
 pub use effects::{
@@ -90,9 +93,9 @@ pub use player_view::{
 };
 pub use power::{CliffReach, PowerNetworkId, PowerRequirement, PowerSourceSpec, PowerUserSpec};
 pub use presentation::{
-    AbilitySource, ArcView, AreaView, Concealment, EffectSource, LineView, LinkView,
-    ModeTransitionView, SpellMissileView, StanceView, StatusFlags, StatusKind, StatusView,
-    StrikeEnds, WeaponKey, WeaponSlot,
+    AbilitySource, ArcView, AreaView, CliffJumpPhaseView, CliffJumpView, Concealment, EffectSource,
+    LineView, LinkView, ModeTransitionView, SpellMissileView, StanceView, StatusFlags, StatusKind,
+    StatusView, StrikeEnds, WeaponKey, WeaponSlot,
 };
 pub use rally::{RallyRoute, RallySlotSpec, RallySpec, RallyTarget, RallyUsers};
 pub use resource_kind_set::ResourceKindSet;

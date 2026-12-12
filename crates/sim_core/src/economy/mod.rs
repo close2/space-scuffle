@@ -105,6 +105,10 @@ pub enum GameCommandError {
     /// The entity is not an unfinished foundation of this player.
     #[error("{0:?} is not one of your foundations")]
     NotAFoundation(EntityId),
+    /// The foundation raises itself, so no builder can work it (plan
+    /// `2026-12-10-faction-construction` D-5: a released or consumed builder's, or an ability's).
+    #[error("{0:?} raises itself")]
+    RaisesItself(EntityId),
     /// The foundation's row may not be cancelled (plan `2026-12-09-nydus-network` D-8; 5.0.14
     /// `Cancelable 0`, the Nydus Worm's emergence).
     #[error("{0:?} cannot be cancelled")]
@@ -354,12 +358,11 @@ pub struct TaskEvent {
 // Why: The claims on resources are made and resolved every tick a worker waits at a node, and
 //      fresh vectors would allocate on each of those ticks.
 // What: The claims, the per-node tally and the waiting claimants are retained buffers, cleared
-//      and refilled in place; none is read across ticks.
-//      The gatherers whose housing structure died are gathered into a retained list too (plan
-//      `2026-11-24-hidden-harvesters` D-5), since they cannot be changed while the entities are
-//      iterated.
+//      and refilled in place; none is read across ticks. So are the gatherers whose housing died
+//      (plan `2026-11-24-hidden-harvesters` D-5) and the builders hidden in a fallen foundation
+//      (plan `2026-12-10-faction-construction` D-4), unchangeable while entities are iterated.
 // Trade-off: They keep their high-water capacity (the most claims of a tick, the map's node
-//      count, the most gatherers released at once) for the world's lifetime.
+//      count, the most gatherers or builders released at once) for the world's lifetime.
 #[derive(Default)]
 pub(crate) struct EconomyWorkspace {
     pub outcomes: Vec<GameCommandOutcome>,
@@ -376,6 +379,9 @@ pub(crate) struct EconomyWorkspace {
     /// The gatherers whose housing structure is dead or gone, in entity-ID order (plan
     /// `2026-11-24-hidden-harvesters` D-5); cleared every reap, never hashed.
     released: Vec<EntityId>,
+    /// The units hidden inside a foundation that is dead or gone, in entity-ID order (plan
+    /// `2026-12-10-faction-construction` D-4); cleared every reap, never hashed.
+    pub(crate) consumed: Vec<EntityId>,
     /// The structures completed during this tick's task phase, in completion order (plan
     /// `2026-12-03-worker-to-unfinished-extractor` D-2): an extractor listed here is still a
     /// pending site, not a gather site, until the phase ends. Cleared at the start and the end
@@ -440,6 +446,18 @@ impl Footprint {
             centre(self.left, self.width),
             centre(self.bottom, self.height),
         )
+    }
+
+    /// Whether `point` (world units) lies inside the rectangle or on its edge: where its
+    /// [`Self::gap`] is zero. A builder that lays its foundation from the site's centre has
+    /// arrived once its own centre is inside (plan `2026-12-10-faction-construction` D-4).
+    pub(crate) fn contains(self, point: SimVec2) -> bool {
+        let axis = |value: SimScalar, start: u32, extent: u32| {
+            let raw = i128::from(value.raw());
+            (i128::from(start) << 32) <= raw
+                && raw <= (i128::from(start) + i128::from(extent)) << 32
+        };
+        axis(point.x, self.left, self.width) && axis(point.y, self.bottom, self.height)
     }
 
     /// Distance from `point` to the rectangle in world units; zero inside it.
@@ -777,7 +795,7 @@ impl SimWorld {
     }
 
     /// Whether a ground unit can stand at the middle of this cell.
-    fn cell_is_walkable(&self, x: u32, y: u32) -> bool {
+    pub(crate) fn cell_is_walkable(&self, x: u32, y: u32) -> bool {
         self.map.cell(x, y).is_ok_and(|cell| {
             cell.flags.contains(CellFlags::GROUND_PATHABLE)
                 && !cell.flags.contains(CellFlags::OCCUPIED_BY_STRUCTURE)
@@ -975,6 +993,27 @@ mod tests {
         assert_eq!(SITE.gap(point(2.0, 7.0)), Some(SimScalar::from_num(2)));
         assert_eq!(SITE.gap(point(5.0, 9.5)), Some(SimScalar::from_num(1.5)));
         assert_eq!(SITE.gap(point(10.0, 12.0)), Some(SimScalar::from_num(5)));
+    }
+
+    #[test]
+    fn point_containment_is_where_the_gap_is_zero() {
+        for inside in [
+            point(4.0, 6.0),
+            point(5.5, 7.0),
+            point(7.0, 8.0),
+            point(4.0, 8.0),
+        ] {
+            assert!(SITE.contains(inside), "{inside:?}");
+        }
+        for outside in [
+            point(3.99, 7.0),
+            point(7.01, 7.0),
+            point(5.0, 5.99),
+            point(5.0, 8.01),
+        ] {
+            assert!(!SITE.contains(outside), "{outside:?}");
+            assert!(SITE.gap(outside).is_some_and(|gap| gap > SimScalar::ZERO));
+        }
     }
 
     #[test]

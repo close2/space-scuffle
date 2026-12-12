@@ -76,9 +76,10 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     },
     FloatAllowance {
         path: "crates/sim_types/src/presentation.rs",
-        count: 8,
+        count: 9,
         reason: "presentation: line-splash, splash-arc, area and spell-missile geometry \
-                 carried by `RenderSnapshot` for the effect system",
+                 carried by `RenderSnapshot` for the effect system, and a cliff jump's \
+                 progress (plan 2026-12-10-cliff-walkers-and-jumpers D-9)",
     },
     FloatAllowance {
         path: "crates/sim_map/src/grid.rs",
@@ -118,7 +119,8 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
         count: 4,
         reason: "authoring: a structure's `build_vital_start` and `constructing_armor_bonus` are \
                  decimal RON fields, converted at load to exact thousandths and to fixed point \
-                 (plan `2026-12-09-nydus-network` D-8, evidence §1.4)",
+                 (plan `2026-12-09-nydus-network` D-8, evidence §1.4; the vital start read for life \
+                 and shields by plan `2026-12-10-faction-construction` D-8)",
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog/modes.rs",
@@ -191,12 +193,13 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     },
     FloatAllowance {
         path: "crates/sim_core/src/world/snapshot.rs",
-        count: 14,
+        count: 24,
         reason: "presentation: progress and hit-flash ratios written into `RenderSnapshot`, a \
                  foundation's damage-look ratio (B-210), the placement and share conversions \
                  a live record and an attack snapshot share (plan 2026-11-24-attacker-snapshot \
                  D-4), and the drawn altitude share of a landing or lifting unit (plan \
-                 2026-12-08-liberator-defender-viking-landing C-5)",
+                 2026-12-08-liberator-defender-viking-landing C-5), and a cliff jump's \
+                 progress and drawn arc (plan 2026-12-10-cliff-walkers-and-jumpers D-9)",
     },
 ];
 

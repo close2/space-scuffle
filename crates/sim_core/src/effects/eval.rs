@@ -319,6 +319,9 @@ impl SimWorld {
             return;
         };
         if entity.displacement.is_none() {
+            // A displacement ends a cliff jump where the unit stands, then flies it as any unit
+            // (plan `2026-12-10-cliff-walkers-and-jumpers` Amendment 1 C-4).
+            entity.end_cliff_jump();
             entity.displacement = Some(Displacement {
                 node: id,
                 context,

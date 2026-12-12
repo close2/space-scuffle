@@ -277,6 +277,7 @@ const fn transport_reason(error: &TransportAdmissionError) -> &'static str {
         TransportAdmissionError::Foundation(_) => "a foundation cannot board",
         TransportAdmissionError::Busy(_) => "a selected unit is busy",
         TransportAdmissionError::NotLoaded(_) => "the unit is not being transported",
+        TransportAdmissionError::InCliffJump(_) => "a selected unit is jumping a cliff",
         TransportAdmissionError::Destination(error) => displacement_reason(error),
         TransportAdmissionError::Invariant(_) => "the battle cannot process this order",
     }
@@ -395,6 +396,7 @@ pub fn write_game_reason(output: &mut String, error: &GameCommandError) {
         }
         GameCommandError::NoCapableBuilder => "no selected unit can build this",
         GameCommandError::NotAFoundation(_) => "that is not one of your foundations",
+        GameCommandError::RaisesItself(_) => "that structure builds itself",
         GameCommandError::NoCapableHarvester => "no selected unit can harvest",
         GameCommandError::UnknownResourceNode(_) => "that resource node is unavailable",
         GameCommandError::ResourceExhausted(_) => "that resource node is exhausted",

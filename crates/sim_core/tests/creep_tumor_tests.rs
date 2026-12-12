@@ -340,7 +340,7 @@ fn no_worker_takes_a_build_order_for_the_tumor() -> TestResult {
         .world
         .catalog
         .archetypes()
-        .find(|arch| arch.capabilities.can_construct && arch.faction == faction)
+        .find(|arch| arch.capabilities.can_construct() && arch.faction == faction)
         .ok_or("no worker of the tumor's faction")?
         .unit_type_id;
     let drone = field.world.spawn_unit(worker, ME, centre((12, 44)))?;
@@ -531,5 +531,38 @@ fn a_dead_tumors_creep_recedes() -> TestResult {
     // ⌈333 × 18.75⌉ ticks recede every cell of its mask.
     field.steps(6244 + 2);
     assert!(!field.has_creep(NORTH), "receded");
+    Ok(())
+}
+
+/// Plan `2026-12-10-faction-construction` P-10 (D-9): a tumor's foundation, which raises itself,
+/// reports its completion on itself for its owner, once, on the tick it completes; nothing else
+/// about it changes (the cases above run unedited).
+#[test]
+fn a_tumor_reports_its_own_completion() -> TestResult {
+    let mut field = Field::new()?;
+    let (tumor, _) = field.lay_first()?;
+    let reported = |field: &Field| {
+        field
+            .world
+            .task_events()
+            .iter()
+            .filter(|event| {
+                event.entity == tumor
+                    && event.owner == ME
+                    && event.kind
+                        == sim_core::economy::TaskEventKind::StructureCompleted {
+                            foundation: tumor,
+                        }
+            })
+            .count()
+    };
+    field.steps(267);
+    assert!(!field.world.entities[&tumor].is_completed);
+    assert_eq!(reported(&field), 0);
+    field.steps(1);
+    assert!(field.world.entities[&tumor].is_completed);
+    assert_eq!(reported(&field), 1, "reported on the tick it completes");
+    field.steps(1);
+    assert_eq!(reported(&field), 0, "reported once");
     Ok(())
 }

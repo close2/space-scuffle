@@ -2221,6 +2221,7 @@ mod tests {
             vision: None,
             block_unexplored_ramps: false,
             known_structures: known.as_deref(),
+            class: crate::TerrainClass::GROUND,
         };
         let mut search = MeshSearch::default();
         let route = find_route(&mesh, &mut search, &map, &request).map_err(|e| e.to_string())?;
@@ -2284,6 +2285,7 @@ mod tests {
                 vision: None,
                 block_unexplored_ramps: false,
                 known_structures: known.as_deref(),
+                class: crate::TerrainClass::GROUND,
             };
             let mut search = MeshSearch::default();
             let mut routed = false;
@@ -2339,6 +2341,7 @@ mod tests {
                         vision: None,
                         block_unexplored_ramps: false,
                         known_structures: known.as_deref(),
+                        class: crate::TerrainClass::GROUND,
                     };
                     let audit = audit_channels(&mesh, &mut search, &map, &request);
                     channels += audit.legal_channels;
@@ -2432,6 +2435,7 @@ mod tests {
             vision: None,
             block_unexplored_ramps: false,
             known_structures: None,
+            class: crate::TerrainClass::GROUND,
         };
         let access = Access::new(&mesh, map, &request);
         let mut search = MeshSearch::default();

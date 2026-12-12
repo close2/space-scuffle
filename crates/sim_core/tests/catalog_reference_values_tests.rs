@@ -27,8 +27,8 @@ use sim_core::catalog::UnitArchetype;
 use sim_core::WeaponSpec;
 use sim_types::upgrades::UpgradeEffect;
 use sim_types::{
-    AttackCommand, AttackVisibility, AttributeFlags, EffectUnit, PhaseEnd, SimAngle, SimScalar,
-    TurretIdle,
+    AttackCommand, AttackVisibility, AttributeFlags, BuildApproach, BuilderSpec, EffectUnit,
+    PeonRule, PhaseEnd, SimAngle, SimScalar, TurretIdle,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -824,14 +824,20 @@ fn the_structure_attribute_marks_exactly_the_structures() -> TestResult {
 /// Costs the audit corrected: `(analogue, [minerals, gas], source)` (`CUnit` `CostResource`). The other
 /// unit and structure costs match the game's build cost (evidence §10.1: a Zerg structure's data cost
 /// includes the Drone; morphs are B-86). The Zergling is one of the pair its egg hatches (plan
-/// `2026-12-05-half-unit-supply` WP2), so its row carries one Zergling's 25.
-const SC2_CORRECTED_COSTS: [(&str, [u32; 2], &str); 5] = [
+/// `2026-12-05-half-unit-supply` WP2), so its row carries one Zergling's 25. The Lurker Den's row
+/// carries the charged price, its data cost less the building Drone's 50 minerals (B-355).
+const SC2_CORRECTED_COSTS: [(&str, [u32; 2], &str); 6] = [
     (
         "Armory",
         [150, 50],
         "liberty UnitData:6502; voidmulti UnitData:2100",
     ),
     ("Dark Shrine", [150, 150], "void UnitData:1914, :1915"),
+    (
+        "Lurker Den",
+        [100, 150],
+        "balancemulti UnitData:897-898 (LurkerDenMP 150/150) less the Drone's 50 (liberty UnitData:7124)",
+    ),
     (
         "Liberator",
         [150, 125],
@@ -8034,6 +8040,145 @@ fn neosteel_armor_adds_command_center_slots() {
             (neosteel, "Planetary Fortress".to_owned(), 5, 5),
         ],
         "voidmulti UpgradeData:254-271"
+    );
+}
+
+/// Plan `2026-12-10-cliff-walkers-and-jumpers` P-14: the cliff traversal of every archetype that
+/// has one, by analogue. The Colossus steps one level (`PathMode Scaler`, liberty
+/// MoverData:226–229; one level by the owner default U-29). The Reaper jumps one or two levels
+/// (`TriggerHeightDeltaMin 1.5`, `Max 4.5` at 2.0 per level, V-1) with `ReaperJump` (liberty
+/// BehaviorData:853–871): initiate ranges 1.5 up and 0.5 down, `JumpRangeMax 12`,
+/// `LandAdjustmentUp` unset (0) and `LandAdjustmentDown 1` (:867); the mover `ReaperJumpDown`
+/// (liberty MoverData:383–406) flies at 7 per Normal s, 0.392 per tick, with clearance 1.25; the
+/// pauses 0.05, 0.075 and 0.08 s round to 1 tick each (Amendment 1 C-1, C-5).
+#[test]
+fn cliff_traversal_follows_starcraft() -> TestResult {
+    type Jump = Option<([f32; 7], [u32; 3])>;
+    let rows: [(&str, u8, Jump); 2] = [
+        ("Colossus", 1, None),
+        (
+            "Reaper",
+            2,
+            Some(([1.5, 0.5, 12.0, 0.0, 1.0, 0.392, 1.25], [1, 1, 1])),
+        ),
+    ];
+    let catalogs = sim_fixtures::authored_catalogs();
+    let mut seen = Vec::new();
+    for archetype in catalogs.units.archetypes() {
+        let Some(spec) = archetype.capabilities.cliff_traversal else {
+            continue;
+        };
+        let name = analogue(archetype);
+        let (_, step, jump) = rows
+            .iter()
+            .find(|(row, _, _)| *row == name)
+            .ok_or_else(|| format!("{name} has a cliff traversal and no row"))?;
+        seen.push(name.to_owned());
+        assert_eq!(spec.max_level_step, *step, "{name} step");
+        match (spec.jump, jump) {
+            (None, None) => {}
+            (Some(authored), Some((distances, ticks))) => {
+                let read = [
+                    authored.initiate_range_up,
+                    authored.initiate_range_down,
+                    authored.max_span,
+                    authored.land_adjustment_up,
+                    authored.land_adjustment_down,
+                    authored.flight_speed,
+                    authored.apex_clearance,
+                ];
+                for (value, expected) in read.iter().zip(distances) {
+                    assert!(
+                        (value.to_f32() - expected).abs() < 0.001,
+                        "{name}: {value} against {expected}"
+                    );
+                }
+                assert_eq!(
+                    [
+                        authored.pre_launch_ticks,
+                        authored.post_land_ticks,
+                        authored.move_out_ticks
+                    ],
+                    *ticks,
+                    "{name} pauses"
+                );
+            }
+            (authored, _) => return Err(format!("{name}: jump {authored:?}").into()),
+        }
+    }
+    seen.sort();
+    assert_eq!(seen, ["Colossus", "Reaper"]);
+    Ok(())
+}
+
+/// The 5.0.14 construction model of each worker (plan `2026-12-10-faction-construction` §2.1):
+/// its analogue, its `PeonRule` and `BuildApproach`, and the source.
+const SC2_BUILDERS: [(&str, PeonRule, BuildApproach, &str); 3] = [
+    (
+        "SCV",
+        PeonRule::Maintained,
+        BuildApproach::Edge,
+        "liberty AbilData:1165-1171 TerranBuild keeps the CAbilBuild defaults PeonMaintained 1, \
+         RangeIncludesBuilding 1 (core AbilData:166-181) (C1, C3)",
+    ),
+    (
+        "Probe",
+        PeonRule::Released,
+        BuildApproach::Edge,
+        "liberty AbilData:1920-1924 ProtossBuild PeonMaintained 0, RangeIncludesBuilding default \
+         1 (C1, C4)",
+    ),
+    (
+        "Drone",
+        PeonRule::Consumed,
+        BuildApproach::Centre,
+        "liberty AbilData:2191-2195 ZergBuild PeonHide 1, PeonKillFinish 1, \
+         RangeIncludesBuilding 0 (C5)",
+    ),
+];
+
+/// P-15 of plan `2026-12-10-faction-construction` (D-1): every builder's spec follows its
+/// 5.0.14 build ability, and every analogue of the table carries one. A derived faction's worker
+/// (the Nocturne Coven's Ghoul Thrall, a Drone twin) shares its source's analogue, so it must carry
+/// the same spec, and the table's rows are compared as a set.
+#[test]
+fn builders_follow_starcraft() {
+    let catalogs = sim_fixtures::shipped_catalogs();
+    let mut seen = Vec::new();
+    for archetype in catalogs.units.archetypes() {
+        let name = analogue(archetype);
+        let Some(spec) = archetype.capabilities.builder else {
+            assert!(
+                SC2_BUILDERS.iter().all(|row| row.0 != name),
+                "{}: a {name} analogue without a builder spec",
+                archetype.slug
+            );
+            continue;
+        };
+        let row = SC2_BUILDERS.iter().find(|row| row.0 == name);
+        assert!(
+            row.is_some(),
+            "{}: no StarCraft II builder row",
+            archetype.slug
+        );
+        let Some(&(_, peon, approach, source)) = row else {
+            continue;
+        };
+        assert_eq!(
+            spec,
+            BuilderSpec { peon, approach },
+            "{}: as {source}",
+            archetype.slug
+        );
+        seen.push(name.to_owned());
+    }
+    seen.sort();
+    seen.dedup();
+    let mut expected: Vec<String> = SC2_BUILDERS.iter().map(|row| row.0.to_owned()).collect();
+    expected.sort();
+    assert_eq!(
+        seen, expected,
+        "every row's analogue carries its builder spec"
     );
 }
 

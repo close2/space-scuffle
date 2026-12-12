@@ -176,11 +176,10 @@ impl SimWorld {
             owner,
             slot,
             foundation,
-            shatter: (!source.is_loaded_in_transport()).then_some((
-                source.position,
-                root_radius,
-                source.unit_type_id,
-            )),
+            // A unit hidden inside its foundation dies with no look of its own (plan
+            // `2026-12-10-faction-construction` D-4, Q0207 U-26): the foundation's shatters.
+            shatter: (!source.is_loaded_in_transport() && !source.is_inside_foundation())
+                .then_some((source.position, root_radius, source.unit_type_id)),
         })
     }
 }

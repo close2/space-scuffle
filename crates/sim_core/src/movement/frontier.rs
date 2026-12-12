@@ -97,6 +97,9 @@ pub(crate) struct FrontierRingKey {
     terrain_r: SimScalar,
     layer: MovementLayer,
     class: CollisionClass,
+    /// The pursuer's step class (plan `2026-12-10-cliff-walkers-and-jumpers` D-4): the ring's
+    /// terrain samples are taken in it.
+    step_class: sim_map::TerrainClass,
     owner: PlayerId,
     is_melee: bool,
     has_inner_ring: bool,
@@ -344,7 +347,7 @@ fn disc_fits_at(
     if policy.layer != MovementLayer::Ground || pathfinder.navmesh().is_none() {
         return true;
     }
-    let req = contact_request(point, policy.terrain_radius());
+    let req = contact_request(policy.step_class, point, policy.terrain_radius());
     pathfinder.segment_is_passable(map, &req, point, point)
 }
 
@@ -481,7 +484,7 @@ fn occupies_ring_ground(
     body: &SteeringObstacle,
 ) -> Result<bool, MovementMathError> {
     let slot = slot_point(spec.pred, spec.r_eng, angle_from(spec.pred, body.pos))?;
-    Ok(on_connected_ground(map, slot, body.pos))
+    Ok(on_connected_ground(map, body.step_class, slot, body.pos))
 }
 
 /// Computes the ring shadow interval of a friendly `body` on `spec.r_eng`, if within radial band.
@@ -745,7 +748,12 @@ fn chord_occlusion_cost(
             let perp = distance(other.pos, proj)?;
             if perp < thresh
                 && (query.entry.policy.layer != MovementLayer::Ground
-                    || on_connected_ground(map, query.position, other.pos))
+                    || on_connected_ground(
+                        map,
+                        query.entry.policy.step_class.max(other.step_class),
+                        query.position,
+                        other.pos,
+                    ))
             {
                 let pen = SimScalar::ONE - perp / thresh;
                 let weight = if other.id == target_id {
@@ -863,7 +871,8 @@ fn maybe_ring_walk(
     let policy = query.entry.policy;
     if spec.foundation
         || policy.layer != MovementLayer::Ground
-        || pathfinder.is_clear_within(
+        || pathfinder.is_clear_within_in(
+            policy.step_class,
             map,
             spec.pred,
             spec.r_eng.saturating_add(policy.terrain_radius()),
@@ -1329,6 +1338,7 @@ impl SimWorld {
             terrain_r: policy.terrain,
             layer: policy.layer,
             class: policy.class,
+            step_class: policy.step_class,
             owner: query.owner,
             is_melee: spec.is_melee,
             has_inner_ring: spec.inner_ring.is_some(),
@@ -1539,6 +1549,9 @@ impl SimWorld {
             radius: key.actor_r,
             terrain: key.terrain_r,
             class: key.class,
+            route_class: sim_map::TerrainClass::GROUND,
+            step_class: sim_map::TerrainClass::GROUND,
+            jumps: false,
         };
         let terrain_fault = if faulted {
             None
@@ -1997,6 +2010,7 @@ mod tests {
             idle: false,
             settled_on: None,
             resting_on: None,
+            step_class: sim_map::TerrainClass::GROUND,
         };
         let attacker = SteeringObstacle {
             id: attacker_id,
@@ -2046,6 +2060,7 @@ mod tests {
             idle: false,
             settled_on: None,
             resting_on: None,
+            step_class: sim_map::TerrainClass::GROUND,
         };
         let engaged = SteeringObstacle {
             id: EntityId(3),
@@ -2069,6 +2084,9 @@ mod tests {
             radius: r_u,
             terrain: r_u,
             class: CollisionClass::GROUND,
+            route_class: sim_map::TerrainClass::GROUND,
+            step_class: sim_map::TerrainClass::GROUND,
+            jumps: false,
         };
         let entry = MotionEntry {
             id: EntityId(1),
@@ -2468,6 +2486,9 @@ mod tests {
             radius: s(1, 2),
             terrain: s(1, 2),
             class: CollisionClass::GROUND,
+            route_class: sim_map::TerrainClass::GROUND,
+            step_class: sim_map::TerrainClass::GROUND,
+            jumps: false,
         };
         let pred = predicted_target_center(
             &map,
@@ -2565,6 +2586,7 @@ mod tests {
             idle: false,
             settled_on: None,
             resting_on: None,
+            step_class: sim_map::TerrainClass::GROUND,
         };
         let iv = compute_ally_ring_interval(&spec, s(1, 2), &far_ally, s(35, 10))?;
         assert!(iv.is_none());
@@ -2590,6 +2612,9 @@ mod tests {
             radius: s(1, 2),
             terrain: s(1, 2),
             class: CollisionClass::GROUND,
+            route_class: sim_map::TerrainClass::GROUND,
+            step_class: sim_map::TerrainClass::GROUND,
+            jumps: false,
         };
         let query = FrontierQuery {
             entry: MotionEntry {
@@ -2984,7 +3009,7 @@ mod tests {
         let ally_at = world.entities[&ally].position;
         let slot = slot_point(spec.pred, spec.r_eng, angle_from(spec.pred, ally_at))?;
         assert!(
-            !on_connected_ground(&world.map, slot, ally_at),
+            !on_connected_ground(&world.map, sim_map::TerrainClass::GROUND, slot, ally_at),
             "premise: a cliff separates the ally from its nearest ring slot"
         );
         let policy = world.motion_entry(pursuer)?.policy;
@@ -3021,8 +3046,13 @@ mod tests {
         let bearing = angle_from(spec.pred, ally_at);
         let slot = slot_point(spec.pred, spec.r_eng, bearing)?;
         assert!(
-            on_connected_ground(&world.map, slot, ally_at)
-                && !on_connected_ground(&world.map, spec.pred, ally_at),
+            on_connected_ground(&world.map, sim_map::TerrainClass::GROUND, slot, ally_at)
+                && !on_connected_ground(
+                    &world.map,
+                    sim_map::TerrainClass::GROUND,
+                    spec.pred,
+                    ally_at
+                ),
             "premise: the ally stands on the plateau with its slot, above the target's ground"
         );
         assert!(
@@ -3096,7 +3126,12 @@ mod tests {
                 compared += 1;
                 assert_eq!(
                     occupies_ring_ground(&scene.world.map, &spec, body)?,
-                    on_connected_ground(&scene.world.map, spec.pred, body.pos),
+                    on_connected_ground(
+                        &scene.world.map,
+                        sim_map::TerrainClass::GROUND,
+                        spec.pred,
+                        body.pos,
+                    ),
                     "tick {t}: the predicates disagree on body {:?}",
                     body.id
                 );

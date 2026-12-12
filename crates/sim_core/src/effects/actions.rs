@@ -100,6 +100,9 @@ impl SimWorld {
         let Some(entity) = self.entities.get_mut(&unit) else {
             return;
         };
+        // An effect that cancels the unit's orders ends its cliff jump where it stands (plan
+        // `2026-12-10-cliff-walkers-and-jumpers` Amendment 1 C-4: Abduct, Graviton Beam).
+        entity.end_cliff_jump();
         entity.cancel_orders_for_effect();
         if !force_unburrow {
             return;

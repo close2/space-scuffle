@@ -134,6 +134,7 @@ impl SimWorld {
             policy.contains(&self.map, point)
                 && ground_footprint_connected(
                     &self.map,
+                    policy.step_class,
                     point,
                     point,
                     policy.terrain_radius(),

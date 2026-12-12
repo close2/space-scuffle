@@ -161,6 +161,11 @@ impl BattleSession {
                 &self.status_lifts,
                 &mut self.lift_tracks,
             );
+            crate::raised::glide_walker_records(
+                &mut snapshot.bubbles,
+                &self.glide_walkers,
+                &mut self.cliff_glides,
+            );
             let publication = self.frames.finish_tick();
             self.task_events.extend(world.drain_task_events());
             self.channel_ends

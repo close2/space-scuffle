@@ -95,7 +95,8 @@ impl Presence {
 
 /// The [`Presence`] of `bubble` under `fog`, where `None` is no fog: the sandbox, the editor and
 /// the headless check, which show the truth. A housed bubble, inside a structure while it
-/// gathers, is [`Presence::Hidden`] with or without fog, for every viewer (plan
+/// gathers or inside the foundation it became (plan `2026-12-10-faction-construction` D-11),
+/// is [`Presence::Hidden`] with or without fog, for every viewer (plan
 /// `2026-11-24-hidden-harvesters` D-10): the truth is that it is not on the map.
 #[must_use]
 pub fn presence_of(fog: Option<&BattleFog>, bubble: &BubbleRenderInstance) -> Presence {
@@ -656,9 +657,11 @@ mod tests {
             stance: sim_types::StanceView::default(),
             status: sim_types::StatusFlags::default(),
             construction_hp_ratio: None,
+            raises_itself: false,
             barrier_ratio: 0.0,
             housed: false,
             mode_zone: None,
+            cliff_jump: None,
         }
     }
 
@@ -783,6 +786,71 @@ mod tests {
         assert_eq!(fog.presence(&own), Presence::Shown, "the control");
         own.housed = true;
         assert_eq!(fog.presence(&own), Presence::Hidden);
+    }
+
+    /// Plan `2026-12-10-faction-construction` P-17 (D-11): on a synthetic snapshot, the
+    /// viewer's builder that became its foundation is published `housed`; the fog pass hides its
+    /// bubble and takes it out of the selection, while the foundation beside it and a free
+    /// worker (the controls) stay drawn and selected.
+    #[test]
+    fn a_builder_inside_its_foundation_leaves_the_selection_and_is_not_drawn() {
+        use crate::battle_hud::fog::apply_battle_fog;
+        use crate::battle_selection::BattleSelection;
+        use crate::bubble_shader::BubbleInstance;
+        use crate::scene_controller::LiveBattleBubble;
+        use bevy::prelude::{App, Entity, MinimalPlugins, Update, Visibility};
+
+        let mut inside = unit(ME, 5, Concealment::None, [1.5, 0.5]);
+        inside.housed = true;
+        let mut foundation = unit(ME, 6, Concealment::None, [1.5, 0.5]);
+        foundation.raises_itself = true;
+        let free = unit(ME, 7, Concealment::None, [2.5, 1.5]);
+        let snapshot = [inside, foundation, free];
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.insert_resource(fog_of(&view()));
+        let mut selection = BattleSelection::default();
+        selection.extend([EntityId(5), EntityId(6), EntityId(7)]);
+        selection.assign_group(0);
+        app.insert_resource(selection);
+        let spawned: Vec<Entity> = snapshot
+            .iter()
+            .map(|bubble| {
+                app.world_mut()
+                    .spawn((
+                        BubbleInstance(bubble.clone()),
+                        Visibility::Inherited,
+                        LiveBattleBubble {
+                            entity_id: bubble.entity_id,
+                        },
+                    ))
+                    .id()
+            })
+            .collect();
+        app.add_systems(Update, apply_battle_fog);
+        app.update();
+
+        let drawn: Vec<bool> = spawned
+            .iter()
+            .map(|entity| app.world().get::<Visibility>(*entity) == Some(&Visibility::Inherited))
+            .collect();
+        assert_eq!(
+            drawn,
+            [false, true, true],
+            "only the builder inside is hidden"
+        );
+        let selection = app.world().resource::<BattleSelection>();
+        assert_eq!(
+            selection.ids(),
+            [EntityId(6), EntityId(7)],
+            "it left the selection"
+        );
+        assert_eq!(
+            selection.group(0),
+            [EntityId(5), EntityId(6), EntityId(7)],
+            "its control group keeps it, as a housed gatherer's does"
+        );
     }
 
     #[test]

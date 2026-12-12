@@ -154,6 +154,7 @@ fn depth(world: &mut SimWorld, id: EntityId) -> f64 {
         vision: None,
         block_unexplored_ramps: false,
         known_structures: None,
+        class: sim_map::TerrainClass::GROUND,
     };
     let distance = world
         .pathfinder
@@ -535,6 +536,7 @@ fn walking_a_route_never_presses_a_disc_into_a_wall() {
                     vision: None,
                     block_unexplored_ramps: false,
                     known_structures: None,
+                    class: sim_map::TerrainClass::GROUND,
                 };
                 pathfinder
                     .wall_contact(&map, &request, p)

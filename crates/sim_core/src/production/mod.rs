@@ -11,6 +11,7 @@
 //! derived, reusable and excluded from checksums; clients must consume outcomes.
 
 pub mod construction;
+mod consumed;
 mod exits;
 mod larva;
 mod lifecycle;

@@ -510,6 +510,9 @@ struct Seen {
     class: CollisionClass,
     /// The unit's movement layer, for the terrain of ring points.
     layer: MovementLayer,
+    /// The unit's step class (plan `2026-12-10-cliff-walkers-and-jumpers` D-4), for the
+    /// terrain of ring points: a cliff walker stands where its class connects.
+    step: sim_map::TerrainClass,
     /// A body for the overlaps and for touching (module documentation).
     body: bool,
     engaged: bool,
@@ -835,7 +838,7 @@ impl ContactMeter {
             leash,
         };
         classify_room(query, &others, |p| {
-            walkable(world, chaser.layer, body.at, p)
+            walkable(world, (chaser.layer, chaser.step), body.at, p)
         })
     }
 }
@@ -888,7 +891,7 @@ fn returns_with_reason(
         leash: None,
     };
     classify_room(query, &others, |p| {
-        walkable(world, chaser.layer, body.at, p)
+        walkable(world, (chaser.layer, chaser.step), body.at, p)
     })
     .is_some()
 }
@@ -918,6 +921,9 @@ fn seen(
         radius: to_f64(arch.collision_radius),
         class,
         layer: MovementLayer::from_mover(entity.locomotion(arch).mover_type),
+        step: world
+            .step_class(entity.id)
+            .unwrap_or(sim_map::TerrainClass::GROUND),
         body: !entity.passes_through_units() && !arch.is_immobile_by_default(),
         engaged: standing.engaged,
         proposed_none: standing.proposed_none,
@@ -983,17 +989,26 @@ fn band_against(world: &SimWorld, entity: &Entity, enemy: &Entity) -> Option<f64
     ))
 }
 
-/// Whether a chaser of `layer` can stand at ring point `p` of a ring centred at `centre`: an air
-/// body anywhere on the map; a ground body where the ground from the centre to `p` is
-/// connected.
-fn walkable(world: &SimWorld, layer: MovementLayer, centre: Point, p: Point) -> bool {
+/// Whether a chaser of `layer` and step class `step` can stand at ring point `p` of a ring
+/// centred at `centre`: an air body anywhere on the map; a ground body where the ground from the
+/// centre to `p` is connected in its step class (plan `2026-12-10-cliff-walkers-and-jumpers`
+/// D-4).
+fn walkable(
+    world: &SimWorld,
+    (layer, step): (MovementLayer, sim_map::TerrainClass),
+    centre: Point,
+    p: Point,
+) -> bool {
     let (Some(from), Some(to)) = (vector(centre), vector(p)) else {
         return false;
     };
     if world.map.world_to_cell(to).is_err() {
         return false;
     }
-    layer == MovementLayer::Air || world.map.ground_segment_is_connected(from, to, |_, _| true)
+    layer == MovementLayer::Air
+        || world
+            .map
+            .ground_segment_is_connected_in(step, from, to, |_, _| true)
 }
 
 /// The side index of `owner`: player 0 and player 1; `None` for any other.

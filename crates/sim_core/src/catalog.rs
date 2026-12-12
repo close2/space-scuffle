@@ -28,20 +28,22 @@ use sim_types::{
     default_projectile_lifetime_ticks, AbilitySpec, AllowedMovement, AngleBand, AnimState,
     ArchetypeCapabilities, ArmorClassId, AttackCommand, AttackDashSpec, AttackVisibility,
     Attribute, AttributeBonuses, AttributeFlags, AuthoredSupply, AutoRallySpec, AutocastSpec,
-    BarrierSpec, BounceSpec, BounceStep, CollisionClass, CreepGenerationSpec, DeathSpawnSpec,
-    FactionId, FootprintShape, HangarDeath, HangarSpec, HarvesterSpec, ImpactSpawn, LandingSpec,
-    MagazineLaunch, MissileMover, MissilePhase, MissileValidation, ModeZoneSpec, MorphSpec,
-    MoverType, OffCreepDamageSpec, OverclockSpec, PhaseEnd, PlacementFlag, PlacementFlags,
-    ProjectileTargetLossBehavior, ResourceKind, ResourceKindSet, ShapeKind, SilhouetteClass,
-    SimAngle, SimScalar, SimVec2, SpawnOrder, SplashArc, SplashCliff, SplashImpact, SplashLine,
-    SplashLineAxis, SplashLineOrigin, SplashShape, StanceAbilities, StanceLocomotion, StanceOrders,
-    StrafeSpec, StrikeIntervals, StrikeMagazineSpec, StructureStrike, Supply, ThrowSpec,
-    TimedLifeSpec, TransportSpec, TurretIdle, UnitModeSpec, UnitTypeId, UpgradeEffect,
-    WeaponVisualKind,
+    BarrierSpec, BounceSpec, BounceStep, CliffTraversalSpec, CollisionClass, CreepGenerationSpec,
+    DeathSpawnSpec, FactionId, FootprintShape, HangarDeath, HangarSpec, HarvesterSpec, ImpactSpawn,
+    LandingSpec, MagazineLaunch, MissileMover, MissilePhase, MissileValidation, ModeZoneSpec,
+    MorphSpec, MoverType, OffCreepDamageSpec, OverclockSpec, PhaseEnd, PlacementFlag,
+    PlacementFlags, ProjectileTargetLossBehavior, ResourceKind, ResourceKindSet, ShapeKind,
+    SilhouetteClass, SimAngle, SimScalar, SimVec2, SpawnOrder, SplashArc, SplashCliff,
+    SplashImpact, SplashLine, SplashLineAxis, SplashLineOrigin, SplashShape, StanceAbilities,
+    StanceLocomotion, StanceOrders, StrafeSpec, StrikeIntervals, StrikeMagazineSpec,
+    StructureStrike, Supply, ThrowSpec, TimedLifeSpec, TransportSpec, TurretIdle, UnitModeSpec,
+    UnitTypeId, UpgradeEffect, WeaponVisualKind,
 };
 pub use sim_types::{SplashSpec, SplashZone, WeaponSpec};
 mod autocasts;
 mod bounce_validation;
+mod builders;
+mod cliff_validation;
 mod collision_classes;
 mod creep_rules;
 mod derivation;
@@ -67,6 +69,7 @@ mod validation;
 mod warp;
 
 pub use autocasts::AutocastRefusal;
+pub use cliff_validation::CliffTraversalRefusal;
 pub use creep_rules::{CreepDecay, CreepMask, CreepRules, CreepSourceRule, MAX_CREEP_MASK_SIDE};
 pub use derivation::FactionDerivationError;
 pub use effects::{ArchetypeEffects, ModeEffects, WeaponEffects};
@@ -336,9 +339,10 @@ pub struct UnitArchetype {
     #[serde(default)]
     pub placed_by_ability: bool,
     /// What the structure's foundation does while it is built (plan `2026-12-09-nydus-network`
-    /// D-8): the fraction of its vitals it starts with, whether it may be cancelled, its armour
-    /// bonus while incomplete and its completion alert. The defaults (0.1, cancelable, 0, none)
-    /// for every unit and for a structure that authors none. Catalog data, not hashed.
+    /// D-8): the fraction of its vitals it starts with (plan `2026-12-10-faction-construction`
+    /// D-8 reads it for life and shields, B-350), whether it may be cancelled, its armour bonus
+    /// while incomplete and its completion alert. The defaults (0.1, cancelable, 0, none) for
+    /// every unit and for a structure that authors none. Catalog data, not hashed.
     #[serde(default)]
     pub foundation: FoundationSpec,
     /// The default stance's orders when authored (plan `2026-11-24-attack-orders` D-1): the
@@ -417,7 +421,7 @@ impl UnitArchetype {
     /// Whether this unit can raise `structure`. The one rule admission and the card share.
     #[must_use]
     pub fn can_raise(&self, structure: &Self) -> bool {
-        self.capabilities.can_construct
+        self.capabilities.can_construct()
             && self.faction == structure.faction
             && matches!(structure.shape, ShapeKind::BuildingDome { .. })
             && !structure.placed_by_ability
@@ -1278,9 +1282,11 @@ impl UnitCatalog {
         self.validate_morphs()?;
         self.validate_autocasts()?;
         self.validate_transports()?;
+        self.validate_cliff_traversal()?;
         self.validate_power()?;
         self.validate_warp_trains()?;
         self.validate_larva()?;
+        self.validate_builders()?;
         self.validate_placed_structures()
     }
 
@@ -2084,8 +2090,10 @@ struct CapabilitiesDef {
     attack_dash: Option<AttackDashSpecDef>,
     #[serde(default)]
     is_resource_dropoff: bool,
+    /// How the unit raises structures (plan `2026-12-10-faction-construction` D-1); omitted, it
+    /// builds nothing.
     #[serde(default)]
-    can_construct: bool,
+    builder: Option<sim_types::BuilderSpec>,
     #[serde(default)]
     transport: Option<TransportSpecDef>,
     #[serde(default)]
@@ -2117,6 +2125,11 @@ struct CapabilitiesDef {
     /// none.
     #[serde(default)]
     innate_statuses: Vec<String>,
+    /// How the unit crosses cliffs (plan `2026-12-10-cliff-walkers-and-jumpers` D-1), authored in
+    /// the simulation's units (Amendment 1 C-5); omitted, it crosses none. Validation requires it
+    /// exactly on a `CliffWalker` or `CliffJumper`.
+    #[serde(default)]
+    cliff_traversal: Option<CliffTraversalSpec>,
 }
 
 /// An authored hangar (plan `2026-11-28-carrier-interceptors` D-2): the member as a slug and
@@ -3404,7 +3417,7 @@ impl UnitArchetypeDef {
             is_resource_dropoff: authored.is_resource_dropoff,
             is_gas_extractor: false,
             hides_harvesters: false,
-            can_construct: authored.can_construct,
+            builder: authored.builder,
             transport: authored
                 .transport
                 .map(|spec| spec.into_spec(&self.slug, unit_ids, factions, None))
@@ -3426,6 +3439,7 @@ impl UnitArchetypeDef {
             morph_orders_only: authored.morph_orders_only,
             autocasts: authored.autocasts,
             innate_statuses: authored.innate_statuses,
+            cliff_traversal: authored.cliff_traversal,
         };
         Ok((capabilities, abilities, modes))
     }
@@ -3467,7 +3481,7 @@ impl UnitArchetypeDef {
     }
 
     /// Converts this definition, resolving its faction, armor class and weapon classes against
-    /// `factions`.
+    /// `factions`, and checks its builder spec (plan `2026-12-10-faction-construction` D-1).
     fn into_archetype(
         mut self,
         factions: &FactionCatalog,
@@ -3495,7 +3509,7 @@ impl UnitArchetypeDef {
         let supply_cost = resolve_supply(&self.slug, "supply_cost", self.supply_cost)?;
         let supply_provided = resolve_supply(&self.slug, "supply_provided", self.supply_provided)?;
 
-        Ok(UnitArchetype {
+        let archetype = UnitArchetype {
             unit_type_id: UnitTypeId(self.unit_type_id),
             name: self.slug.clone(),
             slug: self.slug,
@@ -3567,7 +3581,11 @@ impl UnitArchetypeDef {
             selectable: self.selectable,
             morph_only: self.morph_only,
             order_targetable: self.order_targetable,
-        })
+        };
+        // Plan `2026-12-10-faction-construction` D-1: a units-only parse refuses a bad builder
+        // spec too, not only the complete catalog's pass.
+        archetype.validate_builder()?;
+        Ok(archetype)
     }
 }
 
@@ -3949,7 +3967,7 @@ impl StructureArchetypeDef {
             is_resource_dropoff: self.is_resource_dropoff,
             is_gas_extractor: self.is_gas_extractor,
             hides_harvesters: self.hides_harvesters,
-            can_construct: false,
+            builder: None,
             transport: self
                 .transport
                 .as_ref()
@@ -3975,6 +3993,8 @@ impl StructureArchetypeDef {
             morph_orders_only: false,
             autocasts: self.autocasts.clone(),
             innate_statuses: Vec::new(),
+            // A structure never moves, so it crosses no cliff.
+            cliff_traversal: None,
         })
     }
 

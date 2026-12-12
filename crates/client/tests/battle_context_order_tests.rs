@@ -502,7 +502,7 @@ fn a_mixed_selection_right_clicking_its_transport_boards_and_follows_it() {
     let soldier_type = presentable_type(&harness, |a| {
         a.default_locomotion.mover_type == sim_types::MoverType::Ground
             && a.capabilities.harvester.is_none()
-            && !a.capabilities.can_construct
+            && !a.capabilities.can_construct()
             && a.capabilities.transport.is_none()
     });
     let carrier_type = presentable_type(&harness, |a| a.capabilities.transport.is_some());
@@ -600,7 +600,7 @@ fn a_transport_right_clicking_an_own_soldier_picks_it_up() {
     let soldier_type = presentable_type(&harness, |a| {
         a.default_locomotion.mover_type == sim_types::MoverType::Ground
             && a.capabilities.harvester.is_none()
-            && !a.capabilities.can_construct
+            && !a.capabilities.can_construct()
             && a.capabilities.transport.is_none()
     });
     let carrier_type = presentable_type(&harness, |a| a.capabilities.transport.is_some());

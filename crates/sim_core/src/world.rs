@@ -234,7 +234,9 @@ impl SimWorld {
         let width = map.width();
         let height = map.height();
         let resource_lines = crate::economy::ResourceLines::new(map.resources().len());
-        let mut pathfinder = Pathfinder::new(&map);
+        // Plan `2026-12-10-cliff-walkers-and-jumpers` D-3: a mesh for ground and for every cliff
+        // step of the catalog; the meshes are derived and unhashed.
+        let mut pathfinder = Pathfinder::with_classes(&map, &catalog.terrain_classes());
         // Rule D-H8 (plan `2026-11-28-unified-crowd-horizon` §24.5): the catalog's corner rule,
         // here and again at the start of every tick ([`Self::sync_corner_rule`]).
         pathfinder.set_corner_rule(catalog.movement_rules().contact().corner_rule());
@@ -601,6 +603,9 @@ impl SimWorld {
         // D-9), before the reap takes either.
         self.reap_hangar_members();
         self.release_housed_harvesters();
+        // A builder hidden inside a fallen foundation comes out or dies with it (plan
+        // `2026-12-10-faction-construction` D-4), before the reap removes the dead.
+        self.release_consumed_builders();
         self.reap_transport_groups();
         // A reaped unit's turret tracks nothing (plan `2026-11-26-turret-tracking-weapon`
         // Amendment 1).

@@ -2436,7 +2436,14 @@ mod melee_scope_tests {
     /// countdown (`Entity::load_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`) and
     /// the schema number are hashed; behaviour unchanged (the trace-identity probe, that state unhashed at
     /// schema 86, reproduces the previous value).
-    const SMALL_BATTLE_27_CHECKSUM: u64 = 14_822_147_156_351_440_872;
+    /// Re-pinned for checksum schema 88 (plan `2026-12-10-faction-construction` §6, 87 -> 88,
+    /// provisional, on plan `2026-12-09-nydus-network`'s 87): each construction record's raiser, hidden
+    /// builder and shield gain, each entity's foundation and the schema number are hashed; behaviour
+    /// unchanged (the trace-identity probe, that state unhashed at schema 87, reproduces the previous
+    /// value). Re-pinned for checksum schema 89 (plan `2026-12-10-cliff-walkers-and-jumpers` §6,
+    /// 88 -> 89): each entity's cliff jump and the schema number are hashed; behaviour unchanged
+    /// (the latency probe, the jump unhashed at schema 88, reproduces the previous value).
+    const SMALL_BATTLE_27_CHECKSUM: u64 = 572_388_824_240_245_871;
 
     /// Ticks test 3 plays.
     const SMALL_BATTLE_27_TICKS: u32 = 200;

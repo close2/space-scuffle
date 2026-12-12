@@ -82,6 +82,7 @@ fn test_unexplored_ramp_blocks_path_until_scouted() {
         vision: Some(&world.vision_maps[PlayerSlot::ALL[0]]),
         block_unexplored_ramps: false,
         known_structures: Some(&world.known_blocked_cells[PlayerSlot::ALL[0]]),
+        class: sim_map::TerrainClass::GROUND,
     };
 
     let path_result = world.pathfinder.find_path_with_vision(&world.map, &req);
