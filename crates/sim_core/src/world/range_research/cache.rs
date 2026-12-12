@@ -65,17 +65,12 @@ struct PlayerRangeCache {
 }
 
 // PERFORMANCE RATIONALE:
-// Why: Acquisition, the weapon step and the movement band read a weapon's researched range for
-//      every armed unit and candidate each tick. Filtering the upgrade catalog's index (a
-//      `BTreeMap<String, _>` probe by archetype slug, then a completed-slug check per change)
-//      on each read cost +2.9 % instructions per tick on the 400-unit and squad bench rows
-//      (S-R5, evidence §6).
-// What: Sum the completed changes once per player and archetype when research completes or a
-//       world is built, and keep them in a table indexed by `UnitTypeId`; a read is an index and
-//       a scan of the (usually empty) list of named weapons.
-// Trade-off: A derived copy of hashed state that must be rebuilt where research changes; a
-//            completed-slug count guards it, and debug builds check every read against the
-//            uncached sum.
+// Why: Every range read filtered the upgrade catalog's slug-keyed index; that cost +2.9 %
+//      instructions per tick on the 400-unit and squad bench rows (S-R5, evidence §6).
+// What: Sum the completed changes per player and archetype at load and research completion,
+//       in a table indexed by `UnitTypeId`; a read is an index and a short scan.
+// Trade-off: A derived copy of hashed state to rebuild where research changes, guarded by a
+//            completed-slug count and checked against the uncached sum in debug builds.
 /// The derived per-player cache of researched weapon sums (D-3; never hashed).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ResearchedRangeCache {
