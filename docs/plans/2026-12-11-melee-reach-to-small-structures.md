@@ -545,3 +545,40 @@ choice in it belongs to the owner.
 
 - `~/scratch/plan-b348/census.py`, `census.txt`: the §2.3 census.
 - `~/scratch/plan-b348/zz_probe_b348.rs`, `probe.log`, `probe2.log`: the §3.1 probe (release, on `5ee54f1f`).
+
+---
+
+## As built (branch `b348-build`, before the package gate)
+
+Built on `nydus-wp4` `06402829` (the Nydus package's final tree) with `plan-b348` and `origin/main` merged (base
+`85fbf2c3`): WP0's records and counter, WP1 `856120a8`, WP2 `6993428c`, WP3 this record. Evidence:
+[`2026-12-11-melee-reach-to-small-structures`](../evidence/2026-12-11-melee-reach-to-small-structures.md) §1 and §2.
+D-1 to D-7 are built as written. S-MR6 did not apply (the Worm rows were present from WP1); no other stop rule
+fired.
+
+- **WP0:** the counter found **no** re-route give-up of a placed-structure chase in any pinned world, test or bench
+  scenario on the base tree (evidence §1.2), so every pinned world was predicted byte-identical (§1.3). The Coven
+  twins match §2.3 in the loaded catalog.
+- **WP3, P-3:** every pinned world is byte-identical on the head (native debug and release, `wasm32-wasip1` for the
+  goldens; evidence §2.3). **P-10:** callgrind −0.62 % per tick on the `64x64, 400` row with the same checksum, and
+  every native bench scenario at least real time (§2.4).
+
+Departures from §7's test text, decided in WP2:
+
+- **P-1** disarms the target row (an armed Planetary Fortress or Spine Crawler analogue kills the attacker first;
+  reach does not depend on the target's weapons), and skips gas extractors (they stand only on a gas node) and rows
+  with a cloaking mode (an attacker cannot see them without detection). 7,280 cases; 320 fail on the base tree, all
+  on the four rows of §2.3, and none on the head (evidence §2.1).
+- **P-1a** takes the attackers whose weapon acquires structures: the Baneling analogues' `acquire_excludes` keep them
+  off structures on attack-move, as in 5.0.14.
+- **P-4** is the enemy behind a cliff. On both trees the explicit attack on the walled unit is given up on the
+  order's update and the attacker never moves (the same checksum after 500 updates), so §7's bar, "given up at the
+  same tick as on the base tree", holds and the rule never fires for a unit target; the test pins no strike and no
+  contact outcome. That give-up is B-360's (plan `2026-12-11-unreachable-attack-target`, which also corrects this
+  plan's first reading of P-4 in its §3.3). P-4's enemy-press pocket is covered by the existing Horizon pins
+  (`horizon_pocket`, `wp21`, `wp23`), unchanged under P-3.
+- **P-9** covers the Swarm's walkers boarding the Worm; the Coven's twin shares its geometry (§2.3, evidence §1.1).
+- **P-10** is measured with the project's one-row callgrind driver (`64x64, 400`) plus the native bench over every
+  row, not a callgrind run of every scenario.
+
+Fixed: B-348.
