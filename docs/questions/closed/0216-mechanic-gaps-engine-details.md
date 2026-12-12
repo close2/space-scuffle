@@ -39,3 +39,14 @@ under construction after Neosteel Armor; order an Observer at full speed into Su
 
 ## Answer
 
+
+Use the closest-to-SC2 behaviour for every item — agreed (2026-12-12):
+
+- **U-37:** Option (b) — round half up (38 gas on Sensor Tower Salvage).
+- **U-38:** Default — any damage that lands counts and cancels Salvage (SC2 0.5 minimum damage rule).
+- **U-39:** Default — edge-to-edge, checked every tick.
+- **U-40:** Default — any unqueued order stops them (`Interruptible`); queued orders wait.
+- **U-41:** Default — controlling player pays the morph cost; original owner keeps the supply change.
+- **U-42:** Default — counts as still in the air (finishes landing, then takes off again).
+- **U-43:** Default — life armour and armour upgrades are 0; Protoss shield armour is unchanged.
+- **U-44:** Default — slows down at normal deceleration during the switch.
