@@ -951,7 +951,7 @@ pub fn battle_uniform(
     phase: FlipbookPhase,
 ) -> Result<BubbleUniformGpu, FlipbookLanesError> {
     let lanes = battle_lanes(meta, record, presented, phase)?;
-    let mut uniform = BubbleUniformGpu::from_instance(record, style, lanes);
+    let mut uniform = BubbleUniformGpu::from_instance(record, style, lanes).with_media_alpha(meta);
     uniform.anim_state = phase.action as u32;
     uniform.is_attacking = u32::from(record.is_attacking || record.attack_swing.is_some());
     Ok(uniform)
@@ -1256,6 +1256,7 @@ mod tests {
                 (AnimState::Constructing, slice(30, false, true)),
             ]),
             morphs: BTreeMap::new(),
+            alpha: asset_baker::manifest::AtlasAlpha::Opaque,
         }
     }
 
@@ -1283,6 +1284,7 @@ mod tests {
                 (Morph::Enter, slice(20, false, true)),
                 (Morph::Leave, slice(30, false, true)),
             ]),
+            alpha: asset_baker::manifest::AtlasAlpha::Opaque,
         }
     }
 

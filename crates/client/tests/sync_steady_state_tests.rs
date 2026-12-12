@@ -77,6 +77,7 @@ use client::bubble_shader::{BubbleDomeMaterial, BubbleUniformGpu, FlipbookRegist
 use client::effects::runtime::EffectRuntime;
 use client::effects::systems::{EffectCatalogSource, EffectLightPool};
 use client::flipbook_clock::{battle_uniform, FlipbookClock, FlipbookPhase};
+use client::glass_shadow::GlassShadowMaterial;
 use client::indicators::SelectionRingMaterial;
 use client::player_presentation::PlayerStyle;
 use client::runtime_battle::{MapPresentation, SKIRMISH_SCENARIO};
@@ -272,6 +273,7 @@ macro_rules! watched_assets {
 watched_assets!(
     BubbleDomeMaterial,
     SelectionRingMaterial,
+    GlassShadowMaterial,
     StandardMaterial,
     CombatFxMaterial,
     SmogVolumeMaterial,
@@ -2147,7 +2149,7 @@ fn warm_to_regime(harness: &mut Harness, period: u32, drive: &mut dyn FnMut(&mut
 }
 
 /// The window of a cycling test: `3 × period` ticks after [`warm_to_regime`], asserting R-1's
-/// rules (plan §6.1): no asset added or removed, only the bubble, ring and standard materials of
+/// rules (plan §6.1): no asset added or removed, only the bubble, ring, standard and glass shadow materials of
 /// redrawn or arriving units modified, no entity spawned or despawned, no retained buffer moved,
 /// and at least two arrivals and two departures of the kind under test.
 fn assert_cycling_window_is_steady(
@@ -2175,14 +2177,18 @@ fn assert_cycling_window_is_steady(
     let bubbles = type_name::<Assets<BubbleDomeMaterial>>();
     let rings = type_name::<Assets<SelectionRingMaterial>>();
     let standard = type_name::<Assets<StandardMaterial>>();
+    // An arrival that reuses a parked entity of another height or radius reshapes its glass
+    // shadow (plan 2026-12-09-grey-backdrop-ml-matting Amendment 4).
+    let glass = type_name::<Assets<GlassShadowMaterial>>();
     assert_eq!(
         tally.others(&[
             (bubbles, EventKind::Modified),
             (rings, EventKind::Modified),
             (standard, EventKind::Modified),
+            (glass, EventKind::Modified),
         ]),
         Vec::new(),
-        "asset events other than modified bubble, ring and standard materials \
+        "asset events other than modified bubble, ring, standard and glass shadow materials \
          ({membership:?}, {motion:?})"
     );
     let arrivals = membership.arrivals;

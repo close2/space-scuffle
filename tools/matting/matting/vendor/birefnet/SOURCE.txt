@@ -1,0 +1,19 @@
+BiRefNet-matting model code, vendored for the matting tool's alpha source `birefnet_haze` and for
+the first-frame seeder of `matanyone2_haze` (plan docs/plans/2026-12-09-grey-backdrop-ml-matting.md,
+D-3 and Amendment 3 §A3.9, WP-T2).
+
+Upstream:  https://huggingface.co/ZhengPeng7/BiRefNet-matting
+Revision:  eccde0a8cbdce7ac5fecfeb06340fe7b949e85d9
+Licence:   MIT. The model card of that revision declares `license: mit`; the repository holds no
+           licence file, so LICENSE is the MIT licence of the code's home repository,
+           https://github.com/ZhengPeng7/BiRefNet (copied verbatim).
+Weights:   model.safetensors of that revision, not in git; fetched into MATTING_HOME and checked
+           against its SHA-256 before loading (matting/models.py).
+
+Copied verbatim, byte for byte, from that revision: birefnet.py and BiRefNet_config.py (git blob
+ids 237ac4e21c0999b007381742a387ec1276e6c684 and 37c8ac58bec2f52dac34204978a7b61b69e3da76). They
+sit in the directory `birefnet_matting/` so that birefnet.py's relative import resolves as a
+namespace package; the tool never uses `trust_remote_code`, so no downloaded Python runs.
+
+Nothing here is edited. matting/models.py pins the SHA-256 of this directory (the tool's tree hash
+over its files) and refuses to import it when the hash differs.

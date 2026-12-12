@@ -522,6 +522,12 @@ pub enum BakerError {
     /// re-created, never patched.
     #[error(transparent)]
     Matte(Box<crate::matte::MatteError>),
+
+    /// A pre-matted plate set was refused, or the `plates` spec is invalid (plan
+    /// `docs/plans/2026-12-09-grey-backdrop-ml-matting.md`, D-4): the clip is re-matted or
+    /// re-created, never patched.
+    #[error(transparent)]
+    Plates(Box<crate::plates::PlatesError>),
 }
 
 impl From<crate::canonical_decode::DecodeError> for BakerError {

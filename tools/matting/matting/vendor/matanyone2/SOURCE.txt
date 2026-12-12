@@ -1,0 +1,16 @@
+MatAnyone 2 model code, vendored for the matting tool's alpha source `matanyone2_haze`
+(plan docs/plans/2026-12-09-grey-backdrop-ml-matting.md, Amendment 3 §A3.9, WP-T2).
+
+Upstream:  https://github.com/pq-yang/MatAnyone2
+Commit:    0079197acd6d16a741f71558809c06c586c579e0 (2026-07-27, "Update EVAL.md")
+Licence:   S-Lab License 1.0, non-commercial use only (LICENSE.txt, copied verbatim)
+Weights:   matanyone2.pth of release v1.0.0, not in git; fetched into MATTING_HOME and checked
+           against its SHA-256 before loading (matting/models.py).
+
+Copied verbatim, byte for byte, from that commit: LICENSE.txt, and the files of the package
+`matanyone2/` that inference imports (the model, the inference core and their utilities) with its
+configuration (`matanyone2/config/`). Not copied: the command line (cli.py), the download and
+default-model helpers, the demo, evaluation and training code, the assets and the docs.
+
+Nothing here is edited. matting/models.py pins the SHA-256 of this directory (the tool's tree hash
+over its files) and refuses to import it when the hash differs.

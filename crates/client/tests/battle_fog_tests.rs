@@ -35,7 +35,6 @@
 )]
 
 use bevy::prelude::*;
-use bevy::render::batching::NoAutomaticBatching;
 use client::battle_hud::card::CommandCard;
 use client::battle_hud::model::HudModel;
 use client::battle_hud::result::ResultScreen;
@@ -44,9 +43,13 @@ use client::battle_pipeline::commands::ModeDirection;
 use client::battle_pipeline::fog::BattleFog;
 use client::battle_pipeline::session::BattleSession;
 use client::battle_presentation::{BattlePresentation, PlayerPresentation};
+use client::bubble_optics::BubbleOptics;
 use client::bubble_shader::{BubbleDomeMaterial, BubbleInstance};
 use client::effects::catalog::EffectCatalog;
-use client::effects::stance::{casts_own_shadow, StanceTrack};
+use client::effects::stance::StanceTrack;
+use client::glass_shadow::{
+    GlassShadowChild, GlassShadowMaterial, GlassShadowPose, GlassShadowUniformGpu,
+};
 use client::runtime_battle::{MapObject, MapPresentation, SKIRMISH_SCENARIO};
 use client::scene_controller::RenderEntityMap;
 use client::smog::SmogStats;
@@ -597,65 +600,116 @@ fn seen(watcher: Watcher, concealment: Concealment) -> Seen {
     }
 }
 
-/// What one frame of the batching check saw: whether the bubble was unbatched and whether its
-/// shell moves its shadow caster.
-fn batching_now(harness: &Harness, id: EntityId) -> (bool, bool) {
+/// A snapshot image has no ring and no bars: its one child is its glass shadow (plan
+/// `2026-12-09-grey-backdrop-ml-matting` Amendment 4: every bubble casts one).
+fn assert_only_glass_shadow(world: &World, entity: Entity) {
+    let decal = world
+        .get::<GlassShadowChild>(entity)
+        .expect("the image casts its glass shadow")
+        .0;
+    let children: Vec<Entity> = world
+        .get::<Children>(entity)
+        .map_or_else(Vec::new, |children| children.iter().copied().collect());
+    assert_eq!(children, vec![decal], "no ring, no bars");
+}
+
+/// What one frame of the glass shadow check saw of unit `id`'s bubble: its shell's shadow lane
+/// and sink, the pose [`GlassShadowPose::of`] gives for its record, light and shell, and the
+/// decal as drawn (its visibility and, while shown, its uniform).
+fn glass_shadow_now(
+    harness: &Harness,
+    id: EntityId,
+) -> (f32, GlassShadowPose, Visibility, GlassShadowUniformGpu) {
     let world = harness.app.world();
     let entity = bubble(harness, id);
-    let unbatched = world.entity(entity).contains::<NoAutomaticBatching>();
     let material = world
         .get::<MeshMaterial3d<BubbleDomeMaterial>>(entity)
         .expect("a bubble has its material");
-    let shell = world
+    let shown = world
         .resource::<Assets<BubbleDomeMaterial>>()
         .get(&material.0)
-        .expect("the bubble's material is loaded")
-        .shell;
-    (unbatched, casts_own_shadow(&shell))
+        .expect("the bubble's material is loaded");
+    let optics = world.resource::<BubbleOptics>();
+    // The decal's light is the primary light the bubble's glass shows (`sync_optics` wrote it
+    // last frame, from the same scene light the decal reads).
+    let instance = &world.get::<BubbleInstance>(entity).expect("a bubble").0;
+    let pose = GlassShadowPose::of(
+        instance,
+        shown.uniform.optics_light.truncate(),
+        &shown.shell,
+        &optics.glass_shadow,
+    );
+    let decal = world
+        .get::<GlassShadowChild>(entity)
+        .expect("every bubble has its glass shadow")
+        .0;
+    let visibility = *world
+        .get::<Visibility>(decal)
+        .expect("the decal's visibility");
+    let decal_material = world
+        .get::<MeshMaterial3d<GlassShadowMaterial>>(decal)
+        .expect("the decal's material");
+    let uniform = world
+        .resource::<Assets<GlassShadowMaterial>>()
+        .get(&decal_material.0)
+        .expect("the decal's material is loaded")
+        .uniform;
+    (shown.shell.driven.z, pose, visibility, uniform)
 }
 
-/// Steps `frames` frames, checking on every one that unit `id`'s bubble is unbatched exactly
-/// while its shell moves its shadow caster, and counts the frames with a moved caster and the
-/// frames the component appeared and went.
-fn step_checking_batching(
+/// Steps `frames` frames, checking on every one that unit `id`'s glass shadow is the pose of its
+/// shell of that frame, and counts the frames its shadow was partly and wholly taken away.
+fn step_checking_glass_shadow(
     harness: &mut Harness,
     id: EntityId,
     frames: usize,
-    seen: &mut BatchingSeen,
+    seen: &mut GlassShadowSeen,
 ) {
     harness.resume();
     for frame in 0..frames {
         harness.step(1);
-        let (unbatched, moved) = batching_now(harness, id);
+        let (lane, pose, visibility, uniform) = glass_shadow_now(harness, id);
         assert_eq!(
-            unbatched, moved,
-            "frame {frame} of {}: unbatched {unbatched}, caster moved {moved}",
+            visibility, pose.visibility,
+            "frame {frame} of {}: lane {lane}",
             seen.phase
         );
-        seen.moved += usize::from(moved);
-        seen.inserted += usize::from(unbatched && !seen.last);
-        seen.removed += usize::from(!unbatched && seen.last);
-        seen.last = unbatched;
+        if pose.visibility != Visibility::Hidden {
+            assert_eq!(
+                uniform, pose.uniform,
+                "frame {frame} of {}: lane {lane}",
+                seen.phase
+            );
+            assert!(
+                (uniform.light.z - (1.0 - lane)).abs() < 1e-6,
+                "frame {frame} of {}: strength {} for lane {lane}",
+                seen.phase,
+                uniform.light.z
+            );
+        }
+        seen.partial += usize::from(lane > 0.0 && lane < 1.0);
+        seen.faded += usize::from(lane > 0.0);
+        seen.last = lane;
     }
     harness.pause();
 }
 
-/// What [`step_checking_batching`] counted.
+/// What [`step_checking_glass_shadow`] counted.
 #[derive(Debug, Default)]
-struct BatchingSeen {
+struct GlassShadowSeen {
     phase: &'static str,
-    last: bool,
-    moved: usize,
-    inserted: usize,
-    removed: usize,
+    last: f32,
+    partial: usize,
+    faded: usize,
 }
 
-/// WP8 review 3, E3-2: through a cloak (shadow lane only) and a burrow and emerge (sink and
-/// shadow lane), on every frame, a bubble carries `NoAutomaticBatching` exactly while its shell
-/// moves its shadow caster, including the frames it is inserted and removed, so a batched
-/// shadow bin only ever holds neutral bubbles.
+/// I-GS2 (plan `2026-12-09-grey-backdrop-ml-matting` Amendment 4; it replaces WP8 review 3's
+/// E3-2 check of the shadow caster's batching): through a cloak (shadow lane only) and a burrow
+/// and emerge (sink and shadow lane), on every frame, the bubble's glass shadow is exactly the
+/// pose of the shell written on that frame, its strength `1 − driven.z`; the shadow fades in and
+/// out over several frames, never popping, and ends whole.
 #[test]
-fn the_batching_marker_follows_the_shell_on_every_frame() {
+fn the_glass_shadow_follows_the_shell_on_every_frame() {
     let mut harness = skirmish();
     let own = mobile(&harness, LOCAL_PLAYER);
     submit(&mut harness, LOCAL_PLAYER, &own, UnitOrder::HoldPosition);
@@ -664,7 +718,7 @@ fn the_batching_marker_follows_the_shell_on_every_frame() {
     let (_, mode) = harness.burrower();
     run_ticks(&mut harness, 3);
     harness.look_at(place);
-    let mut seen = BatchingSeen::default();
+    let mut seen = GlassShadowSeen::default();
     let set_cloak = |harness: &mut Harness, cloaked: bool| {
         harness
             .world_mut()
@@ -688,31 +742,38 @@ fn the_batching_marker_follows_the_shell_on_every_frame() {
             .expect("the unit can switch now");
     };
     seen.phase = "neutral";
-    step_checking_batching(&mut harness, id, 20, &mut seen);
-    assert_eq!(seen.moved, 0, "a neutral unit casts batched");
+    step_checking_glass_shadow(&mut harness, id, 20, &mut seen);
+    assert_eq!(seen.faded, 0, "a neutral unit casts its whole shadow");
     seen.phase = "cloaked";
     set_cloak(&mut harness, true);
-    step_checking_batching(&mut harness, id, 40, &mut seen);
+    step_checking_glass_shadow(&mut harness, id, 40, &mut seen);
     seen.phase = "uncloaked";
     set_cloak(&mut harness, false);
-    step_checking_batching(&mut harness, id, 40, &mut seen);
-    assert_eq!(
-        (seen.inserted, seen.removed),
-        (1, 1),
-        "the cloak inserts the marker once and removes it once: {seen:?}"
+    step_checking_glass_shadow(&mut harness, id, 40, &mut seen);
+    assert!(seen.faded > 0, "the cloak takes the shadow away: {seen:?}");
+    assert!(
+        seen.partial >= 2,
+        "the cloak fades the shadow out and in: {seen:?}"
     );
+    assert!(
+        seen.last.abs() < f32::EPSILON,
+        "uncloaked, the shadow is whole: {seen:?}"
+    );
+    let cloak_partial = seen.partial;
     seen.phase = "burrowing and burrowed";
     switch(&mut harness, ModeDirection::Enter);
-    step_checking_batching(&mut harness, id, 120, &mut seen);
+    step_checking_glass_shadow(&mut harness, id, 120, &mut seen);
     seen.phase = "emerging and up";
     switch(&mut harness, ModeDirection::Leave);
-    step_checking_batching(&mut harness, id, 120, &mut seen);
-    assert_eq!(
-        (seen.inserted, seen.removed),
-        (2, 2),
-        "the burrow inserts it once and the emerge removes it once: {seen:?}"
+    step_checking_glass_shadow(&mut harness, id, 120, &mut seen);
+    assert!(
+        seen.partial >= cloak_partial + 2,
+        "the burrow fades the shadow out and the emerge in: {seen:?}"
     );
-    assert!(!seen.last, "the unit ends neutral and batched");
+    assert!(
+        seen.last.abs() < f32::EPSILON,
+        "the unit ends with its whole shadow: {seen:?}"
+    );
 }
 
 #[test]
@@ -1898,7 +1959,7 @@ fn an_unseen_attacker_is_drawn_as_one_snapshot_with_the_snapshot_look() {
         world.get::<LiveBattleBubble>(*entity).is_none(),
         "never a unit"
     );
-    assert!(world.get::<Children>(*entity).is_none(), "no ring, no bars");
+    assert_only_glass_shadow(world, *entity);
 }
 
 /// P-14: a left click on the snapshot selects nothing, and a right click on it with the local
@@ -2029,7 +2090,7 @@ fn assert_one_pooled_image(harness: &mut Harness, attacker: EntityId) {
         world.get::<LiveBattleBubble>(*entity).is_none(),
         "never a unit"
     );
-    assert!(world.get::<Children>(*entity).is_none(), "no ring, no bars");
+    assert_only_glass_shadow(world, *entity);
 }
 
 /// Stages the missile soldier and runs until its release lists it to the local player, then a

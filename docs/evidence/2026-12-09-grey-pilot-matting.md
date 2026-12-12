@@ -1,0 +1,719 @@
+# Grey-backdrop pilot: WP0 measurements and the Step 1 pilot in the client (WP-1)
+
+- **Date:** 2026-12-09
+- **Plan:** [`2026-12-09-grey-backdrop-ml-matting`](../plans/2026-12-09-grey-backdrop-ml-matting.md), WP0 and WP-1
+  (Step 1), WP-Q (§7), WP-L (§8), WP-T1 (§9) and WP-T2 (§10). Amendments 1 and 2 of the plan record the inputs, the deviations and the
+  limits; Amendment 3 §A3.6 re-specifies P-5 and P-6, and §A3.5 adds the plated scale lock.
+- **Branch:** `t3/grey-backdrop-matting-plan`. Baker and client as built by WP-A (`ef0c07ce`, `918626ec`) and WP-C
+  (`cc15c53a`).
+- **Everything below is scratch.** The bundle, the atlases, the captures and the plate sets live under
+  `~/scratch/grey-pilot/` and `~/scratch/media-plates/`. No pilot row, atlas or clip is in the repository (D-10,
+  S-P6). The pilot's slugs, rows and loadouts exist only in the scratch bundle.
+- **Host:** the owner's notebook: AMD Radeon 890M (`radv`, Mesa 26.3.1) and `lavapipe`. There is no RX 580, and
+  `with-gpu-lock` cannot run because `/run/lock` is root-owned. Hand-run `radv` commands went through a copy of the
+  lock script with its lock directory moved to `$XDG_RUNTIME_DIR` (`~/scratch/grey-pilot/bin/with-gpu-lock`). This
+  host has no other GPU user.
+- **Verdict:** none. Step 1 waits for the owner's review.
+
+## 1. Inputs
+
+| Set | Clips | Alpha source | Prompts |
+|---|---|---|---|
+| **v4** (primary) | `~/scratch/video-qa/pilot_v4_alpha/videos/`: 12 clips, 1280×720, 24 fps, 96 frames, Omni 1.2 Flash | MatAnyone 2 hybrid C2 (`matanyone2_haze`). S-Lab Licence 1.0, non-commercial (recorded) | `BRIEF.md`; hashed into each origin record |
+| **v3** (comparison) | `~/scratch/video-qa/pilot_v3_grey/videos/`: the same 12 stems | BiRefNet with the pilot's haze pass (`birefnet_haze`) | Lost; origin records carry `prompt_sha256: None` |
+
+The 12 states are as follows:
+- Two units with `idle`, `walk` and `attack`: `aether_automaton` and `dread_gargoyle`.
+- Their `damaged_idle` clips, as the scratch rows `<slug>_damaged`.
+- Two buildings with `idle`: `siege_workshop` and `flesh_forge`.
+- Their `damaged_idle` clips, as the scratch rows `<slug>_damaged`.
+
+The scratch rows copy these shipped rows:
+
+| Scratch row | Copied from |
+|---|---|
+| `aether_automaton` | `pulse_bot` |
+| `dread_gargoyle` | `sonic_bat` |
+| `siege_workshop` | `machining_plant_dome` |
+| `flesh_forge` | `assembly_bay_dome` |
+
+They were written by `scripts/make_rows.py`.
+
+Plate sets are in `~/scratch/media-plates/<stem>/<plate-set id>/`, with `alpha/*.png` and `plates.ron`. They were
+exported by `scripts/export_plates.py` from the tools' final alpha, after the choke, with `decoded_sha256: None`.
+
+## 2. WP0: figures on all 24 plate sets
+
+The figures were measured with the baker's own checks, `scripts/wp0_clip.sh` and `scripts/wp0_all.sh`. The table
+is `~/scratch/grey-pilot/wp0/table.md`, written by `scripts/wp0_table.sh`.
+
+The units are as follows:
+- **P-3:** the difference between the baker's and the tool's backdrop, in sRGB steps.
+- **Noise:** the band noise floor, in OKLab milli.
+- **P-5:** transparent pixels far from the backdrop, in ppm.
+- **P-6:** kept pixels outside the subject's reach that have the backdrop's colour, in ppm.
+- **P-7:** opaque coverage per frame, in per mille.
+
+| Clip | v4 P-3 | v4 noise | v4 P-5 | v4 P-6 | v4 P-7 | v3 P-3 | v3 noise | v3 P-5 | v3 P-6 | v3 P-7 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| aether_automaton_idle | 0 | 3 | 30 | 4 | 89..90 | 1 | 2 | 2 | 5 | 100..106 |
+| aether_automaton_walk | 1 | 0 | 4 | 0 | 82..90 | 0 | 7 | 16 | 10 | 96..111 |
+| aether_automaton_attack | 0 | 8 | 107 | 1 | 76..89 | 2 | 11 | 1028 | 26 | 94..107 |
+| aether_automaton_damaged_idle | 1 | 1 | 72 | 2 | 87..90 | 1 | 5 | 28 | 472 | 66..94 |
+| dread_gargoyle_idle | 1 | 4 | **607** | 0 | 183..234 | 1 | 6 | 7 | 323 | 62..172 |
+| dread_gargoyle_walk | 1 | 3 | 520 | 1 | 168..207 | 1 | 7 | 30 | **17330** | 87..175 |
+| dread_gargoyle_attack | 1 | 3 | 51 | 0 | 143..209 | 0 | 9 | 11 | **8041** | 82..154 |
+| dread_gargoyle_damaged_idle | 1 | 0 | 45 | 2 | 183..227 | 1 | 8 | 8 | 556 | 19..110 |
+| siege_workshop_idle | 0 | 5 | 4 | **6** | 273..287 | 1 | 8 | 1 | 33 | 77..335 |
+| siege_workshop_damaged_idle | 0 | 2 | 5 | 0 | 280..298 | 1 | 10 | 2 | 227 | 126..296 |
+| flesh_forge_idle | 0 | 2 | 0 | 0 | 352..352 | 0 | 11 | 5 | 110 | 286..289 |
+| flesh_forge_damaged_idle | 1 | 1 | 1 | 0 | 352..354 | 1 | 7 | 0 | 15 | 273..280 |
+
+**Plate sizes.** The sizes are for 96 frames of 8-bit alpha at 1280×720, as PNG, FFV1 and lossless x264:
+- v4: PNG 1.8 to 5.5 MB. FFV1 is 0.65 to 0.73 × the PNG size, and lossless x264 0.22 to 0.72 ×.
+- v3: PNG 3.6 to 8.6 MB.
+
+PNG stays the plate format: the import reads frames by index and checks each file's hash.
+
+**Decode difference.** This compares the FFmpeg spline rgb48 decode the tools used with the baker's canonical
+8-bit decode, at opaque interiors:
+- 99th percentile: 1 to 4 levels;
+- maximum: 4 to 24 levels;
+- share of pixels more than 2 levels apart: 0 to 11 %.
+
+This is why P-3 compares backdrops within `backdrop_agreement: 6` steps, and why the colour is unmixed from the
+baker's own decode, not the tool's (D-5).
+
+**Limits** (`assets/catalog/media_style.ron` `plates`, Amendment 2):
+
+| Check | Limit | Worst v4 | Margin | v3 |
+|---|---|---|---|---|
+| P-3 `backdrop_agreement` | 6 steps | 1 | 6 × | worst 2, all pass |
+| P-5 `max_far_transparent_ppm` | 2000 | 607 (gargoyle idle) | 3.3 × | worst 1028, all pass |
+| P-6 `max_kept_backdrop_ppm` | 1000 | 6 (workshop idle) | 167 × | gargoyle walk 17330 and attack 8041 refused; next 556 passes |
+| P-7 coverage | 5..800 ‰ | 76..354 | — | 19..335, all pass |
+
+**Why P-6 refuses v3's gargoyle walk.** Its worst frame (86) has a blocky grey veil beside the right wing: low alpha
+over pure backdrop, which the glass would show as a grey cloud. v4's worst frame (52) has only coloured motion
+streaks, which P-6 rightly does not count. To see it, amplify the alpha 20 × in
+`~/scratch/media-plates/dread_gargoyle_walk/1d7ecb6e9ca5cc02/alpha/000086.png` (v3) and in
+`~/scratch/media-plates/dread_gargoyle_walk/684b990dc77015b8/alpha/000052.png` (v4).
+
+## 3. WP-1: bake
+
+**Bundle.** The scratch bundle `~/scratch/grey-pilot/bundle/` is a copy of the branch's `assets/`, with these
+additions:
+- the 8 scratch rows;
+- `loops.overrides`: the plated `Idle` and `Walk` states use `scale_lock: false` and `crossfade_frames: 2`, because
+  a plated state refuses a scale lock;
+- `framing.overrides`: the four unit rows use `Letterbox(feather_permille: 30)`. Their attack clips and the
+  gargoyle span 57 to 99 % of the 16:9 width. A plated letterbox pads with transparent pixels, not bars;
+- four `grey_pilot_*` loadouts, the map `maps/grey_pilot.scmap.ron` and two scenarios:
+  - `scenarios/grey_pilot.ron`: the healthy rows fight;
+  - `scenarios/grey_pilot_damaged.ron`: the damaged rows idle on the top starts.
+
+  The map is the default arena with four starts at (18,4), (36,4), (30,52) and (55,46).
+
+The v3 comparison bundle `bundle_v3/` is the same copy with the v3 atlases.
+
+**Bake.** Each identity was baked with `scripts/bake_v4.sh` (and `bake_v3.sh`), which runs:
+
+```
+asset_baker bake-unit-videos --assets <bundle> --unit SLUG --STATE <clip> \
+  --external-origin STATE=origins/<clip>.origin.ron --plates STATE=<plate dir>
+```
+
+- Output: 512 px at 15 fps; non-strict.
+- Logs: `~/scratch/grey-pilot/bake_logs/`.
+- Time per identity: 9 to 27 s with the debug build, three states at most.
+
+| Set | Baked | Refused |
+|---|---|---|
+| v4 | **12 of 12** | none |
+| v3 | 10 of 12 | `dread_gargoyle` walk (P-6 17330 ppm, limit 1000) and attack (P-6 8041 ppm), each with the baker's message "re-matte or regenerate the clip". `bundle_v3`'s gargoyle atlas has `idle` only |
+
+The figures in the bake logs and in the sheets' `summary.txt` equal §2's. The atlases are 2.4 to 5.9 MB and are
+straight alpha (`alpha: Straight`). The v4 atlases were baked again after the limits changed. Only
+`params_sha256` changed; the frames did not, and the captures below show those frames.
+
+**Sheets.**
+- `~/scratch/grey-pilot/sheets/v4/` and `sheets/v3/` hold one page per identity and a `summary.txt` with a "Plated
+  states" section. Each frame is shown on the ground, on black, on a checker, as alpha, and recomposited on the
+  measured backdrop.
+- `sheets/v4/tool_vs_baked.png` shows, for each of the 12 states, the tool's own preview beside the baked frame 0
+  on a checker (K-1). It was made by `scripts/tool_vs_baked.py`.
+
+## 4. WP-1: the real client
+
+**Setup.** The release `client` from `cc15c53a` ran in `--battle` mode on `radv`, under Xvfb at 1280×720 with
+`MESA_VK_WSI_DEBUG=sw`, with `SPACE_SCUFFLE_ASSETS` set to the scratch bundle.
+
+**Shots.** `scripts/shoot.sh` drives the camera with xdotool: a middle-button grab-scroll to the subject, then wheel
+zoom. The zooms are:
+- **default:** battle distance 22;
+- **min:** distance 3, the closest the camera allows;
+- **mid:** about 11.6, used for the flying gargoyles, which leave the frame at distance 3.
+
+All captures are in `~/scratch/grey-pilot/captures/`; every one is a scratch capture.
+
+| Capture | Shows |
+|---|---|
+| `fight_default_12s.png`, `fight_default_30s.png` | battle zoom: the gargoyles attack the workshop |
+| `fight_min_aether_4s.png` | min zoom: the aether units walk and attack (with the effects' green impacts) |
+| `fight_min_workshop.png` | min zoom: the siege workshop under fire |
+| `fight_min_forge.png` | min zoom: the flesh forge |
+| `fight_mid_gargoyles_30s.png` | mid zoom: a gargoyle attacking (cropped at the frame edge) |
+| `dmg_default.png`, `dmg_default_forge.png` | battle zoom: the damaged rows idle on metal and on sand |
+| `dmg_min_workshop.png`, `dmg_min_aether.png`, `dmg_min_forge.png` | min zoom: the damaged workshop (smoke, fire), the damaged automatons and the damaged forge |
+| `dmg_mid_gargoyles.png` | mid zoom: a damaged gargoyle whole in its bubble, over sand |
+| `fight_recording.mp4` | 10 s at 30 fps, mid zoom, from 3 s into the fight: aether walk and attack, then the gargoyles' attack (sha256 `bc0221c8…`) |
+| `v3/*.png` | the same views with the v3 atlases (`bundle_v3`) |
+
+**What the captures show (for the owner to judge, not a verdict).**
+- Where the media is transparent, the ground shows through the glass at both zooms, on metal and on sand. The
+  subject keeps its colour. The ink edges and the gargoyles' wings show no dark fringe.
+- **The glass still casts a full, opaque shadow.** The bubble's shadow is the shadow of a solid sphere, so the
+  ground seen through a building's dome lies in the dome's own shadow and reads dark. This is how today's glass
+  behaves; O-9 judges it as is. A shadow that follows the media's alpha would be a change to the shadow pass, which
+  no package of this plan includes.
+- The v4 gargoyle sheets show a few specks near the feet in some frames. P-5 counts them (607 ppm, inside the
+  limit).
+
+## 5. WP-C: GPU checks
+
+**G-2.** `media_alpha_gpu_tests` was run on `lavapipe` under the harness with
+`SPACE_SCUFFLE_GPU_TEST_DRIVER=lavapipe cargo test -p client --test media_alpha_gpu_tests`:
+- transparent texels more than 12 levels from the ground: **0 %** (the opaque path: 99.6 %);
+- opaque texels: **0.000** levels apart between the alpha and opaque paths;
+- dark edge pixels: **0 %**.
+
+The test sphere casts no shadow (Amendment 1).
+
+The harness cannot run `radv` on this host, because it takes `/run/lock/gpu.lock` itself. The `radv` evidence is
+§4's hand-run client.
+
+**G-1.** `client --swarm --max-frames 90` on `lavapipe` renders 200 opaque media bubbles. Its screenshots are
+byte-identical with `main`'s `bubble_dome.wgsl` and with the new one (sha256 `16f68927…`). `--lab` and `--battle`
+differ from run to run even with one shader, so they cannot judge G-1. The files are in `~/scratch/grey-pilot/g1/`.
+
+**G-3.** All shader variants compose and validate; the test is in the same file.
+
+**Frame time.** Not measured.
+
+## 6. Open for the owner
+
+1. **The Step 1 verdict** on the captures, the recording and the sheets. Is v4 with MatAnyone 2 (C2) good enough?
+2. **The opaque glass shadow** (§4). Keep it, or plan an alpha-aware shadow?
+3. **The scale lock on plated states.** Plated states refuse a scale lock (Amendment 1). Keep this, or let WP-H add
+   a lock that moves colour and alpha together?
+4. **The limits** of §2: P-5 2000 ppm and P-6 1000 ppm. The P-6 limit refuses v3's gargoyle walk and attack.
+   Superseded by WP-Q (§7): P-5 cut subject 1000 ppm and P-6 stray veil 100 ppm.
+5. **Host setup.** This notebook has no `with-gpu-lock` and no writable `/run/lock`, so the GPU harness runs
+   `lavapipe` here. Should `/run/lock/gpu.lock` (with the queue directory) be created on this host?
+
+## 7. WP-Q: P-5 and P-6 re-specified (Amendment 3 §A3.6)
+
+**What changed.** P-5 (cut subject) now counts only transparent far pixels inside the subject's neighbourhood, the
+silhouette dilated by `cut_reach_px = 6`, as a share of that neighbourhood in the worst frame. P-6 (stray veil)
+counts kept pixels within the backdrop's noise outside the excuse zone, the silhouette and every evidenced kept pixel
+dilated by `evidence_reach_px = 12`. Those pixels are grouped into 8-connected components, and the heaviest component
+of any frame, by summed alpha in ppm of the frame, is the figure. The figures of §2 stay in every record as
+diagnostics (`far_transparent_ppm`, `kept_backdrop_ppm`) and are not judged.
+
+**How it was measured.**
+- Baker: branch `t3/grey-backdrop-matting-plan` at `ed3419f3`, after the merge of `main` `9a80d910`.
+- The 24 sets: `plates verify --report-only` through `scripts/wpq_measure.sh`. The outputs are in
+  `~/scratch/grey-pilot/wpq/{v3,v4}/<clip>.txt`.
+- The re-bakes of §7.3 print the same figures.
+- The synthetic cases are the unit tests U-Q1 to U-Q3 in `crates/asset_baker/src/plates/checks.rs`: 1280×720 frames
+  over the fixture's fitted backdrop (sRGB 130). Their codec noise is −1, 0 or +1 step, which gives the fixture's
+  noise floor of 3 milli.
+- T-Q1 and T-Q2 change temporary copies of the committed fixture.
+
+### 7.1 The 24 pilot plate sets
+
+P-5 is in ppm of the subject's neighbourhood, in its worst frame. P-6 is the heaviest stray component, in ppm of the
+frame. The verdicts are under the limits of §7.2.
+
+| Clip | v4 P-5 (frame) | v4 P-6 | v4 | v3 P-5 (frame) | v3 P-6 (frame) | v3 |
+|---|---|---|---|---|---|---|
+| aether_automaton_idle | 133 (41) | 0 | pass | 32 (60) | 0 | pass |
+| aether_automaton_walk | 34 (17) | 0 | pass | 39 (68) | 1 (14) | pass |
+| aether_automaton_attack | 70 (58) | 0 | pass | 262 (61) | 5 (23) | pass |
+| aether_automaton_damaged_idle | 60 (20) | 0 | pass | 38 (69) | 0 | pass |
+| dread_gargoyle_idle | 46 (32) | 0 | pass | 47 (68) | 1 (26) | pass |
+| dread_gargoyle_walk | 122 (16) | 0 | pass | 101 (68) | **246 (86)** | **P-6 refused** |
+| dread_gargoyle_attack | 62 (21) | 0 | pass | 60 (26) | **747 (49)** | **P-6 refused** |
+| dread_gargoyle_damaged_idle | 19 (67) | 0 | pass | 60 (52) | 1 (23) | pass |
+| siege_workshop_idle | 10 (86) | 0 | pass | 2 (13) | 0 | pass |
+| siege_workshop_damaged_idle | 26 (86) | 0 | pass | 10 (0) | 17 (57) | pass |
+| flesh_forge_idle | 2 (53) | 0 | pass | 25 (86) | 0 | pass |
+| flesh_forge_damaged_idle | 15 (52) | 0 | pass | 6 (28) | 0 | pass |
+
+- The v3 gargoyle walk's refused component is frame 86, x 747..=954, y 90..=262: the veil beside the right wing that §2
+  names.
+- The v3 gargoyle attack's is frame 49, x 785..=1068, y 0..=251.
+- No v4 frame has a stray component at all, and every v4 P-3, P-7 and diagnostic equals §2.
+
+### 7.2 The synthetic cases and the limits
+
+| Case | P-5 | P-6 | Diagnostics (P-5 / P-6 of §2) | Verdict |
+|---|---|---|---|---|
+| Grey-black smoke from the subject to the top edge, tail at α 0.02 to 0.1 | 0 | 0 | 0 / **11300** | pass |
+| Orange projectile streak crossing the left border | 0 | 0 | 0 / 0 | pass |
+| Fire over 60 % of the frame | 0 | 0 | 0 / 0 | pass |
+| Sparks the matte dropped, 200 px from the subject | 0 | 0 | 21 / 0 | pass |
+| 120×80 block of backdrop at α 0.1, 60 px from the subject | 0 | **1062** | 0 / 50632 | P-6 refused |
+| Vignette ring of backdrop at α 0.05, 40 px wide | 0 | **8496** | 0 / 460431 | P-6 refused |
+| 30×30 hole cut in the subject | **5936** | 0 | **540** / 0 | P-5 refused |
+| T-Q1: the fixture with a 120×80 veil at α 26 pasted in frame 40 (real decode) | 133 | **456** | 30 / **899** | P-6 refused |
+| T-Q2: the fixture with a 40-px band of subject colour to the left edge | 106 | 0 | 31 / 3 | pass |
+
+The old checks would have got four of these wrong:
+- Their P-6 (limit 1000) would have refused the rising smoke (11300).
+- It would also have passed the pasted veil on real data (899).
+- Their P-5 (limit 2000) would have passed the hole in the subject (540).
+
+On real decoded frames, codec noise marks a few veil pixels as evidenced. Their excuse zones split the block, so T-Q1's
+veil weighs 456 ppm, not the 1062 of a clean frame.
+
+**The limits** (`media_style.ron` `plates`):
+
+| Limit | Value | Worst passing | Margin | Best refused | Margin |
+|---|---|---|---|---|---|
+| `max_cut_subject_ppm` (P-5) | 1000 | 262 (v3 aether attack); v4 worst 133 (aether idle); synthetic 0 | 3.8 × (7.5 × over v4) | 5936 (the hole) | 5.9 × |
+| `max_stray_veil_ppm` (P-6) | 100 | 17 (v3 workshop damaged); v4 and synthetic 0 | 5.9 × | 246 (v3 gargoyle walk); then 456, 747, 1062, 8496 | 2.5 × |
+
+- Both limits lie between every positive and every negative, so stop rule S-Q1 did not trigger.
+- The P-6 limit sits nearer the negatives, as the owner asked: limits must not be too strict.
+- The lighter gargoyle veil is still refused by 2.5 ×.
+
+### 7.3 The scratch bundles re-baked
+
+- **What was re-baked.** All four scratch bundles: `bundle` and its copies `bundle_after` and `bundle_diag` with v4,
+  and `bundle_v3`. The scripts are `scripts/wpq_bake.sh` and `scripts/wpq_bake_all.sh`. Logs are in
+  `~/scratch/grey-pilot/bake_logs/wpq/`.
+- **Results.**
+  - v4: 12 of 12 states baked in each bundle.
+  - v3: 10 of 12. The gargoyle's walk and attack were refused by P-6, with the baker's message naming the frame and
+    the box, e.g. "P-6: dread_gargoyle walk: the matte kept a stray veil of backdrop: 246 ppm of the frame at
+    frame 86, x 747..=954, y 90..=262 (limit 100); re-matte or regenerate the clip".
+- **Why a fresh bake, not `rebake`.** The records were written anew. `rebake --changed-only` cannot read the old
+  format-4 records, because their `PlatesChecks` lacks the new fields. A3.6 expected this: no shipped record is
+  format 4.
+- **Pixels.** The colour stage did not change; T-P9's committed fixture atlas hash holds.
+- **Catalogs.** The bundles' catalogs were refreshed to the branch's after the merge of `main`, and the pilot's
+  scratch additions were re-applied by `scripts/wpq_refresh_bundle.py`. The old catalogs are in
+  `~/scratch/grey-pilot/wpq/catalog_backups/` and `wpq/style_backups/`. On `main`:
+  - Two pilot slugs, `dread_gargoyle` and `flesh_forge`, are now identities that the Nocturne Coven derives. Their
+    scratch copies are dropped, and the derived rows carry the pilot atlases in the scratch bundles.
+  - The faction derivation needs an entry for every Swarm row, so the scratch `dread_gargoyle_damaged` row, a copy of
+    a Swarm unit, is moved to the Directorate. The faction changes no pixel of a bake.
+  - The pilot rows' IDs moved to 81 to 84 and 166 to 169, past the derived rows.
+- **Not refreshed.** The bundles' other directories (shaders, effects, media) were not refreshed. Before a client
+  capture from these bundles, copy the branch's `assets/` over them again.
+
+## 8. WP-L: the 12 v4 states with the default seam (Amendment 3 §A3.5)
+
+**How it was run.**
+- Baker: branch `t3/grey-backdrop-matting-plan` at `089b3a3d`.
+- Bundles: `bundle`, `bundle_after` and `bundle_diag`. `bundle_v3` was not re-baked.
+- `scripts/wpl_drop_seams.py` dropped the pilot's `loops.overrides` with `scale_lock: false`, so the plated rows take
+  `media_style.ron`'s default seam (scale lock, cross-fade 2). The exceptions are the two gargoyle idles, which keep
+  `scale_lock: false` after the first run refused them (below). The old style files are in
+  `~/scratch/grey-pilot/wpl/catalog_backups/`.
+- Fresh bakes by `scripts/wpl_bake.sh`, `scripts/wpl_bake_all.sh` and, after the override,
+  `scripts/wpl_bake_gargoyle.sh`. Logs are in `~/scratch/grey-pilot/bake_logs/wpl/`, and the summaries in
+  `~/scratch/grey-pilot/wpl/bake_all.log` and `wpl/bake_gargoyle.log`. The three bundles give the same figures.
+
+**`scale_permille` per state.** "No seam" means the state does not loop, so it has no lock. All 12 states bake.
+
+| State | Seam | `scale_permille` |
+|---|---|---|
+| aether_automaton idle | scale lock | 0 |
+| aether_automaton walk | scale lock | 0 |
+| aether_automaton attack | no seam | — |
+| aether_automaton_damaged idle | scale lock | 0 |
+| dread_gargoyle idle | `scale_lock: false` (override) | 0 |
+| dread_gargoyle walk | scale lock | 0 |
+| dread_gargoyle attack | no seam | — |
+| dread_gargoyle_damaged idle | `scale_lock: false` (override) | 0 |
+| siege_workshop idle | scale lock | 0 |
+| siege_workshop_damaged idle | scale lock | 0 |
+| flesh_forge idle | scale lock | 0 |
+| flesh_forge_damaged idle | scale lock | 0 |
+
+- **Every looping state with the lock measures under its 0.5 % threshold.** The lock applies nothing to them, so their
+  frames are the unlocked ones (a lock that applies nothing changes no byte, T-L1). The plate figures they print equal
+  the §7.3 logs line for line, the gargoyle's included.
+- **The first run refused the two gargoyle idles by the lock**, not by a P-check. The baker's message reads, for
+  example, "seam repair refused for dread_gargoyle idle: the scale of some frames departs from a steady zoom by more
+  than 0.5 % (fitted growth -4.15 %, largest departure from the fitted line 9.46 %)". For the damaged idle the figures
+  are −3.37 % and 11.30 %. The gargoyle's hover and wing beat read as an uneven zoom, as the opaque `repair_shuttle`'s
+  hover bob does. The refused atlas left the bundles' §7.3 atlases in place.
+- **The override.** By the orchestrator's decision (plan §A3.5, as built), both idles got `scale_lock: false`, as the
+  opaque hovering units have. Both atlases were re-baked, and the records say `scale_lock: Some(false)` for the idles
+  and `Some(true)` for the gargoyle's walk.
+
+## 9. WP-T1: the matting tool's frame, end to end without a model (Amendment 3 §A3.9)
+
+**How it was run.**
+- The tool: `tools/matting/` on branch `t3/grey-backdrop-matting-plan`, commits `073692ef` and `5fc8399f`.
+- The baker: a debug `asset_baker` built from the same tree.
+- The environment: `tools/matting/run` with `MATTING_HOME=~/scratch/matting-env/`.
+- The input: the committed fixture clip `aether_automaton_idle.mp4`.
+- The source: the test double `ReplaySource` of `tools/matting/tests/conftest.py`. It returns the committed real
+  MatAnyone 2 plate set `1895980a9adadc8a` as the subject alpha. The frame then runs its own steps over that alpha:
+  canonical decode, backdrop fit, haze, connectivity, choke, plate writer and preview. It ends with
+  `asset_baker plates verify` against the branch's `media_style.ron`.
+- The scratch script is `smoke.py` in the session scratchpad and was not retained. The same run is
+  `tests/test_round_trip.py`.
+
+**The accepted set.**
+
+| Figure | Fixture `1895980a9adadc8a` (pilot script, spline rgb48 input) | Tool `f5e9728232f4d225` (this frame, canonical 8-bit input) |
+|---|---|---|
+| `decoded_sha256` in the record | `None` | `a16c25ea…12c0f1`, equal to the baker's decode (P-2) |
+| Backdrop: baker / tool sRGB | (130, 130, 130) / (130, 130, 130) | (130, 130, 130) / (130, 131, 130) |
+| P-3 delta (limit 6) | 0 | 1 |
+| P-5 cut subject (limit 1000 ppm) | 133 ppm, frame 41 | 126 ppm, frame 41 |
+| P-6 stray veil (limit 100 ppm) | 0 | 0 |
+| P-7 coverage | 89..90 ‰ | 85..85 ‰ |
+| Verdict | passes | passes |
+
+- **The frame's own effect on the replayed alpha.** The tool's haze pass and its 0.5 px choke ran again over an alpha
+  the pilot had already hazed and choked:
+  - mean |Δα| is 0.0015;
+  - 1.66 % of the pixels changed, by at most 64 levels;
+  - the summed alpha is 1.5 % lower, which is the second choke;
+  - the solid interior, eroded by 2 px, is unchanged (asserted by the test).
+- **Repeatability.** Two runs on this host gave the same plate-set id `f5e9728232f4d225`.
+- **Time:** 28 s for the clip at `--threads 8`:
+  - the decode, about 3 s;
+  - the Python steps, about 15 s;
+  - `plates verify` on the debug baker, about 9 s.
+- **Peak memory:** 1.2 GiB resident in the Python process.
+
+**The refused set.** The same alpha moved 300 px to the right (`np.roll`) is refused with P-6 stray veil 113 ppm
+(frame 55, x 1025..=1068, y 122..=159; limit 100). The run's other figures:
+- P-5 is 64 ppm, P-7 is 85 ‰, and the kept-backdrop diagnostic is 1222 ppm;
+- P-5 stays low because the haze pass rebuilds the real subject: its colour is far from the backdrop, and its
+  component touches the moved silhouette's 40 px reach;
+- the moved solid over plain backdrop is the veil.
+
+The set stayed in the work directory's staging area, and the plates root was never created.
+
+**The environment.** `~/scratch/matting-env/` is 0.8 GiB:
+- `python/` (uv-managed CPython 3.12.16), 108 MiB;
+- `venv/`, 346 MiB;
+- `uv-cache/`, 348 MiB;
+- `pycache/`, 13 MiB.
+
+After the runs, nothing new was found in `~/.cache/uv`, `~/.local/share/uv`, `~/.local/bin` or `~/.local/state`, and
+the repository holds no `__pycache__` or `.pytest_cache`. The suite asserts that its own interpreter and environment
+lie under `MATTING_HOME`.
+
+**Not measured here (WP-T2):**
+- S-P3, whether the canonical 8-bit input changes a model's edges;
+- the model's time and memory through the tool;
+- the fixture's plate set regenerated through the canonical decode.
+
+## 10. WP-T2: the alpha sources through the tool (Amendment 3 §A3.9)
+
+**How it was run.**
+- The tool is `tools/matting/` at tree `937b6e06872ba20a3d0dd1822e02731abee516253faba780128fb234c59b3130` (lock
+  `3b613895…cfe32`), on branch `t3/grey-backdrop-matting-plan` after commit `871462b6`.
+- The baker is a release `asset_baker` built from the same tree.
+- The source is `matanyone2_haze` with `--threads 20`, one model job at a time, on AC power, on this notebook (Ryzen
+  AI 9 HX 370, 24 threads).
+- The environment is `MATTING_HOME=~/scratch/matting-env/`. The run directories are `~/scratch/matting-env/runs/`,
+  and the comparison and measuring scripts are kept in `runs/scripts/`.
+- Wall time and peak memory come from `runs/scripts/measure.py`: the wall clock of the whole `tools/matting/run matte`,
+  and the largest `ru_maxrss` of its processes.
+
+### 10.1 The fixture regenerated
+
+The fixture clip was matted with `--seed-mask aether_automaton_idle_seed.png`, its keyframe's alpha at 1280×720. That
+mask is byte-identical to the pilot's mask `3d64304c…`; the tool's own keyframe loader reproduces it exactly from the
+2720×1530 RGBA keyframe.
+
+| Figure | Pilot `1895980a9adadc8a` (spline rgb48 input) | Tool `5bc0d22a67e542fd` (canonical 8-bit input) |
+|---|---|---|
+| `decoded_sha256` | `None` | `a16c25ea…12c0f1` (P-2 checked) |
+| Backdrop: baker / tool sRGB | (130, 130, 130) / (130, 130, 130) | (130, 130, 130) / (130, 131, 130) |
+| P-5 cut subject | 133 ppm, frame 41 | 133 ppm, frame 41 |
+| P-6 stray veil | 0 | 0 |
+| P-7 coverage | 89..90 ‰ | 89..90 ‰ |
+| T-P9 atlas SHA-256 | `a0d59956…068ff` | `3da97fc2…de2f4` |
+
+- **Determinism.** Two runs on two trees of the tool gave the same plate-set id and identical plates. The committed set
+  is the second run, whose record names the committed tree.
+- **Time and memory.** 336 s and 3.03 GiB (first run), 342 s and 2.96 GiB (second run).
+
+### 10.2 S-P3: the canonical 8-bit input against the spline rgb48 input
+
+Three pilot v4 clips were matted through the tool with keyframe seeds, and compared with the pilot's plate sets, which
+were matted with MatAnyone 2 C2 on FFmpeg's spline rgb48 decode. The comparison script is
+`runs/scripts/sp3_compare.py`:
+- the edge flicker is the mean |α_t − α_{t−1}| on the soft band of either set, dilated 2 px, where the source is
+  static (blurred luma change below 1.5/255, eroded 2 px);
+- the soft band is the count of pixels with 0.02 < α < 0.98 per frame.
+
+The sheets are in `~/scratch/matting-env/runs/sp3_sheets/<clip>.png`. Each shows 3 frames, cropped at the densest
+edge area: the source, the pilot alpha, the tool alpha, each over dark, and |Δα|×4.
+
+| Clip | Mean \|Δα\| | Pixels with \|Δα\| > 0.05 | Edge flicker pilot → tool | Soft band pilot → tool (px/frame) | Σα tool / pilot | Time, memory |
+|---|---|---|---|---|---|---|
+| `aether_automaton_idle` | 0.0001 | 0.02 % | 0.00138 → 0.00142 | 14,247 → 14,261 | 0.999 | 336 s, 3.03 GiB |
+| `flesh_forge_idle` | 0.0001 | 0.01 % | 0.00107 → 0.00106 | 14,186 → 14,199 | 1.000 | 389 s, 3.05 GiB |
+| `siege_workshop_idle` | 0.0036 | 0.76 % | 0.00127 → 0.00136 | 12,095 → 16,441 | 0.989 | 354 s, 2.90 GiB |
+
+- **Two clips are unchanged.** On the fixture and on `flesh_forge_idle` the edges are the same on the sheets and in
+  the figures.
+- **`siege_workshop_idle` is worse with the canonical input.**
+  - Frames 0–19 agree. From frame 20 a smoke puff drifts across the building's left wall. The pilot's matte keeps the
+    puff as solid subject. The tool's matte drops it to haze and loses parts of the half-timbered wall behind it.
+  - In the pilot's always-solid core, eroded 3 px, the tool's alpha falls below 0.5 on 257 px at frame 20, rising to
+    4,984 px at frame 44.
+  - A hole of about 590 px then stays in the wall from frame 52 to the end of the clip.
+  - The P-checks do not catch it: P-5 is 21 ppm (frame 44) and P-6 is 0. The set passes `plates verify`.
+- **The cause is the input, not the port.** All three runs below use the trial's own script (`ma2_run.py`, copied as
+  `runs/scripts/ma2_run_diag.py`, which only also reads frames from a `.npy`), the trial's environment and 20 threads.
+  The outputs are in `runs/diag/`.
+
+  | Run | Input | Holes in the pilot's solid core |
+  |---|---|---|
+  | A | FFmpeg spline rgb48 (the trial's decode) | none; bit-identical to the pilot's raw alpha (max \|Δ\| 0), so the trial path is deterministic |
+  | B | the canonical 8-bit decode | the same holes as the tool, e.g. 5,428 px at frame 40 and 589 px at frame 88 |
+  | C | the spline rgb48 decode rounded to 8 bits | none |
+
+  So the trial's loop reproduces the tool's matte when it is fed the canonical decode. And 8-bit quantisation alone
+  does not cause it: run C has no holes. The difference lies in the canonical conversion itself (BT.601 matrix,
+  bilinear chroma upsampling) against FFmpeg's spline. MatAnyone 2's memory then amplifies a small input difference
+  into a different track while the smoke passes.
+- **Stop rule S-P3 is triggered on 1 of the 3 clips.** It is brought to the orchestrator and the owner with the sheets.
+  Note that the plan's foreseen remedy, a 16-bit canonical export, would not address what run C isolates. The
+  candidates are the canonical conversion's chroma upsampling, or MatAnyone's sensitivity on smoke, which a
+  regeneration without the passing puff avoids.
+
+### 10.3 The g3 smoke test
+
+`~/scratch/video-qa/videos_g3/welder_drone_idle.mp4` was matted with its keyframe
+`~/scratch/video-qa/keyframes_g3/welder_drone_idle.png` (2720×1530 RGBA) as the seed, into the scratch plates root
+`~/scratch/matting-env/runs/smoke_g3/plates/`, on the committed tree.
+
+| Figure | Value |
+|---|---|
+| Plate set | `a4e80897fe031b13` |
+| `decoded_sha256` | `4b9a6b06…771cb2` |
+| Backdrop: baker / tool sRGB | (132, 132, 132) / (132, 132, 132); P-3 delta 0; noise 0 milli |
+| P-5 cut subject | 5 ppm, frame 38 |
+| P-6 stray veil | 0 ppm |
+| P-7 coverage | 175..177 ‰ |
+| Diagnostics | far transparent 0 ppm, kept backdrop 0 ppm |
+| Verdict | `plates verify` passes. `plates verify --strict` passes with this branch's `accepted_tools`, and refuses with P-8 without the entry |
+| Time | 338.5 s wall for the whole run (model about 5 min, at 1.25–1.4 s per step over 202 steps) |
+| Peak memory | 3.04 GiB |
+
+The preview sheet is `runs/smoke_g3/work/welder_drone_idle/preview/welder_drone_idle_a4e80897fe031b13_sheet.png`. It
+shows a clean outline and keeps the thruster glow as haze.
+
+### 10.4 The opt-in model test
+
+`MATTING_MODEL_TESTS=1 tools/matting/run pytest tools/matting/tests/test_model_e2e.py`: 3 passed in 161 s, with a peak
+of 3.32 GiB.
+
+| Check | Measured | Bound |
+|---|---|---|
+| `matanyone2_haze` on the 8-frame lossless cut vs the fixture's frames 0–7, mean \|Δα\| | 0.00022 | ≤ 0.001 |
+| `birefnet_haze` on the same cut vs the fixture, mean \|Δα\| | 0.00177 | ≤ 0.006 |
+| BiRefNet's frame-0 seed vs the keyframe mask, IoU | 0.980 | ≥ 0.95 |
+
+Both plate sets pass `plates verify`. The cut decodes to exactly the fixture's first 8 canonical frames.
+
+### 10.5 The environment
+
+With the model group and the weights, `~/scratch/matting-env/` holds:
+
+| Part | Size |
+|---|---|
+| `python/` | 108 MiB |
+| `venv/` | 1.3 GiB |
+| `uv-cache/` | 1.3 GiB |
+| `pycache/` | 92 MiB |
+| `weights/` (MatAnyone 2, 135 MiB; BiRefNet, 844 MiB) | 979 MiB |
+| Total, without the run directories | about 3.7 GiB |
+
+The run directories, `runs/`, add about 0.55 GiB, mostly the diagnostic alphas of §10.2. The weights were imported
+with `weights --import` from the trial's download and from the Hugging Face cache, after their hashes matched. Both
+pinned URLs answer with the pinned sizes, checked by a `HEAD` request.
+
+## 11. Amendment 5: the S-P3 remedy (owner 2026-12-11, option A)
+
+**How it was run.** As in §10: release `asset_baker` of the branch, `matanyone2_haze` with `--threads 20`, keyframe
+seeds, one model job at a time, on this notebook. The tool is `tools/matting/` at tree
+`66e0bbaae8cd8e361ef0b1d9c7eab55e194585b96bd3ac667633ffa87ac89e5a` (lock `3b613895…cfe32`). The scripts are in
+`~/scratch/matting-env/runs/scripts/`: `grid_probe.py` (the two decodes), `sp3_compare.py` (§10.2) and
+`corehole.py`, `corehole_encl.py` (the P-9 design sweep). The P-9 figures below are `plates verify --report-only` of
+the release baker.
+
+### 11.1 The two decodes lie on one grid
+
+The canonical decode (`asset_baker decode-frames`) and the model-input decode (FFmpeg's `scale` filter with BT.601
+limited range in, full range out, `spline+accurate_rnd+full_chroma_int`, to `rgb48le` at the clip's size) give the
+same frame count and size on every clip. Their BT.601 luma, per frame:
+
+| Clip | Frames | Lowest own-frame correlation | Highest correlation with the next frame | Frames aligned with their own index |
+|---|---|---|---|---|
+| `aether_automaton_idle` (the fixture) | 96 / 96 | 0.999843 | 0.999721 | 96 of 96 |
+| `siege_workshop_idle` | 96 / 96 | 0.999921 | 0.999878 | 96 of 96 |
+| `flesh_forge_idle` | 96 / 96 | 0.999958 | 0.999912 | not measured |
+| `welder_drone_idle` (g3) | 96 / 96 | 0.999930 | 0.999280 | 96 of 96 |
+
+- The bound `MIN_LUMA_CORRELATION` 0.999 refuses another clip, crop, scale or a mirrored frame. A mirrored decode
+  fails it in the test suite.
+- On these slow idles a frame correlates almost as well with its neighbour, so the bound cannot see an index shift.
+  The second condition can: at least 90 % of the frames must correlate at least as well with their own canonical
+  frame as with either neighbour. All measured frames do; the decode rolled by one frame scores near 0 and is refused
+  (`test_model_input.py`).
+- The two decodes differ by at most a mean 0.77 8-bit luma steps per frame.
+
+### 11.2 The three S-P3 clips re-matted
+
+Pilot = the v4 pilot's sets (MatAnyone 2 C2 on the spline decode, the pilot's own frame code). Canonical = the WP-T2
+tool on the canonical decode (§10.2). Model input = this amendment.
+
+| Clip | Mean \|Δα\| to the pilot, canonical → model input | Pixels with \|Δα\| > 0.05 | Edge flicker pilot → model input | P-5 | P-9 | Set, time, memory |
+|---|---|---|---|---|---|---|
+| `aether_automaton_idle` | 0.0001 → 0.00005 | 0.02 % → 0.0003 % | 0.00138 → 0.00134 | 133 ppm, frame 41 | none | `400b43dc651d109b`, 341 s, 3.49 GiB |
+| `flesh_forge_idle` | 0.0001 → 0.00003 | 0.01 % → 0.0001 % | 0.00108 → 0.00105 | 2 ppm, frame 53 | none | `fd28fc38d17105bd`, 349 s, 3.42 GiB |
+| `siege_workshop_idle` | 0.0036 → 0.00003 | 0.76 % → 0.00005 % | 0.00131 → 0.00130 | 10 ppm, frame 16 | none | `182d5054d4bd5cee`, 342 s, 3.43 GiB |
+
+- **`siege_workshop_idle` has lost its hole.** Its soft band is 12,037 px per frame (pilot 12,095, canonical 16,441),
+  Σα is 1.000 of the pilot's, and its solid share equals the pilot's to 6 decimals. The canonical set held a hole
+  through 47 frames; this one has no core hole at all.
+- **The fixture and `flesh_forge_idle` stay within the earlier tolerance** and move closer to the pilot.
+- The remaining differences from the pilot come from the frame's own steps (the haze and choke on the canonical
+  frames), not from the models.
+- Peak memory rose by about 0.4 GiB, the 16-bit frames of the whole clip.
+- The edge flicker was measured afresh on both sets, so the pilot's figures differ slightly from §10.2's.
+- The sheets are in `~/scratch/matting-env/runs/sp5_sheets/<clip>.png`, laid out as in §10.2.
+
+**The fixture regenerated.** Its plates changed (`5bc0d22a67e542fd` → `400b43dc651d109b`), so it was regenerated
+with the final tree. Two runs on two trees gave the same plate-set id; the committed record names the final tree.
+P-5 is still 133 ppm at frame 41, P-6 0, P-7 89..90 ‰, P-9 none. T-P9's atlas SHA-256 is now `76bd76a4…cf5e8` (was `3da97fc2…de2f4`).
+
+**The opt-in model test** passes on the new fixture: MatAnyone 2 on 8 frames, mean |Δα| 0.00025 (bound 0.001);
+BiRefNet's frame-0 seed against the keyframe, IoU 0.979 (bound 0.95); `birefnet_haze` on 8 frames, mean |Δα| 0.00173
+(bound 0.006).
+
+### 11.3 P-9: the core definition, measured
+
+The check follows holes inside the subject's core from frame to frame (`plates/checks/core_hole.rs`). The candidates
+were swept on the 12 MatAnyone 2 v4 sets, the g3 smoke set (`a4e80897fe031b13`) and the canonical-input siege set
+(`016f730bb88f7f7c`). The figure is the longest chain of overlapping holes of at least the size limit, in frames.
+
+**First design: every core pixel below the silhouette counts.** The core is the per-pixel minimum of the silhouette
+over the first W frames, eroded by r.
+- It does not separate. Moving parts leave the frame-0 core, and the pixels they leave count as holes.
+- With W = 1 and r = 8, at 200 px: the gargoyle's attack 58 frames and the automaton's attack 73, against the siege
+  hole's 77.
+- A longer window (W = 24) shrinks the moving parts' runs to at most 27 frames, but also cuts the siege hole to 23,
+  because the hole opens at frame 49 and its pixels are then no longer in every window frame.
+
+**Adopted: only enclosed holes count.** A hole's pixels must belong to a component of the frame's non-silhouette pixels
+that touches no edge of the frame. Pixels a limb leaves open onto the backdrop around the subject; a hole in a wall
+does not.
+
+| Longest chain (frames) at a size limit of | 50 px | 100 px | 200 px | 400 px | 900 px |
+|---|---|---|---|---|---|
+| Worst of the 13 accepted sets, W = 1, r = 8 | 53 (automaton attack) | 16 | 16 (gargoyle attack) | 10 | 9 |
+| Canonical siege set, W = 1, r = 8 | 52 | 52 | 47 | 47 | 1 |
+| Worst accepted, W = 8, r = 8 | 31 | 16 | 16 | 10 | 6 |
+| Worst accepted, W = 1, r = 4 | 58 | 19 | 16 | 16 | 9 |
+| Worst accepted, W = 1, r = 12 | 16 | 16 | 16 | 10 | 9 |
+
+- The window adds nothing measurable (W = 8 against W = 1), so the core is frame 0's silhouette, eroded: frame 0 is
+  the seeded frame, and the seed mask itself is not in the plate set.
+- At 50 px small enclosed gaps in the automaton's attack chain up for 53 frames. From 200 px every accepted set stays
+  at 16 frames or less, for any erosion from 4 to 12 px; at 100 px too, except 19 frames with r = 4.
+
+**The release baker's figures at the shipped limits** (`core_erode_px` 8, `min_core_hole_px` 200,
+`min_core_hole_frames` 24):
+
+| Set | Longest chain | Frames | Hole size | Bounding box |
+|---|---|---|---|---|
+| `dread_gargoyle_attack` | 16 | 31–46 | 372–1,263 px | x 791–836, y 345–414 |
+| `aether_automaton_walk` | 10 | 51–60 | 709–5,765 px | x 603–655, y 381–560 |
+| `dread_gargoyle_idle` | 4 | 92–95 | 229–241 px | x 973–996, y 215–243 |
+| `dread_gargoyle_damaged_idle`, `dread_gargoyle_walk` | 2 | | | |
+| the other 7 v4 sets and `welder_drone_idle` | none | | | |
+| canonical `siege_workshop_idle` (`016f730bb88f7f7c`) | **47, refused** | 49–95 | 574–634 px | x 380–404, y 302–355 |
+| model-input sets of §11.2 | none | | | |
+
+**Margins.**
+- Frames: 24 refuses the siege hole by 1.96 times (47 frames) and leaves 1.5 times the longest accepted chain (16).
+- Size: 200 px lies 2.9 times below the siege hole's smallest frame (574 px); any limit from 100 to 400 px gives the
+  same verdicts on every set.
+- The synthetic cases (`core_hole.rs`, `checks.rs`, T-H1):
+  - a persistent 30×30 hole is followed through every frame (900 px) and refused;
+  - a one-frame flicker hole chains 1 frame;
+  - a thin gap between limbs, open in frame 0, lies outside the core;
+  - a limb that moves away leaves no hole;
+  - a 196 px hole starts no chain;
+  - a drifting hole keeps its chain, and a frame without it splits the chain;
+  - in T-H1, the fixture with a 30×30 hole cut through frames 30–69 is refused with exactly those frames and that
+    box.
+
+## 12. Amendment 6: P-9 excuses backdrop that a moving part reveals
+
+P-9 no longer counts a *revealed* core pixel as a hole pixel: one whose decoded colour lies within the clip's
+`far_bin` of the backdrop and farther than `far_bin` from its decoded colour in frame 0 (plan Amendment 6 §A6.3).
+`PLATES_ALGORITHM_VERSION` is 4. The figures below are this branch's release baker, `plates verify --report-only`,
+with the commands of `~/scratch/matting-env/runs/corehole/cmds.sh` plus the g3 sets (script and outputs in
+`~/scratch/p9-fix/verify/`). `far_bin` is 0.05 on every set. P-3 to P-7 are unchanged on every set.
+
+**The release baker's figures at the shipped limits** (`core_erode_px` 8, `min_core_hole_px` 200,
+`min_core_hole_frames` 24), against Amendment 5's:
+
+| Set | Longest chain now | Frames | Hole size | Bounding box | Amendment 5 |
+|---|---|---|---|---|---|
+| g3 `abomination_behemoth_idle` (`abecdeff00d471a9`) | none, **passes** | | | | 33, refused |
+| g3 `amber_ferry_cocoon_idle` (`ed44bae4d99b6255`) | none, **passes** | | | | 29, refused |
+| canonical `siege_workshop_idle` (`016f730bb88f7f7c`) | **47, refused** | 49–95 | 572–631 px | x 380–404, y 302–355 | 47 (574–634 px) |
+| `aether_automaton_walk` | 7 | 54–60 | 231–474 px | x 604–635, y 382–469 | 10 |
+| `dread_gargoyle_attack` | 4 | 30–33 | 258–555 px | x 568–603, y 589–650 | 16 |
+| `dread_gargoyle_idle` | 3 | 93–95 | 233–237 px | x 973–996, y 215–240 | 4 |
+| `dread_gargoyle_damaged_idle`, `dread_gargoyle_walk` | none | | | | 2 |
+| the other 7 v4 sets and `welder_drone_idle` (`a4e80897fe031b13`) | none | | | | none |
+| g3 `amber_ferry_dome_idle` | none | | | | 1 |
+| g3 `abomination_vault_idle`, `aerospace_hangar_dome_idle`, `alchemical_ossuary_idle`, `amber_pollen_dome_idle`, `ancient_tree_dome_idle` | none | | | | none |
+
+- The two refused sets pass every check (`plates verify` without `--report-only`: "Every check passes"). The siege
+  set is still refused by P-9 alone.
+- No chain grew; every chain is the same or shorter, as the rule's monotonicity requires (§A6.3). The chains match
+  the plan's numpy replay (§A6.2) to the frame: automaton walk 7, gargoyle attack 4, gargoyle idle 3.
+
+**Margins.**
+- Frames: 24 refuses the siege hole by 1.96 times (47 frames) and now leaves 3.4 times the longest accepted chain (7,
+  the automaton's walk); it was 1.5 times (16).
+- Size: 200 px lies 2.86 times below the siege hole's smallest frame (572 px).
+- The thresholds' margins on the clips (numpy replay, §A6.3): the revealed gaps stay cleared with condition 2's
+  threshold up to 0.10 and condition 1's down to 0.015; the siege hole stays refused with either condition alone
+  (492 px and 553 px).
+
+**Synthetic cases** (`core_hole.rs`, `checks.rs`, `plates_tests.rs`):
+- U-H1 to U-H8 keep their figures: their cuts show the subject's colour, a lost subject.
+- U-H9: a 30×30 occluder far from the backdrop in frame 0 that moves away and shows the backdrop leaves no hole.
+- U-H10: the same with a frame-0 colour within `far_bin` of the backdrop (0.013) is still a hole, frames 1–39, 900 px.
+- U-H11: a colour that changed but is not the backdrop (0.26 from it) is still a hole, frames 1–39, 900 px.
+- U-H12: of a 60×30 cut, half revealed and half lost, the lost half is followed: frames 1–39, 900 px, x 100–129.
+- U-H13: a revealed gap through the accumulator gives no core hole and no failure.
+- T-H1: the fixture's cut square (x 598–627, y 150–179, frames 30–69) is refused with the same frames and box; its
+  smallest hole is now 880 px, not 900. In some frames 20 of its pixels show colours within `far_bin` of the backdrop
+  and farther than it from frame 0's (the automaton's grey metal moves), and P-9 excuses them.
+- T-H2: the same square painted with the record's backdrop in the clip (re-encoded lossless) and dropped from the
+  plates passes P-9 with no core hole and no failure. The plan asked for a square whose frame-0 colours all lie
+  farther than 0.1 from the backdrop; the automaton's grey metal allows none (in the fixture's core, the best 30×30
+  square's nearest pixel lies 0.0499 from the backdrop). The test takes the first square whose pixels within 0.1
+  number fewer than `min_core_hole_px`, so the pixels P-9 might not excuse cannot form a qualifying hole.

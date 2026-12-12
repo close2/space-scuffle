@@ -12748,3 +12748,116 @@ keep units off the edge, as on HB. This is not a sanctioned deviation (Q0052). T
 The next `Horizon` amendment is **Amendment 44** (§48, reserved for `WP94`'s verdict), stop rules from **S-H132**,
 work packages from **`WP96`**, rule name **`D-H21`**, evidence §10.61 (`WP94`) then **§10.62**. New bugs take numbers
 from **B-360**.
+
+## 48. Amendment 44 (measurement agent for the orchestrator, 2026-12-12) — `WP94`'s Verdict: Trial Z′ Stops (S-H128 on Z′2; S-H130 on Z′4's Enemy Push; S-H89 on `enemy-press`), All Three From Firings at the Map's Corners; `D-H20` Is Not Built, `WP95` Does Not Run and B-359 Is Deferred
+
+- **Author:** the `WP94` phase-3 agent, for the orchestrator. Charter §6, short note: this amendment records a probe's
+  pre-registered verdict. It adds no rule, changes no bar and tunes nothing (S-H128, Q0162). **Arms:** HB (`main`
+  `52ed5f2a`, ≡ `59ea3ebf` for the simulation, PREREG §7), HBZ′ (HB + `mkruleZp.py`, `D-H20`), print arms HBd and
+  HBZ′d. **Branch:** `hz-wp94`.
+- **Inputs:** §47.5 and §47.8–§47.11, applied as `WP94`'s `PREREG.md` registered them (sha256
+  `d1fee26579fa6326…` after its records-only addendum §7; first hash `70b1e6e458344d9e…`; `mkruleZp.py`
+  `603e52d05d76252e…`; `HBZp.diff` `09f02071a3645738…`; `RUN.sh` `873d48616fa0434a…`; `rock2.py` `0cdb22a5…`;
+  `sha256sum -c PREREG.sha256` OK before reading); evidence
+  §10.61; `~/scratch/hz-wp94/`. Development seeds 1–1,000 and the tree's matrix fixture only; no held-out set and no
+  XD was played, traced or read.
+- **Order (PREREG §5).** The instruments were read first: every traced single-scene row equals its arm's batch row
+  (0 differing), and there is no "census rows DIFFER" line. Then S-H127, then Z′1–Z′6 in order. The bars were read
+  once, as registered.
+- **The run's last check did not run.** `RUN.log` ends with `grep: …/logs/RUN.log: input file is also the output`.
+  It is printed by `RUN.sh`'s own final step, `grep -h '^FAIL' $W/logs/RUN.log`. That step runs after `post.sh`,
+  while `RUN.sh`'s output is appended to the same file (`exec >> logs/RUN.log`). GNU grep refuses to read its own
+  output file and exits 2 without searching. The step writes no bar input: every bar is read from `post.sh`'s
+  outputs, which finished (`POST DONE 03:05:27`). The check was made by hand instead: `RUN.log` has no `FAIL` line,
+  and neither do `o/*.txt` or `logs/*.log`. No bar's input is damaged. The same line ends `WP92`'s `RUN.log`, from
+  the same step, which was carried over from `WP92`'s `RUN.sh`.
+
+### 48.1 Verdict per bar (HBZ′ against HB)
+
+| Bar | Reading | Verdict |
+|---|---|---|
+| Instruments | Traced single-scene rows differing from batch rows: 0; no census "DIFFER" line | hold |
+| S-H127 (premise) | HB `corridor` 788: done 3, give-ups 0, stuck with room **513**; 673: 3 / 0 / 497; 839: 3 / 0 / 448 (trial Z's HB figures; 788 still done 3 with room, so no re-trace). Tests 1, 9 and 11 red and test 5 red in all six cases on HB, in debug before any arm (`logs/red-HB-*.log`) and again in release (`logs/tests-HB-*.log`). `mkruleZp.py` applies to `BASE` | holds |
+| Z′1: tests | Tests 1, 9 and 11 green on HBZ′. Test 5 green, all six `case` lines `pass` (arrived t49–69, nearest centre 0.759–1.009 against sums 0.75 and 1, friend never moved). Tests 2, 3, 4, 6, 7, 10 and 12 green on both arms | pass |
+| Z′1: `corridor` 788, 673, 839 | Done 3 → 4, give-ups 0 = 0, stuck with room **513 → 0, 497 → 0, 448 → 0**, with `A43Z` firings 6, 6 and 4 (walkers 2 and 3; first at t229, t213, t231) | pass |
+| Z′2 (no new rocking) | 447 firing scenes, 0 missing traces. **4 new windows of 100 ticks or more, all in `enemy-press`:** 23 #1 t471–665 (194), 120 #6 t626–897 (271), 132 #6 t699–815 (116), 242 #3 t582–802 (220). 294 shorter new windows (`enemy-press` 255, `deep-queue` 32, `gap` 7), 30–92 ticks; all ten of 60 ticks or more are in `enemy-press` | **miss** |
+| Z′3: rows | `rows.py` and `yrows.py`: no not-worse failure in any family. `answers.py`: no family has fewer (`corridor` 726 → 735, `deep-queue` 640 → 710, the rest equal) | pass |
+| Z′3 / S-H89 | `arc`, `cross`, `hold-line`, `wedge`, `stutter`, `surround-moving` and the mirror identical. **`enemy-press` moved (106 scenes)**, predicted byte-identical (§47.9). Every moved scene of every family has a firing (moved without a firing: 0). Each family's first moved scene parts in the tick of its first `A43Z` (`gap` 175 t138, `corridor` 5 t270, `enemy-press` 1 t331, `deep-queue` 1 t17) | **S-H89** (first clause) |
+| Z′4 (owner's rules) | `hold_moved_clean_ticks` 0 = 0 (matrix C1 432 = 432); `attack_left_band_ticks` 0 = 0 (harness and matrix); matrix `shove_e_pair` 0 = 0. **Harness `shove_e` (enemy push) changes in `enemy-press`: 200.866 → 198.296** (`mirror` 1.9206 and `surround-moving` 234.442 equal). Census: 6,274 `A43Z` steps recomputed, 0 failing rule step 5's segment test or the crossing | **miss: S-H130** (a changed enemy push) |
+| Z′5: `Horizon` matrix | 1,464 runs; one moved battle, `41_void_ray_above_a_cliff_vs_hydras` (7 seeds; first seed 3 parts in tick 82, first `A43Z` tick 82: `D-H20`'s). The six stall verdict lines that differ are this battle's seeds, each still decisive, blue 6 red 0. Misses 2 → 2; clock ends 187 → 187, none new; stall flags 0 / 0, clash flags 0 / 0, no new flagged run | pass (moved, attributed) |
+| Z′5: clashes, H-3 | `pulse_bot`, `razor_mantis` byte-identical under all three pipelines; `--permute 7` 0 of 14,000 | pass |
+| Z′5: `Solver`, `Legacy` | Every CSV byte-identical | pass |
+| Z′5: showcase | **Differs** from tick 339 (may move, §47.9). The first differing rows are units 24 and 25 of side 1. At tick 339 unit 25's side preference becomes exactly +512 (`HORIZON_SIDE_MAX / 2`) on HBZ′, where HB carries it on from −1005 to −1014: that is the value a `D-H20` firing sets. No print arm of the showcase was built, so no `A43Z` line is read; the move is attributed by this signature | moved, attributed |
+| Z′5: guards | `horizon_guard_tests` passes on HBZ′; battle 26 engaged 0.33446, strikes 28.3964, as HB | pass |
+| Z′6 (information) | Firings: `enemy-press` 3,435 in 107 scenes, `deep-queue` 2,415 / 246, `corridor` 393 / 79, `gap` 22 / 15, others 0; matrix 9 in one battle. Stuck with room HBd → HBZ′d: `corridor` 11,109 → 9,623, `deep-queue` 425,777 → 276,054; companion counts equal (`arc` 8, `stutter` 65). `corridor` 314: 28 → 0, done 4 = 4; 96: 0 = 0. `deep-queue` 601 and 368: done 4 → 5. Test 8: red on HB, green on HBZ′ | reported |
+
+**Trial Z′ stops.** S-H128 fires on Z′2 (4 new windows of 100 ticks or more), S-H130 on Z′4 (a changed enemy push in
+`enemy-press`), and S-H89 on `enemy-press`, a family predicted byte-identical that moved (every one of its moved scenes
+has a firing). The rule does what it was written for. Every test it targets turns green. `corridor` 788, 673 and 839
+no longer stand with room. `corridor` and `deep-queue` gain answers. Every `A43Z` step passes its segment test and
+its crossing test. But `D-H20` is not built and `WP95` does not run. B-359 is **deferred** (§47.14 decision 4).
+
+### 48.2 What the traces show (§10.61)
+
+- **All three failures come from one source: the map's corners.** All 3,435 `enemy-press` firings take Q_s inside a
+  half-cell square at a corner of the 48 × 48 scene. The most frequent are (47.5, 48) (804), (48, 47.5) (596),
+  (48, 0.5) (391) and (47.5, 0) (352). Others lie on the diagonals x + y = 95.5, e.g. (47.798, 47.702), and
+  x − y = 47.5, e.g. (47.760, 0.260) and (47.633, 0.133). So the navigation mesh's boundary at each corner includes
+  a blocking segment that runs diagonally from one side of the map rectangle to the next, e.g. (47.5, 48)–(48, 47.5).
+  §47.5 leaves out a segment only when both its ends lie on the **same** side. These corner segments have their ends
+  on two different sides, so they stay passage terrain. §47.2 and §47.9 predicted `enemy-press` byte-identical
+  because "the only terrain is the map's outer edge". The corner segments are part of that edge but escape the
+  exclusion. No firing of `gap`, `corridor` or `deep-queue` has such a Q_s (0 of 2,830): there the rule acts on
+  interior terrain, as planned.
+- **The long windows are walkers held at a corner.** The four walkers fire against a corner contact throughout their
+  windows:
+  - 23 #1: 101 firings in t456–659, B = #6, Q_s (47.633, 0.133);
+  - 120 #6: 126 firings in t569–873 against both north-east corner contacts;
+  - 132 #6: 21 firings in t577–597;
+  - 242 #3: 101 firings in t572–802, Q_s about (47.75, 0.25).
+
+  Each window walks 1.1–2.2 world units for a net of 0.0–0.04. HB has no overlapping window for any of them.
+- The changed enemy push (`shove_e` 200.866 → 198.296) is a by-product of the same `enemy-press` divergence. Z′4 bars
+  any change, so S-H130 fires regardless of direction.
+
+**Two builder's readings to state** (recorded before any run, not changed here):
+
+1. **Test 9's added clause (PREREG §1b).** §47.8 says test 9's step "turns the walker's bearing from
+   (51.520, 8.797) toward 90°". HB's back edge also turns that bearing, from 172° to 170°, while it walks away from
+   the waist. So the literal clause would be green on HB, against §47.8's "red on HB". The builder therefore added a
+   second condition: the step's end lies strictly nearer B's waist (from B to (51.520, 10)) than the walker does.
+   This is compared exactly on coordinates rounded down to 2⁻¹⁶, and no constant is added. HB fails the added
+   condition and HBZ′ passes the test. The verdict does not depend on this reading: test 9 is part of Z′1, which
+   passes, and the trial stops on Z′2, Z′4 and S-H89, which do not involve it.
+2. **No rebuild after `main`'s client-only move (PREREG §7).** After the arms were built, `origin/main` moved from
+   `52ed5f2a` to `59ea3ebf` (B-357/B-358, and the merge of `hz-plan43`). Its code change is in `crates/client` only.
+   `sim_types`, `sim_map`, `sim_core`, `sim_fixtures`, `assets/`, `Cargo.toml` and `Cargo.lock` are byte-identical
+   between the two. The arms are `sim_core` examples and the tests are `sim_core` tests, so HB stayed `main`'s
+   simulation at `WP94`'s start (S-H127), and the arms were not rebuilt.
+   - Since the run, `origin/main` has moved again, to `afe089df`, and this move **does** change the simulation
+     crates. `b7597a96` (bunker-build, B-334–B-337) touches 66 files under `sim_*`, `assets/` and `Cargo.*`.
+   - This verdict is about `main` `52ed5f2a` ≡ `59ea3ebf` only, and nothing was re-measured on `afe089df`.
+   - A successor to B-359 re-measures HB on the `main` of its own time (as S-H127, S-H129 require).
+
+### 48.3 What follows
+
+- **Records.** `DESIGN.md` B-359: deferred (S-H128), citing this amendment and §10.61. B-318 and B-310 stay deferred
+  behind it (§47.12).
+- **Red tests.** `hz-wp94`'s commit `9cc40333` (§47.8 tests 1–7, re-applied, and tests 9–12) tests `D-H20`'s target.
+  It was to merge only with `WP95` (§47.13 file ownership). With `WP95` not running, the tests leave `hz-wp94`'s tip,
+  as §46.3 did. Outside `docs/` and `DESIGN.md`, the tip's tree equals `main` `59ea3ebf`.
+  - The tests stay in the branch history.
+  - They are also kept in `~/scratch/hz-wp94/tests/` (`narrow-passage-tests.9cc40333.patch`,
+    `horizon_narrow_passage_tests.rs`), for any successor to B-359.
+  - On HB, tests 1, 5, 9 and 11 are red and the rest green; on HBZ′ all are green.
+- **Owner question (§47.14 decision 4).** Two traced rules (`D-H19`, `D-H20`) have missed. A third would risk fitting
+  the development scenes, so any further attempt needs the owner's go-ahead. The question is proposed in the
+  hand-back report, with the default "B-359 stays deferred". This amendment does not file it: §47.14 says it is "not
+  filed now" and leaves the filing to the orchestrator.
+  - If the owner allows a successor, this trace gives one fact for it: a map-edge exclusion must also leave out the
+    mesh's corner segments, whose ends lie on two adjacent sides.
+  - This is recorded only. It is not a rule, and no arm with it was run.
+- **No other work starts from this trial.** Nothing is re-run with a change (S-H128).
+
+The next `Horizon` amendment is **Amendment 45** (§49), stop rules from **S-H132**, work packages from **`WP96`**,
+rule name **`D-H21`**, evidence **§10.62**. New bugs take numbers from **B-361**.

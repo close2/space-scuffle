@@ -338,7 +338,8 @@ pub fn setup_smog_volume_system(
             &render_instance,
             showcase_style(i),
             crate::bubble_shader::still_frame_lanes(meta, render_instance.anim_state),
-        );
+        )
+        .with_media_alpha(meta);
         let bubble_mat = bubble_materials.add(BubbleDomeMaterial::new(bubble_uniform, texture));
 
         commands.spawn((

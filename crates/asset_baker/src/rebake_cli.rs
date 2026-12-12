@@ -18,7 +18,7 @@
 
 use asset_baker::prompts::MediaStyle;
 use asset_baker::provenance::MediaProvenance;
-use asset_baker::rebake::{rebake_from_provenance, rebake_reasons, seams_for};
+use asset_baker::rebake::{rebake_from_provenance, rebake_reasons, seams_for, RebakeAlpha};
 use asset_baker::veo_plan::state_slug;
 use clap::Args;
 use std::collections::BTreeSet;
@@ -51,6 +51,11 @@ pub struct RebakeArgs {
     /// treatment), the frame budget or a seam repair.
     #[arg(long)]
     pub changed_only: bool,
+
+    /// The content-addressed store of alpha plate sets, `<store>/<clip stem>/<plate-set id>/`
+    /// (plan `2026-12-09-grey-backdrop-ml-matting.md`, O-4); needed to re-bake a plated state.
+    #[arg(long)]
+    pub plates_store: Option<PathBuf>,
 }
 
 /// The provenance records in `dir`, sorted by path.
@@ -92,8 +97,13 @@ pub(crate) fn run(assets: Option<&Path>, args: &RebakeArgs) -> RunResult {
         }
         seen.insert(prior.name.clone());
         let seams = seams_for(&style, &prior);
+        let alpha = RebakeAlpha {
+            matte: &style.matte,
+            plates: &style.plates,
+            plates_store: args.plates_store.as_deref(),
+        };
         if args.changed_only {
-            let reasons = rebake_reasons(&prior, &videos_dir, &seams, &style.matte)?;
+            let reasons = rebake_reasons(&prior, &videos_dir, &seams, alpha)?;
             if reasons.is_empty() {
                 println!("==> '{}' is unchanged; not re-baked.", prior.name);
                 unchanged += 1;
@@ -104,8 +114,7 @@ pub(crate) fn run(assets: Option<&Path>, args: &RebakeArgs) -> RunResult {
             }
         }
         println!("==> Re-baking '{}' ({})...", prior.name, prior.bake.framing);
-        let record =
-            rebake_from_provenance(&prior, &videos_dir, &output_dir, &seams, &style.matte)?;
+        let record = rebake_from_provenance(&prior, &videos_dir, &output_dir, &seams, alpha)?;
         for (state, entry) in &record.states {
             crate::print_matte(state_slug(*state), entry.matte.as_ref());
         }

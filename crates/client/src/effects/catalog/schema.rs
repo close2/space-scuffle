@@ -651,8 +651,9 @@ pub enum BlockDef {
         /// sunk dome read as a whole ball).
         #[serde(default)]
         matte: f32,
-        /// Share of the unit's shadow taken away, in [0, 1]: the shadow caster shrinks into
-        /// the body as this rises, so the shadow fades with the look instead of popping.
+        /// Share of the unit's shadow taken away, in [0, 1]: the bubble's glass shadow
+        /// (`crate::glass_shadow`) shrinks into the body and weakens as this rises, so the
+        /// shadow fades with the look instead of popping.
         #[serde(default)]
         shadow: f32,
         /// A slow beat of the look's tint and rim (a stimmed body's racing pulse, plan §5.5

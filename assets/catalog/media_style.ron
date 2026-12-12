@@ -809,6 +809,122 @@
         },
     ),
 
+    // Pre-matted alpha plates (docs/plans/2026-12-09-grey-backdrop-ml-matting.md, D-4 to D-6).
+    // A matting tool outside the Rust build writes each clip's final 8-bit alpha; the baker
+    // fits the backdrop on the border band (quadratic per linear channel, robust inliers,
+    // temporal median), unmixes F = (C - (1 - a)B) / a in linear light, clamps the edge ring's
+    // hue on a chromatic backdrop only, and refuses a plate set that fails P-1 to P-7. Pixel
+    // sizes are pixels of the clip's own frame; distances are OKLab Euclidean distances. The
+    // limits come from the measurements of the plan's WP0 and WP-Q (evidence
+    // docs/evidence/2026-12-09-grey-pilot-matting.md) and change only by an amendment that cites
+    // measurements (stop rule S-P4).
+    plates: (
+        border_px: 40,              // border band of the backdrop fit (the pilot's strip)
+        band_stride: 3,             // every third pixel of the band along each axis
+        fit_rounds: 3,              // inlier selection and refit rounds
+        inlier_k: 5.0,              // inliers within median + 5 sigma(MAD) of the surface
+        inlier_floor: 0.004,        // the inlier limit is at least this
+        backdrop_median_frames: 9,  // temporal median window of the fit
+        opaque_alpha: 254,          // alpha from which a pixel keeps its decoded colour
+        ring_px: 3,                 // edge ring of the hue clamp
+        ring_chroma_limit: 0.01,    // the clamp's allowance beyond the core's chroma
+        ring_min_backdrop_chroma: 0.02, // the clamp runs only on a chromatic backdrop
+        pad_px: 4,                  // edge-colour padding into alpha 0 (landing plan D-7)
+        noise_k: 5.0,               // noise floor: median + 5 sigma(MAD) of the band distances
+        silhouette_alpha: 128,      // the silhouette of P-5 and P-6
+        haze_reach_px: 40,          // the diagnostic kept_backdrop_ppm counts beyond this reach
+        backdrop_agreement: 6,      // P-3, sRGB steps
+        k_far: 3.0,                 // P-5: far means farther than 3 noise floors
+        far_min: 0.05,              // P-5: and farther than this (codec ringing lies within)
+        // P-5 (cut subject) and P-6 (stray veil), as re-specified by the plan's Amendment 3
+        // §A3.6 (WP-Q), measured on the 24 pilot plate sets and the synthetic cases of
+        // plates/checks.rs (evidence docs/evidence/2026-12-09-grey-pilot-matting.md §7):
+        // - P-5, worst frame, ppm of the subject's neighbourhood: the 12 MatAnyone 2 sets 2 to
+        //   133, the 12 BiRefNet sets 2 to 262, the synthetic smoke, projectile, fire and
+        //   dropped sparks 0; a 30x30 hole cut in the subject 5936. 1000 leaves 7.5 times the
+        //   worst accepted set and refuses the hole by 5.9 times.
+        // - P-6, heaviest stray component, ppm of the frame: the 12 MatAnyone 2 sets and the
+        //   synthetic positives 0, BiRefNet's other 10 sets at most 17; BiRefNet's gargoyle
+        //   veils 246 (walk, frame 86) and 747 (attack, frame 49), a 120x80 block at alpha 0.1
+        //   1062, a vignette ring 8496. 100 leaves 5.9 times the worst non-veil set and refuses
+        //   the lighter gargoyle veil by 2.5 times.
+        cut_reach_px: 6,            // P-5: the subject's neighbourhood, from the silhouette
+        max_cut_subject_ppm: 1000,  // P-5
+        evidence_reach_px: 12,      // P-6: the excuse zone, from the silhouette and evidence
+        max_stray_veil_ppm: 100,    // P-6
+        coverage_min_permille: 5,   // P-7, as matte v2's R-5
+        coverage_max_permille: 800, // P-7, as matte v2's R-5
+        // P-9 (persistent core hole), added by the plan's Amendment 5 (the owner's S-P3 remedy)
+        // and changed by its Amendment 6: a core pixel whose decoded colour lies within far_bin
+        // of the backdrop and farther than far_bin from its frame-0 colour is revealed backdrop
+        // (a moving part uncovered it) and is no hole pixel. Measured with the release baker on
+        // the 12 MatAnyone 2 pilot sets, the g3 smoke set, the six g3 production sets accepted
+        // so far, the two g3 sets Amendment 5 refused wrongly, the canonical-input
+        // siege_workshop_idle set and the synthetic cases of plates/checks/core_hole.rs
+        // (evidence docs/evidence/2026-12-09-grey-pilot-matting.md §11 and §12). Longest chain
+        // of enclosed core holes of at least 200 px: the accepted sets at most 7 frames (the
+        // automaton's walk; was 16, the gargoyle's attack, now 4); abomination_behemoth_idle and
+        // amber_ferry_cocoon_idle none (were 33 and 29, their revealed gaps); the S-P3 siege
+        // hole 47 frames (49 to 95) at 572 to 631 px; the synthetic 30x30 hole every frame, a
+        // one-frame flicker 1, a thin gap, a limb that moves away and a revealed gap none.
+        // 24 frames refuses the siege hole by 1.96 times and leaves 3.4 times the longest
+        // accepted chain; 200 px lies 2.86 times below the siege hole's smallest frame.
+        // P-9 reads far_bin, so a change of noise_k, k_far or far_min moves P-9 too: whoever
+        // changes them re-runs P-9's evidence sets (evidence §12).
+        core_erode_px: 8,           // P-9: the core is frame 0's silhouette eroded by this
+        min_core_hole_px: 200,      // P-9: an enclosed core hole counts from this size
+        min_core_hole_frames: 24,   // P-9: refused when one persists this many frames
+        // P-8: tools whose plate sets the strict audit accepts; a non-strict bake records an
+        // unlisted tool. The repository's tool (tools/matting/, plan WP-T2) at the tree it was
+        // committed with (`tools/matting/run hashes`), with `matanyone2_haze`, the source of
+        // WP-H's `current` route: seeded by a keyframe's alpha (MatAnyone 2 alone), or by
+        // BiRefNet's frame 0 when the hand-in has no keyframe alpha. A change to the tool's tree
+        // makes a new entry, by review (D-6). The tree is the one whose models read the spline
+        // model-input decode (Amendment 5); it replaces tree 937b6e06…3130, whose models read
+        // the canonical decode and opened the S-P3 hole, so no plate set of that tree is accepted.
+        accepted_tools: [
+            (
+                tool_id: "space-scuffle-matting",
+                version: "1.0.0",
+                tree_sha256: "66e0bbaae8cd8e361ef0b1d9c7eab55e194585b96bd3ac667633ffa87ac89e5a",
+                alpha_sources: [
+                    (
+                        id: "matanyone2_haze",
+                        models: [
+                            (
+                                id: "pq-yang/MatAnyone2",
+                                revision: "0079197acd6d16a741f71558809c06c586c579e0",
+                                weights_sha256: "5e9821e4087231427376b437c85bb6e072b41e582314f06fd524f75bc4af5914",
+                            ),
+                        ],
+                    ),
+                    (
+                        id: "matanyone2_haze",
+                        models: [
+                            (
+                                id: "pq-yang/MatAnyone2",
+                                revision: "0079197acd6d16a741f71558809c06c586c579e0",
+                                weights_sha256: "5e9821e4087231427376b437c85bb6e072b41e582314f06fd524f75bc4af5914",
+                            ),
+                            (
+                                id: "ZhengPeng7/BiRefNet-matting",
+                                revision: "eccde0a8cbdce7ac5fecfeb06340fe7b949e85d9",
+                                weights_sha256: "a9875de5b1e6c8eb5fdaa8c727a82927ce442cdc87ba3abee6a77e6fa46c25bb",
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+        ],
+    ),
+
+    // The alpha route of each style generation (D-6): g1's slate clips are opaque, g2's
+    // magenta clips are keyed by matte v4. The grey generation (Plates) is registered by WP-H.
+    routes: {
+        "g1": Opaque,
+        "g2": Keyed,
+    },
+
     // Media of units' catalog modes (docs/plans/2026-11-09-effect-visualization.md WP13,
     // Amendment 10; owner answer Q0075). Exact catalog slug, then the catalog `mode_name`, then:
     // - look: the unit's look for these prompts, replacing its Idle `veo_prompts` entry (optional);

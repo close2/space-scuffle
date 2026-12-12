@@ -3888,3 +3888,176 @@ adds no constant.
   without the gate lock at `nice -j 2`, after a first locked attempt waited 80 minutes behind a package gate, a merge
   gate and `nydusfinish`'s `RUN.sh`. No valgrind step was running, and the slice's `anon` was 11.6 GiB.
 - **`WP94`'s probe block** will be §10.61.
+
+### 10.61 Amendment 44 (`WP94`, trial Z′: the probe's per-arm rows, verdict and traces; plan §47.8–§47.11, §48)
+
+Phase 1: building agents, 2026-12-11 to 2026-12-12, branch `hz-wp94` (`hz-plan43` `ced27df5` + `origin/main`
+`52ed5f2a`, the red tests `9cc40333`, then `origin/main` `59ea3ebf` merged as `5c504422`). The orchestrator ran
+`BUILD.sh` and the smoke (PREREG §7). Phase 2: the orchestrator's session ran `RUN.sh` (gate lock held), 2026-12-12
+01:12:07 to 03:05:27 UTC, `RUN.done` = `done`.
+
+Phase 3: a fresh agent applied `PREREG.md` unchanged:
+
+- `PREREG.md` sha256 `d1fee26579fa6326cb930e863c083ce61b4a2a40689e799e815d482edeb8368b`; the first hash,
+  `70b1e6e458344d9e…`, is from before the records-only addendum §7;
+- `scripts/mkruleZp.py` `603e52d05d76252e…`, `scripts/mkdbg94.py` `44b237a54caa652d…`, `HBZp.diff`
+  `09f02071a3645738…`, `RUN.sh` `873d48616fa0434a…`, `rock2.py` `0cdb22a5…`;
+- `sha256sum -c PREREG.sha256` OK, binaries included.
+
+Development seeds 1–1,000 and the tree's matrix fixture only. **No held-out set was played, traced, replayed or read**
+(HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016), and XD was not played. Nothing was tuned, and nothing was
+re-run.
+
+- **Scratch** `~/scratch/hz-wp94/` (never committed):
+  - `PREREG.md`, `PREREG.sha256`, `PREREG.sha256.first`, `HBZp.diff`; `scripts/` (`mkruleZp.py`, `mkdbg94.py`,
+    `rock2.py`, `measure.sh`, `tests.sh`, `traces.sh`, `post.sh`, `build.sh`, `buildall.sh`); `RUN.sh`; `BUILD.sh`;
+    `py/`; `bin/` (HB, HBZp and the print arms HBd, HBZpd);
+  - `o/<arm>/` (harness 1–1,000 with the mirror, `hmatrix`, `smatrix`, `lmatrix`, `stall.txt`, `cstall.txt`,
+    `probe.txt`; `o/HBZp/permute/`, `o/HBZpd/census/`, `o/HBd/census/`);
+  - `o/bars.txt`, `o/rows.md`, `o/y2.txt`, `o/z4.txt`, `o/census.txt`, `o/census.list`, `o/moved.txt`,
+    `o/matcmp.txt`, `o/attr-harness.txt`, `o/attr-matrix.txt`; `tr/rock/`, `tr/scene/`, `tr/battle/`;
+  - `logs/RUN.log`, `logs/tests-<arm>-{int,unit}.log`, `logs/red-HB-{int,unit}.log`, `logs/instr-trace.txt`;
+  - `tests/` (the red tests removed from the branch tip, §48.3).
+
+**Instruments.** Traced single-scene rows differing from the batch rows: 0. The census rows (harness and `Horizon`
+matrix) equal HBZp's and HB's rows.
+
+**`RUN.log`'s last check.** `RUN.log` line 138 is `grep: …/logs/RUN.log: input file is also the output`.
+
+- **Source.** It comes from `RUN.sh`'s final step `grep -h '^FAIL' $W/logs/RUN.log && echo "some parts FAILED"`. That
+  step runs while the script's own output is appended to `RUN.log`, so GNU grep refuses to search the file and
+  exits 2. The step only reports. It produces no bar input, and every bar was written by `post.sh` before it.
+- **Check by hand.** `grep -c '^FAIL' logs/RUN.log` = 0, and no `^FAIL` line is in `o/*.txt` or `logs/*.log`. Both
+  `probe.err` files hold only `TICK` lines.
+- **No damage.** No bar input is missing or truncated. The same line, from the same step, ends `WP92`'s `RUN.log`.
+
+**Per-arm rows.**
+
+| measure | HB | HBZp | bar |
+|---|---:|---:|---|
+| `corridor` 788 done / give-ups / stuck with room | 3 / 0 / 513 | 4 / 0 / **0** (6 firings) | Z′1: pass |
+| `corridor` 673 | 3 / 0 / 497 | 4 / 0 / **0** (6) | Z′1: pass |
+| `corridor` 839 | 3 / 0 / 448 | 4 / 0 / **0** (4) | Z′1: pass |
+| tests 1, 5, 9, 11 (release) | red (5: 6 of 6 cases) | green (5: 6 of 6) | Z′1: pass |
+| tests 2, 3, 4, 6, 7, 10, 12 | green | green | Z′1: pass |
+| `corridor` done / stuck with room / `answer`s | 1,555 / 11,109 / 726 | 1,552 / 9,623 / 735 | inside; answers pass |
+| `deep-queue` done / stuck with room / `answer`s | 3,531 / 425,777 / 640 | 3,619 / 276,054 / 710 | inside or better |
+| `enemy-press` give-ups / deadlocked | 3,233 / 33,417 | 3,274 / 33,509 | inside |
+| `enemy-press` `shove_e` | 200.866 | **198.296** | Z′4 equal: **miss (S-H130)** |
+| `surround-moving` / `mirror` `shove_e` | 234.442 / 1.9206 | 234.442 / 1.9206 | pass |
+| `hold_moved_clean_ticks` (harness / matrix C1) | 0 / 432 | 0 / 432 | pass |
+| `attack_left_band_ticks` (harness / matrix C1) | 0 / 0 | 0 / 0 | pass |
+| matrix C1 `shove_e_pair` | 0 | 0 | pass |
+| Z′4 census (segment test and crossing) | — | 6,274 steps, 0 failing | pass |
+| Z′2 new windows ≥ 100 ticks | — | **4** (all `enemy-press`) | **miss** |
+| predicted byte-identical families moved | — | **`enemy-press` (106)** | S-H89 |
+| moved scenes (`gap` / `corridor` / `deep-queue` / `enemy-press`) | — | 14 / 73 / 246 / 106, all with firings | — |
+| `Horizon` matrix moved battles / misses / clock ends | — / 2 / 187 | 1 / 2 / 187 | attributed |
+| stall and clash flags | 0 / 0 | 0 / 0 | pass |
+| `Solver`, `Legacy`, clashes | — | byte-identical | pass |
+| H-3 `--permute 7` | — | 0 of 14,000 | pass |
+| battle 26 engaged / strikes | 0.33446 / 28.3964 | 0.33446 / 28.3964 | floor holds |
+| showcase `probe.txt` | — | differs from tick 339 | attributed (side preference +512 at t339) |
+| Z′6 `corridor` 314 / 96 stuck with room | 28 / 0 | 0 / 0 | information |
+| Z′6 `deep-queue` 601 / 368 done | 4 / 4 | 5 / 5 | information |
+| Z′6 test 8 (`WP88`'s B-318 test 5) | red | green | information |
+
+**Census (`A43Z`, HBZpd).** Each family lists scenes, firings and walkers:
+
+| family | scenes | firings | walkers |
+|---|---:|---:|---:|
+| `enemy-press` | 107 | 3,435 | 190 |
+| `deep-queue` | 246 | 2,415 | 770 |
+| `corridor` | 79 | 393 | 162 |
+| `gap` | 15 | 22 | 17 |
+| every other family | 0 | 0 | 0 |
+
+- **`Horizon` matrix:** 9 firings, all in `41_void_ray_above_a_cliff_vs_hydras` (seeds 3, 4, 5, 12, 13, 16, 20, 22).
+  HBd has 0 firings.
+- **Companion** (`A43C`, reachable stuck-with-room ticks): `arc` 8 and `stutter` 65 on both arms, every other family 0.
+
+**Where `enemy-press` fires (Q_s, from the raw `w` fields of every `A43Z` line).**
+
+- All 3,435 firings have Q_s within half a cell of a corner of the 48 × 48 scene, i.e. both coordinates ≤ 0.5 or
+  ≥ 47.5. By count:
+
+  | Q_s | firings |
+  |---|---:|
+  | (47.5, 48) | 804 |
+  | (48, 47.5) | 596 |
+  | (48, 0.5) | 391 |
+  | (47.5, 0) | 352 |
+  | (47.798, 47.702), on x + y = 95.5 | 225 |
+  | (47.760, 0.260), on x − y = 47.5 | 96 |
+  | (47.633, 0.133) | 86 |
+  | (0, 47.5) | 86 |
+  | other corner points | the rest |
+
+- These are contacts on mesh boundary segments that cut each corner diagonally between two adjacent sides of the map
+  rectangle. PREREG §1a leaves out only a segment whose two ends share one side, so these segments stay passage
+  terrain.
+- No Q_s of `gap`, `corridor` or `deep-queue` lies at a corner (0 of 2,830).
+
+**Z′2 (`rock2.py`, W = 30).** 447 firing scenes, 0 missing traces.
+
+- **The four new windows of 100 ticks or more** (`o/y2.txt`). HB has no overlapping window for the same walker in
+  any of them.
+
+  | scene | walker | window (ticks) | walked, net | firings | B | Q_s |
+  |---|---|---|---|---|---|---|
+  | `enemy-press` 23 | #1 | t471–665 (194) | 1.78, 0.0 | 101 in t456–659 | #6 | (47.633, 0.133), walker from (42.68, 2.46) to (43.72, 1.11) |
+  | `enemy-press` 120 | #6 | t626–897 (271) | 2.2, 0.0 | 126 in t569–873 | #13, then #18 | (48, 47.5), then (47.5, 48) |
+  | `enemy-press` 132 | #6 | t699–815 (116) | 1.09, 0.0 | 21 in t577–597 | #37 | (47.65, 0.15) |
+  | `enemy-press` 242 | #3 | t582–802 (220) | 1.45, 0.04 | 101 in t572–802 | #29 | (47.75, 0.25) |
+
+- **Shorter new windows:** 294 (`enemy-press` 255, `deep-queue` 32, `gap` 7), 30–92 ticks. The ten of 60 ticks or more
+  are all in `enemy-press`: 61 #7, 159 #1, 242 #2, 279 #3, 612 #4, 723 #1 (two), 815 #7 (two) and 957 #7, 61–92
+  ticks. Rock files are in `tr/rock/`.
+
+**Attribution (S-H89).**
+
+- **First moved scenes**, each `D-H20`'s, with the parting tick equal to the first `A43Z` tick:
+
+  | family | scene | parted in tick | first `A43Z` tick |
+  |---|---|---:|---:|
+  | `gap` | 175 | 138 | 138 |
+  | `corridor` | 5 | 270 | 270 |
+  | `enemy-press` | 1 | 331 | 331 |
+  | `deep-queue` | 1 | 17 | 17 |
+
+  Moved without a firing: 0 in every family.
+- **Matrix.** `41_void_ray_above_a_cliff_vs_hydras` seed 3 parts in t82, and its first `A43Z` is at t82. The six stall
+  verdict lines that differ are this battle's seeds 3, 4, 5, 12, 16 and 20. Each stays decisive with blue 6 red 0:
+
+  | seed | end tick (HB → HBZp) |
+  |---:|---|
+  | 3 | 103 = 103 |
+  | 4 | 113 = 113 |
+  | 5 | 104 → 103 |
+  | 12 | 102 = 102 |
+  | 16 | 112 → 111 |
+  | 20 | 113 → 107 |
+
+- **Showcase.** The first differing rows are at tick 339 (units 24 and 25 of side 1; tick 338 is identical).
+  - Unit 25's side preference is −1005 at t338 on both arms. At t339 it is −1014 on HB and **+512** on HBZp, then
+    768, 896, … on HBZp.
+  - +512 = `HORIZON_SIDE_MAX / 2` is the committed midpoint that a `D-H20` firing sets (PREREG §1a).
+  - No showcase print arm was built in `WP94`, so the attribution rests on this signature, not on an `A43Z` line.
+
+**Builder's readings (stated, unchanged):**
+
+- **PREREG §1b, test 9's added clause:** "the step's end lies strictly nearer B's waist than the walker does". It was
+  added because HB's back edge turns the bearing 172° → 170°.
+- **PREREG §7: no rebuild** after `origin/main` `52ed5f2a` → `59ea3ebf`. That move was client-only: `sim_*`,
+  `sim_fixtures`, `assets/` and `Cargo.*` are byte-identical.
+- **Since then,** `origin/main` `afe089df` (bunker-build `b7597a96`) changes the simulation crates. Nothing here was
+  measured on it.
+
+**Verdict.** Trial Z′ stops:
+
+- S-H128 on Z′2: 4 new windows of 100 ticks or more, all `enemy-press`, at the map's corners;
+- S-H130 on Z′4: `enemy-press` `shove_e` 200.866 → 198.296;
+- S-H89 on `enemy-press`: predicted byte-identical, it moved; every moved scene has a firing, each with a corner Q_s.
+
+Z′1, Z′3's rows and answers, Z′4's census, and Z′5 pass. `D-H20` is not built, `WP95` does not run, and B-359 is
+deferred (plan §48).
