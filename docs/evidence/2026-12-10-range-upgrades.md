@@ -110,7 +110,42 @@ Branch `range-build`: WP1 `ad258b42`, WP2 `ec57b04d`, WP3 `81fdc548`, WP4 the bo
 - **Before arm (§5).** WP3's code is inert without its data, so the head binary on WP2's catalog is the before world;
   battle 21 and `showcase_effects` are identical in both arms.
 - **No schema number**; goldens and pinned checksums unchanged after every WP (S-R1, S-R6 not fired).
-- **Pending:** `cargo gate quick` (`~/scratch/range-build/RUN-gate.sh`, log `gate-quick.log`); the S-R5 throughput
-  bench, base `516c40b0` against head `81fdc548`, three runs each, queued as unit `ss-range-bench`, results in
-  `~/scratch/range-build/bench/` (`bench.log`, marker `DONE`), read on the `sky_bastion` and `64x64, 400` rows
-  (medians, bar 2 %); the verifier's `cargo gate package`. The figures are added here when they land.
+- **S-R5, first measurement (wall clock unreadable).** Unit `ss-range-bench`, `cargo bench -p sim_core --bench
+  throughput`, base `516c40b0` against head `81fdc548`, three runs each at loads 50–185 on 16 cores (ms per run,
+  runs 1..3): `64x64, 400` base 66/61/52 (median 61), head 59/63/57 (median 59, −3.3 %); the `sky_bastion` row
+  (`64x64, 160 squad units | 80`: Salvo squads, 40 `sky_bastion` in fighter mode, 40 `flying_saucer`, 20
+  `spore_matriarch` against 60 `vector_interceptor`, 250 warm ticks) base 226/237/231 (median 231), head
+  203/232/233 (median 232, +0.4 %). The run-to-run spread (12–21 %) is far above the 2 % bar, so the method
+  changed to callgrind instruction counts, following Q0213's precedent (cliff plan Amendment 2 follow-up).
+- **S-R5, callgrind (fired).** Driver `~/scratch/range-build/cgdriver/make.sh`: each tree's own throughput bench,
+  one row (`CG_ROW` = `400` or `squad`), its warm ticks, then 0 or 300 ticks; per-tick Ir = (Ir at 300 − Ir at
+  0) / 300, one run per arm. Bar fixed before the run: head ≤ base × 1.02 per row. Checksums equal in both arms
+  at both tick counts. Result (`~/scratch/range-build/cg.log`):
+
+  | Row | Base Ir/tick | Head Ir/tick | Change | Bar |
+  |---|---:|---:|---:|---|
+  | `64x64, 400` | 84,119,589 | 86,534,136 | +2.87 % | FAIL |
+  | `sky_bastion` (squad) | 22,319,794 | 22,954,828 | +2.85 % | FAIL |
+
+  The profiles' per-function difference puts the cost in `WeaponResearch::weapon_deltas` (+1.31 M Ir per tick on
+  the 400 row, +0.39 M on the squad row) and `range_and_scan` (+0.52 M, +0.10 M): the upgrade catalog's index is
+  keyed by archetype slug (`BTreeMap<String, _>`), and every range read probed it and filtered by completed
+  slugs.
+- **S-R5's remedy: D-3's derived cache** (`61b067de`). `ResearchedRangeCache`
+  (`crates/sim_core/src/world/range_research/cache.rs`) holds, per player, a table indexed by `UnitTypeId` of every
+  weapon key a completed `ModifyWeapon` names, with its checked sums; it is rebuilt in `with_catalogs` (load) and
+  `research_upgrade` (completion), is not hashed, and carries a `// PERFORMANCE RATIONALE:` block. A player with
+  no research reads nothing; a cache built from a different completed-slug count than its player now has is not
+  read (the reader sums uncached), and debug builds check every read against the uncached sum. Unit tests: the
+  cache equals the uncached sum for every player, archetype and weapon key over the shipped catalog after each
+  research, and through a mid-battle research; the guard. Goldens and pinned checksums unchanged.
+- **S-R5, re-measurement (passes).** The same driver, rows and bar, base `516c40b0` against head `61b067de`
+  (`~/scratch/range-build/RUN-cg2.sh`, log `cg2.log`); the base arm reproduced the first run's per-tick counts
+  exactly, and checksums are equal in both arms at both tick counts:
+
+  | Row | Base Ir/tick | Head Ir/tick | Change | Bar |
+  |---|---:|---:|---:|---|
+  | `64x64, 400` | 84,119,589 | 84,491,365 | +0.44 % | PASS |
+  | `sky_bastion` (squad) | 22,319,794 | 22,343,913 | +0.11 % | PASS |
+- **Pending:** `cargo gate quick` (`~/scratch/range-build/RUN-gate.sh`, log `gate-quick.log`) and the verifier's
+  `cargo gate package`.
