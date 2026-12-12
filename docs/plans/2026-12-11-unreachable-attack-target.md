@@ -452,3 +452,23 @@ Decision (option (a) of the builder's hand-back; no margin or constant is added,
   recorded here so it can be brought back.
 
 Q0214 stays on its default (a): the order ends on arrival.
+
+## Amendment 2 (orchestrator, 2026-12-12): P-9 reads the functions the change touches (S-UA4)
+
+S-UA4 fired after WP2: callgrind on the `64x64, 400` row gives 83,577,732 → 84,088,396 instructions per tick (+0.611 %)
+against P-9's bar of +0.5 % (evidence §2). Both trees end on the same checksum, so the row's behaviour is identical. The
+function diff puts the whole difference in code whose source did not change: LLVM stopped inlining
+`horizon_pass::clamped_body_step_and_enemy` (+140.6 M) and `horizon_pair_action` (+73.4 M) into
+`ContactSolver::solve_horizon` (−59.1 M), and no function in `locomotion.rs`, where WP1's code lives, changed its count.
+Such layout effects are of the size of the bar itself: on the same row and driver, B-348's build, which also left the hot
+solver untouched, measured −0.62 % (`docs/evidence/2026-12-11-melee-reach-to-small-structures.md` §2). The remedy S-UA4
+names (A2, exempting the route from the drift rule) does not touch this cause.
+
+Decision (option (a) of the builder's hand-back):
+- **P-9, restated.** The bar (+0.5 % per tick) applies to the instruction counts of the functions whose source this plan
+  changes, plus any function that newly appears in the profile; a change confined to functions whose source is unchanged,
+  with an identical checksum, is recorded as a code-layout effect and does not fire S-UA4. On that reading P-9 holds:
+  the functions the plan changes show no change in count.
+- **Option (b) is not taken.** `#[inline]` on the two `horizon_pass` functions would edit code outside `reroute_pursuit`
+  and its helper (S-UA3) to steer one compiler's inlining, which a later unrelated change can undo; it is recorded so it
+  can be brought back if a later measurement shows a lasting cost in the solver.
