@@ -118,3 +118,28 @@ about 60 gave 43 and 47; the wall clock follows the load, the callgrind count ab
 ### 2.5 Gate
 
 `cargo gate quick` on the head `6993428c`: green (430 s steps, 565 s tests).
+
+### 2.6 Merge of `nydus-wp4` `59fcaa3c` and `origin/main` `afe089df`
+
+`nydus-wp4` moved to `59fcaa3c` (cloak/Thor at schema 86, `main` `f133fb64`, Nydus restated at 87). It was merged
+into the branch (`898b6d09`), then `origin/main` `afe089df` (plan-b360, `c1467d35`). Conflicts:
+
+| File | Resolution |
+|---|---|
+| `DESIGN.md` (merge 1) | Transport row: this branch's (B-348 fixed, so no longer among its gaps); Abilities row: `nydus-wp4`'s cloak/Thor text |
+| `docs/plans/README.md` (merge 2) | both 2026-12-11 rows kept (this plan's, then `2026-12-11-unreachable-attack-target`) |
+
+B-348 adds no hashed state and takes no schema number: the schema stays at 87, and the golden fixtures, pins and
+`assets/` are byte-identical to `nydus-wp4` `59fcaa3c` (`git diff` empty). Every pinned test passes unchanged on the
+merged tree (P-3; logs `~/scratch/b348-build/m87/`):
+
+| Run | Result |
+|---|---|
+| native release: `golden_replay`, `determinism_lockstep`, `horizon_pocket`, `horizon_wp21`, `horizon_wp23`, `movement_contact`, `checksum_state`, plus `melee_structure_reach`, `nydus`, `nydus_emergence`, `permanent_cloak`, `surveillance_mode`, `thor_modes` | 128 of 128 pass |
+| native release: `sim_core` lib `melee_scope`; all of `sim_fixtures` | 2 of 2; 156 of 156 |
+| native debug: `golden_replay`, `horizon_pocket`, `horizon_wp21`, `horizon_wp23`; lib `melee_scope`; `sim_fixtures` `fixture_tests` | 14 of 14; 2 of 2; 3 of 3 |
+| `wasm32-wasip1` release under `wasmtime`: `golden_replay_tests` | 5 of 5 |
+
+Also green on the merged tree: `cargo fmt --check`, workspace clippy `--all-targets -D warnings`, `workspace_checks`
+and `client_diagnostics` `showcase_storyboard_tests`. The C7 allowances are `nydus-wp4`'s (this branch adds no float
+to an allowance-listed file).
