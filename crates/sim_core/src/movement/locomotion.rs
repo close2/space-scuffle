@@ -3462,10 +3462,15 @@ impl MotionDraft<'_> {
     }
 
     /// What an explicit chase does with a route that ends at `reachable`, outside its weapon
-    /// band (plan `2026-12-11-unreachable-attack-target` D-1, D-2, B-360): walk there along
-    /// `waypoints`, as a move order to an unreachable point does (S-4), or, once arrived by the
-    /// move order's own arrival test (within one step of `reachable` and a straight probe to it
-    /// permitted), end the order with [`RouteOutcomeKind::PursuitAbandoned`].
+    /// band (plan `2026-12-11-unreachable-attack-target` D-1, D-2 as restated by Amendment 1,
+    /// B-360): walk there along `waypoints`, as a move order to an unreachable point does (S-4).
+    ///
+    /// The chase arrives when a re-route searches from inside `reachable`'s cell: the search
+    /// then answers [`RouteSearch::Blocked`] and `reroute_pursuit` ends the order with
+    /// [`RouteOutcomeKind::PursuitAbandoned`], as a move order issued in that cell ends. The
+    /// move order's own arrival test (within one step of `reachable`, a straight probe to it
+    /// permitted) is kept here as a guard for a step of half a cell or more, which can come
+    /// within one step of the point from outside its cell; it ends the order the same way.
     fn walk_to_reachable(
         &mut self,
         scene: &mut MotionScene<'_>,
@@ -5460,6 +5465,137 @@ mod tests {
         assert!(
             lifted.max >= i128::from(reach.raw()),
             "the band is the air weapon's reach plus both radii"
+        );
+        Ok(())
+    }
+
+    /// What becomes of an explicit attack, issued at `start`, by a melee ground attacker of player
+    /// 1 on a held unit of player 0 walled in by a closed ring of cliff cells (the cells
+    /// (11..=15)² but the open (12..=14)², plan `2026-12-11-unreachable-attack-target` §3.1):
+    /// the first reachable point a `Retargeted` outcome reported, whether the order ended with
+    /// `PursuitAbandoned`, and the attacker's position when it ended. The attacker is the melee
+    /// ground archetype of lowest id that may strike the walled unit, its own kind (charter
+    /// §3.3).
+    fn walled_attack_from(
+        start: SimVec2,
+    ) -> Result<(Option<SimVec2>, bool, SimVec2), Box<dyn std::error::Error>> {
+        use crate::movement::tuning::{REPATH_COOLDOWN_TICKS, STALL_ABANDON_TICKS};
+        use crate::movement::RouteOutcomeKind;
+        use sim_types::{AttackOrigin, MoverType, PlayerId, UnitOrder};
+        let mut map = sim_map::GameMap::new(
+            48,
+            48,
+            sim_map::MapCell::default_ground(sim_map::CliffLevel(1)),
+        )?;
+        for y in 11..=15 {
+            for x in 11..=15 {
+                if !((12..=14).contains(&x) && (12..=14).contains(&y)) {
+                    map.cell_mut(x, y)?.flags = sim_map::CellFlags::UNPASSABLE_CLIFF;
+                }
+            }
+        }
+        let mut world = crate::test_support::world(map, 0xB360);
+        let kind = world
+            .catalog
+            .archetypes()
+            .filter(|a| {
+                !matches!(a.shape, sim_types::ShapeKind::BuildingDome { .. })
+                    && a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
+                    && a.weapon_against(MoverType::Ground, None)
+                        .is_some_and(|w| w.melee && w.target_flags.intersects(a.attributes))
+            })
+            .map(|a| a.unit_type_id)
+            .min()
+            .ok_or("a melee ground archetype")?;
+        let walled = world.spawn_unit(kind, PlayerId(0), v(13.5, 13.5))?;
+        let attacker = world.spawn_unit(kind, PlayerId(1), start)?;
+        for unit in world.entities.values_mut() {
+            unit.hp = SimScalar::from_num(100_000);
+            unit.max_hp = unit.hp;
+        }
+        let command = |player, entity, order| sim_types::PlayerCommand {
+            player_id: player,
+            entities: vec![entity],
+            order,
+            queue: false,
+        };
+        world.step(&sim_types::TickBundle {
+            tick: sim_types::Tick(1),
+            commands: vec![command(PlayerId(0), walled, UnitOrder::HoldPosition)],
+            state_checksum: None,
+        });
+        let order = UnitOrder::AttackTarget {
+            target: walled,
+            origin: AttackOrigin::Explicit,
+        };
+        let budget = u32::from(STALL_ABANDON_TICKS + REPATH_COOLDOWN_TICKS);
+        let mut reachable = None;
+        let mut abandoned = false;
+        for tick in 2..budget {
+            let commands = if tick == 2 {
+                vec![command(PlayerId(1), attacker, order.clone())]
+            } else {
+                Vec::new()
+            };
+            world.step(&sim_types::TickBundle {
+                tick: sim_types::Tick(tick),
+                commands,
+                state_checksum: None,
+            });
+            assert!(world.diagnostics().is_empty(), "{:?}", world.diagnostics());
+            for outcome in world
+                .route_outcomes()
+                .iter()
+                .filter(|o| o.entity == attacker)
+            {
+                match outcome.kind {
+                    RouteOutcomeKind::Retargeted {
+                        reachable: point, ..
+                    } => {
+                        reachable.get_or_insert(point);
+                    }
+                    RouteOutcomeKind::PursuitAbandoned { .. } => abandoned = true,
+                    _ => {}
+                }
+            }
+            let unit = &world.entities[&attacker];
+            if !unit.order_queue.contains(&order) {
+                return Ok((reachable, abandoned, unit.position));
+            }
+        }
+        Err("the explicit attack ends within the stall budget".into())
+    }
+
+    /// The cell of `point`, in whole cells (the floor of each world coordinate).
+    fn cell_of(point: SimVec2) -> (i64, i64) {
+        let one = SimScalar::ONE.raw();
+        (point.x.raw().div_euclid(one), point.y.raw().div_euclid(one))
+    }
+
+    /// B-360, D-2 as restated by Amendment 1 (plan `2026-12-11-unreachable-attack-target`): an
+    /// explicit chase has arrived at the nearest reachable point when its route search answers
+    /// from inside that point's cell. Issued inside the cell (13, 10) south of the ring, the order
+    /// ends at once with `PursuitAbandoned`, reports no walk, and leaves the attacker in that
+    /// cell; issued one cell further south, the attacker walks (`Retargeted` to the cell's
+    /// centre (13.5, 10.5)) and its order ends once it stands inside that cell.
+    #[test]
+    fn an_explicit_chase_arrives_inside_the_reachable_cell(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (walked, abandoned, end) = walled_attack_from(v(13.5, 10.4))?;
+        assert_eq!(
+            walked, None,
+            "no walk is reported inside the reachable cell"
+        );
+        assert!(abandoned, "the order ends with PursuitAbandoned");
+        assert_eq!(cell_of(end), (13, 10));
+        let (walked, abandoned, end) = walled_attack_from(v(13.5, 9.4))?;
+        assert_eq!(walked, Some(v(13.5, 10.5)), "the walk to the cell's centre");
+        assert!(abandoned, "the order ends with PursuitAbandoned");
+        assert_eq!(
+            cell_of(end),
+            (13, 10),
+            "the order ends inside the reachable cell"
         );
         Ok(())
     }
