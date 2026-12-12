@@ -192,11 +192,13 @@ fn mode_channel_ticks(timing: ChannelTiming, rng: &mut impl Rng) -> u16 {
 
 /// Starts `entity`'s switch of the `SwitchMode` `effect` of its archetype `arch`: a channel of
 /// `channel_ticks` that resolves the ability `pending` names (index and targets), or the
-/// transition at once when the channel is 0 ticks. The unit stops: a morph is not transient.
+/// transition at once when the channel is 0 ticks. The unit stops: a morph is not transient;
+/// unless the channel `glides` into its mode (plan `2026-12-12-sc2-mechanic-gaps` D-6, 5.0.14
+/// `WaitUntilStopped 0`), when it keeps its velocity and the movement phase coasts it to rest.
 fn start_mode_switch(
     entity: &mut Entity,
     arch: &UnitArchetype,
-    effect: &AbilityEffectSpec,
+    (effect, glides): (&AbilityEffectSpec, bool),
     channel_ticks: u16,
     (ability_index, target_pos, target_entity): (u8, Option<SimVec2>, Option<EntityId>),
 ) {
@@ -205,7 +207,9 @@ fn start_mode_switch(
     } else {
         entity.apply_mode_transition(arch, effect);
     }
-    entity.velocity = SimVec2::ZERO;
+    if !(glides && channel_ticks > 0) {
+        entity.velocity = SimVec2::ZERO;
+    }
     entity.current_funnel_waypoints.clear();
 }
 
@@ -288,7 +292,8 @@ fn commit_switch(
         entity.apply_mode_transition(arch, effect);
     } else {
         let pending = (switched.ability_index, target_pos, target_entity);
-        start_mode_switch(entity, arch, effect, channel_ticks, pending);
+        let glides = !switched.leaving && spec.glides_to_rest;
+        start_mode_switch(entity, arch, (effect, glides), channel_ticks, pending);
     }
     // The point of a switch of a mode with a landing is its site (`landing.rs`): a placing
     // switch that settled at once stands on it now (plan `2026-12-08-zerg-burrow` A3.3); a
@@ -740,7 +745,7 @@ impl SimWorld {
         start_mode_switch(
             entity,
             arch,
-            &ability.effect,
+            (&ability.effect, false),
             channel_ticks,
             (index, None, None),
         );

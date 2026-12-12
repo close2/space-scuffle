@@ -395,6 +395,12 @@ pub struct CancelOrdersDef {
     /// its `Uninterruptible` flag does (plan `2026-12-08-control-spells` D-2, V-2).
     #[serde(default)]
     pub stop_channel: bool,
+    /// Whether a unit whose modes change its plane is then ordered back to the stance of the
+    /// plane it holds now, queued after a mode channel that runs (5.0.14's
+    /// `YoinkIssueFighterModeOrder` and `YoinkIssueAssaultModeOrder` on an abducted Viking; plan
+    /// `2026-12-12-sc2-mechanic-gaps` D-9, Y1–Y5). `false` (the default) issues nothing.
+    #[serde(default)]
+    pub restore_plane: bool,
     /// Unit validator checked before the node runs.
     #[serde(default)]
     pub require: Option<TargetFilter>,

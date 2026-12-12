@@ -1412,3 +1412,319 @@ fn damage_ends_salvage() -> TestResult {
     );
     Ok(())
 }
+
+// ---------------------------------------------------------------------------------------------
+// WP6: battle movers I (D-6 glide, D-8 foundation armour, D-9 Abduct's plane).
+// ---------------------------------------------------------------------------------------------
+
+/// The length of `unit`'s own motion last tick, world units per tick.
+fn own_speed(world: &SimWorld, unit: EntityId) -> f64 {
+    let velocity = world.entities[&unit].own_velocity;
+    f64::from(velocity.length().to_f32())
+}
+
+/// P-12 (D-6, M8, Q0216 U-44): an Observer analogue at full speed ordered into Surveillance Mode
+/// keeps moving, its speed falling by its deceleration each tick, and is at rest before the
+/// channel ends; a Siege Tank analogue's switch still stops it at once.
+#[test]
+fn glide_into_mode() -> TestResult {
+    let mut world = world(71)?;
+    let (unit, index) = spawn(&mut world, "Observer")?;
+    let arch = world
+        .catalog
+        .get(world.entities[&unit].unit_type_id)?
+        .clone();
+    let deceleration = f64::from(arch.default_locomotion().deceleration.to_f32());
+    step(
+        &mut world,
+        vec![order(
+            unit,
+            UnitOrder::Move {
+                target: at(62.0, 32.0),
+            },
+            false,
+        )],
+    )?;
+    run(&mut world, 40)?;
+    let full = own_speed(&world, unit);
+    assert!(full > 0.0, "the Observer analogue moves");
+    let start = world.entities[&unit].position;
+    step(&mut world, vec![switch(unit, index, ModeDirection::Enter)])?;
+    assert!(
+        world.entities[&unit].channeling_remaining_ticks > 0,
+        "the channel runs"
+    );
+    let mut speeds = vec![own_speed(&world, unit)];
+    while world.entities[&unit].channeling_remaining_ticks > 0 {
+        step(&mut world, Vec::new())?;
+        speeds.push(own_speed(&world, unit));
+    }
+    assert!(
+        (full - speeds[0] - deceleration).abs() < 1e-3,
+        "the first channel tick loses one deceleration: {full} -> {}",
+        speeds[0]
+    );
+    for pair in speeds.windows(2) {
+        assert!(
+            pair[1] <= pair[0] + 1e-9,
+            "the speed never grows: {speeds:?}"
+        );
+    }
+    assert_eq!(
+        speeds.last().copied(),
+        Some(0.0),
+        "at rest by the channel's end"
+    );
+    assert!(
+        world.entities[&unit].position.distance(start) > SimScalar::ZERO,
+        "it coasted"
+    );
+
+    let mut world = self::world(72)?;
+    let (tank, tank_index) = spawn(&mut world, "Siege Tank")?;
+    step(
+        &mut world,
+        vec![order(
+            tank,
+            UnitOrder::Move {
+                target: at(62.0, 32.0),
+            },
+            false,
+        )],
+    )?;
+    run(&mut world, 30)?;
+    assert!(own_speed(&world, tank) > 0.0);
+    step(
+        &mut world,
+        vec![switch(tank, tank_index, ModeDirection::Enter)],
+    )?;
+    assert_eq!(
+        world.entities[&tank].velocity,
+        SimVec2::ZERO,
+        "the tank stops at once"
+    );
+    step(&mut world, Vec::new())?;
+    assert_eq!(own_speed(&world, tank), 0.0);
+    Ok(())
+}
+
+/// A Viper analogue for `BLUE` at `position` with full energy, and its Abduct's index.
+fn viper(world: &mut SimWorld, position: SimVec2) -> Result<(EntityId, u8), Box<dyn Error>> {
+    let arch = row_any(world, "Viper")?;
+    let caster = world.spawn_unit(arch.unit_type_id, BLUE, position)?;
+    if let Some(entity) = world.entities.get_mut(&caster) {
+        entity.energy = arch.max_energy;
+    }
+    let index = arch
+        .abilities
+        .iter()
+        .position(|ability| ability.name == "Abduct")
+        .ok_or("Abduct")?;
+    Ok((caster, u8::try_from(index)?))
+}
+
+/// Casts Abduct from `caster` on `target` once both are seen, and steps until the target is
+/// abducted (its orders cancelled at contact).
+fn abduct(world: &mut SimWorld, caster: EntityId, index: u8, target: EntityId) -> TestResult {
+    assert!(
+        world.execute_ability(caster, index, None, Some(target)),
+        "Abduct admitted"
+    );
+    let abducted = world
+        .catalog
+        .spells()
+        .status_id("abducted")
+        .ok_or("the abducted status")?;
+    for _ in 0..40 {
+        step(world, Vec::new())?;
+        if world.effects().has_status(target, abducted) {
+            return Ok(());
+        }
+    }
+    Err("the tentacle lands within 40 ticks".into())
+}
+
+/// P-13 (D-9, Y1–Y5, Q0216 U-42): an air Viking analogue abducted while it lands finishes the
+/// landing, then takes off, ending in the air; a settled air Viking analogue gets no order; a
+/// Siege Tank analogue abducted mid-siege is left to finish its siege (control-spells D-8).
+#[test]
+fn abduct_restores_plane() -> TestResult {
+    let mut world = world(73)?;
+    let (viking_arch, viking_index) = row(&world, "Viking")?;
+    let viking = world.spawn_unit(viking_arch.unit_type_id, RED, at(30.0, 32.0))?;
+    let (caster, abduct_index) = viper(&mut world, at(25.0, 32.0))?;
+    run(&mut world, 2)?;
+    step(
+        &mut world,
+        vec![PlayerCommand {
+            player_id: RED,
+            entities: vec![viking],
+            order: UnitOrder::SwitchMode {
+                ability_index: viking_index,
+                direction: ModeDirection::Enter,
+                target: None,
+            },
+            queue: false,
+        }],
+    )?;
+    assert!(
+        world.entities[&viking].channeling_remaining_ticks > 0,
+        "the Viking analogue lands"
+    );
+    abduct(&mut world, caster, abduct_index, viking)?;
+    assert_eq!(
+        world.entities[&viking].order_queue.front(),
+        Some(&UnitOrder::SwitchMode {
+            ability_index: viking_index,
+            direction: ModeDirection::Leave,
+            target: None,
+        }),
+        "ordered back to the air behind the landing"
+    );
+    for _ in 0..200 {
+        step(&mut world, Vec::new())?;
+        let entity = &world.entities[&viking];
+        if entity.active_mode.is_none()
+            && entity.channeling_remaining_ticks == 0
+            && entity.order_queue.is_empty()
+        {
+            break;
+        }
+    }
+    let entity = &world.entities[&viking];
+    assert!(
+        entity.active_mode.is_none() && entity.channeling_remaining_ticks == 0,
+        "it ends in the air: {:?}",
+        entity.active_mode
+    );
+
+    // A settled air Viking analogue.
+    let mut world = self::world(74)?;
+    let viking = world.spawn_unit(viking_arch.unit_type_id, RED, at(30.0, 32.0))?;
+    let (caster, abduct_index) = viper(&mut world, at(25.0, 32.0))?;
+    run(&mut world, 2)?;
+    abduct(&mut world, caster, abduct_index, viking)?;
+    assert!(
+        world.entities[&viking].order_queue.is_empty(),
+        "no order to a settled Viking"
+    );
+
+    // A Siege Tank analogue mid-siege.
+    let mut world = self::world(75)?;
+    let (tank_arch, tank_index) = row(&world, "Siege Tank")?;
+    let tank = world.spawn_unit(tank_arch.unit_type_id, RED, at(30.0, 32.0))?;
+    let (caster, abduct_index) = viper(&mut world, at(25.0, 32.0))?;
+    run(&mut world, 2)?;
+    step(
+        &mut world,
+        vec![PlayerCommand {
+            player_id: RED,
+            entities: vec![tank],
+            order: UnitOrder::SwitchMode {
+                ability_index: tank_index,
+                direction: ModeDirection::Enter,
+                target: None,
+            },
+            queue: false,
+        }],
+    )?;
+    assert!(
+        world.entities[&tank].channeling_remaining_ticks > 0,
+        "the tank sieges"
+    );
+    abduct(&mut world, caster, abduct_index, tank)?;
+    assert!(
+        world.entities[&tank].order_queue.is_empty(),
+        "a tank's modes keep its plane: no order"
+    );
+    Ok(())
+}
+
+/// The life `unit` loses to one strike of a `RED` Marine analogue standing south of it.
+fn marine_strike(
+    world: &mut SimWorld,
+    target: EntityId,
+    from: SimVec2,
+) -> Result<f64, Box<dyn Error>> {
+    let marine = world.spawn_unit(type_of(world, "Marine")?, RED, from)?;
+    step(
+        world,
+        vec![PlayerCommand {
+            player_id: RED,
+            entities: vec![marine],
+            order: UnitOrder::AttackTarget {
+                target,
+                origin: sim_types::AttackOrigin::Explicit,
+            },
+            queue: false,
+        }],
+    )?;
+    for _ in 0..80 {
+        let before = life(world, target);
+        step(world, Vec::new())?;
+        let lost = before - life(world, target);
+        if lost > 1e-6 {
+            world.entities.get_mut(&marine).ok_or("the Marine")?.hp = SimScalar::ZERO;
+            step(world, Vec::new())?;
+            return Ok(lost);
+        }
+    }
+    Err("the Marine analogue strikes within 80 ticks".into())
+}
+
+/// P-18 (D-8, R1, Q0216 U-43): a Barracks analogue's foundation (armour 1) takes a Marine
+/// analogue's 6 whole while under construction, its owner's armour upgrade researched; the
+/// completed Barracks analogue takes 6 − 1 − the upgrade's armour.
+#[test]
+fn foundation_armor() -> TestResult {
+    let mut world = rich_world(76)?;
+    let barracks_type = type_of(&world, "Barracks")?;
+    // Neosteel Armor's analogue: structure armour +2, a per-row stat modifier.
+    world.research_upgrade(BLUE, "neosteel_armor")?;
+    let slug = world.catalog.get(barracks_type)?.slug.clone();
+    let upgrade_armor = world.player_upgrades[sim_types::PlayerSlot::ALL[0]]
+        .unit_stat_modifiers
+        .get(&slug)
+        .map_or(0.0, |modifier| f64::from(modifier.armor_delta.to_f32()));
+    assert!(
+        upgrade_armor > 0.0,
+        "the upgrade raises the Barracks analogue's armour"
+    );
+    world.spawn_structure(type_of(&world, "Command Center")?, BLUE, 4, 4)?;
+    let scv = world.spawn_unit(type_of(&world, "SCV")?, BLUE, at(28.0, 28.0))?;
+    step(
+        &mut world,
+        vec![order(
+            scv,
+            UnitOrder::Build {
+                structure_type: barracks_type,
+                cell_x: 30,
+                cell_y: 30,
+            },
+            false,
+        )],
+    )?;
+    let mut foundation = None;
+    for _ in 0..120 {
+        step(&mut world, Vec::new())?;
+        foundation = of_type(&world, barracks_type).first().copied();
+        if foundation.is_some() {
+            break;
+        }
+    }
+    let foundation = foundation.ok_or("the Barracks analogue's foundation is laid")?;
+    // The builder leaves, so the foundation's life stands still between strikes.
+    world.entities.get_mut(&scv).ok_or("the SCV")?.hp = SimScalar::ZERO;
+    step(&mut world, Vec::new())?;
+    assert!(world.entities[&foundation].construction.is_some());
+    let lost = marine_strike(&mut world, foundation, at(31.5, 37.0))?;
+    assert!((lost - 6.0).abs() < 1e-3, "no armour while built: {lost}");
+
+    let completed = world.spawn_structure(barracks_type, BLUE, 40, 10)?;
+    let lost = marine_strike(&mut world, completed, at(41.5, 17.0))?;
+    assert!(
+        (lost - (6.0 - 1.0 - upgrade_armor)).abs() < 1e-3,
+        "armour 1 + the upgrade's: {lost}"
+    );
+    Ok(())
+}

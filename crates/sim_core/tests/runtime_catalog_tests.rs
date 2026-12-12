@@ -7208,3 +7208,54 @@ fn authored_weapon_and_cast_range_changes_act_on_any_archetype() -> TestResult {
     bundle.finish()?;
     Ok(())
 }
+
+/// Plan `2026-12-12-sc2-mechanic-gaps` P-17 (D-8, R1, R2): the field is required on every
+/// structure row (a row without it does not load), and every structure but the Nydus Worm
+/// analogue (and its derived twin) disables its armour while built.
+#[test]
+fn every_structure_states_whether_it_is_armoured_while_built() -> TestResult {
+    let catalogs = RuntimeCatalogs::load_from_directory(catalog_directory())?;
+    let mut armoured = Vec::new();
+    for arch in catalogs.units.archetypes() {
+        if !matches!(arch.shape, ShapeKind::BuildingDome { .. }) {
+            assert!(
+                !arch.foundation.armor_disabled_while_constructing,
+                "{}",
+                arch.slug
+            );
+            continue;
+        }
+        if !arch.foundation.armor_disabled_while_constructing {
+            armoured.push(arch.sc2_analogue().unwrap_or_default().to_owned());
+        }
+    }
+    assert!(
+        !armoured.is_empty(),
+        "the Nydus Worm analogue keeps its armour"
+    );
+    assert!(
+        armoured
+            .iter()
+            .all(|analogue| analogue.starts_with("Nydus Worm")),
+        "{armoured:?}"
+    );
+
+    let bundle = Bundle::new("armor-disabled-required")?;
+    let path = bundle.directory.join("structures.ron");
+    let source = std::fs::read_to_string(&path)?;
+    let first = source
+        .find("armor_disabled_while_constructing: true,")
+        .ok_or("a structure states the flag")?;
+    let mut edited = source.clone();
+    edited.replace_range(
+        first..first + "armor_disabled_while_constructing: true,".len(),
+        "",
+    );
+    std::fs::write(&path, edited)?;
+    assert!(
+        bundle.load().is_err(),
+        "a row without the flag does not load"
+    );
+    bundle.finish()?;
+    Ok(())
+}

@@ -780,6 +780,14 @@ pub struct UnitModeSpec {
     /// not hashed.
     #[serde(default)]
     pub interruptible_leave: bool,
+    /// Whether the channel that enters this mode begins while the unit still moves, its speed
+    /// falling by the deceleration of the stance it leaves until it is at rest (5.0.14
+    /// `WaitUntilStopped 0` on the entering morph: the Observer's Surveillance Mode, the Viking's
+    /// Assault Mode, the Liberator's Defender Mode; plan `2026-12-12-sc2-mechanic-gaps` D-6, M6–M8,
+    /// Q0216 U-44). `false` (the `CAbilMorph` default `WaitUntilStopped 1`) stops the unit when
+    /// the channel begins. Catalog data, not hashed.
+    #[serde(default)]
+    pub glides_to_rest: bool,
     /// When a unit settled in this mode leaves it by itself, if its archetype declares the
     /// matching `AutocastSource::LeaveMode` and the unit's switch is on (5.0.14's burrow-ups
     /// with `Flags AutoCast`; plan `2026-12-12-sc2-mechanic-gaps` D-4). `None` for every mode

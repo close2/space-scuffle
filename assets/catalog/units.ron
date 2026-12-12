@@ -1637,6 +1637,9 @@
             modes: [
                 (
                     mode_name: "assault_mode",
+                    // WaitUntilStopped 0 (voidmulti AbilData:41-42, balancemulti :41-42 (AssaultMode), M6): the channel begins while the unit moves and it
+                    // coasts to rest (plan 2026-12-12-sc2-mechanic-gaps D-6, B-340).
+                    glides_to_rest: true,
                     // AssaultMode: Stats Duration 2.34 Normal s = 41.79 -> 42 ticks (liberty AbilData:1410-1430).
                     cast_ticks: 42,
                     // FighterMode: Stats Duration 2.333 s = 41.66 -> 42 ticks (liberty AbilData:1431-1453).
@@ -1943,6 +1946,9 @@
             modes: [
                 (
                     mode_name: "defender_mode",
+                    // WaitUntilStopped 0 (void AbilData:1652 (LiberatorMorphtoAG), M7): the channel begins while the unit moves and it
+                    // coasts to rest (plan 2026-12-12-sc2-mechanic-gaps D-6, B-340).
+                    glides_to_rest: true,
                     // LiberatorMorphtoAG: Stats Delay 0.5 + Duration 3.5417 = 4.0417 Normal s = 72.17 ->
                     // 73 ticks (void AbilData:1647-1669; voidmulti AbilData:647-653 zeroes only Abils).
                     cast_ticks: 73,
@@ -3171,6 +3177,9 @@
             modes: [
                 (
                     mode_name: "surveillance",
+                    // WaitUntilStopped 0 (voidmulti AbilData:1393, balancemulti :1223-1248, :1230 (ObserverMorphtoObserverSiege), M8): the channel begins while the unit moves and it
+                    // coasts to rest (plan 2026-12-12-sc2-mechanic-gaps D-6, B-340).
+                    glides_to_rest: true,
                     // Every morph section 0.75 Normal s = 13.39 -> 13 ticks each way, no RandomDelayMax
                     // (balancemulti AbilData:1199-1248; voidmulti AbilData:1362-1384).
                     cast_ticks: 13,

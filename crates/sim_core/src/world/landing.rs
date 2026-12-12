@@ -268,7 +268,12 @@ impl SimWorld {
                 continue;
             };
             match to {
-                Some(point) => entity.position = point,
+                // The landing glide takes the unit from wherever a glide into the mode has
+                // coasted it; the coast ends here (plan `2026-12-12-sc2-mechanic-gaps` D-6).
+                Some(point) => {
+                    entity.position = point;
+                    entity.own_velocity = SimVec2::ZERO;
+                }
                 None => {
                     if let Ok(arch) = self.catalog.get(entity.unit_type_id) {
                         let research =

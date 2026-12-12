@@ -99,8 +99,11 @@
             node: Set((children: [
                 // YoinkCancelOrders, :1525-1531 (Count 32, Uninterruptible), then InstantUnburrow
                 // (:1504, swarm :222-225). A mode channel in progress continues and a settled mode
-                // stays, so a sieged tank lands sieged (plan D-8).
-                CancelOrders((force_unburrow: true)),
+                // stays, so a sieged tank lands sieged (plan D-8). A unit whose modes change its
+                // plane is ordered back to the stance of the plane it holds, after a running
+                // switch: YoinkIssueFighterModeOrder / YoinkIssueAssaultModeOrder of the Viking
+                // trees, EffectData:1654-1690, :1784-1816 (plan 2026-12-12-sc2-mechanic-gaps D-9).
+                CancelOrders((force_unburrow: true, restore_plane: true)),
                 ApplyStatus((status: "abducted")),              // YoinkApplyBehavior, :1532-1537
                 Use("abduct_delay"),                            // YoinkDelayPersistent, :1539-1547
             ])),

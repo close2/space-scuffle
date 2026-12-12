@@ -2290,6 +2290,10 @@ pub(crate) struct UnitModeSpecDef {
     /// Whether the leaving channel may be ended early (D-5); omitted, `false`.
     #[serde(default)]
     interruptible_leave: bool,
+    /// Whether the entering channel begins while the unit still moves (plan
+    /// `2026-12-12-sc2-mechanic-gaps` D-6); omitted, `false`.
+    #[serde(default)]
+    glides_to_rest: bool,
     /// When the unit leaves the mode by itself (plan `2026-12-12-sc2-mechanic-gaps` D-4);
     /// omitted, never.
     #[serde(default)]
@@ -2442,6 +2446,7 @@ impl UnitModeSpecDef {
             hp_regen_per_tick: self.hp_regen_per_tick.map(SimScalar::from_f32_lossy),
             interruptible_enter: self.interruptible_enter,
             interruptible_leave: self.interruptible_leave,
+            glides_to_rest: self.glides_to_rest,
             auto_leave: self.auto_leave.map(|leave| sim_types::AutoLeaveSpec {
                 range: SimScalar::from_f32_lossy(leave.range),
                 ground: leave.ground,
@@ -3898,6 +3903,10 @@ struct StructureArchetypeDef {
     /// Amendment 1); omitted, `false`.
     #[serde(default)]
     pub completion_alert: bool,
+    /// Whether the structure's life armour is 0 while it is under construction (5.0.14
+    /// `ArmorDisabledWhileConstructing`; plan `2026-12-12-sc2-mechanic-gaps` D-8). Required: a
+    /// new row must state it.
+    pub armor_disabled_while_constructing: bool,
     /// The units the structure leaves when it dies (plan
     /// `2026-12-01-death-spawns-and-hangar-commands` D-1); `None` when omitted.
     #[serde(default)]
@@ -4112,6 +4121,7 @@ impl StructureArchetypeDef {
             cancelable: self.cancelable,
             constructing_armor_bonus: self.constructing_armor_bonus,
             completion_alert: self.completion_alert,
+            armor_disabled_while_constructing: self.armor_disabled_while_constructing,
         }
         .resolve(&self.slug)
     }

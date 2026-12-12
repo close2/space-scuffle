@@ -1260,6 +1260,7 @@ impl References for StructureArchetypeDef {
             cancelable: _,
             constructing_armor_bonus: _,
             completion_alert: _,
+            armor_disabled_while_constructing: _,
             default_stance_orders: _,
             footprint: _,
             radius: _,
@@ -1716,6 +1717,7 @@ impl References for UnitModeSpecDef {
             abilities: _,
             interruptible_enter: _,
             interruptible_leave: _,
+            glides_to_rest: _,
             // A range and three filters name nothing.
             auto_leave: _,
         } = self;

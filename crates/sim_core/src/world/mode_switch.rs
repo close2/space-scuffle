@@ -143,6 +143,33 @@ pub(crate) fn mode_channel_interruptible(entity: &Entity, arch: &UnitArchetype) 
     mode.interruptible(leaving)
 }
 
+/// Whether `entity` (of archetype `arch`) channels into a mode that glides to rest
+/// (`UnitModeSpec::glides_to_rest`, plan `2026-12-12-sc2-mechanic-gaps` D-6): its movement then
+/// coasts, losing the deceleration of the stance it leaves each tick (Q0216 U-44), instead of
+/// standing.
+pub(crate) fn mode_channel_glides(entity: &Entity, arch: &UnitArchetype) -> bool {
+    if entity.channeling_remaining_ticks == 0 {
+        return false;
+    }
+    let Some((index, _, _)) = entity.pending_ability else {
+        return false;
+    };
+    switch_parts(arch, index).is_some_and(|(_, mode)| {
+        mode.glides_to_rest && entity.active_mode.as_deref() != Some(mode.mode_name.as_str())
+    })
+}
+
+/// Whether the switch at `ability_index` of `arch` in `direction` enters a mode that glides to
+/// rest (D-6), so it is cast while the unit still moves.
+pub(crate) fn switch_glides(
+    arch: &UnitArchetype,
+    ability_index: u8,
+    direction: ModeDirection,
+) -> bool {
+    matches!(direction, ModeDirection::Enter)
+        && switch_parts(arch, ability_index).is_some_and(|(_, mode)| mode.glides_to_rest)
+}
+
 /// Whether the switch at `ability_index` of `arch` in `direction` enters a zoned mode, so it
 /// approaches its point before it is cast (plan D-3).
 pub(crate) fn approaches_point(

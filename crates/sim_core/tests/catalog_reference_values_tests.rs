@@ -4409,8 +4409,10 @@ fn abduct_values_follow_starcraft() -> TestResult {
         EffectNode::CancelOrders {
             force_unburrow: true,
             stop_channel: false,
+            restore_plane: true,
         },
-        "YoinkCancelOrders and InstantUnburrow, swarm EffectData:1503-1504"
+        "YoinkCancelOrders and InstantUnburrow, swarm EffectData:1503-1504; the Viking's mode \
+         orders, EffectData:1654-1690, :1784-1816"
     );
     let EffectNode::ApplyStatus {
         status: applied,
@@ -8377,6 +8379,7 @@ fn the_nydus_rows_follow_starcraft() -> TestResult {
             cancelable: false,
             constructing_armor_bonus: SimScalar::from_num(2),
             completion_alert: true,
+            armor_disabled_while_constructing: false,
         }
     );
     assert_eq!(
