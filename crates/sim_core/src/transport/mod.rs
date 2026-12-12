@@ -10,8 +10,15 @@
 //! `2026-12-09-bunker-garrison` D-3) is set at the carrier's centre and given a
 //! [`GarrisonPost`] cache, from which it fires out; the unload commit clears it. The cache is
 //! derived, never hashed, and [`SimWorld::validate_transport_links`] checks it against the link.
+//!
+//! A carrier whose spec names a shared hold opens on one cargo with every other live exit of
+//! that hold and owner (plan `2026-12-09-nydus-network` D-2, the `hold` module): every inverse
+//! query reads through [`SimWorld::hold_passengers`], and a dead exit's cargo is re-linked to a
+//! surviving exit before the reap.
 
 mod garrison;
+mod hold;
+pub(crate) use hold::{hold_passengers_in, live_exit_hold};
 mod lifecycle;
 mod orders;
 #[cfg(test)]
@@ -189,7 +196,10 @@ impl SimWorld {
             if passenger.owner != carrier.owner {
                 return Err(invalid("stored owners differ"));
             }
-            if !passenger.is_completed || !carrier.is_completed {
+            // An emerging hold exit may hold cargo re-linked to it (plan
+            // `2026-12-09-nydus-network` D-2, D-6); nothing boards or leaves through it.
+            let carrier_may_be_incomplete = hold::exit_hold(&self.catalog, carrier).is_some();
+            if !passenger.is_completed || !(carrier.is_completed || carrier_may_be_incomplete) {
                 return Err(invalid("linked participant is incomplete"));
             }
             if self.map.structures().contains_key(&id) || self.transport_is_dome(id)? {
@@ -219,7 +229,8 @@ impl SimWorld {
     }
 
     /// Whether `carrier` has any registered passenger, including dead members
-    /// awaiting reap. This rare inverse query scans in deterministic ID order.
+    /// awaiting reap; for a hold exit, whether its hold has any (plan
+    /// `2026-12-09-nydus-network` D-2). This rare inverse query scans in deterministic ID order.
     ///
     /// # Errors
     /// Returns malformed graph or requested-carrier identity evidence.
@@ -230,9 +241,7 @@ impl SimWorld {
     }
 
     pub(crate) fn has_transport_passengers_prevalidated(&self, carrier: EntityId) -> bool {
-        self.entities
-            .values()
-            .any(|actor| actor.transport_carrier() == Some(carrier))
+        self.hold_passengers(carrier).next().is_some()
     }
 
     /// Loads one eligible same-owner passenger without inventing boarding range,
@@ -394,7 +403,31 @@ impl SimWorld {
         let carrier = actor
             .transport_carrier()
             .ok_or(TransportAdmissionError::NotLoaded(passenger))?;
-        let source = self.transport_requested_participant(carrier)?;
+        self.unload_through_prevalidated(passenger, carrier, destination)
+    }
+
+    /// Sets the living `passenger` of `exit`'s hold down at exactly `destination` (world units)
+    /// through `exit`: the unload of [`Self::unload_transport_prevalidated`], with the exit
+    /// that unloads, not the one the passenger is linked to, required to be live and completed
+    /// (plan `2026-12-09-nydus-network` D-2, D-4). For a carrier without a hold the two are
+    /// the same entity. A structure exit then gives the passenger its rally (D-5).
+    pub(crate) fn unload_through_prevalidated(
+        &mut self,
+        passenger: EntityId,
+        exit: EntityId,
+        destination: SimVec2,
+    ) -> Result<TransportReceipt, TransportAdmissionError> {
+        let actor = self.transport_requested_participant(passenger)?;
+        if self.map.structures().contains_key(&passenger) {
+            return Err(DisplacementAdmissionError::RegisteredFoundation(passenger).into());
+        }
+        let linked = actor
+            .transport_carrier()
+            .ok_or(TransportAdmissionError::NotLoaded(passenger))?;
+        if !self.same_hold(linked, exit) {
+            return Err(TransportAdmissionError::NotLoaded(passenger));
+        }
+        let source = self.transport_requested_participant(exit)?;
         for entity in [actor, source] {
             if !entity.is_alive() {
                 return Err(TransportAdmissionError::DeadEntity(entity.id));
@@ -404,7 +437,10 @@ impl SimWorld {
             }
         }
         self.validate_displacement_destination_prevalidated(passenger, destination)?;
-        self.commit_unload(passenger, carrier, destination)
+        let receipt = self.commit_unload(passenger, exit, destination)?;
+        // A unit a structure sets down takes its rally (plan `2026-12-09-nydus-network` D-5).
+        self.rally_set_down(exit, passenger);
+        Ok(receipt)
     }
 
     /// Sets the validated `passenger` of `carrier` down at `destination`: the commit shared by

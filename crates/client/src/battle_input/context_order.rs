@@ -802,6 +802,46 @@ mod tests {
         Ok(())
     }
 
+    /// C-2 (plan `2026-12-09-nydus-network` D-11): a right click on an own exit of a shared
+    /// hold orders a ground unit to `Load` into it, while an air unit, which cannot board,
+    /// takes no load (5.0.14's `NydusCanalTransport` loads ground units only).
+    #[test]
+    fn a_shared_hold_exit_is_boarded_by_ground_units_only() -> TestResult {
+        let mut world = flat_world()?;
+        let kind = type_where(&world, |a| {
+            a.capabilities
+                .transport
+                .as_ref()
+                .is_some_and(|spec| spec.hold.is_some())
+        })?;
+        let exit = world.spawn_structure(kind, ME, 20, 20)?;
+        let mobile = |a: &UnitArchetype, mover: MoverType| {
+            a.cargo_size > 0
+                && a.default_locomotion.mover_type == mover
+                && a.default_locomotion.max_speed > SimScalar::ZERO
+                && a.capabilities.transport.is_none()
+        };
+        let walker = unit_where(&mut world, 1, |a| mobile(a, MoverType::Ground))?;
+        let flyer = unit_where(&mut world, 2, |a| {
+            a.default_locomotion.mover_type == MoverType::Air
+                && a.default_locomotion.max_speed > SimScalar::ZERO
+                && a.capabilities.transport.is_none()
+        })?;
+        let target = PointerTarget::Friendly(exit, POINT);
+        assert_eq!(
+            plan_on(&world, &[walker], target),
+            [(UnitOrder::Load { carrier: exit }, vec![walker])]
+        );
+        let flown = plan_on(&world, &[flyer], target);
+        assert!(
+            flown
+                .iter()
+                .all(|(order, _)| !matches!(order, UnitOrder::Load { .. })),
+            "{flown:?}"
+        );
+        Ok(())
+    }
+
     #[test]
     fn a_carrier_is_boarded_by_a_ground_unit() -> TestResult {
         let mut world = flat_world()?;

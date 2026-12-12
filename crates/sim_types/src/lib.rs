@@ -73,7 +73,7 @@ pub use footprint::{
     FootprintShape, QuarterOutline, FOOTPRINT_QUARTERS_PER_CELL, QUARTER_OUTLINE_CAPACITY,
 };
 pub use ids::{
-    ArmorClassId, CollisionClass, EntityId, FactionId, PerPlayer, PlayerId, PlayerSlot,
+    ArmorClassId, CollisionClass, EntityId, FactionId, HoldId, PerPlayer, PlayerId, PlayerSlot,
     PlayerSlotError, ResourceNodeId, TeamId, Tick, UnitTypeId, WeaponClassId, MAX_PLAYERS,
 };
 pub use larva::{LarvaBodySpec, LarvaSpec};
@@ -86,7 +86,7 @@ pub use player_view::{
     ChannelStateView, CommandOptionView, CommandSubject, CreepGenerationView, HangarView,
     LarvaSpawnerView, ModeStateView, OptionLock, OrderPathKind, OrderPathView, PlayerView,
     PowerFieldView, QueuedItem, QueuedJobView, RallyView, RememberedStructureView, SiteRefusal,
-    StructureQueueView, UnitMorphView, VisibleNodeView, WarpGateView,
+    StructureAlertView, StructureQueueView, UnitMorphView, VisibleNodeView, WarpGateView,
 };
 pub use power::{CliffReach, PowerNetworkId, PowerRequirement, PowerSourceSpec, PowerUserSpec};
 pub use presentation::{

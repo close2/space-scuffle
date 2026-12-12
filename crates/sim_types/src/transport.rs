@@ -12,9 +12,11 @@
 //! `2026-12-07-transport-unload-cadence` Amendment 1, D-A4). The Bunker's `BunkerTransport` adds
 //! a load rule by race and attribute and a garrison: its passengers fire out of it with a range
 //! bonus and take its Attack, Stop and Stim orders ([`GarrisonSpec`]; plan
-//! `2026-12-09-bunker-garrison` D-1). This module names those fields as plain capability data on
-//! the carrier's archetype ([`TransportSpec`]), keyed by nothing but that archetype (charter
-//! §3.3).
+//! `2026-12-09-bunker-garrison` D-1). The Nydus Network's and Worm's abilities add a shared hold
+//! (`PlayerHold`), a period between two boardings (`LoadPeriod`) and a delay before an unload's
+//! first drop (`InitialUnloadDelay`; plan `2026-12-09-nydus-network` D-1). This module names those
+//! fields as plain capability data on the carrier's archetype ([`TransportSpec`]), keyed by
+//! nothing but that archetype (charter §3.3).
 //!
 //! # How it fits
 //! `sim_core`'s catalog reads `transport` from a row of `units.ron` or `structures.ron`, converts
@@ -28,10 +30,12 @@
 //! All radius when it has one, passenger types that name archetypes of the catalog and passenger
 //! factions that name factions of the catalog. A garrison sits only on a structure carrier and
 //! its range bonus is not negative. A period of 0 sets every passenger with ground down in one
-//! tick (Amendment 1, D-A8).
+//! tick (Amendment 1, D-A8). A hold sits only on a structure carrier without a garrison, and
+//! every spec naming one hold agrees on the hold's admission fields (plan
+//! `2026-12-09-nydus-network` D-1).
 
 use crate::math::SimScalar;
-use crate::{AttributeFlags, FactionId, UnitTypeId};
+use crate::{AttributeFlags, FactionId, HoldId, UnitTypeId};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -92,6 +96,17 @@ pub struct TransportSpec {
     /// What passengers do aboard beyond riding; `None` for a carrier that only carries (plan
     /// `2026-12-09-bunker-garrison` D-1).
     pub garrison: Option<GarrisonSpec>,
+    /// The shared hold this carrier opens on (5.0.14 `Flags PlayerHold`, keyed by the ability set
+    /// its transport ability belongs to); `None` for a carrier with a hold of its own. Every
+    /// carrier of one owner whose spec names the same hold shares one cargo (plan
+    /// `2026-12-09-nydus-network` D-2).
+    pub hold: Option<HoldId>,
+    /// Ticks from one passenger boarding this carrier to the next (`LoadPeriod`, Normal seconds ×
+    /// 25 / 1.4, rounded half up); 0 boards every passenger at the door at once.
+    pub load_period_ticks: u16,
+    /// Ticks from the start of an unload to its first drop (`InitialUnloadDelay`, Normal seconds
+    /// × 25 / 1.4, rounded half up); 0 for none.
+    pub initial_unload_delay_ticks: u16,
 }
 
 impl TransportSpec {
@@ -157,6 +172,9 @@ mod tests {
             passenger_attributes: attributes,
             targeted_unload: false,
             garrison: None,
+            hold: None,
+            load_period_ticks: 0,
+            initial_unload_delay_ticks: 0,
         }
     }
 

@@ -105,6 +105,10 @@ pub enum GameCommandError {
     /// The entity is not an unfinished foundation of this player.
     #[error("{0:?} is not one of your foundations")]
     NotAFoundation(EntityId),
+    /// The foundation's row may not be cancelled (plan `2026-12-09-nydus-network` D-8; 5.0.14
+    /// `Cancelable 0`, the Nydus Worm's emergence).
+    #[error("{0:?} cannot be cancelled")]
+    NotCancelable(EntityId),
     /// Nothing selected can gather.
     #[error("no selected unit can harvest")]
     NoCapableHarvester,

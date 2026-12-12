@@ -762,3 +762,28 @@ fn the_builder_gathers_from_its_extractor() -> TestResult {
     );
     Ok(())
 }
+
+/// Plan `2026-12-09-nydus-network` S-N10 (evidence §1.4): the default `build_vital_start` 0.1,
+/// held as 100 thousandths, starts every shipped row's life and shields bit for bit where
+/// today's foundation divides by 10, and the full factor starts them at their maximum.
+#[test]
+fn the_default_vital_start_is_todays_tenth_on_every_shipped_row() {
+    use sim_core::catalog::VitalStartFactor;
+    use sim_types::SimScalar;
+    let catalogs = sim_fixtures::shipped_catalogs();
+    let tenth = SimScalar::from_i32(10);
+    let mut rows = 0;
+    for archetype in catalogs.units.archetypes() {
+        for max in [archetype.max_hp, archetype.max_shields] {
+            assert_eq!(
+                VitalStartFactor::DEFAULT.of(max),
+                max / tenth,
+                "{}: {max}",
+                archetype.slug
+            );
+            assert_eq!(VitalStartFactor::FULL.of(max), max, "{}", archetype.slug);
+        }
+        rows += 1;
+    }
+    assert!(rows > 100, "the shipped catalog has its rows: {rows}");
+}

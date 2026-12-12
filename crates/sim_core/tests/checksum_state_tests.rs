@@ -304,8 +304,12 @@ fn every_public_entity_field_changes_the_world_checksum() {
             // Its Amendment 1, P-A21: the boarding place and the unload here, its presence and
             // its idle ticks.
             boarding_seq => 3,
-            unload_here => Some(sim_core::UnloadHere { idle_ticks: 0 }),
-            unload_here => Some(sim_core::UnloadHere { idle_ticks: 7 }),
+            unload_here => Some(sim_core::UnloadHere { idle_ticks: 0, boarded_before: 0 }),
+            unload_here => Some(sim_core::UnloadHere { idle_ticks: 7, boarded_before: 0 }),
+            // Plan `2026-12-09-nydus-network` P-21 (schema 87): the door's load period and the
+            // stream's boarding bound.
+            load_cooldown => 4,
+            unload_here => Some(sim_core::UnloadHere { idle_ticks: 0, boarded_before: 5 }),
             // Plan `2026-12-07-transport-unload-cadence` P-16: the Unload All At point.
             order_queue => [UnitOrder::UnloadAt { target: point(6, 2) }].into(),
         },

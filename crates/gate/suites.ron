@@ -545,12 +545,17 @@ SuiteCatalog(
             // Transport (plan 2026-12-07-transport-unload-cadence WP1, D-1 to D-6): the spec, its
             // catalog checks and the load and unload orders. The client's card, right click and
             // feed read the spec. A garrison (plan 2026-12-09-bunker-garrison D-1 to D-5) is part
-            // of the spec and its cache of the transport commits.
+            // of the spec and its cache of the transport commits. A shared hold (plan
+            // 2026-12-09-nydus-network D-2 to D-6) is read through the transport module; its
+            // summoned exit's foundation rules (D-7, D-8) are the laid structure and foundation
+            // spec.
             name: "transport",
             paths: [
                 "crates/sim_types/src/transport.rs",
                 "crates/sim_core/src/transport/**",
                 "crates/sim_core/src/catalog/transport_validation.rs",
+                "crates/sim_core/src/catalog/foundation.rs",
+                "crates/sim_core/src/production/placed.rs",
             ],
             targets: [
                 "sim_core/load_orders_tests",
@@ -559,6 +564,8 @@ SuiteCatalog(
                 "sim_core/unload_cadence_tests",
                 "sim_core/structure_transport_tests",
                 "sim_core/garrison_tests",
+                "sim_core/nydus_tests",
+                "sim_core/nydus_emergence_tests",
                 "sim_core/runtime_catalog_tests",
                 "sim_core/catalog_reference_values_tests",
                 "client/lib",
