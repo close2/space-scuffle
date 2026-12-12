@@ -200,6 +200,7 @@ pub fn generate_procedural_unit_atlas(
         layout: FlipbookLayout::VerticalStrip,
         actions,
         morphs: BTreeMap::new(),
+        alpha: crate::manifest::AtlasAlpha::Opaque,
     };
     meta.validate()?;
 
@@ -281,6 +282,7 @@ pub fn generate_procedural_dome_atlas(
         layout: FlipbookLayout::VerticalStrip,
         actions,
         morphs: BTreeMap::new(),
+        alpha: crate::manifest::AtlasAlpha::Opaque,
     };
     meta.validate()?;
 

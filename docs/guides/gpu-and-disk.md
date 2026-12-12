@@ -26,6 +26,14 @@ Development runs on a shared VM. Its physical **AMD Radeon RX 580** (Ellesmere, 
   so a process the command leaves behind cannot hold it, and it logs every acquisition, timeout and release to
   `/run/lock/gpu-lock.log` (Q0060). Raise it with `GPU_LOCK_TIMEOUT=1200` only for a single long command, such as a
   frame-budget measurement.
+- **The lock directory falls back only on a single-user host.** The shared server's `/run/lock` is writable, so the
+  shared lock stays `/run/lock/gpu.lock`, with its queue and log beside it. Where `/run/lock` is not writable, as on
+  the owner's notebook, which has no shared GPU and one GPU user, the GPU test harness
+  (`crates/client/tests/support/gpu_run.rs`, `GpuLockPaths`) uses `$XDG_RUNTIME_DIR/gpu-lock/gpu.lock`, with the
+  queue `$XDG_RUNTIME_DIR/gpu-lock/gpu.queue` and the log `$XDG_RUNTIME_DIR/gpu-lock/gpu-lock.log` beside it, and
+  creates that directory with mode 0700. The host's `with-gpu-lock` must resolve the same directory; it may name the
+  fallback lock expanded or by the variable, as above. The repository does not carry the script. Where neither directory is usable,
+  a GPU test child on the physical GPU fails, naming both places, and never runs unlocked.
 - **Takers are served in order of arrival.** `with-gpu-lock` and the GPU test harness
   (`crates/client/tests/support/gpu_run.rs`) each take a ticket in `/run/lock/gpu.queue`, and only the earliest live
   ticket tries the lock, so a series of holds cannot starve a waiting test child (B-136 fixed, Q0088). Exclusion is
@@ -46,8 +54,8 @@ Development runs on a shared VM. Its physical **AMD Radeon RX 580** (Ellesmere, 
   `XDG_RUNTIME_DIR` is missing, the harness uses `xvfb-run` with `MESA_VK_WSI_DEBUG=sw` and says so. On `lavapipe` windowed children
   stay on Xvfb, because KWin would composite on the physical GPU without the lock.
   `SPACE_SCUFFLE_GPU_TEST_DISPLAY=kwin` or `=xvfb` forces the display and never falls back. The harness
-  takes `/run/lock/gpu.lock`, the lock `with-gpu-lock` uses, just before the child starts, and releases it once the
-  child and every process it started are gone, so other users get the GPU between children. Run `cargo test --workspace` as it is and never wrap it in
+  takes `/run/lock/gpu.lock` (or its fallback, above), the lock `with-gpu-lock` uses, just before the child
+  starts, and releases it once the child and every process it started are gone, so other users get the GPU between children. Run `cargo test --workspace` as it is and never wrap it in
   `with-gpu-lock`; the harness detects that and fails. A child waits up to `GPU_LOCK_TIMEOUT` (default 290 s) for
   the lock and then has 120 s to finish. Where the radeon driver, a usable render node or `with-gpu-lock` is missing,
   as on CI, the harness uses `lavapipe` with no lock. `SPACE_SCUFFLE_GPU_TEST_DRIVER=lavapipe` reproduces CI on this
@@ -60,6 +68,12 @@ Development runs on a shared VM. Its physical **AMD Radeon RX 580** (Ellesmere, 
   `cargo test` in `flock ~/scratch/gate.lock`. Before other heavy runs, check the `anon` line of
   `/sys/fs/cgroup/user.slice/user-1002.slice/memory.stat` and keep it below about 56 GiB of the 66 GiB limit
   (`memory.current` also counts reclaimable page cache).
+- **The matting tool runs on the CPU only, inside its own environment.** `tools/matting/run` keeps its Python, packages
+  and caches under `MATTING_HOME` (default `~/scratch/matting-env/`): about 0.8 GiB for the model-free frame, about
+  3.7 GiB with the model group and the weights. The model-free frame needs about 1.2 GiB per clip. `matanyone2_haze`
+  needs about 3 GiB per job and the threads it is given (`--threads`, all of them for about 6 min per clip), so run one
+  job at a time and check the headroom above before starting one; `tools/matting/README.md` states the measured
+  figures.
 
 ## Disk
 

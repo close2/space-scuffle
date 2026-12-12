@@ -205,6 +205,31 @@ pub struct FlipbookAtlasMeta {
     /// default atlas.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub morphs: BTreeMap<Morph, ActionSlice>,
+    /// What the atlas's alpha channel means (plan `2026-12-09-grey-backdrop-ml-matting.md`,
+    /// D-7). `Opaque`, the default, is neither read nor written, so every manifest written
+    /// before matted atlases keeps its exact bytes.
+    #[serde(default, skip_serializing_if = "AtlasAlpha::is_opaque")]
+    pub alpha: AtlasAlpha,
+}
+
+/// What an atlas's alpha channel holds (plan `2026-12-09-grey-backdrop-ml-matting.md`, D-7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum AtlasAlpha {
+    /// Every pixel is opaque; the client draws the frames as they are.
+    #[default]
+    Opaque,
+    /// Straight (unpremultiplied) 8-bit alpha with sRGB colour, the colour padded under alpha 0
+    /// (landing plan D-7); the client premultiplies after decoding. Written by a plated or
+    /// keyed bake.
+    Straight,
+}
+
+impl AtlasAlpha {
+    /// Whether this is [`AtlasAlpha::Opaque`] (serde's skip test).
+    #[must_use]
+    pub fn is_opaque(&self) -> bool {
+        matches!(self, Self::Opaque)
+    }
 }
 
 fn deserialize_unique_actions<'de, D>(
@@ -389,6 +414,7 @@ mod tests {
             layout: FlipbookLayout::VerticalStrip,
             actions: BTreeMap::new(),
             morphs: BTreeMap::new(),
+            alpha: super::AtlasAlpha::Opaque,
         }
     }
 

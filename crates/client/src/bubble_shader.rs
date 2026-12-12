@@ -19,8 +19,12 @@
 //! - Mobile units and building domes share one full UV sphere mesh. A dome is placed with its centre
 //!   on the ground, so its lower half lies below the terrain and only the upper half is seen.
 //! - Missing or malformed media is retained as typed unavailable status; no texture is substituted.
+//! - No bubble casts a shadow-map shadow: [`BubbleInstance`] requires [`NotShadowCaster`]. Its
+//!   shadow is the glass shadow decal of [`crate::glass_shadow`] (plan
+//!   `2026-12-09-grey-backdrop-ml-matting` Amendment 4).
 
 use asset_baker::manifest::FlipbookAtlasMeta;
+use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderRef};
 use bevy::render::storage::ShaderStorageBuffer;
@@ -33,7 +37,11 @@ use crate::flipbook_clock::{FlipbookClockPlugin, FlipbookLanes, FLIPBOOK_CLOCK_B
 use crate::terrain::FogOfWarParams;
 
 /// ECS Component wrapping authoritative [`BubbleRenderInstance`] snapshot data.
+///
+/// Every bubble casts its shadow as a glass shadow decal ([`crate::glass_shadow`]), never through
+/// the shadow maps, so the component requires [`NotShadowCaster`].
 #[derive(Component, Clone, Debug, Deref, DerefMut)]
+#[require(NotShadowCaster)]
 pub struct BubbleInstance(pub BubbleRenderInstance);
 
 /// Feature bitflag: Cloaking shimmer interference.
@@ -61,6 +69,11 @@ pub const FLAG_ATTACK_APERTURE: u32 = 1 << 9;
 /// (plan D-6). A bubble blends only when its `anim_mode` also carries
 /// [`ANIM_BLEND_BIT`](crate::flipbook_clock::ANIM_BLEND_BIT).
 pub const FLAG_FRAME_BLEND: u32 = 1 << 10;
+/// Feature bitflag: the bubble's atlas carries straight alpha (manifest `alpha: Straight`,
+/// plan `2026-12-09-grey-backdrop-ml-matting.md` D-8). The shader premultiplies the media,
+/// blends frames premultiplied and lets the media's coverage scale the disc's opacity. Set from
+/// the atlas by [`BubbleUniformGpu::with_media_alpha`], never by a look toggle.
+pub const FLAG_MEDIA_ALPHA: u32 = 1 << 11;
 
 /// Default active optical features.
 pub const DEFAULT_FEATURE_FLAGS: u32 = FLAG_GLARE
@@ -187,8 +200,8 @@ mod gpu_layout {
         pub shape: Vec4,
         /// x: 1 when effects drive this bubble's concealment look (the legacy cloak shimmer of
         /// `cloaked` is then off), else 0; y: share of the glass's specular highlight taken
-        /// away; z: share of the bubble's shadow taken away (its shadow caster shrinks into the
-        /// body, `bubble_shadow.wgsl`); w: the fog darkening of a snapshot image, `1 - level`
+        /// away; z: share of the bubble's shadow taken away (its glass shadow's sphere shrinks
+        /// into the body and fades, [`crate::glass_shadow::GlassShadowPose::of`]); w: the fog darkening of a snapshot image, `1 - level`
         /// for the fog level in `[0, 1]` of its cell (plan `2026-12-02-fog-of-war-presentation`
         /// D-5): 0 draws the bubble as it is, and only the snapshot pool writes more.
         pub driven: Vec4,
@@ -365,6 +378,18 @@ impl BubbleUniformGpu {
             mode: self.anim_mode,
             offset: self.anim_offset,
         }
+    }
+
+    /// Returns this uniform with [`FLAG_MEDIA_ALPHA`] set when `meta` (the atlas the bubble
+    /// shows) carries straight alpha, and cleared otherwise (no atlas, or an opaque one).
+    #[must_use]
+    pub fn with_media_alpha(mut self, meta: Option<&FlipbookAtlasMeta>) -> Self {
+        if meta.is_some_and(|meta| meta.alpha == asset_baker::manifest::AtlasAlpha::Straight) {
+            self.feature_flags |= FLAG_MEDIA_ALPHA;
+        } else {
+            self.feature_flags &= !FLAG_MEDIA_ALPHA;
+        }
+        self
     }
 
     /// Returns this uniform with its flipbook lanes set to `lanes`.
@@ -566,13 +591,6 @@ const NEUTRAL_FOG_LOOK: FogOfWarParams = FogOfWarParams {
 impl Material for BubbleDomeMaterial {
     fn vertex_shader() -> ShaderRef {
         "shaders/bubble_dome.wgsl".into()
-    }
-
-    /// The bubble casts its shadow through the prepass pipeline; this vertex stage sinks and
-    /// shrinks the caster as the effect shell asks, so a shadow fades with a burrow or a cloak
-    /// instead of popping (plan `2026-11-09-effect-visualization` WP8, review 1 B-2).
-    fn prepass_vertex_shader() -> ShaderRef {
-        "shaders/bubble_shadow.wgsl".into()
     }
 
     fn fragment_shader() -> ShaderRef {

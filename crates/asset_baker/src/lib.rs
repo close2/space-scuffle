@@ -30,6 +30,8 @@
 //!   reference, and the survey that lists every state that is not keyed.
 //! - [`matte_sheet`]: the `matte-sheet` contact sheet for the owner's review before a keyed
 //!   atlas is committed.
+//! - [`plates`]: Pre-matted alpha plates: the import of an outside matting tool's alpha, its
+//!   checks P-1 to P-8, and the colour stage (known-backdrop unmixing in Rust).
 //! - [`veo_client`]: Strongly-typed Google Gemini and Vertex AI Veo Video Generation client.
 //! - [`omni_client`]: The Gemini Omni client on Vertex AI's Interactions API (the trial of the
 //!   Veo plan's Amendment 2), on the Veo client's transport.
@@ -87,6 +89,7 @@ pub mod media_audit;
 pub mod mode_media;
 pub mod omni_client;
 pub mod paid_clip;
+pub mod plates;
 pub mod procedural_generator;
 pub mod prompts;
 pub mod provenance;

@@ -172,7 +172,7 @@ fn actual_loaded_scene_child() -> Result<(), Box<dyn std::error::Error>> {
     reason = "a single ordered sequence that shares its local state"
 )]
 fn verify_loaded_proxy_frames(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
-    use super::model::AssociationKind;
+    use super::model::{AssociationKind, DrawAdapter};
     use bevy::render::{
         camera::RenderTarget,
         render_asset::RenderAssetUsages,
@@ -238,6 +238,35 @@ fn verify_loaded_proxy_frames(app: &mut App) -> Result<(), Box<dyn std::error::E
             .collect();
         if entries.len() != 2 {
             return Err("actual fixture did not queue both shells".into());
+        }
+        // Every other transparent draw must have a typed adapter too: an unadmitted one (as the
+        // glass shadow decal was before A4.4) keeps its raw proxy ID in the comparison below,
+        // and a temporary proxy's ID changes every frame.
+        let drawn: Vec<_> = frame.views.iter().flat_map(|view| &view.sorted).collect();
+        if let Some(unadmitted) = drawn.iter().find(|item| {
+            !matches!(
+                item.association.kind,
+                AssociationKind::Temporary(_) | AssociationKind::Synchronized(_)
+            )
+        }) {
+            return Err(format!(
+                "actual transparent draw {} lacks a typed adapter: {:?}",
+                unadmitted.main_entity, unadmitted.association.kind
+            )
+            .into());
+        }
+        if drawn
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item.association.kind,
+                    AssociationKind::Temporary(DrawAdapter::GlassShadow)
+                )
+            })
+            .count()
+            != 2
+        {
+            return Err("actual fixture did not queue one glass shadow decal per shell".into());
         }
         let temporary = entries
             .iter()
