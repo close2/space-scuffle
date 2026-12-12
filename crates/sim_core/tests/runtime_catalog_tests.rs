@@ -2925,17 +2925,32 @@ fn an_anchoring_mode_authored_without_attack_refuses_an_attack() -> TestResult {
     Ok(())
 }
 
-/// The shipped archetype carrying a splash missile, and that weapon.
+/// The shipped archetype carrying the splash missile of the widest area (the first such in
+/// catalog order on a tie), and that weapon. The widest area reaches the bystander of
+/// [`lost_splash_strikes`] after the two scratch air units separate; the Thor analogue's
+/// Explosive Payload (radius 0.5, plan `2026-12-09-permanent-cloak-and-thor-modes` D-4) does not.
 fn splash_missile_archetype(
     catalogs: &RuntimeCatalogs,
 ) -> Option<(sim_core::UnitArchetype, sim_core::WeaponSpec)> {
-    catalogs.units.archetypes().find_map(|arch| {
-        [&arch.weapon, &arch.ground_weapon, &arch.air_weapon]
+    let outer = |w: &sim_core::WeaponSpec| {
+        w.splash
+            .as_ref()
+            .and_then(|splash| splash.zones.iter().map(|zone| zone.radius).max())
+            .unwrap_or(SimScalar::ZERO)
+    };
+    let mut best: Option<(sim_core::UnitArchetype, sim_core::WeaponSpec)> = None;
+    for arch in catalogs.units.archetypes() {
+        let weapons = [&arch.weapon, &arch.ground_weapon, &arch.air_weapon]
             .into_iter()
             .flatten()
-            .find(|w| w.splash.is_some() && w.projectile_speed.is_some())
-            .map(|w| (arch.clone(), w.clone()))
-    })
+            .filter(|w| w.splash.is_some() && w.projectile_speed.is_some());
+        for w in weapons {
+            if best.as_ref().is_none_or(|(_, b)| outer(w) > outer(b)) {
+                best = Some((arch.clone(), w.clone()));
+            }
+        }
+    }
+    best
 }
 
 /// Fires `catalogs`' splash missile at an unarmed target, kills the target in flight, and
@@ -5859,6 +5874,90 @@ fn gated<'a>(
 /// `value` within 0.00001 of `expected`.
 fn near(value: SimScalar, expected: f64) -> bool {
     (f64::from(value.to_f32()) - expected).abs() < 1e-5
+}
+
+/// Plan `2026-12-09-permanent-cloak-and-thor-modes` D-4, D-5 (rules 4 to 6): the Thor
+/// analogue's `high_impact` stance and Smart Servos' Thor part load, through the runtime path,
+/// with their 5.0.14 values: 45 ticks plus up to 4.4643 each way, scan 11, High Impact Payload
+/// 25 +10 Massive at range 11 every 23 ticks (`swarmmulti` AbilData:138-204, `balancemulti`
+/// :887-912; `voidmulti` WeaponData:128-132), Explosive Payload's four strikes 2, 4, 2 ticks
+/// apart every 54 (`liberty` WeaponData:211-223, EffectData:2259-2270), and Smart Servos bringing
+/// both switches to 18 ticks with no random extra (`balancemulti` UpgradeData:765-782).
+#[test]
+fn thor_stances_and_smart_servos_load_with_their_5_0_14_values() -> TestResult {
+    let catalogs = RuntimeCatalogs::load_from_directory(catalog_directory())?;
+    let thor = by_analogue(&catalogs, "Thor")?;
+    let explosive = thor.air_weapon.as_ref().ok_or("Explosive Payload")?;
+    assert_eq!(explosive.attacks_count, 4);
+    assert_eq!(
+        explosive
+            .uneven_strike_intervals
+            .map(|gaps| gaps.gaps().to_vec()),
+        Some(vec![2, 4, 2])
+    );
+    assert_eq!(
+        (explosive.period_ticks, explosive.damage_point_ticks),
+        (54, 3)
+    );
+    assert!(explosive.channeled);
+    assert_eq!(explosive.max_range, SimScalar::from_i32(10));
+    assert!(near(explosive.projectile_speed.ok_or("a missile")?, 1.12));
+    assert!(near(thor.scan_range, 10.5));
+    let switch = thor
+        .abilities
+        .iter()
+        .find(|ability| ability.name == "High Impact Payload")
+        .ok_or("the switch")?;
+    assert_eq!(switch.leave_name.as_deref(), Some("Explosive Payload"));
+    let sim_types::AbilityEffectSpec::SwitchMode { mode_name } = &switch.effect else {
+        return Err("the switch switches a mode".into());
+    };
+    let mode = thor.get_mode(mode_name).ok_or("the stance")?;
+    assert_eq!((mode.cast_ticks, mode.leave_cast_ticks), (45, 45));
+    assert!(near(mode.cast_random_delay_max_ticks, 4.4643));
+    assert!(near(mode.leave_random_delay_max_ticks, 4.4643));
+    assert!(!mode.is_immobile);
+    assert!(mode
+        .scan_range_override
+        .is_some_and(|scan| near(scan, 11.0)));
+    assert!(
+        mode.ground_weapon_override.is_none(),
+        "Thor's Hammer in both"
+    );
+    let lance = mode
+        .air_weapon_override
+        .as_ref()
+        .and_then(Option::as_ref)
+        .ok_or("High Impact Payload")?;
+    assert_eq!(lance.name, "High Impact Payload");
+    assert_eq!((lance.attacks_count, lance.period_ticks), (1, 23));
+    assert_eq!(lance.max_range, SimScalar::from_i32(11));
+    assert_eq!(lance.base_damage, SimScalar::from_i32(25));
+    let retimes = catalogs.upgrades.mode_timings(&thor.slug);
+    assert_eq!(retimes.len(), 1, "one research re-times it");
+    let servos = &retimes[0];
+    eprintln!(
+        "DBG {} {} {}",
+        mode.cast_random_delay_max_ticks.raw(),
+        servos.cast_random_delay_max_delta.raw(),
+        (mode.cast_random_delay_max_ticks + servos.cast_random_delay_max_delta).raw()
+    );
+    assert_eq!(servos.upgrade_slug, "smart_servos");
+    assert_eq!(&servos.mode_name, mode_name);
+    assert_eq!(i32::from(mode.cast_ticks) + servos.cast_ticks_delta, 18);
+    assert_eq!(
+        i32::from(mode.leave_cast_ticks) + servos.leave_cast_ticks_delta,
+        18
+    );
+    assert_eq!(
+        mode.cast_random_delay_max_ticks + servos.cast_random_delay_max_delta,
+        SimScalar::ZERO
+    );
+    assert_eq!(
+        mode.leave_random_delay_max_ticks + servos.leave_random_delay_max_delta,
+        SimScalar::ZERO
+    );
+    Ok(())
 }
 
 /// Plan `2026-11-05-sc2-deviation-fixes` Amendment 31, P-15: each of the researches R1 to R6

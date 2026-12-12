@@ -87,9 +87,10 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog.rs",
-        count: 121,
+        count: 122,
         reason: "authoring: catalog RON fields are decimal and converted to fixed-point at load \
-                 (a mode's regeneration: plan `2026-12-08-zerg-burrow` D-3; \
+                 (a mode's regeneration: plan `2026-12-08-zerg-burrow` D-3; a mode's detection \
+                 radius: plan `2026-12-09-permanent-cloak-and-thor-modes` D-6; \
                  the two detection radii: plan `2026-11-23-vision-and-detection` D-2; a missile \
                  mover's bound and phases: plan `2026-11-27-weapon-delivery` D-2; a hangar's \
                  leash: plan `2026-11-28-carrier-interceptors` D-2; a phase end's distance, \
@@ -137,9 +138,9 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog/validation.rs",
-        count: 56,
+        count: 57,
         reason: "authoring: range checks on catalog decimals before their fixed-point conversion \
-                 (a mode's regeneration: plan `2026-12-08-zerg-burrow` D-3; the detection radius: plan `2026-11-23-vision-and-detection` D-2; missile \
+                 (a mode's regeneration: plan `2026-12-08-zerg-burrow` D-3; a mode's detection radius: plan `2026-12-09-permanent-cloak-and-thor-modes` D-6; the detection radius: plan `2026-11-23-vision-and-detection` D-2; missile \
                  movers' bounds and phase ends: plans `2026-11-27-weapon-delivery` D-4 and \
                  `2026-11-28-missile-movers-b52` D-4; a throw's vector and a phase's turn rate: \
                  plan `2026-11-27-missile-throws-and-escorts` D-1)",

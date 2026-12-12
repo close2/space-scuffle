@@ -112,8 +112,9 @@ pub use weapon::{
     AttributeBonuses, BounceSpec, BounceStep, ImpactSpawn, MagazineLaunch, MissileMover,
     MissilePhase, MissileValidation, PhaseEnd, ProjectileTargetLossBehavior, SpawnOrder, SplashArc,
     SplashCliff, SplashImpact, SplashLine, SplashLineAxis, SplashLineOrigin, SplashShape,
-    SplashSpec, SplashZone, StrafeSpec, StructureStrike, ThrowSpec, TimedLifeSpec, TurretIdle,
-    WeaponSpec, DEFAULT_PROJECTILE_LIFETIME_TICKS, MAX_BOUNCE_STEPS,
+    SplashSpec, SplashZone, StrafeSpec, StrikeIntervals, StructureStrike, ThrowSpec, TimedLifeSpec,
+    TurretIdle, WeaponSpec, DEFAULT_PROJECTILE_LIFETIME_TICKS, MAX_BOUNCE_STEPS,
+    MAX_UNEVEN_STRIKE_GAPS,
 };
 
 /// Simulation ticks per second of game time: the one fixed tick rate of every match (25 Hz,

@@ -680,6 +680,14 @@ pub struct UnitModeSpec {
     /// Optional sight radius override while in this mode (e.g., Surveillance Mode).
     #[serde(default)]
     pub sight_radius_override: Option<SimScalar>,
+    /// The detection radius while this mode is active, in place of the archetype's
+    /// `detection_radius`, world units (plan `2026-12-09-permanent-cloak-and-thor-modes` D-6:
+    /// 5.0.14's `ObserverSiegeMode` detects 13.75 where the `Observer` detects 11); `None` keeps
+    /// the archetype's. Allowed only on a detector archetype, positive and at most the stance's
+    /// sight; detection keeps its completion, suppression and power filters. Read through
+    /// `sim_core`'s `Entity::stance_detection_radius`. Catalog data, not hashed.
+    #[serde(default)]
+    pub detection_radius_override: Option<SimScalar>,
     /// Optional replacement ground weapon while in this mode (`Some(Some(w))` replaces weapon, `Some(None)` disables ground weapon e.g. when burrowed without spines, `None` keeps default weapon).
     #[serde(default)]
     pub ground_weapon_override: Option<Option<WeaponSpec>>,

@@ -805,9 +805,11 @@ Schema-87 restatement (evidence §7): the trace-identity probe on `a1ee3d4c` (st
 every golden checkpoint and pin, so P-23's goldens half holds and S-N1 does not fire; goldens and pins restated at 87,
 bytes only, on `nydus-wp2` `769a7aa0`. Merged `origin/main` `9a80d910` (schema 85, so Nydus keeps 87) and
 `bunker-build` `647ef9a6`; WP1's three red census tests (`footprint_flag_tests`, `splash_centre_tests`,
-`creep_placement_tests`) were real and are fixed in the tests (the Worm row is as planned). Pending, queued as
-`~/scratch/nydusfinish/RUN.sh`: the P-23 matrix comparison against `647ef9a6`, the `64x64, 400` throughput row
-(S-N7, wall clock and callgrind) and `cargo gate quick`.
+`creep_placement_tests`) were real and are fixed in the tests (the Worm row is as planned). Final tree `06402829` against
+`647ef9a6` (evidence §7): the matrix is byte-identical in all 244 battles and the movement harness in all 14 families,
+so P-23 holds and S-N1 does not fire; every throughput row of both trees stays above 25 ticks/s under heavy host load
+(`64x64, 400`: base 55/62/51, head 57/65/65) and callgrind gives +0.02 % per-tick Ir on that row, so S-N7 does not
+fire; `cargo gate quick` green. The package gate waits for cloak/Thor's schema 86 to be merged into this branch.
 
 Fixed: B-309 (its last transports), B-347, B-349. Open: B-346 (F-N5), B-348 (movement; plan
 `2026-12-11-melee-reach-to-small-structures` on branch `plan-b348`), B-337 (the Bunker's rally, F-B2).

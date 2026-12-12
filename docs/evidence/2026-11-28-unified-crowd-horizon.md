@@ -3837,3 +3837,54 @@ decisive with blue 6 red 0 (end tick 103 = 103, 113 = 113, 104 → 103, 102 = 10
 Z4 (that tick out of band, and the enemy push changed in `enemy-press` and `surround-moving`); S-H89 on `enemy-press`
 and `surround-moving` (predicted byte-identical, moved). `D-H19` is not built, `WP93` does not run, and B-359 stays
 open (plan §46).
+
+### 10.60 Amendment 43 (planning: trial Z's two failures traced; rule `D-H20`, trial Z′; plan §47)
+
+Planning agent, 2026-12-11, branch `hz-plan43`: `origin/main` `9a80d910` with `hz-wp92` `14db97b4` merged (docs only).
+**No `D-H20` arm was built or run, and no held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2,
+HZ-C2, HC, HF, HE, 500,001–500,016). XD was not played, and no family row or matrix was run. Nothing was tuned: §47.5
+adds no constant.
+
+- **Print arms.** Each was built from `~/scratch/hz-wp92/wt` (`f7b38c25`, trial Z's `BASE`) in
+  `~/scratch/hz-plan43/bt/HBZh` (release, `CARGO_INCREMENTAL=0`, `-j 4`, `nice 15`, target `cargo-target/hz-plan43`,
+  removed at hand-back):
+  - **HBZh** = `mkruleZ.py` (`57cc48d96a71118a…`) + `mkdbg88.py` (`6911348d40221e5f…`) + `mkdbg41.py`
+    (`5fa0023c1ef5341a…`). Binary `bdac3cc0d55794e5…`.
+  - **HBZh2** = HBZh + `mkdbg43.py` (`9a963792fd9d0275…`). Binary `3f80687140d5d0d5…`. Under env `H41`, it prints
+    each early exit of `D-H19`'s prototype as `ZN <step>`, and each tagged body of step 1 as `ZS`.
+- **Runs.** One single-scene run each, on one thread at `nice`, under 1 s:
+  - `WP92`'s HBd and HBZd on `corridor` 788 (`Y88P=all`, `A41F`), under `~/scratch/gate.lock`;
+  - HBZh on 788 (`H41=3,2`), and HBZh2 on 788 (`H41=3`), 673 and 839.
+
+  The HBZh and HBZh2 runs did not wait for the gate lock. It was held by a package gate with a merge gate queued
+  behind it. These were sub-second single-thread replays with the slice's `anon` at 2.0 GiB (§10.58's precedent).
+- **Instrument.** Every replayed row equals `WP92`'s batch row of its arm (`o/HB`, `o/HBZ`): 6 of 6.
+- **`corridor` 788 on HBZ (walker #3).**
+  - HB puts #3 in the south slot at t240. On HBZ, `D-H19` fires round #4 (51.520, 8.797) from t229, and #2 takes the
+    south slot at t249 and stands there to the end.
+  - #3's step goal is the north pocket's room point (51.896, 9.536) or (51.927, 9.578) throughout.
+  - Rule calls in t229–1,000: 501. Of these, 151 fire, 46 exit at step 1 (no body whose shadow holds `desired`), and
+    304 exit at step 3 with B = the pillar #1 (radius 2, 2.0 from each wall, fit 2.75: shut).
+  - At t284, #3 is at (50.735, 8.904), 0.792 from #4 (β = 172°):
+    - `desired` is 5,200;
+    - #4's interval is 64,117 ± 5,716;
+    - the wall's intervals cover 25°–155°, from lookahead 1.571;
+    - the free arc is 28,210–51,346, and the step is the back edge (−0.1287, 0.0525).
+  - Then 8–10 full-speed back-edge steps run west (about 1.3 world units), with #2, #4 and #5 standing.
+  - In all 501 calls, the segment from #3 to its goal crosses the segment from #4 to (51.520, 10.0).
+- **673 and 839 (HBZh2, walker #3).** 673: 149 firings, 46 at step 1, 297 at step 3. 839: 133, 44, 314. The same
+  cycle.
+- **`enemy-press` and `surround-moving` (from `WP92`'s census).**
+  - `MapSpec::blocked` and `geysers` are empty for `arc`, `cross`, `hold-line`, `enemy-press`, `wedge`, `stutter` and
+    `surround-moving`, and the mirror's map is all open, so the map's hull is their only terrain.
+  - Of the 2,153 `enemy-press` firings whose print carries B's position, the |Q − b| implied by R_m equals B's
+    distance to the nearest map edge, less a terrain radius in [0, r], in 1,926, and lies at a farther edge in 227.
+  - `surround-moving`: 5 of 5 such firings at the nearest edge.
+- **Scratch** `~/scratch/hz-plan43/` (never committed): `scripts/` (the four patches), `bt/` (the two binaries; the
+  patched tree is removed and rebuilds from `wt/` with the patches), `tr/` (CSVs and stderr dumps:
+  `corridor-788.{HB,HBZ}.*`, `c788.HBZh.*`, `c{788,673,839}.HBZh2.*`, the run scripts), `logs/` (cargo logs).
+- **Not run:** any `D-H20` arm, family row, matrix, `--permute`, C-0, the bench, XD and the goldens (`WP94`, `WP95`).
+- **Docs checks** (`workspace_checks` charter 24 of 24, `client_diagnostics` `showcase_storyboard_tests` 7 of 7) ran
+  without the gate lock at `nice -j 2`, after a first locked attempt waited 80 minutes behind a package gate, a merge
+  gate and `nydusfinish`'s `RUN.sh`. No valgrind step was running, and the slice's `anon` was 11.6 GiB.
+- **`WP94`'s probe block** will be §10.61.

@@ -47,6 +47,7 @@ fn scratch_world(seed: u64) -> Result<(SimWorld, EntityId), Box<dyn Error>> {
         burrowed: false,
         collision_class: None,
         sight_radius_override: None,
+        detection_radius_override: None,
         ground_weapon_override: None,
         air_weapon_override: None,
         zone: None,

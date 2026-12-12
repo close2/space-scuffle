@@ -716,10 +716,14 @@
 // attacker plane (`ActiveProjectile::attacker_plane`, after `chain`), the `UnitOrder` tag 32 (`CancelChannel`) and the
 // schema number are hashed. Behaviour: none. The trace-identity probe (that state unhashed, at schema 84) reproduces
 // the previous list at every checkpoint, on native release.
-// Re-recorded for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 85 -> 87): each carrier's load countdown
+// Re-recorded for checksum schema 86 (plan `2026-12-09-permanent-cloak-and-thor-modes` §6, 85 -> 86): each weapon's
+// uneven strike gaps (`WeaponSpec::uneven_strike_intervals`, after `strike_interval_ticks`) and the schema number are
+// hashed. Behaviour: none. The trace-identity probe (the gaps unhashed, at schema 85) reproduces the previous list at
+// every checkpoint, on native release.
+// Re-recorded for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 86 -> 87): each carrier's load countdown
 // (`Entity::load_cooldown`, after `unload_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`,
 // after its idle ticks) and the schema number are hashed. Behaviour: none. The trace-identity probe (that state
-// unhashed, at schema 85) reproduces the previous list at every checkpoint, on native release.
+// unhashed, at schema 86) reproduces the previous list at every checkpoint, on native release.
 // Re-recorded for checksum schema 88 (plan `2026-12-10-faction-construction` §6, 87 -> 88, provisional): each
 // construction record's raiser (`Construction::raising`), hidden builder (`consumed_builder`) and shield gain
 // (`shields_per_tick`, `final_shields_residue`, after `last_worked_tick`), each entity's foundation
@@ -752,26 +756,26 @@
         (tick: 640, squads: ["red_psi"], order: HoldPosition),
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
-checksums: [
-    0xfb06656c425203ea,
-    0x368af7488a766cfc,
-    0x6b36ca525d4bc226,
-    0x160cea448f5f04d9,
-    0xf229147b7a3b8286,
-    0x3c898d9c0901fbae,
-    0xade0fcd2968fc794,
-    0x1d643343dd9d22b3,
-    0x1da284befab5a530,
-    0x46f0da7ed1d50a6d,
-    0x433cd95231daf9b5,
-    0xbc1be4ceef51a88f,
-    0x3185b2d45d489ce1,
-    0x7ab218250414d4c8,
-    0xa355eb85c0cd5278,
-    0xf6a6db5feede54d6,
-    0x1601dea68d634d5c,
-    0xddb7aa6399079203,
-    0xaeff1bc1a29cea58,
-    0x2c4f165f29d51ebb,
-],
+    checksums: [
+        0xfb06656c425203ea,
+        0x368af7488a766cfc,
+        0x6b36ca525d4bc226,
+        0x160cea448f5f04d9,
+        0x503ac87d0822c6dc,
+        0x3c898d9c0901fbae,
+        0xade0fcd2968fc794,
+        0x1d643343dd9d22b3,
+        0x40caa7361864fcdd,
+        0x46f0da7ed1d50a6d,
+        0x433cd95231daf9b5,
+        0xbc1be4ceef51a88f,
+        0x3185b2d45d489ce1,
+        0x7ab218250414d4c8,
+        0xa355eb85c0cd5278,
+        0xf6a6db5feede54d6,
+        0x1601dea68d634d5c,
+        0xddb7aa6399079203,
+        0xaeff1bc1a29cea58,
+        0x2c4f165f29d51ebb,
+    ],
 )

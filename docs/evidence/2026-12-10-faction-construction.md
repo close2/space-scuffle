@@ -284,3 +284,41 @@ head Ir 169,795,555 and 25,414,701,330, per tick 84,149,686. Change **+0.06 %**,
 
 The package gate is pending: it runs once the cloak/Thor build's schema 86 is merged into this branch (the next
 merge round), on that tree.
+
+## 7. The merge of Nydus on cloak/Thor (nydus-wp4 `84bd3bd8`, schema 86 → 87 → 88)
+
+### 7.1 Conflicts and how the three features stay whole
+
+`nydus-wp4` `84bd3bd8` carries the cloak/Thor build `0299dc34` (permanent cloak, Surveillance Mode, the Thor
+analogue's payload modes; schema 86), `origin/main` `f133fb64` (the Bunker garrison, no schema step) and Nydus
+restated at 87. It was merged into `faction-wp4` at `57f33046`.
+
+- **`catalog/spells.rs`**: `CatalogError`'s doc lists both new causes, a permanent cloak (cloak/Thor D-1) and an
+  archetype's builder spec (D-1 here).
+- **`checksum.rs`**: the schema history keeps cloak's 86 and Nydus's 87 below this plan's 88; the remark that 86
+  was not on this branch's base is removed. `CHECKSUM_SCHEMA_VERSION` stays 88 (provisional).
+- **Pins and goldens**: each keeps Nydus's 87 note and this plan's 88 note; values per §7.2.
+- **`client/src/editor/playtest.rs`** (from `main`'s B-358, through Nydus): its test record of
+  `BubbleRenderInstance` gains `raises_itself: false` (D-11's field), the only compile error of the textual merge.
+- **`docs/plans/README.md`**: Nydus's row as Nydus wrote it, then this plan's.
+- Auto-merged: `entity.rs` (the cloak derivation `stance_cloak` and `inside_foundation` are independent fields; a
+  builder inside a foundation is hidden through `is_hidden`, as a passenger is), `catalog/derivation.rs` (the Coven
+  rows derive both `permanently_cloaked` and the builder spec), the charter's C7 allowances (cloak's `catalog.rs`
+  122 and `validation.rs` 57, with every reason entry kept; checked by `workspace_checks`).
+
+### 7.2 Schema 88 on top of 87 on 86: only checksum bytes move
+
+Trace-identity probe (`~/scratch/factioncloak/probe.log`): a scratch copy of the merged tree with
+`Construction::raising`, `consumed_builder`, `shields_per_tick`, `final_shields_residue` and
+`Entity::inside_foundation` moved to the `unhashed` lists and the schema at 87 reproduces `nydus-wp4`'s goldens
+(`golden_replay`, `golden_replay_orders`, `golden_replay_coven`), the pocket, WP21 and WP23 pins,
+`SMALL_BATTLE_27_CHECKSUM` and `DEFAULT_SANDBOX_CHECKSUM`; every target exits 0 on native debug and release.
+
+Re-recorded at 88 on native release; debug produces the same lists. `golden_replay` (20 checkpoints) and
+`golden_replay_coven` (12) take new lists: their `nydus-wp4` lists at 87 already differ from `06402829`'s, because
+cloak/Thor's behaviour moves those scripted fights, and the probe above shows that this plan adds no behaviour on top
+of it. `golden_replay_orders` (60) and the 15 pins keep §6.2's values; cloak/Thor left them unchanged at 87 too. One
+schema-header literal in cloak/Thor's encoding unit test `uneven_strike_gaps_encode_their_tag_count_and_ticks` moves
+from 87 to 88 like its neighbours. Everything passes on native debug and release and on `wasm32-wasip1` release under
+wasmtime (`~/scratch/factioncloak/t-*.log`).
+
