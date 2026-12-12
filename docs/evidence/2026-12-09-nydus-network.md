@@ -337,3 +337,42 @@ target, doc tests), green. Native debug: `golden_replay_tests`, `horizon_pocket_
 **Quick gate.** `cargo gate quick` on `06402829`: green, no failing target (tests 547 s wall, slice `anon` peak
 20.1 GiB; the quick tier writes no stamp). The package gate is next; it waits until cloak/Thor's schema 86 is merged
 into this branch, since Nydus's 87 stacks on it.
+
+### 7.1 Merge of cloak/Thor, the restatement at 87 on top of 86 (2026-12-12)
+
+**Merges.** `cloak-thor-build` `0299dc34` (plan `2026-12-09-permanent-cloak-and-thor-modes`, schema 86) into
+`nydus-wp4` `a6173a16` as `9d220ea4`, then `origin/main` `f133fb64` as `84bd3bd8`. Both features are kept; the
+conflicts and their resolutions:
+
+| Files | Resolution |
+|---|---|
+| `crates/sim_core/src/catalog.rs`, `catalog/spells.rs` | the catalog error enum keeps Nydus's hold errors and cloak's permanent-cloak errors; structures use cloak's free `structure_locomotion` (Nydus's identical method dropped) |
+| `checksum.rs`, `checksum/encoding.rs` | schema 87 stacks on 86: the weapon's `uneven_strike_intervals` (86) and `load_cooldown`, `boarded_before` (87) are all hashed; the schema doc names both steps |
+| tests `attack_move_simulation_tests`, `damage_and_shields_tests` | test archetypes set both `foundation` (Nydus) and `permanently_cloaked` (cloak) |
+| goldens (`golden_replay`, `_orders`, `_coven`) and pins (`target_acquisition.rs`'s `SMALL_BATTLE_27_CHECKSUM`, `horizon_pocket`, `horizon_wp21`, `horizon_wp23`, `fixture_tests`) | cloak's 86 values taken for the probe, then restated at 87 (below); each provenance note records 86 -> 87 |
+| `crates/workspace_checks/tests/charter.rs` | C7's `catalog.rs` allowance is the real count, 122 (main 119, cloak's mode detection radius +1, Nydus +2), every reason kept; `catalog/validation.rs` takes cloak's 57 |
+| `DESIGN.md` | Nydus's Transport row and cloak's Abilities row both kept |
+| `docs/plans/README.md` (second merge) | `main`'s Bunker row (Done, merged 2026-12-11) taken; the Nydus row is this branch's |
+
+**Trace-identity probe (§6, P-23's goldens half).** On the merged tree at schema 86 with `Entity::load_cooldown`
+and `UnloadHere::boarded_before` written but unhashed, native release: `determinism_lockstep_tests`,
+`golden_replay_tests`, `horizon_pocket_tests`, `horizon_wp21_tests`, `horizon_wp23_tests`, `movement_contact_tests`,
+`checksum_state_tests`, the `sim_core` lib's `melee_scope` tests and all of `sim_fixtures` pass (every exit 0;
+`~/scratch/nyduscloak/probe.log`). Cloak's goldens and every pin reproduce exactly: S-N1 does not fire.
+
+**Restatement at 87 on top of 86** (`9d220ea4`, bytes only). `golden_replay.ron`, `golden_replay_orders.ron` and
+`golden_replay_coven.ron` re-recorded; the pins re-pinned 86 -> 87. Every pin (`SMALL_BATTLE_27_CHECKSUM`, `DEFAULT_SANDBOX_CHECKSUM`,
+the pocket, WP21 and WP23 pins) is identical to the earlier 87 value of §7; the goldens differ from §7's lists only at the
+checkpoints where cloak's hashed gaps enter (main 2 of 20, coven 8 of 12, orders none), as the probe predicts. The
+first run (`rr87-1.log`) failed only `default_sandbox_spawns_both_armies_and_bases_whole`, which still held cloak's 86
+value; re-pinned to the 87 value, every run is green: native release (`sim_core` golden, lockstep, Horizon, contact
+and checksum targets, `melee_scope`, all of `sim_fixtures`; `rr87-release.log`), native debug (goldens, Horizon pins,
+`melee_scope`, `fixture_tests`; `rr87-debug.log`) and `wasm32-wasip1` release (`golden_replay_tests`;
+`rr87-wasm.log`). Also green on `84bd3bd8`: `cargo fmt`, workspace clippy `-D warnings`, the `sim_core` lib and 27
+targeted integration tests, `sim_fixtures`, the `client` lib and `battle_card`, `workspace_checks`, and
+`client_diagnostics` `showcase_storyboard_tests` (`~/scratch/nyduscloak/t2*.log`).
+
+**Gate.** `cargo gate quick` was not run on `84bd3bd8` (queued as `~/scratch/nyduscloak/RUN.sh` and skipped): the
+targeted runs above cover the merge, and the package gate, which subsumes quick, runs once cloak/Thor has landed on
+`main` and is merged here. P-23's matrix half and S-N7 are not re-measured: cloak's behaviour change is its own
+plan's, and the Nydus state costs stand as measured in §7.
