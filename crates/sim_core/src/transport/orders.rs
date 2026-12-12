@@ -431,7 +431,7 @@ impl SimWorld {
         if target.is_loaded_in_transport() {
             return Err(TransportAdmissionError::AlreadyLoaded(passenger).into());
         }
-        if target.is_housed() {
+        if target.is_housed() || target.is_inside_foundation() {
             return Err(GameCommandError::UntargetableTarget(passenger));
         }
         if !target.is_completed {
@@ -597,6 +597,7 @@ impl SimWorld {
             && entity.is_completed
             && !entity.is_loaded_in_transport()
             && !entity.is_housed()
+            && !entity.is_inside_foundation()
             && !super::passenger_busy(entity)
             && self.can_board(entity.id)
             && !self.has_transport_passengers_prevalidated(entity.id)
@@ -746,7 +747,7 @@ impl SimWorld {
             self.end_task(id, Some(TaskEventKind::CarrierUnavailable));
             return;
         }
-        if target.is_housed() {
+        if target.is_housed() || target.is_inside_foundation() {
             return;
         }
         if !self.within_boarding_reach(actor, target, spec.load_range) {
@@ -790,7 +791,8 @@ impl SimWorld {
     /// Loads `passenger` into `carrier` once they meet, for the task of `actor` (one of the
     /// two); true if it boarded, which starts the carrier's load period (`load_period_ticks`;
     /// plan `2026-12-09-nydus-network` D-3). A refusal ends `actor`'s task with
-    /// [`TaskEventKind::CarrierUnavailable`], and a corrupt relation is also diagnosed.
+    /// [`TaskEventKind::CarrierUnavailable`], and a corrupt relation is also diagnosed, except
+    /// for a passenger in a cliff jump: the task waits for its landing.
     fn board_at_the_door(
         &mut self,
         actor: EntityId,
@@ -807,6 +809,9 @@ impl SimWorld {
                 }
                 true
             }
+            // A jumping passenger boards once it lands: the task waits (plan
+            // `2026-12-10-cliff-walkers-and-jumpers` Amendment 1 C-4, U-30).
+            Err(TransportAdmissionError::InCliffJump(_)) => false,
             Err(TransportAdmissionError::Invariant(source)) => {
                 self.report_transport_invariant(source);
                 self.end_task(actor, Some(TaskEventKind::CarrierUnavailable));

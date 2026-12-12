@@ -165,6 +165,11 @@ impl SimWorld {
             vision: knowledge.map(|(vision, _)| vision),
             block_unexplored_ramps: false,
             known_structures: knowledge.map(|(_, known)| known.as_slice()),
+            // The unit's route class (plan `2026-12-10-cliff-walkers-and-jumpers` D-4).
+            class: crate::movement::cliff_traversal_of(entity, arch, MovementLayer::Ground)
+                .map_or(sim_map::TerrainClass::GROUND, |spec| {
+                    sim_map::TerrainClass::with_step(spec.max_level_step)
+                }),
         };
         // An open straight line is the walk; only a blocked one needs a route.
         if self

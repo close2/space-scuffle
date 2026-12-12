@@ -254,7 +254,7 @@ fn foundation_field(
     let builder = world
         .catalog
         .archetypes()
-        .filter(|a| a.capabilities.can_construct)
+        .filter(|a| a.capabilities.can_construct())
         .min_by_key(|a| a.unit_type_id)
         .ok_or("a builder")?
         .clone();

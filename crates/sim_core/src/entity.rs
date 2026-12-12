@@ -863,6 +863,17 @@ pub struct Entity {
     /// cleared when the status goes and the owner returns. `None` for every unit its own owner
     /// controls. Hashed.
     pub controlled_from: Option<PlayerId>,
+    /// The cliff jump this unit is making (plan `2026-12-10-cliff-walkers-and-jumpers` D-6):
+    /// set when a jumper's leg reaches a cliff it may jump, advanced by the movement phase, and
+    /// cleared when its move-out ends or an effect that cancels its orders or displaces it ends
+    /// it (Amendment 1 C-4). While airborne the unit takes no part in movement or contact and is
+    /// action-locked. Hashed.
+    pub cliff_jump: Option<crate::movement::cliff_jump::CliffJump>,
+    /// The foundation this unit became and is hidden inside (plan
+    /// `2026-12-10-faction-construction` D-4: a `PeonRule::Consumed` builder, 5.0.14
+    /// `PeonHide 1`), until the foundation completes, is cancelled or dies. `None` for every
+    /// other unit. Hashed.
+    pub inside_foundation: Option<EntityId>,
     /// Independent ability cooldown timers for up to 4 ability slots.
     pub ability_cooldowns: [u16; 4],
     /// Uses so far of each of the first 4 ability slots whose ability has a charge limit
@@ -1150,6 +1161,8 @@ impl Entity {
             mode_zone: None,
             channel: None,
             controlled_from: None,
+            cliff_jump: None,
+            inside_foundation: None,
             ability_cooldowns: start_cooldowns(archetype, None),
             ability_uses: [0; 4],
             is_cloaked: stance_cloak(archetype, None),
@@ -1215,6 +1228,28 @@ impl Entity {
             || self.cast_lock_ticks > 0
             || self.displacement.is_some()
             || self.channel.is_some()
+            || self.is_cliff_jumping()
+    }
+
+    /// Whether the unit is off its feet in a cliff jump: pre-launch, flight or post-land (plan
+    /// `2026-12-10-cliff-walkers-and-jumpers` D-6). Such a unit takes no part in movement or
+    /// contact, steers round nobody and nobody round it, and is action-locked
+    /// ([`Self::is_action_locked`]); it stays targetable and damageable where it is.
+    #[must_use]
+    pub const fn is_cliff_jumping(&self) -> bool {
+        match &self.cliff_jump {
+            Some(jump) => jump.is_airborne(),
+            None => false,
+        }
+    }
+
+    /// Ends the unit's cliff jump at once where it stands (Amendment 1 C-4): an effect that
+    /// cancels its orders or displaces it (Abduct, Graviton Beam) takes it out of the jump, then
+    /// applies as for any unit. A unit not in a jump is unchanged.
+    pub fn end_cliff_jump(&mut self) {
+        if self.cliff_jump.take().is_some() {
+            self.velocity = SimVec2::ZERO;
+        }
     }
 
     /// Whether a queued (Shift) command joins this unit's queue rather than replacing its
@@ -1258,11 +1293,18 @@ impl Entity {
         self.is_cloaked && !self.status_modifiers.reveal
     }
 
-    /// Whether the unit takes part in the movement and collision phases: alive, in the world
-    /// and not flown by a displacement, whose position the effect engine drives (D-8).
+    /// Whether the unit takes part in the movement and collision phases: alive, in the world,
+    /// not flown by a displacement, whose position the effect engine drives (D-8), and not
+    /// airborne in a cliff jump, whose position the jump drives (plan
+    /// `2026-12-10-cliff-walkers-and-jumpers` D-6), and not hidden inside the foundation it
+    /// became, which holds it at the site's centre (plan `2026-12-10-faction-construction` D-4).
     #[must_use]
     pub fn takes_part_in_movement(&self) -> bool {
-        self.is_alive() && !self.is_loaded_in_transport() && self.displacement.is_none()
+        self.is_alive()
+            && !self.is_loaded_in_transport()
+            && self.displacement.is_none()
+            && !self.is_cliff_jumping()
+            && !self.is_inside_foundation()
     }
 
     /// The unit's hangar, if its archetype has one (plan `2026-11-28-carrier-interceptors` D-3).
@@ -1337,16 +1379,24 @@ impl Entity {
         self.task.housed_in.is_some()
     }
 
+    /// Whether this unit became a foundation and is hidden inside it (plan
+    /// `2026-12-10-faction-construction` D-4; see [`Self::inside_foundation`]).
+    #[must_use]
+    pub const fn is_inside_foundation(&self) -> bool {
+        self.inside_foundation.is_some()
+    }
+
     /// Whether this unit is in the editor's filter state `Hidden` (plan
-    /// `2026-11-24-hidden-harvesters` D-4): carried in a transport, or inside a structure that
-    /// hides its harvesters. In `StarCraft` II 5.0.14 weapons (144 of 146 `TargetFilters`),
+    /// `2026-11-24-hidden-harvesters` D-4): carried in a transport, inside a structure that
+    /// hides its harvesters, or inside the foundation it became (plan
+    /// `2026-12-10-faction-construction` D-4, 5.0.14 `PeonHide`). In `StarCraft` II 5.0.14 weapons (144 of 146 `TargetFilters`),
     /// acquisition (`AcquireFilters`), effect searches (199 of 247 `SearchFilters`), loading and
     /// the `CasterIsNotHidden` validator exclude `Hidden` units, so a hidden unit is not
     /// acquired, attacked, splashed, found by a search or loaded, and it casts, acquires and
     /// sees nothing.
     #[must_use]
     pub const fn is_hidden(&self) -> bool {
-        self.is_loaded_in_transport() || self.is_housed()
+        self.is_loaded_in_transport() || self.is_housed() || self.is_inside_foundation()
     }
 
     /// Whether this unit fires out of the carrier it is aboard (plan
@@ -1413,10 +1463,14 @@ impl Entity {
     /// and no obstacle anyone steers or is pushed around, in either contact pipeline. True for a
     /// [hidden](Self::is_hidden) unit (plan `2026-11-24-hidden-harvesters` D-11, Amendment 1), a
     /// harvester on its mining walk (`is_mineral_walking`) and a unit whose statuses suppress
-    /// collision. The unit itself still moves.
+    /// collision, and a unit airborne in a cliff jump ([`Self::is_cliff_jumping`]; plan
+    /// `2026-12-10-cliff-walkers-and-jumpers` U-32). The unit itself still moves.
     #[must_use]
     pub const fn passes_through_units(&self) -> bool {
-        self.is_hidden() || self.is_mineral_walking || self.status_modifiers.suppress_collision
+        self.is_hidden()
+            || self.is_mineral_walking
+            || self.status_modifiers.suppress_collision
+            || self.is_cliff_jumping()
     }
 
     /// Whether the front order is a task, which [`crate::economy`] drives instead of movement.
@@ -1526,7 +1580,9 @@ impl Entity {
         mut order: UnitOrder,
         queue: bool,
     ) -> Result<bool, EntityAdmissionError> {
-        if self.is_loaded_in_transport() {
+        // A unit inside the foundation it became takes no order until a cancel returns it
+        // (plan `2026-12-10-faction-construction` D-4).
+        if self.is_loaded_in_transport() || self.is_inside_foundation() {
             return Ok(false);
         }
         if let UnitOrder::AttackTarget { origin, .. } = &mut order {

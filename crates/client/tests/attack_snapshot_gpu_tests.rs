@@ -877,6 +877,10 @@ fn stage_foundation(world: &mut sim_core::SimWorld, structure: sim_types::Entity
         paid_minerals: 0,
         paid_gas: 0,
         last_worked_tick: None,
+        raising: sim_core::production::construction::Raising::Builders,
+        consumed_builder: None,
+        shields_per_tick: sim_types::SimScalar::ZERO,
+        final_shields_residue: sim_types::SimScalar::ZERO,
     });
     entity.hp = max_hp * sim_types::SimScalar::from_num(FOUNDATION_PROGRESS);
 }

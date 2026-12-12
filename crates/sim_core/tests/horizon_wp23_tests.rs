@@ -132,7 +132,15 @@ fn solver_is_unaffected_by_wp23() {
 /// countdown (`Entity::load_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`) and
 /// the schema number are hashed; behaviour unchanged (the trace-identity probe, that state unhashed at
 /// schema 86, reproduces the previous value).
-const SOLVER_GAP_A_CHECKSUM: u64 = 9_537_854_639_106_580_479;
+/// Re-pinned for checksum schema 88 (plan `2026-12-10-faction-construction` §6, 87 -> 88,
+/// provisional, on plan `2026-12-09-nydus-network`'s 87): each construction record's raiser, hidden
+/// builder and shield gain, each entity's foundation and the schema number are hashed; behaviour
+/// unchanged (the trace-identity probe, that state unhashed at schema 87, reproduces the previous
+/// value).
+/// Re-pinned for checksum schema 89 (plan `2026-12-10-cliff-walkers-and-jumpers` §6, 88 -> 89): each
+/// entity's cliff jump and the schema number are hashed; behaviour unchanged (the latency probe,
+/// the jump unhashed at schema 88, reproduces the previous value).
+const SOLVER_GAP_A_CHECKSUM: u64 = 11_128_682_651_169_702_671;
 /// `Solver`'s world checksum after `gap` XD 7,065,557, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -173,7 +181,15 @@ const SOLVER_GAP_A_CHECKSUM: u64 = 9_537_854_639_106_580_479;
 /// countdown (`Entity::load_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`) and
 /// the schema number are hashed; behaviour unchanged (the trace-identity probe, that state unhashed at
 /// schema 86, reproduces the previous value).
-const SOLVER_GAP_B_CHECKSUM: u64 = 4_820_182_267_600_795_387;
+/// Re-pinned for checksum schema 88 (plan `2026-12-10-faction-construction` §6, 87 -> 88,
+/// provisional, on plan `2026-12-09-nydus-network`'s 87): each construction record's raiser, hidden
+/// builder and shield gain, each entity's foundation and the schema number are hashed; behaviour
+/// unchanged (the trace-identity probe, that state unhashed at schema 87, reproduces the previous
+/// value).
+/// Re-pinned for checksum schema 89 (plan `2026-12-10-cliff-walkers-and-jumpers` §6, 88 -> 89): each
+/// entity's cliff jump and the schema number are hashed; behaviour unchanged (the latency probe,
+/// the jump unhashed at schema 88, reproduces the previous value).
+const SOLVER_GAP_B_CHECKSUM: u64 = 2_862_049_021_247_306_506;
 /// `Solver`'s world checksum after `gap` development seed 759, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -214,7 +230,15 @@ const SOLVER_GAP_B_CHECKSUM: u64 = 4_820_182_267_600_795_387;
 /// countdown (`Entity::load_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`) and
 /// the schema number are hashed; behaviour unchanged (the trace-identity probe, that state unhashed at
 /// schema 86, reproduces the previous value).
-const SOLVER_GAP_DEV_CHECKSUM: u64 = 8_453_221_536_577_815_406;
+/// Re-pinned for checksum schema 88 (plan `2026-12-10-faction-construction` §6, 87 -> 88,
+/// provisional, on plan `2026-12-09-nydus-network`'s 87): each construction record's raiser, hidden
+/// builder and shield gain, each entity's foundation and the schema number are hashed; behaviour
+/// unchanged (the trace-identity probe, that state unhashed at schema 87, reproduces the previous
+/// value).
+/// Re-pinned for checksum schema 89 (plan `2026-12-10-cliff-walkers-and-jumpers` §6, 88 -> 89): each
+/// entity's cliff jump and the schema number are hashed; behaviour unchanged (the latency probe,
+/// the jump unhashed at schema 88, reproduces the previous value).
+const SOLVER_GAP_DEV_CHECKSUM: u64 = 15_747_124_994_142_224_603;
 /// `Solver`'s world checksum after `cross` development seed 1, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -255,7 +279,15 @@ const SOLVER_GAP_DEV_CHECKSUM: u64 = 8_453_221_536_577_815_406;
 /// countdown (`Entity::load_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`) and
 /// the schema number are hashed; behaviour unchanged (the trace-identity probe, that state unhashed at
 /// schema 86, reproduces the previous value).
-const SOLVER_CROSS_CHECKSUM: u64 = 6_908_043_937_188_136_066;
+/// Re-pinned for checksum schema 88 (plan `2026-12-10-faction-construction` §6, 87 -> 88,
+/// provisional, on plan `2026-12-09-nydus-network`'s 87): each construction record's raiser, hidden
+/// builder and shield gain, each entity's foundation and the schema number are hashed; behaviour
+/// unchanged (the trace-identity probe, that state unhashed at schema 87, reproduces the previous
+/// value).
+/// Re-pinned for checksum schema 89 (plan `2026-12-10-cliff-walkers-and-jumpers` §6, 88 -> 89): each
+/// entity's cliff jump and the schema number are hashed; behaviour unchanged (the latency probe,
+/// the jump unhashed at schema 88, reproduces the previous value).
+const SOLVER_CROSS_CHECKSUM: u64 = 14_165_131_477_494_223_482;
 /// `Solver`'s world checksum after `enemy-press` development seed 311, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -302,4 +334,12 @@ const SOLVER_CROSS_CHECKSUM: u64 = 6_908_043_937_188_136_066;
 /// countdown (`Entity::load_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`) and
 /// the schema number are hashed; behaviour unchanged (the trace-identity probe, that state unhashed at
 /// schema 86, reproduces the previous value).
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 4_597_486_870_379_645_175;
+/// Re-pinned for checksum schema 88 (plan `2026-12-10-faction-construction` §6, 87 -> 88,
+/// provisional, on plan `2026-12-09-nydus-network`'s 87): each construction record's raiser, hidden
+/// builder and shield gain, each entity's foundation and the schema number are hashed; behaviour
+/// unchanged (the trace-identity probe, that state unhashed at schema 87, reproduces the previous
+/// value).
+/// Re-pinned for checksum schema 89 (plan `2026-12-10-cliff-walkers-and-jumpers` §6, 88 -> 89): each
+/// entity's cliff jump and the schema number are hashed; behaviour unchanged (the latency probe,
+/// the jump unhashed at schema 88, reproduces the previous value).
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 12_118_641_967_339_765_010;

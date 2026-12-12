@@ -134,7 +134,7 @@ fn ticks_to_lay_one_cell(start: SimVec2) -> Option<u32> {
     let builder = world
         .catalog
         .archetypes()
-        .find(|a| a.capabilities.can_construct && a.harvester.is_some())
+        .find(|a| a.capabilities.can_construct() && a.harvester.is_some())
         .expect("invariant: the shipped catalog has a harvester-capable builder")
         .clone();
     let faction = builder.faction;
@@ -490,7 +490,7 @@ fn a_one_cell_sensor_analogue_is_placed_built_and_walked_round() {
         .catalog
         .archetypes()
         .find(|a| {
-            a.capabilities.can_construct && a.harvester.is_some() && a.faction == tower.faction
+            a.capabilities.can_construct() && a.harvester.is_some() && a.faction == tower.faction
         })
         .expect("invariant: the one-cell structure's faction has a builder")
         .unit_type_id;

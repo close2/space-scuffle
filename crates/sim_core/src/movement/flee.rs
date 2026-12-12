@@ -17,7 +17,7 @@
 use super::{MotionPolicy, MovementInvariant, MovementLayer, MovementMathError};
 use crate::entity::Entity;
 use crate::SimWorld;
-use sim_map::{CellFlags, SimMap};
+use sim_map::{CellFlags, SimMap, TerrainClass};
 use sim_types::{EntityId, SimAngle, SimScalar, SimVec2};
 
 /// Squared distance, in raw Q64.64, within which a threat counts as standing on its victim.
@@ -42,6 +42,9 @@ impl SimWorld {
                 radius: SimScalar::ONE,
                 terrain: SimScalar::ONE,
                 class: sim_types::CollisionClass::GROUND,
+                route_class: TerrainClass::GROUND,
+                step_class: TerrainClass::GROUND,
+                jumps: false,
             },
             victim_pos,
             threat_pos,
@@ -178,7 +181,21 @@ impl SimWorld {
     /// collision pushes.
     #[must_use]
     pub fn is_position_pathable(map: &SimMap, current_pos: SimVec2, target_pos: SimVec2) -> bool {
-        map.ground_segment_is_connected(current_pos, target_pos, |_, next| {
+        Self::is_position_pathable_in(map, TerrainClass::GROUND, current_pos, target_pos)
+    }
+
+    /// [`Self::is_position_pathable`] for a body of terrain class `class` (plan
+    /// `2026-12-10-cliff-walkers-and-jumpers` D-4): its terrain edges are judged under `class`
+    /// (`GameMap::ground_segment_is_connected_in`), so a cliff walker's step may cross a cliff
+    /// its class crosses. Structures and resource nodes refuse the segment as for ground.
+    #[must_use]
+    pub fn is_position_pathable_in(
+        map: &SimMap,
+        class: TerrainClass,
+        current_pos: SimVec2,
+        target_pos: SimVec2,
+    ) -> bool {
+        map.ground_segment_is_connected_in(class, current_pos, target_pos, |_, next| {
             map.cell(next.0, next.1).is_ok_and(|cell| {
                 let structure = cell.flags.contains(CellFlags::OCCUPIED_BY_STRUCTURE);
                 let resource = cell.flags.contains(CellFlags::OCCUPIED_BY_RESOURCE);

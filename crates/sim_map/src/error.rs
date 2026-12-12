@@ -198,6 +198,15 @@ pub enum MapError {
         goal: SimVec2,
     },
 
+    /// A navigation request named a terrain class the pathfinder holds no mesh for (plan
+    /// `2026-12-10-cliff-walkers-and-jumpers` D-3): the pathfinder was built without it
+    /// ([`crate::Pathfinder::with_classes`]). Never answered with another class's mesh.
+    #[error("no navigation mesh for terrain class {class:?}")]
+    UnknownTerrainClass {
+        /// The class the request named.
+        class: crate::TerrainClass,
+    },
+
     /// Map dimensions must be greater than zero.
     #[error("invalid map dimensions: width={width}, height={height}")]
     InvalidDimensions {

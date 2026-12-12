@@ -3,7 +3,7 @@
 use crate::enums::{AnimState, ResourceKind, ShapeKind, SilhouetteClass, WeaponVisualKind};
 use crate::ids::{EntityId, PlayerId, ResourceNodeId, Tick, UnitTypeId, MAX_PLAYERS};
 use crate::presentation::{
-    AbilitySource, ArcView, AreaView, Concealment, EffectSource, LineView, LinkView,
+    AbilitySource, ArcView, AreaView, CliffJumpView, Concealment, EffectSource, LineView, LinkView,
     SpellMissileView, StanceView, StatusFlags, StatusView, StrikeEnds,
 };
 use crate::supply::Supply;
@@ -58,6 +58,13 @@ pub struct BubbleRenderInstance {
     /// alone (B-210). Older records read it as `None`.
     #[serde(default)]
     pub construction_hp_ratio: Option<f32>,
+    /// On a structure under construction, whether it advances by itself with no builder at its
+    /// edge (plan `2026-12-10-faction-construction` D-11): a Protoss warp-in, a Zerg morph or a
+    /// structure an ability lays. Such a foundation refuses `Construct`, so a client offers it
+    /// only Cancel. `false` on anything else, on a foundation its builders raise and on a
+    /// remembered image. Older records read it as `false`.
+    #[serde(default)]
+    pub raises_itself: bool,
     /// Shield energy ratio (0.0..=1.0) driving outer energy sheen.
     pub shield_ratio: f32,
     /// Decaying ripple intensity (0.0..=1.0) at shield impact point.
@@ -93,8 +100,9 @@ pub struct BubbleRenderInstance {
     #[serde(default)]
     pub barrier_ratio: f32,
     /// Inside a structure, hidden from every player (plan `2026-11-24-hidden-harvesters` D-9): a
-    /// gatherer in its extractor. A client draws and picks nothing of it. Older records read it
-    /// as `false`.
+    /// gatherer in its extractor, or a builder inside the foundation it became (plan
+    /// `2026-12-10-faction-construction` D-11, 5.0.14 `PeonHide`). A client draws, picks and
+    /// selects nothing of it. Older records read it as `false`.
     #[serde(default)]
     pub housed: bool,
     /// The point of the zone this unit's zoned mode holds, world units `[x, y]` (plan
@@ -103,6 +111,10 @@ pub struct BubbleRenderInstance {
     /// `None`.
     #[serde(default)]
     pub mode_zone: Option<[f32; 2]>,
+    /// The cliff jump this unit is in, if any (plan `2026-12-10-cliff-walkers-and-jumpers` D-9).
+    /// While it flies, `world_pos[2]` is the drawn arc's height. Older records read it as `None`.
+    #[serde(default)]
+    pub cliff_jump: Option<CliffJumpView>,
 }
 
 impl BubbleRenderInstance {
@@ -605,9 +617,11 @@ mod tests {
             stance: StanceView::default(),
             status: StatusFlags::default(),
             construction_hp_ratio: None,
+            raises_itself: false,
             barrier_ratio: 0.0,
             housed: false,
             mode_zone: None,
+            cliff_jump: None,
         };
 
         let event = CombatEventVisual::HitscanTracer {

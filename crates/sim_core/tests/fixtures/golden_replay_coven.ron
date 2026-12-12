@@ -21,8 +21,17 @@
 // (`Entity::load_cooldown`, after `unload_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`,
 // after its idle ticks) and the schema number are hashed. Behaviour: none. The trace-identity probe (that state
 // unhashed, at schema 86) reproduces the previous list at every checkpoint, on native release.
+// Re-recorded for checksum schema 88 (plan `2026-12-10-faction-construction` §6, 87 -> 88, provisional): each
+// construction record's raiser (`Construction::raising`), hidden builder (`consumed_builder`) and shield gain
+// (`shields_per_tick`, `final_shields_residue`, after `last_worked_tick`), each entity's foundation
+// (`Entity::inside_foundation`, after `controlled_from`) and the schema number are hashed. Behaviour: none. The
+// trace-identity probe (that state unhashed, at schema 87) reproduces the previous list at every checkpoint, on
+// native debug and release.
+// Re-recorded for plan 2026-12-10-cliff-walkers-and-jumpers (checksum schema 88 -> 89, provisional): each entity's
+// cliff jump (`Entity::cliff_jump`, after `movement`) and the schema number are hashed. Behaviour: none. The latency
+// probe (the jump unhashed, at schema 88) reproduces the previous list at every checkpoint.
 (
-    checksum_schema: 87,
+    checksum_schema: 89,
     seed: 0xC0E7_2026_1209,
     total_ticks: 600,
     checkpoint_interval: 50,
@@ -52,17 +61,17 @@
         (tick: 540, squads: ["swarm_pack", "swarm_line"], order: Stop),
     ],
     checksums: [
-        0x9113e02cee2446d5,
-        0x42624e0b0b88c186,
-        0x94ccd7273c189b35,
-        0xba048409b7020aa3,
-        0x3b3fad6a76332f5d,
-        0xc8fe97be69cde207,
-        0x74ea6052bdcb2d92,
-        0x10f47663a5310041,
-        0xc98d8e7836b434a6,
-        0x9f39177935e80472,
-        0xfe86c173b8f0c815,
-        0x62700f7ec0abfb63,
+        0xa28f32d479860274,
+        0x8fa692af1c617b3e,
+        0x7babd1c71bf86be4,
+        0x3d2775ef5aa1bc4d,
+        0x9f1068c398f9df8d,
+        0xe3ae0588e294a2b2,
+        0x77e567f230b3f543,
+        0x42526ad32d2b3389,
+        0x512900cadfc711a5,
+        0xdf4a7188df82e481,
+        0x54bc7ca906cd76f4,
+        0x8b894b715641942d,
     ],
 )

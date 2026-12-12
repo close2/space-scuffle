@@ -43,6 +43,15 @@
 //! it, the traversal predicate refuses an endpoint beyond it, and placement keeps swept bodies
 //! out of it.
 //!
+//! # Terrain classes
+//! A cut's outer triangle and a bevel's triangle are closed to ground. For a
+//! [`crate::TerrainClass`] that crosses both of the clipped cell's edges towards the two lower
+//! cells the clip faces, `L₁ = X + (dx, 0)` and `L₂ = X + (0, dy)`, the triangle is open terrain
+//! at `X`'s level, and its foot or toe is a seam ([`GameMap::clip_is_open_in`]; plan
+//! `2026-12-10-cliff-walkers-and-jumpers` D-2): a unit crossing the cliff passes over the face, so
+//! a face reachable from both sides is the edge it crosses, drawn at 45°. Where the class crosses
+//! only one of the two edges, the face would drop further than its step, and it stays closed.
+//!
 //! # Invariants
 //! - **Pure:** a cut is a function of the 3x3 block of cells around `X` alone, and a bevel a
 //!   function of its dual cell's four cells plus the cut test of `X`'s 3x3 block, both evaluated
@@ -411,6 +420,36 @@ impl GameMap {
             }
         }
         ConvexBevel::corners_of_block(&block)
+    }
+
+    /// Whether the triangle of the clip of cell `cell` (grid cells) at its corner in direction
+    /// `dir` (`(dx, dy)`, each `±1`) is open to movers of `class` (plan
+    /// `2026-12-10-cliff-walkers-and-jumpers` D-2): `class` crosses both of the cell's edges
+    /// towards `L₁ = cell + (dx, 0)` and `L₂ = cell + (0, dy)`
+    /// ([`Self::terrain_step_is_connected_in`]). The clip is the cell's diagonal cut or one of its
+    /// convex bevels in that direction; the rule is the same for both.
+    ///
+    /// Never true for [`crate::TerrainClass::GROUND`]: a cut or bevel needs both neighbours below
+    /// the cell, and ground crosses no level difference. Off the map, or towards a neighbour off
+    /// the map, it is false.
+    #[must_use]
+    pub fn clip_is_open_in(
+        &self,
+        class: crate::TerrainClass,
+        cell: (u32, u32),
+        dir: (i8, i8),
+    ) -> bool {
+        let neighbour = |offset: (i8, i8)| {
+            Some((
+                cell.0.checked_add_signed(i32::from(offset.0))?,
+                cell.1.checked_add_signed(i32::from(offset.1))?,
+            ))
+        };
+        let crossable = |offset: (i8, i8)| {
+            neighbour(offset)
+                .is_some_and(|other| self.terrain_step_is_connected_in(class, cell, other))
+        };
+        !class.is_ground() && crossable((dir.0, 0)) && crossable((0, dir.1))
     }
 
     /// Whether the outline of `footprint` crosses the toe of a convex bevel (plan
@@ -982,5 +1021,39 @@ mod tests {
         assert_eq!(marching_level(&map, 1, 1), Some(3));
         assert_eq!(marching_level(&map, 2, 2), None);
         assert_eq!(map.diagonal_cut(3, 3), None);
+    }
+
+    /// D-2 of plan `2026-12-10-cliff-walkers-and-jumpers`: a clip is open to a class exactly when
+    /// the class crosses both of the cell's edges towards the cells the clip faces. Ground never;
+    /// a one-level cut opens to step 1; a cut that drops one level on one side and two on the
+    /// other opens to step 2 only; a direction off the map is closed.
+    #[test]
+    fn a_clip_opens_to_a_class_that_crosses_both_of_its_edges() {
+        use crate::TerrainClass;
+        let (ground, step1, step2) = (
+            TerrainClass::GROUND,
+            TerrainClass::with_step(1),
+            TerrainClass::with_step(2),
+        );
+        let run = block_map(RUN_CELL, None);
+        assert!(run.diagonal_cut(1, 1).is_some_and(|cut| cut.dir == (1, 1)));
+        assert!(!run.clip_is_open_in(ground, (1, 1), (1, 1)));
+        assert!(run.clip_is_open_in(step1, (1, 1), (1, 1)));
+        assert!(run.clip_is_open_in(step2, (1, 1), (1, 1)));
+        // Level 2 over 0 towards L1 = (2, 1) and over 1 towards L2 = (1, 2).
+        let stacked = block_map([[2, 2, 2], [2, 2, 0], [2, 1, 0]], None);
+        assert!(stacked
+            .diagonal_cut(1, 1)
+            .is_some_and(|cut| cut.dir == (1, 1)));
+        assert!(stacked.terrain_step_is_connected_in(step1, (1, 1), (1, 2)));
+        assert!(!stacked.terrain_step_is_connected_in(step1, (1, 1), (2, 1)));
+        assert!(
+            !stacked.clip_is_open_in(step1, (1, 1), (1, 1)),
+            "one side only"
+        );
+        assert!(stacked.clip_is_open_in(step2, (1, 1), (1, 1)));
+        // A neighbour off the map is never crossed.
+        assert!(!run.clip_is_open_in(step2, (0, 0), (-1, -1)));
+        assert!(!run.clip_is_open_in(step2, (2, 2), (1, 1)));
     }
 }
