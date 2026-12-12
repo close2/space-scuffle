@@ -1216,6 +1216,7 @@ impl References for UnitArchetypeDef {
             order_targetable: _,
             creep_speed_multiplier: _,
             morph_only: _,
+            permanently_cloaked: _,
         } = self;
         ground_weapon.walk(visitor)?;
         air_weapon.walk(visitor)?;
@@ -1445,6 +1446,7 @@ impl References for WeaponSpecDef {
             attacks_count: _,
             first_strike_delay_ticks: _,
             strike_interval_ticks: _,
+            uneven_strike_intervals_ticks: _,
             followup_max_distance: _,
             channeled: _,
             period_ticks: _,
@@ -1503,6 +1505,7 @@ impl References for WeaponSpec {
             attacks_count: _,
             first_strike_delay_ticks: _,
             strike_interval_ticks: _,
+            uneven_strike_intervals: _,
             followup_max_distance: _,
             channeled: _,
             period_ticks: _,
@@ -1675,6 +1678,7 @@ impl References for UnitModeSpecDef {
             locomotion: _,
             landing: _,
             scan_range_override: _,
+            detection_radius_override: _,
             hp_regen_per_tick: _,
             // A stance's ability list names abilities of its own row, keys inherited by the twin.
             abilities: _,

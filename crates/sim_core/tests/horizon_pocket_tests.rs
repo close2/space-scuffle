@@ -87,7 +87,11 @@ const POCKET_TOLERANCE: f64 = 0.1;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-const SOLVER_CHECKSUM: u64 = 2_592_135_997_861_342_487;
+/// Re-pinned for checksum schema 86 (plan `2026-12-09-permanent-cloak-and-thor-modes` §6, 85 -> 86):
+/// each weapon's uneven strike gaps (`WeaponSpec::uneven_strike_intervals`) and the schema number are
+/// hashed; behaviour unchanged (the trace-identity probe, the gaps unhashed at schema 85, reproduces
+/// the previous value).
+const SOLVER_CHECKSUM: u64 = 1_372_262_190_185_893_495;
 
 /// The attacker of the scene: radius 0.375, speed 0.1875, range 0.75, push priority 10.
 const ATTACKER: ScratchArchetype = ScratchArchetype {

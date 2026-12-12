@@ -270,7 +270,11 @@ use std::collections::BTreeMap;
 /// 32, `CancelChannel`, with no payload; and each projectile's attacker plane,
 /// `ActiveProjectile::attacker_plane` (a `MoverType` tag), after `chain` (plan
 /// `2026-12-08-control-spells` §6, D-8).
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 85;
+/// Schema 86 adds each weapon's uneven strike gaps, `WeaponSpec::uneven_strike_intervals` (an
+/// option tag, then the count of gaps and each gap, a `u16`), after `strike_interval_ticks`,
+/// wherever a weapon is hashed (projectiles and pending shots; plan
+/// `2026-12-09-permanent-cloak-and-thor-modes` §6, D-3).
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 86;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.
