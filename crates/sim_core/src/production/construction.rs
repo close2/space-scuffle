@@ -3,26 +3,43 @@
 //! # The life of a building
 //! 1. **Order.** `Build` is admitted against cost, tech, a capable builder and the site, all
 //!    before anything changes. Nothing is paid yet; two orders may promise the same minerals.
-//! 2. **Walk.** The builder walks to the edge of the site.
+//! 2. **Walk.** The builder walks to the edge of the site, or, if its `BuilderSpec` lays from
+//!    the centre (the Drone analogue's, plan `2026-12-10-faction-construction` D-4), onto it.
 //! 3. **Payment.** On arrival every check is repeated, and the foundation appears in one
 //!    transaction with its payment. This is the moment resources are spent. If the site or
 //!    the money has gone, the order ends with a [`TaskEventKind::BuildAbandoned`] event.
-//! 4. **Raising.** The foundation's countdown advances one tick for each tick a builder works
-//!    at its edge, however many are there. Hit points rise with it from a tenth of the
-//!    maximum, and damage taken stays taken. Nothing regenerates until completion: life moves
-//!    only with the work and with damage, and energy holds the archetype's start energy.
-//!    Shields, supply, weapons and production wait for completion.
+//! 4. **Raising.** Who advances the foundation is fixed when it is laid, in its record's
+//!    [`Raising`] (plan `2026-12-10-faction-construction` D-2), by the builder's
+//!    `BuilderSpec`. A maintained builder's (the SCV analogue's, 5.0.14 `PeonMaintained 1`)
+//!    is raised by its builders: its countdown advances one tick for each tick a builder works
+//!    at its edge, however many are there. A released builder's (the Probe analogue's,
+//!    `PeonMaintained 0`) raises itself one tick per production phase, and its builder's
+//!    `Build` ends as the foundation is laid (D-3). A consumed builder's (the Drone analogue's,
+//!    `PeonHide 1`) raises itself too, and its builder is hidden inside it with no supply
+//!    until it completes, is cancelled or dies (D-4, `production::consumed`). Hit points and
+//!    shields rise with it from the row's `build_vital_start` of their maxima (a tenth by
+//!    default, plan `2026-12-10-faction-construction` D-8, B-350; the whole for a structure that
+//!    emerges at full life, plan `2026-12-09-nydus-network` D-8), and damage taken stays taken.
+//!    Nothing regenerates until completion: life and shields move only with the work and with
+//!    damage, and energy holds the archetype's start energy. Supply, weapons and production
+//!    wait for completion.
 //! 5. **Completion.** Each builder's `Construct` order ends. A builder at the edge of a gas
 //!    extractor that has just completed, able to gather and with nothing queued behind its
 //!    order, gathers from it instead (plan `2026-12-03-worker-to-unfinished-extractor` D-5).
+//!    A foundation that raises itself reports its own completion (D-9). The builder hidden
+//!    inside a consumed builder's foundation leaves the world (`PeonKillFinish 1`).
 //!
 //! # Interruptions
-//! - **Builder lost or called away:** construction pauses. The foundation keeps its progress,
-//!   stays damageable and counts as a structure, and any capable unit resumes it with
-//!   `Construct`.
+//! - **Builder lost or called away:** construction of a foundation raised by its builders
+//!   pauses. The foundation keeps its progress, stays damageable and counts as a structure, and
+//!   any capable unit resumes it with `Construct`. A foundation that raises itself never pauses,
+//!   and `Construct` on it is refused (D-5).
 //! - **`CancelConstruction`:** the foundation is removed through the normal death path and
-//!   [`CONSTRUCTION_CANCEL_REFUND_PERCENT`] of its payment returns.
-//! - **Foundation destroyed:** nothing is refunded, and its builder's order ends.
+//!   [`CONSTRUCTION_CANCEL_REFUND_PERCENT`] of its payment returns, unless its row is not
+//!   `cancelable` (plan `2026-12-09-nydus-network` D-8), which refuses the whole command. A
+//!   builder hidden inside comes back out at the site's centre with its supply.
+//! - **Foundation destroyed:** nothing is refunded, and its builder's order ends. A builder
+//!   hidden inside dies with it.
 //!
 //! # Invariants
 //! - A foundation contributes no supply until it completes, so the supply ledger only ever
@@ -38,13 +55,16 @@
 //!   where the player does not see now. The flags are derived on demand, never stored.
 
 use super::{PreparedSpawn, ProductionInvariant, STANDARD_SUPPLY_CAP};
+use crate::catalog::VitalStartFactor;
 use crate::economy::{Footprint, GameCommandError, GameCommandReceipt, TaskEventKind};
+use crate::world::presentation::StructureAlertRecord;
 use crate::{SimWorld, UnitArchetype};
 use sim_map::PlacementFailureReason;
 use sim_types::Supply;
 use sim_types::{
-    AnimState, EntityId, PlacementFlag, PlacementFlags, PlayerId, ResourceKind, ResourceNodeId,
-    ShapeKind, SimScalar, Tick, UnitOrder, UnitTypeId, VisibilityState,
+    AnimState, BuildApproach, BuilderSpec, EntityId, PeonRule, PlacementFlag, PlacementFlags,
+    PlayerId, ResourceKind, ResourceNodeId, ShapeKind, SimScalar, SimVec2, Tick, UnitOrder,
+    UnitTypeId, VisibilityState,
 };
 use thiserror::Error;
 
@@ -59,9 +79,6 @@ pub(crate) enum Knowledge {
 
 /// Share of a foundation's payment that `CancelConstruction` returns, rounded down.
 pub const CONSTRUCTION_CANCEL_REFUND_PERCENT: u32 = 75;
-
-/// A foundation starts at one part in this many of its maximum hit points.
-const FOUNDATION_HP_DIVISOR: i32 = 10;
 
 /// Ticks a builder waits at its site for bodies to leave before giving the order up.
 const SITE_PATIENCE_TICKS: u16 = 50;
@@ -83,9 +100,55 @@ pub struct Construction {
     pub paid_gas: u32,
     /// Latest tick a builder advanced this foundation, so two builders cannot double its rate.
     pub last_worked_tick: Option<Tick>,
+    /// Who advances this foundation (plan `2026-12-10-faction-construction` D-2): its builders
+    /// at its edge, or the foundation itself on every production phase. Fixed at laying.
+    pub raising: Raising,
+    /// The builder hidden inside this foundation, if any (plan `2026-12-10-faction-construction`
+    /// D-4: a `PeonRule::Consumed` builder, 5.0.14 `PeonHide`). `None` for every foundation a
+    /// maintained or released builder or an ability lays.
+    pub consumed_builder: Option<ConsumedBuilder>,
+    /// Shields gained per worked tick (plan `2026-12-10-faction-construction` D-8, B-350): the
+    /// shields a foundation lacks at laying spread over its worked ticks, as life is. Zero for a
+    /// structure without shields.
+    pub shields_per_tick: SimScalar,
+    /// Shields the final worked tick adds beyond `shields_per_tick` to absorb rounding (D-8).
+    pub final_shields_residue: SimScalar,
+}
+
+/// Who advances a foundation (plan `2026-12-10-faction-construction` D-2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Raising {
+    /// A builder must work at the foundation's edge for every tick it advances (5.0.14
+    /// `PeonMaintained 1`, the SCV's): construction pauses when none is there, and any capable
+    /// unit of the faction resumes it with `Construct`.
+    Builders,
+    /// The foundation advances by itself on every production phase, with no builder (5.0.14
+    /// `PeonMaintained 0`: the Probe's warp-in, the Drone's morph and a structure an ability
+    /// lays). `Construct` on it is refused.
+    Itself,
+}
+
+/// The builder hidden inside a foundation it became (plan `2026-12-10-faction-construction`
+/// D-4; 5.0.14 `PeonHide 1`, `PeonKillFinish 1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConsumedBuilder {
+    /// The hidden unit.
+    pub unit: EntityId,
+    /// Whether the unit comes back out when the foundation leaves the world: set by a cancel;
+    /// otherwise the unit dies with its foundation, or is removed at completion.
+    pub release: bool,
 }
 
 impl Construction {
+    /// Whether this foundation advances by itself, with no builder ([`Raising::Itself`]): a
+    /// Probe's warp-in, a Drone's morph or a structure an ability lays. Presentation reads it
+    /// (plan `2026-12-10-faction-construction` D-11): `Construct` on such a foundation is
+    /// refused, so the client never offers it.
+    #[must_use]
+    pub fn raises_itself(&self) -> bool {
+        self.raising == Raising::Itself
+    }
+
     /// Whether a builder advanced this foundation on `latest_tick`, the world's latest simulated
     /// tick (`SimWorld::current_tick` between steps): someone is working at it now, rather than
     /// it standing paused. Presentation reads it to choose a right click's order on one's own
@@ -110,6 +173,54 @@ impl Construction {
         }
         let remaining = i32::try_from(self.remaining_ticks).unwrap_or(i32::MAX);
         max_hp - self.final_hp_residue - self.hp_per_tick * SimScalar::from_i32(remaining)
+    }
+
+    /// Shields this construction has built so far on a structure whose maximum shields are
+    /// `max_shields` (plan `2026-12-10-faction-construction` D-8, B-350): the shields an unhurt
+    /// foundation has now, `max_shields` less what its `remaining_ticks` would still add (every
+    /// tick `shields_per_tick`, the last also `final_shields_residue`). It mirrors
+    /// [`Self::built_hp`] for presentation; the simulation's own growth is
+    /// `SimWorld::work_on_foundation`'s.
+    #[must_use]
+    pub fn built_shields(&self, max_shields: SimScalar) -> SimScalar {
+        if self.remaining_ticks == 0 {
+            return max_shields;
+        }
+        let remaining = i32::try_from(self.remaining_ticks).unwrap_or(i32::MAX);
+        max_shields
+            - self.final_shields_residue
+            - self.shields_per_tick * SimScalar::from_i32(remaining)
+    }
+}
+
+/// How one vital of a foundation grows (plan `2026-12-10-faction-construction` D-8): the value it
+/// is laid with, what each worked tick adds and what the final tick adds beyond that.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct VitalGrowth {
+    /// The vital at laying: `factor` of the maximum.
+    start: SimScalar,
+    /// Gained on every worked tick.
+    per_tick: SimScalar,
+    /// Added by the final worked tick beyond `per_tick`, so the last tick reaches the maximum
+    /// exactly.
+    final_residue: SimScalar,
+}
+
+impl VitalGrowth {
+    /// The growth of a vital of maximum `max` that starts at `factor` of it and is built over
+    /// `ticks` worked ticks (at least one). Life and shields share it, so both start at the
+    /// same fraction (5.0.14 `VitalStartFactor`, one field for both; plan
+    /// `2026-12-09-nydus-network` D-8) and reach their maxima on the same tick.
+    fn of(max: SimScalar, factor: VitalStartFactor, ticks: u32) -> Self {
+        let start = factor.of(max);
+        let gained = max - start;
+        let divisor = i32::try_from(ticks.max(1)).unwrap_or(i32::MAX);
+        let per_tick = gained / SimScalar::from_i32(divisor);
+        Self {
+            start,
+            per_tick,
+            final_residue: gained - per_tick * SimScalar::from_i32(divisor),
+        }
     }
 }
 
@@ -258,6 +369,21 @@ impl SimWorld {
         {
             return Err(BuildRejection::MissingPrerequisite(missing));
         }
+        Self::check_affordable(resources, arch)?;
+        self.check_site(player, arch, site, knowledge)?;
+        Ok(site)
+    }
+
+    /// Whether `resources` pay for `arch`'s minerals and gas, minerals first. The one cost rule
+    /// a worker's `Build` and a laid structure's cast share (plan `2026-12-09-nydus-network`
+    /// D-7).
+    ///
+    /// # Errors
+    /// [`BuildRejection::Minerals`] or [`BuildRejection::Gas`] naming the shortfall.
+    pub(crate) fn check_affordable(
+        resources: &crate::world::PlayerResources,
+        arch: &UnitArchetype,
+    ) -> Result<(), BuildRejection> {
         if resources.minerals < arch.mineral_cost {
             return Err(BuildRejection::Minerals {
                 required: arch.mineral_cost,
@@ -270,8 +396,7 @@ impl SimWorld {
                 available: resources.gas,
             });
         }
-        self.check_site(player, arch, site, knowledge)?;
-        Ok(site)
+        Ok(())
     }
 
     /// Whether `site` suits `arch`, with `knowledge` deciding which structures count.
@@ -338,6 +463,19 @@ impl SimWorld {
             sim_map::MapError::PlacementBlocked { reason, .. } => BuildRejection::Blocked(reason),
             _ => BuildRejection::OutOfBounds,
         })?;
+        // The landing point of a cliff jump in progress is reserved against structures from
+        // launch to the end of post-land (plan `2026-12-10-cliff-walkers-and-jumpers` Amendment
+        // 1 C-3). Judged on the truth only, where the site is placed: a preview under the
+        // player's knowledge does not read other players' jumps.
+        if knowledge == Knowledge::Full {
+            if let Some(jumper) =
+                self.landing_reserved_against(|land, radius| site_meets_disc(site, land, radius))
+            {
+                return Err(BuildRejection::Blocked(
+                    PlacementFailureReason::OccupiedByStructure(jumper),
+                ));
+            }
+        }
         if knowledge == Knowledge::Player {
             // A remembered structure stands until the player sees the cell empty. Answering from
             // the truth here would reveal, from any distance, that it had gone.
@@ -545,6 +683,14 @@ impl SimWorld {
             .filter(|target| target.owner == player && target.is_alive())
             .filter(|target| target.construction.is_some())
             .ok_or(GameCommandError::NotAFoundation(foundation))?;
+        // Plan `2026-12-10-faction-construction` D-5: nobody works a foundation that raises
+        // itself.
+        if target
+            .construction
+            .is_some_and(|record| record.raising == Raising::Itself)
+        {
+            return Err(GameCommandError::RaisesItself(foundation));
+        }
         let faction = self
             .catalog
             .get(target.unit_type_id)
@@ -558,7 +704,7 @@ impl SimWorld {
             .ok_or(GameCommandError::NotAFoundation(foundation))?;
         let builder = self
             .nearest_recipient(recipients, site, |arch| {
-                arch.capabilities.can_construct && arch.faction == faction
+                arch.capabilities.can_construct() && arch.faction == faction
             })
             .ok_or(GameCommandError::NoCapableBuilder)?;
         self.commit_task_order(builder, UnitOrder::Construct { foundation }, queue)?;
@@ -585,11 +731,23 @@ impl SimWorld {
             if cancelled.contains(&id) {
                 continue;
             }
-            let record = self
+            let entity = self
                 .entities
                 .get(&id)
-                .and_then(|entity| entity.construction)
+                .filter(|entity| entity.construction.is_some())
                 .ok_or(GameCommandError::NotAFoundation(id))?;
+            // A row that may not be cancelled refuses the whole command (plan
+            // `2026-12-09-nydus-network` D-8; 5.0.14 `Cancelable 0` on the Worm's build).
+            if self
+                .catalog
+                .get(entity.unit_type_id)
+                .is_ok_and(|arch| !arch.foundation.cancelable)
+            {
+                return Err(GameCommandError::NotCancelable(id));
+            }
+            let Some(record) = entity.construction else {
+                return Err(GameCommandError::NotAFoundation(id));
+            };
             let overflow = ProductionInvariant::Arithmetic {
                 operation: "construction refund",
             };
@@ -612,9 +770,17 @@ impl SimWorld {
             .ok_or_else(|| overflow.clone())?;
         economy.gas = economy.gas.checked_add(refund.1).ok_or(overflow)?;
         for id in cancelled {
-            // The normal reap removes it this tick, releasing the footprint and any watcher.
+            // The normal reap removes it this tick, releasing the footprint and any watcher,
+            // and returns the builder hidden inside, if any (D-4).
             if let Some(entity) = self.entities.get_mut(&id) {
                 entity.hp = SimScalar::ZERO;
+                if let Some(builder) = entity
+                    .construction
+                    .as_mut()
+                    .and_then(|record| record.consumed_builder.as_mut())
+                {
+                    builder.release = true;
+                }
             }
         }
         self.player_resources[slot] = economy;
@@ -630,6 +796,7 @@ impl SimWorld {
         structure_type: UnitTypeId,
         owner: PlayerId,
         site: Footprint,
+        raising: Raising,
     ) -> Result<PreparedSpawn, ProductionInvariant> {
         let mut prepared =
             self.prepare_spawn(structure_type, owner, site.centre(), Supply::ZERO)?;
@@ -655,36 +822,45 @@ impl SimWorld {
         prepared.economy.gas -= arch.gas_cost;
 
         let entity = &mut prepared.entity;
-        let start_hp = entity.max_hp / SimScalar::from_i32(FOUNDATION_HP_DIVISOR);
-        let gained = entity.max_hp - start_hp;
         let ticks = arch.build_time_ticks;
-        let divisor = i32::try_from(ticks.max(1)).unwrap_or(i32::MAX);
-        let hp_per_tick = gained / SimScalar::from_i32(divisor);
-        entity.hp = start_hp;
-        entity.shields = SimScalar::ZERO;
+        // Life and shields start at the row's `build_vital_start` of their maxima and rise with
+        // each worked tick (plan `2026-12-10-faction-construction` D-8, B-350; 5.0.14
+        // `VitalStartFactor Life 0.1`, `Shields 0.1`).
+        let factor = arch.foundation.build_vital_start;
+        let life = VitalGrowth::of(entity.max_hp, factor, ticks);
+        let shields = VitalGrowth::of(arch.max_shields, factor, ticks);
+        entity.hp = life.start;
+        entity.shields = shields.start;
         entity.is_completed = false;
         entity.captured_supply_provided = Supply::ZERO;
         entity.current_anim = AnimState::Constructing;
         entity.construction = Some(Construction {
             remaining_ticks: ticks,
             total_ticks: ticks,
-            hp_per_tick,
-            final_hp_residue: gained - hp_per_tick * SimScalar::from_i32(divisor),
+            hp_per_tick: life.per_tick,
+            final_hp_residue: life.final_residue,
             paid_minerals: arch.mineral_cost,
             paid_gas: arch.gas_cost,
             last_worked_tick: None,
+            raising,
+            consumed_builder: None,
+            shields_per_tick: shields.per_tick,
+            final_shields_residue: shields.final_residue,
         });
         Ok(prepared)
     }
 
-    /// Lays the foundation and takes its payment in one transaction.
+    /// Lays the foundation and takes its payment in one transaction. `raising` says who advances
+    /// it (plan `2026-12-10-faction-construction` D-2): its builders for a maintained builder's
+    /// `Build`, itself for a released or consumed builder's and for an ability's cast.
     pub(crate) fn place_foundation(
         &mut self,
         structure_type: UnitTypeId,
         owner: PlayerId,
         site: Footprint,
+        raising: Raising,
     ) -> Result<EntityId, BuildRejection> {
-        let prepared = self.prepare_foundation(structure_type, owner, site)?;
+        let prepared = self.prepare_foundation(structure_type, owner, site, raising)?;
         // The foundation takes the structure's cells and cuts its catalog shape (plan
         // `2026-11-18-contour-footprints` D-2).
         let Ok(ShapeKind::BuildingDome { shape, .. }) =
@@ -753,16 +929,24 @@ impl SimWorld {
                 return;
             }
         };
-        if self
-            .entities
-            .get(&id)
-            .is_some_and(|actor| self.stands_on(actor, site))
+        let spec = self.builder_spec(id);
+        let from_centre = spec.is_some_and(|spec| spec.approach == BuildApproach::Centre);
+        if !from_centre
+            && self
+                .entities
+                .get(&id)
+                .is_some_and(|actor| self.stands_on(actor, site))
         {
             // The builder has wandered onto its own site: step off before laying anything.
             self.leave_footprint(id, site);
             return;
         }
-        match self.approach_footprint(id, site, Self::approach_edge) {
+        let approach = if from_centre {
+            self.approach_site_centre(id, site)
+        } else {
+            self.approach_footprint(id, site, Self::approach_edge)
+        };
+        match approach {
             crate::economy::Approach::Walking => return,
             crate::economy::Approach::Unreachable => {
                 self.end_task(id, Some(TaskEventKind::Unreachable));
@@ -776,10 +960,12 @@ impl SimWorld {
             self.end_task(id, Some(TaskEventKind::BuildAbandoned(reason)));
             return;
         }
+        // A builder that lays from the centre stands on its own site and is about to be hidden
+        // inside it, so it never obstructs it (D-4); every other body does.
         if self
             .entities
             .values()
-            .any(|body| self.stands_on(body, site))
+            .any(|body| !(from_centre && body.id == id) && self.stands_on(body, site))
         {
             let waited = self.entities.get_mut(&id).map_or(u16::MAX, |actor| {
                 actor.task.wait_ticks = actor.task.wait_ticks.saturating_add(1);
@@ -790,8 +976,21 @@ impl SimWorld {
             }
             return;
         }
-        match self.place_foundation(structure_type, owner, site) {
-            Ok(foundation) => self.replace_task_order(id, UnitOrder::Construct { foundation }),
+        if spec.is_some_and(|spec| spec.peon == PeonRule::Consumed) {
+            // The builder becomes the foundation (D-4).
+            self.lay_consumed_foundation(id, structure_type, owner, site);
+            return;
+        }
+        let raising = Self::raising_of(spec);
+        match self.place_foundation(structure_type, owner, site, raising) {
+            // A maintained builder stays to work the foundation it laid.
+            Ok(foundation) if raising == Raising::Builders => {
+                self.replace_task_order(id, UnitOrder::Construct { foundation });
+            }
+            // A released builder is free at once (D-3; 5.0.14 `PeonMaintained 0`, Q0207 U-27):
+            // its order ends with no event, and the next order in its queue starts on its next
+            // task step.
+            Ok(_) => self.end_task(id, None),
             Err(reason) => {
                 if let BuildRejection::Invariant(source) = &reason {
                     self.report_production_failure(source.clone());
@@ -799,6 +998,54 @@ impl SimWorld {
                 self.end_task(id, Some(TaskEventKind::BuildAbandoned(reason)));
             }
         }
+    }
+
+    /// The `BuilderSpec` of builder `id`'s archetype, if it has one (D-1).
+    fn builder_spec(&self, id: EntityId) -> Option<BuilderSpec> {
+        self.entities
+            .get(&id)
+            .and_then(|actor| self.catalog.get(actor.unit_type_id).ok())
+            .and_then(|arch| arch.capabilities.builder)
+    }
+
+    /// Who advances a foundation laid by a builder with `spec` (plan
+    /// `2026-12-10-faction-construction` D-2 to D-4): a `Released` or `Consumed` builder's
+    /// foundation raises itself, a `Maintained` builder's is raised by its builders. A unit
+    /// with no spec cannot hold an admitted `Build`; it is answered as a maintained builder.
+    fn raising_of(spec: Option<BuilderSpec>) -> Raising {
+        match spec.map(|spec| spec.peon) {
+            Some(PeonRule::Released | PeonRule::Consumed) => Raising::Itself,
+            Some(PeonRule::Maintained) | None => Raising::Builders,
+        }
+    }
+
+    /// Walks builder `id`, which lays from the site's centre (`BuildApproach::Centre`, 5.0.14
+    /// `RangeIncludesBuilding 0`), onto `site`, reporting how that stands this tick (D-4). It
+    /// has arrived once its centre lies inside the footprint (`Footprint::contains`). A site
+    /// whose centre cell no ground unit can stand on (a gas node under an extractor) is
+    /// approached at its edge as an edge builder's is, and the builder is set at the centre
+    /// when it lays the foundation.
+    fn approach_site_centre(&mut self, id: EntityId, site: Footprint) -> crate::economy::Approach {
+        let centre = site.centre();
+        let cell = (site.left + site.width / 2, site.bottom + site.height / 2);
+        if !self.cell_is_walkable(cell.0, cell.1) {
+            return self.approach_footprint(id, site, Self::approach_edge);
+        }
+        let Some(actor) = self.entities.get(&id) else {
+            return crate::economy::Approach::Unreachable;
+        };
+        if site.contains(actor.position) {
+            self.halt_task(id);
+            return crate::economy::Approach::Arrived;
+        }
+        if actor.task.goal.is_some() {
+            return crate::economy::Approach::Walking;
+        }
+        if actor.task.legs >= crate::economy::MAX_TASK_LEGS {
+            return crate::economy::Approach::Unreachable;
+        }
+        self.set_task_goal(id, centre);
+        crate::economy::Approach::Walking
     }
 
     /// One tick of a `Construct` order at the front of `id`'s queue.
@@ -872,8 +1119,20 @@ impl SimWorld {
     }
 
     /// Advances `foundation` by one worked tick at most once per tick; true when it completes.
+    /// Each worked tick adds the record's life and shield gains, each capped at its maximum
+    /// (plan `2026-12-10-faction-construction` D-8, B-350); damage taken meanwhile stays taken.
     pub(crate) fn work_on_foundation(&mut self, foundation: EntityId) -> bool {
         let tick = Tick(self.current_tick);
+        let Some(unit_type) = self.entities.get(&foundation).map(|e| e.unit_type_id) else {
+            return false;
+        };
+        let Ok(max_shields) = self.catalog.get(unit_type).map(|arch| arch.max_shields) else {
+            self.report_production_failure(ProductionInvariant::MissingArchetype {
+                entity: foundation,
+                unit_type,
+            });
+            return false;
+        };
         let Some(entity) = self.entities.get_mut(&foundation) else {
             return false;
         };
@@ -886,12 +1145,16 @@ impl SimWorld {
         record.last_worked_tick = Some(tick);
         record.remaining_ticks = record.remaining_ticks.saturating_sub(1);
         let finished = record.remaining_ticks == 0;
-        let gain = if finished {
-            record.hp_per_tick + record.final_hp_residue
+        let (hp_gain, shield_gain) = if finished {
+            (
+                record.hp_per_tick + record.final_hp_residue,
+                record.shields_per_tick + record.final_shields_residue,
+            )
         } else {
-            record.hp_per_tick
+            (record.hp_per_tick, record.shields_per_tick)
         };
-        entity.hp = (entity.hp + gain).min(entity.max_hp);
+        entity.hp = (entity.hp + hp_gain).min(entity.max_hp);
+        entity.shields = (entity.shields + shield_gain).min(max_shields);
         if finished {
             self.finish_structure(foundation);
         }
@@ -910,7 +1173,15 @@ impl SimWorld {
             });
             return;
         };
-        let (shields, provided) = (arch.max_shields, arch.supply_provided);
+        let provided = arch.supply_provided;
+        let consumed = entity
+            .construction
+            .and_then(|record| record.consumed_builder);
+        let alert = arch.foundation.completion_alert.then_some((
+            entity.owner,
+            entity.unit_type_id,
+            entity.position,
+        ));
         let Some(slot) = entity.supply_owner().slot() else {
             self.report_production_failure(ProductionInvariant::InvalidPlayer {
                 player: entity.supply_owner(),
@@ -935,8 +1206,24 @@ impl SimWorld {
             entity.construction = None;
             entity.is_completed = true;
             entity.captured_supply_provided = provided;
-            entity.shields = shields;
+            // Shields are what the construction built less the damage taken (D-8, B-350);
+            // regeneration starts from there as on any completed structure.
             entity.current_anim = AnimState::Idle;
+        }
+        // The builder hidden inside leaves the world with its completion (D-4, 5.0.14
+        // `PeonKillFinish`).
+        if let Some(builder) = consumed {
+            self.remove_consumed_builder(builder);
+        }
+        // Plan `2026-12-09-nydus-network` D-8, Amendment 1: a completion that raises an alert
+        // tells its owner's enemies where (presentation only, never hashed).
+        if let Some((owner, unit_type, position)) = alert {
+            self.presentation
+                .record_structure_alert(StructureAlertRecord {
+                    owner,
+                    unit_type,
+                    position,
+                });
         }
     }
 
@@ -957,6 +1244,21 @@ impl SimWorld {
     }
 }
 
+/// Whether the open disc of `radius` (world units) centred at `centre` meets the closed
+/// footprint rectangle of `site` (cells, one world unit each): the nearest point of the
+/// rectangle lies closer than `radius`. Exact on the fixed-point grid.
+fn site_meets_disc(site: Footprint, centre: SimVec2, radius: SimScalar) -> bool {
+    let clamp = |value: i128, low: u32, extent: u32| {
+        let low = i128::from(low) << 32;
+        value.clamp(low, low + (i128::from(extent) << 32))
+    };
+    let (x, y) = (i128::from(centre.x.raw()), i128::from(centre.y.raw()));
+    let dx = x - clamp(x, site.left, site.width);
+    let dy = y - clamp(y, site.bottom, site.height);
+    let r = i128::from(radius.raw());
+    dx * dx + dy * dy < r * r
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -964,18 +1266,20 @@ mod tests {
     /// A record laid for `max_hp` over `ticks` worked ticks, exactly as `prepare_foundation`
     /// lays it, and the health it starts with.
     fn laid(max_hp: SimScalar, ticks: u32) -> (Construction, SimScalar) {
-        let start = max_hp / SimScalar::from_i32(FOUNDATION_HP_DIVISOR);
-        let gained = max_hp - start;
-        let divisor = i32::try_from(ticks).unwrap_or(i32::MAX);
-        let hp_per_tick = gained / SimScalar::from_i32(divisor);
+        let life = VitalGrowth::of(max_hp, VitalStartFactor::DEFAULT, ticks);
+        let start = life.start;
         let record = Construction {
             remaining_ticks: ticks,
             total_ticks: ticks,
-            hp_per_tick,
-            final_hp_residue: gained - hp_per_tick * SimScalar::from_i32(divisor),
+            hp_per_tick: life.per_tick,
+            final_hp_residue: life.final_residue,
             paid_minerals: 0,
             paid_gas: 0,
             last_worked_tick: None,
+            raising: Raising::Builders,
+            consumed_builder: None,
+            shields_per_tick: SimScalar::ZERO,
+            final_shields_residue: SimScalar::ZERO,
         };
         (record, start)
     }

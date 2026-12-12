@@ -86,11 +86,15 @@ fn horizon_terrain_step(
                 .policy
                 .terrain_radius()
                 .saturating_add(step_l1.max(start_l1));
-            if pathfinder.is_clear_within(map, target, sweep_r) {
+            if pathfinder.is_clear_within_in(body.policy.step_class, map, target, sweep_r) {
                 return Ok(Some(target));
             }
-            if pathfinder.is_clear_within(map, target, body.policy.terrain_radius())
-                && body.policy.permits_segment(map, body.position, target)
+            if pathfinder.is_clear_within_in(
+                body.policy.step_class,
+                map,
+                target,
+                body.policy.terrain_radius(),
+            ) && body.policy.permits_segment(map, body.position, target)
                 && body.policy.permits_segment(map, body.start, target)
             {
                 return Ok(Some(target));
@@ -156,6 +160,21 @@ fn soft_position(
     } else {
         checked_vec_add(start, checked_vec_scale(checked_normalize(delta)?, speed)?)
     }
+}
+
+/// Whether two bodies of the legacy contact phase may touch across the terrain between them: an
+/// air body always; a ground body when both centres share a cell or the ground between them is
+/// connected under the larger of the two bodies' step classes (plan
+/// `2026-12-10-cliff-walkers-and-jumpers` D-4), as `solver::bodies_touch` asks.
+fn legacy_pair_touches(map: &sim_map::SimMap, a: &CollisionBody, b: &CollisionBody) -> bool {
+    a.entry.policy.layer != super::MovementLayer::Ground
+        || map.world_to_cell(a.position).ok() == map.world_to_cell(b.position).ok()
+        || map.ground_segment_is_connected_in(
+            a.entry.policy.step_class.max(b.entry.policy.step_class),
+            a.position,
+            b.position,
+            |_, _| true,
+        )
 }
 
 impl SimWorld {
@@ -432,14 +451,7 @@ impl SimWorld {
                 }
             });
             for &index_b in &neighbours {
-                let touching = policy.layer != super::MovementLayer::Ground
-                    || self.map.world_to_cell(a.position).ok()
-                        == self.map.world_to_cell(bodies[index_b].position).ok()
-                    || self.map.ground_segment_is_connected(
-                        a.position,
-                        bodies[index_b].position,
-                        |_, _| true,
-                    );
+                let touching = legacy_pair_touches(&self.map, &a, &bodies[index_b]);
                 if touching {
                     self.resolve_pair(&bodies, &mut pushes, (index_a, index_b));
                 }

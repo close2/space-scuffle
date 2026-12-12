@@ -625,7 +625,7 @@ fn a_lifted_builder_stops_raising_its_foundation() {
     let builder = w
         .catalog
         .archetypes()
-        .find(|a| a.capabilities.can_construct)
+        .find(|a| a.capabilities.can_construct())
         .map(|a| a.unit_type_id)
         .expect("a builder in the catalog");
     let hall = w.catalog.id_by_slug("foundry_core_dome").expect("a hall");

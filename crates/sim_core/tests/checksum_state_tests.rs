@@ -248,6 +248,63 @@ fn every_public_entity_field_changes_the_world_checksum() {
                 paid_minerals: 100,
                 paid_gas: 0,
                 last_worked_tick: None,
+                raising: sim_core::production::construction::Raising::Builders,
+                consumed_builder: None,
+                shields_per_tick: SimScalar::ZERO,
+                final_shields_residue: SimScalar::ZERO,
+            }),
+            // Plan `2026-12-10-faction-construction` §6: the raiser, the hidden builder and the shield gain.
+            construction => Some(sim_core::production::construction::Construction {
+                remaining_ticks: 3,
+                total_ticks: 4,
+                hp_per_tick: SimScalar::ONE,
+                final_hp_residue: SimScalar::ZERO,
+                paid_minerals: 100,
+                paid_gas: 0,
+                last_worked_tick: None,
+                raising: sim_core::production::construction::Raising::Itself,
+                consumed_builder: None,
+                shields_per_tick: SimScalar::ZERO,
+                final_shields_residue: SimScalar::ZERO,
+            }),
+            construction => Some(sim_core::production::construction::Construction {
+                remaining_ticks: 3,
+                total_ticks: 4,
+                hp_per_tick: SimScalar::ONE,
+                final_hp_residue: SimScalar::ZERO,
+                paid_minerals: 100,
+                paid_gas: 0,
+                last_worked_tick: None,
+                raising: sim_core::production::construction::Raising::Builders,
+                consumed_builder: Some(sim_core::production::construction::ConsumedBuilder { unit: EntityId(2), release: true }),
+                shields_per_tick: SimScalar::ZERO,
+                final_shields_residue: SimScalar::ZERO,
+            }),
+            construction => Some(sim_core::production::construction::Construction {
+                remaining_ticks: 3,
+                total_ticks: 4,
+                hp_per_tick: SimScalar::ONE,
+                final_hp_residue: SimScalar::ZERO,
+                paid_minerals: 100,
+                paid_gas: 0,
+                last_worked_tick: None,
+                raising: sim_core::production::construction::Raising::Builders,
+                consumed_builder: None,
+                shields_per_tick: SimScalar::ONE,
+                final_shields_residue: SimScalar::ZERO,
+            }),
+            construction => Some(sim_core::production::construction::Construction {
+                remaining_ticks: 3,
+                total_ticks: 4,
+                hp_per_tick: SimScalar::ONE,
+                final_hp_residue: SimScalar::ZERO,
+                paid_minerals: 100,
+                paid_gas: 0,
+                last_worked_tick: None,
+                raising: sim_core::production::construction::Raising::Builders,
+                consumed_builder: None,
+                shields_per_tick: SimScalar::ZERO,
+                final_shields_residue: SimScalar::ONE,
             }),
             captured_supply_used => Supply::whole(99),
             captured_supply_provided => Supply::whole(99),
@@ -271,6 +328,8 @@ fn every_public_entity_field_changes_the_world_checksum() {
             active_mode => Some("fixture-mode".to_owned()),
             channeling_remaining_ticks => 7,
             pending_ability => Some((1, Some(point(3, 4)), Some(EntityId(2)))),
+            // Plan `2026-12-10-faction-construction` §6: the foundation a consumed builder is inside.
+            inside_foundation => Some(EntityId(2)),
             ability_cooldowns => [1, 2, 3, 4],
             is_cloaked => true,
             max_hp => SimScalar::from_i32(-1),
@@ -304,8 +363,12 @@ fn every_public_entity_field_changes_the_world_checksum() {
             // Its Amendment 1, P-A21: the boarding place and the unload here, its presence and
             // its idle ticks.
             boarding_seq => 3,
-            unload_here => Some(sim_core::UnloadHere { idle_ticks: 0 }),
-            unload_here => Some(sim_core::UnloadHere { idle_ticks: 7 }),
+            unload_here => Some(sim_core::UnloadHere { idle_ticks: 0, boarded_before: 0 }),
+            unload_here => Some(sim_core::UnloadHere { idle_ticks: 7, boarded_before: 0 }),
+            // Plan `2026-12-09-nydus-network` P-21 (schema 87): the door's load period and the
+            // stream's boarding bound.
+            load_cooldown => 4,
+            unload_here => Some(sim_core::UnloadHere { idle_ticks: 0, boarded_before: 5 }),
             // Plan `2026-12-07-transport-unload-cadence` P-16: the Unload All At point.
             order_queue => [UnitOrder::UnloadAt { target: point(6, 2) }].into(),
         },
@@ -777,6 +840,7 @@ fn embedded_weapon_fields_and_splash_are_sensitive() {
         }],
     });
     let splash = SplashSpec {
+        requires_weapon_range: false,
         zones: vec![
             sim_types::SplashZone {
                 radius: SimScalar::ONE,
@@ -800,6 +864,7 @@ fn embedded_weapon_fields_and_splash_are_sensitive() {
         strike_target_on_other_level: false,
     };
     let line = sim_types::SplashLine {
+        count: None,
         origin: sim_types::SplashLineOrigin::Attacker,
         axis: sim_types::SplashLineAxis::Along,
         offsets: vec![SimScalar::ONE],
@@ -822,6 +887,7 @@ fn embedded_weapon_fields_and_splash_are_sensitive() {
                 first_strike_delay_ticks => 1, strike_interval_ticks => 1, followup_max_distance => Some(SimScalar::ONE), channeled => true,
                 period_ticks => 2, damage_point_ticks => 1, backswing_ticks => 1,
                 splash => Some(SplashSpec {
+            requires_weapon_range: false,
             zones: vec![
                 sim_types::SplashZone { radius: SimScalar::ONE, fraction: SimScalar::ONE },
                 sim_types::SplashZone { radius: SimScalar::ONE, fraction: SimScalar::HALF },
@@ -889,6 +955,7 @@ fn embedded_weapon_fields_and_splash_are_sensitive() {
         mutations! { SplashSpec;
             zones => vec![sim_types::SplashZone { radius: SimScalar::ONE, fraction: SimScalar::ONE }],
             shape => sim_types::SplashShape::Line(sim_types::SplashLine {
+                count: None,
                 origin: sim_types::SplashLineOrigin::Attacker,
                 axis: sim_types::SplashLineAxis::Along,
                 offsets: vec![SimScalar::ONE],

@@ -35,6 +35,7 @@ fn request(p: SimVec2, radius: SimScalar) -> PathRequestWithVision<'static> {
         vision: None,
         block_unexplored_ramps: false,
         known_structures: None,
+        class: sim_map::TerrainClass::GROUND,
     }
 }
 
@@ -461,6 +462,7 @@ fn contact_free_box_and_is_clear_within_agree_with_exhaustive_reference() {
                 vision: None,
                 block_unexplored_ramps: false,
                 known_structures: None,
+                class: sim_map::TerrainClass::GROUND,
             };
             if pathfinder.is_clear_within(&map, a, radius) {
                 clearance_hits += 1;

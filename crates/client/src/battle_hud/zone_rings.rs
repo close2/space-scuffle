@@ -266,9 +266,11 @@ mod tests {
             stance,
             status: sim_types::StatusFlags::default(),
             construction_hp_ratio: None,
+            raises_itself: false,
             barrier_ratio: 0.0,
             housed: false,
             mode_zone: zone,
+            cliff_jump: None,
         }
     }
 

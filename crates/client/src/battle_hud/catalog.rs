@@ -80,6 +80,9 @@ pub struct ArchetypeCommands {
     pub smart_load: bool,
     /// Whether it is a structure.
     pub structure: bool,
+    /// Whether its owner may cancel it while it is a foundation (`FoundationSpec::cancelable`;
+    /// plan `2026-12-09-nydus-network` D-8): the card offers no Cancel for one that may not.
+    pub cancelable: bool,
     /// Whether it has a shield to show.
     pub shielded: bool,
     /// Mobile units it can train, in catalog order.
@@ -87,9 +90,11 @@ pub struct ArchetypeCommands {
     /// Catalog IDs of the upgrades it can research, in catalog order.
     pub researches: Vec<u32>,
     /// The card names of its rally slots, in slot order, from its authored rally ability (plan
-    /// `2026-11-25-rallies` D-1, D-8). Empty for an archetype that trains nothing, and for one
-    /// with the default ability, which has no name in data: it still rallies by a right click
-    /// but has no card entry.
+    /// `2026-11-25-rallies` D-1, D-8). Empty for an archetype without an authored rally: one
+    /// that trains nothing has no rally, and the default ability has no name in data, so a
+    /// trainer without one still rallies by a right click but has no card entry. A row that
+    /// authors a rally without training (a structure whose set-down passengers take it, plan
+    /// `2026-12-09-nydus-network` D-5) has its entries, as the simulation admits its rally.
     pub rally_labels: Vec<String>,
     /// Structures this unit can raise, in catalog order. Empty for all but builders. A row that
     /// is reached only by morphing (`morph_only`) is never raised, so it is not listed (plan
@@ -382,6 +387,7 @@ fn commands_of(
             .as_ref()
             .is_some_and(|spec| spec.smart_load),
         structure: is_structure(archetype),
+        cancelable: archetype.foundation.cancelable,
         shielded: archetype.max_shields > SimScalar::ZERO,
         // Structures in a production list are raised by builders, not trained.
         trains: archetype
@@ -400,7 +406,6 @@ fn commands_of(
         rally_labels: archetype
             .rally
             .iter()
-            .filter(|_| !archetype.trains_units.is_empty())
             .flat_map(|rally| rally.slots.iter().map(|slot| slot.label.clone()))
             .collect(),
         raises: units

@@ -405,6 +405,7 @@ fn retained_buffers(world: &World) -> Vec<Buffer> {
         found.extend(session.frames.retained_buffers());
         // Plan `2026-12-08-control-spells` D-11: the lifted units' record keeps its buffer.
         found.extend(session.lift_tracks().retained_buffers());
+        found.extend(session.cliff_glides().retained_buffers());
     }
     if let Some(presentation) = world.get_resource::<BattlePresentation>() {
         found.push(string(
@@ -2488,7 +2489,7 @@ fn stage_mixed_group(harness: &mut Harness) -> MixedGroup {
     let soldier_type = presentable_type(harness, |a| {
         a.default_locomotion.mover_type == sim_types::MoverType::Ground
             && a.capabilities.harvester.is_none()
-            && !a.capabilities.can_construct
+            && !a.capabilities.can_construct()
             && a.capabilities.transport.is_none()
     });
     // A unit carrier: the town halls carry too (plan `2026-12-07-transport-unload-cadence`

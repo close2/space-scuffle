@@ -37,6 +37,7 @@ pub(crate) mod landing;
 pub mod mode_switch;
 pub(crate) mod mode_zone;
 pub(crate) mod presentation;
+pub(crate) mod range_research;
 pub(crate) mod snapshot;
 pub(crate) mod spawns;
 pub mod stance_motion;
@@ -209,6 +210,10 @@ pub struct SimWorld {
     /// The larva phase's retained scratch lists and its statistics (plan
     /// `2026-12-02-morphs-larva-warpin-power` D-8); never hashed. Boxed, as `power` is.
     pub(crate) larva_scratch: Box<crate::larva::LarvaScratch>,
+    /// The researched weapon sums of every player, derived from `player_upgrades` and the
+    /// catalogs (plan `2026-12-10-weapon-and-ability-range-upgrades` D-3); never hashed, rebuilt
+    /// at world creation and research completion. Boxed, as `power` is.
+    pub(crate) range_cache: Box<range_research::ResearchedRangeCache>,
 }
 
 impl SimWorld {
@@ -234,7 +239,9 @@ impl SimWorld {
         let width = map.width();
         let height = map.height();
         let resource_lines = crate::economy::ResourceLines::new(map.resources().len());
-        let mut pathfinder = Pathfinder::new(&map);
+        // Plan `2026-12-10-cliff-walkers-and-jumpers` D-3: a mesh for ground and for every cliff
+        // step of the catalog; the meshes are derived and unhashed.
+        let mut pathfinder = Pathfinder::with_classes(&map, &catalog.terrain_classes());
         // Rule D-H8 (plan `2026-11-28-unified-crowd-horizon` §24.5): the catalog's corner rule,
         // here and again at the start of every tick ([`Self::sync_corner_rule`]).
         pathfinder.set_corner_rule(catalog.movement_rules().contact().corner_rule());
@@ -301,8 +308,15 @@ impl SimWorld {
             creep: Box::new(crate::creep::CreepWorld::new(width, height)),
             power: Box::default(),
             larva_scratch: Box::default(),
+            range_cache: Box::default(),
         };
 
+        // Load: the researched range cache is derived from the research the world starts with.
+        world.range_cache.rebuild(
+            &world.catalog,
+            &world.upgrade_catalog,
+            &world.player_upgrades,
+        );
         world.last_checksum = world.compute_checksum();
         Ok(world)
     }
@@ -468,6 +482,7 @@ impl SimWorld {
         self.movement.outcomes.clear();
         self.movement.route_outcomes.clear();
         self.effect_scratch.channel_ends.clear();
+        self.presentation.clear_structure_alerts();
         self.current_tick = self.current_tick.wrapping_add(1);
         self.sync_corner_rule();
 
@@ -600,6 +615,9 @@ impl SimWorld {
         // D-9), before the reap takes either.
         self.reap_hangar_members();
         self.release_housed_harvesters();
+        // A builder hidden inside a fallen foundation comes out or dies with it (plan
+        // `2026-12-10-faction-construction` D-4), before the reap removes the dead.
+        self.release_consumed_builders();
         self.reap_transport_groups();
         // A reaped unit's turret tracks nothing (plan `2026-11-26-turret-tracking-weapon`
         // Amendment 1).

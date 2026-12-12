@@ -94,6 +94,12 @@
                 passenger_factions: [],
                 passenger_attributes: [],
                 targeted_unload: false,
+                // No `PlayerHold`, `LoadPeriod` or `InitialUnloadDelay` on `CommandCenterTransport` (plan
+                // `2026-12-09-nydus-network` D-1): a hold of its own, no period between boardings, no delay
+                // before the first drop.
+                hold: None,
+                load_period_ticks: 0,
+                initial_unload_delay_ticks: 0,
                 garrison: None,
             )),
             showcase_hero: true,
@@ -278,6 +284,12 @@
                 passenger_factions: [],
                 passenger_attributes: [],
                 targeted_unload: false,
+                // No `PlayerHold`, `LoadPeriod` or `InitialUnloadDelay` on `CommandCenterTransport` (plan
+                // `2026-12-09-nydus-network` D-1): a hold of its own, no period between boardings, no delay
+                // before the first drop.
+                hold: None,
+                load_period_ticks: 0,
+                initial_unload_delay_ticks: 0,
                 garrison: None,
             )),
             veo_prompts: {
@@ -535,6 +547,12 @@
                 passenger_factions: ["automaton_directorate"],
                 passenger_attributes: [Biological],
                 targeted_unload: false,
+                // No `PlayerHold`, `LoadPeriod` or `InitialUnloadDelay` on `BunkerTransport` (plan
+                // `2026-12-09-nydus-network` D-1): a hold of its own, no period between boardings, no delay
+                // before the first drop.
+                hold: None,
+                load_period_ticks: 0,
+                initial_unload_delay_ticks: 0,
                 garrison: Some((
                     weapon_range_bonus: 1.0,
                     melee_weapons_fire: false,
@@ -2770,7 +2788,8 @@
             off_creep_damage: Some((amount: 1.0, period_ticks: 5.95)), // ZergBuildingNotOnCreep: Period 0.3332 Normal s, liberty BehaviorData:1263-1268; Amount 1, EffectData:2934-2938
             // 5.0.14 engine radius 1.8125 = max(Radius 1.5, liberty UnitData:676; Footprint3x3CreepContour Shape 1.803, Footprint:2205).
             radius: 1.8125,
-            mineral_cost: 150,
+            // 5.0.14 CostResource 150/150 (LurkerDenMP, balancemulti UnitData:897-898) less the building Drone's 50 (B-355).
+            mineral_cost: 100,
             gas_cost: 150,
             build_time_ticks: 1429,
             // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:650-652).
@@ -3050,10 +3069,57 @@
             hides_harvesters: false,
             requires_structures: ["canopy_grove_dome"],
             trains_units: [],
+            // Rally (liberty UnitData:9930, card :9941; AbilData Rally as the Command Center row's): the units it
+            // sets down take it (plan 2026-12-09-nydus-network D-5, B-347).
+            // Stop (liberty UnitData:9929, card :9943 Row 0 Column 1; no later layer removes it): unarmed, so the
+            // derived rule would give none (plan 2026-12-09-nydus-network C-1, Amendment 3, B-349). Stop ends its unload.
+            default_stance_orders: Some((stop: true, hold_position: false, attack: None)),
+            rally: Some((max_waypoints: 32, slots: [(label: "Set Rally Point")])),
             researches_upgrades: [],
             ground_weapon: None,
             air_weapon: None,
-            abilities: [],
+            abilities: [
+                (
+                    // BuildNydusCanal Build1 NydusCanal (liberty AbilData:3799-3807; plan D-7): Range 500, the whole
+                    // map (:3801); voidmulti Cooldown TimeUse 20 Normal s = 357.14 ticks (357; voidmulti AbilData:
+                    // 90-94), the Network's own (evidence R-4). The Worm's footprint refuses Fogged (its row), so the
+                    // ability adds no flag.
+                    name: "Summon Nydus Worm",
+                    target_kind: TargetPosition,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 357,
+                    cast_range: 500.0,
+                    effect: PlaceStructure((structure: "tunnel_maw_dome", site_excludes: [])),
+                    usage: (),
+                ),
+            ],
+            // 5.0.14 `NydusCanalTransport` (liberty AbilData:3022-3049; plan 2026-12-09-nydus-network D-1, N1, N4,
+            // N5): 1020 slots, 255 passengers, size 8 (:3024-3026); load `Range` 0.5 (:3048); `MaxUnloadRange` 4
+            // (voidmulti AbilData:798-811); `UnloadPeriod` 0.5 Normal s = 8.93 ticks (9, :3029), `LoadPeriod` 0.25
+            // = 4.46 (4, :3028), `InitialUnloadDelay` 0.5 = 8.93 (9, :3027); `CargoDeath 1` (:3044; the hold
+            // outlives an exit, D-6); `AllowSmartCmd` from the core default (AbilData:1192-1212); Load All hidden
+            // (:3040-3042); the untargeted Unload All on the card (:3031); no type, race or attribute validator
+            // modelled (`NotSpawnling` and `NotWidowMineTarget` have no analogue, F-N3); `PlayerHold 1` (:3045)
+            // in the ability set `ULdS` (:3047), which the Worm's `NydusWormTransport` shares.
+            transport: Some((
+                cargo_space: 1020,
+                max_cargo_count: 255,
+                max_cargo_size: 8,
+                load_range: 0.5,
+                max_unload_range: 4.0,
+                unload_period_ticks: 9,
+                cargo_death: true,
+                smart_load: true,
+                load_all_radius: None,
+                passenger_types: [],
+                passenger_factions: [],
+                passenger_attributes: [],
+                targeted_unload: false,
+                garrison: None,
+                hold: Some("nydus_hold"),
+                load_period_ticks: 4,
+                initial_unload_delay_ticks: 9,
+            )),
             // 5.0.14 ZergBuildingDies6 (liberty BehaviorData:1270-1277, DisableWhileUnderConstruction) on NydusNetwork
             // (liberty UnitData:9936): ZergBuildingSpawnBroodling6Delay ExpireDelay 0.5 = 9 ticks (liberty
             // EffectData:1581-1586), ZergBuildingSpawnBroodling6 SpawnCount 6, Placement 0, TargetPoint, Caster
@@ -3238,6 +3304,110 @@
                 ),
             ],
             veo_prompts: {},
+        ),
+        (
+            // The Nydus Worm (`NydusCanal`, liberty UnitData:9135-9200; swarm :1739-1742; voidmulti :1098-1111;
+            // plan 2026-12-09-nydus-network D-8). Only the Network's Summon lays it, anywhere its owner sees, and
+            // it emerges by itself. Slug provisional (plan D-8). Media: none generated by this plan (D-12, Q0206).
+            structure_type_id: 166,
+            slug: "tunnel_maw_dome",
+            name: "tunnel_maw_dome",
+            faction: "sylvan_swarm",
+            display_name: "Tunnel Maw Dome",
+            lore_description: "Root-ringed maw that bursts from the soil wherever the swarm can see, an exit of its subterranean network.",
+            sc2_inspiration: Some("Nydus Worm"),
+            footprint: (3, 3),
+            // 5.0.14 Footprint and PlacementFootprint Footprint3x3IgnoreCreepContour (liberty UnitData:9151-9152;
+            // Footprint:1243-1260): Shape Offsets (+-1, +-0.5) and (+-0.5, +-1), a box of half-extent 1 with
+            // chamfer 0.5 (evidence 2026-12-09-nydus-network R-3).
+            footprint_shape: (half_width: 1.0, half_height: 1.0, chamfer: 0.5),
+            // Its Check layer refuses Fogged and sets Creep 0: creep neither required nor refused (N13).
+            placement_excludes: [Fogged],
+            placement_requires: [],
+            // NydusCreepGrowth (voidmulti UnitData:1099, BehaviorData:49-55), replacing makeCreep4x4.
+            creep_source: Some("nydus_creep_growth"),
+            // Only Summon Nydus Worm lays it, and the foundation raises itself (BuildNydusCanal, liberty
+            // AbilData:3799-3807; plan D-7).
+            placed_by_ability: true,
+            // 5.0.14 engine radius 1.125 = max(Radius 1, liberty UnitData:9149; Footprint3x3IgnoreCreepContour
+            // Shape 1.1181 rounded up to 1/16, Footprint:1243-1260).
+            radius: 1.125,
+            // CostResource 75/75 (voidmulti UnitData:1104-1105), paid by the cast.
+            mineral_cost: 75,
+            gas_cost: 75,
+            // BuildNydusCanal Build1 Time 20 Normal s (liberty AbilData:3802) = 357.14 ticks.
+            build_time_ticks: 357,
+            // VitalStartFactor Life 1, Shields 1 and Cancelable 0 (BuildinProgressNydusCanal, liberty
+            // AbilData:764-769; BuildNydusCanal Cancelable 0, :3805): it emerges at full life and cannot be
+            // cancelled.
+            build_vital_start: 1.0,
+            cancelable: false,
+            // NydusWormArmor: LifeArmorBonus 2, removed by IsConstructing (voidmulti BehaviorData:320-337); the
+            // Worm keeps its base armour while it emerges (ArmorDisabledWhileConstructing 0, voidmulti
+            // UnitData:1106). Not invulnerable: NydusWormInvuln is on no unit (N10).
+            constructing_armor_bonus: 2.0,
+            // NydusDetect (swarm UnitData:1739-1742; void BehaviorData:637-641, EffectData:1833-1836): its
+            // owner's enemies are alerted when it completes (plan Amendment 1).
+            completion_alert: true,
+            // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:9169-9171).
+            attributes: [Armored, Biological, Structure],
+            // LifeMax and LifeStart 300 (voidmulti UnitData:1107-1108).
+            max_hp: 300.0,
+            max_shields: 0.0,
+            max_energy: 0.0,
+            start_energy: 0.0,
+            // LifeRegenRate 0.2734 per Normal s (liberty UnitData:9144).
+            hp_regen_per_tick: 0.01531,
+            // LifeArmor 1 (liberty UnitData:9143).
+            life_armor: 1.0,
+            shield_armor: 0.0,
+            // Sight 10 (liberty UnitData:9179).
+            sight_radius: 10.0,
+            // AttackTargetPriority 11 (liberty UnitData:9148).
+            attack_target_priority: 11,
+            supply_provided: 0,
+            is_resource_dropoff: false,
+            is_gas_extractor: false,
+            hides_harvesters: false,
+            // No requirement of its own: the Summon's caster is the Network (BuildNydusCanal Requirements
+            // HaveNydusNetwork, liberty AbilData:3802).
+            requires_structures: [],
+            trains_units: [],
+            // Rally (liberty UnitData:9181, card :9187; plan D-5): the units it sets down take it.
+            // Stop (liberty UnitData:9184, card :9186 Row 0 Column 1; no later layer removes it): unarmed, so the
+            // derived rule would give none (plan 2026-12-09-nydus-network C-1, Amendment 3, B-349). Stop ends its unload.
+            default_stance_orders: Some((stop: true, hold_position: false, attack: None)),
+            rally: Some((max_waypoints: 32, slots: [(label: "Set Rally Point")])),
+            researches_upgrades: [],
+            ground_weapon: None,
+            air_weapon: None,
+            abilities: [],
+            // 5.0.14 `NydusWormTransport` (void AbilData:707-742; voidmulti :798-811; plan D-1, N3): field for field
+            // the Network's `NydusCanalTransport`, in the same ability set `ULdS` (:715) and `PlayerHold` (:731),
+            // so every Network and Worm of a player opens on one hold.
+            transport: Some((
+                cargo_space: 1020,
+                max_cargo_count: 255,
+                max_cargo_size: 8,
+                load_range: 0.5,
+                max_unload_range: 4.0,
+                unload_period_ticks: 9,
+                cargo_death: true,
+                smart_load: true,
+                load_all_radius: None,
+                passenger_types: [],
+                passenger_factions: [],
+                passenger_attributes: [],
+                targeted_unload: false,
+                garrison: None,
+                hold: Some("nydus_hold"),
+                load_period_ticks: 4,
+                initial_unload_delay_ticks: 9,
+            )),
+            veo_prompts: {
+                "Idle": "Tunnel Maw Dome: a tall hunched cone of brown root bark rising from the ground with a wide round open maw at its top ringed by gnarled roots, glowing amber deep inside, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+                "Constructing": "Tunnel Maw Dome: a tall hunched cone of brown root bark bursting up out of cracked ground with a wide round maw at its top ringed by gnarled roots, glowing amber deep inside, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
+            },
         ),
     ]
 )

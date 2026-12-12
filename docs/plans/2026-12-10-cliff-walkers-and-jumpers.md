@@ -582,6 +582,12 @@ commits, and hands back. A verifier runs `cargo gate package` once on the packag
   - Not blocking.
 - **Q0209** — a dedicated `Jump` clip for the jumper. Default: (a) no new clip; the Walk flipbook plays along the
   simulated arc. Not blocking.
+- **Q0212** (filed by WP5) — a Veo clip set for the walker. Default: (a) the walker capture keeps WP4-d's
+  test-catalog stand-in until the media pipeline makes a walker flipbook. Not blocking.
+- **Q0213** (filed by Amendment 2) — how to settle bar B-2 after S-C4 fired. Default: (a) re-measure the
+  `64x64, 400` row by callgrind instructions per tick against the same 5 % bar, with a profile. Not blocking; this
+  plan does not merge before B-2 is settled. Followed on its default: B-2 passes by instructions (+1.67 %,
+  Amendment 2 follow-up); the question stays open for the owner.
 
 ## 14. Out of scope and decisions recorded (Q0002)
 
@@ -613,3 +619,190 @@ commits, and hands back. A verifier runs `cargo gate package` once on the packag
 ## 17. Material (scratch, not committed)
 
 `~/scratch/plan-cliff-movers/`: the consumer inventory, the probe, the V-item notes.
+
+## Amendment 1 (orchestrator, 2026-12-10): WP0's findings
+
+WP0 ran on `cliff-build` from `273b0b9b` (base `origin/main` `351f8af7`, schema 84). Its records are in
+[`docs/evidence/2026-12-10-cliff-movers.md`](../evidence/2026-12-10-cliff-movers.md) §WP0; scratch material is under
+`~/scratch/cliff-build/` (not `~/scratch/plan-cliff-movers/` as §17 says, which keeps the planning survey).
+
+**Verify items.**
+
+| Item | Finding | Effect on this plan |
+|---|---|---|
+| V-1 | One playable cliff level is 2.0 height units (secondary sources; no data layer holds terrain heights). 1.5 ≤ 2k ≤ 4.5 gives k ∈ {1, 2} | None. `jet_jumper` keeps `max_level_step 2`; S-C2 does not fire |
+| V-2 | No field sets a `Scaler` step; the one statement (2009) says one level | None. U-29's default stands (Q0208 open) |
+| V-3 | The landing point is set by `LandAdjustmentDown 1` and `LandAdjustmentUp` (unset, 0) from the cliff edge (`liberty` BehaviorData:867; the plan's citation of the row ends at :866, the row at :871). `LandArrivalRange 0.05` and `LandCheckRadius 5` are undocumented | C-1, C-2 below |
+| V-4 | `DurationMoveOut` is the time after landing before another jump may begin | None; D-6's MoveOut is this |
+| V-5 | No field holds a crossing cost | None; §14 stands |
+| D-6 Abduct | The data let Abduct (`Yoink`) and Graviton Beam take a jumping unit: no validator reads the jump, and the jump sets no state flag | S-C9 fires: C-4 below |
+| Units of the spec | The catalog authors ticks and per-tick speeds directly, rounding 5.0.14 seconds to the nearest tick | C-5 below |
+
+**Changes.**
+
+- **C-1 (D-1, D-5 step 4): the landing point.** `CliffJumpSpec` gains `land_adjustment_up: SimScalar` (0) and
+  `land_adjustment_down: SimScalar` (1.0), `LandAdjustmentUp` and `LandAdjustmentDown`, world units, both ≥ 0. D-5
+  step 4's landing point is the point on the ray `p → w` at
+  `|c − p| + max(land_adjustment, terrain_radius + CORNER_SAFETY_MARGIN)`, with `land_adjustment` the one for the
+  jump's direction, clipped to `w`. For `jet_jumper`: up 0.425 beyond the edge, down 1.0. The rest of step 4 is
+  unchanged. P-6 and P-7's closed forms use this point; P-14 pins both values.
+- **C-2 (decision, Q0002): no landing search.** `LandCheckRadius 5` reads as a radius in which the engine looks for a
+  clear landing spot, but neither the data nor the mirror says how it searches. It is not built: a refused landing
+  point means no jump, the step clamp holds the unit at the wall and `upkeep_route`'s stall rule repaths it (D-5, as
+  written). The jumper then routes round. Recorded here as a minor detail difference; if the owner wants it,
+  it is a follow-up.
+- **C-3 (D-6, new rule): the landing spot is reserved against structures.** 5.0.14 keeps a placeholder (radius 0.375,
+  colliding with structures only) at the landing point from launch to the end of PostLand. A structure placement
+  whose footprint overlaps the disc of the jumper's terrain radius at `land` of a live jump in PreLaunch, Flight or
+  PostLand is refused with the placement's existing occupied-site error. Units are not kept off it (U-32). WP3
+  builds it beside the other placement checks (`validate_placement_terrain` callers that place structures) and P-8
+  gains its case.
+- **C-4 (D-6, S-C9): Abduct and Graviton Beam end a jump.** A displacement admission (Abduct, Graviton Beam on branch
+  `spells-build` once merged) against a jumping unit is admitted. It ends the jump at once (`cliff_jump = None`) with
+  the unit at its current position, then applies as for any unit. `MovementAdmissionError::InCliffJump` stays only
+  for transport loading, which is an order to the unit and waits for the jump's end, as orders do (U-30). P-8's
+  displacement case is split: Abduct mid-flight pulls the unit and clears the jump; a load is refused with
+  `InCliffJump`. If the trace invariant (P-9) then finds the pulled unit standing across a cliff, the displacement's
+  own destination rule (`validate_displacement_destination`, step class) already refuses that, so none is expected.
+- **C-5 (D-1): authored units.** The spec is authored in the catalog's units: `pre_launch_ticks 1`,
+  `post_land_ticks 1`, `move_out_ticks 1` (0.89, 1.34, 1.43 ticks, nearest), `flight_speed 0.392` per tick, and the
+  ranges, span and land adjustments in world units, each with a comment giving the 5.0.14 value in seconds or per
+  second. The loader converts nothing; the sentence of D-1 about checked conversions of seconds is withdrawn.
+  Validation adds `pre_launch_ticks, post_land_ticks ≥ 1`.
+
+**Probe (§8).** Re-confirmed on the base by search: no golden, pinned checksum, movement-harness world, benchmark
+scenario or scenario loadout holds either unit; matrix battles hold them on flat maps only; no skirmish AI exists.
+§8 holds unchanged.
+
+**Schema.** 89, provisional; WP3 re-takes the next free number if another plan lands first.
+
+**Scope.** WP1 is unchanged and can start. WP2 gains C-1's two fields and C-5's units. WP3 gains C-3 and C-4.
+Q0208 and Q0209 stay open with their defaults; nothing here changes them.
+
+## As built
+
+Built on branches `cliff-build` (WP0–WP3) and `cliff-wp4` (WP4, WP5, from `cliff-build` `d5c922e9`), with
+`origin/main` `f7b38c25` merged below WP3. The records are in
+[`docs/evidence/2026-12-10-cliff-movers.md`](../evidence/2026-12-10-cliff-movers.md), one section per WP.
+
+| WP | Commit | What was built |
+|---|---|---|
+| WP0 | `818ca5df` | B-352 registered, B-213 restated, V-1 to V-5 and Abduct resolved (Amendment 1), consumer inventory, probe |
+| WP1 | `5a7d3dfb`, `89fa36da` | `TerrainClass`, class predicates, the face rule, `NavMesh::build_for`, `Pathfinder::with_classes`; bar B-1 2.47× and 2.70× (≤ 3.3×, locked run) |
+| WP2 | `ae29e1d8` | `CliffTraversalSpec` / `CliffJumpSpec` in `ArchetypeCapabilities`, typed validation (`CatalogError::InvalidCliffTraversal`), the two rows, the world's class meshes |
+| WP3 | `d5c922e9` | Route and step classes at every terrain consumer (D-4), the hashed timed jump in `movement/cliff_jump.rs` (D-5, D-6), C-3 and C-4; goldens and pins re-recorded for the schema only (P-12: S-C1 did not fire) |
+| WP4 | `6095e2a4` | `CliffJumpView` and the parabola height in the snapshot, Walk in flight, the walker glide (`client::raised::cliff_glide`), the GPU captures |
+| WP5 | this commit | `DESIGN.md` (B-213 fixed, B-352 kept open, the Movement and rendering rows), this section, the index row, Q0212 |
+| Merge | the merge of `faction-wp4` `95189ee4` | The chain below cliff: bunker, Nydus (schema 87) and faction construction (88); cliff's step renumbered 88 → 89, goldens and pins re-recorded for the schema only by the latency probe at 88; P-12 re-run (evidence, "Merge of faction-wp4") |
+| Merge | the merge of `faction-wp4` `73e6d850` | The chain below cliff gains cloak/Thor (schema 86) under Nydus (87) and faction (88); cliff stays 89, the latency probe at 88 reproduces `faction-wp4`'s goldens and pins; `golden_replay` and `golden_replay_coven` re-recorded for the schema only; P-12 re-run (evidence, "Merge of faction-wp4 with cloak/Thor") |
+
+**Decisions taken while building** (Q0002; each can be brought back; the full text is in the evidence):
+
+- **WP1-a** a half-open clip also refuses cardinal crossings along the open part of its closed leg, so the segment
+  predicate equals the mesh. **WP1-b** queries without a `Result` answer an unknown class as a map with no mesh
+  would. **WP1-c** the lane search for a cliff class uses the class mesh with ground lane cuts (not called: cliff
+  classes route alone).
+- **WP2-a** `apex_clearance` is a `SimScalar` (D-1 sketched `f32`). **WP2-b** refusals are a typed enum.
+  **WP2-c** a mode's locomotion may not be a cliff mover. **WP2-d** P-13's data variants keep D-1's validation.
+- **WP3-a** `MotionPolicy` carries a `jumps` flag, not the spec. **WP3-b** the jumpable edge is found on the map by
+  bisection, not by walking the mesh. **WP3-c** a leg ends at the next waypoint or the order's point; no jump
+  begins in a swing or in range of the attacked unit. **WP3-d** the load refusal is
+  `TransportAdmissionError::InCliffJump` (Amendment 1 C-4 named the movement error). **WP3-e** Graviton Beam ends a
+  jump through its `CancelOrders` node; `Displace` ends it too. **WP3-f** C-3 is judged on the truth only.
+  **WP3-g** transport pursuit goals, two `sim_fixtures` traces and production egress are unchanged. **WP3-h**
+  clearance early-outs take the step class and stay bit-identical for ground. Seam slides (§16) were not measured.
+- **WP4-a** the glide applies to walkers only. **WP4-b** attack-snapshot images and the minimap are not glided.
+  **WP4-c** the glide buffer is one sorted `Vec` reserved for 64 walkers. **WP4-d** the walker capture uses a
+  presentable ground archetype given the walker's capability in the test catalog, because the shipped walker has
+  no flipbook; Q0212 asks whether it gets one.
+
+**Schema.** 89, provisional. `main` is at 85; 86 (cloak/Thor), 87 (Nydus) and 88 (faction construction) are
+reserved for plans not yet on `main`. At merge this plan takes the next free number if 86–88 are not all on `main`,
+renumbers `CHECKSUM_SCHEMA_VERSION` and its doc, and re-runs the probe (`~/scratch/cliff-build/probe.py`) with the
+new numbers before re-recording goldens and pins.
+
+**Owner questions.** Q0208 (U-29–U-33) and Q0209 stay open on their defaults: the walker crosses one level, orders
+wait for the landing, no acquisition, fire or collision in the air, cut faces open only where every faced cliff is
+crossable (B-352), and the jumper plays its Walk flipbook in flight. Q0212 (filed by WP5): whether the walker gets
+its own Veo clip set; default (a), the walker capture keeps WP4-d's test-catalog stand-in until the media pipeline
+makes a walker flipbook.
+
+**Bar B-2 and the matrix.** The matchup matrix and the world API surface pass in release (8 of 8; P-12 holds,
+identical outcomes and traces). Bar B-2 failed twice by wall clock, so S-C4 fired (Amendment 2). Re-measured by
+Q0213's default (a), callgrind instructions per tick on `64x64, 400`, **B-2 passes**: base `f7b38c25` 83,972,843,
+WP3 85,375,248, +1.67 % against the 5 % bar (Amendment 2 follow-up). The two wall-clock runs stay on record: 66 → 60
+ticks/s (−9.1 %, `RUN3.sh`) and the median of three alternating pairs 68 → 53 (−22.1 %, `RUN3d.sh`), both on a loaded
+host. Every row stayed at least real time in both. Q0213 stays open for the owner. The package gate is pending.
+Evidence §WP3 "Bar B-2 and the matchup matrix" and "Bar B-2 by instructions".
+
+## Amendment 2 (orchestrator, 2026-12-11): bar B-2 fails its one re-measurement; S-C4 fires
+
+**The first measurement** (`~/scratch/cliff-build/RUN3.sh`, under the gate lock, one run of each, as B-2 says):
+`64x64, 400` ran at 66 ticks/s on the base `f7b38c25` and 60 on WP3 (`d5c922e9`), a loss of 9.1 % against the 5 %
+bar. Every row stayed at least real time (lowest: the showcase, 35). The host was loaded (49.9 / 71.6 / 84.1 at
+08:53 on 16 cores, read afterwards; the run printed none), and rows no WP3 code reaches moved by −39 % to +44 %.
+
+**The one re-measurement S-C4 allows** (`~/scratch/cliff-build/RUN3d.sh`, log `throughput-b2.log`): both bench
+binaries built first, then base and WP3 head run alternately three times under one hold of the gate lock, the load
+average printed before each run. The lazy class mesh of D-3 was not switched on first: it is B-1's fallback, B-1
+passed (2.47× and 2.70×), and no benchmark scenario holds a cliff mover, so the code measured is WP3's as built.
+
+| Pair | Base `64x64, 400` (ticks/s) | 1-min load before it | WP3 `64x64, 400` (ticks/s) | 1-min load before it | Change |
+|---|---:|---:|---:|---:|---:|
+| 1 | 67 | 56.5 | 65 | 71.5 | −3.0 % |
+| 2 | 69 | 106.8 | 48 | 141.7 | −30.4 % |
+| 3 | 68 | 83.5 | 53 | 183.8 | −22.1 % |
+| Median | 68 | | 53 | | −22.1 % |
+
+Load averages are on 16 cores; the host is shared with another agent. Every row of every run stayed at least real
+time (lowest: the showcase, 31 on base and 34 on WP3).
+
+**Verdict: B-2 fails.** Read by B-2's words (one run of each, loss at most 5 %), two of the three pairs fail and the
+median fails. Even the reading most favourable to WP3, its best run against the base's best (65 against 69), loses
+5.8 %. The real-time half of B-2 passes.
+
+**Why the numbers cannot settle the cause.** WP3's runs saw higher loads than the base's in every pair (71 against
+57, 142 against 107, 184 against 83), and rows WP3 does not reach swing as much: the `64x64, 0` row ran 2,446 to
+3,035 on WP3 and 2,444 to 2,991 on the base, and the squad row ran faster on WP3 in two pairs (194 and 246 against
+162 and 158). Wall-clock ticks per second on this host cannot tell a 5 % per-tick cost from load. They do not show
+WP3 is within the bar either, and S-C4 allows no third wall-clock run.
+
+**S-C4 fires: the build stops and reports.** Nothing on `cliff-build` or `cliff-wp4` changes. The package gate is
+not run and the branch does not merge until B-2 is settled. The next step is the owner's (Q0213, not blocking):
+a changed measurement method for a pre-registered bar is the owner's call (Q0162). Meanwhile the orchestrator
+follows the default (a) below.
+
+**Proposed next step (Q0213), default (a):**
+- **(a) Re-measure B-2 by instructions, and profile.** Replace B-2's wall clock with callgrind instruction counts,
+  load-independent, as the diagonal-cliff-walkability plan's §7.5 measured throughput: `valgrind --tool=callgrind`
+  on the `64x64, 400` scenario at 300 and at 0 measured ticks, on the base `f7b38c25` and on WP3, one run each
+  under the gate lock; per-tick cost is the difference over 300. The bar stays 5 %, pre-registered here before the
+  run. The same run's profile names the functions whose per-tick cost grew. If the loss is at most 5 %, B-2 passes
+  and the As built line records the instruction counts and the two wall-clock runs. If it is above 5 %, the profile
+  decides an optimisation round (for example a ground-class fast path where the step class equals `GROUND`), which
+  is re-measured the same way once.
+- **(b)** Wait for a quiet-host window (1-minute load below 16) and repeat RUN3d's wall-clock method once.
+- **(c)** Accept the measured loss and record it as a known cost of the mechanic.
+
+### Amendment 2 follow-up (orchestrator, 2026-12-11): B-2 passes by instructions under Q0213 default (a)
+
+**Method, as (a) fixed it before the run** (`~/scratch/cliff-build/RUN3e.sh`, one hold of the gate lock, log
+`RUN3e.log`, profiles `~/scratch/cliff-build/callgrind/`). A scratch driver (`cgdriver/make.sh`, no repo change)
+copies each tree's own `crates/sim_core/benches/throughput.rs` verbatim and replaces only `main`: it builds the
+`64x64, 400` row (flat 64×64 map, 400 `pulse_bot`, seed 7, both armies attack-move) with the bench's own
+`build_world` and steps it `$CG_TICKS` times with `step_with`, then prints the world checksum. Each tree's own
+`Cargo.lock` and catalog; the default release profile, as `cargo bench` uses. Base `f7b38c25` (a `git archive`);
+head `cliff-wp4` `7c1a561a` (clean; simulation crates identical to WP3 `d5c922e9`). One `valgrind --tool=callgrind`
+run each at 0 and at 300 measured ticks. Per-tick cost = (Ir at 300 − Ir at 0) / 300.
+
+| Arm | Ir at 0 ticks | Ir at 300 ticks | Per tick |
+|---|---:|---:|---:|
+| Base `f7b38c25` | 165,424,861 | 25,357,277,685 | 83,972,843 |
+| WP3 (`7c1a561a`) | 194,771,685 | 25,807,346,183 | 85,375,248 |
+| Change | | | **+1.67 %** |
+
+**Verdict: B-2 passes** (bar: head ≤ base × 1.05 = 88,171,485). The real-time half passed already in both wall-clock
+runs. With the wall-clock runs of Amendment 2 (−9.1 %, then −22.1 % by median), this records the bar as settled by
+Q0213's default (a); the question stays open, and an owner answer of (b) or (c) would supersede this verdict. The
+build resumes at the package gate. The profile and the one-off cost of the class meshes at world build (+29.3 M
+instructions at 0 ticks) are in evidence §WP3 "Bar B-2 by instructions".

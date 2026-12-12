@@ -262,6 +262,7 @@ fn cliff_gap(world: &mut SimWorld, position: SimVec2, terrain: SimScalar) -> Sim
         vision: None,
         block_unexplored_ramps: false,
         known_structures: None,
+        class: sim_map::TerrainClass::GROUND,
     };
     let clearance = world
         .pathfinder

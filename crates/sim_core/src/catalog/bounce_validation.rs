@@ -224,6 +224,7 @@ mod tests {
             (
                 |w| {
                     w.splash = Some(SplashSpec {
+                        requires_weapon_range: false,
                         zones: Vec::new(),
                         shape: SplashShape::Circle,
                         friendly_fire: false,

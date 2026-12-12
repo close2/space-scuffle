@@ -888,7 +888,7 @@ impl AbilitySpec {
 #[expect(
     clippy::struct_excessive_bools,
     reason = "independent authored capabilities (dropoff, extractor, hidden harvesters, \
-              construction, morph orders only), each read by a different rule"
+              morph orders only), each read by a different rule"
 )]
 pub struct ArchetypeCapabilities {
     /// Overclock / stim combat buff parameters (if capable).
@@ -914,9 +914,11 @@ pub struct ArchetypeCapabilities {
     /// `2026-11-24-hidden-harvesters` D-1). Only a gas extractor may carry it.
     #[serde(default)]
     pub hides_harvesters: bool,
-    /// Whether this unit can raise structures of its own faction.
+    /// How this unit raises structures of its own faction (5.0.14 `CAbilBuild` on the worker;
+    /// plan `2026-12-10-faction-construction` D-1). `None` for every archetype that builds
+    /// nothing; [`Self::can_construct`] reads it.
     #[serde(default)]
-    pub can_construct: bool,
+    pub builder: Option<BuilderSpec>,
     /// This unit's transport ability (5.0.14 `CAbilTransport`; plan
     /// `2026-12-07-transport-unload-cadence` D-1): its slots, counts, load range, unload reach
     /// and unload period. `None` for every archetype that carries nobody.
@@ -1007,6 +1009,60 @@ pub struct ArchetypeCapabilities {
     /// target filters' `without_statuses` read them. Empty for every other archetype.
     #[serde(default)]
     pub innate_statuses: Vec<String>,
+    /// How this unit crosses cliffs (5.0.14 mover `PathMode Scaler` or `Jumper`; plan
+    /// `2026-12-10-cliff-walkers-and-jumpers` D-1): its largest cliff step and, for a jumper, its
+    /// jump. Present exactly on a cliff walker or cliff jumper; `None` for every other archetype.
+    #[serde(default)]
+    pub cliff_traversal: Option<crate::cliff::CliffTraversalSpec>,
+}
+
+impl ArchetypeCapabilities {
+    /// Whether this unit can raise structures of its own faction: it carries a
+    /// [`BuilderSpec`] (plan `2026-12-10-faction-construction` D-1).
+    #[must_use]
+    pub const fn can_construct(&self) -> bool {
+        self.builder.is_some()
+    }
+}
+
+/// How a unit raises structures (5.0.14 `CAbilBuild` on the worker; plan
+/// `2026-12-10-faction-construction` D-1). The catalog refuses it on a structure row, refuses
+/// [`PeonRule::Consumed`] on a unit with no supply cost and refuses [`PeonRule::Maintained`] with
+/// [`BuildApproach::Centre`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BuilderSpec {
+    /// What happens to the builder once the foundation is laid.
+    pub peon: PeonRule,
+    /// Where the builder stands to lay the foundation.
+    pub approach: BuildApproach,
+}
+
+/// The builder's part in a construction (5.0.14 `PeonMaintained`, `PeonHide`,
+/// `PeonKillFinish`; plan `2026-12-10-faction-construction` D-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PeonRule {
+    /// The foundation advances only while a builder works at its edge (`PeonMaintained 1`, the
+    /// `CAbilBuild` default; the SCV's `TerranBuild`).
+    Maintained,
+    /// The builder is free once the foundation is laid, which raises itself (`PeonMaintained 0`;
+    /// the Probe's `ProtossBuild`).
+    Released,
+    /// The builder is hidden inside the foundation, removed at completion and returned by a
+    /// cancel (`PeonHide 1`, `PeonKillFinish 1`; the Drone's `ZergBuild`).
+    Consumed,
+}
+
+/// Where a builder lays its foundation from (5.0.14 `RangeIncludesBuilding`; plan
+/// `2026-12-10-faction-construction` D-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum BuildApproach {
+    /// From the site's edge: the build range is measured to the footprint
+    /// (`RangeIncludesBuilding 1`, the `CAbilBuild` default).
+    Edge,
+    /// From the site's centre: the build range is measured to the footprint's centre point
+    /// (`RangeIncludesBuilding 0`; the Drone's `ZergBuild`).
+    Centre,
 }
 
 /// What a dying unit leaves behind (plan `2026-12-01-death-spawns-and-hangar-commands` D-1):

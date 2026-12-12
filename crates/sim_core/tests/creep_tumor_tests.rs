@@ -77,9 +77,23 @@ impl Rows {
                 .archetypes()
                 .filter(|arch| !catalog.factions().is_derived(arch.faction))
         };
-        let mut placed = authored().filter(|arch| arch.placed_by_ability);
-        let tumor = placed.next().ok_or("no row is placed by an ability")?;
-        assert!(placed.next().is_none(), "one row is placed by an ability");
+        // The tumor is the one laid structure a unit lays; the Nydus Worm analogue is laid by a
+        // structure (plan `2026-12-09-nydus-network` D-7).
+        let laid_by_a_unit = |laid: &sim_core::catalog::UnitArchetype| {
+            authored().any(|placer| {
+                !matches!(placer.shape, ShapeKind::BuildingDome { .. })
+                    && placer
+                        .abilities
+                        .iter()
+                        .any(|ability| match &ability.effect {
+                            AbilityEffectSpec::PlaceStructure(spec) => spec.structure == laid.slug,
+                            _ => false,
+                        })
+            })
+        };
+        let mut placed = authored().filter(|arch| arch.placed_by_ability && laid_by_a_unit(arch));
+        let tumor = placed.next().ok_or("no row is laid by a unit")?;
+        assert!(placed.next().is_none(), "one row is laid by a unit");
         let places_tumor = |ability: &sim_types::AbilitySpec| matches!(&ability.effect, AbilityEffectSpec::PlaceStructure(spec) if spec.structure == tumor.slug);
         let mut placers = authored().filter(|arch| {
             !matches!(arch.shape, ShapeKind::BuildingDome { .. })
@@ -326,7 +340,7 @@ fn no_worker_takes_a_build_order_for_the_tumor() -> TestResult {
         .world
         .catalog
         .archetypes()
-        .find(|arch| arch.capabilities.can_construct && arch.faction == faction)
+        .find(|arch| arch.capabilities.can_construct() && arch.faction == faction)
         .ok_or("no worker of the tumor's faction")?
         .unit_type_id;
     let drone = field.world.spawn_unit(worker, ME, centre((12, 44)))?;
@@ -517,5 +531,38 @@ fn a_dead_tumors_creep_recedes() -> TestResult {
     // ⌈333 × 18.75⌉ ticks recede every cell of its mask.
     field.steps(6244 + 2);
     assert!(!field.has_creep(NORTH), "receded");
+    Ok(())
+}
+
+/// Plan `2026-12-10-faction-construction` P-10 (D-9): a tumor's foundation, which raises itself,
+/// reports its completion on itself for its owner, once, on the tick it completes; nothing else
+/// about it changes (the cases above run unedited).
+#[test]
+fn a_tumor_reports_its_own_completion() -> TestResult {
+    let mut field = Field::new()?;
+    let (tumor, _) = field.lay_first()?;
+    let reported = |field: &Field| {
+        field
+            .world
+            .task_events()
+            .iter()
+            .filter(|event| {
+                event.entity == tumor
+                    && event.owner == ME
+                    && event.kind
+                        == sim_core::economy::TaskEventKind::StructureCompleted {
+                            foundation: tumor,
+                        }
+            })
+            .count()
+    };
+    field.steps(267);
+    assert!(!field.world.entities[&tumor].is_completed);
+    assert_eq!(reported(&field), 0);
+    field.steps(1);
+    assert!(field.world.entities[&tumor].is_completed);
+    assert_eq!(reported(&field), 1, "reported on the tick it completes");
+    field.steps(1);
+    assert_eq!(reported(&field), 0, "reported once");
     Ok(())
 }

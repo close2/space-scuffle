@@ -429,3 +429,73 @@ It would be a follow-up amendment, not this build.
 - `~/scratch/plan-b360/zz_probe_b360.rs`: the probe test (§3.1). Set `B360_ROW` to the analogue name.
 - `~/scratch/plan-b360/dbg.patch`: the temporary give-up print in `reroute_pursuit`, `check_pursuit_progress` and
   the leash.
+
+## Amendment 1 (orchestrator, 2026-12-12): arrival is "the search answers from inside the reachable cell" (S-UA2)
+
+S-UA2 fired after WP1 (`224ea883`). In the §3.1 field, all 14 melee rows walk toward the nearest reachable point and end with
+`PursuitAbandoned` inside that point's cell, 12 of them on the point itself. The Zergling analogue `razor_mantis` and its Coven twin
+`crypt_stalker` stop 0.423 short of the point (13.5, 10.5) at y = 10.077, while one step is 0.215, so P-1's bar ("within `entry.step`
+of `reachable`") fails. Trace (`~/scratch/b360-build/STATE.md`): after 12 ticks the drift rule drops the route because its end lies
+3.0 from the target; Horizon's pre-step search runs again from inside the reachable cell; the nearest-point search answers "already
+in that cell", `search_route` reports that as `Blocked`, and the `Blocked` branch ends the order. D-2's arrival test as written ("within
+one step of the point") cannot end the order in practice: with steps under 0.5 a unit outside the cell is never within one step of the
+cell's centre.
+
+Decision (option (a) of the builder's hand-back; no margin or constant is added, Q0162):
+- **D-2, restated.** An explicit chase walking to the nearest reachable point has arrived when the route search answers from inside
+  the reachable point's cell. This is the rule a move order already follows when it is issued inside that cell, so attack and move
+  orders end alike. No code change follows from it: WP1's branches already end the order there.
+- **P-1, restated.** "…walks to the nearest reachable point: `Retargeted { reachable }` is reported, and the order ends with the
+  attacker inside the reachable point's cell." The WP1 unit test of the arrival test checks that cell rule.
+- **Option (b) is not taken.** Reaching the point itself would need `search_route` to tell "already in the cell" from a real error
+  (outside S-UA3's scope) or a stored route kept past the drift rule (alternative A2: hashed state and a schema number). It is
+  recorded here so it can be brought back.
+
+Q0214 stays on its default (a): the order ends on arrival.
+
+## Amendment 2 (orchestrator, 2026-12-12): P-9 reads the functions the change touches (S-UA4)
+
+S-UA4 fired after WP2: callgrind on the `64x64, 400` row gives 83,577,732 → 84,088,396 instructions per tick (+0.611 %)
+against P-9's bar of +0.5 % (evidence §2). Both trees end on the same checksum, so the row's behaviour is identical. The
+function diff puts the whole difference in code whose source did not change: LLVM stopped inlining
+`horizon_pass::clamped_body_step_and_enemy` (+140.6 M) and `horizon_pair_action` (+73.4 M) into
+`ContactSolver::solve_horizon` (−59.1 M), and no function in `locomotion.rs`, where WP1's code lives, changed its count.
+Such layout effects are of the size of the bar itself: on the same row and driver, B-348's build, which also left the hot
+solver untouched, measured −0.62 % (`docs/evidence/2026-12-11-melee-reach-to-small-structures.md` §2). The remedy S-UA4
+names (A2, exempting the route from the drift rule) does not touch this cause.
+
+Decision (option (a) of the builder's hand-back):
+- **P-9, restated.** The bar (+0.5 % per tick) applies to the instruction counts of the functions whose source this plan
+  changes, plus any function that newly appears in the profile; a change confined to functions whose source is unchanged,
+  with an identical checksum, is recorded as a code-layout effect and does not fire S-UA4. On that reading P-9 holds:
+  the functions the plan changes show no change in count.
+- **Option (b) is not taken.** `#[inline]` on the two `horizon_pass` functions would edit code outside `reroute_pursuit`
+  and its helper (S-UA3) to steer one compiler's inlining, which a later unrelated change can undo; it is recorded so it
+  can be brought back if a later measurement shows a lasting cost in the solver.
+
+## As built
+
+Branch `b360-build`, on base `2095f1dc` (`b348-build` `9369eece` plus `plan-b360` `ced69c9f` plus `origin/main`
+`f133fb64`). Figures are in [`docs/evidence/2026-12-11-unreachable-attack-target.md`](../evidence/2026-12-11-unreachable-attack-target.md).
+
+- **WP0** (evidence §1): the counter found 63 events, 61 `Explicit` and 2 `Acquired`, all in behaviour tests; no
+  pinned world, Horizon harness family or bench scenario has one, so nothing was predicted to move and S-UA7 was not
+  reached.
+- **WP1** (`224ea883`): `walk_to_reachable` and the new `RouteSearch::Retargeted` arm of `reroute_pursuit`, for
+  `AttackOrigin::Explicit` only; the `RouteOutcomeKind::Retargeted` doc comment. S-UA3 did not fire: nothing outside
+  `reroute_pursuit`, its helper and the doc comment changed.
+- **Amendment 1** (`1ff8ade8`, S-UA2): arrival is the route search answering from inside the reachable point's cell,
+  the move order's own rule; P-1 restated to "ends inside the reachable point's cell". No code change followed;
+  WP1's arrival unit test (`98b776bc`) checks the cell rule.
+- **WP2** (`796c01d1`): `unreachable_attack_tests.rs` (P-1 to P-5, P-7, P-8; 7 tests, `suites.ron` Slow and the
+  melee reach rule), B-348's P-4 doc comment restated (P-10). P-1 to P-3 fail on the base and pass on the head; P-4's
+  give-up updates are identical ([3, 54]).
+- **P-6**: every pinned world byte-identical in release, debug and `wasm32-wasip1`, as predicted (S-UA1 not fired).
+- **Amendment 2** (`cf4f2761`, S-UA4): callgrind on the `64x64`/400 row gave +0.611 % per tick, all of it in solver
+  functions whose source did not change (LLVM stopped inlining two `horizon_pass` functions into
+  `solve_horizon`), with the same checksum; the functions the plan changes show no change. P-9 restated to read those
+  functions; on that reading it holds. Every native bench scenario runs at least in real time.
+- **No hashed field, no schema number** (S-UA6 not reached): goldens and pins are those of the tree the branch is
+  merged onto.
+- **Q0214** stays on its default (a): the order ends on arrival.
+- B-360 is fixed in `DESIGN.md` §4; the README row is Done.

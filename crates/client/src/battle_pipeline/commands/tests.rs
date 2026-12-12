@@ -82,7 +82,7 @@ fn unit_where(
 }
 
 fn builder(world: &mut SimWorld, slot: i32) -> Result<EntityId, Box<dyn std::error::Error>> {
-    unit_where(world, slot, |a| a.capabilities.can_construct)
+    unit_where(world, slot, |a| a.capabilities.can_construct())
 }
 
 /// A mobile unit that gathers, builds and carries nothing.
@@ -90,7 +90,7 @@ fn soldier(world: &mut SimWorld, slot: i32) -> Result<EntityId, Box<dyn std::err
     unit_where(world, slot, |a| {
         is_armed(a)
             && a.capabilities.harvester.is_none()
-            && !a.capabilities.can_construct
+            && !a.capabilities.can_construct()
             && a.capabilities.transport.is_none()
             && a.default_locomotion.mover_type == MoverType::Ground
     })
@@ -1443,7 +1443,7 @@ fn install_scratch_cast(
         !is_dome(a)
             && a.default_locomotion.max_speed > SimScalar::ZERO
             && a.abilities.len() <= 3
-            && !a.capabilities.can_construct
+            && !a.capabilities.can_construct()
     })?;
     let archetype = world.catalog.get_mut(kind)?;
     archetype.max_energy = SimScalar::from_i32(200);
@@ -1621,7 +1621,7 @@ fn an_instant_cast_is_sent_without_a_target_and_runs_on_each_caster() -> TestRes
         !is_dome(a)
             && a.default_locomotion.max_speed > SimScalar::ZERO
             && a.abilities.len() <= 3
-            && !a.capabilities.can_construct
+            && !a.capabilities.can_construct()
     })?;
     let archetype = world.catalog.get_mut(kind)?;
     archetype.abilities.push(AbilitySpec {

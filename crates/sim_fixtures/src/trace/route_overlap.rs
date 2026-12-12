@@ -106,6 +106,7 @@ impl OverlapMeter {
                 vision: None,
                 block_unexplored_ramps: false,
                 known_structures: None,
+                class: sim_map::TerrainClass::GROUND,
             };
             let depth = world
                 .pathfinder

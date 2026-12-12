@@ -55,6 +55,7 @@ pub use pathfinding::{
     CornerRule, PathRequest, PathRequestWithVision, PathResult, Pathfinder, CORNER_SAFETY_MARGIN,
 };
 pub use sim_types::VisibilityState;
+pub use traversal::TerrainClass;
 pub use validation::{
     validate_map, validate_resource_footprints, CellRect, MapValidationError, MapValidationReport,
     MapValidationWarning, MIN_RECOMMENDED_RAMP_WIDTH, MIN_START_LOCATIONS,

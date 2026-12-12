@@ -19,11 +19,15 @@
 //! 7. The stance motions ([`UpgradeEffect::ModifyModeMotion`]) are indexed the same way, so a
 //!    unit in a mode finds its archetype's motion changes without scanning every upgrade (plan
 //!    `2026-12-08-zerg-burrow` D-4).
+//! 8. The weapon changes ([`UpgradeEffect::ModifyWeapon`]) and cast-range changes
+//!    ([`UpgradeEffect::ModifyAbilityRange`]) are indexed the same way, so a range read finds its
+//!    archetype's entries with one map probe; an archetype without any reads an empty slice
+//!    (plan `2026-12-10-weapon-and-ability-range-upgrades` D-1, D-3).
 
-use crate::catalog::FactionCatalog;
+use crate::catalog::{FactionCatalog, UnitArchetype};
 use crate::error::{SimCoreError, SimResult};
 use serde::{Deserialize, Serialize};
-use sim_types::{FactionId, SimScalar, UpgradeEffect};
+use sim_types::{FactionId, PlayerUpgradeState, SimScalar, UpgradeEffect, WeaponKey, WeaponSlot};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -129,6 +133,23 @@ pub(crate) enum UpgradeEffectDef {
         #[serde(default)]
         collision_class: Option<String>,
     },
+    ModifyWeapon {
+        target_slug: String,
+        weapon: WeaponSlot,
+        #[serde(default)]
+        mode: Option<String>,
+        #[serde(default)]
+        range_delta: SimScalar,
+        #[serde(default)]
+        scan_range_delta: SimScalar,
+        #[serde(default)]
+        line_count_delta: u16,
+    },
+    ModifyAbilityRange {
+        target_slug: String,
+        ability_name: String,
+        cast_range_delta: SimScalar,
+    },
 }
 
 impl UpgradeEffectDef {
@@ -189,6 +210,26 @@ impl UpgradeEffectDef {
                 cargo_space_delta,
                 max_cargo_count_delta,
             },
+            stance @ (Self::ModifyModeTiming { .. }
+            | Self::ModifyModeMotion { .. }
+            | Self::ModifyWeapon { .. }
+            | Self::ModifyAbilityRange { .. }) => {
+                stance
+                    .into_stance_effect()
+                    .map_err(|_| SimCoreError::CatalogInvalidValue {
+                        definition: upgrade.to_owned(),
+                        field: "effects".to_owned(),
+                        reason: "a stance or range effect the loader does not convert",
+                    })?
+            }
+        })
+    }
+
+    /// The resolved form of an effect on a mode or a range, which names no class and converts
+    /// field for field (split from [`Self::resolve`] to keep each conversion short); any other
+    /// effect is returned unchanged as the error.
+    fn into_stance_effect(self) -> Result<UpgradeEffect, Self> {
+        Ok(match self {
             Self::ModifyModeTiming {
                 target_slug,
                 mode_name,
@@ -217,6 +258,31 @@ impl UpgradeEffectDef {
                 acceleration_delta,
                 collision_class,
             },
+            Self::ModifyWeapon {
+                target_slug,
+                weapon,
+                mode,
+                range_delta,
+                scan_range_delta,
+                line_count_delta,
+            } => UpgradeEffect::ModifyWeapon {
+                target_slug,
+                weapon,
+                mode,
+                range_delta,
+                scan_range_delta,
+                line_count_delta,
+            },
+            Self::ModifyAbilityRange {
+                target_slug,
+                ability_name,
+                cast_range_delta,
+            } => UpgradeEffect::ModifyAbilityRange {
+                target_slug,
+                ability_name,
+                cast_range_delta,
+            },
+            other => return Err(other),
         })
     }
 }
@@ -331,6 +397,57 @@ pub struct ModeMotionUnlock {
     pub collision_class: Option<String>,
 }
 
+/// One weapon change an upgrade makes for an archetype ([`UpgradeEffect::ModifyWeapon`]; plan
+/// `2026-12-10-weapon-and-ability-range-upgrades` D-1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WeaponChangeUnlock {
+    /// Slug of the upgrade whose completion applies the change.
+    pub upgrade_slug: String,
+    /// The slot the weapon is authored in, or the slot the mode's override replaces.
+    pub weapon: WeaponSlot,
+    /// Name of the mode whose override of the slot is meant; `None` for the archetype's own
+    /// weapon.
+    pub mode_name: Option<String>,
+    /// Added to the weapon's `max_range`, world units.
+    pub range_delta: SimScalar,
+    /// Added to the archetype's scan range when it scans with the weapon, world units.
+    pub scan_range_delta: SimScalar,
+    /// Added to the number of searches the weapon's line runs.
+    pub line_count_delta: u16,
+}
+
+impl WeaponChangeUnlock {
+    /// Whether this change names the weapon `key` of `arch`: the same slot, and the same mode
+    /// by name (the key carries the mode's index into `arch.modes`).
+    #[must_use]
+    pub fn names(&self, arch: &UnitArchetype, key: WeaponKey) -> bool {
+        let key_mode = key.mode.map(|index| {
+            arch.modes
+                .get(usize::from(index))
+                .map(|mode| mode.mode_name.as_str())
+        });
+        self.weapon == key.slot
+            && match (self.mode_name.as_deref(), key_mode) {
+                (None, None) => true,
+                (Some(name), Some(Some(mode))) => name == mode,
+                _ => false,
+            }
+    }
+}
+
+/// One cast-range change an upgrade makes for an ability of an archetype
+/// ([`UpgradeEffect::ModifyAbilityRange`]; plan `2026-12-10-weapon-and-ability-range-upgrades`
+/// D-1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CastRangeUnlock {
+    /// Slug of the upgrade whose completion applies the change.
+    pub upgrade_slug: String,
+    /// `AbilitySpec::name` of the changed ability.
+    pub ability_name: String,
+    /// Added to the ability's `cast_range`, world units.
+    pub cast_range_delta: SimScalar,
+}
+
 /// Read-only indexed catalog of all registered game upgrades.
 #[derive(Debug, Clone, Default)]
 pub struct UpgradeCatalog {
@@ -344,6 +461,10 @@ pub struct UpgradeCatalog {
     mode_timings_by_target: BTreeMap<String, Vec<ModeTimingUnlock>>,
     /// Stance motion changes by target archetype slug, in upgrade-id then effect order.
     mode_motions_by_target: BTreeMap<String, Vec<ModeMotionUnlock>>,
+    /// Weapon changes by target archetype slug, in upgrade-id then effect order.
+    weapon_changes_by_target: BTreeMap<String, Vec<WeaponChangeUnlock>>,
+    /// Cast-range changes by target archetype slug, in upgrade-id then effect order.
+    cast_ranges_by_target: BTreeMap<String, Vec<CastRangeUnlock>>,
 }
 
 impl UpgradeCatalog {
@@ -483,7 +604,58 @@ impl UpgradeCatalog {
             }
         }
 
+        catalog.index_range_changes();
         Ok(catalog)
+    }
+
+    /// Indexes every [`UpgradeEffect::ModifyWeapon`] and [`UpgradeEffect::ModifyAbilityRange`] by
+    /// target archetype slug, in upgrade-id then effect order (plan
+    /// `2026-12-10-weapon-and-ability-range-upgrades` D-1).
+    fn index_range_changes(&mut self) {
+        let Self {
+            upgrades_by_id,
+            weapon_changes_by_target,
+            cast_ranges_by_target,
+            ..
+        } = self;
+        for def in upgrades_by_id.values() {
+            for effect in &def.effects {
+                match effect {
+                    UpgradeEffect::ModifyWeapon {
+                        target_slug,
+                        weapon,
+                        mode,
+                        range_delta,
+                        scan_range_delta,
+                        line_count_delta,
+                    } => weapon_changes_by_target
+                        .entry(target_slug.clone())
+                        .or_default()
+                        .push(WeaponChangeUnlock {
+                            upgrade_slug: def.slug.clone(),
+                            weapon: *weapon,
+                            mode_name: mode.clone(),
+                            range_delta: *range_delta,
+                            scan_range_delta: *scan_range_delta,
+                            line_count_delta: *line_count_delta,
+                        }),
+                    UpgradeEffect::ModifyAbilityRange {
+                        target_slug,
+                        ability_name,
+                        cast_range_delta,
+                    } => cast_ranges_by_target
+                        .entry(target_slug.clone())
+                        .or_default()
+                        .push(CastRangeUnlock {
+                            upgrade_slug: def.slug.clone(),
+                            ability_name: ability_name.clone(),
+                            cast_range_delta: *cast_range_delta,
+                        }),
+                    // Indexed by `from_definitions`, or read from the definition itself.
+                    _ => {}
+                }
+            }
+        }
     }
 
     /// Loads an upgrade catalog from an on-disk RON file, resolving slugs against `factions`.
@@ -558,6 +730,42 @@ impl UpgradeCatalog {
     #[must_use]
     pub fn mode_motions(&self, target_slug: &str) -> &[ModeMotionUnlock] {
         self.mode_motions_by_target
+            .get(target_slug)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// The weapon changes upgrades make for the archetype `target_slug`, every weapon's, in
+    /// upgrade-id order; empty when none does (plan `2026-12-10-weapon-and-ability-range-upgrades`
+    /// D-1).
+    #[must_use]
+    pub fn weapon_changes(&self, target_slug: &str) -> &[WeaponChangeUnlock] {
+        self.weapon_changes_by_target
+            .get(target_slug)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// The weapon changes to the weapon `key` of `arch` whose upgrade `state` has completed, in
+    /// upgrade-id order (plan `2026-12-10-weapon-and-ability-range-upgrades` D-3).
+    pub fn researched_weapon_changes<'a>(
+        &'a self,
+        state: &'a PlayerUpgradeState,
+        arch: &'a UnitArchetype,
+        key: WeaponKey,
+    ) -> impl Iterator<Item = &'a WeaponChangeUnlock> {
+        self.weapon_changes(&arch.slug)
+            .iter()
+            .filter(move |unlock| {
+                unlock.names(arch, key)
+                    && state.completed_upgrade_slugs.contains(&unlock.upgrade_slug)
+            })
+    }
+
+    /// The cast-range changes upgrades make for abilities of the archetype `target_slug`, in
+    /// upgrade-id order; empty when none does (plan
+    /// `2026-12-10-weapon-and-ability-range-upgrades` D-1).
+    #[must_use]
+    pub fn cast_range_changes(&self, target_slug: &str) -> &[CastRangeUnlock] {
+        self.cast_ranges_by_target
             .get(target_slug)
             .map_or(&[], Vec::as_slice)
     }
@@ -734,6 +942,93 @@ mod tests {
                 .map_err(|error| SimCoreError::RonDeserializationError(error.to_string()))?;
         let resolved = effect.resolve(&FactionCatalog::default(), "u")?;
         assert_eq!(resolved, hit("a", "e"));
+        Ok(())
+    }
+
+    fn reach(target: &str, slot: WeaponSlot, mode: Option<&str>, range: i32) -> UpgradeEffect {
+        UpgradeEffect::ModifyWeapon {
+            target_slug: target.to_owned(),
+            weapon: slot,
+            mode: mode.map(str::to_owned),
+            range_delta: SimScalar::from_i32(range),
+            scan_range_delta: SimScalar::ZERO,
+            line_count_delta: 0,
+        }
+    }
+
+    /// Plan `2026-12-10-weapon-and-ability-range-upgrades` D-1: weapon and cast-range changes are
+    /// indexed by target in upgrade-id order; a change names a weapon by slot and by its mode's
+    /// name; only completed upgrades are researched changes.
+    #[test]
+    #[allow(clippy::expect_used)]
+    fn weapon_and_cast_range_changes_are_indexed_and_name_one_weapon() -> SimResult<()> {
+        let cast = UpgradeEffect::ModifyAbilityRange {
+            target_slug: "a".to_owned(),
+            ability_name: "Zap".to_owned(),
+            cast_range_delta: SimScalar::from_i32(3),
+        };
+        let catalog = UpgradeCatalog::from_definitions([
+            upgrade(7, "late", vec![reach("a", WeaponSlot::Air, None, 1)]),
+            upgrade(
+                3,
+                "early",
+                vec![reach("a", WeaponSlot::Primary, Some("m"), 2), cast],
+            ),
+        ])?;
+        let order: Vec<_> = catalog
+            .weapon_changes("a")
+            .iter()
+            .map(|unlock| unlock.upgrade_slug.as_str())
+            .collect();
+        assert_eq!(order, ["early", "late"]);
+        assert_eq!(catalog.weapon_changes("b"), []);
+        assert_eq!(catalog.cast_range_changes("a").len(), 1);
+        assert_eq!(catalog.cast_range_changes("a")[0].ability_name, "Zap");
+
+        let mut arch = crate::test_support::shipped_catalogs()
+            .units
+            .archetypes()
+            .find(|arch| !arch.modes.is_empty())
+            .cloned()
+            .expect("invariant: the shipped catalog has an archetype with modes");
+        arch.slug = "a".to_owned();
+        arch.modes.truncate(1);
+        arch.modes[0].mode_name = "m".to_owned();
+        let moded = WeaponKey {
+            slot: WeaponSlot::Primary,
+            mode: Some(0),
+        };
+        let own = WeaponKey::default();
+        let early = &catalog.weapon_changes("a")[0];
+        assert!(early.names(&arch, moded));
+        assert!(
+            !early.names(&arch, own),
+            "the mode's override, not the archetype's own"
+        );
+        assert!(
+            !early.names(
+                &arch,
+                WeaponKey {
+                    mode: Some(1),
+                    ..moded
+                }
+            ),
+            "no such mode"
+        );
+
+        let mut state = PlayerUpgradeState::new();
+        assert_eq!(
+            catalog
+                .researched_weapon_changes(&state, &arch, moded)
+                .count(),
+            0
+        );
+        state.completed_upgrade_slugs.insert("early".to_owned());
+        let researched: Vec<_> = catalog
+            .researched_weapon_changes(&state, &arch, moded)
+            .map(|unlock| unlock.range_delta)
+            .collect();
+        assert_eq!(researched, [SimScalar::from_i32(2)]);
         Ok(())
     }
 }

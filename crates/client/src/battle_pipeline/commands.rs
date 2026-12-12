@@ -1065,13 +1065,13 @@ fn capable(
         // `2026-12-08-control-spells` D-3); whether its channel is cancelable is the
         // simulation's typed answer.
         UnitOrder::CancelChannel => entity.channel.is_some(),
-        // The simulation's rule (plan `2026-11-23-production-queue` D-3): a completed structure
-        // that trains units has a rally; completion is `can_receive_order`'s check.
-        // A structure that trains units has a rally (plan `2026-11-23-production-queue` D-3); a
+        // The simulation's rule (`SimWorld::rally_ability_of`): a completed structure that
+        // trains units (plan `2026-11-23-production-queue` D-3) or authors a rally (plan
+        // `2026-12-09-nydus-network` D-5) has one; completion is `can_receive_order`'s check. A
         // named slot needs that slot (plan `2026-11-25-rallies` D-8): its authored slots, or
         // the default ability's one slot when it authors none.
         UnitOrder::SetRally { slot, .. } => {
-            !archetype.trains_units.is_empty()
+            (!archetype.trains_units.is_empty() || archetype.rally.is_some())
                 && slot.is_none_or(|slot| {
                     usize::from(slot)
                         < archetype
@@ -1107,12 +1107,12 @@ fn capable(
 }
 
 /// Whether `entity` is in play to hear `order`. Only cancelling reaches an unfinished foundation,
-/// and no order reaches a unit inside a structure while it gathers (plan
-/// `2026-11-24-hidden-harvesters` D-10, Q0108's default (a)).
+/// and no order reaches a hidden unit: one carried in a transport, inside a structure while it
+/// gathers (plan `2026-11-24-hidden-harvesters` D-10, Q0108's default (a)) or inside the
+/// foundation it became (plan `2026-12-10-faction-construction` D-11).
 fn can_receive_order(entity: &Entity, order: &UnitOrder) -> bool {
     entity.is_alive()
-        && !entity.is_loaded_in_transport()
-        && !entity.is_housed()
+        && !entity.is_hidden()
         && (entity.is_completed || matches!(order, UnitOrder::CancelConstruction))
 }
 

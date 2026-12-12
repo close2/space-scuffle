@@ -5,7 +5,8 @@
 //! Checks the regeneration rules `world::upkeep` documents on the public tick API:
 //! - No vital regenerates before a structure completes (P-1). A foundation's life follows its
 //!   construction curve exactly, damage taken stays taken, and a paused foundation keeps the
-//!   life it had when work stopped (P-2).
+//!   life it had when work stopped (P-2); one that raises itself never pauses (plan
+//!   `2026-12-10-faction-construction` D-6).
 //! - Life and energy regenerate from the tick after completion (P-3).
 //! - Energy regenerates on every tick with no delay: on the tick after a cast and the tick
 //!   after damage alike (P-4; no 5.0.14 layer sets `EnergyRegenDelay`, so B-35 is no
@@ -20,6 +21,7 @@
 //! Setup may place entities, set a bank and apply damage through `Entity::apply_damage`; the
 //! behaviour under test is reached through commands and ticks.
 
+use sim_core::production::construction::Raising;
 use sim_core::{SimWorld, UnitArchetype};
 use sim_map::{CliffLevel, GameMap, MapCell, ResourceKind, ResourceNode};
 use sim_types::{
@@ -316,6 +318,10 @@ fn damage(world: &mut SimWorld, id: EntityId, life: SimScalar) -> TestResult {
     Ok(())
 }
 
+/// P-2 with no work: a foundation raised by its builders (plan `2026-12-10-faction-construction`
+/// D-2) keeps its life while its builder is away. A foundation that raises itself never pauses
+/// (D-4, D-6: the consumed builder is inside it and takes no order), so its life is its
+/// construction curve's exactly, with nothing regenerated beside it.
 #[test]
 fn a_foundation_does_not_regenerate_life() -> TestResult {
     let structures = regenerating_structures(&sim_fixtures::world(flat_map(Vec::new())?, 7));
@@ -341,12 +347,22 @@ fn a_foundation_does_not_regenerate_life() -> TestResult {
         assert!(paused.0 < world.entities[&site].max_hp);
         idle(&mut world, 100);
         let entity = &world.entities[&site];
-        let remaining = entity
-            .construction
-            .ok_or("still a foundation")?
-            .remaining_ticks;
+        let record = entity.construction.ok_or("still a foundation")?;
+        if record.raising == Raising::Itself {
+            assert_eq!(
+                record.remaining_ticks,
+                paused.1 - 100,
+                "{structure:?}: the foundation raises itself"
+            );
+            assert_eq!(
+                entity.hp,
+                record.built_hp(entity.max_hp),
+                "{structure:?}: life is the construction curve's, nothing regenerated"
+            );
+            continue;
+        }
         assert_eq!(
-            remaining, paused.1,
+            record.remaining_ticks, paused.1,
             "{structure:?}: nobody works the foundation"
         );
         assert_eq!(
@@ -445,7 +461,7 @@ fn a_foundation_holds_its_start_energy() -> TestResult {
     let builder = probe
         .catalog
         .archetypes()
-        .find(|a| a.capabilities.can_construct)
+        .find(|a| a.capabilities.can_construct())
         .ok_or("the catalog has a builder")?;
     // A scratch structure with energy: a shipped structure the builder raises with no
     // prerequisite and no gas node, given a maximum of 100, a start of 50 and a rate of 1.

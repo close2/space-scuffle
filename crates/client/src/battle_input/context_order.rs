@@ -132,7 +132,8 @@ impl SmartPlan {
 /// | Target | Rows, in order (the first the member takes wins) |
 /// |---|---|
 /// | Enemy unit `e` | `AttackTarget { e, Explicit }`; else `Follow { e, Move }` when `e` is mobile; else `Move` to the ground below it |
-/// | Friendly foundation `f` (an extractor only while no builder works at it) | `Construct { f }`; else `Move` to the ground |
+/// | Friendly foundation `f` its builders raise (an extractor only while no builder works at it) | `Construct { f }`; else `Move` to the ground |
+/// | Friendly foundation that raises itself (plan `2026-12-10-faction-construction` D-11) | `Move` to the ground |
 /// | Friendly completed carrier `c` whose spec allows a smart load | `Load { c }`; else `Follow { c, Move }`; nothing for `c` itself |
 /// | Friendly completed dropoff | `ReturnCargo` (a member holding cargo); else `Move` to the ground |
 /// | Friendly completed extractor on node `n` | `Harvest { n }`; else `Move` to the ground |
@@ -292,13 +293,21 @@ fn friendly_rows(world: &SimWorld, friend: EntityId, ground: Vec3) -> Vec<UnitOr
     let walker =
         MovementLayer::from_mover(entity.locomotion(archetype).mover_type) == MovementLayer::Ground;
     let extractor = archetype.capabilities.is_gas_extractor;
-    // An unfinished extractor a builder works at offers the wait for its gas instead of more
-    // hands (plan `2026-12-03-worker-to-unfinished-extractor` D-6); a paused one is resumed.
-    let worked = entity
+    // Only a foundation its builders raise takes `Construct`: one that raises itself (a Probe's
+    // warp-in, a Drone's morph) refuses it, and its right click is the plain move (plan
+    // `2026-12-10-faction-construction` D-11).
+    let raised_by_builders = entity
         .construction
-        .is_some_and(|record| record.is_worked_on(Tick(world.current_tick)));
+        .is_some_and(|record| !record.raises_itself());
+    // An unfinished extractor a builder works at offers the wait for its gas instead of more
+    // hands (plan `2026-12-03-worker-to-unfinished-extractor` D-6); a paused one is resumed. A
+    // self-raising one has no builder, so it is never waited at.
+    let worked = raised_by_builders
+        && entity
+            .construction
+            .is_some_and(|record| record.is_worked_on(Tick(world.current_tick)));
     [
-        (entity.construction.is_some() && !(extractor && worked))
+        (raised_by_builders && !(extractor && worked))
             .then_some(UnitOrder::Construct { foundation: friend }),
         (completed
             && archetype
@@ -347,10 +356,10 @@ mod tests {
         is_armed, BattleCommandQueue, SessionGeneration, SubmissionError,
     };
     use sim_core::entity::Cargo;
-    use sim_core::production::construction::Construction;
+    use sim_core::production::construction::{Construction, Raising};
     use sim_core::UnitArchetype;
     use sim_map::{CliffLevel, GameMap, MapCell, ResourceKind, ResourceNode};
-    use sim_types::{AttackCommand, MoverType, ShapeKind, UnitTypeId};
+    use sim_types::{AttackCommand, MoverType, PeonRule, ShapeKind, UnitTypeId};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -419,7 +428,7 @@ mod tests {
     /// A unit that gathers and raises structures.
     fn worker(world: &mut SimWorld, slot: i32) -> Result<EntityId, Box<dyn std::error::Error>> {
         unit_where(world, slot, |a| {
-            a.capabilities.harvester.is_some() && a.capabilities.can_construct
+            a.capabilities.harvester.is_some() && a.capabilities.can_construct()
         })
     }
 
@@ -427,7 +436,7 @@ mod tests {
     fn soldier(world: &mut SimWorld, slot: i32) -> Result<EntityId, Box<dyn std::error::Error>> {
         unit_where(world, slot, |a| {
             a.capabilities.harvester.is_none()
-                && !a.capabilities.can_construct
+                && !a.capabilities.can_construct()
                 && a.capabilities.transport.is_none()
                 && a.default_locomotion.mover_type == MoverType::Ground
         })
@@ -471,6 +480,10 @@ mod tests {
             paid_minerals: 0,
             paid_gas: 0,
             last_worked_tick: None,
+            raising: Raising::Builders,
+            consumed_builder: None,
+            shields_per_tick: SimScalar::ZERO,
+            final_shields_residue: SimScalar::ZERO,
         });
         Ok(())
     }
@@ -802,6 +815,46 @@ mod tests {
         Ok(())
     }
 
+    /// C-2 (plan `2026-12-09-nydus-network` D-11): a right click on an own exit of a shared
+    /// hold orders a ground unit to `Load` into it, while an air unit, which cannot board,
+    /// takes no load (5.0.14's `NydusCanalTransport` loads ground units only).
+    #[test]
+    fn a_shared_hold_exit_is_boarded_by_ground_units_only() -> TestResult {
+        let mut world = flat_world()?;
+        let kind = type_where(&world, |a| {
+            a.capabilities
+                .transport
+                .as_ref()
+                .is_some_and(|spec| spec.hold.is_some())
+        })?;
+        let exit = world.spawn_structure(kind, ME, 20, 20)?;
+        let mobile = |a: &UnitArchetype, mover: MoverType| {
+            a.cargo_size > 0
+                && a.default_locomotion.mover_type == mover
+                && a.default_locomotion.max_speed > SimScalar::ZERO
+                && a.capabilities.transport.is_none()
+        };
+        let walker = unit_where(&mut world, 1, |a| mobile(a, MoverType::Ground))?;
+        let flyer = unit_where(&mut world, 2, |a| {
+            a.default_locomotion.mover_type == MoverType::Air
+                && a.default_locomotion.max_speed > SimScalar::ZERO
+                && a.capabilities.transport.is_none()
+        })?;
+        let target = PointerTarget::Friendly(exit, POINT);
+        assert_eq!(
+            plan_on(&world, &[walker], target),
+            [(UnitOrder::Load { carrier: exit }, vec![walker])]
+        );
+        let flown = plan_on(&world, &[flyer], target);
+        assert!(
+            flown
+                .iter()
+                .all(|(order, _)| !matches!(order, UnitOrder::Load { .. })),
+            "{flown:?}"
+        );
+        Ok(())
+    }
+
     #[test]
     fn a_carrier_is_boarded_by_a_ground_unit() -> TestResult {
         let mut world = flat_world()?;
@@ -1000,6 +1053,75 @@ mod tests {
                 vec![unit]
             )],
             "no work on the latest tick: paused, so resumed"
+        );
+        Ok(())
+    }
+
+    /// A worker of `ME` whose builder spec has `peon`, spaced by `slot`.
+    fn builder_by(
+        world: &mut SimWorld,
+        slot: i32,
+        peon: PeonRule,
+    ) -> Result<EntityId, Box<dyn std::error::Error>> {
+        unit_where(world, slot, |a| {
+            a.capabilities.harvester.is_some()
+                && a.capabilities.builder.is_some_and(|spec| spec.peon == peon)
+        })
+    }
+
+    /// Turns a completed structure into an unfinished foundation that raises itself, worked
+    /// on the latest tick as such a foundation is on every production phase.
+    fn unfinish_self_raising(world: &mut SimWorld, id: EntityId) -> TestResult {
+        unfinish(world, id)?;
+        let latest = Tick(world.current_tick);
+        let record = world
+            .entities
+            .get_mut(&id)
+            .ok_or("structure absent")?
+            .construction
+            .as_mut()
+            .ok_or("unfinished")?;
+        record.raising = Raising::Itself;
+        record.last_worked_tick = Some(latest);
+        Ok(())
+    }
+
+    /// Plan `2026-12-10-faction-construction` P-17 (D-11): a right click by a released builder
+    /// (the Probe analogue) on its own faction's foundation, which raises itself, is the plain
+    /// move, for a structure and for an extractor alike (no builder works at it, so it is not
+    /// waited at). The control: a maintained builder (the SCV analogue) on its own faction's
+    /// paused foundation takes `Construct`.
+    #[test]
+    fn a_foundation_that_raises_itself_is_walked_to_not_constructed() -> TestResult {
+        let mut world = flat_world()?;
+        let probe = builder_by(&mut world, 0, PeonRule::Released)?;
+        let scv = builder_by(&mut world, 1, PeonRule::Maintained)?;
+        let warp_in = structure_where(&mut world, probe, 20, |a| !a.capabilities.is_gas_extractor)?;
+        unfinish_self_raising(&mut world, warp_in)?;
+        assert_eq!(
+            plan_on(&world, &[probe], PointerTarget::Friendly(warp_in, POINT)),
+            [(ground_move(), vec![probe])],
+            "a self-raising foundation offers no Construct"
+        );
+        let assimilator = structure_where(&mut world, probe, EXTRACTOR_CORNER, |a| {
+            a.capabilities.is_gas_extractor
+        })?;
+        unfinish_self_raising(&mut world, assimilator)?;
+        assert_eq!(
+            plan_on(
+                &world,
+                &[probe],
+                PointerTarget::Friendly(assimilator, POINT)
+            ),
+            [(ground_move(), vec![probe])],
+            "a self-raising extractor is neither constructed nor waited at"
+        );
+        let depot = structure_where(&mut world, scv, 30, |a| !a.capabilities.is_gas_extractor)?;
+        unfinish(&mut world, depot)?;
+        assert_eq!(
+            plan_on(&world, &[scv], PointerTarget::Friendly(depot, POINT)),
+            [(UnitOrder::Construct { foundation: depot }, vec![scv])],
+            "the control: a paused foundation its builders raise is resumed"
         );
         Ok(())
     }

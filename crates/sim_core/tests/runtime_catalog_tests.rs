@@ -2358,6 +2358,38 @@ fn an_anchoring_mode_given_hold_position_in_its_file_holds() -> TestResult {
     Ok(())
 }
 
+/// `upgrades` (the text of an `upgrades.ron`) without its `ModifyWeapon` effects on the
+/// archetype `slug`.
+fn without_weapon_changes_of(upgrades: &str, slug: &str) -> String {
+    let target = format!("target_slug: \"{slug}\"");
+    let mut kept = String::new();
+    let mut rest = upgrades;
+    while let Some(start) = rest.find("ModifyWeapon(") {
+        let after = &rest[start..];
+        // The effect ends at the parenthesis that closes `ModifyWeapon(`, and its comma.
+        let mut depth = 0_i32;
+        let close = after
+            .char_indices()
+            .find(|&(_, c)| {
+                depth += match c {
+                    '(' => 1,
+                    ')' => -1,
+                    _ => 0,
+                };
+                c == ')' && depth == 0
+            })
+            .map_or(after.len(), |(index, _)| index + 1);
+        let end = close + usize::from(after[close..].starts_with(','));
+        kept.push_str(&rest[..start]);
+        if !after[..end].contains(&target) {
+            kept.push_str(&after[..end]);
+        }
+        rest = &after[end..];
+    }
+    kept.push_str(rest);
+    kept
+}
+
 /// Plan `2026-11-23-stance-checked-orders` P-8, the simulation half (B-173, C6): a mode whose
 /// replacement ground weapon is removed at run time leaves a unit armed only in that mode
 /// unarmed there, by `stance_armed` and by the settled unit.
@@ -2392,6 +2424,11 @@ fn a_mode_without_its_replacement_weapon_in_its_file_is_unarmed() -> TestResult 
             replace_field_after(&text[at..], &anchor, "ground_weapon_override", "None")
         ),
     )?;
+    // An upgrade that names the removed weapon would now refuse to load (plan
+    // `2026-12-10-weapon-and-ability-range-upgrades` D-5), so its weapon changes go too.
+    let upgrades = bundle.directory.join(FILES[2]);
+    let text = std::fs::read_to_string(&upgrades)?;
+    std::fs::write(&upgrades, without_weapon_changes_of(&text, &arch.slug))?;
     let edited = bundle.load()?;
     for (catalogs, armed) in [(&shipped, true), (&edited, false)] {
         let loaded = catalogs.units.get(arch.unit_type_id)?;
@@ -2658,6 +2695,8 @@ fn removing_an_authored_default_stance_derives_scan_move() -> TestResult {
         .archetypes()
         .filter(|arch| !shipped.units.factions().is_derived(arch.faction))
         .filter(|arch| arch.default_stance_orders.is_some())
+        // `units.ron`'s rows only: the Nydus structures author theirs in `structures.ron` (B-349).
+        .filter(|arch| !arch.is_immobile_by_default())
         .map(|arch| (arch.unit_type_id, arch.slug.clone()))
         .collect();
     assert_eq!(
@@ -2741,6 +2780,62 @@ fn an_unarmed_walker_authored_without_an_a_command_loses_scan_move() -> TestResu
         "{}",
         walker.slug
     );
+    bundle.finish()?;
+    Ok(())
+}
+
+/// Plan `2026-12-09-nydus-network` Amendment 3 (B-349, C6): the Nydus Network and Worm
+/// analogues read their Stop from the `default_stance_orders` their rows author in
+/// `structures.ron` at run time. With the lines removed both derive none (unarmed and
+/// immobile), with no rebuild; a structure authoring Hold Position fails to load with the typed
+/// error naming the field.
+#[test]
+fn a_structure_reads_its_authored_stop_at_run_time() -> TestResult {
+    let bundle = Bundle::new("structure-stance")?;
+    let shipped = bundle.load()?;
+    let stops: Vec<_> = shipped
+        .units
+        .archetypes()
+        .filter(|arch| !shipped.units.factions().is_derived(arch.faction))
+        .filter(|arch| arch.is_immobile_by_default() && arch.default_stance_orders.is_some())
+        .map(|arch| arch.unit_type_id)
+        .collect();
+    assert_eq!(stops.len(), 2, "the Network and the Worm");
+    for &id in &stops {
+        let arch = shipped.units.get(id)?;
+        assert!(!arch.stance_armed(None), "{}", arch.slug);
+        assert!(arch.stance_orders(None).stop, "{}", arch.slug);
+    }
+    let path = bundle.directory.join(FILES[1]);
+    let text = std::fs::read_to_string(&path)?;
+    let line = "default_stance_orders: Some((stop: true, hold_position: false, attack: None)),";
+    assert_eq!(text.matches(line).count(), 2, "two authored rows");
+    std::fs::write(&path, text.replace(line, ""))?;
+    let edited = bundle.load()?;
+    for &id in &stops {
+        let arch = edited.units.get(id)?;
+        assert_eq!(arch.default_stance_orders, None, "{}", arch.slug);
+        assert_eq!(
+            arch.stance_orders(None),
+            sim_types::StanceOrders::NONE,
+            "{}: derived",
+            arch.slug
+        );
+    }
+    std::fs::write(
+        &path,
+        text.replace(
+            line,
+            &line.replace("hold_position: false", "hold_position: true"),
+        ),
+    )?;
+    assert!(matches!(
+        bundle.load(),
+        Err(CatalogLoadError::Invalid {
+            path: failed,
+            source: SimCoreError::CatalogInvalidValue { field, .. },
+        }) if failed == path && field == "default_stance_orders"
+    ));
     bundle.finish()?;
     Ok(())
 }
@@ -6187,6 +6282,418 @@ fn an_edited_landed_speed_changes_the_walk() -> TestResult {
     Ok(())
 }
 
+/// The byte range of the row of `slug` in `units`: from its `slug:` field to the next row's.
+fn row_of(units: &str, slug: &str) -> Result<std::ops::Range<usize>, Box<dyn std::error::Error>> {
+    let start = units
+        .find(&format!("slug: \"{slug}\""))
+        .ok_or("the row exists")?;
+    let end = units[start + 1..]
+        .find("slug: \"")
+        .map_or(units.len(), |next| start + 1 + next);
+    Ok(start..end)
+}
+
+/// `units` with the first occurrence of `from` inside the row of `slug` replaced by `to`.
+fn edit_row(
+    units: &str,
+    slug: &str,
+    from: &str,
+    to: &str,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let row = row_of(units, slug)?;
+    let at = row.start
+        + units[row.clone()]
+            .find(from)
+            .ok_or("the row holds the text")?;
+    Ok(format!("{}{to}{}", &units[..at], &units[at + from.len()..]))
+}
+
+/// The authored `cliff_traversal: Some(...)` entry of the row of `slug`, with its trailing comma.
+fn cliff_entry(units: &str, slug: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let row = row_of(units, slug)?;
+    let text = &units[row];
+    let start = text
+        .find("cliff_traversal:")
+        .ok_or("the row authors a spec")?;
+    let value = &text[start + "cliff_traversal:".len()..];
+    let mut depth = 0_u32;
+    let end = value
+        .char_indices()
+        .find_map(|(offset, character)| match character {
+            '(' => {
+                depth += 1;
+                None
+            }
+            ')' => {
+                depth -= 1;
+                (depth == 0).then_some(offset + 1)
+            }
+            _ => None,
+        })
+        .ok_or("the spec closes")?;
+    Ok(format!(
+        "{},",
+        &text[start..start + "cliff_traversal:".len() + end]
+    ))
+}
+
+/// The slugs of the shipped cliff walker and cliff jumper, found by capability, and of a shipped
+/// ground unit without one that is no hangar member, found by its mover.
+fn cliff_rows() -> Result<(String, String, String), Box<dyn std::error::Error>> {
+    let shipped = RuntimeCatalogs::load_from_directory(catalog_directory())?;
+    let find = |jumper: bool| {
+        shipped
+            .units
+            .archetypes()
+            .find(|a| {
+                a.capabilities
+                    .cliff_traversal
+                    .is_some_and(|spec| spec.is_jumper() == jumper)
+            })
+            .map(|a| a.slug.clone())
+    };
+    let ground = shipped
+        .units
+        .archetypes()
+        .find(|a| {
+            a.default_locomotion().mover_type == sim_types::MoverType::Ground
+                && a.capabilities.cliff_traversal.is_none()
+                && a.selectable
+                && !matches!(a.shape, ShapeKind::BuildingDome { .. })
+        })
+        .map(|a| a.slug.clone());
+    Ok((
+        find(false).ok_or("a walker")?,
+        find(true).ok_or("a jumper")?,
+        ground.ok_or("a ground unit")?,
+    ))
+}
+
+/// The cliff traversal refusal a load of `bundle` fails with, or the outcome as text.
+fn cliff_refusal(bundle: &Bundle) -> String {
+    match bundle.load() {
+        Err(CatalogLoadError::Invalid {
+            source:
+                SimCoreError::SpellCatalog(sim_core::catalog::CatalogError::InvalidCliffTraversal {
+                    refusal,
+                    ..
+                }),
+            ..
+        }) => format!("{refusal:?}"),
+        Err(other) => format!("other error: {other}"),
+        Ok(_) => "loaded".to_owned(),
+    }
+}
+
+/// Plan `2026-12-10-cliff-walkers-and-jumpers` P-13: a plain ground unit made a step-3 cliff
+/// walker in a copied `units.ron` loads with that spec, and the world built from it has a mesh
+/// for the new class; no code changes.
+#[test]
+fn a_ground_unit_given_cliff_traversal_by_data_gets_its_class() -> TestResult {
+    let (_, _, ground) = cliff_rows()?;
+    let bundle = Bundle::new("cliff-walker")?;
+    let units = std::fs::read_to_string(bundle.directory.join(FILES[0]))?;
+    let edited = edit_row(
+        &units,
+        &ground,
+        "mover_type: Ground",
+        "mover_type: CliffWalker",
+    )?;
+    let edited = edit_row(
+        &edited,
+        &ground,
+        "capabilities: (",
+        "capabilities: (cliff_traversal: Some((max_level_step: 3)),",
+    )?;
+    std::fs::write(bundle.directory.join(FILES[0]), edited)?;
+    let loaded = bundle.load()?;
+    let spec = loaded
+        .units
+        .get_by_slug(&ground)
+        .ok_or("the edited row")?
+        .capabilities
+        .cliff_traversal
+        .ok_or("the authored spec")?;
+    assert_eq!(spec.max_level_step, 3);
+    assert_eq!(spec.jump, None);
+    let classes = loaded.units.terrain_classes();
+    assert!(classes.contains(&sim_map::TerrainClass::with_step(3)));
+    let world = SimWorld::with_catalogs(empty_map()?, 7, loaded.units, loaded.upgrades)?;
+    let built: Vec<_> = world.pathfinder.classes().collect();
+    assert_eq!(built[0], sim_map::TerrainClass::GROUND);
+    assert_eq!(&built[1..], classes.as_slice());
+    // The behaviour half of P-13: by its data alone, the ground row now steps up a cliff.
+    assert!(crosses_a_cliff(bundle.load()?, &ground)?);
+    bundle.finish()?;
+    Ok(())
+}
+
+/// Whether the unit of row `slug` in `catalogs`, ordered from the low side of a one-level
+/// cliff with no ramp straight to the high side, reaches it within 300 ticks (plan
+/// `2026-12-10-cliff-walkers-and-jumpers` P-13: a unit crosses cliffs by its data alone).
+fn crosses_a_cliff(
+    catalogs: RuntimeCatalogs,
+    slug: &str,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    let mut map = GameMap::new(24, 24, MapCell::default_ground(CliffLevel(0)))?;
+    for y in 12..24 {
+        for x in 0..24 {
+            map.cell_mut(x, y)?.cliff_level = CliffLevel(1);
+        }
+    }
+    let kind = catalogs.units.id_by_slug(slug).ok_or("the row")?;
+    let mut world = SimWorld::with_catalogs(map, 7, catalogs.units, catalogs.upgrades)?;
+    world.vision_aware_pathfinding = false;
+    let at = |x: f64, y: f64| SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y));
+    let id = world.spawn_unit(kind, PlayerId(0), at(12.5, 7.5))?;
+    let order = |tick| sim_types::TickBundle {
+        tick,
+        commands: vec![sim_types::PlayerCommand {
+            player_id: PlayerId(0),
+            entities: vec![id],
+            order: sim_types::UnitOrder::Move {
+                target: at(12.5, 17.5),
+            },
+            queue: false,
+        }],
+        state_checksum: None,
+    };
+    world.step(&order(sim_types::Tick(world.current_tick)));
+    for _ in 0..300 {
+        if world.entities[&id].position.y >= SimScalar::from_num(12) {
+            return Ok(true);
+        }
+        world.step(&sim_types::TickBundle {
+            tick: sim_types::Tick(world.current_tick),
+            commands: Vec::new(),
+            state_checksum: None,
+        });
+    }
+    Ok(false)
+}
+
+/// Plan P-13: the shipped world builds a mesh for ground and for each shipped cliff step.
+#[test]
+fn the_shipped_world_builds_a_mesh_per_cliff_step() -> TestResult {
+    let shipped = RuntimeCatalogs::load_from_directory(catalog_directory())?;
+    let classes = shipped.units.terrain_classes();
+    assert_eq!(
+        classes,
+        [
+            sim_map::TerrainClass::with_step(1),
+            sim_map::TerrainClass::with_step(2)
+        ]
+    );
+    let world = SimWorld::with_catalogs(empty_map()?, 7, shipped.units, shipped.upgrades)?;
+    let built: Vec<_> = world.pathfinder.classes().collect();
+    assert_eq!(
+        built,
+        [
+            sim_map::TerrainClass::GROUND,
+            sim_map::TerrainClass::with_step(1),
+            sim_map::TerrainClass::with_step(2)
+        ]
+    );
+    Ok(())
+}
+
+/// Plan P-13: the jumper's spec removed in a copied `units.ron` is refused while the row stays a
+/// `CliffJumper`, and loads as a plain ground unit (no class of its own) once its mover is
+/// `Ground` too; the walker's class stays.
+#[test]
+fn the_jumpers_spec_removed_by_data_makes_it_ground() -> TestResult {
+    let (walker, jumper, _) = cliff_rows()?;
+    let bundle = Bundle::new("cliff-jumper-removed")?;
+    let units = std::fs::read_to_string(bundle.directory.join(FILES[0]))?;
+    let entry = cliff_entry(&units, &jumper)?;
+    let without = edit_row(&units, &jumper, &entry, "")?;
+    std::fs::write(bundle.directory.join(FILES[0]), &without)?;
+    assert_eq!(cliff_refusal(&bundle), "MissingSpec");
+    let ground = edit_row(
+        &without,
+        &jumper,
+        "mover_type: CliffJumper",
+        "mover_type: Ground",
+    )?;
+    std::fs::write(bundle.directory.join(FILES[0]), ground)?;
+    let loaded = bundle.load()?;
+    let row = loaded
+        .units
+        .get_by_slug(&jumper)
+        .ok_or("the jumper's row")?;
+    assert_eq!(row.capabilities.cliff_traversal, None);
+    let walker_step = loaded
+        .units
+        .get_by_slug(&walker)
+        .and_then(|a| a.capabilities.cliff_traversal)
+        .ok_or("the walker's spec")?
+        .max_level_step;
+    assert_eq!(
+        loaded.units.terrain_classes(),
+        [sim_map::TerrainClass::with_step(walker_step)]
+    );
+    // The behaviour half of P-13: the former jumper walks as ground and stays below the cliff;
+    // the walker still steps up it.
+    assert!(!crosses_a_cliff(bundle.load()?, &jumper)?);
+    assert!(crosses_a_cliff(bundle.load()?, &walker)?);
+    bundle.finish()?;
+    Ok(())
+}
+
+/// Plan D-1 and P-13: a spec on an air unit and a jump on a `CliffWalker` are refused at load
+/// with their typed refusals.
+#[test]
+fn cliff_traversal_on_air_or_a_jump_on_a_walker_is_refused() -> TestResult {
+    let (walker, jumper, _) = cliff_rows()?;
+    let bundle = Bundle::new("cliff-refusals")?;
+    let units = std::fs::read_to_string(bundle.directory.join(FILES[0]))?;
+    let air = edit_row(
+        &units,
+        &jumper,
+        "mover_type: CliffJumper",
+        "mover_type: Air",
+    )?;
+    std::fs::write(bundle.directory.join(FILES[0]), air)?;
+    assert_eq!(cliff_refusal(&bundle), "NotACliffMover");
+    let jumper_entry = cliff_entry(&units, &jumper)?;
+    let walker_entry = cliff_entry(&units, &walker)?;
+    let jumping_walker = edit_row(&units, &walker, &walker_entry, &jumper_entry)?;
+    std::fs::write(bundle.directory.join(FILES[0]), jumping_walker)?;
+    assert_eq!(cliff_refusal(&bundle), "JumpOnWalker");
+    bundle.finish()?;
+    Ok(())
+}
+
+/// The authored worker whose shipped `BuilderSpec` has `peon`, and the first structure of its
+/// faction it raises that is a gas extractor.
+fn builder_and_extractor(
+    catalog: &UnitCatalog,
+    peon: sim_types::PeonRule,
+) -> Result<(UnitTypeId, UnitTypeId), Box<dyn std::error::Error>> {
+    let builder = catalog
+        .archetypes()
+        .filter(|arch| !catalog.factions().is_derived(arch.faction))
+        .find(|arch| {
+            arch.capabilities
+                .builder
+                .is_some_and(|spec| spec.peon == peon)
+        })
+        .ok_or("an authored builder with this rule")?;
+    let extractor = catalog
+        .archetypes()
+        .find(|arch| arch.capabilities.is_gas_extractor && builder.can_raise(arch))
+        .ok_or("its extractor")?;
+    Ok((builder.unit_type_id, extractor.unit_type_id))
+}
+
+/// Plan `2026-12-10-faction-construction` P-14 (charter §3.3, C6): the construction model is the
+/// worker's data. A `units.ron` with the Probe and Drone analogues' builder specs swapped loads
+/// with no code change, and then the Probe analogue is consumed by the extractor it lays and the
+/// Drone analogue is free once it lays its own.
+#[test]
+fn swapped_builder_specs_swap_the_construction_models() -> TestResult {
+    use sim_types::PeonRule;
+    let bundle = Bundle::new("swapped-builders")?;
+    let shipped = bundle.load()?;
+    let (probe, probe_gas) = builder_and_extractor(&shipped.units, PeonRule::Released)?;
+    let (drone, drone_gas) = builder_and_extractor(&shipped.units, PeonRule::Consumed)?;
+    let path = bundle.directory.join(FILES[0]);
+    let text = std::fs::read_to_string(&path)?;
+    let released = "builder: Some((peon: Released, approach: Edge))";
+    let consumed = "builder: Some((peon: Consumed, approach: Centre))";
+    assert_eq!(
+        (
+            text.matches(released).count(),
+            text.matches(consumed).count()
+        ),
+        (1, 1)
+    );
+    let swapped = text
+        .replace(released, "SWAP_MARKER")
+        .replace(consumed, released)
+        .replace("SWAP_MARKER", consumed);
+    std::fs::write(&path, swapped)?;
+    let edited = bundle.load()?;
+    bundle.finish()?;
+    let rule = |id| {
+        edited
+            .units
+            .get(id)
+            .ok()
+            .and_then(|arch| arch.capabilities.builder)
+            .map(|spec| spec.peon)
+    };
+    assert_eq!(rule(probe), Some(PeonRule::Consumed));
+    assert_eq!(rule(drone), Some(PeonRule::Released));
+
+    let side = 32_u32;
+    let cells = vec![MapCell::default_ground(CliffLevel(0)); (side * side) as usize];
+    let gas = |x: u32| sim_map::ResourceNode {
+        pos: SimVec2::new(
+            SimScalar::from_num(x) + SimScalar::HALF,
+            SimScalar::from_num(16.5),
+        ),
+        kind: sim_types::ResourceKind::Gas,
+        remaining: 1_000,
+        cell: (x, 16),
+        placed: None,
+    };
+    let map = GameMap::from_cells(side, side, cells, vec![gas(8), gas(24)], Vec::new())?;
+    let mut world = SimWorld::with_catalogs(map, 7, edited.units, edited.upgrades)?;
+    let me = PlayerId(0);
+    world.player_resources[sim_types::PlayerSlot::ALL[0]].minerals = 1_000;
+    let point = |x: i32, y: i32| SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y));
+    let probe_unit = world.spawn_unit(probe, me, point(8, 8))?;
+    let drone_unit = world.spawn_unit(drone, me, point(24, 8))?;
+    let order = |unit, structure_type, cell_x| sim_types::PlayerCommand {
+        player_id: me,
+        entities: vec![unit],
+        order: sim_types::UnitOrder::Build {
+            structure_type,
+            cell_x,
+            cell_y: 15,
+        },
+        queue: false,
+    };
+    let tick = world.current_tick;
+    world.step(&sim_types::TickBundle {
+        tick: sim_types::Tick(tick),
+        commands: vec![
+            order(probe_unit, probe_gas, 7),
+            order(drone_unit, drone_gas, 23),
+        ],
+        state_checksum: None,
+    });
+    for _ in 0..400 {
+        let tick = world.current_tick;
+        world.step(&sim_types::TickBundle {
+            tick: sim_types::Tick(tick),
+            commands: Vec::new(),
+            state_checksum: None,
+        });
+    }
+    let laid = |kind| {
+        world
+            .entities
+            .values()
+            .find(|entity| entity.unit_type_id == kind)
+            .map(|entity| entity.id)
+    };
+    let probe_site = laid(probe_gas).ok_or("the Probe analogue laid its extractor")?;
+    assert!(
+        laid(drone_gas).is_some(),
+        "the Drone analogue laid its extractor"
+    );
+    assert_eq!(
+        world.entities[&probe_unit].inside_foundation,
+        Some(probe_site)
+    );
+    let free = &world.entities[&drone_unit];
+    assert!(free.inside_foundation.is_none() && !free.is_hidden());
+    assert!(free.order_queue.is_empty());
+    Ok(())
+}
+
 /// Plan `2026-12-09-bunker-garrison` D-2, P-2 (B-64): `cargo_size` is read at run time. The first
 /// unit row authored as 0 loads and is refused `NotCargo` by every carrier of the catalog, mobile
 /// or structure, with no recompilation; a size above 8 and a `cargo_size` on a structure row are
@@ -6291,7 +6798,9 @@ fn cargo_size_is_read_at_run_time() -> TestResult {
 /// of the first archetype it admits, loaded into it through the transport API, fires from
 /// cargo (plan `2026-12-09-bunker-garrison` D-5).
 fn garrisoned_carriers(catalogs: RuntimeCatalogs) -> Result<Vec<bool>, Box<dyn std::error::Error>> {
-    let map = GameMap::new(48, 48, MapCell::default_ground(CliffLevel(0)))?;
+    // Room for ten carriers 9 cells apart: the Command Center and Bunker analogues and the
+    // Nydus rows with their Coven twins are seven.
+    let map = GameMap::new(96, 48, MapCell::default_ground(CliffLevel(0)))?;
     let mut world = SimWorld::with_catalogs(map, 9, catalogs.units, catalogs.upgrades)?;
     let carriers: Vec<(UnitTypeId, sim_types::TransportSpec)> = world
         .catalog
@@ -6372,6 +6881,149 @@ fn an_edited_garrison_applies() -> TestResult {
     Ok(())
 }
 
+/// The shared-hold carriers of `catalogs`, in catalog order: each one's slug, its hold's slug and
+/// its unload period.
+fn hold_carriers(catalogs: &RuntimeCatalogs) -> Vec<(String, String, u16)> {
+    catalogs
+        .units
+        .archetypes()
+        .filter_map(|arch| {
+            let spec = arch.capabilities.transport.as_ref()?;
+            let hold = catalogs.units.holds().get(usize::from(spec.hold?.0))?;
+            Some((arch.slug.clone(), hold.clone(), spec.unload_period_ticks))
+        })
+        .collect()
+}
+
+/// Plan `2026-12-09-nydus-network` P-20, data half (charter §3.3, C6): a shared hold and its
+/// periods are read from `structures.ron` at run time. With the unload period edited to 3 on
+/// both Nydus rows, both specs carry 3; with a second hold slug on one row, that row opens on a
+/// hold of its own, numbered by sorted slug; both load in the same binary. Each authored row's
+/// Coven twin (`faction_derivations.ron`) carries its source's spec, hold slug included. The
+/// cadence half: the edited period sets the hold's passengers down 3 steps apart.
+#[test]
+fn an_edited_shared_hold_applies() -> TestResult {
+    let bundle = Bundle::new("shared-hold")?;
+    let shipped = hold_carriers(&bundle.load()?);
+    let shipped_steps = hold_unload_steps(bundle.load()?)?;
+    let path = bundle.directory.join(FILES[1]);
+    let text = std::fs::read_to_string(&path)?;
+    let (period, hold) = ("unload_period_ticks: 9,", "hold: Some(\"nydus_hold\"),");
+    assert_eq!(text.matches(period).count(), 2, "the two Nydus rows");
+    assert_eq!(text.matches(hold).count(), 2, "the two Nydus rows");
+    std::fs::write(&path, text.replace(period, "unload_period_ticks: 3,"))?;
+    let faster = hold_carriers(&bundle.load()?);
+    let faster_steps = hold_unload_steps(bundle.load()?)?;
+    let at = text.rfind(hold).ok_or("a second hold row")?;
+    let split = format!(
+        "{}hold: Some(\"another_hold\"),{}",
+        &text[..at],
+        &text[at + hold.len()..]
+    );
+    std::fs::write(&path, split)?;
+    let split_catalogs = bundle.load()?;
+    bundle.finish()?;
+    // The Network and Worm analogues and their twins, in ID order: the Network (144), its twin
+    // (163), the Worm (166) and its twin (167).
+    assert_eq!(shipped.len(), 4, "{shipped:?}");
+    assert!(
+        shipped
+            .iter()
+            .all(|(_, hold, period)| hold == "nydus_hold" && *period == 9),
+        "{shipped:?}"
+    );
+    assert!(
+        faster.iter().all(|(_, _, period)| *period == 3),
+        "{faster:?}"
+    );
+    let split = hold_carriers(&split_catalogs);
+    assert_eq!(split_catalogs.units.holds(), ["another_hold", "nydus_hold"]);
+    assert_eq!(
+        split
+            .iter()
+            .map(|(_, hold, _)| hold.as_str())
+            .collect::<Vec<_>>(),
+        ["nydus_hold", "nydus_hold", "another_hold", "another_hold"],
+        "the last authored row, and its twin, open on a hold of their own"
+    );
+    // P-20, cadence half: the same binary sets the hold's passengers down at the edited period,
+    // after the same initial delay.
+    let delay = shipped_steps.first().copied().ok_or("a first drop")?;
+    assert_eq!(shipped_steps, [delay, delay + 9, delay + 18]);
+    assert_eq!(faster_steps, [delay, delay + 3, delay + 6]);
+    Ok(())
+}
+
+/// The steps, from an `UnloadAll` at step 0 on the first shared-hold carrier of `catalogs` (the
+/// Nydus Network analogue), on which it sets down each of three passengers on an open map.
+fn hold_unload_steps(catalogs: RuntimeCatalogs) -> Result<Vec<u32>, Box<dyn std::error::Error>> {
+    let map = GameMap::new(32, 32, MapCell::default_ground(CliffLevel(0)))?;
+    let mut world = SimWorld::with_catalogs(map, 9, catalogs.units, catalogs.upgrades)?;
+    let carrier_type = world
+        .catalog
+        .archetypes()
+        .find(|arch| {
+            arch.capabilities
+                .transport
+                .as_ref()
+                .is_some_and(|spec| spec.hold.is_some())
+        })
+        .map(|arch| (arch.unit_type_id, arch.faction))
+        .ok_or("a shared-hold carrier")?;
+    let walker_type = world
+        .catalog
+        .archetypes()
+        .find(|arch| {
+            arch.faction == carrier_type.1
+                && arch.default_locomotion.mover_type == sim_types::MoverType::Ground
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
+                && !arch.is_immobile_by_default()
+                && arch.capabilities.transport.is_none()
+                && arch.cargo_size == 1
+        })
+        .map(|arch| arch.unit_type_id)
+        .ok_or("a walker of the carrier's faction")?;
+    let carrier = world.spawn_structure(carrier_type.0, PlayerId(0), 10, 10)?;
+    for x in [9.5, 11.5, 13.5] {
+        let walker = world.spawn_unit(
+            walker_type,
+            PlayerId(0),
+            SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(14.0)),
+        )?;
+        world.try_load_unit_into_transport(walker, carrier)?;
+    }
+    let aboard = |world: &SimWorld| {
+        world
+            .entities
+            .values()
+            .filter(|e| e.transport_carrier() == Some(carrier))
+            .count()
+    };
+    let mut steps = Vec::new();
+    for step in 0..100 {
+        let commands = if step == 0 {
+            vec![sim_types::PlayerCommand {
+                player_id: PlayerId(0),
+                entities: vec![carrier],
+                order: sim_types::UnitOrder::UnloadAll,
+                queue: false,
+            }]
+        } else {
+            Vec::new()
+        };
+        let before = aboard(&world);
+        world.step(&sim_types::TickBundle {
+            tick: sim_types::Tick(world.current_tick),
+            commands,
+            state_checksum: None,
+        });
+        if aboard(&world) < before {
+            steps.push(step);
+        }
+    }
+    Ok(steps)
+}
+
 /// P-19 of plan `2026-12-08-zerg-burrow`: which burrows the Burrow research gates is catalog
 /// data. Dropping one row's unlock from `upgrades.ron` frees that row's burrow, with nothing
 /// researched, and leaves the others locked, without recompiling.
@@ -6434,6 +7086,106 @@ fn an_edited_burrow_research_frees_a_burrow_without_recompiling() -> TestResult 
         .flat_map(|upgrade| &upgrade.effects)
         .any(|effect| matches!(effect, sim_types::UpgradeEffect::UnlockAbility { target_slug, ability_slug }
             if *target_slug != slug && *ability_slug == name)));
+    bundle.finish()?;
+    Ok(())
+}
+
+/// Plan `2026-12-10-weapon-and-ability-range-upgrades` P-13: a weapon change and a cast-range
+/// change authored in `upgrades.ron` for archetypes the plan never names (found by capability: a
+/// mode that overrides the ground weapon, an ability with a cast range) load and act with no
+/// code change. The researched mode weapon reaches farther and scans farther, the archetype's own
+/// weapon does not, and the ability's cast range grows.
+#[test]
+fn authored_weapon_and_cast_range_changes_act_on_any_archetype() -> TestResult {
+    let shipped = RuntimeCatalogs::load_from_directory(catalog_directory())?;
+    let (moded, mode_name, mode_weapon) = shipped
+        .units
+        .archetypes()
+        .find_map(|archetype| {
+            let has_toggle = archetype.abilities.iter().any(|ability| {
+                matches!(
+                    ability.effect,
+                    sim_types::AbilityEffectSpec::SiegeModeToggle { .. }
+                )
+            });
+            archetype.modes.iter().find_map(|mode| {
+                let weapon = mode.ground_weapon_override.clone().flatten()?;
+                (!has_toggle && mode.zone.is_none() && archetype.weapon.is_some())
+                    .then(|| (archetype.clone(), mode.mode_name.clone(), weapon))
+            })
+        })
+        .ok_or("an archetype with a weapon and a mode that overrides it")?;
+    let (caster, ability) = shipped
+        .units
+        .archetypes()
+        .find_map(|archetype| {
+            archetype.abilities.iter().find_map(|ability| {
+                let unique = archetype
+                    .abilities
+                    .iter()
+                    .filter(|other| other.name == ability.name)
+                    .count()
+                    == 1;
+                let zoned_switch = matches!(
+                    &ability.effect,
+                    sim_types::AbilityEffectSpec::SwitchMode { mode_name }
+                        if archetype.get_mode(mode_name).is_some_and(|mode| mode.zone.is_some())
+                );
+                (unique && !zoned_switch && ability.cast_range > SimScalar::ZERO)
+                    .then(|| (archetype.clone(), ability.clone()))
+            })
+        })
+        .ok_or("an ability with a cast range")?;
+    let upgrade = shipped
+        .upgrades
+        .upgrades()
+        .next()
+        .ok_or("a shipped upgrade")?
+        .slug
+        .clone();
+    let bundle = Bundle::new("range-upgrades")?;
+    let upgrades = std::fs::read_to_string(bundle.directory.join(FILES[2]))?;
+    let effects = format!(
+        "effects: [\n                ModifyWeapon(target_slug: \"{}\", weapon: {:?}, mode: Some(\"{}\"), \
+         range_delta: 1.5, scan_range_delta: 0.5),\n                ModifyAbilityRange(target_slug: \
+         \"{}\", ability_name: \"{}\", cast_range_delta: 2.0),",
+        moded.slug, mode_weapon.key.slot, mode_name, caster.slug, ability.name
+    );
+    std::fs::write(
+        bundle.directory.join(FILES[2]),
+        upgrades.replacen("effects: [", &effects, 1),
+    )?;
+    let catalogs = bundle.load()?;
+    let mut world = SimWorld::with_catalogs(empty_map()?, 7, catalogs.units, catalogs.upgrades)?;
+    let unit = world.spawn_unit(moded.unit_type_id, PlayerId(0), SimVec2::from_i32(4, 4))?;
+    let cast_by = world.spawn_unit(caster.unit_type_id, PlayerId(0), SimVec2::from_i32(10, 10))?;
+    let own = moded.weapon.clone().ok_or("the archetype's own weapon")?;
+    let arch = world.catalog.get(moded.unit_type_id)?.clone();
+    let read = |world: &SimWorld| {
+        let entity = &world.entities[&unit];
+        (
+            world.entity_weapon_range(entity, &mode_weapon, &moded.slug),
+            world.entity_weapon_range(entity, &own, &moded.slug),
+            world.effective_scan_range(entity, &arch, &mode_weapon),
+            world.effective_cast_range(&world.entities[&cast_by], &ability),
+        )
+    };
+    let before = read(&world);
+    world.research_upgrade(PlayerId(0), &upgrade)?;
+    let after = read(&world);
+    assert_eq!(
+        after.0,
+        before.0 + SimScalar::from_num(1.5),
+        "the mode weapon"
+    );
+    assert_eq!(after.1, before.1, "the archetype's own weapon is untouched");
+    assert_eq!(
+        after.2,
+        before.2 + SimScalar::from_num(0.5),
+        "the scan with it"
+    );
+    assert_eq!(after.3, before.3 + SimScalar::from_i32(2), "the cast range");
+    assert_eq!(before.3, ability.cast_range);
     bundle.finish()?;
     Ok(())
 }

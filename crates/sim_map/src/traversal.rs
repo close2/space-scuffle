@@ -18,21 +18,85 @@
 //! So [`GameMap::ground_segment_is_connected`] tests only its endpoints against the cut and the
 //! bevels of their cells. [`GameMap::terrain_step_is_connected`] stays a predicate on whole
 //! cells.
+//!
+//! # Terrain classes
+//! A [`TerrainClass`] names how far a mover may step between flat cells of different cliff
+//! levels (plan `2026-12-10-cliff-walkers-and-jumpers` D-2). [`TerrainClass::GROUND`] steps
+//! nowhere: the names without a class ([`GameMap::terrain_step_is_connected`],
+//! [`GameMap::ground_segment_is_connected`]) are the class-taking forms called with it, so every
+//! ground caller keeps its answer bit for bit. A class with step `s` also crosses an edge between
+//! two flat cells whose levels differ by at most `s`; `UNPASSABLE_CLIFF`, the abyss and every
+//! ramp edge (its profile rule, so a ramp's side walls stay walls) are the same for every class.
+//!
+//! A cut's or bevel's triangle is open to a class exactly when the class crosses both of the
+//! clipped cell's edges towards the two lower cells it faces ([`GameMap::clip_is_open_in`]). Where
+//! the class crosses only one of them, the triangle stays closed, and Lemmas L-1 and L-1′ no
+//! longer keep a segment out of it: a segment can now enter it across the open part of that edge
+//! (a cut's whole edge, a bevel's half edge from the corner `C` to the edge's midpoint). The walk
+//! of [`GameMap::ground_segment_is_connected_in`] refuses exactly those crossings, so a segment
+//! between two points outside every closed triangle meets none. A step-0 class never crosses
+//! either edge, so ground pays nothing for the test.
 
 use crate::grid::{CellFlags, GameMap, RampDir, RampProfile, MAX_RAMP_RUN_CELLS};
 use sim_types::SimVec2;
 
 type Cell = (u32, u32);
 
+/// How a mover crosses cliffs (plan `2026-12-10-cliff-walkers-and-jumpers` D-2): the largest
+/// difference of cliff levels it may step between two adjacent flat cells.
+///
+/// Ordered by step, so a list of classes sorts from ground upwards. The simulation derives its
+/// classes from the catalog and hands them to [`crate::Pathfinder::with_classes`]; `sim_map`
+/// knows no catalog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct TerrainClass {
+    /// The largest cliff-level difference, in levels, crossed between two adjacent flat cells.
+    /// `0` is ground: only equal levels connect.
+    pub max_cliff_step: u8,
+}
+
+impl TerrainClass {
+    /// The class of every ground unit: no cliff step at all.
+    pub const GROUND: Self = Self { max_cliff_step: 0 };
+
+    /// The class that steps at most `max_cliff_step` levels between adjacent flat cells.
+    #[must_use]
+    pub const fn with_step(max_cliff_step: u8) -> Self {
+        Self { max_cliff_step }
+    }
+
+    /// Whether this is [`Self::GROUND`].
+    #[must_use]
+    #[inline]
+    pub const fn is_ground(self) -> bool {
+        self.max_cliff_step == 0
+    }
+}
+
 impl GameMap {
-    /// Tests terrain connectivity between the same cell or immediate neighbors.
+    /// Tests ground terrain connectivity between the same cell or immediate neighbors:
+    /// [`Self::terrain_step_is_connected_in`] for [`TerrainClass::GROUND`].
     ///
     /// Coordinates are grid cells. Cardinal ramps join only matching ramp surfaces
     /// and their lower/upper landings. Both cardinal routes must connect at diagonal
     /// corners. Structure occupancy is ignored here and must be checked separately.
     /// Unsupported legacy diagonal ramps and malformed profiles are not traversable.
     #[must_use]
+    #[inline]
     pub fn terrain_step_is_connected(&self, from: Cell, to: Cell) -> bool {
+        self.terrain_step_is_connected_in(TerrainClass::GROUND, from, to)
+    }
+
+    /// Tests terrain connectivity for movers of `class` between the same cell or immediate
+    /// neighbors (grid cells).
+    ///
+    /// As [`Self::terrain_step_is_connected`], except that two adjacent flat cells (no ramp in
+    /// either) whose cliff levels differ by at most `class.max_cliff_step` also connect (plan
+    /// `2026-12-10-cliff-walkers-and-jumpers` D-2). Unusable cells, `UNPASSABLE_CLIFF`, the abyss
+    /// and every edge touching a ramp follow the ground rule for every class. A diagonal step
+    /// needs both cardinal routes round its corner, each under `class`.
+    #[must_use]
+    pub fn terrain_step_is_connected_in(&self, class: TerrainClass, from: Cell, to: Cell) -> bool {
         let dx = i64::from(to.0) - i64::from(from.0);
         let dy = i64::from(to.1) - i64::from(from.1);
         if dx.abs() > 1 || dy.abs() > 1 {
@@ -41,12 +105,12 @@ impl GameMap {
         if dx != 0 && dy != 0 {
             let x_corner = (to.0, from.1);
             let y_corner = (from.0, to.1);
-            return self.cardinal_edge_is_connected(from, x_corner)
-                && self.cardinal_edge_is_connected(x_corner, to)
-                && self.cardinal_edge_is_connected(from, y_corner)
-                && self.cardinal_edge_is_connected(y_corner, to);
+            return self.cardinal_edge_is_connected(class, from, x_corner)
+                && self.cardinal_edge_is_connected(class, x_corner, to)
+                && self.cardinal_edge_is_connected(class, from, y_corner)
+                && self.cardinal_edge_is_connected(class, y_corner, to);
         }
-        self.cardinal_edge_is_connected(from, to)
+        self.cardinal_edge_is_connected(class, from, to)
     }
 
     /// Tests an entire ground-motion segment in fixed-point world units.
@@ -61,9 +125,32 @@ impl GameMap {
     /// triangle beyond the toe of one of its cell's convex bevels, fails (module docs,
     /// "Diagonal cuts and convex bevels").
     /// The query is allocation-free and examines every crossed cell, even for long moves.
+    ///
+    /// This is [`Self::ground_segment_is_connected_in`] for [`TerrainClass::GROUND`].
     #[must_use]
+    #[inline]
     pub fn ground_segment_is_connected(
         &self,
+        start: SimVec2,
+        end: SimVec2,
+        step_allowed: impl FnMut(Cell, Cell) -> bool,
+    ) -> bool {
+        self.ground_segment_is_connected_in(TerrainClass::GROUND, start, end, step_allowed)
+    }
+
+    /// Tests an entire motion segment in fixed-point world units for a mover of `class`.
+    ///
+    /// As [`Self::ground_segment_is_connected`], with every crossed cell edge tested by
+    /// [`Self::terrain_step_is_connected_in`] under `class` (plan
+    /// `2026-12-10-cliff-walkers-and-jumpers` D-2). An endpoint in the triangle of a cut or bevel
+    /// that is closed to `class` ([`Self::clip_is_open_in`]) fails; one in an open triangle does
+    /// not. A crossing of a cell edge that borders a closed triangle along the open part of one
+    /// of its legs fails (module docs, "Terrain classes"); for ground no such edge is crossable,
+    /// so the test is skipped.
+    #[must_use]
+    pub fn ground_segment_is_connected_in(
+        &self,
+        class: TerrainClass,
         start: SimVec2,
         end: SimVec2,
         mut step_allowed: impl FnMut(Cell, Cell) -> bool,
@@ -72,7 +159,9 @@ impl GameMap {
         else {
             return false;
         };
-        if !self.terrain_step_is_connected(current, current) || !step_allowed(current, current) {
+        if !self.terrain_step_is_connected_in(class, current, current)
+            || !step_allowed(current, current)
+        {
             return false;
         }
         // PERFORMANCE RATIONALE:
@@ -85,7 +174,7 @@ impl GameMap {
         // Trade-off: A call when an endpoint lies in a clipped cell, against code in this hot
         // body.
         if (self.may_be_clipped(current.0, current.1) || self.may_be_clipped(goal.0, goal.1))
-            && self.endpoint_beyond_a_foot((current, start), (goal, end))
+            && self.endpoint_beyond_a_foot(class, (current, start), (goal, end))
         {
             return false;
         }
@@ -120,7 +209,12 @@ impl GameMap {
                 next.1 = if dy > 0 { current.1 + 1 } else { current.1 - 1 };
                 remaining -= 1;
             }
-            if !self.terrain_step_is_connected(current, next) || !step_allowed(current, next) {
+            if !self.terrain_step_is_connected_in(class, current, next)
+                || (!class.is_ground()
+                    && advance_x != advance_y
+                    && self.crosses_a_closed_leg(class, current, next, (sx, sy), (dx, dy)))
+                || !step_allowed(current, next)
+            {
                 return false;
             }
             current = next;
@@ -132,19 +226,31 @@ impl GameMap {
     /// the cut cell's outer triangle, or in the open triangle beyond the toe of one of its cell's
     /// convex bevels (module docs, "Diagonal cuts and convex bevels"; a point on a bevel's leg,
     /// the cliff edge from its corner, is no endpoint beyond it). Each endpoint is given with its
-    /// cell; an end in the start's cell reuses the start cell's clip.
+    /// cell; an end in the start's cell reuses the start cell's clip. Only clips closed to
+    /// `class` count ([`Self::clip_is_open_in`]); for ground every clip is closed.
     #[inline(never)]
-    fn endpoint_beyond_a_foot(&self, start: (Cell, SimVec2), end: (Cell, SimVec2)) -> bool {
+    fn endpoint_beyond_a_foot(
+        &self,
+        class: TerrainClass,
+        start: (Cell, SimVec2),
+        end: (Cell, SimVec2),
+    ) -> bool {
         let clip = |cell: Cell| {
             (
                 self.diagonal_cut(cell.0, cell.1),
                 self.convex_bevels(cell.0, cell.1),
             )
         };
+        let closed = |cell: Cell, dir: (i8, i8)| {
+            class.is_ground() || !self.clip_is_open_in(class, cell, dir)
+        };
         let beyond = |(cut, bevels): (Option<crate::DiagonalCut>, crate::BevelCorners),
                       cell: Cell,
                       p: SimVec2| {
-            cut.is_some_and(|cut| cut.beyond(p)) || bevels.bevels(cell).any(|v| v.contains(p))
+            cut.is_some_and(|cut| closed(cell, cut.dir) && cut.beyond(p))
+                || bevels
+                    .bevels(cell)
+                    .any(|v| closed(cell, v.dir) && v.contains(p))
         };
         let start_clip = clip(start.0);
         let end_clip = if end.0 == start.0 {
@@ -155,7 +261,86 @@ impl GameMap {
         beyond(start_clip, start.0, start.1) || beyond(end_clip, end.0, end.1)
     }
 
-    fn cardinal_edge_is_connected(&self, from: Cell, to: Cell) -> bool {
+    /// Whether the cardinal step of a segment from cell `current` to its neighbour `next` crosses
+    /// their shared edge along the open part of a leg of a triangle closed to `class` (module
+    /// docs, "Terrain classes"): the whole edge for a cut, the half from the corner `C` to the
+    /// edge's midpoint for a bevel. The segment starts at raw Q32.32 point `s` and runs along raw
+    /// vector `d`; the crossing is found exactly from the edge's line, with no division.
+    fn crosses_a_closed_leg(
+        &self,
+        class: TerrainClass,
+        current: Cell,
+        next: Cell,
+        s: (i128, i128),
+        d: (i128, i128),
+    ) -> bool {
+        if !self.may_be_clipped(current.0, current.1) && !self.may_be_clipped(next.0, next.1) {
+            return false;
+        }
+        let unit = 1_i128 << 32;
+        // The crossing of the edge's line, as the coordinate along the edge: `along_s +
+        // along_d · t` at `t = (line − across_s) / across_d`, compared against a value `v` by
+        // the sign of `(along_s − v)·across_d + along_d·(line − across_s)` times the sign of
+        // `across_d`. Each raw coordinate is nonnegative and below 2^63 and each difference below
+        // 2^63 in magnitude, so each product is below 2^126 and the sum below 2^127.
+        let vertical = current.0 != next.0;
+        let (across_s, across_d, along_s, along_d) = if vertical {
+            (s.0, d.0, s.1, d.1)
+        } else {
+            (s.1, d.1, s.0, d.0)
+        };
+        let line = if vertical {
+            i128::from(current.0.max(next.0)) * unit
+        } else {
+            i128::from(current.1.max(next.1)) * unit
+        };
+        let side_of = |v: i128| {
+            let value = (along_s - v) * across_d + along_d * (line - across_s);
+            value.signum() * across_d.signum()
+        };
+        [(current, next), (next, current)]
+            .into_iter()
+            .any(|(cell, other)| {
+                let toward = if vertical {
+                    (i8::from(other.0 > cell.0) * 2 - 1, 0)
+                } else {
+                    (0, i8::from(other.1 > cell.1) * 2 - 1)
+                };
+                let faces = |dir: (i8, i8)| {
+                    if vertical {
+                        dir.0 == toward.0
+                    } else {
+                        dir.1 == toward.1
+                    }
+                };
+                let cut_leg = self.diagonal_cut(cell.0, cell.1).is_some_and(|cut| {
+                    faces(cut.dir) && !self.clip_is_open_in(class, cell, cut.dir)
+                });
+                cut_leg
+                    || self
+                        .convex_bevels(cell.0, cell.1)
+                        .bevels(cell)
+                        .any(|bevel| {
+                            if !faces(bevel.dir) || self.clip_is_open_in(class, cell, bevel.dir) {
+                                return false;
+                            }
+                            // The leg runs along the edge from the corner `C` to the midpoint, on
+                            // the coordinate along the edge: strictly between them is inside it.
+                            let (cx, cy) = bevel.corner();
+                            let (c, sign) = if vertical {
+                                (i128::from(cy) * unit, bevel.dir.1)
+                            } else {
+                                (i128::from(cx) * unit, bevel.dir.0)
+                            };
+                            let mid = c - i128::from(sign) * (unit / 2);
+                            let to_c = side_of(c);
+                            let to_mid = side_of(mid);
+                            to_c != 0 && to_mid != 0 && to_c != to_mid
+                        })
+            })
+    }
+
+    fn cardinal_edge_is_connected(&self, class: TerrainClass, from: Cell, to: Cell) -> bool {
         let (Ok(a), Ok(b)) = (self.cell(from.0, from.1), self.cell(to.0, to.1)) else {
             return false;
         };
@@ -177,7 +362,9 @@ impl GameMap {
         // Trade-off: One metadata branch avoids repeated cell lookups for flat
         // terrain while every edge involving a ramp keeps full profile validation.
         if a.ramp.is_none() && b.ramp.is_none() {
-            return a.cliff_level == b.cliff_level;
+            // The one rule a terrain class changes (plan `2026-12-10-cliff-walkers-and-jumpers`
+            // D-2): ground needs equal levels, a class with step `s` a difference of at most `s`.
+            return a.cliff_level.0.abs_diff(b.cliff_level.0) <= class.max_cliff_step;
         }
         let ap = self.ramp_profile(from.0, from.1);
         let bp = self.ramp_profile(to.0, to.1);
@@ -351,6 +538,115 @@ mod tests {
         );
         let invalid = SimVec2::new(SimScalar::from_raw(i64::MAX), SimScalar::ZERO);
         assert!(!map.ground_segment_is_connected(start, invalid, |_, _| true));
+        Ok(())
+    }
+
+    /// A row map of flat cells at the given levels, `y = 0`, with cell `abyss` (if any) made
+    /// unusable by `UNPASSABLE_CLIFF`.
+    fn row(levels: &[u8], abyss: Option<u32>) -> crate::Result<GameMap> {
+        let width = u32::try_from(levels.len()).unwrap_or(u32::MAX);
+        let mut map = GameMap::new(width, 1, MapCell::default_ground(CliffLevel(0)))?;
+        for (x, &level) in (0_u32..).zip(levels) {
+            map.cell_mut(x, 0)?.cliff_level = CliffLevel(level);
+        }
+        if let Some(x) = abyss {
+            map.cell_mut(x, 0)?.flags = CellFlags::UNPASSABLE_CLIFF;
+        }
+        Ok(map)
+    }
+
+    /// The class rule's branches on flat edges (plan `2026-12-10-cliff-walkers-and-jumpers` D-2):
+    /// equal levels connect for every class, a difference of `d` for a step of at least `d`, and
+    /// an unusable cell for none.
+    #[test]
+    fn a_flat_edge_connects_within_the_class_step() -> crate::Result<()> {
+        let map = row(&[1, 1, 2, 0, 3, 3], Some(5))?;
+        let classes = [0, 1, 2, 3].map(TerrainClass::with_step);
+        let expect = |a: u32, b: u32, from_step: u8| {
+            for class in classes {
+                assert_eq!(
+                    map.terrain_step_is_connected_in(class, (a, 0), (b, 0)),
+                    class.max_cliff_step >= from_step,
+                    "({a}, 0) -> ({b}, 0) under {class:?}"
+                );
+            }
+        };
+        expect(0, 1, 0);
+        expect(1, 2, 1);
+        expect(2, 3, 2);
+        expect(3, 4, 3);
+        for class in classes {
+            assert!(!map.terrain_step_is_connected_in(class, (4, 0), (5, 0)));
+            assert!(!map.terrain_step_is_connected_in(class, (5, 0), (5, 0)));
+            assert!(map.terrain_step_is_connected_in(class, (2, 0), (2, 0)));
+            assert!(
+                !map.terrain_step_is_connected_in(class, (0, 0), (2, 0)),
+                "not adjacent"
+            );
+        }
+        assert!(TerrainClass::GROUND.is_ground());
+        assert_eq!(TerrainClass::default(), TerrainClass::GROUND);
+        assert!(!TerrainClass::with_step(1).is_ground());
+        assert!(TerrainClass::with_step(1) < TerrainClass::with_step(2));
+        Ok(())
+    }
+
+    /// An edge touching a ramp follows the ramp's profile rule under every class: a ramp's side
+    /// wall stays a wall (B-352), its landings stay joined.
+    #[test]
+    fn a_ramp_edge_is_the_same_for_every_class() -> crate::Result<()> {
+        // A 3x2 map: a one-cell ramp at (1, 0) ascending north from level 0 to level 1 at (1, 1),
+        // level-1 cells beside the ramp at (0, 0) and (2, 0).
+        let mut map = GameMap::new(3, 2, MapCell::default_ground(CliffLevel(1)))?;
+        let ramp = map.cell_mut(1, 0)?;
+        ramp.cliff_level = CliffLevel(0);
+        ramp.ramp = Some(RampDir::North);
+        ramp.flags |= CellFlags::RAMP;
+        for step in 0..=3 {
+            let class = TerrainClass::with_step(step);
+            assert!(
+                map.terrain_step_is_connected_in(class, (1, 0), (1, 1)),
+                "{class:?}"
+            );
+            assert!(
+                !map.terrain_step_is_connected_in(class, (1, 0), (0, 0)),
+                "{class:?}"
+            );
+            assert!(
+                !map.terrain_step_is_connected_in(class, (2, 0), (1, 0)),
+                "{class:?}"
+            );
+            assert!(
+                !map.terrain_step_is_connected_in(class, (0, 0), (1, 1)),
+                "{class:?}"
+            );
+        }
+        Ok(())
+    }
+
+    /// A segment of a cliff class steps a cliff its class may cross and is refused one it may
+    /// not, exactly as the cell predicate says, in both directions; ground is unchanged.
+    #[test]
+    fn a_segment_crosses_the_cliffs_of_its_class() -> crate::Result<()> {
+        let map = row(&[1, 2, 2, 4], None)?;
+        let at = |x: f64| SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(0.5));
+        let crosses = |step: u8, a: f64, b: f64| {
+            map.ground_segment_is_connected_in(
+                TerrainClass::with_step(step),
+                at(a),
+                at(b),
+                |_, _| true,
+            )
+        };
+        assert!(!crosses(0, 0.5, 1.5));
+        assert!(crosses(1, 0.5, 1.5) && crosses(1, 1.5, 0.5));
+        assert!(crosses(1, 0.5, 2.5));
+        assert!(!crosses(1, 2.5, 3.5) && !crosses(1, 3.5, 2.5));
+        assert!(crosses(2, 0.5, 3.5));
+        assert_eq!(
+            map.ground_segment_is_connected(at(1.5), at(2.5), |_, _| true),
+            crosses(0, 1.5, 2.5)
+        );
         Ok(())
     }
 }

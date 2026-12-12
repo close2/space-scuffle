@@ -1152,7 +1152,29 @@ fn root_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(C
             CardLabel::Unload,
         ));
     }
-    if facts.iter().any(|fact| fact.foundation) {
+    cancel_entries(model, facts, &mut emit);
+    hangar_entries(model, facts, &mut emit);
+    if let Some(entry) = creep_generation_entry(model, facts) {
+        emit(entry);
+    }
+    production_entries(model, facts, &mut emit);
+    rally_entries(model, facts, &mut emit);
+    structure_carrier_entries(model, facts, emit);
+}
+
+/// Calls `emit` with the selection's Cancel entries: a foundation's Cancel, a morph's, and a
+/// cancelable channel's.
+fn cancel_entries(model: &HudModel, facts: &[SelectedFact], emit: &mut impl FnMut(CardEntry)) {
+    let view = &model.view;
+    // A foundation its row makes uncancelable (plan `2026-12-09-nydus-network` D-8, 5.0.14
+    // `Cancelable 0`) offers no Cancel, as the simulation refuses it (`NotCancelable`).
+    if facts.iter().any(|fact| {
+        fact.foundation
+            && model
+                .catalog
+                .archetype(fact.unit_type)
+                .is_some_and(|archetype| archetype.cancelable)
+    }) {
         emit(CardEntry::free(
             CardAction::Order(UnitOrder::CancelConstruction),
             CardLabel::CancelBuild,
@@ -1175,13 +1197,6 @@ fn root_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(C
             CardLabel::CancelChannel,
         ));
     }
-    hangar_entries(model, facts, &mut emit);
-    if let Some(entry) = creep_generation_entry(model, facts) {
-        emit(entry);
-    }
-    production_entries(model, facts, &mut emit);
-    rally_entries(model, facts, &mut emit);
-    structure_carrier_entries(model, facts, emit);
 }
 
 /// Whether the selected `fact`'s card unload is the targeted Unload All At (`targeted`) or the
@@ -1196,7 +1211,9 @@ fn unloads_targeted(model: &HudModel, fact: &SelectedFact, targeted: bool) -> bo
 /// Calls `emit` with the entries of a carrier whose card shows Load All and an untargeted
 /// Unload All (5.0.14's `CommandCenterTransport`, `LoadAll` and `UnloadAll` with `ToSelection`;
 /// plan `2026-12-07-transport-unload-cadence` Amendment 1, D-A11): Load All for every selection
-/// holding such a carrier, and Unload All, a direct order, while one holds passengers. They come
+/// holding such a carrier, a garrison's own entries, Load for a smart-loading structure carrier
+/// (a garrison or a shared hold's exit), and Unload All, a direct order, while one holds
+/// passengers. They come
 /// last, after the rally entries, so the train, morph and rally entries keep their positions
 /// (stop rule S-A8); 5.0.14's row 2 has no counterpart in a card filled in order.
 fn structure_carrier_entries(
@@ -1211,6 +1228,12 @@ fn structure_carrier_entries(
         ));
     }
     garrison_entries(model, facts, &mut emit);
+    if structure_smart_loads(model, facts) {
+        emit(CardEntry::free(
+            CardAction::Mode(CommandMode::LoadUnit),
+            CardLabel::LoadUnit,
+        ));
+    }
     if facts.iter().any(|fact| {
         !fact.foundation
             && carries_passengers(&model.view, fact.id)
@@ -1226,9 +1249,10 @@ fn structure_carrier_entries(
 /// Calls `emit` with a garrison carrier's own entries, before its Unload All (5.0.14's Bunker
 /// card: Attack, Stop, Stim, Load, Unload All; plan `2026-12-09-bunker-garrison` D-12): Attack
 /// (the A mode, whose click on a unit the carrier passes to its passengers), Stop, Stim while a
-/// passenger has an unlocked overclock ([`sim_types::CarrierView::cargo_stim`]), and Load (the
-/// targeted [`CommandMode::LoadUnit`]). Each comes from a completed selected garrison carrier
-/// with the matching redirect (or smart load), and is left out when another selected unit
+/// passenger has an unlocked overclock ([`sim_types::CarrierView::cargo_stim`]); its Load (the
+/// targeted [`CommandMode::LoadUnit`]) follows, as every smart-loading structure carrier's
+/// ([`structure_smart_loads`]). Each comes from a completed selected garrison carrier
+/// with the matching redirect, and is left out when another selected unit
 /// already shows that command (the A slot, the fixed Stop, the overclock entry), so no command
 /// appears twice.
 fn garrison_entries(model: &HudModel, facts: &[SelectedFact], emit: &mut impl FnMut(CardEntry)) {
@@ -1274,12 +1298,19 @@ fn garrison_entries(model: &HudModel, facts: &[SelectedFact], emit: &mut impl Fn
             CardLabel::Overclock,
         ));
     }
-    if garrisons().any(|(_, archetype, _)| archetype.smart_load) {
-        emit(CardEntry::free(
-            CardAction::Mode(CommandMode::LoadUnit),
-            CardLabel::LoadUnit,
-        ));
-    }
+}
+
+/// Whether a completed selected structure carrier picks a chosen unit up by a targeted Load
+/// (`TransportSpec::smart_load`): a garrison's Load (plan `2026-12-09-bunker-garrison` D-12)
+/// and a shared hold's exit's (5.0.14's `NydusCanalTransport` Load, plan
+/// `2026-12-09-nydus-network` C-1). A unit carrier boards by the passengers' right click and
+/// shows no Load (5.0.14's unit transports).
+fn structure_smart_loads(model: &HudModel, facts: &[SelectedFact]) -> bool {
+    facts
+        .iter()
+        .filter(|fact| !fact.foundation)
+        .filter_map(|fact| model.catalog.archetype(fact.unit_type))
+        .any(|archetype| archetype.structure && archetype.carrier && archetype.smart_load)
 }
 
 /// Whether the viewer's carrier `id` passes a Stim to a passenger that can take it.
@@ -1812,8 +1843,8 @@ mod tests {
     use sim_core::entity::Cargo;
     use sim_core::{SimWorld, UnitArchetype};
     use sim_map::{CliffLevel, GameMap, MapCell, ResourceKind};
-    use sim_types::PlayerSlot;
     use sim_types::{MatchResult, PlayerId, ShapeKind, SimScalar, SimVec2, Tick};
+    use sim_types::{PeonRule, PlayerSlot};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
     type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
@@ -1853,14 +1884,14 @@ mod tests {
 
     fn worker(world: &mut SimWorld) -> Outcome<EntityId> {
         unit_where(world, |a| {
-            a.capabilities.harvester.is_some() && a.capabilities.can_construct
+            a.capabilities.harvester.is_some() && a.capabilities.can_construct()
         })
     }
 
     /// The first structure a worker's faction trains something at.
     fn factory(world: &mut SimWorld, corner: u32) -> Outcome<EntityId> {
         let builder = type_where(world, |a| {
-            !is_dome(a) && a.capabilities.harvester.is_some() && a.capabilities.can_construct
+            !is_dome(a) && a.capabilities.harvester.is_some() && a.capabilities.can_construct()
         })?;
         let faction = world.catalog.get(builder)?.faction;
         let unit_type = type_where(world, |a| {
@@ -2010,6 +2041,74 @@ mod tests {
         Ok(())
     }
 
+    /// Plan `2026-12-10-faction-construction` P-17 (D-11): the card of a foundation that raises
+    /// itself, laid through the simulation by a released builder (the Probe analogue), lists
+    /// Cancel and no `Construct`, alone and beside its builder.
+    #[test]
+    fn a_self_raising_foundation_offers_cancel_and_no_construct() -> TestResult {
+        let mut world = flat_world()?;
+        let probe = unit_where(&mut world, |a| {
+            a.capabilities.harvester.is_some()
+                && a.capabilities
+                    .builder
+                    .is_some_and(|spec| spec.peon == PeonRule::Released)
+        })?;
+        let faction = world
+            .catalog
+            .get(world.entities[&probe].unit_type_id)?
+            .faction;
+        let provider = type_where(&world, |a| {
+            is_dome(a)
+                && a.faction == faction
+                && a.requires_structures.is_empty()
+                && !a.supply_provided.is_zero()
+                && !a.capabilities.is_resource_dropoff
+                && a.placement_requires.is_empty()
+        })?;
+        world.player_resources[PlayerSlot::ALL[0]].minerals = 1000;
+        let mut commands = vec![sim_types::PlayerCommand {
+            player_id: ME,
+            entities: vec![probe],
+            order: UnitOrder::Build {
+                structure_type: provider,
+                cell_x: 30,
+                cell_y: 30,
+            },
+            queue: false,
+        }];
+        let foundation = (0..800)
+            .find_map(|_| {
+                let tick = world.current_tick;
+                world.step(&sim_types::TickBundle {
+                    tick: Tick(tick),
+                    commands: std::mem::take(&mut commands),
+                    state_checksum: None,
+                });
+                world
+                    .entities
+                    .values()
+                    .find(|e| e.unit_type_id == provider)
+                    .map(|e| e.id)
+            })
+            .ok_or("the foundation was never laid")?;
+        assert!(world.entities[&foundation]
+            .construction
+            .is_some_and(|record| record.raises_itself()));
+        let construct = |card: &CommandCard| {
+            card.slots
+                .iter()
+                .flatten()
+                .any(|slot| matches!(slot.action, CardAction::Order(UnitOrder::Construct { .. })))
+        };
+        let card = card_for(&world, &[foundation]);
+        assert_eq!(labels(&card), [CardLabel::CancelBuild]);
+        assert!(!construct(&card));
+        let both = card_for(&world, &[probe, foundation]);
+        assert!(labels(&both).contains(&CardLabel::CancelBuild));
+        assert!(!construct(&both));
+        Ok(())
+    }
+
     #[test]
     fn a_mixed_group_shows_the_union_without_repeats() -> TestResult {
         let mut world = flat_world()?;
@@ -2107,6 +2206,109 @@ mod tests {
         derive_card(&model, &[fact(&world, carrier)], &mut card);
         let slot = slot_with(&card, CardLabel::Unload).ok_or("no entry")?;
         assert_eq!(slot.action, CardAction::Mode(CommandMode::UnloadAt));
+        Ok(())
+    }
+
+    /// C-1 (plan `2026-12-09-nydus-network` D-11): an exit of a shared hold that an ability
+    /// does not lay (the Network analogue) shows its Summon as a point cast that lays the other
+    /// exit, Load (the targeted Load mode), Set Rally Point and, while the hold has anyone, the
+    /// direct Unload All; the laid exit (the Worm analogue) shows Load, Set Rally Point and
+    /// Unload All alike; both show Stop (B-349), and while the Worm emerges no Cancel (its
+    /// row is not cancelable). Every role is found by capability, never by name.
+    #[test]
+    fn a_shared_hold_exit_offers_summon_load_rally_and_unload() -> TestResult {
+        let mut world = flat_world()?;
+        let exit = |a: &UnitArchetype| {
+            is_dome(a)
+                && a.capabilities
+                    .transport
+                    .as_ref()
+                    .is_some_and(|spec| spec.hold.is_some())
+        };
+        let network_type = type_where(&world, |a| exit(a) && !a.placed_by_ability)?;
+        let worm_type = type_where(&world, |a| exit(a) && a.placed_by_ability)?;
+        let worm_slug = world.catalog.get(worm_type)?.slug.clone();
+        let network = world.spawn_structure(network_type, ME, 20, 20)?;
+        let worm = world.spawn_structure(worm_type, ME, 40, 40)?;
+
+        let card = card_for(&world, &[network]);
+        let shown = labels(&card);
+        let summon = card
+            .slots
+            .iter()
+            .flatten()
+            .find_map(|slot| match slot.action {
+                CardAction::Mode(CommandMode::CastAtPoint(key)) => Some(key),
+                _ => None,
+            })
+            .ok_or("the Summon point cast")?;
+        let (ability, _) = summon.ability(&world).ok_or("the Summon resolves")?;
+        let sim_types::AbilityEffectSpec::PlaceStructure(spec) = &ability.effect else {
+            return Err(format!("the Summon lays a structure: {:?}", ability.effect).into());
+        };
+        assert_eq!(spec.structure, worm_slug, "it lays the other exit");
+        let load = slot_with(&card, CardLabel::LoadUnit).ok_or("Load")?;
+        assert_eq!(load.action, CardAction::Mode(CommandMode::LoadUnit));
+        assert!(
+            shown
+                .iter()
+                .any(|label| matches!(label, CardLabel::Rally { slot: 0, .. })),
+            "Set Rally Point: {shown:?}"
+        );
+        assert_eq!(
+            slot_with(&card, CardLabel::Unload),
+            None,
+            "the hold is empty"
+        );
+        assert_eq!(
+            slot_with(&card, CardLabel::LoadAll),
+            None,
+            "5.0.14 hides it"
+        );
+
+        // One passenger in the hold: every exit reports it, and both show Unload All.
+        let mut model = model_of(&world, &[]);
+        for carrier in &mut model.view.carriers {
+            carrier.slots_used = 1;
+            carrier.passengers = 1;
+        }
+        for id in [network, worm] {
+            let mut loaded = CommandCard::default();
+            derive_card(&model, &[fact(&world, id)], &mut loaded);
+            let unload = slot_with(&loaded, CardLabel::Unload).ok_or("Unload All")?;
+            assert_eq!(unload.action, CardAction::Order(UnitOrder::UnloadAll));
+            assert!(slot_with(&loaded, CardLabel::LoadUnit).is_some(), "Load");
+            assert!(
+                labels(&loaded)
+                    .iter()
+                    .any(|label| matches!(label, CardLabel::Rally { slot: 0, .. })),
+                "Set Rally Point"
+            );
+            // B-349 (Amendment 3): both exits carry 5.0.14's `stop`, from their rows' authored
+            // default stance; a structure never takes Hold Position.
+            let [Some(stop), None] = &loaded.fixed else {
+                return Err(format!("Stop and no Hold Position: {:?}", loaded.fixed).into());
+            };
+            assert_eq!(stop.label, CardLabel::Stop);
+            assert_eq!(stop.key, STOP_KEY);
+            assert_eq!(stop.action, CardAction::Order(UnitOrder::Stop));
+        }
+
+        // An emerging Worm analogue offers no Cancel; an ordinary foundation still does.
+        world
+            .entities
+            .get_mut(&worm)
+            .ok_or("the Worm")?
+            .is_completed = false;
+        let emerging = card_for(&world, &[worm]);
+        assert_eq!(slot_with(&emerging, CardLabel::CancelBuild), None);
+        world
+            .entities
+            .get_mut(&network)
+            .ok_or("the Network")?
+            .is_completed = false;
+        let raised = card_for(&world, &[network]);
+        assert!(slot_with(&raised, CardLabel::CancelBuild).is_some());
         Ok(())
     }
 

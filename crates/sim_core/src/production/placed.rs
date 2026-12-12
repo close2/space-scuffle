@@ -1,18 +1,21 @@
 //! Structures an ability lays (plan `2026-12-02-creep` D-10): the Queen analogue's and the Creep
-//! Tumor analogue's Spawn Creep Tumor, 5.0.14 `CAbilBuild` with `PeonMaintained 0`.
+//! Tumor analogue's Spawn Creep Tumor, 5.0.14 `CAbilBuild` with `PeonMaintained 0`; and every
+//! foundation that raises itself (plan `2026-12-10-faction-construction` D-2).
 //!
 //! # Responsibility
 //! Owns the site such an ability lays a foundation on, its admission against the structure's
 //! placement rules and the ability's own refused flags, and the foundations that raise
-//! themselves with no builder.
+//! themselves with no builder: an ability's, and a released builder's (the Probe analogue's).
 //!
 //! # How it fits
 //! The cast pipeline (`world::casts`, `world::abilities`) admits a `PlaceStructure` cast with
 //! [`SimWorld::check_placed_site`] (the player's knowledge when the order is given, the truth
 //! when the cast runs) and lays the foundation through `construction`'s
-//! `SimWorld::place_foundation`, which pays the structure's own cost (none, by validation).
-//! The production phase (`world::upkeep`) then advances each such foundation one worked tick
-//! per tick ([`SimWorld::raise_placed_foundations`]) until it completes as any foundation does.
+//! `SimWorld::place_foundation`, which pays the structure's own cost (the Creep Tumor's none,
+//! the Nydus Worm's 75/75; plan `2026-12-09-nydus-network` D-7).
+//! The production phase (`world::upkeep`) then advances each foundation whose record raises
+//! itself one worked tick per tick ([`SimWorld::raise_unattended_foundations`]) until it
+//! completes as any foundation does, and reports the completion no builder reports.
 //!
 //! # Invariants
 //! - The site is the structure's footprint centred on the cell under the target point (for an
@@ -20,13 +23,19 @@
 //!   target's cell.
 //! - Admission and the cast judge the site by one rule ([`SimWorld::check_placed_site`]); only
 //!   whose knowledge of structures counts differs, as for a worker's `Build`.
+//! - A structure the caster's owner cannot afford is refused by that rule, so a cast never lays
+//!   a foundation it cannot pay for (`place_foundation` pays without checking).
 //! - No ground body may stand on the site when the foundation is laid: the cast is refused
 //!   instead, so a foundation never traps a unit.
-//! - A foundation whose archetype is `placed_by_ability` is advanced by no builder: workers
-//!   cannot raise it (`UnitArchetype::can_raise`).
+//! - A foundation whose record says `Raising::Itself` is advanced by no builder: workers cannot
+//!   raise an ability's structure (`UnitArchetype::can_raise`), and `Construct` on any such
+//!   foundation is refused (`GameCommandError::RaisesItself`).
+//! - Each such foundation reports its completion once, as `TaskEventKind::StructureCompleted`
+//!   on the foundation itself for its owner (plan `2026-12-10-faction-construction` D-9).
 
 use super::construction::{BuildRejection, Knowledge};
-use crate::economy::Footprint;
+use super::ProductionInvariant;
+use crate::economy::{Footprint, TaskEventKind};
 use crate::{SimWorld, UnitArchetype};
 use sim_types::{
     EntityId, PlaceStructureSpec, PlacementFlags, PlayerId, ShapeKind, SimScalar, SimVec2,
@@ -87,7 +96,8 @@ impl SimWorld {
 
     /// The site a `PlaceStructure` cast by `player` at `point` lays its structure on, judged
     /// with `knowledge` (plan `2026-12-02-creep` D-10): inside the map, the structure's
-    /// prerequisites met, the ground and its structures as for a worker's `Build`, no cell
+    /// prerequisites met, its cost affordable (plan `2026-12-09-nydus-network` D-7), the ground
+    /// and its structures as for a worker's `Build`, no cell
     /// carrying a flag the structure or the ability refuses or lacking one the structure
     /// requires, and, judged with [`Knowledge::Full`] (the cast itself), no ground body standing
     /// on it.
@@ -108,6 +118,11 @@ impl SimWorld {
         {
             return Err(BuildRejection::MissingPrerequisite(missing));
         }
+        let resources = self
+            .player_resources
+            .get(player)
+            .ok_or(ProductionInvariant::InvalidPlayer { player })?;
+        Self::check_affordable(resources, arch)?;
         let extra = PlacementFlags::of(&spec.site_excludes);
         self.check_site_excluding(player, arch, site, knowledge, extra)?;
         if knowledge == Knowledge::Full
@@ -121,12 +136,21 @@ impl SimWorld {
         Ok(site)
     }
 
-    /// Advances each foundation of `foundations` that raises itself (its archetype is
-    /// `placed_by_ability`) by one worked tick, in the given order (entity id order, from the
-    /// upkeep walk); a foundation that completes becomes a working structure as a worker's does.
-    pub(crate) fn raise_placed_foundations(&mut self, foundations: &[EntityId]) {
+    /// Advances each foundation of `foundations` that raises itself (its record says
+    /// `Raising::Itself`: an ability laid it, plan `2026-12-02-creep` D-10, or a released or
+    /// consumed builder did, plan `2026-12-10-faction-construction` D-2) by one worked tick, in
+    /// the given order (entity id order, from the upkeep walk). A foundation that completes
+    /// becomes a working structure as a worker's does, and, since no builder's order ends to
+    /// report it, reports `TaskEventKind::StructureCompleted` on itself for its owner (D-9;
+    /// 5.0.14 `CAbilBuild` `Alert BuildComplete`).
+    pub(crate) fn raise_unattended_foundations(&mut self, foundations: &[EntityId]) {
         for &foundation in foundations {
-            self.work_on_foundation(foundation);
+            if self.work_on_foundation(foundation) {
+                self.report_task_event(
+                    foundation,
+                    TaskEventKind::StructureCompleted { foundation },
+                );
+            }
         }
     }
 }
@@ -197,6 +221,50 @@ mod tests {
         ));
         let one = structure_of_side(&world, 1);
         assert!(world.placed_site(&one, point(15.5, 0.5)).is_ok());
+    }
+
+    /// Plan `2026-12-09-nydus-network` D-7: a laid structure that costs minerals and gas is
+    /// refused while its owner cannot pay either, minerals first, by the order's and the cast's
+    /// one rule; once both are affordable the same site is admitted.
+    #[test]
+    fn a_laid_structure_is_refused_until_its_owner_can_pay_for_it() {
+        let mut world = world();
+        let mut arch = structure_of_side(&world, 3);
+        arch.placed_by_ability = true;
+        arch.requires_structures.clear();
+        arch.placement_requires = PlacementFlags::empty();
+        arch.placement_excludes = PlacementFlags::empty();
+        arch.mineral_cost = 75;
+        arch.gas_cost = 75;
+        let spec = PlaceStructureSpec {
+            structure: arch.slug.clone(),
+            site_excludes: Vec::new(),
+        };
+        let at = point(8.5, 8.5);
+        let judge = |world: &mut SimWorld, minerals, gas| {
+            let resources = world
+                .player_resources
+                .get_mut(PlayerId(0))
+                .expect("invariant: player 0 exists");
+            resources.minerals = minerals;
+            resources.gas = gas;
+            world.check_placed_site(PlayerId(0), &arch, &spec, at, Knowledge::Full)
+        };
+        assert_eq!(
+            judge(&mut world, 74, 0),
+            Err(BuildRejection::Minerals {
+                required: 75,
+                available: 74
+            })
+        );
+        assert_eq!(
+            judge(&mut world, 75, 74),
+            Err(BuildRejection::Gas {
+                required: 75,
+                available: 74
+            })
+        );
+        assert!(judge(&mut world, 75, 75).is_ok());
     }
 
     /// WP-T: a unit's spent charges are hashed state (`Entity::ability_uses`), so two worlds

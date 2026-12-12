@@ -406,8 +406,12 @@ fn ground_origin_domain_mutation_is_diagnosed_before_move_or_flee() -> TestResul
     Ok(())
 }
 
+/// A cliff walker's or jumper's mover on a row without a cliff traversal spec moves as ground,
+/// and an `UNPASSABLE_CLIFF` column stops every class (plan `2026-12-10-cliff-walkers-and-jumpers`
+/// D-2: an unpassable cliff is never a seam): the mover type alone grants neither flight nor
+/// cliff crossing; traversal comes only from the catalog's `cliff_traversal`.
 #[test]
-fn specialized_cliff_movers_do_not_acquire_air_traversal() -> TestResult {
+fn cliff_movers_without_a_spec_stop_at_an_unpassable_cliff() -> TestResult {
     for mover in [MoverType::CliffJumper, MoverType::CliffWalker] {
         let mut f = Fixture::new()?;
         f.world

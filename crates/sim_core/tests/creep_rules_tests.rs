@@ -137,7 +137,8 @@ fn shipped_masks_and_timing_match_the_game_data() -> TestResult {
         [
             "make_creep_8x6",
             "make_creep_4x4",
-            "make_creep_2x2_overlord"
+            "make_creep_2x2_overlord",
+            "nydus_creep_growth"
         ]
     );
 
@@ -195,6 +196,24 @@ fn shipped_masks_and_timing_match_the_game_data() -> TestResult {
     assert_eq!(overlord.period_ticks, ticks("11.25")?);
     assert_eq!(overlord.delay_ticks, ticks("26.785714")?, "1.5 Normal s");
 
+    // Plan `2026-12-09-nydus-network` P-15: `NydusCreepGrowth` (voidmulti BehaviorData:49-55).
+    let worm = &rules.sources()[3];
+    assert!(worm.build.is_none(), "no Build mask");
+    assert_eq!(
+        worm.birth.len(),
+        22,
+        "CreepGrowthMediumNydusCreepSourceStart Place"
+    );
+    assert_eq!(
+        row_widths(&worm.birth),
+        [5, 5, 5, 4, 3],
+        "the game's rows, from the lowest y"
+    );
+    assert_eq!(worm.grown, tumor.grown, "Footprint4x4CreepSourceGrown");
+    assert_eq!(worm.start, tumor.grown, "Start is the grown footprint");
+    assert_eq!(worm.period_ticks, ticks("11.25")?, "0.63 Normal s");
+    assert_eq!(worm.delay_ticks, SimScalar::ZERO);
+
     for rule in rules.sources() {
         assert_eq!(rule.cells_per_period, 1, "{}: Q0166 default", rule.name);
         assert!(rule.birth.is_within(&rule.grown), "{}", rule.name);
@@ -210,13 +229,18 @@ fn shipped_masks_and_timing_match_the_game_data() -> TestResult {
 }
 
 /// Every mask is centred: the 8x6 and 4x4 masks on their anchor cell, the 2x2 masks on the
-/// anchor's low corner (their area is `-1..1`), so each is symmetric about its centre.
+/// anchor's low corner (their area is `-1..1`), so each is symmetric about its centre. The one
+/// exception is 5.0.14's own: the Nydus Worm's birth mask
+/// (`CreepGrowthMediumNydusCreepSourceStart`, voidmulti Footprint:14-23) cuts two corners of one
+/// side, and its rows are checked against the game's in
+/// `shipped_masks_and_timing_match_the_game_data`.
 #[test]
 fn shipped_masks_are_point_symmetric_about_their_centre() -> TestResult {
     let catalogs = shipped()?;
     for rule in catalogs.units.creep_rules().sources() {
+        let birth = (rule.name != "nydus_creep_growth").then_some(&rule.birth);
         let masks = [
-            Some(&rule.birth),
+            birth,
             Some(&rule.grown),
             Some(&rule.start),
             rule.build.as_ref(),

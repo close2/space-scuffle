@@ -7,8 +7,9 @@
 //! weapon it fires. Also owns [`PresentationWorkspace`], the provenance the tick records for
 //! events that outlive their cause: the source of each projectile in flight, which barriers
 //! absorbed damage this tick, where spell missiles landed this tick (plan
-//! `2026-11-17-effect-snapshot-identity` D-6), and which entities were reaped on the tick they
-//! took damage (plan `2026-12-02-small-fixes-round` N-3). It also holds each player's attack snapshots:
+//! `2026-11-17-effect-snapshot-identity` D-6), which entities were reaped on the tick they
+//! took damage (plan `2026-12-02-small-fixes-round` N-3), and which completions raised an alert
+//! for their owner's enemies (plan `2026-12-09-nydus-network` D-11). It also holds each player's attack snapshots:
 //! the attackers that struck that player's units from where it did not see them, each in the pose
 //! of its last such strike (plan `2026-11-24-attacker-snapshot` D-1, D-4), and each player's
 //! remembered structures: every structure of another player it was shown, as it last saw it
@@ -43,8 +44,8 @@ use crate::catalog::UnitArchetype;
 use crate::entity::{Entity, ATTACK_DASH_BUFF_ID, OVERCLOCK_BUFF_ID};
 use sim_types::{
     AbilityEffectSpec, AbilitySource, Concealment, EffectSource, EntityId, ModeTransitionView,
-    PlayerId, ShapeKind, SimAngle, SimScalar, SimVec2, StanceView, StatusFlags, Tick, UnitTypeId,
-    WeaponKey, WeaponSlot, WeaponSpec,
+    PlayerId, SimAngle, SimScalar, SimVec2, StanceView, StatusFlags, Tick, UnitTypeId, WeaponKey,
+    WeaponSlot, WeaponSpec,
 };
 
 /// Where a spell missile presented as a projectile landed on this tick: the provenance of a
@@ -59,6 +60,19 @@ pub(crate) struct SpellImpactRecord {
     pub(crate) contact: SimVec2,
     /// The caster type and ability that launched it.
     pub(crate) source: AbilitySource,
+}
+
+/// A structure whose completion raised an alert on this tick (plan `2026-12-09-nydus-network`
+/// D-8, D-11, Amendment 1; 5.0.14 `NydusDetect`'s final effect): its owner's enemies are told
+/// what completed and where, and are shown nothing else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StructureAlertRecord {
+    /// The player whose structure completed; it gets no alert of its own.
+    pub(crate) owner: PlayerId,
+    /// The structure's catalog type.
+    pub(crate) unit_type: UnitTypeId,
+    /// Its centre, world units.
+    pub(crate) position: SimVec2,
 }
 
 /// One player's snapshot of an attacker that struck it unseen (plan
@@ -138,6 +152,10 @@ pub(crate) struct PresentationWorkspace {
     /// (plan `2026-12-02-small-fixes-round` N-3): they are no longer in the entity map when the
     /// snapshot lists the tick's struck entities, so a one-hit kill still raises its alert.
     struck_reaped: Vec<EntityId>,
+    /// Completions that raised an alert on the latest tick, in the order they completed (plan
+    /// `2026-12-09-nydus-network` D-11); cleared when the next tick begins, so the player views
+    /// written between ticks read them.
+    structure_alerts: Vec<StructureAlertRecord>,
     // PERFORMANCE RATIONALE:
     // Why: Every `Snapshot` strike on an unseen attacker records or refreshes an entry, every
     // tick prunes the list, and every view reads one player's entries in attacker order; none of
@@ -215,6 +233,21 @@ impl PresentationWorkspace {
     /// keeping the buffer's capacity.
     pub(crate) fn drain_struck_reaped(&mut self) -> std::vec::Drain<'_, EntityId> {
         self.struck_reaped.drain(..)
+    }
+
+    /// Notes that a structure's completion raised an alert on this tick.
+    pub(crate) fn record_structure_alert(&mut self, record: StructureAlertRecord) {
+        self.structure_alerts.push(record);
+    }
+
+    /// The alerts raised on the latest tick, in completion order.
+    pub(crate) fn structure_alerts(&self) -> &[StructureAlertRecord] {
+        &self.structure_alerts
+    }
+
+    /// Forgets the latest tick's alerts as a new tick begins, keeping the buffer's capacity.
+    pub(crate) fn clear_structure_alerts(&mut self) {
+        self.structure_alerts.clear();
     }
 
     /// Records `record`, replacing the entry of the same viewer and attacker if there is one: a
@@ -321,11 +354,9 @@ pub(crate) fn mode_index(arch: &UnitArchetype, name: &str) -> Option<u8> {
 /// also for a unit with neither, whose only ground weapon is a mode's override) and one whose
 /// two differ authored a separate `ground_weapon`.
 fn ground_slot(arch: &UnitArchetype) -> WeaponSlot {
-    if matches!(arch.shape, ShapeKind::BuildingDome { .. }) || arch.ground_weapon != arch.weapon {
-        WeaponSlot::Ground
-    } else {
-        WeaponSlot::Primary
-    }
+    // The one statement of the rule, which the catalog's weapon keys also follow (plan
+    // `2026-12-10-weapon-and-ability-range-upgrades` D-2).
+    crate::catalog::range_upgrades::ground_slot(arch)
 }
 
 /// The [`EffectSource`] of `spec`, a weapon `entity` (of archetype `arch`) resolved through

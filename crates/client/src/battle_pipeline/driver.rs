@@ -120,6 +120,7 @@ impl BattleSession {
         self.rejected.clear();
         self.task_events.clear();
         self.channel_ends.clear();
+        self.structure_alerts.clear();
         self.diagnostics.clear();
         self.unmatched_outcomes.clear();
         if !self.ready {
@@ -160,6 +161,11 @@ impl BattleSession {
                 &self.status_lifts,
                 &mut self.lift_tracks,
             );
+            crate::raised::glide_walker_records(
+                &mut snapshot.bubbles,
+                &self.glide_walkers,
+                &mut self.cliff_glides,
+            );
             let publication = self.frames.finish_tick();
             self.task_events.extend(world.drain_task_events());
             self.channel_ends
@@ -167,6 +173,8 @@ impl BattleSession {
                     let owner = world.entities.get(&end.caster)?.owner;
                     Some((owner, end.reason))
                 }));
+            self.structure_alerts
+                .extend(world.raised_structure_alerts());
             let outcomes = self.capture_outcomes(world);
             self.clock.consume_tick()?;
             publication?;

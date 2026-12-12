@@ -304,6 +304,37 @@ impl PlacedFootprint {
             || self.any_edge(|u, v| segments_within(qa, qb, u, v, r))
     }
 
+    /// The point of the outline nearest `point`, in world units: the nearest of each edge's
+    /// nearest points, the first edge (counter-clockwise from the outline's first vertex) winning
+    /// a tie. A point on the outline is its own nearest point.
+    ///
+    /// Two callers draw a body in to touch the shape from here: a worker's harvest and delivery
+    /// legs (plan `2026-11-20-resource-footprints` D-7) and a chase that would otherwise give up
+    /// a structure whose shape lies inside its cells (plan
+    /// `2026-12-11-melee-reach-to-small-structures` D-2, D-4).
+    #[must_use]
+    pub fn nearest_outline_point(&self, point: SimVec2) -> SimVec2 {
+        let contour = self.contour();
+        let count = contour.len();
+        let mut best: Option<(SimScalar, SimVec2)> = None;
+        for i in 0..count {
+            let (u, v) = (contour[i].to_sim(), contour[(i + 1) % count].to_sim());
+            let along = v - u;
+            let length_sq = along.dot(along);
+            let t = if length_sq > SimScalar::ZERO {
+                ((point - u).dot(along) / length_sq).clamp(SimScalar::ZERO, SimScalar::ONE)
+            } else {
+                SimScalar::ZERO
+            };
+            let candidate = u + along * t;
+            let gap = (point - candidate).dot(point - candidate);
+            if best.is_none_or(|(nearest, _)| gap < nearest) {
+                best = Some((gap, candidate));
+            }
+        }
+        best.map_or(point, |(_, candidate)| candidate)
+    }
+
     /// Where the Q16 point `p` lies relative to the closed shape.
     fn locate_q(&self, p: QPoint) -> Location {
         self.locate((i128::from(p.x), i128::from(p.y)), |v| {
@@ -606,6 +637,46 @@ mod tests {
     /// A point given in sixteenths of a cell, on the Q16 grid.
     fn sixteenths(x: i64, y: i64) -> SimVec2 {
         SimVec2::new(SimScalar::from_raw(x << 28), SimScalar::from_raw(y << 28))
+    }
+
+    /// The Nydus Worm analogue's shape: a box of half-extent 1 cut by 0.5, in 3×3 cells at
+    /// (10, 10), centred on (11.5, 11.5).
+    fn worm() -> PlacedFootprint {
+        placed(10, 10, 3, 3, shape(4, 4, 2)).footprint()
+    }
+
+    #[test]
+    fn the_nearest_outline_point_of_a_point_off_a_face_is_its_foot_on_that_face() {
+        assert_eq!(
+            worm().nearest_outline_point(sixteenths(184, 128)),
+            sixteenths(184, 168)
+        );
+    }
+
+    #[test]
+    fn the_nearest_outline_point_off_a_chamfer_lies_on_the_chamfer() {
+        // From (13.25, 9.75), along the south-east chamfer's outward normal from its middle.
+        assert_eq!(
+            worm().nearest_outline_point(sixteenths(212, 156)),
+            sixteenths(196, 172)
+        );
+    }
+
+    #[test]
+    fn a_point_on_the_outline_is_its_own_nearest_point() {
+        let on_face = sixteenths(184, 168);
+        assert_eq!(worm().nearest_outline_point(on_face), on_face);
+    }
+
+    #[test]
+    fn the_first_edge_wins_a_tie_between_edges() {
+        // A 2×2 uncut box from (10, 10) to (12, 12): its centre is 1 from all four edges, and
+        // the first edge counter-clockwise from the east end of the south face is the east face.
+        let square = placed(10, 10, 2, 2, FootprintShape::full(2, 2)).footprint();
+        assert_eq!(
+            square.nearest_outline_point(sixteenths(176, 176)),
+            sixteenths(192, 176)
+        );
     }
 
     #[test]

@@ -149,7 +149,7 @@ fn builders(world: &SimWorld, owner: PlayerId) -> Vec<EntityId> {
             world
                 .catalog
                 .get(entity.unit_type_id)
-                .is_ok_and(|arch| arch.capabilities.can_construct)
+                .is_ok_and(|arch| arch.capabilities.can_construct())
         })
         .map(|entity| entity.id)
         .collect()
