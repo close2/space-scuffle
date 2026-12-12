@@ -23,6 +23,7 @@ pub(crate) mod math;
 mod ring;
 pub mod solver;
 mod strafe;
+mod structure_reach;
 pub(crate) mod tuning;
 pub use math::MovementMathError;
 
@@ -180,7 +181,11 @@ pub struct MovementOutcome {
 /// What became of a unit's route, for callers that must show or react to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RouteOutcomeKind {
-    /// The destination cannot be reached, so the order now ends at the nearest point that can.
+    /// The destination cannot be reached, so the order now ends at the nearest point that can. Two
+    /// orders produce it: a move to an unreachable point, which walks there and ends, and an
+    /// explicit attack on a target that no route brings within weapon reach, which walks there
+    /// and ends unless the target comes within reach on the way (plan
+    /// `2026-12-11-unreachable-attack-target` D-1); `requested` is then the target's position.
     Retargeted {
         /// Destination in the order as issued, in world units.
         requested: SimVec2,
@@ -195,6 +200,16 @@ pub enum RouteOutcomeKind {
     PursuitAbandoned {
         /// The target given up on.
         target: EntityId,
+    },
+    /// A chase that would have been given up walks to the point where it touches its target
+    /// structure's shape instead (plan `2026-12-11-melee-reach-to-small-structures` D-1 to D-3,
+    /// B-348): the route search ended at a cell centre outside the weapon band, or found nothing
+    /// nearer than the chaser's own cell beside the structure. Diagnostic, never hashed.
+    ReachedStructureContact {
+        /// The structure chased.
+        target: EntityId,
+        /// The contact point the route now ends at, in world units.
+        point: SimVec2,
     },
     /// A route group member ran the restricted search for its group's lane (plan
     /// `2026-11-10-group-routing`, D-4 step 5): its own route was in another lane.
