@@ -1800,3 +1800,168 @@ fn document_load_applies_after_the_editor_ui_requests_it() {
         "apply_document_load_system must be ordered after editor_ui_system"
     );
 }
+
+// --- A housed unit in the playtest (plan 2026-11-24-hidden-harvesters Amendment 3, B-358) ------
+
+/// Cell of the gas node beside player 0's base in [`document_with_gas`].
+const GAS_CELL: (u32, u32) = (20, 10);
+
+fn document_with_gas() -> EditorDocument {
+    let mut fixture = playable_document(64, 64);
+    fixture.doc.resources.push(MapResource {
+        id: MapEntityId(10),
+        kind: ResourceKind::Gas,
+        cell: GAS_CELL,
+        amount: 2250,
+    });
+    fixture
+}
+
+impl EditorHarness {
+    fn playtest_world(&mut self) -> &mut sim_core::world::SimWorld {
+        self.app
+            .world_mut()
+            .resource_mut::<BattleSession>()
+            .into_inner()
+            .world_mut()
+            .expect("a playtest world")
+    }
+
+    fn housed(&mut self, id: EntityId) -> bool {
+        self.playtest_world().entities[&id].is_housed()
+    }
+
+    /// The live bubble of `id`: its window position and whether it is drawn.
+    fn playtest_bubble(&mut self, id: EntityId) -> (Vec2, bool) {
+        let world = self.app.world_mut();
+        let (point, visibility) = world
+            .query_filtered::<(&GlobalTransform, &BubbleInstance, &Visibility), With<LiveBattleBubble>>()
+            .iter(world)
+            .find(|(_, bubble, _)| bubble.0.entity_id == id)
+            .map(|(transform, _, visibility)| (transform.translation(), *visibility))
+            .expect("the unit keeps its render entity");
+        let (camera, transform) = world
+            .query_filtered::<(&Camera, &GlobalTransform), With<RtsCamera>>()
+            .single(world);
+        let position = camera
+            .world_to_viewport(transform, point)
+            .expect("the unit must be in front of the camera");
+        (position, visibility != Visibility::Hidden)
+    }
+
+    fn left_click(&mut self, position: Vec2) {
+        self.move_cursor(position);
+        self.press_left();
+        self.release_left();
+    }
+
+    fn playtest_selection(&self) -> Vec<EntityId> {
+        self.app
+            .world()
+            .resource::<BattleSelection>()
+            .ids()
+            .to_vec()
+    }
+
+    fn step_until(&mut self, what: &str, done: impl Fn(&mut Self) -> bool) {
+        for _ in 0..1500 {
+            if done(self) {
+                return;
+            }
+            self.step(1);
+        }
+        panic!("timed out waiting until {what}");
+    }
+}
+
+/// B-358: a worker inside its extractor is neither drawn nor picked in the editor's playtest, and
+/// it leaves the selection, as in the game (plan `2026-11-24-hidden-harvesters` D-10). The
+/// control: the same click selects it while it is out, and it is drawn again once it comes out.
+#[test]
+fn a_housed_worker_is_neither_drawn_nor_picked_in_the_playtest() {
+    let mut harness = EditorHarness::with_document(&document_with_gas());
+    harness.tap_key(KeyCode::F5);
+    harness.step(2);
+    assert_eq!(harness.phase(), EditorPhase::Playtesting);
+
+    let world = harness.playtest_world();
+    let extractor = world
+        .catalog
+        .archetypes()
+        .find(|a| a.capabilities.is_gas_extractor && a.capabilities.hides_harvesters)
+        .expect("the catalog ships an extractor that hides its harvesters")
+        .unit_type_id;
+    world
+        .spawn_structure(extractor, PlayerId(0), GAS_CELL.0 - 1, GAS_CELL.1 - 1)
+        .expect("the extractor fits over the gas node");
+    let node = world
+        .map
+        .resources()
+        .iter()
+        .position(|node| node.kind == ResourceKind::Gas)
+        .expect("the map's gas node");
+    let worker = world
+        .entities
+        .values()
+        .find(|unit| {
+            unit.owner == PlayerId(0)
+                && world
+                    .catalog
+                    .get(unit.unit_type_id)
+                    .is_ok_and(|a| a.capabilities.harvester.is_some())
+        })
+        .map(|unit| unit.id)
+        .expect("the start loadout gives player 0 a worker");
+    harness
+        .app
+        .world_mut()
+        .send_event(client::editor::camera::EditorCameraFocus { cell: GAS_CELL });
+    harness.step(30);
+
+    // The control: a click on it while it is out selects it.
+    let (on_it, drawn) = harness.playtest_bubble(worker);
+    assert!(drawn, "the control: drawn while out");
+    harness.left_click(on_it);
+    assert_eq!(
+        harness.playtest_selection(),
+        [worker],
+        "the control: picked"
+    );
+
+    {
+        let mut session = harness.app.world_mut().resource_mut::<BattleSession>();
+        let (world, queue) = session.world_and_commands();
+        let world = world.expect("a playtest world");
+        let command = PlayerCommand {
+            player_id: PlayerId(0),
+            entities: vec![worker],
+            order: UnitOrder::Harvest {
+                target: sim_types::ids::ResourceNodeId(u32::try_from(node).expect("few nodes")),
+            },
+            queue: false,
+        };
+        queue.submit(world, command).expect("a harvest order");
+    }
+    harness.step_until("the worker goes inside", |harness| harness.housed(worker));
+    harness.step(1);
+    assert!(harness.housed(worker), "paused inside");
+
+    let (on_it, drawn) = harness.playtest_bubble(worker);
+    assert!(!drawn, "a housed worker is not drawn");
+    assert!(
+        harness.playtest_selection().is_empty(),
+        "it left the selection"
+    );
+    harness.left_click(on_it);
+    assert!(
+        !harness.playtest_selection().contains(&worker),
+        "a click does not pick it"
+    );
+
+    harness.step_until("the worker comes out", |harness| !harness.housed(worker));
+    harness.step(1);
+    assert!(
+        harness.playtest_bubble(worker).1,
+        "the control: drawn once out"
+    );
+}
