@@ -402,6 +402,7 @@ mod tests {
             locomotion: None,
             landing: None,
             scan_range_override: None,
+            detection_radius_override: None,
             energy_cost_per_second: SimScalar::ZERO,
             orders: sim_types::StanceOrders::default(),
             abilities: sim_types::StanceAbilities::All,

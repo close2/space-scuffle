@@ -129,7 +129,7 @@ analogue: its only three uses in any layer are the Mothership's secondary beam a
 | Void Ray (`prismatic_saucer`) | `PrismaticBeam` → `PrismaticBeamChargeInitial` | 0 (`liberty` EffectData:2003–2012) | 0.6 per charge stage | Unchanged |
 | Colossus (`tripod_annihilator`) | `ThermalLancesForward`/`Reverse` | Unresolved by the data (Q0064 §"What is not stated") | 0.0227 sweep | **Out: Q0064**, release tick kept (D-5) |
 | Carrier (`mothership_carrier`) | `InterceptorLaunchPersistent` | 0.375 → 7 (`voidmulti` EffectData:428; `liberty` :893–902 had 0.5) | 0.5 → 9 | **Deferred with B-22** (F-1): ours is an 8-strike salvo, not interceptors |
-| Thor anti-air, Explosive Payload (not modelled) | `JavelinMissileLaunchersPersistent` | 0 | 0.125, 0.25, 0.125 → 2, 4, 2 (uneven) | **Deferred** (F-2): the catalog models the High Impact weapon (`LanceMissileLaunchers`, instant) |
+| Thor anti-air, Explosive Payload (not modelled) | `JavelinMissileLaunchersPersistent` | 0 | 0.125, 0.25, 0.125 → 2, 4, 2 (uneven) | **Deferred** (F-2), since closed by plan `2026-12-09-permanent-cloak-and-thor-modes` (WP2, WP3): the gaps are `uneven_strike_intervals` |
 | Mothership secondary beam (not modelled) | `MothershipSecondaryBeamPersistent` | `InitialDelay` 0.25 → 4 (`liberty` EffectData:934–943) | — | **Out** (F-3): no analogue weapon |
 | Brood Lord (`spore_matriarch`) | `BroodlingStrike` (`Effect` empty) | — | — | Out: B-21 |
 
@@ -554,6 +554,9 @@ would be re-derived from D-2; none was found by `grep -rn "sky_bastion" crates/s
 - **F-2: uneven periods** (the Thor's Explosive Payload, `JavelinMissileLaunchersPersistent` 0, 0.125, 0.25, 0.125 →
   0, 2, 4, 2 ticks, `liberty` EffectData:2259–2270). It is not modelled: the catalog carries the High Impact weapon.
   Hook: replace the two scalars with a per-strike array (D-1's alternative) when the mode is modelled.
+  **Closed** by plan [`2026-12-09-permanent-cloak-and-thor-modes`](2026-12-09-permanent-cloak-and-thor-modes.md) D-3
+  (WP2 `c6ad157a`, WP3 `46936795`): `WeaponSpec::uneven_strike_intervals` carries the gaps 2, 4, 2 of the Thor
+  analogue's Explosive Payload, now its default anti-air weapon; the two scalars stay for every even burst.
 - **F-3: the Mothership's secondary beam** (`InitialDelay` 0.25, `liberty` EffectData:934–943). It has no analogue
   weapon.
 - **F-4: a matrix battle with the Liberator analogue.** It is not added. The probe shows the move, and a new matrix
