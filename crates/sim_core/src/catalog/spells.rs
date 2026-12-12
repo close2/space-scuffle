@@ -393,6 +393,19 @@ pub enum CatalogError {
         /// The rule it breaks.
         refusal: super::transport_validation::TransportRefusal,
     },
+    /// Two carriers of one shared hold disagree on a field of the hold's admission (plan
+    /// `2026-12-09-nydus-network` D-1).
+    #[error("{0}")]
+    HoldSpecMismatch(Box<super::transport_validation::HoldMismatch>),
+    /// A `ModifyTransport` upgrade targets a carrier of a shared hold (D-1): no 5.0.14 upgrade
+    /// does, and it would make the hold's carriers disagree.
+    #[error("'{upgrade}' ModifyTransport targets '{target}', a shared hold's carrier")]
+    ModifyTransportOnHold {
+        /// The upgrade's slug.
+        upgrade: String,
+        /// The targeted archetype's slug.
+        target: String,
+    },
     /// A `permanently_cloaked` archetype authors a mode with `is_cloaked: true`: a stance whose
     /// cloak the type already has (plan `2026-12-09-permanent-cloak-and-thor-modes` D-1).
     #[error("'{definition}' is permanently_cloaked, so modes.{mode}.is_cloaked must be false")]

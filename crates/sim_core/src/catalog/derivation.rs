@@ -40,8 +40,10 @@
 //!   authored rows are untouched, so a catalog with an empty derivation list equals one without
 //!   the mechanism.
 //! - A reference to a row or class of any faction other than the source is kept unchanged.
-//! - Keys (ability, mode, autocast, effect-tree, status, creep-source and power-network names)
-//!   are inherited, never patched: code and other files match them.
+//! - Keys (ability, mode, autocast, effect-tree, status, creep-source, power-network and
+//!   shared-hold names) are inherited, never patched: code and other files match them. A derived
+//!   carrier therefore opens on its source's hold; holds are per player, so the two factions'
+//!   exits never share cargo.
 
 use super::DeathSpawnSpecDef;
 use super::{
@@ -1254,6 +1256,11 @@ impl References for StructureArchetypeDef {
             lore_description: _,
             sc2_inspiration: _,
             cargo_size: _,
+            build_vital_start: _,
+            cancelable: _,
+            constructing_armor_bonus: _,
+            completion_alert: _,
+            default_stance_orders: _,
             footprint: _,
             radius: _,
             footprint_shape: _,
@@ -1607,6 +1614,9 @@ impl References for TransportSpecDef {
             passenger_attributes: _,
             targeted_unload: _,
             garrison: _,
+            hold: _,
+            load_period_ticks: _,
+            initial_unload_delay_ticks: _,
         } = self;
         each(
             passenger_types,

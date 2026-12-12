@@ -109,6 +109,7 @@ fn dummy_target_archetype(
         placement_requires: sim_types::PlacementFlags::empty(),
         creep_speed_multiplier: SimScalar::ONE,
         placed_by_ability: false,
+        foundation: sim_core::catalog::FoundationSpec::default(),
         permanently_cloaked: false,
         default_stance_orders: None,
         collision_class: None,

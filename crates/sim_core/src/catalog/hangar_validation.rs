@@ -435,6 +435,9 @@ mod tests {
             passenger_attributes: sim_types::AttributeFlags::empty(),
             targeted_unload: true,
             garrison: None,
+            hold: None,
+            load_period_ticks: 0,
+            initial_unload_delay_ticks: 0,
         }
     }
 

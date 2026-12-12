@@ -703,3 +703,118 @@ B-348 and B-349 are reserved for findings during the build.
 
 - `~/scratch/nydus-plan/`: planning notes; WP0 adds `probe.sh` and its output.
 - `~/scratch/nydus/`: base records, the trace-identity probe and build logs.
+
+## Amendment 1 (orchestrator, 2026-12-10): the emergence alert reaches enemies only and draws no minimap ping (WP0 F-1)
+
+WP0's research (evidence §1.2, R-2) shows that 5.0.14's `NydusDetect` alert inherits `Display Enemy 1`, `Self 0`,
+`Other 0` from `Global`, and that neither it nor its parents set `Flags Ping`; only the observers' twin
+`NydusDetectObserver` pings the minimap. Unit mechanics follow 5.0.14 (charter §8), so:
+
+- **A1.1 (D-11).** `StructureAlert` is delivered in `PlayerView::structure_alerts` to every player who is an
+  **enemy** of the Worm's owner. Allied players do not get it, and neither does the owner. The record is still not hashed.
+- **A1.2 (C-4).** C-4 now reads: an enemy's Worm completion adds one feed line and one minimap alert drawn in the
+  non-pinging alert style (a marker without the `ping` animation). Allies and the owner get neither. The game has no
+  observer seat, so the observer ping is out of scope (§14).
+- **A1.3 (tests).** WP3's sim-side test asserts the enemy-only delivery: an ally and the owner get nothing. WP4's test
+  asserts that the minimap alert does not use the `ping` style.
+- WP1 and WP2 are unchanged.
+
+## Amendment 2 (orchestrator, 2026-12-11): four decisions from WP2 (1), the shared hold
+
+1. **D-9 is narrowed for one edge case.** D-4's rule, that an Unload All sets down only units that were aboard when
+   it was ordered, applies to every carrier. So on an ordinary carrier, a unit whose Load was given before an Unload
+   All, and which boards during it, now stays aboard instead of being set down. This matches 5.0.14. No shipped world
+   loads a carrier, so no recorded world moves; D-9's byte-for-byte claim holds for every recorded world.
+2. **Unload All At on a structure with an initial delay** hands over to Unload All once the structure is in reach.
+   The drops are the same, and the delay applies. A new catalog check, `DelayOnUnit`, lets only structures author an
+   unload delay.
+3. **`CarrierView::passengers`** is added in WP2, because the WP4 client needs it for C-3.
+4. **P-16's refusals use the existing errors.** A flyer gets `NotACarrier`, and another player's units get
+   `ForeignRecipient` (or `DifferentOwners` through LoadUnit), instead of the `NotCapable` the plan named.
+
+WP2 (1) skips its separate `cargo gate quick`; the package gate after WP4 covers it (charter §4: quick is optional).
+
+## Amendment 3 (orchestrator, 2026-12-11): WP4's decisions and B-349, the exits' Stop
+
+WP4 (`c97b667b`) built C-1 to C-7 with four decisions the text above did not make, and found that C-1's Stop could
+not be shown. Recorded here (Q0002); none adds hashed state or moves a world.
+
+1. **The cargo line is on every carrier (C-3).** The selection panel's cargo line is not limited to hold exits: a
+   shared-hold exit shows "Passengers N" (the hold's count from `CarrierView::passengers`, no slot sizes, as 5.0.14's
+   `ShowCargoSize 0`), and every other carrier the viewer owns shows "Cargo used / capacity". One rule for every
+   carrier is simpler than a Nydus-only line, and the numbers were already in `CarrierView`. One retained buffer
+   (`hud.cargo_line`); no per-frame allocation (C-5).
+2. **The Creep Tumor gains the Summon's placement ghost.** The Summon's ghost is drawn by the cast's own site rule,
+   which every structure-laying cast shares, so the Creep Tumor analogue's spawn cast gets the same ghost. No rule
+   names either row (S-N4).
+3. **Four read-only `SimWorld` queries are added for the client.** `placed_site_corner` and `preview_placed_site`
+   give the ghost's corner and the cast's site verdict (the same rule `check_placed_site` applies, with the ability's
+   `site_excludes`; cost and units standing on the site are not judged in the preview). `raised_structure_alerts`
+   lists the tick's completion alerts, and `structure_alert_reaches` is the one rule (Amendment 1's enemy-only
+   delivery) that the player view and the client share. The session collects alerts every tick, so a frame that steps
+   several ticks loses none.
+4. **No GPU capture (S-N5).** No Swarm entity has media, so the cards and the alert are proven by unit and
+   integration tests only. Nothing requests a clip.
+
+**B-349: the exits' Stop.** C-1 gives the Worm (and N6 the Network) a Stop. 5.0.14 keeps `stop` on both through every
+layer: the Network's `AbilArray` `stop` and card `Stop` at Row 0, Column 1 (`liberty` UnitData:9929, :9943), and
+the Worm's (`liberty` UnitData:9184, :9186). The `swarm`, `void` and `voidmulti` layers only replace the Worm's
+transport (index 2), move the Load and Unload All buttons, and add the Summon buttons and a passive. Our rows are
+unarmed and immobile, so `UnitArchetype::stance_orders` derives no Stop for them. A structure row could not author
+`default_stance_orders` either: the loader set it to `None`. So the simulation refused Stop on both exits, and the
+card showed none. The fix keeps the rule data-driven:
+
+- **A1.** `StructureArchetypeDef` gains `default_stance_orders: Option<StanceOrders>` (serde default `None`), read
+  exactly as a unit row's. Validation refuses a structure's authored set that carries Hold Position or Scan Move,
+  since both are commands of `move`, which no structure has (`CatalogInvalidValue`, field `default_stance_orders`).
+  The derivation's typed walk names the field; the Coven twins inherit it.
+- **A2.** Both Nydus rows author `default_stance_orders: Some((stop: true, hold_position: false, attack: None))`, with
+  the citations above. Stop on an exit then ends its stream (D-4, D-A2 rule 2), through the existing
+  `issue_plain_order`. The client card's Stop follows the same `stance_orders` rule, so no client code changes.
+- **A3. Tests.** `nydus_tests.rs` `stop_on_either_exit_ends_its_stream` (both exits; with the authored line removed
+  in the catalog, Stop is refused and the stream runs on); `runtime_catalog_tests.rs`
+  `a_structure_reads_its_authored_stop_at_run_time` (C6: removing the two lines from `structures.ron` at run time
+  derives no Stop; Hold Position authored on a structure is refused); the card test
+  `a_shared_hold_exit_offers_summon_load_rally_and_unload` asserts Stop and no Hold on both exits. The census tests
+  `the_a_command_is_derived_for_every_archetype_but_the_lurker_analogue` (authored rows: the Lurker, the Nydus
+  Network and the Nydus Worm) and `the_default_stance_takes_stop_when_mobile_or_armed_and_hold_when_mobile` (authored
+  rows read their set) are restated.
+- **Worlds.** Catalog data, not hashed, and no world, golden script, scenario or bench has a Network or a Worm (§8).
+  No world moves.
+
+## As built (branch `nydus-wp4`, before the package gate)
+
+Built WP0 to WP5: WP0 `b7495481` (and Amendment 1 `eb448c7e`); WP1 `3edf9cb3`, `ae5f2d41`; WP2 (1) `edc8da28`
+(and Amendment 2 `3159a5c0`); WP3 `a1ee3d4c`; WP2 (2) `83335e60` (schema 87 hashes `load_cooldown` and
+`boarded_before`); B-348's registration `5ee54f1f`; WP4 `c97b667b`; B-349 and this record in WP5. Evidence:
+[`2026-12-09-nydus-network`](../evidence/2026-12-09-nydus-network.md) §1 to §6. Differences from the text above
+are Amendments 1 to 3 and the evidence's decision tables (§2.2, §3 to §5), in short:
+
+- **WP1:** the Worm's radius is 1.125 (W1-1); a laid structure's affordability is checked in WP1 (W1-2); a
+  structure carrier may author a rally (W1-3); the four foundation fields are one `FoundationSpec` (W1-5); the Worm
+  has a Coven twin, `shadow_maw` (W1-6).
+- **WP2:** Amendment 2 (D-9's edge case on every carrier, Unload All At with a delay, `CarrierView::passengers`,
+  P-16's existing errors).
+- **WP3:** a summon ordered while the ability cools down is refused at the order; `cancelable` gives
+  `GameCommandError::NotCancelable`; `rally_ability_of` admits a row that authors a rally without training. The
+  Bunker's rally line was not added (D-5's condition, owner agreement, is absent): B-337 stays open.
+- **WP4:** Amendment 3 items 1 to 4.
+- **WP5:** B-349 (Amendment 3).
+
+Schema-87 restatement (evidence §7): the trace-identity probe on `a1ee3d4c` (state unhashed, schema 85) reproduces
+every golden checkpoint and pin, so P-23's goldens half holds and S-N1 does not fire; goldens and pins restated at 87,
+bytes only, on `nydus-wp2` `769a7aa0`. Merged `origin/main` `9a80d910` (schema 85, so Nydus keeps 87) and
+`bunker-build` `647ef9a6`; WP1's three red census tests (`footprint_flag_tests`, `splash_centre_tests`,
+`creep_placement_tests`) were real and are fixed in the tests (the Worm row is as planned). Final tree `06402829` against
+`647ef9a6` (evidence §7): the matrix is byte-identical in all 244 battles and the movement harness in all 14 families,
+so P-23 holds and S-N1 does not fire; every throughput row of both trees stays above 25 ticks/s under heavy host load
+(`64x64, 400`: base 55/62/51, head 57/65/65) and callgrind gives +0.02 % per-tick Ir on that row, so S-N7 does not
+fire; `cargo gate quick` green. Then (evidence §7.1, 2026-12-12) `cloak-thor-build`
+`0299dc34` (schema 86) merged as `9d220ea4` and `origin/main` `f133fb64` as `84bd3bd8`, both features kept; the
+trace-identity probe at 86 with Nydus's state unhashed reproduces cloak's goldens and every pin, so S-N1 does not fire;
+Nydus restated at 87 on top of 86 (pins identical to the earlier 87 values, goldens re-recorded), green on native
+release and debug and `wasm32-wasip1`; C7's `catalog.rs` allowance is 122. `cargo gate quick` was skipped on
+`84bd3bd8`; the package gate runs once cloak/Thor has landed on `main`.
+
+Fixed: B-309 (its last transports), B-347, B-349. Open: B-346 (F-N5), B-348 (movement; plan
+`2026-12-11-melee-reach-to-small-structures` on branch `plan-b348`), B-337 (the Bunker's rally, F-B2).

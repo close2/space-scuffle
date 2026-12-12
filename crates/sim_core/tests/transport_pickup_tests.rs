@@ -538,6 +538,9 @@ fn a_ground_carrier_walks_to_its_passenger() -> TestResult {
         passenger_attributes: sim_types::AttributeFlags::empty(),
         targeted_unload: true,
         garrison: None,
+        hold: None,
+        load_period_ticks: 0,
+        initial_unload_delay_ticks: 0,
     });
     let carrier = f.world.spawn_unit(walker, ME, at(30, 30))?;
     let soldier = f.world.spawn_unit(f.soldier, ME, at(12, 30))?;

@@ -274,7 +274,10 @@ use std::collections::BTreeMap;
 /// option tag, then the count of gaps and each gap, a `u16`), after `strike_interval_ticks`,
 /// wherever a weapon is hashed (projectiles and pending shots; plan
 /// `2026-12-09-permanent-cloak-and-thor-modes` §6, D-3).
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 86;
+/// Schema 87 adds each carrier's load countdown, `Entity::load_cooldown` (a `u16`), after
+/// `unload_cooldown`, and an unload here's boarding bound, `UnloadHere::boarded_before` (a `u64`),
+/// after its idle ticks (plan `2026-12-09-nydus-network` §6).
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 87;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

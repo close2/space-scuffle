@@ -468,6 +468,7 @@ impl SimWorld {
         self.movement.outcomes.clear();
         self.movement.route_outcomes.clear();
         self.effect_scratch.channel_ends.clear();
+        self.presentation.clear_structure_alerts();
         self.current_tick = self.current_tick.wrapping_add(1);
         self.sync_corner_rule();
 

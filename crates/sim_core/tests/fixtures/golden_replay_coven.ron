@@ -17,8 +17,12 @@
 // Re-recorded at schema 86 after merging into branch cloak-thor-build (plan
 // 2026-12-09-permanent-cloak-and-thor-modes §6): bytes only, as with the uneven strike gaps
 // unhashed at schema 85 the merged tree reproduces the schema-85 list.
+// Re-recorded for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 86 -> 87): each carrier's load countdown
+// (`Entity::load_cooldown`, after `unload_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`,
+// after its idle ticks) and the schema number are hashed. Behaviour: none. The trace-identity probe (that state
+// unhashed, at schema 86) reproduces the previous list at every checkpoint, on native release.
 (
-    checksum_schema: 86,
+    checksum_schema: 87,
     seed: 0xC0E7_2026_1209,
     total_ticks: 600,
     checkpoint_interval: 50,
@@ -48,17 +52,17 @@
         (tick: 540, squads: ["swarm_pack", "swarm_line"], order: Stop),
     ],
     checksums: [
-        0x0922ce2707531958,
-        0xeaf9f1f236011712,
-        0xb24a096d807ffbe9,
-        0xaf7a7b0b05bdff4c,
-        0xe269f1f409877a0d,
-        0x24ed5b7ff35ff933,
-        0x0cc1ca9e69604af8,
-        0xb05a6bc48cefab34,
-        0xa5320a9038dad4d3,
-        0xb5160a8a4c0bd03b,
-        0xa89f216d26d1c400,
-        0x04fdb39433d49014,
+        0x9113e02cee2446d5,
+        0x42624e0b0b88c186,
+        0x94ccd7273c189b35,
+        0xba048409b7020aa3,
+        0x3b3fad6a76332f5d,
+        0xc8fe97be69cde207,
+        0x74ea6052bdcb2d92,
+        0x10f47663a5310041,
+        0xc98d8e7836b434a6,
+        0x9f39177935e80472,
+        0xfe86c173b8f0c815,
+        0x62700f7ec0abfb63,
     ],
 )
