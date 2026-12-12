@@ -454,6 +454,7 @@ fn scratch_splash() -> SplashSpec {
         fraction: SimScalar::from_num(fraction),
     };
     SplashSpec {
+        requires_weapon_range: false,
         zones: vec![zone(1.0, 1.0), zone(1.5, 0.5), zone(2.0, 0.25)],
         shape: SplashShape::Circle,
         friendly_fire: false,

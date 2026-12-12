@@ -840,6 +840,7 @@ fn embedded_weapon_fields_and_splash_are_sensitive() {
         }],
     });
     let splash = SplashSpec {
+        requires_weapon_range: false,
         zones: vec![
             sim_types::SplashZone {
                 radius: SimScalar::ONE,
@@ -863,6 +864,7 @@ fn embedded_weapon_fields_and_splash_are_sensitive() {
         strike_target_on_other_level: false,
     };
     let line = sim_types::SplashLine {
+        count: None,
         origin: sim_types::SplashLineOrigin::Attacker,
         axis: sim_types::SplashLineAxis::Along,
         offsets: vec![SimScalar::ONE],
@@ -885,6 +887,7 @@ fn embedded_weapon_fields_and_splash_are_sensitive() {
                 first_strike_delay_ticks => 1, strike_interval_ticks => 1, followup_max_distance => Some(SimScalar::ONE), channeled => true,
                 period_ticks => 2, damage_point_ticks => 1, backswing_ticks => 1,
                 splash => Some(SplashSpec {
+            requires_weapon_range: false,
             zones: vec![
                 sim_types::SplashZone { radius: SimScalar::ONE, fraction: SimScalar::ONE },
                 sim_types::SplashZone { radius: SimScalar::ONE, fraction: SimScalar::HALF },
@@ -952,6 +955,7 @@ fn embedded_weapon_fields_and_splash_are_sensitive() {
         mutations! { SplashSpec;
             zones => vec![sim_types::SplashZone { radius: SimScalar::ONE, fraction: SimScalar::ONE }],
             shape => sim_types::SplashShape::Line(sim_types::SplashLine {
+                count: None,
                 origin: sim_types::SplashLineOrigin::Attacker,
                 axis: sim_types::SplashLineAxis::Along,
                 offsets: vec![SimScalar::ONE],

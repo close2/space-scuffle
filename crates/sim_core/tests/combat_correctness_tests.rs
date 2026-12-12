@@ -254,6 +254,7 @@ fn s13_projectile_splash_spares_its_attacker() {
         .as_mut()
         .unwrap();
     weapon.splash = Some(sim_core::SplashSpec {
+        requires_weapon_range: false,
         zones: vec![
             sim_types::SplashZone {
                 radius: SimScalar::from_num(10),

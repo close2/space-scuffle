@@ -40,6 +40,7 @@ fn flat_world(seed: u64) -> SimWorld {
 /// A hitscan weapon dealing 10 every 10 ticks at range 6, without random delay.
 fn spines() -> WeaponSpec {
     WeaponSpec {
+        key: sim_types::WeaponKey::default(),
         name: "BurrowTestSpines".to_string(),
         visual_kind: WeaponVisualKind::Hitscan,
         target_flags: AttributeFlags::all(),

@@ -44,8 +44,8 @@ use crate::catalog::UnitArchetype;
 use crate::entity::{Entity, ATTACK_DASH_BUFF_ID, OVERCLOCK_BUFF_ID};
 use sim_types::{
     AbilityEffectSpec, AbilitySource, Concealment, EffectSource, EntityId, ModeTransitionView,
-    PlayerId, ShapeKind, SimAngle, SimScalar, SimVec2, StanceView, StatusFlags, Tick, UnitTypeId,
-    WeaponKey, WeaponSlot, WeaponSpec,
+    PlayerId, SimAngle, SimScalar, SimVec2, StanceView, StatusFlags, Tick, UnitTypeId, WeaponKey,
+    WeaponSlot, WeaponSpec,
 };
 
 /// Where a spell missile presented as a projectile landed on this tick: the provenance of a
@@ -354,11 +354,9 @@ pub(crate) fn mode_index(arch: &UnitArchetype, name: &str) -> Option<u8> {
 /// also for a unit with neither, whose only ground weapon is a mode's override) and one whose
 /// two differ authored a separate `ground_weapon`.
 fn ground_slot(arch: &UnitArchetype) -> WeaponSlot {
-    if matches!(arch.shape, ShapeKind::BuildingDome { .. }) || arch.ground_weapon != arch.weapon {
-        WeaponSlot::Ground
-    } else {
-        WeaponSlot::Primary
-    }
+    // The one statement of the rule, which the catalog's weapon keys also follow (plan
+    // `2026-12-10-weapon-and-ability-range-upgrades` D-2).
+    crate::catalog::range_upgrades::ground_slot(arch)
 }
 
 /// The [`EffectSource`] of `spec`, a weapon `entity` (of archetype `arch`) resolved through

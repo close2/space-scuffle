@@ -37,7 +37,7 @@ use sim_types::{
     SplashImpact, SplashLine, SplashLineAxis, SplashLineOrigin, SplashShape, StanceAbilities,
     StanceLocomotion, StanceOrders, StrafeSpec, StrikeIntervals, StrikeMagazineSpec,
     StructureStrike, Supply, ThrowSpec, TimedLifeSpec, TransportSpec, TurretIdle, UnitModeSpec,
-    UnitTypeId, UpgradeEffect, WeaponVisualKind,
+    UnitTypeId, UpgradeEffect, WeaponKey, WeaponVisualKind,
 };
 pub use sim_types::{SplashSpec, SplashZone, WeaponSpec};
 mod autocasts;
@@ -60,6 +60,7 @@ mod movement_rules;
 mod placement_rules;
 mod power;
 mod raised_body;
+pub(crate) mod range_upgrades;
 mod runtime;
 mod spells;
 mod strike_validation;
@@ -1114,7 +1115,10 @@ impl UnitCatalog {
     ///
     /// Unlike authored file loading, this compatibility API permits duplicate slugs;
     /// slug lookup then chooses the lowest storage ID, matching historical behavior.
-    pub fn register(&mut self, archetype: UnitArchetype) {
+    /// Every weapon of the archetype is given the key it is authored under (plan
+    /// `2026-12-10-weapon-and-ability-range-upgrades` D-2).
+    pub fn register(&mut self, mut archetype: UnitArchetype) {
+        range_upgrades::assign_weapon_keys(&mut archetype);
         self.slug_index.take();
         let idx = archetype.unit_type_id.0 as usize;
         if idx >= self.archetypes.len() {
@@ -1138,9 +1142,11 @@ impl UnitCatalog {
             .map(|entry| entry.slug.to_ascii_lowercase())
             .collect();
         for definition in definitions {
-            let archetype = definition?;
+            let mut archetype = definition?;
+            range_upgrades::assign_weapon_keys(&mut archetype);
             validation::transient_abilities(&archetype)?;
             modes::validate_stances(&archetype)?;
+            range_upgrades::validate_weapon_keys(&archetype)?;
             if !ids.insert(usize::from(archetype.unit_type_id.0)) {
                 return Err(SimCoreError::CatalogDuplicateId {
                     kind: "unit or structure",
@@ -1410,6 +1416,7 @@ impl UnitCatalog {
         }
         self.validate_mode_timings(upgrades)?;
         self.validate_mode_motions(upgrades)?;
+        self.validate_range_upgrades(upgrades)?;
         self.validate_upgraded_sight(upgrades)
     }
 
@@ -2399,6 +2406,10 @@ impl UnitModeSpecDef {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the authored form of `SplashSpec`'s independent facts, one field each"
+)]
 struct SplashSpecDef {
     /// The weapon's `AreaArray`: required, so a catalog written with the former three fixed
     /// radii fails to load.
@@ -2429,6 +2440,10 @@ struct SplashSpecDef {
     /// [`SplashSpec::strike_target_on_other_level`]); `false` when omitted.
     #[serde(default)]
     strike_target_on_other_level: bool,
+    /// Whether a search strikes only units in the attacker's weapon range (see
+    /// [`SplashSpec::requires_weapon_range`]); `false` when omitted.
+    #[serde(default)]
+    requires_weapon_range: bool,
 }
 
 /// An authored splash shape (see [`SplashShape`]).
@@ -2444,6 +2459,9 @@ enum SplashShapeDef {
         /// Ticks between successive searches; 0 (the default) lands them together.
         #[serde(default)]
         period_ticks: u16,
+        /// How many of the offsets the line runs (see [`SplashLine::count`]); all when omitted.
+        #[serde(default)]
+        count: Option<u16>,
     },
     /// A frontal arc (see [`SplashArc`]).
     Arc {
@@ -2461,6 +2479,7 @@ impl SplashShapeDef {
                 axis,
                 offsets,
                 period_ticks,
+                count,
             } => SplashShape::Line(SplashLine {
                 origin: *origin,
                 axis: *axis,
@@ -2470,6 +2489,7 @@ impl SplashShapeDef {
                     .map(SimScalar::from_f32_lossy)
                     .collect(),
                 period_ticks: *period_ticks,
+                count: *count,
             }),
             Self::Arc { arc_deg } => SplashShape::Arc(SplashArc {
                 half_angle: binary_angle(arc_deg / 2.0),
@@ -3252,6 +3272,9 @@ impl UnitArchetypeDef {
         let uneven_strike_intervals = Self::uneven_gaps(&w, definition)?;
         Ok(WeaponSpec {
             name: w.name,
+            // Set when the archetype is registered (plan
+            // `2026-12-10-weapon-and-ability-range-upgrades` D-2, `assign_weapon_keys`).
+            key: WeaponKey::default(),
             visual_kind: w.visual_kind,
             target_flags: w.target_flags.into_flags(),
             acquire_excludes: w.acquire_excludes.into_flags(),
@@ -3307,6 +3330,7 @@ impl UnitArchetypeDef {
                 target_radius_below: s.target_radius_below.map(SimScalar::from_f32_lossy),
                 cliff: s.cliff,
                 strike_target_on_other_level: s.strike_target_on_other_level,
+                requires_weapon_range: s.requires_weapon_range,
             }),
             projectile_speed: w.projectile_speed.map(SimScalar::from_f32_lossy),
             weapon_class,
