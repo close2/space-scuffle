@@ -149,3 +149,20 @@ Native bench (`RUN2.log` section D, `--floor 25`, a loaded machine): every scena
 ### 2.3 Gate
 
 `cargo gate quick` on the head `796c01d1`: GREEN (the quick tier writes no stamp).
+
+### 2.4 Merge check (b348-build `a9a5952a` and origin/main `cb1d0f79` merged, head `f9d2dd45`)
+
+B-360 takes no checksum schema number, so after the merges every golden and pin must equal b348-build's. The
+golden and pin sources (`crates/sim_core/tests/golden_replay_tests.rs`, `crates/sim_fixtures`) are unchanged
+between `a9a5952a` and `f9d2dd45`; the only `sim_core` test changes are B-360's own (`unreachable_attack_tests.rs`,
+the restated doc in `melee_structure_reach_tests.rs`).
+
+| Run (`MERGECHK.log`, `MERGECHK2.log`) | Result |
+|---|---|
+| every test of `sim_core` and `sim_fixtures`, release | 181 test binaries, all pass (goldens 5/5, `unreachable_attack_tests` 7/7, `melee_structure_reach_tests` 9/9) |
+| goldens, `unreachable_attack_tests`, `melee_structure_reach_tests`, debug | 5/5, 7/7, 9/9 |
+| goldens on `wasm32-wasip1` under `wasmtime`, release and debug | 5/5, 5/5 |
+
+Every golden checkpoint and pin equals b348-build's: **P-6 still holds on the merged tree.** `cargo fmt --check`,
+`workspace_checks` (81 + 24) and `showcase_storyboard_tests` (7) pass on it. Workspace `cargo clippy --all-targets
+-D warnings` waits for the gate lock (`RUN3.log`, queued as unit `ss-b360-clippy`).
