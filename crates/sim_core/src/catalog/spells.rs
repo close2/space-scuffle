@@ -72,7 +72,8 @@ pub fn min_missile_speed() -> SimScalar {
 /// (plan `2026-11-24-attack-orders` D-1), of a structure's hidden harvesters (plan
 /// `2026-11-24-hidden-harvesters` D-1), or of a unit's raised-body look (plan
 /// `2026-11-28-raised-bubble-mist-pillar` D-1), of an archetype's autocasts (plan
-/// `2026-12-07-autocast-toggle` D-1), or of an archetype's builder spec (plan
+/// `2026-12-07-autocast-toggle` D-1), of a permanent cloak (plan
+/// `2026-12-09-permanent-cloak-and-thor-modes` D-1), or of an archetype's builder spec (plan
 /// `2026-12-10-faction-construction` D-1).
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum CatalogError {
@@ -428,6 +429,25 @@ pub enum CatalogError {
         upgrade: String,
         /// The targeted archetype's slug.
         target: String,
+    },
+    /// A `permanently_cloaked` archetype authors a mode with `is_cloaked: true`: a stance whose
+    /// cloak the type already has (plan `2026-12-09-permanent-cloak-and-thor-modes` D-1).
+    #[error("'{definition}' is permanently_cloaked, so modes.{mode}.is_cloaked must be false")]
+    PermanentCloakWithCloakedMode {
+        /// The archetype's slug.
+        definition: String,
+        /// The cloaked mode's name.
+        mode: String,
+    },
+    /// A `permanently_cloaked` archetype authors a `CloakToggle` ability: a switch that would
+    /// uncloak a unit the data never uncloak (plan `2026-12-09-permanent-cloak-and-thor-modes`
+    /// D-1).
+    #[error("'{definition}' is permanently_cloaked, so {ability} must not be a CloakToggle")]
+    PermanentCloakWithCloakToggle {
+        /// The archetype's slug.
+        definition: String,
+        /// The ability's field path, as `abilities[2]` or `capabilities.abilities[0]`.
+        ability: String,
     },
 }
 

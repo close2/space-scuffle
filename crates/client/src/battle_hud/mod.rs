@@ -19,6 +19,8 @@
 //!                      sync_attack_snapshots after refresh_battle_fog
 //! Present              update_placement_preview, update_power_rings, update_zone_rings
 //! ```
+//! `apply_battle_fog` alone also runs under `Sandbox`, where there is no fog, because a housed
+//! unit is hidden for every viewer (plan `2026-11-24-hidden-harvesters` Amendment 2, B-357).
 //! The bars are egui panels drawn before [`lab_ui_system`](crate::lab_ui_system) measures what is
 //! left, so that rectangle is both the camera viewport and the hit test
 //! [`sample_input_ownership`](crate::input_policy::sample_input_ownership) applies: a press on a
@@ -30,7 +32,8 @@
 //! [`PlayerView`](sim_types::PlayerView), and never reads the world while drawing.
 //!
 //! # Invariants
-//! - Every system here runs only under the `Player` profile, so `Sandbox` is untouched.
+//! - Every system here runs only under the `Player` profile, except `apply_battle_fog`, which
+//!   under `Sandbox` hides housed units and touches no other bubble.
 //! - Nothing here names a unit or structure: all text comes from catalog data.
 //! - [`HudGeometry`] holds only rectangles drawn on the current frame.
 
@@ -188,7 +191,6 @@ impl Plugin for BattleHudPlugin {
                     (
                         model::refresh_hud_model,
                         fog::refresh_battle_fog,
-                        fog::apply_battle_fog,
                         model::refresh_hud_focus,
                         feed::collect_battle_feed,
                         card::refresh_command_card,
@@ -206,6 +208,17 @@ impl Plugin for BattleHudPlugin {
                     zone_rings::update_zone_rings.in_set(BattleSet::Present),
                 )
                     .run_if(resource_equals(BattleProfile::Player)),
+            )
+            .add_systems(
+                Update,
+                // Under every profile: a housed unit is hidden with or without fog (plan
+                // `2026-11-24-hidden-harvesters` Amendment 2, B-357). Under `Player` it sits where
+                // the chain above had it, between the fog refresh and the HUD's focus.
+                fog::apply_battle_fog
+                    .after(crate::sync_live_battle_system)
+                    .after(fog::refresh_battle_fog)
+                    .before(model::refresh_hud_focus)
+                    .in_set(BattleSet::PreparePresentation),
             )
             .add_systems(
                 Update,

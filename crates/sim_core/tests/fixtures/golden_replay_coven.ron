@@ -14,8 +14,13 @@
 // 83 the merged tree reproduces the schema-83 list; with it on the replay moves from tick 151–200.
 // Re-recorded at schema 85 after merging main f8337a8c (control spells): bytes only, as with the
 // spell state unhashed at schema 84 the merged tree reproduces the schema-84 list.
-// Re-recorded at schema 87 (plan 2026-12-09-nydus-network §6): bytes only, as with the hold's new
-// state (`load_cooldown`, `boarded_before`) unhashed at schema 85 the tree reproduces the schema-85 list.
+// Re-recorded at schema 86 after merging into branch cloak-thor-build (plan
+// 2026-12-09-permanent-cloak-and-thor-modes §6): bytes only, as with the uneven strike gaps
+// unhashed at schema 85 the merged tree reproduces the schema-85 list.
+// Re-recorded for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 86 -> 87): each carrier's load countdown
+// (`Entity::load_cooldown`, after `unload_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`,
+// after its idle ticks) and the schema number are hashed. Behaviour: none. The trace-identity probe (that state
+// unhashed, at schema 86) reproduces the previous list at every checkpoint, on native release.
 // Re-recorded for checksum schema 88 (plan `2026-12-10-faction-construction` §6, 87 -> 88, provisional): each
 // construction record's raiser (`Construction::raising`), hidden builder (`consumed_builder`) and shield gain
 // (`shields_per_tick`, `final_shields_residue`, after `last_worked_tick`), each entity's foundation
@@ -56,14 +61,14 @@
         0xb908ac753cf0b6cd,
         0xfb0e0e62a03d7657,
         0x545bfe1831354706,
-        0x0ab6c734b111aeb1,
-        0x300f99d30246182f,
-        0xf4055643c793585b,
-        0x9abdea11d2f8c54d,
-        0x42dd1544cd964611,
-        0x5d3516c58869c440,
-        0x18d07c158f199171,
+        0x4538b00fcae1b0cd,
+        0xbd800a3063671417,
+        0xef589c28ef383b26,
+        0x766d55ec895e9a96,
+        0x9b33adef57510ff5,
+        0x1b4bd6ed2b44f3f8,
+        0x2ba0fb8782e291b2,
         0x3319fbabc7afc5bc,
-        0x5135e30b411a2572,
+        0xfd01699b9c1ee7e8,
     ],
 )

@@ -35,8 +35,9 @@ use sim_types::{
     ProjectileTargetLossBehavior, ResourceKind, ResourceKindSet, ShapeKind, SilhouetteClass,
     SimAngle, SimScalar, SimVec2, SpawnOrder, SplashArc, SplashCliff, SplashImpact, SplashLine,
     SplashLineAxis, SplashLineOrigin, SplashShape, StanceAbilities, StanceLocomotion, StanceOrders,
-    StrafeSpec, StrikeMagazineSpec, StructureStrike, Supply, ThrowSpec, TimedLifeSpec,
-    TransportSpec, TurretIdle, UnitModeSpec, UnitTypeId, UpgradeEffect, WeaponVisualKind,
+    StrafeSpec, StrikeIntervals, StrikeMagazineSpec, StructureStrike, Supply, ThrowSpec,
+    TimedLifeSpec, TransportSpec, TurretIdle, UnitModeSpec, UnitTypeId, UpgradeEffect,
+    WeaponVisualKind,
 };
 pub use sim_types::{SplashSpec, SplashZone, WeaponSpec};
 mod autocasts;
@@ -269,6 +270,14 @@ pub struct UnitArchetype {
     /// `2026-11-23-vision-and-detection` D-2). Cast along the unit's line of sight; sight
     /// upgrades do not change it.
     pub detection_radius: Option<SimScalar>,
+    /// Whether every unit of this type is cloaked for its whole life, in every stance, at no cost
+    /// (5.0.14's unit flag `Cloaked`: the Dark Templar, `liberty` UnitData:3370, and the Observer,
+    /// :3435; plan `2026-12-09-permanent-cloak-and-thor-modes` D-1). A cloaked unit is concealed
+    /// from enemies without detection ([`crate::Entity::is_concealed`]); the cloak a unit has in
+    /// a stance is [`crate::entity::stance_cloak`]'s. Always `false` for a structure. Catalog
+    /// data, not hashed.
+    #[serde(default)]
+    pub permanently_cloaked: bool,
     /// Active tactical abilities and spells.
     #[serde(default)]
     pub abilities: Vec<AbilitySpec>,
@@ -2207,6 +2216,10 @@ pub(crate) struct UnitModeSpecDef {
     mover_type_override: Option<MoverType>,
     #[serde(default)]
     sight_radius_override: Option<f32>,
+    /// The stance's detection radius in world units (plan `2026-12-09-permanent-cloak-and-thor-modes`
+    /// D-6); omitted keeps the archetype's.
+    #[serde(default)]
+    detection_radius_override: Option<f32>,
     #[serde(default)]
     ground_weapon_override: Option<Option<WeaponSpecDef>>,
     #[serde(default)]
@@ -2335,6 +2348,9 @@ impl UnitModeSpecDef {
             burrowed: self.burrowed,
             collision_class,
             sight_radius_override: self.sight_radius_override.map(SimScalar::from_f32_lossy),
+            detection_radius_override: self
+                .detection_radius_override
+                .map(SimScalar::from_f32_lossy),
             ground_weapon_override: resolve(self.ground_weapon_override)?,
             air_weapon_override: resolve(self.air_weapon_override)?,
             energy_cost_per_second: SimScalar::from_f32_lossy(self.energy_cost_per_second),
@@ -2589,6 +2605,10 @@ struct WeaponSpecDef {
     /// Ticks between consecutive strikes of one attack; required, 0 for a single strike or a
     /// volley that lands at once (see [`WeaponSpec::strike_interval_ticks`]).
     strike_interval_ticks: u16,
+    /// The uneven gaps between strikes, in ticks (see [`WeaponSpec::uneven_strike_intervals`]).
+    /// Omitted or empty reads as `None`: the strikes are spaced by `strike_interval_ticks`.
+    #[serde(default)]
+    pub(crate) uneven_strike_intervals_ticks: Vec<u16>,
     /// Greatest centre-to-centre distance at which a strike after the first lands. Omitted
     /// reads as `None`, the engine default: a strike effect carries no range validator unless
     /// its data adds one.
@@ -3087,6 +3107,10 @@ struct UnitArchetypeDef {
     /// Detection radius in world units; omitted for a unit that detects nothing.
     #[serde(default)]
     detection_radius: Option<f32>,
+    /// Whether the unit type is cloaked for its whole life (plan
+    /// `2026-12-09-permanent-cloak-and-thor-modes` D-1); omitted, `false`.
+    #[serde(default)]
+    permanently_cloaked: bool,
     #[serde(default)]
     capabilities: CapabilitiesDef,
     #[serde(default)]
@@ -3180,6 +3204,24 @@ impl UnitArchetypeDef {
         }
     }
 
+    /// The uneven strike gaps `w` authors (plan `2026-12-09-permanent-cloak-and-thor-modes` D-3):
+    /// `None` for none, a field refusal for more than [`sim_types::MAX_UNEVEN_STRIKE_GAPS`]
+    /// (validation refuses that too, and every other malformed list).
+    fn uneven_gaps(w: &WeaponSpecDef, definition: &str) -> SimResult<Option<StrikeIntervals>> {
+        if w.uneven_strike_intervals_ticks.is_empty() {
+            return Ok(None);
+        }
+        StrikeIntervals::from_ticks(&w.uneven_strike_intervals_ticks)
+            .map(Some)
+            .ok_or_else(|| {
+                validation::invalid(
+                    definition,
+                    &format!("{}.uneven_strike_intervals_ticks", w.name),
+                    "at most MAX_UNEVEN_STRIKE_GAPS (7) gaps",
+                )
+            })
+    }
+
     /// Converts an authored weapon of the definition `definition`, resolving its class slug and
     /// its impact spawn's unit slug against `unit_ids`, the units of the file (empty for a
     /// structure, whose weapons create nothing).
@@ -3199,6 +3241,7 @@ impl UnitArchetypeDef {
             .as_ref()
             .map(|spawn| spawn.resolve(definition, &w.name, unit_ids))
             .transpose()?;
+        let uneven_strike_intervals = Self::uneven_gaps(&w, definition)?;
         Ok(WeaponSpec {
             name: w.name,
             visual_kind: w.visual_kind,
@@ -3232,6 +3275,7 @@ impl UnitArchetypeDef {
             attacks_count: w.attacks_count,
             first_strike_delay_ticks: w.first_strike_delay_ticks,
             strike_interval_ticks: w.strike_interval_ticks,
+            uneven_strike_intervals,
             followup_max_distance: w.followup_max_distance.map(SimScalar::from_f32_lossy),
             channeled: w.channeled,
             period_ticks: w.period_ticks,
@@ -3507,6 +3551,7 @@ impl UnitArchetypeDef {
             air_weapon,
             weapon,
             detection_radius: self.detection_radius.map(SimScalar::from_f32_lossy),
+            permanently_cloaked: self.permanently_cloaked,
             abilities,
             requires_structures: self.requires_structures,
             trains_units: self.trains_units,
@@ -3842,6 +3887,20 @@ struct StructureArchetypeDef {
     pub(crate) raised_body: RefusedRaisedBody,
 }
 
+/// The locomotion of every structure: on the ground plane, with no speed, acceleration or turn
+/// (a structure never moves), and `terrain_radius` (world units) as its terrain radius.
+fn structure_locomotion(terrain_radius: SimScalar) -> StanceLocomotion {
+    StanceLocomotion {
+        mover_type: MoverType::Ground,
+        max_speed: SimScalar::ZERO,
+        acceleration: SimScalar::ZERO,
+        deceleration: SimScalar::ZERO,
+        turn_rate: SimAngle::ZERO,
+        stationary_turn_rate: SimAngle::ZERO,
+        turn_before_move: false,
+        terrain_radius,
+    }
+}
 impl StructureArchetypeDef {
     /// The capability bundle of this structure: a dropoff, an extractor and whether it hides its
     /// harvesters (plan `2026-11-24-hidden-harvesters` D-1), its abilities, its auto-rally
@@ -3966,20 +4025,6 @@ impl StructureArchetypeDef {
         .resolve(&self.slug)
     }
 
-    /// A structure's stance: on the ground, never moving or turning, with `terrain_radius`.
-    fn locomotion(terrain_radius: SimScalar) -> StanceLocomotion {
-        StanceLocomotion {
-            mover_type: MoverType::Ground,
-            max_speed: SimScalar::ZERO,
-            acceleration: SimScalar::ZERO,
-            deceleration: SimScalar::ZERO,
-            turn_rate: SimAngle::ZERO,
-            stationary_turn_rate: SimAngle::ZERO,
-            turn_before_move: false,
-            terrain_radius,
-        }
-    }
-
     /// Every power network name the row mentions, in authored order (plan
     /// `2026-12-02-morphs-larva-warpin-power` D-12).
     fn power_network_names(&self) -> impl Iterator<Item = &str> {
@@ -4059,7 +4104,7 @@ impl StructureArchetypeDef {
                 shape: self.footprint_shape.resolve(),
             },
             silhouette: SilhouetteClass::StructureBase,
-            default_locomotion: Self::locomotion(terrain_radius),
+            default_locomotion: structure_locomotion(terrain_radius),
             attributes,
             max_hp: SimScalar::from_num(self.max_hp),
             max_shields: SimScalar::from_num(self.max_shields),
@@ -4099,6 +4144,9 @@ impl StructureArchetypeDef {
             air_weapon,
             weapon,
             detection_radius: self.detection_radius.map(SimScalar::from_num),
+            // No 5.0.14 structure the roster models carries the `Cloaked` unit flag (plan
+            // `2026-12-09-permanent-cloak-and-thor-modes` D-1).
+            permanently_cloaked: false,
             abilities: self.abilities,
             requires_structures: self.requires_structures,
             trains_units: self.trains_units,

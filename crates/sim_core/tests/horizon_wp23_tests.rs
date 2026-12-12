@@ -128,6 +128,10 @@ fn solver_is_unaffected_by_wp23() {
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
+/// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 86 -> 87): each carrier's load
+/// countdown (`Entity::load_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`) and
+/// the schema number are hashed; behaviour unchanged (the trace-identity probe, that state unhashed at
+/// schema 86, reproduces the previous value).
 /// Re-pinned for checksum schema 88 (plan `2026-12-10-faction-construction` §6, 87 -> 88,
 /// provisional, on plan `2026-12-09-nydus-network`'s 87): each construction record's raiser, hidden
 /// builder and shield gain, each entity's foundation and the schema number are hashed; behaviour
@@ -170,6 +174,10 @@ const SOLVER_GAP_A_CHECKSUM: u64 = 5_098_388_580_850_523_830;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
+/// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 86 -> 87): each carrier's load
+/// countdown (`Entity::load_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`) and
+/// the schema number are hashed; behaviour unchanged (the trace-identity probe, that state unhashed at
+/// schema 86, reproduces the previous value).
 /// Re-pinned for checksum schema 88 (plan `2026-12-10-faction-construction` §6, 87 -> 88,
 /// provisional, on plan `2026-12-09-nydus-network`'s 87): each construction record's raiser, hidden
 /// builder and shield gain, each entity's foundation and the schema number are hashed; behaviour
@@ -212,6 +220,10 @@ const SOLVER_GAP_B_CHECKSUM: u64 = 14_420_214_748_245_345_062;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
+/// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 86 -> 87): each carrier's load
+/// countdown (`Entity::load_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`) and
+/// the schema number are hashed; behaviour unchanged (the trace-identity probe, that state unhashed at
+/// schema 86, reproduces the previous value).
 /// Re-pinned for checksum schema 88 (plan `2026-12-10-faction-construction` §6, 87 -> 88,
 /// provisional, on plan `2026-12-09-nydus-network`'s 87): each construction record's raiser, hidden
 /// builder and shield gain, each entity's foundation and the schema number are hashed; behaviour
@@ -254,6 +266,10 @@ const SOLVER_GAP_DEV_CHECKSUM: u64 = 8_925_777_901_441_515_080;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
+/// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 86 -> 87): each carrier's load
+/// countdown (`Entity::load_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`) and
+/// the schema number are hashed; behaviour unchanged (the trace-identity probe, that state unhashed at
+/// schema 86, reproduces the previous value).
 /// Re-pinned for checksum schema 88 (plan `2026-12-10-faction-construction` §6, 87 -> 88,
 /// provisional, on plan `2026-12-09-nydus-network`'s 87): each construction record's raiser, hidden
 /// builder and shield gain, each entity's foundation and the schema number are hashed; behaviour
@@ -302,6 +318,10 @@ const SOLVER_CROSS_CHECKSUM: u64 = 6_739_887_999_898_714_394;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
+/// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 86 -> 87): each carrier's load
+/// countdown (`Entity::load_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`) and
+/// the schema number are hashed; behaviour unchanged (the trace-identity probe, that state unhashed at
+/// schema 86, reproduces the previous value).
 /// Re-pinned for checksum schema 88 (plan `2026-12-10-faction-construction` §6, 87 -> 88,
 /// provisional, on plan `2026-12-09-nydus-network`'s 87): each construction record's raiser, hidden
 /// builder and shield gain, each entity's foundation and the schema number are hashed; behaviour
