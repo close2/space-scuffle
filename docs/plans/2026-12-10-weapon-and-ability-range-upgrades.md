@@ -608,10 +608,14 @@ build's decisions and pending runs).
      comment records it.
 - **Checks.** S-R1: every golden checkpoint and pinned checksum unchanged after each WP. S-R4: P-4 holds. Clippy
   (`--workspace --all-targets -D warnings`) clean and the targeted tests of §7 green on `81fdc548`.
-- **Pending at hand-back.** `cargo gate quick` (`~/scratch/range-build/RUN-gate.sh`) and the S-R5 throughput bench
-  (base `516c40b0` against head `81fdc548`, three runs each), queued as unit `ss-range-bench` with results in
-  `~/scratch/range-build/bench/`: S-R5 trips if the `sky_bastion` or `64x64, 400` row's median is more than 2 % slower,
-  and then D-3's derived per-player cache is added with its rationale. Then the verifier's `cargo gate package`, and
-  a re-merge onto `main` once bunker-build and cloak-thor-build land.
+- **S-R5 fired; D-3's cache** (`61b067de`). The wall-clock bench was unreadable (run-to-run spread 12–21 % against
+  a 2 % bar), so S-R5 was measured by callgrind instruction counts (Q0213's precedent): head `81fdc548` was +2.87 %
+  per tick on the `64x64, 400` row and +2.85 % on the `sky_bastion` squad row, almost all in the slug-keyed index
+  probe of every range read. D-3's derived, unhashed per-player cache (`world/range_research/cache.rs`, with its
+  `// PERFORMANCE RATIONALE:`) is rebuilt at load (`with_catalogs`) and research completion (`research_upgrade`);
+  a completed-slug count guards it and debug builds check every read against the uncached sum. Re-measured
+  on `61b067de` with the same driver and bar: +0.44 % and +0.11 %, both pass (evidence §6).
+- **Pending at hand-back.** `cargo gate quick` (`~/scratch/range-build/RUN-gate.sh`), the verifier's `cargo gate
+  package`, and a re-merge onto `main` once bunker-build and cloak-thor-build land.
 - **WP4** (this commit): `DESIGN.md` B-330, B-353, B-354 and B-356 fixed; the Liberator plan's §14 F-1 done; this
   section; the README row; the evidence file.
