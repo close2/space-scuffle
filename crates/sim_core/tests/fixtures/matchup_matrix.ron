@@ -360,6 +360,11 @@
         expect: (blue: (0, 0), red: (4, 8)),
     ),
     (
+        // Moved by plan 2026-12-12-sc2-mechanic-gaps WP7 (B-361; Q0190 (a)): a Baneling analogue
+        // killed by the marines now bursts where it dies (5.0.14 BanelingExplode). On seed 11 the
+        // first volley kills one at tick 2 and its burst joins the other's: every marine falls
+        // (0 left, was 5); the other seeds are unchanged. The claim and the range hold (evidence
+        // §5, the plan's §8 counter (b)).
         name: "11a_2_banelings_vs_5_marines",
         claim: "Holding marines fire back and can drop a baneling, but both banelings are spent",
         map_cells: 64,
@@ -1108,6 +1113,11 @@
         // first seed of record the last marine now falls too (0 left, was 1); the claim and the
         // range hold. First difference: tick 6, marine 1's position and swing (evidence
         // docs/evidence/2026-11-25-wind-up-and-hold-facing.md, WP1).
+        // Moved by plan 2026-12-12-sc2-mechanic-gaps WP7 (B-361; Q0190 (a)): every Baneling
+        // analogue the marines kill now bursts where it dies (5.0.14 BanelingExplode). First
+        // difference on every seed: tick 2, the first one shot down. The banelings now win on
+        // every seed with one left (the marines kept 10, 5, 0 and 2); the claim, that banelings
+        // trade far above their cost against clumped marines, and the range hold (evidence §5).
         name: "32_30_marines_vs_15_banelings",
         claim: "Banelings trade far above their cost against clumped marines",
         map_cells: 96,

@@ -52,3 +52,33 @@ Four suites failed on that run, each a designed consequence, not a moved world; 
 
 The gate's report called three of these flaky: they passed on its rerun because the fixes were written while it ran.
 They are not flakes.
+
+## 3. Round B: base records and the §8 counters (before WP6; R-A1)
+
+**Tree.** The counters ran on `7547f50f` (WP0–WP4 and Amendment 1, schema 89) with a scratch patch
+(`~/scratch/gaps-build/counter.patch`, never committed) over the release `sim_core` and `sim_fixtures` suites,
+`client_diagnostics`' showcase suites and the throughput bench (`~/scratch/gaps-build/RUN-base.sh`, log
+`RUN-base.log`): 188 suites, all green. The matrix's outcome per battle and seed is in
+`~/scratch/gaps-build/matrix-outcomes.log` (248 lines, 62 battles × 4 seeds).
+
+| Event (§8) | Count | Where |
+|---|---:|---|
+| (a) a strike on a foundation with life armour > 0 | 107 | 103 on the Nydus Worm analogue (keeps its armour: `false`, R2) in three Nydus tests; 4 others: `a_destroyed_foundation_takes_its_builder_with_it` (1), `losing_the_extractor_ends_the_wait` (3). No golden, pin or matrix battle |
+| (b) a death of a detonating unit other than its own burst | 203 | Matrix battles 11a (1 event, seed 11) and 32 (26 events, every seed); `no_battle_times_out_under_horizon_where_solver_resolves_it` (169); the scratch-row test (6) |
+| (c) a gliding mode's channel begun at speed | 5 | `every_archetype_fighting_and_casting_publishes_only_what_the_rule_allows` (4), `p2_the_researched_cannon_reaches_the_far_circle` (1). No golden, pin or matrix battle |
+| (d) Abduct's contact on a unit whose modes change its plane | 0 | — |
+
+So WP6 is predicted to move no golden, pin or matrix battle beyond the schema step; WP7 moves matrix battles 11a and 32
+and the Horizon battle-check test that counts (b).
+
+**Callgrind base** (`64x64, 400`, B-348 WP3's driver `~/scratch/b348-build/cgdriver/make.sh`, outputs
+`~/scratch/gaps-build/callgrind/base-*.out`): 0 ticks 201,347,686 Ir, 300 ticks 26,068,205,326 Ir, so
+**86,222,859 Ir per tick**; checksum after 300 ticks `a2564ab3ec429061` (schema 89).
+
+## 4. Round B: WP5's trace-identity probe (S-G2)
+
+On `ff865380` (WP5 commit 1: Salvage and the rally, the countdown listed unhashed, schema 89), release
+(`~/scratch/gaps-build/probe.log`): `golden_replay_tests` 5/5, `determinism_lockstep_tests` 3/3,
+`coven_mirror_tests`, `checksum_state_tests` 25/25, every `horizon_*` pin and `unified_crowd_horizon_tests`,
+`mechanic_gaps_tests`, `garrison_tests`, and `sim_fixtures` `trace_tests` 22/22 passed. **S-G2 did not fire**: no
+reader of the new field reaches a shipped world before it is hashed. `9c138ce3` then encodes it at schema 90.

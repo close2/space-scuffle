@@ -274,7 +274,11 @@ use std::path::PathBuf;
 /// Re-pinned for checksum schema 89 (plan `2026-12-10-cliff-walkers-and-jumpers` §6, 88 -> 89): each
 /// entity's cliff jump and the schema number are hashed; behaviour unchanged (the latency probe,
 /// the jump unhashed at schema 88, reproduces the previous value).
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 18_286_153_820_837_791_619;
+/// Re-pinned for checksum schema 90 (plan `2026-12-12-sc2-mechanic-gaps` §6, 89 -> 90): each
+/// entity's salvage countdown and the schema number are hashed; behaviour unchanged (WP5's
+/// trace-identity probe reproduces the previous value at schema 89, and the plan's §8 counters
+/// find no event of WP6 or WP7 here; evidence §3, §4).
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 10_239_915_501_285_665_909;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")

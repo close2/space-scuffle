@@ -99,7 +99,11 @@ const POCKET_TOLERANCE: f64 = 0.1;
 /// Re-pinned for checksum schema 89 (plan `2026-12-10-cliff-walkers-and-jumpers` §6, 88 -> 89): each
 /// entity's cliff jump and the schema number are hashed; behaviour unchanged (the latency probe,
 /// the jump unhashed at schema 88, reproduces the previous value).
-const SOLVER_CHECKSUM: u64 = 3_477_440_332_138_423_244;
+/// Re-pinned for checksum schema 90 (plan `2026-12-12-sc2-mechanic-gaps` §6, 89 -> 90): each
+/// entity's salvage countdown and the schema number are hashed; behaviour unchanged (WP5's
+/// trace-identity probe reproduces the previous value at schema 89, and the plan's §8 counters
+/// find no event of WP6 or WP7 here; evidence §3, §4).
+const SOLVER_CHECKSUM: u64 = 11_427_904_515_173_180_065;
 
 /// The attacker of the scene: radius 0.375, speed 0.1875, range 0.75, push priority 10.
 const ATTACKER: ScratchArchetype = ScratchArchetype {

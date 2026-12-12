@@ -233,7 +233,11 @@ fn solver_is_unaffected_by_wp21() {
 /// Re-pinned for checksum schema 89 (plan `2026-12-10-cliff-walkers-and-jumpers` §6, 88 -> 89): each
 /// entity's cliff jump and the schema number are hashed; behaviour unchanged (the latency probe,
 /// the jump unhashed at schema 88, reproduces the previous value).
-const SOLVER_STUTTER_CHECKSUM: u64 = 11_056_202_472_419_882_172;
+/// Re-pinned for checksum schema 90 (plan `2026-12-12-sc2-mechanic-gaps` §6, 89 -> 90): each
+/// entity's salvage countdown and the schema number are hashed; behaviour unchanged (WP5's
+/// trace-identity probe reproduces the previous value at schema 89, and the plan's §8 counters
+/// find no event of WP6 or WP7 here; evidence §3, §4).
+const SOLVER_STUTTER_CHECKSUM: u64 = 11_380_904_021_150_408_932;
 /// `Solver`'s world checksum after `corner` XD 7,013,232, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -282,7 +286,11 @@ const SOLVER_STUTTER_CHECKSUM: u64 = 11_056_202_472_419_882_172;
 /// Re-pinned for checksum schema 89 (plan `2026-12-10-cliff-walkers-and-jumpers` §6, 88 -> 89): each
 /// entity's cliff jump and the schema number are hashed; behaviour unchanged (the latency probe,
 /// the jump unhashed at schema 88, reproduces the previous value).
-const SOLVER_CORNER_CHECKSUM: u64 = 16_976_796_736_622_647_772;
+/// Re-pinned for checksum schema 90 (plan `2026-12-12-sc2-mechanic-gaps` §6, 89 -> 90): each
+/// entity's salvage countdown and the schema number are hashed; behaviour unchanged (WP5's
+/// trace-identity probe reproduces the previous value at schema 89, and the plan's §8 counters
+/// find no event of WP6 or WP7 here; evidence §3, §4).
+const SOLVER_CORNER_CHECKSUM: u64 = 10_360_645_981_044_408_728;
 /// `Solver`'s world checksum after `enemy-press` development seed 311, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -337,7 +345,11 @@ const SOLVER_CORNER_CHECKSUM: u64 = 16_976_796_736_622_647_772;
 /// Re-pinned for checksum schema 89 (plan `2026-12-10-cliff-walkers-and-jumpers` §6, 88 -> 89): each
 /// entity's cliff jump and the schema number are hashed; behaviour unchanged (the latency probe,
 /// the jump unhashed at schema 88, reproduces the previous value).
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 12_118_641_967_339_765_010;
+/// Re-pinned for checksum schema 90 (plan `2026-12-12-sc2-mechanic-gaps` §6, 89 -> 90): each
+/// entity's salvage countdown and the schema number are hashed; behaviour unchanged (WP5's
+/// trace-identity probe reproduces the previous value at schema 89, and the plan's §8 counters
+/// find no event of WP6 or WP7 here; evidence §3, §4).
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 3_533_426_846_569_036_147;
 /// `Solver`'s world checksum after `deep-queue` XD 7,002,909, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -390,7 +402,11 @@ const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 12_118_641_967_339_765_010;
 /// Re-pinned for checksum schema 89 (plan `2026-12-10-cliff-walkers-and-jumpers` §6, 88 -> 89): each
 /// entity's cliff jump and the schema number are hashed; behaviour unchanged (the latency probe,
 /// the jump unhashed at schema 88, reproduces the previous value).
-const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 4_556_690_337_761_637_518;
+/// Re-pinned for checksum schema 90 (plan `2026-12-12-sc2-mechanic-gaps` §6, 89 -> 90): each
+/// entity's salvage countdown and the schema number are hashed; behaviour unchanged (WP5's
+/// trace-identity probe reproduces the previous value at schema 89, and the plan's §8 counters
+/// find no event of WP6 or WP7 here; evidence §3, §4).
+const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 8_051_165_410_036_347_382;
 
 /// §14.10 test 5.8: the exact speed-up built with `D-H7j` (an uncached pair farther apart than
 /// its radius sum is rejected before the dead band is computed) changes no result. Each scene
@@ -475,7 +491,11 @@ fn the_extension_speed_up_is_bit_identical() {
 /// Re-pinned for checksum schema 89 (plan `2026-12-10-cliff-walkers-and-jumpers` §6, 88 -> 89): each
 /// entity's cliff jump and the schema number are hashed; behaviour unchanged (the latency probe,
 /// the jump unhashed at schema 88, reproduces the previous value).
-const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 7_818_440_303_782_122_443;
+/// Re-pinned for checksum schema 90 (plan `2026-12-12-sc2-mechanic-gaps` §6, 89 -> 90): each
+/// entity's salvage countdown and the schema number are hashed; behaviour unchanged (WP5's
+/// trace-identity probe reproduces the previous value at schema 89, and the plan's §8 counters
+/// find no event of WP6 or WP7 here; evidence §3, §4).
+const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 9_122_400_597_365_165_243;
 /// The same after `stutter` XD 7,003,623.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -530,7 +550,11 @@ const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 7_818_440_303_782_122_443;
 /// Re-pinned for checksum schema 89 (plan `2026-12-10-cliff-walkers-and-jumpers` §6, 88 -> 89): each
 /// entity's cliff jump and the schema number are hashed; behaviour unchanged (the latency probe,
 /// the jump unhashed at schema 88, reproduces the previous value).
-const HORIZON_STUTTER_CHECKSUM: u64 = 1_433_348_515_388_832_177;
+/// Re-pinned for checksum schema 90 (plan `2026-12-12-sc2-mechanic-gaps` §6, 89 -> 90): each
+/// entity's salvage countdown and the schema number are hashed; behaviour unchanged (WP5's
+/// trace-identity probe reproduces the previous value at schema 89, and the plan's §8 counters
+/// find no event of WP6 or WP7 here; evidence §3, §4).
+const HORIZON_STUTTER_CHECKSUM: u64 = 8_938_432_940_056_834_565;
 /// The same after `corner` XD 7,013,232.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -579,7 +603,11 @@ const HORIZON_STUTTER_CHECKSUM: u64 = 1_433_348_515_388_832_177;
 /// Re-pinned for checksum schema 89 (plan `2026-12-10-cliff-walkers-and-jumpers` §6, 88 -> 89): each
 /// entity's cliff jump and the schema number are hashed; behaviour unchanged (the latency probe,
 /// the jump unhashed at schema 88, reproduces the previous value).
-const HORIZON_CORNER_CHECKSUM: u64 = 16_186_114_367_440_873_945;
+/// Re-pinned for checksum schema 90 (plan `2026-12-12-sc2-mechanic-gaps` §6, 89 -> 90): each
+/// entity's salvage countdown and the schema number are hashed; behaviour unchanged (WP5's
+/// trace-identity probe reproduces the previous value at schema 89, and the plan's §8 counters
+/// find no event of WP6 or WP7 here; evidence §3, §4).
+const HORIZON_CORNER_CHECKSUM: u64 = 2_043_989_044_453_005_367;
 /// The same after `enemy-press` development seed 311.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -639,4 +667,8 @@ const HORIZON_CORNER_CHECKSUM: u64 = 16_186_114_367_440_873_945;
 /// Re-pinned for checksum schema 89 (plan `2026-12-10-cliff-walkers-and-jumpers` §6, 88 -> 89): each
 /// entity's cliff jump and the schema number are hashed; behaviour unchanged (the latency probe,
 /// the jump unhashed at schema 88, reproduces the previous value).
-const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 13_379_183_937_207_794_662;
+/// Re-pinned for checksum schema 90 (plan `2026-12-12-sc2-mechanic-gaps` §6, 89 -> 90): each
+/// entity's salvage countdown and the schema number are hashed; behaviour unchanged (WP5's
+/// trace-identity probe reproduces the previous value at schema 89, and the plan's §8 counters
+/// find no event of WP6 or WP7 here; evidence §3, §4).
+const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 13_206_198_594_141_254_278;
