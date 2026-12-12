@@ -123,6 +123,9 @@ SuiteCatalog(
         // Every melee attacker against every structure row from eight bearings (plan
         // 2026-12-11-melee-reach-to-small-structures P-1): about 90 s on four threads.
         "sim_core/melee_structure_reach_tests": (class: Slow),
+        // An explicit attack on an unreachable unit, every ground attacker row and a crowd (plan
+        // 2026-12-11-unreachable-attack-target P-1 to P-8): about 20 s in debug.
+        "sim_core/unreachable_attack_tests": (class: Slow),
         "asset_baker/procedural_tests": (class: Slow),
         "asset_baker/loop_check_tests": (class: Slow),
         "asset_baker/veo_cli_tests": (class: Slow),
@@ -551,7 +554,9 @@ SuiteCatalog(
         (
             // Melee reach to structures (plan 2026-12-11-melee-reach-to-small-structures WP2,
             // B-348): the chase's last re-route step, the contact point it walks to and the
-            // outline helper it shares with the harvest legs.
+            // outline helper it shares with the harvest legs; the explicit chase's walk to the
+            // nearest reachable point shares that step (plan 2026-12-11-unreachable-attack-target,
+            // B-360).
             name: "melee reach to structures",
             paths: [
                 "crates/sim_core/src/movement/structure_reach.rs",
@@ -560,6 +565,7 @@ SuiteCatalog(
             ],
             targets: [
                 "sim_core/melee_structure_reach_tests",
+                "sim_core/unreachable_attack_tests",
                 "sim_core/nydus_tests",
                 "sim_core/nydus_emergence_tests",
             ],
