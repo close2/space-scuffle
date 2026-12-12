@@ -181,7 +181,11 @@ pub struct MovementOutcome {
 /// What became of a unit's route, for callers that must show or react to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RouteOutcomeKind {
-    /// The destination cannot be reached, so the order now ends at the nearest point that can.
+    /// The destination cannot be reached, so the order now ends at the nearest point that can. Two
+    /// orders produce it: a move to an unreachable point, which walks there and ends, and an
+    /// explicit attack on a target that no route brings within weapon reach, which walks there
+    /// and ends unless the target comes within reach on the way (plan
+    /// `2026-12-11-unreachable-attack-target` D-1); `requested` is then the target's position.
     Retargeted {
         /// Destination in the order as issued, in world units.
         requested: SimVec2,
