@@ -63,6 +63,7 @@ mod power;
 mod raised_body;
 pub(crate) mod range_upgrades;
 mod runtime;
+mod salvage_validation;
 mod spells;
 mod strike_validation;
 mod targeting;
@@ -1299,6 +1300,7 @@ impl UnitCatalog {
         self.validate_bounces()?;
         self.validate_death_spawns()?;
         self.validate_detonations()?;
+        self.validate_salvages()?;
         self.validate_morphs()?;
         self.validate_autocasts()?;
         self.validate_transports()?;

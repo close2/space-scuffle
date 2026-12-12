@@ -263,6 +263,8 @@ const fn game_error_slot(error: &GameCommandError) -> usize {
         GameCommandError::NoCapablePassenger(_) => 84,
         GameCommandError::NotCancelable(_) => 85,
         GameCommandError::RaisesItself(_) => 86,
+        GameCommandError::Salvaging(_) => 87,
+        GameCommandError::CarrierOccupied(_) => 88,
     }
 }
 
@@ -270,7 +272,7 @@ const fn game_error_slot(error: &GameCommandError) -> usize {
     clippy::too_many_lines,
     reason = "one table entry per game command refusal, in the slot order of `game_error_slot`"
 )]
-fn game_errors() -> [GameCommandError; 87] {
+fn game_errors() -> [GameCommandError; 89] {
     let node = ResourceNodeId(7);
     [
         GameCommandError::MatchOver,
@@ -402,6 +404,8 @@ fn game_errors() -> [GameCommandError; 87] {
         GameCommandError::NoCapablePassenger(ID),
         GameCommandError::NotCancelable(ID),
         GameCommandError::RaisesItself(ID),
+        GameCommandError::Salvaging(ID),
+        GameCommandError::CarrierOccupied(ID),
     ]
 }
 

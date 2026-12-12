@@ -56,8 +56,8 @@ pub use commands::{
     AttackCommand, AttackDashSpec, AttackOrigin, AutoLeaveSpec, AutoRallySpec, BarrierSpec,
     BuildApproach, BuilderSpec, ChannelSpec, DeathSpawnSpec, DetonationSpec, FollowKind,
     HangarDeath, HangarSpec, HarvesterSpec, LandingSpec, ModeDirection, ModeZoneSpec,
-    OverclockSpec, PeonRule, PlaceStructureSpec, PlayerCommand, StanceAbilities, StanceOrders,
-    StrikeMagazineSpec, TickBundle, TickInputBundle, UnitModeSpec, UnitOrder,
+    OverclockSpec, PeonRule, PlaceStructureSpec, PlayerCommand, SalvageSpec, StanceAbilities,
+    StanceOrders, StrikeMagazineSpec, TickBundle, TickInputBundle, UnitModeSpec, UnitOrder,
 };
 pub use creep::{CreepGenerationSpec, CreepSourceId, OffCreepDamageSpec};
 pub use effects::{

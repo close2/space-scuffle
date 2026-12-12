@@ -511,6 +511,28 @@ impl SimWorld {
         )
     }
 
+    /// Whether `entity` casts nothing now: an uncompleted entity, so a foundation's energy is
+    /// never spent (plan `2026-11-23-regeneration` D-1 invariant 3), a hidden, action-locked,
+    /// morphing or unpowered one, and a salvaging structure (plan `2026-12-12-sc2-mechanic-gaps`
+    /// D-1, 5.0.14 `DisableAbils`).
+    fn casts_nothing(&self, entity: &Entity) -> bool {
+        !entity.is_completed
+            || entity.is_hidden()
+            || entity.is_action_locked()
+            || entity.is_morphing()
+            || entity.is_salvaging()
+            || self.power.is_unpowered(entity.id)
+    }
+
+    /// Whether `entity`'s state holds a cast of an ability with `effect`: a mode channel holds
+    /// every cast but a detonation, which 5.0.14's `CAbilEffectInstant` runs at once (plan
+    /// `2026-12-12-sc2-mechanic-gaps` D-3), and a structure carrying cargo does not salvage
+    /// (D-1; 5.0.14 `HasNoCargo`, G3, G4).
+    fn cast_held(&self, entity: &Entity, effect: &AbilityEffectSpec) -> bool {
+        (entity.channeling_remaining_ticks > 0 && !matches!(effect, AbilityEffectSpec::Detonate))
+            || (matches!(effect, AbilityEffectSpec::Salvage(_)) && self.carries_cargo(entity.id))
+    }
+
     /// Runs every check of a cast, in order, without mutation.
     ///
     /// Returns `Ok(None)` for an ordinary refusal (dead, uncompleted, hidden, channeling, unknown
@@ -531,14 +553,7 @@ impl SimWorld {
             _ => return Ok(None),
         };
 
-        // An uncompleted entity casts nothing, so a foundation's energy is never spent (plan
-        // `2026-11-23-regeneration` D-1 invariant 3).
-        if !entity.is_completed
-            || entity.is_hidden()
-            || entity.is_action_locked()
-            || entity.is_morphing()
-            || self.power.is_unpowered(entity_id)
-        {
+        if self.casts_nothing(entity) {
             return Ok(None);
         }
 
@@ -550,14 +565,8 @@ impl SimWorld {
         let Some(ability) = arch.abilities.get(ability_index as usize) else {
             return Ok(None);
         };
-        // A mode channel holds every cast but a detonation, which 5.0.14's `CAbilEffectInstant`
-        // runs at once (plan `2026-12-12-sc2-mechanic-gaps` D-3).
-        if entity.channeling_remaining_ticks > 0
-            && !matches!(ability.effect, AbilityEffectSpec::Detonate)
-        {
-            return Ok(None);
-        }
-        if !self.is_ability_unlocked(arch, entity.owner, &ability.name)
+        if self.cast_held(entity, &ability.effect)
+            || !self.is_ability_unlocked(arch, entity.owner, &ability.name)
             || ability.usage.automatic != (caster == Caster::Itself)
             || !entity.ability_ready(arch, ability_index)
             || !switch_admitted(entity, arch, ability_index, switch, target_pos)
@@ -778,7 +787,8 @@ impl SimWorld {
             AbilityEffectSpec::SiegeModeToggle { .. }
             | AbilityEffectSpec::CloakToggle { .. }
             | AbilityEffectSpec::SwitchMode { .. }
-            | AbilityEffectSpec::Detonate => {}
+            | AbilityEffectSpec::Detonate
+            | AbilityEffectSpec::Salvage(_) => {}
             AbilityEffectSpec::BlinkTeleport {
                 max_range,
                 placement_range,
@@ -944,6 +954,8 @@ impl SimWorld {
                 }
             }
             AbilityEffectSpec::CloakToggle { is_burrow, .. } => toggle_cloak(entity, is_burrow),
+            // The upkeep counts it down and removes the structure (D-1).
+            AbilityEffectSpec::Salvage(spec) => entity.start_salvage(spec),
         }
 
         self.start_effect_walks(

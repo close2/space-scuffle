@@ -321,6 +321,13 @@ pub(crate) struct SelfDriven {
     /// in entity order (plan `2026-12-12-sc2-mechanic-gaps` D-4); scratch, refilled by every
     /// production phase, never hashed.
     pub auto_leaves: Vec<(EntityId, u8)>,
+    /// The structures whose salvage ran out this tick, in entity order (plan
+    /// `2026-12-12-sc2-mechanic-gaps` D-1); scratch, refilled by every production phase, never
+    /// hashed.
+    pub salvaged: Vec<EntityId>,
+    /// The salvages completed this tick (D-1, §5), published by `SimWorld::salvages`; cleared
+    /// at the start of every tick, never hashed.
+    pub salvage_records: Vec<crate::world::salvage::SalvageRecord>,
     /// The warping units whose field was lost this tick, in entity order (plan D-13); scratch,
     /// refilled by every production phase, never hashed.
     pub lost_warps: Vec<EntityId>,

@@ -88,6 +88,8 @@ impl SimWorld {
         let mut automatic = std::mem::take(&mut self.production.self_driven.automatic);
         let mut auto_morphs = std::mem::take(&mut self.production.self_driven.auto_morphs);
         let mut auto_leaves = std::mem::take(&mut self.production.self_driven.auto_leaves);
+        let mut salvaged = std::mem::take(&mut self.production.self_driven.salvaged);
+        salvaged.clear();
         raising.clear();
         automatic.clear();
         auto_morphs.clear();
@@ -99,6 +101,9 @@ impl SimWorld {
             note_self_driven(entity, catalog, &mut raising, &mut automatic);
             note_auto_morph(entity, catalog, upgrades, power, &mut auto_morphs);
             super::auto_leave::note_auto_leave(entity, catalog, &mut auto_leaves);
+            if super::salvage::count_down_salvage(entity) {
+                salvaged.push(entity.id);
+            }
         }
         // Plan `2026-12-02-creep` D-10: a foundation that raises itself advances (plan
         // `2026-12-10-faction-construction` D-2: whoever laid it), and a unit casts its automatic
@@ -125,6 +130,10 @@ impl SimWorld {
         // is on leaves it by itself when an enemy its rule admits is near.
         self.leave_modes_by_autocast(&auto_leaves);
         self.production.self_driven.auto_leaves = auto_leaves;
+        // Plan `2026-12-12-sc2-mechanic-gaps` D-1: a structure whose salvage ran out is removed
+        // with its refund, for this tick's reap.
+        self.complete_salvages(&salvaged);
+        self.production.self_driven.salvaged = salvaged;
 
         // Death spawns whose delay runs out are created after the per-entity upkeep, so their
         // clocks first count on the next tick (plan `2026-12-01-death-spawns-and-hangar-commands`

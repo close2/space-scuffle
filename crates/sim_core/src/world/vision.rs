@@ -149,7 +149,8 @@ impl SimWorld {
                         // `2026-11-24-owner-answers-cliff-and-vision` D-5, B-184); its sight is
                         // unchanged meanwhile. The radius changes at completion, so
                         // `sees_the_same` recasts the source on that tick. A status may
-                        // suppress detection (plan `2026-11-10-spellcaster-mechanics` §6.4).
+                        // suppress detection (plan `2026-11-10-spellcaster-mechanics` §6.4), as
+                        // a salvage does (plan `2026-12-12-sc2-mechanic-gaps` D-1).
                         // Sight upgrades leave the detection radius as authored (plan
                         // `2026-11-23-vision-and-detection` D-2).
                         // An unpowered structure detects nothing (plan
@@ -162,6 +163,7 @@ impl SimWorld {
                             .filter(|_| {
                                 entity.is_completed
                                     && !entity.status_modifiers().suppress_detection
+                                    && !entity.is_salvaging()
                                     && !self.power.is_unpowered(entity.id)
                             })
                             .unwrap_or(SimScalar::ZERO),

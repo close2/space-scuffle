@@ -468,6 +468,29 @@ pub enum AbilityEffectSpec {
     /// archetype with [`ArchetypeCapabilities::detonation`], as catalog validation checks; usable
     /// while moving, burrowed or in a mode channel.
     Detonate,
+    /// Starts the caster's salvage (5.0.14 `SalvageEffect`, a `CAbilEffectInstant` that applies
+    /// the behaviour `SalvageShared`, whose expiry removes the structure with a refund;
+    /// `voidmulti` AbilData:1851–1862, plan `2026-12-12-sc2-mechanic-gaps` D-1, G1–G9). Only on an `InstantSelf` ability of a
+    /// structure row, as catalog validation checks; refused while the structure carries cargo.
+    Salvage(SalvageSpec),
+}
+
+/// How a structure salvages itself (plan `2026-12-12-sc2-mechanic-gaps` D-1): for
+/// `duration_ticks` its abilities, transport, production, rally, attacks and detection are
+/// suppressed; then it is removed with no death effects and its owner gains
+/// `refund_fraction` of its cost, rounded half up (Q0216 U-37 (b), Amendment 1). Damage that
+/// lands meanwhile ends it with no refund (5.0.14 `SalvageShared`'s `DamageResponse`
+/// `SalvageCombatRB`, G6; Q0216 U-38), on every salvage. Catalog data, not hashed; validation
+/// requires a positive duration and a fraction in (0, 1].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SalvageSpec {
+    /// Ticks from the command to the removal (5.0.14 `Salvage` behaviour `Duration 5`, G5:
+    /// 89 ticks).
+    pub duration_ticks: u16,
+    /// The share of the structure's mineral and gas cost refunded at the removal (5.0.14
+    /// `SalvageShared` effect's `SalvageFactor` −0.75, G8: 0.75).
+    pub refund_fraction: SimScalar,
 }
 
 /// The structure an [`AbilityEffectSpec::PlaceStructure`] ability lays and the extra placement

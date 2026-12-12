@@ -452,6 +452,8 @@ pub fn write_game_reason(output: &mut String, error: &GameCommandError) {
         }
         GameCommandError::Uncommandable(_) => "a selected unit cannot be commanded now",
         GameCommandError::SuppressedOrder(_) => "a unit cannot do that while it is controlled",
+        GameCommandError::Salvaging(_) => "a selected structure is salvaging",
+        GameCommandError::CarrierOccupied(_) => "cannot salvage while occupied",
         GameCommandError::Production(error) => {
             write_production_reason(output, error);
             return;

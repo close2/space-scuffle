@@ -19,6 +19,10 @@
 //! - P-14 to P-16 (WP4, D-7): a unit under Neural Parasite builds and morphs as its controller;
 //!   a structure it lays stays the controller's, a Drone analogue returned by a cancel is its
 //!   original owner's, and a morph's supply goes to the supply owner.
+//! - P-1 to P-4 (WP5, D-1): Salvage removes a Bunker or Sensor Tower analogue after its
+//!   duration with 75 % of its cost, rounded half up (Q0216 U-37 (b)); it is refused with cargo
+//!   aboard, under construction, for another player and while one runs; the salvaging structure
+//!   takes no order and nobody boards it; damage that lands ends it with no refund.
 //! - P-20 (WP1, WP2 parts): the derived faction's twins carry the same mode channel flags,
 //!   detonation and abilities.
 //!
@@ -1153,5 +1157,258 @@ fn neural_parasite_morph() -> TestResult {
         "the morph completes"
     );
     assert_eq!(world.entities[&roach].owner, RED);
+    Ok(())
+}
+
+/// The index of `arch`'s `Salvage` ability.
+fn salvage_index(arch: &UnitArchetype) -> Result<u8, Box<dyn Error>> {
+    arch.abilities
+        .iter()
+        .zip(0_u8..)
+        .find_map(|(ability, index)| {
+            matches!(ability.effect, AbilityEffectSpec::Salvage(_)).then_some(index)
+        })
+        .ok_or_else(|| format!("{} has no Salvage ability", arch.slug).into())
+}
+
+/// `player`'s order to cast the ability `index` of `structure` (an untargeted cast).
+fn cast_by(player: PlayerId, structure: EntityId, index: u8) -> PlayerCommand {
+    PlayerCommand {
+        player_id: player,
+        entities: vec![structure],
+        order: UnitOrder::CastAbility {
+            ability_index: index,
+            target_pos: None,
+            target_entity: None,
+        },
+        queue: false,
+    }
+}
+
+/// A world with `BLUE`'s completed structure of analogue `name` at cell (30, 30), no resources,
+/// and the index of its Salvage ability.
+fn salvage_world(seed: u64, name: &str) -> Result<(SimWorld, EntityId, u8), Box<dyn Error>> {
+    let mut world = world(seed)?;
+    let arch = row_any(&world, name)?;
+    let index = salvage_index(&arch)?;
+    let structure = world.spawn_structure(arch.unit_type_id, BLUE, 30, 30)?;
+    for slot in sim_types::PlayerSlot::ALL.into_iter().take(2) {
+        world.player_resources[slot].minerals = 0;
+        world.player_resources[slot].gas = 0;
+    }
+    step(&mut world, Vec::new())?;
+    Ok((world, structure, index))
+}
+
+/// P-1 (D-1, G5, G8; Q0216 U-37 (b)): a Bunker analogue with no cargo salvages for 89 ticks, the
+/// command's tick counted, is then removed, and its owner gains 75 minerals; a Sensor Tower
+/// analogue gains 75 minerals and 38 gas (37.5 rounded half up).
+#[test]
+fn salvage_removes_and_refunds() -> TestResult {
+    for (name, refund) in [("Bunker", [75, 0]), ("Sensor Tower", [75, 38])] {
+        let (mut world, structure, index) = salvage_world(61, name)?;
+        step(&mut world, vec![cast_by(BLUE, structure, index)])?;
+        assert_eq!(
+            world.entities[&structure].salvage_remaining_ticks, 88,
+            "{name}: the command's tick counts"
+        );
+        run(&mut world, 87)?;
+        assert!(
+            world.entities.contains_key(&structure),
+            "{name}: still there"
+        );
+        assert_eq!(world.entities[&structure].salvage_remaining_ticks, 1);
+        assert_eq!(
+            minerals_and_gas(&world, BLUE),
+            (0, 0),
+            "{name}: nothing yet"
+        );
+        step(&mut world, Vec::new())?;
+        assert!(
+            !world.entities.contains_key(&structure),
+            "{name}: removed on the 89th tick"
+        );
+        assert_eq!(
+            minerals_and_gas(&world, BLUE),
+            (refund[0], refund[1]),
+            "{name}: refund"
+        );
+        let records = world.salvages();
+        assert_eq!(records.len(), 1, "{name}: one record");
+        assert_eq!(
+            (records[0].entity, records[0].player, records[0].refund),
+            (structure, BLUE, refund)
+        );
+        step(&mut world, Vec::new())?;
+        assert!(world.salvages().is_empty(), "records last one tick");
+        assert_eq!(minerals_and_gas(&world, BLUE), (refund[0], refund[1]));
+    }
+    Ok(())
+}
+
+/// P-2 (D-1, G3, G4): Salvage is refused with a passenger aboard (`CarrierOccupied`), for a
+/// foundation, for another player's structure, and while a salvage runs.
+#[test]
+fn salvage_admission() -> TestResult {
+    // Occupied.
+    let (mut world, bunker, index) = salvage_world(62, "Bunker")?;
+    let marine = world.spawn_unit(type_of(&world, "Marine")?, BLUE, at(31.5, 27.0))?;
+    world.try_load_unit_into_transport(marine, bunker)?;
+    step(&mut world, vec![cast_by(BLUE, bunker, index)])?;
+    assert_eq!(
+        last_game_outcome(&world),
+        Some(Err(GameCommandError::CarrierOccupied(bunker)))
+    );
+    assert_eq!(world.entities[&bunker].salvage_remaining_ticks, 0);
+
+    // Another player's.
+    let (mut world, bunker, index) = salvage_world(63, "Bunker")?;
+    step(&mut world, vec![cast_by(RED, bunker, index)])?;
+    assert_eq!(
+        world.entities[&bunker].salvage_remaining_ticks, 0,
+        "RED's order"
+    );
+
+    // While one runs.
+    step(&mut world, vec![cast_by(BLUE, bunker, index)])?;
+    let running = world.entities[&bunker].salvage_remaining_ticks;
+    assert_eq!(running, 88);
+    step(&mut world, vec![cast_by(BLUE, bunker, index)])?;
+    assert_eq!(
+        last_game_outcome(&world),
+        Some(Err(GameCommandError::Salvaging(bunker)))
+    );
+    assert_eq!(
+        world.entities[&bunker].salvage_remaining_ticks,
+        running - 1,
+        "not restarted"
+    );
+
+    // A foundation.
+    let mut world = rich_world(64)?;
+    let bunker_type = type_of(&world, "Bunker")?;
+    let barracks_type = type_of(&world, "Barracks")?;
+    world.spawn_structure(barracks_type, BLUE, 10, 10)?;
+    let scv = world.spawn_unit(type_of(&world, "SCV")?, BLUE, at(28.0, 28.0))?;
+    step(
+        &mut world,
+        vec![order(
+            scv,
+            UnitOrder::Build {
+                structure_type: bunker_type,
+                cell_x: 30,
+                cell_y: 30,
+            },
+            false,
+        )],
+    )?;
+    let mut foundation = None;
+    for _ in 0..120 {
+        step(&mut world, Vec::new())?;
+        foundation = of_type(&world, bunker_type).first().copied();
+        if foundation.is_some() {
+            break;
+        }
+    }
+    let foundation = foundation.ok_or("the Bunker's foundation is laid")?;
+    assert!(world.entities[&foundation].construction.is_some());
+    let index = salvage_index(world.catalog.get(bunker_type)?)?;
+    step(&mut world, vec![cast_by(BLUE, foundation, index)])?;
+    assert_eq!(
+        world.entities[&foundation].salvage_remaining_ticks, 0,
+        "a foundation does not salvage"
+    );
+    Ok(())
+}
+
+/// P-3 (D-1, G5): a salvaging Bunker analogue takes no order (Set Rally, Unload All, Load All,
+/// a second Salvage: `Salvaging`), a unit's Load into it is refused, and nobody boards it.
+#[test]
+fn salvaging_structure_is_inert() -> TestResult {
+    let (mut world, bunker, index) = salvage_world(65, "Bunker")?;
+    let marine = world.spawn_unit(type_of(&world, "Marine")?, BLUE, at(31.5, 27.0))?;
+    step(&mut world, vec![cast_by(BLUE, bunker, index)])?;
+    assert!(world.entities[&bunker].is_salvaging());
+    for refused in [
+        UnitOrder::SetRally {
+            target: sim_types::RallyTarget::Point(at(20.5, 20.5)),
+            slot: None,
+        },
+        UnitOrder::UnloadAll,
+        UnitOrder::LoadAll,
+        UnitOrder::CastAbility {
+            ability_index: index,
+            target_pos: None,
+            target_entity: None,
+        },
+    ] {
+        step(&mut world, vec![order(bunker, refused.clone(), false)])?;
+        assert_eq!(
+            last_game_outcome(&world),
+            Some(Err(GameCommandError::Salvaging(bunker))),
+            "{refused:?}"
+        );
+    }
+    assert!(world.entities[&bunker].rallies.is_empty(), "no rally set");
+    step(
+        &mut world,
+        vec![order(marine, UnitOrder::Load { carrier: bunker }, false)],
+    )?;
+    assert_eq!(
+        last_game_outcome(&world),
+        Some(Err(GameCommandError::Salvaging(bunker)))
+    );
+    assert!(
+        world.try_load_unit_into_transport(marine, bunker).is_err(),
+        "nobody boards"
+    );
+    assert!(world.entities[&bunker].is_salvaging(), "still salvaging");
+    Ok(())
+}
+
+/// P-4 (D-1, G6; Q0216 U-38): a strike that lands on a salvaging Bunker analogue, armour
+/// mitigated, ends the salvage with no refund; the structure stays, and a later Salvage starts
+/// afresh with its whole duration.
+#[test]
+fn damage_ends_salvage() -> TestResult {
+    let (mut world, bunker, index) = salvage_world(66, "Bunker")?;
+    step(&mut world, vec![cast_by(BLUE, bunker, index)])?;
+    let foe = world.spawn_unit(type_of(&world, "Marine")?, RED, at(31.5, 36.0))?;
+    let full = world.entities[&bunker].hp;
+    step(
+        &mut world,
+        vec![PlayerCommand {
+            player_id: RED,
+            entities: vec![foe],
+            order: UnitOrder::AttackTarget {
+                target: bunker,
+                origin: sim_types::AttackOrigin::Explicit,
+            },
+            queue: false,
+        }],
+    )?;
+    let mut struck = false;
+    for _ in 0..80 {
+        if world.entities[&bunker].hp < full {
+            struck = true;
+            break;
+        }
+        step(&mut world, Vec::new())?;
+    }
+    assert!(struck, "the Marine analogue strikes the Bunker analogue");
+    assert_eq!(
+        world.entities[&bunker].salvage_remaining_ticks, 0,
+        "the strike ends it"
+    );
+    // The Marine analogue dies and is reaped, so nothing strikes the later salvage.
+    world.entities.get_mut(&foe).ok_or("the foe")?.hp = SimScalar::ZERO;
+    run(&mut world, 100)?;
+    assert!(world.entities.contains_key(&bunker), "the structure stays");
+    assert_eq!(minerals_and_gas(&world, BLUE), (0, 0), "no refund");
+    step(&mut world, vec![cast_by(BLUE, bunker, index)])?;
+    assert_eq!(
+        world.entities[&bunker].salvage_remaining_ticks, 88,
+        "a later salvage starts afresh"
+    );
     Ok(())
 }

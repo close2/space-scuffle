@@ -1844,7 +1844,8 @@ impl References for AbilityEffectSpec {
             | Self::CloakToggle { .. }
             | Self::SwitchMode { .. }
             | Self::Effect(_)
-            | Self::Detonate => Ok(()),
+            | Self::Detonate
+            | Self::Salvage(_) => Ok(()),
         }
     }
 }

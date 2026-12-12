@@ -521,7 +521,22 @@
             researches_upgrades: [],
             ground_weapon: None,
             air_weapon: None,
-            abilities: [],
+            abilities: [
+                (
+                    // Salvage: voidmulti AbilData:1851-1862 (SalvageEffect, a CAbilEffectInstant with no
+                    // cost) applies SalvageShared unless the Bunker carries cargo (EffectData:2489-2494,
+                    // HasNoCargo, liberty ValidatorData:1045-1048); Duration 5 = 89 ticks (liberty
+                    // BehaviorData:9-30); damage removes it with no refund (voidmulti BehaviorData:1077-1088);
+                    // at expiry 75 % of the cost is refunded (liberty EffectData:2507-2516); voidmulti
+                    // UnitData:157-173 puts it on the card (plan 2026-12-12-sc2-mechanic-gaps D-1, G1-G9).
+                    name: "Salvage",
+                    target_kind: InstantSelf,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 0,
+                    cast_range: 0.0,
+                    effect: Salvage((duration_ticks: 89, refund_fraction: 0.75)),
+                ),
+            ],
             // 5.0.14 `BunkerTransport` (plan `2026-12-09-bunker-garrison` D-1, §2.1 G1-G9;
             // `liberty` AbilData:1454-1477): 4/4/2 (:1457-1459; +2/+2 with Neosteel Armor,
             // `upgrades.ron`, G11), load `Range 0` (:1456), `MaxUnloadRange 3`, `AllowSmartCmd`
@@ -533,6 +548,10 @@
             // weapon's range and the melee `FusionCutter` disabled (BehaviorData:1087-1097, G3);
             // `AttackRedirect`, `StopRedirect`, `StimpackRedirect` (UnitData:6185-6193,
             // AbilData:3606-3638, G7, G9).
+            // The Bunker's rally (liberty UnitData:6201 card `SetBunkerRallyPoint` `Rally,Rally1`;
+            // voidmulti UnitData:157-173 AbilArray index 3 `Rally`; plan 2026-12-12-sc2-mechanic-gaps
+            // D-2, G9, G10): passengers it sets down walk to it (plan 2026-12-09-nydus-network D-5).
+            rally: Some((max_waypoints: 32, slots: [(label: "Set Rally Point")])),
             transport: Some((
                 cargo_space: 4,
                 max_cargo_count: 4,
@@ -605,7 +624,19 @@
             researches_upgrades: [],
             ground_weapon: None,
             air_weapon: None,
-            abilities: [],
+            abilities: [
+                (
+                    // Salvage: the Bunker's SalvageEffect (voidmulti AbilData:1851-1862), which voidmulti
+                    // UnitData:1528-1540 gives the Sensor Tower in 5.0.14 (plan 2026-12-12-sc2-mechanic-gaps
+                    // D-1, G1-G9, G12); 75 % of 100/50 is 75/38 (Q0216 U-37 (b), plan Amendment 1).
+                    name: "Salvage",
+                    target_kind: InstantSelf,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 0,
+                    cast_range: 0.0,
+                    effect: Salvage((duration_ticks: 89, refund_fraction: 0.75)),
+                ),
+            ],
             veo_prompts: {
                 "Idle": "Radar Beacon Dome: a small armored sensor dome with a short round base, its front face a large glowing cyan grid screen set flush into the armor, a short antenna stub on top, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles. The grid screen glows steadily and small signal lights blink.",
                 "Constructing": "Radar Beacon Dome: a small armored sensor dome with a short round base, its front face a large glowing cyan grid screen set flush into the armor, a short antenna stub on top, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",

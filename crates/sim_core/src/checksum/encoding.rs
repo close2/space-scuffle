@@ -538,6 +538,10 @@ fields!(Entity {
     // Plan `2026-12-12-sc2-mechanic-gaps` D-3, §6: set only on a unit dying this tick, which
     // the same tick's reap removes.
     detonated,
+    // Its D-1: the salvage countdown, hashed from schema 90 (WP5's second commit), and the
+    // removal mark, set only on a structure the same tick's reap removes.
+    salvage_remaining_ticks,
+    salvaged,
 });
 // Plan `2026-12-08-control-spells` §6 (schema 85): a spell channel's reason to end, by tag.
 impl Canonical for ChannelEnd {
