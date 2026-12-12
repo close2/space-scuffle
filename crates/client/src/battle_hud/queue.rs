@@ -2,7 +2,8 @@
 //!
 //! # Responsibility
 //! Owns [`QueuePanel`] and [`derive_queue`], the pure rule from the HUD's facts to rows of a queue,
-//! a foundation's progress, or a summary of several structures. Drawing belongs to
+//! a foundation's progress, a salvage's countdown (plan `2026-12-12-sc2-mechanic-gaps` D-11), or
+//! a summary of several structures. Drawing belongs to
 //! [`panels`](super::panels), and cancelling to [`actions`](super::actions).
 //!
 //! # How it fits
@@ -62,6 +63,9 @@ pub struct QueuePanel {
     pub overflow: String,
     /// The single selected foundation's share done, from 0.0 to 1.0.
     pub foundation: Option<f32>,
+    /// The single selected salvaging structure's share of its salvage left, from 1.0 down to 0.0
+    /// (plan `2026-12-12-sc2-mechanic-gaps` D-11).
+    pub salvage: Option<f32>,
     overflow_count: usize,
     /// Retained lines, of which the first `line_count` are live.
     lines: Vec<StructureLine>,
@@ -199,6 +203,7 @@ pub fn item_label(model: &HudModel, item: QueuedItem) -> &str {
 pub fn derive_queue(model: &HudModel, facts: &[SelectedFact], panel: &mut QueuePanel) {
     panel.clear_rows();
     panel.foundation = None;
+    panel.salvage = None;
     panel.line_count = 0;
     if !model.orders_open {
         return;
@@ -206,6 +211,11 @@ pub fn derive_queue(model: &HudModel, facts: &[SelectedFact], panel: &mut QueueP
     match facts {
         [] => {}
         [single] if single.foundation => panel.foundation = Some(single.build_progress),
+        [single] if model.view.salvage(single.id).is_some() => {
+            panel.salvage = model.view.salvage(single.id).map(|salvage| {
+                f32::from(salvage.remaining_ticks) / f32::from(salvage.total_ticks.max(1))
+            });
+        }
         [single] => panel.list_queue(model, single.id),
         several => panel.summarize(model, several),
     }
@@ -298,6 +308,24 @@ mod tests {
         derive_queue(&model, &[fact(OTHER, false)], &mut panel);
         assert_eq!(panel.structure, None);
         assert!(panel.rows.iter().all(Option::is_none));
+    }
+
+    /// Plan `2026-12-12-sc2-mechanic-gaps` D-11: a salvaging structure shows the share of its
+    /// salvage left and no rows.
+    #[test]
+    fn a_salvaging_structure_shows_its_countdown_and_no_rows() {
+        let mut model = model_with_jobs(1);
+        model.view.salvages = vec![sim_types::SalvageView {
+            entity: STRUCTURE,
+            remaining_ticks: 22,
+            total_ticks: 88,
+        }];
+        let mut panel = QueuePanel::default();
+        derive_queue(&model, &[fact(STRUCTURE, false)], &mut panel);
+        assert_eq!(panel.salvage, Some(0.25));
+        assert_eq!(panel.structure, None);
+        derive_queue(&model, &[fact(OTHER, false)], &mut panel);
+        assert_eq!(panel.salvage, None, "another structure is not salvaging");
     }
 
     #[test]

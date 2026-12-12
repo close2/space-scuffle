@@ -6602,7 +6602,12 @@ fn the_shipped_rallies_are_5_0_14s() -> TestResult {
         carriers_with_rally.push(analogue(archetype));
     }
     carriers_with_rally.sort_unstable();
-    assert_eq!(carriers_with_rally, ["Nydus Network", "Nydus Worm"]);
+    // The Bunker's rally: `Rally,Rally1` on its card (liberty UnitData:6201; plan
+    // `2026-12-12-sc2-mechanic-gaps` D-2, G9, G10).
+    assert_eq!(
+        carriers_with_rally,
+        ["Bunker", "Nydus Network", "Nydus Worm"]
+    );
     Ok(())
 }
 
@@ -8390,9 +8395,14 @@ fn the_nydus_rows_follow_starcraft() -> TestResult {
         worm.capabilities.off_creep_damage.is_none() && worm.capabilities.death_spawn.is_none()
     );
     for archetype in catalogs.units.archetypes().filter(|a| a.slug != worm.slug) {
+        // Every other structure disables its armour while built (plan
+        // `2026-12-12-sc2-mechanic-gaps` D-8, R1); the rest is the defaults.
         assert_eq!(
             archetype.foundation,
-            FoundationSpec::default(),
+            FoundationSpec {
+                armor_disabled_while_constructing: is_structure(archetype),
+                ..FoundationSpec::default()
+            },
             "{}: the defaults",
             archetype.slug
         );

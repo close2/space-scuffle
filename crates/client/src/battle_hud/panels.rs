@@ -360,7 +360,8 @@ fn draw_command_panel(
     minimap
 }
 
-/// Draws what the selected structures are making, or how far a foundation has come.
+/// Draws what the selected structures are making, how far a foundation has come, or how much of
+/// a salvage is left.
 fn draw_queue(
     ui: &mut egui::Ui,
     surfaces: &CommandSurfaces<'_>,
@@ -380,6 +381,16 @@ fn draw_queue(
         if cancel.clicked() {
             intent.action = Some(CardAction::Order(UnitOrder::CancelConstruction));
         }
+        return;
+    }
+    // A salvaging structure takes no order: its countdown alone (plan
+    // `2026-12-12-sc2-mechanic-gaps` D-11), the existing progress bar.
+    if let Some(left) = panel.salvage {
+        ui.add(
+            egui::ProgressBar::new(left)
+                .desired_height(BAR_HEIGHT)
+                .text("Salvaging"),
+        );
         return;
     }
     for line in panel.lines() {

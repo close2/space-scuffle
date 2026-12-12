@@ -1249,9 +1249,11 @@ pub fn mode_ability_index(archetype: &UnitArchetype, mode_name: &str) -> Option<
 /// What `ability` aims at, if it is a cast the card offers: a `TargetPosition` or `TargetEntity`
 /// ability whose effect is `AbilityEffectSpec::Effect`, a `TargetPosition` ability that lays a
 /// structure (`AbilityEffectSpec::PlaceStructure`, plan `2026-12-02-creep` D-10) or teleports
-/// (`AbilityEffectSpec::BlinkTeleport`), or an `InstantSelf` effect tree, which aims at nothing ([`CastTarget::Instant`]; plan
-/// `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-5). The one rule the command card, the
-/// command modes and admission share; it reads mechanics, never a name.
+/// (`AbilityEffectSpec::BlinkTeleport`), or an `InstantSelf` effect tree, which aims at nothing
+/// ([`CastTarget::Instant`]; plan `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-5), as
+/// does an `InstantSelf` detonation or salvage (plan `2026-12-12-sc2-mechanic-gaps` D-11,
+/// evidence V-8: the Baneling's Explode, the Bunker's and Sensor Tower's Salvage). The one rule
+/// the command card, the command modes and admission share; it reads mechanics, never a name.
 #[must_use]
 pub const fn cast_of_ability(ability: &AbilitySpec) -> Option<CastTarget> {
     match (&ability.target_kind, &ability.effect) {
@@ -1260,7 +1262,12 @@ pub const fn cast_of_ability(ability: &AbilitySpec) -> Option<CastTarget> {
             AbilityEffectSpec::Effect(_) | AbilityEffectSpec::PlaceStructure(_),
         ) => Some(CastTarget::Point),
         (AbilityTargetKind::TargetEntity, AbilityEffectSpec::Effect(_)) => Some(CastTarget::Unit),
-        (AbilityTargetKind::InstantSelf, AbilityEffectSpec::Effect(_)) => Some(CastTarget::Instant),
+        (
+            AbilityTargetKind::InstantSelf,
+            AbilityEffectSpec::Effect(_)
+            | AbilityEffectSpec::Detonate
+            | AbilityEffectSpec::Salvage(_),
+        ) => Some(CastTarget::Instant),
         (AbilityTargetKind::TargetPosition, AbilityEffectSpec::BlinkTeleport { .. }) => {
             Some(CastTarget::Point)
         }

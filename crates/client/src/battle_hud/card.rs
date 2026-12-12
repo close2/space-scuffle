@@ -3668,6 +3668,82 @@ mod tests {
         Ok(())
     }
 
+    /// Plan `2026-12-12-sc2-mechanic-gaps` D-11, evidence V-8: a structure with a Salvage and a
+    /// unit with an Explode (abilities that are neither effect trees nor mode switches) each show
+    /// one cast that acts at once. Found by their effects, never by name.
+    #[test]
+    fn salvage_and_explode_are_instant_casts() -> TestResult {
+        let mut world = flat_world()?;
+        let salvager = type_where(&mut world, |a| {
+            is_dome(a)
+                && a.abilities.iter().any(|ability| {
+                    matches!(ability.effect, sim_types::AbilityEffectSpec::Salvage(_))
+                })
+        })?;
+        let structure = world.spawn_structure(salvager, ME, 30, 30)?;
+        let bursting = unit_where(&mut world, |a| {
+            a.abilities
+                .iter()
+                .any(|ability| matches!(ability.effect, sim_types::AbilityEffectSpec::Detonate))
+        })?;
+        for selected in [structure, bursting] {
+            let card = card_for(&world, &[selected]);
+            let casts: Vec<_> = card
+                .slots
+                .iter()
+                .flatten()
+                .filter(|slot| matches!(slot.label, CardLabel::Cast(_)))
+                .map(|slot| (slot.action.clone(), slot.lock))
+                .collect();
+            let [(CardAction::CastNow(_), None)] = casts.as_slice() else {
+                return Err(format!("one free instant cast: {casts:?}").into());
+            };
+        }
+        Ok(())
+    }
+
+    /// Plan `2026-12-12-sc2-mechanic-gaps` D-11, V-8: a unit channelling an interruptible mode
+    /// switch (a Thor analogue's, interruptible both ways) shows Cancel, which ends the channel;
+    /// then the entry is gone.
+    #[test]
+    fn an_interruptible_mode_channel_offers_cancel() -> TestResult {
+        let mut world = flat_world()?;
+        let unit = unit_where(&mut world, |a| {
+            a.modes
+                .iter()
+                .any(|mode| mode.interruptible_enter && mode.interruptible_leave)
+        })?;
+        let arch = world.catalog.get(world.entities[&unit].unit_type_id)?;
+        let index = arch
+            .abilities
+            .iter()
+            .position(|ability| {
+                matches!(&ability.effect, sim_types::AbilityEffectSpec::SwitchMode { mode_name }
+                    if arch.get_mode(mode_name).is_some_and(|mode| mode.interruptible_enter))
+            })
+            .ok_or("its switch")?;
+        assert!(
+            world.switch_mode(
+                unit,
+                u8::try_from(index)?,
+                sim_types::ModeDirection::Enter,
+                None
+            ),
+            "the switch starts"
+        );
+        assert!(world.entities[&unit].channeling_remaining_ticks > 0);
+        let card = card_for(&world, &[unit]);
+        let cancel = slot_with(&card, CardLabel::CancelChannel).ok_or("cancel")?;
+        assert_eq!(cancel.action, CardAction::Order(UnitOrder::CancelChannel));
+        order(&mut world, vec![(vec![unit], UnitOrder::CancelChannel)]);
+        assert_eq!(
+            world.entities[&unit].channeling_remaining_ticks, 0,
+            "cancelled"
+        );
+        assert!(!labels(&card_for(&world, &[unit])).contains(&CardLabel::CancelChannel));
+        Ok(())
+    }
+
     /// HC-11: a hangar unit alone shows Attack, Build, Cancel and Auto-build at positions 0 to 3
     /// with the first four keys; Build is priced at the member's cost and named by it; Cancel is
     /// locked until a build is queued; Build is locked when the hangar is full; Auto-build

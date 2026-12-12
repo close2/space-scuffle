@@ -179,8 +179,10 @@ pub struct PlayerView {
     pub autocasts: Vec<AutocastView>,
     /// The spell channels the viewer's living, uncarried units hold now, by entity ID (plan
     /// `2026-12-08-control-spells` D-10): the card offers Cancel while a selected unit channels
-    /// a cancelable ability. Never holds another player's. Skipped when empty, so a record
-    /// without a channel keeps its serialized bytes.
+    /// a cancelable ability. An interruptible mode channel is listed too, cancelable, with the
+    /// unit as its own target (plan `2026-12-12-sc2-mechanic-gaps` D-11, evidence V-8). Never
+    /// holds another player's. Skipped when empty, so a record without a channel keeps its
+    /// serialized bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub channel_states: Vec<ChannelStateView>,
     /// The completions of the viewer's enemies' structures that raised an alert on the presented
@@ -190,6 +192,23 @@ pub struct PlayerView {
     /// serialized bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub structure_alerts: Vec<StructureAlertView>,
+    /// The viewer's salvaging structures, by entity ID (plan `2026-12-12-sc2-mechanic-gaps`
+    /// D-11): the command panel shows each one's countdown. Never holds another player's.
+    /// Skipped when empty, so a record without a salvage keeps its serialized bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub salvages: Vec<SalvageView>,
+}
+
+/// One of the viewer's structures that is salvaging (plan `2026-12-12-sc2-mechanic-gaps` D-1,
+/// D-11).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct SalvageView {
+    /// The structure.
+    pub entity: EntityId,
+    /// Ticks left until it is removed.
+    pub remaining_ticks: u16,
+    /// Ticks the whole salvage lasts (its ability's `SalvageSpec::duration_ticks`).
+    pub total_ticks: u16,
 }
 
 /// Whether a revision is the initial 0, for `skip_serializing_if`.
@@ -238,6 +257,17 @@ impl PlayerView {
         self.autocasts.clear();
         self.channel_states.clear();
         self.structure_alerts.clear();
+        self.salvages.clear();
+    }
+
+    /// The salvage of the viewer's structure `entity`, if the view lists one (plan
+    /// `2026-12-12-sc2-mechanic-gaps` D-11).
+    #[must_use]
+    pub fn salvage(&self, entity: EntityId) -> Option<&SalvageView> {
+        self.salvages
+            .binary_search_by_key(&entity, |view| view.entity)
+            .ok()
+            .and_then(|index| self.salvages.get(index))
     }
 
     /// The spell channel the viewer's unit `entity` holds, if the view lists one (plan
