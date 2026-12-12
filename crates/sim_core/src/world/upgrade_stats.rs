@@ -128,6 +128,14 @@ impl SimWorld {
         }
 
         let before = std::mem::replace(&mut self.player_upgrades[player_slot], staged_player);
+        // Research completion: the player's researched range sums are derived again (plan
+        // `2026-12-10-weapon-and-ability-range-upgrades` D-3).
+        self.range_cache.rebuild_player(
+            player_slot,
+            &self.catalog,
+            &self.upgrade_catalog,
+            &self.player_upgrades[player_slot],
+        );
         for (entity, hp, max_hp) in staged_vitals {
             entity.hp = hp;
             entity.max_hp = max_hp;
