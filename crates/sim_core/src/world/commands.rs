@@ -315,6 +315,9 @@ impl SimWorld {
     /// Routes a command whose recipients are all outside structures to the subsystem that
     /// admits it.
     fn route_command(&mut self, command_index: usize, cmd: &PlayerCommand) {
+        if Self::interrupts_mode_channel(&cmd.order) {
+            self.interrupt_for_order(cmd);
+        }
         if matches!(
             cmd.order,
             UnitOrder::Build { .. }
@@ -376,6 +379,31 @@ impl SimWorld {
             } => self.dispatch_switch(command_index, cmd, *ability_index, *direction, *target),
             _ => self.issue_plain_order(cmd),
         }
+    }
+
+    /// Whether a non-queued `order` ends an interruptible mode channel of the unit it is given
+    /// to before it is admitted (plan `2026-12-12-sc2-mechanic-gaps` D-5, Q0216 U-40): the
+    /// orders that replace a unit's own orders. A switch is judged by `dispatch_switch` (a
+    /// switch back ends the channel, evidence F-W1), `CancelChannel` by its own admission, and
+    /// the orders a unit gives as a producer, carrier or caster of a transient effect (stim,
+    /// rally, production, autocast, unloading) leave its orders alone.
+    const fn interrupts_mode_channel(order: &UnitOrder) -> bool {
+        matches!(
+            order,
+            UnitOrder::Move { .. }
+                | UnitOrder::AttackMove { .. }
+                | UnitOrder::Follow { .. }
+                | UnitOrder::Stop
+                | UnitOrder::HoldPosition
+                | UnitOrder::AttackTarget { .. }
+                | UnitOrder::CastAbility { .. }
+                | UnitOrder::Build { .. }
+                | UnitOrder::Construct { .. }
+                | UnitOrder::Harvest { .. }
+                | UnitOrder::ReturnCargo
+                | UnitOrder::Load { .. }
+                | UnitOrder::Morph { .. }
+        )
     }
 
     /// Why no command of this player is admitted any more, if that is the case.

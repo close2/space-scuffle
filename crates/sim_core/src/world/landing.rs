@@ -273,7 +273,7 @@ impl SimWorld {
                     if let Ok(arch) = self.catalog.get(entity.unit_type_id) {
                         let research =
                             StanceResearch::new(&self.player_upgrades, &self.upgrade_catalog);
-                        fail_placement(entity, arch, (research, &self.catalog));
+                        stay_in_leaving_stance(entity, arch, (research, &self.catalog));
                     }
                 }
             }
@@ -281,10 +281,12 @@ impl SimWorld {
     }
 }
 
-/// Ends `entity`'s placing switch for want of ground: the channel stops and the unit stays in
-/// the stance it was leaving, anchored as that stance is (an entering switch returns to the
-/// default stance, a flyer to the air; a leaving one stays in its mode, rule M re-applied).
-fn fail_placement(
+/// Ends `entity`'s mode channel where it stands: the channel stops and the unit stays in the
+/// stance it was leaving, anchored as that stance is (an entering switch returns to the default
+/// stance, a flyer to the air; a leaving one stays in its mode, rule M re-applied). Used for a
+/// placing switch that finds no ground and for an interrupted channel (plan
+/// `2026-12-12-sc2-mechanic-gaps` D-5, `mode_switch::SimWorld::interrupt_mode_channel`).
+pub(crate) fn stay_in_leaving_stance(
     entity: &mut Entity,
     arch: &UnitArchetype,
     (research, catalog): (StanceResearch<'_>, &UnitCatalog),

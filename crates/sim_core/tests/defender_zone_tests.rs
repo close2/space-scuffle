@@ -117,6 +117,8 @@ fn grant_defence(world: &mut SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
         scan_range_override: None,
         abilities: sim_types::StanceAbilities::All,
         hp_regen_per_tick: None,
+        interruptible_enter: false,
+        interruptible_leave: false,
         zone: Some(ModeZoneSpec {
             radius: SimScalar::from_num(RADIUS),
             filter: TargetFilter {

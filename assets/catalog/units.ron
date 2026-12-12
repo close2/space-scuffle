@@ -355,6 +355,9 @@
             modes: [
                 (
                     mode_name: "burrowed",
+                    // BurrowRoachDown is Flags Interruptible 1 with a Cancel button (liberty AbilData:2688-2696); no burrow-up is
+                    // (plan 2026-12-12-sc2-mechanic-gaps D-5, M1, M3).
+                    interruptible_enter: true,
                     // BurrowRoachDown/Up, liberty AbilData:2688-2733: down Stats 0.5556 s (9.92 ticks), up Stats
                     // 0.4443 s (7.93), RandomDelayMax 0.1 s each
                     cast_ticks: 10,
@@ -1433,6 +1436,10 @@
             modes: [
                 (
                     mode_name: "high_impact",
+                    // ThorAPMode and ThorNormalMode are Interruptible 1 with a Cancel button (swarmmulti AbilData:138-204, void
+                    // :561-620; plan 2026-12-12-sc2-mechanic-gaps D-5, M4): both directions may be cancelled.
+                    interruptible_enter: true,
+                    interruptible_leave: true,
                     cast_ticks: 45,
                     leave_cast_ticks: 45,
                     cast_random_delay_max_ticks: 4.4643,
@@ -3822,6 +3829,9 @@
             modes: [
                 (
                     mode_name: "burrowed",
+                    // BurrowDroneDown is Flags Interruptible 1 with a Cancel button (liberty AbilData:2598-2606); no burrow-up is
+                    // (plan 2026-12-12-sc2-mechanic-gaps D-5, M1, M3).
+                    interruptible_enter: true,
                     // BurrowDroneDown/Up, liberty AbilData:2598-2640: down Stats 1.1665 s (20.83 ticks), up Stats
                     // 0.4443 s (7.93), RandomDelayMax 0.25 s each
                     cast_ticks: 21,
@@ -3960,6 +3970,9 @@
             modes: [
                 (
                     mode_name: "burrowed",
+                    // BurrowZerglingDown is Flags Interruptible 1 with a Cancel button (liberty AbilData:2734-2742); no burrow-up is
+                    // (plan 2026-12-12-sc2-mechanic-gaps D-5, M1, M3).
+                    interruptible_enter: true,
                     // BurrowZerglingDown/Up, liberty AbilData:2734-2780, voidmulti :263-273: down Stats 1 s (17.86
                     // ticks), RandomDelayMax 0.3703 s; up has no Stats section, so its Actor end 0.5 s (8.93 ticks,
                     // owner Q0197 (a)), RandomDelayMax 0.1125 s
@@ -4138,6 +4151,9 @@
             modes: [
                 (
                     mode_name: "burrowed",
+                    // BurrowBanelingDown is Flags Interruptible 1 with a Cancel button (liberty AbilData:2554-2562); no burrow-up is
+                    // (plan 2026-12-12-sc2-mechanic-gaps D-5, M1, M3).
+                    interruptible_enter: true,
                     // BurrowBanelingDown/Up, liberty AbilData:2554-2597: down Stats 1 s (17.86 ticks), RandomDelayMax
                     // 0.3703 s; up has no Stats section, so its Actor end 1 s (17.86 ticks, owner Q0197 (a)),
                     // RandomDelayMax 0.5 s
@@ -4280,6 +4296,9 @@
             modes: [
                 (
                     mode_name: "burrowed",
+                    // BurrowRavagerDown is Flags Interruptible 1 with a Cancel button (void AbilData:336-345); no burrow-up is
+                    // (plan 2026-12-12-sc2-mechanic-gaps D-5, M1, M3).
+                    interruptible_enter: true,
                     // BurrowRavagerDown/Up, void AbilData:337-382: down Stats 0.5556 s (9.92 ticks), up Stats 0.4443
                     // s (7.93), RandomDelayMax 0.1 s each
                     cast_ticks: 10,
@@ -4430,6 +4449,9 @@
             modes: [
                 (
                     mode_name: "burrowed",
+                    // BurrowHydraliskDown is Flags Interruptible 1 with a Cancel button (liberty AbilData:2641-2649); no burrow-up is
+                    // (plan 2026-12-12-sc2-mechanic-gaps D-5, M1, M3).
+                    interruptible_enter: true,
                     // BurrowHydraliskDown/Up, liberty AbilData:2641-2687, voidmulti :130-144: down Stats 1.166 s
                     // (20.82 ticks), RandomDelayMax 0.3703 s; up Stats 0.2221 s (3.97), RandomDelayMax 0.1125 s
                     cast_ticks: 21,
@@ -4574,6 +4596,9 @@
             modes: [
                 (
                     mode_name: "burrowed",
+                    // BurrowLurkerMPDown is Flags Interruptible 1 with a Cancel button (swarm AbilData:1651-1659); no burrow-up is
+                    // (plan 2026-12-12-sc2-mechanic-gaps D-5, M1, M3).
+                    interruptible_enter: true,
                     cast_ticks: 33,
                     leave_cast_ticks: 11,
                     cast_random_delay_max_ticks: 4.4643,
@@ -5439,6 +5464,9 @@
             modes: [
                 (
                     mode_name: "burrowed",
+                    // BurrowQueenDown is Flags Interruptible 1 with a Cancel button (liberty AbilData:2975-2983); no burrow-up is
+                    // (plan 2026-12-12-sc2-mechanic-gaps D-5, M1, M3).
+                    interruptible_enter: true,
                     // BurrowQueenDown/Up, liberty AbilData:2975-3021: down Stats 0.6665 s (11.90 ticks),
                     // RandomDelayMax 0.25 s; up Stats 0.4443 s (7.93), RandomDelayMax 0.5 s
                     cast_ticks: 12,
@@ -5609,6 +5637,9 @@
             modes: [
                 (
                     mode_name: "burrowed",
+                    // BurrowInfestorDown is Flags Interruptible 1 with a Cancel button (liberty AbilData:3064-3072); no burrow-up is
+                    // (plan 2026-12-12-sc2-mechanic-gaps D-5, M1, M3).
+                    interruptible_enter: true,
                     // BurrowInfestorDown/Up, liberty AbilData:3064-3110, voidmulti :166-180: down Stats 0.5 s (8.93
                     // ticks), RandomDelayMax 0.3703 s; up Stats 0.875 s (15.63), RandomDelayMax 0.125 s
                     cast_ticks: 9,

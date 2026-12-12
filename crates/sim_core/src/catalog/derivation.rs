@@ -1712,6 +1712,8 @@ impl References for UnitModeSpecDef {
             hp_regen_per_tick: _,
             // A stance's ability list names abilities of its own row, keys inherited by the twin.
             abilities: _,
+            interruptible_enter: _,
+            interruptible_leave: _,
         } = self;
         ground_weapon_override.walk(visitor)?;
         air_weapon_override.walk(visitor)

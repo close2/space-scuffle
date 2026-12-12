@@ -192,6 +192,8 @@ fn dug_mode(mobile: bool) -> UnitModeSpec {
         },
         abilities: StanceAbilities::Only(Vec::new()),
         hp_regen_per_tick: Some(SimScalar::from_f32_lossy(0.28)),
+        interruptible_enter: false,
+        interruptible_leave: false,
     }
 }
 

@@ -2264,6 +2264,13 @@ pub(crate) struct UnitModeSpecDef {
     /// archetype's.
     #[serde(default)]
     hp_regen_per_tick: Option<f32>,
+    /// Whether the entering channel may be ended early (plan `2026-12-12-sc2-mechanic-gaps`
+    /// D-5); omitted, `false`.
+    #[serde(default)]
+    interruptible_enter: bool,
+    /// Whether the leaving channel may be ended early (D-5); omitted, `false`.
+    #[serde(default)]
+    interruptible_leave: bool,
 }
 
 /// A mode's plane and motion as authored in RON (plan
@@ -2395,6 +2402,8 @@ impl UnitModeSpecDef {
             scan_range_override: self.scan_range_override.map(SimScalar::from_f32_lossy),
             abilities: self.abilities,
             hp_regen_per_tick: self.hp_regen_per_tick.map(SimScalar::from_f32_lossy),
+            interruptible_enter: self.interruptible_enter,
+            interruptible_leave: self.interruptible_leave,
             zone: self.zone.map(|zone| ModeZoneSpec {
                 radius: SimScalar::from_f32_lossy(zone.radius),
                 filter: zone.filter,

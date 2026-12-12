@@ -128,6 +128,8 @@ fn grant_landing(map: GameMap, seed: u64) -> Result<(SimWorld, UnitTypeId), Box<
         scan_range_override: Some(SimScalar::from_num(6.5)),
         abilities: sim_types::StanceAbilities::All,
         hp_regen_per_tick: None,
+        interruptible_enter: false,
+        interruptible_leave: false,
     }];
     arch.abilities = vec![AbilitySpec {
         name: "Scratch Assault".to_owned(),

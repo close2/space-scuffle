@@ -737,6 +737,33 @@ pub struct UnitModeSpec {
     /// archetype's regeneration delay still applies. Life per tick, not negative.
     #[serde(default)]
     pub hp_regen_per_tick: Option<SimScalar>,
+    /// Whether the channel that enters this mode may be ended early (`StarCraft` II 5.0.14
+    /// `Flags Interruptible` with a Cancel button on the entering morph, e.g. the burrow-downs,
+    /// `liberty` AbilData:2554–3072): `UnitOrder::CancelChannel` or a non-queued order ends it
+    /// at once and the unit stays in the stance it was leaving (plan
+    /// `2026-12-12-sc2-mechanic-gaps` D-5). `false` (the engine default) runs it to its end.
+    /// Catalog data, not hashed.
+    #[serde(default)]
+    pub interruptible_enter: bool,
+    /// Whether the channel that leaves this mode may be ended early, as
+    /// [`Self::interruptible_enter`] for the entering one (5.0.14's Thor switches are
+    /// interruptible both ways, `swarmmulti` AbilData:138–204; no unburrow is). Catalog data,
+    /// not hashed.
+    #[serde(default)]
+    pub interruptible_leave: bool,
+}
+
+impl UnitModeSpec {
+    /// Whether the channel of this mode's switch in the given direction may be ended early:
+    /// [`Self::interruptible_leave`] when `leaving`, else [`Self::interruptible_enter`].
+    #[must_use]
+    pub const fn interruptible(&self, leaving: bool) -> bool {
+        if leaving {
+            self.interruptible_leave
+        } else {
+            self.interruptible_enter
+        }
+    }
 }
 
 /// Static ability specification in the unit archetype.
