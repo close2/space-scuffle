@@ -1577,6 +1577,27 @@ fn an_edited_structure_attribute_list_is_read_as_written() -> TestResult {
 /// the Baneling, outside that of the target) and one beyond the target (the other way round). The
 /// shipped catalog strikes the one behind and spares the one beyond; the same binary with the
 /// row's `impact: Attacker` edited to `impact: Target` does the opposite.
+/// `units` with its first attacker-centred area centred on the target instead, and that row's
+/// detonation, Explode ability and burrowed stance's Explode removed (the edit of
+/// [`an_edited_splash_impact_moves_the_burst`]).
+fn without_detonation(units: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let edited = units
+        .replacen("impact: Attacker", "impact: Target", 1)
+        .replacen("strike_target_on_other_level: true,", "", 1)
+        .replacen(
+            "detonation: Some((weapon: Primary, on_death: false)),",
+            "",
+            1,
+        )
+        .replacen("abilities: Only([\"Explode\"]),", "abilities: Only([]),", 1);
+    let effect = edited
+        .find("effect: Detonate,")
+        .ok_or("the shipped Explode ability")?;
+    let start = edited[..effect].rfind("(\n").ok_or("its opening")?;
+    let end = effect + edited[effect..].find("),\n").ok_or("its closing")? + "),\n".len();
+    Ok(format!("{}{}", &edited[..start], &edited[end..]))
+}
+
 #[test]
 fn an_edited_splash_impact_moves_the_burst() -> TestResult {
     let bundle = Bundle::new("splash-impact")?;
@@ -1588,12 +1609,10 @@ fn an_edited_splash_impact_moves_the_burst() -> TestResult {
         "the shipped catalog centres an area on its attacker"
     );
     // The other-level strike belongs to an attacker-centred area only (plan
-    // `2026-11-23-splash-cliff-levels` D-3), so the edit drops it with the centre.
-    std::fs::write(
-        &path,
-        text.replacen("impact: Attacker", "impact: Target", 1)
-            .replacen("strike_target_on_other_level: true,", "", 1),
-    )?;
+    // `2026-11-23-splash-cliff-levels` D-3), so the edit drops it with the centre; so does a
+    // detonation and its Explode, kept on the burrowed stance too (plan
+    // `2026-12-12-sc2-mechanic-gaps` D-3: a detonation's area is centred on the unit).
+    std::fs::write(&path, without_detonation(&text)?)?;
     let edited = bundle.load()?;
     let struck = |catalogs: RuntimeCatalogs| -> Result<(bool, bool), Box<dyn std::error::Error>> {
         let map = GameMap::new(32, 32, MapCell::default_ground(CliffLevel(0)))?;

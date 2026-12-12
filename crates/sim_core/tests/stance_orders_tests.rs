@@ -385,6 +385,19 @@ fn switches_of(arch: &UnitArchetype) -> Vec<(usize, u8)> {
         .collect()
 }
 
+/// Whether a command given with `queue` to a unit of `arch` in `stance` ends its channel before
+/// it is admitted: an immediate command to a unit channelling an interruptible switch (plan
+/// `2026-12-12-sc2-mechanic-gaps` D-5, Q0216 U-40). Such a command is judged against the stance
+/// the unit stays in, as a `CancelChannel` given just before it would leave it.
+fn interrupts(arch: &UnitArchetype, stance: Stance, queue: bool) -> bool {
+    let interruptible = match stance {
+        Stance::Entering(mode) => arch.modes[mode].interruptible_enter,
+        Stance::Leaving(mode) => arch.modes[mode].interruptible_leave,
+        Stance::Default | Stance::Settled(_) => false,
+    };
+    !queue && interruptible
+}
+
 /// Whether `arch` stands on cells that a gas extractor needs a geyser for; those are spawned
 /// only on one, so they are left out of the exhaustive set and counted.
 fn needs_a_geyser(arch: &UnitArchetype) -> bool {
@@ -392,14 +405,15 @@ fn needs_a_geyser(arch: &UnitArchetype) -> bool {
 }
 
 /// P-1: for every shipped archetype in each of its stances, a Stop or Hold Position, immediate
-/// or queued, reaches the unit exactly when its settled stance takes it. A unit it reaches ends
+/// or queued, reaches the unit exactly when its settled stance takes it; an immediate one given
+/// in an interruptible channel first ends it ([`interrupts`]), as a Cancel just before it does. A unit it reaches ends
 /// the tick as if the order had been given to it directly; a unit it does not reach ends the
 /// tick equal, field for field, to the same unit in a world that received no command.
 #[test]
 fn the_simulation_gives_stop_and_hold_only_to_a_stance_that_takes_them(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let catalogs = sim_fixtures::shipped_catalogs();
-    let (mut taken, mut refused, mut observable_refusals) = (0, 0, 0);
+    let (mut taken, mut refused, mut observable_refusals, mut interrupted) = (0, 0, 0, 0);
     for arch in catalogs
         .units
         .archetypes()
@@ -414,6 +428,26 @@ fn the_simulation_gives_stop_and_hold_only_to_a_stance_that_takes_them(
                 for queue in [false, true] {
                     let label = format!("{} {stance:?} {order:?} queue {queue}", arch.slug);
                     let (mut commanded, unit) = unit_in(&catalogs, arch, &switches, stance)?;
+                    if interrupts(arch, stance, queue) {
+                        let (mut cancelled, _) = unit_in(&catalogs, arch, &switches, stance)?;
+                        step_with(
+                            &mut cancelled,
+                            vec![
+                                command(vec![unit], UnitOrder::CancelChannel, false),
+                                command(vec![unit], order.clone(), queue),
+                            ],
+                        );
+                        step_with(
+                            &mut commanded,
+                            vec![command(vec![unit], order.clone(), queue)],
+                        );
+                        assert_eq!(
+                            commanded.entities[&unit], cancelled.entities[&unit],
+                            "{label}: interrupted"
+                        );
+                        interrupted += 1;
+                        continue;
+                    }
                     let (mut untouched, _) = unit_in(&catalogs, arch, &switches, stance)?;
                     let (mut forced, _) = unit_in(&catalogs, arch, &switches, stance)?;
                     let orders = settled_orders(&commanded, unit);
@@ -458,6 +492,7 @@ fn the_simulation_gives_stop_and_hold_only_to_a_stance_that_takes_them(
         }
     }
     assert!(taken > 0 && refused > 0, "{taken} taken, {refused} refused");
+    assert!(interrupted > 0, "an interruptible channel is reached");
     assert!(
         observable_refusals > 0,
         "a refused order would have changed a unit: {observable_refusals}"
@@ -757,7 +792,8 @@ fn can_attack(world: &SimWorld, unit: EntityId, target: EntityId) -> bool {
 
 /// P-2 (B-174, B-175): for every shipped archetype in each of its stances, an `AttackTarget`,
 /// immediate or queued, on an enemy ground unit, an enemy air unit, an own unit or the unit
-/// itself reaches the unit exactly when `Entity::can_attack` holds. A unit it reaches ends the
+/// itself reaches the unit exactly when `Entity::can_attack` holds (an immediate one given in an
+/// interruptible channel first ends it, [`interrupts`]). A unit it reaches ends the
 /// tick as if the order had been given to it directly; a unit it does not reach ends the tick
 /// equal, field for field, to the same unit in a world that received no command. The owner is
 /// not read, and a unit never attacks itself.
@@ -793,10 +829,27 @@ fn the_simulation_gives_an_attack_only_to_a_unit_that_can_attack_its_target(
                             Ok((world, unit, target))
                         };
                     let (mut commanded, unit, target) = build()?;
-                    let (mut untouched, ..) = build()?;
-                    let (mut forced, ..) = build()?;
                     let takes = can_attack(&commanded, unit, target);
                     let order = UnitOrder::attack(target);
+                    if interrupts(arch, stance, queue) {
+                        let (mut cancelled, ..) = build()?;
+                        step_with(
+                            &mut cancelled,
+                            vec![
+                                command(vec![unit], UnitOrder::CancelChannel, false),
+                                command(vec![unit], order.clone(), queue),
+                            ],
+                        );
+                        step_with(&mut commanded, vec![command(vec![unit], order, queue)]);
+                        assert_eq!(
+                            commanded.entities[&unit], cancelled.entities[&unit],
+                            "{label}: interrupted"
+                        );
+                        verdicts.push((which, takes));
+                        continue;
+                    }
+                    let (mut untouched, ..) = build()?;
+                    let (mut forced, ..) = build()?;
                     forced
                         .entities
                         .get_mut(&unit)
