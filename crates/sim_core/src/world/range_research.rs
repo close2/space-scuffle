@@ -24,11 +24,19 @@
 //!
 //! # Invariants
 //! - The unlock is the completed upgrade slug, which is hashed; no state is added.
-//! - An archetype without a `ModifyWeapon` or `ModifyAbilityRange` costs one map probe of the
-//!   upgrade catalog's index, which returns an empty slice.
+//! - A weapon's researched sums are read from the world's derived per-player cache
+//!   ([`cache::ResearchedRangeCache`], D-3's S-R5 fallback), which equals the uncached sum
+//!   ([`cache::sum_weapon_deltas`]) on every read: debug builds check it, and a cache older
+//!   than its player's research is not read.
+//! - An archetype without a `ModifyAbilityRange` costs one map probe of the upgrade catalog's
+//!   index for a cast range, which returns an empty slice.
 //! - Catalog validation (`catalog/range_upgrades.rs`) keeps every sum non-negative and
 //!   representable on a loaded catalog; the non-fallible readers saturate, as the range sum did
 //!   before this module, and agree with the checked one wherever validation passed.
+
+mod cache;
+
+pub(crate) use cache::ResearchedRangeCache;
 
 use crate::catalog::{UnitArchetype, WeaponSpec};
 use crate::entity::Entity;
@@ -37,23 +45,30 @@ use crate::upgrades::UpgradeCatalog;
 use crate::SimWorld;
 use sim_types::{AbilitySpec, PerPlayer, PlayerId, PlayerUpgradeState, SimScalar, WeaponKey};
 
-/// The research a range read needs: the upgrade state of every player and the upgrade
-/// catalog's index of weapon and cast-range changes. Two borrows, so a phase that holds the
-/// entities mutably can still build it from the world's other fields.
+/// The research a range read needs: the upgrade state of every player, the upgrade catalog's
+/// index of weapon and cast-range changes, and the derived cache of researched weapon sums.
+/// Three borrows, so a phase that holds the entities mutably can still build it from the
+/// world's other fields.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct WeaponResearch<'a> {
     upgrades: &'a PerPlayer<PlayerUpgradeState>,
     unlocks: &'a UpgradeCatalog,
+    cache: &'a ResearchedRangeCache,
 }
 
 impl<'a> WeaponResearch<'a> {
-    /// The research of `upgrades` (the world's `player_upgrades`) and `unlocks` (its upgrade
-    /// catalog).
+    /// The research of `upgrades` (the world's `player_upgrades`), `unlocks` (its upgrade
+    /// catalog) and `cache` (its researched range cache).
     pub(crate) const fn new(
         upgrades: &'a PerPlayer<PlayerUpgradeState>,
         unlocks: &'a UpgradeCatalog,
+        cache: &'a ResearchedRangeCache,
     ) -> Self {
-        Self { upgrades, unlocks }
+        Self {
+            upgrades,
+            unlocks,
+            cache,
+        }
     }
 
     /// The upgrade state `owner` fights with ([`SimWorld::upgrades_of`]).
@@ -62,7 +77,8 @@ impl<'a> WeaponResearch<'a> {
     }
 
     /// The sum of the completed `ModifyWeapon` range deltas on `weapon` of `arch`, and of their
-    /// scan deltas, for `owner`; `None` when a sum overflows.
+    /// scan deltas and line searches, for `owner`; `None` when a sum overflows. Read from the
+    /// cache where it can answer, else summed ([`cache::sum_weapon_deltas`]).
     fn weapon_deltas(
         self,
         arch: &UnitArchetype,
@@ -70,18 +86,14 @@ impl<'a> WeaponResearch<'a> {
         owner: PlayerId,
     ) -> Option<(SimScalar, SimScalar, u16)> {
         let state = self.state(owner);
-        self.unlocks
-            .researched_weapon_changes(state, arch, key)
-            .try_fold(
-                (SimScalar::ZERO, SimScalar::ZERO, 0_u16),
-                |(range, scan, line), unlock| {
-                    Some((
-                        range.checked_add(unlock.range_delta)?,
-                        scan.checked_add(unlock.scan_range_delta)?,
-                        line.checked_add(unlock.line_count_delta)?,
-                    ))
-                },
-            )
+        let cached = self.cache.lookup(owner, state, arch, key);
+        debug_assert!(
+            cached.is_none_or(|deltas| deltas
+                == cache::sum_weapon_deltas(self.unlocks, state, arch, key)),
+            "the researched range cache of {owner:?} disagrees with the uncached sum for {} {key:?}",
+            arch.slug
+        );
+        cached.unwrap_or_else(|| cache::sum_weapon_deltas(self.unlocks, state, arch, key))
     }
 
     /// The range of `weapon` (of `arch`) for `owner` before statuses, world units (D-3): its
@@ -209,7 +221,11 @@ impl<'a> WeaponResearch<'a> {
 impl SimWorld {
     /// The research context of this world for range reads ([`WeaponResearch`]).
     pub(crate) fn weapon_research(&self) -> WeaponResearch<'_> {
-        WeaponResearch::new(&self.player_upgrades, &self.upgrade_catalog)
+        WeaponResearch::new(
+            &self.player_upgrades,
+            &self.upgrade_catalog,
+            &self.range_cache,
+        )
     }
 
     /// The cast range of `ability` for `caster`, world units: the ability's `cast_range` plus

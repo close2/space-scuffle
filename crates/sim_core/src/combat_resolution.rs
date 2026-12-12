@@ -682,7 +682,11 @@ impl SimWorld {
         lost.clear();
         let context = StrikeContext {
             catalog: &self.catalog,
-            research: WeaponResearch::new(&self.player_upgrades, &self.upgrade_catalog),
+            research: WeaponResearch::new(
+                &self.player_upgrades,
+                &self.upgrade_catalog,
+                &self.range_cache,
+            ),
             map: &self.map,
             vision_maps: &self.vision_maps,
         };
@@ -747,7 +751,11 @@ impl SimWorld {
         let power = &self.power;
         let context = StrikeContext {
             catalog: &self.catalog,
-            research: WeaponResearch::new(&self.player_upgrades, &self.upgrade_catalog),
+            research: WeaponResearch::new(
+                &self.player_upgrades,
+                &self.upgrade_catalog,
+                &self.range_cache,
+            ),
             map: &self.map,
             vision_maps: &self.vision_maps,
         };
@@ -794,7 +802,7 @@ impl SimWorld {
             let mode_weapon = entity.active_siege_weapon().cloned();
             let mode = entity.active_mode.as_deref();
             let Some(weapon) = Self::resolve_weapon(
-                WeaponResearch::new(&self.player_upgrades, &self.upgrade_catalog),
+                context.research,
                 entity,
                 arch,
                 Entity::stance_weapons_from(mode_weapon.as_ref(), arch, mode),
