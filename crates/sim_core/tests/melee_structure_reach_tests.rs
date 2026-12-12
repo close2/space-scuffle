@@ -427,9 +427,11 @@ fn named(catalogs: &RuntimeCatalogs, name: &str) -> Result<UnitTypeId, Box<dyn E
 
 /// P-4: a melee attacker ordered at an enemy unit inside a closed cliff ring never strikes it
 /// and never walks to a contact point: the rule is for structures only, so the chase runs
-/// exactly as on the base tree (plan D-1, D-5). On the base tree and on this one alike the order
-/// is given up on the order's update and the attacker never moves (evidence §2; plan
-/// `2026-12-11-unreachable-attack-target` §3.3); this test pins only that the rule stays out of it.
+/// exactly as on the base tree (plan D-1, D-5). Before B-360's fix the order was given up on the
+/// order's update and the attacker never moved (evidence §2; plan
+/// `2026-12-11-unreachable-attack-target` §3.3); since that fix the attacker walks to the nearest
+/// reachable point and the order ends there (that plan's P-1, `unreachable_attack_tests.rs`).
+/// This test pins only that the contact rule stays out of it.
 #[test]
 fn an_unreachable_unit_target_is_never_chased_to_a_contact_point() -> TestResult {
     let catalogs = sim_fixtures::shipped_catalogs();
