@@ -589,6 +589,7 @@ mod tests {
             hp_regen_per_tick: Some(SimScalar::from_num(0.28)),
             interruptible_enter: false,
             interruptible_leave: false,
+            auto_leave: None,
         }
     }
 

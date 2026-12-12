@@ -27,6 +27,7 @@
 
 mod abilities;
 mod attack_dash;
+mod auto_leave;
 pub mod autocast;
 mod casts;
 pub mod channels;

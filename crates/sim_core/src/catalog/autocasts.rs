@@ -14,7 +14,10 @@
 //!   excludes anything from acquisition (plan Amendment 1, D-A2);
 //! - a `Morph` entry that names no morph of the archetype, or a morph that is not a structure's
 //!   queue job, is a declared reverse (a reverse switches the autocast off; it never starts by
-//!   itself), or belongs to an archetype that is not a structure.
+//!   itself), or belongs to an archetype that is not a structure;
+//! - a `LeaveMode` entry that names no mode of the archetype with an `auto_leave` rule, a mode
+//!   with an `auto_leave` rule that no `LeaveMode` entry names, or an `auto_leave` range that is
+//!   not positive (plan `2026-12-12-sc2-mechanic-gaps` D-4).
 //!
 //! # How it fits
 //! [`UnitCatalog::validate_production_references`] runs [`UnitCatalog::validate_autocasts`] after
@@ -73,19 +76,39 @@ pub enum AutocastRefusal {
     /// A toggle caption is empty (plan Amendment 1, D-A3).
     #[error("a toggle's enable and disable captions must not be empty")]
     EmptyToggleName,
+    /// A `LeaveMode` entry names no mode of the archetype with an `auto_leave` rule, or that
+    /// rule's range is not positive (plan `2026-12-12-sc2-mechanic-gaps` D-4).
+    #[error("a LeaveMode autocast must name a mode with an auto_leave rule of positive range")]
+    LeaveModeWithoutRule,
+    /// A mode has an `auto_leave` rule and no `LeaveMode` entry names it; the entry index is
+    /// the mode's (plan `2026-12-12-sc2-mechanic-gaps` D-4).
+    #[error("a mode with an auto_leave rule needs a LeaveMode autocast")]
+    RuleWithoutLeaveMode,
 }
 
 impl UnitCatalog {
-    /// The key `spec`'s source resolves to: [`AutocastKey::AttackDash`], or the morph's target
-    /// found by its slug. `None` only for a morph slug no archetype has, which validation refuses.
+    /// The key `spec`, an autocast of `archetype`, resolves to: [`AutocastKey::AttackDash`],
+    /// [`AutocastKey::AcquireExcluded`], the morph's target found by its slug, or the left
+    /// mode's index in `archetype`'s modes. `None` only for a morph slug no archetype has or a
+    /// mode the archetype lacks, which validation refuses.
     #[must_use]
-    pub fn autocast_key(&self, spec: &AutocastSpec) -> Option<AutocastKey> {
+    pub fn autocast_key(
+        &self,
+        archetype: &UnitArchetype,
+        spec: &AutocastSpec,
+    ) -> Option<AutocastKey> {
         match &spec.source {
             AutocastSource::AttackDash => Some(AutocastKey::AttackDash),
             AutocastSource::AcquireExcluded => Some(AutocastKey::AcquireExcluded),
             AutocastSource::Morph(slug) => self
                 .id_by_slug(slug)
                 .map(|into| AutocastKey::Morph { into }),
+            AutocastSource::LeaveMode(name) => archetype
+                .modes
+                .iter()
+                .position(|mode| mode.mode_name == *name)
+                .and_then(|index| u8::try_from(index).ok())
+                .map(|mode| AutocastKey::LeaveMode { mode }),
         }
     }
 
@@ -98,7 +121,7 @@ impl UnitCatalog {
             .autocasts
             .iter()
             .take(MAX_AUTOCASTS)
-            .position(|spec| self.autocast_key(spec) == Some(key))
+            .position(|spec| self.autocast_key(archetype, spec) == Some(key))
     }
 
     /// Checks every archetype's autocast list (see the module docs).
@@ -135,6 +158,16 @@ impl UnitCatalog {
                 Self::autocast_source_refusal(archetype, &spec.source)
                     .map_or(Ok(()), |refusal| Err(fail(entry, refusal)))?;
             }
+            // Plan `2026-12-12-sc2-mechanic-gaps` D-4: every mode that leaves by itself has the
+            // switch that gates it.
+            for (index, mode) in archetype.modes.iter().enumerate() {
+                let named = autocasts.iter().any(|spec| {
+                    matches!(&spec.source, AutocastSource::LeaveMode(name) if *name == mode.mode_name)
+                });
+                if mode.auto_leave.is_some() && !named {
+                    return Err(fail(index, AutocastRefusal::RuleWithoutLeaveMode).into());
+                }
+            }
         }
         Ok(())
     }
@@ -168,6 +201,13 @@ impl UnitCatalog {
                 .any(|weapon| !weapon.acquire_excludes.is_empty());
                 (!excludes).then_some(AutocastRefusal::NoAcquireExclusion)
             }
+            AutocastSource::LeaveMode(name) => {
+                let ruled = archetype
+                    .get_mode(name)
+                    .and_then(|mode| mode.auto_leave)
+                    .is_some_and(|rule| rule.range > sim_types::SimScalar::ZERO);
+                (!ruled).then_some(AutocastRefusal::LeaveModeWithoutRule)
+            }
             AutocastSource::Morph(_) => {
                 let Some(morph) = archetype
                     .capabilities
@@ -195,7 +235,7 @@ impl UnitCatalog {
 mod tests {
     use super::*;
     use crate::error::SimCoreError;
-    use sim_types::UnitTypeId;
+    use sim_types::{AutoLeaveSpec, SimScalar, UnitTypeId};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -369,7 +409,7 @@ mod tests {
         weapon.acquire_excludes = weapon.target_flags;
         assert_eq!(refused(&catalog), "loaded");
         assert_eq!(
-            catalog.autocast_key(&lifted),
+            catalog.autocast_key(catalog.get(armed_plain)?, &lifted),
             Some(AutocastKey::AcquireExcluded)
         );
 
@@ -398,13 +438,78 @@ mod tests {
         Ok(())
     }
 
+    /// P-19 (plan `2026-12-12-sc2-mechanic-gaps` D-4): a `LeaveMode` entry needs its mode's
+    /// `auto_leave` rule with a positive range, and a rule needs its entry; the key is the mode's
+    /// index.
+    #[test]
+    fn a_leave_mode_entry_and_its_rule_go_together() -> TestResult {
+        let mut catalog = shipped()?;
+        assert_eq!(refused(&catalog), "loaded");
+        let (id, entry_index, mode_index) = catalog
+            .archetypes()
+            .find_map(|archetype| {
+                let entry = archetype
+                    .capabilities
+                    .autocasts
+                    .iter()
+                    .position(|spec| matches!(spec.source, AutocastSource::LeaveMode(_)))?;
+                let AutocastSource::LeaveMode(name) =
+                    &archetype.capabilities.autocasts[entry].source
+                else {
+                    return None;
+                };
+                let mode = archetype
+                    .modes
+                    .iter()
+                    .position(|mode| mode.mode_name == *name)?;
+                Some((archetype.unit_type_id, entry, mode))
+            })
+            .ok_or("a shipped LeaveMode autocast")?;
+        let archetype = catalog.get(id)?;
+        let spec = archetype.capabilities.autocasts[entry_index].clone();
+        assert_eq!(
+            catalog.autocast_key(archetype, &spec),
+            Some(AutocastKey::LeaveMode {
+                mode: u8::try_from(mode_index)?
+            })
+        );
+        let rule = archetype.modes[mode_index].auto_leave;
+
+        catalog.get_mut(id)?.modes[mode_index].auto_leave = None;
+        assert_eq!(
+            refused(&catalog),
+            format!("{entry_index}: LeaveModeWithoutRule")
+        );
+        catalog.get_mut(id)?.modes[mode_index].auto_leave = rule.map(|rule| AutoLeaveSpec {
+            range: SimScalar::ZERO,
+            ..rule
+        });
+        assert_eq!(
+            refused(&catalog),
+            format!("{entry_index}: LeaveModeWithoutRule")
+        );
+        catalog.get_mut(id)?.modes[mode_index].auto_leave = rule;
+        catalog
+            .get_mut(id)?
+            .capabilities
+            .autocasts
+            .remove(entry_index);
+        assert_eq!(
+            refused(&catalog),
+            format!("{mode_index}: RuleWithoutLeaveMode")
+        );
+        Ok(())
+    }
+
     /// Keys resolve by capability and by the morph's target; the index is the authored position.
     #[test]
     fn keys_resolve_and_index_by_authored_order() -> TestResult {
         let catalog = shipped()?;
         for archetype in catalog.archetypes() {
             for (index, spec) in archetype.capabilities.autocasts.iter().enumerate() {
-                let key = catalog.autocast_key(spec).ok_or("a resolved key")?;
+                let key = catalog
+                    .autocast_key(archetype, spec)
+                    .ok_or("a resolved key")?;
                 assert_eq!(catalog.autocast_index(archetype, key), Some(index));
                 if let AutocastSource::Morph(slug) = &spec.source {
                     assert_eq!(
@@ -417,7 +522,8 @@ mod tests {
             }
         }
         let missing = entry(AutocastSource::Morph("no_such_target".to_owned()));
-        assert_eq!(catalog.autocast_key(&missing), None);
+        let any = catalog.archetypes().next().ok_or("an archetype")?;
+        assert_eq!(catalog.autocast_key(any, &missing), None);
         Ok(())
     }
 }

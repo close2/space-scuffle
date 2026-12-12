@@ -490,6 +490,13 @@ impl SimWorld {
                 self.is_ability_unlocked(arch, viewer, ATTACK_DASH_ABILITY_SLUG)
             }
             AutocastSource::AcquireExcluded => true,
+            // The leave of a mode needs what the mode's switch needs (plan
+            // `2026-12-12-sc2-mechanic-gaps` D-4: the burrow-up's research is the Burrow's).
+            AutocastSource::LeaveMode(name) => arch.abilities.iter().any(|ability| {
+                matches!(&ability.effect, sim_types::AbilityEffectSpec::SwitchMode { mode_name }
+                    if mode_name == name)
+                    && self.is_ability_unlocked(arch, viewer, &ability.name)
+            }),
             AutocastSource::Morph(_) => {
                 let researched =
                     &Self::upgrades_of(&self.player_upgrades, viewer).completed_upgrade_slugs;

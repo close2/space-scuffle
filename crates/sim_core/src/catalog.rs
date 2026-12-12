@@ -2288,6 +2288,25 @@ pub(crate) struct UnitModeSpecDef {
     /// Whether the leaving channel may be ended early (D-5); omitted, `false`.
     #[serde(default)]
     interruptible_leave: bool,
+    /// When the unit leaves the mode by itself (plan `2026-12-12-sc2-mechanic-gaps` D-4);
+    /// omitted, never.
+    #[serde(default)]
+    auto_leave: Option<AutoLeaveDef>,
+}
+
+/// A mode's leave by itself as authored in RON (plan `2026-12-12-sc2-mechanic-gaps` D-4): the
+/// range in world units and the three target filters.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AutoLeaveDef {
+    /// Greatest edge-to-edge distance to the enemy.
+    range: f32,
+    /// Whether a ground enemy counts.
+    ground: bool,
+    /// Whether an air enemy counts.
+    air: bool,
+    /// Whether an enemy structure counts.
+    structures: bool,
 }
 
 /// A mode's plane and motion as authored in RON (plan
@@ -2421,6 +2440,12 @@ impl UnitModeSpecDef {
             hp_regen_per_tick: self.hp_regen_per_tick.map(SimScalar::from_f32_lossy),
             interruptible_enter: self.interruptible_enter,
             interruptible_leave: self.interruptible_leave,
+            auto_leave: self.auto_leave.map(|leave| sim_types::AutoLeaveSpec {
+                range: SimScalar::from_f32_lossy(leave.range),
+                ground: leave.ground,
+                air: leave.air,
+                structures: leave.structures,
+            }),
             zone: self.zone.map(|zone| ModeZoneSpec {
                 radius: SimScalar::from_f32_lossy(zone.radius),
                 filter: zone.filter,

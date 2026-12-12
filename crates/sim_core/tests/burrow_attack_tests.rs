@@ -147,6 +147,7 @@ fn register_burrower(world: &mut SimWorld, cast: u16, leave: u16) -> UnitTypeId 
             hp_regen_per_tick: None,
             interruptible_enter: false,
             interruptible_leave: false,
+            auto_leave: None,
         }];
         arch.abilities = vec![AbilitySpec {
             name: "Burrow".to_string(),
@@ -422,6 +423,7 @@ fn register_burrow_body(
             hp_regen_per_tick: None,
             interruptible_enter: false,
             interruptible_leave: false,
+            auto_leave: None,
         }];
         arch.abilities = vec![AbilitySpec {
             name: "Burrow".to_string(),

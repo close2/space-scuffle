@@ -317,6 +317,10 @@ pub(crate) struct SelfDriven {
     /// (plan `2026-12-02-morphs-larva-warpin-power` D-11); scratch, refilled by every production
     /// phase, never hashed.
     pub auto_morphs: Vec<(EntityId, UnitTypeId)>,
+    /// The units settled in a mode whose leave switch is on this tick, with the switch's index,
+    /// in entity order (plan `2026-12-12-sc2-mechanic-gaps` D-4); scratch, refilled by every
+    /// production phase, never hashed.
+    pub auto_leaves: Vec<(EntityId, u8)>,
     /// The warping units whose field was lost this tick, in entity order (plan D-13); scratch,
     /// refilled by every production phase, never hashed.
     pub lost_warps: Vec<EntityId>,

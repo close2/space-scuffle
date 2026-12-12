@@ -355,6 +355,10 @@
             modes: [
                 (
                     mode_name: "burrowed",
+                    // The unburrow autocast's rule, off at creation, range edge to edge (Q0216 U-39; plan
+                    // 2026-12-12-sc2-mechanic-gaps D-4, A1-A7):
+                    // BurrowRoachUp: liberty AbilData:2711-2732, AutoCastRange 2, Ground; swarm :73-75 adds Structure to the exclusions.
+                    auto_leave: Some((range: 2.0, ground: true, air: false, structures: false)),
                     // BurrowRoachDown is Flags Interruptible 1 with a Cancel button (liberty AbilData:2688-2696); no burrow-up is
                     // (plan 2026-12-12-sc2-mechanic-gaps D-5, M1, M3).
                     interruptible_enter: true,
@@ -396,6 +400,13 @@
                 ),
             ],
             capabilities: (
+                autocasts: [(
+                    // Flags AutoCast with no AutoCastOn: the switch is off at creation (plan
+                    // 2026-12-12-sc2-mechanic-gaps D-4, A1-A7).
+                    source: LeaveMode("burrowed"),
+                    name: "Unburrow",
+                    on_at_creation: false,
+                )],
                 overclock: None,
                 harvester: None,
                 is_resource_dropoff: false,
@@ -3970,6 +3981,10 @@
             modes: [
                 (
                     mode_name: "burrowed",
+                    // The unburrow autocast's rule, off at creation, range edge to edge (Q0216 U-39; plan
+                    // 2026-12-12-sc2-mechanic-gaps D-4, A1-A7):
+                    // BurrowZerglingUp: liberty AbilData:2758-2779, AutoCastRange 2, Ground; swarm :79-81 adds Structure to the exclusions.
+                    auto_leave: Some((range: 2.0, ground: true, air: false, structures: false)),
                     // BurrowZerglingDown is Flags Interruptible 1 with a Cancel button (liberty AbilData:2734-2742); no burrow-up is
                     // (plan 2026-12-12-sc2-mechanic-gaps D-5, M1, M3).
                     interruptible_enter: true,
@@ -4010,6 +4025,13 @@
                 ),
             ],
             capabilities: (
+                autocasts: [(
+                    // Flags AutoCast with no AutoCastOn: the switch is off at creation (plan
+                    // 2026-12-12-sc2-mechanic-gaps D-4, A1-A7).
+                    source: LeaveMode("burrowed"),
+                    name: "Unburrow",
+                    on_at_creation: false,
+                )],
                 overclock: None,
                 harvester: None,
                 is_resource_dropoff: false,
@@ -4151,6 +4173,10 @@
             modes: [
                 (
                     mode_name: "burrowed",
+                    // The unburrow autocast's rule, off at creation, range edge to edge (Q0216 U-39; plan
+                    // 2026-12-12-sc2-mechanic-gaps D-4, A1-A7):
+                    // BurrowBanelingUp: liberty AbilData:2578-2597, AutoCastRange 1, Ground; swarm :1742-1744 adds Structure to the exclusions.
+                    auto_leave: Some((range: 1.0, ground: true, air: false, structures: false)),
                     // BurrowBanelingDown is Flags Interruptible 1 with a Cancel button (liberty AbilData:2554-2562); no burrow-up is
                     // (plan 2026-12-12-sc2-mechanic-gaps D-5, M1, M3).
                     interruptible_enter: true,
@@ -4217,6 +4243,12 @@
                     name: "Building Attack",
                     on_at_creation: false,
                     toggle: Some((enable: "Enable Building Attack", disable: "Disable Building Attack")),
+                ), (
+                    // Flags AutoCast with no AutoCastOn: the switch is off at creation (plan
+                    // 2026-12-12-sc2-mechanic-gaps D-4, A1-A7).
+                    source: LeaveMode("burrowed"),
+                    name: "Unburrow",
+                    on_at_creation: false,
                 )],
                 is_resource_dropoff: false,
             ),
@@ -4312,6 +4344,10 @@
             modes: [
                 (
                     mode_name: "burrowed",
+                    // The unburrow autocast's rule, off at creation, range edge to edge (Q0216 U-39; plan
+                    // 2026-12-12-sc2-mechanic-gaps D-4, A1-A7):
+                    // BurrowRavagerUp: void AbilData:360-382, AutoCastRange 2, Ground, Structure excluded.
+                    auto_leave: Some((range: 2.0, ground: true, air: false, structures: false)),
                     // BurrowRavagerDown is Flags Interruptible 1 with a Cancel button (void AbilData:336-345); no burrow-up is
                     // (plan 2026-12-12-sc2-mechanic-gaps D-5, M1, M3).
                     interruptible_enter: true,
@@ -4351,6 +4387,13 @@
                 ),
             ],
             capabilities: (
+                autocasts: [(
+                    // Flags AutoCast with no AutoCastOn: the switch is off at creation (plan
+                    // 2026-12-12-sc2-mechanic-gaps D-4, A1-A7).
+                    source: LeaveMode("burrowed"),
+                    name: "Unburrow",
+                    on_at_creation: false,
+                )],
                 overclock: None,
                 harvester: None,
                 is_resource_dropoff: false,
@@ -4465,6 +4508,10 @@
             modes: [
                 (
                     mode_name: "burrowed",
+                    // The unburrow autocast's rule, off at creation, range edge to edge (Q0216 U-39; plan
+                    // 2026-12-12-sc2-mechanic-gaps D-4, A1-A7):
+                    // BurrowHydraliskUp: liberty AbilData:2665-2686, AutoCastRange 5, ground and air, structures admitted.
+                    auto_leave: Some((range: 5.0, ground: true, air: true, structures: true)),
                     // BurrowHydraliskDown is Flags Interruptible 1 with a Cancel button (liberty AbilData:2641-2649); no burrow-up is
                     // (plan 2026-12-12-sc2-mechanic-gaps D-5, M1, M3).
                     interruptible_enter: true,
@@ -4492,6 +4539,13 @@
                 ),
             ],
             capabilities: (
+                autocasts: [(
+                    // Flags AutoCast with no AutoCastOn: the switch is off at creation (plan
+                    // 2026-12-12-sc2-mechanic-gaps D-4, A1-A7).
+                    source: LeaveMode("burrowed"),
+                    name: "Unburrow",
+                    on_at_creation: false,
+                )],
                 overclock: None,
                 harvester: None,
                 is_resource_dropoff: false,
@@ -5254,6 +5308,10 @@
             modes: [
                 (
                     mode_name: "burrowed",
+                    // The unburrow autocast's rule, off at creation, range edge to edge (Q0216 U-39; plan
+                    // 2026-12-12-sc2-mechanic-gaps D-4, A1-A7):
+                    // BurrowUltraliskUp: liberty AbilData:3210-3228, AutoCastRange 2, Ground; swarm :76-78 adds Structure to the exclusions.
+                    auto_leave: Some((range: 2.0, ground: true, air: false, structures: false)),
                     // BurrowUltraliskDown/Up, liberty AbilData:3188-3232, voidmulti :218-260: down Stats 1.1457 s
                     // (20.46 ticks), RandomDelayMax 0.25 s; up has no Stats section, so its Actor end 1.25 s (22.32
                     // ticks, owner Q0197 (a)), RandomDelayMax 0.5 s
@@ -5291,6 +5349,13 @@
                 ),
             ],
             capabilities: (
+                autocasts: [(
+                    // Flags AutoCast with no AutoCastOn: the switch is off at creation (plan
+                    // 2026-12-12-sc2-mechanic-gaps D-4, A1-A7).
+                    source: LeaveMode("burrowed"),
+                    name: "Unburrow",
+                    on_at_creation: false,
+                )],
                 overclock: None,
                 harvester: None,
                 is_resource_dropoff: false,
@@ -5480,6 +5545,10 @@
             modes: [
                 (
                     mode_name: "burrowed",
+                    // The unburrow autocast's rule, off at creation, range edge to edge (Q0216 U-39; plan
+                    // 2026-12-12-sc2-mechanic-gaps D-4, A1-A7):
+                    // BurrowQueenUp: liberty AbilData:2999-3020, AutoCastRange 5, ground and air, structures admitted.
+                    auto_leave: Some((range: 5.0, ground: true, air: true, structures: true)),
                     // BurrowQueenDown is Flags Interruptible 1 with a Cancel button (liberty AbilData:2975-2983); no burrow-up is
                     // (plan 2026-12-12-sc2-mechanic-gaps D-5, M1, M3).
                     interruptible_enter: true,
@@ -5507,6 +5576,13 @@
                 ),
             ],
             capabilities: (
+                autocasts: [(
+                    // Flags AutoCast with no AutoCastOn: the switch is off at creation (plan
+                    // 2026-12-12-sc2-mechanic-gaps D-4, A1-A7).
+                    source: LeaveMode("burrowed"),
+                    name: "Unburrow",
+                    on_at_creation: false,
+                )],
                 overclock: None,
                 harvester: None,
                 is_resource_dropoff: false,

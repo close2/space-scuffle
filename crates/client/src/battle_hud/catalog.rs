@@ -27,7 +27,8 @@ use sim_core::upgrades::{UpgradeCatalog, ATTACK_DASH_ABILITY_SLUG, OVERCLOCK_ABI
 use sim_core::{UnitArchetype, UnitCatalog};
 use sim_types::enums::ShapeKind;
 use sim_types::{
-    AutocastKey, AutocastSource, SimScalar, StanceOrders, ToggleNames, UnitTypeId, UpgradeEffect,
+    AbilityEffectSpec, AutocastKey, AutocastSource, SimScalar, StanceOrders, ToggleNames,
+    UnitTypeId, UpgradeEffect,
 };
 
 use crate::battle_pipeline::commands::{
@@ -460,13 +461,23 @@ fn autocast_commands(
         .iter()
         .zip(0_u8..)
         .filter_map(|(spec, index)| {
-            let key = units.autocast_key(spec)?;
+            let key = units.autocast_key(archetype, spec)?;
             let unlock = match &spec.source {
                 AutocastSource::AttackDash => {
                     unlock_of(archetype, ATTACK_DASH_ABILITY_SLUG, upgrades)
                 }
                 // 5.0.14 `VolatileBurstBuilding` needs no research (plan Amendment 1, D-A5).
                 AutocastSource::AcquireExcluded => None,
+                // The leave of a mode unlocks with the mode's switch (plan
+                // `2026-12-12-sc2-mechanic-gaps` D-4).
+                AutocastSource::LeaveMode(name) => archetype
+                    .abilities
+                    .iter()
+                    .find(|ability| {
+                        matches!(&ability.effect, AbilityEffectSpec::SwitchMode { mode_name }
+                            if mode_name == name)
+                    })
+                    .and_then(|ability| unlock_of(archetype, &ability.name, upgrades)),
                 AutocastSource::Morph(_) => archetype
                     .capabilities
                     .morphs
@@ -487,7 +498,7 @@ fn intern_autocasts(units: &UnitCatalog) -> BTreeMap<AutocastKey, AutocastLabels
     let mut names = BTreeMap::new();
     for archetype in units.archetypes() {
         for spec in &archetype.capabilities.autocasts {
-            if let Some(key) = units.autocast_key(spec) {
+            if let Some(key) = units.autocast_key(archetype, spec) {
                 names.entry(key).or_insert_with(|| AutocastLabels {
                     name: spec.name.clone(),
                     toggle: spec.toggle.clone(),
@@ -715,7 +726,7 @@ mod tests {
             energy_cost: SimScalar::ZERO,
             cooldown_ticks: 0,
             cast_range: SimScalar::ONE,
-            effect: sim_types::AbilityEffectSpec::Effect("scratch".to_owned()),
+            effect: AbilityEffectSpec::Effect("scratch".to_owned()),
             leave_name: None,
             cast_backswing_ticks: 0,
             single_caster: true,

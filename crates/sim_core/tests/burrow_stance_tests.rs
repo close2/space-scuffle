@@ -194,6 +194,7 @@ fn dug_mode(mobile: bool) -> UnitModeSpec {
         hp_regen_per_tick: Some(SimScalar::from_f32_lossy(0.28)),
         interruptible_enter: false,
         interruptible_leave: false,
+        auto_leave: None,
     }
 }
 

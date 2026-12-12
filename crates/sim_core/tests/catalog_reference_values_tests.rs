@@ -7464,7 +7464,14 @@ fn autocasts_follow_starcraft() {
     let catalog = &catalogs.units;
     let mut seen = Vec::new();
     for archetype in catalog.archetypes() {
-        if archetype.capabilities.autocasts.is_empty() {
+        // The unburrow autocasts are `unburrow_autocasts_follow_starcraft`'s.
+        let autocasts: Vec<_> = archetype
+            .capabilities
+            .autocasts
+            .iter()
+            .filter(|spec| !matches!(spec.source, sim_types::AutocastSource::LeaveMode(_)))
+            .collect();
+        if autocasts.is_empty() {
             continue;
         }
         let name = analogue(archetype);
@@ -7477,17 +7484,20 @@ fn autocasts_follow_starcraft() {
         let Some(&(_, morph_into, button, on, source)) = row else {
             continue;
         };
-        assert_eq!(
-            archetype.capabilities.autocasts.len(),
-            1,
-            "{}: one autocast",
+        assert_eq!(autocasts.len(), 1, "{}: one autocast", archetype.slug);
+        let spec = autocasts[0];
+        assert!(
+            !matches!(
+                archetype.capabilities.autocasts[0].source,
+                sim_types::AutocastSource::LeaveMode(_)
+            ),
+            "{}: the unburrow autocast comes after it, so its bit stays 0",
             archetype.slug
         );
-        let spec = &archetype.capabilities.autocasts[0];
         let authored_target = match &spec.source {
-            sim_types::AutocastSource::AttackDash | sim_types::AutocastSource::AcquireExcluded => {
-                None
-            }
+            sim_types::AutocastSource::AttackDash
+            | sim_types::AutocastSource::AcquireExcluded
+            | sim_types::AutocastSource::LeaveMode(_) => None,
             sim_types::AutocastSource::Morph(slug) => catalog.get_by_slug(slug).map(analogue),
         };
         assert_eq!(
@@ -7502,6 +7512,129 @@ fn autocasts_follow_starcraft() {
     let mut expected: Vec<String> = SC2_AUTOCASTS.iter().map(|r| r.0.to_owned()).collect();
     expected.sort();
     assert_eq!(seen, expected, "every row's analogue declares its autocast");
+}
+
+/// The unburrow autocasts of 5.0.14 (plan `2026-12-12-sc2-mechanic-gaps` §2.1 A1–A8): each
+/// burrow-up with `Flags AutoCast`, its `AutoCastRange` and its filters (ground, air, structures).
+const SC2_UNBURROW_AUTOCASTS: [(&str, f32, bool, bool, bool, &str); 7] = [
+    (
+        "Baneling",
+        1.0,
+        true,
+        false,
+        false,
+        "BurrowBanelingUp: liberty AbilData:2578-2597; swarm :1742-1744",
+    ),
+    (
+        "Hydralisk",
+        5.0,
+        true,
+        true,
+        true,
+        "BurrowHydraliskUp: liberty AbilData:2665-2686",
+    ),
+    (
+        "Roach",
+        2.0,
+        true,
+        false,
+        false,
+        "BurrowRoachUp: liberty AbilData:2711-2732; swarm :73-75",
+    ),
+    (
+        "Zergling",
+        2.0,
+        true,
+        false,
+        false,
+        "BurrowZerglingUp: liberty AbilData:2758-2779; swarm :79-81",
+    ),
+    (
+        "Queen",
+        5.0,
+        true,
+        true,
+        true,
+        "BurrowQueenUp: liberty AbilData:2999-3020",
+    ),
+    (
+        "Ultralisk",
+        2.0,
+        true,
+        false,
+        false,
+        "BurrowUltraliskUp: liberty AbilData:3210-3228; swarm :76-78",
+    ),
+    (
+        "Ravager",
+        2.0,
+        true,
+        false,
+        false,
+        "BurrowRavagerUp: void AbilData:360-382",
+    ),
+];
+
+/// P-9 (plan `2026-12-12-sc2-mechanic-gaps` D-4): exactly the seven burrowing rows of 5.0.14
+/// with an unburrow autocast (and their twins) declare one, off at creation, on their burrowed
+/// mode, with the range and filters of the data; the Drone, Infestor and Lurker analogues have
+/// none (A8).
+#[test]
+fn unburrow_autocasts_follow_starcraft() {
+    let catalogs = sim_fixtures::authored_catalogs();
+    let mut seen = std::collections::BTreeSet::new();
+    for archetype in catalogs.units.archetypes() {
+        let leaves: Vec<_> = archetype
+            .capabilities
+            .autocasts
+            .iter()
+            .filter_map(|spec| match &spec.source {
+                sim_types::AutocastSource::LeaveMode(mode) => Some((mode, spec)),
+                _ => None,
+            })
+            .collect();
+        let name = analogue(archetype);
+        let row = SC2_UNBURROW_AUTOCASTS.iter().find(|row| row.0 == name);
+        let Some(&(_, range, ground, air, structures, source)) = row else {
+            assert!(
+                leaves.is_empty(),
+                "{}: no unburrow autocast",
+                archetype.slug
+            );
+            assert!(
+                archetype.modes.iter().all(|mode| mode.auto_leave.is_none()),
+                "{}: no auto_leave rule",
+                archetype.slug
+            );
+            continue;
+        };
+        assert_eq!(leaves.len(), 1, "{}: one unburrow autocast", archetype.slug);
+        let (mode_name, spec) = leaves[0];
+        assert!(
+            !spec.on_at_creation,
+            "{}: off at creation ({source})",
+            archetype.slug
+        );
+        let mode = archetype.get_mode(mode_name);
+        assert!(mode.is_some_and(|mode| mode.burrowed), "{}", archetype.slug);
+        let rule = mode.and_then(|mode| mode.auto_leave);
+        assert!(rule.is_some(), "{}: the rule", archetype.slug);
+        let Some(rule) = rule else {
+            continue;
+        };
+        assert_eq!(
+            (rule.range.to_f32(), rule.ground, rule.air, rule.structures),
+            (range, ground, air, structures),
+            "{}: as {source}",
+            archetype.slug
+        );
+        seen.insert(name.to_owned());
+    }
+    let expected: std::collections::BTreeSet<String> = SC2_UNBURROW_AUTOCASTS
+        .iter()
+        .map(|row| row.0.to_owned())
+        .collect();
+    assert_eq!(seen, expected);
 }
 
 /// A-8 (plan `2026-12-07-autocast-toggle` Amendment 1, B-306): the Baneling analogue's weapon

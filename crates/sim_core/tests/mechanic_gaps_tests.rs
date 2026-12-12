@@ -14,6 +14,8 @@
 //!   attack's damage, and kills it.
 //! - P-8 (WP2, D-3, on a scratch row with the death burst on): a chain of death bursts resolves
 //!   in one tick, whatever the `EntityId` order; an attack's suicide is the only burst.
+//! - P-9 (WP3, D-4): the unburrow autocast, off at creation; switched on, it leaves the burrow
+//!   for a visible enemy its rule admits within its range, edge to edge.
 //! - P-20 (WP1, WP2 parts): the derived faction's twins carry the same mode channel flags,
 //!   detonation and abilities.
 //!
@@ -735,5 +737,147 @@ fn an_attack_is_the_only_burst() -> TestResult {
             .get(&marine)
             .map_or(0.0, |m| f64::from(m.hp.to_f32()));
     assert!((lost - 35.0).abs() < 1e-3, "one burst: {lost}");
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// P-9: the unburrow autocast (WP3, D-4).
+// ---------------------------------------------------------------------------------------------
+
+/// What a burrowed unit of `name`'s row does within `ticks` ticks after `place` spawns the
+/// units around it (given the world, the unit's position and collision radius): `true` if it
+/// started to leave its burrow. Its switch is turned on first unless `switch_off`.
+fn unburrows(
+    name: &str,
+    switch_off: bool,
+    place: impl Fn(&mut SimWorld, SimVec2, f64) -> TestResult,
+) -> Result<bool, Box<dyn Error>> {
+    let mut world = world(43)?;
+    let (unit, burrow) = spawn(&mut world, name)?;
+    step(&mut world, vec![switch(unit, burrow, ModeDirection::Enter)])?;
+    finish_channel(&mut world, unit, 80)?;
+    assert!(
+        world.entities[&unit].active_mode.is_some(),
+        "{name} burrowed"
+    );
+    let arch = world
+        .catalog
+        .get(world.entities[&unit].unit_type_id)?
+        .clone();
+    let spec = arch
+        .capabilities
+        .autocasts
+        .iter()
+        .find(|spec| matches!(spec.source, sim_types::AutocastSource::LeaveMode(_)))
+        .ok_or("an unburrow autocast")?;
+    assert!(!spec.on_at_creation);
+    let key = world
+        .catalog
+        .autocast_key(&arch, spec)
+        .ok_or("the unburrow key")?;
+    if !switch_off {
+        step(
+            &mut world,
+            vec![order(
+                unit,
+                UnitOrder::SetAutocast {
+                    ability: key,
+                    on: true,
+                },
+                false,
+            )],
+        )?;
+    }
+    let radius = f64::from(arch.collision_radius.to_f32());
+    let centre = world.entities[&unit].position;
+    place(&mut world, centre, radius)?;
+    for _ in 0..3 {
+        step(&mut world, Vec::new())?;
+        let entity = &world.entities[&unit];
+        if entity.channeling_remaining_ticks > 0 || entity.active_mode.is_none() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Spawns a unit of `name`'s row for `owner` east of `centre`, its edge `gap` from the edge of
+/// a body of radius `radius` at `centre`.
+fn east_of(
+    world: &mut SimWorld,
+    (name, owner): (&str, PlayerId),
+    (centre, radius): (SimVec2, f64),
+    gap: f64,
+) -> TestResult {
+    let arch = row_any(world, name)?;
+    let other = f64::from(arch.collision_radius.to_f32());
+    let x = f64::from(centre.x.to_f32()) + radius + other + gap;
+    world.spawn_unit(
+        arch.unit_type_id,
+        owner,
+        at(x, f64::from(centre.y.to_f32())),
+    )?;
+    Ok(())
+}
+
+/// P-9: off at creation; switched on, a burrowed Zergling analogue unburrows when a visible
+/// enemy ground unit comes within 2 edge to edge, not at 2.01, not for an air unit, an ally or
+/// an undetected cloaked enemy.
+#[test]
+fn unburrow_autocast() -> TestResult {
+    let marine = |gap: f64, owner: PlayerId| {
+        move |world: &mut SimWorld, centre: SimVec2, radius: f64| {
+            east_of(world, ("Marine", owner), (centre, radius), gap)
+        }
+    };
+    assert!(
+        unburrows("Zergling", false, marine(1.99, RED))?,
+        "an enemy within 2"
+    );
+    assert!(
+        !unburrows("Zergling", false, marine(2.01, RED))?,
+        "not at 2.01"
+    );
+    assert!(
+        !unburrows("Zergling", true, marine(0.5, RED))?,
+        "the switch is off"
+    );
+    assert!(!unburrows("Zergling", false, marine(0.5, BLUE))?, "an ally");
+    assert!(
+        !unburrows("Zergling", false, |world, centre, radius| {
+            east_of(world, ("Viking", RED), (centre, radius), 0.5)
+        })?,
+        "an air unit"
+    );
+    assert!(
+        !unburrows("Zergling", false, |world, centre, radius| {
+            east_of(world, ("Dark Templar", RED), (centre, radius), 0.5)
+        })?,
+        "an undetected cloaked enemy"
+    );
+    Ok(())
+}
+
+/// P-9: a structure counts for the Hydralisk analogue's rule (range 5, ground and air,
+/// structures) and not for the Zergling analogue's; an air unit counts for the Hydralisk's.
+#[test]
+fn unburrow_autocast_filters() -> TestResult {
+    let depot = |world: &mut SimWorld, centre: SimVec2, _radius: f64| -> TestResult {
+        let x = u32::try_from((centre.x.raw() >> 32) + 2)?;
+        let y = u32::try_from((centre.y.raw() >> 32) - 1)?;
+        world.spawn_structure(type_of(world, "Supply Depot")?, RED, x, y)?;
+        Ok(())
+    };
+    assert!(unburrows("Hydralisk", false, depot)?, "a structure counts");
+    assert!(
+        !unburrows("Zergling", false, depot)?,
+        "a structure does not count"
+    );
+    assert!(
+        unburrows("Hydralisk", false, |world, centre, radius| {
+            east_of(world, ("Viking", RED), (centre, radius), 4.5)
+        })?,
+        "an air unit within 5 counts"
+    );
     Ok(())
 }

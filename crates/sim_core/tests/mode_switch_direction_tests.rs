@@ -60,6 +60,7 @@ fn scratch_world(seed: u64) -> Result<(SimWorld, EntityId), Box<dyn Error>> {
         hp_regen_per_tick: None,
         interruptible_enter: false,
         interruptible_leave: false,
+        auto_leave: None,
     }];
     arch.abilities = vec![AbilitySpec {
         name: "Scratch Stance".to_owned(),

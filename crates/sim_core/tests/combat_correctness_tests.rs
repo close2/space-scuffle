@@ -651,6 +651,7 @@ fn author_stances(arena: &mut Arena, cast_ticks: u16) -> EntityId {
         hp_regen_per_tick: None,
         interruptible_enter: false,
         interruptible_leave: false,
+        auto_leave: None,
     };
     let switch = |name: &str| AbilitySpec {
         name: name.to_owned(),

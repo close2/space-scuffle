@@ -4645,10 +4645,15 @@ mod tests {
         order(&mut world, Vec::new());
         let into = world
             .catalog
-            .autocast_key(&world.catalog.get(gate)?.capabilities.autocasts[0])
+            .autocast_key(
+                world.catalog.get(gate)?,
+                &world.catalog.get(gate)?.capabilities.autocasts[0],
+            )
             .and_then(|key| match key {
                 AutocastKey::Morph { into } => Some(into),
-                AutocastKey::AttackDash | AutocastKey::AcquireExcluded => None,
+                AutocastKey::AttackDash
+                | AutocastKey::AcquireExcluded
+                | AutocastKey::LeaveMode { .. } => None,
             })
             .ok_or("a morph autocast")?;
         let card = card_for(&world, &[structure]);
@@ -4760,7 +4765,10 @@ mod tests {
             .find(|spec| toggle_source(&spec.source))
             .ok_or("the toggle")?
             .clone();
-        let key = world.catalog.autocast_key(&spec).ok_or("its key")?;
+        let key = world
+            .catalog
+            .autocast_key(world.catalog.get(kind)?, &spec)
+            .ok_or("its key")?;
         Ok((kind, key, spec.toggle.ok_or("toggle captions")?))
     }
 

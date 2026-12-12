@@ -757,6 +757,29 @@ pub struct UnitModeSpec {
     /// not hashed.
     #[serde(default)]
     pub interruptible_leave: bool,
+    /// When a unit settled in this mode leaves it by itself, if its archetype declares the
+    /// matching `AutocastSource::LeaveMode` and the unit's switch is on (5.0.14's burrow-ups
+    /// with `Flags AutoCast`; plan `2026-12-12-sc2-mechanic-gaps` D-4). `None` for every mode
+    /// left only by order. Catalog data, not hashed.
+    #[serde(default)]
+    pub auto_leave: Option<AutoLeaveSpec>,
+}
+
+/// Which enemies make a unit leave its mode by itself (plan `2026-12-12-sc2-mechanic-gaps` D-4;
+/// 5.0.14 `AutoCastRange` and `AutoCastFilters` of a burrow-up): at least one enemy of its owner
+/// within `range` of it, edge to edge (Q0216 U-39), visible to the owner, on an admitted plane,
+/// and a structure only when `structures`. Catalog data, not hashed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AutoLeaveSpec {
+    /// Greatest edge-to-edge distance to the enemy, world units; positive.
+    pub range: SimScalar,
+    /// Whether a ground enemy counts.
+    pub ground: bool,
+    /// Whether an air enemy counts.
+    pub air: bool,
+    /// Whether an enemy structure counts.
+    pub structures: bool,
 }
 
 impl UnitModeSpec {

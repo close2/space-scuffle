@@ -100,6 +100,7 @@ impl Fixture {
             hp_regen_per_tick: None,
             interruptible_enter: false,
             interruptible_leave: false,
+            auto_leave: None,
         }];
         let map = GameMap::new(40, 40, MapCell::default_ground(CliffLevel(0)))?;
         Ok(Self {

@@ -40,6 +40,9 @@
 //!   unit's life and shields are set to 0 with no damage source, after regeneration, so the reap
 //!   of the same tick removes it with its ordinary death. A unit created on tick T with `n` ticks
 //!   dies on tick T + n.
+//! - A unit settled in a mode whose `auto_leave` rule its `LeaveMode` switch turns on starts the
+//!   leave by itself, after the automatic morphs, when an enemy the rule admits is near (plan
+//!   `2026-12-12-sc2-mechanic-gaps` D-4, `world/auto_leave.rs`).
 //! - A foundation whose record raises itself (`Raising::Itself`: laid by an ability, plan
 //!   `2026-12-02-creep` D-10, or by a released builder, plan `2026-12-10-faction-construction`
 //!   D-2) gains one worked tick per tick after the per-entity upkeep, with no builder, so a
@@ -84,15 +87,18 @@ impl SimWorld {
         let mut raising = std::mem::take(&mut self.production.self_driven.raising);
         let mut automatic = std::mem::take(&mut self.production.self_driven.automatic);
         let mut auto_morphs = std::mem::take(&mut self.production.self_driven.auto_morphs);
+        let mut auto_leaves = std::mem::take(&mut self.production.self_driven.auto_leaves);
         raising.clear();
         automatic.clear();
         auto_morphs.clear();
+        auto_leaves.clear();
         let (upgrades, power) = (&self.player_upgrades, &*self.power);
         let research = StanceResearch::new(upgrades, &self.upgrade_catalog);
         for entity in self.entities.values_mut() {
             upkeep_entity(entity, catalog, research);
             note_self_driven(entity, catalog, &mut raising, &mut automatic);
             note_auto_morph(entity, catalog, upgrades, power, &mut auto_morphs);
+            super::auto_leave::note_auto_leave(entity, catalog, &mut auto_leaves);
         }
         // Plan `2026-12-02-creep` D-10: a foundation that raises itself advances (plan
         // `2026-12-10-faction-construction` D-2: whoever laid it), and a unit casts its automatic
@@ -115,6 +121,10 @@ impl SimWorld {
         // an automatic morph's requirements starts it by itself, admitted as the command is.
         self.start_auto_morphs(&auto_morphs);
         self.production.self_driven.auto_morphs = auto_morphs;
+        // Plan `2026-12-12-sc2-mechanic-gaps` D-4: a unit settled in a mode whose leave switch
+        // is on leaves it by itself when an enemy its rule admits is near.
+        self.leave_modes_by_autocast(&auto_leaves);
+        self.production.self_driven.auto_leaves = auto_leaves;
 
         // Death spawns whose delay runs out are created after the per-entity upkeep, so their
         // clocks first count on the next tick (plan `2026-12-01-death-spawns-and-hangar-commands`

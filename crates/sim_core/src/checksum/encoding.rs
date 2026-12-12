@@ -261,7 +261,8 @@ impl Canonical for sim_types::AutocastMask {
 }
 // Plan `2026-12-07-autocast-toggle` §5 (schema 79): an autocast's key, tag 0 the attack dash, tag
 // 1 a morph followed by its target; Amendment 1, §A1.5 (schema 82): tag 2 the lifted acquisition
-// exclusions, no payload.
+// exclusions, no payload; plan `2026-12-12-sc2-mechanic-gaps` D-4 (rides schema 90): tag 3 a
+// mode's leave followed by the mode's index.
 impl Canonical for sim_types::AutocastKey {
     fn encode(&self, encoder: &mut Encoder) {
         match self {
@@ -271,6 +272,10 @@ impl Canonical for sim_types::AutocastKey {
                 into.encode(encoder);
             }
             Self::AcquireExcluded => 2_u8.encode(encoder),
+            Self::LeaveMode { mode } => {
+                3_u8.encode(encoder);
+                mode.encode(encoder);
+            }
         }
     }
 }

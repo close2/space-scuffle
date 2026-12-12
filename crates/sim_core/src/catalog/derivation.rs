@@ -1716,6 +1716,8 @@ impl References for UnitModeSpecDef {
             abilities: _,
             interruptible_enter: _,
             interruptible_leave: _,
+            // A range and three filters name nothing.
+            auto_leave: _,
         } = self;
         ground_weapon_override.walk(visitor)?;
         air_weapon_override.walk(visitor)
@@ -1784,7 +1786,10 @@ impl References for AutocastSpec {
         } = self;
         match source {
             AutocastSource::Morph(into) => visitor.archetype("autocasts.source", into),
-            AutocastSource::AttackDash | AutocastSource::AcquireExcluded => Ok(()),
+            // A mode name is a key of the row itself, inherited by the twin.
+            AutocastSource::AttackDash
+            | AutocastSource::AcquireExcluded
+            | AutocastSource::LeaveMode(_) => Ok(()),
         }
     }
 }
