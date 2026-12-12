@@ -619,3 +619,30 @@ build's decisions and pending runs).
   package`, and a re-merge onto `main` once bunker-build and cloak-thor-build land.
 - **WP4** (this commit): `DESIGN.md` B-330, B-353, B-354 and B-356 fixed; the Liberator plan's §14 F-1 done; this
   section; the README row; the evidence file.
+- **Merge onto the combined tree (Amendment 2).** `range-build` `b5b8519e` merged onto `137f1798` (`main`
+  `cb1d0f79` with `nydus-wp4`, `b360-build` and `cliff-wp4`, schema 89) on branch `range-on-combo`; no schema number,
+  goldens and pins unchanged at 89, battle 21 identical (evidence §7).
+
+## Amendment 2 (2026-12-12): the merge onto the combined tree and the restatement at schema 89
+
+`range-build` `b5b8519e` (package stamp `59fd7653` on its schema-86 base) is merged onto the combined integration tree
+`137f1798`: `main` `cb1d0f79` (cloak/Thor, schema 86) with `nydus-wp4` (87), `b360-build` (containing `b348-build`)
+and `cliff-wp4` (containing `faction-wp4`; 88, 89). Branch `range-on-combo`.
+
+- **Conflicts** were resolved by keeping both sides: `DESIGN.md` keeps every row (B-353, B-354 and B-356 take this
+  plan's fixed status), `catalog.rs` takes both imports, the README keeps every row. The C7 allowance of `catalog.rs`
+  stays 122: this plan adds no float to `catalog.rs` (120 on its base, as on cloak/Thor's), and Nydus and cliff add
+  the two.
+- **Restatement at 89.** This plan moves no golden checkpoint and no pinned checksum (§As built, S-R1), so nothing is
+  re-recorded. On the merged tree `golden_replay_tests` (all three fixtures), `checksum_state_tests`,
+  `determinism_lockstep_tests`, the pocket, WP21 and WP23 pins and `sim_fixtures` (all targets, the
+  target-acquisition and sandbox pins) pass against `137f1798`'s schema-89 values byte for byte. This agrees with
+  (a) `range-build`, whose fixtures equal its base's, and (b) every other checkpoint equal to `137f1798`'s.
+  Battle 21, re-run as in evidence §5 (before arm: the merged binary on `137f1798`'s catalog), is identical tick for
+  tick (evidence §7).
+- **Merge-only compile errors of `137f1798`** (found by the combined tree's package gate in clippy, fixed on this
+  branch in their own commits): B-348's lib-test `MotionPolicy` lacked cliff's `route_class`, `step_class` and
+  `jumps` (filled as ground, no jump, as cliff's own ground constructors do); main's glass-shadow and media-alpha
+  `BubbleRenderInstance` records lacked faction's `raises_itself` and cliff's `cliff_jump` (filled `false`, `None`,
+  as every other record does). `cargo clippy --all-targets --locked --workspace -- -D warnings` is clean afterwards.
+- **Pending:** the package gate on the combined tree with this plan, then `Done`.

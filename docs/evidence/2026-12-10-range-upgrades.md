@@ -149,3 +149,24 @@ Branch `range-build`: WP1 `ad258b42`, WP2 `ec57b04d`, WP3 `81fdc548`, WP4 the bo
   | `sky_bastion` (squad) | 22,319,794 | 22,343,913 | +0.11 % | PASS |
 - **Pending:** `cargo gate quick` (`~/scratch/range-build/RUN-gate.sh`, log `gate-quick.log`) and the verifier's
   `cargo gate package`.
+
+## 7. The merge onto the combined tree `137f1798` (plan Amendment 2)
+
+Branch `range-on-combo`: `range-build` `b5b8519e` merged onto `137f1798` (schema 89), then two merge-only fixes of
+the combined tree (plan Amendment 2). Outputs in `~/scratch/range-on-combo/`.
+
+- **Fixtures and pins.** `git diff 137f1798 HEAD` touches no golden fixture and no pin test (only the matchup
+  matrix's battle 21 comment from WP3). Debug, on the merged tree: `golden_replay_tests` (3 fixtures),
+  `checksum_state_tests`, `determinism_lockstep_tests`, `horizon_pocket_tests`, `horizon_wp21_tests`,
+  `horizon_wp23_tests`, `sim_fixtures --all-targets`, `sim_core --lib`, this plan's behaviour tests
+  (`range_upgrade_tests`, `catalog_reference_values_tests`, `weapon_catalog_rules_tests`, `weapon_validation_tests`,
+  `research_unlocks_tests`, `runtime_catalog_tests`) and every test file naming `SplashLine`,
+  `requires_weapon_range`, `ModifyWeapon` or `ModifyAbilityRange`, with the B-348 and B-360 (`melee_structure_reach`,
+  `unreachable_attack`), Nydus (`nydus`, `nydus_emergence`), faction (`faction_*`, `construction_lifecycle`,
+  `coven_cross_faction`) and cliff (`cliff_traversal`, `splash_cliff`) behaviour tests: all green
+  (`tests.log`, `fixtures.log`).
+- **Battle 21.** `matchup_trace --battle 21_lurker_vs_6_marines --seeds 24 --no-unit-csv --catalog-dir <arm>`, the
+  merged release binary, before arm `137f1798`'s `assets/catalog`, after arm the merged catalog (`b21/`): every file
+  identical but the summary's catalog-path line. The seeds of record and the 28-seed split (red survivors 0 / 1 / 2 on
+  9 / 13 / 6 seeds) equal §5's, so the expectation `blue (1, 1), red (0, 2)` stands at schema 89.
+- **Clippy.** `cargo clippy --all-targets --locked --workspace -- -D warnings` is clean (`clippy.log`).
