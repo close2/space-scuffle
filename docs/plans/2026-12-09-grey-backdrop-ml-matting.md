@@ -1868,3 +1868,246 @@ records what changed and how it is tested; the figures are in evidence §11.
 - P-9 is not measured on the 12 BiRefNet pilot sets. `birefnet_haze` is a selectable source, not the production
   route.
 - The full 442-clip run waits for the owner, as before.
+
+## Amendment 6 (planning, 2026-12-12): P-9 excuses backdrop that a moving part reveals
+
+Two clips of the g3 production run, `abomination_behemoth_idle` and `amber_ferry_cocoon_idle`, were refused by P-9
+although their mattes are right. This amendment changes what P-9 counts as a hole: backdrop that a moving part
+uncovers inside the frame-0 core no longer counts. The S-P3 siege hole stays refused. The figures were measured for
+this amendment and are repeated here; the implementation re-measures them with the release baker (§A6.5).
+
+### A6.1 The false positives
+
+| Clip, plate set (tool tree `7102ac54`, `matanyone2_haze`, keyframe seed) | P-9 as refused | Other checks |
+|---|---|---|
+| `abomination_behemoth_idle`, `abecdeff00d471a9` | 33 frames (30 to 62), 228 to 887 px, x 783 to 841, y 415 to 461 | P-3 0 steps, noise 2 milli, P-5 7 ppm, P-6 0, P-7 248 to 252 ‰ |
+| `amber_ferry_cocoon_idle`, `ed44bae4d99b6255` | 29 frames (37 to 65), 241 to 3,181 px, x 458 to 511, y 385 to 483 | P-3 0 steps, noise 0 milli, P-5 3 ppm, P-6 0, P-7 277 to 295 ‰ |
+
+- **Why they are wrong.** Both holes are real grey backdrop, enclosed by the subject, in places a moving part covered
+  in frame 0. Frame 0 defines the core, so these places lie in the eroded core, and A5.2 counts them as holes.
+  - *Behemoth:* below the chin, the tip of the tusk touches the fist and closes a loop around a patch of backdrop.
+    In frame 0 the tusk and fist covered that patch.
+  - *Cocoon:* in frame 0 the lower wing covers the space between a hanging tendril and the egg pods. The wing beats
+    up from frame 37, and the tendril and pods enclose the backdrop it uncovers. The same space chains 20 frames
+    (5 to 24) on the previous beat.
+  - Both mattes are correct in every frame, inspected on the source and the alpha.
+- **What separates them from S-P3.** In the siege hole the subject stays where it was and only the matte loses it
+  (a wall behind passing smoke). In these gaps the subject moved away and the source shows the backdrop. So the
+  source pixels tell them apart, not the alpha. In a revealed gap the decoded colour has changed from frame 0's and
+  now matches the backdrop. In a lost subject it stays close to frame 0's.
+
+### A6.2 What was measured
+
+**Inputs P-9 has at verify time.**
+- `CheckAccumulator::add_frame` already receives each frame's canonical decode (`rgb`, 8-bit sRGB, the decode every
+  P-check uses, D-3) and its smoothed backdrop fit.
+- `measure_distances` already computes P-5's binned OKLab distance to the backdrop (`bins`) for every pixel below
+  the silhouette.
+- The clip's `far_bin` (`max(noise·k_far, far_min)`) is in `NoiseFloor`.
+- Only frame 0's decode is new state.
+
+**How.** `~/scratch/p9-fix/measure_p9.py` decodes each clip with `asset_baker decode-frames` (the decode P-9 sees),
+replays P-9 in numpy and tests candidate rules. Its backdrop is flat (the record's `srgb8`), not the baker's fitted
+surface. Its chains without a rule equal the release baker's on every set: the 12 v4 sets, the smoke set, the siege
+set and both refusals. `far_bin` is 0.05 on every set measured. Their noise is 0 to 13 milli, so `noise·k_far` is at
+most 0.039, below `far_min`.
+
+**Sets.**
+- The two refusals.
+- The canonical siege set `016f730bb88f7f7c` (S-P3).
+- The 12 MatAnyone 2 v4 sets of §11.3 and the smoke set `a4e80897fe031b13`.
+- The g3 production sets accepted so far. `abomination_vault_idle`, `aerospace_hangar_dome_idle` and
+  `alchemical_ossuary_idle` were replayed (no chain). `amber_ferry_dome_idle` (1 frame) and `amber_pollen_dome_idle`
+  (none) finished later and have only the release baker's figures; the rule cannot lengthen them (monotone, §A6.3).
+- "Accepted" below means the 16 replayed accepted sets: the 12 v4 sets, the smoke set and the three g3 sets.
+
+**Features of the hole pixels**, per frame of the refused chain. All are OKLab distances. The per-frame figure is a
+percentile over that frame's hole pixels, and the table gives its range over the chain's frames.
+- `d0`: the source at frame t against the source at frame 0, same pixel;
+- `dbt`: the source at frame t against the backdrop.
+
+| Set | Chain | `d0` median | `d0` p90 | `dbt` median | `dbt` p10 |
+|---|---|---|---|---|---|
+| `abomination_behemoth_idle` (revealed) | 33 frames | 0.156 to 0.227 | 0.325 to 0.399 | 0.008 to 0.017 | 0.003 to 0.006 |
+| `amber_ferry_cocoon_idle` (revealed) | 29 frames | 0.148 to 0.282 | 0.278 to 0.383 | 0.006 to 0.016 | 0 to 0.006 |
+| canonical `siege_workshop_idle` (lost wall) | 47 frames | 0.009 to 0.020 | 0.026 to 0.044 | 0.073 to 0.087 | 0.043 to 0.050 |
+
+Revealed against lost, the medians differ by at least 7.5 times in `d0` (0.148 against 0.020) and 4.4 times in
+`dbt` (0.017 against 0.073), each in the expected direction.
+
+**Candidate rules.** Each is a per-pixel test that removes *revealed* pixels from the holes before they are
+labelled. The figures are the longest chain at the shipped limits: frames, then the smallest and largest hole in px.
+"Worst accepted" is the longest chain among the 16 replayed accepted sets.
+
+| Rule: a hole pixel is revealed when | Behemoth | Cocoon | Siege | Worst accepted |
+|---|---|---|---|---|
+| never (A5.2) | 33, refused | 29, refused | 47, refused | 16 (gargoyle attack) |
+| (a) `d0` > 0.05 | none | none | 47 (553 to 623) | 6 (automaton walk) |
+| (a′) `d0` > 0.015 | none | none | 47 (217 to 438) | 0 |
+| (a″) `d0` > 0.01 | none | none | 8, passes | 0 |
+| (b) `dbt` ≤ 0.05 | none | none | 47 (492 to 565) | 4 (gargoyle attack) |
+| **(c) `dbt` ≤ 0.05 and `d0` > 0.05** | **none** | **none** | **47 (572 to 631)** | **7 (automaton walk)** |
+| per hole: half its pixels `d0` > 0.06 | none | none | 47 (574 to 634) | 4 (gargoyle idle) |
+
+- **(a) `d0` alone** separates at 0.05. On the siege side it rests on the residual size: at 0.015 the siege keeps
+  only 217 px, 1.09 times the size limit, and at 0.01 it passes.
+- **(b) the backdrop alone** separates on these sets, but the siege wall's median lies only 1.5 times above it
+  (0.073 against 0.05). The module documents why a wall seen through haze comes close to the backdrop, and a
+  noisier clip raises `far_bin` with its noise.
+- **(c) both** separates with margins on both sides. Each condition alone already keeps the siege hole refused, so
+  the rule stays safe if either is fooled.
+- **Per-hole rules** separate as well: behemoth and cocoon none for every threshold from 0.02 to 0.10, siege 47
+  frames for all. They were rejected because a lost-subject hole that merges with a larger revealed gap would be
+  excused whole. The per-pixel rule still sees the lost part (U-H12).
+- The rule also shortens two accepted chains that were revealed backdrop: the gargoyle's attack from 16 to 4 frames
+  (its wing against its body) and the automaton's walk from 10 to 7.
+
+### A6.3 The rule
+
+**Revealed pixel.** A core pixel below the silhouette in frame t is *revealed* when both hold:
+1. its decoded colour lies within `far_bin` of the frame's backdrop: `bins[i] ≤ far_bin`, P-5's own distance;
+2. its decoded colour lies farther than `far_bin` from its decoded colour in frame 0: the binned OKLab distance
+   `> far_bin`. It uses the same `bin()`, `oklab_distance` and `oklab_from_linear(srgb_to_linear(·))` as P-5.
+
+**Hole**, changed from A5.2: an 8-connected component of the pixels that are inside the core, below the silhouette,
+enclosed, **and not revealed**.
+- The enclosure is computed on the silhouette as before. A revealed pixel is still a non-silhouette pixel, so it
+  still links its neighbours to the frame edge, or does not.
+- Persistence, chaining and refusal are unchanged.
+
+**No new parameter.** Both conditions use `far_bin`, the clip's threshold for "distinguishable beyond codec noise".
+Condition 2 asks that question of two decodes of one pixel, condition 1 of a decode and the backdrop.
+- `media_style.ron` keeps `core_erode_px` 8, `min_core_hole_px` 200 and `min_core_hole_frames` 24, and gains no
+  field. Its P-9 comment is rewritten with the figures of §A6.5.
+- The coupling is recorded in that comment: a change of `far_min`, `k_far` or `noise_k` moves P-9 too, and whoever
+  changes them re-runs P-9's evidence sets.
+
+**Monotone.** Revealed pixels are only removed from holes, so every hole of the new rule lies inside a hole of the
+old one.
+- By induction over the frames, no chain can grow.
+- So a set that A5.2 accepted is still accepted; only a refusal can turn into an acceptance.
+- The tests below pin the cases where it must not.
+
+**Margins**, at `far_bin` 0.05:
+- **The revealed gaps are cleared**: no chain on either clip.
+  - Condition 2's threshold could rise to 0.10, twice `far_bin`, and both would still pass (cocoon 1 frame,
+    behemoth none). At 0.15 the cocoon is refused (26 frames).
+  - Condition 1's threshold could fall to 0.015, a third of `far_bin`, and both would still pass (cocoon 20 frames,
+    behemoth 9). At 0.01 the cocoon is refused (28 frames).
+- **The siege hole stays refused**: 47 frames at 572 to 631 px, 2.86 times the size limit and 1.96 times the frame
+  limit.
+  - Condition 1 alone keeps 492 px (2.46 times); condition 2 alone keeps 553 px (2.8 times).
+  - It stays refused, at 561 px or more, with condition 1's threshold raised to 0.10.
+  - Its `d0` p90 stays below `far_bin` in every frame (at most 0.044).
+- **Accepted sets**: the longest chain falls from 16 to 7 frames, so 24 frames now leaves 3.4 times the longest
+  accepted chain (was 1.5).
+
+### A6.4 Implementation
+
+The code changes are in `crates/asset_baker/src/plates/checks/core_hole.rs` and `checks.rs`, plus the version in
+`plates.rs`, the comment in `assets/catalog/media_style.ron`, the tests and the evidence. There is no tool change and
+no record field. One package, one implementation agent.
+
+- **`CoreFrame<'a>`** (new, `core_hole.rs`, `pub`, documented), the per-frame input of the tracker:
+  - `index: u32`, the source frame (from 0);
+  - `size: (u32, u32)`;
+  - `silhouette: &'a [bool]` (alpha ≥ `silhouette_alpha`);
+  - `rgb: &'a [u8]`, the canonical decode, 3 bytes per pixel in row order;
+  - `backdrop_bins: &'a [u16]`, P-5's binned distance to the backdrop for every pixel below the silhouette
+    (`NOT_MEASURED` in the silhouette);
+  - `far_bin: usize`, the clip's far threshold.
+- **`CoreHoleTracker::add_frame(&mut self, frame: &CoreFrame<'_>, spec: &PlatesSpec)`** replaces the current
+  signature. On frame 0 it also keeps a copy of `rgb` as `reference: Vec<u8>` (2.8 MB at 1280×720; one copy per
+  clip, not per frame).
+- **`core_holes`** takes the frame and the reference, and a pixel is a hole pixel when it is in the core, enclosed,
+  and not `revealed`. `revealed` is a private function evaluated only for pixels that are already core, enclosed and
+  below the silhouette (at most a few thousand per frame on the measured sets, against 921,600 pixels), so the two
+  OKLab conversions per such pixel cost nothing measurable and need no lookup table or `PERFORMANCE RATIONALE`.
+- **`checks.rs`:** `bin` and `NOT_MEASURED` become `pub(super)`; `CheckAccumulator::add_frame` builds the
+  `CoreFrame` from `rgb`, `bins`, the silhouette and `self.floor.far_bin` (it already computes all of them; `bins` is
+  passed by reference, not recomputed).
+- **Docs:** `core_hole.rs`'s module doc gains a **Revealed** definition, the changed **Hole** definition, the reason
+  (the behemoth's and the cocoon's gaps) and the monotonicity; "P-9 judges the alpha's shape alone" becomes "P-9 judges the alpha's
+  shape, and the source only to excuse revealed backdrop". `checks.rs`'s module line on P-9 says the same in one
+  clause.
+- **`PLATES_ALGORITHM_VERSION` becomes 4** (doc line: "Version 4: P-9 excuses revealed backdrop (Amendment 6)"). The
+  import checks' algorithm changed, so, as for version 3, every plated atlas re-bakes and re-records its figures. If
+  any test pins a `params_sha256` or a provenance text containing it, re-record it in the same commit.
+- **`accepted_tools` does not change.** The tool tree is unchanged. The two refused sets become acceptable under
+  the new baker without re-matting (§A6.5).
+
+**Unit tests.** In `core_hole.rs`, the helper `track` builds `CoreFrame`s: `rgb` paints the subject `[150, 80, 45]`
+over the backdrop `[130, 130, 130]`, with per-test colours for the cut rectangles, and `backdrop_bins` comes from the
+same binned distance against a flat backdrop of 130 (`far_bin` 500, i.e. 0.05). U-H1 to U-H7 keep their figures:
+their cuts show the subject's colour (a lost subject). New:
+- **U-H9, a revealed gap is no hole:** frame 0 is the solid subject with a 30×30 occluder of colour
+  `[230, 220, 190]` at `HOLE` (0.29 from the backdrop); frames 1 to 39 cut `HOLE` and show the backdrop there.
+  `longest()` is `None`.
+- **U-H10, a lost part that was already backdrop-grey is still a hole:** as U-H9, but the frame-0 colour at `HOLE`
+  is `[134, 134, 134]` (0.013 from the backdrop, below `far_bin`). Refused: frames 1 to 39, 900 px.
+- **U-H11, a changed colour that is not the backdrop is still a hole:** as U-H9, but frames 1 to 39 show
+  `[60, 60, 200]` at `HOLE` (0.26 from the backdrop). Refused: frames 1 to 39, 900 px.
+- **U-H12, the lost half of a half-revealed hole is followed:** frames 1 to 39 cut `[70, 65, 129, 94]` (60×30).
+  Its left half `[70, 65, 99, 94]` was the occluder of U-H9 in frame 0 and shows the backdrop; its right half
+  `[100, 65, 129, 94]` keeps the subject's colour. The chain spans frames 1 to 39 at exactly 900 px, with box
+  x 100..=129, y 65..=94.
+
+In `checks.rs`:
+- **U-H8** keeps its figures (the `hole()` scene shows the subject's colour).
+- **U-H13, a revealed gap through the accumulator:** frame 0 is `Scene::with_subject()` with the square
+  625..=654 × 385..=414 painted `[230, 220, 190]` at alpha 255; frames 1 to 25 set that square to alpha 0 with the
+  backdrop colour (not `dropped`). `core_hole` is `None` and `failures(&spec)` is empty.
+
+**Integration test** (`plates_tests.rs`):
+- **T-H1** is unchanged: the cut keeps the clip's colours, so it is a lost subject and is refused with the same
+  frames and box.
+- **T-H2, a revealed gap in a real clip passes P-9:** the fixture's square is chosen as in T-H1, with one more
+  condition: every pixel of the square in frame 0's canonical decode lies farther than 0.1 OKLab (2 × `far_min`)
+  from the record's backdrop `srgb8`. In frames 30 to 69 the clip's pixels of the square are painted with the
+  record's backdrop `srgb8` and the plates' set to 0. The clip is re-encoded lossless as T-Q2 does, and the set
+  re-hashed with `rehashed_set(.., Some(&clip))`. `measure_plates` gives `core_hole == None` and
+  `failures(&spec)` empty. Move T-Q2's ffmpeg encode into a helper `encode_lossless(frames_dir, clip)` that both use.
+
+### A6.5 Verification and stop rules
+
+The implementer runs this branch's release baker, `plates verify --report-only`, with the commands of
+`~/scratch/matting-env/runs/corehole/cmds.sh`, on these sets:
+- **The two refused sets**, copied to `~/scratch/p9-fix/sets/<clip>/<id>/` (the tool clears a clip's staging when it
+  re-runs the clip), with their clips in `~/scratch/video-qa/videos_g3/`: both must
+  report **P-9 core hole none** or a chain below 24 frames, and pass.
+- **The canonical siege set `016f730bb88f7f7c`:** still refused, 47 frames, 49 to 95.
+- **The 12 v4 sets, the smoke set `a4e80897fe031b13` and the g3 sets accepted by then:** the same verdicts, and no
+  chain longer than before. The expected chains are those of §A6.2 (gargoyle attack 4, automaton walk 7, gargoyle
+  idle 3, the rest 1 or none). The baker's fitted backdrop may move them by a frame or two.
+
+The figures go into a new evidence §12 in `docs/evidence/2026-12-09-grey-pilot-matting.md` (laid out as §11.3) and
+into the `media_style.ron` comment.
+
+**Stop and report** if:
+- either refused set is still refused;
+- the siege set passes;
+- any accepted set's chain grows, which would break the monotonicity.
+
+**Scripts.** The measurement scripts of this amendment are in `~/scratch/p9-fix/`:
+- `measure_p9.py` replays P-9 and the candidate rules;
+- `measure_bt.py` sweeps condition 1's threshold;
+- `run_all.sh` runs the sets, with results in `results.jsonl`, `bt.jsonl` and `log/`.
+
+**The two clips afterwards.** The tool has no import of a staged set, and none is added. Once this lands and
+`~/scratch/matting-env/bin/asset_baker` is rebuilt from it, the g3 batch re-mattes them: it skips clips that have a
+set, so it re-runs only refused clips. Until then the batch keeps running on the old baker, and every P-9 refusal it
+logs is checked against this rule.
+
+### A6.6 Out of scope, recorded
+
+- **A revealed gap whose occluder in frame 0 was close to the backdrop** (within `far_bin`) stays a hole and can
+  still be refused. No such case is known; it is the conservative side, and it would show up as a P-9 refusal whose
+  sheet shows a correct matte.
+- **A revealed gap seen through haze or smoke** (`dbt` above `far_bin`) is not excused either, for the same reason.
+- **A per-pixel minimum over a frame window for the core** (rejected in A5.2) is not revisited: the window cuts the
+  siege hole and adds a parameter.
+- **No new record field.** The number of revealed pixels is not recorded in `PlatesChecks`; the evidence scripts
+  measure it.
+- **Production refusals after these two.** The batch had matted 8 clips when this was measured (2 refused by P-9,
+  6 accepted). Further P-9 refusals are judged by the rule above; one that the rule does not clear and whose matte
+  is correct reopens this amendment, with its figures.
