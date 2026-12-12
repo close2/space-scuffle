@@ -16,7 +16,10 @@
 //! 3. **Non-Destructive Playtest:** Exiting playtest via `Escape` restores the editor state, document,
 //!    history, and camera completely unmodified.
 //! 4. **Clean Teardown:** Completely despawns all combat bubbles and visual FX entities upon exit.
-//! 5. **Autosave Is Not a Save:** The autosave copy never replaces the user's file and never clears
+//! 5. **Housed Units Are Not Picked:** A left click asks
+//!    [`presence_of`] like battle picking, so a unit inside a structure is never selected (plan
+//!    `2026-11-24-hidden-harvesters` D-10, Amendment 3, B-358).
+//! 6. **Autosave Is Not a Save:** The autosave copy never replaces the user's file and never clears
 //!    [`EditorDocument::dirty`].
 
 use std::path::{Path, PathBuf};
@@ -32,9 +35,11 @@ use sim_core::world::SimWorld;
 use sim_map::map_format::{MapDocument, MapFormatError};
 use sim_map::validation::validate_map;
 use sim_types::commands::{PlayerCommand, UnitOrder};
+use sim_types::snapshot::BubbleRenderInstance;
 use sim_types::{EntityId, PlayerId, SimScalar, SimVec2};
 
 use crate::battle_pipeline::driver::PipelineError;
+use crate::battle_pipeline::fog::presence_of;
 use crate::battle_pipeline::session::{
     BattleSession, CommittedBattleMetadata, ParticipantMetadata,
 };
@@ -367,6 +372,34 @@ pub fn playtest_hud_system(
     });
 }
 
+// PERFORMANCE RATIONALE:
+// Why: A left click must find the unit under the pointer among the playtest's bubbles.
+// What: One analytic ray-sphere test per bubble, keeping the nearest.
+// Trade-off: O(bubbles) per click rather than a spatial index, because this runs on a click.
+/// Returns the nearest bubble of player 0 that `ray_origin` + t·`ray_dir` (world space, t ≥ 0)
+/// passes through and that may be picked, from `bubbles` given as (world-space centre, record).
+///
+/// The editor has no fog, so [`presence_of`] with no fog decides: only a housed unit, inside a
+/// structure rather than on the map, is not pickable (plan `2026-11-24-hidden-harvesters` D-10,
+/// Amendment 3, B-358), as in battle picking.
+pub fn pick_playtest_unit<'a>(
+    ray_origin: Vec3,
+    ray_dir: Vec3,
+    bubbles: impl IntoIterator<Item = (Vec3, &'a BubbleRenderInstance)>,
+) -> Option<EntityId> {
+    bubbles
+        .into_iter()
+        .filter(|(_, bubble)| {
+            bubble.owner == PlayerId(0) && presence_of(None, bubble).is_pickable()
+        })
+        .filter_map(|(center, bubble)| {
+            ray_sphere_intersect(ray_origin, ray_dir, center, bubble.radius)
+                .map(|distance| (bubble.entity_id, distance))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(id, _)| id)
+}
+
 /// System handling unit selection and move/attack orders during playtest.
 #[expect(
     clippy::needless_pass_by_value,
@@ -413,23 +446,12 @@ pub fn playtest_input_system(
 
     // 1. Left Click: Select Player 0 Unit Bubble
     if mouse_buttons.just_pressed(MouseButton::Left) {
-        let mut closest_hit: Option<(EntityId, f32)> = None;
+        let bubbles = bubble_query
+            .iter()
+            .map(|(transform, instance)| (transform.translation(), &instance.0));
+        let closest_hit = pick_playtest_unit(ray_origin, ray_dir, bubbles);
 
-        for (transform, instance) in &bubble_query {
-            if instance.0.owner != PlayerId(0) {
-                continue;
-            }
-            let center = transform.translation();
-            let radius = instance.0.radius;
-
-            if let Some(t) = ray_sphere_intersect(ray_origin, ray_dir, center, radius) {
-                if closest_hit.as_ref().is_none_or(|(_, min_t)| t < *min_t) {
-                    closest_hit = Some((instance.0.entity_id, t));
-                }
-            }
-        }
-
-        if let Some((hit_id, _)) = closest_hit {
+        if let Some(hit_id) = closest_hit {
             if shift {
                 selection.toggle(hit_id);
             } else {
@@ -498,4 +520,91 @@ pub fn teardown_playtest_system(
         ..default()
     };
     selection.clear_all();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sim_types::{
+        AnimState, Concealment, ShapeKind, SilhouetteClass, StanceView, StatusFlags, UnitTypeId,
+        WeaponVisualKind,
+    };
+
+    /// A unit's record: entity `id` of `owner`, radius 0.5, housed or not.
+    fn bubble(id: u32, owner: u8, housed: bool) -> BubbleRenderInstance {
+        BubbleRenderInstance {
+            entity_id: EntityId(id),
+            shape: ShapeKind::UnitSphere,
+            silhouette: SilhouetteClass::HeavyHex,
+            unit_type: UnitTypeId::default(),
+            owner: PlayerId(owner),
+            world_pos: [0.0, 0.0, 0.5],
+            ground_z: 0.0,
+            radius: 0.5,
+            velocity: [0.0; 2],
+            heading_angle_rad: 0.0,
+            aim_angle_rad: 0.0,
+            is_attacking: false,
+            weapon_visual: WeaponVisualKind::Hitscan,
+            attack_target_pos: None,
+            anim_state: AnimState::Idle,
+            attack_swing: None,
+            hp_ratio: 1.0,
+            shield_ratio: 1.0,
+            shield_hit_flash: 0.0,
+            hull_hit_angle_rad: 0.0,
+            hull_hit_flash: 0.0,
+            build_or_queue_progress: None,
+            selected: false,
+            concealment: Concealment::None,
+            speed_boosted: false,
+            stance: StanceView::default(),
+            status: StatusFlags::default(),
+            construction_hp_ratio: None,
+            raises_itself: false,
+            barrier_ratio: 0.0,
+            housed,
+            mode_zone: None,
+            cliff_jump: None,
+        }
+    }
+
+    /// Picks along the ray from straight above, looking down at the `x` axis.
+    fn pick(bubbles: &[(Vec3, BubbleRenderInstance)]) -> Option<EntityId> {
+        pick_playtest_unit(
+            Vec3::new(0.0, 10.0, 0.0),
+            Vec3::NEG_Y,
+            bubbles.iter().map(|(center, record)| (*center, record)),
+        )
+    }
+
+    #[test]
+    fn the_nearest_own_unit_under_the_ray_is_picked() {
+        let low = (Vec3::new(0.0, 0.5, 0.0), bubble(1, 0, false));
+        let high = (Vec3::new(0.0, 3.0, 0.0), bubble(2, 0, false));
+        let aside = (Vec3::new(4.0, 6.0, 0.0), bubble(3, 0, false));
+        assert_eq!(pick(&[low.clone(), high, aside]), Some(EntityId(2)));
+        assert_eq!(pick(&[low]), Some(EntityId(1)));
+        assert_eq!(pick(&[]), None);
+    }
+
+    #[test]
+    fn another_players_unit_is_not_picked() {
+        let enemy = (Vec3::new(0.0, 3.0, 0.0), bubble(2, 1, false));
+        let own = (Vec3::new(0.0, 0.5, 0.0), bubble(1, 0, false));
+        assert_eq!(pick(std::slice::from_ref(&enemy)), None);
+        assert_eq!(pick(&[enemy, own]), Some(EntityId(1)));
+    }
+
+    /// B-358: a housed unit is not on the map, so the ray passes it to the unit below; the control
+    /// is the same unit out of its structure.
+    #[test]
+    fn a_housed_unit_is_not_picked() {
+        let housed = (Vec3::new(0.0, 3.0, 0.0), bubble(2, 0, true));
+        let below = (Vec3::new(0.0, 0.5, 0.0), bubble(1, 0, false));
+        assert_eq!(pick(std::slice::from_ref(&housed)), None);
+        assert_eq!(pick(&[housed, below]), Some(EntityId(1)));
+        let out = (Vec3::new(0.0, 3.0, 0.0), bubble(2, 0, false));
+        assert_eq!(pick(&[out]), Some(EntityId(2)), "the control");
+    }
 }

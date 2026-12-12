@@ -36,9 +36,9 @@ use sim_types::{
     MoverType, PerPlayer, PhaseEnd, PlayerId, PlayerUpgradeState, ProjectileTargetLossBehavior,
     RallyRoute, RallyTarget, ResourceNodeId, SimAngle, SimScalar, SimVec2, SpawnOrder, SplashCliff,
     SplashImpact, SplashLine, SplashLineAxis, SplashLineOrigin, SplashShape, SplashSpec,
-    SplashZone, StrafeSpec, StructureStrike, Supply, ThrowSpec, Tick, TimedLifeSpec, TurretIdle,
-    UnitOrder, UnitStatDeltas, UnitTypeId, VisibilityState, WeaponClassId, WeaponSpec,
-    WeaponVisualKind,
+    SplashZone, StrafeSpec, StrikeIntervals, StructureStrike, Supply, ThrowSpec, Tick,
+    TimedLifeSpec, TurretIdle, UnitOrder, UnitStatDeltas, UnitTypeId, VisibilityState,
+    WeaponClassId, WeaponSpec, WeaponVisualKind,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use xxhash_rust::xxh64::Xxh64;
@@ -301,6 +301,14 @@ macro_rules! fields {
             }
         }
     };
+}
+
+/// Plan `2026-12-09-permanent-cloak-and-thor-modes` §6 (schema 86): the gaps as a length, then
+/// each gap's two little-endian bytes; the unused inline entries are not encoded.
+impl Canonical for StrikeIntervals {
+    fn encode(&self, encoder: &mut Encoder) {
+        self.gaps().encode(encoder);
+    }
 }
 
 impl Canonical for AttributeBonuses {
@@ -793,6 +801,9 @@ fields!(WeaponSpec {
     attacks_count,
     first_strike_delay_ticks,
     strike_interval_ticks,
+    // Plan `2026-12-09-permanent-cloak-and-thor-modes` §6 (schema 86): the uneven gaps, an
+    // option tag first, then their count and each gap.
+    uneven_strike_intervals,
     followup_max_distance,
     channeled,
     period_ticks,
@@ -1935,6 +1946,23 @@ mod tests {
         });
         assert_ne!(digest(&jumping), digest(&later));
         Ok(())
+    }
+
+    /// Plan `2026-12-09-permanent-cloak-and-thor-modes` §6: no gaps encode the option tag 0
+    /// alone; gaps their tag 1, their count's eight bytes, then each gap's two bytes.
+    #[test]
+    fn uneven_strike_gaps_encode_their_tag_count_and_ticks() {
+        use sim_types::StrikeIntervals;
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 89, 0, 0, 0];
+        let mut bytes = header.to_vec();
+        bytes.push(0);
+        assert_eq!(digest(&None::<StrikeIntervals>), xxh64(&bytes, 0));
+        let gaps = StrikeIntervals::from_ticks(&[2, 0x0104, 2]);
+        let mut bytes = header.to_vec();
+        bytes.push(1);
+        bytes.extend(3_u64.to_le_bytes());
+        bytes.extend([2, 0, 0x04, 0x01, 2, 0]);
+        assert_eq!(digest(&gaps), xxh64(&bytes, 0));
     }
 
     /// Plan `2026-12-08-liberator-defender-viking-landing` §6, P-7: `SwitchMode` encodes the tag

@@ -651,4 +651,12 @@ Built on branch `faction-wp4` (worktree `.claude/worktrees/faction-wp4`): WP0 `7
 - **Merge of the Nydus build (`nydus-wp4` `06402829`).** Both features kept whole; Nydus's `catalog/foundation.rs` is
   taken (it carries WP4's `build_vital_start`), schema 88 now follows Nydus's 87, and the goldens and pins are
   re-recorded at 88 with the trace-identity proof (evidence §6). The `64x64, 400` row is measured by callgrind
-  instruction counts (evidence §6.3). The cloak/Thor schema (86) arrives with the next merge round.
+  instruction counts (evidence §6.3): per tick 84,099,054 base, 84,149,686 head, +0.06 %, under the bar
+  head ≤ base × 1.05: pass. The cloak/Thor schema (86) arrives with the next merge round; the package gate runs on
+  that tree.
+- **Merge of Nydus on cloak/Thor (`nydus-wp4` `84bd3bd8`: cloak/Thor `0299dc34` at 86, `origin/main` `f133fb64`,
+  Nydus at 87).** Both sides kept whole (evidence §7): the catalog error's doc names both new causes, the schema
+  history keeps 86 and 87 below 88, and a client test fixture gains the new `raises_itself` field. Trace-identity
+  probe: faction's hashed state unhashed at 87 reproduces every `nydus-wp4` golden and pin, native debug and release.
+  Re-recorded at 88: `golden_replay` and `golden_replay_coven` take new lists (cloak/Thor's behaviour moves them, as at
+  87); `golden_replay_orders` and the 15 pins keep the previous 88 values. The package gate runs on this tree.

@@ -317,6 +317,23 @@ target, doc tests), green. Native debug: `golden_replay_tests`, `horizon_pocket_
 `horizon_wp23_tests`, green. `wasm32-wasip1` release: `golden_replay_tests`, green. `workspace_checks` and
 `client_diagnostics` `showcase_storyboard_tests`, green.
 
-**Pending** (queued as `~/scratch/nydusfinish/RUN.sh`, under the gate lock): P-23's matrix comparison and the movement
-harness against `647ef9a6`, the `64x64, 400` throughput row by wall clock (three alternating runs with load
-averages) and by callgrind instruction counts, then `cargo gate quick`.
+**P-23 and S-N7** (`~/scratch/nydusfinish/RUN.sh 06402829`, one hold of the gate lock, 2026-12-11; head
+`nydus-wp4` `06402829` against base `647ef9a6`, both built from `git archive` in release).
+
+- *Matrix (P-23's matrix half).* `matchup_trace --all-battles` (244 runs, 0 expectation failures on the seeds of
+  record and over all seeds, on both trees): `matrix.csv` and `matrix.md` are byte-identical. Every battle has the
+  same winner, survivors and end tick, so P-23 holds and S-N1 does not fire. As extra evidence the movement harness's
+  14 families (development seeds 1–1000 each) give byte-identical CSVs on the two trees.
+- *Wall clock (S-N7).* The release bench (`cargo bench -p sim_core --bench throughput`), three alternating base/head
+  runs, each row the bench's median of 3. The host was under heavy load from another user (1-minute load averages
+  291, 80, 48, 34, 69 and 89 at the start of the six runs, on 16 CPUs), so the figures are noisy, but they are
+  readable: every row of every run of both trees stays above the 25 ticks/s floor. The `64x64, 400` row is base 55,
+  62, 51 and head 57, 65, 65 ticks/s; the lowest figure of any row on head is 34 (`64x64, 6 creep sources`, 400) and
+  on base 31 (`showcase_canyon`, 400). S-N7 does not fire.
+- *Instruction counts.* Callgrind on the `64x64, 400` row (cliff-build's driver maker, ticks 0 and 300, per-tick
+  difference): base 84,080,513 Ir per tick, head 84,098,372, a change of +0.02 %. The Nydus state costs the 400-unit
+  battle no measurable work, which confirms the wall-clock reading independently of the load.
+
+**Quick gate.** `cargo gate quick` on `06402829`: green, no failing target (tests 547 s wall, slice `anon` peak
+20.1 GiB; the quick tier writes no stamp). The package gate is next; it waits until cloak/Thor's schema 86 is merged
+into this branch, since Nydus's 87 stacks on it.

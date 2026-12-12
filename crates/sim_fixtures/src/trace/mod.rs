@@ -609,7 +609,7 @@ impl BattleTrace {
 pub fn strikes_on_release(weapon: &WeaponSpec) -> u8 {
     if weapon.first_strike_delay_ticks > 0 {
         0
-    } else if weapon.strike_interval_ticks == 0 {
+    } else if weapon.strikes_land_together() {
         weapon.attacks_count
     } else {
         1

@@ -694,6 +694,7 @@ Built on branches `cliff-build` (WP0–WP3) and `cliff-wp4` (WP4, WP5, from `cli
 | WP4 | `6095e2a4` | `CliffJumpView` and the parabola height in the snapshot, Walk in flight, the walker glide (`client::raised::cliff_glide`), the GPU captures |
 | WP5 | this commit | `DESIGN.md` (B-213 fixed, B-352 kept open, the Movement and rendering rows), this section, the index row, Q0212 |
 | Merge | the merge of `faction-wp4` `95189ee4` | The chain below cliff: bunker, Nydus (schema 87) and faction construction (88); cliff's step renumbered 88 → 89, goldens and pins re-recorded for the schema only by the latency probe at 88; P-12 re-run (evidence, "Merge of faction-wp4") |
+| Merge | the merge of `faction-wp4` `73e6d850` | The chain below cliff gains cloak/Thor (schema 86) under Nydus (87) and faction (88); cliff stays 89, the latency probe at 88 reproduces `faction-wp4`'s goldens and pins; `golden_replay` and `golden_replay_coven` re-recorded for the schema only; P-12 re-run (evidence, "Merge of faction-wp4 with cloak/Thor") |
 
 **Decisions taken while building** (Q0002; each can be brought back; the full text is in the evidence):
 
