@@ -107,6 +107,10 @@ fn registered_adapter(
             DrawAdapter::Standard,
             functions.get_id::<MaterialDraw<StandardMaterial>>(),
         ),
+        MaterialSource::GlassShadow { .. } => (
+            DrawAdapter::GlassShadow,
+            functions.get_id::<MaterialDraw<client::glass_shadow::GlassShadowMaterial>>(),
+        ),
         MaterialSource::Unsupported { .. } => return Err("unsupported material draw association"),
     };
     match expected {

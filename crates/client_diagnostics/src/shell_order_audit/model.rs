@@ -153,6 +153,14 @@ pub(crate) enum MaterialSource {
         /// Locked engine's complete CPU material descriptor.
         description: String,
     },
+    /// Real glass shadow decal material (`client::glass_shadow`) and its complete 48-byte CPU
+    /// uniform. The decal is a child of its bubble, drawn in the same transparent phase.
+    GlassShadow {
+        /// Actual material asset ID.
+        id: String,
+        /// Exact initialized uniform bytes.
+        uniform: Vec<u8>,
+    },
     /// No typed adapter exists; coverage is explicit rather than inferred.
     Unsupported {
         /// Concrete missing association or unsupported type.
@@ -207,6 +215,8 @@ pub(crate) enum DrawAdapter {
     Shell,
     /// Actual registered `StandardMaterial` draw tuple.
     Standard,
+    /// Actual registered glass shadow decal material draw tuple.
+    GlassShadow,
 }
 
 /// Explicit admission outcome; unsupported commands never gain a proxy exemption.

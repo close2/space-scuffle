@@ -1795,6 +1795,43 @@ O-13, O-14 and O-16 are answered above. O-15 stays at its default: the repositor
 the fallback-capable copy in `~/scratch/grey-pilot/bin/` is put on `PATH` only for a physical-GPU capture, never
 under `cargo gate`.
 
+### A4.4 package fix (2026-12-12)
+
+`cargo gate package` on 7102ac54 failed two targets; both pass on `origin/main` 52ed5f2a (run alone, lavapipe), so
+WP-GS broke them. Neither is fixed by changing the shadow, whose look the owner approved.
+
+**`client_diagnostics` `actual_loaded_scene_validates_temporary_and_synchronized_proxy_lifecycles`.** Nothing
+animates: the two ready frames differed only in the render IDs of the two glass shadow decals. The audit admits a
+temporary render proxy, whose ID changes every frame, only through a typed material adapter (shell, standard); the
+decal's `GlassShadowMaterial` had none, so its proxy was `Unsupported` and its ID was compared exactly. Fix: a third
+adapter, `DrawAdapter::GlassShadow` with `MaterialSource::GlassShadow { id, uniform }` (the 48-byte uniform),
+inventoried in `source.rs`, matched to its registered draw tuple in `association.rs`, and checked prepared in
+`phase.rs`. A changed decal uniform or a wrong tuple still fails. The GPU test now also requires every transparent
+draw in the scene to be admitted, and one decal per shell. New unit test:
+`a_glass_shadow_decal_is_admitted_only_through_its_own_material_tuple`.
+
+**`client` `weapon_looks_fire_in_a_staged_battle`, `none+weld_sparks (Below)`.** The decal is not what changed the
+count: run and blank start from byte-identical baselines, and the blank's count barely moved (36 on main, 34 here).
+What changed is the ground. Before WP-GS the struck bubble's opaque shadow-map shadow covered the zone beside it on
+the attacker's side (mean luminance 109). The faint glass shadow leaves it nearly bare floor (156). A glow such as
+the weld's moves fewer pixels by 32 levels over bright ground. Measured beside the struck bubble on lavapipe, run
+against baseline / blank against baseline / run against blank frame for frame:
+
+| Subject | main 52ed5f2a | branch |
+|---|---|---|
+| weld_sparks (Below) | 112 / 36 / 75 | 72 / 34 / 38 |
+| gauss_tracer+bullet_hit (Below) | 122 / 13 / 106 | 70 / 12 / 58 |
+| needle_volley+needle_hit (Across), the lowest elsewhere | 38 / 0 / 39 | 38 / 0 / 39 |
+
+The old rule (run ≥ 2 × blank + 20) used the factor 2 to cancel the units' animations, which change those pixels
+in both runs. The test's own invariant is that a run and its blank show the same battle frame for frame. Fix:
+compare each run frame with the same blank frame (`seen_against` with a reference) and require at least
+`IMPACT_MARGIN` (20) px. The animations then cancel exactly, and the factor had nothing else to do. 20 is what the
+old rule already asked of an impact whose blank changed nothing. An impact drawn inside the struck bubble, or not
+at all, still changes 0 px and fails. The new rule needs the frame-for-frame invariant, so the test now fails a
+subject whose two baselines differ by `SEEN_LEVEL` anywhere. The blank-against-baseline counts are still printed,
+and the cross-plane `UNDER_ALLOWANCE` check is unchanged.
+
 ## Amendment 5: S-P3 remedy (owner 2026-12-11, option A)
 
 WP-T2 triggered stop rule S-P3 on `siege_workshop_idle` (evidence §10.2). With the canonical 8-bit input, MatAnyone 2
