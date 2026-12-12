@@ -82,3 +82,34 @@ On `ff865380` (WP5 commit 1: Salvage and the rally, the countdown listed unhashe
 `coven_mirror_tests`, `checksum_state_tests` 25/25, every `horizon_*` pin and `unified_crowd_horizon_tests`,
 `mechanic_gaps_tests`, `garrison_tests`, and `sim_fixtures` `trace_tests` 22/22 passed. **S-G2 did not fire**: no
 reader of the new field reaches a shipped world before it is hashed. `9c138ce3` then encodes it at schema 90.
+
+## 5. Round B: the matrix restatement (WP9, Q0190 (a))
+
+Outcome per battle and seed, base `7547f50f` (`matrix-outcomes.log`) against the WP7 tree (`matrix-outcomes-head.log`,
+the same scratch logger): two battles move, both by the death burst (counter (b) predicted exactly these), and both keep
+their claims and ranges (the matrix test passes unchanged).
+
+| Battle | Seed | Base (blue, red living) | Head | First difference |
+|---|---|---|---|---|
+| 11a, 2 banelings vs 5 marines | 11 | 0, 5 | 0, 0 | tick 2: the marines' first volley kills a Baneling analogue, which now bursts |
+| 11a | 22, 33, 3203386110 | unchanged | unchanged | — |
+| 32, 30 marines vs 15 banelings | 11 | 10, 0 | 0, 1 | tick 2, as above |
+| 32 | 22 | 5, 0 | 0, 1 | tick 2 |
+| 32 | 3203386110 | 0, 0 | 0, 1 | tick 2 |
+| 32 | 33 | 2, 0 | 0, 1 | tick 2 |
+
+Battle 32's winner changes on every seed: a genuine 5.0.14 fix (B-361), allowed by Q0190 (a). No Baneling bursts twice
+(P-7) and none stalls (S-G4 did not fire).
+
+## 6. Round B: the re-record and the bars (WP9; `~/scratch/gaps-build/RUN-head.log`)
+
+On `6f52df7d` (simulation identical to `97ec15e7`):
+
+- **Pins.** Release `sim_core` and `sim_fixtures`: 186 suites green with the re-recorded goldens and pins;
+  `wasm32-wasip1` golden replays 5/5.
+- **Callgrind** (`64x64, 400`): head 85,733,848 Ir per tick against base 86,222,859: **−0.567 %** (S-G8 bar +2 %);
+  head checksum after 300 ticks `d5c8991be6404565` (schema 90).
+- **Throughput** (`cargo bench -p sim_core --bench throughput -- --floor 25`): every scenario meets 25 ticks/s; the
+  slowest rows are `64x64, 6 creep sources` (46) and `showcase_canyon` (53).
+- **P-22.** The movement-order rotations are covered by `garrison_tests` (P-5 under rotations 0, 1, 7) and the
+  determinism lockstep suite; the four-build determinism jobs run on CI.

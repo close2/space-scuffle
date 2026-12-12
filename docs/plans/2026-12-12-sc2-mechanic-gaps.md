@@ -759,3 +759,36 @@ which WP5 must build in place of §2.2 rule 1's 37 (D-1's `floor`).
 - **Q0217 filed** ([`0217`](../questions/open/0217-controlled-morph-cancel-refund.md), evidence F-W4): a cancelled
   morph of a controlled unit refunds the original owner although the controller paid. Default **(a) keep**: fixing
   it needs a recorded payer, a new hashed field outside this batch. The build proceeds on (a).
+
+## As built (implementation agent, round B, 2026-12-12; before merge)
+
+Branch `gaps-build`, round A's tree `2815d1a5` plus Amendment 1. WP5–WP10 in order; evidence §3–§6.
+
+| WP | Commit | As built |
+|---|---|---|
+| Amendment 1 | `7547f50f`, `ff865380` | Q0216 U-37 (b) and Q0217 (default (a), keep); the plan text landed in the second commit, which the first left out |
+| Base records | (scratch) | The §8 counters and base records before WP6 (R-A1; evidence §3): no golden, pin or matrix battle holds an (a), (c) or (d) event; (b) occurs in matrix battles 11a and 32 and one Horizon battle-check test. Callgrind base 86,222,859 Ir per tick |
+| WP5 | `a793ebb1`, `9c138ce3` | D-1, D-2. `world/salvage.rs` (`count_down_salvage`, `SimWorld::complete_salvages`, `SalvageRecord`, `salvage_share`), `catalog/salvage_validation.rs`. The probe at schema 89 left every golden and pin identical (S-G2 did not fire, evidence §4); schema 90 encodes `Entity::salvage_remaining_ticks` after `larva_of` and carries WP3's `LeaveMode` key |
+| WP6 | `ab7e154c` | D-8 (`ArmorDuring`, one weapon-strike reader; spell damage takes no armour already), D-6 (`glides_to_rest`; see F-W6), D-9 (`restore_plane`, `restore_plane_order`) |
+| WP7 | `3939a8d7` | `on_death: true` on the Baneling analogue |
+| WP8 | `a057b746` | Explode and Salvage as instant casts on the card; Cancel for an interruptible mode channel through `channel_states`; `PlayerView::salvages` and the queue column's Salvaging bar. See R-B6 |
+| WP9 | `6f52df7d` | The one re-record at schema 90 (three goldens, eight Horizon pins, battle 27, the default sandbox); matrix battles 11a (seed 11) and 32 (every seed) restated with their first difference (tick 2); evidence §5–§6 |
+| WP10 | this commit | `DESIGN.md` rows, this section, the index row, evidence |
+
+**Findings.**
+
+| # | Finding | Decision |
+|---|---|---|
+| F-W6 | D-6's glide needed two lines in `movement/locomotion.rs`: the anchored branch calls the existing `coast` for a channel into a gliding mode (`stands_anchored`), and a movement-path switch into a gliding mode starts with the existing `CastStart::CastGliding` instead of `WaitForRest` (the Liberator's zoned Defender Mode reaches its switch only through that path). No new motion law or steering: both reuse existing steps | Judged inside S-G3 ("calling the existing step with no goal"); recorded for the orchestrator to confirm |
+| F-W7 | The landing glide sets `own_velocity` to 0 on each of its steps, so a coast into Assault Mode stops where the landing glide takes over (D-6's hand-off) | No change for any landing that starts at rest |
+
+**Decisions recorded (Q0002).**
+
+| # | Decision | Why | Brought back by |
+|---|---|---|---|
+| R-B1 | `SalvageSpec` has no `ended_by_damage` | 5.0.14 has one salvage behaviour, always ended by damage (G6); a field with one legal value is dead data | A salvage that survives damage |
+| R-B2 | A salvaging structure is dropped from every command at routing (`GameCommandError::Salvaging` when none is left); Load into it is refused by `admit_load`, boarding at the door with `TransportAdmissionError::Busy` | 5.0.14's `DisableAbils` disables every ability; one rule instead of one refusal per admission path | — |
+| R-B3 | The countdown counts the command's tick (the upkeep runs after commands): removal at the end of the 89th tick counting the command's, as production jobs count | One convention for countdowns started by a command | — |
+| R-B4 | `CarrierOccupied` refuses a command only when every recipient is an occupied salvager; in a mixed selection the occupied ones skip the cast | As other per-recipient cast refusals | — |
+| R-B5 | P-21's encoding test is a unit test in `checksum/encoding.rs` beside the other field tests | Where every encoding test lives | — |
+| R-B6 | WP8 builds the card buttons, the Cancel entry and the countdown bar; it does not build feed lines for `SalvageRecord` (published by `SimWorld::salvages`) or a `DetonationRecord`, nor the GPU capture of the Bunker card | No feed reads per-tick records of this kind yet; the records are the simulation's half. The capture needs the physical GPU and a showcase scene with a salvaging Bunker | A feed plan; the next HUD capture round |
