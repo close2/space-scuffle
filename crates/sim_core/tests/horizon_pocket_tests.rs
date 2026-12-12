@@ -87,10 +87,10 @@ const POCKET_TOLERANCE: f64 = 0.1;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-/// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 85 -> 87): each carrier's load
+/// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 86 -> 87): each carrier's load
 /// countdown (`Entity::load_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`) and
 /// the schema number are hashed; behaviour unchanged (the trace-identity probe, that state unhashed at
-/// schema 85, reproduces the previous value).
+/// schema 86, reproduces the previous value).
 const SOLVER_CHECKSUM: u64 = 8_191_149_387_834_288_976;
 
 /// The attacker of the scene: radius 0.375, speed 0.1875, range 0.75, push priority 10.

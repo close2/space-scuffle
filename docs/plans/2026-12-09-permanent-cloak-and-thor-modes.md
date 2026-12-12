@@ -595,3 +595,44 @@ F-2 marked closed by this plan; this plan's `## As built`; `docs/plans/README.md
 
 - `~/scratch/combat_wp3_data/` (the data copy), `~/scratch/sc2-wiki/` (secondary).
 - `~/scratch/cloak-thor-build/` for WP0's base and the packages' logs.
+
+---
+
+## As built
+
+Built on branch `cloak-thor-build`, 2026-12-09 to 2026-12-10, from `main` `3d0121e5`; `burrow-build` merged at
+`7c6153a8` (zerg-burrow WP0 and WP1, the stance sight WP4 builds on) and `spells-build` `e130e425` (`main` with
+`kprime-land`'s schema 84 and control-spells' 85) at `cf47e2eb`. Evidence:
+[`docs/evidence/2026-12-09-permanent-cloak-and-thor-modes.md`](../evidence/2026-12-09-permanent-cloak-and-thor-modes.md).
+
+| WP | Commit | What |
+|---|---|---|
+| WP0 | `32af2157` | V-1 to V-6 settled (none contradicts §2); the schema step renumbered to **86**; B-338 to B-341 unchanged (evidence §1) |
+| WP1 | `32af2157` | `UnitArchetype::permanently_cloaked`, `stance_cloak` at every cloak write, two typed load refusals, the two `units.ron` rows; P-1 to P-6 (evidence §2) |
+| WP4 | `e21850a2` | `UnitModeSpec::detection_radius_override`, `Entity::stance_detection_radius`, `collect_sights`; the Observer analogue's `surveillance` mode and switch; P-14, P-15, P-3's Observer half (evidence §3) |
+| WP2 | `c6ad157a` | `StrikeIntervals`, `WeaponSpec::uneven_strike_intervals`, `interval_after`; checksum schema 86; P-7 to P-9 (evidence §4) |
+| WP3 | `46936795`, `a8469c32` | Explosive Payload as the Thor analogue's default, the `high_impact` mode and switch, Smart Servos' Thor part, B-338 fixed; P-10 to P-13 and the rotation probe; T-1's Explosive Payload digests (evidence §5) |
+| WP5 | `e2a6aaf1` | The Thor analogue's looks, two card tests, matrix battle `43_cloaked_abductor_vs_4_marines` (evidence §6) |
+| — | `cf47e2eb`, `18e9d536` | `spells-build` merged; goldens and pins re-recorded at schema 86 after the latency probe reproduced them at 85 (evidence §5.4) |
+| WP6 | this commit | `DESIGN.md` (Abilities row, B-68 and B-69 narrowed, B-338 fixed), strike-delays F-2 closed, the index row, this section |
+
+**Measured** (`RUN.sh`, base `3d0121e5` against `e2a6aaf1`; evidence §2.3, §6.2): the matrix is identical on every
+battle but the new 43; 13 harness families are identical and `mirror` differs on exactly the 84 predicted Dark
+Templar seeds; battle 14 is identical on 68 seeds; the largest callgrind rise is +0.216 %. Battle 43 meets its
+pre-registered bar on all 20 seeds. No stop rule fired (S-1 to S-8).
+
+**Deviations from this plan, recorded:**
+
+- **§10, F-6 (splash look):** §10 says Explosive Payload's 0.5 splash gets no area look, but `effect_catalog_tests`
+  requires every splash weapon to name one. The row names the shipped `flak_burst` (the Liberator analogue
+  `sky_bastion`'s rocket burst), which `effect_subjects::splash_subjects` binds to the widest reach sharing it, so it
+  draws at 0.5. No new effect, clip or art; F-6 (a look made for this splash) stays in the client backlog.
+- **P-12 wording:** the researched switch draws over the authored range and scales the draw to 0 (the shipped
+  channel rule), so the generator advances as without the research rather than not at all (evidence §5.1).
+- **Smart Servos' deltas** are authored as the `f32` value of 4.4643 so the researched maximum is exactly 0
+  (evidence §5.1).
+- **Surveillance stance orders:** the Observer analogue's `surveillance` stance orders carry `attack: None`, not
+  `ScanMove`, per the attack-orders D-1 catalog rule for an unarmed unit (evidence §3.1).
+
+**Open after this plan:** B-339 (research), B-340 (minor), B-341 (a mode channel cannot be cancelled; with B-97).
+**Pending:** the package gate; the index row moves to `Done` when it is green.

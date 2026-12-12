@@ -411,6 +411,7 @@ fn melee_free_mode() -> UnitModeSpec {
         burrowed: false,
         collision_class: None,
         sight_radius_override: None,
+        detection_radius_override: None,
         ground_weapon_override: None,
         air_weapon_override: None,
         zone: None,

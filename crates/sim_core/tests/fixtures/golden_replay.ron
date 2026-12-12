@@ -716,10 +716,14 @@
 // attacker plane (`ActiveProjectile::attacker_plane`, after `chain`), the `UnitOrder` tag 32 (`CancelChannel`) and the
 // schema number are hashed. Behaviour: none. The trace-identity probe (that state unhashed, at schema 84) reproduces
 // the previous list at every checkpoint, on native release.
-// Re-recorded for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 85 -> 87): each carrier's load countdown
+// Re-recorded for checksum schema 86 (plan `2026-12-09-permanent-cloak-and-thor-modes` §6, 85 -> 86): each weapon's
+// uneven strike gaps (`WeaponSpec::uneven_strike_intervals`, after `strike_interval_ticks`) and the schema number are
+// hashed. Behaviour: none. The trace-identity probe (the gaps unhashed, at schema 85) reproduces the previous list at
+// every checkpoint, on native release.
+// Re-recorded for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 86 -> 87): each carrier's load countdown
 // (`Entity::load_cooldown`, after `unload_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`,
 // after its idle ticks) and the schema number are hashed. Behaviour: none. The trace-identity probe (that state
-// unhashed, at schema 85) reproduces the previous list at every checkpoint, on native release.
+// unhashed, at schema 86) reproduces the previous list at every checkpoint, on native release.
 (
     checksum_schema: 87,
     seed: 0x5EED_0F_5CAFF1E,
@@ -746,16 +750,16 @@
         (tick: 640, squads: ["red_psi"], order: HoldPosition),
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
-checksums: [
+    checksums: [
         0x862f5ed7f5b2283d,
         0x03295000e4bb9833,
         0xb246a4bafbc5d449,
         0xca7d0b372615b8d7,
-        0x1d58b1a3be1ce0f7,
+        0x25fdfaad3fa9ce7e,
         0x96fe752a61b7b019,
         0x71d1320f7950132c,
         0x6980104cdee4325b,
-        0x4715fd27285f605b,
+        0x6980a1bf559b3a21,
         0xd7e04dbff35165a0,
         0xcd5f144d9a83ecc2,
         0xff4892a83008e922,
@@ -767,5 +771,5 @@ checksums: [
         0xd58a14785262a6e3,
         0xd2473642f2dbb754,
         0x851da5a85f8b01eb,
-],
+    ],
 )
