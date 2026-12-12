@@ -1,5 +1,5 @@
 //! Pre-matted alpha plates, end to end (plan `docs/plans/2026-12-09-grey-backdrop-ml-matting.md`,
-//! §6 T-P1 to T-P9, Amendment 3 §A3.5 T-L1 to T-L3 and §A3.6 T-Q1 and T-Q2, Amendment 5 T-H1).
+//! §6 T-P1 to T-P9, Amendment 3 §A3.5 T-L1 to T-L3 and §A3.6 T-Q1 and T-Q2, Amendment 5 T-H1, Amendment 6 T-H2).
 //!
 //! # Fixture
 //! `tests/fixtures/plates/` holds one real pilot clip (`aether_automaton_idle.mp4`, a
@@ -21,7 +21,7 @@
 //! T-Q1 and T-Q2 change a temporary copy of the fixture (a pasted veil in one plate; a band of
 //! the subject's own colour reaching the frame's edge, in the clip and its plates), re-hash it
 //! as a tool would, and measure it; T-H1 cuts a persistent hole into the subject's core the
-//! same way. T-L2 makes a zooming clip from the fixture (every frame and
+//! same way, and T-H2 reveals backdrop there (the clip painted with the backdrop, re-encoded). T-L2 makes a zooming clip from the fixture (every frame and
 //! its plate pushed in by the same map, re-encoded and re-hashed) and bakes it with the scale
 //! lock (Amendment 3 §A3.5). The committed fixture is never changed.
 
@@ -786,9 +786,49 @@ fn t_q1_a_pasted_veil_is_refused_and_the_fixture_passes() {
     }
 }
 
+/// The side of the square T-H1 and T-H2 cut into the subject's core, in pixels.
+const CORE_CUT: usize = 30;
+
+/// The frames T-H1 and T-H2 cut the square from.
+const CUT_FRAMES: std::ops::Range<usize> = 30..70;
+
+/// The top-left pixel of a [`CORE_CUT`]-pixel square inside the fixture's core: with a margin
+/// wider than the core's erosion, opaque in frame 0 and in every frame of [`CUT_FRAMES`] (so
+/// it lies inside the core and a cut is enclosed), at even coordinates (so its edges fall on
+/// the 4:2:0 chroma grid), and whose top-left pixel `(x, y)` `accept` takes. The first in scan
+/// order of a 4-pixel grid.
+fn core_square(
+    fixture: &LoadedPlates,
+    spec: &PlatesSpec,
+    accept: impl Fn(usize, usize) -> bool,
+) -> (usize, usize) {
+    let (width, height) = (
+        fixture.record.source.width as usize,
+        fixture.record.source.height as usize,
+    );
+    let margin = spec.core_erode_px as usize + 2;
+    let span = CORE_CUT + 2 * margin;
+    let frames: Vec<usize> = std::iter::once(0).chain(CUT_FRAMES).collect();
+    let opaque = |x: usize, y: usize| {
+        frames.iter().all(|f| {
+            (y..y + span).all(|r| (x..x + span).all(|c| fixture.planes[*f][r * width + c] == 255))
+        })
+    };
+    (0..height - span)
+        .step_by(4)
+        .flat_map(|y| (0..width - span).step_by(4).map(move |x| (x, y)))
+        .map(|(x, y)| (x + margin, y + margin))
+        .find(|(x, y)| opaque(*x - margin, *y - margin) && accept(*x, *y))
+        .expect("the subject has an opaque square inside its core")
+}
+
 /// T-H1: the committed fixture passes P-9 with no core hole; the same plate set with a 30×30
 /// hole cut into the subject's core through frames 30 to 69 (in a re-hashed temporary copy)
-/// fails P-9, which follows the hole through exactly those frames and within that square.
+/// fails P-9, which follows the hole through exactly those frames and within that square. The
+/// clip keeps its colours there, so the hole is a lost subject; the smallest hole is 880 px,
+/// not 900, because 20 of the square's pixels show colours within `far_bin` of the backdrop
+/// and farther than it from frame 0's in some frame (the automaton's grey metal moves), and
+/// P-9 excuses them as revealed backdrop (Amendment 6).
 #[test]
 fn t_h1_a_persistent_core_hole_is_refused_and_the_fixture_passes() {
     let spec = shipped_plates();
@@ -797,28 +837,11 @@ fn t_h1_a_persistent_core_hole_is_refused_and_the_fixture_passes() {
     assert_eq!(measured.checks.core_hole, None, "{:?}", measured.checks);
 
     let fixture = load_plate_set(&fixture_set()).expect("the fixture loads");
-    let (width, height) = (
-        fixture.record.source.width as usize,
-        fixture.record.source.height as usize,
-    );
-    // A 30×30 square with a margin wider than the core's erosion, opaque in frame 0 and in
-    // every frame it is cut from: it lies inside the core and the cut is enclosed.
-    let (cut, margin) = (30, spec.core_erode_px as usize + 2);
-    let span = cut + 2 * margin;
-    let frames: Vec<usize> = std::iter::once(0).chain(30..70).collect();
-    let opaque = |x: usize, y: usize| {
-        frames.iter().all(|f| {
-            (y..y + span).all(|r| (x..x + span).all(|c| fixture.planes[*f][r * width + c] == 255))
-        })
-    };
-    let (x0, y0) = (0..height - span)
-        .step_by(4)
-        .flat_map(|y| (0..width - span).step_by(4).map(move |x| (x, y)))
-        .find(|(x, y)| opaque(*x, *y))
-        .map(|(x, y)| (x + margin, y + margin))
-        .expect("the subject has an opaque square inside its core");
+    let width = fixture.record.source.width as usize;
+    let (x0, y0) = core_square(&fixture, &spec, |_, _| true);
+    let cut = CORE_CUT;
     let mut planes = fixture.planes.clone();
-    for plane in &mut planes[30..70] {
+    for plane in &mut planes[CUT_FRAMES] {
         for y in y0..y0 + cut {
             plane[y * width + x0..y * width + x0 + cut].fill(0);
         }
@@ -834,7 +857,7 @@ fn t_h1_a_persistent_core_hole_is_refused_and_the_fixture_passes() {
     let as_u32 = |v: usize| u32::try_from(v).expect("invariant: frame sizes fit u32");
     assert_eq!(
         (hole.first_frame, hole.last_frame, hole.frames, hole.min_px),
-        (30, 69, 40, 900)
+        (30, 69, 40, 880)
     );
     assert_eq!(
         [hole.x_min, hole.y_min, hole.x_max, hole.y_max],
@@ -844,6 +867,103 @@ fn t_h1_a_persistent_core_hole_is_refused_and_the_fixture_passes() {
             as_u32(x0 + cut - 1),
             as_u32(y0 + cut - 1)
         ]
+    );
+}
+
+/// T-H2: a revealed gap in a real clip passes P-9. A square of the fixture's core whose
+/// frame-0 colours lie farther than 0.1 OKLab (2 × `far_min`) from the record's backdrop is,
+/// in frames 30 to 69, painted with that backdrop in the clip (re-encoded lossless) and
+/// dropped from the plates (re-hashed): the backdrop a moving part uncovers. P-9 finds no core
+/// hole and no check fails.
+///
+/// The automaton's grey metal comes close to the backdrop everywhere: no 30×30 square of its
+/// core lies wholly farther than 0.1, or even than 0.05, from it in frame 0. So the square
+/// is the first whose pixels within 0.1 number fewer than `min_core_hole_px`: whatever P-9
+/// does not excuse cannot form a qualifying hole, while without the excuse the whole 900 px
+/// would be refused, as in T-H1.
+#[test]
+fn t_h2_a_revealed_gap_in_a_real_clip_passes_p9() {
+    use asset_baker::canonical_decode::colour::{oklab_distance, oklab_from_srgb};
+    let spec = shipped_plates();
+    let fixture = load_plate_set(&fixture_set()).expect("the fixture loads");
+    let (width, height) = (
+        fixture.record.source.width as usize,
+        fixture.record.source.height as usize,
+    );
+    let backdrop = fixture.record.backdrop.srgb8;
+    let mut first = Vec::new();
+    decode_native(&ffmpeg(), &fixture_clip(), &mut |index, rgb| {
+        if index == 0 {
+            first = rgb.to_vec();
+        }
+    })
+    .expect("the fixture decodes");
+    let near = |x: usize, y: usize| {
+        let i = 3 * (y * width + x);
+        let colour = [first[i], first[i + 1], first[i + 2]];
+        oklab_distance(oklab_from_srgb(colour), oklab_from_srgb(backdrop)) <= 0.1
+    };
+    let (x0, y0) = core_square(&fixture, &spec, |x, y| {
+        let near_px = (y..y + CORE_CUT)
+            .flat_map(|r| (x..x + CORE_CUT).map(move |c| (c, r)))
+            .filter(|(c, r)| near(*c, *r))
+            .count();
+        near_px < spec.min_core_hole_px as usize
+    });
+    let dir = tempfile::tempdir().expect("tempdir");
+    let frames_dir = dir.path().join("frames");
+    std::fs::create_dir_all(&frames_dir).expect("frames dir");
+    let mut planes = fixture.planes.clone();
+    decode_native(&ffmpeg(), &fixture_clip(), &mut |index, rgb| {
+        let mut frame = image::RgbImage::from_raw(width as u32, height as u32, rgb.to_vec())
+            .expect("frame size");
+        if CUT_FRAMES.contains(&index) {
+            for y in y0..y0 + CORE_CUT {
+                for x in x0..x0 + CORE_CUT {
+                    frame.put_pixel(x as u32, y as u32, image::Rgb(backdrop));
+                    planes[index][y * width + x] = 0;
+                }
+            }
+        }
+        frame
+            .save(frames_dir.join(format!("f_{index:04}.png")))
+            .expect("frame png");
+    })
+    .expect("the fixture decodes");
+    let clip = dir.path().join("revealed_idle.mp4");
+    encode_lossless(&frames_dir, &clip);
+    let revealed = rehashed_set(dir.path(), &fixture, &planes, Some(&clip));
+    let measured = measure_plates(&ffmpeg(), &clip, &revealed, &spec, "revealed")
+        .expect("the revealed set measures");
+    let checks = measured.checks;
+    println!("revealed at ({x0}, {y0}): {checks:?}");
+    assert_eq!(checks.core_hole, None, "{checks:?}");
+    assert_eq!(checks.failures(&spec), vec![], "{checks:?}");
+}
+
+/// Encodes the frames `frames_dir/f_%04d.png` to `clip`, H.264 lossless in its YUV 4:2:0
+/// (`-qp 0`), at the fixture's 24 fps.
+fn encode_lossless(frames_dir: &Path, clip: &Path) {
+    let status = std::process::Command::new(ffmpeg())
+        .args(["-y", "-loglevel", "error", "-framerate", "24", "-i"])
+        .arg(frames_dir.join("f_%04d.png"))
+        .args([
+            "-c:v",
+            "libx264",
+            "-qp",
+            "0",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+        ])
+        .arg(clip)
+        .status()
+        .expect("ffmpeg runs");
+    assert!(
+        status.success(),
+        "ffmpeg could not encode {}",
+        clip.display()
     );
 }
 
@@ -904,23 +1024,7 @@ fn t_q2_subject_reaching_the_border_passes() {
     })
     .expect("the fixture decodes");
     let clip = dir.path().join("banded_idle.mp4");
-    let status = std::process::Command::new(ffmpeg())
-        .args(["-y", "-loglevel", "error", "-framerate", "24", "-i"])
-        .arg(frames_dir.join("f_%04d.png"))
-        .args([
-            "-c:v",
-            "libx264",
-            "-qp",
-            "0",
-            "-preset",
-            "ultrafast",
-            "-pix_fmt",
-            "yuv420p",
-        ])
-        .arg(&clip)
-        .status()
-        .expect("ffmpeg runs");
-    assert!(status.success(), "ffmpeg could not encode the banded clip");
+    encode_lossless(&frames_dir, &clip);
     let banded = rehashed_set(dir.path(), &fixture, &planes, Some(&clip));
     let measured = measure_plates(&ffmpeg(), &clip, &banded, &spec, "banded")
         .expect("the banded set measures");
