@@ -102,6 +102,8 @@
             gas_cost: 0,
             supply_cost: 1,
             supply_provided: 0,
+            // 5.0.14 SCV CargoSize 1 (liberty UnitData:4746).
+            cargo_size: 1,
             build_time_ticks: 304,
             armor_class: Some("directorate_infantry_armor"),
             weapon: Some((
@@ -199,6 +201,8 @@
             gas_cost: 0,
             supply_cost: 1,
             supply_provided: 0,
+            // 5.0.14 Marine CargoSize 1 (liberty UnitData:4840).
+            cargo_size: 1,
             build_time_ticks: 446,
             armor_class: Some("directorate_infantry_armor"),
             weapon: Some((
@@ -315,6 +319,8 @@
             gas_cost: 25,
             supply_cost: 2,
             supply_provided: 0,
+            // 5.0.14 Roach CargoSize 2 (liberty UnitData:7198).
+            cargo_size: 2,
             build_time_ticks: 482,
             armor_class: Some("swarm_ground_carapace"),
             weapon: Some((
@@ -457,6 +463,8 @@
             gas_cost: 0,
             supply_cost: 2,
             supply_provided: 0,
+            // 5.0.14 Zealot CargoSize 2 (liberty UnitData:3188).
+            cargo_size: 2,
             build_time_ticks: 679,
             armor_class: Some("enclave_ground_armor"),
             weapon: Some((
@@ -563,6 +571,8 @@
             gas_cost: 125,
             supply_cost: 3,
             supply_provided: 0,
+            // 5.0.14 SiegeTank CargoSize 4 (liberty UnitData:5097; SiegeTankSieged sets none and is immobile).
+            cargo_size: 4,
             build_time_ticks: 804,
             armor_class: Some("directorate_vehicle_plating"),
             weapon: Some((
@@ -732,6 +742,8 @@
             gas_cost: 100,
             supply_cost: 2,
             supply_provided: 0,
+            // 5.0.14 Phoenix sets no CargoSize in any layer of the chain: no carrier takes it.
+            cargo_size: 0,
             build_time_ticks: 625,
             armor_class: Some("enclave_air_armor"),
             weapon: None,
@@ -892,6 +904,8 @@
             gas_cost: 25,
             supply_cost: 2,
             supply_provided: 0,
+            // 5.0.14 Marauder CargoSize 2 (liberty UnitData:10983).
+            cargo_size: 2,
             build_time_ticks: 536,
             armor_class: Some("directorate_infantry_armor"),
             weapon: Some((
@@ -980,6 +994,8 @@
             gas_cost: 50,
             supply_cost: 1,
             supply_provided: 0,
+            // 5.0.14 Reaper CargoSize 1 (liberty UnitData:4913).
+            cargo_size: 1,
             build_time_ticks: 804,
             armor_class: Some("directorate_infantry_armor"),
             weapon: Some((
@@ -1068,6 +1084,8 @@
             gas_cost: 125,
             supply_cost: 3,
             supply_provided: 0,
+            // 5.0.14 Ghost CargoSize 2 (liberty UnitData:5008; 3 supply, voidmulti :603).
+            cargo_size: 2,
             build_time_ticks: 714,
             armor_class: Some("directorate_infantry_armor"),
             weapon: Some((
@@ -1182,6 +1200,8 @@
             gas_cost: 0,
             supply_cost: 2,
             supply_provided: 0,
+            // 5.0.14 Hellion CargoSize 2 (liberty UnitData:11571).
+            cargo_size: 2,
             build_time_ticks: 536,
             armor_class: Some("directorate_vehicle_plating"),
             weapon: Some((
@@ -1280,6 +1300,8 @@
             gas_cost: 200,
             supply_cost: 6,
             supply_provided: 0,
+            // 5.0.14 Thor CargoSize 8 (liberty UnitData:5269; ThorAP :5353 also 8).
+            cargo_size: 8,
             build_time_ticks: 1071,
             armor_class: Some("directorate_vehicle_plating"),
             ground_weapon: Some((
@@ -1420,6 +1442,8 @@
             gas_cost: 75,
             supply_cost: 2,
             supply_provided: 0,
+            // 5.0.14 VikingAssault CargoSize 2 (liberty UnitData:6789, the landed form; VikingFighter sets none and flies).
+            cargo_size: 2,
             build_time_ticks: 750,
             armor_class: Some("directorate_vehicle_plating"),
             air_weapon: Some((
@@ -1625,6 +1649,8 @@
             gas_cost: 100,
             supply_cost: 2,
             supply_provided: 0,
+            // 5.0.14 Medivac sets no CargoSize in any layer of the chain: no carrier takes it.
+            cargo_size: 0,
             build_time_ticks: 750,
             armor_class: Some("directorate_vehicle_plating"),
             weapon: None,
@@ -1649,7 +1675,12 @@
                     smart_load: true,
                     load_all_radius: None,
                     passenger_types: [],
+                    // No race or attribute load validator and no garrison (plan
+                    // `2026-12-09-bunker-garrison` D-1): a carrier that only carries.
+                    passenger_factions: [],
+                    passenger_attributes: [],
                     targeted_unload: true,
+                    garrison: None,
                 )),
             ),
             veo_prompts: {
@@ -1697,6 +1728,8 @@
             gas_cost: 125,
             supply_cost: 3,
             supply_provided: 0,
+            // 5.0.14 Liberator sets no CargoSize in any layer of the chain: no carrier takes it.
+            cargo_size: 0,
             build_time_ticks: 1071,
             armor_class: Some("directorate_vehicle_plating"),
             air_weapon: Some((
@@ -1922,6 +1955,8 @@
             gas_cost: 100,
             supply_cost: 3,
             supply_provided: 0,
+            // 5.0.14 Banshee sets no CargoSize in any layer of the chain: no carrier takes it.
+            cargo_size: 0,
             build_time_ticks: 1071,
             armor_class: Some("directorate_vehicle_plating"),
             weapon: Some((
@@ -2060,6 +2095,8 @@
             gas_cost: 150,
             supply_cost: 2,
             supply_provided: 0,
+            // 5.0.14 Raven sets no CargoSize in any layer of the chain: no carrier takes it.
+            cargo_size: 0,
             build_time_ticks: 857,
             armor_class: Some("directorate_vehicle_plating"),
             weapon: None,
@@ -2119,6 +2156,8 @@
             gas_cost: 0,
             supply_cost: 1,
             supply_provided: 0,
+            // 5.0.14 Probe CargoSize 1 (liberty UnitData:3086).
+            cargo_size: 1,
             build_time_ticks: 304,
             armor_class: Some("enclave_ground_armor"),
             weapon: Some((
@@ -2217,6 +2256,8 @@
             gas_cost: 50,
             supply_cost: 2,
             supply_provided: 0,
+            // 5.0.14 Stalker CargoSize 2 (liberty UnitData:3976).
+            cargo_size: 2,
             build_time_ticks: 679,
             // GatewayTrain Train2 Stalker Requirements HaveCyberneticsCore (liberty AbilData:1996-1999), as WarpGateTrain Train2 (liberty AbilData:2958-2961): the Cybernetics Core analogue (B-301).
             requires_structures: ["cybernetics_conduit_dome"],
@@ -2347,6 +2388,8 @@
             gas_cost: 100,
             supply_cost: 2,
             supply_provided: 0,
+            // 5.0.14 Sentry CargoSize 2 (liberty UnitData:11312).
+            cargo_size: 2,
             build_time_ticks: 571,
             // GatewayTrain Train6 Sentry Requirements HaveCyberneticsCore (liberty AbilData:2008-2011), as WarpGateTrain Train6 (liberty AbilData:2970-2973): the Cybernetics Core analogue (B-301).
             requires_structures: ["cybernetics_conduit_dome"],
@@ -2433,6 +2476,8 @@
             gas_cost: 25,
             supply_cost: 2,
             supply_provided: 0,
+            // 5.0.14 Adept CargoSize 2 (void UnitData:3234).
+            cargo_size: 2,
             build_time_ticks: 750,
             // GatewayTrain Train7 Adept Requirements HaveCyberneticsCore (void AbilData:1806-1809), as WarpGateTrain Train7 (void AbilData:975-986): the Cybernetics Core analogue (B-301).
             requires_structures: ["cybernetics_conduit_dome"],
@@ -2519,6 +2564,8 @@
             gas_cost: 150,
             supply_cost: 2,
             supply_provided: 0,
+            // 5.0.14 HighTemplar CargoSize 2 (liberty UnitData:3269).
+            cargo_size: 2,
             build_time_ticks: 982,
             // GatewayTrain Train4 HighTemplar Requirements HaveTemplarArchives (liberty AbilData:2000-2003), as WarpGateTrain Train4 (liberty AbilData:2962-2965): the Templar Archives analogue (B-297).
             requires_structures: ["psionic_archives_dome"],
@@ -2627,6 +2674,8 @@
             gas_cost: 125,
             supply_cost: 2,
             supply_provided: 0,
+            // 5.0.14 DarkTemplar CargoSize 2 (liberty UnitData:3363).
+            cargo_size: 2,
             build_time_ticks: 982,
             // GatewayTrain Train5 DarkTemplar Requirements HaveDarkShrine (liberty AbilData:2004-2007), as WarpGateTrain Train5 (liberty AbilData:2966-2969): the Dark Shrine analogue (B-297).
             requires_structures: ["void_sanctuary_dome"],
@@ -2736,6 +2785,8 @@
             gas_cost: 100,
             supply_cost: 4,
             supply_provided: 0,
+            // 5.0.14 Immortal CargoSize 4 (liberty UnitData:10747).
+            cargo_size: 4,
             build_time_ticks: 982,
             armor_class: Some("enclave_ground_armor"),
             weapon: Some((
@@ -2849,6 +2900,8 @@
             gas_cost: 200,
             supply_cost: 6,
             supply_provided: 0,
+            // 5.0.14 Colossus CargoSize 8 (liberty UnitData:4050).
+            cargo_size: 8,
             build_time_ticks: 1339,
             armor_class: Some("enclave_ground_armor"),
             weapon: Some((
@@ -2959,6 +3012,8 @@
             gas_cost: 75,
             supply_cost: 1,
             supply_provided: 0,
+            // 5.0.14 Observer sets no CargoSize in any layer of the chain: no carrier takes it.
+            cargo_size: 0,
             build_time_ticks: 446,
             armor_class: Some("enclave_air_armor"),
             weapon: None,
@@ -3015,6 +3070,8 @@
             gas_cost: 0,
             supply_cost: 2,
             supply_provided: 0,
+            // 5.0.14 WarpPrism sets no CargoSize in any layer of the chain: no carrier takes it.
+            cargo_size: 0,
             build_time_ticks: 893,
             armor_class: Some("enclave_air_armor"),
             weapon: None,
@@ -3039,7 +3096,12 @@
                     smart_load: true,
                     load_all_radius: None,
                     passenger_types: [],
+                    // No race or attribute load validator and no garrison (plan
+                    // `2026-12-09-bunker-garrison` D-1): a carrier that only carries.
+                    passenger_factions: [],
+                    passenger_attributes: [],
                     targeted_unload: true,
+                    garrison: None,
                 )),
             ),
             veo_prompts: {
@@ -3088,6 +3150,8 @@
             gas_cost: 150,
             supply_cost: 4,
             supply_provided: 0,
+            // 5.0.14 VoidRay sets no CargoSize in any layer of the chain: no carrier takes it.
+            cargo_size: 0,
             build_time_ticks: 1075,
             armor_class: Some("enclave_air_armor"),
             weapon: Some((
@@ -3219,6 +3283,8 @@
             gas_cost: 250,
             supply_cost: 6,
             supply_provided: 0,
+            // 5.0.14 Carrier sets no CargoSize in any layer of the chain: no carrier takes it.
+            cargo_size: 0,
             build_time_ticks: 1607,
             armor_class: Some("enclave_air_armor"),
             weapon: Some((
@@ -3383,6 +3449,8 @@
             gas_cost: 0,
             supply_cost: 0,
             supply_provided: 0,
+            // 5.0.14 Interceptor sets no CargoSize in any layer of the chain: no carrier takes it.
+            cargo_size: 0,
             // The hangar's Time 12 = 214 ticks (voidmulti AbilData:1296-1300); for display only,
             // the hangar's build_ticks is read.
             build_time_ticks: 214,
@@ -3539,6 +3607,8 @@
             gas_cost: 0,
             supply_cost: 1,
             supply_provided: 0,
+            // 5.0.14 Drone CargoSize 1 (liberty UnitData:7051).
+            cargo_size: 1,
             build_time_ticks: 304,
             armor_class: Some("swarm_ground_carapace"),
             weapon: Some((
@@ -3678,6 +3748,8 @@
             gas_cost: 0,
             supply_cost: 0.5,
             supply_provided: 0,
+            // 5.0.14 Zergling CargoSize 1 (liberty UnitData:7565).
+            cargo_size: 1,
             build_time_ticks: 429,
             armor_class: Some("swarm_ground_carapace"),
             weapon: Some((
@@ -3822,6 +3894,8 @@
             gas_cost: 25,
             supply_cost: 0.5,
             supply_provided: 0,
+            // 5.0.14 Baneling CargoSize 2 (liberty UnitData:9323; 0.5 supply).
+            cargo_size: 2,
             build_time_ticks: 786,
             morph_only: true,
             armor_class: Some("swarm_ground_carapace"),
@@ -3995,6 +4069,8 @@
             gas_cost: 100,
             supply_cost: 3,
             supply_provided: 0,
+            // 5.0.14 Ravager CargoSize 4 (liberty UnitData:1020).
+            cargo_size: 4,
             build_time_ticks: 786,
             morph_only: true,
             armor_class: Some("swarm_ground_carapace"),
@@ -4119,6 +4195,8 @@
             gas_cost: 50,
             supply_cost: 2,
             supply_provided: 0,
+            // 5.0.14 Hydralisk CargoSize 2 (liberty UnitData:7686).
+            cargo_size: 2,
             build_time_ticks: 589,
             armor_class: Some("swarm_ground_carapace"),
             weapon: Some((
@@ -4305,6 +4383,8 @@
             gas_cost: 150,
             supply_cost: 3,
             supply_provided: 0,
+            // 5.0.14 LurkerMP CargoSize 4 (liberty UnitData:742).
+            cargo_size: 4,
             build_time_ticks: 1040,
             morph_only: true,
             armor_class: Some("swarm_ground_carapace"),
@@ -4446,6 +4526,8 @@
             gas_cost: 100,
             supply_cost: 2,
             supply_provided: 0,
+            // 5.0.14 Mutalisk sets no CargoSize in any layer of the chain: no carrier takes it.
+            cargo_size: 0,
             build_time_ticks: 589,
             armor_class: Some("swarm_flyer_carapace"),
             weapon: Some((
@@ -4599,6 +4681,8 @@
             gas_cost: 100,
             supply_cost: 2,
             supply_provided: 0,
+            // 5.0.14 Corruptor sets no CargoSize in any layer of the chain: no carrier takes it.
+            cargo_size: 0,
             build_time_ticks: 714,
             armor_class: Some("swarm_flyer_carapace"),
             air_weapon: Some((
@@ -4709,6 +4793,8 @@
             gas_cost: 250,
             supply_cost: 4,
             supply_provided: 0,
+            // 5.0.14 BroodLord sets no CargoSize in any layer of the chain: no carrier takes it.
+            cargo_size: 0,
             build_time_ticks: 1318,
             morph_only: true,
             armor_class: Some("swarm_flyer_carapace"),
@@ -4897,6 +4983,8 @@
             gas_cost: 200,
             supply_cost: 6,
             supply_provided: 0,
+            // 5.0.14 Ultralisk CargoSize 8 (liberty UnitData:8025).
+            cargo_size: 8,
             build_time_ticks: 982,
             armor_class: Some("swarm_ground_carapace"),
             weapon: Some((
@@ -5036,6 +5124,8 @@
             gas_cost: 0,
             supply_cost: 2,
             supply_provided: 0,
+            // 5.0.14 Queen CargoSize 2 (liberty UnitData:11430).
+            cargo_size: 2,
             build_time_ticks: 893,
             armor_class: Some("swarm_ground_carapace"),
             ground_weapon: Some((
@@ -5248,6 +5338,8 @@
             gas_cost: 150,
             supply_cost: 2,
             supply_provided: 0,
+            // 5.0.14 Infestor CargoSize 2 (liberty UnitData:10072).
+            cargo_size: 2,
             build_time_ticks: 893,
             armor_class: Some("swarm_ground_carapace"),
             weapon: None,
@@ -5416,6 +5508,8 @@
             gas_cost: 200,
             supply_cost: 3,
             supply_provided: 0,
+            // 5.0.14 Viper sets no CargoSize in any layer of the chain: no carrier takes it.
+            cargo_size: 0,
             build_time_ticks: 714,
             armor_class: Some("swarm_flyer_carapace"),
             weapon: None,
@@ -5526,6 +5620,8 @@
             gas_cost: 0,
             supply_cost: 0,
             supply_provided: 8,
+            // 5.0.14 Overlord sets no CargoSize in any layer of the chain: no carrier takes it.
+            cargo_size: 0,
             build_time_ticks: 446,
             armor_class: Some("swarm_flyer_carapace"),
             weapon: None,
@@ -5611,6 +5707,8 @@
             gas_cost: 0,
             supply_cost: 0,
             supply_provided: 0,
+            // 5.0.14 Broodling sets no CargoSize in any layer of the chain: no carrier takes it.
+            cargo_size: 0,
             // Never built: it exists only by its spawn (D-6).
             build_time_ticks: 0,
             armor_class: Some("swarm_ground_carapace"),
@@ -5714,6 +5812,8 @@
             gas_cost: 0,
             supply_cost: 0,
             supply_provided: 0,
+            // 5.0.14 RavagerCocoon sets no CargoSize in any layer of the chain: no carrier takes it.
+            cargo_size: 0,
             // Never built: it exists only by a morph.
             build_time_ticks: 0,
             // No upgrade raises its armour (no UpgradeData entry names RavagerCocoon).
@@ -5774,6 +5874,8 @@
             gas_cost: 0,
             supply_cost: 0,
             supply_provided: 0,
+            // 5.0.14 LurkerMPEgg sets no CargoSize in any layer of the chain: no carrier takes it.
+            cargo_size: 0,
             // Never built: it exists only by a morph.
             build_time_ticks: 0,
             // No upgrade raises its armour (no UpgradeData entry names LurkerMPEgg).
@@ -5833,6 +5935,8 @@
             gas_cost: 0,
             supply_cost: 0,
             supply_provided: 0,
+            // 5.0.14 BroodLordCocoon sets no CargoSize in any layer of the chain: no carrier takes it.
+            cargo_size: 0,
             // Never built: it exists only by a morph.
             build_time_ticks: 0,
             // ZergFlyerArmors raises it (liberty UpgradeData:651-652).
@@ -5896,6 +6000,8 @@
             gas_cost: 0,
             supply_cost: 0,
             supply_provided: 0,
+            // 5.0.14 BanelingCocoon sets no CargoSize in any layer of the chain: no carrier takes it.
+            cargo_size: 0,
             // Never built: it exists only by a morph.
             build_time_ticks: 0,
             // ZergGroundArmors raises it (plan D-7: the Zergling's and the Baneling's ground carapace).
@@ -5955,6 +6061,8 @@
             gas_cost: 25,
             supply_cost: 0,
             supply_provided: 8,
+            // 5.0.14 OverlordTransport sets no CargoSize in any layer of the chain: no carrier takes it.
+            cargo_size: 0,
             // Never built: it exists only by a morph.
             build_time_ticks: 0,
             armor_class: Some("swarm_flyer_carapace"),
@@ -5977,7 +6085,12 @@
                     smart_load: true,
                     load_all_radius: None,
                     passenger_types: [],
+                    // No race or attribute load validator and no garrison (plan
+                    // `2026-12-09-bunker-garrison` D-1): a carrier that only carries.
+                    passenger_factions: [],
+                    passenger_attributes: [],
                     targeted_unload: true,
+                    garrison: None,
                 )),
                 // GenerateCreep on its card too (liberty UnitData:906-972), as the balloon's.
                 creep_generation: Some((
@@ -6035,6 +6148,8 @@
             gas_cost: 0,
             supply_cost: 0,
             supply_provided: 0,
+            // 5.0.14 TransportOverlordCocoon sets no CargoSize in any layer of the chain: no carrier takes it.
+            cargo_size: 0,
             // Never built: it exists only by a morph.
             build_time_ticks: 0,
             armor_class: Some("swarm_flyer_carapace"),
@@ -6103,6 +6218,8 @@
             gas_cost: 0,
             supply_cost: 0,
             supply_provided: 0,
+            // 5.0.14 Larva sets no CargoSize in any layer of the chain: no carrier takes it.
+            cargo_size: 0,
             // Never built: it exists only by its spawner.
             build_time_ticks: 0,
             // No upgrade raises its armour (no UpgradeData entry names Larva).
@@ -6277,6 +6394,8 @@
             gas_cost: 0,
             supply_cost: 0,
             supply_provided: 0,
+            // 5.0.14 Egg sets no CargoSize in any layer of the chain: no carrier takes it.
+            cargo_size: 0,
             // Never built: it exists only by a larva's morph.
             build_time_ticks: 0,
             // No upgrade raises its armour (no UpgradeData entry names Egg).

@@ -32,6 +32,7 @@ mod casts;
 pub mod channels;
 mod commands;
 pub mod death_spawns;
+mod garrison_orders;
 pub(crate) mod landing;
 pub mod mode_switch;
 pub(crate) mod mode_zone;

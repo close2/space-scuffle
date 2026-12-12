@@ -434,6 +434,11 @@ pub struct CarrierView {
     /// order, or an `UnloadAt` at the front of its queue (plan
     /// `2026-12-07-transport-unload-cadence` Amendment 1, D-A2). Presentation only.
     pub unloading: bool,
+    /// Whether a Stim given to this garrison carrier reaches a passenger: one aboard has an
+    /// overclock its owner has unlocked (plan `2026-12-09-bunker-garrison` D-12). The card shows
+    /// the carrier's Stim while it holds. Skipped when false, so the record keeps its bytes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cargo_stim: bool,
 }
 
 /// One of the viewer's units with autocast switches (plan `2026-12-07-autocast-toggle` D-7;
@@ -812,6 +817,7 @@ mod tests {
                 slots_used: 2,
                 capacity: 8,
                 unloading: false,
+                cargo_stim: false,
             }],
             laden: vec![EntityId(11)],
             completed_types: vec![UnitTypeId(4), UnitTypeId(6)],

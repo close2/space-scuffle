@@ -416,6 +416,7 @@ fn test_dual_weapon_ground_air_and_cliffwalker_selection() {
         gas_cost: 50,
         supply_cost: Supply::whole(2),
         supply_provided: Supply::ZERO,
+        cargo_size: 1,
         build_time_ticks: 500,
         weapon: None,
         ground_weapon: Some(ground_weapon.clone()),

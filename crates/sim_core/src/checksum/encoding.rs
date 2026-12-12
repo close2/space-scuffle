@@ -506,6 +506,8 @@ fields!(Entity {
 } unhashed {
     hull_turn_budget,
     status_modifiers,
+    // Plan `2026-12-09-bunker-garrison` D-3: a cache validated against the carrier link.
+    garrison,
 });
 // Plan `2026-12-08-control-spells` §6 (schema 85): a spell channel's reason to end, by tag.
 impl Canonical for ChannelEnd {
