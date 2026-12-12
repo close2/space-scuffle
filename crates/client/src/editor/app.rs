@@ -15,7 +15,10 @@
 //!    It runs the game client's ordered [`BattleSet`] stages rather than a parallel tick loop.
 //! 4. **Unsaved Work Survives Closing:** Bevy's close-on-request behavior is disabled; the window
 //!    only closes through [`editor_window_close_system`], in every phase.
-//! 5. **Acyclic Module Organization:** Does not depend on the main Visual Lab ui (`lab_ui_system`)
+//! 5. **Housed Units Stay Hidden:** The playtest registers the game's
+//!    [`apply_battle_fog`] after scene sync, so a unit inside a structure is neither drawn nor
+//!    selected there either (plan `2026-11-24-hidden-harvesters` D-10, Amendment 3, B-358).
+//! 6. **Acyclic Module Organization:** Does not depend on the main Visual Lab ui (`lab_ui_system`)
 //!    or arena environment generators (`spawn_lab_stage`).
 
 use std::path::PathBuf;
@@ -26,6 +29,7 @@ use bevy::prelude::*;
 use bevy::render::{Render, RenderApp};
 use bevy::window::WindowCloseRequested;
 
+use crate::battle_hud::fog::apply_battle_fog;
 use crate::battle_pipeline::driver::{
     advance_battle_ticks, publish_combat_events, RetainBattleFailure,
 };
@@ -331,10 +335,14 @@ fn add_playtest_systems(app: &mut App) {
             )
                 .in_set(BattleSet::CollectIntent),
             advance_battle_ticks.in_set(BattleSet::AdvanceTicks),
+            // `apply_battle_fog` runs without fog here, as under the game's `Sandbox` profile: it
+            // hides a housed unit and drops it from the selection (plan
+            // `2026-11-24-hidden-harvesters` D-10, Amendment 3, B-358).
             (
                 crate::flipbook_clock::update_flipbook_clock_system,
                 sync_live_battle_system,
                 apply_deferred,
+                apply_battle_fog,
             )
                 .chain()
                 .in_set(BattleSet::PreparePresentation),
