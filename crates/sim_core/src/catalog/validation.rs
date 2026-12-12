@@ -25,6 +25,7 @@ use sim_types::{
     AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AttackCommand, AttackVisibility, Attribute,
     AttributeFlags, MissileValidation, MoverType, PlacementFlag, ProjectileTargetLossBehavior,
     ResourceKind, ShapeKind, SimAngle, SimScalar, SplashCliff, SplashImpact, WeaponVisualKind,
+    MAX_UNEVEN_STRIKE_GAPS,
 };
 
 /// Most movers a weapon's missile may choose from, and most phases a mover may have (plan
@@ -912,7 +913,45 @@ impl UnitArchetypeDef {
             mode.validate(&self.slug)?;
         }
         self.validate_stance_orders()?;
+        self.validate_permanent_cloak()?;
         self.validate_mode_abilities()
+    }
+
+    /// A permanently cloaked archetype authors no cloaked mode and no `CloakToggle` (plan
+    /// `2026-12-09-permanent-cloak-and-thor-modes` D-1): either would be a switch that does
+    /// nothing, or one that uncloaks a unit 5.0.14's `Cloaked` unit flag never uncloaks.
+    fn validate_permanent_cloak(&self) -> SimResult<()> {
+        if !self.permanently_cloaked {
+            return Ok(());
+        }
+        if let Some(mode) = self
+            .modes
+            .iter()
+            .chain(&self.capabilities.modes)
+            .find(|mode| mode.is_cloaked)
+        {
+            return Err(CatalogError::PermanentCloakWithCloakedMode {
+                definition: self.slug.clone(),
+                mode: mode.mode_name.clone(),
+            }
+            .into());
+        }
+        for (prefix, abilities) in [
+            ("abilities", &self.abilities),
+            ("capabilities.abilities", &self.capabilities.abilities),
+        ] {
+            if let Some(index) = abilities
+                .iter()
+                .position(|ability| matches!(ability.effect, AbilityEffectSpec::CloakToggle { .. }))
+            {
+                return Err(CatalogError::PermanentCloakWithCloakToggle {
+                    definition: self.slug.clone(),
+                    ability: format!("{prefix}[{index}]"),
+                }
+                .into());
+            }
+        }
+        Ok(())
     }
 
     /// Every authored stance with Scan Move has Hold Position: both are commands of `StarCraft`
@@ -1089,6 +1128,10 @@ pub(super) fn transient_abilities(archetype: &super::UnitArchetype) -> SimResult
             (
                 "sight_radius_override",
                 mode.sight_radius_override.is_some(),
+            ),
+            (
+                "detection_radius_override",
+                mode.detection_radius_override.is_some(),
             ),
             ("hp_regen_per_tick", mode.hp_regen_per_tick.is_some()),
             (
@@ -1269,6 +1312,7 @@ impl WeaponSpecDef {
     fn validate_strikes(&self, definition: &str, prefix: &str) -> SimResult<()> {
         let interval = &format!("{prefix}.strike_interval_ticks");
         let delay = &format!("{prefix}.first_strike_delay_ticks");
+        let gaps = &format!("{prefix}.uneven_strike_intervals_ticks");
         if self.strike_interval_ticks > 0 && self.attacks_count < 2 {
             return Err(invalid(
                 definition,
@@ -1276,19 +1320,28 @@ impl WeaponSpecDef {
                 "a single-strike weapon has no interval between strikes; author 0",
             ));
         }
-        // The last strike lands `delay + (attacks_count - 1) × interval` ticks after the release;
-        // the next release comes a whole period later at the earliest, so a burst never overlaps
-        // the next one.
-        let burst = u32::from(self.first_strike_delay_ticks)
-            + u32::from(self.attacks_count.saturating_sub(1))
-                * u32::from(self.strike_interval_ticks);
+        self.validate_uneven_gaps(definition, prefix)?;
+        // The last strike lands `delay + (attacks_count - 1) × interval` (or the uneven gaps'
+        // sum) ticks after the release; the next release comes a whole period later at the
+        // earliest, so a burst never overlaps the next one.
+        let span = if self.uneven_strike_intervals_ticks.is_empty() {
+            u32::from(self.attacks_count.saturating_sub(1)) * u32::from(self.strike_interval_ticks)
+        } else {
+            self.uneven_strike_intervals_ticks
+                .iter()
+                .map(|&gap| u32::from(gap))
+                .sum()
+        };
+        let burst = u32::from(self.first_strike_delay_ticks) + span;
         if burst >= u32::from(self.period_ticks) {
             return Err(invalid(
                 definition,
                 if self.first_strike_delay_ticks > 0 {
                     delay
-                } else {
+                } else if self.uneven_strike_intervals_ticks.is_empty() {
                     interval
+                } else {
+                    gaps
                 },
                 "the last strike must land before the attack period ends",
             ));
@@ -1311,7 +1364,10 @@ impl WeaponSpecDef {
         }
         if let Some(distance) = self.followup_max_distance {
             let field = &format!("{prefix}.followup_max_distance");
-            if self.strike_interval_ticks == 0 && self.first_strike_delay_ticks == 0 {
+            if self.strike_interval_ticks == 0
+                && self.uneven_strike_intervals_ticks.is_empty()
+                && self.first_strike_delay_ticks == 0
+            {
                 return Err(invalid(
                     definition,
                     field,
@@ -1321,6 +1377,44 @@ impl WeaponSpecDef {
             positive(definition, field, distance)?;
         }
         Ok(())
+    }
+
+    /// Checks the uneven gaps between strikes, when any are authored (plan
+    /// `2026-12-09-permanent-cloak-and-thor-modes` D-3, P-9): at least two strikes, exactly
+    /// `attacks_count − 1` gaps and at most [`MAX_UNEVEN_STRIKE_GAPS`], each at least one tick,
+    /// and no even `strike_interval_ticks` beside them (one way to say it).
+    fn validate_uneven_gaps(&self, definition: &str, prefix: &str) -> SimResult<()> {
+        let gaps = &self.uneven_strike_intervals_ticks;
+        if gaps.is_empty() {
+            return Ok(());
+        }
+        let field = &format!("{prefix}.uneven_strike_intervals_ticks");
+        let rules: [(bool, &'static str); 5] = [
+            (
+                self.attacks_count >= 2,
+                "a single-strike weapon has no gaps between strikes",
+            ),
+            (
+                gaps.len() <= MAX_UNEVEN_STRIKE_GAPS,
+                "at most MAX_UNEVEN_STRIKE_GAPS (7) gaps",
+            ),
+            (
+                gaps.len() == usize::from(self.attacks_count.saturating_sub(1)),
+                "exactly one gap fewer than attacks_count",
+            ),
+            (
+                gaps.iter().all(|&gap| gap >= 1),
+                "every gap is at least one tick",
+            ),
+            (
+                self.strike_interval_ticks == 0,
+                "uneven gaps replace strike_interval_ticks, which must be 0 beside them",
+            ),
+        ];
+        match rules.into_iter().find(|(holds, _)| !holds) {
+            Some((_, reason)) => Err(invalid(definition, field, reason)),
+            None => Ok(()),
+        }
     }
 
     /// Checks the attribute bonuses: each finite and nonnegative, at most one per attribute.
@@ -1812,6 +1906,13 @@ impl UnitModeSpecDef {
                 f64::from(radius),
             )?;
         }
+        if let Some(radius) = self.detection_radius_override {
+            sight(
+                definition,
+                &format!("{prefix}.detection_radius_override"),
+                f64::from(radius),
+            )?;
+        }
         if let Some(rate) = self.hp_regen_per_tick {
             nonnegative(
                 definition,
@@ -2142,6 +2243,7 @@ impl StructureArchetypeDef {
                 || mode.air_weapon_override.is_some()
                 || mode.mover_type_override.is_some()
                 || mode.sight_radius_override.is_some()
+                || mode.detection_radius_override.is_some()
                 || mode.collision_class.is_some()
                 || mode.zone.is_some()
                 || mode.locomotion.is_some()
@@ -6404,6 +6506,94 @@ mod cast_stopping_flag_tests {
             })?;
             assert_eq!(field, "accepted", "{stops} {moving}");
         }
+        Ok(())
+    }
+}
+
+/// Permanent cloak (plan `2026-12-09-permanent-cloak-and-thor-modes` D-1, P-4): a permanently
+/// cloaked row authors no cloaked mode and no `CloakToggle`, and each refusal is typed and names
+/// the offending mode or ability.
+#[cfg(test)]
+mod permanent_cloak_tests {
+    use super::UnitArchetypeDef;
+    use crate::catalog::{CatalogError, CatalogFile};
+    use crate::error::SimCoreError;
+    use sim_types::AbilityEffectSpec;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// The shipped row `slug` (a test may name a row by slug).
+    fn row(slug: &str) -> Result<UnitArchetypeDef, Box<dyn std::error::Error>> {
+        let file: CatalogFile =
+            ron::from_str(include_str!("../../../../assets/catalog/units.ron"))?;
+        Ok(file
+            .units
+            .into_iter()
+            .find(|unit| unit.slug == slug)
+            .ok_or("a shipped row")?)
+    }
+
+    #[test]
+    fn the_shipped_permanently_cloaked_rows_validate() -> TestResult {
+        for slug in ["shadow_visitor", "stealth_eye_orb"] {
+            let unit = row(slug)?;
+            assert!(unit.permanently_cloaked, "{slug}");
+            unit.validate()?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_permanently_cloaked_row_with_a_cloaked_mode_is_refused() -> TestResult {
+        // The Ghost analogue authors its cloak as the mode `cloaked`.
+        let mut unit = row("specter_android")?;
+        unit.validate()?;
+        unit.permanently_cloaked = true;
+        assert_eq!(
+            unit.validate(),
+            Err(SimCoreError::SpellCatalog(
+                CatalogError::PermanentCloakWithCloakedMode {
+                    definition: "specter_android".into(),
+                    mode: "cloaked".into(),
+                }
+            ))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_permanently_cloaked_row_with_a_cloak_toggle_is_refused() -> TestResult {
+        let ghost = row("specter_android")?;
+        let mut toggle = ghost.abilities.first().ok_or("the Ghost's cloak")?.clone();
+        toggle.effect = AbilityEffectSpec::CloakToggle {
+            energy_cost_per_second: sim_types::SimScalar::ZERO,
+            is_burrow: false,
+        };
+        toggle.leave_name = None;
+        toggle.transient = false;
+        let mut unit = row("shadow_visitor")?;
+        let index = unit.abilities.len();
+        unit.abilities.push(toggle.clone());
+        assert_eq!(
+            unit.validate(),
+            Err(SimCoreError::SpellCatalog(
+                CatalogError::PermanentCloakWithCloakToggle {
+                    definition: "shadow_visitor".into(),
+                    ability: format!("abilities[{index}]"),
+                }
+            ))
+        );
+        let mut unit = row("shadow_visitor")?;
+        unit.capabilities.abilities.push(toggle);
+        assert_eq!(
+            unit.validate(),
+            Err(SimCoreError::SpellCatalog(
+                CatalogError::PermanentCloakWithCloakToggle {
+                    definition: "shadow_visitor".into(),
+                    ability: "capabilities.abilities[0]".into(),
+                }
+            ))
+        );
         Ok(())
     }
 }

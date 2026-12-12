@@ -605,6 +605,15 @@ pub struct WeaponSpec {
     /// `k` (from 0) lands `first_strike_delay_ticks + k × strike_interval_ticks` ticks after the
     /// release. 0 lands every strike together; a single-strike weapon authors 0.
     pub strike_interval_ticks: u16,
+    /// The gaps between consecutive strikes of one attack when they are not equal: `StarCraft`
+    /// II's `PeriodicPeriodArray` after its first entry (the Thor's Explosive Payload, 0.125,
+    /// 0.25, 0.125 Normal s → 2, 4, 2 ticks). `None`, the default, spaces the strikes evenly by
+    /// [`Self::strike_interval_ticks`]. When set, catalog validation requires
+    /// `strike_interval_ticks` 0 and exactly `attacks_count − 1` gaps, each at least 1 tick; read
+    /// it through [`Self::interval_after`] (plan `2026-12-09-permanent-cloak-and-thor-modes` D-3,
+    /// closing plan `2026-11-23-strike-delays` F-2).
+    #[serde(default)]
+    pub uneven_strike_intervals: Option<StrikeIntervals>,
     /// Greatest centre-to-centre distance, in world units, between attacker and target at which
     /// a strike that lands after the release tick still lands (a `CValidatorLocationCompareRange`
     /// on the strike's effect in `StarCraft` II, such as the Zealot's 2.1). `None`: no distance
@@ -718,6 +727,89 @@ pub struct WeaponSpec {
     /// impact spawn or launch channel.
     #[serde(default)]
     pub bounce: Option<BounceSpec>,
+}
+
+impl WeaponSpec {
+    /// Whether every strike of one attack lands on the same tick: a single strike, or a weapon
+    /// that authors neither an even interval ([`Self::strike_interval_ticks`] 0) nor uneven gaps
+    /// ([`Self::uneven_strike_intervals`]). A delayed first strike
+    /// ([`Self::first_strike_delay_ticks`]) does not change it: the volley lands together, later.
+    #[must_use]
+    pub const fn strikes_land_together(&self) -> bool {
+        self.attacks_count < 2
+            || (self.strike_interval_ticks == 0 && self.uneven_strike_intervals.is_none())
+    }
+
+    /// Ticks from strike `landed` (the 1-based count of strikes of this attack already landed
+    /// or lost) to the next one: the uneven gap `landed − 1` when the weapon authors gaps, else
+    /// the even [`Self::strike_interval_ticks`] (plan `2026-12-09-permanent-cloak-and-thor-modes`
+    /// D-3). The index follows from the hashed pending-strike count, so the pending burst keeps
+    /// no index of its own. A count outside the authored gaps (only a weapon that changed under
+    /// a running burst) reads the nearest authored gap.
+    #[must_use]
+    pub fn interval_after(&self, landed: u8) -> u16 {
+        self.uneven_strike_intervals
+            .map_or(self.strike_interval_ticks, |gaps| gaps.after(landed))
+    }
+}
+
+/// The greatest number of gaps an uneven burst may author: one less than the greatest
+/// `attacks_count` of any 5.0.14 burst the roster models (the Carrier analogue's salvo of 8).
+pub const MAX_UNEVEN_STRIKE_GAPS: usize = 7;
+
+/// The gaps between a burst's strikes when they are not equal: `StarCraft` II's
+/// `PeriodicPeriodArray` after its first entry (the Thor's Explosive Payload 0.125, 0.25, 0.125
+/// Normal s → 2, 4, 2 ticks). Gap `i` (from 0) is the ticks between strike `i + 1` and strike
+/// `i + 2`; there are 1 to [`MAX_UNEVEN_STRIKE_GAPS`] gaps (plan
+/// `2026-12-09-permanent-cloak-and-thor-modes` D-3).
+// PERFORMANCE RATIONALE:
+// Why: every `WeaponSpec` is cloned into each projectile and pending shot and hashed there; a
+//      `Vec` would allocate per shot and per clone in the hottest combat path.
+// What: a fixed inline array of ticks with an explicit length; entries past the length are 0.
+// Trade-off: a hard cap of 7 gaps, enforced by catalog validation with a field refusal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct StrikeIntervals {
+    /// Count of authored gaps, 1 to [`MAX_UNEVEN_STRIKE_GAPS`].
+    len: u8,
+    /// The gaps in ticks; entries at `len` and beyond are 0.
+    ticks: [u16; MAX_UNEVEN_STRIKE_GAPS],
+}
+
+impl StrikeIntervals {
+    /// The gaps `gaps`, in ticks and in order; `None` for an empty list or one longer than
+    /// [`MAX_UNEVEN_STRIKE_GAPS`]. Gaps of 0 are kept: catalog validation refuses them.
+    #[must_use]
+    pub fn from_ticks(gaps: &[u16]) -> Option<Self> {
+        if gaps.is_empty() || gaps.len() > MAX_UNEVEN_STRIKE_GAPS {
+            return None;
+        }
+        let mut ticks = [0; MAX_UNEVEN_STRIKE_GAPS];
+        ticks[..gaps.len()].copy_from_slice(gaps);
+        let len = u8::try_from(gaps.len()).ok()?;
+        Some(Self { len, ticks })
+    }
+
+    /// The authored gaps in ticks, in order.
+    #[must_use]
+    pub fn gaps(&self) -> &[u16] {
+        self.ticks
+            .get(..usize::from(self.len))
+            .unwrap_or(&self.ticks)
+    }
+
+    /// Ticks from the first strike to the last: the sum of the gaps.
+    #[must_use]
+    pub fn span(&self) -> u32 {
+        self.gaps().iter().map(|&gap| u32::from(gap)).sum()
+    }
+
+    /// The gap after strike `landed` (1-based): gap `landed − 1`, clamped to the authored gaps.
+    #[must_use]
+    pub fn after(&self, landed: u8) -> u16 {
+        let gaps = self.gaps();
+        let index = usize::from(landed.saturating_sub(1)).min(gaps.len().saturating_sub(1));
+        gaps.get(index).copied().unwrap_or(0)
+    }
 }
 
 /// Most bounces one chain may make, which bounds the units a chain remembers (plan
@@ -1397,6 +1489,7 @@ mod tests {
             attacks_count: 1,
             first_strike_delay_ticks: 0,
             strike_interval_ticks: 0,
+            uneven_strike_intervals: None,
             followup_max_distance: None,
             channeled: false,
             period_ticks: 25,
@@ -1646,6 +1739,66 @@ mod tests {
         };
         let read: MissilePhase = ron::from_str(&ron::to_string(&turned)?)?;
         assert_eq!(read, turned);
+        Ok(())
+    }
+
+    /// Plan `2026-12-09-permanent-cloak-and-thor-modes` D-3: an uneven burst reads its gaps in
+    /// order, clamps past its last gap, and reports its span; a weapon without gaps reads its even
+    /// interval; the strikes land together only with neither.
+    #[test]
+    fn uneven_gaps_are_read_in_order_and_even_weapons_keep_their_interval() {
+        use super::{StrikeIntervals, MAX_UNEVEN_STRIKE_GAPS};
+        let gaps = StrikeIntervals::from_ticks(&[2, 4, 2]);
+        assert_eq!(gaps.map(|g| g.gaps().to_vec()), Some(vec![2, 4, 2]));
+        assert_eq!(gaps.map(|g| g.span()), Some(8));
+        let mut weapon = missile_weapon();
+        weapon.attacks_count = 4;
+        assert!(weapon.strikes_land_together(), "no interval and no gaps");
+        weapon.strike_interval_ticks = 5;
+        assert_eq!(weapon.interval_after(1), 5, "the even interval");
+        assert!(!weapon.strikes_land_together());
+        weapon.strike_interval_ticks = 0;
+        weapon.uneven_strike_intervals = gaps;
+        assert!(!weapon.strikes_land_together());
+        let read: Vec<u16> = (1..=4)
+            .map(|landed| weapon.interval_after(landed))
+            .collect();
+        assert_eq!(
+            read,
+            vec![2, 4, 2, 2],
+            "gap i after strike i + 1; past the end, the last"
+        );
+        assert_eq!(
+            weapon.interval_after(0),
+            2,
+            "a count of 0 reads the first gap"
+        );
+        weapon.attacks_count = 1;
+        assert!(
+            weapon.strikes_land_together(),
+            "a single strike lands at once"
+        );
+        assert_eq!(StrikeIntervals::from_ticks(&[]), None);
+        assert!(StrikeIntervals::from_ticks(&[1; MAX_UNEVEN_STRIKE_GAPS]).is_some());
+        assert_eq!(
+            StrikeIntervals::from_ticks(&[1; MAX_UNEVEN_STRIKE_GAPS + 1]),
+            None
+        );
+    }
+
+    /// The gaps survive a RON round trip, and a weapon written without them reads `None`.
+    #[test]
+    fn uneven_gaps_round_trip_and_default_to_none() -> Result<(), Box<dyn std::error::Error>> {
+        use super::StrikeIntervals;
+        let mut weapon = missile_weapon();
+        weapon.attacks_count = 4;
+        weapon.uneven_strike_intervals = StrikeIntervals::from_ticks(&[2, 4, 2]);
+        let read: super::WeaponSpec = ron::from_str(&ron::to_string(&weapon)?)?;
+        assert_eq!(read, weapon);
+        let plain = ron::to_string(&missile_weapon())?.replace("uneven_strike_intervals:None,", "");
+        assert!(!plain.contains("uneven_strike_intervals"), "{plain}");
+        let read: super::WeaponSpec = ron::from_str(&plain)?;
+        assert_eq!(read.uneven_strike_intervals, None);
         Ok(())
     }
 }

@@ -716,8 +716,12 @@
 // attacker plane (`ActiveProjectile::attacker_plane`, after `chain`), the `UnitOrder` tag 32 (`CancelChannel`) and the
 // schema number are hashed. Behaviour: none. The trace-identity probe (that state unhashed, at schema 84) reproduces
 // the previous list at every checkpoint, on native release.
+// Re-recorded for checksum schema 86 (plan `2026-12-09-permanent-cloak-and-thor-modes` §6, 85 -> 86): each weapon's
+// uneven strike gaps (`WeaponSpec::uneven_strike_intervals`, after `strike_interval_ticks`) and the schema number are
+// hashed. Behaviour: none. The trace-identity probe (the gaps unhashed, at schema 85) reproduces the previous list at
+// every checkpoint, on native release.
 (
-    checksum_schema: 85,
+    checksum_schema: 86,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -742,26 +746,26 @@
         (tick: 640, squads: ["red_psi"], order: HoldPosition),
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
-checksums: [
-        0x4bf91920cd33bd86,
-        0x354a95811f9a9861,
-        0x7acad7f5efe8d121,
-        0xf9e76fc7fe519def,
-        0x35a7bed1721b7017,
-        0xbca6243d9924f80e,
-        0x72c7cfd5da58dadf,
-        0x2789543e5f0dc730,
-        0x144033485f612d5b,
-        0x39f35dfa476c9f24,
-        0x1f997ee5321b6072,
-        0xfef61d9ae0166ce6,
-        0xfc6caa39cabb9cce,
-        0x0cd9a719bd8ec4c0,
-        0x4052d8eaf72fd37b,
-        0x59bc75eeed8d1fc9,
-        0xf23d56d204271e49,
-        0xc12cf8603d423175,
-        0x261cf57502811945,
-        0xc331061ea8a5e26b,
-],
+    checksums: [
+        0x1e64f79c9e0ff83a,
+        0x56abe39dfe549902,
+        0xe4ec655c365fcc2c,
+        0xa9d376fe4394e1e8,
+        0x922f0490e91b99c7,
+        0x8a6aa6d249bc6b2b,
+        0x7bcefc6da654b047,
+        0xf25050f8c1cfda37,
+        0x523199c718aeb3de,
+        0x3fe794b00c6867a5,
+        0xb754102f398b8d5e,
+        0x3b272e7d427b64c5,
+        0x7d76693f11304522,
+        0x3e3db905fb294b54,
+        0x21aee60818e44b60,
+        0x7a9d7e919aa1ef99,
+        0xca04f95c23925daf,
+        0x18bdfdde51a00f0d,
+        0xd4b66c37e4eca75d,
+        0x16b840a2b975d18f,
+    ],
 )

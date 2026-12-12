@@ -285,6 +285,7 @@ fn test_dual_weapon_ground_air_and_cliffwalker_selection() {
         attacks_count: 1,
         first_strike_delay_ticks: 0,
         strike_interval_ticks: 0,
+        uneven_strike_intervals: None,
         followup_max_distance: None,
         channeled: false,
         period_ticks: 10, // DPS = 1000
@@ -335,6 +336,7 @@ fn test_dual_weapon_ground_air_and_cliffwalker_selection() {
         attacks_count: 1,
         first_strike_delay_ticks: 0,
         strike_interval_ticks: 0,
+        uneven_strike_intervals: None,
         followup_max_distance: None,
         channeled: false,
         period_ticks: 10, // DPS = 2500
@@ -435,6 +437,7 @@ fn test_dual_weapon_ground_air_and_cliffwalker_selection() {
         placement_requires: sim_types::PlacementFlags::empty(),
         creep_speed_multiplier: SimScalar::ONE,
         placed_by_ability: false,
+        permanently_cloaked: false,
         default_stance_orders: None,
         collision_class: None,
         selectable: true,

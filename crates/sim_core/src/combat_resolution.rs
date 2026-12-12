@@ -991,9 +991,10 @@ impl SimWorld {
     /// now: every strike waits in [`Entity::pending_strikes`], the first falling due that many
     /// ticks after the release and each validated when it does, as `StarCraft` II validates each
     /// period of a persistent on its own (plan `2026-11-23-strike-delays` D-2, B-81). Otherwise
-    /// a weapon whose strikes land together (`strike_interval_ticks` 0, or a single strike)
-    /// lands them all now, and a weapon that spaces them lands the first now and keeps the rest
-    /// pending, one every interval (B-2). A burst still pending is replaced; catalog validation
+    /// a weapon whose strikes land together ([`WeaponSpec::strikes_land_together`]) lands them
+    /// all now, and a weapon that spaces them lands the first now and keeps the rest pending, one
+    /// after each interval (B-2) or uneven gap ([`WeaponSpec::interval_after`], plan
+    /// `2026-12-09-permanent-cloak-and-thor-modes` D-3). A burst still pending is replaced; catalog validation
     /// ends every burst within its attack period, so only a period shortened below the burst
     /// (by upgrades or buffs) can do that.
     fn begin_strikes(
@@ -1012,7 +1013,7 @@ impl SimWorld {
             });
             return 0;
         }
-        if weapon.strike_interval_ticks == 0 || weapon.attacks_count < 2 {
+        if weapon.strikes_land_together() {
             entity.pending_strikes = None;
             return weapon.attacks_count;
         }
@@ -1020,15 +1021,17 @@ impl SimWorld {
             target_id: target,
             plane,
             remaining: weapon.attacks_count - 1,
-            ticks_until_next: weapon.strike_interval_ticks,
+            ticks_until_next: weapon.interval_after(1),
             channeled: weapon.channeled,
         });
         1
     }
 
     /// Counts down the pending strikes of `entity` (`id`) and queues the strikes that fall due:
-    /// one of a spaced burst, or every strike left of a delayed volley (`strike_interval_ticks`
-    /// 0), which lands whole as on a release.
+    /// one of a spaced burst, or every strike left of a delayed volley (strikes that land
+    /// together, [`WeaponSpec::strikes_land_together`]), which lands whole as on a release. The
+    /// next strike of a spaced burst falls due after [`WeaponSpec::interval_after`] the strikes
+    /// spent so far, `attacks_count − remaining`.
     ///
     /// The burst ends when the attacker dies or boards a transport, when an explicit order ends a
     /// channeled burst ([`Entity::pending_strikes`], Q0058), or when it no longer has the
@@ -1064,8 +1067,8 @@ impl SimWorld {
         else {
             return;
         };
-        let interval = weapon.spec.strike_interval_ticks;
-        let strikes = if interval == 0 { pending.remaining } else { 1 };
+        let spaced = !weapon.spec.strikes_land_together();
+        let strikes = if spaced { 1 } else { pending.remaining };
         // The strike lands only on a target still there, on the plane, in reach and available.
         // The owned weapon, which borrows the entity for a mode weapon, is built (only for a
         // landing strike) before the entity's pending strikes change.
@@ -1088,10 +1091,11 @@ impl SimWorld {
             })
         });
         let remaining = pending.remaining.saturating_sub(strikes);
-        if remaining > 0 && interval > 0 {
+        if remaining > 0 && spaced {
+            let spent = weapon.spec.attacks_count.saturating_sub(remaining);
             entity.pending_strikes = Some(PendingStrikes {
                 remaining,
-                ticks_until_next: interval,
+                ticks_until_next: weapon.spec.interval_after(spent),
                 ..pending
             });
         }

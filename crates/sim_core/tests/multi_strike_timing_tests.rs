@@ -16,6 +16,11 @@
 //! with `first_strike_delay_ticks` lands every strike of a burst that many ticks later, and each
 //! strike, the first included, is validated when it falls due.
 //!
+//! It also pins uneven gaps between strikes (plan `2026-12-09-permanent-cloak-and-thor-modes`
+//! D-3, P-7 to P-9): a `PeriodicPeriodArray` whose later entries differ (the Thor's Explosive
+//! Payload, 0, 0.125, 0.25, 0.125 Normal s) lands each strike after its own gap, every strike
+//! validated on its own, and catalog validation refuses gaps it cannot honour.
+//!
 //! # How it fits
 //! The tests drive the public world API (`SimWorld::step`) on a flat map and read the target's
 //! life and the projectiles in flight between ticks, as a battle sees them. Catalog validation
@@ -62,6 +67,8 @@ struct Burst {
     channeled: bool,
     /// `first_strike_delay_ticks` of the weapon: ticks from the release to the first strike.
     delay: u16,
+    /// `uneven_strike_intervals_ticks` of the weapon; empty for an even burst.
+    gaps: &'static [u16],
 }
 
 impl Burst {
@@ -75,6 +82,17 @@ impl Burst {
             period: 40,
             channeled: false,
             delay: 0,
+            gaps: &[],
+        }
+    }
+
+    /// A hitscan weapon of `gaps.len() + 1` strikes with the uneven `gaps`, no even interval,
+    /// period 40.
+    fn uneven(gaps: &'static [u16]) -> Self {
+        Self {
+            gaps,
+            strikes: u8::try_from(gaps.len()).map_or(u8::MAX, |count| count.saturating_add(1)),
+            ..Self::hitscan(0)
         }
     }
 
@@ -110,6 +128,7 @@ fn weapon_ron(burst: Burst) -> String {
             attacks_count: {strikes},
             first_strike_delay_ticks: {delay},
             strike_interval_ticks: {interval},
+            uneven_strike_intervals_ticks: {gaps:?},
             {max_distance}
             channeled: {channeled},
             period_ticks: {period},
@@ -124,6 +143,7 @@ fn weapon_ron(burst: Burst) -> String {
         delay = burst.delay,
         period = burst.period,
         channeled = burst.channeled,
+        gaps = burst.gaps,
     )
 }
 
@@ -1050,6 +1070,226 @@ fn the_liberators_missiles_leave_after_its_first_period() -> TestResult {
             origin, shooter,
             "the missile of tick {tick} leaves from the shooter"
         );
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Uneven gaps (plan 2026-12-09-permanent-cloak-and-thor-modes D-3, P-7 to P-9). The Thor's
+// Explosive Payload persistent spaces its four missiles 0, 0.125, 0.25 and 0.125 Normal s
+// (`liberty` EffectData:2259-2270): after the first entry, gaps of 2, 4 and 2 ticks.
+// ---------------------------------------------------------------------------------------------
+
+/// The scratch gaps of P-7, the Explosive Payload's in ticks.
+const GAPS: &[u16] = &[2, 4, 2];
+
+/// The trace offsets after the release on which each strike of [`GAPS`] lands: 0, 2, 6, 8.
+const LANDINGS: [usize; 4] = [0, 2, 6, 8];
+
+/// Asserts that `trace`, from its release index `release`, shows one more strike on each of
+/// [`LANDINGS`] and nothing in between, up to `strikes` strikes landed.
+fn assert_lands_on_the_gaps(trace: &[f32], release: usize, strikes: usize, what: &str) {
+    for offset in 0..=LANDINGS[3] + 2 {
+        let landed = LANDINGS
+            .iter()
+            .filter(|&&at| at <= offset)
+            .count()
+            .min(strikes);
+        let expected = STRIKE * f32::from(u8::try_from(landed).unwrap_or(u8::MAX));
+        let damage = trace[release + offset];
+        assert!(
+            (damage - expected).abs() < 1e-3,
+            "{what}, offset {offset}: expected {expected}, got {damage}\n{trace:?}"
+        );
+    }
+}
+
+#[test]
+fn p7_uneven_gaps_land_each_strike_after_its_own_gap() -> TestResult {
+    let mut bench = Bench::new(Burst::uneven(GAPS), 3.0)?;
+    let trace = bench.damage_trace(30)?;
+    let release = first_hit(&trace)?;
+    assert_lands_on_the_gaps(&trace, release, 4, "gaps 2, 4, 2");
+    Ok(())
+}
+
+#[test]
+fn p7_a_delayed_uneven_burst_lands_every_strike_after_the_delay() -> TestResult {
+    assert_every_strike_shifted(Burst::uneven(GAPS), &[1, 3], "gaps 2, 4, 2")
+}
+
+#[test]
+fn p7_an_uneven_projectile_burst_launches_one_missile_per_gap() -> TestResult {
+    let burst = Burst {
+        projectile_speed: Some(0.25),
+        ..Burst::uneven(GAPS)
+    };
+    let launches = Bench::new(burst, 4.0)?.launch_trace(40);
+    let release = launches
+        .iter()
+        .position(|&count| count > 0)
+        .ok_or("no projectile launched")?;
+    let expected: Vec<usize> = (0..=LANDINGS[3] + 2)
+        .map(|offset| usize::from(LANDINGS.contains(&offset)))
+        .collect();
+    assert_eq!(
+        &launches[release..=release + LANDINGS[3] + 2],
+        expected.as_slice(),
+        "one missile at offsets 0, 2, 6 and 8: {launches:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn p7_each_uneven_strike_is_validated_on_its_own() -> TestResult {
+    // The target leaves the follow-up distance for the third strike only: that strike is lost,
+    // the fourth lands.
+    let burst = Burst {
+        max_distance: Some(4.0),
+        ..Burst::uneven(GAPS)
+    };
+    let release = release_tick(burst, 3.0)?;
+    let mut bench = Bench::new(burst, 3.0)?;
+    bench.step_through(release + LANDINGS[1])?;
+    let home = bench.world.entities[&bench.target].position;
+    let far = home + SimVec2::new(SimScalar::from_i32(5), SimScalar::ZERO);
+    bench
+        .world
+        .entities
+        .get_mut(&bench.target)
+        .ok_or("target")?
+        .position = far;
+    bench.step_through(release + LANDINGS[2])?;
+    bench
+        .world
+        .entities
+        .get_mut(&bench.target)
+        .ok_or("target")?
+        .position = home;
+    bench.step_through(release + LANDINGS[3])?;
+    let damage = bench.damage_taken()?;
+    assert!(
+        (damage - 3.0 * STRIKE).abs() < 1e-3,
+        "strikes 1, 2 and 4 land, 3 is lost: damage {damage}"
+    );
+    Ok(())
+}
+
+#[test]
+fn p7_an_explicit_order_ends_a_channeled_uneven_burst() -> TestResult {
+    let burst = Burst {
+        channeled: true,
+        ..Burst::uneven(GAPS)
+    };
+    let release = release_tick(burst, 3.0)?;
+    let mut bench = Bench::new(burst, 3.0)?;
+    bench.let_shooter_walk()?;
+    bench.step_through(release + LANDINGS[1])?;
+    let stop = bench.order(UnitOrder::Stop, false);
+    bench.step_with(vec![stop]);
+    bench.step_through(release + LANDINGS[3] + 2)?;
+    let damage = bench.damage_taken()?;
+    assert!(
+        (damage - 2.0 * STRIKE).abs() < 1e-3,
+        "the strikes after Stop are lost: damage {damage}"
+    );
+    Ok(())
+}
+
+#[test]
+fn p8_every_shipped_weapon_without_gaps_keeps_its_even_interval() {
+    let catalogs = sim_fixtures::shipped_catalogs();
+    let mut checked = 0;
+    for arch in catalogs.units.archetypes() {
+        let mode_weapons = arch
+            .modes
+            .iter()
+            .chain(&arch.capabilities.modes)
+            .flat_map(|mode| [&mode.ground_weapon_override, &mode.air_weapon_override])
+            .filter_map(|weapon| weapon.as_ref().and_then(Option::as_ref));
+        let weapons = [&arch.weapon, &arch.ground_weapon, &arch.air_weapon]
+            .into_iter()
+            .flatten()
+            .chain(mode_weapons);
+        for weapon in weapons.filter(|weapon| weapon.uneven_strike_intervals.is_none()) {
+            for landed in 1..weapon.attacks_count.max(2) {
+                assert_eq!(
+                    weapon.interval_after(landed),
+                    weapon.strike_interval_ticks,
+                    "{} {}: strike {landed}",
+                    arch.slug,
+                    weapon.name
+                );
+            }
+            assert_eq!(
+                weapon.strikes_land_together(),
+                weapon.attacks_count < 2 || weapon.strike_interval_ticks == 0,
+                "{} {}",
+                arch.slug,
+                weapon.name
+            );
+            checked += 1;
+        }
+    }
+    assert!(
+        checked > 50,
+        "premise: the shipped roster's weapons were read ({checked})"
+    );
+}
+
+#[test]
+fn p9_catalog_rejects_uneven_gaps_it_cannot_honour() {
+    let field = "uneven_strike_intervals_ticks";
+    // A single strike has no gaps.
+    assert_rejected(
+        Burst {
+            strikes: 1,
+            ..Burst::uneven(&[2])
+        },
+        field,
+    );
+    // One gap fewer than the strikes, no more and no less.
+    assert_rejected(
+        Burst {
+            strikes: 3,
+            ..Burst::uneven(GAPS)
+        },
+        field,
+    );
+    assert_rejected(
+        Burst {
+            strikes: 5,
+            ..Burst::uneven(GAPS)
+        },
+        field,
+    );
+    // At most seven gaps.
+    assert_rejected(Burst::uneven(&[1, 1, 1, 1, 1, 1, 1, 1]), field);
+    // No gap of 0.
+    assert_rejected(Burst::uneven(&[2, 0, 2]), field);
+    // Gaps replace the even interval; both together are refused.
+    assert_rejected(
+        Burst {
+            interval: 2,
+            ..Burst::uneven(GAPS)
+        },
+        field,
+    );
+    // The last strike lands before the period ends: gaps summing to 40 of a 40-tick period.
+    assert_rejected(Burst::uneven(&[20, 20]), field);
+}
+
+#[test]
+fn p9_catalog_accepts_uneven_gaps_that_end_within_the_period() -> TestResult {
+    for burst in [
+        Burst::uneven(&[20, 19]),
+        Burst::uneven(&[1, 1, 1, 1, 1, 1, 1]),
+        Burst {
+            max_distance: Some(2.1),
+            ..Burst::uneven(GAPS)
+        },
+    ] {
+        UnitCatalog::from_ron_str(&sim_fixtures::shipped_factions(), &catalog_ron(burst))?;
     }
     Ok(())
 }

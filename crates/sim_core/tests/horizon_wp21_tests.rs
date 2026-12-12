@@ -221,7 +221,11 @@ fn solver_is_unaffected_by_wp21() {
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-const SOLVER_STUTTER_CHECKSUM: u64 = 14_597_451_971_944_580_234;
+/// Re-pinned for checksum schema 86 (plan `2026-12-09-permanent-cloak-and-thor-modes` §6, 85 -> 86):
+/// each weapon's uneven strike gaps (`WeaponSpec::uneven_strike_intervals`) and the schema number are
+/// hashed; behaviour unchanged (the trace-identity probe, the gaps unhashed at schema 85, reproduces
+/// the previous value).
+const SOLVER_STUTTER_CHECKSUM: u64 = 15_153_673_955_582_735_261;
 /// `Solver`'s world checksum after `corner` XD 7,013,232, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -258,7 +262,11 @@ const SOLVER_STUTTER_CHECKSUM: u64 = 14_597_451_971_944_580_234;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-const SOLVER_CORNER_CHECKSUM: u64 = 7_675_697_831_394_872_534;
+/// Re-pinned for checksum schema 86 (plan `2026-12-09-permanent-cloak-and-thor-modes` §6, 85 -> 86):
+/// each weapon's uneven strike gaps (`WeaponSpec::uneven_strike_intervals`) and the schema number are
+/// hashed; behaviour unchanged (the trace-identity probe, the gaps unhashed at schema 85, reproduces
+/// the previous value).
+const SOLVER_CORNER_CHECKSUM: u64 = 7_983_161_694_231_823_437;
 /// `Solver`'s world checksum after `enemy-press` development seed 311, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -301,7 +309,11 @@ const SOLVER_CORNER_CHECKSUM: u64 = 7_675_697_831_394_872_534;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 7_958_291_960_753_709_633;
+/// Re-pinned for checksum schema 86 (plan `2026-12-09-permanent-cloak-and-thor-modes` §6, 85 -> 86):
+/// each weapon's uneven strike gaps (`WeaponSpec::uneven_strike_intervals`) and the schema number are
+/// hashed; behaviour unchanged (the trace-identity probe, the gaps unhashed at schema 85, reproduces
+/// the previous value).
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 11_179_160_607_115_923_572;
 /// `Solver`'s world checksum after `deep-queue` XD 7,002,909, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -342,7 +354,11 @@ const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 7_958_291_960_753_709_633;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 2_206_713_342_980_293_926;
+/// Re-pinned for checksum schema 86 (plan `2026-12-09-permanent-cloak-and-thor-modes` §6, 85 -> 86):
+/// each weapon's uneven strike gaps (`WeaponSpec::uneven_strike_intervals`) and the schema number are
+/// hashed; behaviour unchanged (the trace-identity probe, the gaps unhashed at schema 85, reproduces
+/// the previous value).
+const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 12_112_672_294_163_760_161;
 
 /// §14.10 test 5.8: the exact speed-up built with `D-H7j` (an uncached pair farther apart than
 /// its radius sum is rejected before the dead band is computed) changes no result. Each scene
@@ -415,7 +431,11 @@ fn the_extension_speed_up_is_bit_identical() {
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 9_795_623_656_949_445_163;
+/// Re-pinned for checksum schema 86 (plan `2026-12-09-permanent-cloak-and-thor-modes` §6, 85 -> 86):
+/// each weapon's uneven strike gaps (`WeaponSpec::uneven_strike_intervals`) and the schema number are
+/// hashed; behaviour unchanged (the trace-identity probe, the gaps unhashed at schema 85, reproduces
+/// the previous value).
+const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 2_015_650_792_604_401_631;
 /// The same after `stutter` XD 7,003,623.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -458,7 +478,11 @@ const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 9_795_623_656_949_445_163;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-const HORIZON_STUTTER_CHECKSUM: u64 = 15_573_980_318_160_214_758;
+/// Re-pinned for checksum schema 86 (plan `2026-12-09-permanent-cloak-and-thor-modes` §6, 85 -> 86):
+/// each weapon's uneven strike gaps (`WeaponSpec::uneven_strike_intervals`) and the schema number are
+/// hashed; behaviour unchanged (the trace-identity probe, the gaps unhashed at schema 85, reproduces
+/// the previous value).
+const HORIZON_STUTTER_CHECKSUM: u64 = 1_331_906_028_847_520_703;
 /// The same after `corner` XD 7,013,232.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -495,7 +519,11 @@ const HORIZON_STUTTER_CHECKSUM: u64 = 15_573_980_318_160_214_758;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-const HORIZON_CORNER_CHECKSUM: u64 = 3_219_563_616_992_562_221;
+/// Re-pinned for checksum schema 86 (plan `2026-12-09-permanent-cloak-and-thor-modes` §6, 85 -> 86):
+/// each weapon's uneven strike gaps (`WeaponSpec::uneven_strike_intervals`) and the schema number are
+/// hashed; behaviour unchanged (the trace-identity probe, the gaps unhashed at schema 85, reproduces
+/// the previous value).
+const HORIZON_CORNER_CHECKSUM: u64 = 13_342_471_318_108_726_800;
 /// The same after `enemy-press` development seed 311.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -543,4 +571,8 @@ const HORIZON_CORNER_CHECKSUM: u64 = 3_219_563_616_992_562_221;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 17_465_001_254_487_246_584;
+/// Re-pinned for checksum schema 86 (plan `2026-12-09-permanent-cloak-and-thor-modes` §6, 85 -> 86):
+/// each weapon's uneven strike gaps (`WeaponSpec::uneven_strike_intervals`) and the schema number are
+/// hashed; behaviour unchanged (the trace-identity probe, the gaps unhashed at schema 85, reproduces
+/// the previous value).
+const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 9_241_223_829_200_124_090;
