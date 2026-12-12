@@ -9,8 +9,8 @@ holds the paths named in this table to existence, as it does for the charter and
 |---|---|
 | C1 | The `DESIGN.md` §2 graph equals the Cargo graph, and Cargo's edges follow charter §5's layers |
 | C2 | Simulation crates have no engine, GPU, window or audio dependency |
-| C3 | No `TODO`, `FIXME`, `XXX` |
-| C4 | Every Rust file begins with `//!` |
+| C3 | No `TODO`, `FIXME`, `XXX` in `crates/`, `assets/shaders/` and `tools/matting/` |
+| C4 | Every Rust file begins with `//!`; every Python file under `tools/` begins with a module docstring, except third-party code copied verbatim into a vendored tree (`vendor/<name>/` with a `SOURCE.txt` naming its upstream) |
 | C5 | No catalog identity in production Rust |
 | C6 | No embedded `assets/` data in production code |
 | C7 | Floats in the simulation crates only at listed boundaries |

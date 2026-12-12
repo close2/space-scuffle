@@ -51,7 +51,6 @@ use sim_types::snapshot::BubbleRenderInstance;
 
 pub use crate::render_pool::RenderEntityMap;
 use crate::render_pool::{Arrival, ParkedBattleBubble, RenderPoolBound};
-use bevy::render::batching::NoAutomaticBatching;
 
 /// Marker component for close-up hero showcase preview bubbles in the Visual Lab.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -431,6 +430,7 @@ impl PreviewFrame<'_> {
         )?;
         let mut uniform = BubbleUniformGpu::from_instance(&instance, style, lanes);
         uniform.feature_flags = preview_feature_flags(self.lab, &instance, is_selected);
+        let uniform = uniform.with_media_alpha(meta);
         Ok(PreviewActor {
             instance,
             uniform,
@@ -1086,11 +1086,7 @@ fn restyle_material(
 fn park(commands: &mut Commands<'_, '_>, entity: Entity) {
     commands
         .entity(entity)
-        .remove::<(
-            LiveBattleBubble,
-            crate::effects::stance::StanceTrack,
-            NoAutomaticBatching,
-        )>()
+        .remove::<(LiveBattleBubble, crate::effects::stance::StanceTrack)>()
         .insert((ParkedBattleBubble, Visibility::Hidden));
 }
 
@@ -1351,7 +1347,8 @@ fn swarm_group_materials(
     })?;
     let mut material = |speed_x: f32| {
         let instance = instance_at(speed_x);
-        let uniform = BubbleUniformGpu::from_instance(&instance, style, lanes);
+        let uniform =
+            BubbleUniformGpu::from_instance(&instance, style, lanes).with_media_alpha(meta);
         bubble_materials.add(BubbleDomeMaterial::new(uniform, texture.clone()))
     };
     Ok(SwarmHeadingMaterials {

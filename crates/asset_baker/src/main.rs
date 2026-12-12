@@ -74,6 +74,7 @@ mod effect_cli;
 mod handin_cli;
 mod mode_cli;
 mod pin_cli;
+mod plates_cli;
 mod rebake_cli;
 
 #[derive(Parser, Debug)]
@@ -339,6 +340,18 @@ enum Commands {
         #[arg(long = "legacy-veo", value_name = "STATE=COMMIT")]
         legacy_veo: Vec<String>,
 
+        /// `STATE=FILE`: the state's clip was made outside this pipeline (for example in
+        /// Google Flow); FILE is a RON `ClipOrigin::ExternalClip(...)` record of it. Repeat per
+        /// state (plan `2026-12-09-grey-backdrop-ml-matting.md`, D-9).
+        #[arg(long = "external-origin", value_name = "STATE=FILE")]
+        external_origin: Vec<String>,
+
+        /// `STATE=DIR`: bake the state from the pre-matted alpha plate set in DIR instead of
+        /// keying it; the plates are checked (P-1 to P-7) and the colour unmixed by the baker.
+        /// Repeat per state (plan `2026-12-09-grey-backdrop-ml-matting.md`, D-4).
+        #[arg(long = "plates", value_name = "STATE=DIR")]
+        plates: Vec<String>,
+
         /// Target square frame dimension in pixels.
         #[arg(short, long, default_value_t = DEFAULT_UNIT_FRAME_SIZE)]
         size: u32,
@@ -427,6 +440,16 @@ enum Commands {
     /// `2026-11-30-unit-matte-v2-and-glass-landing.md` D-10); `--changed-only` skips atlases
     /// whose inputs are unchanged.
     Rebake(rebake_cli::RebakeArgs),
+
+    /// Decodes a clip canonically at its own size and writes every frame as an 8-bit RGB PNG,
+    /// printing the raw stream's SHA-256: the exact pixels a matting tool mattes and the bake
+    /// unmixes (plan `2026-12-09-grey-backdrop-ml-matting.md`, D-3).
+    #[command(name = "decode-frames")]
+    DecodeFrames(plates_cli::DecodeFramesArgs),
+
+    /// Pre-matted alpha plates (plan `2026-12-09-grey-backdrop-ml-matting.md`).
+    #[command(subcommand)]
+    Plates(plates_cli::PlatesCommand),
 
     /// Writes the matte v2 contact sheet of every keyed atlas state to a directory outside the
     /// bundle, with the numbers of tests T-2 to T-7 and the list of states that are not keyed
@@ -582,6 +605,8 @@ fn run(cli: Cli) -> RunResult {
             videos_dir,
             ledger,
             legacy_veo,
+            external_origin,
+            plates,
             size,
             fps,
         } => {
@@ -597,6 +622,8 @@ fn run(cli: Cli) -> RunResult {
                 videos_dir,
                 ledger,
                 legacy_veo,
+                external_origin,
+                plates,
                 size,
                 fps,
             };
@@ -623,6 +650,8 @@ fn run(cli: Cli) -> RunResult {
         Commands::Handins(command) => handin_cli::run(assets, command),
         Commands::Pins(command) => pin_cli::run(assets, command),
         Commands::Rebake(args) => rebake_cli::run(assets, &args),
+        Commands::DecodeFrames(args) => plates_cli::run_decode_frames(&args),
+        Commands::Plates(command) => plates_cli::run(assets, command),
         Commands::MatteSheet(args) => run_matte_sheet(assets, &args),
     }
 }
@@ -833,6 +862,7 @@ fn run_audit_media(assets: Option<&Path>, args: AuditArgs) -> RunResult {
             required: &required,
             ledger: ledger.as_deref(),
             styles: Some(&style.style),
+            plates: Some(&style.plates),
         },
     );
     audit.write_json(&args.report)?;
@@ -1466,6 +1496,8 @@ struct BakeTarget {
     videos_dir: PathBuf,
     ledger: Option<PathBuf>,
     legacy_veo: Vec<String>,
+    external_origin: Vec<String>,
+    plates: Vec<String>,
     size: u32,
     fps: u32,
 }
@@ -1515,14 +1547,27 @@ fn run_bake_unit_videos(
         fps: target.fps,
         framing,
     };
-    let record = provenance::bake_with_provenance_with_matte(
+    let plate_sets: BTreeMap<asset_baker::manifest::SliceKey, PathBuf> =
+        state_values(&target.plates, "--plates")?
+            .into_iter()
+            .map(|(state, dir)| {
+                (
+                    asset_baker::manifest::SliceKey::Action(state),
+                    PathBuf::from(dir),
+                )
+            })
+            .collect();
+    let plates = (!plate_sets.is_empty()).then_some(asset_baker::ffmpeg_importer::PlatesInputs {
+        spec: &style.plates,
+        sets: &plate_sets,
+    });
+    let record = provenance::bake_with_provenance_with_plates(
         unit,
         &clips,
-        &target.videos_dir,
-        &target.output_dir,
+        (&target.videos_dir, &target.output_dir),
         spec,
         &seams,
-        Some(&style.matte),
+        (Some(&style.matte), plates),
     )?;
     println!(
         "    Successfully generated multi-action atlas '{}' ({} states at {}x{} @ {} fps) with its provenance record.",
@@ -1569,6 +1614,17 @@ fn print_matte(label: &str, matte: Option<&provenance::StateMatte>) {
         Some(provenance::StateMatte::LegacyV2(_)) => {
             println!("    {label}: the reviewed branch's format 2 matte");
         }
+        Some(provenance::StateMatte::Plates {
+            plate_set_id,
+            alpha_source,
+            backdrop_srgb8,
+            checks,
+            ..
+        }) => println!(
+            "    {label}: plates {plate_set_id} ({}), backdrop {backdrop_srgb8:?}, {}",
+            alpha_source.id,
+            plates_cli::checks_text(checks)
+        ),
         None => {}
     }
 }
@@ -1617,19 +1673,46 @@ fn run_matte_sheet(assets: Option<&Path>, args: &MatteSheetArgs) -> RunResult {
 
 /// Parses `--legacy-veo STATE=COMMIT` values.
 fn legacy_origins(values: &[String]) -> Result<BTreeMap<AnimState, String>, Box<dyn Error>> {
-    let mut legacy = BTreeMap::new();
+    state_values(values, "--legacy-veo")
+}
+
+/// The `STATE=VALUE` entries of the repeatable option `option`, each state at most once.
+fn state_values(
+    values: &[String],
+    option: &str,
+) -> Result<BTreeMap<AnimState, String>, Box<dyn Error>> {
+    let mut parsed = BTreeMap::new();
     for entry in values {
-        let (state, commit) = entry
+        let (state, value) = entry
             .split_once('=')
-            .ok_or_else(|| format!("--legacy-veo '{entry}' is not STATE=COMMIT"))?;
-        if legacy
-            .insert(parse_state(state)?, commit.to_string())
+            .ok_or_else(|| format!("{option} '{entry}' is not STATE=VALUE"))?;
+        if parsed
+            .insert(parse_state(state)?, value.to_string())
             .is_some()
         {
-            return Err(format!("--legacy-veo names {state} twice").into());
+            return Err(format!("{option} names {state} twice").into());
         }
     }
-    Ok(legacy)
+    Ok(parsed)
+}
+
+/// The `--external-origin` records: each file holds one RON `ClipOrigin`, which must be an
+/// `ExternalClip`.
+fn external_origins(
+    values: &[String],
+) -> Result<BTreeMap<AnimState, provenance::ClipOrigin>, Box<dyn Error>> {
+    let mut origins = BTreeMap::new();
+    for (state, file) in state_values(values, "--external-origin")? {
+        let text = std::fs::read_to_string(&file)
+            .map_err(|error| format!("cannot read '{file}': {error}"))?;
+        let origin: provenance::ClipOrigin =
+            ron::from_str(&text).map_err(|error| format!("'{file}': {error}"))?;
+        if !matches!(origin, provenance::ClipOrigin::ExternalClip { .. }) {
+            return Err(format!("'{file}' is not an ExternalClip origin").into());
+        }
+        origins.insert(state, origin);
+    }
+    Ok(origins)
 }
 
 /// The origin of each clip: `--legacy-veo` for the states it names, otherwise the ledger's
@@ -1640,6 +1723,7 @@ fn clip_origins(
     target: &BakeTarget,
 ) -> Result<Vec<provenance::BakeClip>, Box<dyn Error>> {
     let mut legacy = legacy_origins(&target.legacy_veo)?;
+    let mut external = external_origins(&target.external_origin)?;
     let records = match &target.ledger {
         Some(path) => ledger::read_ledger_numbered(path)?,
         None => Vec::new(),
@@ -1648,6 +1732,8 @@ fn clip_origins(
     for (state, path) in clips {
         let origin = if let Some(commit) = legacy.remove(&state) {
             provenance::ClipOrigin::LegacyVeo { commit }
+        } else if let Some(origin) = external.remove(&state) {
+            origin
         } else {
             let sha256 = ledger::sha256_file(&path)?;
             provenance::veo_origin_from_ledger(&records, unit, state, &sha256).ok_or_else(|| {
@@ -1664,9 +1750,9 @@ fn clip_origins(
             origin,
         });
     }
-    if let Some(state) = legacy.keys().next() {
+    if let Some(state) = legacy.keys().chain(external.keys()).next() {
         return Err(format!(
-            "--legacy-veo names {}, for which no clip was given",
+            "--legacy-veo or --external-origin names {}, for which no clip was given",
             state_slug(*state)
         )
         .into());

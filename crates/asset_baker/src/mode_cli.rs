@@ -26,7 +26,7 @@
 //!   reviewer rejected.
 
 use asset_baker::budget::{check_spend, BudgetConfig, SpendRequest, BUDGET_FILE};
-use asset_baker::ffmpeg_importer::FrameSpec;
+use asset_baker::ffmpeg_importer::{FrameSpec, PlatesInputs};
 use asset_baker::framing::{DEFAULT_UNIT_FPS, DEFAULT_UNIT_FRAME_SIZE};
 use asset_baker::ledger::{
     new_run_id, read_ledger_numbered, sha256_file, Ledger, LedgerEvent, LedgerHistory,
@@ -205,6 +205,10 @@ pub enum ModeCommand {
         /// Playback rate.
         #[arg(short, long, default_value_t = DEFAULT_UNIT_FPS)]
         fps: u32,
+        /// `SLICE=DIR`: bake the slice from the pre-matted alpha plate set in DIR instead of
+        /// keying it (plan `2026-12-09-grey-backdrop-ml-matting.md`, D-4). Repeat per slice.
+        #[arg(long = "plates", value_name = "SLICE=DIR")]
+        plates: Vec<String>,
     },
 }
 
@@ -282,6 +286,7 @@ pub fn run(assets: Option<&Path>, command: ModeCommand) -> RunResult {
             keyframes_dir,
             size,
             fps,
+            plates,
         } => run_bake(
             assets,
             ModeAtlasId {
@@ -293,6 +298,7 @@ pub fn run(assets: Option<&Path>, command: ModeCommand) -> RunResult {
                 output_dir,
                 ledger,
                 keyframes_dir,
+                plates: slice_plates(&plates)?,
             },
             (size, fps),
         ),
@@ -726,6 +732,25 @@ struct BakeDirs {
     output_dir: PathBuf,
     ledger: PathBuf,
     keyframes_dir: PathBuf,
+    /// Slice → plate-set directory (`--plates`).
+    plates: BTreeMap<SliceKey, PathBuf>,
+}
+
+/// Parses `--plates SLICE=DIR` values; a slice named twice is refused.
+fn slice_plates(values: &[String]) -> Result<BTreeMap<SliceKey, PathBuf>, Box<dyn Error>> {
+    let mut sets = BTreeMap::new();
+    for value in values {
+        let (slice, dir) = value
+            .split_once('=')
+            .ok_or_else(|| format!("--plates '{value}' is not SLICE=DIR"))?;
+        if sets
+            .insert(SliceKey::parse(slice)?, PathBuf::from(dir))
+            .is_some()
+        {
+            return Err(format!("--plates names {slice} twice").into());
+        }
+    }
+    Ok(sets)
 }
 
 /// The record of a reframed mode's start picture for its provenance, or `None` for a mode
@@ -816,7 +841,13 @@ fn run_bake(
         &dirs.output_dir,
         FrameSpec { size, fps, framing },
         (&seams, reframe_record(spec, id, &dirs.keyframes_dir)?),
-        Some(&style.matte),
+        (
+            Some(&style.matte),
+            (!dirs.plates.is_empty()).then_some(PlatesInputs {
+                spec: &style.plates,
+                sets: &dirs.plates,
+            }),
+        ),
     )?;
     println!(
         "    Wrote '{}': {} states and {} morphs at {}x{} @ {} fps, with its provenance record.",

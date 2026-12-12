@@ -2,7 +2,9 @@
 //!
 //! The snapshot owns gameplay signals; this module owns authored presentation parameters.
 //! One loaded resource updates existing uniform lanes after snapshot synchronization without
-//! creating materials, changing media handles, or allocating in the per-frame update.
+//! creating materials, changing media handles, or allocating in the per-frame update. Its
+//! [`GlassShadowOptics`] block shapes the glass shadow every bubble casts
+//! ([`crate::glass_shadow`]).
 
 use crate::{BubbleDomeMaterial, BubbleUniformGpu, ResolvedAssetsRoot};
 use bevy::prelude::*;
@@ -57,6 +59,83 @@ pub struct BubbleOptics {
     pub facing_strength: f32,
     /// Linear attack aperture intensity (0..2).
     pub attack_strength: f32,
+    /// The glass shadow's profile and quad ([`crate::glass_shadow`]).
+    pub glass_shadow: GlassShadowOptics,
+}
+
+/// The profile of the shadow a bubble's glass sphere casts on the ground (plan
+/// `2026-12-09-grey-backdrop-ml-matting` Amendment 4). Lengths are shares of the shadowing
+/// sphere's radius `R`, measured as the closest distance `q` of a ground point's light ray to the
+/// sphere's centre; the starting values are those of the soap-film glass of `9bbf6775`.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GlassShadowOptics {
+    /// Share of the ground's light the disc takes away at its centre, fading to none at
+    /// `q = 0.9` (0..0.9).
+    pub glass_darkening: f32,
+    /// Linear light the caustic ring adds to the ground at its peak (0..1).
+    pub caustic_gain: f32,
+    /// The caustic ring's radius, a share of `R` (0.1..0.9).
+    pub ring_radius: f32,
+    /// The caustic ring's Gaussian width, a share of `R` (0.02..0.5).
+    pub ring_width: f32,
+    /// The quad's half-extent across the light, in shadow radii; at least 1 so the whole shadow
+    /// lies on it (1..2).
+    pub decal_scale: f32,
+    /// Lowest upward component of the light the shadow is cast with, bounding how far a low sun
+    /// stretches it (0.05..1).
+    pub min_light_up: f32,
+}
+
+impl Default for GlassShadowOptics {
+    fn default() -> Self {
+        Self {
+            glass_darkening: 0.35,
+            caustic_gain: 0.22,
+            ring_radius: 0.6,
+            ring_width: 0.15,
+            decal_scale: 1.2,
+            min_light_up: 0.15,
+        }
+    }
+}
+
+impl GlassShadowOptics {
+    /// Validates finite numeric ranges before the values reach the decal's uniform.
+    ///
+    /// # Errors
+    /// Returns the first invalid field's stable schema name, prefixed `glass_shadow.`.
+    pub fn validate(&self) -> Result<(), OpticsError> {
+        for (name, value, min, max) in [
+            (
+                "glass_shadow.glass_darkening",
+                self.glass_darkening,
+                0.0,
+                0.9,
+            ),
+            ("glass_shadow.caustic_gain", self.caustic_gain, 0.0, 1.0),
+            ("glass_shadow.ring_radius", self.ring_radius, 0.1, 0.9),
+            ("glass_shadow.ring_width", self.ring_width, 0.02, 0.5),
+            ("glass_shadow.decal_scale", self.decal_scale, 1.0, 2.0),
+            ("glass_shadow.min_light_up", self.min_light_up, 0.05, 1.0),
+        ] {
+            if !value.is_finite() || value < min || value > max {
+                return Err(OpticsError::Invalid(name));
+            }
+        }
+        Ok(())
+    }
+
+    /// The profile row of the decal's uniform: darkening, caustic gain, ring radius and width.
+    #[must_use]
+    pub fn profile(&self) -> Vec4 {
+        Vec4::new(
+            self.glass_darkening,
+            self.caustic_gain,
+            self.ring_radius,
+            self.ring_width,
+        )
+    }
 }
 
 impl Default for BubbleOptics {
@@ -74,6 +153,7 @@ impl Default for BubbleOptics {
             shell_alpha: 0.94,
             facing_strength: 0.55,
             attack_strength: 0.7,
+            glass_shadow: GlassShadowOptics::default(),
         }
     }
 }
@@ -116,7 +196,7 @@ impl BubbleOptics {
                 return Err(OpticsError::Invalid(name));
             }
         }
-        Ok(())
+        self.glass_shadow.validate()
     }
 
     /// Packs the three authored parameter lanes; directions are supplied by the scene.
@@ -186,23 +266,47 @@ fn load_style(
     }
 }
 
-// Explicit visibility/layer contracts mirror the renderer light extraction inputs.
+/// The directional lights the optics read: the light itself, where it points, whether it is
+/// drawn this frame, and its render layers.
+pub type OpticsLights<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static DirectionalLight,
+        &'static GlobalTransform,
+        &'static ViewVisibility,
+        Option<&'static RenderLayers>,
+    ),
+>;
+
+/// The primary light of a mesh on `layers` (the default layer when `None`): the strongest
+/// visible directional light sharing a layer with it, as the direction towards the light in
+/// world space with its illuminance over 20 000 lux (clamped to 0..1) in `w`; straight up with
+/// no illuminance when there is none. Explicit visibility and layer contracts mirror the
+/// renderer's light extraction.
+#[must_use]
+pub fn primary_light(lights: &OpticsLights<'_, '_>, layers: Option<&RenderLayers>) -> Vec4 {
+    let default_layers = RenderLayers::default();
+    let layers = layers.unwrap_or(&default_layers);
+    let strongest = lights
+        .iter()
+        .filter(|(_, _, visible, light_layers)| {
+            visible.get() && layers.intersects(light_layers.unwrap_or(&default_layers))
+        })
+        .max_by(|a, b| a.0.illuminance.total_cmp(&b.0.illuminance));
+    strongest.map_or(Vec4::new(0.0, 1.0, 0.0, 0.0), |(light, transform, _, _)| {
+        let direction = *transform.back();
+        direction.extend((light.illuminance / 20_000.0).clamp(0.0, 1.0))
+    })
+}
+
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
 )]
 fn sync_optics(
     style: Option<Res<'_, BubbleOptics>>,
-    lights: Query<
-        '_,
-        '_,
-        (
-            &DirectionalLight,
-            &GlobalTransform,
-            &ViewVisibility,
-            Option<&RenderLayers>,
-        ),
-    >,
+    lights: OpticsLights<'_, '_>,
     handles: Query<'_, '_, (&MeshMaterial3d<BubbleDomeMaterial>, Option<&RenderLayers>)>,
     mut materials: ResMut<'_, Assets<BubbleDomeMaterial>>,
 ) {
@@ -210,19 +314,8 @@ fn sync_optics(
         return;
     };
     let lanes = style.uniform_lanes();
-    let default_layers = RenderLayers::default();
     for (handle, layers) in &handles {
-        let layers = layers.unwrap_or(&default_layers);
-        let strongest = lights
-            .iter()
-            .filter(|(_, _, visible, light_layers)| {
-                visible.get() && layers.intersects(light_layers.unwrap_or(&default_layers))
-            })
-            .max_by(|a, b| a.0.illuminance.total_cmp(&b.0.illuminance));
-        let light = strongest.map_or(Vec4::new(0.0, 1.0, 0.0, 0.0), |(light, transform, _, _)| {
-            let direction = *transform.back();
-            direction.extend((light.illuminance / 20_000.0).clamp(0.0, 1.0))
-        });
+        let light = primary_light(&lights, layers);
         let Some(material) = materials.get(&handle.0) else {
             continue;
         };
@@ -238,5 +331,88 @@ fn sync_optics(
                 style.apply(&mut material.uniform, light);
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a failed test is a panic; each message states what it checks"
+)]
+mod tests {
+    use super::*;
+
+    /// U-GS3 (plan `2026-12-09-grey-backdrop-ml-matting` Amendment 4): the shipped file parses
+    /// with its glass shadow block, which starts at the soap-film glass's values.
+    #[test]
+    fn the_shipped_optics_parse_with_their_glass_shadow() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog/bubble_optics.ron");
+        let optics = BubbleOptics::load(&path).expect("the shipped optics load");
+        assert_eq!(optics.glass_shadow, GlassShadowOptics::default());
+    }
+
+    /// U-GS3: each glass shadow field outside its range, or not finite, is refused by name.
+    #[test]
+    fn each_glass_shadow_field_out_of_range_is_refused_by_name() {
+        type Field = fn(&mut GlassShadowOptics) -> &mut f32;
+        let fields: [(&str, Field, f32, f32); 6] = [
+            (
+                "glass_shadow.glass_darkening",
+                |o| &mut o.glass_darkening,
+                -0.01,
+                0.91,
+            ),
+            (
+                "glass_shadow.caustic_gain",
+                |o| &mut o.caustic_gain,
+                -0.01,
+                1.01,
+            ),
+            (
+                "glass_shadow.ring_radius",
+                |o| &mut o.ring_radius,
+                0.09,
+                0.91,
+            ),
+            ("glass_shadow.ring_width", |o| &mut o.ring_width, 0.01, 0.51),
+            (
+                "glass_shadow.decal_scale",
+                |o| &mut o.decal_scale,
+                0.99,
+                2.01,
+            ),
+            (
+                "glass_shadow.min_light_up",
+                |o| &mut o.min_light_up,
+                0.04,
+                1.01,
+            ),
+        ];
+        for (name, field, below, above) in fields {
+            for value in [below, above, f32::NAN, f32::INFINITY] {
+                let mut optics = BubbleOptics::default();
+                *field(&mut optics.glass_shadow) = value;
+                match optics.validate() {
+                    Err(OpticsError::Invalid(refused)) => assert_eq!(refused, name, "{value}"),
+                    other => panic!("{name} = {value} gave {other:?}"),
+                }
+            }
+        }
+        assert!(BubbleOptics::default().validate().is_ok());
+    }
+
+    /// A file without the glass shadow block is refused: no value is assumed.
+    #[test]
+    fn optics_without_a_glass_shadow_block_are_refused() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog/bubble_optics.ron");
+        let source = std::fs::read_to_string(path).expect("the shipped optics are readable");
+        let start = source
+            .find("glass_shadow")
+            .expect("the shipped file has the block");
+        let cut = format!("{})", &source[..start]);
+        assert!(ron::from_str::<BubbleOptics>(&cut).is_err());
     }
 }

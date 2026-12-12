@@ -178,6 +178,9 @@ pub enum NotKeyedReason {
     PerClipOpaque,
     /// The reviewed branch's format-2 matte, which today's spec does not describe.
     LegacyV2,
+    /// Baked from pre-matted alpha plates (plan `2026-12-09-grey-backdrop-ml-matting`), which
+    /// matte v4's spec does not describe; `plates verify` and the strict audit check them.
+    Plates,
 }
 
 /// A record that contradicts today's `media_style.ron` (T-8).
@@ -244,6 +247,9 @@ impl std::fmt::Display for SurveyEntry {
             }
             SurveyStatus::NotKeyed(NotKeyedReason::LegacyV2) => {
                 "not keyed: the reviewed branch's format-2 matte".into()
+            }
+            SurveyStatus::NotKeyed(NotKeyedReason::Plates) => {
+                "not keyed: baked from pre-matted alpha plates".into()
             }
             SurveyStatus::Problem(problem) => format!("T-8 PROBLEM: {problem:?}"),
         };
@@ -319,6 +325,7 @@ pub fn state_status(
             SurveyStatus::Problem(RecordProblem::OpaqueButKeyedNow)
         }
         (Some(StateMatte::LegacyV2(_)), _) => SurveyStatus::NotKeyed(NotKeyedReason::LegacyV2),
+        (Some(StateMatte::Plates { .. }), _) => SurveyStatus::NotKeyed(NotKeyedReason::Plates),
         (None, _) if record.format_version >= crate::provenance::PROVENANCE_FORMAT_VERSION => {
             SurveyStatus::Problem(RecordProblem::NoMatteInV2Record {
                 format_version: record.format_version,

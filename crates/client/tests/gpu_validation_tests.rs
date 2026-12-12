@@ -43,8 +43,9 @@ mod shader_ir;
 use gpu_run::{
     AdapterEvidence, AllowedValidationId, ChildDisplay, DisplayRequest, DisplaySelectionError,
     DisplayServer, DriverRequest, DriverSelectionError, FindingSeverity, GpuCommand, GpuDriver,
-    GpuLock, GpuLockError, HostDisplay, HostGpu, LockHolder, MissingDisplayTool,
-    MissingPrerequisite, RenderNode, Ticket, ValidationReport, VALIDATION_ALLOWLIST,
+    GpuLock, GpuLockError, GpuLockPaths, HostDisplay, HostGpu, LockHolder, LockHome,
+    MissingDisplayTool, MissingPrerequisite, RenderNode, Ticket, ValidationReport,
+    VALIDATION_ALLOWLIST,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -842,13 +843,96 @@ fn a_gone_holder_and_the_queue_declaration_are_described() {
         running: true,
     };
     assert_eq!(running.to_string(), "PID 7: `flock x`");
-    assert!(gpu_run::tool_declares_queue(&format!(
-        "QUEUE_DIR=\"{}\"\n",
-        gpu_run::GPU_QUEUE_DIR
-    )));
-    assert!(!gpu_run::tool_declares_queue(
-        "LOCK_FILE=\"/run/lock/gpu.lock\"\n"
+    let shared = GpuLockPaths::resolve(true, None).map_err(|error| error.to_string());
+    let Ok(shared) = shared else {
+        panic!("a writable /run/lock always resolves: {shared:?}");
+    };
+    assert!(gpu_run::tool_declares_queue(
+        "QUEUE_DIR=\"/run/lock/gpu.queue\"\n",
+        &shared
     ));
+    assert!(!gpu_run::tool_declares_queue(
+        "LOCK_FILE=\"/run/lock/gpu.lock\"\n",
+        &shared
+    ));
+}
+
+/// The lock directory follows the host (plan `2026-12-09-grey-backdrop-ml-matting`, A3.7): a
+/// writable `/run/lock` keeps the shared lock whatever `XDG_RUNTIME_DIR` says; otherwise the lock
+/// lives in `$XDG_RUNTIME_DIR/gpu-lock/`, which a script may name expanded or by the variable;
+/// with neither, there is no lock directory and the error names both places. The fallback
+/// directory is created private to its user.
+#[test]
+fn the_lock_paths_follow_the_host() -> Result<(), Box<dyn std::error::Error>> {
+    let runtime = Path::new("/run/user/1000");
+    for runtime_dir in [None, Some(runtime)] {
+        let shared = GpuLockPaths::resolve(true, runtime_dir)?;
+        assert_eq!(shared.home, LockHome::RunLock);
+        assert_eq!(shared.lock, Path::new("/run/lock/gpu.lock"));
+        assert_eq!(shared.queue, Path::new("/run/lock/gpu.queue"));
+        assert_eq!(shared.log, Path::new("/run/lock/gpu-lock.log"));
+        assert_eq!(shared.lock_spellings(), ["/run/lock/gpu.lock"]);
+        assert!(!shared.lock_named_by("flock \"$XDG_RUNTIME_DIR/gpu-lock/gpu.lock\""));
+    }
+
+    let fallback = GpuLockPaths::resolve(false, Some(runtime))?;
+    assert_eq!(fallback.home, LockHome::RuntimeFallback);
+    assert_eq!(fallback.dir, Path::new("/run/user/1000/gpu-lock"));
+    assert_eq!(fallback.lock, Path::new("/run/user/1000/gpu-lock/gpu.lock"));
+    assert_eq!(
+        fallback.queue,
+        Path::new("/run/user/1000/gpu-lock/gpu.queue")
+    );
+    assert_eq!(
+        fallback.log,
+        Path::new("/run/user/1000/gpu-lock/gpu-lock.log")
+    );
+    for script in [
+        "LOCK_FILE=\"/run/user/1000/gpu-lock/gpu.lock\"",
+        "LOCK_FILE=\"$XDG_RUNTIME_DIR/gpu-lock/gpu.lock\"",
+        "LOCK_FILE=\"${XDG_RUNTIME_DIR}/gpu-lock/gpu.lock\"",
+    ] {
+        assert!(fallback.lock_named_by(script), "{script}");
+    }
+    assert!(!fallback.lock_named_by("LOCK_FILE=\"/run/lock/gpu.lock\""));
+    assert!(gpu_run::tool_declares_queue(
+        "QUEUE_DIR=\"${XDG_RUNTIME_DIR}/gpu-lock/gpu.queue\"",
+        &fallback
+    ));
+    assert!(!gpu_run::tool_declares_queue(
+        "QUEUE_DIR=\"/run/lock/gpu.queue\"",
+        &fallback
+    ));
+
+    for runtime_dir in [None, Some(Path::new("relative/run"))] {
+        let Err(error) = GpuLockPaths::resolve(false, runtime_dir) else {
+            panic!("no lock directory without /run/lock or {runtime_dir:?}");
+        };
+        let message = error.to_string();
+        assert!(
+            message.contains("/run/lock") && message.contains("$XDG_RUNTIME_DIR/gpu-lock/"),
+            "{message}"
+        );
+        assert!(message.contains("never runs unlocked"), "{message}");
+    }
+
+    let directory = tempfile::tempdir()?;
+    let private = GpuLockPaths::resolve(false, Some(directory.path()))?;
+    private.ensure_dir()?;
+    private.ensure_dir()?;
+    let metadata = std::fs::symlink_metadata(&private.dir)?;
+    assert!(metadata.is_dir());
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(metadata.permissions().mode() & 0o7777, 0o700);
+    }
+    std::fs::remove_dir(&private.dir)?;
+    std::os::unix::fs::symlink(directory.path(), &private.dir)?;
+    assert!(
+        private.ensure_dir().is_err(),
+        "a symbolic link is not a lock directory"
+    );
+    Ok(())
 }
 
 /// Waits until `dir` holds `count` entries, for at most ten seconds.
@@ -1152,8 +1236,9 @@ fn the_selected_driver_is_the_one_that_rendered() {
     assert_eq!(gpu_run::selected_driver().driver, expected);
 }
 
-/// R8: the host's `with-gpu-lock`, when present, locks the same file as the harness, so a change
-/// to the host script fails the gate instead of splitting the protocol.
+/// R8: the host's `with-gpu-lock`, when present, locks the same file as the harness resolves on
+/// this host (`/run/lock/gpu.lock`, or the `$XDG_RUNTIME_DIR/gpu-lock/` fallback), so a change to
+/// the host script fails the gate instead of splitting the protocol.
 #[test]
 fn the_host_lock_tool_uses_the_harness_lock_file() -> Result<(), Box<dyn std::error::Error>> {
     let Some(tool) = gpu_run::find_on_path(gpu_run::LOCK_TOOL) else {
@@ -1169,13 +1254,62 @@ fn the_host_lock_tool_uses_the_harness_lock_file() -> Result<(), Box<dyn std::er
         "{} must use flock",
         tool.display()
     );
+    let paths = gpu_run::shared_lock_paths().map_err(|error| {
+        format!(
+            "{} is on PATH, but the harness has no lock: {error}",
+            tool.display()
+        )
+    })?;
     assert!(
-        script.contains(gpu_run::GPU_LOCK_PATH),
-        "{} must lock {}",
+        paths.lock_named_by(&script),
+        "{} must lock {}, the lock the harness resolves on this host; it may name it as any of: \
+         {}",
         tool.display(),
-        gpu_run::GPU_LOCK_PATH
+        paths.lock.display(),
+        paths.lock_spellings().join(", ")
     );
     Ok(())
+}
+
+/// G-GS4 (plan `2026-12-09-grey-backdrop-ml-matting` Amendment 4): `glass_shadow.wgsl` composes
+/// and validates single-sampled and multisampled, blended, and its uniform has the size of
+/// `GlassShadowUniformGpu`, which it reads whole: the frame, the light and the profile.
+#[test]
+fn the_glass_shadow_shader_validates_and_matches_its_uniform() {
+    use bevy::render::render_resource::ShaderType;
+    use client::glass_shadow::GlassShadowUniformGpu;
+    let source = shader_ir::shipped_source("glass_shadow.wgsl");
+    for variant in shader_ir::SHADER_VARIANTS {
+        let shader = shader_ir::compose_and_validate("glass_shadow.wgsl", &source, variant)
+            .unwrap_or_else(|error| panic!("{error}"));
+        let (name, span) = shader.uniform_struct_at(2, 0);
+        assert_eq!(name, "GlassShadowUniform", "[{}]", variant.name);
+        assert_eq!(
+            span,
+            size_of::<GlassShadowUniformGpu>(),
+            "[{}]",
+            variant.name
+        );
+        assert_eq!(
+            u64::try_from(span).expect("a small struct"),
+            GlassShadowUniformGpu::min_size().get(),
+            "[{}]",
+            variant.name
+        );
+        let fragment = shader.entry_point(naga::ShaderStage::Fragment, "fragment");
+        for member in ["frame", "light", "profile"] {
+            assert!(
+                shader.reads_global_member(fragment, member),
+                "[{}] the fragment reads {member}",
+                variant.name
+            );
+        }
+        assert!(
+            shader_ir::discards(fragment),
+            "[{}] it discards outside the shadow",
+            variant.name
+        );
+    }
 }
 
 /// Every effect shader (plan `2026-11-09-effect-visualization` WP4) composes with its shared

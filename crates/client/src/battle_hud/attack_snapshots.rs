@@ -46,7 +46,6 @@
 
 use bevy::app::AppExit;
 use bevy::prelude::*;
-use bevy::render::batching::NoAutomaticBatching;
 use sim_types::{AnimState, BubbleRenderInstance, EntityId, ShapeKind, Tick};
 
 use crate::battle_pipeline::commands::SessionGeneration;
@@ -58,7 +57,7 @@ use crate::bubble_shader::{
     BubbleSharedMeshes, BubbleUniformGpu, FlipbookRegistry, ShellUniformGpu,
 };
 use crate::effects::catalog::{EffectCatalog, ShellLook};
-use crate::effects::stance::{casts_own_shadow, ShellSum};
+use crate::effects::stance::ShellSum;
 use crate::flipbook_clock::{
     scene_lanes, shown_stance, FlipbookLanes, FlipbookLanesError, FlipbookSpan,
 };
@@ -225,7 +224,7 @@ impl SnapshotFrame {
         let is_dome = matches!(bubble.shape, ShapeKind::BuildingDome { .. });
         let lift = if is_dome { 0.0 } else { bubble.radius };
         Ok(Self {
-            uniform: BubbleUniformGpu::from_instance(bubble, style, lanes),
+            uniform: BubbleUniformGpu::from_instance(bubble, style, lanes).with_media_alpha(meta),
             texture,
             shell: pool.shell(bubble.radius, bubble.ground_z, level),
             translation: Vec3::new(
@@ -248,7 +247,6 @@ type SnapshotQuery<'w, 's> = Query<
         &'static mut Mesh3d,
         &'static MeshMaterial3d<BubbleDomeMaterial>,
         &'static mut Visibility,
-        Has<NoAutomaticBatching>,
     ),
     With<AttackSnapshotBubble>,
 >;
@@ -336,7 +334,7 @@ pub fn sync_attack_snapshots(
         let wanted = (generation, kind, id, tick, level);
         let slot = pool.slots.get(index).copied();
         if let Some(slot) = slot.filter(|slot| slot.shown == Some(wanted)) {
-            if let Ok((.., mut visibility, _)) = query.get_mut(slot.entity) {
+            if let Ok((.., mut visibility)) = query.get_mut(slot.entity) {
                 visibility.set_if_neq(Visibility::Inherited);
             }
             continue;
@@ -356,14 +354,7 @@ pub fn sync_attack_snapshots(
             }
         };
         if let Some(slot) = slot {
-            restyle(
-                &mut query,
-                &mut commands,
-                &mut assets,
-                slot.entity,
-                bubble,
-                frame,
-            );
+            restyle(&mut query, &mut assets, slot.entity, bubble, frame);
             pool.slots[index].shown = Some(wanted);
         } else {
             let entity = spawn(&mut commands, &mut assets, bubble, frame);
@@ -374,7 +365,7 @@ pub fn sync_attack_snapshots(
         }
     }
     for slot in pool.slots.iter().skip(count) {
-        if let Ok((.., mut visibility, _)) = query.get_mut(slot.entity) {
+        if let Ok((.., mut visibility)) = query.get_mut(slot.entity) {
             visibility.set_if_neq(Visibility::Hidden);
         }
     }
@@ -392,34 +383,28 @@ fn spawn(
         shell: frame.shell,
         ..BubbleDomeMaterial::new(frame.uniform, frame.texture)
     });
-    let mut spawned = commands.spawn((
-        AttackSnapshotBubble,
-        Mesh3d(mesh),
-        MeshMaterial3d(material),
-        Transform::from_translation(frame.translation).with_scale(Vec3::splat(bubble.radius)),
-        Visibility::Inherited,
-        BubbleInstance(bubble.clone()),
-    ));
-    // Bevy bins shadow draws by mesh, so a bubble whose shell moves its shadow caster must cast
-    // with its own material (`effects::stance::casts_own_shadow`).
-    if casts_own_shadow(&frame.shell) {
-        spawned.insert(NoAutomaticBatching);
-    }
-    spawned.id()
+    commands
+        .spawn((
+            AttackSnapshotBubble,
+            Mesh3d(mesh),
+            MeshMaterial3d(material),
+            Transform::from_translation(frame.translation).with_scale(Vec3::splat(bubble.radius)),
+            Visibility::Inherited,
+            BubbleInstance(bubble.clone()),
+        ))
+        .id()
 }
 
 /// Brings the pooled `entity` up to the image `image` as `frame`, shown; every write compares
 /// first.
 fn restyle(
     query: &mut SnapshotQuery<'_, '_>,
-    commands: &mut Commands<'_, '_>,
     assets: &mut SnapshotAssets<'_>,
     entity: Entity,
     image: &BubbleRenderInstance,
     frame: SnapshotFrame,
 ) {
-    let Ok((mut transform, mut bubble, mut mesh, material, mut visibility, unbatched)) =
-        query.get_mut(entity)
+    let Ok((mut transform, mut bubble, mut mesh, material, mut visibility)) = query.get_mut(entity)
     else {
         return;
     };
@@ -439,15 +424,6 @@ fn restyle(
     }
     bubble.0.clone_from(image);
     visibility.set_if_neq(Visibility::Inherited);
-    match (casts_own_shadow(&frame.shell), unbatched) {
-        (true, false) => {
-            commands.entity(entity).insert(NoAutomaticBatching);
-        }
-        (false, true) => {
-            commands.entity(entity).remove::<NoAutomaticBatching>();
-        }
-        _ => {}
-    }
 }
 
 #[cfg(test)]
@@ -495,6 +471,7 @@ mod tests {
                 ),
             ]),
             morphs: BTreeMap::new(),
+            alpha: asset_baker::manifest::AtlasAlpha::Opaque,
         }
     }
 

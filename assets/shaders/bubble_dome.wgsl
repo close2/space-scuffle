@@ -15,6 +15,11 @@
 //   the bubble as it was.
 // - Fog of war (plan 2026-12-02-fog-of-war-presentation D-5, binding 5 and the shell's fog
 //   darkening): a snapshot image in the fog is shaded by its cell's fog level, as the ground is.
+// - Matted media (plan 2026-12-09-grey-backdrop-ml-matting D-8, FLAG_MEDIA_ALPHA): an atlas
+//   with straight alpha is premultiplied after the sample, its frames blend premultiplied, and
+//   its coverage scales the disc's opacity, so where it is transparent only the glass (Fresnel
+//   rim, glare, signals) is drawn over the scene. Without the flag every value is computed as
+//   before the flag existed.
 
 #import bevy_pbr::mesh_view_bindings::{view, globals}
 #import bevy_pbr::forward_io::{Vertex, VertexOutput}
@@ -77,7 +82,7 @@ struct ShellUniform {
     tint: vec4<f32>,             // linear RGB, share of the media replaced
     rim: vec4<f32>,              // linear RGB of the outline light, strength
     shape: vec4<f32>,            // sink (world units), veil (0..1), soil height (world units), ground y
-    driven: vec4<f32>,           // x = 1 when effects drive the concealment look; y = matte; z = shadow taken away (bubble_shadow.wgsl); w = fog darkening (1 - the fog level of a snapshot's cell)
+    driven: vec4<f32>,           // x = 1 when effects drive the concealment look; y = matte; z = shadow taken away (client::glass_shadow); w = fog darkening (1 - the fog level of a snapshot's cell)
 };
 
 @group(2) @binding(4) var<uniform> shell: ShellUniform;
@@ -135,6 +140,7 @@ const FLAG_SPEED_BOOSTED: u32 = 128u; // 1 << 7: Pulsing rim trailing a boosted 
 const FLAG_FACING_STRIPE: u32 = 256u; // 1 << 8: Rim-confined facing indicator
 const FLAG_ATTACK_APERTURE: u32 = 512u;// 1 << 9: Target-lock weapon aperture
 const FLAG_FRAME_BLEND: u32 = 1024u;   // 1 << 10: Blend consecutive flipbook layers of a loop
+const FLAG_MEDIA_ALPHA: u32 = 2048u;   // 1 << 11: The atlas carries straight alpha (D-8)
 
 // Flipbook modes in bits 0-1 of anim_mode (client::flipbook_clock::FlipbookMode)
 const ANIM_MODE_FIXED: u32 = 0u;      // always frame_base
@@ -192,9 +198,18 @@ fn flipbook_select(
     return sample;
 }
 
-// One media sample of layer `layer`, with the CRT channel split by `uv_offset`.
-fn sample_media(uv: vec2<f32>, layer: u32) -> vec3<f32> {
-    return textureSample(video_texture, video_sampler, uv, layer).rgb;
+// One media sample of layer `layer`: straight colour and alpha as the atlas stores them.
+fn sample_media(uv: vec2<f32>, layer: u32) -> vec4<f32> {
+    return textureSample(video_texture, video_sampler, uv, layer);
+}
+
+// A media sample premultiplied by its alpha when the atlas carries alpha, else as sampled: an
+// opaque atlas's alpha is 1 everywhere and is not read.
+fn media_term(sample: vec4<f32>, media_alpha: bool) -> vec4<f32> {
+    if (media_alpha) {
+        return vec4<f32>(sample.rgb * sample.a, sample.a);
+    }
+    return sample;
 }
 
 // Critical damage's brown-out (plan 2026-11-09-effect-visualization Amendment 33, B-120): below
@@ -359,7 +374,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         bubble.anim_mode,
         bubble.anim_offset,
     );
-    var media = sample_media(lens_uv, flipbook.layer);
+    let media_alpha = (bubble.feature_flags & FLAG_MEDIA_ALPHA) != 0u;
+    var media = media_term(sample_media(lens_uv, flipbook.layer), media_alpha);
     // Frame blending (plan D-6): a loop that asks for it, on a material with the feature on, mixes
     // in the next layer by the sub-frame time. The condition reads only the bubble uniform, so the
     // three extra samples stay in uniform control flow and cost nothing for other bubbles.
@@ -370,9 +386,19 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         && bubble.frame_count != 0u;
     if (blend_frames) {
         let weight = f32(flipbook.blend_numerator) / f32(flipbook.blend_denominator);
-        media = mix(media, sample_media(lens_uv, flipbook.next_layer), weight);
+        media = mix(media, media_term(sample_media(lens_uv, flipbook.next_layer), media_alpha), weight);
     }
-    var video_color = media * exp2(bubble.optics_media.x) * scanline_mult * lens_mask * glass_depth_tint;
+    // The media's coverage of this disc point, and its straight colour: the premultiplied blend
+    // divided once by the blended alpha. The lens, CRT, tint and crack terms below multiply or
+    // mix the straight colour, which for these per-pixel factors is the premultiplied colour's
+    // result divided by the coverage. An opaque atlas keeps coverage 1 and its sampled colour.
+    var coverage = 1.0;
+    var media_rgb = media.rgb;
+    if (media_alpha) {
+        coverage = media.a;
+        media_rgb = select(vec3<f32>(0.0), media.rgb / max(media.a, 1e-6), media.a > 0.0);
+    }
+    var video_color = media_rgb * exp2(bubble.optics_media.x) * scanline_mult * lens_mask * glass_depth_tint;
 
     // Progressive Construction Scanline Fill
     if (bubble.anim_state == 0u) { // Constructing
@@ -380,8 +406,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         if (fill_height > bubble.build_progress) {
             let grid_line = step(0.92, fract(fill_height * 20.0)) + step(0.92, fract(in.uv.x * 20.0));
             video_color = vec3<f32>(0.1, 0.6, 1.0) * min(grid_line, 1.0);
+            // The unbuilt part of a matted structure shows only its grid lines.
+            coverage = select(coverage, min(grid_line, 1.0), media_alpha);
         } else if (abs(fill_height - bubble.build_progress) < 0.02) {
             video_color += vec3<f32>(1.0, 0.9, 0.4) * 0.8;
+            coverage = select(coverage, 1.0, media_alpha);
         }
     }
 
@@ -523,12 +552,32 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var final_rgb = video_color * (1.0 - F) + rim_color * F
         + vec3<f32>(specular) + bounded_signals;
     var final_alpha = mix(bubble.optics_signals.y, 1.0, F);
+    // The media's share of `final_rgb`, which the veil below takes away.
+    var video_part = video_color * (1.0 - F);
+    if (media_alpha) {
+        // Matted media (D-8): the bubble's premultiplied light is today's composite at full
+        // coverage, with the media's term scaled by its coverage. Its opacity is the media's
+        // coverage of the shell (`mix(shell alpha · coverage, 1, F)`) joined with the glass's
+        // own light where the media is transparent, so glare and signals stay visible there.
+        // The pipeline blends straight alpha (`AlphaMode::Blend`), so the colour returned is
+        // the premultiplied light divided by that opacity.
+        let glass_light = vec3<f32>(specular) + bounded_signals;
+        let light_peak = min(max(glass_light.r, max(glass_light.g, glass_light.b)), 1.0);
+        let full_alpha = final_alpha;
+        let premultiplied = (video_part * coverage + rim_color * F + glass_light) * full_alpha;
+        let media_opacity = mix(bubble.optics_signals.y * coverage, 1.0, F);
+        let light_opacity = light_peak * bubble.optics_signals.y * (1.0 - coverage);
+        final_alpha = 1.0 - (1.0 - media_opacity) * (1.0 - light_opacity);
+        let inverse = select(0.0, 1.0 / max(final_alpha, 1e-6), final_alpha > 0.0);
+        final_rgb = premultiplied * inverse;
+        video_part = video_part * coverage * full_alpha * inverse;
+    }
 
     // The shell's veil and outline light: a veiled bubble keeps only its glass (Fresnel edge,
     // glare and signals) and a soft outline light, so its owner sees a clear, hollow shape.
     if (shell.shape.y > 0.0 || shell.rim.a > 0.0) {
         let outline = smoothstep(0.78, 0.97, r) * (1.0 - smoothstep(0.985, 1.0, r));
-        final_rgb = mix(final_rgb, final_rgb - video_color * (1.0 - F), shell.shape.y);
+        final_rgb = mix(final_rgb, final_rgb - video_part, shell.shape.y);
         final_alpha = mix(final_alpha, 0.12 + F * 0.45, shell.shape.y);
         final_rgb += shell.rim.rgb * shell.rim.a * outline;
         final_alpha = max(final_alpha, shell.rim.a * outline * 0.6);
