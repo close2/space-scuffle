@@ -53,9 +53,9 @@ pub use combat::{
     Mandate, TargetPriorityKey, TrackingAim, WeaponTarget, MIN_DAMAGE_CLAMP, RELEASE_RANGE_SLOP,
 };
 pub use entity::{
-    ActiveBuff, ActiveProjectile, BarrierState, Cargo, Entity, LastSeen, MovementMemory,
-    PendingLine, PendingLineView, PendingStrikes, SlotClaim, StrikeMagazineState, ThrowDraw,
-    UnitTask, UnloadHere, WeaponPhase,
+    stance_cloak, ActiveBuff, ActiveProjectile, BarrierState, Cargo, Entity, LastSeen,
+    MovementMemory, PendingLine, PendingLineView, PendingStrikes, SlotClaim, StrikeMagazineState,
+    ThrowDraw, UnitTask, UnloadHere, WeaponPhase,
 };
 pub use error::{CollisionClassLayersFault, CollisionClassNameFault, SimCoreError, SimResult};
 pub use published_actions::ActionSet;

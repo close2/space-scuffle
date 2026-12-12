@@ -2432,10 +2432,10 @@ mod melee_scope_tests {
     /// (plan `2026-12-08-control-spells` §6, 84 -> 85): the spell state and the schema number are
     /// hashed; behaviour unchanged (the trace-identity probe, that state unhashed at schema 84,
     /// reproduces the previous value).
-    /// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 85 -> 87): each carrier's load
+    /// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 86 -> 87): each carrier's load
     /// countdown (`Entity::load_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`) and
     /// the schema number are hashed; behaviour unchanged (the trace-identity probe, that state unhashed at
-    /// schema 85, reproduces the previous value).
+    /// schema 86, reproduces the previous value).
     const SMALL_BATTLE_27_CHECKSUM: u64 = 14_822_147_156_351_440_872;
 
     /// Ticks test 3 plays.

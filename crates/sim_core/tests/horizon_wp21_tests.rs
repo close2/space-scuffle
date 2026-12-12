@@ -221,10 +221,10 @@ fn solver_is_unaffected_by_wp21() {
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-/// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 85 -> 87): each carrier's load
+/// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 86 -> 87): each carrier's load
 /// countdown (`Entity::load_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`) and
 /// the schema number are hashed; behaviour unchanged (the trace-identity probe, that state unhashed at
-/// schema 85, reproduces the previous value).
+/// schema 86, reproduces the previous value).
 const SOLVER_STUTTER_CHECKSUM: u64 = 6_595_638_460_505_744_804;
 /// `Solver`'s world checksum after `corner` XD 7,013,232, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
@@ -262,10 +262,10 @@ const SOLVER_STUTTER_CHECKSUM: u64 = 6_595_638_460_505_744_804;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-/// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 85 -> 87): each carrier's load
+/// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 86 -> 87): each carrier's load
 /// countdown (`Entity::load_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`) and
 /// the schema number are hashed; behaviour unchanged (the trace-identity probe, that state unhashed at
-/// schema 85, reproduces the previous value).
+/// schema 86, reproduces the previous value).
 const SOLVER_CORNER_CHECKSUM: u64 = 16_003_059_060_997_500_460;
 /// `Solver`'s world checksum after `enemy-press` development seed 311, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
@@ -309,10 +309,10 @@ const SOLVER_CORNER_CHECKSUM: u64 = 16_003_059_060_997_500_460;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-/// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 85 -> 87): each carrier's load
+/// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 86 -> 87): each carrier's load
 /// countdown (`Entity::load_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`) and
 /// the schema number are hashed; behaviour unchanged (the trace-identity probe, that state unhashed at
-/// schema 85, reproduces the previous value).
+/// schema 86, reproduces the previous value).
 const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 4_597_486_870_379_645_175;
 /// `Solver`'s world checksum after `deep-queue` XD 7,002,909, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
@@ -354,10 +354,10 @@ const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 4_597_486_870_379_645_175;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-/// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 85 -> 87): each carrier's load
+/// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 86 -> 87): each carrier's load
 /// countdown (`Entity::load_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`) and
 /// the schema number are hashed; behaviour unchanged (the trace-identity probe, that state unhashed at
-/// schema 85, reproduces the previous value).
+/// schema 86, reproduces the previous value).
 const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 16_085_096_943_407_752_910;
 
 /// §14.10 test 5.8: the exact speed-up built with `D-H7j` (an uncached pair farther apart than
@@ -431,10 +431,10 @@ fn the_extension_speed_up_is_bit_identical() {
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-/// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 85 -> 87): each carrier's load
+/// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 86 -> 87): each carrier's load
 /// countdown (`Entity::load_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`) and
 /// the schema number are hashed; behaviour unchanged (the trace-identity probe, that state unhashed at
-/// schema 85, reproduces the previous value).
+/// schema 86, reproduces the previous value).
 const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 2_403_602_818_647_077_581;
 /// The same after `stutter` XD 7,003,623.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
@@ -478,10 +478,10 @@ const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 2_403_602_818_647_077_581;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-/// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 85 -> 87): each carrier's load
+/// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 86 -> 87): each carrier's load
 /// countdown (`Entity::load_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`) and
 /// the schema number are hashed; behaviour unchanged (the trace-identity probe, that state unhashed at
-/// schema 85, reproduces the previous value).
+/// schema 86, reproduces the previous value).
 const HORIZON_STUTTER_CHECKSUM: u64 = 3_249_200_102_066_017_514;
 /// The same after `corner` XD 7,013,232.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
@@ -519,10 +519,10 @@ const HORIZON_STUTTER_CHECKSUM: u64 = 3_249_200_102_066_017_514;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-/// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 85 -> 87): each carrier's load
+/// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 86 -> 87): each carrier's load
 /// countdown (`Entity::load_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`) and
 /// the schema number are hashed; behaviour unchanged (the trace-identity probe, that state unhashed at
-/// schema 85, reproduces the previous value).
+/// schema 86, reproduces the previous value).
 const HORIZON_CORNER_CHECKSUM: u64 = 5_026_159_121_338_777_481;
 /// The same after `enemy-press` development seed 311.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
@@ -571,8 +571,8 @@ const HORIZON_CORNER_CHECKSUM: u64 = 5_026_159_121_338_777_481;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-/// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 85 -> 87): each carrier's load
+/// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 86 -> 87): each carrier's load
 /// countdown (`Entity::load_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`) and
 /// the schema number are hashed; behaviour unchanged (the trace-identity probe, that state unhashed at
-/// schema 85, reproduces the previous value).
+/// schema 86, reproduces the previous value).
 const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 1_196_600_244_570_007_932;

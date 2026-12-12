@@ -582,3 +582,7 @@ Departures from §7's test text, decided in WP2:
   row, not a callgrind run of every scenario.
 
 Fixed: B-348.
+
+Merged `nydus-wp4` `59fcaa3c` (cloak/Thor at schema 86, Nydus restated at 87) and `origin/main` `afe089df`
+(`898b6d09`, `c1467d35`). B-348 takes no schema number: goldens and pins are `nydus-wp4`'s byte for byte and pass in
+native release and debug and on `wasm32-wasip1` (evidence §2.6).
