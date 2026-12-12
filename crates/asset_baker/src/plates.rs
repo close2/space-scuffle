@@ -59,8 +59,8 @@ use std::path::{Path, PathBuf};
 /// [`PlatesSpec::params_sha256`], so a change of either re-bakes every plated atlas and
 /// re-records its figures (`rebake --changed-only`). Version 2: P-5 and P-6 re-specified
 /// (cut subject and stray veil, plan Amendment 3 §A3.6). Version 3: P-9, persistent core
-/// hole (Amendment 5).
-pub const PLATES_ALGORITHM_VERSION: u32 = 3;
+/// hole (Amendment 5). Version 4: P-9 excuses revealed backdrop (Amendment 6).
+pub const PLATES_ALGORITHM_VERSION: u32 = 4;
 
 /// The alpha route of a style generation (`media_style.ron` `routes`, D-6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
