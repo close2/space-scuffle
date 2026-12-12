@@ -92,10 +92,14 @@ fn viper(world: &mut SimWorld, x: f32, y: f32) -> EntityId {
     id
 }
 
-/// Spawns a cloaked Dark Templar analogue for red at `(x, y)`, holding position.
+/// Spawns a Dark Templar analogue for red at `(x, y)`, holding position: cloaked from its first
+/// tick by its type (plan `2026-12-09-permanent-cloak-and-thor-modes` D-1).
 fn cloaked(world: &mut SimWorld, x: f32, y: f32) -> EntityId {
     let id = held(world, "shadow_visitor", RED, x, y);
-    world.entities.get_mut(&id).expect("spawned").is_cloaked = true;
+    assert!(
+        world.entities.get(&id).is_some_and(|unit| unit.is_cloaked),
+        "the shipped Dark Templar analogue is permanently cloaked"
+    );
     id
 }
 

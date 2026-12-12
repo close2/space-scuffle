@@ -619,16 +619,10 @@ fn runtime_catalogs() -> sim_core::catalog::RuntimeCatalogs {
 /// The shipped researches that may still have no effect, each with the register row or plan
 /// that keeps it (plan `2026-11-05-sc2-deviation-fixes` Amendment 31, A31.10). A research that
 /// gains an effect leaves this list; a new inert research fails P-14 until it is listed here.
-const DEFERRED_INERT: [(&str, &str); 2] = [
-    (
-        "smart_servos",
-        "B-68: WP-S, after the Viking analogue's Assault Mode",
-    ),
-    (
-        "advanced_ballistics",
-        "plan 2026-12-08-liberator-defender-viking-landing F-1",
-    ),
-];
+const DEFERRED_INERT: [(&str, &str); 1] = [(
+    "advanced_ballistics",
+    "plan 2026-12-08-liberator-defender-viking-landing F-1",
+)];
 
 #[test]
 fn p14_no_shipped_research_is_inert_unless_a_morph_requires_it_or_it_is_deferred() {

@@ -155,8 +155,10 @@ impl SimWorld {
                         // An unpowered structure detects nothing (plan
                         // `2026-12-02-morphs-larva-warpin-power` D-12; 5.0.14 `PowerUserQueue`
                         // `SuppressDetection`); the change recasts the source as completion does.
-                        detection_radius: arch
-                            .detection_radius
+                        // A stance may detect its own distance (plan
+                        // `2026-12-09-permanent-cloak-and-thor-modes` D-6) under the same filters.
+                        detection_radius: entity
+                            .stance_detection_radius(arch)
                             .filter(|_| {
                                 entity.is_completed
                                     && !entity.status_modifiers().suppress_detection
