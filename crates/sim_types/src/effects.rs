@@ -15,7 +15,7 @@
 //! - Every node kind is the counterpart of a `StarCraft` II editor effect class (`CEffectSet`,
 //!   `CEffectEnumArea`, `CEffectCreatePersistent`, `CEffectLaunchMissile`, `CEffectDamage`,
 //!   `CEffectApplyBehavior`, `CEffectRemoveBehavior`, `CEffectModifyUnit`, `CEffectCancelOrder`,
-//!   and a target-launching missile for [`DisplaceDef`]).
+//!   `CEffectEnumTransport`, and a target-launching missile for [`DisplaceDef`]).
 //! - Times are 25 Hz ticks as fixed-point values, distances world units, speeds world units per
 //!   tick. No float appears in an authored rule value.
 //! - Omitted fields take the neutral default, so a filter written `()` admits every unit.
@@ -78,6 +78,19 @@ pub enum StructureRule {
     Only,
 }
 
+/// How a [`TargetFilter`] treats garrison carriers: carriers whose transport spec has a
+/// garrison (`sim_types::GarrisonSpec`; 5.0.14 validator `IsBunker`, plan
+/// `2026-12-09-bunker-garrison` D-8). Read by capability, never by name.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum GarrisonRule {
+    /// Garrison carriers and every other unit alike.
+    #[default]
+    Include,
+    /// Every unit but garrison carriers.
+    Exclude,
+    /// Garrison carriers only.
+    Only,
+}
 /// The most status keys one [`TargetFilter::without_statuses`] may name. The resolved filter
 /// keeps them inline so it stays `Copy` and is resolved without allocating; 5.0.14's most
 /// demanding single validator chain (Neural Parasite's) names two.
@@ -137,6 +150,10 @@ pub struct TargetFilter {
     /// EffectData:1583; plan `2026-12-08-control-spells` Amendment 5); omitted, `false`.
     #[serde(default)]
     pub without_air_plane: bool,
+    /// Whether garrison carriers are admitted, excluded or required (5.0.14 validator
+    /// `IsBunker`; plan `2026-12-09-bunker-garrison` D-8). Omitted, `Include`.
+    #[serde(default)]
+    pub garrison: GarrisonRule,
 }
 
 impl Default for TargetFilter {
@@ -151,6 +168,7 @@ impl Default for TargetFilter {
             without_cargo: false,
             not_warping: false,
             without_air_plane: false,
+            garrison: GarrisonRule::Include,
         }
     }
 }
@@ -426,6 +444,20 @@ pub struct DisplaceDef {
     pub require: Option<TargetFilter>,
 }
 
+/// `EnumPassengers`: runs `child` on each live passenger aboard the target carrier, in boarding
+/// order (5.0.14 `CEffectEnumTransport`; plan `2026-12-09-bunker-garrison` D-8, B-334). The one
+/// path by which an effect reaches cargo: the passenger is exempt from the hidden test for
+/// `child` itself, and every other rule of `child`'s validator applies.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnumPassengersDef {
+    /// The node run on each passenger.
+    pub child: Box<EffectNodeDef>,
+    /// Unit validator checked on the carrier before the node runs.
+    #[serde(default)]
+    pub require: Option<TargetFilter>,
+}
+
 /// One authored effect node, written inline or referenced by name with [`Self::Use`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EffectNodeDef {
@@ -451,6 +483,8 @@ pub enum EffectNodeDef {
     Displace(DisplaceDef),
     /// Queues a larva inject on the target.
     QueueLarvaInject(QueueLarvaInjectDef),
+    /// Runs a child on each passenger of the target carrier.
+    EnumPassengers(EnumPassengersDef),
     /// A reference to a named node, resolved and erased at load.
     Use(String),
 }

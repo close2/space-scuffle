@@ -162,6 +162,16 @@ pub enum GameCommandError {
         /// The carrier's largest passenger, in slots.
         max: u32,
     },
+    /// The passenger is no cargo at all: its archetype authors `cargo_size` 0 (5.0.14 sets no
+    /// `CargoSize` on its counterpart), so no carrier takes it (plan `2026-12-09-bunker-garrison`
+    /// D-2, B-64). Checked after the passenger list and before the size rule.
+    #[error("{passenger:?} cannot board {carrier:?} or any carrier")]
+    NotCargo {
+        /// Requested carrier.
+        carrier: EntityId,
+        /// The passenger refused.
+        passenger: EntityId,
+    },
     /// The carrier takes only the archetypes its passenger list names, and this passenger's is
     /// not one (5.0.14's `CValidatorUnitType` load validator; plan
     /// `2026-12-07-transport-unload-cadence` Amendment 1, D-A5).
@@ -217,6 +227,12 @@ pub enum GameCommandError {
     /// D-5, D-6).
     #[error(transparent)]
     Morph(#[from] crate::production::MorphAdmissionError),
+    /// An Attack, Stop or Stim command named only garrison carriers that pass it to their
+    /// passengers, and no passenger took it: none aboard, or none able to (an attack no
+    /// passenger's usable weapon can make, a Stim no passenger has unlocked or can pay for;
+    /// plan `2026-12-09-bunker-garrison` D-6). Names the first such carrier.
+    #[error("no passenger of {0:?} can do that")]
+    NoCapablePassenger(EntityId),
     /// A command other than a morph cancel (or, for a unit that may walk while morphing, a move
     /// or a stop) named only morphing units (plan `2026-12-02-morphs-larva-warpin-power` D-5).
     #[error("selected entity {0:?} is morphing")]

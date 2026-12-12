@@ -83,6 +83,7 @@ fn scratch_unit(
             gas_cost: 0,
             supply_cost: 1,
             supply_provided: 0,
+            cargo_size: 1,
             build_time_ticks: 100,
             weapon: None,
         )"#

@@ -635,3 +635,32 @@ D-9's threat line; everything else stands.
   Stim. WP4 admits a `fires_from_cargo` passenger there; the redirect test covers it.
 - **A2.4 D-7's outline.** The Bunker footprint's farthest point is 1.803 from its centre, under the boarding radius
   1.8125: a unit touching the Bunker boards at range 0. WP2 still walks the footprint (S-B3).
+
+## As built (branch `bunker-build`, before the package gate)
+
+Built WP0 to WP6 on `bunker-build`: WP0 and WP1 (earlier commits), WP2 and WP3 `d80eef54`, WP4 and WP5's
+simulation `cde0e0c4`, WP5's client `19c6193f`, WP6 this record. Evidence: [`2026-12-09-bunker-garrison`](../evidence/2026-12-09-bunker-garrison.md)
+§1 to §6. No hashed field was added (S-B6 did not fire); the checksum schema stays at `main`'s. Differences from
+the text above, each recorded in the evidence:
+
+- **D-5 facing** follows Amendment 2 A2.2 (the weapon step's `hull_aimed_by_weapon`), not the movement phase.
+- **D-6 refusal.** A redirect that no passenger takes, with no other recipient named, is refused with the new
+  `GameCommandError::NoCapablePassenger(carrier)` (5.0.14's `NotCapable` is a task event here, not a command
+  error). `Entity::can_attack` reads `weapon_usable`, so the SCV analogue aboard takes no attack.
+- **A1.2 threat** is a per-tick list of carriers whose cargo fires, built while acquisition fills the spatial
+  grid, with the attributes the cargo's usable weapons target per plane; a carrier threatens a chooser its
+  cargo can target. A1.3's unarmed structure in the tests is a second, empty Bunker (equal priority).
+- **D-8** adds `CatalogError::NestedEnumPassengers` (one passenger buffer, as `NestedSearch` keeps one search
+  buffer). `effect_tree_allocation_tests` records 256 stack frames (the catalog parse of the deeper tree
+  records 162).
+- **D-11** records the carrier for the attack reveal as well as the snapshot; `launch_projectile`'s mover
+  choice reads `firing_radius` (A1.1).
+- **D-12** publishes `CarrierView::cargo_stim` for the Stim entry and adds `CommandMode::LoadUnit` for the
+  targeted Load; a garrison entry is left out when another selected unit already shows the command. Client
+  admission sends `LoadUnit` to a structure carrier (B-335) and a right click's `Load` only to a unit the
+  carrier `admits`.
+- **WP5 capture** is the ignored review test `garrison_review_gpu_tests` (no assertion on pixels; the
+  simulation's claims are `garrison_tests`).
+
+Fixed: B-64 (WP1), B-309 for the Bunker, B-334, B-335. Open: B-336 (Salvage, F-B1), B-337 (the Bunker's rally,
+F-B2), B-309 for the Nydus Network and Worm (F-A2).
