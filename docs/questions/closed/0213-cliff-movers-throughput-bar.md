@@ -23,3 +23,5 @@ one re-measurement, so the build stopped before its package gate. Every row stay
 bar before the run, so nothing is tuned to the result.
 
 ## Answer
+
+(a) Re-measure bar B-2 by callgrind instruction counts per tick on `64x64, 400` with the 5 % bar — agreed (2026-12-12).

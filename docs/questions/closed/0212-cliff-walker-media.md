@@ -23,3 +23,5 @@ Q0208 (engine details the data do not state) and Q0209 (a jump clip for the Reap
 defaults; this question does not change them.
 
 ## Answer
+
+(a) Keep the test-catalog stand-in until the next faction media round — agreed (2026-12-12).
