@@ -445,8 +445,8 @@ fn strike(field: &mut Field, attacker: EntityId, target: EntityId) -> TestResult
 
 /// P-11, P-12: an enemy strikes the emerging Worm through its armour and its emergence bonus,
 /// and through its armour alone once it has emerged; it is not invulnerable and dies under
-/// enough damage before completing. The attacker is the Swarm's ranged Hydralisk analogue: a
-/// melee attacker cannot reach the Worm's contour (finding B-348, reported with WP3).
+/// enough damage before completing. The attacker is the Swarm's ranged Hydralisk analogue; its
+/// melee twin is [`a_melee_attacker_strikes_the_emerging_worm`].
 #[test]
 fn the_emerging_worm_is_struck_through_its_bonus_armour() -> TestResult {
     let mut field = Field::new()?;
@@ -753,6 +753,48 @@ fn the_emerged_worm_grows_its_creep() -> TestResult {
         field.idle(50)?;
     }
     assert!(covered(&field, &rule.grown), "the grown mask in time");
+    Ok(())
+}
+
+/// Plan `2026-12-11-melee-reach-to-small-structures` (B-348, WP2): the Swarm's melee Zergling
+/// analogue, ordered at the emerging Worm from beyond its cells, walks to the Worm's contact
+/// point and strikes it while it emerges, through its armour and its emergence bonus.
+#[test]
+fn a_melee_attacker_strikes_the_emerging_worm() -> TestResult {
+    let mut field = Field::new()?;
+    let (worm, _) = field.lay()?;
+    let biter = field.swarm("Zergling")?;
+    let weapon = field
+        .world
+        .catalog
+        .get(biter)?
+        .weapon
+        .clone()
+        .ok_or("the Zergling analogue strikes")?;
+    assert!(weapon.melee, "the Zergling analogue's weapon is melee");
+    let worm_arch = field.worm_arch()?;
+    let bonus = worm_arch.foundation.constructing_armor_bonus;
+    let full = field.world.entities[&worm].hp;
+    let plain = calculate_hit_damage(&weapon, worm_arch, SimScalar::ZERO, full).life_damage;
+    let emerging = (plain - bonus).max(SimScalar::HALF);
+    field
+        .world
+        .entities
+        .get_mut(&field.scout)
+        .ok_or("scout")?
+        .hp = SimScalar::ZERO;
+    let raider = field.world.spawn_unit(biter, FOE, at(40.5, 46.0))?;
+    strike(&mut field, raider, worm)?;
+    let drops = hits(&mut field, worm, 150)?;
+    assert!(
+        !field.world.entities[&worm].is_completed,
+        "struck while it emerges"
+    );
+    assert!(drops.len() >= 3, "the emerging Worm is bitten: {drops:?}");
+    assert!(
+        drops.iter().all(|drop| *drop == emerging),
+        "every bite is mitigated by armour and bonus: {drops:?} vs {emerging:?}"
+    );
     Ok(())
 }
 

@@ -1001,6 +1001,54 @@ fn stop_on_either_exit_ends_its_stream() -> TestResult {
     Ok(())
 }
 
+/// P-9 of plan `2026-12-11-melee-reach-to-small-structures` (B-348): every ground unit the
+/// hold admits boards the Worm from each of its eight nearest ring cells, the cell centres 2.0
+/// and 2.83 from its centre that lie outside its small shape. Boarding measures the Worm's radius
+/// plus the unit's plus `load_range`, which covers those cells; the melee fix leaves it alone.
+#[test]
+fn every_admitted_walker_boards_the_worm_from_its_ring_cells() -> TestResult {
+    let probe = Nydus::new(0)?;
+    let spec = probe.spec(probe.worm)?;
+    let faction = probe.faction;
+    let walkers: Vec<UnitTypeId> = probe
+        .world
+        .catalog
+        .archetypes()
+        .filter(|arch| {
+            arch.faction == faction
+                && arch.default_locomotion.mover_type == MoverType::Ground
+                && arch.default_locomotion.max_speed > SimScalar::ZERO
+                && !arch.is_immobile_by_default()
+                && arch.capabilities.transport.is_none()
+                && (1..=spec.max_cargo_size).contains(&arch.cargo_size)
+        })
+        .map(|arch| arch.unit_type_id)
+        .collect();
+    assert!(walkers.len() >= 3, "the Swarm has several ground kinds");
+    // The Worm's cells are WORM_CELL to WORM_CELL + 2; its centre is WORM_CELL + 1.5.
+    let (cx, cy) = (f64::from(WORM_CELL.0) + 1.5, f64::from(WORM_CELL.1) + 1.5);
+    let ring = [
+        (0.0, -2.0),
+        (2.0, -2.0),
+        (2.0, 0.0),
+        (2.0, 2.0),
+        (0.0, 2.0),
+        (-2.0, 2.0),
+        (-2.0, 0.0),
+        (-2.0, -2.0),
+    ];
+    for kind in walkers {
+        let mut nydus = Nydus::new(0)?;
+        for (dx, dy) in ring {
+            let unit = nydus.world.spawn_unit(kind, ME, at(cx + dx, cy + dy))?;
+            nydus.step(Vec::new())?;
+            let worm = nydus.worm;
+            nydus.load(&[unit], worm)?;
+        }
+    }
+    Ok(())
+}
+
 /// P-22: every scenario above gives one checksum under the movement order rotations.
 #[test]
 fn every_scenario_is_independent_of_the_movement_order() -> TestResult {

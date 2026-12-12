@@ -50,6 +50,7 @@ use super::math::{
     direction, distance, within_distance,
 };
 use super::ring::{RingAim, RingChase};
+use super::structure_reach;
 use super::tuning::{
     ABANDONED_TARGET_TICKS, ARRIVAL_WITNESS_REACH, FLANK_REVERSE_TICKS,
     HORIZON_ASSIST_CLEAR_MARGIN, HORIZON_BODY_MIN_LOOKAHEAD, HORIZON_CONCAVE_FOCUS_SPAN,
@@ -3345,6 +3346,11 @@ impl MotionDraft<'_> {
 
     /// Searches a new route after terrain refused a chasing step, and gives the target up when
     /// no route reaches firing range.
+    ///
+    /// The fallbacks run in order (plan `2026-12-11-unreachable-attack-target` D-3): a route into
+    /// the band is adopted; against a placed structure, its contact point (B-348); an explicit
+    /// attack walks to the nearest reachable point and ends there (B-360); anything else is
+    /// given up.
     fn reroute_pursuit(
         &mut self,
         scene: &mut MotionScene<'_>,
@@ -3360,26 +3366,140 @@ impl MotionDraft<'_> {
             scene.current_tick,
             self.actor.owner.0,
         );
-        let path = match search {
-            RouteSearch::Found(path) => Some(path),
+        match search {
+            RouteSearch::Found(path) => self.adopt_detour(path.waypoints),
+            RouteSearch::Retargeted(reachable, path)
+                if within_distance(reachable, pursuit.target_pos, pursuit.max) =>
+            {
+                self.adopt_detour(path.waypoints)
+            }
             RouteSearch::Retargeted(reachable, path) => {
-                within_distance(reachable, pursuit.target_pos, pursuit.max).then_some(path)
-            }
-            RouteSearch::Blocked => None,
-        };
-        match path {
-            Some(path) => {
-                if self.actor.current_funnel_waypoints.is_empty() {
-                    // Leaving the straight line for a detour lengthens the way on purpose.
-                    self.proposal.memory.progress_best = None;
+                let mut waypoints = path.waypoints;
+                if let Some(point) = self.structure_contact(scene, pursuit, Some(reachable))? {
+                    waypoints.push(point);
+                    self.adopt_structure_contact(scene, pursuit, waypoints, point)
+                } else if pursuit.origin == AttackOrigin::Explicit {
+                    self.walk_to_reachable(scene, pursuit, reachable, waypoints)
+                } else {
+                    self.abandon_pursuit(&mut scene.movement.route_outcomes, pursuit.target);
+                    Ok(())
                 }
-                self.proposal
-                    .adopt_route(self.actor.position, path.waypoints)
-                    .map_err(self.fault())?;
             }
-            _ => self.abandon_pursuit(&mut scene.movement.route_outcomes, pursuit.target),
+            RouteSearch::Blocked => {
+                if let Some(point) = self.structure_contact(scene, pursuit, None)? {
+                    self.adopt_structure_contact(scene, pursuit, vec![point], point)
+                } else {
+                    self.abandon_pursuit(&mut scene.movement.route_outcomes, pursuit.target);
+                    Ok(())
+                }
+            }
         }
+    }
+
+    /// Adopts `waypoints` as the chase's route; leaving the straight line for a detour lengthens
+    /// the way on purpose, so the progress record restarts.
+    fn adopt_detour(&mut self, waypoints: Vec<SimVec2>) -> Result<(), MovementInvariant> {
+        if self.actor.current_funnel_waypoints.is_empty() {
+            self.proposal.memory.progress_best = None;
+        }
+        self.proposal
+            .adopt_route(self.actor.position, waypoints)
+            .map_err(self.fault())
+    }
+
+    /// The contact point a re-route that found no route into the band may walk to instead (plan
+    /// `2026-12-11-melee-reach-to-small-structures` D-1 to D-3, B-348), in world units: against a
+    /// placed structure, its contact point seen from the search's reachable point (`retargeted`)
+    /// or, when the search found nothing nearer and the unit stands beside the structure, from
+    /// the unit's own position, if a straight segment reaches it and it lies in the band. `None`
+    /// when the target is no placed structure or no such point exists.
+    fn structure_contact(
+        &self,
+        scene: &mut MotionScene<'_>,
+        pursuit: &Pursuit,
+        retargeted: Option<SimVec2>,
+    ) -> Result<Option<SimVec2>, MovementInvariant> {
+        let Some(structure) = scene.map.structures().get(&pursuit.target) else {
+            return Ok(None);
+        };
+        let from = match retargeted {
+            Some(reachable) => reachable,
+            None if structure_reach::beside_structure(structure, self.actor.position) => {
+                self.actor.position
+            }
+            None => return Ok(None),
+        };
+        let point = structure_reach::structure_contact_point(
+            scene.map,
+            scene.pathfinder,
+            self.entry.policy,
+            structure,
+            from,
+        )
+        .map_err(self.fault())?;
+        Ok(point.filter(|point| within_distance(*point, pursuit.target_pos, pursuit.max)))
+    }
+
+    /// Adopts `waypoints`, which end at the structure's contact `point`, and reports the walk to
+    /// it (B-348).
+    fn adopt_structure_contact(
+        &mut self,
+        scene: &mut MotionScene<'_>,
+        pursuit: &Pursuit,
+        waypoints: Vec<SimVec2>,
+        point: SimVec2,
+    ) -> Result<(), MovementInvariant> {
+        self.adopt_detour(waypoints)?;
+        scene.movement.route_outcomes.push(RouteOutcome {
+            tick: self.tick,
+            entity: self.entry.id,
+            kind: RouteOutcomeKind::ReachedStructureContact {
+                target: pursuit.target,
+                point,
+            },
+        });
         Ok(())
+    }
+
+    /// What an explicit chase does with a route that ends at `reachable`, outside its weapon
+    /// band (plan `2026-12-11-unreachable-attack-target` D-1, D-2 as restated by Amendment 1,
+    /// B-360): walk there along `waypoints`, as a move order to an unreachable point does (S-4).
+    ///
+    /// The chase arrives when a re-route searches from inside `reachable`'s cell: the search
+    /// then answers [`RouteSearch::Blocked`] and `reroute_pursuit` ends the order with
+    /// [`RouteOutcomeKind::PursuitAbandoned`], as a move order issued in that cell ends. The
+    /// move order's own arrival test (within one step of `reachable`, a straight probe to it
+    /// permitted) is kept here as a guard for a step of half a cell or more, which can come
+    /// within one step of the point from outside its cell; it ends the order the same way.
+    fn walk_to_reachable(
+        &mut self,
+        scene: &mut MotionScene<'_>,
+        pursuit: &Pursuit,
+        reachable: SimVec2,
+        waypoints: Vec<SimVec2>,
+    ) -> Result<(), MovementInvariant> {
+        let position = self.actor.position;
+        let arrived = distance(position, reachable).map_err(self.fault())? <= self.entry.step
+            && probe_permits(
+                scene.map,
+                scene.pathfinder,
+                self.entry.policy,
+                position,
+                reachable,
+            );
+        if arrived {
+            self.abandon_pursuit(&mut scene.movement.route_outcomes, pursuit.target);
+            return Ok(());
+        }
+        scene.movement.route_outcomes.push(RouteOutcome {
+            tick: self.tick,
+            entity: self.entry.id,
+            kind: RouteOutcomeKind::Retargeted {
+                requested: pursuit.target_pos,
+                reachable,
+            },
+        });
+        self.adopt_detour(waypoints)
     }
 
     /// Reports the chase of `target` as abandoned, leaves that target alone for a while, and ends
@@ -5345,6 +5465,137 @@ mod tests {
         assert!(
             lifted.max >= i128::from(reach.raw()),
             "the band is the air weapon's reach plus both radii"
+        );
+        Ok(())
+    }
+
+    /// What becomes of an explicit attack, issued at `start`, by a melee ground attacker of player
+    /// 1 on a held unit of player 0 walled in by a closed ring of cliff cells (the cells
+    /// (11..=15)² but the open (12..=14)², plan `2026-12-11-unreachable-attack-target` §3.1):
+    /// the first reachable point a `Retargeted` outcome reported, whether the order ended with
+    /// `PursuitAbandoned`, and the attacker's position when it ended. The attacker is the melee
+    /// ground archetype of lowest id that may strike the walled unit, its own kind (charter
+    /// §3.3).
+    fn walled_attack_from(
+        start: SimVec2,
+    ) -> Result<(Option<SimVec2>, bool, SimVec2), Box<dyn std::error::Error>> {
+        use crate::movement::tuning::{REPATH_COOLDOWN_TICKS, STALL_ABANDON_TICKS};
+        use crate::movement::RouteOutcomeKind;
+        use sim_types::{AttackOrigin, MoverType, PlayerId, UnitOrder};
+        let mut map = sim_map::GameMap::new(
+            48,
+            48,
+            sim_map::MapCell::default_ground(sim_map::CliffLevel(1)),
+        )?;
+        for y in 11..=15 {
+            for x in 11..=15 {
+                if !((12..=14).contains(&x) && (12..=14).contains(&y)) {
+                    map.cell_mut(x, y)?.flags = sim_map::CellFlags::UNPASSABLE_CLIFF;
+                }
+            }
+        }
+        let mut world = crate::test_support::world(map, 0xB360);
+        let kind = world
+            .catalog
+            .archetypes()
+            .filter(|a| {
+                !matches!(a.shape, sim_types::ShapeKind::BuildingDome { .. })
+                    && a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
+                    && a.weapon_against(MoverType::Ground, None)
+                        .is_some_and(|w| w.melee && w.target_flags.intersects(a.attributes))
+            })
+            .map(|a| a.unit_type_id)
+            .min()
+            .ok_or("a melee ground archetype")?;
+        let walled = world.spawn_unit(kind, PlayerId(0), v(13.5, 13.5))?;
+        let attacker = world.spawn_unit(kind, PlayerId(1), start)?;
+        for unit in world.entities.values_mut() {
+            unit.hp = SimScalar::from_num(100_000);
+            unit.max_hp = unit.hp;
+        }
+        let command = |player, entity, order| sim_types::PlayerCommand {
+            player_id: player,
+            entities: vec![entity],
+            order,
+            queue: false,
+        };
+        world.step(&sim_types::TickBundle {
+            tick: sim_types::Tick(1),
+            commands: vec![command(PlayerId(0), walled, UnitOrder::HoldPosition)],
+            state_checksum: None,
+        });
+        let order = UnitOrder::AttackTarget {
+            target: walled,
+            origin: AttackOrigin::Explicit,
+        };
+        let budget = u32::from(STALL_ABANDON_TICKS + REPATH_COOLDOWN_TICKS);
+        let mut reachable = None;
+        let mut abandoned = false;
+        for tick in 2..budget {
+            let commands = if tick == 2 {
+                vec![command(PlayerId(1), attacker, order.clone())]
+            } else {
+                Vec::new()
+            };
+            world.step(&sim_types::TickBundle {
+                tick: sim_types::Tick(tick),
+                commands,
+                state_checksum: None,
+            });
+            assert!(world.diagnostics().is_empty(), "{:?}", world.diagnostics());
+            for outcome in world
+                .route_outcomes()
+                .iter()
+                .filter(|o| o.entity == attacker)
+            {
+                match outcome.kind {
+                    RouteOutcomeKind::Retargeted {
+                        reachable: point, ..
+                    } => {
+                        reachable.get_or_insert(point);
+                    }
+                    RouteOutcomeKind::PursuitAbandoned { .. } => abandoned = true,
+                    _ => {}
+                }
+            }
+            let unit = &world.entities[&attacker];
+            if !unit.order_queue.contains(&order) {
+                return Ok((reachable, abandoned, unit.position));
+            }
+        }
+        Err("the explicit attack ends within the stall budget".into())
+    }
+
+    /// The cell of `point`, in whole cells (the floor of each world coordinate).
+    fn cell_of(point: SimVec2) -> (i64, i64) {
+        let one = SimScalar::ONE.raw();
+        (point.x.raw().div_euclid(one), point.y.raw().div_euclid(one))
+    }
+
+    /// B-360, D-2 as restated by Amendment 1 (plan `2026-12-11-unreachable-attack-target`): an
+    /// explicit chase has arrived at the nearest reachable point when its route search answers
+    /// from inside that point's cell. Issued inside the cell (13, 10) south of the ring, the order
+    /// ends at once with `PursuitAbandoned`, reports no walk, and leaves the attacker in that
+    /// cell; issued one cell further south, the attacker walks (`Retargeted` to the cell's
+    /// centre (13.5, 10.5)) and its order ends once it stands inside that cell.
+    #[test]
+    fn an_explicit_chase_arrives_inside_the_reachable_cell(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (walked, abandoned, end) = walled_attack_from(v(13.5, 10.4))?;
+        assert_eq!(
+            walked, None,
+            "no walk is reported inside the reachable cell"
+        );
+        assert!(abandoned, "the order ends with PursuitAbandoned");
+        assert_eq!(cell_of(end), (13, 10));
+        let (walked, abandoned, end) = walled_attack_from(v(13.5, 9.4))?;
+        assert_eq!(walked, Some(v(13.5, 10.5)), "the walk to the cell's centre");
+        assert!(abandoned, "the order ends with PursuitAbandoned");
+        assert_eq!(
+            cell_of(end),
+            (13, 10),
+            "the order ends inside the reachable cell"
         );
         Ok(())
     }
