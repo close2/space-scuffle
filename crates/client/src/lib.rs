@@ -22,6 +22,7 @@
 //! - [`bubble_shader`]: Custom `BubbleDomeMaterial` and GPU uniform packing for unit spheres and domes.
 //! - [`flipbook_clock`]: The shared flipbook clock, its GPU buffer and the integer frame function.
 //! - [`indicators`]: Ground selection rings, equatorial facing chevron, attack focal lens, and collar meshes.
+//! - [`glass_shadow`]: The glass shadow decal every bubble casts instead of a shadow-map shadow.
 //! - [`effects`]: Data-defined layered effects (sprites, rings, decals, lights, particles).
 //! - [`offscreen`]: Windowless rendering into a canvas image for programs that read only their own pictures.
 //! - [`vfx`]: Hitscan tracers, plasma bolts, lasers, lightning, and glass shatter.
@@ -46,6 +47,7 @@ pub mod editor;
 pub mod effects;
 pub mod flipbook_clock;
 pub mod fog_of_war;
+pub mod glass_shadow;
 pub mod indicators;
 pub mod input_bindings;
 pub mod input_policy;
@@ -495,6 +497,7 @@ fn add_material_and_feature_plugins(app: &mut App) {
     app.add_plugins(bubble_shader::BubbleDomeMaterialPlugin)
         .add_plugins(MaterialPlugin::<SelectionRingMaterial>::default())
         .add_plugins(bubble_optics::BubbleOpticsPlugin)
+        .add_plugins(glass_shadow::GlassShadowPlugin)
         .add_plugins(CombatFxPlugin)
         .add_plugins(effects::EffectsPlugin)
         .add_plugins(MaterialPlugin::<SmogVolumeMaterial>::default())
@@ -906,6 +909,7 @@ fn insert_headless_resources(app: &mut App) -> Result<(), String> {
     app.init_resource::<Assets<BubbleDomeMaterial>>();
     app.init_resource::<flipbook_clock::FlipbookClock>();
     app.init_resource::<Assets<SelectionRingMaterial>>();
+    app.init_resource::<Assets<glass_shadow::GlassShadowMaterial>>();
     app.init_resource::<Assets<CombatFxMaterial>>();
     app.init_resource::<CombatFxMaterialPool>();
     app.init_resource::<Assets<SmogVolumeMaterial>>();
@@ -968,6 +972,7 @@ fn add_headless_systems(app: &mut App) {
         (
             setup_bubble_assets_system,
             setup_indicator_assets_system,
+            glass_shadow::setup_glass_shadow_assets,
             setup_vfx_assets_system,
             spawn_lab_stage,
             spawn_camera_system,
@@ -998,6 +1003,11 @@ fn add_headless_systems(app: &mut App) {
             (
                 smog::sync_bouncing_smog_bubbles_system,
                 smog::update_smog_field_system,
+            )
+                .chain(),
+            (
+                glass_shadow::attach_glass_shadows,
+                glass_shadow::update_glass_shadows,
             )
                 .chain(),
         ),

@@ -34,8 +34,19 @@ const WORK_MARKERS: [&str; 3] = [
     concat!("X", "XX"),
 ];
 
-/// Directories, relative to the root, whose every text file C3 reads.
-const MARKER_SCOPES: [&str; 2] = ["crates", "assets/shaders"];
+/// Directories, relative to the root, whose every text file C3 reads. The matting tool's Python
+/// is held to the same rule as the crates (plan `2026-12-09-grey-backdrop-ml-matting`, WP-T1).
+const MARKER_SCOPES: [&str; 3] = ["crates", "assets/shaders", "tools/matting"];
+
+/// Directory, relative to the root, whose Python files C4 holds to a module docstring.
+const PYTHON_DOC_SCOPE: &str = "tools";
+
+/// Name of the directory that holds third-party code copied verbatim under `tools/` (the matting
+/// tool's model code, plan `2026-12-09-grey-backdrop-ml-matting` WP-T2).
+const VENDOR_DIR: &str = "vendor";
+
+/// File that every vendored tree `vendor/<name>/` carries: its upstream, revision and licence.
+const VENDOR_SOURCE_FILE: &str = "SOURCE.txt";
 
 /// Message for a float in a simulation crate beyond the C7 allowlist.
 pub const FLOAT_RATCHET_MESSAGE: &str = "authoritative state must be fixed-point (charter §3.1); \
@@ -55,8 +66,8 @@ pub struct FloatAllowance {
     pub reason: &'static str,
 }
 
-/// Check C3: no unfinished-work marker token in any text file under `crates/` or
-/// `assets/shaders/`.
+/// Check C3: no unfinished-work marker token in any text file under `crates/`,
+/// `assets/shaders/` or `tools/matting/`.
 ///
 /// A marker counts only as a whole word. Files that are not UTF-8 (video fixtures, images) cannot
 /// carry a comment and are skipped.
@@ -94,7 +105,22 @@ pub fn no_work_markers(root: &Path) -> Result<Vec<Finding>, CheckError> {
     Ok(findings)
 }
 
-/// Check C4: every Rust file under `crates/` begins with a `//!` module doc comment.
+/// Whether `path` lies in a vendored tree: below `vendor/<name>/`, where that directory holds a
+/// `SOURCE.txt` naming the upstream it was copied from. Such code is third-party and unedited, so
+/// it keeps its upstream form; its provenance is the `SOURCE.txt` and the tool's hash pin.
+fn is_vendored(path: &Path) -> bool {
+    path.ancestors().any(|ancestor| {
+        ancestor
+            .parent()
+            .is_some_and(|parent| parent.file_name().is_some_and(|name| name == VENDOR_DIR))
+            && ancestor.join(VENDOR_SOURCE_FILE).is_file()
+            && ancestor != path
+    })
+}
+
+/// Check C4: every Rust file under `crates/` begins with a `//!` module doc comment, and every
+/// Python file under `tools/` begins with a module docstring (`"""`, after an optional `#!` line),
+/// except third-party code in a vendored tree (`vendor/<name>/` with a `SOURCE.txt`).
 ///
 /// # Errors
 /// [`CheckError::Io`] if a directory or file cannot be read.
@@ -109,6 +135,25 @@ pub fn module_docs(root: &Path) -> Result<Vec<Finding>, CheckError> {
                 1,
                 "file does not begin with a `//!` module doc comment stating responsibility, \
                  fit and invariants (charter §2.1)",
+            ));
+        }
+    }
+    let mut python = Vec::new();
+    walk_files(&root.join(PYTHON_DOC_SCOPE), &mut python)?;
+    python.retain(|path| path.extension().is_some_and(|ext| ext == "py") && !is_vendored(path));
+    for path in python {
+        let text = read_text(&path)?;
+        let body = match text.strip_prefix("#!") {
+            Some(rest) => rest.split_once('\n').map_or("", |(_, after)| after),
+            None => text.as_str(),
+        };
+        if !body.starts_with("\"\"\"") {
+            findings.push(Finding::new(
+                root,
+                &path,
+                1,
+                "Python file does not begin with a module docstring stating responsibility, fit \
+                 and invariants (charter §2.1)",
             ));
         }
     }
@@ -623,11 +668,20 @@ mod tests {
                 &format!("//! {marker}S and {marker}_LIST are words\n"),
             ),
             ("assets/other/y.wgsl", &format!("// {marker}\n")),
+            (
+                "tools/matting/m.py",
+                &format!("\"\"\"Doc.\"\"\"\n# {marker}\n"),
+            ),
+            ("tools/other/n.py", &format!("# {marker}\n")),
         ])?;
         let findings = no_work_markers(repo.path())?;
         assert_eq!(
             lines(&findings),
-            ["assets/shaders/x.wgsl:3", "crates/a/src/lib.rs:2"]
+            [
+                "assets/shaders/x.wgsl:3",
+                "crates/a/src/lib.rs:2",
+                "tools/matting/m.py:2"
+            ]
         );
         Ok(())
     }
@@ -650,11 +704,33 @@ mod tests {
             ("crates/a/src/lib.rs", "//! documented\n"),
             ("crates/a/src/bare.rs", "fn f() {}\n"),
             ("crates/a/tests/late.rs", "\n//! too late\n"),
+            ("tools/t/ok.py", "\"\"\"Documented.\"\"\"\n"),
+            (
+                "tools/t/script.py",
+                "#!/usr/bin/env python3\n\"\"\"Documented.\"\"\"\n",
+            ),
+            ("tools/t/bare.py", "import os\n"),
+            ("tools/t/late.py", "# comment\n\"\"\"Too late.\"\"\"\n"),
+            ("tools/t/data.txt", "no docstring needed\n"),
+            (
+                "tools/t/vendor/up/SOURCE.txt",
+                "upstream, revision, licence\n",
+            ),
+            ("tools/t/vendor/up/pkg/model.py", "import torch\n"),
+            ("tools/t/vendor/nosource/model.py", "import torch\n"),
+            ("tools/t/vendor/top.py", "import os\n"),
         ])?;
         let findings = module_docs(repo.path())?;
         assert_eq!(
             lines(&findings),
-            ["crates/a/src/bare.rs:1", "crates/a/tests/late.rs:1"]
+            [
+                "crates/a/src/bare.rs:1",
+                "crates/a/tests/late.rs:1",
+                "tools/t/bare.py:1",
+                "tools/t/late.py:1",
+                "tools/t/vendor/nosource/model.py:1",
+                "tools/t/vendor/top.py:1"
+            ]
         );
         Ok(())
     }

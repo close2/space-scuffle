@@ -584,6 +584,68 @@ pub fn decode_clip(
     })
 }
 
+/// What [`decode_native`] learned of a clip: its stream and the record of the decode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeDecode {
+    /// The stream's properties.
+    pub info: StreamInfo,
+    /// The record of the decode (the whole raw stream's hash).
+    pub record: DecodeRecord,
+}
+
+/// Decodes every frame of `clip` canonically at the clip's own size, without crop or scale, and
+/// hands each to `visit` with its source index, as packed 8-bit RGB (`3·width·height` bytes).
+/// This is the decode the alpha plates of plan `2026-12-09-grey-backdrop-ml-matting` are
+/// matted on and unmixed against; every frame is converted.
+///
+/// # Errors
+/// [`BakerError::FfmpegNotFound`], [`BakerError::Io`] for a missing clip,
+/// [`BakerError::ValidationFailed`] for a still, and [`BakerError::Decode`] for every
+/// [`DecodeError`].
+pub fn decode_native(
+    ffmpeg: &Path,
+    clip: &Path,
+    visit: &mut dyn FnMut(usize, &[u8]),
+) -> Result<NativeDecode, BakerError> {
+    require_inputs(ffmpeg, clip)?;
+    if still_format(clip)?.is_some() {
+        return Err(BakerError::ValidationFailed {
+            name: clip.display().to_string(),
+            reason: "a still has no frames to decode natively".into(),
+        });
+    }
+    let decoder = decoder_version(ffmpeg)?;
+    let info = probe_stream(ffmpeg, clip)?;
+    let conversion = YuvConversion::new(
+        info.width,
+        info.height,
+        (info.matrix, info.range),
+        info.siting,
+    );
+    let mut rgb = Vec::new();
+    let region = (0, 0, info.width, info.height);
+    let decoded_sha256 = stream_frames(ffmpeg, clip, &info, &mut |index, frame| {
+        conversion
+            .convert_region(frame, region, &mut rgb)
+            .map_err(|source| DecodeError::Convert {
+                clip: clip.to_path_buf(),
+                source,
+            })?;
+        visit(index, &rgb);
+        Ok(())
+    })?;
+    let record = DecodeRecord {
+        decoded_sha256,
+        decoder,
+        source: DecodedSource::Yuv {
+            matrix: info.matrix,
+            range: info.range,
+            matrix_tagged: info.matrix_tagged,
+        },
+    };
+    Ok(NativeDecode { info, record })
+}
+
 /// The format of `clip` when it is a PNG or JPEG still, judged by its first bytes.
 fn still_format(clip: &Path) -> Result<Option<image::ImageFormat>, BakerError> {
     let io = |source: std::io::Error| BakerError::Io {

@@ -41,6 +41,7 @@ fn fixture() -> FlipbookAtlasMeta {
                 duration_ms: None,
             },
         )]),
+        alpha: asset_baker::manifest::AtlasAlpha::Opaque,
     }
 }
 
@@ -70,6 +71,7 @@ fn real_catalog_media_audit_is_ordered_and_strict_passes_only_with_the_ledger() 
             required: &required,
             ledger: None,
             styles: None,
+            plates: None,
         },
     );
     assert!(!unverified.strict_accepted);
@@ -85,6 +87,7 @@ fn real_catalog_media_audit_is_ordered_and_strict_passes_only_with_the_ledger() 
             required: &required,
             ledger: Some(&ledger),
             styles: Some(&asset_baker::MediaStyle::load(&root())?.style),
+            plates: None,
         },
     );
     assert_eq!(report.entries.len(), catalogs.units.archetypes().count());

@@ -149,6 +149,20 @@ SuiteCatalog(
         "client/capture_path_gpu_tests": (class: Gpu, shard: Some(1)),
         "client/combat_fx_slot_gpu_tests": (class: Gpu),
         "client/concealment_gpu_tests": (class: Gpu),
+        // A matted atlas in the glass bubble (plan 2026-12-09-grey-backdrop-ml-matting WP-C, G-2 and
+        // G-3): one Visual Lab child and three shots of one sphere; the parent bakes the plated
+        // fixture first, so the plates import selects it too.
+        "client/media_alpha_gpu_tests": (class: Gpu, test_threads: Some(1), triggers: [
+            "crates/client/src/{bubble_shader.rs,media.rs,flipbook_clock.rs}",
+            "crates/asset_baker/src/{plates.rs,plates/**,ffmpeg_importer.rs,manifest.rs}",
+            "crates/asset_baker/tests/fixtures/plates/**",
+        ]),
+        // The glass shadow every bubble casts (plan 2026-12-09-grey-backdrop-ml-matting Amendment 4,
+        // G-GS1 and G-GS2): one Visual Lab child and four shots of one decal.
+        "client/glass_shadow_gpu_tests": (class: Gpu, test_threads: Some(1), triggers: [
+            "crates/client/src/{glass_shadow.rs,bubble_optics.rs,bubble_shader.rs,indicators.rs}",
+            "assets/{shaders/glass_shadow.wgsl,catalog/bubble_optics.ron}",
+        ]),
         // The burrowed mover on screen (plan 2026-12-08-zerg-burrow C-3).
         "client/burrow_mover_gpu_tests": (class: Gpu),
         // The attack snapshot on real shaders (plan 2026-11-24-attacker-snapshot WP3): two children,
@@ -329,6 +343,16 @@ SuiteCatalog(
             name: "CI workflows",
             paths: [".github/workflows/**"],
             targets: ["workspace_checks/@fast"],
+        ),
+        (
+            // The matting tool (plan 2026-12-09-grey-backdrop-ml-matting WP-T1, D-13). Its pytest
+            // suite runs in CI's `matting-tool` job and through `tools/matting/run pytest`, not in
+            // `cargo gate`, which runs no Python. The Rust side of its contract, the plate record
+            // and the checks `plates verify` runs, is proved by the plates import tests; C3 and C4
+            // (`always`) read its Python.
+            name: "matting tool",
+            paths: ["tools/matting/**"],
+            targets: ["asset_baker/plates_tests"],
         ),
         (
             // `offscreen.rs` is the canvas and capture target of every offscreen child (plan
@@ -690,6 +714,9 @@ SuiteCatalog(
                 "asset_baker/veo_cli_tests",
                 // The `matte` block of `media_style.ron` (matte v2, WP-M2).
                 "asset_baker/matte_v2_tests",
+                // The `plates` block and the `loops` of `media_style.ron`, which the plates
+                // tests copy into their bundle (plan 2026-12-09-grey-backdrop-ml-matting WP-A).
+                "asset_baker/plates_tests",
                 "asset_baker/effect_texture_tests",
                 "asset_baker/effect_veo_tests",
                 "asset_baker/mode_media_tests",
@@ -750,6 +777,9 @@ SuiteCatalog(
                 // T-1 reads today's clips of the review's hard units and their records; T-2 to
                 // T-8 read every atlas and record, and the contact sheet the dirt albedo.
                 "asset_baker/matte_v2_tests",
+                // The plates tests copy `assets/media` into their bundle and read the dirt
+                // albedo for the contact sheet.
+                "asset_baker/plates_tests",
                 "asset_baker/effect_texture_tests",
                 "asset_baker/image_client_tests",
                 "asset_baker/effect_veo_tests",

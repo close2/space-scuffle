@@ -533,6 +533,13 @@ pub struct MediaStyle {
     /// Matte v2: the declared key colour, its tolerances and the per-clip declarations (plan
     /// `docs/plans/2026-11-30-unit-matte-v2-and-glass-landing.md`, D-2).
     pub matte: crate::matte::MatteSpec,
+    /// Pre-matted alpha plates: the colour stage's parameters, the import checks' limits and
+    /// the accepted matting tools (plan `docs/plans/2026-12-09-grey-backdrop-ml-matting.md`,
+    /// D-4 to D-6).
+    pub plates: crate::plates::PlatesSpec,
+    /// The alpha route of each style generation (D-6): how clips asked with that generation's
+    /// sentence are baked. Every key is a registered generation.
+    pub routes: BTreeMap<String, crate::plates::AlphaRoute>,
     /// The prompt class "effect element": texts for effect texture requests (plan
     /// `2026-11-09-effect-visualization.md` §6), which name a set and an element, not a unit.
     pub effect_element: crate::effects::prompt::EffectElementStyle,
@@ -567,6 +574,8 @@ impl MediaStyle {
         style.loops.check(catalog, &path)?;
         style.modes.check(catalog, &path)?;
         style.matte.validate()?;
+        style.plates.validate()?;
+        style.check_routes(&path)?;
         Ok(style)
     }
 
@@ -587,6 +596,27 @@ impl MediaStyle {
         })?;
         style.check_house_texts(&path)?;
         Ok(style)
+    }
+
+    /// Checks that every route names a registered style generation (D-6).
+    ///
+    /// # Errors
+    /// [`BakerError::DataFile`] naming the first unregistered generation.
+    fn check_routes(&self, path: &Path) -> Result<(), BakerError> {
+        let registered: Vec<&str> = self.style.iter().map(|g| g.id).collect();
+        match self
+            .routes
+            .keys()
+            .find(|id| !registered.contains(&id.as_str()))
+        {
+            Some(id) => Err(BakerError::DataFile {
+                path: path.to_path_buf(),
+                reason: format!(
+                    "routes names the style generation '{id}', which is not registered"
+                ),
+            }),
+            None => Ok(()),
+        }
     }
 
     /// Checks every style generation's sentence and negative terms, not only the current

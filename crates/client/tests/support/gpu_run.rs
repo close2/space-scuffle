@@ -15,7 +15,10 @@
 //! - **The shared GPU lock.** On `radv`, [`GpuLock`] takes `/run/lock/gpu.lock`, the file
 //!   `with-gpu-lock` locks, immediately before the child starts and releases it when the child
 //!   exits. Nothing else holds it, so other users of the server get the GPU between children.
-//!   When the host's `with-gpu-lock` declares the fair queue ([`GPU_QUEUE_DIR`], B-136), the
+//!   Where `/run/lock` is not writable, a single-user host without a shared GPU, the lock lives
+//!   in `$XDG_RUNTIME_DIR/gpu-lock/` instead; with neither, a `radv` child fails and never runs
+//!   unlocked ([`GpuLockPaths::resolve`]).
+//!   When the host's `with-gpu-lock` declares the fair queue ([`QUEUE_DIR_NAME`], B-136), the
 //!   harness takes the lock in order of arrival with every other taker that queues
 //!   ([`GpuLock::acquire_queued`], [`Ticket`]), so a series of short holds cannot starve a child.
 //! - **The launch environment**, the run limit, the evidence of which adapter rendered, the
@@ -126,22 +129,265 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime};
 
-/// The lock file `with-gpu-lock` takes with `flock(1)`, shared by every user of the server's GPU.
+/// The shared server's lock directory. The lock, queue and log live here whenever it is a
+/// writable directory ([`GpuLockPaths::resolve`]).
+pub const RUN_LOCK_DIR: &str = "/run/lock";
+
+/// The fallback lock directory's name under `$XDG_RUNTIME_DIR`, used only where [`RUN_LOCK_DIR`]
+/// is not writable: a single-user host without a shared GPU (plan
+/// `docs/plans/2026-12-09-grey-backdrop-ml-matting.md`, A3.7).
+pub const FALLBACK_LOCK_DIR_NAME: &str = "gpu-lock";
+
+/// The lock file's name in the lock directory: the file `with-gpu-lock` takes with `flock(1)`.
 ///
 /// `flock(1)` calls `flock(2)`, and so does [`File::try_lock`] on Linux, so both take part in the
 /// same protocol. `the_host_lock_tool_uses_the_harness_lock_file` fails if the host script names
 /// another file.
-pub const GPU_LOCK_PATH: &str = "/run/lock/gpu.lock";
+pub const LOCK_FILE_NAME: &str = "gpu.lock";
 
-/// The queue directory of the fair lock protocol: one ticket file per waiter, served in order of
-/// arrival ([`Ticket`]; plan `docs/plans/2026-11-17-gpu-test-readback.md`, Amendment 5, B-136).
+/// The queue directory's name in the lock directory: one ticket file per waiter of the fair lock
+/// protocol, served in order of arrival ([`Ticket`]; plan
+/// `docs/plans/2026-11-17-gpu-test-readback.md`, Amendment 5, B-136).
 ///
 /// The harness queues there only when the host's `with-gpu-lock` names this directory
 /// ([`shared_queue`]), so both kinds of taker start queueing together.
-pub const GPU_QUEUE_DIR: &str = "/run/lock/gpu.queue";
+pub const QUEUE_DIR_NAME: &str = "gpu.queue";
 
-/// The log `with-gpu-lock` appends its `ACQUIRE`, `RELEASE` and `TIMEOUT` lines to (Q0060).
-pub const LOCK_TOOL_LOG: &str = "/run/lock/gpu-lock.log";
+/// The log's name in the lock directory: `with-gpu-lock` appends its `ACQUIRE`, `RELEASE` and
+/// `TIMEOUT` lines to it (Q0060).
+pub const LOCK_LOG_NAME: &str = "gpu-lock.log";
+
+/// How a `with-gpu-lock` script may name the fallback lock file without expanding the variable;
+/// the expanded path is accepted too ([`GpuLockPaths::lock_named_by`]).
+pub const FALLBACK_LOCK_SPELLINGS: [&str; 2] = [
+    "$XDG_RUNTIME_DIR/gpu-lock/gpu.lock",
+    "${XDG_RUNTIME_DIR}/gpu-lock/gpu.lock",
+];
+
+/// How a `with-gpu-lock` script may name the fallback queue directory without expanding the
+/// variable; the expanded path is accepted too ([`GpuLockPaths::queue_named_by`]).
+pub const FALLBACK_QUEUE_SPELLINGS: [&str; 2] = [
+    "$XDG_RUNTIME_DIR/gpu-lock/gpu.queue",
+    "${XDG_RUNTIME_DIR}/gpu-lock/gpu.queue",
+];
+
+/// Which directory holds the GPU lock on this host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LockHome {
+    /// [`RUN_LOCK_DIR`], shared by every user of the server's GPU.
+    RunLock,
+    /// `$XDG_RUNTIME_DIR/gpu-lock/`, private to one user, created with mode 0700.
+    RuntimeFallback,
+}
+
+/// The lock file, queue directory and log of the GPU lock protocol on one host.
+///
+/// The lock, the fair queue, the log scan of a timed-out wait and every message read these
+/// paths, so the harness and `with-gpu-lock` agree on one resolution ([`Self::resolve`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GpuLockPaths {
+    /// Which directory was chosen.
+    pub home: LockHome,
+    /// The lock directory itself.
+    pub dir: PathBuf,
+    /// The lock file ([`LOCK_FILE_NAME`]).
+    pub lock: PathBuf,
+    /// The fair queue's directory ([`QUEUE_DIR_NAME`]).
+    pub queue: PathBuf,
+    /// `with-gpu-lock`'s log ([`LOCK_LOG_NAME`]).
+    pub log: PathBuf,
+}
+
+/// Neither [`RUN_LOCK_DIR`] nor `$XDG_RUNTIME_DIR/gpu-lock/` can hold the GPU lock, so a child on
+/// the physical GPU cannot run: it never runs unlocked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoLockDirectory {
+    /// `XDG_RUNTIME_DIR` as found, when it was set (to a missing or relative directory).
+    pub runtime_dir: Option<PathBuf>,
+}
+
+impl fmt::Display for NoLockDirectory {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "no directory for the GPU lock: {RUN_LOCK_DIR} is not a writable directory, and the \
+             fallback ${RUNTIME_DIR_VAR}/{FALLBACK_LOCK_DIR_NAME}/ is unusable because "
+        )?;
+        match &self.runtime_dir {
+            None => write!(formatter, "{RUNTIME_DIR_VAR} is unset")?,
+            Some(dir) => write!(
+                formatter,
+                "{RUNTIME_DIR_VAR}={} is not an existing absolute directory",
+                dir.display()
+            )?,
+        }
+        write!(
+            formatter,
+            ". A child on the physical GPU never runs unlocked; set {DRIVER_VAR}=lavapipe to run \
+             the GPU tests without the GPU"
+        )
+    }
+}
+
+impl std::error::Error for NoLockDirectory {}
+
+impl GpuLockPaths {
+    /// Resolves the lock directory. A pure function of its inputs:
+    /// 1. `run_lock_writable` ([`RUN_LOCK_DIR`] is a writable directory): the shared lock there.
+    /// 2. Otherwise `runtime_dir`, the value of `XDG_RUNTIME_DIR` when it names an existing
+    ///    directory, if it is absolute: `<runtime_dir>/gpu-lock/`.
+    /// 3. Otherwise no lock directory.
+    ///
+    /// # Errors
+    /// [`NoLockDirectory`] in case 3.
+    pub fn resolve(
+        run_lock_writable: bool,
+        runtime_dir: Option<&Path>,
+    ) -> Result<Self, NoLockDirectory> {
+        if run_lock_writable {
+            return Ok(Self::in_dir(LockHome::RunLock, PathBuf::from(RUN_LOCK_DIR)));
+        }
+        match runtime_dir {
+            Some(dir) if dir.is_absolute() => Ok(Self::in_dir(
+                LockHome::RuntimeFallback,
+                dir.join(FALLBACK_LOCK_DIR_NAME),
+            )),
+            other => Err(NoLockDirectory {
+                runtime_dir: other.map(Path::to_owned),
+            }),
+        }
+    }
+
+    /// The three paths inside `dir`.
+    fn in_dir(home: LockHome, dir: PathBuf) -> Self {
+        Self {
+            home,
+            lock: dir.join(LOCK_FILE_NAME),
+            queue: dir.join(QUEUE_DIR_NAME),
+            log: dir.join(LOCK_LOG_NAME),
+            dir,
+        }
+    }
+
+    /// Resolves the paths of this host: probes whether [`RUN_LOCK_DIR`] is writable
+    /// ([`is_writable_dir`]) and reads `XDG_RUNTIME_DIR`.
+    ///
+    /// # Errors
+    /// As [`Self::resolve`].
+    pub fn probe() -> Result<Self, NoLockDirectory> {
+        let run_lock_writable = is_writable_dir(Path::new(RUN_LOCK_DIR));
+        let runtime_dir = std::env::var_os(RUNTIME_DIR_VAR).map(PathBuf::from);
+        match runtime_dir {
+            Some(dir) if !dir.is_dir() => {
+                Self::resolve(run_lock_writable, None).map_err(|_| NoLockDirectory {
+                    runtime_dir: Some(dir),
+                })
+            }
+            dir => Self::resolve(run_lock_writable, dir.as_deref()),
+        }
+    }
+
+    /// Creates the fallback directory with mode 0700 if it is absent, and checks that it is a
+    /// directory and not a symbolic link. [`RUN_LOCK_DIR`] is left as it is.
+    ///
+    /// # Errors
+    /// The directory cannot be created, or its path names something else.
+    pub fn ensure_dir(&self) -> std::io::Result<()> {
+        if self.home == LockHome::RunLock {
+            return Ok(());
+        }
+        match create_private_dir(&self.dir) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+        if std::fs::symlink_metadata(&self.dir)?.is_dir() {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(format!(
+                "{} is not a directory",
+                self.dir.display()
+            )))
+        }
+    }
+
+    /// The ways a script may name `path`: the path itself and, on the fallback, `spellings`.
+    fn spellings(&self, path: &Path, spellings: [&str; 2]) -> Vec<String> {
+        let mut names = vec![path.display().to_string()];
+        if self.home == LockHome::RuntimeFallback {
+            names.extend(spellings.iter().map(|spelling| (*spelling).to_owned()));
+        }
+        names
+    }
+
+    /// The ways a `with-gpu-lock` script may name the lock file on this host.
+    pub fn lock_spellings(&self) -> Vec<String> {
+        self.spellings(&self.lock, FALLBACK_LOCK_SPELLINGS)
+    }
+
+    /// Whether a `with-gpu-lock` script names this lock file ([`Self::lock_spellings`]).
+    pub fn lock_named_by(&self, script: &str) -> bool {
+        self.lock_spellings()
+            .iter()
+            .any(|name| script.contains(name.as_str()))
+    }
+
+    /// Whether a `with-gpu-lock` script names this queue directory, expanded or, on the
+    /// fallback, as one of [`FALLBACK_QUEUE_SPELLINGS`].
+    pub fn queue_named_by(&self, script: &str) -> bool {
+        self.spellings(&self.queue, FALLBACK_QUEUE_SPELLINGS)
+            .iter()
+            .any(|name| script.contains(name.as_str()))
+    }
+}
+
+/// The lock paths of this host, resolved once per test process ([`GpuLockPaths::probe`]).
+///
+/// # Errors
+/// [`NoLockDirectory`] when the host has no lock directory.
+pub fn shared_lock_paths() -> Result<&'static GpuLockPaths, &'static NoLockDirectory> {
+    static PATHS: OnceLock<Result<GpuLockPaths, NoLockDirectory>> = OnceLock::new();
+    PATHS.get_or_init(GpuLockPaths::probe).as_ref()
+}
+
+/// Whether `dir` is a directory this process can create files in, tested by creating and
+/// removing a uniquely named empty file, which is what the lock and the queue will do there.
+fn is_writable_dir(dir: &Path) -> bool {
+    if !dir.is_dir() {
+        return false;
+    }
+    let probe = dir.join(format!(
+        ".gpu-lock-probe.{}.{}",
+        std::process::id(),
+        epoch_now().as_nanos()
+    ));
+    match OpenOptions::new().write(true).create_new(true).open(&probe) {
+        Ok(file) => {
+            drop(file);
+            if let Err(error) = std::fs::remove_file(&probe) {
+                eprintln!(
+                    "gpu_run: cannot remove the probe file {}: {error}",
+                    probe.display()
+                );
+            }
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// Creates `dir` with mode 0700: the fallback lock directory belongs to one user.
+#[cfg(unix)]
+fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt as _;
+    std::fs::DirBuilder::new().mode(0o700).create(dir)
+}
+
+/// Creates `dir` with the default permissions where Unix modes do not exist.
+#[cfg(not(unix))]
+fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir(dir)
+}
 
 /// Default wait for the shared lock, in seconds (4 min 50 s), when `GPU_LOCK_TIMEOUT` is unset.
 ///
@@ -159,7 +405,7 @@ pub const LOCK_WAIT_VAR: &str = "GPU_LOCK_TIMEOUT";
 /// Without the queue, `with-gpu-lock` peers block in the kernel and are woken the moment the lock
 /// is released, so a harness that polls lets a waiting peer win the next slot (plan decision D2).
 /// That courtesy is what lets a series of short holds starve a test child (B-136); the queue
-/// ([`GPU_QUEUE_DIR`]) replaces it with arrival order.
+/// ([`QUEUE_DIR_NAME`]) replaces it with arrival order.
 const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Variable that forces a driver: `radv`, `lavapipe` or `auto`. Unset means `auto`.
@@ -687,11 +933,14 @@ pub enum GpuLockError {
         waited: Duration,
         /// The holder at expiry, when `/proc/locks` names one.
         holder: Option<LockHolder>,
-        /// The last `ACQUIRE` line of [`LOCK_TOOL_LOG`] with no `RELEASE` after it, when the lock
-        /// is the shared one and the log shows such a hold ([`open_tool_holds`]).
-        open_tool_hold: Option<String>,
+        /// The log of `with-gpu-lock` ([`GpuLockPaths::log`]) and its last `ACQUIRE` line with no
+        /// `RELEASE` after it, when the lock is the shared one and the log shows such a hold
+        /// ([`open_tool_holds`]).
+        open_tool_hold: Option<(PathBuf, String)>,
     },
-    /// The queue directory could not be created, read or written ([`GPU_QUEUE_DIR`]).
+    /// The host has no directory for the shared lock ([`GpuLockPaths::resolve`]).
+    NoLockDirectory(NoLockDirectory),
+    /// The queue directory could not be created, read or written ([`GpuLockPaths::queue`]).
     Queue {
         /// The queue directory.
         dir: PathBuf,
@@ -739,10 +988,11 @@ impl fmt::Display for GpuLockError {
                 if let Some(holder) = holder {
                     write!(formatter, ", held by {holder}")?;
                 }
-                if let Some(line) = open_tool_hold {
+                if let Some((log, line)) = open_tool_hold {
                     write!(
                         formatter,
-                        "; {LOCK_TOOL_LOG} shows a hold with no release: {line}"
+                        "; {} shows a hold with no release: {line}",
+                        log.display()
                     )?;
                 }
                 write!(
@@ -760,6 +1010,7 @@ impl fmt::Display for GpuLockError {
             Self::Io { path, source } => {
                 write!(formatter, "cannot lock {}: {source}", path.display())
             }
+            Self::NoLockDirectory(error) => write!(formatter, "{error}"),
             Self::Queue { dir, source } => write!(
                 formatter,
                 "cannot queue for the GPU lock in {}: {source}",
@@ -775,6 +1026,7 @@ impl std::error::Error for GpuLockError {
             Self::Open { source, .. } | Self::Io { source, .. } | Self::Queue { source, .. } => {
                 Some(source)
             }
+            Self::NoLockDirectory(error) => Some(error),
             Self::TimedOut { .. } | Self::HeldByAncestor { .. } => None,
         }
     }
@@ -858,10 +1110,14 @@ impl GpuLock {
             }
             let waited = started.elapsed();
             if waited >= wait {
-                let open_tool_hold = (path == Path::new(GPU_LOCK_PATH))
-                    .then(|| std::fs::read_to_string(LOCK_TOOL_LOG).ok())
-                    .flatten()
-                    .and_then(|log| open_tool_holds(&log).pop());
+                let open_tool_hold = shared_lock_paths()
+                    .ok()
+                    .filter(|shared| shared.lock == path)
+                    .and_then(|shared| {
+                        let log = std::fs::read_to_string(&shared.log).ok()?;
+                        let line = open_tool_holds(&log).pop()?;
+                        Some((shared.log.clone(), line))
+                    });
                 return Err(GpuLockError::TimedOut {
                     path: path.to_owned(),
                     waited,
@@ -1113,21 +1369,24 @@ fn set_queue_mode(_dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Whether a `with-gpu-lock` script takes part in the queue: it names [`GPU_QUEUE_DIR`].
-pub fn tool_declares_queue(script: &str) -> bool {
-    script.contains(GPU_QUEUE_DIR)
+/// Whether a `with-gpu-lock` script takes part in the queue: it names the queue directory of
+/// `paths` ([`GpuLockPaths::queue_named_by`]).
+pub fn tool_declares_queue(script: &str, paths: &GpuLockPaths) -> bool {
+    paths.queue_named_by(script)
 }
 
-/// The queue the shared lock uses: [`GPU_QUEUE_DIR`] when the host's `with-gpu-lock` declares
-/// it ([`tool_declares_queue`]), else none. Read once per test process.
-pub fn shared_queue() -> Option<&'static Path> {
-    static DECLARED: OnceLock<bool> = OnceLock::new();
-    let declared = *DECLARED.get_or_init(|| {
-        find_on_path(LOCK_TOOL)
-            .and_then(|tool| std::fs::read_to_string(tool).ok())
-            .is_some_and(|script| tool_declares_queue(&script))
+/// The queue the shared lock in `paths` uses: its queue directory when the host's
+/// `with-gpu-lock` declares it ([`tool_declares_queue`]), else none. The script is read once per
+/// test process.
+pub fn shared_queue(paths: &GpuLockPaths) -> Option<&Path> {
+    static SCRIPT: OnceLock<Option<String>> = OnceLock::new();
+    let script = SCRIPT.get_or_init(|| {
+        find_on_path(LOCK_TOOL).and_then(|tool| std::fs::read_to_string(tool).ok())
     });
-    declared.then_some(Path::new(GPU_QUEUE_DIR))
+    script
+        .as_deref()
+        .is_some_and(|script| tool_declares_queue(script, paths))
+        .then_some(paths.queue.as_path())
 }
 
 /// The `ACQUIRE` lines of a `with-gpu-lock` log with no `RELEASE` or `TIMEOUT` of the same PID
@@ -1839,7 +2098,7 @@ pub fn selected_display() -> &'static DisplaySelection {
 enum LockPolicy {
     /// No lock: `lavapipe` uses no shared hardware.
     None,
-    /// [`GPU_LOCK_PATH`], waiting up to [`shared_lock_wait`]: `radv`.
+    /// The lock file of [`shared_lock_paths`], waiting up to [`shared_lock_wait`]: `radv`.
     Shared,
     /// A private file, waiting up to the given time: self-tests of the lock only.
     Private(PathBuf, Duration),
@@ -2479,7 +2738,7 @@ impl GpuCommand {
     /// driver, holding the private lock file `lock` for its run after waiting up to `wait`.
     ///
     /// Only the harness's own lock tests use this, so they run on every host, CI included, and
-    /// never touch [`GPU_LOCK_PATH`].
+    /// never touch the shared lock ([`shared_lock_paths`]).
     pub fn lock_probe(program: &Path, lock: &Path, wait: Duration) -> Self {
         Self {
             command: Command::new(program),
@@ -2649,18 +2908,26 @@ impl GpuCommand {
         let preload = preload_executable(&self.program).unwrap_or_else(|error| {
             panic!("{label}: cannot read {}: {error}", self.program.display())
         });
-        let queue = match &self.lock {
-            LockPolicy::Shared => shared_queue(),
+        let shared = match &self.lock {
+            LockPolicy::Shared => Some(
+                shared_lock_paths()
+                    .map_err(|error| GpuLockError::NoLockDirectory(error.clone()))?,
+            ),
             LockPolicy::None | LockPolicy::Private(..) => None,
         };
+        let queue = shared.and_then(shared_queue);
         let lock_name = self.lock.name(queue.is_some());
-        let acquired = match &self.lock {
-            LockPolicy::None => Ok(None),
-            LockPolicy::Shared => {
-                GpuLock::acquire_queued(Path::new(GPU_LOCK_PATH), queue, shared_lock_wait())
-                    .map(Some)
-            }
-            LockPolicy::Private(path, wait) => GpuLock::acquire(path, *wait).map(Some),
+        let acquired = match (&self.lock, shared) {
+            (LockPolicy::Private(path, wait), _) => GpuLock::acquire(path, *wait).map(Some),
+            (_, Some(paths)) => paths
+                .ensure_dir()
+                .map_err(|source| GpuLockError::Open {
+                    path: paths.dir.clone(),
+                    source,
+                })
+                .and_then(|()| GpuLock::acquire_queued(&paths.lock, queue, shared_lock_wait()))
+                .map(Some),
+            (_, None) => Ok(None),
         };
         let (guard, lock_wait) = match acquired {
             Ok(Some((guard, waited))) => (Some(guard), Some(waited)),

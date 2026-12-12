@@ -45,6 +45,7 @@ fn test_manifest_validation_success() {
         layout: FlipbookLayout::VerticalStrip,
         morphs: BTreeMap::new(),
         actions,
+        alpha: asset_baker::manifest::AtlasAlpha::Opaque,
     };
 
     assert!(meta.validate().is_ok());
@@ -73,6 +74,7 @@ fn test_manifest_validation_zero_dimensions() {
         layout: FlipbookLayout::VerticalStrip,
         morphs: BTreeMap::new(),
         actions: actions.clone(),
+        alpha: asset_baker::manifest::AtlasAlpha::Opaque,
     };
     match meta_zero_width.validate() {
         Err(BakerError::ValidationFailed { reason, .. }) => {
@@ -90,6 +92,7 @@ fn test_manifest_validation_zero_dimensions() {
         layout: FlipbookLayout::VerticalStrip,
         morphs: BTreeMap::new(),
         actions,
+        alpha: asset_baker::manifest::AtlasAlpha::Opaque,
     };
     match meta_zero_fps.validate() {
         Err(BakerError::ValidationFailed { reason, .. }) => {
@@ -122,6 +125,7 @@ fn test_manifest_validation_frame_range_overflow() {
         layout: FlipbookLayout::VerticalStrip,
         morphs: BTreeMap::new(),
         actions,
+        alpha: asset_baker::manifest::AtlasAlpha::Opaque,
     };
 
     match meta.validate() {
@@ -155,6 +159,7 @@ fn test_manifest_validation_zero_frame_count() {
         layout: FlipbookLayout::VerticalStrip,
         morphs: BTreeMap::new(),
         actions,
+        alpha: asset_baker::manifest::AtlasAlpha::Opaque,
     };
 
     match meta.validate() {
@@ -221,6 +226,7 @@ fn test_manifest_ron_roundtrip() {
         layout: FlipbookLayout::VerticalStrip,
         morphs: BTreeMap::new(),
         actions,
+        alpha: asset_baker::manifest::AtlasAlpha::Opaque,
     };
 
     meta.save_to_ron(&ron_path).expect("save_to_ron failed");
@@ -303,6 +309,7 @@ fn timed_meta(duration_ms: Option<u32>) -> FlipbookAtlasMeta {
             (AnimState::Idle, slice(0, true, duration_ms)),
             (AnimState::Attack, slice(10, false, None)),
         ]),
+        alpha: asset_baker::manifest::AtlasAlpha::Opaque,
     }
 }
 
@@ -323,6 +330,34 @@ fn a_manifest_with_a_duration_round_trips() {
     assert_eq!(loaded, meta);
     assert_eq!(loaded.actions[&AnimState::Idle].duration_ms, Some(4010));
     assert_eq!(loaded.actions[&AnimState::Attack].duration_ms, None);
+}
+
+/// The atlas alpha (plan `2026-12-09-grey-backdrop-ml-matting.md`, D-8): `Straight` is written
+/// and read back; `Opaque`, the default, is not written, so every manifest from before the
+/// field keeps its exact text and reads as opaque.
+#[test]
+fn the_atlas_alpha_round_trips_and_opaque_is_not_written() {
+    use asset_baker::manifest::AtlasAlpha;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("alpha.flipbook.ron");
+    let straight = FlipbookAtlasMeta {
+        alpha: AtlasAlpha::Straight,
+        ..timed_meta(None)
+    };
+    straight.save_to_ron(&path).expect("save");
+    let text = std::fs::read_to_string(&path).expect("text");
+    assert!(text.contains("alpha: Straight"), "{text}");
+    assert_eq!(
+        FlipbookAtlasMeta::load_from_ron(&path).expect("load"),
+        straight
+    );
+
+    let opaque = timed_meta(None);
+    opaque.save_to_ron(&path).expect("save");
+    let text = std::fs::read_to_string(&path).expect("text");
+    assert!(!text.contains("alpha"), "{text}");
+    let loaded = FlipbookAtlasMeta::load_from_ron(&path).expect("load");
+    assert_eq!(loaded.alpha, AtlasAlpha::Opaque);
 }
 
 #[test]

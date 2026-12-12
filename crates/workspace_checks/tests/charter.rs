@@ -223,7 +223,7 @@ fn c03_no_unfinished_work_markers() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn c04_every_rust_file_begins_with_module_docs() -> Result<(), Box<dyn Error>> {
+fn c04_every_rust_and_tool_python_file_begins_with_module_docs() -> Result<(), Box<dyn Error>> {
     assert_clean("C4", &module_docs(&repo_root())?);
     Ok(())
 }

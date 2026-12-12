@@ -49,9 +49,40 @@ pub enum StateMatte {
         /// Why.
         reason: OpaqueReason,
     },
+    /// The state was baked from pre-matted alpha plates (plan
+    /// `docs/plans/2026-12-09-grey-backdrop-ml-matting.md`, D-9; provenance format 4).
+    Plates {
+        /// SHA-256 over the plate set's decoded planes.
+        plates_sha256: String,
+        /// The plate set's identifier (the first 16 hex digits of `plates_sha256`).
+        plate_set_id: String,
+        /// The matting tool, as its record names it.
+        tool: Box<crate::plates::record::PlateTool>,
+        /// The alpha source and its models, as the record names them.
+        alpha_source: Box<crate::plates::record::AlphaSourceRecord>,
+        /// [`crate::plates::PlatesSpec::params_sha256`] of the colour stage that baked it.
+        params_sha256: String,
+        /// The baker's fitted backdrop at the frame centre, mean over the clip, sRGB.
+        backdrop_srgb8: [u8; 3],
+        /// The figures of checks P-3 and P-5 to P-7.
+        checks: crate::plates::checks::PlatesChecks,
+    },
     /// A format-2 record of the reviewed branch, read and written in its own shape.
     #[serde(untagged)]
     LegacyV2(LegacyMatteRecord),
+}
+
+/// The fields of [`StateMatte::Plates`].
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlatesFields {
+    plates_sha256: String,
+    plate_set_id: String,
+    tool: crate::plates::record::PlateTool,
+    alpha_source: crate::plates::record::AlphaSourceRecord,
+    params_sha256: String,
+    backdrop_srgb8: [u8; 3],
+    checks: crate::plates::checks::PlatesChecks,
 }
 
 /// The branch's format-2 matte record (`6d5a8fca`).
@@ -134,6 +165,17 @@ impl<'de> Deserialize<'de> for StateMatte {
                 noise_milli: fields.noise_milli,
                 coverage_permille: fields.coverage_permille,
             })
+        } else if names.contains(&"plates_sha256") {
+            let fields: PlatesFields = value.into_rust().map_err(convert)?;
+            Ok(Self::Plates {
+                plates_sha256: fields.plates_sha256,
+                plate_set_id: fields.plate_set_id,
+                tool: Box::new(fields.tool),
+                alpha_source: Box::new(fields.alpha_source),
+                params_sha256: fields.params_sha256,
+                backdrop_srgb8: fields.backdrop_srgb8,
+                checks: fields.checks,
+            })
         } else if names == ["reason"] {
             // `PerClipOpaque` is the only reason; RON reads a bare variant name as a unit.
             Ok(Self::Opaque {
@@ -143,7 +185,7 @@ impl<'de> Deserialize<'de> for StateMatte {
             Ok(Self::LegacyV2(value.into_rust().map_err(convert)?))
         } else {
             Err(D::Error::custom(format!(
-                "a matte record with fields {names:?} is neither Keyed, Opaque nor format 2"
+                "a matte record with fields {names:?} is neither Keyed, Opaque, Plates nor format 2"
             )))
         }
     }

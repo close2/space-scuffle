@@ -290,7 +290,7 @@ fn check_pipeline(
     Ok(())
 }
 
-/// Shell and standard materials must be prepared for the item's main entity, or the item is
+/// Shell, standard and glass shadow materials must be prepared for the item's main entity, or the item is
 /// pending. A queued shell must also have a logical identity in the source table.
 fn check_prepared_material(
     world: &World,
@@ -323,6 +323,11 @@ fn check_prepared_material(
         && !prepared_material::<StandardMaterial>(world, item.entity.1)
     {
         pending.push(format!("prepared standard {main_entity}"));
+    }
+    if matches!(material, MaterialSource::GlassShadow { .. })
+        && !prepared_material::<client::glass_shadow::GlassShadowMaterial>(world, item.entity.1)
+    {
+        pending.push(format!("prepared glass shadow {main_entity}"));
     }
     Ok(())
 }
