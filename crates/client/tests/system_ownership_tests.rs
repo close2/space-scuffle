@@ -125,7 +125,8 @@ const CONCERNS: &[Concern] = &[
         name: "Selection",
         store: Store::Resource(Components::resource_id::<BattleSelection>),
         writers: &[
-            // Fog removes units that have left the player's sight.
+            // Fog removes units that have left the player's sight, and, under every profile,
+            // housed units (B-357).
             "Update: client::battle_hud::fog::apply_battle_fog",
             // The battle input systems that select.
             "Update: client::battle_input::collect_key_intent",

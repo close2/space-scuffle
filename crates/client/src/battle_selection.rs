@@ -15,7 +15,9 @@
 //! - A unit that leaves the snapshot is forgotten everywhere, including control groups.
 //! - A housed unit (inside a structure while it gathers) is in no selection; control groups keep
 //!   it (plan `2026-11-24-hidden-harvesters` D-10, Q0108's default (a)). A recall copies the group,
-//!   and the next fog pass drops its housed members again.
+//!   and the next pass of
+//!   [`apply_battle_fog`](crate::battle_hud::fog::apply_battle_fog), which runs under every profile,
+//!   drops its housed members again.
 //! - A unit of anyone else that the fog hides stops being inspected, through
 //!   [`apply_battle_fog`](crate::battle_hud::fog::apply_battle_fog).
 //! - A selected unit that passes to another player's control (Neural Parasite, plan
