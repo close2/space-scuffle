@@ -207,6 +207,9 @@ SuiteCatalog(
         // (plan 2026-12-08-control-spells §7, WP5): an ignored parent that runs one child only
         // when its capture variable is set.
         "client/control_spells_gpu_tests": (class: Gpu),
+        // Review captures of a garrisoned Bunker firing (plan 2026-12-09-bunker-garrison WP5):
+        // an ignored parent that runs one child only when its review variable is set.
+        "client/garrison_review_gpu_tests": (class: Gpu),
         // Review captures of ground units on a straight diagonal cliff (plan
         // 2026-12-01-straight-diagonal-cliffs §5.2): an ignored parent that runs one child only
         // when its review variable is set. Its CPU twin, `client/diagonal_cliff_tests`, is a
@@ -538,7 +541,8 @@ SuiteCatalog(
         (
             // Transport (plan 2026-12-07-transport-unload-cadence WP1, D-1 to D-6): the spec, its
             // catalog checks and the load and unload orders. The client's card, right click and
-            // feed read the spec.
+            // feed read the spec. A garrison (plan 2026-12-09-bunker-garrison D-1 to D-5) is part
+            // of the spec and its cache of the transport commits.
             name: "transport",
             paths: [
                 "crates/sim_types/src/transport.rs",
@@ -551,6 +555,7 @@ SuiteCatalog(
                 "sim_core/transport_ownership_tests",
                 "sim_core/unload_cadence_tests",
                 "sim_core/structure_transport_tests",
+                "sim_core/garrison_tests",
                 "sim_core/runtime_catalog_tests",
                 "sim_core/catalog_reference_values_tests",
                 "client/lib",

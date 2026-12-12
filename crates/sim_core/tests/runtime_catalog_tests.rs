@@ -6088,6 +6088,191 @@ fn an_edited_landed_speed_changes_the_walk() -> TestResult {
     Ok(())
 }
 
+/// Plan `2026-12-09-bunker-garrison` D-2, P-2 (B-64): `cargo_size` is read at run time. The first
+/// unit row authored as 0 loads and is refused `NotCargo` by every carrier of the catalog, mobile
+/// or structure, with no recompilation; a size above 8 and a `cargo_size` on a structure row are
+/// refused at load naming the field.
+#[test]
+fn cargo_size_is_read_at_run_time() -> TestResult {
+    use sim_core::economy::GameCommandError;
+    use sim_types::{PlayerCommand, Tick, TickBundle, UnitOrder};
+
+    let bundle = Bundle::new("cargo-size")?;
+    let units_path = bundle.directory.join(FILES[0]);
+    let structures_path = bundle.directory.join(FILES[1]);
+    let units = std::fs::read_to_string(&units_path)?;
+    let structures = std::fs::read_to_string(&structures_path)?;
+    let unit = first_slug(&units)?;
+
+    std::fs::write(&units_path, replace_first_field(&units, "cargo_size", "9"))?;
+    assert!(matches!(
+        bundle.load(),
+        Err(CatalogLoadError::Invalid {
+            source: SimCoreError::CatalogInvalidValue { field, .. },
+            ..
+        }) if field == "cargo_size"
+    ));
+    std::fs::write(&units_path, &units)?;
+    let marker = "supply_provided:";
+    let at = structures
+        .find(marker)
+        .ok_or("a structure's supply_provided")?;
+    std::fs::write(
+        &structures_path,
+        format!("{}cargo_size: 1, {}", &structures[..at], &structures[at..]),
+    )?;
+    assert!(matches!(
+        bundle.load(),
+        Err(CatalogLoadError::Invalid {
+            source: SimCoreError::CatalogInvalidValue { field, .. },
+            ..
+        }) if field == "cargo_size"
+    ));
+    std::fs::write(&structures_path, &structures)?;
+
+    std::fs::write(&units_path, replace_first_field(&units, "cargo_size", "0"))?;
+    let catalogs = bundle.load()?;
+    let passenger_type = catalogs.units.get_by_slug(&unit).ok_or("the edited unit")?;
+    assert_eq!(passenger_type.cargo_size, 0);
+    let passenger_type = passenger_type.unit_type_id;
+    let carriers: Vec<(UnitTypeId, bool)> = catalogs
+        .units
+        .archetypes()
+        .filter(|a| a.capabilities.transport.is_some())
+        .map(|a| {
+            (
+                a.unit_type_id,
+                matches!(a.shape, ShapeKind::BuildingDome { .. }),
+            )
+        })
+        .collect();
+    assert!(carriers.len() >= 2, "the shipped catalog has carriers");
+    for (carrier_type, structure) in carriers {
+        let mut world = SimWorld::with_catalogs(
+            GameMap::new(32, 32, MapCell::default_ground(CliffLevel(0)))?,
+            7,
+            catalogs.units.clone(),
+            catalogs.upgrades.clone(),
+        )?;
+        let carrier = if structure {
+            world.spawn_structure(carrier_type, PlayerId(0), 8, 8)?
+        } else {
+            world.spawn_unit(
+                carrier_type,
+                PlayerId(0),
+                SimVec2::new(SimScalar::from_num(8), SimScalar::from_num(8)),
+            )?
+        };
+        let passenger = world.spawn_unit(
+            passenger_type,
+            PlayerId(0),
+            SimVec2::new(SimScalar::from_num(20), SimScalar::from_num(20)),
+        )?;
+        world.step(&TickBundle {
+            tick: Tick(world.current_tick),
+            commands: vec![PlayerCommand {
+                player_id: PlayerId(0),
+                entities: vec![passenger],
+                order: UnitOrder::Load { carrier },
+                queue: false,
+            }],
+            state_checksum: None,
+        });
+        assert_eq!(
+            world.game_command_outcomes()[0].result,
+            Err(GameCommandError::NotCargo { carrier, passenger }),
+            "{carrier_type:?}"
+        );
+    }
+    bundle.finish()?;
+    Ok(())
+}
+
+/// For every structure carrier of `catalogs` (by capability, in catalog order): whether a unit
+/// of the first archetype it admits, loaded into it through the transport API, fires from
+/// cargo (plan `2026-12-09-bunker-garrison` D-5).
+fn garrisoned_carriers(catalogs: RuntimeCatalogs) -> Result<Vec<bool>, Box<dyn std::error::Error>> {
+    let map = GameMap::new(48, 48, MapCell::default_ground(CliffLevel(0)))?;
+    let mut world = SimWorld::with_catalogs(map, 9, catalogs.units, catalogs.upgrades)?;
+    let carriers: Vec<(UnitTypeId, sim_types::TransportSpec)> = world
+        .catalog
+        .archetypes()
+        .filter(|arch| matches!(arch.shape, ShapeKind::BuildingDome { .. }))
+        .filter_map(|arch| Some((arch.unit_type_id, arch.capabilities.transport.clone()?)))
+        .collect();
+    let mut fires = Vec::new();
+    for (index, (kind, spec)) in carriers.into_iter().enumerate() {
+        let passenger_kind = world
+            .catalog
+            .archetypes()
+            .find(|arch| {
+                arch.cargo_size >= 1
+                    && arch.cargo_size <= spec.max_cargo_size
+                    && spec.admits(arch.unit_type_id, arch.faction, arch.attributes)
+            })
+            .ok_or("an admitted passenger")?
+            .unit_type_id;
+        let cell = 4 + 9 * u32::try_from(index)?;
+        let carrier = world.spawn_structure(kind, PlayerId(0), cell, 4)?;
+        let passenger = world.spawn_unit(
+            passenger_kind,
+            PlayerId(0),
+            SimVec2::new(SimScalar::from_num(cell), SimScalar::from_num(20)),
+        )?;
+        world.try_load_unit_into_transport(passenger, carrier)?;
+        fires.push(world.entities[&passenger].fires_from_cargo());
+    }
+    Ok(fires)
+}
+
+/// Plan `2026-12-09-bunker-garrison` P-14 (charter §3.3, C6): the garrison is read from
+/// `structures.ron` at run time. With the Bunker analogue's garrison removed, no passenger fires
+/// from cargo; with a garrison given to the first structure carrier too, its passenger fires
+/// from cargo; both load in the same binary.
+#[test]
+fn an_edited_garrison_applies() -> TestResult {
+    let bundle = Bundle::new("garrison")?;
+    let shipped = bundle.load()?;
+    let path = bundle.directory.join(FILES[1]);
+    let text = std::fs::read_to_string(&path)?;
+    let garrison = "garrison: Some((\n                    weapon_range_bonus: 1.0,\n                    \
+                    melee_weapons_fire: false,\n                    redirect_attack: true,\n                    \
+                    redirect_stop: true,\n                    redirect_stim: true,\n                )),";
+    assert!(
+        text.contains(garrison),
+        "the shipped Bunker authors its garrison"
+    );
+    std::fs::write(&path, text.replace(garrison, "garrison: None,"))?;
+    let removed = bundle.load()?;
+    std::fs::write(
+        &path,
+        text.replacen(
+            "garrison: None,",
+            "garrison: Some((weapon_range_bonus: 1.0, melee_weapons_fire: true, \
+             redirect_attack: false, redirect_stop: false, redirect_stim: false)),",
+            1,
+        ),
+    )?;
+    let added = bundle.load()?;
+    bundle.finish()?;
+    let shipped = garrisoned_carriers(shipped)?;
+    assert_eq!(
+        shipped.iter().filter(|&&fires| fires).count(),
+        1,
+        "{shipped:?}"
+    );
+    let removed = garrisoned_carriers(removed)?;
+    assert!(removed.iter().all(|&fires| !fires), "{removed:?}");
+    let added = garrisoned_carriers(added)?;
+    assert_eq!(added.iter().filter(|&&fires| fires).count(), 2, "{added:?}");
+    assert_eq!(
+        added.first(),
+        Some(&true),
+        "the first structure carrier fires"
+    );
+    Ok(())
+}
+
 /// P-19 of plan `2026-12-08-zerg-burrow`: which burrows the Burrow research gates is catalog
 /// data. Dropping one row's unlock from `upgrades.ron` frees that row's burrow, with nothing
 /// researched, and leaves the others locked, without recompiling.

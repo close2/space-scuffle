@@ -59,10 +59,10 @@ pub use commands::{
 pub use creep::{CreepGenerationSpec, CreepSourceId, OffCreepDamageSpec};
 pub use effects::{
     CancelOrdersDef, DamageDef, DamageResponses, DisplaceDef, DisplaceDestination, EffectAnchor,
-    EffectContext, EffectDef, EffectId, EffectNodeDef, EffectTarget, EffectUnit, FilterAlliance,
-    LaunchMissileDef, LiftSpec, MissileView, ModifyVitalsDef, OriginPlacement, PersistentDef,
-    QueueLarvaInjectDef, SearchDef, SetDef, StatusId, StatusRefDef, StatusSpec, StructureRule,
-    TargetFilter, TargetPlane, VitalChange, MAX_FILTER_STATUSES,
+    EffectContext, EffectDef, EffectId, EffectNodeDef, EffectTarget, EffectUnit, EnumPassengersDef,
+    FilterAlliance, GarrisonRule, LaunchMissileDef, LiftSpec, MissileView, ModifyVitalsDef,
+    OriginPlacement, PersistentDef, QueueLarvaInjectDef, SearchDef, SetDef, StatusId, StatusRefDef,
+    StatusSpec, StructureRule, TargetFilter, TargetPlane, VitalChange, MAX_FILTER_STATUSES,
 };
 pub use enums::{
     AnimState, AttributeFlags, MoverType, ResourceKind, ShapeKind, SilhouetteClass,
@@ -101,7 +101,7 @@ pub use snapshot::{
     RenderSnapshot, ResourceNodeView,
 };
 pub use supply::{AuthoredSupply, Supply, SupplyRefusal};
-pub use transport::TransportSpec;
+pub use transport::{GarrisonSpec, TransportSpec};
 pub use upgrades::{
     PlayerUpgradeState, UnitStatDeltas, UpgradeApplicationError, UpgradeEffect, UpgradeStat,
 };

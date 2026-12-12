@@ -90,6 +90,7 @@ fn dummy_target_archetype(
         gas_cost: 0,
         supply_cost: Supply::ZERO,
         supply_provided: Supply::ZERO,
+        cargo_size: 1,
         build_time_ticks: 0,
         weapon: None,
         ground_weapon: None,

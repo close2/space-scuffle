@@ -1037,8 +1037,8 @@ pub(crate) fn step_resolved_weapon(
 ) -> bool {
     // A hidden unit (valid cargo, or a gatherer inside a structure; plan
     // `2026-11-24-hidden-harvesters` D-4) has no weapon participation; even cooldown/phase
-    // remain frozen.
-    if entity.is_hidden() {
+    // remain frozen. A garrisoned passenger fires out (plan `2026-12-09-bunker-garrison` D-5).
+    if entity.is_hidden() && !entity.fires_from_cargo() {
         return false;
     }
     // A weapon working against another target, or none, is no longer engaged (B-29).

@@ -32,7 +32,8 @@ use serde::Deserialize;
 use sim_types::{
     AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AttackVisibility, AttributeBonuses,
     AttributeFlags, DamageResponses, EffectAnchor, EffectDef, EffectId, EffectUnit, FilterAlliance,
-    MissileView, SimScalar, StatusId, StatusSpec, StructureRule, VitalChange, MAX_FILTER_STATUSES,
+    GarrisonRule, MissileView, SimScalar, StatusId, StatusSpec, StructureRule, VitalChange,
+    MAX_FILTER_STATUSES,
 };
 use std::collections::BTreeMap;
 use thiserror::Error;
@@ -230,6 +231,15 @@ pub enum CatalogError {
         /// The enclosing search.
         outer: String,
         /// The search it reaches.
+        inner: String,
+    },
+    /// An `EnumPassengers` is reached synchronously under another's child (plan
+    /// `2026-12-09-bunker-garrison` D-8), so one passenger buffer suffices.
+    #[error("passenger enumeration '{inner}' runs inside passenger enumeration '{outer}'")]
+    NestedEnumPassengers {
+        /// The enclosing enumeration.
+        outer: String,
+        /// The enumeration it reaches.
         inner: String,
     },
     /// A search radius or count is out of bounds.
@@ -453,6 +463,8 @@ pub struct ResolvedFilter {
     /// Whether a unit in the air plane is refused, one in both planes included (an excluded
     /// `Air` filter).
     pub without_air_plane: bool,
+    /// The garrison-carrier rule (plan `2026-12-09-bunker-garrison` D-8).
+    pub garrison: GarrisonRule,
 }
 
 /// One flattened node kind (D-1, D-18). Children are ids into the same arena.
@@ -556,6 +568,12 @@ pub enum EffectNode {
         delay_ticks: SimScalar,
         /// Exact ticks a queued inject waits after the one before it.
         stack_gap_ticks: SimScalar,
+    },
+    /// Runs `child` on each live passenger of the target carrier, in boarding order (plan
+    /// `2026-12-09-bunker-garrison` D-8).
+    EnumPassengers {
+        /// Node run per passenger.
+        child: EffectId,
     },
     /// Moves the target unit to the context's origin.
     Displace {
@@ -775,6 +793,7 @@ impl SpellCatalog {
             without_cargo: filter.without_cargo,
             not_warping: filter.not_warping,
             without_air_plane: filter.without_air_plane,
+            garrison: filter.garrison,
         })
     }
 
