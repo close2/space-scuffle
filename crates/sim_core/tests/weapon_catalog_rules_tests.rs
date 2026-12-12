@@ -1859,13 +1859,17 @@ fn splash_impact_and_condition_follow_starcraft() -> TestResult {
 }
 
 /// One row of [`SC2_LINE_SPLASH`]: the analogue, the radius of each search, where the line
-/// starts, the direction of its offsets, the offsets, the ticks between searches and the source.
+/// starts, the direction of its offsets, the offsets, how many of them a line runs (`None`:
+/// all), whether a search strikes only units within the weapon's range, the ticks between
+/// searches and the source.
 type LineRow = (
     &'static str,
     f32,
     sim_types::SplashLineOrigin,
     sim_types::SplashLineAxis,
     &'static [f32],
+    Option<u16>,
+    bool,
     u16,
     &'static str,
 );
@@ -1879,12 +1883,22 @@ const SC2_LINE_SPLASH: [LineRow; 3] = [
         0.5,
         sim_types::SplashLineOrigin::Attacker,
         sim_types::SplashLineAxis::Along,
-        &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0],
+        // The whole `PeriodicOffsetArray`: 1 to 10 in `swarm`, 11 and 12 appended in
+        // `balancemulti`; a line runs the first `PeriodCount` 9 (`voidmulti`, `balancemulti`),
+        // and Seismic Spines adds 2 (plan `2026-12-10-weapon-and-ability-range-upgrades` D-6,
+        // D-8, R6, R8; B-353).
+        &[
+            1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0,
+        ],
+        Some(9),
+        // `LurkerMPSearch` validates `WeaponInRange` (same plan D-7, R9, R10; B-354).
+        true,
         // 0.125 Normal s between spines (`PeriodicPeriodArray`, void EffectData:297-307) is
         // 2.23 ticks; the owner's note on Q0064 allows 2 (B-85).
         2,
-        "LurkerMP and LurkerMPSearch, swarm EffectData:3010-3019, voidmulti EffectData:809, :821; \
-         void EffectData:297-307",
+        "LurkerMP and LurkerMPSearch, swarm EffectData:3002-3020, :3022-3025, voidmulti \
+         EffectData:797-814, :820-823, balancemulti EffectData:699-714, :720-723; void \
+         EffectData:297-307",
     ),
     (
         "Hellion",
@@ -1895,6 +1909,8 @@ const SC2_LINE_SPLASH: [LineRow; 3] = [
             0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 2.75, 3.0, 3.25, 3.5, 3.75, 4.0,
             4.25, 4.5, 4.75, 5.0, 5.25, 5.5, 5.75, 6.0, 6.5,
         ],
+        None,
+        false,
         0,
         "InfernalFlameThrowerCP and InfernalFlameThrowerE, liberty EffectData:2609-2646, swarm \
          EffectData:2244-2246",
@@ -1907,6 +1923,8 @@ const SC2_LINE_SPLASH: [LineRow; 3] = [
         &[
             -1.25, -1.0, -0.75, -0.5, -0.25, 0.0, 0.25, 0.5, 0.75, 1.0, 1.25,
         ],
+        None,
+        false,
         // Instant by the owner's answer to Q0064.
         0,
         "ThermalLancesForward/Reverse and ThermalLancesE, liberty EffectData:2373-2408, :2412; \
@@ -1923,7 +1941,7 @@ fn b18_line_splash_follows_starcraft() -> TestResult {
             .sc2_analogue()
             .and_then(|analogue| analogue.split(" (").next())
             .unwrap_or_default();
-        let Some((_, radius, origin, axis, offsets, period_ticks, source)) =
+        let Some((_, radius, origin, axis, offsets, count, in_range, period_ticks, source)) =
             SC2_LINE_SPLASH.iter().find(|(unit, ..)| *unit == analogue)
         else {
             continue;
@@ -1939,13 +1957,13 @@ fn b18_line_splash_follows_starcraft() -> TestResult {
                 continue;
             };
             let expected = sim_types::SplashSpec {
-                requires_weapon_range: false,
+                requires_weapon_range: *in_range,
                 zones: vec![sim_types::SplashZone {
                     radius: SimScalar::from_f32_lossy(*radius),
                     fraction: SimScalar::ONE,
                 }],
                 shape: sim_types::SplashShape::Line(sim_types::SplashLine {
-                    count: None,
+                    count: *count,
                     origin: *origin,
                     axis: *axis,
                     offsets: offsets
