@@ -538,6 +538,31 @@ SuiteCatalog(
             ],
         ),
         (
+            // Range upgrades that name one weapon or one ability (plan
+            // 2026-12-10-weapon-and-ability-range-upgrades, B-330, B-353, B-354, B-356): the two
+            // effects and their index, the weapon keys, the one range, scan and cast-range rule
+            // and its readers, and the catalog's checks.
+            name: "range upgrades",
+            paths: [
+                "crates/sim_types/src/upgrades.rs",
+                "crates/sim_core/src/upgrades.rs",
+                "crates/sim_core/src/catalog/range_upgrades.rs",
+                "crates/sim_core/src/world/range_research.rs",
+                "crates/sim_core/src/world/upgrade_stats.rs",
+                "crates/sim_core/src/world/casts.rs",
+                "crates/sim_core/src/target_acquisition.rs",
+            ],
+            targets: [
+                "sim_core/range_upgrade_tests",
+                "sim_core/runtime_catalog_tests",
+                "sim_core/research_unlocks_tests",
+                "sim_core/upgrades_and_tech_tree_tests",
+                "sim_core/status_modifier_tests",
+                "sim_core/catalog_reference_values_tests",
+                "sim_core/lib",
+            ],
+        ),
+        (
             // The autocast switch (plan 2026-12-07-autocast-toggle, B-94): the data, the per-unit
             // switch word, the command's admission and the view; the dash and the automatic
             // morph read the switch, and the client's card and feed show it.

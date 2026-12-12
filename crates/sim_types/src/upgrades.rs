@@ -177,6 +177,51 @@ pub enum UpgradeEffect {
         #[serde(default)]
         collision_class: Option<String>,
     },
+    /// Changes one weapon of an archetype once the owner has completed the upgrade: 5.0.14's
+    /// `Weapon,<id>,Range` and `Weapon,<id>,MinScanRange` and, for a weapon whose area is a line,
+    /// `Effect,<persistent>,PeriodCount` (plan `2026-12-10-weapon-and-ability-range-upgrades`
+    /// D-1 and Amendment 1, A1.2).
+    ///
+    /// Adds no per-player state: the completed upgrade slug is the unlock, read where the
+    /// weapon's range, scan or line is used. The weapon is named as the archetype's presentation
+    /// block names it ([`crate::presentation::WeaponKey`]): its slot, and the mode whose override
+    /// of that slot is meant. Other weapons of the archetype are untouched.
+    ModifyWeapon {
+        /// Target unit archetype slug.
+        target_slug: String,
+        /// The slot the weapon is authored in, or the slot the mode's override replaces.
+        weapon: crate::presentation::WeaponSlot,
+        /// Name of the mode (`UnitModeSpec::mode_name`) whose override of that slot is meant;
+        /// `None` for the archetype's own weapon.
+        #[serde(default)]
+        mode: Option<String>,
+        /// Added to the weapon's `max_range`, world units.
+        #[serde(default)]
+        range_delta: SimScalar,
+        /// Added to the archetype's scan range when it scans with this weapon (5.0.14
+        /// `MinScanRange`), world units.
+        #[serde(default)]
+        scan_range_delta: SimScalar,
+        /// Added to the number of searches the weapon's line runs (`SplashLine::count`).
+        #[serde(default)]
+        line_count_delta: u16,
+    },
+    /// Changes the cast range of one ability of an archetype once the owner has completed the
+    /// upgrade (5.0.14 `Abil,<id>,Range[0]`; plan `2026-12-10-weapon-and-ability-range-upgrades`
+    /// D-1).
+    ///
+    /// Adds no per-player state: the completed upgrade slug is the unlock, read where the cast
+    /// range is used (`SimWorld::effective_cast_range`).
+    ModifyAbilityRange {
+        /// Target unit archetype slug.
+        target_slug: String,
+        /// `AbilitySpec::name` of the ability; catalog validation requires exactly one ability
+        /// of the target to carry it. Only `name` is read: a mode switch's `leave_name` names
+        /// the way back, which has no cast range.
+        ability_name: String,
+        /// Added to `AbilitySpec::cast_range`, world units.
+        cast_range_delta: SimScalar,
+    },
 }
 
 /// Cumulative stat modifications applied to a specific unit type for a player.
@@ -318,11 +363,14 @@ impl PlayerUpgradeState {
                         .insert(ability_slug.clone());
                 }
                 // The completed slug inserted above is the whole unlock; the hit, the channel, the
-                // stance's motion (plan `2026-12-08-zerg-burrow` D-4) or the carrier's spec query
-                // (plan `2026-12-07-transport-unload-cadence` D-A9) reads it.
+                // stance's motion (plan `2026-12-08-zerg-burrow` D-4), the weapon's range or the
+                // cast range (plan `2026-12-10-weapon-and-ability-range-upgrades` D-1) or the
+                // carrier's spec query (plan `2026-12-07-transport-unload-cadence` D-A9) reads it.
                 UpgradeEffect::WeaponHitEffect { .. }
                 | UpgradeEffect::ModifyModeTiming { .. }
                 | UpgradeEffect::ModifyModeMotion { .. }
+                | UpgradeEffect::ModifyWeapon { .. }
+                | UpgradeEffect::ModifyAbilityRange { .. }
                 | UpgradeEffect::ModifyTransport { .. } => {}
             }
         }

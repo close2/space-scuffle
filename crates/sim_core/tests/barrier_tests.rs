@@ -35,6 +35,7 @@ fn flat_world() -> SimWorld {
 /// A hitscan weapon dealing `damage` every `period` ticks at range 5, without random delay.
 fn weapon(damage: i32, period: u16) -> WeaponSpec {
     WeaponSpec {
+        key: sim_types::WeaponKey::default(),
         name: "BarrierTestGun".to_string(),
         visual_kind: WeaponVisualKind::Hitscan,
         target_flags: AttributeFlags::all(),
@@ -322,6 +323,7 @@ fn b41_the_barrier_absorbs_splash() {
     let mut world = flat_world();
     let mut gun = weapon(30, 10);
     gun.splash = Some(SplashSpec {
+        requires_weapon_range: false,
         zones: vec![sim_types::SplashZone {
             radius: n(2),
             fraction: SimScalar::ONE,

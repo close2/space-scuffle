@@ -2358,6 +2358,38 @@ fn an_anchoring_mode_given_hold_position_in_its_file_holds() -> TestResult {
     Ok(())
 }
 
+/// `upgrades` (the text of an `upgrades.ron`) without its `ModifyWeapon` effects on the
+/// archetype `slug`.
+fn without_weapon_changes_of(upgrades: &str, slug: &str) -> String {
+    let target = format!("target_slug: \"{slug}\"");
+    let mut kept = String::new();
+    let mut rest = upgrades;
+    while let Some(start) = rest.find("ModifyWeapon(") {
+        let after = &rest[start..];
+        // The effect ends at the parenthesis that closes `ModifyWeapon(`, and its comma.
+        let mut depth = 0_i32;
+        let close = after
+            .char_indices()
+            .find(|&(_, c)| {
+                depth += match c {
+                    '(' => 1,
+                    ')' => -1,
+                    _ => 0,
+                };
+                c == ')' && depth == 0
+            })
+            .map_or(after.len(), |(index, _)| index + 1);
+        let end = close + usize::from(after[close..].starts_with(','));
+        kept.push_str(&rest[..start]);
+        if !after[..end].contains(&target) {
+            kept.push_str(&after[..end]);
+        }
+        rest = &after[end..];
+    }
+    kept.push_str(rest);
+    kept
+}
+
 /// Plan `2026-11-23-stance-checked-orders` P-8, the simulation half (B-173, C6): a mode whose
 /// replacement ground weapon is removed at run time leaves a unit armed only in that mode
 /// unarmed there, by `stance_armed` and by the settled unit.
@@ -2392,6 +2424,11 @@ fn a_mode_without_its_replacement_weapon_in_its_file_is_unarmed() -> TestResult 
             replace_field_after(&text[at..], &anchor, "ground_weapon_override", "None")
         ),
     )?;
+    // An upgrade that names the removed weapon would now refuse to load (plan
+    // `2026-12-10-weapon-and-ability-range-upgrades` D-5), so its weapon changes go too.
+    let upgrades = bundle.directory.join(FILES[2]);
+    let text = std::fs::read_to_string(&upgrades)?;
+    std::fs::write(&upgrades, without_weapon_changes_of(&text, &arch.slug))?;
     let edited = bundle.load()?;
     for (catalogs, armed) in [(&shipped, true), (&edited, false)] {
         let loaded = catalogs.units.get(arch.unit_type_id)?;
@@ -7049,6 +7086,106 @@ fn an_edited_burrow_research_frees_a_burrow_without_recompiling() -> TestResult 
         .flat_map(|upgrade| &upgrade.effects)
         .any(|effect| matches!(effect, sim_types::UpgradeEffect::UnlockAbility { target_slug, ability_slug }
             if *target_slug != slug && *ability_slug == name)));
+    bundle.finish()?;
+    Ok(())
+}
+
+/// Plan `2026-12-10-weapon-and-ability-range-upgrades` P-13: a weapon change and a cast-range
+/// change authored in `upgrades.ron` for archetypes the plan never names (found by capability: a
+/// mode that overrides the ground weapon, an ability with a cast range) load and act with no
+/// code change. The researched mode weapon reaches farther and scans farther, the archetype's own
+/// weapon does not, and the ability's cast range grows.
+#[test]
+fn authored_weapon_and_cast_range_changes_act_on_any_archetype() -> TestResult {
+    let shipped = RuntimeCatalogs::load_from_directory(catalog_directory())?;
+    let (moded, mode_name, mode_weapon) = shipped
+        .units
+        .archetypes()
+        .find_map(|archetype| {
+            let has_toggle = archetype.abilities.iter().any(|ability| {
+                matches!(
+                    ability.effect,
+                    sim_types::AbilityEffectSpec::SiegeModeToggle { .. }
+                )
+            });
+            archetype.modes.iter().find_map(|mode| {
+                let weapon = mode.ground_weapon_override.clone().flatten()?;
+                (!has_toggle && mode.zone.is_none() && archetype.weapon.is_some())
+                    .then(|| (archetype.clone(), mode.mode_name.clone(), weapon))
+            })
+        })
+        .ok_or("an archetype with a weapon and a mode that overrides it")?;
+    let (caster, ability) = shipped
+        .units
+        .archetypes()
+        .find_map(|archetype| {
+            archetype.abilities.iter().find_map(|ability| {
+                let unique = archetype
+                    .abilities
+                    .iter()
+                    .filter(|other| other.name == ability.name)
+                    .count()
+                    == 1;
+                let zoned_switch = matches!(
+                    &ability.effect,
+                    sim_types::AbilityEffectSpec::SwitchMode { mode_name }
+                        if archetype.get_mode(mode_name).is_some_and(|mode| mode.zone.is_some())
+                );
+                (unique && !zoned_switch && ability.cast_range > SimScalar::ZERO)
+                    .then(|| (archetype.clone(), ability.clone()))
+            })
+        })
+        .ok_or("an ability with a cast range")?;
+    let upgrade = shipped
+        .upgrades
+        .upgrades()
+        .next()
+        .ok_or("a shipped upgrade")?
+        .slug
+        .clone();
+    let bundle = Bundle::new("range-upgrades")?;
+    let upgrades = std::fs::read_to_string(bundle.directory.join(FILES[2]))?;
+    let effects = format!(
+        "effects: [\n                ModifyWeapon(target_slug: \"{}\", weapon: {:?}, mode: Some(\"{}\"), \
+         range_delta: 1.5, scan_range_delta: 0.5),\n                ModifyAbilityRange(target_slug: \
+         \"{}\", ability_name: \"{}\", cast_range_delta: 2.0),",
+        moded.slug, mode_weapon.key.slot, mode_name, caster.slug, ability.name
+    );
+    std::fs::write(
+        bundle.directory.join(FILES[2]),
+        upgrades.replacen("effects: [", &effects, 1),
+    )?;
+    let catalogs = bundle.load()?;
+    let mut world = SimWorld::with_catalogs(empty_map()?, 7, catalogs.units, catalogs.upgrades)?;
+    let unit = world.spawn_unit(moded.unit_type_id, PlayerId(0), SimVec2::from_i32(4, 4))?;
+    let cast_by = world.spawn_unit(caster.unit_type_id, PlayerId(0), SimVec2::from_i32(10, 10))?;
+    let own = moded.weapon.clone().ok_or("the archetype's own weapon")?;
+    let arch = world.catalog.get(moded.unit_type_id)?.clone();
+    let read = |world: &SimWorld| {
+        let entity = &world.entities[&unit];
+        (
+            world.entity_weapon_range(entity, &mode_weapon, &moded.slug),
+            world.entity_weapon_range(entity, &own, &moded.slug),
+            world.effective_scan_range(entity, &arch, &mode_weapon),
+            world.effective_cast_range(&world.entities[&cast_by], &ability),
+        )
+    };
+    let before = read(&world);
+    world.research_upgrade(PlayerId(0), &upgrade)?;
+    let after = read(&world);
+    assert_eq!(
+        after.0,
+        before.0 + SimScalar::from_num(1.5),
+        "the mode weapon"
+    );
+    assert_eq!(after.1, before.1, "the archetype's own weapon is untouched");
+    assert_eq!(
+        after.2,
+        before.2 + SimScalar::from_num(0.5),
+        "the scan with it"
+    );
+    assert_eq!(after.3, before.3 + SimScalar::from_i32(2), "the cast range");
+    assert_eq!(before.3, ability.cast_range);
     bundle.finish()?;
     Ok(())
 }

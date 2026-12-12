@@ -4619,13 +4619,21 @@
                             shape: Line(
                                 origin: Attacker,
                                 axis: Along,
-                                offsets: [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0],
+                                // LurkerMP's PeriodicOffsetArray 0,-1,0 ... 0,-12,0 and PeriodCount 9
+                                // (swarm EffectData:3002-3020, balancemulti :699-714); Seismic Spines
+                                // adds 2 (plan 2026-12-10-weapon-and-ability-range-upgrades D-6, B-353).
+                                offsets: [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0],
                                 period_ticks: 2,
+                                count: Some(9),
                             ),
                             friendly_fire: false,
                             // LurkerMPSearch is a CEffectEnumArea without SameCliff, LurkerMPDamage clears it (swarm EffectData:3022-3037):
                             // every level.
                             cliff: Any,
+                            // LurkerMPSearch's WeaponInRange validator (voidmulti EffectData:820-823,
+                            // balancemulti :720-723): a search strikes only units in the weapon's range
+                            // (plan 2026-12-10-weapon-and-ability-range-upgrades D-7, B-354).
+                            requires_weapon_range: true,
                         )),
                         projectile_speed: None,
                         weapon_class: Some("swarm_missile_attacks"),

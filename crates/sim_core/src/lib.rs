@@ -65,7 +65,10 @@ pub use steering::{
     SpatialHashGrid, SteeringObstacle, GRID_HEIGHT, GRID_WIDTH, SPATIAL_CELL_SIZE,
 };
 pub use tech_tree::TechTreeValidator;
-pub use upgrades::{ModeTimingUnlock, UpgradeCatalog, UpgradeDef, UpgradeId, WeaponHitUnlock};
+pub use upgrades::{
+    CastRangeUnlock, ModeTimingUnlock, UpgradeCatalog, UpgradeDef, UpgradeId, WeaponChangeUnlock,
+    WeaponHitUnlock,
+};
 pub use weapon_timing::{
     AttackRate, InvalidAttackRate, InvalidBuffAttackRate, SimulationDiagnostic,
 };

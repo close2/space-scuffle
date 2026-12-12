@@ -1844,12 +1844,21 @@ impl SplashSpecDef {
                 ));
             }
         }
-        if let SplashShapeDef::Line { offsets, .. } = &self.shape {
+        if let SplashShapeDef::Line { offsets, count, .. } = &self.shape {
             if offsets.is_empty() {
                 return Err(invalid(
                     definition,
                     &format!("{prefix}.shape.offsets"),
                     "a line splash needs at least one search point",
+                ));
+            }
+            // Plan `2026-12-10-weapon-and-ability-range-upgrades` D-6: a line runs 1 to all of
+            // its offsets.
+            if count.is_some_and(|count| count == 0 || usize::from(count) > offsets.len()) {
+                return Err(invalid(
+                    definition,
+                    &format!("{prefix}.shape.count"),
+                    "a line runs at least one and at most all of its offsets",
                 ));
             }
             for (index, &offset) in offsets.iter().enumerate() {
@@ -5047,6 +5056,7 @@ mod splash_centre_tests {
             splash.impact = SplashImpact::Attacker;
             splash.offset_by_unit_radius = false;
             splash.shape = SplashShapeDef::Line {
+                count: None,
                 origin: SplashLineOrigin::Attacker,
                 axis: SplashLineAxis::Along,
                 offsets: vec![1.0],
@@ -5195,6 +5205,7 @@ mod splash_cliff_tests {
                 splash.strike_target_on_other_level = false;
                 splash.impact = SplashImpact::Target;
                 splash.shape = SplashShapeDef::Line {
+                    count: None,
                     origin: sim_types::SplashLineOrigin::Attacker,
                     axis: sim_types::SplashLineAxis::Along,
                     offsets: vec![1.0],
@@ -5302,6 +5313,7 @@ mod spaced_line_strike_tests {
         splash.impact = SplashImpact::Target;
         splash.strike_target_on_other_level = false;
         splash.shape = SplashShapeDef::Line {
+            count: None,
             origin: SplashLineOrigin::Target,
             axis: SplashLineAxis::Across,
             offsets: vec![-1.0, 0.0, 1.0],

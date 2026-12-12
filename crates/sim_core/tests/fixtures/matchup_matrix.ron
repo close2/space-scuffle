@@ -703,6 +703,10 @@
         // 3203386110 tick 439 red 0 (was 475), 11 tick 500 red 1, 22 tick 401 red 0 (was 500,
         // red 2), 33 tick 500 red 2 (was red 1). A marine left at the clock stands idle; with the
         // Lurker concealed it has no target it can engage.
+        // Checked by plan 2026-12-10-weapon-and-ability-range-upgrades WP3 (B-353, B-354: the line
+        // authors 12 offsets of which it runs 9, and a search strikes only units inside the
+        // weapon's range): the seeds of record and 24 more are tick-for-tick identical (evidence
+        // docs/evidence/2026-12-10-range-upgrades.md §5).
         name: "21_lurker_vs_6_marines",
         claim: "Spines kill light infantry that cannot detect the lurker, and it survives",
         map_cells: 64,

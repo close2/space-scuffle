@@ -328,6 +328,7 @@ fn each_strike_refreshes_the_reveal() -> TestResult {
 fn an_area_strike_reveals_to_each_struck_owner() -> TestResult {
     let mut bench = bench(visible_air_attacker, |weapon| {
         weapon.splash = Some(SplashSpec {
+            requires_weapon_range: false,
             zones: vec![SplashZone {
                 radius: SimScalar::from_i32(2),
                 fraction: SimScalar::ONE,

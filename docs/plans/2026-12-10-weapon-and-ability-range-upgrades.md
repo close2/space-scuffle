@@ -565,3 +565,57 @@ Recorded by the WP0 agent on `plan-next`. Evidence: [`docs/evidence/2026-12-10-r
 | WP2 | Adds the Extended Thermal Lance and Grooved Spines scan rows and P-16 (B-356) |
 | WP3 | Adds the `showcase_effects` before/after run (A1.2 item 2) |
 | WP4 | Marks B-356 fixed with B-330, B-353, B-354 |
+
+---
+
+## As built
+
+Built on branch `range-build` from `cloak-thor-build` `516c40b0` (`main` `52ed5f2a` with bunker-build `647ef9a6` and
+cloak-thor-build, schema 86), in §11's commit order, after Amendment 1. Evidence:
+[`docs/evidence/2026-12-10-range-upgrades.md`](../evidence/2026-12-10-range-upgrades.md) (§5 worlds that move, §6 the
+build's decisions and pending runs).
+
+- **Numbers.** No schema number (§6): `WeaponSpec::key`, `SplashLine::count` and `SplashSpec::requires_weapon_range`
+  are unhashed catalog data and the unlocks are the hashed completed slugs, so S-R6 did not fire. Bugs B-330, B-353,
+  B-354 and B-356 fixed; no bug row added under S-R3.
+- **WP1** (`ad258b42`): `UpgradeEffect::ModifyWeapon` (range, scan and line deltas on one weapon named by slot and
+  mode) and `ModifyAbilityRange`, indexed by target in `UpgradeCatalog`; `WeaponSpec::key`, set when the unit catalog
+  registers an archetype and proven unique; one range rule (`world/range_research.rs`) read by acquisition, the
+  weapon step and the movement band, with the scan delta (`effective_scan_range`) and `effective_cast_range` for
+  `cast_reach`, `untargeted_in_range` and the negative check; D-5's validation in `catalog/range_upgrades.rs`. P-9,
+  P-10, P-13. No data change.
+- **WP2** (`ec57b04d`): Advanced Ballistics' two rows (B-330) and the Extended Thermal Lance and Grooved Spines scan
+  rows (B-356). P-1 to P-5, P-11, P-14 (its half), P-16.
+- **WP3** (`81fdc548`): `SplashLine::count` and `searched`, `SplashSpec::requires_weapon_range` in `strike_area`,
+  the Lurker analogue's line (offsets 1 to 12, count 9, the validator) and `seismic_spines` as `ModifyWeapon` (range
+  +2, line +2). P-6 to P-8, P-12 rotations, P-14 (its half), P-15. Q0210 stays open; U-34 to U-36 are built on their
+  defaults (edge to edge with both radii, range read at each search's tick, no strike without a live attacker).
+- **Decisions of the build.**
+  1. *Copied weapons share a key.* A slot that defaults to the archetype's `weapon` is a copy of that weapon and
+     carries its key (the ground slot's when `weapon` is also the ground weapon), so one `ModifyWeapon` row reaches
+     every copy and uniqueness is proven over distinct weapons only (`assign_weapon_keys`, `validate_weapon_keys`).
+  2. *Grooved Spines is one row, not Amendment 1 A1.2's two.* `thorn_viper`'s air spec is a copy of `weapon` and so
+     carries `Primary`'s key (decision 1); one `ModifyWeapon(weapon: Primary, scan_range_delta: 1.0)` covers both
+     specs of 5.0.14's one `NeedleSpines`; an `Air` row would name the same weapon a second time.
+  3. *A weapon change on a legacy `SiegeModeToggle` target is refused at load.* Its sieged weapon is authored inside
+     the ability, where no key names it, so D-5 refuses a `ModifyWeapon` whose target has a `SiegeModeToggle`
+     ability (a typed catalog error) rather than apply it to the wrong weapon. No shipped upgrade names such a target.
+  4. *The before arm of battle 21 and `showcase_effects`.* WP3's code is inert without its data (a line without
+     `count` runs every offset; a splash without `requires_weapon_range` checks nothing), so the before arm runs the
+     head binary on WP2's catalog (`ec57b04d`'s `units.ron` and `upgrades.ron`) and the after arm on the head
+     catalog. Both worlds are tick-for-tick identical (evidence §5): battle 21's expectation `blue (1, 1), red (0, 2)`
+     stands on all 28 seeds, the showcase's `siege` take is unaffected; S-R2 did not fire, and battle 21's matrix
+     comment records it.
+- **Checks.** S-R1: every golden checkpoint and pinned checksum unchanged after each WP. S-R4: P-4 holds. Clippy
+  (`--workspace --all-targets -D warnings`) clean and the targeted tests of §7 green on `81fdc548`.
+- **S-R5 fired; D-3's cache** (`61b067de`). The wall-clock bench was unreadable (run-to-run spread 12–21 % against
+  a 2 % bar), so S-R5 was measured by callgrind instruction counts (Q0213's precedent): head `81fdc548` was +2.87 %
+  per tick on the `64x64, 400` row and +2.85 % on the `sky_bastion` squad row, almost all in the slug-keyed index
+  probe of every range read. D-3's derived, unhashed per-player cache (`world/range_research/cache.rs`, with its
+  `// PERFORMANCE RATIONALE:`) is rebuilt at load (`with_catalogs`) and research completion (`research_upgrade`);
+  a completed-slug count guards it and debug builds check every read against the uncached sum. Re-measured
+  on `61b067de` with the same driver and bar: +0.44 % and +0.11 %, both pass (evidence §6).
+- **Pending at hand-back.** `cargo gate quick` (`~/scratch/range-build/RUN-gate.sh`), the verifier's `cargo gate
+  package`, and a re-merge onto `main` once bunker-build and cloak-thor-build land.
+- **WP4** (this commit): `DESIGN.md` B-330, B-353, B-354 and B-356 fixed; the Liberator plan's §14 F-1 done; this
+  section; the README row; the evidence file.

@@ -125,6 +125,7 @@ fn dummy_weapon_spec(
     bonus_light: SimScalar,
 ) -> WeaponSpec {
     WeaponSpec {
+        key: sim_types::WeaponKey::default(),
         name: "TestGun".to_string(),
         visual_kind: WeaponVisualKind::Hitscan,
         target_flags: AttributeFlags::all(),
@@ -350,6 +351,7 @@ fn test_minimum_damage_clamp() {
 fn test_circular_splash_falloff() {
     let weapon = dummy_weapon_spec(SimScalar::from_num(40), SimScalar::ZERO, SimScalar::ZERO);
     let splash = SplashSpec {
+        requires_weapon_range: false,
         zones: vec![
             sim_types::SplashZone {
                 radius: SimScalar::from_num(1),
@@ -760,6 +762,7 @@ fn test_friendly_fire_splash_damages_allies_vs_enemy_only_splash() {
 
     // Case A: Weapon with friendly_fire: true
     let friendly_fire_weapon = WeaponSpec {
+        key: sim_types::WeaponKey::default(),
         name: "Artillery Shell (Friendly Fire)".to_string(),
         visual_kind: WeaponVisualKind::Hitscan,
         target_flags: AttributeFlags::all(),
@@ -791,6 +794,7 @@ fn test_friendly_fire_splash_damages_allies_vs_enemy_only_splash() {
         random_delay_min: SimScalar::ZERO,
         random_delay_max: SimScalar::ZERO,
         splash: Some(SplashSpec {
+            requires_weapon_range: false,
             zones: vec![
                 sim_types::SplashZone {
                     radius: SimScalar::ONE,
@@ -836,6 +840,7 @@ fn test_friendly_fire_splash_damages_allies_vs_enemy_only_splash() {
     let enemy_only_weapon = WeaponSpec {
         name: "Disruptor Shell (Enemy Only)".to_string(),
         splash: Some(SplashSpec {
+            requires_weapon_range: false,
             zones: vec![
                 sim_types::SplashZone {
                     radius: SimScalar::ONE,
@@ -1011,6 +1016,7 @@ fn s13_splash_falloff_scales_stat_bonus_damage() {
     let weapon = dummy_weapon_spec(SimScalar::from_num(20), SimScalar::ZERO, SimScalar::ZERO);
     let target = dummy_target_archetype(AttributeFlags::empty(), SimScalar::ZERO, SimScalar::ZERO);
     let splash = SplashSpec {
+        requires_weapon_range: false,
         zones: vec![
             sim_types::SplashZone {
                 radius: SimScalar::ONE,
@@ -1142,6 +1148,7 @@ fn b16_each_splash_zone_deals_its_own_fraction() {
     let weapon = dummy_weapon_spec(SimScalar::from_num(40), SimScalar::ZERO, SimScalar::ZERO);
     let target = dummy_target_archetype(AttributeFlags::LIGHT, SimScalar::ZERO, SimScalar::ZERO);
     let splash = SplashSpec {
+        requires_weapon_range: false,
         zones: vec![
             sim_types::SplashZone {
                 radius: SimScalar::ONE,
@@ -1194,6 +1201,7 @@ fn b16_a_single_zone_deals_full_damage_to_its_edge() {
     let weapon = dummy_weapon_spec(SimScalar::from_num(5), SimScalar::ZERO, SimScalar::ZERO);
     let target = dummy_target_archetype(AttributeFlags::LIGHT, SimScalar::ZERO, SimScalar::ZERO);
     let splash = SplashSpec {
+        requires_weapon_range: false,
         zones: vec![sim_types::SplashZone {
             radius: SimScalar::from_num(1.5),
             fraction: SimScalar::ONE,
@@ -1297,6 +1305,7 @@ fn b18_line_weapon(line: sim_types::SplashLine, strikes: u8) -> WeaponSpec {
         acquire_arc: SimAngle::from_degrees(360),
         attacks_count: strikes,
         splash: Some(SplashSpec {
+            requires_weapon_range: false,
             zones: vec![sim_types::SplashZone {
                 radius: SimScalar::HALF,
                 fraction: SimScalar::ONE,
@@ -1320,6 +1329,7 @@ fn b18_line(
     offsets: &[i32],
 ) -> sim_types::SplashLine {
     sim_types::SplashLine {
+        count: None,
         origin,
         axis,
         offsets: offsets.iter().copied().map(SimScalar::from_i32).collect(),
@@ -1571,6 +1581,7 @@ fn q0063_circle_weapon(offset: bool) -> WeaponSpec {
         firing_arc: SimAngle::from_degrees(360),
         acquire_arc: SimAngle::from_degrees(360),
         splash: Some(SplashSpec {
+            requires_weapon_range: false,
             zones: vec![sim_types::SplashZone {
                 radius: SimScalar::ONE,
                 fraction: SimScalar::ONE,

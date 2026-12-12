@@ -37,6 +37,7 @@ pub(crate) mod landing;
 pub mod mode_switch;
 pub(crate) mod mode_zone;
 pub(crate) mod presentation;
+pub(crate) mod range_research;
 pub(crate) mod snapshot;
 pub(crate) mod spawns;
 pub mod stance_motion;
@@ -209,6 +210,10 @@ pub struct SimWorld {
     /// The larva phase's retained scratch lists and its statistics (plan
     /// `2026-12-02-morphs-larva-warpin-power` D-8); never hashed. Boxed, as `power` is.
     pub(crate) larva_scratch: Box<crate::larva::LarvaScratch>,
+    /// The researched weapon sums of every player, derived from `player_upgrades` and the
+    /// catalogs (plan `2026-12-10-weapon-and-ability-range-upgrades` D-3); never hashed, rebuilt
+    /// at world creation and research completion. Boxed, as `power` is.
+    pub(crate) range_cache: Box<range_research::ResearchedRangeCache>,
 }
 
 impl SimWorld {
@@ -303,8 +308,15 @@ impl SimWorld {
             creep: Box::new(crate::creep::CreepWorld::new(width, height)),
             power: Box::default(),
             larva_scratch: Box::default(),
+            range_cache: Box::default(),
         };
 
+        // Load: the researched range cache is derived from the research the world starts with.
+        world.range_cache.rebuild(
+            &world.catalog,
+            &world.upgrade_catalog,
+            &world.player_upgrades,
+        );
         world.last_checksum = world.compute_checksum();
         Ok(world)
     }
