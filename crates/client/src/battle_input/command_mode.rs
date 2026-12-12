@@ -87,6 +87,12 @@ pub enum CommandMode {
     /// giving the ground under it, unloads at that point (`UnitOrder::UnloadAt`). Shift queues the
     /// order and keeps the mode; the minimap takes the ground point.
     UnloadAt,
+    /// Load, armed by a garrison carrier's card entry (5.0.14's Bunker `Load`, the transport's
+    /// load on a unit target; plan `2026-12-09-bunker-garrison` D-7, D-12): the next left click
+    /// on a unit orders the selected carriers to take it aboard (`UnitOrder::LoadUnit`), and the
+    /// unit walks in. Whether it may board and fits is the simulation's typed answer. A click on
+    /// the ground aims at nothing. Shift keeps the mode for the next unit.
+    LoadUnit,
     /// The next left click on the ground enters the selected units that hold this zoned mode
     /// into it there (5.0.14's Defender Mode, `LiberatorAGTarget`; plan
     /// `2026-12-08-liberator-defender-viking-landing` C-2): each walks until the point is in
@@ -146,6 +152,7 @@ impl CommandMode {
             | Self::Rally { .. }
             | Self::WarpIn(_)
             | Self::UnloadAt
+            | Self::LoadUnit
             | Self::ZoneAtPoint(_) => None,
         }
     }
@@ -206,6 +213,9 @@ impl CommandMode {
             Self::UnloadAt => Some(UnitOrder::UnloadAt {
                 target: SimVec2::new(SimScalar::ZERO, SimScalar::ZERO),
             }),
+            Self::LoadUnit => Some(UnitOrder::LoadUnit {
+                passenger: EntityId(u32::MAX),
+            }),
         }
     }
 
@@ -233,6 +243,8 @@ impl CommandMode {
             Self::Normal | Self::CastAtPoint(_) | Self::CastOnUnit(_) | Self::ZoneAtPoint(_) => {
                 Err(SubmissionError::UnsupportedOrder)
             }
+            // A Load aims at a unit, which `targeting_press` picks; the ground is no passenger.
+            Self::LoadUnit => Err(SubmissionError::NoDestination),
             Self::AttackMove => {
                 let target = sim_point(ground);
                 Ok((

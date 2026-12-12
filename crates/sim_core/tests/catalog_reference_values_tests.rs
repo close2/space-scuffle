@@ -2538,6 +2538,82 @@ fn b47_unit_vitals_follow_starcraft() -> TestResult {
     )
 }
 
+/// Unit cargo size (`CUnit` `CargoSize`, resolved through the layer chain; plan
+/// `2026-12-09-bunker-garrison` D-2, P-15, B-64). "none set" means no layer gives the counterpart
+/// one (the `CUnit` default sets none), so it is no cargo and authors 0. The Viking's and the
+/// Lurker's are their walking forms' (`VikingAssault`, `LurkerMP`); a form that flies, burrows
+/// or sieges cannot board whatever it authors.
+const SC2_UNIT_CARGO_SIZE: [(&str, [f32; 1], &str); 52] = [
+    ("SCV", [1.0], "liberty UnitData:4746"),
+    ("Marine", [1.0], "liberty UnitData:4840"),
+    ("Roach", [2.0], "liberty UnitData:7198"),
+    ("Zealot", [2.0], "liberty UnitData:3188"),
+    ("Siege Tank", [4.0], "liberty UnitData:5097"),
+    ("Phoenix", [0.0], "none set"),
+    ("Marauder", [2.0], "liberty UnitData:10983"),
+    ("Reaper", [1.0], "liberty UnitData:4913"),
+    ("Ghost", [2.0], "liberty UnitData:5008"),
+    ("Hellion", [2.0], "liberty UnitData:11571"),
+    ("Thor", [8.0], "liberty UnitData:5269"),
+    ("Viking", [2.0], "VikingAssault, liberty UnitData:6789"),
+    ("Medivac", [0.0], "none set"),
+    ("Liberator", [0.0], "none set"),
+    ("Banshee", [0.0], "none set"),
+    ("Raven", [0.0], "none set"),
+    ("Probe", [1.0], "liberty UnitData:3086"),
+    ("Stalker", [2.0], "liberty UnitData:3976"),
+    ("Sentry", [2.0], "liberty UnitData:11312"),
+    ("Adept", [2.0], "void UnitData:3234"),
+    ("High Templar", [2.0], "liberty UnitData:3269"),
+    ("Dark Templar", [2.0], "liberty UnitData:3363"),
+    ("Immortal", [4.0], "liberty UnitData:10747"),
+    ("Colossus", [8.0], "liberty UnitData:4050"),
+    ("Observer", [0.0], "none set"),
+    ("Warp Prism", [0.0], "none set"),
+    ("Void Ray", [0.0], "none set"),
+    ("Carrier", [0.0], "none set"),
+    ("Interceptor", [0.0], "none set"),
+    ("Drone", [1.0], "liberty UnitData:7051"),
+    ("Zergling", [1.0], "liberty UnitData:7565"),
+    ("Baneling", [2.0], "liberty UnitData:9323"),
+    ("Ravager", [4.0], "liberty UnitData:1020"),
+    ("Hydralisk", [2.0], "liberty UnitData:7686"),
+    ("Lurker", [4.0], "LurkerMP, liberty UnitData:742"),
+    ("Mutalisk", [0.0], "none set"),
+    ("Corruptor", [0.0], "none set"),
+    ("Brood Lord", [0.0], "none set"),
+    ("Ultralisk", [8.0], "liberty UnitData:8025"),
+    ("Queen", [2.0], "liberty UnitData:11430"),
+    ("Infestor", [2.0], "liberty UnitData:10072"),
+    ("Viper", [0.0], "none set"),
+    ("Overlord", [0.0], "none set"),
+    ("Broodling", [0.0], "none set, BroodlingDefault included"),
+    ("Ravager Cocoon", [0.0], "none set"),
+    ("Baneling Cocoon", [0.0], "none set"),
+    ("Lurker Egg", [0.0], "none set"),
+    ("Brood Lord Cocoon", [0.0], "none set"),
+    ("Overlord Transport", [0.0], "none set"),
+    ("Transport Overlord Cocoon", [0.0], "none set"),
+    ("Larva", [0.0], "none set"),
+    ("Egg", [0.0], "none set"),
+];
+
+#[test]
+fn b64_unit_cargo_sizes_follow_starcraft() -> TestResult {
+    check_table("cargo size", false, &SC2_UNIT_CARGO_SIZE, &[], |a| {
+        [f32::from(u16::try_from(a.cargo_size).unwrap_or(u16::MAX))]
+    })
+}
+
+/// No structure is cargo (plan `2026-12-09-bunker-garrison` D-2).
+#[test]
+fn no_structure_is_cargo() {
+    let catalogs = sim_fixtures::shipped_catalogs();
+    for archetype in catalogs.units.archetypes().filter(|a| is_structure(a)) {
+        assert_eq!(archetype.cargo_size, 0, "{}", archetype.slug);
+    }
+}
+
 /// Unit sight (`CUnit` `Sight`).
 const SC2_UNIT_SIGHT: [(&str, [f32; 1], &str); 51] = [
     ("SCV", [8.0], "liberty UnitData:4759"),
@@ -5050,27 +5126,59 @@ fn blinding_cloud_values_follow_starcraft() -> TestResult {
     let EffectNode::Set { first, len: 2 } = node(child)? else {
         return Err("BlindingCloudSwitch, swarm EffectData:254-258".into());
     };
-    let mut seen = Vec::new();
-    for index in 0..2 {
-        let branch = flat(spells.set_child(first, index).ok_or("a child")?)?;
+    let status_name = |id| -> Result<String, Box<dyn std::error::Error>> {
         let EffectNode::ApplyStatus {
             status,
             unit: EffectUnit::Target,
-        } = branch.kind
+        } = node(id)?
         else {
-            return Err("an ApplyStatus branch".into());
+            return Err("an ApplyStatus on the target".into());
         };
-        let rule = branch.require.ok_or("a filtered branch")?.structures;
-        let name = spells.status(status).ok_or("a status")?.spec.name.clone();
-        seen.push((name, rule));
-    }
+        Ok(spells.status(status).ok_or("a status")?.spec.name.clone())
+    };
+    // CaseDefault BlindingCloudAB, swarm EffectData:257.
+    let units_branch = spells.set_child(first, 0).ok_or("a child")?;
+    assert_eq!(status_name(units_branch)?, "blinding_cloud");
     assert_eq!(
-        seen,
-        [
-            ("blinding_cloud".to_owned(), StructureRule::Exclude),
-            ("blinding_cloud_structure".to_owned(), StructureRule::Only),
-        ],
-        "CaseDefault BlindingCloudAB and Case IsStructure, swarm EffectData:256-257"
+        flat(units_branch)?.require.ok_or("filtered")?.structures,
+        StructureRule::Exclude
+    );
+    // Case IsStructure, :256: BlindingCloudStructureSet (:3-7), the structure buff and
+    // BlindingCloudTransportIterateTransport (:8-12), a CEffectEnumTransport validated IsBunker
+    // whose effect is BlindingCloudAB (plan `2026-12-09-bunker-garrison` D-8, G13, B-334).
+    let structure_branch = flat(spells.set_child(first, 1).ok_or("a child")?)?;
+    assert_eq!(
+        structure_branch.require.ok_or("filtered")?.structures,
+        StructureRule::Only
+    );
+    let EffectNode::Set {
+        first: structure_first,
+        len: 2,
+    } = structure_branch.kind
+    else {
+        return Err("BlindingCloudStructureSet, swarm EffectData:3-7".into());
+    };
+    assert_eq!(
+        status_name(spells.set_child(structure_first, 0).ok_or("a child")?)?,
+        "blinding_cloud_structure",
+        "BlindingCloudStructureAB, swarm EffectData:249-253"
+    );
+    let enumeration = flat(spells.set_child(structure_first, 1).ok_or("a child")?)?;
+    let EffectNode::EnumPassengers {
+        child: per_passenger,
+    } = enumeration.kind
+    else {
+        return Err("BlindingCloudTransportIterateTransport, swarm EffectData:8-12".into());
+    };
+    assert_eq!(
+        enumeration.require.ok_or("validated")?.garrison,
+        sim_types::GarrisonRule::Only,
+        "IsBunker, swarm ValidatorData:111-113"
+    );
+    assert_eq!(
+        status_name(per_passenger)?,
+        "blinding_cloud",
+        "BlindingCloudAB"
     );
 
     let units = spells
@@ -7416,12 +7524,36 @@ struct Sc2Transport {
     load_all_radius: Option<f64>,
     /// The analogues of the only unit types that may board; empty means any.
     passengers: &'static [&'static str],
+    /// Whether only the carrier's own faction may board (`RequiresTerran`; plan
+    /// `2026-12-09-bunker-garrison` D-1); otherwise any faction.
+    own_faction_only: bool,
+    /// The attributes every passenger must have (`TargetFilters`; D-1).
+    required: AttributeFlags,
+    /// The garrison: range bonus (world units), whether melee weapons fire, and the Attack,
+    /// Stop and Stim redirects (D-1); `None` for a carrier that only carries.
+    garrison: Option<(f64, bool, (bool, bool, bool))>,
     /// Where the values are.
     source: &'static str,
 }
 
 /// The shipped transports' 5.0.14 values.
-const SC2_TRANSPORTS: [Sc2Transport; 5] = [
+const SC2_TRANSPORTS: [Sc2Transport; 6] = [
+    Sc2Transport {
+        analogue: "Bunker",
+        counts: (4, 4, 2),
+        ranges: (0.0, 3.0),
+        period: 0,
+        flags: (false, true, false),
+        load_all_radius: None,
+        passengers: &[],
+        own_faction_only: true,
+        required: AttributeFlags::BIOLOGICAL,
+        garrison: Some((1.0, false, (true, true, true))),
+        source: "BunkerTransport: liberty AbilData:1454-1477 (G1); RequiresTerran ValidatorData:\
+                 1335-1339 (G5); BunkerWeaponRangeBonus BehaviorData:1087-1097 (G3); redirects \
+                 UnitData:6185-6193, AbilData:3606-3638 (G7, G9); MaxUnloadRange, AllowSmartCmd \
+                 core :1192-1212 (G2)",
+    },
     Sc2Transport {
         analogue: "Medivac",
         counts: (8, 8, 8),
@@ -7430,6 +7562,9 @@ const SC2_TRANSPORTS: [Sc2Transport; 5] = [
         flags: (true, true, true),
         load_all_radius: None,
         passengers: &[],
+        own_faction_only: false,
+        required: AttributeFlags::empty(),
+        garrison: None,
         source: "MedivacTransport: liberty AbilData:1361-1364; Range core :1200; \
                  MaxUnloadRange core :1201; CargoDeath, AllowSmartCmd core :1192-1212 and S8",
     },
@@ -7441,6 +7576,9 @@ const SC2_TRANSPORTS: [Sc2Transport; 5] = [
         flags: (true, true, true),
         load_all_radius: None,
         passengers: &[],
+        own_faction_only: false,
+        required: AttributeFlags::empty(),
+        garrison: None,
         source: "WarpPrismTransport: liberty AbilData:1972-1975; Range voidmulti :1166 (B-308); \
                  MaxUnloadRange core :1201",
     },
@@ -7452,6 +7590,9 @@ const SC2_TRANSPORTS: [Sc2Transport; 5] = [
         flags: (false, false, false),
         load_all_radius: Some(8.0),
         passengers: &["SCV"],
+        own_faction_only: false,
+        required: AttributeFlags::empty(),
+        garrison: None,
         source: "CommandCenterTransport: liberty AbilData:1478-1505; CValidatorUnitType SCV \
                  liberty ValidatorData:1267-1272; Range, MaxUnloadRange core :1200-1201",
     },
@@ -7463,6 +7604,9 @@ const SC2_TRANSPORTS: [Sc2Transport; 5] = [
         flags: (false, false, false),
         load_all_radius: Some(8.0),
         passengers: &["SCV"],
+        own_faction_only: false,
+        required: AttributeFlags::empty(),
+        garrison: None,
         source: "CommandCenterTransport on the Planetary Fortress: liberty UnitData:10701, \
                  AbilData:1478-1505",
     },
@@ -7474,6 +7618,9 @@ const SC2_TRANSPORTS: [Sc2Transport; 5] = [
         flags: (true, true, true),
         load_all_radius: None,
         passengers: &[],
+        own_faction_only: false,
+        required: AttributeFlags::empty(),
+        garrison: None,
         source: "OverlordTransport: liberty AbilData:2922-2943, voidmulti :822-826",
     },
 ];
@@ -7522,6 +7669,33 @@ fn transports_follow_starcraft() {
             .map(|&kind| catalogs.units.get(kind).map_or_default(analogue))
             .collect();
         assert_eq!(passengers, row.passengers, "{}: passengers", archetype.slug);
+        let factions: &[sim_types::FactionId] = if row.own_faction_only {
+            &[archetype.faction]
+        } else {
+            &[]
+        };
+        assert_eq!(
+            &*spec.passenger_factions, factions,
+            "{}: factions",
+            archetype.slug
+        );
+        assert_eq!(
+            spec.passenger_attributes, row.required,
+            "{}",
+            archetype.slug
+        );
+        let garrison = spec.garrison.map(|g| {
+            (
+                f64::from(f(g.weapon_range_bonus)),
+                g.melee_weapons_fire,
+                (g.redirect_attack, g.redirect_stop, g.redirect_stim),
+            )
+        });
+        assert_eq!(
+            garrison, row.garrison,
+            "{}: garrison, as {}",
+            archetype.slug, row.source
+        );
         for (value, expected, field) in [
             (spec.load_range, row.ranges.0, "load_range"),
             (spec.max_unload_range, row.ranges.1, "max_unload_range"),
@@ -7692,7 +7866,9 @@ fn assault_mode_follows_starcraft() -> TestResult {
 }
 
 /// Amendment 1 P-A18 (S16): Neosteel Armor's analogue adds five slots and five places to the
-/// Command Center and Planetary Fortress analogues' transports, and to nothing else.
+/// Command Center and Planetary Fortress analogues' transports, and (plan
+/// `2026-12-09-bunker-garrison` P-15, G11) two and two to the Bunker analogue's, and to nothing
+/// else.
 #[test]
 fn neosteel_armor_adds_command_center_slots() {
     let catalogs = sim_fixtures::authored_catalogs();
@@ -7723,6 +7899,7 @@ fn neosteel_armor_adds_command_center_slots() {
     assert_eq!(
         targets,
         [
+            (neosteel.clone(), "Bunker".to_owned(), 2, 2),
             (neosteel.clone(), "Command Center".to_owned(), 5, 5),
             (neosteel, "Planetary Fortress".to_owned(), 5, 5),
         ],
