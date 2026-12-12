@@ -1,13 +1,14 @@
 //! P-9, persistent core hole: refuses a hole that stays open inside the subject's solid core
 //! (plan `docs/plans/2026-12-09-grey-backdrop-ml-matting.md`, Amendment 5, the owner's S-P3
-//! remedy).
+//! remedy; Amendment 6, revealed backdrop excused).
 //!
 //! # Responsibility
 //! [`CoreHoleTracker`] follows, frame by frame, the holes of the matte inside the subject's
 //! core and keeps the longest chain of frames a hole persists through ([`CoreHole`]). P-5
 //! cannot see such a hole when the pixels behind it look like the backdrop (a wall seen
 //! through passing smoke loses its alpha, and its colour is close to the haze), and P-6 looks
-//! only at kept pixels; P-9 judges the alpha's shape alone.
+//! only at kept pixels; P-9 judges the alpha's shape, and the source only to excuse revealed
+//! backdrop.
 //!
 //! # Definitions
 //! - **Silhouette** of a frame: alpha ≥ `silhouette_alpha`, as for P-5 and P-6.
@@ -19,24 +20,44 @@
 //!   widened, not covered. A per-pixel minimum over a window of frames would drop the moving
 //!   parts too, but measured no better than frame 0 alone on the pilot sets (evidence §11)
 //!   and needs one more parameter; the seed mask itself is not in the plate set.
+//! - **Revealed** pixel of frame `t`: a core pixel below the silhouette whose decoded colour
+//!   lies within the clip's `far_bin` of the frame's backdrop (P-5's own binned distance) and
+//!   farther than `far_bin` from its decoded colour in frame 0 (the same binned OKLab
+//!   distance). A moving part covered it in frame 0 and has moved away: the source itself
+//!   shows the backdrop there, so the matte is right to drop it.
 //! - **Hole** of frame `t`: an 8-connected component of the pixels that are inside the core,
-//!   below the silhouette's alpha in frame `t`, and enclosed: their component of the frame's
-//!   non-silhouette pixels touches no edge of the frame. A moving limb leaves core pixels
-//!   that open onto the backdrop around the subject, so they are not enclosed; measured
-//!   without this condition, the walks and attacks of the pilot showed open core pixels for
-//!   up to 75 frames and no limit separated them from the S-P3 hole (evidence §11).
+//!   below the silhouette's alpha in frame `t`, enclosed, and not revealed. Enclosed: their
+//!   component of the frame's non-silhouette pixels touches no edge of the frame; this is
+//!   computed on the silhouette alone, so a revealed pixel still links its neighbours to the
+//!   edge, or does not. A moving limb leaves core pixels that open onto the backdrop around
+//!   the subject, so they are not enclosed; measured without this condition, the walks and
+//!   attacks of the pilot showed open core pixels for up to 75 frames and no limit separated
+//!   them from the S-P3 hole (evidence §11).
 //! - **Chain:** a hole of at least `min_core_hole_px` pixels in frame `t` continues the
 //!   longest chain among the qualifying holes of frame `t − 1` it shares a pixel with, or
 //!   starts a chain of one frame.
+//!
+//! # Why revealed backdrop is excused
+//! Two clips of the g3 production run had correct mattes and were refused: below the
+//! behemoth's chin, the tusk's tip touches its fist and closes a loop around backdrop that
+//! tusk and fist covered in frame 0; the cocoon's wing, covering the space between a tendril
+//! and the egg pods in frame 0, beats up and leaves that space enclosed. Frame 0 puts those
+//! places in the core. The S-P3 hole differs in the source, not the alpha: there the subject
+//! stays where it was and only the matte loses it, so the decoded colour stays close to frame
+//! 0's. Each of the two conditions alone keeps the siege hole refused (evidence §12).
 //!
 //! # Invariants
 //! - Every figure is an integer count, components are numbered in scan order and ties go to
 //!   the earlier chain or the lower component number, so the figures are deterministic.
 //! - Frames must arrive in order from frame 0 ([`super::super::measure_plates`] decodes the
-//!   clip in order); frame 0 defines the core and, the core lying inside its silhouette, has
-//!   no hole.
+//!   clip in order); frame 0 defines the core and the reference colours and, the core lying
+//!   inside its silhouette, has no hole.
+//! - **Monotone:** revealed pixels are only removed from the holes of Amendment 5, so every
+//!   hole lies inside one of that rule's, no chain can grow, and a set that rule accepted is
+//!   still accepted.
 
-use super::{dilate, label_components, Bounds, PlatesSpec};
+use super::{bin, dilate, label_components, Bounds, PlatesSpec};
+use crate::canonical_decode::colour::{oklab_distance, oklab_from_linear, srgb_to_linear};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -115,11 +136,35 @@ impl CoreHole {
     }
 }
 
+/// One source frame as P-9 reads it: its silhouette, its canonical decode and P-5's binned
+/// distances to its backdrop. Every slice holds `width·height` pixels in row order, from the
+/// top-left pixel.
+#[derive(Debug, Clone, Copy)]
+pub struct CoreFrame<'a> {
+    /// The source frame, from 0.
+    pub index: u32,
+    /// The frame's `(width, height)` in pixels.
+    pub size: (u32, u32),
+    /// Per pixel: alpha ≥ `silhouette_alpha`.
+    pub silhouette: &'a [bool],
+    /// The canonical decode (D-3): 8-bit sRGB, 3 bytes per pixel.
+    pub rgb: &'a [u8],
+    /// P-5's binned OKLab distance (1/`BINS_PER_UNIT` units) of every pixel below the
+    /// silhouette to the frame's backdrop; `NOT_MEASURED` in the silhouette.
+    pub backdrop_bins: &'a [u16],
+    /// The clip's far threshold, in the same bins: two colours farther apart than this are
+    /// distinguishable beyond codec noise.
+    pub far_bin: usize,
+}
+
 /// Follows the core holes of one clip, frame by frame (see the module docs).
 #[derive(Debug, Clone, Default)]
 pub struct CoreHoleTracker {
     /// The core, once frame 0 has been seen.
     core: Option<Vec<bool>>,
+    /// Frame 0's canonical decode, 3 bytes per pixel: the colours a revealed pixel moved away
+    /// from.
+    reference: Vec<u8>,
     /// The previous frame's qualifying holes: per pixel, an index into `chains` plus one, or 0.
     previous: Vec<u32>,
     /// The chains the previous frame's qualifying holes end.
@@ -129,19 +174,17 @@ pub struct CoreHoleTracker {
 }
 
 impl CoreHoleTracker {
-    /// Adds source frame `frame` (frames in order from 0), given its `silhouette` (alpha ≥
-    /// `silhouette_alpha`, `width·height` pixels in row order).
-    pub fn add_frame(
-        &mut self,
-        frame: u32,
-        silhouette: &[bool],
-        size: (u32, u32),
-        spec: &PlatesSpec,
-    ) {
+    /// Adds `frame` (frames in order from 0). The first frame added defines the core and the
+    /// reference colours.
+    pub fn add_frame(&mut self, frame: &CoreFrame<'_>, spec: &PlatesSpec) {
+        let size = frame.size;
+        if self.core.is_none() {
+            self.reference = frame.rgb.to_vec();
+        }
         let core = self
             .core
-            .get_or_insert_with(|| erode(silhouette, size, spec.core_erode_px));
-        let holes = core_holes(silhouette, core, size);
+            .get_or_insert_with(|| erode(frame.silhouette, size, spec.core_erode_px));
+        let holes = core_holes(frame, core, &self.reference);
         let (labels, count) = label_components(&holes, size.0);
         let (areas, bounds) = measure(&labels, count, size.0);
         // The chain each qualifying hole continues: the longest previous chain it touches.
@@ -175,8 +218,8 @@ impl CoreHoleTracker {
                 continue;
             }
             let chain = match continues[label] {
-                Some(previous) => self.chains[previous as usize].extend(frame, px, box_),
-                None => CoreHole::start(frame, px, box_),
+                Some(previous) => self.chains[previous as usize].extend(frame.index, px, box_),
+                None => CoreHole::start(frame.index, px, box_),
             };
             if self.longest.is_none_or(|l| chain.frames > l.frames) {
                 self.longest = Some(chain);
@@ -206,10 +249,12 @@ pub fn erode(mask: &[bool], size: (u32, u32), radius: u32) -> Vec<bool> {
         .collect()
 }
 
-/// The core pixels of one frame that are below the silhouette and enclosed: their component
-/// of the frame's non-silhouette pixels touches no edge of the frame.
-fn core_holes(silhouette: &[bool], core: &[bool], (width, height): (u32, u32)) -> Vec<bool> {
-    let outside: Vec<bool> = silhouette.iter().map(|s| !s).collect();
+/// The hole pixels of one frame: core pixels below the silhouette that are enclosed (their
+/// component of the frame's non-silhouette pixels touches no edge of the frame) and not
+/// revealed against `reference`, frame 0's decode.
+fn core_holes(frame: &CoreFrame<'_>, core: &[bool], reference: &[u8]) -> Vec<bool> {
+    let (width, height) = frame.size;
+    let outside: Vec<bool> = frame.silhouette.iter().map(|s| !s).collect();
     let (labels, count) = label_components(&outside, width);
     let (w, h) = (width as usize, height as usize);
     let mut open = vec![false; count + 1];
@@ -222,8 +267,28 @@ fn core_holes(silhouette: &[bool], core: &[bool], (width, height): (u32, u32)) -
     labels
         .iter()
         .zip(core)
-        .map(|(label, in_core)| *in_core && *label != 0 && !open[*label as usize])
+        .enumerate()
+        .map(|(index, (label, in_core))| {
+            *in_core && *label != 0 && !open[*label as usize] && !revealed(frame, reference, index)
+        })
         .collect()
+}
+
+/// Whether pixel `index` of `frame`, below the silhouette, shows backdrop that a moving part
+/// uncovered: within `far_bin` of the backdrop, and farther than `far_bin` from its colour
+/// in `reference` (frame 0's decode).
+fn revealed(frame: &CoreFrame<'_>, reference: &[u8], index: usize) -> bool {
+    if usize::from(frame.backdrop_bins[index]) > frame.far_bin {
+        return false;
+    }
+    let oklab = |rgb: &[u8]| {
+        oklab_from_linear([
+            srgb_to_linear(rgb[3 * index]),
+            srgb_to_linear(rgb[3 * index + 1]),
+            srgb_to_linear(rgb[3 * index + 2]),
+        ])
+    };
+    bin(oklab_distance(oklab(frame.rgb), oklab(reference))) > frame.far_bin
 }
 
 /// Each component's pixel count and bounding box, indexed by its number (index 0 unused).
@@ -245,6 +310,7 @@ fn measure(labels: &[u32], count: usize, width: u32) -> (Vec<u32>, Vec<Bounds>) 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
+    use super::super::NOT_MEASURED;
     use super::*;
 
     /// A small frame keeps the tests fast; the subject sits well inside it.
@@ -262,27 +328,105 @@ mod tests {
         spec
     }
 
-    /// The subject's silhouette with the rectangles of `cuts` (inclusive) left out.
-    fn frame(cuts: &[[u32; 4]]) -> Vec<bool> {
-        let mut mask = vec![false; (SIZE.0 * SIZE.1) as usize];
-        let [x0, y0, x1, y1] = SUBJECT;
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                let cut = cuts
-                    .iter()
-                    .any(|[a, b, c, d]| (*a..=*c).contains(&x) && (*b..=*d).contains(&y));
-                mask[(y * SIZE.0 + x) as usize] = !cut;
+    /// The subject's colour (the rust brown of `checks.rs`' scenes).
+    const SUBJECT_RGB: [u8; 3] = [150, 80, 45];
+
+    /// The flat backdrop's grey.
+    const BACKDROP: u8 = 130;
+
+    /// The far threshold under test: 0.05 OKLab, `far_min`, as on every measured set.
+    const FAR_BIN: usize = 500;
+
+    /// An occluder far from the backdrop (0.29 OKLab): a moving part in frame 0.
+    const OCCLUDER: [u8; 3] = [230, 220, 190];
+
+    /// One synthetic frame: the silhouette and its decoded colours.
+    #[derive(Clone)]
+    struct Shot {
+        silhouette: Vec<bool>,
+        rgb: Vec<u8>,
+    }
+
+    impl Shot {
+        /// The solid subject over the backdrop.
+        fn subject() -> Self {
+            let n = (SIZE.0 * SIZE.1) as usize;
+            let mut shot = Self {
+                silhouette: vec![false; n],
+                rgb: vec![BACKDROP; 3 * n],
+            };
+            shot.set(SUBJECT, true, SUBJECT_RGB);
+            shot
+        }
+
+        /// Sets the rectangle `[x0, y0, x1, y1]` (inclusive) to `kept` and `colour`.
+        fn set(&mut self, [x0, y0, x1, y1]: [u32; 4], kept: bool, colour: [u8; 3]) {
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let index = (y * SIZE.0 + x) as usize;
+                    self.silhouette[index] = kept;
+                    self.rgb[3 * index..3 * index + 3].copy_from_slice(&colour);
+                }
             }
         }
-        mask
+
+        /// This shot with `rect` dropped from the silhouette, showing `colour`.
+        fn cut(mut self, rect: [u32; 4], colour: [u8; 3]) -> Self {
+            self.set(rect, false, colour);
+            self
+        }
+
+        /// This shot with `rect` kept, showing `colour`.
+        fn paint(mut self, rect: [u32; 4], colour: [u8; 3]) -> Self {
+            self.set(rect, true, colour);
+            self
+        }
+
+        /// P-5's binned distance to the flat backdrop below the silhouette.
+        fn backdrop_bins(&self) -> Vec<u16> {
+            let backdrop = oklab_from_linear([srgb_to_linear(BACKDROP); 3]);
+            self.silhouette
+                .iter()
+                .zip(self.rgb.as_chunks::<3>().0)
+                .map(|(kept, rgb)| {
+                    if *kept {
+                        NOT_MEASURED
+                    } else {
+                        let lab = oklab_from_linear(rgb.map(srgb_to_linear));
+                        u16::try_from(bin(oklab_distance(lab, backdrop))).unwrap()
+                    }
+                })
+                .collect()
+        }
+    }
+
+    /// The subject with the rectangles of `cuts` (inclusive) left out of the silhouette; the
+    /// cuts keep the subject's colour, as where the matte loses the subject.
+    fn frame(cuts: &[[u32; 4]]) -> Shot {
+        cuts.iter()
+            .fold(Shot::subject(), |shot, cut| cut_lost(shot, *cut))
+    }
+
+    /// `shot` with `rect` dropped and still showing the subject's colour.
+    fn cut_lost(shot: Shot, rect: [u32; 4]) -> Shot {
+        shot.cut(rect, SUBJECT_RGB)
     }
 
     /// The tracker after `frames`.
-    fn track(frames: &[Vec<bool>]) -> CoreHoleTracker {
+    fn track(frames: &[Shot]) -> CoreHoleTracker {
         let spec = spec();
         let mut tracker = CoreHoleTracker::default();
-        for (index, silhouette) in frames.iter().enumerate() {
-            tracker.add_frame(u32::try_from(index).unwrap(), silhouette, SIZE, &spec);
+        for (index, shot) in frames.iter().enumerate() {
+            let bins = shot.backdrop_bins();
+            let frame = CoreFrame {
+                index: u32::try_from(index).unwrap(),
+                size: SIZE,
+                silhouette: &shot.silhouette,
+                rgb: &shot.rgb,
+                backdrop_bins: &bins,
+                far_bin: FAR_BIN,
+            };
+            tracker.add_frame(&frame, &spec);
         }
         tracker
     }
@@ -334,7 +478,7 @@ mod tests {
 
     #[test]
     fn u_h3_a_flickering_hole_is_never_more_than_one_frame_long() {
-        let frames: Vec<Vec<bool>> = (0..48)
+        let frames: Vec<Shot> = (0..48)
             .map(|i| {
                 if i % 2 == 1 {
                     frame(&[HOLE])
@@ -393,6 +537,68 @@ mod tests {
                 longest.max_px
             ),
             (1, 29, 400, 1400)
+        );
+    }
+
+    /// The chain of a 30×30 hole at `HOLE` through frames 1 to 39.
+    fn hole_through_1_to_39() -> CoreHole {
+        CoreHole {
+            first_frame: 1,
+            last_frame: 39,
+            frames: 39,
+            min_px: 900,
+            max_px: 900,
+            x_min: 85,
+            y_min: 65,
+            x_max: 114,
+            y_max: 94,
+        }
+    }
+
+    /// Frame 0 with `HOLE` showing `before`, then frames 1 to 39 with `HOLE` dropped and
+    /// showing `after`.
+    fn uncovered(before: [u8; 3], after: [u8; 3]) -> Vec<Shot> {
+        let mut frames = vec![Shot::subject().paint(HOLE, before)];
+        frames.extend((1..40).map(|_| Shot::subject().cut(HOLE, after)));
+        frames
+    }
+
+    #[test]
+    fn u_h9_a_revealed_gap_is_no_hole() {
+        // An occluder far from the backdrop moves away and the source shows the backdrop.
+        let frames = uncovered(OCCLUDER, [BACKDROP; 3]);
+        assert_eq!(track(&frames).longest(), None);
+    }
+
+    #[test]
+    fn u_h10_a_lost_part_that_was_already_backdrop_grey_is_still_a_hole() {
+        // 0.013 OKLab from the backdrop in frame 0: the colour has not changed beyond far_bin.
+        let frames = uncovered([134; 3], [BACKDROP; 3]);
+        let longest = track(&frames).longest().unwrap();
+        assert_eq!(longest, hole_through_1_to_39());
+        assert!(longest.frames >= spec().min_core_hole_frames);
+    }
+
+    #[test]
+    fn u_h11_a_changed_colour_that_is_not_the_backdrop_is_still_a_hole() {
+        // 0.26 OKLab from the backdrop: the source does not show the backdrop.
+        let frames = uncovered(OCCLUDER, [60, 60, 200]);
+        assert_eq!(track(&frames).longest().unwrap(), hole_through_1_to_39());
+    }
+
+    #[test]
+    fn u_h12_the_lost_half_of_a_half_revealed_hole_is_followed() {
+        let (left, right) = ([70, 65, 99, 94], [100, 65, 129, 94]);
+        let mut frames = vec![Shot::subject().paint(left, OCCLUDER)];
+        frames.extend((1..40).map(|_| cut_lost(Shot::subject().cut(left, [BACKDROP; 3]), right)));
+        let longest = track(&frames).longest().unwrap();
+        assert_eq!(
+            longest,
+            CoreHole {
+                x_min: 100,
+                x_max: 129,
+                ..hole_through_1_to_39()
+            }
         );
     }
 

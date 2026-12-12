@@ -1,6 +1,6 @@
 //! The measured import checks P-3, P-5 to P-7 and P-9 of a plate set (plan
 //! `docs/plans/2026-12-09-grey-backdrop-ml-matting.md`, D-4; P-5 and P-6 as re-specified by
-//! Amendment 3 §A3.6, WP-Q; P-9 added by Amendment 5, the S-P3 remedy).
+//! Amendment 3 §A3.6, WP-Q; P-9 added by Amendment 5, the S-P3 remedy, and changed by Amendment 6).
 //!
 //! # Responsibility
 //! - [`NoiseAccumulator`] collects the OKLab distances of the transparent border-band pixels to
@@ -15,7 +15,8 @@
 //!   - **P-7:** each frame's opaque share.
 //!   - **P-9, persistent core hole:** the longest run of frames through which an enclosed
 //!     hole of at least `min_core_hole_px` pixels stays open inside the subject's core (the
-//!     silhouette of frame 0 eroded by `core_erode_px`); see [`core_hole`].
+//!     silhouette of frame 0 eroded by `core_erode_px`), judged on the alpha's shape and on
+//!     the source only to excuse backdrop a moving part reveals; see [`core_hole`].
 //!   - The figures P-5 and P-6 had before WP-Q, whole-clip shares, kept as recorded
 //!     diagnostics (`far_transparent_ppm`, `kept_backdrop_ppm`) and never refused.
 //! - [`PlatesChecks`] holds the integer figures provenance keeps, and
@@ -44,7 +45,7 @@ use std::fmt;
 
 pub mod core_hole;
 
-pub use core_hole::{CoreHole, CoreHoleTracker};
+pub use core_hole::{CoreFrame, CoreHole, CoreHoleTracker};
 
 /// Histogram bins per OKLab unit.
 pub const BINS_PER_UNIT: u32 = 10_000;
@@ -150,7 +151,7 @@ pub struct PlatesChecks {
 }
 
 /// The bin of OKLab distance `d`.
-fn bin(d: f32) -> usize {
+pub(super) fn bin(d: f32) -> usize {
     // `as` saturates and maps NaN to 0, the same on every host.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let index = (f64::from(d) * f64::from(BINS_PER_UNIT) + 0.5) as usize;
@@ -438,7 +439,7 @@ pub struct CheckAccumulator {
 }
 
 /// A distance not measured: the pixel is in the silhouette, where no check needs it.
-const NOT_MEASURED: u16 = u16::MAX;
+pub(super) const NOT_MEASURED: u16 = u16::MAX;
 
 impl CheckAccumulator {
     /// An empty accumulator for a clip whose noise floor is `floor`.
@@ -477,7 +478,17 @@ impl CheckAccumulator {
         self.cut_subject.offer(ppm, region);
         let (ppm, region) = self.stray_veil(frame, alpha, &bins, &silhouette, size, spec);
         self.stray_veil.offer(ppm, region);
-        self.core_hole.add_frame(frame, &silhouette, size, spec);
+        self.core_hole.add_frame(
+            &CoreFrame {
+                index: frame,
+                size,
+                silhouette: &silhouette,
+                rgb,
+                backdrop_bins: &bins,
+                far_bin: self.floor.far_bin,
+            },
+            spec,
+        );
         let opaque = alpha.iter().filter(|a| **a >= spec.opaque_alpha).count() as u64;
         let total = alpha.len().max(1) as u64;
         self.coverage_permille
@@ -1250,6 +1261,24 @@ mod tests {
             }
             other => panic!("expected P-9, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn u_h13_a_revealed_gap_passes_through_the_accumulator() {
+        // Frame 0 has an occluder far from the backdrop over the square of `hole()`; in frames
+        // 1 to 25 it has moved away, the matte drops the square and the source shows the
+        // backdrop there.
+        let spec = shipped();
+        let (xs, ys) = (625..=654, 385..=414);
+        let mut first = Scene::with_subject();
+        first.fill(xs.clone(), ys.clone(), |_, _| ([230, 220, 190], 255));
+        let mut revealed = Scene::with_subject();
+        revealed.fill(xs, ys, |_, _| ([BACKDROP; 3], 0));
+        let mut scenes = vec![first];
+        scenes.extend(std::iter::repeat_n(revealed, 25));
+        let checks = measure(&scenes, &spec);
+        assert_eq!(checks.core_hole, None, "{checks:?}");
+        assert_eq!(checks.failures(&spec), vec![]);
     }
 
     #[test]

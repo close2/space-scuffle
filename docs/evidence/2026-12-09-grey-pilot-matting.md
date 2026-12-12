@@ -664,3 +664,56 @@ does not.
   - a drifting hole keeps its chain, and a frame without it splits the chain;
   - in T-H1, the fixture with a 30×30 hole cut through frames 30–69 is refused with exactly those frames and that
     box.
+
+## 12. Amendment 6: P-9 excuses backdrop that a moving part reveals
+
+P-9 no longer counts a *revealed* core pixel as a hole pixel: one whose decoded colour lies within the clip's
+`far_bin` of the backdrop and farther than `far_bin` from its decoded colour in frame 0 (plan Amendment 6 §A6.3).
+`PLATES_ALGORITHM_VERSION` is 4. The figures below are this branch's release baker, `plates verify --report-only`,
+with the commands of `~/scratch/matting-env/runs/corehole/cmds.sh` plus the g3 sets (script and outputs in
+`~/scratch/p9-fix/verify/`). `far_bin` is 0.05 on every set. P-3 to P-7 are unchanged on every set.
+
+**The release baker's figures at the shipped limits** (`core_erode_px` 8, `min_core_hole_px` 200,
+`min_core_hole_frames` 24), against Amendment 5's:
+
+| Set | Longest chain now | Frames | Hole size | Bounding box | Amendment 5 |
+|---|---|---|---|---|---|
+| g3 `abomination_behemoth_idle` (`abecdeff00d471a9`) | none, **passes** | | | | 33, refused |
+| g3 `amber_ferry_cocoon_idle` (`ed44bae4d99b6255`) | none, **passes** | | | | 29, refused |
+| canonical `siege_workshop_idle` (`016f730bb88f7f7c`) | **47, refused** | 49–95 | 572–631 px | x 380–404, y 302–355 | 47 (574–634 px) |
+| `aether_automaton_walk` | 7 | 54–60 | 231–474 px | x 604–635, y 382–469 | 10 |
+| `dread_gargoyle_attack` | 4 | 30–33 | 258–555 px | x 568–603, y 589–650 | 16 |
+| `dread_gargoyle_idle` | 3 | 93–95 | 233–237 px | x 973–996, y 215–240 | 4 |
+| `dread_gargoyle_damaged_idle`, `dread_gargoyle_walk` | none | | | | 2 |
+| the other 7 v4 sets and `welder_drone_idle` (`a4e80897fe031b13`) | none | | | | none |
+| g3 `amber_ferry_dome_idle` | none | | | | 1 |
+| g3 `abomination_vault_idle`, `aerospace_hangar_dome_idle`, `alchemical_ossuary_idle`, `amber_pollen_dome_idle`, `ancient_tree_dome_idle` | none | | | | none |
+
+- The two refused sets pass every check (`plates verify` without `--report-only`: "Every check passes"). The siege
+  set is still refused by P-9 alone.
+- No chain grew; every chain is the same or shorter, as the rule's monotonicity requires (§A6.3). The chains match
+  the plan's numpy replay (§A6.2) to the frame: automaton walk 7, gargoyle attack 4, gargoyle idle 3.
+
+**Margins.**
+- Frames: 24 refuses the siege hole by 1.96 times (47 frames) and now leaves 3.4 times the longest accepted chain (7,
+  the automaton's walk); it was 1.5 times (16).
+- Size: 200 px lies 2.86 times below the siege hole's smallest frame (572 px).
+- The thresholds' margins on the clips (numpy replay, §A6.3): the revealed gaps stay cleared with condition 2's
+  threshold up to 0.10 and condition 1's down to 0.015; the siege hole stays refused with either condition alone
+  (492 px and 553 px).
+
+**Synthetic cases** (`core_hole.rs`, `checks.rs`, `plates_tests.rs`):
+- U-H1 to U-H8 keep their figures: their cuts show the subject's colour, a lost subject.
+- U-H9: a 30×30 occluder far from the backdrop in frame 0 that moves away and shows the backdrop leaves no hole.
+- U-H10: the same with a frame-0 colour within `far_bin` of the backdrop (0.013) is still a hole, frames 1–39, 900 px.
+- U-H11: a colour that changed but is not the backdrop (0.26 from it) is still a hole, frames 1–39, 900 px.
+- U-H12: of a 60×30 cut, half revealed and half lost, the lost half is followed: frames 1–39, 900 px, x 100–129.
+- U-H13: a revealed gap through the accumulator gives no core hole and no failure.
+- T-H1: the fixture's cut square (x 598–627, y 150–179, frames 30–69) is refused with the same frames and box; its
+  smallest hole is now 880 px, not 900. In some frames 20 of its pixels show colours within `far_bin` of the backdrop
+  and farther than it from frame 0's (the automaton's grey metal moves), and P-9 excuses them.
+- T-H2: the same square painted with the record's backdrop in the clip (re-encoded lossless) and dropped from the
+  plates passes P-9 with no core hole and no failure. The plan asked for a square whose frame-0 colours all lie
+  farther than 0.1 from the backdrop; the automaton's grey metal allows none (in the fixture's core, the best 30×30
+  square's nearest pixel lies 0.0499 from the backdrop). The test takes the first square whose pixels within 0.1
+  number fewer than `min_core_hole_px`, so the pixels P-9 might not excuse cannot form a qualifying hole.
