@@ -577,3 +577,40 @@ release, native debug and `wasm32-wasip1` under wasmtime (the golden replays, re
 construction, Nydus, garrison, golden, checksum, reference-value and runtime-catalog tests (1,354 tests with the
 crates below), `sim_fixtures`, `workspace_checks`, `showcase_storyboard_tests`, `cargo fmt --check` and workspace
 `clippy -D warnings`. `cargo gate quick` and `package` were not run here (the package gate is the verifier's).
+
+## Merge of faction-wp4 with cloak/Thor (2026-12-12)
+
+`faction-wp4` `73e6d850` (the chain below cliff now with the permanent cloak and Thor modes, schema 86, under the
+Nydus network, 87, and faction construction, 88, on `origin/main` `afe089df`) merged into `cliff-wp4` `fa163dae`.
+The schema numbers did not move: cliff's step stays 89 on faction's 88.
+
+**Conflicts (7 files), each resolved keeping both features.** `catalog.rs` keeps cloak's `permanently_cloaked`,
+stance detection radius and uneven strike gaps beside cliff's `cliff_traversal` capability, `cliff_validation`
+module and validation call; `checksum.rs` and `checksum/encoding.rs` keep cloak's uneven strike gaps (86) and hash
+cliff's `Entity::cliff_jump` after `movement` at 89 (the encoder tests' headers read 89); the three goldens keep
+faction's lists and comment history (with cloak's 86 entries) and add cliff's re-record entry; the plans index keeps
+both rows. The Coven derivation needed nothing: its destructure names both `permanently_cloaked` and
+`cliff_traversal`.
+
+**Latency probe at 88** (`~/scratch/cliffcloak/probe88.py`: schema 88, `Entity::cliff_jump` unhashed, the goldens'
+header at 88; applied, run, reverted, never committed), on native release and debug: the same targets as the
+previous merge's probe (all three goldens, `checksum_state_tests`, `determinism_lockstep_tests`, the pocket, WP21
+and WP23 pins, `movement_contact_tests`, `ability_deceleration_tests`, `crowd_edge_tests`, `missile_mover_tests`,
+`sim_fixtures` and the lib pin `battle_27_in_small_switches_as_before`): every target green against `faction-wp4`
+`73e6d850`'s schema-88 values on each profile. **S-C1 does not fire:** the merge moves no world. Re-recorded at 89
+for the schema only: `golden_replay` (20 checkpoints) and `golden_replay_coven` (12) changed; `golden_replay_orders`
+(60) and all 16 pins (pocket 1, WP21 8, WP23 5, target acquisition 1, sandbox 1) equal cliff's previous schema-89
+values, as cloak moved none of them at 88 either. Green at 89 on native release, native debug and `wasm32-wasip1`
+under wasmtime (the golden replays and the pocket, WP21 and WP23 pins, release).
+
+**One fix from the merge:** the client's housed-unit test record in `editor/playtest.rs` (from `b358-build`) gains
+`cliff_jump: None`.
+
+**P-12 on the merged tree** (release, unlocked): `sc2_who_wins_matchup_matrix_tests` 4 of 4 and
+`world_api_surface_tests` 4 of 4, with `determinism_lockstep_tests`, `movement_contact_tests`,
+`ability_deceleration_tests`, `crowd_edge_tests` and `missile_mover_tests`. Also green: `sim_core` lib and the
+cloak, Thor, detection, catalog-serialization, weapon-catalog, cliff, Coven, derivation, faction, construction,
+Nydus, garrison, golden, checksum, reference-value and runtime-catalog tests, `sim_fixtures`, the `client` lib,
+`workspace_checks` (the C7 allowances included), `showcase_storyboard_tests`, `cargo fmt --check` and workspace
+`clippy -D warnings` (logs in `~/scratch/cliffcloak/`). `cargo gate quick` and `package` were not run here (the
+package gate is the verifier's).

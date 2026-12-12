@@ -1924,8 +1924,8 @@ const SC2_UNIT_DAMAGE: [WeaponRow; 48] = [
     (
         "Thor",
         "air_weapon",
-        25.0,
-        "LanceMissileLaunchersDamage, voidmulti EffectData:750",
+        6.0,
+        "JavelinMissileLaunchersDamage, liberty EffectData:2271-2282, libertymulti :134-137",
     ),
     (
         "Viking",
@@ -2191,7 +2191,7 @@ const SC2_BONUS_PER_LEVEL: [WeaponRow; 17] = [
         "Thor",
         "air_weapon",
         1.0,
-        "LanceMissileLaunchersDamage, TerranVehicleWeaponsLevel1 voidmulti UpgradeData:314",
+        "JavelinMissileLaunchersDamage, TerranVehicleWeapons liberty UpgradeData:75",
     ),
     (
         "Viking",
@@ -2709,7 +2709,12 @@ const SC2_UNIT_RANGE: [WeaponRow; 50] = [
     ("Hellion", "weapon", 5.0, "core WeaponData:12"),
     ("Thor", "weapon", 7.0, "liberty WeaponData:231"),
     ("Thor", "ground_weapon", 7.0, "liberty WeaponData:231"),
-    ("Thor", "air_weapon", 11.0, "voidmulti WeaponData:130"),
+    (
+        "Thor",
+        "air_weapon",
+        10.0,
+        "JavelinMissileLaunchers, voidmulti WeaponData:122-124",
+    ),
     ("Viking", "air_weapon", 9.0, "liberty WeaponData:272"),
     (
         "Viking",
@@ -3174,7 +3179,7 @@ const SC2_UNIT_ACQUIRE_ARC: [WeaponRow; 46] = [
         "Thor",
         "air_weapon",
         512.0,
-        "LanceMissileLaunchers Arc 5.625, void WeaponData:82",
+        "JavelinMissileLaunchers Arc 5.625, liberty WeaponData:211-223",
     ),
     ("Viking", "air_weapon", 0.0, ARC_UNSET),
     (
@@ -3333,7 +3338,7 @@ const SC2_WEAPON_MOUNTS: [MountRow; 6] = [
     ("Colossus", "weapon", Some(55.99), 56.25, 45.0, "Colossus turret, liberty UnitData:4099; YawRate 999.8437, liberty TurretData:51; ThermalLances Arc 90, liberty WeaponData:500"),
     ("Lurker", "weapon", Some(156.79), 11.25, 0.0, "Lurker turret of LurkerMPBurrowed, void UnitData:775; YawRate 2799.8437, void TurretData:18; LurkerMP sets no Arc (swarm WeaponData:215, void :14, voidmulti :144)"),
     ("Phoenix", "air_weapon", Some(30.20), 2.4994, 2.4994, "Phoenix turret, swarm UnitData:1805; YawRate 539.2968, swarm TurretData:33; IonCannons Arc 4.9987, ArcSlop 0, swarm WeaponData:179-180"),
-    ("Thor", "air_weapon", None, 14.0625, 2.8125, "a hull weapon: the Thor's WeaponArray names no Turret, liberty UnitData:5270-5271; LanceMissileLaunchers Arc 5.625, void WeaponData:82"),
+    ("Thor", "air_weapon", None, 14.0625, 2.8125, "a hull weapon: the Thor's WeaponArray names no Turret, liberty UnitData:5270-5271; JavelinMissileLaunchers Arc 5.625, liberty WeaponData:211-223"),
 ];
 
 /// Whether two angles in degrees agree to within one binary unit (360 ÷ 65 536 degrees).
@@ -6708,7 +6713,7 @@ type ConstantMissileRow = (
 /// missile weapon without movers, from the 5.0.14 mover its launch flies (the launch's `Movers`,
 /// else its ammo unit's `Mover`; `MaxSpeed × 0.056` per tick, 3200 accelerations instant).
 /// `MissileDefault` (`core` MoverData:13-25) and its children fly 18.75, 1.05 per tick.
-const SC2_UNIT_MISSILE_SPEEDS: [ConstantMissileRow; 15] = [
+const SC2_UNIT_MISSILE_SPEEDS: [ConstantMissileRow; 16] = [
     ("Roach", "weapon", 1.05, "AcidSalivaLM ammo AcidSalivaWeapon, liberty MoverData:670-679", None),
     ("Marauder", "weapon", 1.12, "PunisherGrenadesLM Movers PunisherGrenadesWeapon, liberty MoverData:662-669 (MaxSpeed 20)", None),
     ("Stalker", "weapon", 1.05, "ParticleDisruptors ammo StalkerWeapon, a MissileDefault child (liberty MoverData:601)", None),
@@ -6724,6 +6729,7 @@ const SC2_UNIT_MISSILE_SPEEDS: [ConstantMissileRow; 15] = [
     ("Queen", "weapon", 2.24, "AcidSpinesLM Movers AcidSpinesWeapon, liberty MoverData:610-619 (Speed 40)", None),
     ("Queen", "ground_weapon", 2.24, "AcidSpinesLM Movers AcidSpinesWeapon, liberty MoverData:610-619 (Speed 40)", None),
     ("Queen", "air_weapon", 2.24, "TalonsLM ammo TalonsMissileWeapon, swarm MoverData:335-344 (Speed 40)", None),
+    ("Thor", "air_weapon", 1.12, "JavelinMissileLaunchersLM ammo ThorAAWeapon, Mover ThorAA, liberty MoverData:215-224, UnitData:2111-2115 (MaxSpeed 20)", None),
 ];
 
 /// M-8: the structures' constant missiles, as [`SC2_UNIT_MISSILE_SPEEDS`].

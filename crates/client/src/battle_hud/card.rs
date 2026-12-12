@@ -2713,7 +2713,8 @@ mod tests {
 
     /// A unit of `ME` whose archetype holds a mode command that needs no research (the Burrow
     /// research gates the Swarm burrows, plan `2026-12-08-zerg-burrow` D-6) and is armed by
-    /// default exactly when `armed`; found by capability.
+    /// default exactly when `armed`; an unarmed one is armed in one of its modes (the Lurker
+    /// analogue, not an unarmed detector's stance); found by capability.
     fn mode_unit(world: &mut SimWorld, armed: bool) -> Outcome<EntityId> {
         let research = world.upgrade_catalog.clone();
         unit_where(world, |a| {
@@ -2723,6 +2724,7 @@ mod tests {
                 })
             };
             crate::battle_pipeline::commands::is_armed(a) == armed
+                && (armed || a.modes.iter().any(|mode| a.stance_armed(Some(mode))))
                 && switches().next().is_some()
                 && switches().all(|ability| !research.unlocks_ability(&a.slug, &ability.name))
         })
@@ -3052,6 +3054,146 @@ mod tests {
             slot_with(&card, CardLabel::Attack).is_some(),
             "landed Attack"
         );
+        assert_eq!(fixed_shown(&card), (true, true), "Stop and Hold Position");
+        let leave_name = ability.leave_name.ok_or("a leave name")?;
+        assert!(card
+            .text
+            .iter()
+            .any(|text| text.caption.ends_with(leave_name.as_str())));
+        Ok(())
+    }
+
+    /// Plan `2026-12-09-permanent-cloak-and-thor-modes` §10 (WP5), the Thor analogue's switch:
+    /// a mobile, channelled, non-zoned, non-landing mode that replaces the air weapon shows its
+    /// enter entry sent at once with the ability's name, and in the stance the leave entry with
+    /// its `leave_name`; Attack, Stop and Hold Position show in both stances. Found by the mode's
+    /// data, never by name.
+    #[test]
+    fn a_payload_stance_switch_shows_enter_then_leave_with_attack_in_both() -> TestResult {
+        let mut world = flat_world()?;
+        let walker = unit_where(&mut world, |a| {
+            a.modes.iter().any(|m| {
+                matches!(m.air_weapon_override, Some(Some(_)))
+                    && m.zone.is_none()
+                    && m.landing.is_none()
+                    && !m.is_immobile
+            })
+        })?;
+        let model = model_of(&world, &[]);
+        let command = command_of(&model, &world, walker)?;
+        assert!(command.zone.is_none(), "no aim");
+        let ability = world
+            .catalog
+            .get(world.entities[&walker].unit_type_id)?
+            .abilities[usize::from(command.ability_index)]
+        .clone();
+        let card = card_for(&world, &[walker]);
+        let enter =
+            slot_with(&card, mode_label(command.mode, ModeDirection::Enter)).ok_or("enter")?;
+        assert_eq!(
+            enter.action,
+            CardAction::SwitchMode {
+                mode: command.mode,
+                direction: ModeDirection::Enter
+            }
+        );
+        assert!(slot_with(&card, mode_label(command.mode, ModeDirection::Leave)).is_none());
+        assert!(slot_with(&card, CardLabel::Attack).is_some(), "Attack");
+        assert_eq!(fixed_shown(&card), (true, true), "Stop and Hold Position");
+        assert!(card
+            .text
+            .iter()
+            .any(|text| text.caption.ends_with(ability.name.as_str())));
+
+        switch(&mut world, walker);
+        assert!(
+            world.entities[&walker].active_mode.is_some(),
+            "in the stance"
+        );
+        assert!(!world.entities[&walker].is_immobile, "mobile in the stance");
+        let card = card_for(&world, &[walker]);
+        let leave =
+            slot_with(&card, mode_label(command.mode, ModeDirection::Leave)).ok_or("leave")?;
+        assert_eq!(
+            leave.action,
+            CardAction::SwitchMode {
+                mode: command.mode,
+                direction: ModeDirection::Leave
+            }
+        );
+        assert!(slot_with(&card, mode_label(command.mode, ModeDirection::Enter)).is_none());
+        assert!(
+            slot_with(&card, CardLabel::Attack).is_some(),
+            "Attack in the stance"
+        );
+        assert_eq!(fixed_shown(&card), (true, true), "Stop and Hold Position");
+        let leave_name = ability.leave_name.ok_or("a leave name")?;
+        assert!(card
+            .text
+            .iter()
+            .any(|text| text.caption.ends_with(leave_name.as_str())));
+        Ok(())
+    }
+
+    /// Plan `2026-12-09-permanent-cloak-and-thor-modes` §10 (WP5), the Observer analogue's switch:
+    /// an unarmed mobile detector shows Scan Move first and its enter entry, sent at once; in its
+    /// anchored detection stance (`attack: None`) it shows the leave entry with its `leave_name`,
+    /// no A command, and Stop and Hold Position. Found by the mode's data, never by name.
+    #[test]
+    fn a_detection_stance_switch_shows_enter_then_leave_with_no_a_command() -> TestResult {
+        let mut world = flat_world()?;
+        let orb = unit_where(&mut world, |a| {
+            a.modes
+                .iter()
+                .any(|m| m.detection_radius_override.is_some())
+        })?;
+        let model = model_of(&world, &[]);
+        let command = command_of(&model, &world, orb)?;
+        assert!(command.zone.is_none(), "no aim");
+        let ability = world
+            .catalog
+            .get(world.entities[&orb].unit_type_id)?
+            .abilities[usize::from(command.ability_index)]
+        .clone();
+        let card = card_for(&world, &[orb]);
+        assert_eq!(
+            labels(&card),
+            [
+                CardLabel::ScanMove,
+                mode_label(command.mode, ModeDirection::Enter)
+            ]
+        );
+        let enter =
+            slot_with(&card, mode_label(command.mode, ModeDirection::Enter)).ok_or("enter")?;
+        assert_eq!(
+            enter.action,
+            CardAction::SwitchMode {
+                mode: command.mode,
+                direction: ModeDirection::Enter
+            }
+        );
+        assert!(card
+            .text
+            .iter()
+            .any(|text| text.caption.ends_with(ability.name.as_str())));
+
+        switch(&mut world, orb);
+        assert!(world.entities[&orb].is_immobile, "anchored in the stance");
+        let card = card_for(&world, &[orb]);
+        assert_eq!(
+            labels(&card),
+            [mode_label(command.mode, ModeDirection::Leave)]
+        );
+        let leave =
+            slot_with(&card, mode_label(command.mode, ModeDirection::Leave)).ok_or("leave")?;
+        assert_eq!(
+            leave.action,
+            CardAction::SwitchMode {
+                mode: command.mode,
+                direction: ModeDirection::Leave
+            }
+        );
+        assert!(!shows_attack(&card));
         assert_eq!(fixed_shown(&card), (true, true), "Stop and Hold Position");
         let leave_name = ability.leave_name.ok_or("a leave name")?;
         assert!(card
