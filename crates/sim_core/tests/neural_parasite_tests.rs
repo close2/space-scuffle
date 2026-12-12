@@ -1,6 +1,6 @@
 //! Neural Parasite on the shipped catalog (plan `2026-12-08-control-spells` §7, P-20 to P-26,
 //! WP3): its admission, the tentacle and the control it gives, what a controlled unit may and
-//! may not do, how the channel breaks and control returns, a controlled hangar unit's members,
+//! may not do (its morphs and builds are plan `2026-12-12-sc2-mechanic-gaps` P-14 to P-16), how the channel breaks and control returns, a controlled hangar unit's members,
 //! the supply ledger under a transfer, and a tentacle whose target dies in flight.
 //!
 //! Units are named by slug, as tests may. The one scratch change (P-20's heroic target) sets the
@@ -380,7 +380,8 @@ fn p21_the_controller_sees_with_the_unit() {
 }
 
 /// P-22: the controller moves it, attacks and casts with it from its own energy; its original
-/// owner's commands are refused; it cannot board, load or unload, morph or build.
+/// owner's commands are refused; it cannot board, load or unload. (It morphs and builds since
+/// plan `2026-12-12-sc2-mechanic-gaps` D-7; that plan's P-14 to P-16.)
 #[test]
 fn p22_what_a_controlled_unit_does() {
     let mut w = world();
@@ -492,65 +493,8 @@ fn p22_what_a_controlled_unit_does() {
         vec![command(BLUE, red_shuttle, UnitOrder::UnloadAll)],
     );
     assert!(refusals(&w).contains(&GameCommandError::SuppressedOrder(red_shuttle)));
-
-    // A morph (the Hydralisk analogue into its Lurker) and a build (the Drone analogue).
-    let hydra = held(&mut w, "thorn_viper", RED, 40.0, 20.0);
-    let drone = held(&mut w, "nectar_worker", RED, 40.0, 30.0);
-    let caster4 = infestor(&mut w, BLUE, 34.0, 20.0);
-    let caster5 = infestor(&mut w, BLUE, 34.0, 30.0);
-    steps(&mut w, 2);
-    take(&mut w, caster4, hydra);
-    take(&mut w, caster5, drone);
-    let hydra_arch = w
-        .catalog
-        .get(w.entities[&hydra].unit_type_id)
-        .expect("registered");
-    let into = hydra_arch
-        .capabilities
-        .morphs
-        .first()
-        .and_then(|morph| w.catalog.id_by_slug(&morph.into))
-        .expect("the Hydralisk analogue morphs");
-    step_with(
-        &mut w,
-        vec![command(BLUE, hydra, UnitOrder::Morph { into })],
-    );
-    assert_eq!(
-        refusals(&w),
-        vec![GameCommandError::SuppressedOrder(hydra)],
-        "it does not morph"
-    );
-    let faction = w
-        .catalog
-        .get(w.entities[&drone].unit_type_id)
-        .expect("registered")
-        .faction;
-    let structure_type = w
-        .catalog
-        .archetypes()
-        .find(|arch| {
-            arch.faction == faction
-                && matches!(arch.shape, sim_types::ShapeKind::BuildingDome { .. })
-        })
-        .map(|arch| arch.unit_type_id)
-        .expect("a structure of the drone's faction");
-    step_with(
-        &mut w,
-        vec![command(
-            BLUE,
-            drone,
-            UnitOrder::Build {
-                structure_type,
-                cell_x: 44,
-                cell_y: 40,
-            },
-        )],
-    );
-    assert_eq!(
-        refusals(&w),
-        vec![GameCommandError::SuppressedOrder(drone)],
-        "it does not build"
-    );
+    // A morph and a build are admitted since plan 2026-12-12-sc2-mechanic-gaps D-7 (B-326):
+    // `mechanic_gaps_tests.rs` P-14 to P-16.
 }
 
 /// P-23: the channel breaks when the controller walks the unit beyond 8 + 5, when the Infestor

@@ -4755,8 +4755,14 @@ fn neural_parasite_values_follow_starcraft() -> TestResult {
         "BuffFlags Channeled, Player Caster, liberty BehaviorData:561, :572"
     );
     assert!(
-        spec.suppress_boarding && spec.suppress_transport && spec.suppress_morph,
-        "SuppressPassenger, CAbilTransport, CAbilSpecialize, liberty BehaviorData:564-566"
+        spec.suppress_boarding && spec.suppress_transport,
+        "SuppressPassenger, CAbilTransport, liberty BehaviorData:564, :566"
+    );
+    // CAbilSpecialize (:565) is the spray loadout, not a morph: builds, warps and morphs stay
+    // enabled (plan 2026-12-12-sc2-mechanic-gaps D-7, N2; B-326).
+    assert!(
+        !spec.suppress_morph,
+        "CAbilSpecialize disables no morph, core AbilData:907-1012"
     );
 
     let ultralisk = catalogs
@@ -7692,8 +7698,10 @@ fn the_building_attack_switch_follows_starcraft() {
                 .is_some_and(|weapon| weapon.target_flags.contains(AttributeFlags::STRUCTURE)),
             "an ordered attack may strike a structure (TargetFilters)"
         );
+        // The unburrow switch follows it (plan `2026-12-12-sc2-mechanic-gaps` D-4); this one
+        // keeps bit 0.
         assert_eq!(
-            archetype.capabilities.autocasts,
+            archetype.capabilities.autocasts[..1],
             [sim_types::AutocastSpec {
                 source: sim_types::AutocastSource::AcquireExcluded,
                 name: "Building Attack".to_owned(),
@@ -8542,9 +8550,17 @@ fn burrowed_stances_follow_starcraft() -> TestResult {
             *orders,
             "{at}: orders"
         );
+        // A burrowed stance keeps only its unburrow, and the Baneling analogue's its Explode
+        // (`liberty` UnitData:9418; plan `2026-12-12-sc2-mechanic-gaps` D-3, E2).
+        let kept: Vec<String> = arch
+            .abilities
+            .iter()
+            .filter(|ability| matches!(ability.effect, sim_types::AbilityEffectSpec::Detonate))
+            .map(|ability| ability.name.clone())
+            .collect();
         assert_eq!(
             mode.abilities,
-            sim_types::StanceAbilities::Only(Vec::new()),
+            sim_types::StanceAbilities::Only(kept),
             "{at}: kept abilities"
         );
         assert!(!arch.stance_armed(Some(mode)), "{at}: no weapon");

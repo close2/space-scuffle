@@ -16,6 +16,9 @@
 //!   in one tick, whatever the `EntityId` order; an attack's suicide is the only burst.
 //! - P-9 (WP3, D-4): the unburrow autocast, off at creation; switched on, it leaves the burrow
 //!   for a visible enemy its rule admits within its range, edge to edge.
+//! - P-14 to P-16 (WP4, D-7): a unit under Neural Parasite builds and morphs as its controller;
+//!   a structure it lays stays the controller's, a Drone analogue returned by a cancel is its
+//!   original owner's, and a morph's supply goes to the supply owner.
 //! - P-20 (WP1, WP2 parts): the derived faction's twins carry the same mode channel flags,
 //!   detonation and abilities.
 //!
@@ -879,5 +882,276 @@ fn unburrow_autocast_filters() -> TestResult {
         })?,
         "an air unit within 5 counts"
     );
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// P-14 to P-16: a unit under Neural Parasite builds and morphs (WP4, D-7).
+// ---------------------------------------------------------------------------------------------
+
+/// A world with one tick of vision computed, `BLUE` and `RED` rich enough to pay anything.
+fn rich_world(seed: u64) -> Result<SimWorld, Box<dyn Error>> {
+    let mut world = world(seed)?;
+    for slot in sim_types::PlayerSlot::ALL.into_iter().take(2) {
+        world.player_resources[slot].minerals = 5_000;
+        world.player_resources[slot].gas = 5_000;
+    }
+    step(&mut world, Vec::new())?;
+    Ok(world)
+}
+
+/// An Infestor analogue for `BLUE` at `position` with full energy, Neural Parasite researched.
+fn infestor(world: &mut SimWorld, position: SimVec2) -> Result<EntityId, Box<dyn Error>> {
+    let arch = row_any(world, "Infestor")?;
+    let caster = world.spawn_unit(arch.unit_type_id, BLUE, position)?;
+    if let Some(entity) = world.entities.get_mut(&caster) {
+        entity.energy = arch.max_energy;
+    }
+    match world.research_upgrade(BLUE, "neural_parasite") {
+        Ok(()) | Err(SimCoreError::UpgradeAlreadyResearched(_)) => Ok(caster),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Casts Neural Parasite from `caster` on `target` and steps until `BLUE` controls it.
+fn take(world: &mut SimWorld, caster: EntityId, target: EntityId) -> TestResult {
+    // Vision first: a cast on an enemy needs its owner to see it.
+    run(world, 2)?;
+    let arch = world.catalog.get(world.entities[&caster].unit_type_id)?;
+    let index = arch
+        .abilities
+        .iter()
+        .position(|ability| ability.name == "Neural Parasite")
+        .ok_or("Neural Parasite")?;
+    assert!(world.execute_ability(caster, u8::try_from(index)?, None, Some(target)));
+    for _ in 0..60 {
+        step(world, Vec::new())?;
+        if world.entities[&target].owner == BLUE {
+            return Ok(());
+        }
+    }
+    Err("the tentacle lands within 60 ticks".into())
+}
+
+fn minerals_and_gas(world: &SimWorld, player: PlayerId) -> (u32, u32) {
+    let resources = world.player_resources[sim_types::PlayerSlot::ALL[usize::from(player.0)]];
+    (resources.minerals, resources.gas)
+}
+
+fn supply_used(world: &SimWorld, player: PlayerId) -> sim_types::Supply {
+    world.player_resources[sim_types::PlayerSlot::ALL[usize::from(player.0)]].supply_used
+}
+
+/// The entities of type `kind`.
+fn of_type(world: &SimWorld, kind: sim_types::UnitTypeId) -> Vec<EntityId> {
+    world
+        .entities
+        .values()
+        .filter(|entity| entity.unit_type_id == kind)
+        .map(|entity| entity.id)
+        .collect()
+}
+
+/// P-14: a controlled SCV analogue builds a Supply Depot analogue paid by its controller; the
+/// depot is the controller's, and stays so when the parasite ends.
+#[test]
+fn neural_parasite_builds() -> TestResult {
+    let mut world = rich_world(47)?;
+    let caster = infestor(&mut world, at(10.0, 20.0))?;
+    let scv = world.spawn_unit(type_of(&world, "SCV")?, RED, at(16.0, 20.0))?;
+    take(&mut world, caster, scv)?;
+    let depot_type = type_of(&world, "Supply Depot")?;
+    let before = minerals_and_gas(&world, BLUE);
+    let red_before = minerals_and_gas(&world, RED);
+    step(
+        &mut world,
+        vec![order(
+            scv,
+            UnitOrder::Build {
+                structure_type: depot_type,
+                cell_x: 18,
+                cell_y: 22,
+            },
+            false,
+        )],
+    )?;
+    let mut depot = None;
+    for _ in 0..120 {
+        step(&mut world, Vec::new())?;
+        depot = of_type(&world, depot_type).first().copied();
+        if depot.is_some() {
+            break;
+        }
+    }
+    let depot = depot.ok_or("the depot's foundation is laid")?;
+    assert_eq!(world.entities[&depot].owner, BLUE, "the controller's");
+    let cost = world.catalog.get(depot_type)?.mineral_cost;
+    assert_eq!(
+        minerals_and_gas(&world, BLUE).0,
+        before.0 - cost,
+        "paid by the controller"
+    );
+    assert_eq!(minerals_and_gas(&world, RED), red_before);
+    step(
+        &mut world,
+        vec![PlayerCommand {
+            player_id: BLUE,
+            entities: vec![caster],
+            order: UnitOrder::CancelChannel,
+            queue: false,
+        }],
+    )?;
+    step(&mut world, Vec::new())?;
+    assert_eq!(world.entities[&scv].owner, RED, "the SCV returns");
+    assert_eq!(
+        world.entities[&depot].owner, BLUE,
+        "the depot stays the controller's"
+    );
+    Ok(())
+}
+
+/// P-15: a controlled Drone analogue lays a Hatchery analogue's foundation, paid by its
+/// controller, and hides inside; the parasite ends (its bearer is hidden), the foundation stays
+/// the controller's; cancelled, the Drone comes out as its original owner's.
+#[test]
+fn neural_parasite_drone_build_and_cancel() -> TestResult {
+    let mut world = rich_world(53)?;
+    let caster = infestor(&mut world, at(10.0, 20.0))?;
+    let drone = world.spawn_unit(type_of(&world, "Drone")?, RED, at(16.0, 20.0))?;
+    take(&mut world, caster, drone)?;
+    let hatchery = type_of(&world, "Hatchery")?;
+    let before = minerals_and_gas(&world, BLUE);
+    step(
+        &mut world,
+        vec![order(
+            drone,
+            UnitOrder::Build {
+                structure_type: hatchery,
+                cell_x: 18,
+                cell_y: 24,
+            },
+            false,
+        )],
+    )?;
+    let mut foundation = None;
+    for _ in 0..200 {
+        step(&mut world, Vec::new())?;
+        foundation = of_type(&world, hatchery).first().copied();
+        if foundation.is_some() {
+            break;
+        }
+    }
+    let foundation = foundation.ok_or("the foundation is laid")?;
+    let cost = world.catalog.get(hatchery)?.mineral_cost;
+    assert_eq!(minerals_and_gas(&world, BLUE).0, before.0 - cost);
+    assert!(
+        world.entities[&drone].is_inside_foundation(),
+        "the Drone hides"
+    );
+    run(&mut world, 2)?;
+    assert!(
+        world.entities[&caster].channel.is_none(),
+        "the parasite ends"
+    );
+    assert_eq!(
+        world.entities[&foundation].owner, BLUE,
+        "the controller's foundation"
+    );
+    step(
+        &mut world,
+        vec![PlayerCommand {
+            player_id: BLUE,
+            entities: vec![foundation],
+            order: UnitOrder::CancelConstruction,
+            queue: false,
+        }],
+    )?;
+    run(&mut world, 2)?;
+    let entity = world.entities.get(&drone).ok_or("the Drone comes out")?;
+    assert!(!entity.is_inside_foundation());
+    assert!(entity.is_alive());
+    assert_eq!(entity.owner, RED, "its original owner's");
+    assert_eq!(entity.controlled_from, None);
+    Ok(())
+}
+
+/// P-16: a controlled Roach analogue morphs into its Ravager analogue: the increment is paid by
+/// the controller (who meets the requirement), the supply increment is charged to the supply
+/// owner (the original owner); when the parasite ends the unit returns to its owner, and the
+/// ledger holds on every tick.
+#[test]
+fn neural_parasite_morph() -> TestResult {
+    let mut world = rich_world(59)?;
+    let caster = infestor(&mut world, at(10.0, 20.0))?;
+    let roach_arch = row_any(&world, "Roach")?;
+    let roach = world.spawn_unit(roach_arch.unit_type_id, RED, at(16.0, 20.0))?;
+    let morph = roach_arch
+        .capabilities
+        .morphs
+        .first()
+        .ok_or("the Roach morphs")?
+        .clone();
+    for slug in &morph.requires_structures {
+        let kind = world.catalog.id_by_slug(slug).ok_or("the requirement")?;
+        world.spawn_structure(kind, BLUE, 40, 40)?;
+    }
+    // The supply owner needs room for the increment; the controller has none to give.
+    world.spawn_unit(type_of(&world, "Overlord")?, RED, at(55.0, 55.0))?;
+    take(&mut world, caster, roach)?;
+    let into = world.catalog.id_by_slug(&morph.into).ok_or("the target")?;
+    let target = world.catalog.get(into)?.clone();
+    let (blue, red) = (
+        minerals_and_gas(&world, BLUE),
+        minerals_and_gas(&world, RED),
+    );
+    let (blue_supply, red_supply) = (supply_used(&world, BLUE), supply_used(&world, RED));
+    step(
+        &mut world,
+        vec![order(roach, UnitOrder::Morph { into }, false)],
+    )?;
+    assert!(
+        world.entities[&roach].is_morphing(),
+        "it morphs: {:?}",
+        last_game_outcome(&world)
+    );
+    let paid = (
+        target.mineral_cost - roach_arch.mineral_cost,
+        target.gas_cost - roach_arch.gas_cost,
+    );
+    assert_eq!(
+        minerals_and_gas(&world, BLUE),
+        (blue.0 - paid.0, blue.1 - paid.1)
+    );
+    assert_eq!(minerals_and_gas(&world, RED), red, "the owner pays nothing");
+    assert_eq!(
+        supply_used(&world, BLUE),
+        blue_supply,
+        "the controller's supply"
+    );
+    assert!(supply_used(&world, RED) > red_supply, "the supply owner's");
+    world.validate_supply_ledger()?;
+    step(
+        &mut world,
+        vec![PlayerCommand {
+            player_id: BLUE,
+            entities: vec![caster],
+            order: UnitOrder::CancelChannel,
+            queue: false,
+        }],
+    )?;
+    step(&mut world, Vec::new())?;
+    assert_eq!(world.entities[&roach].owner, RED, "it returns mid-morph");
+    for _ in 0..400 {
+        step(&mut world, Vec::new())?;
+        world.validate_supply_ledger()?;
+        if !world.entities[&roach].is_morphing() {
+            break;
+        }
+    }
+    assert_eq!(
+        world.entities[&roach].unit_type_id, into,
+        "the morph completes"
+    );
+    assert_eq!(world.entities[&roach].owner, RED);
     Ok(())
 }
