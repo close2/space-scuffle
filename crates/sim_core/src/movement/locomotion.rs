@@ -3346,6 +3346,11 @@ impl MotionDraft<'_> {
 
     /// Searches a new route after terrain refused a chasing step, and gives the target up when
     /// no route reaches firing range.
+    ///
+    /// The fallbacks run in order (plan `2026-12-11-unreachable-attack-target` D-3): a route into
+    /// the band is adopted; against a placed structure, its contact point (B-348); an explicit
+    /// attack walks to the nearest reachable point and ends there (B-360); anything else is
+    /// given up.
     fn reroute_pursuit(
         &mut self,
         scene: &mut MotionScene<'_>,
@@ -3369,9 +3374,25 @@ impl MotionDraft<'_> {
                 self.adopt_detour(path.waypoints)
             }
             RouteSearch::Retargeted(reachable, path) => {
-                self.reach_structure_or_abandon(scene, pursuit, Some((reachable, path.waypoints)))
+                let mut waypoints = path.waypoints;
+                if let Some(point) = self.structure_contact(scene, pursuit, Some(reachable))? {
+                    waypoints.push(point);
+                    self.adopt_structure_contact(scene, pursuit, waypoints, point)
+                } else if pursuit.origin == AttackOrigin::Explicit {
+                    self.walk_to_reachable(scene, pursuit, reachable, waypoints)
+                } else {
+                    self.abandon_pursuit(&mut scene.movement.route_outcomes, pursuit.target);
+                    Ok(())
+                }
             }
-            RouteSearch::Blocked => self.reach_structure_or_abandon(scene, pursuit, None),
+            RouteSearch::Blocked => {
+                if let Some(point) = self.structure_contact(scene, pursuit, None)? {
+                    self.adopt_structure_contact(scene, pursuit, vec![point], point)
+                } else {
+                    self.abandon_pursuit(&mut scene.movement.route_outcomes, pursuit.target);
+                    Ok(())
+                }
+            }
         }
     }
 
@@ -3386,31 +3407,27 @@ impl MotionDraft<'_> {
             .map_err(self.fault())
     }
 
-    /// The last step of a re-route that found no route into the band (plan
-    /// `2026-12-11-melee-reach-to-small-structures` D-1 to D-3, B-348): against a placed
-    /// structure, walk to its contact point seen from the search's reachable point (`retargeted`,
-    /// with the route to it) or, when the search found nothing nearer and the unit stands beside
-    /// the structure, from the unit's own position, if a straight segment reaches it and it lies
-    /// in the band; otherwise give the chase up as before.
-    fn reach_structure_or_abandon(
-        &mut self,
+    /// The contact point a re-route that found no route into the band may walk to instead (plan
+    /// `2026-12-11-melee-reach-to-small-structures` D-1 to D-3, B-348), in world units: against a
+    /// placed structure, its contact point seen from the search's reachable point (`retargeted`)
+    /// or, when the search found nothing nearer and the unit stands beside the structure, from
+    /// the unit's own position, if a straight segment reaches it and it lies in the band. `None`
+    /// when the target is no placed structure or no such point exists.
+    fn structure_contact(
+        &self,
         scene: &mut MotionScene<'_>,
         pursuit: &Pursuit,
-        retargeted: Option<(SimVec2, Vec<SimVec2>)>,
-    ) -> Result<(), MovementInvariant> {
+        retargeted: Option<SimVec2>,
+    ) -> Result<Option<SimVec2>, MovementInvariant> {
         let Some(structure) = scene.map.structures().get(&pursuit.target) else {
-            self.abandon_pursuit(&mut scene.movement.route_outcomes, pursuit.target);
-            return Ok(());
+            return Ok(None);
         };
-        let (from, mut waypoints) = match retargeted {
-            Some(route) => route,
+        let from = match retargeted {
+            Some(reachable) => reachable,
             None if structure_reach::beside_structure(structure, self.actor.position) => {
-                (self.actor.position, Vec::new())
+                self.actor.position
             }
-            None => {
-                self.abandon_pursuit(&mut scene.movement.route_outcomes, pursuit.target);
-                return Ok(());
-            }
+            None => return Ok(None),
         };
         let point = structure_reach::structure_contact_point(
             scene.map,
@@ -3419,13 +3436,19 @@ impl MotionDraft<'_> {
             structure,
             from,
         )
-        .map_err(self.fault())?
-        .filter(|point| within_distance(*point, pursuit.target_pos, pursuit.max));
-        let Some(point) = point else {
-            self.abandon_pursuit(&mut scene.movement.route_outcomes, pursuit.target);
-            return Ok(());
-        };
-        waypoints.push(point);
+        .map_err(self.fault())?;
+        Ok(point.filter(|point| within_distance(*point, pursuit.target_pos, pursuit.max)))
+    }
+
+    /// Adopts `waypoints`, which end at the structure's contact `point`, and reports the walk to
+    /// it (B-348).
+    fn adopt_structure_contact(
+        &mut self,
+        scene: &mut MotionScene<'_>,
+        pursuit: &Pursuit,
+        waypoints: Vec<SimVec2>,
+        point: SimVec2,
+    ) -> Result<(), MovementInvariant> {
         self.adopt_detour(waypoints)?;
         scene.movement.route_outcomes.push(RouteOutcome {
             tick: self.tick,
@@ -3436,6 +3459,42 @@ impl MotionDraft<'_> {
             },
         });
         Ok(())
+    }
+
+    /// What an explicit chase does with a route that ends at `reachable`, outside its weapon
+    /// band (plan `2026-12-11-unreachable-attack-target` D-1, D-2, B-360): walk there along
+    /// `waypoints`, as a move order to an unreachable point does (S-4), or, once arrived by the
+    /// move order's own arrival test (within one step of `reachable` and a straight probe to it
+    /// permitted), end the order with [`RouteOutcomeKind::PursuitAbandoned`].
+    fn walk_to_reachable(
+        &mut self,
+        scene: &mut MotionScene<'_>,
+        pursuit: &Pursuit,
+        reachable: SimVec2,
+        waypoints: Vec<SimVec2>,
+    ) -> Result<(), MovementInvariant> {
+        let position = self.actor.position;
+        let arrived = distance(position, reachable).map_err(self.fault())? <= self.entry.step
+            && probe_permits(
+                scene.map,
+                scene.pathfinder,
+                self.entry.policy,
+                position,
+                reachable,
+            );
+        if arrived {
+            self.abandon_pursuit(&mut scene.movement.route_outcomes, pursuit.target);
+            return Ok(());
+        }
+        scene.movement.route_outcomes.push(RouteOutcome {
+            tick: self.tick,
+            entity: self.entry.id,
+            kind: RouteOutcomeKind::Retargeted {
+                requested: pursuit.target_pos,
+                reachable,
+            },
+        });
+        self.adopt_detour(waypoints)
     }
 
     /// Reports the chase of `target` as abandoned, leaves that target alone for a while, and ends
