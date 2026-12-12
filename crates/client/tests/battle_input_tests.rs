@@ -102,20 +102,48 @@ fn a_click_on_the_inspector_leaves_the_selection_alone() {
     assert_eq!(harness.selection().ids(), [unit]);
 }
 
+/// The id of the unit [`hide_the_marked_bubble`] hides.
+#[derive(Resource)]
+struct HiddenUnit(EntityId);
+
+/// Hides the bubble of [`HiddenUnit`] on every frame, after
+/// [`apply_battle_fog`](client::battle_hud::fog::apply_battle_fog), which owns a live bubble's
+/// visibility under every profile and would show it again on the next frame.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+fn hide_the_marked_bubble(
+    hidden: Res<'_, HiddenUnit>,
+    mut bubbles: Query<'_, '_, (&BubbleInstance, &mut Visibility)>,
+) {
+    for (bubble, mut visibility) in &mut bubbles {
+        if bubble.0.entity_id == hidden.0 {
+            visibility.set_if_neq(Visibility::Hidden);
+        }
+    }
+}
+
+/// The picker reads the bubble's drawn visibility, whichever presentation rule hid it.
 #[test]
 fn a_hidden_bubble_is_clicked_through() {
     let mut harness = Harness::battle();
     let unit = harness.local_army()[0];
     let position = harness.unit_on_screen(unit);
-    let world = harness.app.world_mut();
-    let entity = world
-        .query::<(Entity, &BubbleInstance)>()
-        .iter(world)
-        .find(|(_, bubble)| bubble.0.entity_id == unit)
-        .map(|(entity, _)| entity)
-        .expect("unit bubble");
-    world.entity_mut(entity).insert(Visibility::Hidden);
+    harness.app.insert_resource(HiddenUnit(unit));
+    harness.app.add_systems(
+        Update,
+        hide_the_marked_bubble.after(client::battle_hud::fog::apply_battle_fog),
+    );
     harness.step(2);
+    let world = harness.app.world_mut();
+    let drawn = world
+        .query::<(&BubbleInstance, &InheritedVisibility)>()
+        .iter(world)
+        .find(|(bubble, _)| bubble.0.entity_id == unit)
+        .map(|(_, visibility)| visibility.get())
+        .expect("unit bubble");
+    assert!(!drawn, "the bubble stays hidden");
 
     harness.click(MouseButton::Left, position);
 

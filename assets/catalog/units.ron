@@ -1330,32 +1330,51 @@
                 upgrade_bonus_per_level: 3.0,
                 bonus_upgrade_per_level: 0.0,
             )),
+            // Explosive Payload (plan 2026-12-09-permanent-cloak-and-thor-modes D-4; SC2GameData
+            // 5444e12f13): the Thor's default anti-air, JavelinMissileLaunchers (liberty
+            // WeaponData:211-223; voidmulti :122-124). Range 10, MinScanRange 10.5 (the archetype's
+            // scan_range), Arc 5.625 as High Impact's (one treatment for both, catalog time audit
+            // section 10.5), Period 3 s = 53.57 -> 54, DamagePoint 0.167 -> 3, Backswing 0.5 -> 9 and
+            // the CWeapon random delay (core WeaponData:17-18, :33-39). Its persistent
+            // JavelinMissileLaunchersPersistent (liberty EffectData:2259-2270): Channeled,
+            // PeriodicPeriodArray 0, 0.125, 0.25, 0.125 -> first strike at once, then gaps 2, 4, 2.
+            // Each period launches a ThorAA guided missile, MaxSpeed 20 x 1.4 / 25 = 1.12 per tick
+            // (liberty MoverData:215-224). Its launch validator RangeCheckLE15 has no counterpart in
+            // missile_validation (range 10 keeps every launch within 15): the engine default checks.
             air_weapon: Some((
-                name: "High Impact Payload",
-                // B-123: LanceMissileLaunchers runs LanceMissileLaunchersDamage; its launch-missile
-                // line is commented out in every layer (swarmmulti WeaponData:39-52, void
-                // WeaponData:74-87, voidmulti WeaponData:128-132, EffectData:748-751): instant.
-                visual_kind: Hitscan,
+                name: "Explosive Payload",
+                visual_kind: Projectile,
                 target_flags: (bits: 255),
                 min_range: 0.0,
-                max_range: 11.0,
+                max_range: 10.0,
                 firing_arc_deg: 14.0625,
                 acquire_arc_deg: 2.8125,
                 has_turret: false,
                 turret_turn_rate_deg_per_tick: 0.0,
                 turret_idle: Hold,
-                base_damage: 25.0,
-                attribute_bonuses: [(Massive, 10.0)],
-                attacks_count: 1,
+                // JavelinMissileLaunchersDamage 6 +6 Light (liberty EffectData:2271-2282;
+                // libertymulti :134-137; swarm :312-315).
+                base_damage: 6.0,
+                attribute_bonuses: [(Light, 6.0)],
+                attacks_count: 4,
                 strike_interval_ticks: 0,
-                period_ticks: 23,
+                uneven_strike_intervals_ticks: [2, 4, 2],
+                channeled: true,
+                period_ticks: 54,
                 damage_point_ticks: 3,
                 backswing_ticks: 9,
                 random_delay_ticks: (-1.1161, 2.2321),
-                splash: None,
-                projectile_speed: None,
+                // AreaArray Radius 0.5 Fraction 1, SearchFilters Air (the struck plane), ExcludeArray
+                // Target, OffsetByUnitRadius 0; SameCliff kept as shipped (evidence V-4).
+                splash: Some((
+                    zones: [(radius: 0.5, fraction: 1.0)],
+                    friendly_fire: false,
+                )),
+                projectile_speed: Some(1.12),
                 weapon_class: Some("directorate_vehicle_weapons"),
-                upgrade_bonus_per_level: 3.0,
+                // Vehicle weapons +1 and +1 Light per level (liberty UpgradeData:73, :75, :88;
+                // evidence V-3).
+                upgrade_bonus_per_level: 1.0,
                 bonus_upgrade_per_level: 1.0,
             )),
             weapon: Some((
@@ -1384,6 +1403,71 @@
                 upgrade_bonus_per_level: 3.0,
                 bonus_upgrade_per_level: 0.0,
             )),
+            // High Impact Payload (plan 2026-12-09-permanent-cloak-and-thor-modes D-4): 5.0.14's ThorAP,
+            // entered by ThorAPMode and left by ThorNormalMode (swarmmulti AbilData:138-204; voidmulti
+            // :1039-1064; balancemulti :887-912): Abils, Actor and Stats 2.5 Normal s = 44.64 -> 45
+            // ticks each way, RandomDelayMax 0.25 s = 4.4643 ticks; SuppressMovement (anchored).
+            // B-338: the shipped High Impact weapon ran on a scan range 0.5 short of its 11.
+            modes: [
+                (
+                    mode_name: "high_impact",
+                    cast_ticks: 45,
+                    leave_cast_ticks: 45,
+                    cast_random_delay_max_ticks: 4.4643,
+                    leave_random_delay_max_ticks: 4.4643,
+                    // ThorAP's card keeps Move, Stop, Hold Position, Patrol and Attack (swarmmulti
+                    // UnitData:723-738).
+                    orders: (stop: true, hold_position: true, attack: Attack),
+                    // LanceMissileLaunchers Range 11 is the greater of the stance's weapons' ranges and
+                    // MinScanRanges (Thor's Hammer 7.5): scan 11 (catalog time audit scan table).
+                    scan_range_override: Some(11.0),
+                    // LanceMissileLaunchers as shipped (voidmulti WeaponData:128-132, EffectData:748-751;
+                    // balancemulti WeaponData:118-122, EffectData:650-653).
+                    air_weapon_override: Some(Some((
+                        name: "High Impact Payload",
+                        // B-123: LanceMissileLaunchers runs LanceMissileLaunchersDamage; its launch-missile
+                        // line is commented out in every layer (swarmmulti WeaponData:39-52, void
+                        // WeaponData:74-87, voidmulti WeaponData:128-132, EffectData:748-751): instant.
+                        visual_kind: Hitscan,
+                        target_flags: (bits: 255),
+                        min_range: 0.0,
+                        max_range: 11.0,
+                        firing_arc_deg: 14.0625,
+                        acquire_arc_deg: 2.8125,
+                        has_turret: false,
+                        turret_turn_rate_deg_per_tick: 0.0,
+                        turret_idle: Hold,
+                        base_damage: 25.0,
+                        attribute_bonuses: [(Massive, 10.0)],
+                        attacks_count: 1,
+                        strike_interval_ticks: 0,
+                        period_ticks: 23,
+                        damage_point_ticks: 3,
+                        backswing_ticks: 9,
+                        random_delay_ticks: (-1.1161, 2.2321),
+                        splash: None,
+                        projectile_speed: None,
+                        weapon_class: Some("directorate_vehicle_weapons"),
+                        upgrade_bonus_per_level: 3.0,
+                        bonus_upgrade_per_level: 1.0,
+                    ))),
+                ),
+            ],
+            abilities: [
+                (
+                    // ThorAPMode: ToSelection, no requirement (swarmmulti UnitData:725-728); its card
+                    // names ThorNormalMode the way back.
+                    name: "High Impact Payload",
+                    target_kind: ToggleMode,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 0,
+                    cast_range: 0.0,
+                    effect: SwitchMode(
+                        mode_name: "high_impact",
+                    ),
+                    leave_name: Some("Explosive Payload"),
+                ),
+            ],
             capabilities: (
                 overclock: None,
                 harvester: None,
@@ -1393,8 +1477,15 @@
             effects: (
                 weapons: [
                     (weapon: Primary, travel: Some("cannon_tracer"), impact: Some("cannon_hit")),
-                    // Plan 2026-11-17-effect-snapshot-identity D-7: High Impact Payload.
-                    (weapon: Air, travel: Some("cannon_tracer"), impact: Some("rocket_hit")),
+                    // Explosive Payload, a missile weapon since plan 2026-12-09-permanent-cloak-and-thor-modes
+                    // WP3: the closest shipped missile pair (plan §10), and the anti-air burst the Liberator
+                    // analogue's rockets show, drawn at the 0.5 splash reach it binds to (WP5: the effects
+                    // rule requires every splash weapon to name a splash look, so §10's "no area look"
+                    // gives way to this reused one).
+                    (weapon: Air, travel: Some("rocket_trail"), impact: Some("rocket_hit"), splash: Some("flak_burst")),
+                    // High Impact Payload (the `high_impact` stance's air weapon) keeps the look the default
+                    // air weapon had before WP3 (plan 2026-11-17-effect-snapshot-identity D-7).
+                    (weapon: Air, mode: Some("high_impact"), travel: Some("cannon_tracer"), impact: Some("rocket_hit")),
                 ],
             ),
             veo_prompts: {
@@ -2685,6 +2776,8 @@
             build_time_ticks: 982,
             // GatewayTrain Train5 DarkTemplar Requirements HaveDarkShrine (liberty AbilData:2004-2007), as WarpGateTrain Train5 (liberty AbilData:2966-2969): the Dark Shrine analogue (B-297).
             requires_structures: ["void_sanctuary_dome"],
+            // 5.0.14 DarkTemplar: FlagArray Cloaked 1 (liberty UnitData:3370), card passive PermanentlyCloaked (:3391); no later layer removes the flag (plan 2026-12-09-permanent-cloak-and-thor-modes C1, V-1).
+            permanently_cloaked: true,
             armor_class: Some("enclave_ground_armor"),
             weapon: Some((
                 name: "Warp Blade",
@@ -3025,6 +3118,47 @@
             weapon: None,
             // 5.0.14 Observer: Detector11 (liberty BehaviorData:1175-1178), linked at liberty UnitData:3446; Sight 11 (:3442): detection equals sight (plan 2026-11-23-vision-and-detection D-2).
             detection_radius: Some(11.0),
+            // 5.0.14 Observer: FlagArray Cloaked 1 (liberty UnitData:3435), card passive PermanentlyCloakedObserver (:3454); no later layer removes the flag (plan 2026-12-09-permanent-cloak-and-thor-modes C2, V-1).
+            permanently_cloaked: true,
+            // Surveillance Mode (plan 2026-12-09-permanent-cloak-and-thor-modes D-6, rule 2): 5.0.14's
+            // ObserverSiegeMode, entered by ObserverMorphtoObserverSiege and left by ObserverSiegeMorphtoObserver.
+            modes: [
+                (
+                    mode_name: "surveillance",
+                    // Every morph section 0.75 Normal s = 13.39 -> 13 ticks each way, no RandomDelayMax
+                    // (balancemulti AbilData:1199-1248; voidmulti AbilData:1362-1384).
+                    cast_ticks: 13,
+                    leave_cast_ticks: 13,
+                    cast_random_delay_max_ticks: 0.0,
+                    leave_random_delay_max_ticks: 0.0,
+                    // ObserverSiegeMode: Speed 0, Acceleration 0, turning 0 (voidmulti UnitData:1139-1154).
+                    is_immobile: true,
+                    unpushable: true,
+                    // Sight 13.75 (voidmulti UnitData:1144; the wiki's 17 is not the data, evidence V-6) and
+                    // Detector13p75 in place of Detector11 (:1146; balancemulti BehaviorData:613-617).
+                    sight_radius_override: Some(13.75),
+                    detection_radius_override: Some(13.75),
+                    // The morphed type keeps the Observer's stop and move (evidence V-2): Stop and Hold Position;
+                    // movement is refused by immobility, and an unarmed anchored stance has no A command (plan
+                    // 2026-11-24-attack-orders D-1, as the burrowed Creep Tumor's).
+                    orders: (stop: true, hold_position: true, attack: None),
+                ),
+            ],
+            abilities: [
+                (
+                    // ObserverMorphtoObserverSiege: ToSelection, no cast range (balancemulti AbilData:1223-1248);
+                    // its way back is ObserverSiegeMorphtoObserver (voidmulti UnitData:1150).
+                    name: "Surveillance Mode",
+                    target_kind: ToggleMode,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 0,
+                    cast_range: 0.0,
+                    effect: SwitchMode(
+                        mode_name: "surveillance",
+                    ),
+                    leave_name: Some("Observer Mode"),
+                ),
+            ],
             capabilities: (
                 overclock: None,
                 harvester: None,

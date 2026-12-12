@@ -463,7 +463,7 @@ const fn row(
 }
 
 /// Every shipped weapon, unit and structure, mode overrides included (W-10).
-const DELIVERY_CENSUS: [DeliveryRow; 48] = [
+const DELIVERY_CENSUS: [DeliveryRow; 49] = [
     row("welder_drone", "Drill Slash", "FusionCutter, liberty WeaponData:195", Delivery::Instant),
     row("pulse_bot", "Pulse Carbine", "GuassRifle, liberty WeaponData:203", Delivery::Instant),
     row("rhino_beetle", "Acid Saliva", "AcidSaliva -> AcidSalivaLM, liberty EffectData:2136", Delivery::Missile),
@@ -481,6 +481,13 @@ const DELIVERY_CENSUS: [DeliveryRow; 48] = [
     row("specter_android", "Null-Sniper Rifle", "C10CanisterRifle, liberty WeaponData:573", Delivery::Instant),
     row("napalm_wheeler", "Napalm Emitter", "InfernalFlameThrower, liberty WeaponData:582", Delivery::Instant),
     row("colossus_mech", "Thor's Hammer", "ThorsHammer, liberty WeaponData:224", Delivery::Instant),
+    row(
+        "colossus_mech",
+        "Explosive Payload",
+        "JavelinMissileLaunchers -> JavelinMissileLaunchersPersistent -> JavelinMissileLaunchersLM, \
+         liberty WeaponData:211, EffectData:2259, :1424",
+        Delivery::Missile,
+    ),
     row(
         "colossus_mech",
         "High Impact Payload",
@@ -1198,6 +1205,17 @@ const SC2_STRIKE_SPACING: [(&str, u16, Option<f32>, &str); 8] = [
     ("Queen", 5, Some(5.0), "TalonsMissileBurst 0, 0.3: swarm EffectData:3038; QueenTalonsAGAttackDamageMaxRange: voidmulti EffectData:649, ValidatorData:872"),
 ];
 
+/// `StarCraft` II 5.0.14 multi-strike weapons whose `PeriodicPeriodArray` spaces the strikes
+/// unevenly: `(analogue, weapon, gaps in ticks, source)`, each gap Normal s ÷ 1.4 × 25 rounded
+/// half up (plan `2026-12-09-permanent-cloak-and-thor-modes` D-3, rule 6). Such a weapon
+/// authors no even interval; every other weapon authors no gaps.
+const SC2_UNEVEN_STRIKE_GAPS: [(&str, &str, &[u16], &str); 1] = [(
+    "Thor",
+    "Explosive Payload",
+    &[2, 4, 2],
+    "JavelinMissileLaunchersPersistent 0, 0.125, 0.25, 0.125: liberty EffectData:2259-2270",
+)];
+
 #[test]
 fn b2_strike_spacing_follows_starcraft() -> TestResult {
     let world = flat_world(16)?;
@@ -1218,7 +1236,11 @@ fn b2_strike_spacing_follows_starcraft() -> TestResult {
                 (interval, distance.map(SimScalar::from_f32_lossy))
             });
         for weapon in own_weapons(archetype) {
-            let (interval, distance) = if weapon.attacks_count > 1 {
+            let uneven = SC2_UNEVEN_STRIKE_GAPS
+                .iter()
+                .find(|(unit, name, ..)| Some(*unit) == analogue && *name == weapon.name)
+                .map(|&(_, _, gaps, _)| gaps);
+            let (interval, distance) = if weapon.attacks_count > 1 && uneven.is_none() {
                 (interval, distance)
             } else {
                 (0, None)
@@ -1227,6 +1249,16 @@ fn b2_strike_spacing_follows_starcraft() -> TestResult {
                 (weapon.strike_interval_ticks, weapon.followup_max_distance),
                 (interval, distance),
                 "{} {}: strike spacing as StarCraft II's effect",
+                archetype.slug,
+                weapon.name
+            );
+            assert_eq!(
+                weapon
+                    .uneven_strike_intervals
+                    .as_ref()
+                    .map(sim_types::StrikeIntervals::gaps),
+                uneven,
+                "{} {}: uneven gaps as StarCraft II's effect",
                 archetype.slug,
                 weapon.name
             );
@@ -1305,7 +1337,7 @@ type BonusRow = (
 /// the catalog weapon a row is for when the analogue's weapons differ (plan
 /// `2026-11-05-sc2-deviation-fixes` WP6, B-14; evidence §6.1). A row whose source says "none" is
 /// an analogue whose damage effects set no `AttributeBonus` anywhere in the layer chain.
-const SC2_ATTRIBUTE_BONUSES: [BonusRow; 43] = [
+const SC2_ATTRIBUTE_BONUSES: [BonusRow; 44] = [
     ("SCV", None, &[], "none"),
     ("Marine", None, &[], "none"),
     ("Roach", None, &[], "none"),
@@ -1345,6 +1377,12 @@ const SC2_ATTRIBUTE_BONUSES: [BonusRow; 43] = [
         None,
         &[(Attribute::Light, 6.0)],
         "InfernalFlameThrower, liberty EffectData:2607",
+    ),
+    (
+        "Thor",
+        Some("Explosive Payload"),
+        &[(Attribute::Light, 6.0)],
+        "JavelinMissileLaunchersDamage, liberty EffectData:2271-2282, libertymulti :134-137",
     ),
     (
         "Thor",
@@ -1526,7 +1564,7 @@ type SplashRow = (&'static str, &'static [(f32, f32)], &'static str);
 /// models: `(analogue, [(radius, fraction)], source)` (plan `2026-11-05-sc2-deviation-fixes`
 /// package 8a, B-16; evidence §8.1). The Hellion, Lurker, Colossus and Ultralisk areas are lines and an
 /// arc in the game, so their zones belong with their shapes (B-18, B-19; packages 8b, 8c).
-const SC2_SPLASH_ZONES: [SplashRow; 4] = [
+const SC2_SPLASH_ZONES: [SplashRow; 5] = [
     (
         "Siege Tank",
         &[(0.4687, 1.0), (0.7812, 0.5), (1.25, 0.25)],
@@ -1546,6 +1584,11 @@ const SC2_SPLASH_ZONES: [SplashRow; 4] = [
         "Planetary Fortress",
         &[(0.5, 1.0), (0.8, 0.75), (1.25, 0.375)],
         "TwinIbiksCannon, liberty EffectData:2540-2542",
+    ),
+    (
+        "Thor",
+        &[(0.5, 1.0)],
+        "JavelinMissileLaunchersDamage (Explosive Payload), liberty EffectData:2271-2282",
     ),
 ];
 
@@ -1619,7 +1662,7 @@ fn b16_splash_zones_follow_starcraft() -> TestResult {
 /// 22, package B). A `CEffectDamage` inherits 1 from `DU_WEAP` (`core` EffectData:128) unless it
 /// clears it; a line's searches are `CEffectEnumArea` effects, whose default sets no flag (`core`
 /// EffectData:71-77).
-const SC2_SPLASH_OFFSET: [(&str, bool, &str); 8] = [
+const SC2_SPLASH_OFFSET: [(&str, bool, &str); 9] = [
     (
         "Siege Tank",
         false,
@@ -1661,6 +1704,11 @@ const SC2_SPLASH_OFFSET: [(&str, bool, &str); 8] = [
         "Planetary Fortress",
         false,
         "TwinIbiksCannon clears it: liberty EffectData:2545",
+    ),
+    (
+        "Thor",
+        false,
+        "JavelinMissileLaunchersDamage (Explosive Payload) clears it: liberty EffectData:2271-2282",
     ),
 ];
 
@@ -1707,7 +1755,7 @@ fn q0063_splash_offset_follows_starcraft() -> TestResult {
 /// models: `(analogue, impact, target radius below which the area opens, source)` (plan
 /// `2026-11-23-splash-centres` D-1 to D-5). A `CEffectDamage` impacts `TargetUnitOrPoint` unless
 /// it says otherwise (`core` EffectData:66); a line's searches are placed by their persistent.
-const SC2_SPLASH_IMPACT: [(&str, SplashImpact, Option<f32>, &str); 8] = [
+const SC2_SPLASH_IMPACT: [(&str, SplashImpact, Option<f32>, &str); 9] = [
     (
         "Siege Tank",
         SplashImpact::Target,
@@ -1759,6 +1807,13 @@ const SC2_SPLASH_IMPACT: [(&str, SplashImpact, Option<f32>, &str); 8] = [
         SplashImpact::Target,
         None,
         "TwinIbiksCannon, the default: liberty EffectData:2533-2546",
+    ),
+    (
+        "Thor",
+        SplashImpact::Target,
+        None,
+        "JavelinMissileLaunchersDamage (Explosive Payload), the default: liberty \
+         EffectData:2271-2282",
     ),
 ];
 
@@ -1972,10 +2027,12 @@ fn splash_cliff_follows_starcraft() -> TestResult {
             );
         }
     }
+    // Plan `2026-12-09-permanent-cloak-and-thor-modes` D-4 adds the fifth circle, Explosive
+    // Payload's `JavelinMissileLaunchersDamage` (`DU_WEAP_SPLASH`; evidence V-4).
     assert_eq!(
         (lines, circles, bursts),
-        (3, 4, 1),
-        "§2.3's eight shipped areas"
+        (3, 5, 1),
+        "§2.3's eight shipped areas and Explosive Payload's"
     );
     Ok(())
 }
