@@ -746,3 +746,16 @@ which WP5 must build in place of §2.2 rule 1's 37 (D-1's `floor`).
 | R-A1 | The WP0 §8 counters and base records move to round B, before WP6 | They count events only WP6–WP7 change; round A's S-G1 check is the golden and pin suites themselves, run green on every package | Round B |
 | R-A2 | `DetonationSpec::weapon` is the existing `WeaponSlot` (`Primary`, `Ground`, `Air`) | The Baneling row authors `weapon`, which only `Primary` names; one enum for one meaning | — |
 | R-A3 | Two catalog test tables learn WP2's and WP3's data in WP4's commit (`catalog_reference_values_tests` `burrowed_stances_follow_starcraft`, `the_building_attack_switch_follows_starcraft`) | Found when WP4 ran the whole file; the commits of WP2 and WP3 fail those two tests | — |
+
+## Amendment 1 (orchestrator, 2026-12-12): Q0216 answered; Salvage rounds half up; Q0217 filed
+
+- **Q0216 is closed on `main`.** U-37 is option **(b)**: a fractional Salvage refund **rounds half up**. U-38 to
+  U-44 confirm the defaults this plan builds.
+- **D-1, Completion** reads: its owner gains `round_half_up(refund_fraction × cost)` of each resource, that is
+  `floor(refund_fraction × cost + 1/2)` in `SimScalar` arithmetic (U-37 (b)): the Bunker analogue 100 → **75**
+  minerals; the Sensor Tower analogue 100/50 → **75 minerals, 38 gas**.
+- **§2.2 rule 1** reads "… **75 minerals, 38 gas** (U-37 (b), rounding half up)". P-1's Sensor Tower refund is 75
+  and **38** gas. §13's U-37 line records the default as superseded by (b).
+- **Q0217 filed** ([`0217`](../questions/open/0217-controlled-morph-cancel-refund.md), evidence F-W4): a cancelled
+  morph of a controlled unit refunds the original owner although the controller paid. Default **(a) keep**: fixing
+  it needs a recorded payer, a new hashed field outside this batch. The build proceeds on (a).
