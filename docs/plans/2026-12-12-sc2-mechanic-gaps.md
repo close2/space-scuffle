@@ -722,3 +722,27 @@ B-362 and B-363 are reserved for findings during the build.
 - Question: **Q0216**; engine details **U-37 to U-44**.
 - No new `UnitOrder` tag (Salvage and Detonate are ability effects; `CancelChannel` is reused).
 - Scratch: `~/scratch/plan-gaps/` (census script), `~/scratch/gaps-build/` (build records).
+
+## As built (implementation agent, round A, 2026-12-12; before merge)
+
+Branch `gaps-build`, on `origin/main` `b9aa96bc` (merged). WP0–WP4, latent: every golden checkpoint and pin unchanged
+(S-G1 did not fire; evidence §2). Q0216 was answered on `main` during the round: U-39, U-40 and U-41, the defaults
+round A builds, are confirmed; **U-37 is option (b), round half up (the Sensor Tower's gas refund 38, not 37)**,
+which WP5 must build in place of §2.2 rule 1's 37 (D-1's `floor`).
+
+| WP | Commit | As built |
+|---|---|---|
+| WP0 | `83df6861` | V-1 to V-8 settled (evidence §1); B-362 registered (V-7: the Drone analogue's burrow stops at once where 5.0.14 waits to stop). The §8 counters and base records were not run in this round (decision R-A1 below) |
+| WP1 | `caadbc81` | D-5 as planned. `UnitModeSpec::interruptible(leaving)`; `mode_switch::mode_channel_interruptible`, `SimWorld::interrupt_mode_channel` (reuses landing's restore, renamed `stay_in_leaving_stance`) and `interrupt_for_order`, called from `route_command` before the non-queued orders that replace a unit's orders (`interrupts_mode_channel`: move, attack-move, follow, stop, hold, attack, cast, build, construct, harvest, return, load, morph). A non-queued switch back ends the channel and is taken (evidence F-W1). A zoned mode may not be interruptible (validation) |
+| WP2 | `2c45a34c` | D-3. `DetonationSpec { weapon: WeaponSlot, on_death }` names the existing `WeaponSlot` (`Primary` for the Baneling row's `weapon`), not a new `Ground`/`Air` pair (decision R-A2). `combat_resolution/detonation.rs` (`resolve_detonation`, `release_death_bursts`), `catalog/detonation_validation.rs`, `UnitArchetype::weapon_in_slot`. `admit_cast` lets a `Detonate` through a mode channel. `DetonationRecord` is not built (WP8's feed) |
+| WP3 | `a637ccc5` | D-4. `AutocastKey::LeaveMode { mode }` encodes as tag 3 (rides schema 90). `UnitCatalog::autocast_key` takes the archetype. `world/auto_leave.rs`: noted in the upkeep walk, acted on after the automatic morphs; the enemy test walks the entities (the spatial hash holds the previous tick's positions at upkeep; PERFORMANCE RATIONALE in the code). The switch unlocks with the mode's switch (player view, client card) |
+| WP4 | `ea6da564` | D-7. `neural_parasite` drops `suppress_morph`; `admit_morph` charges the supply to the supply owner (evidence V-5). No hide-path field (V-4) |
+| Fixes | `2fc2ad1f` | The quick gate's first run found four suites that WP1–WP3 change by design (evidence §2): `stance_orders_tests` P-1 and P-2 (an immediate order in an interruptible channel, U-40), `runtime_catalog_tests` (a target-centred area cannot carry a detonation), `sim_fixtures` `matchup` (a standing order after an interruptible switch ends it) and the charter's C7 count |
+
+**Decisions recorded (Q0002).**
+
+| # | Decision | Why | Brought back by |
+|---|---|---|---|
+| R-A1 | The WP0 §8 counters and base records move to round B, before WP6 | They count events only WP6–WP7 change; round A's S-G1 check is the golden and pin suites themselves, run green on every package | Round B |
+| R-A2 | `DetonationSpec::weapon` is the existing `WeaponSlot` (`Primary`, `Ground`, `Air`) | The Baneling row authors `weapon`, which only `Primary` names; one enum for one meaning | — |
+| R-A3 | Two catalog test tables learn WP2's and WP3's data in WP4's commit (`catalog_reference_values_tests` `burrowed_stances_follow_starcraft`, `the_building_attack_switch_follows_starcraft`) | Found when WP4 ran the whole file; the commits of WP2 and WP3 fail those two tests | — |

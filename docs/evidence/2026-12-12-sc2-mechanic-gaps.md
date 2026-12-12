@@ -4,7 +4,8 @@ This file records what was read and measured for plan
 [`2026-12-12-sc2-mechanic-gaps`](../plans/2026-12-12-sc2-mechanic-gaps.md). Scratch material, never committed, is in
 `~/scratch/gaps-build/`.
 
-**Trees.** Base: `origin/main` `3263338f` (the plan, on `d370752f`), branch `gaps-build`.
+**Trees.** Base: `origin/main` `3263338f` (the plan, on `d370752f`), branch `gaps-build`; round A merged
+`origin/main` `b9aa96bc` (Q0216 closed: U-37 (b), the rest the defaults).
 
 ## 1. WP0: verify items
 
@@ -26,4 +27,28 @@ Each item was settled by reading the code named; none contradicts §2.2 or a Q02
 | # | Finding | Decision |
 |---|---|---|
 | F-W1 | WP1: a non-queued `SwitchMode` that reverses an interruptible channel (Unburrow while burrowing, the Thor's switch back) ends the channel and is counted as taken; one in the channel's own direction is refused as before (`StanceRefuses`) | The player's intent, with no restart of the channel |
-| F-W4 | WP4: a cancelled morph of a controlled unit refunds its supply owner (today's rule), though its controller paid | Kept: `MorphProgress` records no payer; a payer field would be a hashed change outside this plan |
+| F-W4 | WP4: a cancelled morph of a controlled unit refunds its supply owner (today's rule), though its controller paid | Kept: `MorphProgress` records no payer; a payer field would be a hashed change outside this plan. Proposed to the orchestrator with round A's hand-back |
+| F-W5 | WP3: the unburrow autocast's enemy test reads the vision of the previous tick's vision phase, as acquisition's prepared reads do, and walks the entities rather than the spatial hash (which holds the previous tick's positions during upkeep) | Recorded in `world/auto_leave.rs` (PERFORMANCE RATIONALE) |
+
+## 2. Round A: S-G1 (WP1–WP4 latent)
+
+**S-G1 did not fire.** The golden replays (`sim_core` `golden_replay_tests`) ran green after WP1 (`caadbc81`) and
+after WP3 (`a637ccc5`). The quick gate's first run, on the merged tree `e4d64713` (WP0–WP4 on `origin/main`
+`b9aa96bc`), ran 232 targets: `golden_replay_tests`, `determinism_lockstep_tests`, `coven_mirror_tests`, every
+`horizon_*` pin and `sim_fixtures` `trace_tests` passed, as did `showcase_storyboard_tests`. The matrix
+(`sc2_who_wins_matchup_matrix_tests`) is not in the quick tier; its run on the final tree is in the round's hand-back.
+The plan predicted no pinned world would move (§8): every new rule is off in every shipped world (an interruptible
+channel ends only on a Cancel or an order given while it runs; no script issues Explode or the unburrow switch; the
+death burst is authored off until WP7; no script casts Neural Parasite).
+
+Four suites failed on that run, each a designed consequence, not a moved world; fixed in `2fc2ad1f`:
+
+| Suite | Why | Fix |
+|---|---|---|
+| `sim_core` `stance_orders_tests` P-1, P-2 | An immediate Stop or attack given to a burrowing Roach analogue now ends the burrow (U-40) where the test expected the order judged against the burrowed stance | An immediate order in an interruptible channel is compared with a Cancel given just before it |
+| `sim_core` `runtime_catalog_tests` `an_edited_splash_impact_moves_the_burst` | Its edit centres the Baneling row's area on the target, which a detonation may not carry (D-3 validation) | The edit also removes the row's detonation and Explode |
+| `sim_fixtures` `matchup` `mode_commands_precede_the_standing_order_which_survives_the_switch` | Its battle picks the first mode that takes Hold Position, now an interruptible switch, which the standing order ends | It picks a mode whose entering channel runs on. The matrix itself is unchanged: its one burrowing side (battle 21) gives no standing order |
+| `workspace_checks` `charter` C7 | `AutoLeaveDef::range` is one more authored `f32` in `catalog.rs` | The allowlist counts it, with its reason |
+
+The gate's report called three of these flaky: they passed on its rerun because the fixes were written while it ran.
+They are not flakes.
