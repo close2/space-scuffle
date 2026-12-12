@@ -1033,6 +1033,11 @@ mod tests {
                 unit_type: UnitTypeId(166),
                 position: [41.5, 41.5],
             }],
+            salvages: vec![SalvageView {
+                entity: EntityId(12),
+                remaining_ticks: 40,
+                total_ticks: 89,
+            }],
         }
     }
 
@@ -1219,6 +1224,30 @@ mod tests {
         let text = ron::to_string(&view).expect("the view has no unserializable field");
         assert!(
             !text.contains("channel_states"),
+            "an empty list is skipped: {text}"
+        );
+        let back: PlayerView = ron::from_str(&text).expect("a missing list reads as empty");
+        assert_eq!(back, view);
+    }
+
+    /// Plan `2026-12-12-sc2-mechanic-gaps` D-11: a view without a salvage keeps its bytes, a
+    /// non-empty list round-trips, and the lookup finds a listed structure's countdown.
+    #[test]
+    fn a_view_without_salvages_keeps_its_bytes() {
+        let mut view = populated();
+        assert_eq!(
+            view.salvage(EntityId(12)).map(|s| s.remaining_ticks),
+            Some(40)
+        );
+        assert_eq!(view.salvage(EntityId(13)), None);
+        let with = ron::to_string(&view).expect("the view has no unserializable field");
+        assert!(with.contains("salvages"), "a non-empty list is written");
+        let back: PlayerView = ron::from_str(&with).expect("its own output parses");
+        assert_eq!(back, view);
+        view.salvages.clear();
+        let text = ron::to_string(&view).expect("the view has no unserializable field");
+        assert!(
+            !text.contains("salvages"),
             "an empty list is skipped: {text}"
         );
         let back: PlayerView = ron::from_str(&text).expect("a missing list reads as empty");

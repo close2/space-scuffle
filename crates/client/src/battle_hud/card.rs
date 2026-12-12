@@ -3674,7 +3674,7 @@ mod tests {
     #[test]
     fn salvage_and_explode_are_instant_casts() -> TestResult {
         let mut world = flat_world()?;
-        let salvager = type_where(&mut world, |a| {
+        let salvager = type_where(&world, |a| {
             is_dome(a)
                 && a.abilities.iter().any(|ability| {
                     matches!(ability.effect, sim_types::AbilityEffectSpec::Salvage(_))
