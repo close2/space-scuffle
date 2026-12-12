@@ -89,14 +89,10 @@ impl SimWorld {
         let Some(spec) = self.effective_transport(target, owner) else {
             return false;
         };
-        let fits_each = self
-            .entities
-            .values()
-            .filter(|entity| entity.transport_carrier() == Some(carrier))
-            .all(|entity| {
-                self.spec_admits(&spec, entity.id)
-                    && self.passenger_slots(entity.id) <= spec.max_cargo_size
-            });
+        let fits_each = self.hold_passengers(carrier).all(|entity| {
+            self.spec_admits(&spec, entity.id)
+                && self.passenger_slots(entity.id) <= spec.max_cargo_size
+        });
         fits_each
             && self.carrier_slots_used(carrier) <= spec.cargo_space
             && self.carrier_passenger_count(carrier) <= spec.max_cargo_count
@@ -116,13 +112,10 @@ impl SimWorld {
         })
     }
 
-    /// Passengers registered aboard `carrier`, dead ones awaiting reap included.
-    fn carrier_passenger_count(&self, carrier: EntityId) -> u32 {
-        let count = self
-            .entities
-            .values()
-            .filter(|entity| entity.transport_carrier() == Some(carrier))
-            .count();
+    /// Passengers registered aboard `carrier`'s hold, dead ones awaiting reap included (plan
+    /// `2026-12-09-nydus-network` D-2: every exit of a shared hold counts the whole hold).
+    pub(crate) fn carrier_passenger_count(&self, carrier: EntityId) -> u32 {
+        let count = self.hold_passengers(carrier).count();
         u32::try_from(count).unwrap_or(u32::MAX)
     }
 
@@ -227,11 +220,9 @@ impl SimWorld {
             .map_or(0, |arch| arch.cargo_size)
     }
 
-    /// Slots of `carrier` already taken.
+    /// Slots of `carrier`'s hold already taken (plan `2026-12-09-nydus-network` D-2).
     pub(crate) fn carrier_slots_used(&self, carrier: EntityId) -> u32 {
-        self.entities
-            .values()
-            .filter(|entity| entity.transport_carrier() == Some(carrier))
+        self.hold_passengers(carrier)
             .map(|entity| self.passenger_slots(entity.id))
             .sum()
     }
@@ -404,8 +395,16 @@ impl SimWorld {
 
     /// Ends `carrier`'s unload here, if any: a load order involving it was admitted, so it
     /// never drops a unit it is picking up (plan `2026-12-07-transport-unload-cadence`
-    /// Amendment 1, D-A2 rule 4; Q0195 U-4).
+    /// Amendment 1, D-A2 rule 4; Q0195 U-4). An exit of a shared hold keeps its stream: its
+    /// boarding bound already keeps newcomers aboard, and 5.0.14 keeps loading and unloading a
+    /// hold independent (plan `2026-12-09-nydus-network` D-4; Q0205 U-17).
     fn end_unload_here(&mut self, carrier: EntityId) {
+        if self
+            .transport_spec(carrier)
+            .is_some_and(|spec| spec.hold.is_some())
+        {
+            return;
+        }
         if let Some(entity) = self.entities.get_mut(&carrier) {
             entity.unload_here = None;
         }
@@ -432,7 +431,7 @@ impl SimWorld {
         if target.is_loaded_in_transport() {
             return Err(TransportAdmissionError::AlreadyLoaded(passenger).into());
         }
-        if target.is_housed() {
+        if target.is_housed() || target.is_inside_foundation() {
             return Err(GameCommandError::UntargetableTarget(passenger));
         }
         if !target.is_completed {
@@ -598,6 +597,7 @@ impl SimWorld {
             && entity.is_completed
             && !entity.is_loaded_in_transport()
             && !entity.is_housed()
+            && !entity.is_inside_foundation()
             && !super::passenger_busy(entity)
             && self.can_board(entity.id)
             && !self.has_transport_passengers_prevalidated(entity.id)
@@ -607,7 +607,10 @@ impl SimWorld {
     /// Admits `UnloadAll` (`at` is `None`) or `UnloadAt { target }` for every selected carrier
     /// holding passengers (plan `2026-12-07-transport-unload-cadence` D-4). An air carrier's
     /// target is moved into its domain ([`Self::clamp_into_map`]); a ground carrier walks to the
-    /// target's free cell when it steps the order ([`Self::pursuit_goal`]).
+    /// target's free cell when it steps the order ([`Self::pursuit_goal`]). An unfinished
+    /// carrier, which holds cargo only as an emerging exit of a shared hold, is left out; when
+    /// it is all that holds any, the refusal is `IncompleteEntity` (plan
+    /// `2026-12-09-nydus-network` D-2, D-10).
     pub(crate) fn admit_unload(
         &mut self,
         player: PlayerId,
@@ -617,8 +620,17 @@ impl SimWorld {
     ) -> Result<GameCommandReceipt, GameCommandError> {
         self.validate_selection(player, recipients)?;
         let mut count = 0;
+        let mut incomplete = None;
         for &id in recipients {
             if !self.has_transport_passengers_prevalidated(id) {
+                continue;
+            }
+            if self
+                .entities
+                .get(&id)
+                .is_some_and(|carrier| !carrier.is_completed)
+            {
+                incomplete.get_or_insert(id);
                 continue;
             }
             let order = match at {
@@ -631,7 +643,9 @@ impl SimWorld {
             count += 1;
         }
         if count == 0 {
-            return Err(GameCommandError::NothingToUnload);
+            return Err(incomplete.map_or(GameCommandError::NothingToUnload, |id| {
+                TransportAdmissionError::IncompleteEntity(id).into()
+            }));
         }
         Ok(GameCommandReceipt::Accepted { recipients: count })
     }
@@ -688,7 +702,20 @@ impl SimWorld {
             self.end_task(id, Some(TaskEventKind::CarrierUnavailable));
             return;
         }
+        if !self.door_open(carrier) {
+            // The door's period runs: the passenger keeps its order and waits at the door
+            // (plan `2026-12-09-nydus-network` D-3).
+            return;
+        }
         self.board_at_the_door(id, id, carrier);
+    }
+
+    /// Whether `carrier` may take a passenger aboard this tick: its load period has run out
+    /// (`Entity::load_cooldown` is 0; plan `2026-12-09-nydus-network` D-3).
+    fn door_open(&self, carrier: EntityId) -> bool {
+        self.entities
+            .get(&carrier)
+            .is_some_and(|entity| entity.load_cooldown == 0)
     }
 
     /// One tick of a `LoadUnit` order at the front of carrier `id`'s queue (plan
@@ -720,7 +747,7 @@ impl SimWorld {
             self.end_task(id, Some(TaskEventKind::CarrierUnavailable));
             return;
         }
-        if target.is_housed() {
+        if target.is_housed() || target.is_inside_foundation() {
             return;
         }
         if !self.within_boarding_reach(actor, target, spec.load_range) {
@@ -729,6 +756,9 @@ impl SimWorld {
             return;
         }
         self.halt_task(id);
+        if !self.door_open(id) {
+            return;
+        }
         if self.board_at_the_door(id, passenger, id) {
             self.end_task(id, None);
         }
@@ -759,8 +789,10 @@ impl SimWorld {
     }
 
     /// Loads `passenger` into `carrier` once they meet, for the task of `actor` (one of the
-    /// two); true if it boarded. A refusal ends `actor`'s task with
-    /// [`TaskEventKind::CarrierUnavailable`], and a corrupt relation is also diagnosed.
+    /// two); true if it boarded, which starts the carrier's load period (`load_period_ticks`;
+    /// plan `2026-12-09-nydus-network` D-3). A refusal ends `actor`'s task with
+    /// [`TaskEventKind::CarrierUnavailable`], and a corrupt relation is also diagnosed, except
+    /// for a passenger in a cliff jump: the task waits for its landing.
     fn board_at_the_door(
         &mut self,
         actor: EntityId,
@@ -768,7 +800,18 @@ impl SimWorld {
         carrier: EntityId,
     ) -> bool {
         match self.load_transport_prevalidated(passenger, carrier) {
-            Ok(_) => true,
+            Ok(_) => {
+                let period = self
+                    .transport_spec(carrier)
+                    .map_or(0, |spec| spec.load_period_ticks);
+                if let Some(entity) = self.entities.get_mut(&carrier) {
+                    entity.load_cooldown = period;
+                }
+                true
+            }
+            // A jumping passenger boards once it lands: the task waits (plan
+            // `2026-12-10-cliff-walkers-and-jumpers` Amendment 1 C-4, U-30).
+            Err(TransportAdmissionError::InCliffJump(_)) => false,
             Err(TransportAdmissionError::Invariant(source)) => {
                 self.report_transport_invariant(source);
                 self.end_task(actor, Some(TaskEventKind::CarrierUnavailable));
@@ -850,17 +893,34 @@ impl SimWorld {
     /// [`Self::step_unload_here`] steps whatever order the carrier takes up next, so a later
     /// `Move` does not end them. A carrier with nobody aboard is left as it was.
     pub(crate) fn step_unload(&mut self, id: EntityId) {
-        if self.transport_spec(id).is_none() {
+        let Some(spec) = self.transport_spec(id) else {
             self.end_task(id, Some(TaskEventKind::NotCapable));
             return;
-        }
-        let aboard = self.has_transport_passengers_prevalidated(id);
-        if let Some(carrier) = self.entities.get_mut(&id) {
-            if aboard {
-                carrier.unload_here = Some(UnloadHere::default());
-            }
+        };
+        if self.has_transport_passengers_prevalidated(id) {
+            self.start_unload_here(id, &spec);
         }
         self.finish_task_gliding(id);
+    }
+
+    /// Starts, or re-issues, carrier `id`'s unload here (plan `2026-12-09-nydus-network` D-4).
+    /// The stream takes the passengers aboard now: its bound is the world's next boarding place,
+    /// so a unit boarding later stays aboard; a re-issued stream raises the bound to take them
+    /// too (Q0205 U-19). A new stream's first drop waits the spec's
+    /// `initial_unload_delay_ticks` (`InitialUnloadDelay`), or the period still running if
+    /// longer; a re-issued one keeps its countdown, which outlives orders.
+    fn start_unload_here(&mut self, id: EntityId, spec: &TransportSpec) {
+        let bound = self.next_boarding_seq;
+        let Some(carrier) = self.entities.get_mut(&id) else {
+            return;
+        };
+        if carrier.unload_here.is_none() {
+            carrier.unload_cooldown = carrier.unload_cooldown.max(spec.initial_unload_delay_ticks);
+        }
+        carrier.unload_here = Some(UnloadHere {
+            idle_ticks: 0,
+            boarded_before: bound,
+        });
     }
 
     /// One tick of an `UnloadAt { target }` order at the front of `id`'s queue: Unload All At
@@ -877,6 +937,23 @@ impl SimWorld {
             self.end_task(id, Some(TaskEventKind::NotCapable));
             return;
         };
+        if spec.initial_unload_delay_ticks > 0 && !self.carrier_moves(id) {
+            // A structure with an initial delay is in reach of the point on the order's first
+            // tick or never; in reach, Unload All At sets down exactly what Unload All does,
+            // around the structure, so it hands over to the unload here, which takes the delay
+            // (plan `2026-12-09-nydus-network` D-4; validation lets only a structure have one).
+            match self.approach_unload_point(id, &spec, target) {
+                Some(true) => {
+                    if self.has_transport_passengers_prevalidated(id) {
+                        self.start_unload_here(id, &spec);
+                    }
+                    self.finish_task_gliding(id);
+                }
+                Some(false) => {}
+                None => self.end_task(id, Some(TaskEventKind::Unreachable)),
+            }
+            return;
+        }
         let mut passengers = std::mem::take(&mut self.economy.passengers);
         self.collect_passengers_in_load_order(id, &mut passengers);
         let outcome = self.unload_step(id, &spec, Some(target), &passengers);
@@ -940,8 +1017,20 @@ impl SimWorld {
             }
             return;
         };
+        let bound = self
+            .entities
+            .get(&id)
+            .and_then(|carrier| carrier.unload_here)
+            .map_or(0, |state| state.boarded_before);
         let mut passengers = std::mem::take(&mut self.economy.passengers);
         self.collect_passengers_in_load_order(id, &mut passengers);
+        // Only the cargo aboard when the stream started, or was last re-issued, leaves (plan
+        // `2026-12-09-nydus-network` D-4); when none of it is left the stream ends.
+        passengers.retain(|passenger| {
+            self.entities
+                .get(passenger)
+                .is_some_and(|entity| entity.boarding_seq < bound)
+        });
         let outcome = self.unload_step(id, &spec, None, &passengers);
         let left = passengers.len();
         self.economy.passengers = passengers;
@@ -970,10 +1059,11 @@ impl SimWorld {
         }
     }
 
-    /// Fills `out` with the living passengers aboard `carrier` in load order: ascending
+    /// Fills `out` with the living passengers aboard `carrier`'s hold in load order: ascending
     /// [`Entity::boarding_seq`], first aboard first out (plan
     /// `2026-12-07-transport-unload-cadence` Amendment 1, D-A1), ties (none in a valid world)
-    /// by id.
+    /// by id. For an exit of a shared hold, whichever exit they entered by (plan
+    /// `2026-12-09-nydus-network` D-2; 5.0.14's hold is one queue).
     pub(crate) fn collect_passengers_in_load_order(
         &self,
         carrier: EntityId,
@@ -981,9 +1071,8 @@ impl SimWorld {
     ) {
         out.clear();
         out.extend(
-            self.entities
-                .values()
-                .filter(|entity| entity.transport_carrier() == Some(carrier) && entity.is_alive())
+            self.hold_passengers(carrier)
+                .filter(|entity| entity.is_alive())
                 .map(|entity| entity.id),
         );
         out.sort_unstable_by_key(|id| {
@@ -1108,7 +1197,7 @@ impl SimWorld {
         let Some(spot) = self.unload_spot(passenger, centre, bound) else {
             return false;
         };
-        match self.unload_transport_prevalidated(passenger, spot) {
+        match self.unload_through_prevalidated(passenger, carrier, spot) {
             Ok(_) => true,
             Err(TransportAdmissionError::Invariant(source)) => {
                 self.report_transport_invariant(source);

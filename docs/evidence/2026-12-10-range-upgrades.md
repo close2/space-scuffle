@@ -1,4 +1,4 @@
-# Evidence: range upgrades that name one weapon or one ability (WP0)
+# Evidence: range upgrades that name one weapon or one ability (WP0–WP4)
 
 Records for plan [`2026-12-10-weapon-and-ability-range-upgrades`](../plans/2026-12-10-weapon-and-ability-range-upgrades.md)
 WP0 (§11): the static probe of §8, the census of 5.0.14 upgrade effects that name a weapon, an ability or an effect,
@@ -75,3 +75,98 @@ Conclusions:
 - Bugs: B-330 restated, B-353, B-354 (this plan's reservation), B-356 (V-4). B-355 is the faction-construction
   plan's (Lurker Den price; on branch `faction-build` it is still written as B-353 and renumbers when it lands).
 - No schema number (plan §6).
+
+## 5. WP3: worlds that move (plan §8, Amendment 1 A1.2 item 2)
+
+Branch `range-build` (built on `cloak-thor-build` 516c40b0), head of WP3. Method: the WP3 code is inert without its
+data (a line without `count` runs every offset, a splash without `requires_weapon_range` checks nothing), so the
+"before" arm runs the head binary on the catalog of the WP2 commit (`ec57b04d`, `units.ron` and `upgrades.ron`) and
+the "after" arm on the head catalog. Outputs in `~/scratch/range-build/`.
+
+- **Battle 21** (`21_lurker_vs_6_marines`, the shipped pipeline the matrix runs): `matchup_trace --battle
+  21_lurker_vs_6_marines --seeds 24 --no-unit-csv --catalog-dir <arm>` on the 4 seeds of record and 24 more. `seeds.csv`
+  and every per-seed `ticks.csv` are byte-identical before and after: no first differing tick. The Lurker survives on
+  every seed; red survivors 0 / 1 / 2 on 9 / 13 / 6 of the 28 seeds (the seeds of record: 3203386110 tick 439 red 0,
+  11 tick 500 red 1, 22 tick 401 red 0, 33 tick 500 red 2). The expectation `blue (1, 1), red (0, 2)` stands: no
+  marine in this battle stands on the line beyond the weapon's range plus both radii when a search reaches it.
+- **`showcase_effects`** (two `burrow_scorpion`, loadout `showcase_siege_line`), 1,200 ticks headless: a digest of every
+  entity's id, position and life per tick is identical before and after on every tick; deaths per side 4 / 16 at
+  tick 1,200 in both. The capture's `siege` take is unaffected. `scenario_tests`
+  (`the_showcase_effects_battle_anchors_burrows_and_fights`) and `mode_switch_direction_tests` pass.
+- **Goldens and pinned checksums:** `golden_replay_tests` and `checksum_state_tests` pass unchanged after WP1, WP2 and
+  WP3 (S-R1 not triggered).
+
+## 6. WP1–WP4: the build's decisions and pending runs
+
+Branch `range-build`: WP1 `ad258b42`, WP2 `ec57b04d`, WP3 `81fdc548`, WP4 the bookkeeping commit. The plan's
+`## As built` states each decision in full.
+
+- **Copied weapons share a key.** A slot that defaults to `weapon` carries that weapon's key; uniqueness is proven over
+  distinct weapons (`assign_weapon_keys`, `validate_weapon_keys` in `crates/sim_core/src/catalog/range_upgrades.rs`).
+- **Grooved Spines: one row.** `thorn_viper`'s air spec is a copy of `weapon`, so one `ModifyWeapon(weapon: Primary,
+  scan_range_delta: 1.0)` row reaches both specs of 5.0.14's `NeedleSpines`, not Amendment 1 A1.2's two.
+- **Legacy `SiegeModeToggle`.** A `ModifyWeapon` whose target has a `SiegeModeToggle` ability is refused at load (its
+  sieged weapon has no key). No shipped upgrade names such a target.
+- **Before arm (§5).** WP3's code is inert without its data, so the head binary on WP2's catalog is the before world;
+  battle 21 and `showcase_effects` are identical in both arms.
+- **No schema number**; goldens and pinned checksums unchanged after every WP (S-R1, S-R6 not fired).
+- **S-R5, first measurement (wall clock unreadable).** Unit `ss-range-bench`, `cargo bench -p sim_core --bench
+  throughput`, base `516c40b0` against head `81fdc548`, three runs each at loads 50–185 on 16 cores (ms per run,
+  runs 1..3): `64x64, 400` base 66/61/52 (median 61), head 59/63/57 (median 59, −3.3 %); the `sky_bastion` row
+  (`64x64, 160 squad units | 80`: Salvo squads, 40 `sky_bastion` in fighter mode, 40 `flying_saucer`, 20
+  `spore_matriarch` against 60 `vector_interceptor`, 250 warm ticks) base 226/237/231 (median 231), head
+  203/232/233 (median 232, +0.4 %). The run-to-run spread (12–21 %) is far above the 2 % bar, so the method
+  changed to callgrind instruction counts, following Q0213's precedent (cliff plan Amendment 2 follow-up).
+- **S-R5, callgrind (fired).** Driver `~/scratch/range-build/cgdriver/make.sh`: each tree's own throughput bench,
+  one row (`CG_ROW` = `400` or `squad`), its warm ticks, then 0 or 300 ticks; per-tick Ir = (Ir at 300 − Ir at
+  0) / 300, one run per arm. Bar fixed before the run: head ≤ base × 1.02 per row. Checksums equal in both arms
+  at both tick counts. Result (`~/scratch/range-build/cg.log`):
+
+  | Row | Base Ir/tick | Head Ir/tick | Change | Bar |
+  |---|---:|---:|---:|---|
+  | `64x64, 400` | 84,119,589 | 86,534,136 | +2.87 % | FAIL |
+  | `sky_bastion` (squad) | 22,319,794 | 22,954,828 | +2.85 % | FAIL |
+
+  The profiles' per-function difference puts the cost in `WeaponResearch::weapon_deltas` (+1.31 M Ir per tick on
+  the 400 row, +0.39 M on the squad row) and `range_and_scan` (+0.52 M, +0.10 M): the upgrade catalog's index is
+  keyed by archetype slug (`BTreeMap<String, _>`), and every range read probed it and filtered by completed
+  slugs.
+- **S-R5's remedy: D-3's derived cache** (`61b067de`). `ResearchedRangeCache`
+  (`crates/sim_core/src/world/range_research/cache.rs`) holds, per player, a table indexed by `UnitTypeId` of every
+  weapon key a completed `ModifyWeapon` names, with its checked sums; it is rebuilt in `with_catalogs` (load) and
+  `research_upgrade` (completion), is not hashed, and carries a `// PERFORMANCE RATIONALE:` block. A player with
+  no research reads nothing; a cache built from a different completed-slug count than its player now has is not
+  read (the reader sums uncached), and debug builds check every read against the uncached sum. Unit tests: the
+  cache equals the uncached sum for every player, archetype and weapon key over the shipped catalog after each
+  research, and through a mid-battle research; the guard. Goldens and pinned checksums unchanged.
+- **S-R5, re-measurement (passes).** The same driver, rows and bar, base `516c40b0` against head `61b067de`
+  (`~/scratch/range-build/RUN-cg2.sh`, log `cg2.log`); the base arm reproduced the first run's per-tick counts
+  exactly, and checksums are equal in both arms at both tick counts:
+
+  | Row | Base Ir/tick | Head Ir/tick | Change | Bar |
+  |---|---:|---:|---:|---|
+  | `64x64, 400` | 84,119,589 | 84,491,365 | +0.44 % | PASS |
+  | `sky_bastion` (squad) | 22,319,794 | 22,343,913 | +0.11 % | PASS |
+- **Pending:** `cargo gate quick` (`~/scratch/range-build/RUN-gate.sh`, log `gate-quick.log`) and the verifier's
+  `cargo gate package`.
+
+## 7. The merge onto the combined tree `137f1798` (plan Amendment 2)
+
+Branch `range-on-combo`: `range-build` `b5b8519e` merged onto `137f1798` (schema 89), then two merge-only fixes of
+the combined tree (plan Amendment 2). Outputs in `~/scratch/range-on-combo/`.
+
+- **Fixtures and pins.** `git diff 137f1798 HEAD` touches no golden fixture and no pin test (only the matchup
+  matrix's battle 21 comment from WP3). Debug, on the merged tree: `golden_replay_tests` (3 fixtures),
+  `checksum_state_tests`, `determinism_lockstep_tests`, `horizon_pocket_tests`, `horizon_wp21_tests`,
+  `horizon_wp23_tests`, `sim_fixtures --all-targets`, `sim_core --lib`, this plan's behaviour tests
+  (`range_upgrade_tests`, `catalog_reference_values_tests`, `weapon_catalog_rules_tests`, `weapon_validation_tests`,
+  `research_unlocks_tests`, `runtime_catalog_tests`) and every test file naming `SplashLine`,
+  `requires_weapon_range`, `ModifyWeapon` or `ModifyAbilityRange`, with the B-348 and B-360 (`melee_structure_reach`,
+  `unreachable_attack`), Nydus (`nydus`, `nydus_emergence`), faction (`faction_*`, `construction_lifecycle`,
+  `coven_cross_faction`) and cliff (`cliff_traversal`, `splash_cliff`) behaviour tests: all green
+  (`tests.log`, `fixtures.log`).
+- **Battle 21.** `matchup_trace --battle 21_lurker_vs_6_marines --seeds 24 --no-unit-csv --catalog-dir <arm>`, the
+  merged release binary, before arm `137f1798`'s `assets/catalog`, after arm the merged catalog (`b21/`): every file
+  identical but the summary's catalog-path line. The seeds of record and the 28-seed split (red survivors 0 / 1 / 2 on
+  9 / 13 / 6 seeds) equal §5's, so the expectation `blue (1, 1), red (0, 2)` stands at schema 89.
+- **Clippy.** `cargo clippy --all-targets --locked --workspace -- -D warnings` is clean (`clippy.log`).

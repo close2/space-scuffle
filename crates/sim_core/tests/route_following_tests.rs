@@ -631,6 +631,7 @@ fn step_rule_permits(world: &mut SimWorld, radius: SimScalar, from: SimVec2, to:
         vision: None,
         block_unexplored_ramps: false,
         known_structures: None,
+        class: sim_map::TerrainClass::GROUND,
     };
     if !SimWorld::is_position_pathable(&world.map, from, to) {
         return false;
@@ -942,6 +943,7 @@ fn beside_wall(
         vision: None,
         block_unexplored_ramps: false,
         known_structures: None,
+        class: sim_map::TerrainClass::GROUND,
     };
     let contact = world.pathfinder.wall_contact(&world.map, &request, near)?;
     let (wall, away) = (point(contact.point), point(near));
@@ -1206,6 +1208,7 @@ fn the_centre_line_under_complete_knowledge_is_the_terrain_rule() -> TestResult 
                     vision: None,
                     block_unexplored_ramps: false,
                     known_structures: None,
+                    class: sim_map::TerrainClass::GROUND,
                 };
                 legs += 1;
                 let mesh = pathfinder.segment_is_passable(&map, &centre, a, b);

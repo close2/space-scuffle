@@ -560,6 +560,12 @@ fn draw_focused_unit(
         let line = ui.small(model.larva_line.as_str());
         geometry.larva_line = visible(&line, ui.clip_rect());
     }
+    // Plan `2026-12-09-nydus-network` D-11 (C-3): a carrier's passengers, cached; a shared
+    // hold's exit shows the hold's count.
+    if focus.cargo.is_some() && !model.cargo_line.is_empty() {
+        let line = ui.small(model.cargo_line.as_str());
+        geometry.cargo_line = visible(&line, ui.clip_rect());
+    }
 }
 
 const fn tone_color(tone: FeedTone) -> egui::Color32 {

@@ -263,9 +263,11 @@ fn preview_instance(
         stance: sim_types::StanceView::default(),
         status: sim_types::StatusFlags::default(),
         construction_hp_ratio: None,
+        raises_itself: false,
         barrier_ratio: 0.0,
         housed: false,
         mode_zone: None,
+        cliff_jump: None,
     }
 }
 
@@ -341,9 +343,11 @@ fn swarm_instance(
         stance: sim_types::StanceView::default(),
         status: sim_types::StatusFlags::default(),
         construction_hp_ratio: None,
+        raises_itself: false,
         barrier_ratio: 0.0,
         housed: false,
         mode_zone: None,
+        cliff_jump: None,
     }
 }
 
@@ -1596,9 +1600,11 @@ mod tests {
             stance: sim_types::StanceView::default(),
             status: sim_types::StatusFlags::default(),
             construction_hp_ratio: None,
+            raises_itself: false,
             barrier_ratio: 0.0,
             housed: false,
             mode_zone: None,
+            cliff_jump: None,
         };
         (instance, Transform::from_xyz(x, 0.5, SWARM_MIN_Z))
     }

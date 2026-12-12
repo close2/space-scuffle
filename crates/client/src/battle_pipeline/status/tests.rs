@@ -158,6 +158,10 @@ fn ordinary_rejections_do_not_expose_debug_id_wrappers() {
 
 /// Position of `error` in [`game_errors`]. No wildcard: a new variant stops this compiling,
 /// and the table test then fails until the new case is in the table.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one match arm per game command refusal, in the slot order of `game_errors`"
+)]
 const fn game_error_slot(error: &GameCommandError) -> usize {
     match error {
         GameCommandError::MatchOver => 0,
@@ -257,6 +261,8 @@ const fn game_error_slot(error: &GameCommandError) -> usize {
         GameCommandError::SuppressedOrder(_) => 82,
         GameCommandError::NotCargo { .. } => 83,
         GameCommandError::NoCapablePassenger(_) => 84,
+        GameCommandError::NotCancelable(_) => 85,
+        GameCommandError::RaisesItself(_) => 86,
     }
 }
 
@@ -264,7 +270,7 @@ const fn game_error_slot(error: &GameCommandError) -> usize {
     clippy::too_many_lines,
     reason = "one table entry per game command refusal, in the slot order of `game_error_slot`"
 )]
-fn game_errors() -> [GameCommandError; 85] {
+fn game_errors() -> [GameCommandError; 87] {
     let node = ResourceNodeId(7);
     [
         GameCommandError::MatchOver,
@@ -394,6 +400,8 @@ fn game_errors() -> [GameCommandError; 85] {
             passenger: ID,
         },
         GameCommandError::NoCapablePassenger(ID),
+        GameCommandError::NotCancelable(ID),
+        GameCommandError::RaisesItself(ID),
     ]
 }
 

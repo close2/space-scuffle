@@ -50,6 +50,7 @@ use super::math::{
     direction, distance, within_distance,
 };
 use super::ring::{RingAim, RingChase};
+use super::structure_reach;
 use super::tuning::{
     ABANDONED_TARGET_TICKS, ARRIVAL_WITNESS_REACH, FLANK_REVERSE_TICKS,
     HORIZON_ASSIST_CLEAR_MARGIN, HORIZON_BODY_MIN_LOOKAHEAD, HORIZON_CONCAVE_FOCUS_SPAN,
@@ -70,7 +71,9 @@ use crate::steering::{
     SteeringObstacle,
 };
 use crate::{SimWorld, WeaponPhase};
-use sim_map::{MapError, PathRequestWithVision, PathResult, Pathfinder, PlayerVisionMap, SimMap};
+use sim_map::{
+    MapError, PathRequestWithVision, PathResult, Pathfinder, PlayerVisionMap, SimMap, TerrainClass,
+};
 use sim_types::{
     AbilitySpec, AllowedMovement, AnimState, AttackOrigin, EntityId, ModeDirection, MoverType,
     PerPlayer, PlayerSlot, SimAngle, SimScalar, SimVec2, Tick, UnitOrder, MAX_PLAYERS,
@@ -123,6 +126,9 @@ pub(super) struct ReachCache {
     goal: SimVec2,
     /// The radius the point was found for: the mesh answers per disc size.
     radius: SimScalar,
+    /// The terrain class the point was found in (plan `2026-12-10-cliff-walkers-and-jumpers`
+    /// D-4): each class has its own mesh, so its own reachable set.
+    class: TerrainClass,
     owner: u8,
     reachable: SimVec2,
 }
@@ -447,7 +453,12 @@ impl StepContext<'_> {
     fn admits(&self, obstacle: &SteeringObstacle) -> bool {
         self.policy.layer == MovementLayer::Air
             || self.is_near(obstacle)
-            || on_connected_ground(self.map, self.body.pos, obstacle.pos)
+            || on_connected_ground(
+                self.map,
+                self.policy.step_class.max(obstacle.step_class),
+                self.body.pos,
+                obstacle.pos,
+            )
     }
 }
 
@@ -527,10 +538,18 @@ fn arithmetic(id: EntityId, source: MovementMathError) -> MovementInvariant {
     }
 }
 
-/// Whether two ground points lie on terrain that connects them directly.
-pub(super) fn on_connected_ground(map: &SimMap, a: SimVec2, b: SimVec2) -> bool {
+/// Whether two ground points lie on terrain that connects them directly for bodies of terrain
+/// class `class`: the larger of the two bodies' step classes (plan
+/// `2026-12-10-cliff-walkers-and-jumpers` D-4), so a cliff walker crossing an edge meets the
+/// bodies on both levels while two ground bodies on two levels never touch.
+pub(super) fn on_connected_ground(
+    map: &SimMap,
+    class: TerrainClass,
+    a: SimVec2,
+    b: SimVec2,
+) -> bool {
     map.world_to_cell(a).ok() == map.world_to_cell(b).ok()
-        || map.ground_segment_is_connected(a, b, |_, _| true)
+        || map.ground_segment_is_connected_in(class, a, b, |_, _| true)
 }
 
 /// The tick-start bodies one actor reads its neighbours from.
@@ -591,7 +610,12 @@ fn gather_neighbours(
             && !within_distance(position, obstacle.pos, radii + i128::from(near.raw()));
         if entry.policy.layer == MovementLayer::Air
             || deferred
-            || on_connected_ground(map, position, obstacle.pos)
+            || on_connected_ground(
+                map,
+                entry.policy.step_class.max(obstacle.step_class),
+                position,
+                obstacle.pos,
+            )
         {
             out.push(*obstacle);
         }
@@ -646,8 +670,8 @@ fn search_route(
         Err(MapError::InvalidGoal(_) | MapError::NoPathFound { .. }) => {
             let cached = cache
                 .filter(|c| {
-                    (c.tick, c.goal, c.radius, c.owner)
-                        == (tick, request.goal, request.radius, owner)
+                    (c.tick, c.goal, c.radius, c.class, c.owner)
+                        == (tick, request.goal, request.radius, request.class, owner)
                 })
                 .map(|c| c.reachable);
             let reachable = match cached {
@@ -664,6 +688,7 @@ fn search_route(
                 tick,
                 goal: request.goal,
                 radius: request.radius,
+                class: request.class,
                 owner,
                 reachable,
             });
@@ -681,7 +706,8 @@ fn search_route(
     }
 }
 
-/// The route query for `actor`, seeing the map through the owner's `knowledge`, if any.
+/// The route query for `actor`, seeing the map through the owner's `knowledge`, if any, in the
+/// body's route class (plan `2026-12-10-cliff-walkers-and-jumpers` D-4).
 fn route_request<'a>(
     actor: &Entity,
     policy: MotionPolicy,
@@ -695,6 +721,7 @@ fn route_request<'a>(
         vision: knowledge.map(|(vision, _)| vision),
         block_unexplored_ramps: false,
         known_structures: knowledge.map(|(_, known)| known.as_slice()),
+        class: policy.route_class,
     }
 }
 
@@ -758,7 +785,7 @@ fn route_is_usable(
             wedged = !pathfinder.segment_is_passable(map, request, leg[0], leg[0]);
         }
         if wedged {
-            policy.permits_segment(map, leg[0], leg[1])
+            policy.route_permits_segment(map, leg[0], leg[1])
         } else {
             pathfinder.segment_is_passable(map, request, leg[0], leg[1])
         }
@@ -959,7 +986,7 @@ impl SimWorld {
 
     /// Whether `actor` stands within its weapon's band of a live target: its current target, or
     /// the target of its attack order.
-    fn in_range_of_live_target(&self, entry: MotionEntry, actor: &Entity) -> bool {
+    pub(super) fn in_range_of_live_target(&self, entry: MotionEntry, actor: &Entity) -> bool {
         let Some((id, target)) = engaged_target(actor).and_then(|id| {
             self.entities
                 .get(&id)
@@ -1102,6 +1129,7 @@ impl SimWorld {
             idle: actor.stands_idle(),
             settled_on: actor.movement.arrived_at.filter(|_| idle),
             resting_on: self.resting_on(actor),
+            step_class: entry.policy.step_class,
         }
     }
 
@@ -1223,10 +1251,23 @@ impl SimWorld {
         let mut casts = std::mem::take(&mut self.movement.casts);
         casts.clear();
         self.prepare_movement_snapshot(&mut entries);
+        // Cliff jumps advance in entity order before anyone walks (plan
+        // `2026-12-10-cliff-walkers-and-jumpers` D-6); an airborne jumper is in no entry.
+        self.advance_cliff_jumps();
         self.movement.proposed_steps.clear();
         // The determinism probe (`set_movement_order_rotation`): the visit starts `offset` places
         // in and wraps round; offset 0 visits in entity order, as shipped.
         for &entry in super::rotated(&entries, self.movement.order_rotation) {
+            // A jumper whose leg reaches a cliff it may jump leaves the ground instead of
+            // walking (D-5); it reads only its own state and the map, so the order is moot.
+            match self.try_begin_cliff_jump(entry) {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(error) => {
+                    self.report_movement_invariant(error);
+                    continue;
+                }
+            }
             let mut action = self.prepare_actor_motion(entry);
             // Each drop shortens the queue, so this ends.
             while matches!(action, Ok(MotionAction::DropSwitch)) {
@@ -1297,6 +1338,12 @@ impl SimWorld {
         self.movement
             .proposed_steps
             .sort_unstable_by_key(|&(id, _)| id);
+        // A jumper that left the ground this tick is no contact body (D-6, U-32).
+        entries.retain(|entry| {
+            self.entities
+                .get(&entry.id)
+                .is_some_and(|actor| !actor.is_cliff_jumping())
+        });
         self.movement.entries = entries;
         self.movement.entries_are_fresh = true;
         self.movement.pursuits = pursuits;
@@ -2164,18 +2211,16 @@ impl SimWorld {
         else {
             return Ok(None);
         };
-        let delta = self
-            .player_upgrades
-            .get(actor.owner)
-            .ok_or_else(|| arithmetic(id, MovementMathError::InvalidOwner(actor.owner)))?
-            .unit_stat_modifiers
-            .get(&arch.slug)
-            .map_or(SimScalar::ZERO, |m| m.weapon_range_delta);
-        let max = weapon
-            .max_range
-            .checked_add(delta)
+        if self.player_upgrades.get(actor.owner).is_none() {
+            return Err(arithmetic(id, MovementMathError::InvalidOwner(actor.owner)));
+        }
+        // The one range rule of plan `2026-12-10-weapon-and-ability-range-upgrades` D-3, then
+        // statuses, as acquisition and the weapon step read it.
+        let max = self
+            .weapon_research()
+            .checked_range(arch, weapon, actor.owner)
             .map(|range| actor.status_modifiers().weapon_range(range, weapon.melee))
-            .ok_or_else(|| arithmetic(id, MovementMathError::Unrepresentable))?;
+            .map_err(|source| arithmetic(id, source))?;
         if max < SimScalar::ZERO || weapon.min_range < SimScalar::ZERO {
             return Err(arithmetic(id, MovementMathError::InvalidDistance));
         }
@@ -2556,7 +2601,8 @@ fn engaged_ally_assist_goal(
         return Ok(None);
     }
     if ground
-        && !pathfinder.is_clear_within(
+        && !pathfinder.is_clear_within_in(
+            entry.policy.step_class,
             map,
             pos,
             entry
@@ -2602,7 +2648,7 @@ fn engaged_ally_assist_goal(
         return Ok(None);
     }
     if ground
-        && (!on_connected_ground(map, pos, target_pos)
+        && (!on_connected_ground(map, entry.policy.step_class, pos, target_pos)
             || (wall_within_horizon(map, pathfinder, entry, pos)
                 && !probe_permits(map, pathfinder, entry.policy, pos, target_pos)))
     {
@@ -2740,7 +2786,8 @@ impl MotionDraft<'_> {
             && attack_moving
             && self.proposal.route(self.actor).len() <= 1
             && (!self.ground
-                || scene.pathfinder.is_clear_within(
+                || scene.pathfinder.is_clear_within_in(
+                    self.entry.policy.step_class,
                     scene.map,
                     self.actor.position,
                     self.entry
@@ -3008,7 +3055,13 @@ impl MotionDraft<'_> {
         let priority = self.entry.push_priority;
         let witness = |witness: &SteeringObstacle| {
             witness.owner == actor.owner
-                && (!ground || on_connected_ground(context.map, witness.pos, goal))
+                && (!ground
+                    || on_connected_ground(
+                        context.map,
+                        self.entry.policy.step_class.max(witness.step_class),
+                        witness.pos,
+                        goal,
+                    ))
         };
         let arrived = |reach, unpushable_only: bool| {
             check_cluster_arrival_with(
@@ -3345,6 +3398,11 @@ impl MotionDraft<'_> {
 
     /// Searches a new route after terrain refused a chasing step, and gives the target up when
     /// no route reaches firing range.
+    ///
+    /// The fallbacks run in order (plan `2026-12-11-unreachable-attack-target` D-3): a route into
+    /// the band is adopted; against a placed structure, its contact point (B-348); an explicit
+    /// attack walks to the nearest reachable point and ends there (B-360); anything else is
+    /// given up.
     fn reroute_pursuit(
         &mut self,
         scene: &mut MotionScene<'_>,
@@ -3360,26 +3418,140 @@ impl MotionDraft<'_> {
             scene.current_tick,
             self.actor.owner.0,
         );
-        let path = match search {
-            RouteSearch::Found(path) => Some(path),
+        match search {
+            RouteSearch::Found(path) => self.adopt_detour(path.waypoints),
+            RouteSearch::Retargeted(reachable, path)
+                if within_distance(reachable, pursuit.target_pos, pursuit.max) =>
+            {
+                self.adopt_detour(path.waypoints)
+            }
             RouteSearch::Retargeted(reachable, path) => {
-                within_distance(reachable, pursuit.target_pos, pursuit.max).then_some(path)
-            }
-            RouteSearch::Blocked => None,
-        };
-        match path {
-            Some(path) => {
-                if self.actor.current_funnel_waypoints.is_empty() {
-                    // Leaving the straight line for a detour lengthens the way on purpose.
-                    self.proposal.memory.progress_best = None;
+                let mut waypoints = path.waypoints;
+                if let Some(point) = self.structure_contact(scene, pursuit, Some(reachable))? {
+                    waypoints.push(point);
+                    self.adopt_structure_contact(scene, pursuit, waypoints, point)
+                } else if pursuit.origin == AttackOrigin::Explicit {
+                    self.walk_to_reachable(scene, pursuit, reachable, waypoints)
+                } else {
+                    self.abandon_pursuit(&mut scene.movement.route_outcomes, pursuit.target);
+                    Ok(())
                 }
-                self.proposal
-                    .adopt_route(self.actor.position, path.waypoints)
-                    .map_err(self.fault())?;
             }
-            _ => self.abandon_pursuit(&mut scene.movement.route_outcomes, pursuit.target),
+            RouteSearch::Blocked => {
+                if let Some(point) = self.structure_contact(scene, pursuit, None)? {
+                    self.adopt_structure_contact(scene, pursuit, vec![point], point)
+                } else {
+                    self.abandon_pursuit(&mut scene.movement.route_outcomes, pursuit.target);
+                    Ok(())
+                }
+            }
         }
+    }
+
+    /// Adopts `waypoints` as the chase's route; leaving the straight line for a detour lengthens
+    /// the way on purpose, so the progress record restarts.
+    fn adopt_detour(&mut self, waypoints: Vec<SimVec2>) -> Result<(), MovementInvariant> {
+        if self.actor.current_funnel_waypoints.is_empty() {
+            self.proposal.memory.progress_best = None;
+        }
+        self.proposal
+            .adopt_route(self.actor.position, waypoints)
+            .map_err(self.fault())
+    }
+
+    /// The contact point a re-route that found no route into the band may walk to instead (plan
+    /// `2026-12-11-melee-reach-to-small-structures` D-1 to D-3, B-348), in world units: against a
+    /// placed structure, its contact point seen from the search's reachable point (`retargeted`)
+    /// or, when the search found nothing nearer and the unit stands beside the structure, from
+    /// the unit's own position, if a straight segment reaches it and it lies in the band. `None`
+    /// when the target is no placed structure or no such point exists.
+    fn structure_contact(
+        &self,
+        scene: &mut MotionScene<'_>,
+        pursuit: &Pursuit,
+        retargeted: Option<SimVec2>,
+    ) -> Result<Option<SimVec2>, MovementInvariant> {
+        let Some(structure) = scene.map.structures().get(&pursuit.target) else {
+            return Ok(None);
+        };
+        let from = match retargeted {
+            Some(reachable) => reachable,
+            None if structure_reach::beside_structure(structure, self.actor.position) => {
+                self.actor.position
+            }
+            None => return Ok(None),
+        };
+        let point = structure_reach::structure_contact_point(
+            scene.map,
+            scene.pathfinder,
+            self.entry.policy,
+            structure,
+            from,
+        )
+        .map_err(self.fault())?;
+        Ok(point.filter(|point| within_distance(*point, pursuit.target_pos, pursuit.max)))
+    }
+
+    /// Adopts `waypoints`, which end at the structure's contact `point`, and reports the walk to
+    /// it (B-348).
+    fn adopt_structure_contact(
+        &mut self,
+        scene: &mut MotionScene<'_>,
+        pursuit: &Pursuit,
+        waypoints: Vec<SimVec2>,
+        point: SimVec2,
+    ) -> Result<(), MovementInvariant> {
+        self.adopt_detour(waypoints)?;
+        scene.movement.route_outcomes.push(RouteOutcome {
+            tick: self.tick,
+            entity: self.entry.id,
+            kind: RouteOutcomeKind::ReachedStructureContact {
+                target: pursuit.target,
+                point,
+            },
+        });
         Ok(())
+    }
+
+    /// What an explicit chase does with a route that ends at `reachable`, outside its weapon
+    /// band (plan `2026-12-11-unreachable-attack-target` D-1, D-2 as restated by Amendment 1,
+    /// B-360): walk there along `waypoints`, as a move order to an unreachable point does (S-4).
+    ///
+    /// The chase arrives when a re-route searches from inside `reachable`'s cell: the search
+    /// then answers [`RouteSearch::Blocked`] and `reroute_pursuit` ends the order with
+    /// [`RouteOutcomeKind::PursuitAbandoned`], as a move order issued in that cell ends. The
+    /// move order's own arrival test (within one step of `reachable`, a straight probe to it
+    /// permitted) is kept here as a guard for a step of half a cell or more, which can come
+    /// within one step of the point from outside its cell; it ends the order the same way.
+    fn walk_to_reachable(
+        &mut self,
+        scene: &mut MotionScene<'_>,
+        pursuit: &Pursuit,
+        reachable: SimVec2,
+        waypoints: Vec<SimVec2>,
+    ) -> Result<(), MovementInvariant> {
+        let position = self.actor.position;
+        let arrived = distance(position, reachable).map_err(self.fault())? <= self.entry.step
+            && probe_permits(
+                scene.map,
+                scene.pathfinder,
+                self.entry.policy,
+                position,
+                reachable,
+            );
+        if arrived {
+            self.abandon_pursuit(&mut scene.movement.route_outcomes, pursuit.target);
+            return Ok(());
+        }
+        scene.movement.route_outcomes.push(RouteOutcome {
+            tick: self.tick,
+            entity: self.entry.id,
+            kind: RouteOutcomeKind::Retargeted {
+                requested: pursuit.target_pos,
+                reachable,
+            },
+        });
+        self.adopt_detour(waypoints)
     }
 
     /// Reports the chase of `target` as abandoned, leaves that target alone for a while, and ends
@@ -3424,7 +3596,7 @@ fn wall_within_horizon(
         .max(TERRAIN_GUARD_HORIZON)
         .saturating_add(entry.policy.terrain_radius())
         .saturating_add(SimScalar::HALF);
-    let req = super::contact::contact_request(origin, reach);
+    let req = super::contact::contact_request(entry.policy.step_class, origin, reach);
     pathfinder.wall_contact(map, &req, origin).is_some()
 }
 
@@ -4249,8 +4421,18 @@ fn keep_terrain_view(
     )?;
     let stepped = checked_vec_add(origin, velocity)?;
     let loses_view = probe_permits(map, pathfinder, context.policy, origin, stepped)
-        && map.ground_segment_is_connected(origin, horizon, |_, _| true)
-        && !map.ground_segment_is_connected(stepped, horizon, |_, _| true);
+        && map.ground_segment_is_connected_in(
+            context.policy.step_class,
+            origin,
+            horizon,
+            |_, _| true,
+        )
+        && !map.ground_segment_is_connected_in(
+            context.policy.step_class,
+            stepped,
+            horizon,
+            |_, _| true,
+        );
     Ok(if loses_view {
         straight_velocity
     } else {
@@ -4409,6 +4591,9 @@ mod tests {
             radius: SimScalar::from_num(0.5),
             terrain: SimScalar::from_num(0.3125),
             class: sim_types::CollisionClass::GROUND,
+            route_class: sim_map::TerrainClass::GROUND,
+            step_class: sim_map::TerrainClass::GROUND,
+            jumps: false,
         };
         assert_eq!(
             clamp_into_domain(policy, &map, v(-3.0, 0.1)),
@@ -4543,6 +4728,9 @@ mod tests {
                 radius,
                 terrain: radius,
                 class: sim_types::CollisionClass::GROUND,
+                route_class: sim_map::TerrainClass::GROUND,
+                step_class: sim_map::TerrainClass::GROUND,
+                jumps: false,
             },
             speed: SimScalar::from_num(0.126),
             body: ContactBody {
@@ -4999,6 +5187,9 @@ mod tests {
                 radius,
                 terrain: radius,
                 class: sim_types::CollisionClass::GROUND,
+                route_class: sim_map::TerrainClass::GROUND,
+                step_class: sim_map::TerrainClass::GROUND,
+                jumps: false,
             };
             let request = PathRequestWithVision {
                 start,
@@ -5007,6 +5198,7 @@ mod tests {
                 vision: None,
                 block_unexplored_ramps: false,
                 known_structures: Some(&known),
+                class: sim_map::TerrainClass::GROUND,
             };
             let Ok(path) = pathfinder.find_path_with_vision(&map, &request) else {
                 continue;
@@ -5349,6 +5541,137 @@ mod tests {
         Ok(())
     }
 
+    /// What becomes of an explicit attack, issued at `start`, by a melee ground attacker of player
+    /// 1 on a held unit of player 0 walled in by a closed ring of cliff cells (the cells
+    /// (11..=15)² but the open (12..=14)², plan `2026-12-11-unreachable-attack-target` §3.1):
+    /// the first reachable point a `Retargeted` outcome reported, whether the order ended with
+    /// `PursuitAbandoned`, and the attacker's position when it ended. The attacker is the melee
+    /// ground archetype of lowest id that may strike the walled unit, its own kind (charter
+    /// §3.3).
+    fn walled_attack_from(
+        start: SimVec2,
+    ) -> Result<(Option<SimVec2>, bool, SimVec2), Box<dyn std::error::Error>> {
+        use crate::movement::tuning::{REPATH_COOLDOWN_TICKS, STALL_ABANDON_TICKS};
+        use crate::movement::RouteOutcomeKind;
+        use sim_types::{AttackOrigin, MoverType, PlayerId, UnitOrder};
+        let mut map = sim_map::GameMap::new(
+            48,
+            48,
+            sim_map::MapCell::default_ground(sim_map::CliffLevel(1)),
+        )?;
+        for y in 11..=15 {
+            for x in 11..=15 {
+                if !((12..=14).contains(&x) && (12..=14).contains(&y)) {
+                    map.cell_mut(x, y)?.flags = sim_map::CellFlags::UNPASSABLE_CLIFF;
+                }
+            }
+        }
+        let mut world = crate::test_support::world(map, 0xB360);
+        let kind = world
+            .catalog
+            .archetypes()
+            .filter(|a| {
+                !matches!(a.shape, sim_types::ShapeKind::BuildingDome { .. })
+                    && a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
+                    && a.weapon_against(MoverType::Ground, None)
+                        .is_some_and(|w| w.melee && w.target_flags.intersects(a.attributes))
+            })
+            .map(|a| a.unit_type_id)
+            .min()
+            .ok_or("a melee ground archetype")?;
+        let walled = world.spawn_unit(kind, PlayerId(0), v(13.5, 13.5))?;
+        let attacker = world.spawn_unit(kind, PlayerId(1), start)?;
+        for unit in world.entities.values_mut() {
+            unit.hp = SimScalar::from_num(100_000);
+            unit.max_hp = unit.hp;
+        }
+        let command = |player, entity, order| sim_types::PlayerCommand {
+            player_id: player,
+            entities: vec![entity],
+            order,
+            queue: false,
+        };
+        world.step(&sim_types::TickBundle {
+            tick: sim_types::Tick(1),
+            commands: vec![command(PlayerId(0), walled, UnitOrder::HoldPosition)],
+            state_checksum: None,
+        });
+        let order = UnitOrder::AttackTarget {
+            target: walled,
+            origin: AttackOrigin::Explicit,
+        };
+        let budget = u32::from(STALL_ABANDON_TICKS + REPATH_COOLDOWN_TICKS);
+        let mut reachable = None;
+        let mut abandoned = false;
+        for tick in 2..budget {
+            let commands = if tick == 2 {
+                vec![command(PlayerId(1), attacker, order.clone())]
+            } else {
+                Vec::new()
+            };
+            world.step(&sim_types::TickBundle {
+                tick: sim_types::Tick(tick),
+                commands,
+                state_checksum: None,
+            });
+            assert!(world.diagnostics().is_empty(), "{:?}", world.diagnostics());
+            for outcome in world
+                .route_outcomes()
+                .iter()
+                .filter(|o| o.entity == attacker)
+            {
+                match outcome.kind {
+                    RouteOutcomeKind::Retargeted {
+                        reachable: point, ..
+                    } => {
+                        reachable.get_or_insert(point);
+                    }
+                    RouteOutcomeKind::PursuitAbandoned { .. } => abandoned = true,
+                    _ => {}
+                }
+            }
+            let unit = &world.entities[&attacker];
+            if !unit.order_queue.contains(&order) {
+                return Ok((reachable, abandoned, unit.position));
+            }
+        }
+        Err("the explicit attack ends within the stall budget".into())
+    }
+
+    /// The cell of `point`, in whole cells (the floor of each world coordinate).
+    fn cell_of(point: SimVec2) -> (i64, i64) {
+        let one = SimScalar::ONE.raw();
+        (point.x.raw().div_euclid(one), point.y.raw().div_euclid(one))
+    }
+
+    /// B-360, D-2 as restated by Amendment 1 (plan `2026-12-11-unreachable-attack-target`): an
+    /// explicit chase has arrived at the nearest reachable point when its route search answers
+    /// from inside that point's cell. Issued inside the cell (13, 10) south of the ring, the order
+    /// ends at once with `PursuitAbandoned`, reports no walk, and leaves the attacker in that
+    /// cell; issued one cell further south, the attacker walks (`Retargeted` to the cell's
+    /// centre (13.5, 10.5)) and its order ends once it stands inside that cell.
+    #[test]
+    fn an_explicit_chase_arrives_inside_the_reachable_cell(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (walked, abandoned, end) = walled_attack_from(v(13.5, 10.4))?;
+        assert_eq!(
+            walked, None,
+            "no walk is reported inside the reachable cell"
+        );
+        assert!(abandoned, "the order ends with PursuitAbandoned");
+        assert_eq!(cell_of(end), (13, 10));
+        let (walked, abandoned, end) = walled_attack_from(v(13.5, 9.4))?;
+        assert_eq!(walked, Some(v(13.5, 10.5)), "the walk to the cell's centre");
+        assert!(abandoned, "the order ends with PursuitAbandoned");
+        assert_eq!(
+            cell_of(end),
+            (13, 10),
+            "the order ends inside the reachable cell"
+        );
+        Ok(())
+    }
+
     /// Steps `world` once at `tick` with player 0's non-queued `order` to `unit`, if any.
     fn step_ordering(
         world: &mut crate::SimWorld,
@@ -5531,6 +5854,164 @@ mod tests {
             "the stale name B-303 left engages the walker"
         );
         assert!(anchored(&mut world)?, "and the snapshot anchors it");
+        Ok(())
+    }
+
+    /// The upgrades of `world`'s catalog that change a weapon range of the archetype `slug`
+    /// (an archetype-wide `weapon_range_delta`, or a `ModifyWeapon` range or scan delta).
+    fn range_upgrades_of(world: &crate::SimWorld, slug: &str) -> Vec<String> {
+        use sim_types::UpgradeEffect;
+        world
+            .upgrade_catalog
+            .upgrades()
+            .filter(|upgrade| {
+                upgrade.effects.iter().any(|effect| match effect {
+                    UpgradeEffect::ModifyUnitStat {
+                        target_slug,
+                        weapon_range_delta,
+                        ..
+                    } => target_slug == slug && *weapon_range_delta != SimScalar::ZERO,
+                    UpgradeEffect::ModifyWeapon { target_slug, .. } => target_slug == slug,
+                    _ => false,
+                })
+            })
+            .map(|upgrade| upgrade.slug.clone())
+            .collect()
+    }
+
+    /// Plan `2026-12-10-weapon-and-ability-range-upgrades` P-9 (D-3): for every shipped mobile
+    /// archetype, in each of its stances, against a ground and an air target, in every research
+    /// state of its range upgrades, acquisition (`entity_weapon_range`), the weapon step
+    /// (`resolved_weapon`) and the movement phase's weapon band (`pursuit_band`, less both
+    /// radii) read the same range.
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test: one table over archetypes, stances, research states and planes"
+    )]
+    fn p9_acquisition_the_weapon_step_and_the_band_read_one_range(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use crate::catalog::UnitArchetype;
+        use crate::weapon_timing::AttackRate;
+        use sim_map::{CliffLevel, GameMap, MapCell};
+        use sim_types::{MoverType, PlayerId, ShapeKind};
+        let fresh = || -> Result<crate::SimWorld, Box<dyn std::error::Error>> {
+            let map = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0)))?;
+            Ok(crate::test_support::world(map, 0x0050_0009))
+        };
+        let probe = fresh()?;
+        let mobile = |plane: MoverType| {
+            probe
+                .catalog
+                .archetypes()
+                .find(|arch| {
+                    !matches!(arch.shape, ShapeKind::BuildingDome { .. })
+                        && arch.default_locomotion.mover_type == plane
+                        && arch.default_locomotion.max_speed > SimScalar::ZERO
+                })
+                .map(|arch| arch.unit_type_id)
+                .ok_or("a mobile target of each plane")
+        };
+        let targets = [mobile(MoverType::Ground)?, mobile(MoverType::Air)?];
+        let attackers: Vec<UnitArchetype> = probe
+            .catalog
+            .archetypes()
+            .filter(|arch| !matches!(arch.shape, ShapeKind::BuildingDome { .. }))
+            .cloned()
+            .collect();
+        let mut compared = 0_usize;
+        for arch in &attackers {
+            let upgrades = range_upgrades_of(&probe, &arch.slug);
+            let stances =
+                std::iter::once(None).chain(arch.modes.iter().map(|mode| Some(mode.clone())));
+            for stance in stances {
+                for researched in 0..(1_u32 << upgrades.len()) {
+                    let mut world = fresh()?;
+                    for (bit, slug) in upgrades.iter().enumerate() {
+                        if researched & (1 << bit) != 0 {
+                            world.research_upgrade(PlayerId(0), slug)?;
+                        }
+                    }
+                    let Ok(attacker) =
+                        world.spawn_unit(arch.unit_type_id, PlayerId(0), SimVec2::from_i32(20, 32))
+                    else {
+                        continue;
+                    };
+                    if let Some(mode) = &stance {
+                        let entity = world.entities.get_mut(&attacker).ok_or("spawned")?;
+                        entity.active_mode = Some(mode.mode_name.clone());
+                        entity.siege_weapon =
+                            mode.ground_weapon_override.clone().flatten().map(Box::new);
+                        entity.is_sieged = entity.siege_weapon.is_some();
+                    }
+                    let mut spawned = Vec::new();
+                    for (row, kind) in (0..).zip(targets) {
+                        let at = SimVec2::from_i32(26, 28 + 8 * row);
+                        spawned.push(world.spawn_unit(kind, PlayerId(1), at)?);
+                    }
+                    world.prepare_movement_snapshot_for_tests();
+                    let entry = world.motion_entry(attacker)?;
+                    for target in spawned {
+                        let actor = &world.entities[&attacker];
+                        let enemy = &world.entities[&target];
+                        let enemy_arch = world.catalog.get(enemy.unit_type_id)?;
+                        let plane = enemy.combat_plane(enemy_arch);
+                        let Some(weapon) = arch.weapon_in_stance(plane, actor.stance_weapons(arch))
+                        else {
+                            continue;
+                        };
+                        let acquisition = world.entity_weapon_range(actor, weapon, &arch.slug);
+                        let step = crate::SimWorld::resolved_weapon(
+                            world.weapon_research(),
+                            actor,
+                            arch,
+                            plane,
+                            AttackRate::ONE,
+                        )
+                        .ok_or("the step resolves the weapon acquisition reads")?
+                        .max_range;
+                        let band = world
+                            .pursuit_band(
+                                entry,
+                                actor,
+                                enemy,
+                                target,
+                                sim_types::AttackOrigin::Explicit,
+                            )?
+                            .ok_or("a band against a target the weapon reaches")?;
+                        let target_policy = super::MotionPolicy::resolve(
+                            &world.catalog,
+                            &world.map,
+                            world.stance_research(),
+                            enemy,
+                        )?;
+                        let radii = i128::from(entry.policy.radius.raw())
+                            + i128::from(target_policy.radius.raw());
+                        let context = (
+                            &arch.slug,
+                            stance.as_ref().map(|m| &m.mode_name),
+                            researched,
+                        );
+                        assert_eq!(acquisition, step, "{context:?}");
+                        // The scan column (Amendment 1, A1.2): the scan acquisition reads is the
+                        // one rule's, never below the stance's own.
+                        let (_, scan) = world.acquisition_reach(actor, arch, weapon);
+                        assert_eq!(scan, world.effective_scan_range(actor, arch, weapon));
+                        assert!(scan >= actor.scan_range(arch), "{context:?}");
+                        assert_eq!(
+                            band.max - radii,
+                            i128::from(acquisition.raw()),
+                            "{context:?}"
+                        );
+                        compared += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            compared > attackers.len(),
+            "every armed archetype is compared"
+        );
         Ok(())
     }
 }

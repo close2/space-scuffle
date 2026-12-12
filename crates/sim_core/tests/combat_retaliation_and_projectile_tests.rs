@@ -67,6 +67,7 @@ fn custom_projectile_weapon(
     splash: Option<SplashSpec>,
 ) -> WeaponSpec {
     WeaponSpec {
+        key: sim_types::WeaponKey::default(),
         name: "Test Missile Battery".to_string(),
         visual_kind: WeaponVisualKind::Projectile,
         target_flags: AttributeFlags::all(),
@@ -567,6 +568,7 @@ fn test_ballistic_impact_last_known_position_splash() {
 
     // Ballistic weapon with ImpactLastKnownPosition and outer splash radius 2.0
     let splash = SplashSpec {
+        requires_weapon_range: false,
         zones: vec![
             sim_types::SplashZone {
                 radius: SimScalar::ONE,

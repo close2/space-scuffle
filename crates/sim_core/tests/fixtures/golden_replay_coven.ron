@@ -17,8 +17,21 @@
 // Re-recorded at schema 86 after merging into branch cloak-thor-build (plan
 // 2026-12-09-permanent-cloak-and-thor-modes §6): bytes only, as with the uneven strike gaps
 // unhashed at schema 85 the merged tree reproduces the schema-85 list.
+// Re-recorded for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 86 -> 87): each carrier's load countdown
+// (`Entity::load_cooldown`, after `unload_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`,
+// after its idle ticks) and the schema number are hashed. Behaviour: none. The trace-identity probe (that state
+// unhashed, at schema 86) reproduces the previous list at every checkpoint, on native release.
+// Re-recorded for checksum schema 88 (plan `2026-12-10-faction-construction` §6, 87 -> 88, provisional): each
+// construction record's raiser (`Construction::raising`), hidden builder (`consumed_builder`) and shield gain
+// (`shields_per_tick`, `final_shields_residue`, after `last_worked_tick`), each entity's foundation
+// (`Entity::inside_foundation`, after `controlled_from`) and the schema number are hashed. Behaviour: none. The
+// trace-identity probe (that state unhashed, at schema 87) reproduces the previous list at every checkpoint, on
+// native debug and release.
+// Re-recorded for plan 2026-12-10-cliff-walkers-and-jumpers (checksum schema 88 -> 89, provisional): each entity's
+// cliff jump (`Entity::cliff_jump`, after `movement`) and the schema number are hashed. Behaviour: none. The latency
+// probe (the jump unhashed, at schema 88) reproduces the previous list at every checkpoint.
 (
-    checksum_schema: 86,
+    checksum_schema: 89,
     seed: 0xC0E7_2026_1209,
     total_ticks: 600,
     checkpoint_interval: 50,
@@ -48,17 +61,17 @@
         (tick: 540, squads: ["swarm_pack", "swarm_line"], order: Stop),
     ],
     checksums: [
-        0x0922ce2707531958,
-        0xeaf9f1f236011712,
-        0xb24a096d807ffbe9,
-        0xaf7a7b0b05bdff4c,
-        0xe269f1f409877a0d,
-        0x24ed5b7ff35ff933,
-        0x0cc1ca9e69604af8,
-        0xb05a6bc48cefab34,
-        0xa5320a9038dad4d3,
-        0xb5160a8a4c0bd03b,
-        0xa89f216d26d1c400,
-        0x04fdb39433d49014,
+        0xa28f32d479860274,
+        0x8fa692af1c617b3e,
+        0x7babd1c71bf86be4,
+        0x3d2775ef5aa1bc4d,
+        0x9f1068c398f9df8d,
+        0xe3ae0588e294a2b2,
+        0x77e567f230b3f543,
+        0x42526ad32d2b3389,
+        0x512900cadfc711a5,
+        0xdf4a7188df82e481,
+        0x54bc7ca906cd76f4,
+        0x8b894b715641942d,
     ],
 )

@@ -27,8 +27,8 @@ use sim_core::catalog::UnitArchetype;
 use sim_core::WeaponSpec;
 use sim_types::upgrades::UpgradeEffect;
 use sim_types::{
-    AttackCommand, AttackVisibility, AttributeFlags, EffectUnit, PhaseEnd, SimAngle, SimScalar,
-    TurretIdle,
+    AttackCommand, AttackVisibility, AttributeFlags, BuildApproach, BuilderSpec, EffectUnit,
+    PeonRule, PhaseEnd, SimAngle, SimScalar, TurretIdle,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -88,7 +88,7 @@ fn f(value: SimScalar) -> f32 {
 
 /// Structure life, shields and life armour (`CUnit` `LifeMax`, `ShieldsMax`, `LifeArmor`).
 /// "default 0" marks a field no layer sets.
-const SC2_STRUCTURE_VITALS: [(&str, [f32; 3], &str); 51] = [
+const SC2_STRUCTURE_VITALS: [(&str, [f32; 3], &str); 52] = [
     (
         "Command Center",
         [1500.0, 0.0, 1.0],
@@ -344,6 +344,11 @@ const SC2_STRUCTURE_VITALS: [(&str, [f32; 3], &str); 51] = [
         [50.0, 0.0, 0.0],
         "liberty UnitData:8505; default 0; default 0",
     ),
+    (
+        "Nydus Worm",
+        [300.0, 0.0, 1.0],
+        "voidmulti UnitData:1107-1108; default 0; liberty UnitData:9143",
+    ),
 ];
 
 #[test]
@@ -358,7 +363,7 @@ fn b47_structure_vitals_follow_starcraft() -> TestResult {
 }
 
 /// Structure sight (`CUnit` `Sight`). The Sensor Tower's radar is not modelled (B-69).
-const SC2_STRUCTURE_SIGHT: [(&str, [f32; 1], &str); 51] = [
+const SC2_STRUCTURE_SIGHT: [(&str, [f32; 1], &str); 52] = [
     ("Command Center", [11.0], "liberty UnitData:10410"),
     ("Orbital Command", [11.0], "liberty UnitData:10556"),
     ("Planetary Fortress", [11.0], "liberty UnitData:10694"),
@@ -410,6 +415,7 @@ const SC2_STRUCTURE_SIGHT: [(&str, [f32; 1], &str); 51] = [
     ("Nydus Network", [9.0], "liberty UnitData:9928"),
     ("Ultralisk Cavern", [9.0], "liberty UnitData:9243"),
     ("Creep Tumor", [10.0], "voidmulti UnitData:279, :288"),
+    ("Nydus Worm", [10.0], "liberty UnitData:9179"),
 ];
 
 #[test]
@@ -423,7 +429,7 @@ fn b47_structure_sight_follows_starcraft() -> TestResult {
 /// structure's `Attributes` lines in `liberty` `UnitData`, which no later layer changes; plan
 /// `2026-11-23-structure-attributes` §2.3, B-88). Every structure is Armored and Structure;
 /// Terran ones add Mechanical, Zerg ones Biological, Protoss ones nothing.
-const SC2_STRUCTURE_ATTRIBUTES: [(&str, [f32; 1], &str); 51] = [
+const SC2_STRUCTURE_ATTRIBUTES: [(&str, [f32; 1], &str); 52] = [
     (
         "Command Center",
         [74.0],
@@ -679,6 +685,11 @@ const SC2_STRUCTURE_ATTRIBUTES: [(&str, [f32; 1], &str); 51] = [
         [69.0],
         "Light+Biological+Structure, liberty UnitData:8532-8534, voidmulti UnitData:277-278",
     ),
+    (
+        "Nydus Worm",
+        [70.0],
+        "Armored+Biological+Structure, liberty UnitData:9169-9171",
+    ),
 ];
 
 /// B-88 (P-1): every structure authors its analogue's 5.0.14 attributes, not a set derived
@@ -698,7 +709,7 @@ fn b88_structure_attributes_follow_starcraft() -> TestResult {
 /// `Flags HideHarvesters` on a behaviour of the structure's `BehaviorArray`; plan
 /// `2026-11-24-hidden-harvesters` S1, S2, D-1). Only the three gas extractors carry such a
 /// behaviour; no later layer clears the flag.
-const SC2_STRUCTURE_HIDES_HARVESTERS: [(&str, [f32; 1], &str); 51] = [
+const SC2_STRUCTURE_HIDES_HARVESTERS: [(&str, [f32; 1], &str); 52] = [
     ("Command Center", [0.0], "no resource behaviour with HideHarvesters"),
     ("Orbital Command", [0.0], "no resource behaviour with HideHarvesters"),
     ("Planetary Fortress", [0.0], "no resource behaviour with HideHarvesters"),
@@ -750,6 +761,7 @@ const SC2_STRUCTURE_HIDES_HARVESTERS: [(&str, [f32; 1], &str); 51] = [
     ("Nydus Network", [0.0], "no resource behaviour with HideHarvesters"),
     ("Ultralisk Cavern", [0.0], "no resource behaviour with HideHarvesters"),
     ("Creep Tumor", [0.0], "no resource behaviour with HideHarvesters"),
+    ("Nydus Worm", [0.0], "no resource behaviour with HideHarvesters"),
 ];
 
 /// B-161 (plan `2026-11-24-hidden-harvesters` P-1): every structure authors whether it hides
@@ -812,14 +824,20 @@ fn the_structure_attribute_marks_exactly_the_structures() -> TestResult {
 /// Costs the audit corrected: `(analogue, [minerals, gas], source)` (`CUnit` `CostResource`). The other
 /// unit and structure costs match the game's build cost (evidence §10.1: a Zerg structure's data cost
 /// includes the Drone; morphs are B-86). The Zergling is one of the pair its egg hatches (plan
-/// `2026-12-05-half-unit-supply` WP2), so its row carries one Zergling's 25.
-const SC2_CORRECTED_COSTS: [(&str, [u32; 2], &str); 5] = [
+/// `2026-12-05-half-unit-supply` WP2), so its row carries one Zergling's 25. The Lurker Den's row
+/// carries the charged price, its data cost less the building Drone's 50 minerals (B-355).
+const SC2_CORRECTED_COSTS: [(&str, [u32; 2], &str); 6] = [
     (
         "Armory",
         [150, 50],
         "liberty UnitData:6502; voidmulti UnitData:2100",
     ),
     ("Dark Shrine", [150, 150], "void UnitData:1914, :1915"),
+    (
+        "Lurker Den",
+        [100, 150],
+        "balancemulti UnitData:897-898 (LurkerDenMP 150/150) less the Drone's 50 (liberty UnitData:7124)",
+    ),
     (
         "Liberator",
         [150, 125],
@@ -1624,9 +1642,10 @@ fn b51_neosteel_armor_raises_every_terran_structure() -> TestResult {
     Ok(())
 }
 
-/// Advanced Ballistics adds range only to the Liberator's Defender Mode weapon and its zone
-/// (`LiberatorAGRangeUpgrade`, `voidmulti` UpgradeData:154-155), which the catalog does not model
-/// (B-27, WP18): it must not lengthen the anti-air weapon (B-87).
+/// Advanced Ballistics adds range only to the Liberator's Defender Mode cannon and cast
+/// (`LiberatorAGRangeUpgrade`, `balancemulti` UpgradeData:142-152; plan
+/// `2026-12-10-weapon-and-ability-range-upgrades`): no archetype-wide range delta, which would
+/// lengthen the anti-air weapon (B-87).
 #[test]
 fn b87_advanced_ballistics_leaves_the_anti_air_range() -> TestResult {
     let effects = stat_effects("advanced_ballistics")?;
@@ -3856,7 +3875,8 @@ fn b186_stances_have_the_a_command_of_their_starcraft_unit_type() -> TestResult 
 /// Plan `2026-11-24-attack-orders` D-1, P-1: the default stance's A command is derived (Attack
 /// when armed, Scan Move when mobile and unarmed, none otherwise or for a unit that takes only
 /// its morphs, B-298) for every shipped archetype
-/// but the one that authors its default stance, and only the Lurker analogue does (S7). Every
+/// but those that author their default stance: the Lurker analogue (S7) and the unarmed Nydus
+/// Network and Worm analogues, which carry `stop` (B-349), and none else. Every
 /// shipped mode authors Attack, and every one of them is armed (S8, S10).
 #[test]
 fn the_a_command_is_derived_for_every_archetype_but_the_lurker_analogue() {
@@ -3897,7 +3917,9 @@ fn the_a_command_is_derived_for_every_archetype_but_the_lurker_analogue() {
             assert_eq!(mode.orders.attack, expected, "{}", mode.mode_name);
         }
     }
-    assert_eq!(authored, ["Lurker"]);
+    // The unarmed Nydus Network and Worm carry `stop` (`liberty` UnitData:9929, :9184; plan
+    // `2026-12-09-nydus-network` Amendment 3, B-349).
+    assert_eq!(authored, ["Lurker", "Nydus Network", "Nydus Worm"]);
 }
 
 /// Unit `Acceleration` (`CUnit`, Normal units per second squared) at 5.0.14, plan
@@ -5246,7 +5268,7 @@ fn blinding_cloud_values_follow_starcraft() -> TestResult {
 /// `5444e12f13`; the live value of BurnySc2/sc2-techtree `data.json`, `c2c90e9b56`; plan
 /// `2026-11-18-structure-radius` §2.3). The floor of that plan's D-4 is gone with B-138 (plan
 /// `2026-11-18-contour-footprints` D-10). Rows name analogues (charter §3.3).
-const SC2_STRUCTURE_RADIUS: [(&str, [f32; 1], &str); 51] = [
+const SC2_STRUCTURE_RADIUS: [(&str, [f32; 1], &str); 52] = [
     (
         "Command Center",
         [2.75],
@@ -5502,6 +5524,11 @@ const SC2_STRUCTURE_RADIUS: [(&str, [f32; 1], &str); 51] = [
         [1.0],
         "liberty UnitData:8521 Radius 1; Footprint:1106 Shape 0.7072; engine rule max(1, 0.75) = 1",
     ),
+    (
+        "Nydus Worm",
+        [1.125],
+        "liberty UnitData:9149 Radius 1; Footprint3x3IgnoreCreepContour Shape 1.1181, Footprint:1243-1260; engine rule max(1, 1.125) = 1.125",
+    ),
 ];
 
 #[test]
@@ -5513,7 +5540,7 @@ fn b135_structure_radii_follow_starcraft() -> TestResult {
 
 /// B-135: each analogue's `[Radius, Shape.Radius, E]` (liberty `UnitData` `Radius`, its
 /// footprint's `FootprintData.xml` `<Shape><Radius>`, the live engine radius of sc2-techtree).
-const SC2_STRUCTURE_ENGINE_RADIUS: [(&str, [f32; 3], &str); 51] = [
+const SC2_STRUCTURE_ENGINE_RADIUS: [(&str, [f32; 3], &str); 52] = [
     (
         "Command Center",
         [2.5, 2.6926, 2.75],
@@ -5769,6 +5796,11 @@ const SC2_STRUCTURE_ENGINE_RADIUS: [(&str, [f32; 3], &str); 51] = [
         [1.0, 0.7072, 1.0],
         "liberty UnitData:8521, Footprint:1106; the engine rule (sc2-techtree not consulted, verify)",
     ),
+    (
+        "Nydus Worm",
+        [1.0, 1.1181, 1.125],
+        "liberty UnitData:9149, Footprint:1243-1260; the engine rule, as the Greater Spire's 1.1181",
+    ),
 ];
 
 /// The engine rule pins the data (plan `2026-11-18-structure-radius` §2.2, plan
@@ -5824,7 +5856,7 @@ fn structure_radii_follow_the_engine_rule() -> TestResult {
 /// `UnitData` and its `Shape` `Offsets` in `FootprintData.xml` at `5444e12f13` (plan
 /// `2026-11-18-contour-footprints` §2.3). The Greater Spire's footprint inherits its 2×2 cells from
 /// `Footprint2x2` (Footprint:1226). Rows name analogues (charter §3.3).
-const SC2_FOOTPRINT_SHAPE: [(&str, [f32; 5], &str); 51] = [
+const SC2_FOOTPRINT_SHAPE: [(&str, [f32; 5], &str); 52] = [
     (
         "Command Center",
         [5.0, 5.0, 2.5, 2.5, 1.5],
@@ -6080,6 +6112,12 @@ const SC2_FOOTPRINT_SHAPE: [(&str, [f32; 5], &str); 51] = [
         [1.0, 1.0, 0.5, 0.5, 0.0],
         "liberty UnitData:8550 Footprint CreepTumor (parent Footprint1x1); Footprint:1128 Offsets",
     ),
+    (
+        "Nydus Worm",
+        [3.0, 3.0, 1.0, 1.0, 0.5],
+        "liberty UnitData:9151 Footprint3x3IgnoreCreepContour; Footprint:1243-1260 Offsets (evidence \
+         2026-12-09-nydus-network R-3)",
+    ),
 ];
 
 #[test]
@@ -6112,7 +6150,7 @@ fn b134_footprint_shapes_follow_starcraft() -> TestResult {
 /// (`Footprint5x5DropOff` Footprint:1838, `Footprint6x5DropOffCreepSource` Footprint:2213) and the
 /// crawlers' `Fogged` (`Footprint2x2Creep2` Footprint:1217). Every other structure refuses none
 /// of these; `Creep` is checked from [`SC2_CREEP_REQUIRED`] and [`SC2_CREEP_EITHER`].
-const SC2_PLACEMENT_EXCLUDES: [(&str, sim_types::PlacementFlag, &str); 9] = [
+const SC2_PLACEMENT_EXCLUDES: [(&str, sim_types::PlacementFlag, &str); 10] = [
     (
         "Command Center",
         sim_types::PlacementFlag::NearResources,
@@ -6158,6 +6196,11 @@ const SC2_PLACEMENT_EXCLUDES: [(&str, sim_types::PlacementFlag, &str); 9] = [
         sim_types::PlacementFlag::Fogged,
         "liberty UnitData:8752",
     ),
+    (
+        "Nydus Worm",
+        sim_types::PlacementFlag::Fogged,
+        "liberty UnitData:9152 Footprint3x3IgnoreCreepContour, Footprint:1243-1260 (N13)",
+    ),
 ];
 
 /// The structures whose 5.0.14 placement footprint requires `Creep` (plan `2026-12-02-creep`
@@ -6185,15 +6228,17 @@ const SC2_CREEP_REQUIRED: [&str; 14] = [
 /// The structures whose 5.0.14 placement footprint clears the default `Creep` refusal without
 /// requiring it (S7): the Hatchery family (`Footprint6x5DropOffCreepSource`, liberty
 /// Footprint:2214) and the gas buildings (`Footprint3x3CappedGeyser`, `FootprintGeyserRounded`,
-/// Footprint:1518, 1539). Every other structure keeps the default footprint's refusal (core
-/// Footprint:3-17, S6).
-const SC2_CREEP_EITHER: [&str; 6] = [
+/// Footprint:1518, 1539), and the Nydus Worm (`Footprint3x3IgnoreCreepContour`, `Creep 0`,
+/// liberty Footprint:1243-1260; plan `2026-12-09-nydus-network` N13). Every other structure
+/// keeps the default footprint's refusal (core Footprint:3-17, S6).
+const SC2_CREEP_EITHER: [&str; 7] = [
     "Hatchery",
     "Lair",
     "Hive",
     "Extractor",
     "Refinery",
     "Assimilator",
+    "Nydus Worm",
 ];
 
 #[test]
@@ -6237,7 +6282,7 @@ fn the_shipped_flag_sets() {
         assert_eq!(archetype.placement_excludes, expected_excludes, "{name}");
         assert_eq!(archetype.placement_requires, expected_requires, "{name}");
     }
-    assert_eq!(structures, 51, "every structure row is checked");
+    assert_eq!(structures, 52, "every structure row is checked");
     assert_eq!(flagged.len(), SC2_PLACEMENT_EXCLUDES.len(), "{flagged:?}");
 }
 
@@ -6524,13 +6569,32 @@ fn the_shipped_rallies_are_5_0_14s() -> TestResult {
         }
     }
     assert_eq!(hatcheries, 3, "the Hatchery, Lair and Hive analogues");
+    // Plan `2026-12-09-nydus-network` D-5: a structure carrier that trains nothing has 5.0.14's
+    // plain `Rally` for the units it sets down (Nydus Network liberty UnitData:9930, Nydus Worm
+    // :9181); the Bunker's is not authored yet (B-337). Nothing else that trains nothing has one.
+    let mut carriers_with_rally = Vec::new();
     for archetype in catalogs
         .units
         .archetypes()
         .filter(|a| a.trains_units.is_empty())
     {
-        assert!(archetype.rally.is_none(), "{}: no rally", archetype.slug);
+        let slug = &archetype.slug;
+        let Some(rally) = archetype.rally.as_ref() else {
+            continue;
+        };
+        assert!(
+            is_structure(archetype) && archetype.capabilities.transport.is_some(),
+            "{slug}: no rally"
+        );
+        assert_eq!(rally.max_waypoints, 32, "{slug}: Q0141 (c)");
+        assert_eq!(rally.slots.len(), 1, "{slug}");
+        let slot = &rally.slots[0];
+        assert_eq!(slot.used_by, RallyUsers::All, "{slug}");
+        assert!(slot.excludes.is_empty(), "{slug}");
+        carriers_with_rally.push(analogue(archetype));
     }
+    carriers_with_rally.sort_unstable();
+    assert_eq!(carriers_with_rally, ["Nydus Network", "Nydus Worm"]);
     Ok(())
 }
 
@@ -7538,12 +7602,15 @@ struct Sc2Transport {
     /// The garrison: range bonus (world units), whether melee weapons fire, and the Attack,
     /// Stop and Stim redirects (D-1); `None` for a carrier that only carries.
     garrison: Option<(f64, bool, (bool, bool, bool))>,
+    /// The shared hold's slug (`PlayerHold`), `LoadPeriod` and `InitialUnloadDelay` in ticks
+    /// (plan `2026-12-09-nydus-network` D-1): `(None, 0, 0)` for a transport with none.
+    hold: (Option<&'static str>, u16, u16),
     /// Where the values are.
     source: &'static str,
 }
 
 /// The shipped transports' 5.0.14 values.
-const SC2_TRANSPORTS: [Sc2Transport; 6] = [
+const SC2_TRANSPORTS: [Sc2Transport; 8] = [
     Sc2Transport {
         analogue: "Bunker",
         counts: (4, 4, 2),
@@ -7555,6 +7622,7 @@ const SC2_TRANSPORTS: [Sc2Transport; 6] = [
         own_faction_only: true,
         required: AttributeFlags::BIOLOGICAL,
         garrison: Some((1.0, false, (true, true, true))),
+        hold: (None, 0, 0),
         source: "BunkerTransport: liberty AbilData:1454-1477 (G1); RequiresTerran ValidatorData:\
                  1335-1339 (G5); BunkerWeaponRangeBonus BehaviorData:1087-1097 (G3); redirects \
                  UnitData:6185-6193, AbilData:3606-3638 (G7, G9); MaxUnloadRange, AllowSmartCmd \
@@ -7571,6 +7639,7 @@ const SC2_TRANSPORTS: [Sc2Transport; 6] = [
         own_faction_only: false,
         required: AttributeFlags::empty(),
         garrison: None,
+        hold: (None, 0, 0),
         source: "MedivacTransport: liberty AbilData:1361-1364; Range core :1200; \
                  MaxUnloadRange core :1201; CargoDeath, AllowSmartCmd core :1192-1212 and S8",
     },
@@ -7585,6 +7654,7 @@ const SC2_TRANSPORTS: [Sc2Transport; 6] = [
         own_faction_only: false,
         required: AttributeFlags::empty(),
         garrison: None,
+        hold: (None, 0, 0),
         source: "WarpPrismTransport: liberty AbilData:1972-1975; Range voidmulti :1166 (B-308); \
                  MaxUnloadRange core :1201",
     },
@@ -7599,6 +7669,7 @@ const SC2_TRANSPORTS: [Sc2Transport; 6] = [
         own_faction_only: false,
         required: AttributeFlags::empty(),
         garrison: None,
+        hold: (None, 0, 0),
         source: "CommandCenterTransport: liberty AbilData:1478-1505; CValidatorUnitType SCV \
                  liberty ValidatorData:1267-1272; Range, MaxUnloadRange core :1200-1201",
     },
@@ -7613,6 +7684,7 @@ const SC2_TRANSPORTS: [Sc2Transport; 6] = [
         own_faction_only: false,
         required: AttributeFlags::empty(),
         garrison: None,
+        hold: (None, 0, 0),
         source: "CommandCenterTransport on the Planetary Fortress: liberty UnitData:10701, \
                  AbilData:1478-1505",
     },
@@ -7627,9 +7699,67 @@ const SC2_TRANSPORTS: [Sc2Transport; 6] = [
         own_faction_only: false,
         required: AttributeFlags::empty(),
         garrison: None,
+        hold: (None, 0, 0),
         source: "OverlordTransport: liberty AbilData:2922-2943, voidmulti :822-826",
     },
+    Sc2Transport {
+        analogue: "Nydus Network",
+        counts: (1020, 255, 8),
+        ranges: (0.5, 4.0),
+        period: 9,
+        flags: (true, true, false),
+        load_all_radius: None,
+        passengers: &[],
+        own_faction_only: false,
+        required: AttributeFlags::empty(),
+        garrison: None,
+        hold: (Some("nydus_hold"), 4, 9),
+        source:
+            "NydusCanalTransport: liberty AbilData:3022-3049 (PlayerHold :3045, AbilSetId ULdS \
+                 :3047); MaxUnloadRange voidmulti :798-811 (plan 2026-12-09-nydus-network N1, N4)",
+    },
+    Sc2Transport {
+        analogue: "Nydus Worm",
+        counts: (1020, 255, 8),
+        ranges: (0.5, 4.0),
+        period: 9,
+        flags: (true, true, false),
+        load_all_radius: None,
+        passengers: &[],
+        own_faction_only: false,
+        required: AttributeFlags::empty(),
+        garrison: None,
+        hold: (Some("nydus_hold"), 4, 9),
+        source:
+            "NydusWormTransport: void AbilData:707-742 (AbilSetId ULdS :715, PlayerHold :731); \
+                 MaxUnloadRange voidmulti :798-811 (N3, N4)",
+    },
 ];
+
+/// Asserts that `spec`'s shared hold, load period and initial delay (plan
+/// `2026-12-09-nydus-network` D-1) are `row`'s.
+fn assert_hold_follows(
+    units: &sim_core::UnitCatalog,
+    archetype: &UnitArchetype,
+    spec: &sim_types::TransportSpec,
+    row: &Sc2Transport,
+) {
+    let hold = spec
+        .hold
+        .and_then(|hold| units.holds().get(usize::from(hold.0)))
+        .map(String::as_str);
+    assert_eq!(
+        (
+            hold,
+            spec.load_period_ticks,
+            spec.initial_unload_delay_ticks
+        ),
+        row.hold,
+        "{}: hold, as {}",
+        archetype.slug,
+        row.source
+    );
+}
 
 /// P-14 (plan `2026-12-07-transport-unload-cadence` §7) and Amendment 1 P-A18: the shipped
 /// transports' specs equal 5.0.14's, and no other row has one.
@@ -7702,6 +7832,7 @@ fn transports_follow_starcraft() {
             "{}: garrison, as {}",
             archetype.slug, row.source
         );
+        assert_hold_follows(&catalogs.units, archetype, spec, row);
         for (value, expected, field) in [
             (spec.load_range, row.ranges.0, "load_range"),
             (spec.max_unload_range, row.ranges.1, "max_unload_range"),
@@ -7913,6 +8044,219 @@ fn neosteel_armor_adds_command_center_slots() {
     );
 }
 
+/// Plan `2026-12-10-cliff-walkers-and-jumpers` P-14: the cliff traversal of every archetype that
+/// has one, by analogue. The Colossus steps one level (`PathMode Scaler`, liberty
+/// MoverData:226–229; one level by the owner default U-29). The Reaper jumps one or two levels
+/// (`TriggerHeightDeltaMin 1.5`, `Max 4.5` at 2.0 per level, V-1) with `ReaperJump` (liberty
+/// BehaviorData:853–871): initiate ranges 1.5 up and 0.5 down, `JumpRangeMax 12`,
+/// `LandAdjustmentUp` unset (0) and `LandAdjustmentDown 1` (:867); the mover `ReaperJumpDown`
+/// (liberty MoverData:383–406) flies at 7 per Normal s, 0.392 per tick, with clearance 1.25; the
+/// pauses 0.05, 0.075 and 0.08 s round to 1 tick each (Amendment 1 C-1, C-5).
+#[test]
+fn cliff_traversal_follows_starcraft() -> TestResult {
+    type Jump = Option<([f32; 7], [u32; 3])>;
+    let rows: [(&str, u8, Jump); 2] = [
+        ("Colossus", 1, None),
+        (
+            "Reaper",
+            2,
+            Some(([1.5, 0.5, 12.0, 0.0, 1.0, 0.392, 1.25], [1, 1, 1])),
+        ),
+    ];
+    let catalogs = sim_fixtures::authored_catalogs();
+    let mut seen = Vec::new();
+    for archetype in catalogs.units.archetypes() {
+        let Some(spec) = archetype.capabilities.cliff_traversal else {
+            continue;
+        };
+        let name = analogue(archetype);
+        let (_, step, jump) = rows
+            .iter()
+            .find(|(row, _, _)| *row == name)
+            .ok_or_else(|| format!("{name} has a cliff traversal and no row"))?;
+        seen.push(name.to_owned());
+        assert_eq!(spec.max_level_step, *step, "{name} step");
+        match (spec.jump, jump) {
+            (None, None) => {}
+            (Some(authored), Some((distances, ticks))) => {
+                let read = [
+                    authored.initiate_range_up,
+                    authored.initiate_range_down,
+                    authored.max_span,
+                    authored.land_adjustment_up,
+                    authored.land_adjustment_down,
+                    authored.flight_speed,
+                    authored.apex_clearance,
+                ];
+                for (value, expected) in read.iter().zip(distances) {
+                    assert!(
+                        (value.to_f32() - expected).abs() < 0.001,
+                        "{name}: {value} against {expected}"
+                    );
+                }
+                assert_eq!(
+                    [
+                        authored.pre_launch_ticks,
+                        authored.post_land_ticks,
+                        authored.move_out_ticks
+                    ],
+                    *ticks,
+                    "{name} pauses"
+                );
+            }
+            (authored, _) => return Err(format!("{name}: jump {authored:?}").into()),
+        }
+    }
+    seen.sort();
+    assert_eq!(seen, ["Colossus", "Reaper"]);
+    Ok(())
+}
+
+/// The 5.0.14 construction model of each worker (plan `2026-12-10-faction-construction` §2.1):
+/// its analogue, its `PeonRule` and `BuildApproach`, and the source.
+const SC2_BUILDERS: [(&str, PeonRule, BuildApproach, &str); 3] = [
+    (
+        "SCV",
+        PeonRule::Maintained,
+        BuildApproach::Edge,
+        "liberty AbilData:1165-1171 TerranBuild keeps the CAbilBuild defaults PeonMaintained 1, \
+         RangeIncludesBuilding 1 (core AbilData:166-181) (C1, C3)",
+    ),
+    (
+        "Probe",
+        PeonRule::Released,
+        BuildApproach::Edge,
+        "liberty AbilData:1920-1924 ProtossBuild PeonMaintained 0, RangeIncludesBuilding default \
+         1 (C1, C4)",
+    ),
+    (
+        "Drone",
+        PeonRule::Consumed,
+        BuildApproach::Centre,
+        "liberty AbilData:2191-2195 ZergBuild PeonHide 1, PeonKillFinish 1, \
+         RangeIncludesBuilding 0 (C5)",
+    ),
+];
+
+/// P-15 of plan `2026-12-10-faction-construction` (D-1): every builder's spec follows its
+/// 5.0.14 build ability, and every analogue of the table carries one. A derived faction's worker
+/// (the Nocturne Coven's Ghoul Thrall, a Drone twin) shares its source's analogue, so it must carry
+/// the same spec, and the table's rows are compared as a set.
+#[test]
+fn builders_follow_starcraft() {
+    let catalogs = sim_fixtures::shipped_catalogs();
+    let mut seen = Vec::new();
+    for archetype in catalogs.units.archetypes() {
+        let name = analogue(archetype);
+        let Some(spec) = archetype.capabilities.builder else {
+            assert!(
+                SC2_BUILDERS.iter().all(|row| row.0 != name),
+                "{}: a {name} analogue without a builder spec",
+                archetype.slug
+            );
+            continue;
+        };
+        let row = SC2_BUILDERS.iter().find(|row| row.0 == name);
+        assert!(
+            row.is_some(),
+            "{}: no StarCraft II builder row",
+            archetype.slug
+        );
+        let Some(&(_, peon, approach, source)) = row else {
+            continue;
+        };
+        assert_eq!(
+            spec,
+            BuilderSpec { peon, approach },
+            "{}: as {source}",
+            archetype.slug
+        );
+        seen.push(name.to_owned());
+    }
+    seen.sort();
+    seen.dedup();
+    let mut expected: Vec<String> = SC2_BUILDERS.iter().map(|row| row.0.to_owned()).collect();
+    expected.sort();
+    assert_eq!(
+        seen, expected,
+        "every row's analogue carries its builder spec"
+    );
+}
+
+/// P-19 of plan `2026-12-09-nydus-network` (D-1, D-5, D-7, D-8): the Nydus Network analogue
+/// summons the Worm analogue with 5.0.14's `BuildNydusCanal` (Range 500, `Cooldown TimeUse 20`
+/// = 357 ticks; liberty AbilData:3799-3807, voidmulti :90-94); the Worm costs 75/75 (voidmulti
+/// UnitData:1104-1105), emerges for `Time 20` = 357 ticks at full life (`VitalStartFactor` 1),
+/// cannot be cancelled (`Cancelable 0`, liberty AbilData:764-769, :3805), holds +2 armour while
+/// it emerges (`NydusWormArmor`, voidmulti BehaviorData:320-337), alerts its owner's enemies
+/// when it completes (`NydusDetect`) and spreads creep by `NydusCreepGrowth`. Every other
+/// authored archetype keeps the defaults (0.1, cancelable, no bonus, no alert); the Worm's Coven
+/// twin inherits its row (`coven_catalog_tests.rs`).
+#[test]
+fn the_nydus_rows_follow_starcraft() -> TestResult {
+    use sim_core::catalog::{FoundationSpec, VitalStartFactor};
+    use sim_types::{AbilityEffectSpec, AbilityTargetKind};
+    let catalogs = sim_fixtures::authored_catalogs();
+    let find = |name: &str| {
+        catalogs
+            .units
+            .archetypes()
+            .find(|a| analogue(a) == name)
+            .ok_or(format!("no {name} analogue"))
+    };
+    let network = find("Nydus Network")?;
+    let worm = find("Nydus Worm")?;
+    let [summon] = network.abilities.as_slice() else {
+        return Err(format!("{}: one ability", network.slug).into());
+    };
+    assert_eq!(summon.target_kind, AbilityTargetKind::TargetPosition);
+    assert_eq!(
+        (summon.cooldown_ticks, summon.cast_range),
+        (357, SimScalar::from_num(500))
+    );
+    assert_eq!(summon.energy_cost, SimScalar::ZERO);
+    let AbilityEffectSpec::PlaceStructure(spec) = &summon.effect else {
+        return Err("the summon lays a structure".into());
+    };
+    assert_eq!(spec.structure, worm.slug);
+    assert!(
+        spec.site_excludes.is_empty(),
+        "the Worm's own row refuses Fogged"
+    );
+    assert!(worm.placed_by_ability && worm.faction == network.faction);
+    assert_eq!(
+        (worm.mineral_cost, worm.gas_cost, worm.build_time_ticks),
+        (75, 75, 357)
+    );
+    assert_eq!(worm.requires_structures, Vec::<String>::new());
+    assert_eq!(
+        worm.foundation,
+        FoundationSpec {
+            build_vital_start: VitalStartFactor::FULL,
+            cancelable: false,
+            constructing_armor_bonus: SimScalar::from_num(2),
+            completion_alert: true,
+        }
+    );
+    assert_eq!(
+        worm.capabilities.creep_source.as_deref(),
+        Some("nydus_creep_growth")
+    );
+    assert!(
+        worm.capabilities.off_creep_damage.is_none() && worm.capabilities.death_spawn.is_none()
+    );
+    for archetype in catalogs.units.archetypes().filter(|a| a.slug != worm.slug) {
+        assert_eq!(
+            archetype.foundation,
+            FoundationSpec::default(),
+            "{}: the defaults",
+            archetype.slug
+        );
+    }
+    assert_eq!(catalogs.units.holds(), ["nydus_hold"]);
+    Ok(())
+}
+
 /// One burrowed stance's reference row (plan `2026-12-08-zerg-burrow` §2.3, §2.4): analogue,
 /// `cast_ticks`, `leave_cast_ticks`, the two random extras, sight (`None`: the archetype's),
 /// regeneration per tick (`None`: the archetype's), Stop, Hold Position, the A command, and
@@ -8088,5 +8432,155 @@ fn burrowed_stances_follow_starcraft() -> TestResult {
     let mut expected: Vec<&str> = SC2_BURROWED_STANCES.iter().map(|row| row.0).collect();
     expected.sort_unstable();
     assert_eq!(seen, expected);
+    Ok(())
+}
+
+/// The weapon changes an upgrade makes: (target, slot, mode, range, scan, line).
+type WeaponChange = (String, sim_types::WeaponSlot, Option<String>, f32, f32, u16);
+
+/// The cast-range changes an upgrade makes: (target, ability name, delta).
+type CastChange = (String, String, f32);
+
+/// An upgrade's weapon and cast-range changes.
+type RangeChanges = (Vec<WeaponChange>, Vec<CastChange>);
+
+/// The `ModifyWeapon` and `ModifyAbilityRange` effects of the shipped upgrade `slug`.
+fn range_changes(slug: &str) -> Result<RangeChanges, Box<dyn std::error::Error>> {
+    let catalogs = sim_fixtures::authored_catalogs();
+    let upgrade = catalogs
+        .upgrades
+        .upgrades()
+        .find(|upgrade| upgrade.slug == slug)
+        .ok_or(format!("upgrade {slug}"))?;
+    let mut weapons = Vec::new();
+    let mut casts = Vec::new();
+    for effect in &upgrade.effects {
+        match effect {
+            UpgradeEffect::ModifyWeapon {
+                target_slug,
+                weapon,
+                mode,
+                range_delta,
+                scan_range_delta,
+                line_count_delta,
+            } => weapons.push((
+                target_slug.clone(),
+                *weapon,
+                mode.clone(),
+                f(*range_delta),
+                f(*scan_range_delta),
+                *line_count_delta,
+            )),
+            UpgradeEffect::ModifyAbilityRange {
+                target_slug,
+                ability_name,
+                cast_range_delta,
+            } => casts.push((
+                target_slug.clone(),
+                ability_name.clone(),
+                f(*cast_range_delta),
+            )),
+            _ => {}
+        }
+    }
+    Ok((weapons, casts))
+}
+
+/// The slug of the shipped archetype whose analogue is `unit`.
+fn slug_of(unit: &str) -> Result<String, Box<dyn std::error::Error>> {
+    Ok(sim_fixtures::authored_catalogs()
+        .units
+        .archetypes()
+        .find(|archetype| analogue(archetype) == unit)
+        .ok_or(format!("an archetype with the analogue {unit}"))?
+        .slug
+        .clone())
+}
+
+/// Plan `2026-12-10-weapon-and-ability-range-upgrades` P-14 (B-330): Advanced Ballistics adds 3
+/// to Defender Mode's cast range and 3 to the Defender Mode cannon's range, nothing else
+/// (`LiberatorAGRangeUpgrade`, `balancemulti` UpgradeData:142-152).
+#[test]
+fn advanced_ballistics_names_the_defender_cast_and_cannon() -> TestResult {
+    let liberator = slug_of("Liberator")?;
+    let (weapons, casts) = range_changes("advanced_ballistics")?;
+    assert_eq!(
+        weapons,
+        [(
+            liberator.clone(),
+            sim_types::WeaponSlot::Primary,
+            Some("defender_mode".to_owned()),
+            3.0,
+            0.0,
+            0
+        )]
+    );
+    assert_eq!(casts, [(liberator, "Defender Mode".to_owned(), 3.0)]);
+    Ok(())
+}
+
+/// Amendment 1, A1.2 (B-356): Extended Thermal Lance adds 2 to the Colossus' `MinScanRange`
+/// (`balancemulti` UpgradeData:136) and Grooved Spines 1 to the Hydralisk's one `NeedleSpines`
+/// (UpgradeData:705), whose air spec is a copy of its `weapon`.
+#[test]
+fn the_scan_deltas_follow_min_scan_range() -> TestResult {
+    use sim_types::WeaponSlot::Primary;
+    let colossus = slug_of("Colossus")?;
+    let hydralisk = slug_of("Hydralisk")?;
+    let (weapons, casts) = range_changes("extended_thermal_lance")?;
+    assert_eq!(weapons, [(colossus, Primary, None, 0.0, 2.0, 0)]);
+    assert_eq!(casts, []);
+    let (weapons, casts) = range_changes("grooved_spines")?;
+    // One row: the air spec is the same weapon as `weapon` and carries its key.
+    assert_eq!(weapons, [(hydralisk, Primary, None, 0.0, 1.0, 0)]);
+    assert_eq!(casts, []);
+    Ok(())
+}
+
+/// Plan `2026-12-10-weapon-and-ability-range-upgrades` P-14 (B-353, B-354): Seismic Spines adds
+/// 2 to the burrowed spines' range and 2 searches to their line (`LurkerRange`, `balancemulti`
+/// UpgradeData:222-232); the spine line authors 5.0.14's twelve offsets with `PeriodCount` 9
+/// (`swarm` EffectData:3002-3020, `balancemulti` :699-714) and the search's `WeaponInRange`
+/// (`voidmulti` EffectData:820-823).
+#[test]
+fn seismic_spines_and_the_spine_line_follow_starcraft() -> TestResult {
+    let lurker = slug_of("Lurker")?;
+    let (weapons, casts) = range_changes("seismic_spines")?;
+    assert_eq!(
+        weapons,
+        [(
+            lurker.clone(),
+            sim_types::WeaponSlot::Primary,
+            Some("burrowed".to_owned()),
+            2.0,
+            0.0,
+            2
+        )]
+    );
+    assert_eq!(casts, []);
+    assert!(
+        stat_effects("seismic_spines")?.is_empty(),
+        "no archetype-wide range delta"
+    );
+    let catalogs = sim_fixtures::authored_catalogs();
+    let arch = catalogs
+        .units
+        .get_by_slug(&lurker)
+        .ok_or("the Lurker analogue")?;
+    let splash = arch
+        .get_mode("burrowed")
+        .and_then(|mode| mode.ground_weapon_override.clone().flatten())
+        .and_then(|weapon| weapon.splash)
+        .ok_or("the burrowed spines' line")?;
+    let sim_types::SplashShape::Line(line) = &splash.shape else {
+        return Err("a line".into());
+    };
+    let offsets: Vec<f32> = line.offsets.iter().map(|offset| f(*offset)).collect();
+    assert_eq!(
+        offsets,
+        [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0]
+    );
+    assert_eq!(line.count, Some(9));
+    assert!(splash.requires_weapon_range);
     Ok(())
 }

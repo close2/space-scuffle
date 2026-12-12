@@ -128,6 +128,14 @@ impl SimWorld {
         }
 
         let before = std::mem::replace(&mut self.player_upgrades[player_slot], staged_player);
+        // Research completion: the player's researched range sums are derived again (plan
+        // `2026-12-10-weapon-and-ability-range-upgrades` D-3).
+        self.range_cache.rebuild_player(
+            player_slot,
+            &self.catalog,
+            &self.upgrade_catalog,
+            &self.player_upgrades[player_slot],
+        );
         for (entity, hp, max_hp) in staged_vitals {
             entity.hp = hp;
             entity.max_hp = max_hp;
@@ -197,19 +205,6 @@ impl SimWorld {
         Ok(speed)
     }
 
-    pub(crate) fn effective_range_from_upgrades(
-        upgrades: &PerPlayer<PlayerUpgradeState>,
-        weapon: &WeaponSpec,
-        unit_slug: &str,
-        owner: PlayerId,
-    ) -> SimScalar {
-        let range_delta = Self::upgrades_of(upgrades, owner)
-            .unit_stat_modifiers
-            .get(unit_slug)
-            .map_or(SimScalar::ZERO, |m| m.weapon_range_delta);
-        weapon.max_range + range_delta
-    }
-
     fn effective_period_from_upgrades(
         upgrades: &PerPlayer<PlayerUpgradeState>,
         weapon: &WeaponSpec,
@@ -237,7 +232,11 @@ impl SimWorld {
         Self::effective_speed_from_upgrades(&self.player_upgrades, stance, owner)
     }
 
-    /// Computes the effective weapon range taking into account active upgrades.
+    /// The range in world units of `weapon` of the archetype `unit_slug` for `owner`'s
+    /// research, before statuses: the one rule of plan
+    /// `2026-12-10-weapon-and-ability-range-upgrades` D-3 (the archetype-wide delta, then the
+    /// weapon's own `ModifyWeapon` deltas). A slug the catalog does not know has only the
+    /// archetype-wide delta.
     #[must_use]
     pub fn effective_weapon_range(
         &self,
@@ -245,7 +244,16 @@ impl SimWorld {
         unit_slug: &str,
         owner: PlayerId,
     ) -> SimScalar {
-        Self::effective_range_from_upgrades(&self.player_upgrades, weapon, unit_slug, owner)
+        let research = self.weapon_research();
+        if let Some(arch) = self.catalog.get_by_slug(unit_slug) {
+            return research.range(arch, weapon, owner);
+        }
+        let delta = research
+            .state(owner)
+            .unit_stat_modifiers
+            .get(unit_slug)
+            .map_or(SimScalar::ZERO, |m| m.weapon_range_delta);
+        weapon.max_range + delta
     }
 
     /// The range, in world units, of `entity`'s `weapon` (of archetype `unit_slug`): its owner's
@@ -259,6 +267,21 @@ impl SimWorld {
     ) -> SimScalar {
         entity.status_modifiers().weapon_range(
             self.effective_weapon_range(weapon, unit_slug, entity.owner),
+            weapon.melee,
+        )
+    }
+
+    /// [`Self::entity_weapon_range`] for `entity` of archetype `arch`, without the slug lookup:
+    /// what the acquisition phase reads per candidate.
+    #[must_use]
+    pub(crate) fn entity_weapon_range_of(
+        &self,
+        entity: &crate::Entity,
+        weapon: &WeaponSpec,
+        arch: &UnitArchetype,
+    ) -> SimScalar {
+        entity.status_modifiers().weapon_range(
+            self.weapon_research().range(arch, weapon, entity.owner),
             weapon.melee,
         )
     }

@@ -376,7 +376,7 @@ fn lay_detector(
         let Some(builder) = world
             .catalog
             .archetypes()
-            .find(|arch| arch.capabilities.can_construct && arch.faction == detector.faction)
+            .find(|arch| arch.capabilities.can_construct() && arch.faction == detector.faction)
             .map(|arch| arch.unit_type_id)
         else {
             continue;

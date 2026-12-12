@@ -800,6 +800,7 @@ fn physical(at: SimVec2, radius: SimScalar) -> PathRequestWithVision<'static> {
         vision: None,
         block_unexplored_ramps: false,
         known_structures: None,
+        class: sim_map::TerrainClass::GROUND,
     }
 }
 

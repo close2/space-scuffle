@@ -231,6 +231,7 @@ impl SimWorld {
             && (policy.layer != MovementLayer::Ground
                 || ground_footprint_connected(
                     &self.map,
+                    policy.step_class,
                     point,
                     point,
                     policy.terrain_radius(),
@@ -363,6 +364,7 @@ mod tests {
                 && (policy.layer != MovementLayer::Ground
                     || ground_footprint_connected(
                         &world.map,
+                        policy.step_class,
                         point,
                         point,
                         policy.terrain_radius(),

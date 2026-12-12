@@ -173,6 +173,7 @@ fn scratch_weapon(world: &SimWorld, shape: SplashShape, reach: f64, strikes: u8)
 /// units, all landing on the strike's tick (the Colossus analogue's shape, with plain numbers).
 fn across_line(offsets: &[f64]) -> SplashShape {
     SplashShape::Line(SplashLine {
+        count: None,
         origin: SplashLineOrigin::Target,
         axis: SplashLineAxis::Across,
         offsets: offsets.iter().map(|&offset| s(offset)).collect(),

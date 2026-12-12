@@ -760,6 +760,7 @@ fn all_three_splash_routes_ignore_cargo_at_dormant_pickup_coordinates() -> TestR
         weapon.suicide_on_attack = false;
         weapon.max_range = SimScalar::from_num(20);
         weapon.splash = Some(sim_types::SplashSpec {
+            requires_weapon_range: false,
             zones: vec![
                 sim_types::SplashZone {
                     radius: SimScalar::from_num(2),
@@ -947,6 +948,9 @@ fn carrier_death_mid_unload_kills_only_those_aboard() -> TestResult {
         passenger_attributes: sim_types::AttributeFlags::empty(),
         targeted_unload: true,
         garrison: None,
+        hold: None,
+        load_period_ticks: 0,
+        initial_unload_delay_ticks: 0,
     });
     let carrier = f.spawn(0, 20, 20)?;
     let mut passengers = Vec::new();

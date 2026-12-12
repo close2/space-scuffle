@@ -259,6 +259,7 @@ fn unexplored_ramps_are_not_reintroduced_by_smoothing() -> TestResult {
         vision: Some(&vision),
         block_unexplored_ramps: true,
         known_structures: None,
+        class: sim_map::TerrainClass::GROUND,
     };
     assert!(Pathfinder::new(&map)
         .find_path_with_vision(&map, &request)
@@ -305,6 +306,7 @@ fn real_structures_obey_knowledge_and_same_cell_footprint_policy() -> TestResult
         vision: None,
         block_unexplored_ramps: false,
         known_structures: Some(&unknown),
+        class: sim_map::TerrainClass::GROUND,
     };
     let path = pathfinder.find_path_with_vision(&map, &request)?;
     assert_eq!(path.waypoints, [request.start, request.goal]);

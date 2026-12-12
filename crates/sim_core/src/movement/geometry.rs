@@ -18,11 +18,18 @@
 //! are axis-aligned, so `T_V ⊕ (−r, r)²` is the open half-cell box at the corner `C` widened by
 //! `r`, cut by the toe moved `2r` along its normal towards the plateau.
 
-use sim_map::{CellFlags, FootprintOccupant, GameMap};
+use sim_map::{CellFlags, FootprintOccupant, GameMap, TerrainClass};
 use sim_types::{EntityId, SimScalar, SimVec2};
 
+/// Whether a ground body of terrain class `class` (plan `2026-12-10-cliff-walkers-and-jumpers`
+/// D-4), terrain radius `radius` (world units), swept from `start` to `end` stays on terrain it
+/// may stand on and clear of every structure and resource footprint except `exempt`'s (module
+/// docs). Under a cliff class, a cliff edge the class crosses joins its two cells and a cut or
+/// bevel the class opens (`GameMap::clip_is_open_in`) is no wall; under
+/// [`TerrainClass::GROUND`] this is the ground rule exactly.
 pub(crate) fn ground_footprint_connected(
     map: &GameMap,
+    class: TerrainClass,
     start: SimVec2,
     end: SimVec2,
     radius: SimScalar,
@@ -43,7 +50,7 @@ pub(crate) fn ground_footprint_connected(
         || bounds.1 < 0
         || bounds.2 > (i128::from(map.width()) << 32)
         || bounds.3 > (i128::from(map.height()) << 32)
-        || !map.ground_segment_is_connected(start, end, |_, _| true)
+        || !map.ground_segment_is_connected_in(class, start, end, |_, _| true)
     {
         return false;
     }
@@ -91,17 +98,16 @@ pub(crate) fn ground_footprint_connected(
                         | CellFlags::OCCUPIED_BY_RESOURCE,
                 )
             });
-            if !allowed || !map.terrain_step_is_connected(cell, cell) {
+            if !allowed || !map.terrain_step_is_connected_in(class, cell, cell) {
                 return false;
             }
-            if map
-                .diagonal_cut(cell.0, cell.1)
-                .is_some_and(|cut| segment_meets_outer_triangle(&cut, (sx, sy), (ex, ey), r))
-                || map
-                    .convex_bevels(cell.0, cell.1)
-                    .bevels(cell)
-                    .any(|bevel| segment_meets_a_bevel(&bevel, (sx, sy), (ex, ey), r))
-            {
+            if map.diagonal_cut(cell.0, cell.1).is_some_and(|cut| {
+                !map.clip_is_open_in(class, cell, cut.dir)
+                    && segment_meets_outer_triangle(&cut, (sx, sy), (ex, ey), r)
+            }) || map.convex_bevels(cell.0, cell.1).bevels(cell).any(|bevel| {
+                !map.clip_is_open_in(class, cell, bevel.dir)
+                    && segment_meets_a_bevel(&bevel, (sx, sy), (ex, ey), r)
+            }) {
                 return false;
             }
             for neighbor in [
@@ -109,7 +115,9 @@ pub(crate) fn ground_footprint_connected(
                 (Some(cell.0), cell.1.checked_sub(1)),
             ] {
                 if let Some(other) = neighbor.0.zip(neighbor.1) {
-                    if touches(other.0, other.1) && !map.terrain_step_is_connected(other, cell) {
+                    if touches(other.0, other.1)
+                        && !map.terrain_step_is_connected_in(class, other, cell)
+                    {
                         return false;
                     }
                 }
@@ -410,6 +418,7 @@ mod tests {
                     };
                     let got = ground_footprint_connected(
                         &map,
+                        TerrainClass::GROUND,
                         world(a),
                         world(b),
                         SimScalar::from_raw(r),
@@ -563,6 +572,7 @@ mod tests {
                     };
                     let got = ground_footprint_connected(
                         &map,
+                        TerrainClass::GROUND,
                         world(a),
                         world(b),
                         SimScalar::from_raw(r),

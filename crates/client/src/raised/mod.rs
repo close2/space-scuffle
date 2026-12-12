@@ -4,6 +4,9 @@
 //! # Responsibility
 //! - [`looks`]: dense [`UnitTypeId`](sim_types::UnitTypeId)-indexed [`RaisedLooks`] table built
 //!   once from the loaded catalog, holding `f32` presentation parameters and derived proxy bounds.
+//! - [`cliff_glide`]: [`GlideWalkers`], [`CliffGlides`] and [`glide_walker_records`], the per-tick
+//!   glide of a cliff walker's drawn height over a cliff edge (plan
+//!   `2026-12-10-cliff-walkers-and-jumpers` D-9).
 //! - [`ground`]: [`body_ground`], the 25-sample smooth-kernel terrain average over `glide_radius`.
 //! - [`lift`]: [`lift_raised_records`] and [`lift_attack_snapshots`], the single per-snapshot pass
 //!   that raises `world_pos[2]` while preserving `ground_z`.
@@ -26,6 +29,7 @@
 //!   unit slugs or IDs (charter §3.3, C5).
 //! - Steady-state lookups and per-tick lifts perform zero heap allocations.
 
+pub mod cliff_glide;
 pub mod ground;
 pub mod lift;
 pub mod looks;
@@ -33,6 +37,7 @@ pub mod planes;
 pub mod ripple;
 pub mod status_lift;
 
+pub use cliff_glide::{glide_walker_records, CliffGlides, GlideWalkers, GLIDE_TIME_CONSTANT_TICKS};
 pub use ground::body_ground;
 pub use lift::{lift_attack_snapshots, lift_raised_records, lift_record};
 pub use looks::{sync_raised_looks, MuzzleLookF32, PillarLookF32, RaisedLook, RaisedLooks};

@@ -1355,7 +1355,7 @@ fn skirmish_at_home() -> (Harness, Vec2) {
                 && world
                     .catalog
                     .get(unit.unit_type_id)
-                    .is_ok_and(|archetype| archetype.capabilities.can_construct)
+                    .is_ok_and(|archetype| archetype.capabilities.can_construct())
         })
         .map(|unit| unit.id)
         .expect("the skirmish starts with workers");

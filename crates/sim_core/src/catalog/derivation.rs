@@ -40,8 +40,10 @@
 //!   authored rows are untouched, so a catalog with an empty derivation list equals one without
 //!   the mechanism.
 //! - A reference to a row or class of any faction other than the source is kept unchanged.
-//! - Keys (ability, mode, autocast, effect-tree, status, creep-source and power-network names)
-//!   are inherited, never patched: code and other files match them.
+//! - Keys (ability, mode, autocast, effect-tree, status, creep-source, power-network and
+//!   shared-hold names) are inherited, never patched: code and other files match them. A derived
+//!   carrier therefore opens on its source's hold; holds are per player, so the two factions'
+//!   exits never share cargo.
 
 use super::DeathSpawnSpecDef;
 use super::{
@@ -1254,6 +1256,11 @@ impl References for StructureArchetypeDef {
             lore_description: _,
             sc2_inspiration: _,
             cargo_size: _,
+            build_vital_start: _,
+            cancelable: _,
+            constructing_armor_bonus: _,
+            completion_alert: _,
+            default_stance_orders: _,
             footprint: _,
             radius: _,
             footprint_shape: _,
@@ -1416,6 +1423,21 @@ impl References for UpgradeEffectDef {
                 max_speed_delta: _,
                 acceleration_delta: _,
                 collision_class: _,
+            }
+            // The weapon's slot and mode and the ability's name are keys of the target row,
+            // inherited by its twin (plan `2026-12-10-weapon-and-ability-range-upgrades` D-1).
+            | Self::ModifyWeapon {
+                target_slug,
+                weapon: _,
+                mode: _,
+                range_delta: _,
+                scan_range_delta: _,
+                line_count_delta: _,
+            }
+            | Self::ModifyAbilityRange {
+                target_slug,
+                ability_name: _,
+                cast_range_delta: _,
             } => visitor.archetype("effects.target_slug", target_slug),
         }
     }
@@ -1484,6 +1506,8 @@ impl References for WeaponSpec {
     fn walk<V: ReferenceVisitor>(&mut self, visitor: &mut V) -> VisitResult {
         let Self {
             name,
+            // Where the weapon sits on its archetype; the twin's sits in the same place.
+            key: _,
             visual_kind: _,
             target_flags: _,
             acquire_excludes: _,
@@ -1564,7 +1588,8 @@ impl References for CapabilitiesDef {
             barrier: _,
             attack_dash: _,
             is_resource_dropoff: _,
-            can_construct: _,
+            // A builder spec holds enums only, no catalog reference.
+            builder: _,
             transport,
             abilities,
             modes,
@@ -1578,6 +1603,8 @@ impl References for CapabilitiesDef {
             autocasts,
             // Innate statuses are `statuses.ron` keys, shared by every faction and inherited.
             innate_statuses: _,
+            // Numbers only: a step and a jump's motion name nothing.
+            cliff_traversal: _,
         } = self;
         transport.walk(visitor)?;
         abilities.walk(visitor)?;
@@ -1607,6 +1634,9 @@ impl References for TransportSpecDef {
             passenger_attributes: _,
             targeted_unload: _,
             garrison: _,
+            hold: _,
+            load_period_ticks: _,
+            initial_unload_delay_ticks: _,
         } = self;
         each(
             passenger_types,

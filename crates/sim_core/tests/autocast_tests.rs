@@ -57,6 +57,7 @@ fn at(x: f64, y: f64) -> SimVec2 {
 /// A melee weapon (range 0.1) dealing 5 every 20 ticks, releasing on the tick it starts.
 fn blades() -> WeaponSpec {
     WeaponSpec {
+        key: sim_types::WeaponKey::default(),
         name: "AutocastTestBlades".to_string(),
         visual_kind: WeaponVisualKind::Hitscan,
         target_flags: AttributeFlags::all(),

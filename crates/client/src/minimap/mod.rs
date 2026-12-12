@@ -74,7 +74,8 @@ use crate::player_presentation::PlayerPalette;
 use crate::runtime_battle::MapPresentation;
 use crate::terrain::{TerrainFieldImages, TerrainMaterial, TerrainMaterialHandle, TerrainState};
 use layout::MinimapLayout;
-use sim_types::EntityId;
+use sim_core::SimWorld;
+use sim_types::{EntityId, PlayerId};
 use style::{FogDarkening, MinimapStyle, MinimapStyleStatus};
 
 /// Format of the minimap image: linear colours written, sRGB stored, so egui, which samples it
@@ -754,7 +755,10 @@ pub struct AlertInputs<'w> {
 /// each on the tick its damage landed, as 5.0.14 alerts on damage (`core` AlertData:22–35): a
 /// projectile's alert comes on arrival, damage over time alerts on each damaging tick, and a unit
 /// killed by its first hit still alerts. The queue is drained on every frame, so it never grows
-/// while no viewer or style is present. A new session starts an empty log.
+/// while no viewer or style is present. The structure alerts of the frame's ticks
+/// ([`BattleSession::structure_alerts`]) that reach the viewer each add a completion alert and a
+/// feed line naming the structure (plan `2026-12-09-nydus-network` D-11, Amendment 1). A new
+/// session starts an empty log.
 pub fn collect_alerts(
     mut inputs: AlertInputs<'_>,
     mut log: ResMut<'_, alerts::AlertLog>,
@@ -795,8 +799,52 @@ pub fn collect_alerts(
             }
         }
     }
+    if let (Some(style), Some(viewer)) = (style, viewer) {
+        if let Some(world) = inputs.session.world() {
+            record_completions(
+                world,
+                &inputs.session.structure_alerts,
+                inputs.feed.as_deref_mut(),
+                &mut log,
+                (style, viewer),
+                (tick, now),
+            );
+        }
+    }
     if let Some(style) = style {
         log.prune(style, tick);
+    }
+}
+
+/// Adds one completion alert and one feed line (`text_completion` with the structure's catalog
+/// display name for `{name}`) for each structure alert of the frame's ticks that reaches
+/// `viewer` by the simulation's rule, among `raised` (the frame's alerts with their owners,
+/// [`BattleSession::structure_alerts`]). Allocation-free once the feed's lines are warm.
+fn record_completions(
+    world: &SimWorld,
+    raised: &[(PlayerId, sim_types::StructureAlertView)],
+    mut feed: Option<&mut crate::battle_hud::feed::BattleFeed>,
+    log: &mut alerts::AlertLog,
+    (style, viewer): (&MinimapStyle, PlayerId),
+    (tick, now): (u32, f32),
+) {
+    let completion = &style.alerts.completion;
+    for (owner, alert) in raised {
+        if !SimWorld::structure_alert_reaches(*owner, viewer) {
+            continue;
+        }
+        log.record_completion(Vec2::from(alert.position), tick);
+        let Some(feed) = feed.as_deref_mut() else {
+            continue;
+        };
+        let name = world
+            .catalog
+            .get(alert.unit_type)
+            .map_or("", |archetype| archetype.display_name.as_str());
+        let line = feed.begin_line(crate::battle_hud::feed::FeedTone::Notice, now);
+        line.push_str(&completion.text_before);
+        line.push_str(name);
+        line.push_str(&completion.text_after);
     }
 }
 
@@ -860,4 +908,76 @@ pub fn update_minimap_frustum(
 )]
 fn unit_byte(value: f32) -> u8 {
     (value.clamp(0.0, 1.0) * f32::from(u8::MAX)).round() as u8
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, reason = "a failed test is a panic")]
+mod tests {
+    use super::*;
+    use crate::battle_hud::feed::BattleFeed;
+    use sim_map::{CliffLevel, MapCell};
+    use sim_types::StructureAlertView;
+    use style::MINIMAP_STYLE_PATH;
+
+    fn style() -> MinimapStyle {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets")
+            .join(MINIMAP_STYLE_PATH);
+        let text = std::fs::read_to_string(&path).expect("the shipped style");
+        MinimapStyle::from_text(&path, &text).expect("the shipped style is valid")
+    }
+
+    /// C-4 (plan `2026-12-09-nydus-network` D-11, Amendment 1, A1.2 and A1.3): the completion of
+    /// an enemy's alerting structure adds one alert-log entry, with no ping, and one feed line
+    /// naming the structure by its catalog name; the owner's own completion adds neither.
+    #[test]
+    fn an_enemy_completion_adds_one_alert_without_a_ping_and_one_line() {
+        let map = sim_map::GameMap::new(32, 32, MapCell::default_ground(CliffLevel(0)))
+            .expect("a flat map");
+        let world = sim_fixtures::world(map, 3);
+        let alerting = world
+            .catalog
+            .archetypes()
+            .find(|archetype| archetype.foundation.completion_alert)
+            .expect("the shipped catalog has an alerting structure");
+        let style = style();
+        let (me, foe) = (PlayerId(0), PlayerId(1));
+        let raised = [
+            (
+                foe,
+                StructureAlertView {
+                    unit_type: alerting.unit_type_id,
+                    position: [12.5, 20.5],
+                },
+            ),
+            (
+                me,
+                StructureAlertView {
+                    unit_type: alerting.unit_type_id,
+                    position: [3.5, 3.5],
+                },
+            ),
+        ];
+        let (mut feed, mut log) = (BattleFeed::default(), alerts::AlertLog::default());
+        record_completions(
+            &world,
+            &raised,
+            Some(&mut feed),
+            &mut log,
+            (&style, me),
+            (40, 1.0),
+        );
+        let completion = &style.alerts.completion;
+        assert_eq!(log.alerts().len(), 1, "the owner's own adds nothing");
+        assert_eq!(log.alerts()[0].kind, alerts::AlertKind::Completion);
+        assert_eq!(log.alerts()[0].at, Vec2::new(12.5, 20.5));
+        assert_eq!(log.alerts()[0].tick, 40);
+        assert_eq!(log.pings(), [], "no ring: the alert is not a ping");
+        let lines: Vec<_> = feed.lines().map(|line| line.text.clone()).collect();
+        let expected = format!(
+            "{}{}{}",
+            completion.text_before, alerting.display_name, completion.text_after
+        );
+        assert_eq!(lines, [expected]);
+    }
 }

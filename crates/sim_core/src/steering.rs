@@ -200,6 +200,10 @@ pub struct SteeringObstacle {
     /// `2026-11-26-follow-order` D-4). A follower of the same target that touches this body
     /// comes to rest too, on the same anchor. `None` for every other body.
     pub resting_on: Option<FollowRest>,
+    /// The body's step class (plan `2026-12-10-cliff-walkers-and-jumpers` D-4): two bodies on
+    /// either side of a cliff meet only where the larger of their step classes crosses it.
+    /// [`sim_map::TerrainClass::GROUND`] for every body but a cliff walker.
+    pub step_class: sim_map::TerrainClass,
 }
 
 /// A follower's rest as its steering obstacle shows it (plan `2026-11-26-follow-order` D-4).
@@ -227,6 +231,7 @@ impl SteeringObstacle {
             idle: true,
             settled_on: None,
             resting_on: None,
+            step_class: sim_map::TerrainClass::GROUND,
         }
     }
 

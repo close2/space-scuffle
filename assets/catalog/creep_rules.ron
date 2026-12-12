@@ -7,8 +7,9 @@
 // from the source's anchor cell, x1 and y1 exclusive (a layer without `Area` has the CFootprint
 // default -1,-1,1,1, core Footprint:5-15); `o` is a creep cell and `.` none (the game's set
 // character, `o` or `c`, is written `o`); `rows[0]` is the row of lowest y, as placement_rules.ron
-// reads the game's rows (every mask here is symmetric top to bottom, so the reading changes
-// nothing). `build_mask` is the behaviour's `Build` (while the structure is being built),
+// reads the game's rows (every mask here but the Nydus Worm's birth mask is symmetric top to
+// bottom, so for them the reading changes nothing). `build_mask` is the behaviour's `Build` (while
+// the structure is being built),
 // `birth_mask` its `Birth` (when the source becomes active), `grown_mask` its `Grown` (the most
 // growth fills) and `start_mask` its `Start` (a source present when the match starts).
 //
@@ -212,6 +213,72 @@
             ]),
             // Period 0.63 Normal s and Delay 1.5 Normal s (voidmulti BehaviorData:568-569).
             period_ticks: 11.25, delay_ticks: 26.785714, cells_per_period: 1),
+        // NydusCreepGrowth: the Nydus Worm (voidmulti UnitData:1099; voidmulti BehaviorData:49-55;
+        // plan 2026-12-09-nydus-network D-8). No Build mask: nothing while it emerges.
+        (
+            name: "nydus_creep_growth",
+            build_mask: None,
+            // Birth: CreepGrowthMediumNydusCreepSourceStart, voidmulti Footprint:3-28 (Place :14-23),
+            // 22 cells. The only mask here that is not symmetric top to bottom: its rows are copied
+            // in the game's order, rows[0] the row of lowest y, as every mask of this file is read.
+            birth_mask: (area: (-2, -2, 3, 3), rows: [
+                "ooooo",
+                "ooooo",
+                "ooooo",
+                ".oooo",
+                "..ooo",
+            ]),
+            // Grown: Footprint4x4CreepSourceGrown, liberty Footprint:1374-1455 (Place :1401-1426),
+            // 333 cells, the Creep Tumor's.
+            grown_mask: (area: (-10, -10, 11, 11), rows: [
+                "........ooooo........",
+                "......ooooooooo......",
+                "....ooooooooooooo....",
+                "...ooooooooooooooo...",
+                "..ooooooooooooooooo..",
+                "..ooooooooooooooooo..",
+                ".ooooooooooooooooooo.",
+                ".ooooooooooooooooooo.",
+                "ooooooooooooooooooooo",
+                "ooooooooooooooooooooo",
+                "ooooooooooooooooooooo",
+                "ooooooooooooooooooooo",
+                "ooooooooooooooooooooo",
+                ".ooooooooooooooooooo.",
+                ".ooooooooooooooooooo.",
+                "..ooooooooooooooooo..",
+                "..ooooooooooooooooo..",
+                "...ooooooooooooooo...",
+                "....ooooooooooooo....",
+                "......ooooooooo......",
+                "........ooooo........",
+            ]),
+            // Start: Footprint4x4CreepSourceGrown, the grown mask.
+            start_mask: (area: (-10, -10, 11, 11), rows: [
+                "........ooooo........",
+                "......ooooooooo......",
+                "....ooooooooooooo....",
+                "...ooooooooooooooo...",
+                "..ooooooooooooooooo..",
+                "..ooooooooooooooooo..",
+                ".ooooooooooooooooooo.",
+                ".ooooooooooooooooooo.",
+                "ooooooooooooooooooooo",
+                "ooooooooooooooooooooo",
+                "ooooooooooooooooooooo",
+                "ooooooooooooooooooooo",
+                "ooooooooooooooooooooo",
+                ".ooooooooooooooooooo.",
+                ".ooooooooooooooooooo.",
+                "..ooooooooooooooooo..",
+                "..ooooooooooooooooo..",
+                "...ooooooooooooooo...",
+                "....ooooooooooooo....",
+                "......ooooooooo......",
+                "........ooooo........",
+            ]),
+            // Period 0.63 Normal s (voidmulti BehaviorData:51); no Delay.
+            period_ticks: 11.25, delay_ticks: 0.0, cells_per_period: 1),
     ],
     // CreepDecayTime 1.05 Normal s (core GameData.xml CGame default, plan S10, verify): one step
     // every 18.75 ticks; one cell per step is the default of Q0166 (a).

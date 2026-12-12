@@ -838,7 +838,7 @@ fn stage_mixed_group(
         &|a| {
             a.default_locomotion.mover_type == sim_types::MoverType::Ground
                 && a.capabilities.harvester.is_none()
-                && !a.capabilities.can_construct
+                && !a.capabilities.can_construct()
                 && a.capabilities.transport.is_none()
         },
         "a presentable ground soldier",

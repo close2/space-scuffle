@@ -150,7 +150,8 @@ pub fn armed_in_mode(archetype: &UnitArchetype, mode: &UnitModeSpec) -> bool {
 /// - `Enter` and `Leave`, the morphs.
 #[must_use]
 pub fn required_mode_slices(archetype: &UnitArchetype, mode: &UnitModeSpec) -> Vec<SliceKey> {
-    let casts = archetype.capabilities.harvester.is_some() || archetype.capabilities.can_construct;
+    let casts =
+        archetype.capabilities.harvester.is_some() || archetype.capabilities.can_construct();
     [
         (AnimState::Idle, true),
         (AnimState::Walk, !mode.is_immobile),

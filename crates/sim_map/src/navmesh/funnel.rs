@@ -2104,6 +2104,7 @@ mod tests {
             vision: None,
             block_unexplored_ramps: false,
             known_structures: Some(&known),
+            class: crate::TerrainClass::GROUND,
         };
         let mut search = MeshSearch::default();
         find_route(&mesh, &mut search, &map, &request).expect("a route exists");
@@ -2202,6 +2203,7 @@ mod tests {
             vision: None,
             block_unexplored_ramps: false,
             known_structures: Some(known),
+            class: crate::TerrainClass::GROUND,
         };
         let access = Access::new(&mesh, map, &request);
         let rho = SimScalar::ONE + CORNER_SAFETY_MARGIN;
@@ -2360,6 +2362,7 @@ mod tests {
             vision: None,
             block_unexplored_ramps: false,
             known_structures: Some(&known),
+            class: crate::TerrainClass::GROUND,
         };
         let mut search = MeshSearch::default();
         find_route(&mesh, &mut search, &map, &request).expect("a route exists");

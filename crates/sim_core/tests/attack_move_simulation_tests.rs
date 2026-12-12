@@ -263,6 +263,7 @@ fn test_threat_priority_combatants_before_passive_structures() {
 #[test]
 fn test_dual_weapon_ground_air_and_cliffwalker_selection() {
     let ground_weapon = WeaponSpec {
+        key: sim_types::WeaponKey::default(),
         name: "Twin Flak Cannons (Ground)".to_string(),
         visual_kind: WeaponVisualKind::Hitscan,
         target_flags: AttributeFlags::all(),
@@ -314,6 +315,7 @@ fn test_dual_weapon_ground_air_and_cliffwalker_selection() {
     };
 
     let air_weapon_high_dps = WeaponSpec {
+        key: sim_types::WeaponKey::default(),
         name: "Heavy Sky Piercer (Air)".to_string(),
         visual_kind: WeaponVisualKind::Hitscan,
         target_flags: AttributeFlags::all(),
@@ -437,6 +439,7 @@ fn test_dual_weapon_ground_air_and_cliffwalker_selection() {
         placement_requires: sim_types::PlacementFlags::empty(),
         creep_speed_multiplier: SimScalar::ONE,
         placed_by_ability: false,
+        foundation: sim_core::catalog::FoundationSpec::default(),
         permanently_cloaked: false,
         default_stance_orders: None,
         collision_class: None,

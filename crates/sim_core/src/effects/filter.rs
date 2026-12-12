@@ -76,7 +76,8 @@ pub(crate) fn is_structure(entity: &Entity, catalog: &UnitCatalog) -> bool {
         .is_ok_and(|arch| matches!(arch.shape, ShapeKind::BuildingDome { .. }))
 }
 
-/// Whether the unit `carrier` carries passengers (5.0.14 `HasNoCargo` refuses it).
+/// Whether the unit `carrier` carries passengers, its hold's for an exit of a shared hold
+/// (5.0.14 `HasNoCargo` refuses it; plan `2026-12-09-nydus-network` D-2).
 // PERFORMANCE RATIONALE:
 // Why: A passenger knows its carrier (`Entity::transport_carrier`), but a carrier keeps no list
 // of its passengers; the transport subsystem asks the same inverse question the same way.
@@ -84,10 +85,14 @@ pub(crate) fn is_structure(entity: &Entity, catalog: &UnitCatalog) -> bool {
 // `without_cargo`, which only single-target validators do.
 // Trade-off: O(N) per such test instead of a carrier-side count that every load and unload
 // would have to keep in step.
-fn carries_passengers(entities: &BTreeMap<EntityId, Entity>, carrier: EntityId) -> bool {
-    entities
-        .values()
-        .any(|unit| unit.transport_carrier() == Some(carrier))
+fn carries_passengers(
+    entities: &BTreeMap<EntityId, Entity>,
+    catalog: &UnitCatalog,
+    carrier: EntityId,
+) -> bool {
+    crate::transport::hold_passengers_in(entities, catalog, carrier)
+        .next()
+        .is_some()
 }
 
 /// Whether `entity`, one of `entities`, passes `filter` for a node running with `context`.
@@ -154,7 +159,7 @@ pub(crate) fn passes_filter_on_cargo(
     };
     // 5.0.14's `NotWarpingIn` and `HasNoCargo` (plan `2026-12-08-control-spells` D-2).
     let warping = filter.not_warping && entity.is_warping();
-    let cargo = filter.without_cargo && carries_passengers(entities, entity.id);
+    let cargo = filter.without_cargo && carries_passengers(entities, catalog, entity.id);
     structures
         && garrison
         && attributes

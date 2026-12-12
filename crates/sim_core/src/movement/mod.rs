@@ -8,6 +8,7 @@
 //! buffers are derived evidence: consumers must drain outcomes after each tick and
 //! surface invariant diagnostics before advancing an unhealthy match.
 
+pub mod cliff_jump;
 pub(crate) mod collision;
 pub(crate) mod concave;
 pub(crate) mod contact;
@@ -23,12 +24,13 @@ pub(crate) mod math;
 mod ring;
 pub mod solver;
 mod strafe;
+mod structure_reach;
 pub(crate) mod tuning;
 pub use math::MovementMathError;
 
 use crate::world::stance_motion::StanceResearch;
 use crate::{Entity, SimWorld, SimulationDiagnostic, SteeringObstacle, UnitCatalog};
-use sim_map::GameMap;
+use sim_map::{GameMap, TerrainClass};
 use sim_types::{
     AttackCommand, AttackOrigin, EntityId, FollowKind, MoverType, PerPlayer, PlayerId, SimScalar,
     SimVec2, Tick, UnitOrder,
@@ -180,7 +182,11 @@ pub struct MovementOutcome {
 /// What became of a unit's route, for callers that must show or react to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RouteOutcomeKind {
-    /// The destination cannot be reached, so the order now ends at the nearest point that can.
+    /// The destination cannot be reached, so the order now ends at the nearest point that can. Two
+    /// orders produce it: a move to an unreachable point, which walks there and ends, and an
+    /// explicit attack on a target that no route brings within weapon reach, which walks there
+    /// and ends unless the target comes within reach on the way (plan
+    /// `2026-12-11-unreachable-attack-target` D-1); `requested` is then the target's position.
     Retargeted {
         /// Destination in the order as issued, in world units.
         requested: SimVec2,
@@ -195,6 +201,16 @@ pub enum RouteOutcomeKind {
     PursuitAbandoned {
         /// The target given up on.
         target: EntityId,
+    },
+    /// A chase that would have been given up walks to the point where it touches its target
+    /// structure's shape instead (plan `2026-12-11-melee-reach-to-small-structures` D-1 to D-3,
+    /// B-348): the route search ended at a cell centre outside the weapon band, or found nothing
+    /// nearer than the chaser's own cell beside the structure. Diagnostic, never hashed.
+    ReachedStructureContact {
+        /// The structure chased.
+        target: EntityId,
+        /// The contact point the route now ends at, in world units.
+        point: SimVec2,
     },
     /// A route group member ran the restricted search for its group's lane (plan
     /// `2026-11-10-group-routing`, D-4 step 5): its own route was in another lane.
@@ -261,6 +277,9 @@ pub(crate) struct RingCacheEntry {
 #[derive(Default)]
 pub(crate) struct MovementWorkspace {
     pub outcomes: Vec<MovementOutcome>,
+    /// Faults met while advancing this tick's cliff jumps, reported once the advance ends
+    /// ([`SimWorld::advance_cliff_jumps`]); retained so steady state allocates nothing.
+    jump_faults: Vec<MovementInvariant>,
     pub route_outcomes: Vec<RouteOutcome>,
     pub path_searches: u64,
     /// Steering obstacles, one list per collision class ([`CollisionClass::index`]); sized to
@@ -378,6 +397,19 @@ pub(crate) struct MotionPolicy {
     /// [`collision_class_of`]): two bodies steer around, push and block each other only when
     /// their classes touch ([`CollisionClass::touches`]). Terrain still follows [`Self::layer`].
     pub class: CollisionClass,
+    /// The terrain class the body's routes are searched in (plan
+    /// `2026-12-10-cliff-walkers-and-jumpers` D-4): its cliff traversal's step for a cliff walker
+    /// or jumper ([`cliff_traversal_of`]), else [`TerrainClass::GROUND`]. Read by route searches,
+    /// route checks and the reach cache.
+    pub route_class: TerrainClass,
+    /// The terrain class the body's steps are clamped in (D-4): the walker's step, and ground
+    /// for every other body, a jumper included (it crosses only by jumping). Read by every
+    /// terrain test of a step, a contact, a placement and the origin invariant.
+    pub step_class: TerrainClass,
+    /// Whether the body is a cliff jumper in a stance that crosses cliffs (D-5, D-6): its jump
+    /// spec is its archetype's `cliff_traversal.jump`, read where a jump begins. A flag, not the
+    /// spec, keeps this copied policy small.
+    pub jumps: bool,
 }
 
 impl MotionPolicy {
@@ -424,11 +456,17 @@ impl MotionPolicy {
                 reason: "collision class lies outside the catalog's classes",
             });
         }
+        let traversal = cliff_traversal_of(entity, arch, layer);
+        let (route_class, step_class) = terrain_classes_for(traversal);
+        let jumps = traversal.is_some_and(|spec| spec.is_jumper());
         Ok(Self {
             layer,
             radius,
             terrain,
             class,
+            route_class,
+            step_class,
+            jumps,
         })
     }
 
@@ -448,7 +486,12 @@ impl MotionPolicy {
             });
         }
         if self.layer == MovementLayer::Ground
-            && !SimWorld::is_position_pathable(map, actor.position, actor.position)
+            && !SimWorld::is_position_pathable_in(
+                map,
+                self.step_class,
+                actor.position,
+                actor.position,
+            )
         {
             return Err(MovementInvariant::InvalidState {
                 entity: actor.id,
@@ -477,9 +520,66 @@ impl MotionPolicy {
         }
         match self.layer {
             MovementLayer::Air => self.contains(map, start),
-            MovementLayer::Ground => SimWorld::is_position_pathable(map, start, end),
+            MovementLayer::Ground => {
+                SimWorld::is_position_pathable_in(map, self.step_class, start, end)
+            }
         }
     }
+
+    /// [`Self::permits_segment`] in the body's route class instead of its step class (plan
+    /// `2026-12-10-cliff-walkers-and-jumpers` D-4): what a route leg may cross, a jumpable cliff
+    /// included. Equal to [`Self::permits_segment`] for every body but a jumper.
+    pub fn route_permits_segment(self, map: &GameMap, start: SimVec2, end: SimVec2) -> bool {
+        Self {
+            step_class: self.route_class,
+            ..self
+        }
+        .permits_segment(map, start, end)
+    }
+}
+
+/// The `(route class, step class)` of a ground body moving with cliff traversal `traversal`
+/// (plan `2026-12-10-cliff-walkers-and-jumpers` D-4): both its step for a walker; its step and
+/// ground for a jumper, which crosses only by jumping; ground and ground without a traversal.
+fn terrain_classes_for(
+    traversal: Option<sim_types::CliffTraversalSpec>,
+) -> (TerrainClass, TerrainClass) {
+    match traversal {
+        None => (TerrainClass::GROUND, TerrainClass::GROUND),
+        Some(spec) => {
+            let route = TerrainClass::with_step(spec.max_level_step);
+            (
+                route,
+                if spec.is_jumper() {
+                    TerrainClass::GROUND
+                } else {
+                    route
+                },
+            )
+        }
+    }
+}
+
+/// The cliff traversal `entity` (archetype `arch`, movement layer `layer`) moves with now (plan
+/// `2026-12-10-cliff-walkers-and-jumpers` D-1, D-4): its archetype's
+/// [`sim_types::ArchetypeCapabilities::cliff_traversal`] while it is a ground body in a stance
+/// with no locomotion of its own, `None` otherwise. Catalog validation puts the spec on a cliff
+/// mover's default stance only and refuses a mode whose locomotion is a cliff mover, so a mode
+/// that authors its own locomotion moves as that locomotion says, without the spec. Read from
+/// data, never from a unit identity or a `MoverType`.
+pub(crate) fn cliff_traversal_of(
+    entity: &Entity,
+    arch: &crate::UnitArchetype,
+    layer: MovementLayer,
+) -> Option<sim_types::CliffTraversalSpec> {
+    let own_locomotion = entity
+        .active_mode
+        .as_deref()
+        .and_then(|mode| arch.get_mode(mode))
+        .is_some_and(|mode| mode.locomotion.is_some());
+    (layer == MovementLayer::Ground && !own_locomotion)
+        .then_some(arch.capabilities.cliff_traversal)
+        .flatten()
 }
 
 /// The collision class of `entity` (archetype `arch`, movement layer `layer`), resolved in the
@@ -1006,6 +1106,7 @@ impl SimWorld {
         if policy.layer == MovementLayer::Ground
             && !geometry::ground_footprint_connected(
                 &self.map,
+                policy.step_class,
                 point,
                 point,
                 policy.terrain_radius(),
@@ -1033,6 +1134,35 @@ impl SimWorld {
         ))
     }
 
+    /// The terrain class unit `id`'s steps are clamped in now (plan
+    /// `2026-12-10-cliff-walkers-and-jumpers` D-4): its cliff traversal's step for a cliff
+    /// walker, [`TerrainClass::GROUND`] for every other ground body, a jumper included. `None`
+    /// when no entity has `id`, its archetype is not in the catalog, or it is an air body.
+    /// Read-only and derived, as [`Self::collision_class`].
+    #[must_use]
+    pub fn step_class(&self, id: EntityId) -> Option<TerrainClass> {
+        self.terrain_classes(id).map(|(_, step)| step)
+    }
+
+    /// The terrain class unit `id`'s routes are searched in now (D-4): its cliff traversal's
+    /// step for a cliff walker or jumper, [`TerrainClass::GROUND`] for every other ground body.
+    /// `None` as for [`Self::step_class`].
+    #[must_use]
+    pub fn route_class(&self, id: EntityId) -> Option<TerrainClass> {
+        self.terrain_classes(id).map(|(route, _)| route)
+    }
+
+    /// `(route class, step class)` of unit `id`, `None` for an absent, uncatalogued or air body.
+    fn terrain_classes(&self, id: EntityId) -> Option<(TerrainClass, TerrainClass)> {
+        let entity = self.entities.get(&id)?;
+        let arch = self.catalog.get(entity.unit_type_id).ok()?;
+        let layer = MovementLayer::from_mover(entity.locomotion(arch).mover_type);
+        if layer != MovementLayer::Ground {
+            return None;
+        }
+        Some(terrain_classes_for(cliff_traversal_of(entity, arch, layer)))
+    }
+
     /// Validates that no other live unit of a collision class `id`'s touches overlaps `point`, each at its
     /// collision radius. A hidden unit (cargo, or a harvester inside its structure; plan
     /// `2026-11-24-hidden-harvesters` D-11) takes no room. A registered structure is not a body (plan
@@ -1049,10 +1179,13 @@ impl SimWorld {
             .ok_or(DisplacementAdmissionError::MissingEntity(id))?;
         let policy =
             MotionPolicy::resolve(&self.catalog, &self.map, self.stance_research(), actor)?;
+        // An airborne cliff jumper takes no room (plan `2026-12-10-cliff-walkers-and-jumpers`
+        // U-32).
         for other in self.entities.values().filter(|e| {
             e.id != id
                 && e.is_alive()
                 && !e.is_hidden()
+                && !e.is_cliff_jumping()
                 && !self.map.structures().contains_key(&e.id)
         }) {
             let other_policy =

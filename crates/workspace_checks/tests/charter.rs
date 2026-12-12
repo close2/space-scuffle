@@ -67,17 +67,19 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     },
     FloatAllowance {
         path: "crates/sim_types/src/player_view.rs",
-        count: 4,
-        reason: "presentation: a rally's point, an order path's point and a power field's centre \
-                 and radius in `PlayerView`, the viewer's record for the HUD (plans \
-                 `2026-11-23-production-queue` D-10, `2026-12-02-small-fixes-round` N-4 and \
-                 `2026-12-02-morphs-larva-warpin-power` WP8)",
+        count: 5,
+        reason: "presentation: a rally's point, an order path's point, a power field's centre \
+                 and radius and a structure alert's position in `PlayerView`, the viewer's \
+                 record for the HUD (plans `2026-11-23-production-queue` D-10, \
+                 `2026-12-02-small-fixes-round` N-4, `2026-12-02-morphs-larva-warpin-power` WP8 \
+                 and `2026-12-09-nydus-network` D-11)",
     },
     FloatAllowance {
         path: "crates/sim_types/src/presentation.rs",
-        count: 8,
+        count: 9,
         reason: "presentation: line-splash, splash-arc, area and spell-missile geometry \
-                 carried by `RenderSnapshot` for the effect system",
+                 carried by `RenderSnapshot` for the effect system, and a cliff jump's \
+                 progress (plan 2026-12-10-cliff-walkers-and-jumpers D-9)",
     },
     FloatAllowance {
         path: "crates/sim_map/src/grid.rs",
@@ -86,7 +88,7 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog.rs",
-        count: 120,
+        count: 122,
         reason: "authoring: catalog RON fields are decimal and converted to fixed-point at load \
                  (a mode's regeneration: plan `2026-12-08-zerg-burrow` D-3; a mode's detection \
                  radius: plan `2026-12-09-permanent-cloak-and-thor-modes` D-6; \
@@ -109,7 +111,16 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
                  `2026-12-08-liberator-defender-viking-landing` D-3; a mode's locomotion, landing \
                  and scan range, `StanceLocomotionDef`, `LandingDef`: the same plan's D-2 and D-6; \
                  a garrison's range bonus, `GarrisonSpecDef`: plan `2026-12-09-bunker-garrison` \
-                 D-1)",
+                 D-1; a structure's vital start and constructing armour bonus, \
+                 `StructureArchetypeDef`: plan `2026-12-09-nydus-network` D-8)",
+    },
+    FloatAllowance {
+        path: "crates/sim_core/src/catalog/foundation.rs",
+        count: 4,
+        reason: "authoring: a structure's `build_vital_start` and `constructing_armor_bonus` are \
+                 decimal RON fields, converted at load to exact thousandths and to fixed point \
+                 (plan `2026-12-09-nydus-network` D-8, evidence §1.4; the vital start read for life \
+                 and shields by plan `2026-12-10-faction-construction` D-8)",
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog/modes.rs",
@@ -182,12 +193,13 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     },
     FloatAllowance {
         path: "crates/sim_core/src/world/snapshot.rs",
-        count: 14,
+        count: 24,
         reason: "presentation: progress and hit-flash ratios written into `RenderSnapshot`, a \
                  foundation's damage-look ratio (B-210), the placement and share conversions \
                  a live record and an attack snapshot share (plan 2026-11-24-attacker-snapshot \
                  D-4), and the drawn altitude share of a landing or lifting unit (plan \
-                 2026-12-08-liberator-defender-viking-landing C-5)",
+                 2026-12-08-liberator-defender-viking-landing C-5), and a cliff jump's \
+                 progress and drawn arc (plan 2026-12-10-cliff-walkers-and-jumpers D-9)",
     },
 ];
 

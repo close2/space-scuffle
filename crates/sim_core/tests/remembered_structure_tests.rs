@@ -314,6 +314,10 @@ fn r4_a_foundation_keeps_its_seen_progress_and_a_queue_never_shows() -> TestResu
         paid_minerals: 0,
         paid_gas: 0,
         last_worked_tick: None,
+        raising: sim_core::production::construction::Raising::Builders,
+        consumed_builder: None,
+        shields_per_tick: SimScalar::ZERO,
+        final_shields_residue: SimScalar::ZERO,
     });
     entity.hp = max_hp * SimScalar::from_num(0.3);
     let (live, _) = bench.scout_and_leave()?;

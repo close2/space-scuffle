@@ -856,6 +856,7 @@ mod tests {
                 vision: None,
                 block_unexplored_ramps: false,
                 known_structures: partial.then_some(known.as_slice()),
+                class: crate::TerrainClass::GROUND,
             };
             let access = Access::new(&mesh, &map, &request);
             let rho = request.radius;
@@ -917,6 +918,7 @@ mod tests {
                 vision: None,
                 block_unexplored_ramps: false,
                 known_structures: partial.then_some(known.as_slice()),
+                class: crate::TerrainClass::GROUND,
             };
             let access = Access::new(&mesh, &map, &request);
             let mut scratch = SegmentScratch::default();

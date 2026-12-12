@@ -86,7 +86,13 @@ pub fn bindings(splash: &SplashSpec) -> (BoundValues, bool) {
     let SplashShape::Line(line) = &splash.shape else {
         return (bound, false);
     };
-    let offsets: Vec<f32> = line.offsets.iter().map(|offset| offset.to_f32()).collect();
+    // The searches an unresearched unit's line runs (plan
+    // `2026-12-10-weapon-and-ability-range-upgrades` D-6).
+    let offsets: Vec<f32> = line
+        .searched(0)
+        .iter()
+        .map(|offset| offset.to_f32())
+        .collect();
     let first = offsets.first().copied().unwrap_or(0.0);
     let far = offsets.iter().copied().fold(0.0_f32, f32::max);
     let spacing = match offsets.as_slice() {

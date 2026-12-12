@@ -262,11 +262,19 @@ use std::path::PathBuf;
 /// spell channel and controlling owner, each projectile's attacker plane, the `UnitOrder` tag 32
 /// (`CancelChannel`) and the schema number are hashed; behaviour unchanged (the trace-identity
 /// probe, that state unhashed at schema 84, reproduces the previous value).
-/// Re-pinned for checksum schema 86 (plan `2026-12-09-permanent-cloak-and-thor-modes` §6, 85 -> 86):
-/// each weapon's uneven strike gaps (`WeaponSpec::uneven_strike_intervals`) and the schema number are
-/// hashed; behaviour unchanged (the trace-identity probe, the gaps unhashed at schema 85, reproduces
-/// the previous value).
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 4_001_439_294_670_237_936;
+/// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 86 -> 87): each carrier's load
+/// countdown (`Entity::load_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`) and
+/// the schema number are hashed; behaviour unchanged (the trace-identity probe, that state unhashed at
+/// schema 86, reproduces the previous value).
+/// Re-pinned for checksum schema 88 (plan `2026-12-10-faction-construction` §6, 87 -> 88,
+/// provisional, on plan `2026-12-09-nydus-network`'s 87): each construction record's raiser, hidden
+/// builder and shield gain, each entity's foundation and the schema number are hashed; behaviour
+/// unchanged (the trace-identity probe, that state unhashed at schema 87, reproduces the previous
+/// value).
+/// Re-pinned for checksum schema 89 (plan `2026-12-10-cliff-walkers-and-jumpers` §6, 88 -> 89): each
+/// entity's cliff jump and the schema number are hashed; behaviour unchanged (the latency probe,
+/// the jump unhashed at schema 88, reproduces the previous value).
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 18_286_153_820_837_791_619;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")

@@ -1003,7 +1003,7 @@ impl SimWorld {
             return false;
         };
         let radii = entity.firing_radius(arch) + target_arch.collision_radius;
-        let reach = self.entity_weapon_range(entity, weapon, &arch.slug) + radii;
+        let reach = self.entity_weapon_range_of(entity, weapon, arch) + radii;
         let distance = entity.position.distance(target.position);
         distance <= reach
             && (weapon.min_range <= SimScalar::ZERO || distance >= weapon.min_range + radii)
@@ -1431,9 +1431,11 @@ impl SimWorld {
             })
     }
 
-    /// The farthest `entity` scans beyond both edges against any candidate, in world units: its
-    /// archetype's scan range, or the effective range (upgrades included) of its longest weapon,
-    /// the siege weapon while sieged, when that is greater.
+    /// The farthest `entity` scans beyond both edges against any candidate, in world units: the
+    /// greatest, over its weapons (the siege weapon while sieged), of the scan range it scans
+    /// with that weapon (its stance's, plus the weapon's researched scan delta, plan
+    /// `2026-12-10-weapon-and-ability-range-upgrades` Amendment 1, A1.2) and that weapon's
+    /// effective range (upgrades included); its stance's scan range without a weapon.
     fn scan_extent(&self, entity: &Entity, arch: &UnitArchetype) -> SimScalar {
         [
             arch.ground_weapon.as_ref(),
@@ -1443,7 +1445,10 @@ impl SimWorld {
         ]
         .into_iter()
         .flatten()
-        .map(|weapon| self.entity_weapon_range(entity, weapon, &arch.slug))
+        .map(|weapon| {
+            let (range, scan) = self.acquisition_reach(entity, arch, weapon);
+            range.max(scan)
+        })
         .fold(entity.scan_range(arch), SimScalar::max)
     }
 
@@ -1452,7 +1457,8 @@ impl SimWorld {
     /// An enemy is a candidate when its edge lies within the scan range of `entity`'s edge: the
     /// centre distance minus both collision radii, as weapon reach is measured (`StarCraft` II
     /// `MinScanRange`, Q0057). The scan range against a candidate is the archetype's, or the
-    /// effective range of the weapon `entity` would use against it when that is greater: in
+    /// effective range of the weapon `entity` would use against it when that is greater, the
+    /// scan raised by the weapon's researched scan delta (`SimWorld::effective_scan_range`): in
     /// `StarCraft` II a weapon scans to its `MinScanRange` or its `Range`, whichever is greater
     /// (audit §11.1), so a sieged unit scans as far as its siege weapon reaches. The catalog's
     /// largest collision radius in `scope` bounds how far beyond that range a candidate's centre
@@ -1504,9 +1510,10 @@ impl SimWorld {
                 continue;
             };
             let radii = entity.firing_radius(arch) + target_arch.collision_radius;
-            let scan_range = entity
-                .scan_range(arch)
-                .max(self.entity_weapon_range(entity, weapon, &arch.slug));
+            // The weapon's scan (with its researched `MinScanRange` delta) or its range,
+            // whichever is greater (plan `2026-12-10-weapon-and-ability-range-upgrades` A1.2).
+            let (range, scan) = self.acquisition_reach(entity, arch, weapon);
+            let scan_range = scan.max(range);
             if dist > scan_range + radii {
                 continue;
             }
@@ -2432,11 +2439,18 @@ mod melee_scope_tests {
     /// (plan `2026-12-08-control-spells` §6, 84 -> 85): the spell state and the schema number are
     /// hashed; behaviour unchanged (the trace-identity probe, that state unhashed at schema 84,
     /// reproduces the previous value).
-    /// Re-pinned for checksum schema 86 (plan `2026-12-09-permanent-cloak-and-thor-modes` §6, 85 -> 86):
-    /// each weapon's uneven strike gaps (`WeaponSpec::uneven_strike_intervals`) and the schema number are
-    /// hashed; behaviour unchanged (the trace-identity probe, the gaps unhashed at schema 85, reproduces
-    /// the previous value).
-    const SMALL_BATTLE_27_CHECKSUM: u64 = 6_154_214_744_842_790_734;
+    /// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 86 -> 87): each carrier's load
+    /// countdown (`Entity::load_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`) and
+    /// the schema number are hashed; behaviour unchanged (the trace-identity probe, that state unhashed at
+    /// schema 86, reproduces the previous value).
+    /// Re-pinned for checksum schema 88 (plan `2026-12-10-faction-construction` §6, 87 -> 88,
+    /// provisional, on plan `2026-12-09-nydus-network`'s 87): each construction record's raiser, hidden
+    /// builder and shield gain, each entity's foundation and the schema number are hashed; behaviour
+    /// unchanged (the trace-identity probe, that state unhashed at schema 87, reproduces the previous
+    /// value). Re-pinned for checksum schema 89 (plan `2026-12-10-cliff-walkers-and-jumpers` §6,
+    /// 88 -> 89): each entity's cliff jump and the schema number are hashed; behaviour unchanged
+    /// (the latency probe, the jump unhashed at schema 88, reproduces the previous value).
+    const SMALL_BATTLE_27_CHECKSUM: u64 = 572_388_824_240_245_871;
 
     /// Ticks test 3 plays.
     const SMALL_BATTLE_27_TICKS: u32 = 200;
