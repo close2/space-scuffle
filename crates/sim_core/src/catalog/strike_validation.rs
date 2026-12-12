@@ -180,7 +180,9 @@ impl UnitArchetypeDef {
                 ),
                 (
                     "strike_interval_ticks",
-                    weapon.first_strike_delay_ticks == 0 && weapon.strike_interval_ticks == 0,
+                    weapon.first_strike_delay_ticks == 0
+                        && weapon.strike_interval_ticks == 0
+                        && weapon.uneven_strike_intervals_ticks.is_empty(),
                     "a strike magazine's release lands its strikes together",
                 ),
             ];

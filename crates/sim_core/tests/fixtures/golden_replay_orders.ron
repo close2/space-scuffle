@@ -564,10 +564,14 @@
 // attacker plane (`ActiveProjectile::attacker_plane`, after `chain`), the `UnitOrder` tag 32 (`CancelChannel`) and the
 // schema number are hashed. Behaviour: none. The trace-identity probe (that state unhashed, at schema 84) reproduces
 // the previous list at every checkpoint, on native release.
-// Re-recorded for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 85 -> 87): each carrier's load countdown
+// Re-recorded for checksum schema 86 (plan `2026-12-09-permanent-cloak-and-thor-modes` §6, 85 -> 86): each weapon's
+// uneven strike gaps (`WeaponSpec::uneven_strike_intervals`, after `strike_interval_ticks`) and the schema number are
+// hashed. Behaviour: none. The trace-identity probe (the gaps unhashed, at schema 85) reproduces the previous list at
+// every checkpoint, on native release.
+// Re-recorded for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 86 -> 87): each carrier's load countdown
 // (`Entity::load_cooldown`, after `unload_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`,
 // after its idle ticks) and the schema number are hashed. Behaviour: none. The trace-identity probe (that state
-// unhashed, at schema 85) reproduces the previous list at every checkpoint, on native release.
+// unhashed, at schema 86) reproduces the previous list at every checkpoint, on native release.
 (
     checksum_schema: 87,
     seed: 0x0DE5_0F_0D3125,
@@ -591,7 +595,7 @@
         (tick: 330, squads: ["blue_column", "blue_armor"], order: Move(36, 44)),
         (tick: 420, squads: ["blue_column", "blue_armor"], order: Move(40, 22)),
     ],
-checksums: [
+    checksums: [
         0x29e13facfdd6e8d4,
         0x62ad3654aa6507dd,
         0xb65b147134504f45,
@@ -652,5 +656,5 @@ checksums: [
         0xba90793879a067ce,
         0x5e4b387881ba9c5e,
         0xec4a98ac1277ee56,
-],
+    ],
 )
