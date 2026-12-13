@@ -40,6 +40,7 @@ use crate::catalog::UnitArchetype;
 use crate::entity::{Entity, WeaponPhase, OVERCLOCK_BUFF_ID};
 use crate::movement::cliff_jump::{CliffJump, CliffJumpPhase};
 use crate::production::construction::Construction;
+use crate::world::stance_motion::StanceResearch;
 use crate::SimWorld;
 use sim_map::SimMap;
 use sim_types::{
@@ -105,7 +106,9 @@ impl SimWorld {
             };
             let swing = self.published_swing(entity, arch);
             let barrier_hit = self.presentation.barrier_hit(entity.id);
-            let mut bubble = bubble_instance(entity, arch, &self.map, swing, barrier_hit);
+            let research = self.stance_research();
+            let mut bubble =
+                bubble_instance(entity, arch, (&self.map, research), swing, barrier_hit);
             self.publish_statuses(entity.id, &mut bubble.status, &mut output.statuses);
             output.bubbles.push(bubble);
         }
@@ -538,17 +541,17 @@ fn construction_hp_ratio(entity: &Entity) -> Option<f32> {
         .map(|record| published_share(fraction(entity.hp, record.built_hp(entity.max_hp))))
 }
 
-/// The render record of one entity of archetype `arch` standing on `map`, in the attack cycle
-/// `attack_swing` ([`SimWorld::published_swing`]); `barrier_hit` says whether its barrier
-/// absorbed damage this tick.
+/// The render record of one entity of archetype `arch` standing on `map`, its owner's research
+/// in `research`, in the attack cycle `attack_swing` ([`SimWorld::published_swing`]);
+/// `barrier_hit` says whether its barrier absorbed damage this tick.
 fn bubble_instance(
     entity: &Entity,
     arch: &UnitArchetype,
-    map: &SimMap,
+    (map, research): (&SimMap, StanceResearch<'_>),
     attack_swing: Option<AttackSwing>,
     barrier_hit: bool,
 ) -> BubbleRenderInstance {
-    let stance = presentation::stance(entity, arch);
+    let stance = presentation::stance(entity, arch, research);
     let mut placed = Placed::new(
         (arch, air_share(entity, arch, stance)),
         entity.siege_weapon.as_deref(),
@@ -1180,7 +1183,13 @@ mod tests {
         let (world, id, arch) = armed_unit();
         let entity = &world.entities[&id];
         assert_eq!(entity.current_anim, AnimState::Idle, "premise");
-        let live = bubble_instance(entity, &arch, &world.map, None, false);
+        let live = bubble_instance(
+            entity,
+            &arch,
+            (&world.map, world.stance_research()),
+            None,
+            false,
+        );
         let pose = crate::combat_resolution::snapshot_pose(entity, &arch);
         assert_eq!(snapshot_bubble(id, &pose, &arch, &world.map, None), live);
     }
@@ -1209,7 +1218,13 @@ mod tests {
             .spawn_unit(arch.unit_type_id, PlayerId(0), SimVec2::from_i32(16, 16))
             .expect("the unit spawns");
         let height = |world: &SimWorld| {
-            let record = bubble_instance(&world.entities[&id], &arch, &world.map, None, false);
+            let record = bubble_instance(
+                &world.entities[&id],
+                &arch,
+                (&world.map, world.stance_research()),
+                None,
+                false,
+            );
             record.world_pos[2] - record.ground_z
         };
         let climb = |world: &mut SimWorld, direction| {
@@ -1285,7 +1300,13 @@ mod tests {
         let entity = world.entities.get_mut(&id).expect("the unit exists");
         entity.apply_mode_transition(&arch, &effect);
         let entity = &world.entities[&id];
-        let live = bubble_instance(entity, &arch, &world.map, None, false);
+        let live = bubble_instance(
+            entity,
+            &arch,
+            (&world.map, world.stance_research()),
+            None,
+            false,
+        );
         assert!(live.stance.mode.is_some(), "premise: in the mode");
         let pose = crate::combat_resolution::snapshot_pose(entity, &arch);
         assert_eq!(snapshot_bubble(id, &pose, &arch, &world.map, None), live);

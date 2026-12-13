@@ -23,8 +23,8 @@ use crate::world::stance_motion::StanceResearch;
 use crate::SimWorld;
 use rand::Rng;
 use sim_types::{
-    AbilityEffectSpec, AbilitySource, EntityId, ModeDirection, SimScalar, SimVec2, UnitModeSpec,
-    UnitTypeId,
+    AbilityEffectSpec, AbilitySource, EntityId, LandingSpec, ModeDirection, SimScalar, SimVec2,
+    UnitModeSpec, UnitTypeId,
 };
 use std::collections::BTreeSet;
 
@@ -151,6 +151,47 @@ fn mode_channel_timing(
         authored_max,
         max: max.max(SimScalar::ZERO),
     }
+}
+
+/// The fixed time, ticks, of entering `spec` (or of leaving it when `leaving`) for an owner who has
+/// completed `completed`: the fixed part of [`mode_channel_timing`], the length the channel is
+/// drawn from before its random extra (plan `2026-12-13-sc2-ability-mode-and-slop-gaps` D-3).
+pub(crate) fn researched_channel_ticks(
+    spec: &UnitModeSpec,
+    leaving: bool,
+    unlocks: &[ModeTimingUnlock],
+    completed: &BTreeSet<String>,
+) -> u16 {
+    mode_channel_timing(spec, leaving, unlocks, completed).base
+}
+
+/// The landing of `spec` for an owner who has completed `completed`: its authored glide window
+/// plus the glide deltas of every re-timing in `unlocks` that names this mode and whose upgrade
+/// is completed (5.0.14's Smart Servos on the Viking's `AssaultMode` `Mover` section; plan
+/// `2026-12-13-sc2-ability-mode-and-slop-gaps` D-2). Ticks of the entering channel; catalog
+/// validation keeps the window inside the researched channel. `None` for a mode without a
+/// landing.
+pub(crate) fn researched_landing(
+    spec: &UnitModeSpec,
+    unlocks: &[ModeTimingUnlock],
+    completed: &BTreeSet<String>,
+) -> Option<LandingSpec> {
+    let authored = spec.landing?;
+    Some(
+        unlocks
+            .iter()
+            .filter(|unlock| unlock.mode_name == spec.mode_name)
+            .filter(|unlock| completed.contains(&unlock.upgrade_slug))
+            .fold(authored, |landing, unlock| LandingSpec {
+                glide_from_ticks: landing
+                    .glide_from_ticks
+                    .saturating_add(unlock.glide_from_ticks_delta),
+                glide_until_ticks: landing
+                    .glide_until_ticks
+                    .saturating_add(unlock.glide_until_ticks_delta),
+                ..landing
+            }),
+    )
 }
 
 /// The channel, in ticks, of a mode switch of `timing` ([`mode_channel_timing`]): the fixed time

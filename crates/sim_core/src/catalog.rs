@@ -53,6 +53,7 @@ mod factions;
 mod foundation;
 mod hangar_validation;
 mod holds;
+mod landing_retiming;
 mod larva;
 mod mode_motion;
 mod modes;
@@ -1431,6 +1432,7 @@ impl UnitCatalog {
             }
         }
         self.validate_mode_timings(upgrades)?;
+        self.validate_landing_retimings(upgrades)?;
         self.validate_mode_motions(upgrades)?;
         self.validate_range_upgrades(upgrades)?;
         self.validate_upgraded_sight(upgrades)
@@ -1617,6 +1619,7 @@ impl UnitCatalog {
                     leave_cast_ticks_delta,
                     cast_random_delay_max_delta,
                     leave_random_delay_max_delta,
+                    ..
                 } = effect
                 else {
                     continue;

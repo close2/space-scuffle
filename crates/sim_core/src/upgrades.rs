@@ -122,6 +122,10 @@ pub(crate) enum UpgradeEffectDef {
         cast_random_delay_max_delta: SimScalar,
         #[serde(default)]
         leave_random_delay_max_delta: SimScalar,
+        #[serde(default)]
+        glide_from_ticks_delta: SimScalar,
+        #[serde(default)]
+        glide_until_ticks_delta: SimScalar,
     },
     ModifyModeMotion {
         target_slug: String,
@@ -237,6 +241,8 @@ impl UpgradeEffectDef {
                 leave_cast_ticks_delta,
                 cast_random_delay_max_delta,
                 leave_random_delay_max_delta,
+                glide_from_ticks_delta,
+                glide_until_ticks_delta,
             } => UpgradeEffect::ModifyModeTiming {
                 target_slug,
                 mode_name,
@@ -244,6 +250,8 @@ impl UpgradeEffectDef {
                 leave_cast_ticks_delta,
                 cast_random_delay_max_delta,
                 leave_random_delay_max_delta,
+                glide_from_ticks_delta,
+                glide_until_ticks_delta,
             },
             Self::ModifyModeMotion {
                 target_slug,
@@ -379,6 +387,11 @@ pub struct ModeTimingUnlock {
     pub cast_random_delay_max_delta: SimScalar,
     /// Change of the leaving channel's greatest random extra, ticks.
     pub leave_random_delay_max_delta: SimScalar,
+    /// Change of the landing glide's start, ticks of the entering channel (plan
+    /// `2026-12-13-sc2-ability-mode-and-slop-gaps` D-2).
+    pub glide_from_ticks_delta: SimScalar,
+    /// Change of the landing glide's end, ticks of the entering channel.
+    pub glide_until_ticks_delta: SimScalar,
 }
 
 /// One stance motion change an upgrade makes for an archetype ([`UpgradeEffect::ModifyModeMotion`];
@@ -570,6 +583,8 @@ impl UpgradeCatalog {
                         leave_cast_ticks_delta,
                         cast_random_delay_max_delta,
                         leave_random_delay_max_delta,
+                        glide_from_ticks_delta,
+                        glide_until_ticks_delta,
                     } => catalog
                         .mode_timings_by_target
                         .entry(target_slug.clone())
@@ -581,6 +596,8 @@ impl UpgradeCatalog {
                             leave_cast_ticks_delta: *leave_cast_ticks_delta,
                             cast_random_delay_max_delta: *cast_random_delay_max_delta,
                             leave_random_delay_max_delta: *leave_random_delay_max_delta,
+                            glide_from_ticks_delta: *glide_from_ticks_delta,
+                            glide_until_ticks_delta: *glide_until_ticks_delta,
                         }),
                     UpgradeEffect::ModifyModeMotion {
                         target_slug,
@@ -830,6 +847,8 @@ mod tests {
             leave_cast_ticks_delta: 0,
             cast_random_delay_max_delta: SimScalar::ZERO,
             leave_random_delay_max_delta: SimScalar::ZERO,
+            glide_from_ticks_delta: SimScalar::ZERO,
+            glide_until_ticks_delta: SimScalar::ZERO,
         }
     }
 

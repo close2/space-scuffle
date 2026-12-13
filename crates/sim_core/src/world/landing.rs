@@ -33,6 +33,7 @@ use crate::catalog::{UnitArchetype, UnitCatalog};
 use crate::entity::Entity;
 use crate::movement::geometry::ground_footprint_connected;
 use crate::movement::{collision_class_of, MotionPolicy, MovementLayer};
+use crate::world::abilities::{researched_channel_ticks, researched_landing};
 use crate::world::spawns::{discs_overlap, RING_DIRECTIONS, RING_STEP};
 use crate::world::stance_motion::StanceResearch;
 use crate::SimWorld;
@@ -46,17 +47,23 @@ struct Placing<'a> {
     /// The stance the switch leads to: the mode when entering, `None` (the default stance) when
     /// leaving.
     stance: Option<&'a UnitModeSpec>,
-    /// The switched mode's landing.
-    landing: &'a LandingSpec,
+    /// The switched mode's landing, its glide window re-timed by the owner's research (plan
+    /// `2026-12-13-sc2-ability-mode-and-slop-gaps` D-2).
+    landing: LandingSpec,
     /// The site found when the switch was admitted, world units.
     site: SimVec2,
     /// The channel's fixed length in ticks, random extra aside: the mode's `cast_ticks` when
-    /// entering, `leave_cast_ticks` when leaving.
+    /// entering, `leave_cast_ticks` when leaving, re-timed by the owner's research.
     channel_ticks: u16,
 }
 
-/// The placing switch `entity` (of archetype `arch`) is channelling, if any.
-fn placing<'a>(entity: &Entity, arch: &'a UnitArchetype) -> Option<Placing<'a>> {
+/// The placing switch `entity` (of archetype `arch`) is channelling, if any, timed by its owner's
+/// `research`.
+fn placing<'a>(
+    entity: &Entity,
+    arch: &'a UnitArchetype,
+    research: StanceResearch<'_>,
+) -> Option<Placing<'a>> {
     if entity.channeling_remaining_ticks == 0 {
         return None;
     }
@@ -69,17 +76,14 @@ fn placing<'a>(entity: &Entity, arch: &'a UnitArchetype) -> Option<Placing<'a>> 
         return None;
     };
     let mode = arch.get_mode(mode_name)?;
-    let landing = mode.landing.as_ref()?;
+    let (timings, completed) = research.mode_timing(arch, entity.owner);
+    let landing = researched_landing(mode, timings, completed)?;
     let leaving = entity.active_mode.as_deref() == Some(mode_name.as_str());
     Some(Placing {
         stance: (!leaving).then_some(mode),
         landing,
         site,
-        channel_ticks: if leaving {
-            mode.leave_cast_ticks
-        } else {
-            mode.cast_ticks
-        },
+        channel_ticks: researched_channel_ticks(mode, leaving, timings, completed),
     })
 }
 
@@ -220,11 +224,13 @@ impl SimWorld {
     /// The channel's ticks are counted from the end of its random extra, which 5.0.14 draws
     /// before the sections: after this tick's countdown the unit is `channel − (remaining − 1)`
     /// ticks in, where `channel` is the direction's fixed length (`cast_ticks` entering,
-    /// `leave_cast_ticks` leaving). Inside the window, rounded to whole ticks, each tick moves it the remaining
+    /// `leave_cast_ticks` leaving), and the window its landing's, both re-timed by the owner's
+    /// research (plan `2026-12-13-sc2-ability-mode-and-slop-gaps` D-2). Inside the window, rounded to whole ticks, each tick moves it the remaining
     /// distance over the window's remaining ticks, so its last tick lands it on the site exactly.
     pub(crate) fn step_landings(&mut self) {
         // Empty in every tick no unit lands, so it allocates only while one does.
         let mut moves: Vec<(EntityId, Option<SimVec2>)> = Vec::new();
+        let research = self.stance_research();
         for entity in self.entities.values() {
             let Ok(arch) = self.catalog.get(entity.unit_type_id) else {
                 continue;
@@ -234,7 +240,7 @@ impl SimWorld {
                 landing,
                 site,
                 channel_ticks,
-            }) = placing(entity, arch)
+            }) = placing(entity, arch, research)
             else {
                 continue;
             };
@@ -246,7 +252,7 @@ impl SimWorld {
             );
             if remaining == 0 {
                 // The stance applies this tick: the site must still take the ground body.
-                let landed = self.landing_site(entity, arch, (stance, landing), site);
+                let landed = self.landing_site(entity, arch, (stance, &landing), site);
                 moves.push((entity.id, landed));
             } else if (from..=until).contains(&elapsed) && entity.position != site {
                 let steps = until - elapsed + 1;

@@ -42,6 +42,8 @@
 
 use crate::catalog::UnitArchetype;
 use crate::entity::{Entity, ATTACK_DASH_BUFF_ID, OVERCLOCK_BUFF_ID};
+use crate::world::abilities::researched_channel_ticks;
+use crate::world::stance_motion::StanceResearch;
 use sim_types::{
     AbilityEffectSpec, AbilitySource, Concealment, EffectSource, EntityId, ModeTransitionView,
     PlayerId, SimAngle, SimScalar, SimVec2, StanceView, StatusFlags, Tick, UnitTypeId, WeaponKey,
@@ -439,8 +441,14 @@ pub(crate) fn concealment(entity: &Entity, arch: &UnitArchetype) -> Concealment 
 ///
 /// A switch is published while a `SwitchMode` channel of a declared mode runs: it enters
 /// [`Entity::settled_mode`] (`None` when it leaves the active mode), and its nominal length is
-/// the mode's `leave_cast_ticks` when leaving and `cast_ticks` otherwise.
-pub(crate) fn stance(entity: &Entity, arch: &UnitArchetype) -> StanceView {
+/// the fixed part of the channel actually drawn: the mode's `leave_cast_ticks` when leaving and
+/// `cast_ticks` otherwise, re-timed by the owner's completed researches in `research` (plan
+/// `2026-12-13-sc2-ability-mode-and-slop-gaps` D-3, B-320).
+pub(crate) fn stance(
+    entity: &Entity,
+    arch: &UnitArchetype,
+    research: StanceResearch<'_>,
+) -> StanceView {
     let active = entity.active_mode.as_deref();
     let transition = match entity.pending_ability {
         Some((index, _, _)) if entity.channeling_remaining_ticks > 0 => arch
@@ -457,10 +465,9 @@ pub(crate) fn stance(entity: &Entity, arch: &UnitArchetype) -> StanceView {
                     .settled_mode(arch)
                     .and_then(|settled| mode_index(arch, &settled.mode_name)),
                 remaining_ticks: entity.channeling_remaining_ticks,
-                nominal_ticks: if leaving {
-                    mode.leave_cast_ticks
-                } else {
-                    mode.cast_ticks
+                nominal_ticks: {
+                    let (timings, completed) = research.mode_timing(arch, entity.owner);
+                    researched_channel_ticks(mode, leaving, timings, completed)
                 },
             }),
         _ => None,

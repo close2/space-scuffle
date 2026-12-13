@@ -132,7 +132,8 @@ pub enum UpgradeEffect {
     ///
     /// Adds no per-player state: the completed upgrade slug is the unlock, read when a channel
     /// of the mode starts. Each delta is added to the mode's authored value of the same name;
-    /// catalog validation keeps every adjusted value non-negative.
+    /// catalog validation keeps every adjusted value non-negative and a re-timed landing glide
+    /// inside both channels.
     ModifyModeTiming {
         /// Target unit archetype slug whose mode is re-timed.
         target_slug: String,
@@ -150,6 +151,15 @@ pub enum UpgradeEffect {
         /// Change of the leaving channel's greatest random extra, in ticks.
         #[serde(default)]
         leave_random_delay_max_delta: SimScalar,
+        /// Change of the landing glide's start (`LandingSpec::glide_from_ticks`; 5.0.14's `Mover`
+        /// section `Delay`), in ticks of the entering channel; the mode must author a `landing`
+        /// (plan `2026-12-13-sc2-ability-mode-and-slop-gaps` D-2). Fixed point, read exactly.
+        #[serde(default)]
+        glide_from_ticks_delta: SimScalar,
+        /// Change of the landing glide's end (`LandingSpec::glide_until_ticks`; the `Mover`
+        /// section's `Delay` plus `Duration`), in ticks of the entering channel.
+        #[serde(default)]
+        glide_until_ticks_delta: SimScalar,
     },
     /// Changes how a unit type moves in one stance once the owner has completed the upgrade
     /// (plan `2026-12-08-zerg-burrow` D-4): 5.0.14 upgrades that name a morphed unit type's
