@@ -535,6 +535,9 @@ fields!(Entity {
 } unhashed {
     hull_turn_budget,
     status_modifiers,
+    // Plan `2026-12-13-sc2-ability-mode-and-slop-gaps` D-7 (WP5): the autocast disabler's
+    // countdown, unencoded until the batch's schema step encodes it (WP6, §6).
+    autocast_block_ticks,
     // Plan `2026-12-09-bunker-garrison` D-3: a cache validated against the carrier link.
     garrison,
     // Plan `2026-12-12-sc2-mechanic-gaps` D-3, §6: set only on a unit dying this tick, which

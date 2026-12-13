@@ -181,6 +181,7 @@ fn rows(catalog: &mut UnitCatalog) -> Result<Rows, Box<dyn Error>> {
         back_morph: false,
         requires_upgrades: Vec::new(),
         hatch_range: None,
+        disables_autocast_ticks: None,
         count: 1,
     };
     catalog.get_mut(source)?.capabilities.morphs = vec![spec.clone()];

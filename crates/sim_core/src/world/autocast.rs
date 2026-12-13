@@ -4,7 +4,11 @@
 //! # Responsibility
 //! Admits the switch for a selection and sets, on every selected completed unit whose archetype
 //! declares the autocast `ability`, that autocast's bit of `Entity::autocast` to `on`, answering
-//! with a [`GameCommandReceipt`] or a typed [`AutocastRejection`].
+//! with a [`GameCommandReceipt`] or a typed [`AutocastRejection`]. Also owns the autocast
+//! disabler a completed morph may leave (plan `2026-12-13-sc2-ability-mode-and-slop-gaps` D-7,
+//! 5.0.14 `UpgradeToWarpGateAutoCastDisabler`): while `Entity::autocast_block_ticks` runs, the
+//! upkeep switches the unit's morph autocasts off each tick ([`hold_morph_autocasts`]), so a
+//! switch turned on meanwhile is accepted but off again before the automatic morph is noted.
 //!
 //! # How it fits
 //! The command is an instant game command: `route_command` sends it to the economy's
@@ -24,9 +28,11 @@
 //!   (the command carries the target state, so it is idempotent).
 //! - Units are chosen by the autocast's key, a capability kind, never by identity (charter §3.3).
 
+use crate::catalog::UnitCatalog;
 use crate::economy::{GameCommandError, GameCommandReceipt};
+use crate::entity::Entity;
 use crate::SimWorld;
-use sim_types::{AutocastKey, EntityId, PlayerId};
+use sim_types::{AutocastKey, AutocastSource, EntityId, PlayerId};
 use thiserror::Error;
 
 /// Why an autocast switch changed nothing (plan `2026-12-07-autocast-toggle` D-6), wrapped by
@@ -90,4 +96,24 @@ impl SimWorld {
         let archetype = self.catalog.get(entity.unit_type_id).ok()?;
         self.catalog.autocast_index(archetype, key)
     }
+}
+
+/// The disabler's periodic switch-off (plan `2026-12-13-sc2-ability-mode-and-slop-gaps` D-7;
+/// 5.0.14 `UpgradeToWarpGateAutoCastOff`, a `SetAutoCast` order without `SetAutoCastOn`, run by
+/// the buff every tick, Q0218 U-48): while `entity`'s `autocast_block_ticks` is above 0, every
+/// autocast of its archetype whose source is a morph is switched off, and the countdown loses a
+/// tick. Run by the upkeep after the command phase and before the automatic morph is noted; an
+/// entity without a running disabler is left as it is.
+pub(super) fn hold_morph_autocasts(entity: &mut Entity, catalog: &UnitCatalog) {
+    if entity.autocast_block_ticks == 0 {
+        return;
+    }
+    if let Ok(arch) = catalog.get(entity.unit_type_id) {
+        for (index, autocast) in arch.capabilities.autocasts.iter().enumerate() {
+            if matches!(autocast.source, AutocastSource::Morph(_)) {
+                entity.autocast = entity.autocast.with(index, false);
+            }
+        }
+    }
+    entity.autocast_block_ticks -= 1;
 }

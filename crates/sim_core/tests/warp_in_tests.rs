@@ -654,6 +654,69 @@ fn a_morph_back_switches_the_autocast_off() -> TestResult {
     Ok(())
 }
 
+/// Plan `2026-12-13-sc2-ability-mode-and-slop-gaps` P-12 (WP5, B-307; 5.0.14
+/// `UpgradeToWarpGateAutoCastDisabler`, 2 Normal s = 36 ticks): after a Warp Gate analogue
+/// morphs back, the Gateway analogue does not morph by itself for 36 ticks with the research
+/// done; a switch to on in that window is accepted and is off again by the tick's end (Q0218
+/// U-48: every tick); one after the window holds, and the Gateway analogue morphs.
+#[test]
+fn a_morph_back_holds_the_automatic_morph_off_for_36_ticks() -> TestResult {
+    let (mut f, gate) = Field::with_gate()?;
+    let upgrade = f.gate_morph()?.requires_upgrades[0].clone();
+    f.world.research_upgrade(ME, &upgrade)?;
+    let gateway = f.id("Gateway")?;
+    let warp_gate = f.id("Warp Gate")?;
+    while !f.world.entities[&gate].warp_charge().is_ready() {
+        f.idle(1)?;
+    }
+    f.order(&[gate], UnitOrder::Morph { into: gateway })??;
+    let mut waited = 0;
+    while f.world.entities[&gate].unit_type_id != gateway {
+        f.idle(1)?;
+        waited += 1;
+        assert!(waited < 400, "the morph back completes");
+    }
+    let switch_on = UnitOrder::SetAutocast {
+        ability: sim_types::AutocastKey::Morph { into: warp_gate },
+        on: true,
+    };
+    let into = f.gate_morph()?.into;
+    let switch = f
+        .arch("Gateway")?
+        .capabilities
+        .autocasts
+        .iter()
+        .position(|autocast| autocast.source.is_morph_into(&into))
+        .ok_or("the Gateway analogue's morph autocast")?;
+    let held = f.world.entities[&gate].autocast_block_ticks;
+    assert!(held > 0, "the disabler runs from the morph's completion");
+    let mut ticks = 0;
+    while f.world.entities[&gate].autocast_block_ticks > 0 {
+        // Switched on in the window: accepted, off again by the tick's end, no morph queued.
+        f.order(&[gate], switch_on.clone())??;
+        let entity = &f.world.entities[&gate];
+        assert!(!entity.autocast().is_on(switch), "held off on tick {ticks}");
+        assert!(entity.production_queue.is_empty(), "no automatic morph");
+        ticks += 1;
+        assert!(ticks <= 36, "the window is 36 ticks");
+    }
+    assert_eq!(
+        (held, ticks),
+        (36, 36),
+        "36 ticks held off from the completion"
+    );
+    f.order(&[gate], switch_on)??;
+    let entity = &f.world.entities[&gate];
+    assert!(entity.autocast().is_on(switch), "after the window it holds");
+    assert!(
+        !entity.production_queue.is_empty(),
+        "and the automatic morph is queued in the same tick"
+    );
+    f.idle(180)?;
+    assert_eq!(f.world.entities[&gate].unit_type_id, warp_gate);
+    Ok(())
+}
+
 /// WP5's AB5-4: an unpowered Gateway neither starts its autocast nor admits the morph; once
 /// powered it morphs by itself.
 #[test]

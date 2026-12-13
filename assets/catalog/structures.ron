@@ -1384,11 +1384,14 @@
             power_user: Some((network: "power", place_level: 1, min_level: 1)),
             // MorphBackToGateway (liberty AbilData:3280-3300): 10 Normal s, a queue job, the declared
             // reverse of the Gateway's morph. Its Finish applies UpgradeToWarpGateAutoCastDisabler
-            // (balancemulti AbilData:595-599, BehaviorData:490-495), which switches the Gateway's
-            // autocast off (its 2 s window is not modelled, B-307); its Cost Cooldown Link
-            // WarpGateTrain refuses it while the charge recharges.
+            // (balancemulti AbilData:594-600, voidmulti :700-706; the buff balancemulti
+            // BehaviorData:490-496, Duration 2 Normal s = 35.71, rounded 36 ticks), whose periodic
+            // UpgradeToWarpGateAutoCastOff (EffectData:796-802) switches the Gateway's autocast off
+            // for its whole duration (plan 2026-12-13-sc2-ability-mode-and-slop-gaps D-7, B-307; Q0218
+            // U-48: every tick); its Cost Cooldown Link WarpGateTrain refuses it while the charge
+            // recharges.
             morphs: [
-                (into: "warp_gate_dome", ticks: 178.571428571, queue: true, back_morph: true),
+                (into: "warp_gate_dome", ticks: 178.571428571, queue: true, back_morph: true, disables_autocast_ticks: Some(36)),
             ],
             // FastEnablerPowerSource (void BehaviorData:1143-1149; balancemulti UnitData:1899-1902):
             // radius 6.5, level 2 on the fast enabler network, not onto lower ground.

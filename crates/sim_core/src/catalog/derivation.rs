@@ -1758,6 +1758,7 @@ impl References for MorphSpec {
             back_morph: _,
             requires_upgrades,
             hatch_range: _,
+            disables_autocast_ticks: _,
             count: _,
         } = self;
         visitor.archetype("morphs.into", into)?;

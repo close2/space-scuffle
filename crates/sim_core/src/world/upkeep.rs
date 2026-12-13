@@ -98,6 +98,7 @@ impl SimWorld {
         let research = StanceResearch::new(upgrades, &self.upgrade_catalog);
         for entity in self.entities.values_mut() {
             upkeep_entity(entity, catalog, research);
+            super::autocast::hold_morph_autocasts(entity, catalog);
             note_self_driven(entity, catalog, &mut raising, &mut automatic);
             note_auto_morph(entity, catalog, upgrades, power, &mut auto_morphs);
             super::auto_leave::note_auto_leave(entity, catalog, &mut auto_leaves);

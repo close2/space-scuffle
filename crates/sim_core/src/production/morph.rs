@@ -570,17 +570,19 @@ impl SimWorld {
         // reverses (plan `2026-12-07-autocast-toggle` D-3; 5.0.14 `MorphBackToGateway` `Finish`
         // `UpgradeToWarpGateAutoCastDisabler`): the target's autocast whose source is the morph
         // into the source.
-        let reversed_autocast = self
-            .catalog
-            .morph_spec(source, into)
-            .filter(|spec| spec.back_morph)
-            .and_then(|_| {
-                target
-                    .capabilities
-                    .autocasts
-                    .iter()
-                    .position(|autocast| autocast.source.is_morph_into(&source.slug))
-            });
+        let spec = self.catalog.morph_spec(source, into);
+        // The disabler the morph's finish applies (plan
+        // `2026-12-13-sc2-ability-mode-and-slop-gaps` D-7): its ticks, 0 for none.
+        let autocast_block = spec
+            .and_then(|spec| spec.disables_autocast_ticks)
+            .unwrap_or(0);
+        let reversed_autocast = spec.filter(|spec| spec.back_morph).and_then(|_| {
+            target
+                .capabilities
+                .autocasts
+                .iter()
+                .position(|autocast| autocast.source.is_morph_into(&source.slug))
+        });
         let Some(entity) = self.entities.get_mut(&producer) else {
             return Ok(());
         };
@@ -599,6 +601,7 @@ impl SimWorld {
         if let Some(index) = reversed_autocast {
             entity.autocast = entity.autocast.with(index, false);
         }
+        entity.autocast_block_ticks = autocast_block;
         self.player_resources[slot] = economy;
         // The turret's tracked enemy belongs to the old archetype's weapon (R-1).
         self.tracked_targets.release(producer);

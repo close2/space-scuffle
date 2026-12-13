@@ -522,7 +522,10 @@ fn p17_the_burrowed_infestor_analogue_moves_at_once_and_casts_its_stance_list() 
     let sim_types::StanceAbilities::Only(listed) = stance else {
         return Err("the burrowed stance lists its abilities".into());
     };
-    assert!(!listed.is_empty() && listed.len() < casts.len(), "{listed:?}");
+    assert!(
+        !listed.is_empty() && listed.len() < casts.len(),
+        "{listed:?}"
+    );
     for &(index, at_point, at_unit) in &casts {
         let name = &infestor.arch.abilities[usize::from(index)].name;
         assert_eq!(

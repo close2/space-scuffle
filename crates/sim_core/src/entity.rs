@@ -884,6 +884,12 @@ pub struct Entity {
     /// 0 by damage that lands (no refund); on the tick it runs out from 1 the structure is
     /// removed with its refund. 0 for every entity that is not salvaging.
     pub salvage_remaining_ticks: u16,
+    /// Ticks left during which this structure's automatic morphs are held off (plan
+    /// `2026-12-13-sc2-ability-mode-and-slop-gaps` D-7, 5.0.14 `UpgradeToWarpGateAutoCastDisabler`):
+    /// set to the `MorphSpec::disables_autocast_ticks` of the morph it just completed, counted
+    /// down by the upkeep; while it is above 0 its morph autocast switches are turned off each
+    /// tick and no automatic morph starts. 0 for every other entity.
+    pub autocast_block_ticks: u16,
     /// Whether this structure's salvage ran out this tick (D-1): it is removed by the same
     /// tick's reap with no death effect, so the checksum never reads it. Not hashed.
     pub salvaged: bool,
@@ -1200,6 +1206,7 @@ impl Entity {
             inside_foundation: None,
             detonated: false,
             salvage_remaining_ticks: 0,
+            autocast_block_ticks: 0,
             salvaged: false,
             ability_cooldowns: start_cooldowns(archetype, None),
             ability_uses: [0; 4],
