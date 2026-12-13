@@ -615,36 +615,11 @@ fn b93_burrowed_bodies_still_collide_with_each_other() {
 }
 
 #[test]
-fn b93_a_burrowing_cloak_toggle_burrows_and_a_mode_burrows_only_once_entered() {
+fn b93_a_mode_burrows_only_once_entered_and_only_if_marked_burrowed() {
+    // The cloak toggle that once burrowed a unit without a mode is gone (plan
+    // `2026-12-13-sc2-ability-mode-and-slop-gaps` D-1); a burrow is always a mode.
     let mut world = flat_world(0x0b96);
-    let toggler = register(&mut world, "burrow_body_test_toggler", |arch| {
-        arch.modes = Vec::new();
-        arch.abilities = vec![AbilitySpec {
-            name: "Burrow".to_string(),
-            target_kind: AbilityTargetKind::ToggleMode,
-            energy_cost: SimScalar::ZERO,
-            cooldown_ticks: 0,
-            cast_range: SimScalar::ZERO,
-            effect: AbilityEffectSpec::CloakToggle {
-                energy_cost_per_second: SimScalar::ZERO,
-                is_burrow: true,
-            },
-            leave_name: None,
-            cast_backswing_ticks: 0,
-            single_caster: true,
-            target_filter: None,
-            origin: None,
-            usage: sim_types::AbilityUsage::default(),
-            stops_without_deceleration: false,
-            casts_while_moving: false,
-            transient: false,
-            channel: None,
-        }];
-    });
     let slow = register_burrower(&mut world, 10, 4);
-    let unit = world
-        .spawn_unit(toggler, PlayerId(0), at(10, 10))
-        .expect("spawn toggler");
     let channelling = world
         .spawn_unit(slow, PlayerId(0), at(20, 10))
         .expect("spawn burrower");
@@ -652,20 +627,12 @@ fn b93_a_burrowing_cloak_toggle_burrows_and_a_mode_burrows_only_once_entered() {
         let entity = &world.entities[&id];
         entity.is_burrowed(world.catalog.get(entity.unit_type_id).expect("archetype"))
     };
-    assert!(!burrowed(&world, unit) && !burrowed(&world, channelling));
-    assert!(
-        world.execute_ability(unit, 0, None, None),
-        "toggle admitted"
-    );
+    assert!(!burrowed(&world, channelling));
     assert!(
         world.switch_mode(channelling, 0, sim_types::ModeDirection::Enter, None),
         "burrow admitted"
     );
     world.step(&empty(0));
-    assert!(
-        burrowed(&world, unit),
-        "the burrowing toggle puts the unit under ground"
-    );
     assert!(
         !burrowed(&world, channelling),
         "a unit still channelling its burrow stands above ground"
@@ -679,10 +646,4 @@ fn b93_a_burrowing_cloak_toggle_burrows_and_a_mode_burrows_only_once_entered() {
         !burrowed(&world, channelling),
         "only a burrowed mode burrows"
     );
-    assert!(
-        world.execute_ability(unit, 0, None, None),
-        "toggle back admitted"
-    );
-    world.step(&empty(20));
-    assert!(!burrowed(&world, unit), "toggled back, it is above ground");
 }

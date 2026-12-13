@@ -415,27 +415,18 @@ pub(crate) fn weapon_source_with_mode(
 
 /// How `entity` (of archetype `arch`) is hidden (plan D-3).
 ///
-/// [`Concealment::Burrowed`] when it is concealed and either its active mode is marked
-/// `burrowed`, or it has no active mode and its archetype's concealment comes from a
-/// burrowing cloak toggle (`CloakToggle { is_burrow: true }`); [`Concealment::Cloaked`] for any
-/// other concealment.
+/// [`Concealment::Burrowed`] when it is concealed and its active mode is marked `burrowed`;
+/// [`Concealment::Cloaked`] for any other concealment.
 pub(crate) fn concealment(entity: &Entity, arch: &UnitArchetype) -> Concealment {
     // A status's reveal shows the unit as seen (plan `2026-11-10-spellcaster-mechanics` D-11).
     if !entity.is_concealed() {
         return Concealment::None;
     }
-    let burrowed = match entity.active_mode.as_deref() {
-        Some(name) => arch.get_mode(name).is_some_and(|mode| mode.burrowed),
-        None => arch.abilities.iter().any(|ability| {
-            matches!(
-                ability.effect,
-                AbilityEffectSpec::CloakToggle {
-                    is_burrow: true,
-                    ..
-                }
-            )
-        }),
-    };
+    let burrowed = entity
+        .active_mode
+        .as_deref()
+        .and_then(|name| arch.get_mode(name))
+        .is_some_and(|mode| mode.burrowed);
     if burrowed {
         Concealment::Burrowed
     } else {

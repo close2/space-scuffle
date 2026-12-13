@@ -706,8 +706,8 @@ impl SimWorld {
     }
 
     /// Whether the ability at `ability_index` of `entity`'s archetype is a legacy stance toggle
-    /// (`AbilityTargetKind::ToggleMode` with a `SiegeModeToggle` or `CloakToggle` effect, which no
-    /// shipped row uses; plan `2026-12-08-liberator-defender-viking-landing` F-7) and is not
+    /// (`AbilityTargetKind::ToggleMode` with a `SiegeModeToggle` effect, which no shipped row
+    /// uses; plan `2026-12-08-liberator-defender-viking-landing` F-7) and is not
     /// transient. An admitted non-queued cast of one replaces the unit's orders, because
     /// `StarCraft` II's morphs are not transient (plan `2026-11-09-client-mode-commands` D-6a);
     /// every other ability leaves them.

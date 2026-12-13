@@ -1843,7 +1843,6 @@ impl References for AbilityEffectSpec {
             // An effect tree, a mode and an after-effect are named by key.
             Self::Overclock(_)
             | Self::BlinkTeleport { .. }
-            | Self::CloakToggle { .. }
             | Self::SwitchMode { .. }
             | Self::Effect(_)
             | Self::Detonate

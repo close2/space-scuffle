@@ -81,21 +81,11 @@ impl ActionSet {
 impl UnitArchetype {
     /// Whether an entity of this archetype can ever be mobile, so that locomotion runs for it.
     ///
-    /// True when it is mobile by default, when one of its modes clears `is_immobile`, or when
-    /// it can burrow, since unburrowing sets `is_immobile` to false whatever the default.
+    /// True when it is mobile by default or when one of its modes clears `is_immobile` (a
+    /// burrow is such a mode: leaving it restores the default stance).
     #[must_use]
     pub fn can_ever_move(&self) -> bool {
-        !self.is_immobile_by_default()
-            || self.modes.iter().any(|mode| !mode.is_immobile)
-            || self.abilities.iter().any(|ability| {
-                matches!(
-                    ability.effect,
-                    AbilityEffectSpec::CloakToggle {
-                        is_burrow: true,
-                        ..
-                    }
-                )
-            })
+        !self.is_immobile_by_default() || self.modes.iter().any(|mode| !mode.is_immobile)
     }
 
     /// Whether an entity of this archetype can ever hold a weapon: its own, or one a mode or a
@@ -201,9 +191,9 @@ mod tests {
     }
 
     #[test]
-    fn a_mode_or_a_burrow_can_free_an_immobile_archetype() {
+    fn a_mobile_mode_frees_an_immobile_archetype() {
         let catalog = shipped();
-        let mut anchored = catalog
+        let anchored = catalog
             .archetypes()
             .find(|a| a.is_immobile_by_default() && a.modes.is_empty() && a.abilities.is_empty())
             .expect("the shipped catalog has an immobile archetype")
@@ -240,28 +230,6 @@ mod tests {
             auto_leave: None,
         });
         assert!(moded.can_ever_move());
-
-        anchored.abilities.push(sim_types::AbilitySpec {
-            name: "burrow".to_owned(),
-            target_kind: sim_types::AbilityTargetKind::ToggleMode,
-            energy_cost: sim_types::SimScalar::ZERO,
-            cooldown_ticks: 0,
-            cast_range: sim_types::SimScalar::ZERO,
-            effect: AbilityEffectSpec::CloakToggle {
-                energy_cost_per_second: sim_types::SimScalar::ZERO,
-                is_burrow: true,
-            },
-            leave_name: None,
-            cast_backswing_ticks: 0,
-            single_caster: true,
-            target_filter: None,
-            origin: None,
-            usage: sim_types::AbilityUsage::default(),
-            stops_without_deceleration: false,
-            casts_while_moving: false,
-            transient: false,
-            channel: None,
-        });
-        assert!(anchored.can_ever_move());
+        assert!(!anchored.can_ever_move());
     }
 }

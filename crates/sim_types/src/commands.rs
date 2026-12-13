@@ -440,13 +440,6 @@ pub enum AbilityEffectSpec {
         #[serde(default)]
         after_effect: Option<String>,
     },
-    /// Tactical cloaking or subterranean burrowing.
-    CloakToggle {
-        /// Energy drain per second while active.
-        energy_cost_per_second: SimScalar,
-        /// Whether cloaking anchors unit as immobile burrow.
-        is_burrow: bool,
-    },
     /// Activates or toggles a generalized unit stance/mode.
     SwitchMode {
         /// Canonical mode identifier to enter/toggle (matches `UnitModeSpec.mode_name`).

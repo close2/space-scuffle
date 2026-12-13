@@ -308,19 +308,6 @@ fn commit_switch(
     SimWorld::settle_stance_anchor(research, catalog, entity, arch);
 }
 
-/// Toggles `entity`'s cloak; a burrowing cloak also anchors it while hidden and stops it.
-fn toggle_cloak(entity: &mut Entity, is_burrow: bool) {
-    entity.is_cloaked = !entity.is_cloaked;
-    if is_burrow {
-        entity.is_immobile = entity.is_cloaked;
-        entity.unpushable = entity.is_cloaked;
-        if entity.is_cloaked {
-            entity.velocity = SimVec2::ZERO;
-            entity.current_funnel_waypoints.clear();
-        }
-    }
-}
-
 impl SimWorld {
     /// Executes an ability, surfacing malformed numeric state through tick diagnostics.
     /// Ordinary eligibility/placement rejection returns false without payment.
@@ -790,7 +777,6 @@ impl SimWorld {
                 prepared.overclock = Some(overclock);
             }
             AbilityEffectSpec::SiegeModeToggle { .. }
-            | AbilityEffectSpec::CloakToggle { .. }
             | AbilityEffectSpec::SwitchMode { .. }
             | AbilityEffectSpec::Detonate
             | AbilityEffectSpec::Salvage(_) => {}
@@ -958,7 +944,6 @@ impl SimWorld {
                     entity.teleport_to(dest);
                 }
             }
-            AbilityEffectSpec::CloakToggle { is_burrow, .. } => toggle_cloak(entity, is_burrow),
             // The upkeep counts it down and removes the structure (D-1).
             AbilityEffectSpec::Salvage(spec) => entity.start_salvage(spec),
         }

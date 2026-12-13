@@ -448,16 +448,6 @@ pub enum CatalogError {
         /// The cloaked mode's name.
         mode: String,
     },
-    /// A `permanently_cloaked` archetype authors a `CloakToggle` ability: a switch that would
-    /// uncloak a unit the data never uncloak (plan `2026-12-09-permanent-cloak-and-thor-modes`
-    /// D-1).
-    #[error("'{definition}' is permanently_cloaked, so {ability} must not be a CloakToggle")]
-    PermanentCloakWithCloakToggle {
-        /// The archetype's slug.
-        definition: String,
-        /// The ability's field path, as `abilities[2]` or `capabilities.abilities[0]`.
-        ability: String,
-    },
 }
 
 // PERFORMANCE RATIONALE:
