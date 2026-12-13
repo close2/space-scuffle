@@ -400,9 +400,51 @@ impl SimWorld {
             .and_then(|entity| self.catalog.get(entity.unit_type_id).ok())
             .and_then(|arch| switch_parts(arch, ability_index))
             .is_some_and(|(ability, _)| ability.transient);
+        if !transient && self.waits_to_stop(id, ability_index, direction) {
+            // 5.0.14's `WaitUntilStopped 1` (plan `2026-12-13-sc2-ability-mode-and-slop-gaps`
+            // D-6, B-362): a unit that cannot stop within a tick keeps the switch at the front
+            // of its queue, in place of its orders; the movement phase brakes it with no goal
+            // (`CastStart::WaitForRest`) and casts the switch on the tick it comes to rest. The
+            // queue entry is the held switch; a non-queued order replaces it (Q0218 U-47).
+            if let Some(entity) = self.entities.get_mut(&id) {
+                entity.replace_orders_after_mode_switch();
+            }
+            self.issue_switch_order(id, order, false);
+            self.movement.fresh_command_ids.push(id);
+            return;
+        }
         if self.execute_switch_now(id, ability_index, direction, target) && !transient {
             if let Some(entity) = self.entities.get_mut(&id) {
                 entity.replace_orders_after_mode_switch();
+            }
+        }
+    }
+
+    /// Whether `id`'s switch of the ability at `ability_index` in `direction` waits for the unit
+    /// to stop before it is cast (plan `2026-12-13-sc2-ability-mode-and-slop-gaps` D-6): it does
+    /// not glide into its mode (`glides_to_rest`, 5.0.14 `WaitUntilStopped 0`) and the unit would
+    /// not halt for it this tick ([`SimWorld::casts_at_once`]: its stance brakes in more than one
+    /// tick from its present speed). A fault in the unit's motion is reported and the switch is
+    /// cast now, as before.
+    fn waits_to_stop(&mut self, id: EntityId, ability_index: u8, direction: ModeDirection) -> bool {
+        let Some(arch) = self
+            .entities
+            .get(&id)
+            .and_then(|entity| self.catalog.get(entity.unit_type_id).ok())
+        else {
+            return false;
+        };
+        if switch_glides(arch, ability_index, direction) {
+            return false;
+        }
+        let Some(ability) = arch.abilities.get(usize::from(ability_index)) else {
+            return false;
+        };
+        match self.casts_at_once(id, ability) {
+            Ok(at_once) => !at_once,
+            Err(source) => {
+                self.report_movement_invariant(source);
+                false
             }
         }
     }

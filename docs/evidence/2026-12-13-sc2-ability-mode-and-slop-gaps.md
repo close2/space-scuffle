@@ -75,4 +75,16 @@ Event (e) belongs to WP7 and is counted there.
 |---|---|
 | V-2 addendum (WP3) | **One line of admission was needed.** Casting from burrow needed no code (V-2 holds), but a non-queued switch given to a unit holding a spell channel was silently not taken: `switch_order_admission` ends in `would_admit_switch`, whose `admit_cast` refuses an action-locked caster (`casts_nothing`), although `order_switch` already has the branch for a spell channel (replace the orders, issue the switch, end the channel with `Ordered`, cast it once the channel is gone). Admission now takes the switch from a unit with `Entity::channel`, as it does from one in a mode channel, so U-50's default holds (P-6). It reaches only a unit with both modes and a channelled ability: the Infestor analogue and its Coven twin, whose burrow ordered during an unburrowed Neural Parasite was ignored the same way before. No pinned world casts Neural Parasite (§1.2), so none moves |
 | V-3 addendum (WP3): **S-A9 fired for B-324** | The re-cast cannot follow §2.2 rule 5 as P-7 states it. Graviton Beam's persistent carries `NoGravitonBeamInProgress` (`liberty` EffectData:1297; `ability_effects.ron` `require: without_statuses ["graviton_beam"]`), and the disable it refreshes lingers 8.93 ticks after the last pulse (`graviton_beam_tests.rs` `DISABLE_END`). The channel finishes at the last pulse, so a re-cast "as soon as possible" meets a target the effect refuses. Built as planned, the re-cast was admitted (cast admission does not read the persistent's validator), paid 50 energy, created nothing, finished at once and re-cast again: three payments in three ticks, nothing lifted. A player's own re-cast in that window loses its 50 energy the same way (scratch test: energy 150 → 100.06, no channel); registered as **B-364**. No source states whether 5.0.14's re-execution waits for the validator to pass (re-lifting about 9 ticks later) or gives the order up (so Graviton Beam never re-executes). The re-execution code and data were taken out of the WP3 commit; B-69's part shipped. Proposed amendment: first mirror the validator in Graviton Beam's `target_filter` (`without_statuses: ["graviton_beam"]`, as Neural Parasite mirrors its missile's, fixing B-364), then choose (a) the re-cast is tried once at the channel's end and the refusal ends the order (default, the reading of "unless" the data give) or (b) the kept order waits while the only refusal is the target's lingering status |
-| V-8 in practice (WP4) | See §2 |
+| V-8 in practice (WP4) | Held as V-8 says; see §2 |
+
+## 2. WP4: the wait to stop
+
+As V-8 found, the held switch needs no field: `order_switch` (`world/mode_switch.rs`) asks `casts_at_once` (the
+movement phase's own `cast_start` on the unit's motion entry) whether a non-transient, non-gliding switch would halt
+now. When it would not, the switch is issued as the unit's only order and cast by the movement phase's
+`switch_motion`, which already brakes a unit at the front of a switch by `CastStart::WaitForRest` (the goal-less
+glide at the stance's deceleration) and casts on `Halt`. Every unit whose stance brakes within a tick (its
+deceleration at least its stance speed: `MotionEntry::deceleration` is `None`) or that stands still still takes the
+`Halt` branch and switches on the command's tick, so only the Drone analogue and its Coven twin change (P-10: a
+moving Drone analogue channels after exactly the ticks the braking law gives, a Siege Tank analogue on the move
+sieges on the order's tick). No movement code changed (S-A3).

@@ -454,8 +454,15 @@ fn burrowed_infestor() -> (SimWorld, EntityId, EntityId) {
 /// steps until the tentacle lands (the target changes hands).
 fn burrowed_take(world: &mut SimWorld, infestor: EntityId, zergling: EntityId) {
     let index = ability_index(world, infestor, PARASITE);
-    step_with(world, vec![command(BLUE, infestor, cast_on(index, zergling), false)]);
-    assert_eq!(channel_target(world, infestor), Some(zergling), "the cast commits");
+    step_with(
+        world,
+        vec![command(BLUE, infestor, cast_on(index, zergling), false)],
+    );
+    assert_eq!(
+        channel_target(world, infestor),
+        Some(zergling),
+        "the cast commits"
+    );
     let landed = (0..60).any(|_| {
         step(world);
         world.entities[&zergling].owner == BLUE
@@ -487,11 +494,18 @@ fn burrowed_neural_parasite() {
         direction: ModeDirection::Leave,
         target: None,
     };
-    step_with(&mut world, vec![command(BLUE, infestor, unburrow.clone(), true)]);
+    step_with(
+        &mut world,
+        vec![command(BLUE, infestor, unburrow.clone(), true)],
+    );
     for _ in 0..10 {
         step(&mut world);
     }
-    assert_eq!(channel_target(&world, infestor), Some(zergling), "a queued unburrow waits");
+    assert_eq!(
+        channel_target(&world, infestor),
+        Some(zergling),
+        "a queued unburrow waits"
+    );
     assert_eq!(world.entities[&zergling].owner, BLUE, "still held");
     assert_eq!(
         world.entities[&infestor].active_mode.as_deref(),
@@ -508,10 +522,7 @@ fn burrowed_neural_parasite() {
 /// The `abilities` of `slug`'s `burrowed` mode in the shipped catalogs, derived rows included.
 fn burrowed_abilities(slug: &str) -> sim_types::StanceAbilities {
     let catalogs = sim_fixtures::shipped_catalogs();
-    let arch = catalogs
-        .units
-        .get_by_slug(slug)
-        .expect("a shipped row");
+    let arch = catalogs.units.get_by_slug(slug).expect("a shipped row");
     arch.get_mode("burrowed")
         .expect("a burrowed mode")
         .abilities
@@ -528,4 +539,179 @@ fn the_coven_twin_casts_neural_parasite_from_burrow() {
         sim_types::StanceAbilities::Only(vec![PARASITE.to_owned()])
     );
     assert_eq!(burrowed_abilities("necro_acolyte"), source);
+}
+
+const DRONE: &str = "nectar_worker";
+
+/// Blue's Drone analogue walking east at full speed (40 ticks into a long move), Burrow
+/// researched; the world and the unit.
+fn walking_drone(seed: u64) -> (SimWorld, EntityId) {
+    let mut world = world(seed);
+    world
+        .research_upgrade(BLUE, "burrow")
+        .expect("the research completes");
+    let drone = world
+        .spawn_unit(kind(&world, DRONE), BLUE, at(8.5, 30.5))
+        .expect("spawned");
+    let go = UnitOrder::Move {
+        target: at(60.5, 30.5),
+    };
+    step_with(&mut world, vec![command(BLUE, drone, go, false)]);
+    for _ in 0..40 {
+        step(&mut world);
+    }
+    (world, drone)
+}
+
+/// The order to enter `unit`'s burrowed mode.
+fn burrow(world: &SimWorld, unit: EntityId) -> UnitOrder {
+    UnitOrder::SwitchMode {
+        ability_index: switch_index(world, unit, "burrowed"),
+        direction: ModeDirection::Enter,
+        target: None,
+    }
+}
+
+/// The ticks the braking law of `CastStart::WaitForRest` glides a unit at `speed` with
+/// `deceleration` before it halts: every tick whose speed at its start, less one tick's
+/// braking, is still above zero.
+fn braking_ticks(speed: SimScalar, deceleration: SimScalar) -> u32 {
+    let mut left = speed;
+    let mut ticks = 0;
+    while left.saturating_sub(deceleration) > SimScalar::ZERO {
+        left = left.saturating_sub(deceleration);
+        ticks += 1;
+    }
+    ticks
+}
+
+/// P-10 (WP4, B-362): a Drone analogue at full speed ordered to burrow brakes at its
+/// deceleration with the switch held at its queue's front and no goal, and its channel starts on
+/// the tick the braking law brings it to rest, not on the order's; a still one channels at once,
+/// as does a Siege Tank analogue ordered to siege on the move (its stance brakes within a tick).
+#[test]
+fn drone_waits_to_stop() {
+    let (mut world, drone) = walking_drone(17);
+    let speed = world.entities[&drone].own_velocity.length();
+    let arch = world.catalog.get(kind(&world, DRONE)).expect("registered");
+    let deceleration = arch.default_locomotion().deceleration;
+    assert!(
+        speed > deceleration,
+        "it is moving faster than one tick's braking"
+    );
+    let expected = braking_ticks(speed, deceleration);
+    assert!(
+        expected >= 15,
+        "the analogue brakes over many ticks: {expected}"
+    );
+    let order = burrow(&world, drone);
+    step_with(&mut world, vec![command(BLUE, drone, order.clone(), false)]);
+    let mut braked = 0;
+    let mut last = speed;
+    while world.entities[&drone].channeling_remaining_ticks == 0 {
+        let entity = &world.entities[&drone];
+        assert_eq!(
+            entity.order_queue.front(),
+            Some(&order),
+            "the switch is held"
+        );
+        let now = entity.own_velocity.length();
+        assert!(now < last, "it brakes: {now} after {last}");
+        last = now;
+        braked += 1;
+        assert!(braked < 60, "it comes to rest");
+        step(&mut world);
+    }
+    assert_eq!(braked, expected, "it channels on the tick it comes to rest");
+
+    // A still Drone analogue channels on the order's tick.
+    let mut world = self::world(17);
+    world
+        .research_upgrade(BLUE, "burrow")
+        .expect("the research completes");
+    let still = world
+        .spawn_unit(kind(&world, DRONE), BLUE, at(8.5, 30.5))
+        .expect("spawned");
+    let order = burrow(&world, still);
+    step_with(&mut world, vec![command(BLUE, still, order, false)]);
+    assert!(world.entities[&still].channeling_remaining_ticks > 0);
+
+    // A Siege Tank analogue sieges on the order's tick, on the move.
+    let mut world = self::world(17);
+    let tank = world
+        .spawn_unit(kind(&world, "railgun_crawler"), BLUE, at(8.5, 30.5))
+        .expect("spawned");
+    let go = UnitOrder::Move {
+        target: at(60.5, 30.5),
+    };
+    step_with(&mut world, vec![command(BLUE, tank, go, false)]);
+    for _ in 0..40 {
+        step(&mut world);
+    }
+    assert!(world.entities[&tank].own_velocity.length() > SimScalar::ZERO);
+    let siege = UnitOrder::SwitchMode {
+        ability_index: switch_index(&world, tank, "siege_mode"),
+        direction: ModeDirection::Enter,
+        target: None,
+    };
+    step_with(&mut world, vec![command(BLUE, tank, siege, false)]);
+    assert!(world.entities[&tank].channeling_remaining_ticks > 0);
+}
+
+/// P-11 (WP4, Q0218 U-47): a non-queued Move given to a braking Drone analogue replaces the
+/// held burrow, and no channel starts; a queued Move waits behind it, and the burrow channels.
+#[test]
+fn drone_held_switch_replaced() {
+    let (mut world, drone) = walking_drone(19);
+    let order = burrow(&world, drone);
+    step_with(&mut world, vec![command(BLUE, drone, order.clone(), false)]);
+    step(&mut world);
+    let back = UnitOrder::Move {
+        target: at(4.5, 30.5),
+    };
+    step_with(&mut world, vec![command(BLUE, drone, back.clone(), false)]);
+    for _ in 0..40 {
+        assert_eq!(world.entities[&drone].channeling_remaining_ticks, 0);
+        step(&mut world);
+    }
+    assert_eq!(world.entities[&drone].active_mode, None, "never burrowed");
+
+    let (mut world, drone) = walking_drone(19);
+    step_with(&mut world, vec![command(BLUE, drone, order.clone(), false)]);
+    step(&mut world);
+    step_with(&mut world, vec![command(BLUE, drone, back.clone(), true)]);
+    assert_eq!(
+        world.entities[&drone]
+            .order_queue
+            .iter()
+            .collect::<Vec<_>>(),
+        [&order, &back],
+        "the move waits behind the held burrow"
+    );
+    let channelled = (0..60).any(|_| {
+        step(&mut world);
+        world.entities[&drone].channeling_remaining_ticks > 0
+    });
+    assert!(channelled, "the burrow channels");
+}
+
+/// P-17 (WP4 part): the Nocturne Coven twin of the Drone analogue brakes and burrows as its
+/// source does (the wait follows from data: the same locomotion, and a burrow that does not
+/// glide).
+#[test]
+fn the_coven_drone_twin_waits_to_stop() {
+    let catalogs = sim_fixtures::shipped_catalogs();
+    let source = catalogs.units.get_by_slug(DRONE).expect("a shipped row");
+    let twin = catalogs
+        .units
+        .get_by_slug("ghoul_thrall")
+        .expect("a derived row");
+    assert_eq!(twin.default_locomotion(), source.default_locomotion());
+    let glides = |arch: &sim_core::UnitArchetype| {
+        arch.get_mode("burrowed")
+            .expect("a burrowed mode")
+            .glides_to_rest
+    };
+    assert!(!glides(source));
+    assert!(!glides(twin));
 }
