@@ -5747,8 +5747,8 @@
                     leave_cast_ticks: 16,
                     cast_random_delay_max_ticks: 6.6125,
                     leave_random_delay_max_ticks: 2.2321,
-                    // InfestorBurrowed: stop, move, BurrowInfestorUp; no FungalGrowth; Neural Parasite is R8,
-                    // deferred (liberty UnitData:10133-10199, voidmulti :838-874); Sight 8 (voidmulti :874); Speed 2
+                    // InfestorBurrowed: stop, move, BurrowInfestorUp, NeuralParasite; no FungalGrowth
+                    // (liberty UnitData:10133-10199, voidmulti :838-874); Sight 8 (voidmulti :874); Speed 2
                     // (swarm :1690-1692) = 0.112 per tick, Acceleration 1000 = 3.136, turn 999.84 deg per Normal s =
                     // 55.99; collides with RoachBurrow only (liberty UnitData:10171), the class burrow_mover
                     orders: (stop: true, hold_position: true, attack: ScanMove),
@@ -5761,7 +5761,11 @@
                     // last tick (A4.1).
                     landing: Some((search_range: 1.125, glide_from_ticks: 0.0, glide_until_ticks: 8.0)),
                     sight_radius_override: Some(8.0),
-                    abilities: Only([]),
+                    // InfestorBurrowed: AbilArray NeuralParasite, its card buttons NeuralParasite Execute and
+                    // Cancel only (balancemulti UnitData:782-817, voidmulti :838-875; plan
+                    // 2026-12-13-sc2-ability-mode-and-slop-gaps D-4, B-69): no Fungal Growth, no Microbial
+                    // Shroud. InfestorEnsnare and AmorphousArmorcloud on the AbilArray have no button (F-A1).
+                    abilities: Only(["Neural Parasite"]),
                 ),
             ],
             capabilities: (

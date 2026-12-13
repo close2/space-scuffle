@@ -24,6 +24,7 @@
 #![allow(clippy::expect_used)]
 
 use sim_core::catalog::{CatalogLoadError, CatalogTexts, RuntimeCatalogs, UnitCatalog};
+use sim_core::world::channels::ChannelEnd;
 use sim_core::{SimCoreError, SimWorld};
 use sim_map::{CliffLevel, GameMap, MapCell};
 use sim_types::{
@@ -35,6 +36,7 @@ use std::error::Error;
 type TestResult = Result<(), Box<dyn Error>>;
 
 const BLUE: PlayerId = PlayerId(0);
+const RED: PlayerId = PlayerId(1);
 
 /// A flat 64 × 64 world of the shipped catalog, seeded `seed`.
 fn world(seed: u64) -> SimWorld {
@@ -367,4 +369,163 @@ fn the_nominal_length_is_the_researched_one() {
         published_nominal(VIKING, ASSAULT, Some("smart_servos")),
         Some(18)
     );
+}
+
+/// The index of `unit`'s ability named `name`.
+fn ability_index(world: &SimWorld, unit: EntityId, name: &str) -> u8 {
+    let arch = world
+        .catalog
+        .get(world.entities[&unit].unit_type_id)
+        .expect("registered");
+    let index = arch
+        .abilities
+        .iter()
+        .position(|ability| ability.name == name)
+        .expect("the unit has the ability");
+    u8::try_from(index).expect("invariant: few abilities")
+}
+
+/// A cast order of `unit`'s ability `index` on `target`.
+fn cast_on(index: u8, target: EntityId) -> UnitOrder {
+    UnitOrder::CastAbility {
+        ability_index: index,
+        target_pos: None,
+        target_entity: Some(target),
+    }
+}
+
+/// Why `caster`'s channel ended in the last tick, if it did.
+fn ended(world: &SimWorld, caster: EntityId) -> Option<ChannelEnd> {
+    world
+        .channel_ends()
+        .iter()
+        .find(|record| record.caster == caster)
+        .map(|record| record.reason)
+}
+
+/// The unit `caster`'s channel holds, if it channels.
+fn channel_target(world: &SimWorld, caster: EntityId) -> Option<EntityId> {
+    world
+        .entities
+        .get(&caster)
+        .and_then(|entity| entity.channel)
+        .map(|channel| channel.target)
+}
+
+const INFESTOR: &str = "mycelium_shaman";
+const PARASITE: &str = "Neural Parasite";
+
+/// A world with blue's Infestor analogue burrowed at (20.5, 20.5) with full energy, Burrow and
+/// Neural Parasite researched, and red's Zergling analogue holding 5 east of it; both ids.
+fn burrowed_infestor() -> (SimWorld, EntityId, EntityId) {
+    let mut world = world(7);
+    for research in ["burrow", "neural_parasite"] {
+        world
+            .research_upgrade(BLUE, research)
+            .expect("the research completes");
+    }
+    let infestor = world
+        .spawn_unit(kind(&world, INFESTOR), BLUE, at(20.5, 20.5))
+        .expect("spawned");
+    world.entities.get_mut(&infestor).expect("spawned").energy = SimScalar::from_num(200);
+    let burrow = UnitOrder::SwitchMode {
+        ability_index: switch_index(&world, infestor, "burrowed"),
+        direction: ModeDirection::Enter,
+        target: None,
+    };
+    step_with(&mut world, vec![command(BLUE, infestor, burrow, false)]);
+    for _ in 0..30 {
+        step(&mut world);
+    }
+    assert_eq!(
+        world.entities[&infestor].active_mode.as_deref(),
+        Some("burrowed")
+    );
+    let zergling = world
+        .spawn_unit(kind(&world, "razor_mantis"), RED, at(25.5, 20.5))
+        .expect("spawned");
+    hold(&mut world, zergling);
+    // One tick computes vision, which a cast on an enemy needs.
+    step(&mut world);
+    (world, infestor, zergling)
+}
+
+/// Casts Neural Parasite from blue's burrowed Infestor analogue on the Zergling analogue and
+/// steps until the tentacle lands (the target changes hands).
+fn burrowed_take(world: &mut SimWorld, infestor: EntityId, zergling: EntityId) {
+    let index = ability_index(world, infestor, PARASITE);
+    step_with(world, vec![command(BLUE, infestor, cast_on(index, zergling), false)]);
+    assert_eq!(channel_target(world, infestor), Some(zergling), "the cast commits");
+    let landed = (0..60).any(|_| {
+        step(world);
+        world.entities[&zergling].owner == BLUE
+    });
+    assert!(landed, "the tentacle lands");
+    assert_eq!(
+        world.entities[&infestor].active_mode.as_deref(),
+        Some("burrowed"),
+        "cast from burrow"
+    );
+}
+
+/// P-6 (WP3, B-69): a burrowed Infestor analogue casts Neural Parasite on a Zergling analogue
+/// in range and holds it; a queued Unburrow waits for the channel, a non-queued one ends it at
+/// once (`Ordered`; Q0218 U-50); Fungal Growth and Microbial Shroud stay refused while burrowed.
+#[test]
+fn burrowed_neural_parasite() {
+    let (mut world, infestor, zergling) = burrowed_infestor();
+    for name in ["Fungal Growth", "Microbial Shroud"] {
+        let index = ability_index(&world, infestor, name);
+        assert!(
+            !world.would_accept_cast_order(infestor, index, Some(at(25.5, 20.5)), None),
+            "{name} is refused while burrowed"
+        );
+    }
+    burrowed_take(&mut world, infestor, zergling);
+    let unburrow = UnitOrder::SwitchMode {
+        ability_index: switch_index(&world, infestor, "burrowed"),
+        direction: ModeDirection::Leave,
+        target: None,
+    };
+    step_with(&mut world, vec![command(BLUE, infestor, unburrow.clone(), true)]);
+    for _ in 0..10 {
+        step(&mut world);
+    }
+    assert_eq!(channel_target(&world, infestor), Some(zergling), "a queued unburrow waits");
+    assert_eq!(world.entities[&zergling].owner, BLUE, "still held");
+    assert_eq!(
+        world.entities[&infestor].active_mode.as_deref(),
+        Some("burrowed")
+    );
+
+    let (mut world, infestor, zergling) = burrowed_infestor();
+    burrowed_take(&mut world, infestor, zergling);
+    step_with(&mut world, vec![command(BLUE, infestor, unburrow, false)]);
+    assert_eq!(ended(&world, infestor), Some(ChannelEnd::Ordered));
+    assert_eq!(world.entities[&zergling].owner, RED, "control returns");
+}
+
+/// The `abilities` of `slug`'s `burrowed` mode in the shipped catalogs, derived rows included.
+fn burrowed_abilities(slug: &str) -> sim_types::StanceAbilities {
+    let catalogs = sim_fixtures::shipped_catalogs();
+    let arch = catalogs
+        .units
+        .get_by_slug(slug)
+        .expect("a shipped row");
+    arch.get_mode("burrowed")
+        .expect("a burrowed mode")
+        .abilities
+        .clone()
+}
+
+/// P-17 (WP3 part): the Nocturne Coven twin of the Infestor analogue carries its burrowed
+/// stance's ability list, Neural Parasite only.
+#[test]
+fn the_coven_twin_casts_neural_parasite_from_burrow() {
+    let source = burrowed_abilities(INFESTOR);
+    assert_eq!(
+        source,
+        sim_types::StanceAbilities::Only(vec![PARASITE.to_owned()])
+    );
+    assert_eq!(burrowed_abilities("necro_acolyte"), source);
 }

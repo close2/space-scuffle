@@ -235,9 +235,9 @@ impl SimWorld {
     /// - a switch joining a non-empty queue is judged only by that, since the orders before it
     ///   may change the stance;
     /// - any other switch must suit the settled stance ([`ModeRejection::StanceRefuses`]); then a
-    ///   channelling unit takes it after its channel, and any other unit only if the switch
-    ///   would be cast now ([`Self::would_admit_switch`]), else [`ModeRejection::StanceRefuses`]
-    ///   is not the reason and `Ok(false)` is returned.
+    ///   unit in a mode channel or holding a spell channel takes it after its channel, and any
+    ///   other unit only if the switch would be cast now ([`Self::would_admit_switch`]), else
+    ///   [`ModeRejection::StanceRefuses`] is not the reason and `Ok(false)` is returned.
     ///
     /// # Errors
     /// The [`ModeRejection`] that refuses the order; `Ok(false)` for a unit that is missing,
@@ -283,7 +283,12 @@ impl SimWorld {
             return Err(ModeRejection::NoLandingSite);
         }
         // A switch into a zoned mode walks to its point first; the cast judges readiness there.
+        // A unit holding a spell channel takes the switch in place of its orders, which ends the
+        // channel (`ChannelEnd::Ordered`), and casts it once the channel is gone, as
+        // `order_switch` does (plan `2026-12-13-sc2-ability-mode-and-slop-gaps` D-4, Q0218
+        // U-50: the burrowed Infestor's non-queued Unburrow).
         Ok(entity.channeling_remaining_ticks > 0
+            || entity.channel.is_some()
             || approaches_point(arch, ability_index, direction)
             || self.would_admit_switch(entity_id, ability_index, direction, target))
     }
