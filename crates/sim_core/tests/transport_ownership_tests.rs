@@ -101,6 +101,8 @@ impl Fixture {
             interruptible_enter: false,
             interruptible_leave: false,
             glides_to_rest: false,
+            collide_ticks: None,
+            leave_collide_ticks: None,
             auto_leave: None,
         }];
         let map = GameMap::new(40, 40, MapCell::default_ground(CliffLevel(0)))?;

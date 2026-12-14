@@ -43,6 +43,7 @@ pub mod salvage;
 pub(crate) mod snapshot;
 pub(crate) mod spawns;
 pub mod stance_motion;
+pub(crate) mod switch_clock;
 pub mod tracked_targets;
 mod upgrade_stats;
 pub(crate) mod upkeep;

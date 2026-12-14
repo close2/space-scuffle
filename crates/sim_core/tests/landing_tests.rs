@@ -131,6 +131,8 @@ fn grant_landing(map: GameMap, seed: u64) -> Result<(SimWorld, UnitTypeId), Box<
         interruptible_enter: false,
         interruptible_leave: false,
         glides_to_rest: false,
+        collide_ticks: None,
+        leave_collide_ticks: None,
         auto_leave: None,
     }];
     arch.abilities = vec![AbilitySpec {

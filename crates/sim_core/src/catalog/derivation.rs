@@ -1720,6 +1720,9 @@ impl References for UnitModeSpecDef {
             interruptible_enter: _,
             interruptible_leave: _,
             glides_to_rest: _,
+            // Ticks of the twin's own channels, copied from its source row.
+            collide_ticks: _,
+            leave_collide_ticks: _,
             // A range and three filters name nothing.
             auto_leave: _,
         } = self;

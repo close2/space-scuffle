@@ -127,8 +127,22 @@ impl<'a> StanceResearch<'a> {
         entity: &Entity,
         arch: &UnitArchetype,
     ) -> Option<CollisionClass> {
-        let mode = active_stance(entity, arch).filter(|mode| mode.locomotion.is_some())?;
-        let state = SimWorld::upgrades_of(self.upgrades, entity.owner);
+        self.class_override_in(catalog, entity.owner, arch, active_stance(entity, arch))
+    }
+
+    /// The collision class `owner`'s research gives `stance` (`None`: the default stance) of a
+    /// unit of `arch`, if any: [`Self::class_override`] for a stance named directly, as the
+    /// stance a switch leads to (plan `2026-12-14-morph-sections` D-1). Returns at once for the
+    /// default stance or a mode without a locomotion.
+    pub(crate) fn class_override_in(
+        self,
+        catalog: &UnitCatalog,
+        owner: PlayerId,
+        arch: &UnitArchetype,
+        stance: Option<&UnitModeSpec>,
+    ) -> Option<CollisionClass> {
+        let mode = stance.filter(|mode| mode.locomotion.is_some())?;
+        let state = SimWorld::upgrades_of(self.upgrades, owner);
         researched(self.unlocks, state, arch, &mode.mode_name)
             .filter_map(|unlock| unlock.collision_class.as_deref())
             .last()
@@ -426,6 +440,8 @@ mod tests {
             interruptible_enter: false,
             interruptible_leave: false,
             glides_to_rest: false,
+            collide_ticks: None,
+            leave_collide_ticks: None,
             auto_leave: None,
         }
     }

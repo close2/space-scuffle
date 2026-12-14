@@ -148,6 +148,8 @@ fn register_burrower(world: &mut SimWorld, cast: u16, leave: u16) -> UnitTypeId 
             interruptible_enter: false,
             interruptible_leave: false,
             glides_to_rest: false,
+            collide_ticks: None,
+            leave_collide_ticks: None,
             auto_leave: None,
         }];
         arch.abilities = vec![AbilitySpec {
@@ -425,6 +427,8 @@ fn register_burrow_body(
             interruptible_enter: false,
             interruptible_leave: false,
             glides_to_rest: false,
+            collide_ticks: None,
+            leave_collide_ticks: None,
             auto_leave: None,
         }];
         arch.abilities = vec![AbilitySpec {

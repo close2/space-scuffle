@@ -611,6 +611,31 @@ SuiteCatalog(
             ],
         ),
         (
+            // Morph sections (plan 2026-12-14-morph-sections): the Collide section's collision
+            // class read on the switch clock (WP1) and Smart Servos' Collide delta (WP2).
+            name: "morph sections",
+            paths: [
+                "crates/sim_types/src/commands.rs",
+                "crates/sim_types/src/upgrades.rs",
+                "crates/sim_core/src/upgrades.rs",
+                "crates/sim_core/src/movement/mod.rs",
+                "crates/sim_core/src/catalog/modes.rs",
+                "crates/sim_core/src/world/switch_clock.rs",
+                "crates/sim_core/src/world/landing.rs",
+                "crates/sim_core/src/world/stance_motion.rs",
+                "assets/catalog/units.ron",
+                "assets/catalog/upgrades.ron",
+                "assets/catalog/faction_derivations.ron",
+            ],
+            targets: [
+                "sim_core/morph_sections_tests",
+                "sim_core/landing_tests",
+                "sim_core/collision_class_tests",
+                "sim_core/coven_catalog_tests",
+                "sim_core/lib",
+            ],
+        ),
+        (
             // Range upgrades that name one weapon or one ability (plan
             // 2026-12-10-weapon-and-ability-range-upgrades, B-330, B-353, B-354, B-356): the two
             // effects and their index, the weapon keys, the one range, scan and cast-range rule

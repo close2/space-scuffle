@@ -195,6 +195,8 @@ fn dug_mode(mobile: bool) -> UnitModeSpec {
         interruptible_enter: false,
         interruptible_leave: false,
         glides_to_rest: false,
+        collide_ticks: None,
+        leave_collide_ticks: None,
         auto_leave: None,
     }
 }

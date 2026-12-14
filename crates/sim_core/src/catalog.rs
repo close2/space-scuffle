@@ -2297,6 +2297,13 @@ pub(crate) struct UnitModeSpecDef {
     /// `2026-12-12-sc2-mechanic-gaps` D-6); omitted, `false`.
     #[serde(default)]
     glides_to_rest: bool,
+    /// The entering channel's `Collide` tick (plan `2026-12-14-morph-sections` D-1); omitted, the
+    /// class changes at the channel's end.
+    #[serde(default)]
+    collide_ticks: Option<u16>,
+    /// The leaving channel's `Collide` tick (D-1); omitted, at the channel's end.
+    #[serde(default)]
+    leave_collide_ticks: Option<u16>,
     /// When the unit leaves the mode by itself (plan `2026-12-12-sc2-mechanic-gaps` D-4);
     /// omitted, never.
     #[serde(default)]
@@ -2450,6 +2457,8 @@ impl UnitModeSpecDef {
             interruptible_enter: self.interruptible_enter,
             interruptible_leave: self.interruptible_leave,
             glides_to_rest: self.glides_to_rest,
+            collide_ticks: self.collide_ticks,
+            leave_collide_ticks: self.leave_collide_ticks,
             auto_leave: self.auto_leave.map(|leave| sim_types::AutoLeaveSpec {
                 range: SimScalar::from_f32_lossy(leave.range),
                 ground: leave.ground,

@@ -781,6 +781,20 @@ pub struct UnitModeSpec {
     /// the channel begins. Catalog data, not hashed.
     #[serde(default)]
     pub glides_to_rest: bool,
+    /// Tick of the entering channel at which the unit's body takes the collision class of this
+    /// mode (5.0.14 `CAbilMorph` `Collide` section end, Q0069: each section drives its own
+    /// subsystem), counted after the channel's random extra; whole ticks, rounded half up from
+    /// Normal s. Less than [`Self::cast_ticks`]. `None` (the default) switches the class with the
+    /// stance at the channel's end, as a morph with no `Collide` section or one ending with `Stats`
+    /// does (plan `2026-12-14-morph-sections` D-1, Q0219 U-52). Only the collision class changes
+    /// at that tick; plane, weapons, sight, cloak and orders wait for the channel's end (U-54).
+    /// Catalog data, not hashed.
+    #[serde(default)]
+    pub collide_ticks: Option<u16>,
+    /// The same for the leaving channel and the default stance's class: less than
+    /// [`Self::leave_cast_ticks`]. Catalog data, not hashed.
+    #[serde(default)]
+    pub leave_collide_ticks: Option<u16>,
     /// When a unit settled in this mode leaves it by itself, if its archetype declares the
     /// matching `AutocastSource::LeaveMode` and the unit's switch is on (5.0.14's burrow-ups
     /// with `Flags AutoCast`; plan `2026-12-12-sc2-mechanic-gaps` D-4). `None` for every mode
@@ -807,6 +821,18 @@ pub struct AutoLeaveSpec {
 }
 
 impl UnitModeSpec {
+    /// The authored collide tick of this mode's switch in the given direction:
+    /// [`Self::leave_collide_ticks`] when `leaving`, else [`Self::collide_ticks`]. Ticks of that
+    /// channel after its random extra; `None` when the class changes at the channel's end.
+    #[must_use]
+    pub const fn collide_ticks_for(&self, leaving: bool) -> Option<u16> {
+        if leaving {
+            self.leave_collide_ticks
+        } else {
+            self.collide_ticks
+        }
+    }
+
     /// Whether the channel of this mode's switch in the given direction may be ended early:
     /// [`Self::interruptible_leave`] when `leaving`, else [`Self::interruptible_enter`].
     #[must_use]
