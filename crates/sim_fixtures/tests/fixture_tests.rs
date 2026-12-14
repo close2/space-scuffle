@@ -283,7 +283,11 @@ use std::path::PathBuf;
 /// and the schema number are hashed; behaviour unchanged (WP6's trace-identity probe reproduces
 /// the previous value at schema 90, and WP7's (e) counter finds no release here that the
 /// per-weapon slop decides differently; evidence §4, §5).
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 14_997_041_038_539_057_849;
+/// Re-pinned for checksum schema 92 (plan `2026-12-14-morph-sections` §6, 91 -> 92): each
+/// entity's zone search state and the schema number are hashed; behaviour unchanged (WP3's
+/// trace-identity probe reproduces the previous value at schema 91, and no Defender Mode channel
+/// starts here; evidence §1.4, §3).
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 5_762_588_870_890_491_918;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")

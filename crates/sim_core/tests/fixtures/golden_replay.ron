@@ -745,7 +745,11 @@
     // probe left every checkpoint identical at schema 90, and WP7's (e) counter finds no swing
     // whose release the per-weapon slop decides differently from 0.5 in this replay (evidence
     // §4, §5).
-    checksum_schema: 91,
+    // Re-recorded for plan 2026-12-14-morph-sections WP5 (checksum schema 91 -> 92: each
+    // entity's zone search state is hashed): every checkpoint changed by the schema. WP3's
+    // trace-identity probe left every checkpoint identical at schema 91, and no Defender Mode
+    // channel starts in this replay (evidence §1.4, §3).
+    checksum_schema: 92,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -771,25 +775,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
     checksums: [
-        0x5ec7bd2f85a453ed,
-        0x53129d9383f71fe0,
-        0xc7b849f60e27daa9,
-        0x98e1ff62816c40fd,
-        0x7dddf10f81660bb7,
-        0xdf4637f37e3a5fb1,
-        0x8ce6b72a9a376a7a,
-        0xbea90c79ce8c2e6d,
-        0xe3e917d845a8d0e5,
-        0xb3ca2ba409e0dab8,
-        0x8396514ab5910c6e,
-        0x9d6d4a850c6b9155,
-        0x623b47585feee705,
-        0xa7a6ff04511bb85d,
-        0x73184b3e68ea3e6e,
-        0x1b386d035c44256d,
-        0xe2592ce6cef8d2dc,
-        0xd4c9c1a9381caa5e,
-        0x741f90d327b2b247,
-        0xdea04368ba16668e,
+        0xba01a6b015dc4662,
+        0x66d26fa1d79a5c8f,
+        0x9e804ae1c8ff12cd,
+        0xed32bd544b247f0b,
+        0x6376e1e13ea0055b,
+        0x188c20ec27542eaa,
+        0xbf437059d0f396e1,
+        0xdffdc19b490db8bc,
+        0x5ea2953cf0952dae,
+        0xec1e72291875b8ff,
+        0xd68ced75fe61fce1,
+        0x35f11cc011d44e76,
+        0x154470d1bb2aa9da,
+        0x100e3ee949ceeb47,
+        0x852cfc391fc72199,
+        0x7ab3cb524a65f34c,
+        0x61a3e455047a1fb4,
+        0x5c1c29118f90fcef,
+        0x64216b460acd1f29,
+        0x8ec8474a836f72ed,
     ],
 )
