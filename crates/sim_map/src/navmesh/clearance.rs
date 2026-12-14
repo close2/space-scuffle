@@ -113,20 +113,9 @@ pub(super) struct ClearanceFunnel {
     /// The circle bounding the left side, and the depth of its portal.
     pub(super) left: Circle,
     pub(super) left_depth: u32,
-    /// The unit direction of the tangent from the apex circle to the left side's circle (zero
-    /// while the side is the apex).
-    // PERFORMANCE RATIONALE:
-    // Why: Every portal end is compared with both sides' tangents, and a tangent costs a square
-    //      root and a normalisation; recomputing the sides' made a child cost up to three.
-    // What: Each side keeps the direction computed when it was set; it depends only on the apex
-    //      and the side's circle, which are unchanged until one of them moves.
-    // Trade-off: Two directions (32 bytes) more per funnel, so per node.
-    pub(super) left_direction: SimVec2,
     /// The circle bounding the right side, and the depth of its portal.
     pub(super) right: Circle,
     pub(super) right_depth: u32,
-    /// The unit direction of the tangent from the apex circle to the right side's circle.
-    pub(super) right_direction: SimVec2,
     /// Interned id of the channel since the apex: the triangles from the one entered through the
     /// apex's portal to the node's own (`MeshSearch`'s apex trie; set by the search).
     pub(super) since_apex: u32,
@@ -145,10 +134,8 @@ impl ClearanceFunnel {
             length: SimScalar::ZERO,
             left: start,
             left_depth: 0,
-            left_direction: SimVec2::ZERO,
             right: start,
             right_depth: 0,
-            right_direction: SimVec2::ZERO,
             since_apex: 0,
             pinched: false,
         }
@@ -230,8 +217,8 @@ impl ClearanceFunnel {
         self.arrival = direction;
         self.apex = to;
         self.apex_depth = depth;
-        (self.left, self.left_depth, self.left_direction) = (to, depth, SimVec2::ZERO);
-        (self.right, self.right_depth, self.right_direction) = (to, depth, SimVec2::ZERO);
+        (self.left, self.left_depth) = (to, depth);
+        (self.right, self.right_depth) = (to, depth);
     }
 
     /// Narrows the side of `end` by the portal end `circle` at `depth` (the simple stupid funnel's
@@ -241,60 +228,45 @@ impl ClearanceFunnel {
     /// A right end narrows when its tangent lies counter-clockwise of the right side's (cross
     /// product at least zero), a left end when it lies clockwise of the left side's; it crosses
     /// when it lies strictly beyond the other side's. As in the point funnel, the tests are
-    /// inclusive, and a side at the apex always narrows and never crosses. An end that is the apex
+    /// inclusive, a side at the apex always narrows and never crosses, and an end that is the apex
     /// itself or the side's own circle (consecutive portals sharing a vertex) narrows without a
     /// tangent, so a fan of portals round one vertex never asks for the tangent from a circle to
     /// itself.
     fn narrow(&mut self, end: End, circle: Circle, depth: u32, rho: SimScalar) -> bool {
-        let (this, this_direction, other, other_direction, other_depth) = match end {
-            End::Left => (
-                self.left,
-                self.left_direction,
-                self.right,
-                self.right_direction,
-                self.right_depth,
-            ),
-            End::Right => (
-                self.right,
-                self.right_direction,
-                self.left,
-                self.left_direction,
-                self.left_depth,
-            ),
+        let (this, other, other_depth) = match end {
+            End::Left => (self.left, self.right, self.right_depth),
+            End::Right => (self.right, self.left, self.left_depth),
         };
         let sense = match end {
             End::Left => -SimScalar::ONE,
             End::Right => SimScalar::ONE,
         };
-        let set = |funnel: &mut Self, direction: SimVec2| match end {
-            End::Left => {
-                (funnel.left, funnel.left_depth, funnel.left_direction) =
-                    (circle, depth, direction);
-            }
-            End::Right => {
-                (funnel.right, funnel.right_depth, funnel.right_direction) =
-                    (circle, depth, direction);
-            }
+        let shortcut = circle == this || circle == self.apex || this == self.apex;
+        let to_end = if shortcut {
+            None
+        } else {
+            Some(self.tangent_to(circle, rho).0)
         };
-        if circle == self.apex {
-            set(self, SimVec2::ZERO);
-            return true;
-        }
-        if circle == this {
-            set(self, this_direction);
-            return true;
-        }
-        let to_end = self.tangent_to(circle, rho).0;
-        if this != self.apex {
-            if this_direction.cross_2d(to_end) * sense < SimScalar::ZERO {
+        if let Some(to_end) = to_end {
+            let to_this = self.tangent_to(this, rho).0;
+            if to_this.cross_2d(to_end) * sense < SimScalar::ZERO {
                 return true;
             }
-            if other != self.apex && other_direction.cross_2d(to_end) * sense > SimScalar::ZERO {
-                self.bend(other, other_depth, rho);
-                return false;
-            }
         }
-        set(self, to_end);
+        let crosses = this != self.apex
+            && other != self.apex
+            && to_end.is_some_and(|to_end| {
+                let to_other = self.tangent_to(other, rho).0;
+                to_other.cross_2d(to_end) * sense > SimScalar::ZERO
+            });
+        if crosses {
+            self.bend(other, other_depth, rho);
+            return false;
+        }
+        match end {
+            End::Left => (self.left, self.left_depth) = (circle, depth),
+            End::Right => (self.right, self.right_depth) = (circle, depth),
+        }
         true
     }
 
