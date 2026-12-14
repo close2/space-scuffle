@@ -1635,6 +1635,29 @@ impl Entity {
         Ok(true)
     }
 
+    /// Puts the order to cast the ability at `ability_index` at `target_pos` (world units) at the
+    /// front of this unit's queue, ahead of the orders it keeps, and returns whether it was
+    /// taken: the path by which a teleport whose caster does not yet face its point waits for
+    /// the movement phase's turn and leaves the unit's other orders as a teleport cast at once
+    /// does (plan `2026-12-14-cast-facing` Amendment 1). A cast order is no route order, so the
+    /// route ordinals stay exact. A unit that takes no order ([`Self::issue_order`]'s loaded and
+    /// foundation guard) is left as it was.
+    pub(crate) fn issue_cast_at_front(
+        &mut self,
+        ability_index: u8,
+        target_pos: Option<SimVec2>,
+    ) -> bool {
+        if self.is_loaded_in_transport() || self.is_inside_foundation() {
+            return false;
+        }
+        self.order_queue.push_front(UnitOrder::CastAbility {
+            ability_index,
+            target_pos,
+            target_entity: None,
+        });
+        true
+    }
+
     /// Issues `order` to this unit while it fires from cargo (plan `2026-12-09-bunker-garrison`
     /// D-6): the path by which a garrison carrier's redirected Attack and Stop reach its
     /// passengers, which [`Self::issue_order`]'s loaded guard refuses for every other caller.

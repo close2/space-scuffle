@@ -21,3 +21,5 @@ the morph, and read both players' minerals.
 
 ## Answer
 
+
+Default (a) — keep today's rule (original owner receives the refund) (2026-12-14).

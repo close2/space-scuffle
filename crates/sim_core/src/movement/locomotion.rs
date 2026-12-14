@@ -80,6 +80,7 @@ use sim_types::{
 };
 use std::ops::ControlFlow;
 
+mod cast_facing;
 mod follow;
 
 /// An actor validated for this tick, with the rates it moves at.
@@ -342,6 +343,10 @@ pub(crate) struct PreparedCast {
     switch: Option<ModeDirection>,
     /// The caster's glide this tick, or `None` when it halts.
     glide: Option<MotionProposal>,
+    /// The bearing a halting caster turns its hull towards just before the attempt, when it
+    /// faces its cast only after this tick's turn (plan `2026-12-14-cast-facing` D-2); `None`
+    /// when it needs no turn. A gliding caster turns in its glide's commit instead.
+    turn: Option<SimAngle>,
 }
 
 /// How a caster whose targeted cast has come in range spends the tick (plan
@@ -1300,6 +1305,13 @@ impl SimWorld {
                 });
                 continue;
             };
+            // A halting caster's turn of this tick, which brings its target within the arc
+            // (plan `2026-12-14-cast-facing` D-2), lands before the attempt.
+            if let Some(heading) = cast.turn {
+                if let Some(actor) = self.entities.get_mut(&entry.id) {
+                    actor.turn_hull_towards(heading);
+                }
+            }
             let attempt = match switch {
                 Some(direction) => self.try_switch_prevalidated(entry.id, ability, direction, pos),
                 None => self.try_execute_ability_prevalidated(entry.id, ability, pos, target),
@@ -1515,7 +1527,7 @@ impl SimWorld {
             // (plan `2026-11-09-client-mode-commands` D-6b): a sieged tank told to focus and
             // then, with Shift, to unsiege, unsieges once the target is gone. A channelling unit
             // finishes its channel first, as the cast's own admission requires.
-            if let Some(action) = self.anchored_front_cast(id, actor) {
+            if let Some(action) = self.anchored_front_cast(id, actor, &mut proposal) {
                 return Ok(ControlFlow::Break(action));
             }
             proposal.clear_route = false;
@@ -1573,6 +1585,7 @@ impl SimWorld {
                         request,
                         switch: None,
                         glide: None,
+                        turn: None,
                     })));
                 };
                 let Some((goal, reach)) =
@@ -1628,8 +1641,16 @@ impl SimWorld {
     /// (plan `2026-11-09-client-mode-commands` D-6b: a sieged tank told to focus and then, with
     /// Shift, to unsiege, unsieges once the target is gone): a cast or a mode switch, once no
     /// channel runs; a switch its settled stance refuses is dropped (plan
-    /// `2026-12-08-liberator-defender-viking-landing` D-1). `None` for any other front order.
-    fn anchored_front_cast(&self, id: EntityId, actor: &Entity) -> Option<MotionAction> {
+    /// `2026-12-08-liberator-defender-viking-landing` D-1). A caster that does not face its
+    /// target after this tick's turn stands and turns instead: `None`, with `proposal`'s heading
+    /// set to the target's bearing (plan `2026-12-14-cast-facing` D-2). `None` for any other
+    /// front order.
+    fn anchored_front_cast(
+        &self,
+        id: EntityId,
+        actor: &Entity,
+        proposal: &mut MotionProposal,
+    ) -> Option<MotionAction> {
         if actor.channeling_remaining_ticks > 0 {
             return None;
         }
@@ -1649,10 +1670,26 @@ impl SimWorld {
             }) => ((id, ability_index, target, None), Some(direction)),
             _ => return None,
         };
+        // An anchored caster turns in place (plan `2026-12-14-cast-facing` D-2, §2.2 rule 6):
+        // it casts once it faces, else it stands and turns towards its target.
+        let (_, ability_index, target_pos, target_entity) = request;
+        let mut turn = None;
+        if let Some(facing) =
+            self.cast_facing_of(actor, (ability_index, target_pos, target_entity), switch)
+        {
+            let (after, faces) =
+                cast_facing::cast_facing(actor.heading, facing, actor.hull_turn_budget);
+            if !faces {
+                proposal.heading = facing.bearing.unwrap_or(actor.heading);
+                return None;
+            }
+            turn = (after != actor.heading).then_some(after);
+        }
         Some(MotionAction::Cast(PreparedCast {
             request,
             switch,
             glide: None,
+            turn,
         }))
     }
 
@@ -1678,6 +1715,7 @@ impl SimWorld {
                 request,
                 switch: Some(direction),
                 glide: None,
+                turn: None,
             })));
         };
         let approach = target
@@ -1722,24 +1760,61 @@ impl SimWorld {
         start: CastStart,
         mut proposal: MotionProposal,
     ) -> Result<ControlFlow<MotionAction, (MotionProposal, WalkGoal)>, MovementInvariant> {
+        let (_, ability_index, target_pos, target_entity) = request;
+        let facing = self.cast_facing_of(actor, (ability_index, target_pos, target_entity), switch);
         if start == CastStart::Halt {
-            return Ok(ControlFlow::Break(MotionAction::Cast(PreparedCast {
-                request,
-                switch,
-                glide: None,
-            })));
+            let Some(facing) = facing else {
+                return Ok(ControlFlow::Break(MotionAction::Cast(PreparedCast {
+                    request,
+                    switch,
+                    glide: None,
+                    turn: None,
+                })));
+            };
+            // A halting caster turns in place (plan `2026-12-14-cast-facing` D-2): it casts
+            // once the turn brings its target within the arc, else it stands and turns.
+            let (after, faces) =
+                cast_facing::cast_facing(actor.heading, facing, actor.hull_turn_budget);
+            if faces {
+                return Ok(ControlFlow::Break(MotionAction::Cast(PreparedCast {
+                    request,
+                    switch,
+                    glide: None,
+                    turn: (after != actor.heading).then_some(after),
+                })));
+            }
+            proposal.clear_route = false;
+            proposal.velocity = SimVec2::ZERO;
+            proposal.heading = facing.bearing.unwrap_or(actor.heading);
+            if proposal.anim == AnimState::Walk {
+                proposal.anim = AnimState::Idle;
+            }
+            return Ok(ControlFlow::Break(MotionAction::Commit(proposal)));
         }
         let fault = |e| arithmetic(entry.id, e);
         let step = glide_step(entry).map_err(fault)?;
         proposal.clear_route = false;
         settle_glide(&self.map, entry, actor, step, &mut proposal).map_err(fault)?;
+        // A gliding caster turns towards its target while it glides (Q0220 U-61) and casts on
+        // the first tick it both may and faces (plan `2026-12-14-cast-facing` D-2).
+        let faces = facing.is_none_or(|facing| {
+            let budget = cast_facing::commit_budget(entry, actor, proposal.position);
+            let (after, faces) = cast_facing::cast_facing(actor.heading, facing, budget);
+            if after != actor.heading || !faces {
+                proposal.heading = facing.bearing.unwrap_or(actor.heading);
+            }
+            faces
+        });
         Ok(ControlFlow::Break(match start {
-            CastStart::CastGliding => MotionAction::Cast(PreparedCast {
+            CastStart::CastGliding if faces => MotionAction::Cast(PreparedCast {
                 request,
                 switch,
                 glide: Some(proposal),
+                turn: None,
             }),
-            CastStart::Halt | CastStart::WaitForRest => MotionAction::Commit(proposal),
+            CastStart::Halt | CastStart::CastGliding | CastStart::WaitForRest => {
+                MotionAction::Commit(proposal)
+            }
         }))
     }
 

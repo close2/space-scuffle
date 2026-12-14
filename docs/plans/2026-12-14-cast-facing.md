@@ -500,3 +500,85 @@ B-367 is pointed at this plan at WP0 and closed at WP5. **B-371 and B-372 are re
 - Question: **Q0220**; engine details **U-58 to U-62** (Q0219 ends at U-57).
 - No new `UnitOrder` tag.
 - Scratch: `~/scratch/plan-facing/` (planning: `arcs.py`, `arcs.tsv`), `~/scratch/cast-facing-build/` (build records).
+
+---
+
+## As built
+
+**Round A (WP0–WP2, latent), branch `facing-build`**, from `morph-build` `2c998e63` (not yet on `main`, as §11
+allows) plus this plan (`c40cc33d`) and `origin/main` `8da6ac85` (already contained). Evidence:
+[`docs/evidence/2026-12-14-cast-facing.md`](../evidence/2026-12-14-cast-facing.md) §1–§2.
+
+- **WP0:** V-1 to V-8 settled in the evidence §1; B-367 points at this plan; the counters ran on the base (§1.4).
+  The census found **B-371** (V-6, below). Records were committed after WP1 and WP2, with the identity probe's
+  result.
+- **WP1** (`3657c2e0`): `AbilitySpec::facing_arc_deg`, `SimAngle::half_arc`, validation (`catalog/validation.rs`
+  `facing_arc`), the derivation's destructuring, `facing_arc_deg: 360.0` on the eight shipped targeted effect casts
+  and Defender Mode. Rust literals: `360` on every targeted effect cast and on the zoned test switch
+  (`defender_zone_tests.rs`); `0` on every other literal (toggles, teleports, instant abilities), since validation
+  refuses a non-zero arc there and the gate never reads it (D-1 asked for `360` everywhere, which validation would
+  refuse).
+- **WP2** (`0f2696ce`): `movement/locomotion/cast_facing.rs` (a child of `locomotion.rs`, which is near its length
+  budget). The gate as D-2, with these details:
+  - a target that already bears within the arc gives no turn (as a weapon's `slew_and_try_swing`, which turns only
+    when not aimed); a gliding caster's proposal takes the bearing as its heading only when it turns;
+  - a halting caster that faces after its turn has that turn applied by `turn_hull_towards` just before the attempt
+    (`PreparedCast::turn`), rather than carrying a stand proposal, so a cast that needs no turn runs exactly the
+    path it ran before the gate;
+  - an anchored caster that does not face sets its stand's heading to the bearing (`anchored_front_cast` takes the
+    proposal); one that coasts while holding is predicted at the stationary budget, so it can start a cast a tick
+    late, never early (evidence V-3);
+  - the immobile caster's direct cast (`order_effect_cast`, `is_immobile_caster`) is not gated: no immobile caster
+    has a gated ability (evidence V-1).
+- **Tests:** `cast_facing_tests.rs` P-1 to P-8 and P-11 with arcs the tests author (P-4 edits the shipped
+  Liberator analogue's Defender Mode to `0`); with the gate disabled P-1, P-4, P-5, P-6, P-8 and P-11 fail.
+  `catalog/validation.rs` P-9; `sim_types` P-12; the helper's unit tests (P-7).
+- **Erratum, P-12:** D-1's `15 → 2 731 ± 1` halves the width twice over; by D-1's own definition (the whole width,
+  halved) `15 → 1 365` and `30 → 2 731`. The test pins both.
+- **P-11:** no targeted autocast exists to author (the autocast kinds are `AttackDash`, `Morph`,
+  `AcquireExcluded`, `LeaveMode`, none with a target). The one cast the simulation gives a unit on a target by itself,
+  the re-cast of a re-executable channel (batch 2 D-5), is tested instead: it faces its target before it starts.
+- **B-371 (found by V-6; S-F8 before WP3):** Blink and Shadow Stride are `BlinkTeleport` effects, not targeted
+  casts: the gate does not read them and D-1's validation refuses an arc on them. WP3 must not author Blink's
+  `360` (it is refused, and not needed), and Shadow Stride, whose 5.0.14 row takes the default `Arc`, is not turned.
+  The orchestrator decides before WP3: extend the gate to teleports aimed at a point, or record Shadow Stride as a
+  deviation. Default meanwhile: WP3 leaves both teleports unauthored and B-371 open.
+- **S-F1:** evidence §2.
+
+## Amendment 1 (orchestrator, 2026-12-14): teleports aimed at a point are gated too (B-371, S-F8)
+
+Round A found that Blink and Shadow Stride are teleports, not targeted casts: the gate never reads them and validation refuses
+an arc on them (B-371). In 5.0.14 Blink carries `Arc 360` (no turn), and Shadow Stride sets no `Arc`, so it takes the engine
+default, which Q0220 U-58 reads as 0. Leaving Shadow Stride ungated would make the Dark Templar analogue the one caster of a
+point ability that skips the turn the data asks for.
+
+Decision:
+- **The gate covers teleports aimed at a point.** Validation admits `facing_arc_deg` on a teleport; the teleport's start asks the
+  same gate as a point cast (direction centre to target point, U-62), before the teleport is attempted. No new state.
+- **WP3 authors both:** Blink 360 (no turn, no change), Shadow Stride 0 under U-58. A later answer to Q0220 U-58 changes only the
+  data. B-371 closes with WP5's re-record.
+- **Order of work.** This is built at the start of round B, before WP3's arcs, with every arc still 360: S-F1 applies to it.
+
+**Round B (Amendment 1, WP3–WP6), branch `facing-build`**, on round A (`f8b74e21`). `origin/main` and `morph-build`
+had not moved, so nothing was merged. Evidence:
+[`docs/evidence/2026-12-14-cast-facing.md`](../evidence/2026-12-14-cast-facing.md) §3–§4.
+
+- **Amendment 1** (`8ebbb035`): `AbilitySpec::is_point_teleport`; the gate and validation read `facing_arc_deg`
+  on a teleport aimed at a point. The command phase still teleports at once a caster that faces its point. One
+  that does not face it gets the cast order at the front of its queue (`defers_unfaced_teleport`,
+  `Entity::issue_cast_at_front`), ahead of the orders it keeps. The movement phase then turns it, teleports it and
+  pops the order, so it resumes its other orders as after an instant teleport. Waiting at the front, the order
+  also waits behind a weapon's wind-up or a channel, which only a caster that has to turn can meet. Blink and
+  Shadow Stride carried `360` and every teleport literal in the tests `360`: S-F1 held (evidence §3).
+- **WP3** (`883eadb0`): the arcs of D-3 with their citations; Shadow Stride takes the default (Amendment 1).
+  Shipped-row tests P-1, P-4, P-5, P-6 and the teleports; P-10 in the shipped-arc table and in
+  `faction_derivation_tests`. **P-11 stays on its scratch ability:** the shipped Graviton Beam, the one
+  re-executable catalog ability, never re-casts, because its target still bears the lingering disable when the
+  channel ends (batch 2's `p7_graviton_beam_does_not_re_execute_on_its_lingering_target`).
+- **Moved worlds:** no golden checkpoint, pin or recorded matrix outcome moved. Two matrix battles moved with their
+  claims intact on every seed (`37a_abduct_sieged_tank`, `38a_fungal_turns_zerglings`): each cast lands a tick or
+  so later, after its caster's turn. They are restated with a trace under Q0190 (a) in evidence §4.2. S-F4 did not
+  fire.
+- **WP4:** the client's command, card, cast and order tests passed; no production change (evidence §4.3).
+- **WP5:** nothing to re-record (evidence §4.4). B-367 and B-371 fixed; B-372 unused.
+- **S-F7:** callgrind +0.012 % per tick, throughput floor met, wasm32 goldens identical (evidence §4.5).

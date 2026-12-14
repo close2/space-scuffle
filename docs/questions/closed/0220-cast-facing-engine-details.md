@@ -4,6 +4,10 @@
 - **Blocking:** no. Each default is one rule with its own test.
 - **Default until answered:** the defaults below, chosen as the closest reading of StarCraft II 5.0.14 (your Q0216
   answer). The build will make them.
+- **State (2026-12-14):** every default is built on branch `facing-build` (plan As built, rounds A and B): U-58 by
+  WP3 (every catalog spell and Shadow Stride take `Arc 0`; Amendment 1 extends the gate to teleports), U-59 to U-62
+  by WP2. An answer of option (b) or (c) for U-58 changes only `facing_arc_deg` in `units.ron`; the others change
+  one rule each.
 
 ## Question
 
@@ -40,3 +44,5 @@ a Viper; a Medivac with Heal on autocast whose patient stands behind it (its `Ar
 Graviton Beam on it from behind; and a Neural Parasite whose target walks around behind the Infestor.
 
 ## Answer
+
+Defaults (closest reading of StarCraft II 5.0.14) — agreed (2026-12-14).

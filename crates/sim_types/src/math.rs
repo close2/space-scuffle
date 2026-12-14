@@ -895,6 +895,36 @@ impl SimAngle {
         other.0.wrapping_sub(self.0) as i16
     }
 
+    /// The half of an authored arc, `width_deg` the whole width in degrees (a 5.0.14 `Arc`, such
+    /// as `AbilitySpec::facing_arc_deg`), as the greatest shortest-path deviation in binary angle
+    /// units that the arc admits on either side of its centre (plan `2026-12-14-cast-facing`
+    /// D-1). The width is halved and converted at 65 536 units per turn, rounded to the nearest
+    /// unit, in exact integer arithmetic on the fixed-point raw value, so the result is the same
+    /// on every target. A width of 360° or more is unrestricted and returns [`Self::DEG_180`],
+    /// which every shortest-path deviation satisfies: a full circle never wraps to an arc of
+    /// zero, the strictest value, as the weapons' `firing_half_angle` rule also keeps. A width at
+    /// or below zero returns [`Self::ZERO`]: the target must bear exactly along the centre.
+    #[must_use]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the width lies in (0, 360), so the rounded half lies in 0..32768"
+    )]
+    pub fn half_arc(width_deg: SimScalar) -> Self {
+        if width_deg >= SimScalar::from_i32(360) {
+            return Self::DEG_180;
+        }
+        if width_deg <= SimScalar::ZERO {
+            return Self::ZERO;
+        }
+        // units = width × 65 536 ÷ 720 (half the width at 65 536 per 360°); the raw value
+        // carries 32 fractional bits, so the divisor is 720 · 2^32, and adding half of it
+        // first rounds to the nearest unit.
+        let divisor: i128 = 720_i128 << 32;
+        let units = (i128::from(width_deg.raw()) * 65_536 + divisor / 2) / divisor;
+        Self(units as u16)
+    }
+
     /// Steps `self` towards `target` by at most `max_step` units along the shortest path.
     ///
     /// Snaps directly to `target` if the remaining angular distance is `<= max_step` to prevent oscillation.
@@ -1106,6 +1136,34 @@ impl Neg for SimAngle {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    /// Plan `2026-12-14-cast-facing` P-12: the half of a whole arc in degrees, in binary units.
+    #[test]
+    fn half_arc_halves_the_width_and_saturates_at_a_full_circle() {
+        assert_eq!(SimAngle::half_arc(SimScalar::ZERO), SimAngle::ZERO);
+        assert_eq!(SimAngle::half_arc(SimScalar::from_i32(-5)), SimAngle::ZERO);
+        // 15° wide: 7.5° each side, 1 365.33 units, rounded to 1 365.
+        assert_eq!(SimAngle::half_arc(SimScalar::from_i32(15)).raw(), 1365);
+        // 30° wide: 15° each side, 2 730.67 units, rounded to 2 731.
+        assert_eq!(SimAngle::half_arc(SimScalar::from_i32(30)).raw(), 2731);
+        // 180° wide: a quarter turn each side, exact.
+        assert_eq!(
+            SimAngle::half_arc(SimScalar::from_i32(180)),
+            SimAngle::DEG_90
+        );
+        assert_eq!(
+            SimAngle::half_arc(SimScalar::from_i32(360)),
+            SimAngle::DEG_180
+        );
+        assert_eq!(
+            SimAngle::half_arc(SimScalar::from_i32(720)),
+            SimAngle::DEG_180
+        );
+        // Just below a full circle rounds to the unrestricted half.
+        let almost = SimScalar::from_i32(360).saturating_sub(SimScalar::EPSILON);
+        assert_eq!(SimAngle::half_arc(almost), SimAngle::DEG_180);
+        assert_eq!(SimAngle::half_arc(SimScalar::from_i32(359)).raw(), 32677);
+    }
 
     #[test]
     fn scalar_numeric_visitor_checks_float_range() -> Result<(), serde::de::value::Error> {

@@ -256,6 +256,7 @@ fn normal_batched_tick_validates_at_tick_and_reap_not_per_command_or_caster() ->
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        facing_arc_deg: SimScalar::ZERO,
         transient: false,
         channel: None,
     }];
