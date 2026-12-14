@@ -729,7 +729,7 @@ Each item has the default this plan follows until the owner says otherwise.
 | O-1 | Answered (a) (Amendment 1). Step 1 is **approved**: MatAnyone 2 with haze (C2) is the production default alpha source |
 | O-2 | Answered (a) for the pilot (Amendment 1). Damaged loops are **wanted for units and buildings**; the mechanic gets its own later plan |
 | O-3 | Answered (a) (Amendment 1) |
-| O-4 | Answered **(a): plate sets are committed in git**, under `assets/plates/` (Amendment 3, A3.9). This replaces Amendment 1's default (b) |
+| O-4 | Answered **(c)** (owner, chat, 2026-12-14; Amendment 7): raw media (clips, keyframes, plate sets, matting logs) live in the media repo `close2/space-scuffle-media-pipeline`; main holds the baked atlases, whose provenance names the media repo commit and paths. This replaced (a), committed plates under `assets/plates/` (Amendment 3, A3.9), which had replaced Amendment 1's default (b) |
 | O-5 | Answered: allowed, and the tool runs **contained in a `uv`-managed environment**; nothing is installed into the owner's user environment (A3.9) |
 | O-6 | Answered **(a)** (owner, chat, 2026-12-09): the light Python CI job for the tool's model-free tests, added by WP-T1 |
 | O-7 | Answered **(a)** (owner, chat, 2026-12-09): the magenta keyer (matte v4) is frozen now and removed by WP-X after the first production plates atlas |
@@ -2148,3 +2148,344 @@ logs is checked against this rule.
 - **Production refusals after these two.** The batch had matted 8 clips when this was measured (2 refused by P-9,
   6 accepted). Further P-9 refusals are judged by the rule above; one that the rule does not clear and whose matte
   is correct reopens this amendment, with its figures.
+
+## Amendment 7 (planning, 2026-12-14): raw media in the media repo, baked assets in main
+
+The owner decided in chat on 2026-12-14 (binding): "Raw data goes into the media repository and the actual usable
+assets into the main repo." This reverses O-4 (a) of Amendment 3 (A3.1, A3.9 "WP-H with committed plates"): plate
+sets are **not** committed under `assets/plates/`. It also moves the g3 source clips out of main, because they are raw
+data that the client never reads. This amendment says what lives where (A7.2, A7.3), how main references and
+verifies media it no longer holds (A7.4, A7.5), what happens to the clips main already holds (A7.6), and replaces
+WP-H (A7.7). Everything else of A3.9 (WP-T1, WP-T2, the hovering-state rule) stands.
+
+### A7.1 What was checked for this amendment
+
+On `main` at `2d223000`, the media repo at `09dbebf`, and the plates store on 2026-12-14.
+
+**What reads what.**
+- **The client** reads `assets/textures/<name>.png` and `<name>.flipbook.ron` and nothing under `assets/videos/`
+  (no `videos` path in `crates/client/src` or `crates/client_diagnostics/src`). The only client test that lists
+  `assets/videos/` is `runtime_media_tests.rs`' burrowed-stance test, and it asserts that a clip is *absent*.
+- **The baker** reads clips from a `--videos-dir` (default `<assets>/videos`) by file name, and plate sets from
+  `--plates <state>=<dir>` (bake) or `--plates-store <store>/<clip stem>/<plate-set id>/` (`rebake`). Both already
+  take directories outside the bundle; no code change is needed to bake from a media checkout.
+- **The audit** (`verify_provenance`): `check_clip` hashes `<videos_dir>/<record.clip>` for every state and reports
+  `ClipUnreadable` when it is missing; `check_plates` (P-8) needs only the `plates` spec, not the plates.
+- **Tests that read shipped clips in `assets/videos/`:**
+  - `bake_integrity_tests.rs` `one_clip_per_atlas_decodes_to_its_recorded_hash` (S-1): for every atlas whose record
+    holds a canonical decode, which every plated atlas does;
+  - `provenance_tests.rs` `every_shipped_provenance_file_verifies` (through `check_clip`) and T-9
+    (`shock_golem_idle.mp4` as a fixture);
+  - `ffmpeg_tests.rs` (`pulse_bot_idle.mp4`) and `matte_v2_tests.rs` (the review's hard units).
+- **The plates fixture** (`crates/asset_baker/tests/fixtures/plates/`: the v4 `aether_automaton_idle.mp4`, its seed
+  mask and plate set `400b43dc651d109b`, 3.2 MB) is what T-P1 to T-P9, T-H1, T-H2 and the tool's pytest suite bake
+  and verify. It is real tool output under a test directory, never under `assets/` (D-13, S-P6).
+- **No charter check limits size.** The 300 MB line is the landing plan's stop rule S-5, a procedure.
+
+**What the provenance already records** for a plated state (format 4, `StateMatte::Plates`, as baked today):
+`clip`, `clip_sha256`, `origin: ExternalClip`, `decode` (`decoded_sha256`, decoder, matrix and range),
+`plates_sha256`, `plate_set_id`, `tool` (id, version, `tree_sha256`, `lock_sha256`), `alpha_source` (id, models
+with revision, weights SHA-256 and licence, `seed_mask_sha256`), `params_sha256` (which hashes
+`PLATES_ALGORITHM_VERSION` with the parameters), `backdrop_srgb8` and the P-figures; `bake` holds the FFmpeg
+version. Missing: where the clip and plates are, `plates.ron`'s own hash (so `model_input_sha256`, the host and the
+tool's parameters are not pinned by the atlas), `model_input_sha256` itself, and `PLATES_ALGORITHM_VERSION` in
+plain.
+
+**The media.**
+- **The media repo** `~/scratch/media-pipeline` (`github.com/close2/space-scuffle-media-pipeline`, public, `main`
+  even with `origin/main` at `09dbebf`) holds `prompts/`, `flow/`, `matting/` (the MatAnyone 2 trial scripts) and
+  `raw/`: `raw/videos_g3/` (442 clips, 949 MB) and `raw/keyframes_g3/` (3.0 GB). Its tree is 3.9 GB.
+- **The clips are 135 identities × states**: idle 135, damaged 135, construct 67, walk 62, attack 43. Every one of
+  the 135 slugs is a catalog identity on `main` (68 units, 67 structures, in four factions: Sylvan Swarm 41,
+  Nocturne Coven 33, Cosmic Enclave 31, Automaton Directorate 30).
+- **The plates store** `~/scratch/media-plates/g3/<clip stem>/<plate-set id>/` holds **431 accepted sets**, one per
+  clip, 1.4 GB, about 3.2 MB each. All 431 name tool tree `66e0bbaa…89e5a` (the accepted one) and
+  `matanyone2_haze`, keyframe-seeded. Every set's `source.clip_sha256` equals the media repo's clip of that name (all
+  431 checked).
+- **The 11 clips without a set** (refused or failed; triage and the redo unit `matting-g3-redo` are running):
+  `abomination_behemoth_attack`, `abomination_behemoth_idle`, `amber_ferry_cocoon_idle`, `dread_gargoyle_walk`,
+  `prism_weaver_attack`, `psi_grey_attack`, `shadow_tunnel_construct`, `shock_golem_attack`,
+  `stag_behemoth_attack`, `stellar_portal_dome_construct`, `welder_drone_attack`. They touch **10 identities**.
+- **The run logs**: `~/scratch/matting-env/runs/g3_batch.log` (16 KB), `g3_batch_out/<clip>.log` (1.8 MB),
+  `g3_batch.sh`, `g3_redo.sh`. The tool's work directory (previews and staging, 2.4 GB) is derived and regenerable.
+- **`damaged` is no `AnimState`** (D-11): the 135 damaged clips and sets are raw material for the later damaged
+  mechanic and are never baked by this amendment. Baked states are idle, walk, attack and construct
+  (`Constructing`): **307 clips, 296 with an accepted set**.
+
+**Atlas sizes, measured.** Four identities baked with the release baker `~/scratch/matting-env/bin/asset_baker`
+(the batch's build) from the media repo's clips and the store's sets into `~/scratch/media-split-bake/out/`, with
+the catalog of the batch's worktree (the binary predates `main`'s catalog):
+
+| Identity | States | Frames (512²) | Framing | Atlas PNG |
+|---|---|---:|---|---:|
+| `astral_vagrant` (unit) | idle, walk, attack | 3 × 10 | centre crop | 8.26 MB |
+| `bone_juggernaut` (unit) | idle, attack | 2 × 16 | letterbox | 11.24 MB |
+| `abomination_vault` (structure) | idle, constructing | 2 × 16 | letterbox | 5.54 MB |
+| `aerospace_hangar_dome` (structure) | idle, constructing | 2 × 16 | letterbox | 5.12 MB |
+
+- Mean 7.5 MB per atlas, 3.35 MB per state, 160 to 350 KB per frame. The texture budget fills about 30 to 32 frames
+  per atlas whatever the state count, so the per-atlas figure is the better estimate.
+- **The g3 roster in main is about 1.0 GB of PNG** (135 atlases × 7.5 MB; range 0.7 to 1.5 GB at the smallest and
+  largest measured). The 125 identities with every state accepted are about **0.94 GB**. Manifests are under 1 KB and
+  provenance records 7 to 11 KB each (about 1.3 MB in all).
+- **This is not smaller than today's opaque atlases** (236 MB for 39 atlases, 6.1 MB mean), against §9's
+  expectation: 71 % of a matted atlas's texels are α = 0, but the padded colour and the alpha plane cost as much as
+  the slate backdrop saved. `PIL` with `optimize` saves 11 % on `astral_vagrant`. PNG recompression is out of scope
+  (A7.9).
+- The atlases replace the slate atlases of the same names in place, so the *tree* grows by about 0.75 GB; the
+  history by about 1.0 GB.
+- **Seam repair refused 2 of 3 walks tried** (`blood_spitter`, `blighted_bloater`: the scale lock's departure from a
+  steady zoom 5.6 % and 5.1 % against 0.5 %). A3.9's hovering-state rule governs (a reviewed `scale_lock: false`
+  override per state, never a silent skip), and WP-H4 below budgets for it.
+
+### A7.2 What lives in main
+
+Only what the client loads, its records, and what CI needs to test the code:
+
+- `assets/textures/<name>.png`, `<name>.flipbook.ron` and `<name>.provenance.ron` per atlas, as today.
+- The ledger lines of the hand-ins (`docs/evidence/veo/ledger.jsonl`, `external_downloaded` with `generator`,
+  written by hand-in v2): a generation record, not media.
+- `assets/catalog/media_style.ron` (`g3`, `routes`, `plates`, `accepted_tools`) and the new
+  `assets/media/media_repository.ron` (A7.4).
+- `tools/matting/` (the tool, as today), whose tree hash the plate sets cite.
+- The test fixtures that exist today, unchanged, including the plates fixture.
+- Charter §1.2 holds: every shipped atlas is a bake of a real clip and a real matte, and its provenance names both
+  by hash and by location. Nothing is faked or replaced in main by a stand-in.
+
+Not in main: g3 clips, keyframes, plate sets, matting logs and previews. **S-P6 is widened**: any diff that adds a
+clip, plate, keyframe or matting log under `assets/` stops the package, except the existing legacy clips of A7.6.
+
+### A7.3 What lives in the media repo
+
+The repo keeps its layout and gains two directories:
+
+```text
+raw/videos_g3/<slug>_<state>.mp4            exists: the clips (immutable once committed)
+raw/keyframes_g3/...                        exists: keyframes, prompts used, generation log
+plates/g3/<clip stem>/<plate-set id>/       new: plates.ron + alpha/000000.png …, exactly as the store holds them
+matting/runs/g3/                            new: batch.log, batch.sh, redo.sh, clips/<clip>.log
+```
+
+- `plates/g3/` is laid out as `rebake --plates-store` expects (`<store>/<clip stem>/<plate-set id>/`), so
+  `--plates-store plates/g3` and `--videos-dir raw/videos_g3` work unchanged.
+- A plate-set directory is content-addressed and never edited. A re-matte adds a new id beside the old one; the old
+  one stays while any atlas in main's history cites it.
+- **All 431 accepted sets go in, the 135 damaged ones included** (raw material for the damaged mechanic). The 11
+  missing ones are added when the triage produces accepted sets.
+- The previews and the tool's work directory stay in scratch.
+- **Pushes.** Never force-push; history is append-only. GitHub refuses a push above 2 GB, so the 1.4 GB of plates
+  go in three commits by first letter (a–f, g–o, p–z), each pushed alone. The repo then holds about 5.3 GB, above
+  GitHub's recommended 5 GB (risk K-10).
+- The media repo's `README.md` gets a section on `plates/` and `matting/runs/`, and names the main repo's plan.
+- **The archive repo** (`~/scratch/media-archive`) is unchanged by this amendment: it holds the old versions that a
+  later purge of main's history may remove.
+
+### A7.4 How main references the media: `media` per state
+
+**Data.** `assets/media/media_repository.ron`:
+
+```ron
+(
+    url: "https://github.com/close2/space-scuffle-media-pipeline",
+)
+```
+
+The URL is data, so no Rust names it. The strict audit refuses a reference to any other repository.
+
+**Provenance.** `StateProvenance` gains an optional field. It is serialised only when present, so every existing
+record keeps its bytes, as `decode` and `seam` did. The format stays 4: only format-4 records (plated or
+`ExternalClip`) carry it.
+
+```ron
+media: Some((
+    commit: "<40 lowercase hex: the media repo commit that holds both files>",
+    clip: "raw/videos_g3/abomination_vault_construct.mp4",
+    plates: Some("plates/g3/abomination_vault_construct/dd9dc5e395ddd8ec"),
+    plates_record_sha256: Some("<SHA-256 of that set's plates.ron>"),
+)),
+```
+
+`StateMatte::Plates` gains `model_input_sha256: Option<String>` (from the record's `source`) and
+`algorithm_version: Option<u32>` (`PLATES_ALGORITHM_VERSION` at bake time). Both are optional and skipped when
+`None`, so the fixture's and the pilot's records parse unchanged. Together with `plates_record_sha256`, which pins
+the whole `plates.ron` (parameters, host, seed, every file's hash), the atlas's record now names every input of the
+item list: clip SHA-256, plate-set id, `model_input_sha256`, the tool and its tree, `PLATES_ALGORITHM_VERSION` and
+the media repo commit.
+
+**Baker.**
+- `bake-unit-videos`, `bake-mode-videos` and `rebake` gain `--media-source <ROOT>=<COMMIT>`.
+- `ROOT` is a checkout of the media repo. The baker records each clip's and plate set's path relative to `ROOT`, and
+  refuses a clip or plate set outside it (typed `ProvenanceError::MediaPathOutside`).
+- It records `COMMIT` as given. It never runs git; the verification of A7.5 checks the commit's contents.
+- Without `--media-source`, nothing changes (the fixture tests, scratch bakes).
+- `rebake` of an atlas whose states carry `media` reads clips and sets from `ROOT/<path>` and needs no
+  `--videos-dir` or `--plates-store` for them.
+
+### A7.5 How the atlas is verified without the plates in main
+
+**Choice: both checks run from main.** A well-formedness check runs in every test run. A media job in main's CI
+checks out the media repo at each pinned commit and re-bakes.
+
+The alternative, a re-bake job in the media repo's CI, is rejected:
+- the baker, the catalog and `media_style.ron` live in main, and a baker change that moves atlas bytes is made in
+  main, so only a job in main sees it on the push that causes it;
+- the media repo would have to clone and build main to run it;
+- main is where `cargo gate` and the charter's CI live.
+
+**(1) Well-formedness, every test run, no media needed.**
+- `verify_provenance`: a state with `media` is not looked up in `assets/videos/`. `check_clip` checks instead:
+  - `commit` is 40 lowercase hex;
+  - `clip` is a relative path of normal components whose file name equals `record.clip`;
+  - `plates` is present exactly when the matte is `Plates`, and equals `plates/<generation>/<clip stem>/<plate_set_id>`,
+    where `<generation>` is the origin's `style_version`;
+  - `plates_record_sha256` is 64 lowercase hex, with `plates`.
+
+  A failure is `UnverifiedReason::MediaReferenceInvalid { state, message }`.
+- **What stays as today:** `check_files` (atlas and manifest hashes), `check_origin` (ledger line, prompt, generation),
+  `check_plates` (P-8 accepted tool, today's `params_sha256`).
+- A plated state **without** `media` and without its clip in `assets/videos/` stays `ClipUnreadable`, so a bake that
+  forgot `--media-source` cannot ship.
+
+**(2) `asset_baker verify-media`, a new free subcommand.** `verify-media --media-checkouts <DIR> [--rebake]
+[--atlas <name>…]`, where `<DIR>/<commit>/` is a checkout of each pinned commit. For every state with `media`, it
+checks:
+- the clip's SHA-256 equals `clip_sha256`;
+- `plates.ron`'s SHA-256 equals `plates_record_sha256`;
+- the set passes P-1 (integrity, `plates_sha256`) and P-2 (identity), with `plates verify`'s own code;
+- the decode equals `decode.decoded_sha256` (S-1, which no longer runs in main for these atlases).
+
+With `--rebake` it also re-bakes each atlas through `rebake_from_provenance` into a temporary directory. The PNG and
+manifest must equal `atlas_sha256` and `manifest_sha256` byte for byte. It writes nothing under `assets/`.
+
+**(3) CI job `media-verify` in `.github/workflows/ci.yml`**, on every push and pull request:
+1. `git clone --filter=blob:none --no-checkout` of the URL in `media_repository.ron`.
+2. For each distinct pinned commit, a sparse `git worktree` holding only the paths the records name. The commit must
+   be an ancestor of the media repo's `main`, which catches a rewritten or unpushed media history.
+3. Build the release baker and run `verify-media`.
+4. **Re-bake when it matters.** `--rebake` covers every atlas with `media` when the push's diff touches
+   `crates/asset_baker/**`, `assets/catalog/media_style.ron` or `assets/media/media_repository.ron`. It covers only
+   the touched atlases when the diff touches only `assets/textures/**`. Otherwise it is off, and the checks of step 3
+   still run in full.
+   - The full re-bake is about 2 CPU hours (about 25 s per state, measured).
+   - It runs in a 4-shard matrix (`--atlas` lists by name order), about 30 min a shard.
+   - With `--rebake` off, the job fetches about 0.3 MB of records plus the clips (about 650 MB, cached by commit with
+     `actions/cache`).
+- **Why this keeps §1.2 and §4.** The job reads the real clips and real plates at the pinned commits and runs the real
+  baker; it never skips: a missing commit, path or file fails it. The fixture tests (T-P1 to T-P9) still prove the
+  plates path on every `cargo gate` run without network.
+- **Why it is not in `cargo gate`.** `cargo gate` stays offline; the network and two CPU hours belong to CI and to
+  the WP-H4 verifier. That verifier runs `verify-media --rebake` locally on the batch's atlases against
+  `~/scratch/media-pipeline`, and records the stamp-like result in the evidence.
+
+This replaces D-13's last bullet ("a `rebake` byte-identity test runs over every plates atlas in the `package` tier")
+and A3.9's "The re-bake test".
+
+**Existing tests that change (in WP-H2).**
+- `bake_integrity_tests.rs` `one_clip_per_atlas_decodes_to_its_recorded_hash`: it chooses a state whose clip is in
+  `assets/videos/`. An atlas whose states all carry `media` is counted as "decoded by `media-verify`" and listed in
+  the output, and the final count includes it. S-1 for them is `verify-media`'s decode check.
+- `provenance_tests.rs` `every_shipped_provenance_file_verifies`: unchanged in its assertions. It now exercises the
+  `media` path once g3 atlases ship. Before then, a test in the same file builds a bundle with a record carrying
+  `media` (the fixture's), and checks:
+  - it verifies;
+  - each malformed field yields `MediaReferenceInvalid`;
+  - the same record without `media` and without the clip yields `ClipUnreadable`.
+- `plates_tests.rs` gains:
+  - **T-M1:** `--media-source` records the paths, and refuses a clip outside the root;
+  - **T-M2:** `verify-media --rebake` on a temporary "media checkout" made of the committed fixture passes, and fails
+    on a changed clip byte, a changed `plates.ron`, and a changed atlas byte.
+
+  T-M2 runs with the fixture's real clip and plates, offline.
+- `crates/gate/suites.ron`: no new target (the tests live in existing files). `docs/guides/test-gates.md`'s
+  `asset_baker` row gains the subject "media references and their verification" with `plates_tests.rs` and
+  `provenance_tests.rs`.
+- `runtime_media_tests.rs`, `ffmpeg_tests.rs`, `matte_v2_tests.rs` and T-9: unchanged while `assets/videos/` holds
+  their clips (A7.6).
+
+### A7.6 The clips already in main's `assets/videos/`
+
+`assets/videos/` holds 102 clips (135 MB), the sources of the slate and mode atlases. They are raw data too, but
+they **stay for now; their move is deferred** (WP-V, A7.9), because:
+- the slate atlases that cite them stay shipped until each identity's g3 atlas replaces them (D-12), and so do the
+  mode atlases (`railgun_crawler-siege_mode`, `burrow_scorpion-burrowed`), for which no g3 media exist;
+- four test files use them as real-clip fixtures (A7.1);
+- `matte_v2_tests.rs`, one of those four, is deleted by WP-X anyway.
+
+Meanwhile:
+- **no clip is added to `assets/videos/`** (S-P6 as widened);
+- a clip whose atlas a g3 bake replaced is no longer cited. It stays in place until WP-V moves the folder as a whole,
+  so that its tests move in one package.
+
+### A7.7 WP-H, replaced
+
+A3.9's "WP-H with committed plates" and §7's WP-H row are replaced by four packages. Each is sized for one agent and
+hands back as §7 says. WP-H1 and WP-H2 touch `provenance.rs` and `media_audit.rs`, so they run one after the other;
+WP-H3 runs in parallel with either.
+
+| WP | Content | Size | Files | Depends on | Acceptance |
+|---|---|---|---|---|---|
+| **WP-H1** | §7's WP-H code, unchanged in scope:<br>- hand-in v2 for Flow clips;<br>- `external_downloaded.generator`;<br>- `g3` and `pin_text_by_generation`;<br>- `routes.g3 = Plates`;<br>- strict audit of plates (P-8, route agreement);<br>- `current` → `g3`.<br>**Changed:** hand-in v2 reads the clip, keyframes and prompts from a media checkout (`raw/videos_g3`, `raw/keyframes_g3`, `prompts/clips_g3.json`). It writes only the ledger line, and `install-clip` is not used for g3. `docs/media/README.md` describes the media checkout | M (about 700 + 600 test lines) | as §7's WP-H | WP-T2 (built) | As §7's WP-H; no file under `assets/videos/` added |
+| **WP-H2** | Media references and verification (A7.4, A7.5):<br>- `media_repository.ron`;<br>- `StateProvenance.media`;<br>- `Plates.model_input_sha256` and `algorithm_version`;<br>- `--media-source` on the three commands;<br>- `MediaReferenceInvalid` and `MediaPathOutside`;<br>- `verify-media`;<br>- the test changes of A7.5;<br>- the `media-verify` CI job;<br>- `test-gates.md` | M (about 600 + 550 test lines, 90 lines of workflow) | `crates/asset_baker/src/{provenance.rs, matte/record.rs, plates.rs, rebake.rs, rebake_cli.rs, mode_cli.rs, main.rs, media_audit.rs, error.rs, lib.rs, media_verify.rs (new)}`, `assets/media/media_repository.ron` (new), `tests/{plates_tests.rs, provenance_tests.rs, bake_integrity_tests.rs, manifest_tests.rs}`, `.github/workflows/ci.yml`, `docs/guides/test-gates.md` | WP-H1 | Every existing record and manifest byte-identical; T-M1, T-M2 green; `media-verify` green on the branch's push; with no g3 atlas yet it prints 0 atlases with `media`, and T-M2 proves the path on the fixture |
+| **WP-H3** | The media repo (data, no main change), in `~/scratch/media-pipeline`:<br>- copy the 431 sets to `plates/g3/` with `cp -a`, then check every `files_sha256` and `plates_sha256` there with `asset_baker plates verify --report-only`;<br>- copy the run logs and scripts to `matting/runs/g3/`;<br>- update the README;<br>- commit in three letter batches and push each alone (A7.3);<br>- never force | S (data, about 1.4 GB) | media repo only | — | `git status` clean; `origin/main` contains the three commits; the set count in `plates/g3` is 431; each pushed commit hash is recorded for WP-H4 |
+| **WP-H4a–d** | Production hand-in, **one package per faction**, in order Automaton Directorate, Cosmic Enclave, Nocturne Coven, Sylvan Swarm:<br>- `import-handin` (v2) of each state's clip, giving its ledger line;<br>- bake each identity with `--media-source ~/scratch/media-pipeline=<WP-H3 commit>` and `--plates` per state from `plates/g3`;<br>- seam refusals get a reviewed `scale_lock: false` override in `loops.overrides` (A3.9);<br>- contact sheets (`matte-sheet`) to the owner (S-4), then commit the atlases;<br>- the verifier runs `verify-media --rebake` on the batch and `audit-media --strict` | data (about 230 to 300 MB of PNG each) | `assets/textures/*`, `assets/catalog/media_style.ron` (overrides), `docs/evidence/veo/ledger.jsonl`, evidence file §13 (new) | WP-H1, WP-H2, WP-H3; owner's sheet approval per batch | Every baked identity verified by `audit-media --strict` and `media-verify`; no clip or plate in main; each commit ≤ 300 MB of PNG |
+
+**Per-commit size (S-5).** A commit holds at most 300 MB of PNG, measured before committing.
+- At 7.5 MB per atlas, a faction is 30 to 41 atlases, so about 225 to 310 MB.
+- Sylvan Swarm (39 identities to ship) is split into a units commit and a structures commit.
+- Any batch whose measured total exceeds 300 MB is split by kind the same way. It is never compressed or downsized
+  to fit (A7.9).
+- Pushes to main are batched as the charter says, at most one faction a day, after `cargo gate full`.
+
+**The 10 identities with a refused or failed clip are excluded** from hand-in until the running triage gives every
+published state an accepted set:
+- `abomination_behemoth`, `amber_ferry_cocoon`, `dread_gargoyle`, `prism_weaver`, `psi_grey`, `shadow_tunnel`,
+  `shock_golem`, `stag_behemoth`, `stellar_portal_dome`, `welder_drone`.
+- An identity ships whole or not at all. A g3 idle beside a slate attack would mix looks within one bubble, and
+  `PublishedActionMissing` would fail the strict audit.
+- `shock_golem`, `psi_grey` and `welder_drone` keep their slate atlases meanwhile. The others ship no media, as
+  today.
+- When the triage gives a re-matted set (a new plate-set id, or an accepted set from the redo), it goes into the
+  media repo as in WP-H3. The identity then joins the next faction batch, or a small follow-up batch after WP-H4d.
+- A regenerated clip is a new clip with a new hand-in, never a patched one (S-P5).
+
+### A7.8 Decisions
+
+- **O-4 is answered (c)** (owner, chat, 2026-12-14): plate sets, clips, keyframes and matting logs live in the media
+  repo. Main holds the baked atlases with provenance that references them by repo, commit and path. §12's state row
+  is updated.
+- §9's "Repository" option (b) store and K-9 ("plates outside git are lost") are superseded. The plates are in a git
+  repository with a public remote, append-only. `~/scratch/media-plates/` remains the matting tool's working plates
+  root.
+- **A3.9 bits superseded:**
+  - "Previews … under O-4 (a) the plates root is `assets/plates/`": the plates root is the scratch store, and WP-H3
+    copies it to the media repo;
+  - "Size per commit … plate sets": plates no longer count against S-5 in main.
+
+### A7.9 Out of scope, recorded
+
+- **WP-V: moving `assets/videos/` to the media repo** (`legacy/videos/`), with:
+  - `media` references added to the slate and mode records that still cite clips;
+  - the four test files re-pointed to small committed fixtures;
+  - the burrowed-stance test reading the catalog instead of the folder.
+
+  It follows WP-X and needs its own short note.
+- **`assets/ai_keyframes/` (25 MB) and `assets/source_art/` (8.3 MB)**: also raw inputs. They are read by the Veo
+  path (`validate-prompts`, `generate-veo`, the pin commands), and they move with WP-V or the Veo path's retirement.
+- **Purging main's history** of old media (the archive repo's `purge-main-history.sh`): the owner's call, not
+  scheduled here.
+- **Atlas compression** (a better PNG encoder, a smaller frame size, a GPU texture codec): A7.1 shows matted atlases
+  are no smaller than opaque ones. Any change of encoding or size is a separate plan with sheets, because it changes
+  every atlas's bytes and look.
+- **Git LFS** stays out of scope, as §13 says.
+- **The 12 pilot plate sets** (`~/scratch/media-plates/<pilot clip>/`) stay in scratch: the pilot never ships
+  (S-P6). They may be added to the media repo under `plates/pilot_v4/` at the owner's wish.
+- **Damaged clips** are committed as raw media (A7.3) and baked by the damaged-mechanic plan (O-2).
+
+### A7.10 Risks
+
+| # | Risk | Mitigation |
+|---|---|---|
+| K-10 | The media repo passes GitHub's recommended 5 GB (about 5.3 GB after WP-H3) and GitHub asks to shrink it | Pushes stay under 2 GB each. If GitHub objects, `raw/keyframes_g3/unused_attack/` and the 2K keyframe originals move to the archive repo first, by an amendment, never by rewriting history |
+| K-11 | A pinned media commit becomes unreachable (rewrite, deleted branch) | Append-only rule; `media-verify` requires every pinned commit to be an ancestor of the media repo's `main` on every push |
+| K-12 | `media-verify` is slow or flaky on the network | Clips cached by commit; a fetch failure fails the job loudly, and the job is re-run, never skipped |
+| K-13 | Main grows by about 1 GB of PNG | Batches ≤ 300 MB (S-5); recorded in A7.1 so that the owner can ask for A7.9's compression plan before WP-H4 |
