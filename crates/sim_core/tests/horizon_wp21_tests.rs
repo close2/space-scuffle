@@ -242,7 +242,11 @@ fn solver_is_unaffected_by_wp21() {
 /// and the schema number are hashed; behaviour unchanged (WP6's trace-identity probe reproduces
 /// the previous value at schema 90, and WP7's (e) counter finds no release here that the
 /// per-weapon slop decides differently; evidence §4, §5).
-const SOLVER_STUTTER_CHECKSUM: u64 = 3_636_918_491_584_672_706;
+/// Re-pinned for checksum schema 92 (plan `2026-12-14-morph-sections` §6, 91 -> 92): each
+/// entity's zone search state and the schema number are hashed; behaviour unchanged (WP3's
+/// trace-identity probe reproduces the previous value at schema 91, and no Defender Mode channel
+/// starts here; evidence §1.4, §3).
+const SOLVER_STUTTER_CHECKSUM: u64 = 4_470_562_036_638_236_097;
 /// `Solver`'s world checksum after `corner` XD 7,013,232, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -300,7 +304,11 @@ const SOLVER_STUTTER_CHECKSUM: u64 = 3_636_918_491_584_672_706;
 /// and the schema number are hashed; behaviour unchanged (WP6's trace-identity probe reproduces
 /// the previous value at schema 90, and WP7's (e) counter finds no release here that the
 /// per-weapon slop decides differently; evidence §4, §5).
-const SOLVER_CORNER_CHECKSUM: u64 = 9_840_048_392_928_287_000;
+/// Re-pinned for checksum schema 92 (plan `2026-12-14-morph-sections` §6, 91 -> 92): each
+/// entity's zone search state and the schema number are hashed; behaviour unchanged (WP3's
+/// trace-identity probe reproduces the previous value at schema 91, and no Defender Mode channel
+/// starts here; evidence §1.4, §3).
+const SOLVER_CORNER_CHECKSUM: u64 = 11_244_860_860_198_715_024;
 /// `Solver`'s world checksum after `enemy-press` development seed 311, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -364,7 +372,11 @@ const SOLVER_CORNER_CHECKSUM: u64 = 9_840_048_392_928_287_000;
 /// and the schema number are hashed; behaviour unchanged (WP6's trace-identity probe reproduces
 /// the previous value at schema 90, and WP7's (e) counter finds no release here that the
 /// per-weapon slop decides differently; evidence §4, §5).
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 12_926_346_522_515_960_195;
+/// Re-pinned for checksum schema 92 (plan `2026-12-14-morph-sections` §6, 91 -> 92): each
+/// entity's zone search state and the schema number are hashed; behaviour unchanged (WP3's
+/// trace-identity probe reproduces the previous value at schema 91, and no Defender Mode channel
+/// starts here; evidence §1.4, §3).
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 4_014_616_674_897_218_250;
 /// `Solver`'s world checksum after `deep-queue` XD 7,002,909, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -426,7 +438,11 @@ const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 12_926_346_522_515_960_195;
 /// and the schema number are hashed; behaviour unchanged (WP6's trace-identity probe reproduces
 /// the previous value at schema 90, and WP7's (e) counter finds no release here that the
 /// per-weapon slop decides differently; evidence §4, §5).
-const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 17_612_056_247_035_631_363;
+/// Re-pinned for checksum schema 92 (plan `2026-12-14-morph-sections` §6, 91 -> 92): each
+/// entity's zone search state and the schema number are hashed; behaviour unchanged (WP3's
+/// trace-identity probe reproduces the previous value at schema 91, and no Defender Mode channel
+/// starts here; evidence §1.4, §3).
+const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 8_513_870_363_810_852_629;
 
 /// §14.10 test 5.8: the exact speed-up built with `D-H7j` (an uncached pair farther apart than
 /// its radius sum is rejected before the dead band is computed) changes no result. Each scene
@@ -520,7 +536,11 @@ fn the_extension_speed_up_is_bit_identical() {
 /// and the schema number are hashed; behaviour unchanged (WP6's trace-identity probe reproduces
 /// the previous value at schema 90, and WP7's (e) counter finds no release here that the
 /// per-weapon slop decides differently; evidence §4, §5).
-const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 6_138_371_131_472_994_733;
+/// Re-pinned for checksum schema 92 (plan `2026-12-14-morph-sections` §6, 91 -> 92): each
+/// entity's zone search state and the schema number are hashed; behaviour unchanged (WP3's
+/// trace-identity probe reproduces the previous value at schema 91, and no Defender Mode channel
+/// starts here; evidence §1.4, §3).
+const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 12_393_278_056_809_257_996;
 /// The same after `stutter` XD 7,003,623.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -584,7 +604,11 @@ const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 6_138_371_131_472_994_733;
 /// and the schema number are hashed; behaviour unchanged (WP6's trace-identity probe reproduces
 /// the previous value at schema 90, and WP7's (e) counter finds no release here that the
 /// per-weapon slop decides differently; evidence §4, §5).
-const HORIZON_STUTTER_CHECKSUM: u64 = 2_561_491_824_524_951_735;
+/// Re-pinned for checksum schema 92 (plan `2026-12-14-morph-sections` §6, 91 -> 92): each
+/// entity's zone search state and the schema number are hashed; behaviour unchanged (WP3's
+/// trace-identity probe reproduces the previous value at schema 91, and no Defender Mode channel
+/// starts here; evidence §1.4, §3).
+const HORIZON_STUTTER_CHECKSUM: u64 = 10_167_139_703_418_566_543;
 /// The same after `corner` XD 7,013,232.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -642,7 +666,11 @@ const HORIZON_STUTTER_CHECKSUM: u64 = 2_561_491_824_524_951_735;
 /// and the schema number are hashed; behaviour unchanged (WP6's trace-identity probe reproduces
 /// the previous value at schema 90, and WP7's (e) counter finds no release here that the
 /// per-weapon slop decides differently; evidence §4, §5).
-const HORIZON_CORNER_CHECKSUM: u64 = 9_882_512_817_989_968_791;
+/// Re-pinned for checksum schema 92 (plan `2026-12-14-morph-sections` §6, 91 -> 92): each
+/// entity's zone search state and the schema number are hashed; behaviour unchanged (WP3's
+/// trace-identity probe reproduces the previous value at schema 91, and no Defender Mode channel
+/// starts here; evidence §1.4, §3).
+const HORIZON_CORNER_CHECKSUM: u64 = 14_651_802_780_790_361_916;
 /// The same after `enemy-press` development seed 311.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -711,4 +739,8 @@ const HORIZON_CORNER_CHECKSUM: u64 = 9_882_512_817_989_968_791;
 /// and the schema number are hashed; behaviour unchanged (WP6's trace-identity probe reproduces
 /// the previous value at schema 90, and WP7's (e) counter finds no release here that the
 /// per-weapon slop decides differently; evidence §4, §5).
-const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 8_118_615_573_924_495_671;
+/// Re-pinned for checksum schema 92 (plan `2026-12-14-morph-sections` §6, 91 -> 92): each
+/// entity's zone search state and the schema number are hashed; behaviour unchanged (WP3's
+/// trace-identity probe reproduces the previous value at schema 91, and no Defender Mode channel
+/// starts here; evidence §1.4, §3).
+const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 10_758_325_622_628_442_728;

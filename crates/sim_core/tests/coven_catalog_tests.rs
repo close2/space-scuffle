@@ -242,3 +242,36 @@ fn each_derived_identity_publishes_its_twins_actions() -> TestResult {
     }
     Ok(())
 }
+
+/// P-12 of plan `2026-12-14-morph-sections`: every derived row carries its source row's
+/// `Collide` ticks in both directions of every mode, and the derived faction's burrow rows
+/// author some (the six Swarm burrow rows with a `Collide` section before `Stats` have twins).
+#[test]
+fn each_derived_mode_keeps_its_twins_collide_ticks() -> TestResult {
+    let (catalogs, derivation) = shipped()?;
+    let mut authored = 0;
+    for row in derivation.units.iter().chain(&derivation.structures) {
+        let source = slug_row(&catalogs, &row.from)?;
+        let derived = slug_row(&catalogs, &row.slug)?;
+        let ticks = |arch: &UnitArchetype| {
+            arch.modes
+                .iter()
+                .map(|mode| {
+                    (
+                        mode.mode_name.clone(),
+                        mode.collide_ticks,
+                        mode.leave_collide_ticks,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ticks(derived), ticks(source), "{}", row.slug);
+        authored += derived
+            .modes
+            .iter()
+            .filter(|mode| mode.collide_ticks.is_some() || mode.leave_collide_ticks.is_some())
+            .count();
+    }
+    assert_eq!(authored, 6, "the six burrow twins");
+    Ok(())
+}

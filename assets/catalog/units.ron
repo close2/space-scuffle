@@ -1668,6 +1668,8 @@
                     cast_ticks: 42,
                     // FighterMode: Stats Duration 2.333 s = 41.66 -> 42 ticks (liberty AbilData:1431-1453).
                     leave_cast_ticks: 42,
+                    // FighterMode: Collide Delay 1.5 s = 26.79 -> 27 ticks of the 42: the lifting body leaves the ground class there (liberty AbilData:1431-1453); plan 2026-12-14-morph-sections D-1.
+                    leave_collide_ticks: Some(27),
                     // RandomDelayMax 0.5 s = 8.9286 ticks each way (liberty AbilData:1410-1453).
                     cast_random_delay_max_ticks: 8.9286,
                     leave_random_delay_max_ticks: 8.9286,
@@ -2000,6 +2002,15 @@
                         filter: (planes: [Ground], structures: Exclude),
                         leash: 9.0,
                         reveal_radius: Some(5.5),
+                        // LiberatorTargetMorphDelayPersistent PeriodicPeriodArray 4 s -> 71 ticks
+                        // (void EffectData:3020-3026); LiberatorTargetMorphPersistent
+                        // PeriodicPeriodArray 0.25 s -> 4 (void EffectData:3027-3036; first search
+                        // one period after creation, Q0219 U-55); LiberatorTargetMorphAGAttackable
+                        // Duration 0.3125 s -> 6 (void BehaviorData:1025-1031).
+                        sampling: (delay_ticks: 71, period_ticks: 4, mark_ticks: 6),
+                        // LiberatorInterruptedMorphDelayPersistent PeriodicPeriodArray 0.125 s -> 2
+                        // (void EffectData:3088-3093).
+                        break_delay_ticks: 2,
                     )),
                     ground_weapon_override: Some(Some((
                         name: "Concord Cannon",
@@ -3901,6 +3912,8 @@
                     // 0.4443 s (7.93), RandomDelayMax 0.25 s each
                     cast_ticks: 21,
                     leave_cast_ticks: 8,
+                    // BurrowDroneDown: Collide Delay 0.8332 s = 14.88 -> 15 ticks of the 21 (liberty AbilData:2598-2620); plan 2026-12-14-morph-sections D-1.
+                    collide_ticks: Some(15),
                     cast_random_delay_max_ticks: 4.4643,
                     leave_random_delay_max_ticks: 4.4643,
                     // DroneBurrowed carries BurrowDroneUp only and no weapon (liberty UnitData:7163); Sight 4 (:7162)
@@ -4048,6 +4061,8 @@
                     // owner Q0197 (a)), RandomDelayMax 0.1125 s
                     cast_ticks: 18,
                     leave_cast_ticks: 9,
+                    // BurrowZerglingDown: Collide Delay 0.5556 s = 9.92 -> 10 ticks of the 18 (liberty AbilData:2734-2757); plan 2026-12-14-morph-sections D-1.
+                    collide_ticks: Some(10),
                     cast_random_delay_max_ticks: 6.6125,
                     leave_random_delay_max_ticks: 2.0089,
                     // ZerglingBurrowed carries BurrowZerglingUp only and no weapon (liberty UnitData:7649); Sight 4
@@ -4241,6 +4256,8 @@
                     // RandomDelayMax 0.5 s
                     cast_ticks: 18,
                     leave_cast_ticks: 18,
+                    // BurrowBanelingDown: Collide Delay 0.5556 s = 9.92 -> 10 ticks of the 18 (liberty AbilData:2554-2575); plan 2026-12-14-morph-sections D-1.
+                    collide_ticks: Some(10),
                     cast_random_delay_max_ticks: 6.6125,
                     leave_random_delay_max_ticks: 8.9286,
                     // BanelingBurrowed has no weapon and keeps Explode (liberty UnitData:9411-9412, :9418;
@@ -4578,6 +4595,8 @@
                     // (20.82 ticks), RandomDelayMax 0.3703 s; up Stats 0.2221 s (3.97), RandomDelayMax 0.1125 s
                     cast_ticks: 21,
                     leave_cast_ticks: 4,
+                    // BurrowHydraliskDown: Collide Delay 0.5556 s = 9.92 -> 10 ticks of the 21 (liberty AbilData:2641-2663); plan 2026-12-14-morph-sections D-1.
+                    collide_ticks: Some(10),
                     cast_random_delay_max_ticks: 6.6125,
                     leave_random_delay_max_ticks: 2.0089,
                     // HydraliskBurrowed carries BurrowHydraliskUp only and no weapon (liberty UnitData:7766); Sight 5
@@ -5383,6 +5402,8 @@
                     // ticks, owner Q0197 (a)), RandomDelayMax 0.5 s
                     cast_ticks: 20,
                     leave_cast_ticks: 22,
+                    // BurrowUltraliskDown: final Collide Delay 0.9375 s = 16.74 -> 17 ticks of the 20 (liberty AbilData:3188-3210; voidmulti :240-248); plan 2026-12-14-morph-sections D-1.
+                    collide_ticks: Some(17),
                     cast_random_delay_max_ticks: 4.4643,
                     leave_random_delay_max_ticks: 8.9286,
                     // UltraliskBurrowed carries BurrowUltraliskUp only and no weapon (liberty UnitData:8115); Sight 5
@@ -5625,6 +5646,8 @@
                     // RandomDelayMax 0.25 s; up Stats 0.4443 s (7.93), RandomDelayMax 0.5 s
                     cast_ticks: 12,
                     leave_cast_ticks: 8,
+                    // BurrowQueenDown: Collide Delay 0.5556 s = 9.92 -> 10 ticks of the 12 (liberty AbilData:2975-2997); plan 2026-12-14-morph-sections D-1.
+                    collide_ticks: Some(10),
                     cast_random_delay_max_ticks: 4.4643,
                     leave_random_delay_max_ticks: 8.9286,
                     // QueenBurrowed carries stop and BurrowQueenUp and no weapon (liberty UnitData:11523-11524);

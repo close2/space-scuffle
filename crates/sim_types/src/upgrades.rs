@@ -132,8 +132,8 @@ pub enum UpgradeEffect {
     ///
     /// Adds no per-player state: the completed upgrade slug is the unlock, read when a channel
     /// of the mode starts. Each delta is added to the mode's authored value of the same name;
-    /// catalog validation keeps every adjusted value non-negative and a re-timed landing glide
-    /// inside both channels.
+    /// catalog validation keeps every adjusted value non-negative, a re-timed landing glide
+    /// inside both channels and a re-timed `Collide` tick below its channel.
     ModifyModeTiming {
         /// Target unit archetype slug whose mode is re-timed.
         target_slug: String,
@@ -160,6 +160,15 @@ pub enum UpgradeEffect {
         /// section's `Delay` plus `Duration`), in ticks of the entering channel.
         #[serde(default)]
         glide_until_ticks_delta: SimScalar,
+        /// Change of the entering channel's `Collide` tick (`UnitModeSpec::collide_ticks`;
+        /// 5.0.14's `Collide` section `Delay`), in ticks; the mode must author one (plan
+        /// `2026-12-14-morph-sections` D-2).
+        #[serde(default)]
+        collide_ticks_delta: i32,
+        /// Change of the leaving channel's `Collide` tick (`UnitModeSpec::leave_collide_ticks`),
+        /// in ticks; the mode must author one.
+        #[serde(default)]
+        leave_collide_ticks_delta: i32,
     },
     /// Changes how a unit type moves in one stance once the owner has completed the upgrade
     /// (plan `2026-12-08-zerg-burrow` D-4): 5.0.14 upgrades that name a morphed unit type's

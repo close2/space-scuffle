@@ -596,3 +596,39 @@ B-331 and B-332 close at WP2 and WP5. B-342 is narrowed at WP1.
   proposed Q0219 without filing it).
 - No new `UnitOrder` tag.
 - Scratch: `~/scratch/plan-morph/` (planning), `~/scratch/morph-build/` (build records).
+
+---
+
+## As built (implementation agent, round A, 2026-12-14; before merge)
+
+Branch `morph-build`, from `batch2-build` `59e44554` (batch 2's round A end, schema 90; `batch2-build` has not
+landed, so §11's fallback base applies) with `plan-morph` `2105be99` and `origin/main` `b9aa96bc` merged
+(`8b4b61e5`). WP0–WP2, latent: every golden checkpoint, pin, matrix battle and scenario is unchanged (S-M1 did not
+fire). Evidence: [`2026-12-14-morph-sections`](../evidence/2026-12-14-morph-sections.md).
+
+| WP | Commit | As built |
+|---|---|---|
+| WP0 | `2057831d` | V-1 to V-6 settled (evidence §1.2): pairs form by class in every pipeline (no S-M5); no class-keyed memory; V-4's census matches D-1 (B-369, B-370 unused). **V-5 differs in wording:** `hold_mode_zones` runs in upkeep before the same tick's weapons, so a search at tick t is read by tick t's launches, not t + 1's; recorded for round B (it fixes no period or duration of §2.2). V-7's counters (evidence §1.4): no pinned world has event (a), (b) or (c). B-367, B-368 registered; B-331, B-332 restated |
+| WP1 | `93360a06` | D-1 as planned. `world/switch_clock.rs` (`switch_clock`, `SwitchClock::{destination, collided}`); `landing.rs`'s `placing` reads it (`completed + 1` before the countdown). `movement::collision_class_of` takes the `Collide` branch through `body_stance`; `stance_class` (research override, then `authored_stance_class`) serves both branches, and `StanceResearch::class_override_in` names the stance. Validation in `catalog/modes.rs` (`collide_sections`). Seven data lines. P-1–P-3, P-6, P-7 in `morph_sections_tests.rs`; P-5's authored half in `catalog/modes.rs`; the clock's unit test (V-3). **P-12 is in `coven_catalog_tests.rs`** (`each_derived_mode_keeps_its_twins_collide_ticks`), next to the twin map it reads, rather than `faction_derivation_tests.rs`, which names no shipped row. B-342 narrowed. Gate rule "morph sections" added to `crates/gate/suites.ron` |
+| WP2 | `5f5b1cd6` | D-2 as planned. `researched_collide_ticks` in `world/abilities.rs`; `catalog/landing_retiming.rs` renamed `catalog/section_retiming.rs` with `validate_collide_retimings` (exact over every completed set: the tick ≥ 0, at least one tick of slack to the re-timed channel). `ModeTimingUnlock::of` keeps `UpgradeCatalog::from_definitions` under 100 lines. `smart_servos` gains `leave_collide_ticks_delta: -27`; its U-49 comment narrowed. P-4 and P-5's research half in `morph_sections_tests.rs`. B-331 fixed |
+
+**Not run in this round:** the determinism jobs (P-13 is round B's, with the zone worlds), callgrind and the
+throughput comparison (S-M8; the base bench ran only under the counter patch). The class branch costs one integer
+test for a unit with no channel.
+
+## As built (implementation agent, round B, 2026-12-14; before merge)
+
+Branch `morph-build`: round A with `batch2-build` `8850f48a` (batch 2 final, schema 91) merged (`813e8357`;
+`origin/main` `8da6ac85` contained). Batch 2's goldens and pins won the merge unchanged (round A added none).
+WP3–WP6 as planned; no stop rule fired. Evidence: [`2026-12-14-morph-sections`](../evidence/2026-12-14-morph-sections.md)
+§3.
+
+| WP | Commit | As built |
+|---|---|---|
+| WP3 | `91ed8107`, `12b1f075` | D-3 and D-4 as planned. `ZoneSampling` and `ModeZoneSpec::{sampling, break_delay_ticks}` in `sim_types`; the Liberator analogue's row states 71, 4, 6 and 2. `world::mode_zone::ZoneMarks` (`search_in`, `break_in`, `marks`) is `Entity::zone_marks`, set and cleared with `mode_zone` (`commit_switch`, `break_mode_zone`, the type change). `hold_mode_zones` visits zoned units in id order without allocating: marks age, the break test runs, then a holding zone counts down and searches (the effect engine's reach and filter, one linear scan per search). `zone_admits` reads the mark; `zone_reveal` ends at the break. **V-5 note applied** (evidence §3.1): a search at tick t admits from tick t's launches, so a mark admits for exactly `mark_ticks` ticks. A dead or hidden unit loses its zone at once (evidence §3.1 reads D-4's two sentences together). Validation: a zero `period_ticks` or `mark_ticks` is refused (P-5's zone half, `catalog/modes.rs`). The Liberator plan's P-13 and P-16 (`defender_zone_tests.rs`) are restated for marks and the delay. P-8–P-10 in `morph_sections_tests.rs` (P-9's hidden unit is carried in the Bunker analogue); P-11 is `an_entity_hashes_its_zone_marks` in `checksum/encoding.rs`, beside the other per-field digest tests, rather than `checksum_state_tests.rs`. The probe at 91 (`91ed8107`) found every golden checkpoint and pin identical (S-M2 did not fire); `12b1f075` encodes the field at **92** |
+| WP4 | — | The client's zone-ring, stance, battle-mode and stance GPU tests pass on the new tree; no production change (evidence §3.4) |
+| WP5 | `0062e38d` | The one re-record at schema 92: three goldens and 16 pins, each moved by the schema alone (no world has event (c), and the probe was identical). No world restated. B-332 fixed |
+| WP6 | the bookkeeping commit after `0062e38d` | `DESIGN.md` B-332 fixed; README row; this section; Q0219's state line (every default built) |
+
+**Measured (evidence §3.4):** goldens in debug, release and `wasm32-wasip1`; callgrind `64x64, 400` +0.98 % per tick
+against `8850f48a` (bar +2 %); throughput floor met (slowest 43 ticks/s). The four-build determinism jobs are CI's.

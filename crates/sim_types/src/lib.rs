@@ -58,6 +58,7 @@ pub use commands::{
     HangarDeath, HangarSpec, HarvesterSpec, LandingSpec, ModeDirection, ModeZoneSpec,
     OverclockSpec, PeonRule, PlaceStructureSpec, PlayerCommand, SalvageSpec, StanceAbilities,
     StanceOrders, StrikeMagazineSpec, TickBundle, TickInputBundle, UnitModeSpec, UnitOrder,
+    ZoneSampling,
 };
 pub use creep::{CreepGenerationSpec, CreepSourceId, OffCreepDamageSpec};
 pub use effects::{

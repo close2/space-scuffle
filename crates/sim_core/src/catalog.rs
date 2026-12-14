@@ -53,7 +53,6 @@ mod factions;
 mod foundation;
 mod hangar_validation;
 mod holds;
-mod landing_retiming;
 mod larva;
 mod mode_motion;
 mod modes;
@@ -65,6 +64,7 @@ mod raised_body;
 pub(crate) mod range_upgrades;
 mod runtime;
 mod salvage_validation;
+mod section_retiming;
 mod spells;
 mod strike_validation;
 mod targeting;
@@ -1433,6 +1433,7 @@ impl UnitCatalog {
         }
         self.validate_mode_timings(upgrades)?;
         self.validate_landing_retimings(upgrades)?;
+        self.validate_collide_retimings(upgrades)?;
         self.validate_mode_motions(upgrades)?;
         self.validate_range_upgrades(upgrades)?;
         self.validate_upgraded_sight(upgrades)
@@ -2297,6 +2298,13 @@ pub(crate) struct UnitModeSpecDef {
     /// `2026-12-12-sc2-mechanic-gaps` D-6); omitted, `false`.
     #[serde(default)]
     glides_to_rest: bool,
+    /// The entering channel's `Collide` tick (plan `2026-12-14-morph-sections` D-1); omitted, the
+    /// class changes at the channel's end.
+    #[serde(default)]
+    collide_ticks: Option<u16>,
+    /// The leaving channel's `Collide` tick (D-1); omitted, at the channel's end.
+    #[serde(default)]
+    leave_collide_ticks: Option<u16>,
     /// When the unit leaves the mode by itself (plan `2026-12-12-sc2-mechanic-gaps` D-4);
     /// omitted, never.
     #[serde(default)]
@@ -2371,6 +2379,11 @@ pub(crate) struct ModeZoneDef {
     /// Radius revealed around the point while the zone holds; omitted reveals nothing.
     #[serde(default)]
     reveal_radius: Option<f32>,
+    /// When and how often the zone searches and how long its marks last, whole ticks (plan
+    /// `2026-12-14-morph-sections` D-3).
+    sampling: sim_types::ZoneSampling,
+    /// Ticks from the zone's break to the leaving channel's start (D-4).
+    break_delay_ticks: u16,
 }
 
 impl UnitModeSpecDef {
@@ -2450,6 +2463,8 @@ impl UnitModeSpecDef {
             interruptible_enter: self.interruptible_enter,
             interruptible_leave: self.interruptible_leave,
             glides_to_rest: self.glides_to_rest,
+            collide_ticks: self.collide_ticks,
+            leave_collide_ticks: self.leave_collide_ticks,
             auto_leave: self.auto_leave.map(|leave| sim_types::AutoLeaveSpec {
                 range: SimScalar::from_f32_lossy(leave.range),
                 ground: leave.ground,
@@ -2461,6 +2476,8 @@ impl UnitModeSpecDef {
                 filter: zone.filter,
                 leash: SimScalar::from_f32_lossy(zone.leash),
                 reveal_radius: zone.reveal_radius.map(SimScalar::from_f32_lossy),
+                sampling: zone.sampling,
+                break_delay_ticks: zone.break_delay_ticks,
             }),
         })
     }
