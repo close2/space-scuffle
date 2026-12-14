@@ -10,10 +10,9 @@
 //! # How it fits
 //! The mesh is latent (plan `docs/plans/2026-11-09-sc2-pathfinding.md`, WP5): the search and the
 //! segment predicate are tested in `funnel_tests.rs`, `pathfinding_properties.rs` and
-//! `reachability_tests.rs`. Two search properties of plan
-//! `2026-12-14-partial-knowledge-navigation` live here because they need this file's maps: P-4
-//! (B-286's request, `support/retry_map.rs`, never falls back while a channel with a legal pull
-//! exists) and P-12 (a pass's work bound on a lattice of unknown structures).
+//! `reachability_tests.rs`. Two tests of plan `2026-12-14-partial-knowledge-navigation` live here
+//! because they need this file's maps: B-286's request on its ported map (`support/retry_map.rs`)
+//! and P-12 (a pass's work bound under the visit cap on a lattice of unknown structures).
 //!
 //! # Invariants
 //! The digest test embeds the shipped map bytes so it also runs under `wasm32-wasip1`, where the
@@ -1008,7 +1007,7 @@ fn box_shapes_cut_the_mesh_as_before() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Partial-knowledge navigation (plan `2026-12-14-partial-knowledge-navigation` P-4, P-12).
+// Partial-knowledge navigation (plan `2026-12-14-partial-knowledge-navigation` WP1, P-12).
 // ---------------------------------------------------------------------------------------------
 
 /// B-286's request on its map (`support/retry_map.rs`), with the corner structure when `corner`,
@@ -1033,49 +1032,39 @@ fn retry_query(known: &[bool]) -> sim_map::PathRequestWithVision<'_> {
     }
 }
 
-/// P-4 of plan `2026-12-14-partial-knowledge-navigation` (B-286, R-2): the request starts wedged
-/// beside a straight structure wall, and its channels include ones whose inscribed pull is legal
-/// (a 15-point route of 48.06 with the legal-only retry uncapped, evidence §1.2 V-5). The route
-/// is no portal-midpoint fallback on the bare map or with the corner structure: every leg from
-/// the first waypoint where the disc fits passes the segment predicate under the request's
-/// knowledge, and every wedged leg before it passes for the unit's centre, as the search's own
-/// legality check holds it (pathfinding D-3). On the base the retry's visit cap leaves only
-/// channels with illegal pulls, and the request falls back to 58 portal midpoints.
+/// B-286's request on its ported map (`support/retry_map.rs`, plan
+/// `2026-12-14-partial-knowledge-navigation` WP1), bare and with the corner structure: the map is
+/// the route-check property's, so the request starts wedged (the disc does not fit at the start),
+/// its goal holds the disc, and the mesh search returns a route from the one to the other. Whether
+/// that route is the retry's portal-midpoint fallback is B-286 itself, still open: the plan's
+/// P-4, which asserted no fallback, was withdrawn with its D-4 (Amendment 4), and the map stays
+/// for that bug's next fix.
 #[test]
-#[ignore = "B-286: plan 2026-12-14-partial-knowledge-navigation WP4 (D-4)"]
-fn a_legal_channel_is_never_given_up_for_a_fallback() {
+fn b286s_request_starts_wedged_and_is_routed() {
     for corner in [false, true] {
         let (map, known, mut pathfinder) = retry_request(corner);
         let request = retry_query(&known);
-        let centre_only = sim_map::PathRequestWithVision {
-            radius: SimScalar::ZERO,
-            ..request
-        };
         assert!(
             !pathfinder.segment_is_passable(&map, &request, request.start, request.start),
             "corner {corner}: the start is wedged"
+        );
+        assert!(
+            pathfinder.segment_is_passable(&map, &request, request.goal, request.goal),
+            "corner {corner}: the goal holds the disc"
         );
         let route = pathfinder
             .find_route_mesh(&map, &request)
             .expect("invariant: the request's goal is open and a channel reaches it");
         assert!(
-            !route.fallback,
-            "corner {corner}: the route fell back to {} portal midpoints ({})",
-            route.waypoints.len(),
-            route.total_length.to_f32()
+            route.waypoints.len() >= 2,
+            "corner {corner}: a route of {} points",
+            route.waypoints.len()
         );
-        let mut fits = false;
-        for leg in route.waypoints.windows(2) {
-            fits = fits || pathfinder.segment_is_passable(&map, &request, leg[0], leg[0]);
-            let held = if fits { &request } else { &centre_only };
-            assert!(
-                pathfinder.segment_is_passable(&map, held, leg[0], leg[1]),
-                "corner {corner}: the leg {:?} -> {:?} is illegal (disc fits {fits})",
-                leg[0],
-                leg[1]
-            );
-        }
-        assert!(fits, "corner {corner}: the disc fits at no waypoint");
+        assert_eq!(
+            route.waypoints.last(),
+            Some(&request.goal),
+            "corner {corner}: the route ends at the goal"
+        );
     }
 }
 
@@ -1119,12 +1108,10 @@ fn lattice_map() -> (GameMap, Vec<bool>) {
 /// beside its east side, and from the south to the north, two radii), whose straight leg the known
 /// block refuses, expands at most `3 × NAV_TA_STAR_TRIANGLE_VISITS × T` nodes per TA* pass for a
 /// mesh of `T` triangles, the module's work bound (`search.rs`); a route's `expansions` sums at
-/// most its two passes (without and with the start and goal reach checks). Plan WP3 replaces the
-/// visit cap by the ceiling `NAV_TA_STAR_STATE_EXPANSIONS` here, and adds the per-state half of
-/// P-12 (no state exceeds the ceiling) as a unit test of `search.rs`, which sees the per-state
-/// counts.
+/// most its two passes (without and with the start and goal reach checks). The plan's ceiling,
+/// which was to replace the visit cap here, was withdrawn (Amendment 4), so the bound is the cap's.
 #[test]
-fn the_ceiling_bounds_a_pass() {
+fn the_visit_cap_bounds_a_pass() {
     let (map, known) = lattice_map();
     let mut pathfinder = sim_map::Pathfinder::new(&map);
     let triangles = pathfinder

@@ -5264,7 +5264,7 @@ mod tests {
         let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(0x0B_0263);
         let (map, known) = partly_known_contours(&mut rng)?;
         let mut pathfinder = Pathfinder::new(&map);
-        let (mut routes, mut through_unknown, mut wedged_through_unknown) = (0_u32, 0_u32, 0_u32);
+        let (mut routes, mut through_unknown) = (0_u32, 0_u32);
         let (mut first_refused, mut refused) = (Vec::new(), Vec::new());
         for _ in 0..600 {
             let (start, goal) = (
@@ -5322,23 +5322,11 @@ mod tests {
             if !route_is_usable(&map, &mut pathfinder, &request, policy, start, route) {
                 refused.push((start, goal, radius));
             }
-            // B-374: a later leg out of a wedge that crosses a structure the owner has not seen,
-            // which the true map's rule refuses and the check, held to the knowledge, accepts.
-            let mut wedged = true;
-            let crosses = route.windows(2).any(|leg| {
-                wedged &= !pathfinder.segment_is_passable(&map, &request, leg[0], leg[0]);
-                wedged && !policy.permits_segment(&map, leg[0], leg[1])
-            });
-            wedged_through_unknown += u32::from(crosses);
         }
         assert!(routes >= 300, "only {routes} routes searched");
         assert!(
             through_unknown >= 10,
             "only {through_unknown} first legs cross an unknown structure"
-        );
-        assert!(
-            wedged_through_unknown >= 1,
-            "no later wedged leg crosses an unknown structure (B-374 untested)"
         );
         assert!(
             first_refused.is_empty(),
@@ -5354,6 +5342,79 @@ mod tests {
         assert_eq!(
             found, b265,
             "fresh routes refused by the route check other than B-267's and B-286's: {refused:?}"
+        );
+        Ok(())
+    }
+
+    /// B-374 (plan `2026-12-14-partial-knowledge-navigation` Amendment 2 part 3): a later leg out
+    /// of a wedge is held to the route's knowledge, not to the true map. A 24 × 24 flat map with a
+    /// known 2 × 2 structure at cells (4, 10) to (5, 11) and an unknown one at (10, 10) to
+    /// (11, 11). The route's first waypoint stands 0.3 east of the known structure, where a disc
+    /// of radius 0.5 does not fit (wedged); its next leg runs east through the unknown structure.
+    /// The true map's rule refuses that leg, and the search, to which the unknown structure is
+    /// open ground, could have drawn it, so the route check accepts it. Once the structure is
+    /// known the check refuses the leg, as the next search would avoid it.
+    #[test]
+    fn a_wedged_later_leg_is_held_to_the_routes_knowledge() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use super::{route_is_usable, MotionPolicy, MovementLayer};
+        use sim_map::{PathRequestWithVision, Pathfinder, StructureFootprint};
+        use sim_types::EntityId;
+        let mut map = sim_map::GameMap::new(
+            24,
+            24,
+            sim_map::MapCell::default_ground(sim_map::CliffLevel(0)),
+        )?;
+        map.place_structure(EntityId(9_501), (4, 10), StructureFootprint::square(2, 2))?;
+        map.place_structure(EntityId(9_502), (10, 10), StructureFootprint::square(2, 2))?;
+        let cell = |x: u32, y: u32| usize::try_from(y * 24 + x);
+        let mut known = vec![false; 24 * 24];
+        for (x, y) in [(4, 10), (5, 10), (4, 11), (5, 11)] {
+            known[cell(x, y)?] = true;
+        }
+        let radius = SimScalar::from_num(0.5);
+        let policy = MotionPolicy {
+            layer: MovementLayer::Ground,
+            radius,
+            terrain: radius,
+            class: sim_types::CollisionClass::GROUND,
+            route_class: sim_map::TerrainClass::GROUND,
+            step_class: sim_map::TerrainClass::GROUND,
+            jumps: false,
+        };
+        let (wedge, beyond) = (v(6.3, 11.0), v(16.0, 11.0));
+        let mut pathfinder = Pathfinder::new(&map);
+        let request = |known| PathRequestWithVision {
+            start: wedge,
+            goal: beyond,
+            radius,
+            vision: None,
+            block_unexplored_ramps: false,
+            known_structures: Some(known),
+            class: sim_map::TerrainClass::GROUND,
+        };
+        let partly = request(&known);
+        assert!(
+            !pathfinder.segment_is_passable(&map, &partly, wedge, wedge),
+            "the disc fits at the wedge"
+        );
+        assert!(
+            !policy.permits_segment(&map, wedge, beyond),
+            "the true map's rule passes the leg through the unknown structure"
+        );
+        let route = [wedge, beyond];
+        assert!(
+            route_is_usable(&map, &mut pathfinder, &partly, policy, wedge, &route),
+            "the route check refuses a wedged leg its search could have drawn"
+        );
+        let mut seen = known.clone();
+        for (x, y) in [(10, 10), (11, 10), (10, 11), (11, 11)] {
+            seen[cell(x, y)?] = true;
+        }
+        let all = request(&seen);
+        assert!(
+            !route_is_usable(&map, &mut pathfinder, &all, policy, wedge, &route),
+            "the route check passes a wedged leg through a known structure"
         );
         Ok(())
     }
