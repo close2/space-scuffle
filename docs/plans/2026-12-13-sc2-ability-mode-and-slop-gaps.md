@@ -663,3 +663,23 @@ owner question if the orchestrator prefers to ask: Q0219 with default (a).
 | R-A2 | The landing re-timing check bounds the glide by both channels | `landing.rs` reads the window against the channel of the direction it places, entering or leaving | — |
 | R-A3 | P-1, P-3, P-4 are in the batch's test file; P-12 in `warp_in_tests.rs` | No `catalog_validation_tests.rs` exists; the snapshot carries `nominal_ticks` for both views; P-12 reuses the shipped Gateway field | — |
 | R-A4 | The §8 counters (a)–(d) were taken from the pinned worlds' commands, not an instrumented build | Each event needs a command no pinned world gives (§1.2); S-A1's check is the golden, pin and matrix tests themselves | Round B, if a counter is wanted |
+
+## Amendment 1 (orchestrator, 2026-12-14): Graviton Beam's re-cast (S-A9) and B-364
+
+S-A9 fired in round A on B-324 (D-5, `re_executable`). Graviton Beam's effect refuses a target still under its lingering
+disable (about 9 ticks after the channel ends), but cast admission does not check that status. Built as planned, the
+re-cast was admitted every tick, paid 50 energy each time and lifted nothing; the builder took the re-cast out of round A
+(As built, evidence §1.3). The same gap costs a player's own cast on such a target its 50 energy for nothing (B-364, found
+by the round, present on `main`).
+
+Decision:
+- **B-364 joins the batch.** Graviton Beam's target filter gains the lingering-disable status, as Neural Parasite's filter
+  already names its own status. Admission then refuses the cast before energy is paid; a test proves a cast on a lingering
+  target is refused with its energy kept.
+- **D-5, restated.** With that filter in place, `re_executable` re-casts once when the channel ends by itself (Q0218 U-46).
+  If admission refuses the re-cast (the target is still lingering, out of reach beyond U-51's walk, or energy is short),
+  the order is dropped, as any refused cast is. It does not wait for the linger to end. No 5.0.14 field states either
+  way; this is the reading with no new state, and an owner who prefers the order to wait can ask for it (it would need a
+  stored pending re-cast).
+- **Order of work.** Both are built at the start of round B, before WP6's schema step; they add no hashed state. The round A
+  rule (goldens and pins unchanged at schema 90) applies to them.
