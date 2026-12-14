@@ -917,9 +917,11 @@ impl UnitArchetypeDef {
         self.validate_mode_abilities()
     }
 
-    /// A permanently cloaked archetype authors no cloaked mode and no `CloakToggle` (plan
-    /// `2026-12-09-permanent-cloak-and-thor-modes` D-1): either would be a switch that does
-    /// nothing, or one that uncloaks a unit 5.0.14's `Cloaked` unit flag never uncloaks.
+    /// A permanently cloaked archetype authors no cloaked mode (plan
+    /// `2026-12-09-permanent-cloak-and-thor-modes` D-1): it would be a switch that does nothing,
+    /// or one that uncloaks a unit 5.0.14's `Cloaked` unit flag never uncloaks. (The ability
+    /// variant that once toggled a cloak is gone, plan `2026-12-13-sc2-ability-mode-and-slop-gaps`
+    /// D-1.)
     fn validate_permanent_cloak(&self) -> SimResult<()> {
         if !self.permanently_cloaked {
             return Ok(());
@@ -935,21 +937,6 @@ impl UnitArchetypeDef {
                 mode: mode.mode_name.clone(),
             }
             .into());
-        }
-        for (prefix, abilities) in [
-            ("abilities", &self.abilities),
-            ("capabilities.abilities", &self.capabilities.abilities),
-        ] {
-            if let Some(index) = abilities
-                .iter()
-                .position(|ability| matches!(ability.effect, AbilityEffectSpec::CloakToggle { .. }))
-            {
-                return Err(CatalogError::PermanentCloakWithCloakToggle {
-                    definition: self.slug.clone(),
-                    ability: format!("{prefix}[{index}]"),
-                }
-                .into());
-            }
         }
         Ok(())
     }
@@ -1644,6 +1631,7 @@ impl WeaponSpecDef {
         for (field, value) in [
             ("min_range", self.min_range),
             ("max_range", self.max_range),
+            ("range_slop", self.range_slop),
             ("base_damage", self.base_damage),
             ("upgrade_bonus_per_level", self.upgrade_bonus_per_level),
             ("bonus_upgrade_per_level", self.bonus_upgrade_per_level),
@@ -1653,6 +1641,7 @@ impl WeaponSpecDef {
         for (field, value) in [
             ("min_range", self.min_range),
             ("max_range", self.max_range),
+            ("range_slop", self.range_slop),
             ("base_damage", self.base_damage),
         ] {
             nonnegative(definition, &format!("{prefix}.{field}"), f64::from(value))?;
@@ -3642,12 +3631,7 @@ mod tests {
                 Some("abilities[0].effect.mode_name"),
             ),
             (
-                |a| {
-                    a.effect = AbilityEffectSpec::CloakToggle {
-                        energy_cost_per_second: sim_types::SimScalar::ZERO,
-                        is_burrow: true,
-                    };
-                },
+                |a| a.effect = AbilityEffectSpec::Detonate,
                 Some("abilities[0].effect"),
             ),
             (
@@ -6549,14 +6533,12 @@ mod cast_stopping_flag_tests {
 }
 
 /// Permanent cloak (plan `2026-12-09-permanent-cloak-and-thor-modes` D-1, P-4): a permanently
-/// cloaked row authors no cloaked mode and no `CloakToggle`, and each refusal is typed and names
-/// the offending mode or ability.
+/// cloaked row authors no cloaked mode, and the refusal is typed and names the offending mode.
 #[cfg(test)]
 mod permanent_cloak_tests {
     use super::UnitArchetypeDef;
     use crate::catalog::{CatalogError, CatalogFile};
     use crate::error::SimCoreError;
-    use sim_types::AbilityEffectSpec;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -6593,42 +6575,6 @@ mod permanent_cloak_tests {
                 CatalogError::PermanentCloakWithCloakedMode {
                     definition: "specter_android".into(),
                     mode: "cloaked".into(),
-                }
-            ))
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn a_permanently_cloaked_row_with_a_cloak_toggle_is_refused() -> TestResult {
-        let ghost = row("specter_android")?;
-        let mut toggle = ghost.abilities.first().ok_or("the Ghost's cloak")?.clone();
-        toggle.effect = AbilityEffectSpec::CloakToggle {
-            energy_cost_per_second: sim_types::SimScalar::ZERO,
-            is_burrow: false,
-        };
-        toggle.leave_name = None;
-        toggle.transient = false;
-        let mut unit = row("shadow_visitor")?;
-        let index = unit.abilities.len();
-        unit.abilities.push(toggle.clone());
-        assert_eq!(
-            unit.validate(),
-            Err(SimCoreError::SpellCatalog(
-                CatalogError::PermanentCloakWithCloakToggle {
-                    definition: "shadow_visitor".into(),
-                    ability: format!("abilities[{index}]"),
-                }
-            ))
-        );
-        let mut unit = row("shadow_visitor")?;
-        unit.capabilities.abilities.push(toggle);
-        assert_eq!(
-            unit.validate(),
-            Err(SimCoreError::SpellCatalog(
-                CatalogError::PermanentCloakWithCloakToggle {
-                    definition: "shadow_visitor".into(),
-                    ability: "capabilities.abilities[0]".into(),
                 }
             ))
         );

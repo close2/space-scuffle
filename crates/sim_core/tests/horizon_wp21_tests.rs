@@ -237,7 +237,12 @@ fn solver_is_unaffected_by_wp21() {
 /// entity's salvage countdown and the schema number are hashed; behaviour unchanged (WP5's
 /// trace-identity probe reproduces the previous value at schema 89, and the plan's §8 counters
 /// find no event of WP6 or WP7 here; evidence §3, §4).
-const SOLVER_STUTTER_CHECKSUM: u64 = 11_380_904_021_150_408_932;
+/// Re-pinned for checksum schema 91 (plan `2026-12-13-sc2-ability-mode-and-slop-gaps` §6, 90 -> 91):
+/// the autocast disabler's countdown, a spell missile's flight state, each weapon's release slop
+/// and the schema number are hashed; behaviour unchanged (WP6's trace-identity probe reproduces
+/// the previous value at schema 90, and WP7's (e) counter finds no release here that the
+/// per-weapon slop decides differently; evidence §4, §5).
+const SOLVER_STUTTER_CHECKSUM: u64 = 3_636_918_491_584_672_706;
 /// `Solver`'s world checksum after `corner` XD 7,013,232, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -290,7 +295,12 @@ const SOLVER_STUTTER_CHECKSUM: u64 = 11_380_904_021_150_408_932;
 /// entity's salvage countdown and the schema number are hashed; behaviour unchanged (WP5's
 /// trace-identity probe reproduces the previous value at schema 89, and the plan's §8 counters
 /// find no event of WP6 or WP7 here; evidence §3, §4).
-const SOLVER_CORNER_CHECKSUM: u64 = 10_360_645_981_044_408_728;
+/// Re-pinned for checksum schema 91 (plan `2026-12-13-sc2-ability-mode-and-slop-gaps` §6, 90 -> 91):
+/// the autocast disabler's countdown, a spell missile's flight state, each weapon's release slop
+/// and the schema number are hashed; behaviour unchanged (WP6's trace-identity probe reproduces
+/// the previous value at schema 90, and WP7's (e) counter finds no release here that the
+/// per-weapon slop decides differently; evidence §4, §5).
+const SOLVER_CORNER_CHECKSUM: u64 = 9_840_048_392_928_287_000;
 /// `Solver`'s world checksum after `enemy-press` development seed 311, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -349,7 +359,12 @@ const SOLVER_CORNER_CHECKSUM: u64 = 10_360_645_981_044_408_728;
 /// entity's salvage countdown and the schema number are hashed; behaviour unchanged (WP5's
 /// trace-identity probe reproduces the previous value at schema 89, and the plan's §8 counters
 /// find no event of WP6 or WP7 here; evidence §3, §4).
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 3_533_426_846_569_036_147;
+/// Re-pinned for checksum schema 91 (plan `2026-12-13-sc2-ability-mode-and-slop-gaps` §6, 90 -> 91):
+/// the autocast disabler's countdown, a spell missile's flight state, each weapon's release slop
+/// and the schema number are hashed; behaviour unchanged (WP6's trace-identity probe reproduces
+/// the previous value at schema 90, and WP7's (e) counter finds no release here that the
+/// per-weapon slop decides differently; evidence §4, §5).
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 12_926_346_522_515_960_195;
 /// `Solver`'s world checksum after `deep-queue` XD 7,002,909, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -406,7 +421,12 @@ const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 3_533_426_846_569_036_147;
 /// entity's salvage countdown and the schema number are hashed; behaviour unchanged (WP5's
 /// trace-identity probe reproduces the previous value at schema 89, and the plan's §8 counters
 /// find no event of WP6 or WP7 here; evidence §3, §4).
-const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 8_051_165_410_036_347_382;
+/// Re-pinned for checksum schema 91 (plan `2026-12-13-sc2-ability-mode-and-slop-gaps` §6, 90 -> 91):
+/// the autocast disabler's countdown, a spell missile's flight state, each weapon's release slop
+/// and the schema number are hashed; behaviour unchanged (WP6's trace-identity probe reproduces
+/// the previous value at schema 90, and WP7's (e) counter finds no release here that the
+/// per-weapon slop decides differently; evidence §4, §5).
+const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 17_612_056_247_035_631_363;
 
 /// §14.10 test 5.8: the exact speed-up built with `D-H7j` (an uncached pair farther apart than
 /// its radius sum is rejected before the dead band is computed) changes no result. Each scene
@@ -495,7 +515,12 @@ fn the_extension_speed_up_is_bit_identical() {
 /// entity's salvage countdown and the schema number are hashed; behaviour unchanged (WP5's
 /// trace-identity probe reproduces the previous value at schema 89, and the plan's §8 counters
 /// find no event of WP6 or WP7 here; evidence §3, §4).
-const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 9_122_400_597_365_165_243;
+/// Re-pinned for checksum schema 91 (plan `2026-12-13-sc2-ability-mode-and-slop-gaps` §6, 90 -> 91):
+/// the autocast disabler's countdown, a spell missile's flight state, each weapon's release slop
+/// and the schema number are hashed; behaviour unchanged (WP6's trace-identity probe reproduces
+/// the previous value at schema 90, and WP7's (e) counter finds no release here that the
+/// per-weapon slop decides differently; evidence §4, §5).
+const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 6_138_371_131_472_994_733;
 /// The same after `stutter` XD 7,003,623.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -554,7 +579,12 @@ const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 9_122_400_597_365_165_243;
 /// entity's salvage countdown and the schema number are hashed; behaviour unchanged (WP5's
 /// trace-identity probe reproduces the previous value at schema 89, and the plan's §8 counters
 /// find no event of WP6 or WP7 here; evidence §3, §4).
-const HORIZON_STUTTER_CHECKSUM: u64 = 8_938_432_940_056_834_565;
+/// Re-pinned for checksum schema 91 (plan `2026-12-13-sc2-ability-mode-and-slop-gaps` §6, 90 -> 91):
+/// the autocast disabler's countdown, a spell missile's flight state, each weapon's release slop
+/// and the schema number are hashed; behaviour unchanged (WP6's trace-identity probe reproduces
+/// the previous value at schema 90, and WP7's (e) counter finds no release here that the
+/// per-weapon slop decides differently; evidence §4, §5).
+const HORIZON_STUTTER_CHECKSUM: u64 = 2_561_491_824_524_951_735;
 /// The same after `corner` XD 7,013,232.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -607,7 +637,12 @@ const HORIZON_STUTTER_CHECKSUM: u64 = 8_938_432_940_056_834_565;
 /// entity's salvage countdown and the schema number are hashed; behaviour unchanged (WP5's
 /// trace-identity probe reproduces the previous value at schema 89, and the plan's §8 counters
 /// find no event of WP6 or WP7 here; evidence §3, §4).
-const HORIZON_CORNER_CHECKSUM: u64 = 2_043_989_044_453_005_367;
+/// Re-pinned for checksum schema 91 (plan `2026-12-13-sc2-ability-mode-and-slop-gaps` §6, 90 -> 91):
+/// the autocast disabler's countdown, a spell missile's flight state, each weapon's release slop
+/// and the schema number are hashed; behaviour unchanged (WP6's trace-identity probe reproduces
+/// the previous value at schema 90, and WP7's (e) counter finds no release here that the
+/// per-weapon slop decides differently; evidence §4, §5).
+const HORIZON_CORNER_CHECKSUM: u64 = 9_882_512_817_989_968_791;
 /// The same after `enemy-press` development seed 311.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -671,4 +706,9 @@ const HORIZON_CORNER_CHECKSUM: u64 = 2_043_989_044_453_005_367;
 /// entity's salvage countdown and the schema number are hashed; behaviour unchanged (WP5's
 /// trace-identity probe reproduces the previous value at schema 89, and the plan's §8 counters
 /// find no event of WP6 or WP7 here; evidence §3, §4).
-const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 13_206_198_594_141_254_278;
+/// Re-pinned for checksum schema 91 (plan `2026-12-13-sc2-ability-mode-and-slop-gaps` §6, 90 -> 91):
+/// the autocast disabler's countdown, a spell missile's flight state, each weapon's release slop
+/// and the schema number are hashed; behaviour unchanged (WP6's trace-identity probe reproduces
+/// the previous value at schema 90, and WP7's (e) counter finds no release here that the
+/// per-weapon slop decides differently; evidence §4, §5).
+const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 8_118_615_573_924_495_671;

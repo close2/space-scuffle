@@ -724,6 +724,7 @@ fn push_scratch_channel(w: &mut SimWorld, kind: UnitTypeId) -> u8 {
             cancelable: true,
             uninterruptible: true,
             requires_target_visible: false,
+            re_executable: false,
         }),
     });
     u8::try_from(arch.abilities.len() - 1).expect("few abilities")
@@ -771,4 +772,178 @@ fn settle_mode(w: &mut SimWorld, id: EntityId, burrowed: bool) {
         entity.active_mode.is_some() && entity.channeling_remaining_ticks == 0
     });
     assert!(settled, "the mode settles within 120 ticks");
+}
+
+/// B-364 (plan `2026-12-13-sc2-ability-mode-and-slop-gaps` Amendment 1): a cast on a unit still
+/// under the lingering disable is refused by the target filter before its energy is paid; once
+/// the disable has run out, the same cast is admitted.
+#[test]
+fn b364_a_cast_on_a_lingering_target_is_refused_with_its_energy_kept() {
+    let mut w = world();
+    let caster = phoenix(&mut w, BLUE, 10.0, 20.0);
+    let target = held(&mut w, "pulse_bot", RED, 14.0, 20.0);
+    steps(&mut w, 2);
+    let commit = w.current_tick;
+    assert!(lift(&mut w, caster, target));
+    step_to(&mut w, commit + LAST_PULSE + 2);
+    assert!(!channelling(&w, caster), "the channel has finished");
+    assert!(disabled(&w, target), "the disable lingers");
+    let index = graviton_index(&w, caster);
+    assert!(!w.would_accept_cast_order(caster, index, None, Some(target)));
+    let energy = w.entities[&caster].energy;
+    assert!(
+        !lift(&mut w, caster, target),
+        "refused on a lingering target"
+    );
+    assert_eq!(w.entities[&caster].energy, energy, "no energy paid");
+    step_to(&mut w, commit + DISABLE_END + 2);
+    assert!(!disabled(&w, target));
+    assert!(
+        lift(&mut w, caster, target),
+        "admitted once the linger is over"
+    );
+}
+
+/// Casts ability `index` of `caster` on `target` by a player's command, so the cast replaces
+/// the caster's orders and leaves nothing queued behind it.
+fn order_cast(w: &mut SimWorld, caster: EntityId, index: u8, target: EntityId) {
+    step_with(
+        w,
+        vec![command(
+            BLUE,
+            caster,
+            UnitOrder::CastAbility {
+                ability_index: index,
+                target_pos: None,
+                target_entity: Some(target),
+            },
+        )],
+    );
+    assert!(channelling(w, caster), "the cast is admitted");
+}
+
+/// Steps until `caster`'s channel ends (within `limit` ticks); the reason.
+fn step_until_ended(w: &mut SimWorld, caster: EntityId, limit: u32) -> ChannelEnd {
+    (0..limit)
+        .find_map(|_| {
+            step(w);
+            ended(w, caster)
+        })
+        .expect("the channel ends in time")
+}
+
+/// P-7 on the shipped row (plan `2026-12-13-sc2-ability-mode-and-slop-gaps` D-5, Amendment 1):
+/// Graviton Beam is re-executable, but its target still bears the lingering disable when the
+/// channel finishes, so the re-cast is refused and dropped: the Phoenix analogue holds no order
+/// and no channel afterwards, and pays nothing.
+#[test]
+fn p7_graviton_beam_does_not_re_execute_on_its_lingering_target() {
+    let mut w = world();
+    let caster = phoenix(&mut w, BLUE, 10.0, 20.0);
+    // An own target (allowed, P-10), so nothing shoots the caster once the disable ends.
+    let target = held(&mut w, "pulse_bot", BLUE, 14.0, 20.0);
+    steps(&mut w, 2);
+    let index = graviton_index(&w, caster);
+    order_cast(&mut w, caster, index, target);
+    assert_eq!(
+        step_until_ended(&mut w, caster, LAST_PULSE + 5),
+        ChannelEnd::Finished
+    );
+    let energy = w.entities[&caster].energy;
+    for _ in 0..(DISABLE_END - LAST_PULSE + 10) {
+        step(&mut w);
+        assert!(!channelling(&w, caster), "no re-cast");
+        assert!(w.entities[&caster].order_queue.is_empty(), "nothing kept");
+    }
+    assert!(w.entities[&caster].energy >= energy, "nothing paid");
+    assert!(!lifted(&w, target));
+}
+
+/// The scratch beam on the Phoenix analogue's archetype (before any is spawned), made
+/// re-executable and costing 50 energy; its slot.
+fn push_re_executable_beam(w: &mut SimWorld) -> u8 {
+    let kind = w
+        .catalog
+        .id_by_slug("flying_saucer")
+        .expect("a shipped unit");
+    let slot = push_scratch_channel(w, kind);
+    let arch = w.catalog.get_mut(kind).expect("listed");
+    let ability = &mut arch.abilities[usize::from(slot)];
+    ability.energy_cost = n(50);
+    if let Some(channel) = ability.channel.as_mut() {
+        channel.re_executable = true;
+    }
+    slot
+}
+
+/// P-7, the mechanism (D-5): a re-executable channel that finishes by itself is cast again on the
+/// same target in the tick it ends, paying its energy again; it is not re-cast with too little
+/// energy, with a Move queued behind it, or after `CancelChannel`.
+#[test]
+fn p7_a_re_executable_channel_re_casts_once_on_the_same_target() {
+    let mut w = world();
+    let slot = push_re_executable_beam(&mut w);
+    let caster = phoenix(&mut w, BLUE, 10.0, 20.0);
+    // An own target: the scratch beam holds it without disabling it, and it must not shoot.
+    let target = held(&mut w, "pulse_bot", BLUE, 13.0, 20.0);
+    steps(&mut w, 2);
+    order_cast(&mut w, caster, slot, target);
+    // The channel ends and is cast again within one tick: the energy read the tick before.
+    let mut before_end = w.entities[&caster].energy;
+    let reason = (0..120)
+        .find_map(|_| {
+            before_end = w.entities[&caster].energy;
+            step(&mut w);
+            ended(&w, caster)
+        })
+        .expect("the channel ends in time");
+    assert_eq!(reason, ChannelEnd::Finished);
+    let entity = &w.entities[&caster];
+    assert_eq!(
+        entity.channel.map(|channel| channel.target),
+        Some(target),
+        "re-cast on the same target"
+    );
+    assert!(entity.energy < before_end - n(49), "50 energy paid again");
+
+    // Too little energy: the second end is final.
+    w.entities.get_mut(&caster).expect("alive").energy = n(10);
+    assert_eq!(step_until_ended(&mut w, caster, 120), ChannelEnd::Finished);
+    steps(&mut w, 3);
+    assert!(!channelling(&w, caster), "no re-cast without the energy");
+    assert!(w.entities[&caster].order_queue.is_empty());
+
+    // A Move queued behind the channel runs instead.
+    w.entities.get_mut(&caster).expect("alive").energy = n(200);
+    order_cast(&mut w, caster, slot, target);
+    step_with(
+        &mut w,
+        vec![PlayerCommand {
+            queue: true,
+            ..command(
+                BLUE,
+                caster,
+                UnitOrder::Move {
+                    target: at(10.0, 30.0),
+                },
+            )
+        }],
+    );
+    assert_eq!(step_until_ended(&mut w, caster, 120), ChannelEnd::Finished);
+    steps(&mut w, 3);
+    assert!(!channelling(&w, caster), "the queued Move wins");
+
+    // A cancelled channel is not re-cast.
+    let caster = phoenix(&mut w, BLUE, 30.0, 40.0);
+    let target = held(&mut w, "pulse_bot", BLUE, 33.0, 40.0);
+    steps(&mut w, 2);
+    order_cast(&mut w, caster, slot, target);
+    steps(&mut w, 5);
+    step_with(
+        &mut w,
+        vec![command(BLUE, caster, UnitOrder::CancelChannel)],
+    );
+    assert_eq!(ended(&w, caster), Some(ChannelEnd::Cancelled));
+    steps(&mut w, 3);
+    assert!(!channelling(&w, caster), "no re-cast after a cancel");
 }

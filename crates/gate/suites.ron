@@ -576,6 +576,41 @@ SuiteCatalog(
             ],
         ),
         (
+            // StarCraft II 5.0.14 ability, mode and weapon-slop gaps, second batch (plan
+            // 2026-12-13-sc2-ability-mode-and-slop-gaps): CloakToggle removed (WP1), Smart Servos'
+            // landing glide and the researched nominal length (WP2), Neural Parasite from burrow
+            // (WP3), the wait to stop before a switch (WP4), the Warp Gate disabler (WP5).
+            name: "ability mode slop gaps",
+            paths: [
+                "crates/sim_types/src/commands.rs",
+                "crates/sim_types/src/upgrades.rs",
+                "crates/sim_types/src/morph.rs",
+                "crates/sim_core/src/upgrades.rs",
+                "crates/sim_core/src/catalog/landing_retiming.rs",
+                "crates/sim_core/src/catalog/morphs.rs",
+                "crates/sim_core/src/world/abilities.rs",
+                "crates/sim_core/src/world/landing.rs",
+                "crates/sim_core/src/world/presentation.rs",
+                "crates/sim_core/src/world/stance_motion.rs",
+                "crates/sim_core/src/world/mode_switch.rs",
+                "crates/sim_core/src/world/autocast.rs",
+                "crates/sim_core/src/world/upkeep.rs",
+                "crates/sim_core/src/production/morph.rs",
+                "assets/catalog/units.ron",
+                "assets/catalog/structures.ron",
+                "assets/catalog/upgrades.ron",
+            ],
+            targets: [
+                "sim_core/ability_mode_slop_gaps_tests",
+                "sim_core/warp_in_tests",
+                "sim_core/burrow_research_tests",
+                "sim_core/landing_tests",
+                "sim_core/thor_modes_tests",
+                "sim_core/coven_catalog_tests",
+                "sim_core/lib",
+            ],
+        ),
+        (
             // Range upgrades that name one weapon or one ability (plan
             // 2026-12-10-weapon-and-ability-range-upgrades, B-330, B-353, B-354, B-356): the two
             // effects and their index, the weapon keys, the one range, scan and cast-range rule

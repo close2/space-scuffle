@@ -64,6 +64,7 @@ fn blades() -> WeaponSpec {
         acquire_excludes: AttributeFlags::empty(),
         min_range: SimScalar::ZERO,
         max_range: SimScalar::from_num(0.1),
+        range_slop: SimScalar::ONE,
         firing_arc: SimAngle::from_degrees(360),
         acquire_arc: SimAngle::from_degrees(360),
         has_turret: false,
@@ -226,6 +227,7 @@ fn queued_morph(into: &str, ticks: i32, back_morph: bool) -> MorphSpec {
         back_morph,
         requires_upgrades: Vec::new(),
         hatch_range: None,
+        disables_autocast_ticks: None,
         count: 1,
     }
 }
@@ -903,6 +905,7 @@ fn burst() -> WeaponSpec {
         name: "AutocastTestBurst".to_string(),
         acquire_excludes: AttributeFlags::STRUCTURE,
         max_range: SimScalar::from_num(0.25),
+        range_slop: SimScalar::ONE,
         allowed_movement: sim_types::AllowedMovement::Moving,
         base_damage: SimScalar::from_num(16),
         period_ticks: 15,

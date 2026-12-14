@@ -4,11 +4,14 @@
 //! Each sub-step steps only the instances it had when it started: a walk run inside a
 //! sub-step appends new instances, which are first stepped on the next tick. Pulse k of a
 //! status or persistent is due `round_half_up(k × period)` ticks after its start, computed
-//! from the exact product each time, so no error accumulates.
+//! from the exact product each time, so no error accumulates. A missile flies its node's
+//! constant speed, or the phases of its mover by the weapon missile's law (plan
+//! `2026-12-13-sc2-ability-mode-and-slop-gaps` D-8), carrying its speed, path flown and phase.
 
 use super::filter::unit_target;
-use super::state::PersistentAnchor;
-use crate::catalog::EffectNode;
+use super::state::{ActiveMissile, PersistentAnchor};
+use crate::catalog::{EffectNode, MissileFlight, SpellCatalog};
+use crate::combat_resolution::missile_flight::{current_phase, enter_due_phases, MoverTick};
 use crate::SimWorld;
 use sim_types::{EffectContext, EffectTarget, EntityId, SimScalar, SimVec2, StatusId, Tick};
 
@@ -61,6 +64,60 @@ pub fn pulse_offset(period: SimScalar, k: u16) -> Option<u32> {
     u32::try_from(rounded).ok()
 }
 
+/// One tick of a spell missile's speed law ([`phased_tick`]).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+struct SpellMissileTick {
+    /// The path flown this tick, world units.
+    step: SimScalar,
+    /// Whether the missile flies phases (and so carries the state below).
+    phased: bool,
+    /// Its speed at the tick's end, world units per tick.
+    next: SimScalar,
+    /// Its path flown since the launch at the tick's end, world units.
+    flown: SimScalar,
+    /// The phase it flew this tick.
+    phase: u8,
+}
+
+/// This tick's flight of `missile` under `flight`, aiming at `aim` and stopping `radius` short
+/// (plan `2026-12-13-sc2-ability-mode-and-slop-gaps` D-8): a constant-speed missile flies its
+/// speed and carries nothing. A phased one first enters every phase whose end is due for the
+/// path it has flown and the path left now, then flies one tick of that phase by the weapon
+/// missile's law (`MoverTick`: the mean of the tick's two speeds). `None` when the node names a
+/// mover the catalog lacks, which validation makes impossible.
+fn phased_tick(
+    spells: &SpellCatalog,
+    flight: MissileFlight,
+    missile: &ActiveMissile,
+    aim: SimVec2,
+    radius: SimScalar,
+) -> Option<SpellMissileTick> {
+    let index = match flight {
+        MissileFlight::Constant(speed) => {
+            return Some(SpellMissileTick {
+                step: speed,
+                phased: false,
+                next: SimScalar::ZERO,
+                flown: SimScalar::ZERO,
+                phase: 0,
+            })
+        }
+        MissileFlight::Phased(index) => index,
+    };
+    let mover = spells.mover(index)?;
+    let (mut phase, mut speed) = (missile.phase, missile.speed);
+    let remaining = missile.position.distance(aim).saturating_sub(radius);
+    enter_due_phases(mover, &mut phase, missile.flown, remaining, &mut speed);
+    let tick = MoverTick::of(current_phase(mover, phase)?, speed);
+    Some(SpellMissileTick {
+        step: tick.step,
+        phased: true,
+        next: tick.next,
+        flown: missile.flown.saturating_add(tick.step),
+        phase,
+    })
+}
+
 impl SimWorld {
     /// Runs the four sub-steps of the effect engine for this tick.
     pub(crate) fn step_effects(&mut self) {
@@ -81,7 +138,7 @@ impl SimWorld {
         for index in 0..count {
             let missile = self.effects.missiles[index];
             let Some(EffectNode::LaunchMissile {
-                speed,
+                flight,
                 impact,
                 view,
                 ..
@@ -94,7 +151,11 @@ impl SimWorld {
                 self.effect_scratch.finished.push(missile.id);
                 continue;
             };
-            match missile_step(missile.position, aim, radius, speed) {
+            let Some(flown) = phased_tick(&spells, flight, &missile, aim, radius) else {
+                self.effect_scratch.finished.push(missile.id);
+                continue;
+            };
+            match missile_step(missile.position, aim, radius, flown.step) {
                 MissileStep::Impact(contact) => {
                     self.effect_scratch.finished.push(missile.id);
                     // Presentation only (plan `2026-11-17-effect-snapshot-identity` D-6): a
@@ -112,7 +173,15 @@ impl SimWorld {
                     let context = missile.context.retarget(missile.target, contact);
                     self.run_effect_walk(impact, context);
                 }
-                MissileStep::Fly(moved) => self.effects.missiles[index].position = moved,
+                MissileStep::Fly(moved) => {
+                    let flying = &mut self.effects.missiles[index];
+                    flying.position = moved;
+                    if flown.phased {
+                        flying.speed = flown.next;
+                        flying.flown = flown.flown;
+                        flying.phase = flown.phase;
+                    }
+                }
             }
         }
         let finished = &self.effect_scratch.finished;
@@ -385,9 +454,11 @@ mod tests {
             .find_map(|index| {
                 let id = EffectId(u16::try_from(index).ok()?);
                 match spells.node(id)?.kind {
-                    EffectNode::LaunchMissile { to, speed, .. } if to == anchor => {
-                        Some((id, speed))
-                    }
+                    EffectNode::LaunchMissile {
+                        to,
+                        flight: crate::catalog::MissileFlight::Constant(speed),
+                        ..
+                    } if to == anchor => Some((id, speed)),
                     _ => None,
                 }
             })
@@ -427,6 +498,9 @@ mod tests {
             },
             position,
             target,
+            speed: SimScalar::ZERO,
+            flown: SimScalar::ZERO,
+            phase: 0,
         }
     }
 

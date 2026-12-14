@@ -104,6 +104,15 @@ pub struct MorphSpec {
     /// entity cannot become two. Omitted, 1.
     #[serde(default = "default_count")]
     pub count: u8,
+    /// Ticks for which the morphed structure's automatic morphs are held off once this morph
+    /// completes (5.0.14 `MorphBackToGateway`'s `Finish` effect
+    /// `UpgradeToWarpGateAutoCastDisabler`, `Duration` 2 Normal s; plan
+    /// `2026-12-13-sc2-ability-mode-and-slop-gaps` D-7): the target's
+    /// `Entity::autocast_block_ticks` is set to it, and while it runs the morph autocasts are
+    /// switched off every tick. `None`, the default, holds nothing. Structure morphs only;
+    /// positive.
+    #[serde(default)]
+    pub disables_autocast_ticks: Option<u16>,
 }
 
 /// Serde default of [`MorphSpec::refund_percent`].
@@ -155,6 +164,7 @@ mod tests {
             back_morph: false,
             requires_upgrades: Vec::new(),
             hatch_range: None,
+            disables_autocast_ticks: None,
             count: 1,
         }
     }

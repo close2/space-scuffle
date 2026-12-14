@@ -739,7 +739,13 @@
     // §8 counters (evidence §3) find none of the events WP6 and WP7 change in this replay (no
     // foundation struck with armour, no Baneling analogue, no gliding switch, no Abduct), and
     // WP5's trace-identity probe left every checkpoint identical at schema 89 (evidence §4).
-    checksum_schema: 90,
+    // Re-recorded for plan 2026-12-13-sc2-ability-mode-and-slop-gaps WP9 (checksum schema 90 ->
+    // 91: the autocast disabler's countdown, a spell missile's flight state and each weapon's
+    // release slop are hashed): every checkpoint changed by the schema. WP6's trace-identity
+    // probe left every checkpoint identical at schema 90, and WP7's (e) counter finds no swing
+    // whose release the per-weapon slop decides differently from 0.5 in this replay (evidence
+    // §4, §5).
+    checksum_schema: 91,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -765,25 +771,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
     checksums: [
-        0x6e573d5e1bad1678,
-        0x0b19fbd25b34d489,
-        0xccddea6bc244efe1,
-        0x405215fb2575fc0c,
-        0xbe534e29ce4a2835,
-        0x1390b5ee58431f71,
-        0x2921602bb9115b70,
-        0x51409afee89400ad,
-        0x41815e05ee32be23,
-        0x8bd5c4ed27809aa1,
-        0xe8570e2cc4aabf1f,
-        0xa372805738a18c6b,
-        0x34d0e4a1d7a76794,
-        0xdecf7536cb22612a,
-        0x9ad1be1b5f039a6e,
-        0xec8f7345b969b279,
-        0x2131586e8f7c3744,
-        0xe3f086f899fc5b19,
-        0xfce148a0d0b867a8,
-        0x356572303c90b0cd,
+        0x5ec7bd2f85a453ed,
+        0x53129d9383f71fe0,
+        0xc7b849f60e27daa9,
+        0x98e1ff62816c40fd,
+        0x7dddf10f81660bb7,
+        0xdf4637f37e3a5fb1,
+        0x8ce6b72a9a376a7a,
+        0xbea90c79ce8c2e6d,
+        0xe3e917d845a8d0e5,
+        0xb3ca2ba409e0dab8,
+        0x8396514ab5910c6e,
+        0x9d6d4a850c6b9155,
+        0x623b47585feee705,
+        0xa7a6ff04511bb85d,
+        0x73184b3e68ea3e6e,
+        0x1b386d035c44256d,
+        0xe2592ce6cef8d2dc,
+        0xd4c9c1a9381caa5e,
+        0x741f90d327b2b247,
+        0xdea04368ba16668e,
     ],
 )

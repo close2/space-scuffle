@@ -56,6 +56,35 @@ fn invalid(source: &str, field: &str, reason: &'static str) -> SimCoreError {
     }
 }
 
+/// Checks a structure morph's autocast disabler (plan
+/// `2026-12-13-sc2-ability-mode-and-slop-gaps` D-7): positive, and on a morph into an archetype
+/// with a morph autocast, which is all it holds off.
+fn validate_autocast_disabler(
+    slug: &str,
+    target: &UnitArchetype,
+    spec: &MorphSpec,
+) -> SimResult<()> {
+    let Some(ticks) = spec.disables_autocast_ticks else {
+        return Ok(());
+    };
+    if ticks == 0 {
+        return Err(invalid(slug, "disables_autocast_ticks", "must be positive"));
+    }
+    let holds = target
+        .capabilities
+        .autocasts
+        .iter()
+        .any(|autocast| matches!(autocast.source, sim_types::AutocastSource::Morph(_)));
+    if !holds {
+        return Err(invalid(
+            slug,
+            "disables_autocast_ticks",
+            "the target has no automatic morph to hold off",
+        ));
+    }
+    Ok(())
+}
+
 /// Whether `archetype` is a structure.
 const fn is_structure(archetype: &UnitArchetype) -> bool {
     matches!(archetype.shape, ShapeKind::BuildingDome { .. })
@@ -310,7 +339,14 @@ impl UnitCatalog {
             if let Some((field, _)) = unit_only.into_iter().find(|(_, set)| *set) {
                 return Err(invalid(slug, field, "a structure's morph cannot carry it"));
             }
-            return Ok(());
+            return validate_autocast_disabler(slug, target, spec);
+        }
+        if spec.disables_autocast_ticks.is_some() {
+            return Err(invalid(
+                slug,
+                "disables_autocast_ticks",
+                "only a structure's morph holds off automatic morphs",
+            ));
         }
         if is_structure(target) {
             return Err(invalid(slug, "into", "a unit morphs into a unit"));
@@ -531,6 +567,7 @@ mod tests {
             requires_upgrades: Vec::new(),
             hatch_range: None,
             count: 1,
+            disables_autocast_ticks: None,
         })
     }
 
@@ -661,6 +698,77 @@ mod tests {
             "morphs.count",
             "two targets' cost overflows"
         );
+        Ok(())
+    }
+
+    /// Plan `2026-12-13-sc2-ability-mode-and-slop-gaps` D-7: an autocast disabler is positive,
+    /// on a structure's morph into an archetype with a morph autocast; the shipped one, on the
+    /// Warp Gate analogue's morph back, loads.
+    #[test]
+    fn an_autocast_disabler_is_checked() -> TestResult {
+        let base = shipped()?;
+        let holder = base
+            .archetypes()
+            .find(|a| {
+                a.capabilities
+                    .morphs
+                    .iter()
+                    .any(|m| m.disables_autocast_ticks.is_some())
+            })
+            .ok_or("the shipped back morph holds an autocast off")?
+            .unit_type_id;
+        let set = |catalog: &mut UnitCatalog, id: UnitTypeId, ticks: Option<u16>| -> TestResult {
+            let morph = catalog
+                .get_mut(id)?
+                .capabilities
+                .morphs
+                .first_mut()
+                .ok_or("a morph")?;
+            morph.disables_autocast_ticks = ticks;
+            Ok(())
+        };
+        let mut catalog = base.clone();
+        set(&mut catalog, holder, Some(0))?;
+        assert_eq!(refused(&catalog), "morphs.disables_autocast_ticks", "zero");
+        // The forward morph's target, the Warp Gate analogue, has no morph autocast.
+        let forward = base
+            .archetypes()
+            .find(|a| {
+                a.capabilities
+                    .morphs
+                    .first()
+                    .is_some_and(|m| m.queue && !m.back_morph)
+                    && a.unit_type_id != holder
+                    && base
+                        .get_by_slug(&a.capabilities.morphs[0].into)
+                        .is_some_and(|t| {
+                            t.capabilities.autocasts.iter().all(|autocast| {
+                                !matches!(autocast.source, sim_types::AutocastSource::Morph(_))
+                            })
+                        })
+            })
+            .ok_or("a structure morph into a row with no morph autocast")?
+            .unit_type_id;
+        let mut catalog = base.clone();
+        set(&mut catalog, forward, Some(36))?;
+        assert_eq!(
+            refused(&catalog),
+            "morphs.disables_autocast_ticks",
+            "nothing to hold"
+        );
+        let unit_morph = base
+            .archetypes()
+            .find(|a| a.capabilities.morphs.first().is_some_and(|m| !m.queue))
+            .ok_or("a unit morph")?
+            .unit_type_id;
+        let mut catalog = base.clone();
+        set(&mut catalog, unit_morph, Some(36))?;
+        assert_eq!(
+            refused(&catalog),
+            "morphs.disables_autocast_ticks",
+            "a unit morph"
+        );
+        base.validate_morphs()?;
         Ok(())
     }
 

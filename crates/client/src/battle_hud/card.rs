@@ -3957,6 +3957,76 @@ mod tests {
         Ok(())
     }
 
+    /// Plan `2026-12-13-sc2-ability-mode-and-slop-gaps` WP8 (D-4, D-11): a unit whose burrowed
+    /// stance keeps a targeted cast (the Infestor analogue's Neural Parasite, 5.0.14's
+    /// `InfestorBurrowed` card) shows exactly the casts its stance lists once burrowed, read
+    /// from data; unburrowed it shows all of them.
+    #[test]
+    fn a_burrowed_caster_shows_the_casts_its_stance_keeps() -> TestResult {
+        let mut world = flat_world()?;
+        let kept = |a: &UnitArchetype| {
+            a.modes
+                .iter()
+                .find(|mode| mode.burrowed)
+                .and_then(|mode| match &mode.abilities {
+                    sim_types::StanceAbilities::Only(names) => Some(names.clone()),
+                    sim_types::StanceAbilities::All => None,
+                })
+        };
+        let casts_kept = |a: &UnitArchetype| {
+            kept(a).is_some_and(|names| {
+                names.iter().any(|name| {
+                    a.abilities.iter().any(|ability| {
+                        ability.name == *name
+                            && ability.target_kind == sim_types::AbilityTargetKind::TargetEntity
+                    })
+                })
+            })
+        };
+        let caster = unit_where(&mut world, casts_kept)?;
+        let arch = world.catalog.get(world.entities[&caster].unit_type_id)?;
+        let names = kept(arch).ok_or("a kept list")?;
+        let mode = arch
+            .modes
+            .iter()
+            .find(|mode| mode.burrowed)
+            .ok_or("the burrow")?
+            .mode_name
+            .clone();
+        let casts = |card: &CommandCard| {
+            card.slots
+                .iter()
+                .zip(&card.text)
+                .filter(|(slot, _)| {
+                    slot.as_ref()
+                        .is_some_and(|slot| matches!(slot.label, CardLabel::Cast(_)))
+                })
+                .map(|(_, text)| text.caption.clone())
+                .collect::<Vec<_>>()
+        };
+        let unburrowed = casts(&card_for(&world, &[caster]));
+        assert!(
+            unburrowed.len() > names.len(),
+            "unburrowed it shows every cast: {unburrowed:?}"
+        );
+        world
+            .entities
+            .get_mut(&caster)
+            .ok_or("the caster")?
+            .active_mode = Some(mode);
+        let burrowed = casts(&card_for(&world, &[caster]));
+        assert_eq!(burrowed.len(), names.len(), "{burrowed:?}");
+        for name in &names {
+            assert!(
+                burrowed
+                    .iter()
+                    .any(|caption| caption.ends_with(name.as_str())),
+                "{name} in {burrowed:?}"
+            );
+        }
+        Ok(())
+    }
+
     /// Plan `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-5: an ability that runs its
     /// effect tree on its caster (the Hydralisk analogue's Lunge) shows as a cast that acts at
     /// once, locked by its research until the research completes, then by its cooldown.

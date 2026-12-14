@@ -37,7 +37,7 @@ const EFFECTS: &str = r#"
         initial: Some(Set((children: [ApplyStatus((status: "lift")),
             ApplyStatus((status: "held", unit: Caster))]))),
         periodic: Some(ApplyStatus((status: "linger"))), period_ticks: 10.0, count: 5))),
-    (name: "tentacle", node: LaunchMissile((to: TargetUnit, speed: 0.25, channelled: true,
+    (name: "tentacle", node: LaunchMissile((to: TargetUnit, speed: Some(0.25), channelled: true,
         impact: Use("beam")))),
     (name: "stopper", node: CancelOrders((stop_channel: true))),
     (name: "canceller", node: CancelOrders(())),
@@ -101,6 +101,7 @@ fn setup() -> (SimWorld, UnitTypeId, Slots) {
         cancelable: true,
         uninterruptible: true,
         requires_target_visible: true,
+        re_executable: false,
     };
     let arch = w.catalog.get_mut(kind).expect("listed");
     arch.abilities.push(ability("Beam", "beam", spec));

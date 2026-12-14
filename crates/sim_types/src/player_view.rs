@@ -698,8 +698,10 @@ pub struct CastStateView {
     /// Whether the unit has less energy than the ability costs.
     pub short_of_energy: bool,
     /// Whether the ability is not the unit's to use now whatever it waits for: its charges are
-    /// spent, or the unit is neither in nor switching to the ability's mode (plan
-    /// `2026-12-02-creep` D-10: a spent Creep Tumor). Omitted when false, so a view without
+    /// spent, the unit is neither in nor switching to the ability's mode (plan
+    /// `2026-12-02-creep` D-10: a spent Creep Tumor), or the stance it is in or switching to does
+    /// not keep the ability (plan `2026-12-13-sc2-ability-mode-and-slop-gaps` D-11: a burrowed
+    /// stance's `StanceAbilities::Only` list). Omitted when false, so a view without
     /// such an ability keeps its bytes.
     #[serde(default, skip_serializing_if = "core::ops::Not::not")]
     pub unavailable: bool,

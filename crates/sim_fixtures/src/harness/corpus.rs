@@ -212,7 +212,7 @@ pub fn is_melee_reach(range: &str) -> bool {
 fn weapon_ron(range: &str) -> String {
     format!(
         r#"Some((name: "Scratch Rifle", visual_kind: Hitscan, target_flags: (bits: 255),
-        min_range: 0.0, max_range: {range}, firing_arc_deg: 11.25, acquire_arc_deg: 0.0,
+        min_range: 0.0, max_range: {range}, range_slop: 1.0, firing_arc_deg: 11.25, acquire_arc_deg: 0.0,
         has_turret: false, turret_turn_rate_deg_per_tick: 0.0, turret_idle: Hold, base_damage: 6.0,
         attribute_bonuses: [], attacks_count: 1, strike_interval_ticks: 0, period_ticks: {WEAPON_PERIOD},
         damage_point_ticks: 1, backswing_ticks: 13, random_delay_ticks: (0.0, 0.0), splash: None,

@@ -413,7 +413,18 @@
             // 17.86 -> 18, so -27 ticks) and 0.25 Normal s of RandomDelayMax (4.4643 ticks -> 0).
             // The mode's 4.4643 is read through f32, whose value is 4.4643001556396484375; the deltas
             // name that value, read exactly in fixed point, so the researched maximum is exactly 0.
-            // The Viking part stays plan 2026-11-05-sc2-deviation-fixes Amendment 31's WP-S.
+            // Its Viking part (balancemulti UpgradeData:738-783, merged into voidmulti :788-833; plan
+            // 2026-12-13-sc2-ability-mode-and-slop-gaps D-2, rule 2, B-68): Subtract 1.34 from the
+            // AssaultMode Stats Duration (2.34 -> 1.0 Normal s: 41.79 -> 17.857 ticks, rounded 42 -> 18,
+            // so -24) and 1.333 from FighterMode's (2.333 -> 1.0: 42 -> 18, -24); the AssaultMode Mover
+            // Delay 0.533 and Duration 0.2 (liberty AbilData:1410-1453: Delay 0.533, Duration 1.2), so the
+            // landing glide runs from 0 to 1.0 Normal s = 17.857 ticks instead of 9.518 to 30.946. The
+            // mode's glide bounds are read through f32 (9.5179996490478515625 and 30.9459991455078125);
+            // the deltas name those values, read exactly in fixed point, so the start is exactly 0 and
+            // the end exactly 17.857. The RandomDelayMax lines are commented out (no random change).
+            // The FighterMode Mover (-0.6 Delay, +0.15 Duration), Collide (-1.5) and both Actor lines
+            // change nothing: take-off has no glide and collision switches at the Stats end (B-331;
+            // Q0218 U-49).
             effects: [
                 ModifyModeTiming(
                     target_slug: "colossus_mech",
@@ -422,6 +433,14 @@
                     leave_cast_ticks_delta: -27,
                     cast_random_delay_max_delta: -4.4643001556396484375,
                     leave_random_delay_max_delta: -4.4643001556396484375,
+                ),
+                ModifyModeTiming(
+                    target_slug: "vector_interceptor",
+                    mode_name: "assault_mode",
+                    cast_ticks_delta: -24,
+                    leave_cast_ticks_delta: -24,
+                    glide_from_ticks_delta: -9.5179996490478515625,
+                    glide_until_ticks_delta: -13.0889991455078125,
                 ),
             ],
         ),

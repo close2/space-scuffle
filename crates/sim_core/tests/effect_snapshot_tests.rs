@@ -1163,7 +1163,7 @@ const SCRATCH_ABILITY: AbilitySource = AbilitySource {
 fn install_scratch_missile(world: &mut SimWorld) -> sim_types::EffectId {
     let statuses = "(statuses: [])";
     let effects = r#"(effects: [
-        (name: "scratch_missile", node: LaunchMissile((to: TargetUnit, speed: 0.25,
+        (name: "scratch_missile", node: LaunchMissile((to: TargetUnit, speed: Some(0.25),
             view: Projectile, impact: Use("scratch_missile_hit")))),
         (name: "scratch_missile_hit", node: Damage((amount: 1.0))),
     ])"#;

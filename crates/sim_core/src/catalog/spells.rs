@@ -295,6 +295,16 @@ pub enum CatalogError {
         /// The missile.
         effect: String,
     },
+    /// A missile's phases break a rule of the weapon missile's movers, or it sets both or
+    /// neither of a constant speed and phases (plan `2026-12-13-sc2-ability-mode-and-slop-gaps`
+    /// D-8).
+    #[error("missile '{effect}' phases are invalid: {reason}")]
+    InvalidMissilePhases {
+        /// The missile.
+        effect: String,
+        /// The rule broken.
+        reason: &'static str,
+    },
     /// A displacement's flight is outside `1..=250` ticks.
     #[error("displacement '{effect}' must fly 1 to {MAX_FLIGHT_TICKS} ticks")]
     InvalidDisplacement {
@@ -448,16 +458,6 @@ pub enum CatalogError {
         /// The cloaked mode's name.
         mode: String,
     },
-    /// A `permanently_cloaked` archetype authors a `CloakToggle` ability: a switch that would
-    /// uncloak a unit the data never uncloak (plan `2026-12-09-permanent-cloak-and-thor-modes`
-    /// D-1).
-    #[error("'{definition}' is permanently_cloaked, so {ability} must not be a CloakToggle")]
-    PermanentCloakWithCloakToggle {
-        /// The archetype's slug.
-        definition: String,
-        /// The ability's field path, as `abilities[2]` or `capabilities.abilities[0]`.
-        ability: String,
-    },
 }
 
 // PERFORMANCE RATIONALE:
@@ -573,8 +573,8 @@ pub enum EffectNode {
     LaunchMissile {
         /// Fixed point or homing on a unit.
         to: EffectAnchor,
-        /// World units per tick.
-        speed: SimScalar,
+        /// Its speed law: one constant speed or a mover's phases.
+        flight: MissileFlight,
         /// Presentation.
         view: MissileView,
         /// Run on arrival.
@@ -714,6 +714,16 @@ pub struct ResolvedStatus {
     pub periodic_effect: Option<EffectId>,
 }
 
+/// How a spell missile flies (plan `2026-12-13-sc2-ability-mode-and-slop-gaps` D-8).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum MissileFlight {
+    /// One constant speed from the launch, world units per tick.
+    Constant(SimScalar),
+    /// The phases of the mover at this index of [`SpellCatalog::mover`], stepped by the weapon
+    /// missile's phase law: the missile carries its speed, its path flown and its phase.
+    Phased(u16),
+}
+
 /// The flattened, validated spell catalog. Not hashed: lockstep peers load equal files.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SpellCatalog {
@@ -724,6 +734,8 @@ pub struct SpellCatalog {
     by_name: BTreeMap<String, EffectId>,
     statuses: Vec<ResolvedStatus>,
     status_by_name: BTreeMap<String, StatusId>,
+    /// The movers of the phased spell missiles, indexed by [`MissileFlight::Phased`].
+    movers: Vec<sim_types::MissileMover>,
 }
 
 #[derive(Deserialize)]
@@ -799,6 +811,12 @@ impl SpellCatalog {
     #[must_use]
     pub fn node(&self, id: EffectId) -> Option<FlatNode> {
         self.nodes.get(usize::from(id.0)).copied()
+    }
+
+    /// The mover of a phased spell missile ([`MissileFlight::Phased`]), if `index` names one.
+    #[must_use]
+    pub fn mover(&self, index: u16) -> Option<&sim_types::MissileMover> {
+        self.movers.get(usize::from(index))
     }
 
     /// The precomputed facts of `id`.

@@ -36,7 +36,13 @@
     // §8 counters (evidence §3) find none of the events WP6 and WP7 change in this replay (no
     // foundation struck with armour, no Baneling analogue, no gliding switch, no Abduct), and
     // WP5's trace-identity probe left every checkpoint identical at schema 89 (evidence §4).
-    checksum_schema: 90,
+    // Re-recorded for plan 2026-12-13-sc2-ability-mode-and-slop-gaps WP9 (checksum schema 90 ->
+    // 91: the autocast disabler's countdown, a spell missile's flight state and each weapon's
+    // release slop are hashed): every checkpoint changed by the schema. WP6's trace-identity
+    // probe left every checkpoint identical at schema 90, and WP7's (e) counter finds no swing
+    // whose release the per-weapon slop decides differently from 0.5 in this replay (evidence
+    // §4, §5).
+    checksum_schema: 91,
     seed: 0xC0E7_2026_1209,
     total_ticks: 600,
     checkpoint_interval: 50,
@@ -66,17 +72,17 @@
         (tick: 540, squads: ["swarm_pack", "swarm_line"], order: Stop),
     ],
     checksums: [
-        0x10a27e36d75a4498,
-        0x0a54f3d7f9d0bf24,
-        0x59d353a1db63bbe0,
-        0x14b1fdf3fa97da7d,
-        0x7283020068a4c484,
-        0x629987bc86921af6,
-        0xad9447f9cb937d84,
-        0xc35fd2f0646fcab0,
-        0x3aa873a3312de1cd,
-        0xdf25b7e9aff5e359,
-        0x1ced6a7da7c8df73,
-        0x351882abdb2fa9c8,
+        0x6c6f4cf8e324fc34,
+        0x8dde5d854b917a98,
+        0x2b562d5dab2cc6fd,
+        0xb7a3782e9c119bb5,
+        0xf50a51f8e96ce7ef,
+        0x9d9a67497cbf940c,
+        0x4b0d2754b7524cef,
+        0x8a2f57a097f709b0,
+        0x8b27bbe2743c6ce5,
+        0x4fc7eadc80206a83,
+        0x9b0f2f5c4d0f9895,
+        0xfccba5802a5b7ec7,
     ],
 )

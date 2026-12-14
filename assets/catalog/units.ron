@@ -112,6 +112,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 0.2,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -214,6 +215,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 5.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -239,6 +241,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 5.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -332,6 +335,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 4.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -490,6 +494,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 0.1,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -598,6 +603,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 7.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 360.0,
                 acquire_arc_deg: 360.0,
                 has_turret: true,
@@ -645,6 +651,7 @@
                         target_flags: (bits: 255),
                         min_range: 2.0,
                         max_range: 13.0,
+                        range_slop: 1.0, // RangeSlop 1, core WeaponData:13 (CWeapon default)
                         firing_arc_deg: 11.25,
                         acquire_arc_deg: 0.0,
                         has_turret: true,
@@ -779,6 +786,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 5.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 2.4994,
                 acquire_arc_deg: 2.4994,
                 has_turret: true,
@@ -833,7 +841,9 @@
                     // 2026-12-08-control-spells D-6. A channel: the caster holds the target until the
                     // persistent's last pulse, Cancel, a new order, or the target leaving 4 + 4
                     // (RangeSlop 4, :762) or its sight; a stun does not end it
-                    // (UninterruptibleArray Channel, :753). ReExecutable (:748) is not modelled (B-324).
+                    // (UninterruptibleArray Channel, :753). ReExecutable (:748): a channel that
+                    // finishes by itself re-casts once on the same target, dropped if refused
+                    // (plan 2026-12-13-sc2-ability-mode-and-slop-gaps D-5, Amendment 1).
                     name: "Graviton Beam",
                     target_kind: TargetEntity,
                     energy_cost: 50.0,                  // Cost Vital Energy 50, :750
@@ -842,17 +852,22 @@
                     // TargetFilters "Ground,Visible;Self,Neutral,Massive,Structure,Destructible,
                     // Invulnerable", :751: own, allied and enemy ground units; target vision required.
                     // The plane is the combat plane, so a lifted unit is not a target again.
+                    // The persistent's validator NoGravitonBeamInProgress (EffectData:1297)
+                    // refuses a unit under the lingering disable; the filter names it too, so
+                    // such a cast is refused before its energy is paid (B-364).
                     target_filter: Some((
                         alliance: AnyButSelf,
                         planes: [Ground],
                         structures: Exclude,
                         without_attributes: [Massive],
+                        without_statuses: ["graviton_beam"],
                     )),
                     channel: Some((
                         range_slop: 4.0,                // RangeSlop, :762
                         cancelable: true,               // CancelableArray Channel, :752
                         uninterruptible: true,          // UninterruptibleArray Channel, :753
                         requires_target_visible: true,  // GravitonBeamValidators TargetIsVisible, libertymulti ValidatorData:8-14
+                        re_executable: true,            // Flags ReExecutable, :748
                     )),
                     effect: Effect("graviton_beam"),
                     // Flags AllowMovement and NoDeceleration, :746-747 (plan
@@ -931,6 +946,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 6.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -1024,6 +1040,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 5.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -1130,6 +1147,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 6.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -1246,6 +1264,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 5.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: true,
@@ -1346,6 +1365,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 7.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -1383,6 +1403,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 10.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 14.0625,
                 acquire_arc_deg: 2.8125,
                 has_turret: false,
@@ -1419,6 +1440,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 7.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -1472,6 +1494,7 @@
                         target_flags: (bits: 255),
                         min_range: 0.0,
                         max_range: 11.0,
+                        range_slop: 1.0, // RangeSlop 1, core WeaponData:13 (CWeapon default)
                         firing_arc_deg: 14.0625,
                         acquire_arc_deg: 2.8125,
                         has_turret: false,
@@ -1587,6 +1610,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 9.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -1681,6 +1705,7 @@
                         min_range: 0.0,
                         // Range 6 (liberty WeaponData:459).
                         max_range: 6.0,
+                        range_slop: 1.0, // RangeSlop 1, core WeaponData:13 (CWeapon default)
                         // Arc 5.625: half 2.8125, plus the CWeapon ArcSlop 11.25 when engaged (liberty
                         // WeaponData:457; core WeaponData:15).
                         firing_arc_deg: 14.0625,
@@ -1882,6 +1907,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 5.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -1987,6 +2013,7 @@
                         min_range: 0.0,
                         // Range 10, RangeSlop 0 (balancemulti WeaponData:123-126).
                         max_range: 10.0,
+                        range_slop: 0.0, // LiberatorAGWeapon RangeSlop 0, balancemulti WeaponData:125
                         // Arc 360 (void WeaponData:331-341).
                         firing_arc_deg: 360.0,
                         acquire_arc_deg: 360.0,
@@ -2112,6 +2139,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 6.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -2309,6 +2337,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 0.2,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -2414,6 +2443,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 6.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -2439,6 +2469,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 6.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -2546,6 +2577,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 5.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -2634,6 +2666,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 4.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -2722,6 +2755,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 6.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -2834,6 +2868,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 0.1,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -2875,6 +2910,7 @@
                     cast_range: 0.0,
                     effect: BlinkTeleport(
                         max_range: 8.0,
+                        range_slop: 1.0, // RangeSlop 1, core WeaponData:13 (CWeapon default)
                         cooldown_ticks: 357,
                         placement_range: 8.0,
                         after_effect: Some("shadow_stride_attack_delay"),
@@ -2946,6 +2982,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 6.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: true,
@@ -3062,6 +3099,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 7.0,
+                range_slop: 0.0,    // ThermalLances RangeSlop 0, liberty WeaponData:505
                 firing_arc_deg: 56.25,
                 acquire_arc_deg: 45.0,
                 has_turret: true,
@@ -3365,6 +3403,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 6.0,
+                range_slop: 2.0,    // VoidRaySwarm RangeSlop 2, void WeaponData:167
                 firing_arc_deg: 39.99,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -3398,6 +3437,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 6.0,
+                range_slop: 2.0,    // VoidRaySwarm RangeSlop 2, void WeaponData:167
                 firing_arc_deg: 39.99,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -3503,6 +3543,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 8.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 360.0,
                 acquire_arc_deg: 360.0,
                 has_turret: false,
@@ -3544,6 +3585,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 8.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 360.0,
                 acquire_arc_deg: 360.0,
                 has_turret: false,
@@ -3673,6 +3715,7 @@
                 // twice on one tick (liberty EffectData:1943-1958); DamagePoint and Backswing the
                 // CWeapon defaults 0.167 and 0.5 (core WeaponData:17-18) = 3 and 9 ticks.
                 max_range: 2.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 // Arc 19.6875, authored as its half-width, as every arc of this catalog.
                 firing_arc_deg: 9.84375,
                 acquire_arc_deg: 9.84375,
@@ -3718,6 +3761,7 @@
                 // twice on one tick (liberty EffectData:1943-1958); DamagePoint and Backswing the
                 // CWeapon defaults 0.167 and 0.5 (core WeaponData:17-18) = 3 and 9 ticks.
                 max_range: 2.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 // Arc 19.6875, authored as its half-width, as every arc of this catalog.
                 firing_arc_deg: 9.84375,
                 acquire_arc_deg: 9.84375,
@@ -3818,6 +3862,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 0.2,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -3965,6 +4010,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 0.1,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -4132,6 +4178,7 @@
                 acquire_excludes: (bits: 64),
                 min_range: 0.0,
                 max_range: 0.25,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -4330,6 +4377,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 6.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -4469,6 +4517,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 5.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -4494,6 +4543,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 5.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -4705,6 +4755,7 @@
                         target_flags: (bits: 255),
                         min_range: 0.0,
                         max_range: 8.0,
+                        range_slop: 1.0, // RangeSlop 1, core WeaponData:13 (CWeapon default)
                         firing_arc_deg: 11.25,
                         acquire_arc_deg: 0.0,
                         has_turret: true,
@@ -4829,6 +4880,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 3.0,
+                range_slop: 2.0,    // GlaiveWurm RangeSlop 2, liberty WeaponData:402
                 firing_arc_deg: 45.0,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -4876,6 +4928,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 3.0,
+                range_slop: 2.0,    // GlaiveWurm RangeSlop 2, liberty WeaponData:402
                 firing_arc_deg: 45.0,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -4984,6 +5037,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 6.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -5102,6 +5156,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 10.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -5161,6 +5216,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 10.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -5282,6 +5338,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 1.0,
+                range_slop: 1.25,   // KaiserBlades RangeSlop 1.25, voidmulti WeaponData:126
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -5434,6 +5491,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 5.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -5461,6 +5519,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 7.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -5486,6 +5545,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 5.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,
@@ -5747,8 +5807,8 @@
                     leave_cast_ticks: 16,
                     cast_random_delay_max_ticks: 6.6125,
                     leave_random_delay_max_ticks: 2.2321,
-                    // InfestorBurrowed: stop, move, BurrowInfestorUp; no FungalGrowth; Neural Parasite is R8,
-                    // deferred (liberty UnitData:10133-10199, voidmulti :838-874); Sight 8 (voidmulti :874); Speed 2
+                    // InfestorBurrowed: stop, move, BurrowInfestorUp, NeuralParasite; no FungalGrowth
+                    // (liberty UnitData:10133-10199, voidmulti :838-874); Sight 8 (voidmulti :874); Speed 2
                     // (swarm :1690-1692) = 0.112 per tick, Acceleration 1000 = 3.136, turn 999.84 deg per Normal s =
                     // 55.99; collides with RoachBurrow only (liberty UnitData:10171), the class burrow_mover
                     orders: (stop: true, hold_position: true, attack: ScanMove),
@@ -5761,7 +5821,11 @@
                     // last tick (A4.1).
                     landing: Some((search_range: 1.125, glide_from_ticks: 0.0, glide_until_ticks: 8.0)),
                     sight_radius_override: Some(8.0),
-                    abilities: Only([]),
+                    // InfestorBurrowed: AbilArray NeuralParasite, its card buttons NeuralParasite Execute and
+                    // Cancel only (balancemulti UnitData:782-817, voidmulti :838-875; plan
+                    // 2026-12-13-sc2-ability-mode-and-slop-gaps D-4, B-69): no Fungal Growth, no Microbial
+                    // Shroud. InfestorEnsnare and AmorphousArmorcloud on the AbilArray have no button (F-A1).
+                    abilities: Only(["Neural Parasite"]),
                 ),
             ],
             capabilities: (
@@ -6036,6 +6100,7 @@
                 min_range: 0.0,
                 // NeedleClaws Range 0.1 (liberty WeaponData:109-117).
                 max_range: 0.1,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,

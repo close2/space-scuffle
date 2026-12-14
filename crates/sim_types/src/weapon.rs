@@ -559,6 +559,11 @@ pub struct WeaponSpec {
     pub min_range: SimScalar,
     /// Maximum engagement range in world units.
     pub max_range: SimScalar,
+    /// `RangeSlop`: how far, in world units, the target may stand beyond the weapon's engagement
+    /// band at the release and the swing still discharges (5.0.14 `CWeapon` `RangeSlop`, 1 by
+    /// default, `core` WeaponData:13); at least zero. Read only by the release check (plan
+    /// `2026-12-13-sc2-ability-mode-and-slop-gaps` D-9, Q0218 U-45).
+    pub range_slop: SimScalar,
     /// Engaged arc: the greatest aim error, a half angle in binary units, at which the weapon
     /// keeps firing at the target it is engaged with (`StarCraft` II `Arc` ÷ 2 + `ArcSlop`).
     /// `SimAngle::DEG_180` fires in every direction.
@@ -1524,6 +1529,7 @@ mod tests {
             acquire_excludes: AttributeFlags::STRUCTURE,
             min_range: SimScalar::ZERO,
             max_range: SimScalar::from_i32(6),
+            range_slop: SimScalar::ONE,
             firing_arc: SimAngle::PI,
             acquire_arc: SimAngle::ZERO,
             has_turret: false,

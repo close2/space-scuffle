@@ -4386,7 +4386,7 @@ fn abduct_values_follow_starcraft() -> TestResult {
     let EffectNode::LaunchMissile {
         channelled: false,
         to: EffectAnchor::TargetUnit,
-        speed,
+        flight: sim_core::catalog::MissileFlight::Constant(speed),
         view: MissileView::Tether,
         impact,
         visibility,
@@ -4715,16 +4715,35 @@ fn neural_parasite_values_follow_starcraft() -> TestResult {
     let root = spells.effect_id(root).ok_or("the root")?;
     let EffectNode::LaunchMissile {
         to: EffectAnchor::TargetUnit,
-        speed,
+        flight: sim_core::catalog::MissileFlight::Phased(mover),
         view: MissileView::Tether,
         impact,
         channelled: true,
         ..
     } = node(root)?
     else {
-        return Err("a channelled tentacle, liberty EffectData:1002-1017".into());
+        return Err("a channelled, phased tentacle, liberty EffectData:1002-1017".into());
     };
-    assert_close(speed, 0.672, "MaxSpeed 12, liberty MoverData:115");
+    // InfestorNeuralParasite, liberty MoverData:111-125 (plan
+    // 2026-12-13-sc2-ability-mode-and-slop-gaps §2.2 rule 6): from rest, Acceleration 20 to
+    // MaxSpeed 12 until Outro 4,5 has been flown, then Acceleration 20 to MaxSpeed 40.
+    let phases = &spells.mover(mover).ok_or("the tentacle's mover")?.phases;
+    assert_eq!(
+        phases.len(),
+        2,
+        "two motion phases, liberty MoverData:111-125"
+    );
+    for (phase, max) in phases.iter().zip([0.672, 2.24]) {
+        assert_eq!(phase.speed, None, "no Speed: carried in, from rest");
+        assert_close(phase.acceleration, 0.06272, "Acceleration 20 x 0.003136");
+        assert_close(phase.max_speed, max, "MaxSpeed 12 and 40 x 0.056");
+    }
+    assert_eq!(
+        phases[0].ends,
+        Some(PhaseEnd::Flown(SimScalar::from_num(4.5))),
+        "Outro 4,5: source-relative, its midpoint"
+    );
+    assert_eq!(phases[1].ends, None);
     let EffectNode::Persistent {
         anchor: EffectAnchor::TargetUnit,
         initial: Some(initial),
@@ -4944,7 +4963,7 @@ fn fungal_growth_values_follow_starcraft() -> TestResult {
     let EffectNode::LaunchMissile {
         channelled: false,
         to: EffectAnchor::TargetPoint,
-        speed,
+        flight: sim_core::catalog::MissileFlight::Constant(speed),
         view: MissileView::Projectile,
         impact,
         visibility,
@@ -8521,7 +8540,7 @@ const SC2_BURROWED_STANCES: [BurrowRow; 9] = [
 ];
 
 /// P-18 of plan `2026-12-08-zerg-burrow`: each burrowed stance's timings, sight, regeneration,
-/// orders, kept abilities (none), weapons (none), cloak and motion follow 5.0.14, and its
+/// orders, kept abilities (the unburrow, and the cards' casts), weapons (none), cloak and motion follow 5.0.14, and its
 /// placement search is its footprint radius plus one ring of 0.5 (Amendment 3); every shipped
 /// burrowing unit but the Lurker analogue has a row.
 #[test]
@@ -8564,13 +8583,18 @@ fn burrowed_stances_follow_starcraft() -> TestResult {
             "{at}: orders"
         );
         // A burrowed stance keeps only its unburrow, and the Baneling analogue's its Explode
-        // (`liberty` UnitData:9418; plan `2026-12-12-sc2-mechanic-gaps` D-3, E2).
-        let kept: Vec<String> = arch
+        // (`liberty` UnitData:9418; plan `2026-12-12-sc2-mechanic-gaps` D-3, E2), and the Infestor
+        // analogue's its Neural Parasite (`InfestorBurrowed` card, balancemulti UnitData:782-817;
+        // plan `2026-12-13-sc2-ability-mode-and-slop-gaps` D-4).
+        let mut kept: Vec<String> = arch
             .abilities
             .iter()
             .filter(|ability| matches!(ability.effect, sim_types::AbilityEffectSpec::Detonate))
             .map(|ability| ability.name.clone())
             .collect();
+        if name == "Infestor" {
+            kept.push("Neural Parasite".to_owned());
+        }
         assert_eq!(
             mode.abilities,
             sim_types::StanceAbilities::Only(kept),

@@ -23,8 +23,8 @@ use crate::world::stance_motion::StanceResearch;
 use crate::SimWorld;
 use rand::Rng;
 use sim_types::{
-    AbilityEffectSpec, AbilitySource, EntityId, ModeDirection, SimScalar, SimVec2, UnitModeSpec,
-    UnitTypeId,
+    AbilityEffectSpec, AbilitySource, EntityId, LandingSpec, ModeDirection, SimScalar, SimVec2,
+    UnitModeSpec, UnitTypeId,
 };
 use std::collections::BTreeSet;
 
@@ -151,6 +151,47 @@ fn mode_channel_timing(
         authored_max,
         max: max.max(SimScalar::ZERO),
     }
+}
+
+/// The fixed time, ticks, of entering `spec` (or of leaving it when `leaving`) for an owner who has
+/// completed `completed`: the fixed part of [`mode_channel_timing`], the length the channel is
+/// drawn from before its random extra (plan `2026-12-13-sc2-ability-mode-and-slop-gaps` D-3).
+pub(crate) fn researched_channel_ticks(
+    spec: &UnitModeSpec,
+    leaving: bool,
+    unlocks: &[ModeTimingUnlock],
+    completed: &BTreeSet<String>,
+) -> u16 {
+    mode_channel_timing(spec, leaving, unlocks, completed).base
+}
+
+/// The landing of `spec` for an owner who has completed `completed`: its authored glide window
+/// plus the glide deltas of every re-timing in `unlocks` that names this mode and whose upgrade
+/// is completed (5.0.14's Smart Servos on the Viking's `AssaultMode` `Mover` section; plan
+/// `2026-12-13-sc2-ability-mode-and-slop-gaps` D-2). Ticks of the entering channel; catalog
+/// validation keeps the window inside the researched channel. `None` for a mode without a
+/// landing.
+pub(crate) fn researched_landing(
+    spec: &UnitModeSpec,
+    unlocks: &[ModeTimingUnlock],
+    completed: &BTreeSet<String>,
+) -> Option<LandingSpec> {
+    let authored = spec.landing?;
+    Some(
+        unlocks
+            .iter()
+            .filter(|unlock| unlock.mode_name == spec.mode_name)
+            .filter(|unlock| completed.contains(&unlock.upgrade_slug))
+            .fold(authored, |landing, unlock| LandingSpec {
+                glide_from_ticks: landing
+                    .glide_from_ticks
+                    .saturating_add(unlock.glide_from_ticks_delta),
+                glide_until_ticks: landing
+                    .glide_until_ticks
+                    .saturating_add(unlock.glide_until_ticks_delta),
+                ..landing
+            }),
+    )
 }
 
 /// The channel, in ticks, of a mode switch of `timing` ([`mode_channel_timing`]): the fixed time
@@ -306,19 +347,6 @@ fn commit_switch(
     // A switch that settles at once is anchored by rule M (plan `2026-12-08-zerg-burrow` D-5);
     // a channel's end is upkeep's.
     SimWorld::settle_stance_anchor(research, catalog, entity, arch);
-}
-
-/// Toggles `entity`'s cloak; a burrowing cloak also anchors it while hidden and stops it.
-fn toggle_cloak(entity: &mut Entity, is_burrow: bool) {
-    entity.is_cloaked = !entity.is_cloaked;
-    if is_burrow {
-        entity.is_immobile = entity.is_cloaked;
-        entity.unpushable = entity.is_cloaked;
-        if entity.is_cloaked {
-            entity.velocity = SimVec2::ZERO;
-            entity.current_funnel_waypoints.clear();
-        }
-    }
 }
 
 impl SimWorld {
@@ -790,7 +818,6 @@ impl SimWorld {
                 prepared.overclock = Some(overclock);
             }
             AbilityEffectSpec::SiegeModeToggle { .. }
-            | AbilityEffectSpec::CloakToggle { .. }
             | AbilityEffectSpec::SwitchMode { .. }
             | AbilityEffectSpec::Detonate
             | AbilityEffectSpec::Salvage(_) => {}
@@ -958,7 +985,6 @@ impl SimWorld {
                     entity.teleport_to(dest);
                 }
             }
-            AbilityEffectSpec::CloakToggle { is_burrow, .. } => toggle_cloak(entity, is_burrow),
             // The upkeep counts it down and removes the structure (D-1).
             AbilityEffectSpec::Salvage(spec) => entity.start_salvage(spec),
         }

@@ -292,8 +292,17 @@ pub struct PersistentDef {
 pub struct LaunchMissileDef {
     /// The point (fixed) or the unit (homing) the missile flies to.
     pub to: EffectAnchor,
-    /// Speed in world units per tick, `0.01..=16`.
-    pub speed: SimScalar,
+    /// Constant speed in world units per tick, `0.01..=16`; `None` (the default) when
+    /// [`Self::phases`] gives the flight instead. Exactly one of the two is set.
+    #[serde(default)]
+    pub speed: Option<SimScalar>,
+    /// The missile's mover phases (5.0.14 `MotionPhases`), flown as a weapon missile's are (plan
+    /// `2026-12-13-sc2-ability-mode-and-slop-gaps` D-8): speeds, accelerations and ends; `None`
+    /// (the default) flies the constant [`Self::speed`]. Validated by the weapon missile's rules:
+    /// non-empty, an end on every phase but the last, and no throw or turn rate (a spell missile
+    /// homes).
+    #[serde(default)]
+    pub phases: Option<Vec<crate::MissilePhase>>,
     /// Presentation of the missile.
     #[serde(default)]
     pub view: MissileView,
@@ -744,7 +753,7 @@ mod tests {
     #[test]
     fn a_nested_tree_parses_with_inline_nodes_and_references() {
         let text = r#"(name: "root", node: LaunchMissile((
-            to: TargetPoint, speed: 0.672, view: Projectile,
+            to: TargetPoint, speed: Some(0.672), view: Projectile,
             impact: Search((radius: 2.25, filter: (alliance: Enemy, structures: Exclude),
                 child: Set((children: [ApplyStatus((status: "s")), Use("other"),
                     Damage((amount: 0.0, responses: (acquire: true, flee: true)))])))))))"#;
@@ -810,7 +819,7 @@ mod tests {
         assert_eq!(damage.visibility, AttackVisibility::Hidden);
         let missile = |visibility: &str| {
             ron::from_str::<LaunchMissileDef>(&format!(
-                r#"(to: TargetUnit, speed: 1.0, impact: Use("hit"){visibility})"#
+                r#"(to: TargetUnit, speed: Some(1.0), impact: Use("hit"){visibility})"#
             ))
         };
         assert_eq!(missile("")?.visibility, AttackVisibility::Snapshot);

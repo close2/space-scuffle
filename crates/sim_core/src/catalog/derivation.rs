@@ -1416,6 +1416,8 @@ impl References for UpgradeEffectDef {
                 leave_cast_ticks_delta: _,
                 cast_random_delay_max_delta: _,
                 leave_random_delay_max_delta: _,
+                glide_from_ticks_delta: _,
+                glide_until_ticks_delta: _,
             }
             // A motion change's collision class is a class name shared by every faction.
             | Self::ModifyModeMotion {
@@ -1453,6 +1455,7 @@ impl References for WeaponSpecDef {
             acquire_excludes: _,
             min_range: _,
             max_range: _,
+            range_slop: _,
             firing_arc_deg: _,
             acquire_arc_deg: _,
             has_turret: _,
@@ -1514,6 +1517,7 @@ impl References for WeaponSpec {
             acquire_excludes: _,
             min_range: _,
             max_range: _,
+            range_slop: _,
             firing_arc: _,
             acquire_arc: _,
             has_turret: _,
@@ -1756,6 +1760,7 @@ impl References for MorphSpec {
             back_morph: _,
             requires_upgrades,
             hatch_range: _,
+            disables_autocast_ticks: _,
             count: _,
         } = self;
         visitor.archetype("morphs.into", into)?;
@@ -1843,7 +1848,6 @@ impl References for AbilityEffectSpec {
             // An effect tree, a mode and an after-effect are named by key.
             Self::Overclock(_)
             | Self::BlinkTeleport { .. }
-            | Self::CloakToggle { .. }
             | Self::SwitchMode { .. }
             | Self::Effect(_)
             | Self::Detonate

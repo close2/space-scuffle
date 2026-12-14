@@ -132,6 +132,7 @@ fn dummy_weapon_spec(
         acquire_excludes: AttributeFlags::empty(),
         min_range: SimScalar::ZERO,
         max_range: SimScalar::from_num(5),
+        range_slop: SimScalar::ONE,
         firing_arc: SimAngle::from_degrees(180),
         acquire_arc: SimAngle::from_degrees(180),
         has_turret: false,
@@ -769,6 +770,7 @@ fn test_friendly_fire_splash_damages_allies_vs_enemy_only_splash() {
         acquire_excludes: AttributeFlags::empty(),
         min_range: SimScalar::ZERO,
         max_range: SimScalar::from_num(10),
+        range_slop: SimScalar::ONE,
         firing_arc: SimAngle::from_degrees(360),
         acquire_arc: SimAngle::from_degrees(360),
         has_turret: false,
@@ -1301,6 +1303,7 @@ fn b18_setup(
 fn b18_line_weapon(line: sim_types::SplashLine, strikes: u8) -> WeaponSpec {
     WeaponSpec {
         max_range: SimScalar::from_num(10),
+        range_slop: SimScalar::ONE,
         firing_arc: SimAngle::from_degrees(360),
         acquire_arc: SimAngle::from_degrees(360),
         attacks_count: strikes,
@@ -1578,6 +1581,7 @@ fn b82_a_structure_strike_replaces_the_strike_against_structures() {
 fn q0063_circle_weapon(offset: bool) -> WeaponSpec {
     WeaponSpec {
         max_range: SimScalar::from_num(10),
+        range_slop: SimScalar::ONE,
         firing_arc: SimAngle::from_degrees(360),
         acquire_arc: SimAngle::from_degrees(360),
         splash: Some(SplashSpec {

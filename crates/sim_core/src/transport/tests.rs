@@ -241,10 +241,13 @@ fn normal_batched_tick_validates_at_tick_and_reap_not_per_command_or_caster() ->
         energy_cost: SimScalar::ZERO,
         cooldown_ticks: 0,
         cast_range: SimScalar::ZERO,
-        effect: sim_types::AbilityEffectSpec::CloakToggle {
-            energy_cost_per_second: SimScalar::ZERO,
-            is_burrow: false,
-        },
+        // An instant self buff whose effect each caster shows once it ran.
+        effect: sim_types::AbilityEffectSpec::Overclock(sim_types::OverclockSpec {
+            hp_cost: SimScalar::ZERO,
+            duration_ticks: 100,
+            speed_multiplier: SimScalar::ONE,
+            attack_rate_multiplier: SimScalar::ONE,
+        }),
         leave_name: None,
         cast_backswing_ticks: 0,
         single_caster: true,
@@ -287,8 +290,12 @@ fn normal_batched_tick_validates_at_tick_and_reap_not_per_command_or_caster() ->
         state_checksum: None,
     });
     assert_eq!(world.transport_validation_count.get(), 2);
-    assert!(world.entities[&ids[1]].is_cloaked);
-    assert!(world.entities[&ids[2]].is_cloaked);
+    for id in [ids[1], ids[2]] {
+        assert!(world.entities[&id]
+            .active_buffs
+            .iter()
+            .any(|buff| buff.buff_id == crate::entity::OVERCLOCK_BUFF_ID));
+    }
     assert_eq!(world.diagnostics(), []);
     Ok(())
 }

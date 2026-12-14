@@ -62,7 +62,7 @@ pub use swing::{infer, SwingEvent};
 
 use sim_core::{
     calculate_hit_damage_upgraded, Entity, SimCoreError, SimWorld, UnitArchetype, WeaponPhase,
-    WeaponSpec, RELEASE_RANGE_SLOP,
+    WeaponSpec,
 };
 use sim_types::{
     EntityId, MoverType, PlayerId, PlayerUpgradeState, SimScalar, SimVec2, UnitOrder, UnitTypeId,
@@ -355,7 +355,7 @@ impl BattleTrace {
                     .entities
                     .get(&other)
                     .filter(|enemy| enemy.is_alive())
-                    .is_some_and(|enemy| in_band(world, entity, arch, enemy, SimScalar::ZERO))
+                    .is_some_and(|enemy| in_band(world, entity, arch, enemy, Reach::Band))
         });
         let to_target = target
             .and_then(|target| world.entities.get(&target))
@@ -429,7 +429,7 @@ impl BattleTrace {
                     .get(&after.id)
                     .ok_or(TraceError::MissingUnit(after.id))?;
                 let arch = archetype(world, after.id, entity)?;
-                if in_band(world, entity, arch, enemy, RELEASE_RANGE_SLOP) {
+                if in_band(world, entity, arch, enemy, Reach::Release) {
                     side.cancelled_other += 1;
                 } else {
                     side.cancelled_out_of_band += 1;
@@ -485,7 +485,7 @@ impl BattleTrace {
                 continue;
             };
             let distance = before.position.distance(target.position);
-            if within_band(weapon, arch, enemy_arch, distance, RELEASE_RANGE_SLOP) {
+            if within_band(weapon, arch, enemy_arch, distance, weapon.range_slop) {
                 record.teams[before.team.index()].shots_released += 1;
                 releases.push((*id, target_id));
             }
@@ -705,13 +705,17 @@ pub(crate) fn in_band(
     entity: &Entity,
     arch: &UnitArchetype,
     enemy: &Entity,
-    slop: SimScalar,
+    reach: Reach,
 ) -> bool {
     let Ok(enemy_arch) = world.catalog.get(enemy.unit_type_id) else {
         return false;
     };
     let Some(weapon) = weapon_against(arch, entity, (enemy_arch, enemy)) else {
         return false;
+    };
+    let slop = match reach {
+        Reach::Band => SimScalar::ZERO,
+        Reach::Release => weapon.range_slop,
     };
     within_band(
         weapon,
@@ -720,6 +724,17 @@ pub(crate) fn in_band(
         entity.position.distance(enemy.position),
         slop,
     )
+}
+
+/// Which reach [`in_band`] measures: the weapon's engagement band itself, or the band plus the
+/// weapon's own release slop (`WeaponSpec::range_slop`, the reach `combat::release_swing` lets
+/// a swing discharge at; plan `2026-12-13-sc2-ability-mode-and-slop-gaps` D-9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reach {
+    /// The band alone.
+    Band,
+    /// The band plus the weapon's release slop.
+    Release,
 }
 
 /// [`in_band`] with `entity` standing at `position` instead of where it stands.
@@ -760,4 +775,47 @@ fn within_band(
         SimScalar::ZERO
     };
     distance <= weapon.max_range + radii + slop && distance >= closest
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// P-15 of plan `2026-12-13-sc2-ability-mode-and-slop-gaps` (D-9): the trace's release band
+    /// is the reach `combat::release_swing` keeps, each weapon's band plus its own `range_slop`,
+    /// for every weapon of every shipped row: in at the band plus the slop, out just beyond it.
+    #[test]
+    fn the_release_band_reads_each_weapons_slop() {
+        let catalogs = crate::shipped_catalogs();
+        let epsilon = SimScalar::from_num(0.001);
+        let mut weapons = 0;
+        for arch in catalogs.units.archetypes() {
+            let overrides = arch.modes.iter().flat_map(|mode| {
+                [&mode.ground_weapon_override, &mode.air_weapon_override]
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+            });
+            for weapon in [&arch.weapon, &arch.ground_weapon, &arch.air_weapon]
+                .into_iter()
+                .flatten()
+                .chain(overrides)
+            {
+                weapons += 1;
+                let reach = weapon.max_range + arch.collision_radius * 2 + weapon.range_slop;
+                let slop = weapon.range_slop;
+                assert!(
+                    within_band(weapon, arch, arch, reach, slop),
+                    "{}",
+                    weapon.name
+                );
+                assert!(
+                    !within_band(weapon, arch, arch, reach + epsilon, slop),
+                    "{}",
+                    weapon.name
+                );
+            }
+        }
+        assert!(weapons > 0);
+    }
 }

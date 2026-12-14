@@ -278,7 +278,12 @@ use std::path::PathBuf;
 /// entity's salvage countdown and the schema number are hashed; behaviour unchanged (WP5's
 /// trace-identity probe reproduces the previous value at schema 89, and the plan's §8 counters
 /// find no event of WP6 or WP7 here; evidence §3, §4).
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 10_239_915_501_285_665_909;
+/// Re-pinned for checksum schema 91 (plan `2026-12-13-sc2-ability-mode-and-slop-gaps` §6, 90 -> 91):
+/// the autocast disabler's countdown, a spell missile's flight state, each weapon's release slop
+/// and the schema number are hashed; behaviour unchanged (WP6's trace-identity probe reproduces
+/// the previous value at schema 90, and WP7's (e) counter finds no release here that the
+/// per-weapon slop decides differently; evidence §4, §5).
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 14_997_041_038_539_057_849;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")

@@ -58,6 +58,7 @@ fn scratch_unit(slug: &str, id: u16, radius: f32, speed: f32, range: Option<f32>
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: {range:.2},
+                range_slop: 1.0,
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: false,

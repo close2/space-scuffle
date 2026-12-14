@@ -465,12 +465,12 @@ fn p16_the_burrowed_roach_analogue_moves_only_with_tunneling_claws() -> TestResu
 }
 
 /// P-17: with only Burrow researched the burrowed Infestor analogue moves at 0.112 per tick
-/// (`InfestorBurrowed` `Speed` 2, S9) and cannot cast its abilities (no `FungalGrowth`, S9;
-/// Neural Parasite while burrowed is F-4, deferred); unburrowed, the same casts are admitted
-/// once every research that unlocks one of its abilities is done. A cast at a unit aims at a
-/// seen enemy of the same archetype, any other at a point.
+/// (`InfestorBurrowed` `Speed` 2, S9) and casts only what its burrowed stance lists (no
+/// `FungalGrowth`, S9; Neural Parasite, plan `2026-12-13-sc2-ability-mode-and-slop-gaps` D-4);
+/// unburrowed, every cast is admitted once every research that unlocks one of its abilities is
+/// done. A cast at a unit aims at a seen enemy of the same archetype, any other at a point.
 #[test]
-fn p17_the_burrowed_infestor_analogue_moves_at_once_and_casts_nothing() -> TestResult {
+fn p17_the_burrowed_infestor_analogue_moves_at_once_and_casts_its_stance_list() -> TestResult {
     let mut world = world(1)?;
     let (research, rows) = burrow_research(&world)?;
     let infestor = mobile_burrower(rows, false)?;
@@ -514,10 +514,24 @@ fn p17_the_burrowed_infestor_analogue_moves_at_once_and_casts_nothing() -> TestR
     }
     burrow(&mut world, unit, &infestor)?;
     world.entities.get_mut(&unit).ok_or("the unit")?.energy = energy;
+    let stance = &infestor
+        .arch
+        .get_mode(&infestor.mode)
+        .ok_or("the burrowed mode")?
+        .abilities;
+    let sim_types::StanceAbilities::Only(listed) = stance else {
+        return Err("the burrowed stance lists its abilities".into());
+    };
+    assert!(
+        !listed.is_empty() && listed.len() < casts.len(),
+        "{listed:?}"
+    );
     for &(index, at_point, at_unit) in &casts {
-        assert!(
-            !world.would_accept_cast_order(unit, index, at_point, at_unit),
-            "burrowed, ability {index} is refused"
+        let name = &infestor.arch.abilities[usize::from(index)].name;
+        assert_eq!(
+            world.would_accept_cast_order(unit, index, at_point, at_unit),
+            listed.contains(name),
+            "burrowed, ability {name}"
         );
     }
     let moved = first_step(&mut world, unit, at(40.0, 20.0))?;

@@ -274,6 +274,7 @@ fn test_siege_mode_toggle_immobility_and_long_range_splash() {
         acquire_excludes: AttributeFlags::empty(),
         min_range: SimScalar::from_num(2),
         max_range: SimScalar::from_num(13),
+        range_slop: SimScalar::ONE,
         firing_arc: SimAngle::from_degrees(360),
         acquire_arc: SimAngle::from_degrees(360),
         has_turret: true,
@@ -712,36 +713,9 @@ fn test_cloak_invisibility_and_detector_reveal() {
         )
         .expect("spawn red");
 
-    let cloak_ability = AbilitySpec {
-        name: "Cloak".to_string(),
-        target_kind: AbilityTargetKind::ToggleMode,
-        energy_cost: SimScalar::ZERO,
-        cooldown_ticks: 25,
-        cast_range: SimScalar::ZERO,
-        effect: AbilityEffectSpec::CloakToggle {
-            energy_cost_per_second: SimScalar::ZERO,
-            is_burrow: false,
-        },
-        leave_name: None,
-        cast_backswing_ticks: 0,
-        single_caster: true,
-        target_filter: None,
-        origin: None,
-        usage: sim_types::AbilityUsage::default(),
-        stops_without_deceleration: false,
-        casts_while_moving: false,
-        transient: false,
-        channel: None,
-    };
-
-    world.catalog.get_mut(pulse_bot_id).unwrap().abilities = vec![cloak_ability];
-
-    // Red unit activates Cloak
-    world.execute_ability(red_id, 0, None, None);
-    assert!(
-        world.entities.get(&red_id).unwrap().is_cloaked,
-        "Red unit must be cloaked"
-    );
+    // The red unit is cloaked (the toggle that once did this is gone, plan
+    // `2026-12-13-sc2-ability-mode-and-slop-gaps` D-1; shipped cloaks are modes).
+    world.entities.get_mut(&red_id).unwrap().is_cloaked = true;
 
     // Update simulation
     world.step(&empty_bundle(1));

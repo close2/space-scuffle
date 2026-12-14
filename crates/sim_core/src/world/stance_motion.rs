@@ -29,8 +29,9 @@ use super::SimWorld;
 use crate::catalog::{UnitArchetype, UnitCatalog};
 use crate::entity::Entity;
 use crate::movement::MovementMathError;
-use crate::upgrades::{ModeMotionUnlock, UpgradeCatalog};
+use crate::upgrades::{ModeMotionUnlock, ModeTimingUnlock, UpgradeCatalog};
 use sim_types::{CollisionClass, PerPlayer, PlayerId, PlayerUpgradeState, SimScalar, UnitModeSpec};
+use std::collections::BTreeSet;
 
 /// How a unit moves in one stance under its owner's research (plan `2026-12-08-zerg-burrow`
 /// D-4). Speeds are world units per tick, accelerations world units per tick per tick, before
@@ -132,6 +133,21 @@ impl<'a> StanceResearch<'a> {
             .filter_map(|unlock| unlock.collision_class.as_deref())
             .last()
             .and_then(|name| catalog.collision_class_named(name))
+    }
+
+    /// What a mode channel of a unit of `arch` owned by `owner` is timed by: the archetype's mode
+    /// re-timings ([`UpgradeCatalog::mode_timings`]) and the owner's completed upgrades (plan
+    /// `2026-12-13-sc2-ability-mode-and-slop-gaps` D-2, D-3). An owner without a player slot
+    /// has completed nothing.
+    pub(crate) fn mode_timing(
+        self,
+        arch: &UnitArchetype,
+        owner: PlayerId,
+    ) -> (&'a [ModeTimingUnlock], &'a BTreeSet<String>) {
+        (
+            self.unlocks.mode_timings(&arch.slug),
+            &SimWorld::upgrades_of(self.upgrades, owner).completed_upgrade_slugs,
+        )
     }
 }
 
