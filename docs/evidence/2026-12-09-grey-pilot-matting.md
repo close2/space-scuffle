@@ -905,6 +905,7 @@ ledger lines stay: they record genuine hand-ins, and a later bake of the same cl
 - **Tests.** `cargo gate quick` green. Also run: `handin_tests`, `ledger_tests`, and the client's
   `round2_visual_tests`, `mode_atlas_gpu_tests`, `lab_scene_tests`, `terrain_tests`, `runtime_assets_tests` and
   `sync_steady_state_tests` (lavapipe), all green. `smog_golden_tests`' four system goldens are re-recorded; with
-  the previous atlases put back, all 19 tests pass on the old values. **`matte_v2_tests` is red** in T-1 and T-2 to T-8: its premise, a
-  shipped record of each hard unit citing a clip in `assets/videos/`, ends with this batch (plan §A7.13).
+  the previous atlases put back, all 19 tests pass on the old values. `matte_v2_tests` is green after the orchestrator's note (plan §A7.13):
+  T-1 skips states with a media reference, and T-2 to T-8 exempt plated states from the opacity check. Neither scope
+  may be empty.
 - **Verdict:** none. The batch waits for the owner's sheet approval before it is merged (A7.7).

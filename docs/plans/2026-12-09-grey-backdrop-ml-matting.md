@@ -2638,17 +2638,9 @@ Evidence §14 has the figures. The media pin is `eea1fa54111174fc4d39c73dd207aa6
 - `smog_golden_tests.rs`: the four system goldens are re-recorded, because the app they run reads the real atlases.
   The proof is the same as for the Veo batches: with `assets/textures` put back to `bbf195de`, all 19 tests passed
   on the old values.
-
-**Open: `matte_v2_tests.rs` is red (needs a note).** A7.1 and A7.5 kept this file unchanged while `assets/videos/`
-holds its clips. But WP-H4 replaces the records it reads.
-- **T-1** bakes "today's clip" of each review hard unit through its shipped record. Five of the eight now cite g3
-  clips (`cloak_gunship`, `shock_golem`, `napalm_wheeler`, `jet_jumper`, `fusion_reactor_dome`) that are not in
-  `assets/videos/`. Their old clips are still there, but no record names them.
-- **T-2 to T-8** require every non-keyed state to be opaque. A plated state is straight alpha by design.
-
-The file is WP-X's to delete. Until then it needs a short note: limit T-1 to the records that still cite
-`assets/videos/`, and exempt `Plates` states from the opacity check. The note can also bring WP-X forward. This
-package does not change the file.
+- `matte_v2_tests.rs` (orchestrator's decision note, 2026-12-14): T-1 bakes only the hard units' states that have
+  no media reference, and T-2 to T-8 exempt plated states from the opacity check. Each asserts that its scope is not
+  empty. WP-X still deletes the file.
 
 ## Amendment 8 (planning, 2026-12-14): triage of the production refusals
 
