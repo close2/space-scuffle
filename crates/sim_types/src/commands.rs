@@ -929,6 +929,18 @@ pub struct AbilitySpec {
     /// not hashed.
     #[serde(default)]
     pub casts_while_moving: bool,
+    /// The 5.0.14 `Arc` of this ability: the whole width, in degrees, of the arc centred on the
+    /// caster's heading within which the target must bear for the cast to start (plan
+    /// `2026-12-14-cast-facing` D-1, D-2). A caster whose target bears outside half of it turns
+    /// its hull towards the target first, at its own hull rate, and casts on the tick the turn
+    /// brings the target inside. `0` (the default; Q0220 U-58, the engine default of a
+    /// `CAbilEffect` that sets no `Arc`) means the caster faces the target exactly; `360` or more
+    /// admits every bearing and never turns. Read only for a targeted effect cast
+    /// ([`Self::is_targeted_cast`] with an [`AbilityEffectSpec::Effect`]) and for a switch into a
+    /// zoned mode, as catalog validation checks; converted by `SimAngle::half_arc`. Catalog data,
+    /// not hashed.
+    #[serde(default)]
+    pub facing_arc_deg: SimScalar,
     /// Whether the ability is transient (`StarCraft` II 5.0.14 `Flags Transient`): casting it
     /// leaves the unit's orders, velocity, target and Hold Position as they were. Catalog
     /// validation allows it only on a `ToggleMode` ability whose mode keeps the default stance

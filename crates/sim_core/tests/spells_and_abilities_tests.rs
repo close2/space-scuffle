@@ -82,6 +82,7 @@ fn test_overclock_stim_hp_cost_and_stat_multipliers() {
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        facing_arc_deg: SimScalar::ZERO,
         transient: false,
         channel: None,
     };
@@ -189,6 +190,7 @@ fn stim_is_refused_unless_life_exceeds_its_cost() {
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        facing_arc_deg: SimScalar::ZERO,
         transient: false,
         channel: None,
     }];
@@ -360,6 +362,7 @@ fn test_siege_mode_toggle_immobility_and_long_range_splash() {
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        facing_arc_deg: SimScalar::ZERO,
         transient: false,
         channel: None,
     };
@@ -514,6 +517,7 @@ fn test_blink_teleport_across_cliff_chasm() {
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        facing_arc_deg: SimScalar::ZERO,
         transient: false,
         channel: None,
     };
@@ -629,6 +633,7 @@ fn test_psionic_storm_area_damage_and_non_stacking() {
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        facing_arc_deg: SimScalar::from_i32(360),
         transient: false,
         channel: None,
     };
@@ -1202,6 +1207,7 @@ fn a_transient_ability_leaves_the_orders() {
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        facing_arc_deg: SimScalar::ZERO,
         transient: false,
         channel: None,
     }];

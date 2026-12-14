@@ -145,6 +145,7 @@ fn ability(caster: Caster) -> AbilitySpec {
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: caster.stops,
         casts_while_moving: caster.moving,
+        facing_arc_deg: SimScalar::from_i32(360),
         transient: false,
         channel: None,
     }

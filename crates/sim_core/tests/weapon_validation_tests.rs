@@ -107,6 +107,7 @@ fn blink_ability() -> AbilitySpec {
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        facing_arc_deg: SimScalar::ZERO,
         transient: false,
         channel: None,
     }

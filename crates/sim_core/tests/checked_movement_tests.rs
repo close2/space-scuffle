@@ -84,6 +84,7 @@ impl Fixture {
             usage: sim_types::AbilityUsage::default(),
             stops_without_deceleration: false,
             casts_while_moving: false,
+            facing_arc_deg: SimScalar::ZERO,
             transient: false,
             channel: None,
         }];
@@ -498,6 +499,7 @@ fn widened_blink_and_flee_queries_preserve_exact_admission_and_payments() -> Tes
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        facing_arc_deg: SimScalar::ZERO,
         transient: false,
         channel: None,
     }];
@@ -697,6 +699,7 @@ fn queued_blink_commits_pre_cast_origin_with_exact_destination_and_payment() -> 
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        facing_arc_deg: SimScalar::ZERO,
         transient: false,
         channel: None,
     }];

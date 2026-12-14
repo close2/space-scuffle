@@ -303,6 +303,7 @@ fn blink_rejection_is_before_energy_cooldown_and_all_entity_mutation() -> TestRe
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        facing_arc_deg: SimScalar::ZERO,
         transient: false,
         channel: None,
     }];
@@ -594,6 +595,7 @@ fn registered_foundation_placement_rejects_before_any_actor_or_map_mutation() ->
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        facing_arc_deg: SimScalar::ZERO,
         transient: false,
         channel: None,
     }];

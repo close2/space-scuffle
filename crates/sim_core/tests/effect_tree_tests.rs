@@ -493,6 +493,7 @@ fn an_effect_ability_cast_pays_and_starts_its_walk() {
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        facing_arc_deg: SimScalar::from_i32(360),
         transient: false,
         channel: None,
     });
