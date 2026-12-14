@@ -20,8 +20,8 @@
 //!   [`RenderSet::Queue`] system and before `sort_phase_system::<Transparent3d>`.
 //! - Systems that add items in `PhaseSort` and order their own ties by queue order (the effect
 //!   cards of `effects::render`) run after [`TransparentTieOrder`], so their order is kept.
-//! - An observer of the queue the engine sorts (the shell order audit of `client_diagnostics`)
-//!   runs after [`TransparentTieOrder`] too.
+//! - An observer of the queue the engine sorts (such as a shell-order audit in a diagnostics
+//!   layer above the client, which the client never names) runs after [`TransparentTieOrder`] too.
 //!
 //! # Invariants
 //! - The canonical key is the item's main-world entity, then its render-world entity, then its
