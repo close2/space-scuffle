@@ -62,3 +62,37 @@ Every burrow-up has no `Collide` section (C13) and authors nothing (U-52). The s
 rows (`faction_derivations.ron`, sources `nectar_worker`, `razor_mantis`, `volatile_tick`, `thorn_viper`,
 `hive_matron`, `stag_behemoth`) copy the field with their rows; the Coven has no Viking or Liberator twin. The census
 matches §2.1 and D-1's data table: no B-369 or B-370 was needed.
+
+### 1.4 The counters (V-7, §8)
+
+A scratch patch on the base tree (`counter.patch`, one hunk in `world/abilities.rs` `start_mode_switch`, never
+committed; run in a separate scratch worktree) appended one line per timed `SwitchMode` channel start: test thread,
+row, mode, direction and unit. It ran, in release, over every test of `sim_core` and `sim_fixtures`, the
+`client_diagnostics` library and `showcase_storyboard_tests`, and then the whole throughput bench
+(`cargo bench -p sim_core --bench throughput`), with `--no-fail-fast`. One base test failed, as it does on
+`batch2-build` `59e44554` without the patch: `catalog_reference_values_tests::burrowed_stances_follow_starcraft`
+still expects the Infestor analogue's burrowed stance to keep no ability, which batch 2's WP3 (Neural Parasite
+from burrow) changed; it is batch 2's to restate and does not touch this plan.
+
+| Event (§8) | Starts | Where |
+|---|---:|---|
+| (a) a burrow-down of a row with a `Collide` section, or of its Coven twin | 1,339 | 25 behaviour tests in 9 files (`mechanic_gaps_tests`, `ability_mode_slop_gaps_tests`, `stance_orders_tests`, `range_upgrade_tests`, `effect_snapshot_tests`, `runtime_catalog_tests`, `burrow_research_tests`, `published_actions_tests`, `world::snapshot` unit tests) |
+| (b) a lift-off of the Viking analogue | 47 | the same behaviour tests |
+| (c) a Defender Mode channel | 126 | the same behaviour tests |
+
+**No pinned world has any of the three.** The goldens, the matrix, the scenarios (`scenario_tests`,
+`scenario_placement_properties`), the Horizon pins, the movement harness, `fixture_tests`, the showcase storyboard
+and every bench scenario start only Siege Mode, the Lurker analogue's burrow and the Thor analogue's switch (whose
+`Collide` equals `Stats` or which change no class). So WP1–WP2 predict no moved world (§8), and WP3 predicts
+checksums changed by the schema only.
+
+## 2. WP1–WP2: S-M1
+
+On the head `5f5b1cd6` (WP2), in release with `--no-fail-fast`: the `sim_core` library (795 tests, including the
+`SMALL_BATTLE_27_CHECKSUM` pin), `golden_replay_tests`, `sc2_who_wins_matchup_matrix_tests`, `scenario_tests`,
+`scenario_placement_properties`, `horizon_pocket_tests`, `horizon_wp21_tests`, `horizon_wp23_tests`, every
+`sim_fixtures` test (`fixture_tests`, `harness_tests`, `trace_tests`), and `client_diagnostics`' library and
+`showcase_storyboard_tests`; and `golden_replay_tests` again in debug. **All pass: every golden checkpoint, pin,
+matrix battle and scenario is unchanged at schema 90. S-M1 did not fire.** (`catalog_reference_values_tests`
+keeps its base failure above.) The new tests, P-1 to P-7 and P-12, pass; with the `Collide` branch disabled
+(scratch edit, reverted) P-1, P-2, P-3 and P-6 fail, so they measure the change.

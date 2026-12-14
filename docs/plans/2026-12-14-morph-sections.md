@@ -596,3 +596,22 @@ B-331 and B-332 close at WP2 and WP5. B-342 is narrowed at WP1.
   proposed Q0219 without filing it).
 - No new `UnitOrder` tag.
 - Scratch: `~/scratch/plan-morph/` (planning), `~/scratch/morph-build/` (build records).
+
+---
+
+## As built (implementation agent, round A, 2026-12-14; before merge)
+
+Branch `morph-build`, from `batch2-build` `59e44554` (batch 2's round A end, schema 90; `batch2-build` has not
+landed, so §11's fallback base applies) with `plan-morph` `2105be99` and `origin/main` `b9aa96bc` merged
+(`8b4b61e5`). WP0–WP2, latent: every golden checkpoint, pin, matrix battle and scenario is unchanged (S-M1 did not
+fire). Evidence: [`2026-12-14-morph-sections`](../evidence/2026-12-14-morph-sections.md).
+
+| WP | Commit | As built |
+|---|---|---|
+| WP0 | `2057831d` | V-1 to V-6 settled (evidence §1.2): pairs form by class in every pipeline (no S-M5); no class-keyed memory; V-4's census matches D-1 (B-369, B-370 unused). **V-5 differs in wording:** `hold_mode_zones` runs in upkeep before the same tick's weapons, so a search at tick t is read by tick t's launches, not t + 1's; recorded for round B (it fixes no period or duration of §2.2). V-7's counters (evidence §1.4): no pinned world has event (a), (b) or (c). B-367, B-368 registered; B-331, B-332 restated |
+| WP1 | `93360a06` | D-1 as planned. `world/switch_clock.rs` (`switch_clock`, `SwitchClock::{destination, collided}`); `landing.rs`'s `placing` reads it (`completed + 1` before the countdown). `movement::collision_class_of` takes the `Collide` branch through `body_stance`; `stance_class` (research override, then `authored_stance_class`) serves both branches, and `StanceResearch::class_override_in` names the stance. Validation in `catalog/modes.rs` (`collide_sections`). Seven data lines. P-1–P-3, P-6, P-7 in `morph_sections_tests.rs`; P-5's authored half in `catalog/modes.rs`; the clock's unit test (V-3). **P-12 is in `coven_catalog_tests.rs`** (`each_derived_mode_keeps_its_twins_collide_ticks`), next to the twin map it reads, rather than `faction_derivation_tests.rs`, which names no shipped row. B-342 narrowed. Gate rule "morph sections" added to `crates/gate/suites.ron` |
+| WP2 | `5f5b1cd6` | D-2 as planned. `researched_collide_ticks` in `world/abilities.rs`; `catalog/landing_retiming.rs` renamed `catalog/section_retiming.rs` with `validate_collide_retimings` (exact over every completed set: the tick ≥ 0, at least one tick of slack to the re-timed channel). `ModeTimingUnlock::of` keeps `UpgradeCatalog::from_definitions` under 100 lines. `smart_servos` gains `leave_collide_ticks_delta: -27`; its U-49 comment narrowed. P-4 and P-5's research half in `morph_sections_tests.rs`. B-331 fixed |
+
+**Not run in this round:** the determinism jobs (P-13 is round B's, with the zone worlds), callgrind and the
+throughput comparison (S-M8; the base bench ran only under the counter patch). The class branch costs one integer
+test for a unit with no channel.
