@@ -67,6 +67,7 @@ use std::collections::BinaryHeap;
 use sim_types::{SimScalar, SimVec2};
 
 use super::cdt::NONE;
+use super::clearance::ClearanceFunnel;
 use super::funnel::{
     arc_middle_at, emit_waypoints, is_free, leg_keeps_clearance, portal_midpoints,
     pull_free_vertices, pull_items, radius_funnel, tangent_exists, turns_with_side, Anchor,
@@ -122,19 +123,44 @@ struct Node {
     // Trade-off: Three points, a length and three depths more per node, and a re-read of the
     //      portals since the apex when it moves.
     funnel: PointFunnel,
+    /// The clearance funnel through the node's channel, up to and including its entry portal
+    /// (D-1 of plan `2026-12-14-partial-knowledge-navigation`): the disc's model path, which the
+    /// dominance rule (D-2) compares at a state. Not part of `g`.
+    // PERFORMANCE RATIONALE:
+    // Why: Dominance compares the cost of two channels to every point of an edge, and recomputing
+    //      a disc funnel from the start costs O(depth) per child.
+    // What: Each node carries its clearance funnel and advances it by its one entry portal. Only
+    //      the portals since the apex are re-read, and only when the apex moves. The channel since
+    //      the apex is an interned id (`MeshSearch::apex_trie`), not a list.
+    // Trade-off: About a hundred bytes more per node, up to four tangents per child, and one trie
+    //      entry per node.
+    clearance: ClearanceFunnel,
 }
 
-/// A portal of the point funnel (D-1 of plan `2026-11-20-tastar-budget`): its ends, left and
-/// right as the route crosses it, and whether each end constrains the funnel.
+/// A portal of the point funnel (D-1 of plan `2026-11-20-tastar-budget`) and of the clearance
+/// funnel (D-1 of plan `2026-12-14-partial-knowledge-navigation`): its ends, left and right as the
+/// route crosses it, and whether each end constrains the funnels.
 #[derive(Debug, Clone, Copy)]
-struct BoundPortal {
-    left: SimVec2,
-    right: SimVec2,
-    /// Whether the left end bounds the funnel (false for a clampable end, see
-    /// `MeshSearch::clampable`).
-    left_bounds: bool,
-    /// Whether the right end bounds the funnel.
-    right_bounds: bool,
+pub(super) struct BoundPortal {
+    /// The left end, in world units.
+    pub(super) left: SimVec2,
+    /// The right end, in world units.
+    pub(super) right: SimVec2,
+    /// Whether the left end bounds the funnels (false for a clampable end, see
+    /// `MeshSearch::classify`).
+    pub(super) left_bounds: bool,
+    /// Whether the right end bounds the funnels.
+    pub(super) right_bounds: bool,
+    /// The mesh vertex at the left end ([`NONE`] in tests that build portals from points).
+    pub(super) left_vertex: u32,
+    /// The mesh vertex at the right end.
+    pub(super) right_vertex: u32,
+    /// The offset sign the clearance funnel gives the left end (`funnel::sigma`): `-1`, a circle
+    /// passed counter-clockwise, or `0` for a free vertex (no edge at it blocks the request), a
+    /// point.
+    pub(super) left_sigma: i32,
+    /// The offset sign of the right end: `1`, a circle passed clockwise, or `0` for a free vertex.
+    pub(super) right_sigma: i32,
 }
 
 /// The point funnel (Simple Stupid Funnel, Mononen) through a node's channel, start first: the
@@ -279,6 +305,19 @@ struct WidenScratch {
     owners: Vec<usize>,
 }
 
+/// An entry of `MeshSearch::apex_trie`: the channel of its parent entry followed by `triangle`.
+#[derive(Debug, Clone, Copy)]
+struct ApexTrieEntry {
+    triangle: u32,
+    /// The first entry that extends this one, or [`NONE`].
+    first_child: u32,
+    /// The next entry with the same parent, or [`NONE`].
+    next_sibling: u32,
+}
+
+/// The empty channel's entry in `MeshSearch::apex_trie`.
+const APEX_TRIE_ROOT: u32 = 0;
+
 /// Reusable buffers of the mesh queries.
 #[derive(Debug, Default)]
 pub struct MeshSearch {
@@ -298,12 +337,13 @@ pub struct MeshSearch {
     lanes: LaneScratch,
     /// Funnel legs that failed the segment predicate since construction (a diagnostic, D-6).
     pub fallbacks: u64,
-    /// Per mesh vertex, whether it is clampable for the current search, stamped:
-    /// `2 * generation + answer`, any other value meaning not yet asked.
+    /// Per mesh vertex, whether it is free and whether it is clampable for the current search,
+    /// stamped: `4 * generation + 2 * free + clampable`, any other generation meaning not yet
+    /// asked.
     // PERFORMANCE RATIONALE:
     // Why: The clampable test is a fan walk and a flood, asked for the same vertex by many
     //      channels of one search.
-    // What: A word per mesh vertex holding the answer under the search's generation, so a new
+    // What: A word per mesh vertex holding both answers under the search's generation, so a new
     //      search starts by bumping the generation instead of clearing.
     // Trade-off: One word per vertex kept between searches.
     clampable: Vec<u32>,
@@ -313,6 +353,12 @@ pub struct MeshSearch {
     near: Vec<u32>,
     /// Portals re-read from a node's ancestors when its funnel's apex moves.
     bound_portals: Vec<BoundPortal>,
+    /// The trie of channels since a clearance funnel's apex (D-1 of plan
+    /// `2026-12-14-partial-knowledge-navigation`): entry 0 is the empty channel, and each other
+    /// entry extends its parent by one triangle. Cleared per pass.
+    apex_trie: Vec<ApexTrieEntry>,
+    /// The triangles since a moved apex, gathered to intern them.
+    apex_triangles: Vec<u32>,
     /// How routes round corners (rule `D-H8`); set by `Pathfinder::set_corner_rule`.
     pub(crate) corner_rule: CornerRule,
     /// Buffers of `D-H8`'s re-emission, boxed so the search (held inline by every world's
@@ -405,6 +451,12 @@ impl MeshSearch {
     fn reset(&mut self, triangles: usize, lane: bool) {
         self.nodes.clear();
         self.open.clear();
+        self.apex_trie.clear();
+        self.apex_trie.push(ApexTrieEntry {
+            triangle: NONE,
+            first_child: NONE,
+            next_sibling: NONE,
+        });
         if lane {
             self.lanes.reset_visits(triangles);
         } else {
@@ -415,7 +467,7 @@ impl MeshSearch {
 
     /// Starts a new generation of the clampable stamps, sized to `vertices`.
     fn begin_clampable(&mut self, vertices: usize) {
-        if self.generation >= u32::MAX >> 1 {
+        if self.generation >= u32::MAX >> 2 {
             self.generation = 0;
             self.clampable.clear();
         }
@@ -554,6 +606,7 @@ impl MeshSearch {
             let h = point_segment_distance(query.goal, a, b);
             let g = self.lower_bound(query, id, a, b);
             let funnel = self.child_funnel(query, id, (tv[prev(k)], tv[next(k)]));
+            let clearance = self.child_clearance(query, (id, child), (tv[prev(k)], tv[next(k)]));
             let entry = mesh
                 .triangle_vertices(child)
                 .iter()
@@ -569,24 +622,27 @@ impl MeshSearch {
                 word,
                 depth: node.depth + 1,
                 funnel,
+                clearance,
             });
         }
     }
 
-    /// Whether mesh vertex `v` is clampable for `query`: a free vertex (no edge at it blocks the
-    /// request) with an obstacle vertex strictly within `rho_max = r + CORNER_SAFETY_MARGIN`.
-    /// The radius funnel may clamp such a portal end outwards along its portal (plan
-    /// `2026-11-19-partial-knowledge-funnel` D-2), so a pull may pass beyond it, and the point
-    /// funnel gives it no side. `rho_max` is the largest radius any pull of the route uses (the
-    /// fitted retry uses less, the zero-room retry `r + ZERO_ROOM_SLACK`).
-    fn clampable(&mut self, query: &Query<'_>, v: u32) -> bool {
+    /// Whether mesh vertex `v` is free for `query` (no edge at it blocks the request), and
+    /// whether it is clampable: a free vertex with an obstacle vertex strictly within
+    /// `rho_max = r + CORNER_SAFETY_MARGIN`. The radius funnel may clamp such a portal end outwards
+    /// along its portal (plan `2026-11-19-partial-knowledge-funnel` D-2), so a pull may pass
+    /// beyond it, and the point funnel gives it no side. `rho_max` is the largest radius any pull
+    /// of the route uses (the fitted retry uses less, the zero-room retry
+    /// `r + ZERO_ROOM_SLACK`). Both answers are stamped per search.
+    fn classify(&mut self, query: &Query<'_>, v: u32) -> (bool, bool) {
         let slot = v as usize;
         let asked = self.clampable[slot];
-        if asked >> 1 == self.generation {
-            return asked & 1 == 1;
+        if asked >> 2 == self.generation {
+            return (asked & 2 == 2, asked & 1 == 1);
         }
         let mesh = query.mesh;
-        let answer = !mesh.vertex_blocks(v, |t| query.access.open(t)) && {
+        let free = !mesh.vertex_blocks(v, |t| query.access.open(t));
+        let clampable = free && {
             let f = mesh.vertex(v).to_sim();
             let rho = query.radius + CORNER_SAFETY_MARGIN;
             obstacle_vertices_near(
@@ -602,18 +658,52 @@ impl MeshSearch {
                 .iter()
                 .any(|&u| mesh.vertex(u).to_sim().distance_sq(f) < rho_sq)
         };
-        self.clampable[slot] = (self.generation << 1) | u32::from(answer);
-        answer
+        self.clampable[slot] =
+            (self.generation << 2) | (u32::from(free) << 1) | u32::from(clampable);
+        (free, clampable)
     }
 
     /// The portal `(left, right)` of mesh vertices, with whether each end bounds the funnel.
     fn bound_portal(&mut self, query: &Query<'_>, (left, right): (u32, u32)) -> BoundPortal {
+        let (left_free, left_clampable) = self.classify(query, left);
+        let (right_free, right_clampable) = self.classify(query, right);
         BoundPortal {
             left: query.mesh.vertex(left).to_sim(),
             right: query.mesh.vertex(right).to_sim(),
-            left_bounds: !self.clampable(query, left),
-            right_bounds: !self.clampable(query, right),
+            left_bounds: !left_clampable,
+            right_bounds: !right_clampable,
+            left_vertex: left,
+            right_vertex: right,
+            left_sigma: if left_free { 0 } else { -1 },
+            right_sigma: i32::from(!right_free),
         }
+    }
+
+    /// Fills `portals` with `entry` preceded by the portals of node `id`'s channel deeper than
+    /// `apex_depth`, start first: what a funnel whose apex moved to `apex_depth` advances through
+    /// again.
+    fn reread_portals(
+        &mut self,
+        query: &Query<'_>,
+        (id, apex_depth): (u32, u32),
+        entry: BoundPortal,
+        portals: &mut Vec<BoundPortal>,
+    ) {
+        portals.clear();
+        portals.push(entry);
+        let mut current = id;
+        loop {
+            let ancestor = self.nodes[current as usize];
+            if ancestor.parent == NONE || ancestor.depth <= apex_depth {
+                break;
+            }
+            let parent = self.nodes[ancestor.parent as usize];
+            let tv = query.mesh.triangle_vertices(parent.triangle);
+            let k = usize::from(ancestor.via);
+            portals.push(self.bound_portal(query, (tv[prev(k)], tv[next(k)])));
+            current = ancestor.parent;
+        }
+        portals.reverse();
     }
 
     /// The point funnel of a child of node `id` entered through the portal `(left, right)`: the
@@ -630,27 +720,90 @@ impl MeshSearch {
         }
         let mut portals = std::mem::take(&mut self.bound_portals);
         loop {
-            portals.clear();
-            portals.push(entry);
-            let mut current = id;
-            loop {
-                let ancestor = self.nodes[current as usize];
-                if ancestor.parent == NONE || ancestor.depth <= funnel.apex_depth {
-                    break;
-                }
-                let parent = self.nodes[ancestor.parent as usize];
-                let tv = query.mesh.triangle_vertices(parent.triangle);
-                let k = usize::from(ancestor.via);
-                portals.push(self.bound_portal(query, (tv[prev(k)], tv[next(k)])));
-                current = ancestor.parent;
-            }
-            portals.reverse();
+            self.reread_portals(query, (id, funnel.apex_depth), entry, &mut portals);
             if funnel.advance(&portals, funnel.apex_depth + 1) {
                 break;
             }
         }
         self.bound_portals = portals;
         funnel
+    }
+
+    /// The clearance funnel (D-1 of plan `2026-12-14-partial-knowledge-navigation`) of a child of
+    /// node `id` entered through the portal `(left, right)` into `triangle`: the node's funnel
+    /// advanced by that portal for circles of radius `r + CORNER_SAFETY_MARGIN` (the shrunk
+    /// pull's), re-read from the ancestors when the apex moves before it as
+    /// [`Self::child_funnel`] does, and its channel since the apex interned.
+    fn child_clearance(
+        &mut self,
+        query: &Query<'_>,
+        (id, triangle): (u32, u32),
+        portal: (u32, u32),
+    ) -> ClearanceFunnel {
+        let node = self.nodes[id as usize];
+        let rho = query.radius + CORNER_SAFETY_MARGIN;
+        let mut funnel = node.clearance;
+        let entry = self.bound_portal(query, portal);
+        if !funnel.advance(&[entry], node.depth + 1, rho) {
+            let mut portals = std::mem::take(&mut self.bound_portals);
+            loop {
+                self.reread_portals(query, (id, funnel.apex_depth), entry, &mut portals);
+                if funnel.advance(&portals, funnel.apex_depth + 1, rho) {
+                    break;
+                }
+            }
+            self.bound_portals = portals;
+        }
+        funnel.since_apex = if (funnel.apex, funnel.apex_depth)
+            == (node.clearance.apex, node.clearance.apex_depth)
+        {
+            self.intern_apex(node.clearance.since_apex, triangle)
+        } else {
+            self.since_apex((id, triangle), funnel.apex_depth)
+        };
+        funnel
+    }
+
+    /// The trie entry of the channel `parent` followed by `triangle`, added if new.
+    fn intern_apex(&mut self, parent: u32, triangle: u32) -> u32 {
+        let mut entry = self.apex_trie[parent as usize].first_child;
+        while entry != NONE {
+            let candidate = self.apex_trie[entry as usize];
+            if candidate.triangle == triangle {
+                return entry;
+            }
+            entry = candidate.next_sibling;
+        }
+        let id = u32::try_from(self.apex_trie.len()).unwrap_or(NONE);
+        let first_child = self.apex_trie[parent as usize].first_child;
+        self.apex_trie.push(ApexTrieEntry {
+            triangle,
+            first_child: NONE,
+            next_sibling: first_child,
+        });
+        self.apex_trie[parent as usize].first_child = id;
+        id
+    }
+
+    /// The interned channel since an apex at `apex_depth` of a child of node `id` in `triangle`:
+    /// the triangles of the child's channel from the one entered through the apex's portal (at
+    /// depth `apex_depth`) to `triangle`.
+    fn since_apex(&mut self, (id, triangle): (u32, u32), apex_depth: u32) -> u32 {
+        let mut triangles = std::mem::take(&mut self.apex_triangles);
+        triangles.clear();
+        triangles.push(triangle);
+        let mut current = id;
+        while current != NONE && self.nodes[current as usize].depth >= apex_depth {
+            let node = self.nodes[current as usize];
+            triangles.push(node.triangle);
+            current = node.parent;
+        }
+        let mut entry = APEX_TRIE_ROOT;
+        for &t in triangles.iter().rev() {
+            entry = self.intern_apex(entry, t);
+        }
+        self.apex_triangles = triangles;
+        entry
     }
 
     /// An admissible lower bound on the length of any route of this channel from the start to
@@ -1227,6 +1380,7 @@ impl MeshSearch {
         let end_vertices = [s[0], s[1], s[2], g[0], g[1], g[2]];
         self.reset(query.mesh.triangle_count(), query.lane.is_some());
         self.begin_clampable(query.mesh.vertex_count());
+        let since_apex = self.intern_apex(APEX_TRIE_ROOT, start_triangle);
         self.push(Node {
             triangle: start_triangle,
             entry: NO_EDGE,
@@ -1237,6 +1391,10 @@ impl MeshSearch {
             word: WORD_ROOT,
             depth: 0,
             funnel: PointFunnel::at(query.start),
+            clearance: ClearanceFunnel {
+                since_apex,
+                ..ClearanceFunnel::at(query.start)
+            },
         });
         let mut best: Option<(FunnelRoute, Vec<(u32, u32)>)> = None;
         let mut expansions = 0u32;
@@ -1854,6 +2012,10 @@ mod tests {
                     right,
                     left_bounds: Some(left) != skipped,
                     right_bounds: Some(right) != skipped,
+                    left_vertex: NONE,
+                    right_vertex: NONE,
+                    left_sigma: -1,
+                    right_sigma: 1,
                 }
             })
             .collect()
@@ -2081,6 +2243,17 @@ mod tests {
         excess: Vec<(f32, f32)>,
         /// Nodes whose incremental funnel differs from the funnel recomputed from the start.
         diverged: u32,
+        /// Nodes audited.
+        nodes: u32,
+        /// Nodes whose incremental clearance funnel differs from the one recomputed from the
+        /// start through their channel (P-2 of plan `2026-12-14-partial-knowledge-navigation`).
+        clearance_diverged: u32,
+        /// Nodes whose clearance funnel has bent (its apex is a vertex).
+        bent: u32,
+        /// Nodes whose clearance funnel is covered at their depth.
+        covered: u32,
+        /// Nodes whose clearance funnel is pinched.
+        pinched: u32,
     }
 
     /// Runs TA*'s first pass for `request` as `route` sets it up and checks every node it
@@ -2163,6 +2336,7 @@ mod tests {
                 audit.diverged += 1;
             }
             let node = search.nodes[id as usize];
+            audit_clearance(search, query, (id, node), &portals, audit);
             if node.triangle != goal_triangle || node.parent == NONE {
                 continue;
             }
@@ -2197,6 +2371,212 @@ mod tests {
                 current = on.parent;
             }
         }
+    }
+
+    /// P-2's check of node `id` (D-1 of plan `2026-12-14-partial-knowledge-navigation`): its
+    /// incremental clearance funnel equals the one recomputed from the start through `portals`,
+    /// its channel's portals, including the interned channel since the apex (re-interned from the
+    /// node's triangles, which returns the same entry when the channel is already in the trie).
+    fn audit_clearance(
+        search: &mut MeshSearch,
+        query: &Query<'_>,
+        (id, node): (u32, Node),
+        portals: &[BoundPortal],
+        audit: &mut Audit,
+    ) {
+        let rho = query.radius + CORNER_SAFETY_MARGIN;
+        let mut recomputed = ClearanceFunnel::at(query.start);
+        assert!(
+            recomputed.advance(portals, 1, rho),
+            "the start apex never moves back"
+        );
+        recomputed.since_apex = if node.parent == NONE {
+            search.intern_apex(APEX_TRIE_ROOT, node.triangle)
+        } else {
+            search.since_apex((node.parent, node.triangle), recomputed.apex_depth)
+        };
+        let kept = node.clearance;
+        audit.nodes += 1;
+        audit.clearance_diverged += u32::from(kept != recomputed);
+        audit.bent += u32::from(kept.apex_key() != super::super::clearance::Apex::Start);
+        audit.covered += u32::from(kept.covered(node.depth));
+        audit.pinched += u32::from(kept.pinched);
+        if kept != recomputed && audit.clearance_diverged == 1 {
+            eprintln!("node {id}: kept {kept:?}, recomputed {recomputed:?}");
+        }
+    }
+
+    /// One of P-1's and P-2's maps (plan `2026-12-14-partial-knowledge-navigation` §7): a 24 × 24
+    /// open map with 3 to 8 seeded structures of the corpus's shapes (contours for an odd
+    /// `number`, full squares for an even one), each known as a whole or cell by cell (by
+    /// `number / 2`'s parity), and 16 requests between seeded cell centres with shipped radii.
+    fn small_layout(number: u64) -> std::result::Result<Layout, String> {
+        let mut state = number.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x0d0e;
+        let mut map = GameMap::new(24, 24, crate::MapCell::default_ground(crate::CliffLevel(0)))
+            .map_err(|e| e.to_string())?;
+        let count = 3 + u32::try_from(layout_draw(&mut state, 6)).unwrap_or(0);
+        for attempt in 0..count * 6 {
+            let (width, height, half_width_q, half_height_q, chamfer_q) =
+                SHAPES[usize::try_from(layout_draw(&mut state, 7)).unwrap_or(0)];
+            let cell = (
+                u32::try_from(layout_draw(&mut state, 19)).unwrap_or(0),
+                u32::try_from(layout_draw(&mut state, 19)).unwrap_or(0),
+            );
+            let footprint = if number % 2 == 1 {
+                StructureFootprint {
+                    width,
+                    height,
+                    shape: FootprintShape::Box {
+                        half_width_q,
+                        half_height_q,
+                        chamfer_q,
+                    },
+                }
+            } else {
+                StructureFootprint::square(width, height)
+            };
+            // A refused placement (overlap, off the map) is a draw that places nothing.
+            if map
+                .place_structure(EntityId(50_000 + attempt), cell, footprint)
+                .is_ok()
+                && map.structures().len() == count as usize
+            {
+                break;
+            }
+        }
+        let per_cell = (number / 2) % 2 == 1;
+        let mut known = vec![false; 24 * 24];
+        for structure in map.structures().values() {
+            let whole = layout_draw(&mut state, 2) == 0;
+            let (left, top) = structure.top_left;
+            for y in top..top + u32::from(structure.height) {
+                for x in left..left + u32::from(structure.width) {
+                    known[(y * 24 + x) as usize] = if per_cell {
+                        layout_draw(&mut state, 2) == 0
+                    } else {
+                        whole
+                    };
+                }
+            }
+        }
+        let mut requests = Vec::new();
+        for _ in 0..16 {
+            let mut centre = || {
+                let x = u32::try_from(layout_draw(&mut state, 24)).unwrap_or(0);
+                let y = u32::try_from(layout_draw(&mut state, 24)).unwrap_or(0);
+                map.cell_to_world_center(x, y).map_err(|e| e.to_string())
+            };
+            let (start, goal) = (centre()?, centre()?);
+            let sixteenths = RADII[usize::try_from(layout_draw(&mut state, 9)).unwrap_or(0)];
+            requests.push((start, goal, SimScalar::from_raw(sixteenths << 28)));
+        }
+        Ok((map, Some(known), requests))
+    }
+
+    /// P-2 of plan `2026-12-14-partial-knowledge-navigation` (D-1): on 64 of P-1's seeded small
+    /// maps, every node TA*'s first pass pushes carries the clearance funnel recomputed from the
+    /// start through its channel (apex, depth, arrival, `L`, sides, the channel since the apex,
+    /// pinched; covered follows from them), and enough of them bend and are covered for the
+    /// equality to test the funnel's steps.
+    #[test]
+    fn the_clearance_funnel_is_incremental() -> std::result::Result<(), String> {
+        let mut total = Audit::default();
+        for number in 0..64 {
+            let (map, known, requests) = small_layout(number)?;
+            let mesh = NavMesh::build(&map).map_err(|e| e.to_string())?;
+            let mut search = MeshSearch::default();
+            for (start, goal, radius) in requests {
+                let request = PathRequestWithVision {
+                    start,
+                    goal,
+                    radius,
+                    vision: None,
+                    block_unexplored_ramps: false,
+                    known_structures: known.as_deref(),
+                    class: crate::TerrainClass::GROUND,
+                };
+                let audit = audit_channels(&mesh, &mut search, &map, &request);
+                total.nodes += audit.nodes;
+                total.clearance_diverged += audit.clearance_diverged;
+                total.bent += audit.bent;
+                total.covered += audit.covered;
+                total.pinched += audit.pinched;
+            }
+        }
+        eprintln!(
+            "{} nodes: {} bent, {} covered, {} pinched, {} diverged",
+            total.nodes, total.bent, total.covered, total.pinched, total.clearance_diverged
+        );
+        assert_eq!(total.clearance_diverged, 0);
+        assert!(total.nodes > 10_000, "only {} nodes", total.nodes);
+        assert!(total.bent > total.nodes / 10, "only {} bent", total.bent);
+        assert!(
+            total.covered > total.nodes / 10,
+            "only {} covered",
+            total.covered
+        );
+        Ok(())
+    }
+
+    /// D-1's geometry on a hand-built channel (plan `2026-12-14-partial-knowledge-navigation`): a
+    /// path from the origin east past the corner C (10, 0), clockwise, and south past the corner D
+    /// (10, −10), clockwise, with free ends opposite. Advanced through the portals and a last
+    /// portal at the goal (0, −12), the funnel bends at C, then at D, and its `L` is the tangent
+    /// from the origin to C's circle, `√(100 − ρ²)`, plus the arc on C from the tangent's
+    /// direction to straight south, `ρ (π/2 + asin(ρ / 10))`, plus the straight 10 to D's circle;
+    /// it meets D's circle heading south. One binary angle unit of arc is `ρ · 9.6 × 10⁻⁵`.
+    #[test]
+    fn the_clearance_funnel_rounds_two_corners() {
+        let rho = SimScalar::ONE;
+        let end = |(x, y): (f64, f64), vertex: u32, free: bool| (at(x, y), vertex, free);
+        let portal = |l: (SimVec2, u32, bool), r: (SimVec2, u32, bool)| BoundPortal {
+            left: l.0,
+            right: r.0,
+            left_bounds: true,
+            right_bounds: true,
+            left_vertex: l.1,
+            right_vertex: r.1,
+            left_sigma: if l.2 { 0 } else { -1 },
+            right_sigma: i32::from(!r.2),
+        };
+        let (c, d) = (end((10.0, 0.0), 1, false), end((10.0, -10.0), 2, false));
+        let goal = end((0.0, -12.0), 9, true);
+        let portals = [
+            portal(end((10.0, 5.0), 3, true), c),
+            portal(end((15.0, -5.0), 4, true), c),
+            portal(end((15.0, -10.0), 5, true), d),
+            portal(end((10.0, -15.0), 6, true), d),
+            portal(goal, goal),
+        ];
+        let mut funnel = ClearanceFunnel::at(at(0.0, 0.0));
+        for depth in 1..=portals.len() {
+            let at_depth = u32::try_from(depth).unwrap_or(u32::MAX);
+            if !funnel.advance(&portals[depth - 1..depth], at_depth, rho) {
+                let from = funnel.apex_depth as usize;
+                assert!(funnel.advance(&portals[from..depth], funnel.apex_depth + 1, rho));
+            }
+        }
+        assert!(!funnel.pinched);
+        assert_eq!(
+            (funnel.apex.vertex, funnel.apex.sigma),
+            (2, 1),
+            "{funnel:?}"
+        );
+        assert_eq!(funnel.apex_depth, 4);
+        let r = 1.0_f64;
+        let expected =
+            (100.0 - r * r).sqrt() + r * (std::f64::consts::FRAC_PI_2 + (r / 10.0).asin()) + 10.0;
+        let error = (f64::from(funnel.length.to_f32()) - expected).abs();
+        assert!(
+            error < 1e-3,
+            "L {} against {expected}",
+            funnel.length.to_f32()
+        );
+        assert!(
+            (funnel.arrival - at(0.0, -1.0)).length() < SimScalar::from_num(1e-4),
+            "arrival {:?}",
+            funnel.arrival
+        );
     }
 
     /// T5 of plan `2026-11-20-tastar-budget` (per-cell squares layout 142 q 0, r 1.0, a route of
