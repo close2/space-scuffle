@@ -558,3 +558,27 @@ Decision:
 - **WP3 authors both:** Blink 360 (no turn, no change), Shadow Stride 0 under U-58. A later answer to Q0220 U-58 changes only the
   data. B-371 closes with WP5's re-record.
 - **Order of work.** This is built at the start of round B, before WP3's arcs, with every arc still 360: S-F1 applies to it.
+
+**Round B (Amendment 1, WP3–WP6), branch `facing-build`**, on round A (`f8b74e21`). `origin/main` and `morph-build`
+had not moved, so nothing was merged. Evidence:
+[`docs/evidence/2026-12-14-cast-facing.md`](../evidence/2026-12-14-cast-facing.md) §3–§4.
+
+- **Amendment 1** (`8ebbb035`): `AbilitySpec::is_point_teleport`; the gate and validation read `facing_arc_deg`
+  on a teleport aimed at a point. The command phase still teleports at once a caster that faces its point. One
+  that does not face it gets the cast order at the front of its queue (`defers_unfaced_teleport`,
+  `Entity::issue_cast_at_front`), ahead of the orders it keeps. The movement phase then turns it, teleports it and
+  pops the order, so it resumes its other orders as after an instant teleport. Waiting at the front, the order
+  also waits behind a weapon's wind-up or a channel, which only a caster that has to turn can meet. Blink and
+  Shadow Stride carried `360` and every teleport literal in the tests `360`: S-F1 held (evidence §3).
+- **WP3** (`883eadb0`): the arcs of D-3 with their citations; Shadow Stride takes the default (Amendment 1).
+  Shipped-row tests P-1, P-4, P-5, P-6 and the teleports; P-10 in the shipped-arc table and in
+  `faction_derivation_tests`. **P-11 stays on its scratch ability:** the shipped Graviton Beam, the one
+  re-executable catalog ability, never re-casts, because its target still bears the lingering disable when the
+  channel ends (batch 2's `p7_graviton_beam_does_not_re_execute_on_its_lingering_target`).
+- **Moved worlds:** no golden checkpoint, pin or recorded matrix outcome moved. Two matrix battles moved with their
+  claims intact on every seed (`37a_abduct_sieged_tank`, `38a_fungal_turns_zerglings`): each cast lands a tick or
+  so later, after its caster's turn. They are restated with a trace under Q0190 (a) in evidence §4.2. S-F4 did not
+  fire.
+- **WP4:** the client's command, card, cast and order tests passed; no production change (evidence §4.3).
+- **WP5:** nothing to re-record (evidence §4.4). B-367 and B-371 fixed; B-372 unused.
+- **S-F7:** callgrind +0.012 % per tick, throughput floor met, wasm32 goldens identical (evidence §4.5).
