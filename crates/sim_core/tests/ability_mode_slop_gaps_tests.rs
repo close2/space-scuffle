@@ -748,19 +748,21 @@ fn tentacle_impact_tick(path: SimScalar) -> u32 {
     let acceleration = SimScalar::from_num(0.06272);
     let (mut speed, mut flown, mut max) =
         (SimScalar::ZERO, SimScalar::ZERO, SimScalar::from_num(0.672));
-    for tick in 1..1000 {
-        if flown >= SimScalar::from_num(4.5) {
-            max = SimScalar::from_num(2.24);
-        }
-        let next = (speed + acceleration).min(max);
-        let step = (speed + next) / 2;
-        if path - flown <= step {
-            return tick;
-        }
-        flown += step;
-        speed = next;
-    }
-    unreachable!("the tentacle arrives")
+    (1..1000)
+        .find(|_| {
+            if flown >= SimScalar::from_num(4.5) {
+                max = SimScalar::from_num(2.24);
+            }
+            let next = (speed + acceleration).min(max);
+            let step = (speed + next) / 2;
+            if path - flown <= step {
+                return true;
+            }
+            flown += step;
+            speed = next;
+            false
+        })
+        .expect("invariant: the law reaches any path below 1000 ticks")
 }
 
 /// P-8 (WP6, D-8, B-325): Neural Parasite's tentacle starts at rest, gains 0.06272 a tick to
