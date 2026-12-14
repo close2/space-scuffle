@@ -1,4 +1,4 @@
-# Q0226: Interim placeholders for the Swarm only, or for the Coven and Enclave too? (and two engine details)
+# Q0227: Interim placeholders for the Swarm only, or for the Coven and Enclave too? (and two engine details)
 
 - **Asked:** 2026-12-15 (plan [`2026-12-15-swarm-playable`](../../plans/2026-12-15-swarm-playable.md) §13)
 - **Blocking:** no

@@ -193,7 +193,7 @@ excludes, and the Coven.
 
 | # | Item | Default if unsettled |
 |---|---|---|
-| V-1 | Which `BurrowCreepTumorDown` section switches the footprint, and its time (`liberty` AbilData, the 5.0.14 mirror used by the creep and morph-sections plans) | The `Stats` end (Q0197 (a)'s reading; Q0226 U-63) |
+| V-1 | Which `BurrowCreepTumorDown` section switches the footprint, and its time (`liberty` AbilData, the 5.0.14 mirror used by the creep and morph-sections plans) | The `Stats` end (Q0197 (a)'s reading; Q0227 U-63) |
 | V-2 | Every reader of `GameMap::structures()` and of the structure clearance grid: `navmesh/mod.rs` `StructureEdges`, `pathfinding.rs` `mark_structure_walls`, `wall_contact`, `is_clear_within`, `movement/mod.rs` (two sites), `frontier.rs`, `flee.rs`, `structure_reach.rs`, `locomotion.rs` `structure_contact`, `solver.rs` `terrain_step`, `horizon_pass.rs`. Each is sorted as an **obstacle** reader (skips an open footprint) or a **structure** reader (keeps it: targeting, reach, placement, knowledge) | — (a reader that fits neither stops WP4, S-W5) |
 | V-3 | `known_blocked_cells` (partial-knowledge placement memory): whether an open footprint is recorded for movement or only for placement | Placement only |
 | V-4 | The single place where each pipeline (`Horizon`, `Solver`) commits a contact displacement against terrain (`settle_on_terrain`, `permits_segment`, `slide_target`) | — (S-W6 if there are two independent sites) |
@@ -243,7 +243,7 @@ as `S`'s own files, with a provenance record that names `D` and marks the atlas 
    (`burrowed_stances_without_an_atlas_are_drawn_from_their_units_clips`). Borrowing `burrow_scorpion-burrowed`
    would show a Lurker mound for a Drone, which says nothing true.
 5. **Authority.** Only Q0223 (b) authorises placeholders, and only for the Sylvan Swarm faction (the loader refuses
-   an entry whose identity is of another faction, D-2). Extending them needs an owner answer (Q0226 (b)).
+   an entry whose identity is of another faction, D-2). Extending them needs an owner answer (Q0227 (b)).
 6. **Never final.** Every reader labels it (D-3 audit, D-6 client, evidence captions). B-378 stays open while the
    list is not empty.
 
@@ -480,7 +480,7 @@ donor changes in data. That is an amendment note, not a code change.
   picks units before structures and adds whole groups.
 - **Training from larva.** The larva's `Morph` entries on the card send `UnitOrder::Produce` to the larva's hatchery,
   the same command the hatchery card sends. The recipient is the selected group's hatchery with the most standing
-  larva not yet ordered this frame, the lowest id on a tie: `hatch_recipient`'s rule (Q0226 U-64). The simulation
+  larva not yet ordered this frame, the lowest id on a tie: `hatch_recipient`'s rule (Q0227 U-64). The simulation
   then consumes its lowest-id idle larva (morphs D-9).
 - **The panel** shows the group as larva of each hatchery, with the count.
 - B-298 still holds: a larva accepts only morph orders.
@@ -501,7 +501,7 @@ runtime assets. GPU children go through `support/gpu_run.rs`. It asserts:
 - The tumor's `footprint` and `footprint_ticks` and the larva's `requires_creep` are inherited by their Coven twins
   through `faction_derivations.ron` (modes and capabilities are copied).
 - Coven slugs are **not** placeholders (D-1 rule 5): the loader refuses a non-Swarm entry. No Coven loadout is added,
-  so the Coven stays unplayable until its g3 batch (WP-H4c) or an owner answer (Q0226).
+  so the Coven stays unplayable until its g3 batch (WP-H4c) or an owner answer (Q0227).
 - `faction_derivation_tests.rs` gains P-14.
 
 ### D-13. Alternatives considered
@@ -594,7 +594,7 @@ harness's development range, the showcase scenarios):
 | S-W7 | The `creep` throughput row below 25 ticks/s, or callgrind `64x64, 400` above +2 % Ir per tick against the base | Stop; report. Incremental mesh updates need their own plan |
 | S-W8 | A determinism difference between the four builds | Stop; report the row |
 | S-W9 | Production code names a unit, structure, faction, mode or donor (C5), or embeds the placeholder list (C6) | Stop; read the data |
-| S-W10 | A verify item contradicts §2.3 or a default of Q0226 | Stop before the affected WP; the orchestrator amends |
+| S-W10 | A verify item contradicts §2.3 or a default of Q0227 | Stop before the affected WP; the orchestrator amends |
 | S-W11 | WP-H4d lands Swarm atlases during the build | Not a stop: the builder rebases, deletes those entries (D-5) and records it |
 
 ---
@@ -674,7 +674,7 @@ targeted tests. A verifier runs `cargo gate package` once, on the final tree (Q0
 - `## As built`.
 - The README row's status and evidence.
 - The grey matting plan's amendment pointer (§10).
-- Q0226's state.
+- Q0227's state.
 
 ---
 
@@ -690,13 +690,13 @@ targeted tests. A verifier runs `cargo gate package` once, on the final tree (Q0
 | WP5 | `crates/sim_types/src/player_view.rs`, `crates/sim_core/src/player_view.rs`, `crates/client/src/{battle_input/mod.rs, battle_selection.rs, battle_hud/card.rs, battle_hud/actions.rs}` |
 | WP6 | `crates/client/tests/swarm_card_live_tests.rs` (new), the evidence file |
 | WP7 | golden and pin fixtures, `golden_replay_swarm` (new), the evidence file |
-| WP8 | `DESIGN.md`, `docs/plans/README.md`, this plan, `docs/plans/2026-12-09-grey-backdrop-ml-matting.md` (pointer), `docs/questions/open/0226-swarm-placeholder-details.md` |
+| WP8 | `DESIGN.md`, `docs/plans/README.md`, this plan, `docs/plans/2026-12-09-grey-backdrop-ml-matting.md` (pointer), `docs/questions/open/0227-swarm-placeholder-details.md` |
 
 ---
 
 ## 13. Owner questions
 
-**Filed:** [Q0226](../questions/open/0226-swarm-placeholder-details.md). Blocking: no. It asks one real choice and
+**Filed:** [Q0227](../questions/open/0227-swarm-placeholder-details.md). Blocking: no. It asks one real choice and
 two engine details:
 - **(main choice)** Placeholders stay Sylvan Swarm only, as Q0223 named (default (a)). (b) extends the same mechanism
   to the Nocturne Coven and the Cosmic Enclave, with a loadout each.
@@ -723,7 +723,7 @@ and Q0223 (b) left B-235 open.
 |---|---|
 | B-235, Q0144 (b): Brood Lord escorts drawn | A real escort clip is required (Q0144 (b)). Q0223 (b) keeps it open; a placeholder escort would not meet Q0144's answer |
 | B-327, Swarm casters' channel clips | Q0223 (b) keeps it open. No donor holds a channel clip, and the Idle interim is unchanged |
-| Coven and Enclave playability | Not authorised by Q0223 (Q0226) |
+| Coven and Enclave playability | Not authorised by Q0223 (Q0227) |
 | Real Swarm clips | The owner's pipeline (grey matting WP-H4d). This plan only hands over to it (D-5) |
 | Burrowed-mode clips | Owed. B-345's remainder moves into B-378. No mode placeholder (D-1 rule 4) |
 | A start count of larva | 5.0.14 starts with 3; V-8 decides whether the scenario format grants them. No new start mechanism here |
@@ -769,7 +769,7 @@ open.
 
 - Checksum schema **93** provisional (`main` at 92).
 - Bugs: **B-378** registered at WP0; **B-379 and B-380 reserved**. The next free number is then B-381.
-- Question **Q0226**; engine details **U-63 and U-64** (U-58 to U-62 are the cast-facing plan's).
+- Question **Q0227**; engine details **U-63 and U-64** (U-58 to U-62 are the cast-facing plan's).
 - Provenance format **5** (4 is the grey matting plan's).
 - No new `UnitOrder` tag.
 - Scratch: `~/scratch/plan-swarm/` (planning), `~/scratch/swarm-build/` (build records).
