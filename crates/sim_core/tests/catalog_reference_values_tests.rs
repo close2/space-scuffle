@@ -8521,7 +8521,7 @@ const SC2_BURROWED_STANCES: [BurrowRow; 9] = [
 ];
 
 /// P-18 of plan `2026-12-08-zerg-burrow`: each burrowed stance's timings, sight, regeneration,
-/// orders, kept abilities (none), weapons (none), cloak and motion follow 5.0.14, and its
+/// orders, kept abilities (the unburrow, and the cards' casts), weapons (none), cloak and motion follow 5.0.14, and its
 /// placement search is its footprint radius plus one ring of 0.5 (Amendment 3); every shipped
 /// burrowing unit but the Lurker analogue has a row.
 #[test]
@@ -8564,13 +8564,18 @@ fn burrowed_stances_follow_starcraft() -> TestResult {
             "{at}: orders"
         );
         // A burrowed stance keeps only its unburrow, and the Baneling analogue's its Explode
-        // (`liberty` UnitData:9418; plan `2026-12-12-sc2-mechanic-gaps` D-3, E2).
-        let kept: Vec<String> = arch
+        // (`liberty` UnitData:9418; plan `2026-12-12-sc2-mechanic-gaps` D-3, E2), and the Infestor
+        // analogue's its Neural Parasite (`InfestorBurrowed` card, balancemulti UnitData:782-817;
+        // plan `2026-12-13-sc2-ability-mode-and-slop-gaps` D-4).
+        let mut kept: Vec<String> = arch
             .abilities
             .iter()
             .filter(|ability| matches!(ability.effect, sim_types::AbilityEffectSpec::Detonate))
             .map(|ability| ability.name.clone())
             .collect();
+        if name == "Infestor" {
+            kept.push("Neural Parasite".to_owned());
+        }
         assert_eq!(
             mode.abilities,
             sim_types::StanceAbilities::Only(kept),

@@ -30,8 +30,9 @@
 use crate::catalog::EffectNode;
 use crate::economy::{GameCommandError, GameCommandReceipt};
 use crate::effects::filter::unit_target;
+use crate::movement::MovementInvariant;
 use crate::SimWorld;
-use sim_types::{ChannelSpec, EntityId, PlayerId, SimScalar, Tick};
+use sim_types::{ChannelSpec, EntityId, PlayerId, SimScalar, Tick, UnitOrder};
 
 /// Why a spell channel ended (plan `2026-12-08-control-spells` D-1). Published for tests and the
 /// feed in [`ChannelEndRecord`]; hashed while pending in [`SpellChannel::pending_end`].
@@ -301,6 +302,57 @@ impl SimWorld {
             ability_index: channel.ability_index,
             reason,
         });
+        if reason == ChannelEnd::Finished {
+            self.re_execute(caster, channel.ability_index, channel.target);
+        }
+    }
+
+    /// Re-casts a re-executable ability whose channel of `caster` on `target` has just finished
+    /// by itself (5.0.14 `Flags ReExecutable`; plan `2026-12-13-sc2-ability-mode-and-slop-gaps`
+    /// D-5, Amendment 1): when the channel's `re_executable` is set, no order waits behind it,
+    /// and the cast would pass admission's target, energy and readiness checks now, the caster
+    /// is given the same cast again as its one order. Its range is the ordinary approach's
+    /// (Q0218 U-51), and the next movement phase admits it as any cast and drops it if refused.
+    /// Otherwise nothing is given: a refused re-cast is dropped, never held for later (U-46).
+    fn re_execute(&mut self, caster: EntityId, ability_index: u8, target: EntityId) {
+        if !self
+            .channel_spec(caster, ability_index)
+            .is_some_and(|spec| spec.re_executable)
+        {
+            return;
+        }
+        let Some(entity) = self.entities.get(&caster) else {
+            return;
+        };
+        let Some(arch) = self.catalog.get(entity.unit_type_id).ok() else {
+            return;
+        };
+        let Some(ability) = arch.abilities.get(usize::from(ability_index)) else {
+            return;
+        };
+        let admitted = entity.is_alive()
+            && entity.order_queue.is_empty()
+            && entity.energy >= ability.energy_cost
+            && entity.ability_ready(arch, ability_index)
+            && self.cast_target_admitted(entity, ability, ability_index, (None, Some(target)));
+        if !admitted {
+            return;
+        }
+        let order = UnitOrder::CastAbility {
+            ability_index,
+            target_pos: None,
+            target_entity: Some(target),
+        };
+        let issued = self
+            .entities
+            .get_mut(&caster)
+            .map(|entity| entity.issue_order(order, false));
+        if let Some(Err(source)) = issued {
+            self.report_movement_invariant(MovementInvariant::Admission {
+                entity: caster,
+                source,
+            });
+        }
     }
 
     /// Notes `reason` on the channel of `unit`, if it holds one, for the next pass to end it.

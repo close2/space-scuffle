@@ -7,7 +7,8 @@
 //! - P-1 (WP1): the removed `CloakToggle` variant is refused by the loader.
 //! - P-2, P-3 (WP2): Smart Servos re-times the Viking analogue's switches and its landing glide,
 //!   and the loader refuses a glide re-timing that could leave the channel or the mode's landing.
-//! - P-6, P-7 (WP3): Neural Parasite from burrow, and Graviton Beam's re-execution.
+//! - P-6 (WP3): Neural Parasite from burrow. P-7 (re-execution, Amendment 1) and B-364 are in
+//!   `graviton_beam_tests.rs`, beside the scratch channel they reuse.
 //! - P-10, P-11 (WP4): the Drone analogue brakes to rest before it burrows.
 //! - P-12 (WP5): the Warp Gate analogue's back morph holds the Gateway's automatic morph off.
 //!

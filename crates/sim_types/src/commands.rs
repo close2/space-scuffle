@@ -918,6 +918,12 @@ pub struct ChannelSpec {
     /// `TargetIsVisible` periodic validator).
     #[serde(default)]
     pub requires_target_visible: bool,
+    /// `Flags ReExecutable`: when the channel finishes by itself (its persistent's last pulse)
+    /// and no order waits behind it, the caster casts the ability once more on the same target,
+    /// through ordinary admission; a refused re-cast is dropped (plan
+    /// `2026-12-13-sc2-ability-mode-and-slop-gaps` D-5 and Amendment 1).
+    #[serde(default)]
+    pub re_executable: bool,
 }
 
 impl AbilityEffectSpec {

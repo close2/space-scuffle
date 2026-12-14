@@ -101,6 +101,7 @@ fn setup() -> (SimWorld, UnitTypeId, Slots) {
         cancelable: true,
         uninterruptible: true,
         requires_target_visible: true,
+        re_executable: false,
     };
     let arch = w.catalog.get_mut(kind).expect("listed");
     arch.abilities.push(ability("Beam", "beam", spec));

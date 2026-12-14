@@ -833,7 +833,9 @@
                     // 2026-12-08-control-spells D-6. A channel: the caster holds the target until the
                     // persistent's last pulse, Cancel, a new order, or the target leaving 4 + 4
                     // (RangeSlop 4, :762) or its sight; a stun does not end it
-                    // (UninterruptibleArray Channel, :753). ReExecutable (:748) is not modelled (B-324).
+                    // (UninterruptibleArray Channel, :753). ReExecutable (:748): a channel that
+                    // finishes by itself re-casts once on the same target, dropped if refused
+                    // (plan 2026-12-13-sc2-ability-mode-and-slop-gaps D-5, Amendment 1).
                     name: "Graviton Beam",
                     target_kind: TargetEntity,
                     energy_cost: 50.0,                  // Cost Vital Energy 50, :750
@@ -842,17 +844,22 @@
                     // TargetFilters "Ground,Visible;Self,Neutral,Massive,Structure,Destructible,
                     // Invulnerable", :751: own, allied and enemy ground units; target vision required.
                     // The plane is the combat plane, so a lifted unit is not a target again.
+                    // The persistent's validator NoGravitonBeamInProgress (EffectData:1297)
+                    // refuses a unit under the lingering disable; the filter names it too, so
+                    // such a cast is refused before its energy is paid (B-364).
                     target_filter: Some((
                         alliance: AnyButSelf,
                         planes: [Ground],
                         structures: Exclude,
                         without_attributes: [Massive],
+                        without_statuses: ["graviton_beam"],
                     )),
                     channel: Some((
                         range_slop: 4.0,                // RangeSlop, :762
                         cancelable: true,               // CancelableArray Channel, :752
                         uninterruptible: true,          // UninterruptibleArray Channel, :753
                         requires_target_visible: true,  // GravitonBeamValidators TargetIsVisible, libertymulti ValidatorData:8-14
+                        re_executable: true,            // Flags ReExecutable, :748
                     )),
                     effect: Effect("graviton_beam"),
                     // Flags AllowMovement and NoDeceleration, :746-747 (plan

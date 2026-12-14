@@ -799,6 +799,7 @@ fn channels_are_checked_against_their_trees() {
         cancelable: true,
         uninterruptible: true,
         requires_target_visible: false,
+        re_executable: false,
     };
     let ability = |effect: &str, kind, channel| AbilitySpec {
         name: "Channel".into(),
