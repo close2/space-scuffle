@@ -201,7 +201,7 @@ pub struct LogEntry {
 ///
 /// # Errors
 /// The reason, when there is no entry or the last one is malformed.
-pub fn parse_log_entry(text: &str, clip_file: &str) -> Result<LogEntry, String> {
+fn parse_log_entry(text: &str, clip_file: &str) -> Result<LogEntry, String> {
     let line = text
         .lines()
         .rev()
