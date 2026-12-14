@@ -2379,6 +2379,11 @@ pub(crate) struct ModeZoneDef {
     /// Radius revealed around the point while the zone holds; omitted reveals nothing.
     #[serde(default)]
     reveal_radius: Option<f32>,
+    /// When and how often the zone searches and how long its marks last, whole ticks (plan
+    /// `2026-12-14-morph-sections` D-3).
+    sampling: sim_types::ZoneSampling,
+    /// Ticks from the zone's break to the leaving channel's start (D-4).
+    break_delay_ticks: u16,
 }
 
 impl UnitModeSpecDef {
@@ -2471,6 +2476,8 @@ impl UnitModeSpecDef {
                 filter: zone.filter,
                 leash: SimScalar::from_f32_lossy(zone.leash),
                 reveal_radius: zone.reveal_radius.map(SimScalar::from_f32_lossy),
+                sampling: zone.sampling,
+                break_delay_ticks: zone.break_delay_ticks,
             }),
         })
     }

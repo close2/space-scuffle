@@ -19,6 +19,7 @@ use crate::entity::{Entity, PreparedOverclock};
 use crate::movement::{DisplacementAdmissionError, MovementInvariant, MovementMathError};
 use crate::production::construction::Knowledge;
 use crate::upgrades::ModeTimingUnlock;
+use crate::world::mode_zone::ZoneMarks;
 use crate::world::stance_motion::StanceResearch;
 use crate::SimWorld;
 use rand::Rng;
@@ -356,6 +357,12 @@ fn commit_switch(
     } else {
         spec.zone.as_ref().and(target_pos)
     };
+    // Plan `2026-12-14-morph-sections` D-3: the search clock starts with the point.
+    entity.zone_marks = spec
+        .zone
+        .as_ref()
+        .filter(|_| entity.mode_zone.is_some())
+        .map(|zone| ZoneMarks::new(zone.sampling));
     let timing = mode_channel_timing(spec, switched.leaving, timings, completed);
     let channel_ticks = mode_channel_ticks(timing, rng);
     if switched.transient {
@@ -765,14 +772,16 @@ impl SimWorld {
     }
 
     /// Ends the zone of unit `id` (plan `2026-12-08-liberator-defender-viking-landing` D-3): its
-    /// point is cleared and, if it is in its zoned mode, it starts leaving it now, its orders
-    /// replaced as by a switch (5.0.14 orders the morph back, L6). Called by
-    /// `hold_mode_zones` for a zone that no longer holds.
+    /// point and its search state (plan `2026-12-14-morph-sections` D-4) are cleared and, if it
+    /// is in its zoned mode, it starts leaving it now, its orders replaced as by a switch (5.0.14
+    /// orders the morph back, L6). Called by `hold_mode_zones` when a broken zone's delay ends,
+    /// or at once for a unit that is dead or hidden.
     pub(super) fn break_mode_zone(&mut self, id: EntityId) {
         let Some(entity) = self.entities.get_mut(&id) else {
             return;
         };
         entity.mode_zone = None;
+        entity.zone_marks = None;
         let Ok(arch) = self.catalog.get(entity.unit_type_id) else {
             return;
         };

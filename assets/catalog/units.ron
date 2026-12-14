@@ -2002,6 +2002,15 @@
                         filter: (planes: [Ground], structures: Exclude),
                         leash: 9.0,
                         reveal_radius: Some(5.5),
+                        // LiberatorTargetMorphDelayPersistent PeriodicPeriodArray 4 s -> 71 ticks
+                        // (void EffectData:3020-3026); LiberatorTargetMorphPersistent
+                        // PeriodicPeriodArray 0.25 s -> 4 (void EffectData:3027-3036; first search
+                        // one period after creation, Q0219 U-55); LiberatorTargetMorphAGAttackable
+                        // Duration 0.3125 s -> 6 (void BehaviorData:1025-1031).
+                        sampling: (delay_ticks: 71, period_ticks: 4, mark_ticks: 6),
+                        // LiberatorInterruptedMorphDelayPersistent PeriodicPeriodArray 0.125 s -> 2
+                        // (void EffectData:3088-3093).
+                        break_delay_ticks: 2,
                     )),
                     ground_weapon_override: Some(Some((
                         name: "Concord Cannon",

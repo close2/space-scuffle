@@ -19,6 +19,11 @@
 //! - P-6: a burrow cancelled after its `Collide` tick has the ground class again on the cancel's
 //!   tick.
 //! - P-7: the landing glide, now read from the switch clock, glides on the same ticks as before.
+//! - P-8: the Liberator analogue's zone first searches on tick 75 of its entering channel, marks
+//!   for 6 ticks and searches every 4; its weapon fires only at marked units.
+//! - P-9: a structure, an air unit and a hidden unit inside the circle are never marked.
+//! - P-10: a broken zone ends its reveal and searches at once and starts the leaving channel 2
+//!   ticks later; running marks still admit targets in the delay; Fighter Mode skips it.
 //!
 //! # How it fits
 //! Behaviour is reached through `SimWorld::step`, `PlayerCommand` and the public entity state;
@@ -37,8 +42,9 @@ use sim_core::catalog::{CatalogLoadError, CatalogTexts, RuntimeCatalogs};
 use sim_core::{SimCoreError, SimWorld};
 use sim_map::{CliffLevel, GameMap, MapCell};
 use sim_types::{
-    AbilityEffectSpec, CollisionClass, EntityId, ModeDirection, MoverType, PlayerCommand, PlayerId,
-    SimScalar, SimVec2, Tick, TickBundle, UnitOrder, UnitTypeId,
+    AbilityEffectSpec, CollisionClass, EntityId, ModeDirection, ModeZoneSpec, MoverType,
+    PlayerCommand, PlayerId, SimScalar, SimVec2, Tick, TickBundle, UnitOrder, UnitTypeId,
+    VisibilityState,
 };
 
 const BLUE: PlayerId = PlayerId(0);
@@ -501,4 +507,361 @@ fn a_collide_retiming_outside_its_channel_is_refused() {
             "case {index}: {result:?}"
         );
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The zone's search, marks and break delay (plan `2026-12-14-morph-sections` D-3, D-4; B-332).
+// ---------------------------------------------------------------------------------------------
+
+/// The enemy of the zone tests.
+const RED: PlayerId = PlayerId(1);
+
+/// The shipped zoned row (the Liberator analogue), found by capability: its type, the index of
+/// the switch into its zoned mode, and the zone.
+fn zoned(world: &SimWorld) -> (UnitTypeId, u8, ModeZoneSpec) {
+    world
+        .catalog
+        .archetypes()
+        .find_map(|arch| {
+            let mode = arch.modes.iter().find(|mode| mode.zone.is_some())?;
+            let index = arch.abilities.iter().position(|ability| {
+                matches!(&ability.effect, AbilityEffectSpec::SwitchMode { mode_name } if *mode_name == mode.mode_name)
+            })?;
+            Some((
+                arch.unit_type_id,
+                u8::try_from(index).expect("invariant: few abilities"),
+                mode.zone.clone()?,
+            ))
+        })
+        .expect("a shipped zoned mode")
+}
+
+/// A sturdy enemy Zergling analogue held at `point`, so it neither wanders nor dies of one hit.
+fn sturdy_target(world: &mut SimWorld, point: SimVec2) -> EntityId {
+    let target = world
+        .spawn_unit(kind(world, "razor_mantis"), RED, point)
+        .expect("spawned");
+    let entity = world.entities.get_mut(&target).expect("spawned");
+    entity.max_hp = SimScalar::from_num(100_000);
+    entity.hp = SimScalar::from_num(100_000);
+    entity
+        .issue_order(UnitOrder::HoldPosition, false)
+        .expect("held");
+    target
+}
+
+/// Blue's Liberator analogue at `from`, ordered into its zoned mode at `point` on this step
+/// (tick 1 of its channel); its id.
+fn defend(world: &mut SimWorld, from: SimVec2, point: SimVec2) -> EntityId {
+    let (kind, index, _) = zoned(world);
+    let unit = world.spawn_unit(kind, BLUE, from).expect("spawned");
+    step_with(
+        world,
+        vec![command(
+            unit,
+            UnitOrder::SwitchMode {
+                ability_index: index,
+                direction: ModeDirection::Enter,
+                target: Some(point),
+            },
+        )],
+    );
+    assert!(
+        world.entities[&unit].channeling_remaining_ticks > 0,
+        "the entering channel starts at once"
+    );
+    unit
+}
+
+/// Whether `defender`'s searches mark `target` now.
+fn marked(world: &SimWorld, defender: EntityId, target: EntityId) -> bool {
+    world.entities[&defender]
+        .zone_marks
+        .as_ref()
+        .is_some_and(|zone| zone.marks(target))
+}
+
+/// Whether `defender` may target `target` by its zone now (`SimWorld::zone_admits`).
+fn admits(world: &SimWorld, defender: EntityId, target: EntityId) -> bool {
+    let attacker = &world.entities[&defender];
+    let arch = world
+        .catalog
+        .get(attacker.unit_type_id)
+        .expect("registered");
+    world.zone_admits(attacker, arch, &world.entities[&target])
+}
+
+/// Whether `defender`'s zone has broken and waits for its leaving channel.
+fn breaking(world: &SimWorld, defender: EntityId) -> bool {
+    world.entities[&defender]
+        .zone_marks
+        .as_ref()
+        .is_some_and(|zone| zone.break_in.is_some())
+}
+
+/// P-8: the first search falls on tick `delay + period` (75) of the entering channel and no
+/// launch precedes it; the Zergling standing in the circle is fired on within a period and a
+/// weapon cycle of it (S-M4). Carried out, it stays a target while its last mark runs (at most
+/// `mark_ticks`, 6); carried back in, it is a target again at the next search (at most
+/// `period_ticks`, 4).
+#[test]
+fn zone_search_and_marks() {
+    let mut world = world(81);
+    let (kind, _, zone) = zoned(&world);
+    let sampling = zone.sampling;
+    let point = at(30.0, 30.0);
+    let target = sturdy_target(&mut world, at(31.0, 30.0));
+    let life = world.entities[&target].hp;
+    let defender = defend(&mut world, at(26.0, 30.0), point);
+    // Count the channel's own countdowns: the stance settles on countdown `cast_ticks` (the
+    // random extra is 0), and the first search falls on countdown `delay + period`.
+    let channel = world.entities[&defender].channeling_remaining_ticks;
+    let settles = world
+        .catalog
+        .get(kind)
+        .expect("registered")
+        .modes
+        .iter()
+        .find(|mode| mode.zone.is_some())
+        .map(|mode| mode.cast_ticks)
+        .expect("the zoned mode");
+    assert_eq!(channel, settles, "no random extra");
+    let first = sampling.delay_ticks + sampling.period_ticks;
+    let quiet = |world: &SimWorld| {
+        assert!(!marked(world, defender, target), "no search yet");
+        assert!(world.projectiles.is_empty(), "no launch yet");
+        assert_eq!(world.entities[&target].hp, life);
+    };
+    while world.entities[&defender].channeling_remaining_ticks > 0 {
+        step(&mut world);
+        quiet(&world);
+    }
+    // Settled on countdown `settles`; one countdown per step from here.
+    for _ in settles + 1..first {
+        step(&mut world);
+        quiet(&world);
+    }
+    step(&mut world);
+    assert!(
+        marked(&world, defender, target),
+        "the first search on countdown {first}"
+    );
+    let weapon = world
+        .catalog
+        .get(kind)
+        .expect("registered")
+        .modes
+        .iter()
+        .find_map(|mode| mode.zone.as_ref().and(mode.ground_weapon_override.clone()))
+        .flatten()
+        .expect("the zoned mode's cannon");
+    let cycle = u32::from(sampling.period_ticks)
+        + u32::from(weapon.period_ticks)
+        + u32::from(weapon.damage_point_ticks);
+    let mut fired = !world.projectiles.is_empty();
+    for _ in 0..cycle {
+        if fired {
+            break;
+        }
+        step(&mut world);
+        fired = !world.projectiles.is_empty() || world.entities[&target].hp < life;
+    }
+    assert!(fired, "fired on within {cycle} ticks of the first search");
+    // Out: the mark of the last search that found it admits it for at most `mark_ticks`.
+    world.entities.get_mut(&target).expect("alive").position = at(30.0, 36.0);
+    let mut admitted = 0;
+    for _ in 0..=sampling.mark_ticks {
+        step(&mut world);
+        assert_eq!(
+            admits(&world, defender, target),
+            marked(&world, defender, target)
+        );
+        if !marked(&world, defender, target) {
+            break;
+        }
+        admitted += 1;
+    }
+    assert!(
+        (1..sampling.mark_ticks).contains(&admitted),
+        "admitted {admitted} ticks after leaving"
+    );
+    assert!(!marked(&world, defender, target), "the mark ran out");
+    // In: marked again at the next search.
+    world.entities.get_mut(&target).expect("alive").position = at(31.0, 30.0);
+    let mut waited = 0;
+    while !marked(&world, defender, target) {
+        assert!(waited < sampling.period_ticks, "waited {waited}");
+        step(&mut world);
+        waited += 1;
+    }
+    assert!(admits(&world, defender, target));
+}
+
+/// P-9: a structure, an air unit and a hidden unit (carried in the structure) standing inside
+/// the circle are never marked; the Zergling beside them is.
+#[test]
+fn zone_filter_at_search() {
+    let mut world = world(82);
+    let point = at(30.0, 30.0);
+    let bunker = world
+        .spawn_structure(kind(&world, "fortress_bunker_dome"), RED, 31, 31)
+        .expect("spawned");
+    let passenger = world
+        .spawn_unit(kind(&world, "pulse_bot"), RED, at(33.0, 34.0))
+        .expect("spawned");
+    world.step(&TickBundle {
+        tick: Tick(world.current_tick),
+        commands: vec![PlayerCommand {
+            player_id: RED,
+            entities: vec![passenger],
+            queue: false,
+            order: UnitOrder::Load { carrier: bunker },
+        }],
+        state_checksum: None,
+    });
+    for _ in 0..100 {
+        if world.entities[&passenger].is_hidden() {
+            break;
+        }
+        step(&mut world);
+    }
+    assert!(world.entities[&passenger].is_hidden(), "carried");
+    let flyer = world
+        .spawn_unit(kind(&world, "vector_interceptor"), RED, at(29.0, 31.0))
+        .expect("spawned");
+    world
+        .entities
+        .get_mut(&flyer)
+        .expect("spawned")
+        .issue_order(UnitOrder::HoldPosition, false)
+        .expect("held");
+    let ground = sturdy_target(&mut world, at(29.0, 29.0));
+    let defender = defend(&mut world, at(26.0, 30.0), point);
+    let (_, _, zone) = zoned(&world);
+    for _ in 0..u32::from(zone.sampling.delay_ticks + 3 * zone.sampling.period_ticks) {
+        step(&mut world);
+    }
+    let reach = zone.radius;
+    for id in [bunker, passenger, flyer, ground] {
+        assert!(
+            world.entities[&id].position.distance(point) <= reach,
+            "{id:?} stands in the circle"
+        );
+    }
+    let marks: Vec<EntityId> = world.entities[&defender]
+        .zone_marks
+        .as_ref()
+        .expect("the zone")
+        .marks
+        .iter()
+        .map(|&(id, _)| id)
+        .collect();
+    assert_eq!(marks, vec![ground], "only the ground unit is marked");
+}
+
+/// P-10: a defender pulled past its leash breaks its zone on that tick: the reveal ends and no
+/// search runs, but a running mark still admits its target; `break_delay_ticks` (2) later the
+/// leaving channel starts and the point clears. A Fighter Mode order in the delay starts the
+/// channel at once.
+#[test]
+fn zone_break_delay() {
+    let point = at(30.0, 30.0);
+    let setup = |seed| {
+        let mut world = world(seed);
+        let target = sturdy_target(&mut world, at(31.0, 30.0));
+        let defender = defend(&mut world, at(26.0, 30.0), point);
+        let (_, _, zone) = zoned(&world);
+        for _ in 0..u32::from(zone.sampling.delay_ticks + zone.sampling.period_ticks) {
+            step(&mut world);
+        }
+        assert!(marked(&world, defender, target));
+        (world, defender, target, zone)
+    };
+    let (mut world, defender, target, zone) = setup(83);
+    let probe = point + SimVec2::new(SimScalar::from_num(5.2), SimScalar::ZERO);
+    let visible = |world: &SimWorld| {
+        let (x, y) = (probe.x.saturating_to_u32(), probe.y.saturating_to_u32());
+        BLUE.slot().is_some_and(|slot| {
+            world.vision_maps[slot].visibility_at(x, y) == VisibilityState::Visible
+        })
+    };
+    assert!(
+        visible(&world),
+        "the point is revealed while the zone holds"
+    );
+    // Past the leash, out of its own sight of the probe.
+    let away = point - SimVec2::new(SimScalar::from_num(9.5), SimScalar::ZERO);
+    world.entities.get_mut(&defender).expect("alive").position = away;
+    let sight = world
+        .catalog
+        .get(world.entities[&defender].unit_type_id)
+        .expect("registered")
+        .sight_radius;
+    assert!(probe.distance(away) > sight + SimScalar::ONE);
+    step(&mut world);
+    assert!(breaking(&world, defender), "the zone breaks on the tick");
+    assert!(!visible(&world), "the reveal ends with the break");
+    let left = |world: &SimWorld| {
+        world.entities[&defender]
+            .zone_marks
+            .as_ref()
+            .and_then(|zone| {
+                zone.marks
+                    .iter()
+                    .find(|&&(id, _)| id == target)
+                    .map(|&(_, left)| left)
+            })
+    };
+    let before = left(&world);
+    assert_eq!(world.entities[&defender].channeling_remaining_ticks, 0);
+    for tick in 1..zone.break_delay_ticks {
+        assert_eq!(
+            admits(&world, defender, target),
+            before.is_some(),
+            "a running mark admits"
+        );
+        step(&mut world);
+        assert_eq!(
+            left(&world),
+            before
+                .and_then(|left| left.checked_sub(tick))
+                .filter(|&left| left > 0),
+            "no search refreshes it"
+        );
+        assert_eq!(world.entities[&defender].channeling_remaining_ticks, 0);
+        assert!(world.entities[&defender].mode_zone.is_some());
+    }
+    step(&mut world);
+    let entity = &world.entities[&defender];
+    assert!(
+        entity.channeling_remaining_ticks > 0,
+        "the leaving channel starts"
+    );
+    assert_eq!(entity.mode_zone, None);
+    assert_eq!(entity.zone_marks, None);
+    assert!(!admits(&world, defender, target));
+    // Fighter Mode in the delay.
+    let (mut world, defender, _, _) = setup(84);
+    world.entities.get_mut(&defender).expect("alive").position = away;
+    step(&mut world);
+    assert!(breaking(&world, defender));
+    let (_, index, _) = zoned(&world);
+    step_with(
+        &mut world,
+        vec![command(
+            defender,
+            UnitOrder::SwitchMode {
+                ability_index: index,
+                direction: ModeDirection::Leave,
+                target: None,
+            },
+        )],
+    );
+    let entity = &world.entities[&defender];
+    assert!(
+        entity.channeling_remaining_ticks > 0,
+        "the order starts the channel at once"
+    );
+    assert_eq!(entity.mode_zone, None);
+    assert_eq!(entity.zone_marks, None);
 }

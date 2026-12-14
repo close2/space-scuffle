@@ -538,6 +538,7 @@ fields!(Entity {
 } unhashed {
     hull_turn_budget,
     status_modifiers,
+    zone_marks,
     // Plan `2026-12-09-bunker-garrison` D-3: a cache validated against the carrier link.
     garrison,
     // Plan `2026-12-12-sc2-mechanic-gaps` D-3, §6: set only on a unit dying this tick, which

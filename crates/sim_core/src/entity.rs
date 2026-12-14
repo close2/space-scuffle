@@ -853,6 +853,10 @@ pub struct Entity {
     /// when the entering channel of a mode with a `ModeZoneSpec` starts and cleared when the zone
     /// ends. `None` for every unit not in, or entering, a zoned mode. Hashed.
     pub mode_zone: Option<SimVec2>,
+    /// The zone's search clock and the units its searches marked (plan
+    /// `2026-12-14-morph-sections` D-3, D-4: 5.0.14's periodic search and hidden buff): set with
+    /// `mode_zone` when the entering channel of a zoned mode starts and cleared with it.
+    pub zone_marks: Option<crate::world::mode_zone::ZoneMarks>,
     /// The spell channel this unit holds (plan `2026-12-08-control-spells` D-0): set when a cast
     /// of an ability with a `ChannelSpec` commits, cleared when the channel ends
     /// (`world/channels.rs`). While set the unit is action-locked. Hashed.
@@ -1200,6 +1204,7 @@ impl Entity {
             channeling_remaining_ticks: 0,
             pending_ability: None,
             mode_zone: None,
+            zone_marks: None,
             channel: None,
             controlled_from: None,
             cliff_jump: None,
@@ -2459,6 +2464,7 @@ impl Entity {
         self.channeling_remaining_ticks = 0;
         self.pending_ability = None;
         self.mode_zone = None;
+        self.zone_marks = None;
         self.ability_cooldowns = [0; 4];
         self.ability_uses = [0; 4];
         self.cast_lock_ticks = 0;

@@ -14,7 +14,7 @@ use sim_types::{
     AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AttributeFlags, EntityId, ModeDirection,
     ModeZoneSpec, MoverType, PlayerCommand, PlayerId, ShapeKind, SimAngle, SimScalar, SimVec2,
     StanceOrders, StructureRule, TargetFilter, TargetPlane, Tick, TickBundle, UnitModeSpec,
-    UnitOrder, UnitTypeId, VisibilityState, WeaponSpec,
+    UnitOrder, UnitTypeId, VisibilityState, WeaponSpec, ZoneSampling,
 };
 use std::error::Error;
 
@@ -132,6 +132,12 @@ fn grant_defence(world: &mut SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
             },
             leash: SimScalar::from_num(9),
             reveal_radius: Some(SimScalar::from_num(5.5)),
+            sampling: ZoneSampling {
+                delay_ticks: 71,
+                period_ticks: 4,
+                mark_ticks: 6,
+            },
+            break_delay_ticks: 2,
         }),
     }];
     arch.abilities = vec![AbilitySpec {
@@ -530,8 +536,10 @@ fn only_ground_units_inside_are_targets() -> TestResult {
     Ok(())
 }
 
-/// P-13: a target that leaves the circle during the swing is not shot (no missile launches); a
-/// missile launched before it leaves lands.
+/// P-13, restated by plan `2026-12-14-morph-sections` D-3 (B-332): the launch reads the target's
+/// mark, not its position. A target carried out of the circle during the swing is fired on only
+/// while the mark of the last search that found it runs (at most `mark_ticks`); once it has run
+/// out no missile launches at it. A missile launched before it leaves lands.
 #[test]
 fn the_circle_is_checked_at_launch() -> TestResult {
     let point = at(30.0, 30.0);
@@ -539,6 +547,10 @@ fn the_circle_is_checked_at_launch() -> TestResult {
     let ground = ground_kind(&world)?;
     let target = world.spawn_unit(ground, THEM, at(31.0, 30.0))?;
     hold(&mut world, target)?;
+    // Sturdy, so the missile of the running mark does not kill it.
+    let sturdy = world.entities.get_mut(&target).ok_or("target")?;
+    sturdy.max_hp = SimScalar::from_num(100_000);
+    sturdy.hp = SimScalar::from_num(100_000);
     // Wait for a swing to begin, then carry the target out before its launch.
     for _ in 0..100 {
         run(&mut world, 1);
@@ -553,10 +565,29 @@ fn the_circle_is_checked_at_launch() -> TestResult {
         world.entities[&defender].weapon_phase,
         sim_core::WeaponPhase::Windup { .. }
     ));
-    let life = world.entities[&target].hp;
     world.entities.get_mut(&target).ok_or("target")?.position = at(30.0, 36.0);
-    run(&mut world, 40);
-    assert!(world.projectiles.is_empty(), "no missile launched");
+    // The last mark ran out within `mark_ticks` (6) of the move; a missile of the running mark
+    // lands within the next 20 ticks.
+    run(&mut world, 6);
+    assert!(
+        !world.entities[&defender]
+            .zone_marks
+            .as_ref()
+            .ok_or("zone marks")?
+            .marks(target),
+        "the mark ran out"
+    );
+    for _ in 0..20 {
+        if world.projectiles.is_empty() {
+            break;
+        }
+        run(&mut world, 1);
+    }
+    let life = world.entities[&target].hp;
+    for _ in 0..40 {
+        run(&mut world, 1);
+        assert!(world.projectiles.is_empty(), "no missile launched");
+    }
     assert_eq!(world.entities[&target].hp, life, "not shot outside");
     // Back inside: a missile launches; the target leaves while it flies and is still hit.
     world.entities.get_mut(&target).ok_or("target")?.position = at(31.0, 30.0);
@@ -683,9 +714,11 @@ fn fighter_mode_ends_the_zone() -> TestResult {
     Ok(())
 }
 
-/// P-16: a displacement (the effect Abduct starts) on the defender clears the point on the tick
-/// it starts and starts the leaving channel; a defender moved 9.01 from the point does too; at
-/// exactly 9 it holds.
+/// P-16, restated by plan `2026-12-14-morph-sections` D-4 (B-332): a displacement (the effect
+/// Abduct starts) on the defender breaks the zone on the tick it starts, and a defender moved
+/// 9.01 from the point does too; at exactly 9 it holds. A broken zone keeps its point but stops
+/// searching and revealing, and its leaving channel starts `break_delay_ticks` (2) later, when
+/// the point is cleared.
 #[test]
 fn abduct_and_the_leash_end_the_zone() -> TestResult {
     let point = at(30.0, 30.0);
@@ -697,6 +730,17 @@ fn abduct_and_the_leash_end_the_zone() -> TestResult {
             .get_mut(&defender)
             .ok_or("defender")?
             .position = point - SimVec2::new(SimScalar::from_num(offset), SimScalar::ZERO);
+        run(&mut world, 1);
+        let entity = &world.entities[&defender];
+        let broken = entity
+            .zone_marks
+            .as_ref()
+            .is_some_and(|zone| zone.break_in.is_some());
+        assert_eq!(broken, !holds, "offset {offset}");
+        assert!(entity.mode_zone.is_some(), "offset {offset}");
+        assert_eq!(entity.channeling_remaining_ticks, 0, "offset {offset}");
+        run(&mut world, 1);
+        assert_eq!(world.entities[&defender].channeling_remaining_ticks, 0);
         run(&mut world, 1);
         let entity = &world.entities[&defender];
         assert_eq!(entity.mode_zone.is_some(), holds, "offset {offset}");
@@ -740,17 +784,29 @@ fn abduct_and_the_leash_end_the_zone() -> TestResult {
         let entity = &world.entities[&defender];
         if entity.displacement.is_some() {
             pulled = true;
-            assert_eq!(
-                entity.mode_zone, None,
-                "the zone ends on the tick the pull starts"
+            assert!(
+                entity
+                    .zone_marks
+                    .as_ref()
+                    .is_some_and(|zone| zone.break_in.is_some()),
+                "the zone breaks on the tick the pull starts"
             );
+            run(&mut world, 2);
+            let entity = &world.entities[&defender];
+            assert_eq!(entity.mode_zone, None, "the point clears after the delay");
             assert!(
                 entity.channeling_remaining_ticks > 0,
-                "the leaving channel starts"
+                "the leaving channel starts after the delay"
             );
             break;
         }
-        assert!(entity.mode_zone.is_some(), "the zone holds until the pull");
+        assert!(
+            entity
+                .zone_marks
+                .as_ref()
+                .is_some_and(|zone| zone.break_in.is_none()),
+            "the zone holds until the pull"
+        );
         run(&mut world, 1);
     }
     assert!(pulled, "the abduction pulled the defender");

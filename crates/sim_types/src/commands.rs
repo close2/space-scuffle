@@ -611,8 +611,31 @@ pub struct ModeZoneSpec {
     /// (`LiberatorAGNotOutOfRange`, 9); beyond it the zone ends and the unit leaves the mode.
     pub leash: SimScalar,
     /// Radius revealed to the unit's owner around the point from the entering channel's start
-    /// to the zone's end (`RevealRadius 5.5`, `Unfog`); `None` reveals nothing.
+    /// to the zone's break (`RevealRadius 5.5`, `Unfog`); `None` reveals nothing.
     pub reveal_radius: Option<SimScalar>,
+    /// How the zone finds its targets: when it first searches, how often, and how long a
+    /// search's mark admits a target (plan `2026-12-14-morph-sections` D-3).
+    pub sampling: ZoneSampling,
+    /// Ticks from the zone's break to the start of the leaving channel (5.0.14
+    /// `LiberatorInterruptedMorphDelayPersistent`, 0.125 s → 2; plan `2026-12-14-morph-sections`
+    /// D-4). Marks still running in them admit targets; the zone neither searches nor reveals.
+    pub break_delay_ticks: u16,
+}
+
+/// How a zone finds its targets (plan `2026-12-14-morph-sections` D-3; 5.0.14
+/// `LiberatorTargetMorphDelayPersistent`, `LiberatorTargetMorphPersistent` and the hidden buff
+/// `LiberatorTargetMorphAGAttackable`). Catalog data, not hashed. Whole ticks, rounded half up
+/// from Normal seconds × 25 / 1.4.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ZoneSampling {
+    /// Ticks from the entering channel's start to the zone's creation (4 s → 71).
+    pub delay_ticks: u16,
+    /// Ticks between searches; the first search is one period after the creation (0.25 s → 4;
+    /// Q0219 U-55). Positive.
+    pub period_ticks: u16,
+    /// Ticks a search's mark admits its unit as a target (0.3125 s → 6). Positive.
+    pub mark_ticks: u16,
 }
 
 /// How a flyer lands into a ground stance (plan `2026-12-08-liberator-defender-viking-landing`

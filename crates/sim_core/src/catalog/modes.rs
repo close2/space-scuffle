@@ -443,6 +443,21 @@ fn zone_values(definition: &str, field: &str, zone: &ModeZoneDef) -> SimResult<(
     if let Some(reveal) = zone.reveal_radius {
         positive("reveal_radius", reveal)?;
     }
+    // Plan `2026-12-14-morph-sections` D-3: a search period and a mark of zero ticks would
+    // search every tick forever or mark nothing; the creation delay and the break delay may be 0.
+    let sampling = zone.sampling;
+    for (name, ticks) in [
+        ("period_ticks", sampling.period_ticks),
+        ("mark_ticks", sampling.mark_ticks),
+    ] {
+        if ticks == 0 {
+            return Err(invalid(
+                definition,
+                &format!("{field}.sampling.{name}"),
+                "must be positive, ticks",
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -467,7 +482,9 @@ mod tests {
                     orders: (stop: true, hold_position: false, attack: Attack), \
                     ground_weapon_override: Some(Some(WEAPON)), \
                     zone: Some((radius: 5.0, filter: (planes: [Ground], structures: Exclude), \
-                    leash: 9.0, reveal_radius: Some(5.5))))";
+                    leash: 9.0, reveal_radius: Some(5.5), \
+                    sampling: (delay_ticks: 71, period_ticks: 4, mark_ticks: 6), \
+                    break_delay_ticks: 2)))";
         let weapon = "(name: \"Zone Cannon\", visual_kind: Hitscan, \
                       target_flags: (bits: 255), min_range: 0.0, max_range: 10.0, range_slop: 1.0, \
                       firing_arc_deg: 360.0, acquire_arc_deg: 360.0, has_turret: false, \
@@ -510,6 +527,16 @@ mod tests {
             (
                 ("reveal_radius: Some(5.5)", "reveal_radius: Some(0.0)"),
                 "modes.zoned.zone.reveal_radius",
+            ),
+            // Plan `2026-12-14-morph-sections` P-5's zone half (D-3): a zero search period or
+            // mark is refused.
+            (
+                ("period_ticks: 4", "period_ticks: 0"),
+                "modes.zoned.zone.sampling.period_ticks",
+            ),
+            (
+                ("mark_ticks: 6", "mark_ticks: 0"),
+                "modes.zoned.zone.sampling.mark_ticks",
             ),
             (
                 ("is_immobile: true", "is_immobile: false"),
