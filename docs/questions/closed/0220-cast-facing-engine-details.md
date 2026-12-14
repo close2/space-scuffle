@@ -40,3 +40,5 @@ a Viper; a Medivac with Heal on autocast whose patient stands behind it (its `Ar
 Graviton Beam on it from behind; and a Neural Parasite whose target walks around behind the Infestor.
 
 ## Answer
+
+Defaults (closest reading of StarCraft II 5.0.14) — agreed (2026-12-14).

@@ -43,3 +43,5 @@ Roaches that are walking into it.
 
 ## Answer
 
+
+Defaults (closest reading of StarCraft II 5.0.14) — agreed (2026-12-14).
