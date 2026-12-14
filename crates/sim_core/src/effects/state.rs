@@ -76,6 +76,15 @@ pub struct ActiveMissile {
     pub position: SimVec2,
     /// The point it flies to, or the unit it homes on.
     pub target: EffectTarget,
+    /// Its speed at the start of the next tick, world units per tick: the launch speed of its
+    /// first phase (zero, at rest, when that phase sets none) for a phased missile, zero for a
+    /// constant-speed one, which reads its node's speed (plan
+    /// `2026-12-13-sc2-ability-mode-and-slop-gaps` D-8).
+    pub speed: SimScalar,
+    /// The path it has flown since its launch, world units; zero for a constant-speed missile.
+    pub flown: SimScalar,
+    /// The index of the phase it flies; zero for a constant-speed missile.
+    pub phase: u8,
 }
 
 /// A unit flown by a `Displace` node (D-8): its position is a pure function of the ticks since
@@ -218,6 +227,9 @@ mod tests {
             context: context(),
             position: SimVec2::ZERO,
             target: EffectTarget::Unit(EntityId(3)),
+            speed: SimScalar::ZERO,
+            flown: SimScalar::ZERO,
+            phase: 0,
         });
         let populated = world.compute_checksum();
         assert_ne!(empty, populated);

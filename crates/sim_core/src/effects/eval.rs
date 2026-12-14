@@ -20,7 +20,7 @@
 
 use super::filter::{cargo_target, passes_filter, passes_filter_on_cargo, unit_target};
 use super::state::{ActiveMissile, ActivePersistent, ActiveStatus, Displacement, PersistentAnchor};
-use crate::catalog::{EffectNode, SpellCatalog, MAX_EFFECT_DEPTH};
+use crate::catalog::{EffectNode, MissileFlight, SpellCatalog, MAX_EFFECT_DEPTH};
 use crate::combat_resolution::AttackCause;
 use crate::weapon_timing::SimulationDiagnostic;
 use crate::SimWorld;
@@ -436,6 +436,20 @@ impl SimWorld {
             .caster
             .and_then(|caster| unit_target(&self.entities, caster))
             .map_or(context.source_point, |caster| caster.position);
+        // A phased missile starts at its first phase's speed, at rest when it sets none (plan
+        // `2026-12-13-sc2-ability-mode-and-slop-gaps` D-8, B-52's rule); a constant one reads
+        // its node's speed and carries zero.
+        let spells = self.catalog.spells();
+        let speed = match spells.node(id).map(|node| node.kind) {
+            Some(EffectNode::LaunchMissile {
+                flight: MissileFlight::Phased(mover),
+                ..
+            }) => spells.mover(mover).map_or(
+                SimScalar::ZERO,
+                crate::combat_resolution::missile_flight::launch_speed,
+            ),
+            _ => SimScalar::ZERO,
+        };
         let instance = self.effects.next_missile_id;
         self.effects.next_missile_id = instance.wrapping_add(1);
         self.effects.missiles.push(ActiveMissile {
@@ -444,6 +458,9 @@ impl SimWorld {
             context,
             position,
             target,
+            speed,
+            flown: SimScalar::ZERO,
+            phase: 0,
         });
         if let EffectTarget::Unit(unit) = target {
             self.record_attack_presentation(AttackCause::spell(visibility, &context), unit);

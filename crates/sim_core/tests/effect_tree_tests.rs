@@ -114,7 +114,7 @@ fn a_persistent_pulses_on_rounded_ticks_and_ends_with_its_unit() {
 fn a_point_missile_impacts_after_ceil_distance_over_speed() {
     let mut w = world(
         NO_STATUSES,
-        r#"(name: "missile", node: LaunchMissile((to: TargetPoint, speed: 1.0,
+        r#"(name: "missile", node: LaunchMissile((to: TargetPoint, speed: Some(1.0),
             impact: Search((radius: 0.5, child: Damage((amount: 5.0)))))))"#,
     );
     let caster = unit(&mut w, 0, 10, 10);
@@ -152,7 +152,7 @@ fn scalar_point(x: &str, y: &str) -> SimVec2 {
 fn a_homing_missile_is_dropped_when_its_target_dies() {
     let mut w = world(
         NO_STATUSES,
-        r#"(name: "missile", node: LaunchMissile((to: TargetUnit, speed: 0.5,
+        r#"(name: "missile", node: LaunchMissile((to: TargetUnit, speed: Some(0.5),
             impact: Damage((amount: 5.0)))))"#,
     );
     let caster = unit(&mut w, 0, 10, 10);

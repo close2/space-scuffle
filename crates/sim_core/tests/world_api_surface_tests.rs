@@ -36,7 +36,7 @@ use sim_core::{
     PushEntityParams, SimCoreError, SimResult, SimulationDiagnostic, SpatialHashGrid, SplashSpec,
     SteeringObstacle, TargetPriorityKey, TechTreeValidator, UnitArchetype, UnitCatalog, UnitTask,
     UpgradeCatalog, UpgradeDef, UpgradeId, WeaponPhase, WeaponSpec, WeaponTarget, GRID_HEIGHT,
-    GRID_WIDTH, MIN_DAMAGE_CLAMP, RELEASE_RANGE_SLOP, SPATIAL_CELL_SIZE,
+    GRID_WIDTH, MIN_DAMAGE_CLAMP, SPATIAL_CELL_SIZE,
 };
 use sim_map::{Pathfinder, PlayerVisionMap, SimMap};
 use sim_types::Supply;
@@ -203,11 +203,5 @@ fn crate_root_reexports_exist() {
         compute_unified_local_steering,
         resolve_push_interaction,
     );
-    let _ = (
-        MIN_DAMAGE_CLAMP,
-        RELEASE_RANGE_SLOP,
-        GRID_HEIGHT,
-        GRID_WIDTH,
-        SPATIAL_CELL_SIZE,
-    );
+    let _ = (MIN_DAMAGE_CLAMP, GRID_HEIGHT, GRID_WIDTH, SPATIAL_CELL_SIZE);
 }

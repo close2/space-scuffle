@@ -113,6 +113,7 @@ fn rifle() -> WeaponSpec {
         acquire_excludes: AttributeFlags::empty(),
         min_range: SimScalar::ZERO,
         max_range: SimScalar::from_num(6),
+        range_slop: SimScalar::ONE,
         firing_arc: SimAngle::from_degrees(360),
         acquire_arc: SimAngle::from_degrees(360),
         has_turret: false,

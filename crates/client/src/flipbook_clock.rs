@@ -1366,6 +1366,41 @@ mod tests {
         assert_eq!(at(108 + 500), 29, "held afterwards");
     }
 
+    /// P-5 of plan `2026-12-13-sc2-ability-mode-and-slop-gaps` (D-3, B-320): a channel a
+    /// research re-timed (Smart Servos' 42 → 18 ticks, Adaptive Talons' 33 → 21) publishes its
+    /// re-timed nominal length, so the stance clip spans it: half way through, the clip shows its
+    /// middle frame within one frame, and its last frame at the end.
+    #[test]
+    fn a_re_timed_channel_plays_its_clip_over_the_re_timed_length() {
+        let meta = mode_atlas();
+        for nominal in [18_u16, 21] {
+            let lanes = |tick: u32, remaining: u16| {
+                let record = in_stance(
+                    record(AnimState::Idle, None),
+                    None,
+                    Some((Some(0), remaining, nominal)),
+                );
+                let phase =
+                    FlipbookPhase::in_stance(AnimState::Idle, ShownStance::Enter(0), Tick(200));
+                battle_lanes(Some(&meta), &record, Tick(tick), phase)
+                    .expect("invariant: the fixture's morphs are playable")
+            };
+            let started = lanes(200, nominal);
+            let at = |tick: u32| flipbook_sample(clock_at_tick(i64::from(tick)), &started).layer;
+            let half = 200 + u32::from(nominal / 2);
+            assert!(
+                (24..=26).contains(&at(half)),
+                "{nominal}: half way shows the middle frame, not {}",
+                at(half)
+            );
+            assert_eq!(
+                at(200 + u32::from(nominal) - 1),
+                29,
+                "{nominal}: the last frame"
+            );
+        }
+    }
+
     #[test]
     fn a_leave_morph_plays_its_own_slice_and_degenerate_channels_show_an_end_frame() {
         let meta = mode_atlas();

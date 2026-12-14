@@ -42,6 +42,7 @@ fn weapon(damage: i32, period: u16) -> WeaponSpec {
         acquire_excludes: AttributeFlags::empty(),
         min_range: SimScalar::ZERO,
         max_range: SimScalar::from_num(5),
+        range_slop: SimScalar::ONE,
         firing_arc: SimAngle::from_degrees(360),
         acquire_arc: SimAngle::from_degrees(360),
         has_turret: false,

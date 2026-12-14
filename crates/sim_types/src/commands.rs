@@ -930,6 +930,10 @@ pub struct AbilitySpec {
 /// ends it earlier. Catalog data, not hashed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent authored flags of one 5.0.14 channel (CancelableArray, UninterruptibleArray, a TargetIsVisible validator, Flags ReExecutable)"
+)]
 pub struct ChannelSpec {
     /// `RangeSlop`: how far, in world units beyond the ability's `cast_range` (both measured
     /// edge to edge), the target may go before the channel ends; at least zero.
@@ -944,6 +948,12 @@ pub struct ChannelSpec {
     /// `TargetIsVisible` periodic validator).
     #[serde(default)]
     pub requires_target_visible: bool,
+    /// `Flags ReExecutable`: when the channel finishes by itself (its persistent's last pulse)
+    /// and no order waits behind it, the caster casts the ability once more on the same target,
+    /// through ordinary admission; a refused re-cast is dropped (plan
+    /// `2026-12-13-sc2-ability-mode-and-slop-gaps` D-5 and Amendment 1).
+    #[serde(default)]
+    pub re_executable: bool,
 }
 
 impl AbilityEffectSpec {

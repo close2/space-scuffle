@@ -102,7 +102,7 @@
 //! - Counts are per side and never decrease; the enemy overlap is a running maximum.
 
 use super::activity::{classify, Activity, ActivityInput};
-use super::{attack_target, in_band, in_band_at, to_f64};
+use super::{attack_target, in_band, in_band_at, to_f64, Reach};
 use crate::harness::metrics::{reverses, Point};
 use crate::harness::room::{classify_room, RingQuery, RoomClass};
 use sim_core::movement::{CollisionClass, MovementLayer};
@@ -180,7 +180,7 @@ pub fn left_band(world: &SimWorld, id: EntityId, start: SimVec2) -> bool {
         return false;
     };
     in_band_at(world, (entity, arch), start, target)
-        && !in_band(world, entity, arch, target, SimScalar::ZERO)
+        && !in_band(world, entity, arch, target, Reach::Band)
 }
 
 /// The pairs that already overlapped beyond the dead band when they first met: a pair of bodies
@@ -274,7 +274,7 @@ pub fn standing_of(world: &SimWorld, entity: &Entity, arch: &UnitArchetype) -> S
     let engaged = attack_target(entity)
         .and_then(|id| world.entities.get(&id))
         .filter(|enemy| enemy.is_alive())
-        .is_some_and(|enemy| in_band(world, entity, arch, enemy, SimScalar::ZERO));
+        .is_some_and(|enemy| in_band(world, entity, arch, enemy, Reach::Band));
     let standing_order = matches!(
         entity.order_queue.front(),
         None | Some(UnitOrder::Idle | UnitOrder::Stop)
@@ -912,7 +912,7 @@ fn seen(
                 && side_of(enemy.owner).is_some()
                 && !enemy.is_hidden()
                 && !enemy.is_cloaked
-                && in_band(world, entity, arch, enemy, SimScalar::ZERO)
+                && in_band(world, entity, arch, enemy, Reach::Band)
         });
     Seen {
         owner: entity.owner,
@@ -950,13 +950,13 @@ fn is_blocked(world: &SimWorld, entity: &Entity, arch: &UnitArchetype) -> bool {
     else {
         return false;
     };
-    if in_band(world, entity, arch, target, SimScalar::ZERO) {
+    if in_band(world, entity, arch, target, Reach::Band) {
         return false;
     }
     let enemy_in_band = world.entities.values().any(|other| {
         other.owner != entity.owner
             && other.is_alive()
-            && in_band(world, entity, arch, other, SimScalar::ZERO)
+            && in_band(world, entity, arch, other, Reach::Band)
     });
     let offset = target.position - entity.position;
     classify(&ActivityInput {

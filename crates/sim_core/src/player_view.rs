@@ -630,8 +630,10 @@ impl SimWorld {
     /// targeted effect tree or placed structure, an effect tree on the caster, a teleport) to
     /// `out.cast_states`, in ability order (plan `2026-11-10-spellcaster-mechanics`
     /// D-10). The cooldown is the one `would_accept_cast_order` reads, and the energy test is
-    /// its comparison. An ability whose charges are spent, or whose mode the unit is neither in
-    /// nor switching to, is `unavailable` (plan `2026-12-02-creep` D-10).
+    /// its comparison. An ability whose charges are spent, whose mode the unit is neither in nor
+    /// switching to (plan `2026-12-02-creep` D-10), or which the stance it is in or switching to
+    /// does not keep (`UnitArchetype::stance_admits_ability`, plan
+    /// `2026-12-13-sc2-ability-mode-and-slop-gaps` D-11) is `unavailable`.
     fn record_cast_states(entity: &Entity, arch: &crate::UnitArchetype, out: &mut PlayerView) {
         for (ability, index) in arch.abilities.iter().zip(0_u8..) {
             if !ability.is_cast_command() {
@@ -644,17 +646,22 @@ impl SimWorld {
                     .get(slot)
                     .is_some_and(|&used| used >= charges)
             });
-            let out_of_mode = ability.usage.in_mode.as_deref().is_some_and(|mode| {
-                entity
-                    .settled_mode(arch)
-                    .is_none_or(|settled| settled.mode_name != mode)
-            });
+            let settled = entity.settled_mode(arch);
+            let out_of_mode = ability
+                .usage
+                .in_mode
+                .as_deref()
+                .is_some_and(|mode| settled.is_none_or(|settled| settled.mode_name != mode));
+            // A stance that lists the abilities it keeps (`StanceAbilities::Only`) shows no other
+            // cast (plan `2026-12-13-sc2-ability-mode-and-slop-gaps` D-11: the burrowed Infestor
+            // analogue's card holds Neural Parasite alone, 5.0.14 `InfestorBurrowed`).
+            let out_of_stance = !arch.stance_admits_ability(settled, slot);
             out.cast_states.push(CastStateView {
                 entity: entity.id,
                 ability_index: index,
                 cooldown_ticks: entity.ability_cooldowns.get(slot).copied().unwrap_or(0),
                 short_of_energy: entity.energy < ability.energy_cost,
-                unavailable: spent || out_of_mode,
+                unavailable: spent || out_of_mode || out_of_stance,
             });
         }
     }

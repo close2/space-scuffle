@@ -91,7 +91,7 @@ use sim_types::{
 mod bounce;
 mod detonation;
 mod impact_spawn;
-mod missile_flight;
+pub(crate) mod missile_flight;
 
 /// Lowest impact distance used for flight timing, so a point-blank launch still takes a tick.
 const MIN_FLIGHT_DISTANCE: f64 = 0.05;
@@ -2839,7 +2839,7 @@ mod tests {
                 match spells.node(id)?.kind {
                     EffectNode::LaunchMissile {
                         to: EffectAnchor::TargetUnit,
-                        speed,
+                        flight: crate::catalog::MissileFlight::Constant(speed),
                         ..
                     } => Some((id, speed)),
                     _ => None,
@@ -2903,6 +2903,9 @@ mod tests {
             },
             position: start,
             target: unit,
+            speed: SimScalar::ZERO,
+            flown: SimScalar::ZERO,
+            phase: 0,
         });
         let receding = SimScalar::from_num(0.25);
         let (mut projectile_step, mut missile_step) = (None, None);

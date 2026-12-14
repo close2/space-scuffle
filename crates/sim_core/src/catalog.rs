@@ -88,10 +88,10 @@ pub use placement_rules::{PlacementRules, ResourceHarvest, ResourceReach, MAX_RE
 pub use raised_body::{MuzzleLook, PillarLook, RaisedBody};
 pub use runtime::{CatalogLoadError, CatalogTexts, RuntimeCatalogs};
 pub use spells::{
-    min_missile_speed, CatalogError, EffectFacts, EffectNode, FlatNode, ResolvedFilter,
-    ResolvedStatus, SpellCatalog, MAX_EFFECT_DEPTH, MAX_EFFECT_NODES, MAX_FLIGHT_TICKS,
-    MAX_MISSILE_SPEED, MAX_PERSISTENT_COUNT, MAX_SEARCH_COUNT, MAX_SEARCH_RADIUS, MAX_SET_CHILDREN,
-    MAX_TREE_NODES,
+    min_missile_speed, CatalogError, EffectFacts, EffectNode, FlatNode, MissileFlight,
+    ResolvedFilter, ResolvedStatus, SpellCatalog, MAX_EFFECT_DEPTH, MAX_EFFECT_NODES,
+    MAX_FLIGHT_TICKS, MAX_MISSILE_SPEED, MAX_PERSISTENT_COUNT, MAX_SEARCH_COUNT, MAX_SEARCH_RADIUS,
+    MAX_SET_CHILDREN, MAX_TREE_NODES,
 };
 pub use targeting::{AcquireLevel, AcquireTieBreak, PrimaryWeapon};
 pub use transport_validation::{HoldField, HoldMismatch, TransportRefusal, MAX_CARGO_SIZE};
@@ -2648,6 +2648,10 @@ struct WeaponSpecDef {
     pub(crate) acquire_excludes: AttributeFlagsDef,
     min_range: f32,
     max_range: f32,
+    /// `RangeSlop`, world units beyond the engagement band at the release (see
+    /// [`WeaponSpec::range_slop`]); required, so every row states it (plan
+    /// `2026-12-13-sc2-ability-mode-and-slop-gaps` D-9), and at least zero.
+    range_slop: f32,
     /// Engaged arc, a half angle in degrees: `Arc` ÷ 2 + `ArcSlop` of the `StarCraft` II weapon;
     /// 180 or more fires in every direction.
     firing_arc_deg: f32,
@@ -3351,6 +3355,7 @@ impl UnitArchetypeDef {
             acquire_excludes: w.acquire_excludes.into_flags(),
             min_range: SimScalar::from_f32_lossy(w.min_range),
             max_range: SimScalar::from_f32_lossy(w.max_range),
+            range_slop: SimScalar::from_f32_lossy(w.range_slop),
             firing_arc: Self::firing_half_angle(w.firing_arc_deg),
             acquire_arc: Self::firing_half_angle(w.acquire_arc_deg),
             has_turret: w.has_turret,

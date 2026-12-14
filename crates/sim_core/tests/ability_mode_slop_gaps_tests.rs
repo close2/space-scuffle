@@ -7,9 +7,14 @@
 //! - P-1 (WP1): the removed `CloakToggle` variant is refused by the loader.
 //! - P-2, P-3 (WP2): Smart Servos re-times the Viking analogue's switches and its landing glide,
 //!   and the loader refuses a glide re-timing that could leave the channel or the mode's landing.
-//! - P-6, P-7 (WP3): Neural Parasite from burrow, and Graviton Beam's re-execution.
+//! - P-6 (WP3): Neural Parasite from burrow. P-7 (re-execution, Amendment 1) and B-364 are in
+//!   `graviton_beam_tests.rs`, beside the scratch channel they reuse.
 //! - P-10, P-11 (WP4): the Drone analogue brakes to rest before it burrows.
 //! - P-12 (WP5): the Warp Gate analogue's back morph holds the Gateway's automatic morph off.
+//! - P-8, P-9 (WP6): Neural Parasite's tentacle flies its mover's two phases; Fungal Growth's
+//!   missile keeps its constant speed; the loader checks a spell missile's phases.
+//! - P-14 (WP7): the release check reads each weapon's own `RangeSlop` (P-13, the census, is in
+//!   `runtime_catalog_tests.rs`).
 //!
 //! P-4 (the published nominal length) is in `player_view_tests.rs`.
 //!
@@ -24,12 +29,13 @@
 #![allow(clippy::expect_used)]
 
 use sim_core::catalog::{CatalogLoadError, CatalogTexts, RuntimeCatalogs, UnitCatalog};
+use sim_core::effects::state::ActiveMissile;
 use sim_core::world::channels::ChannelEnd;
 use sim_core::{SimCoreError, SimWorld};
 use sim_map::{CliffLevel, GameMap, MapCell};
 use sim_types::{
-    AbilityEffectSpec, EntityId, ModeDirection, PlayerId, RenderSnapshot, SimScalar, SimVec2, Tick,
-    TickBundle, UnitOrder, UnitTypeId,
+    AbilityEffectSpec, AbilitySource, EffectContext, EffectTarget, EntityId, ModeDirection,
+    PlayerId, RenderSnapshot, SimScalar, SimVec2, Tick, TickBundle, UnitOrder, UnitTypeId,
 };
 use std::error::Error;
 
@@ -714,4 +720,273 @@ fn the_coven_drone_twin_waits_to_stop() {
     };
     assert!(!glides(source));
     assert!(!glides(twin));
+}
+
+/// The effect context of a spell cast by `caster` at `target`, launched from the caster.
+fn cast_context(world: &SimWorld, caster: EntityId, target: EffectTarget) -> EffectContext {
+    let entity = &world.entities[&caster];
+    EffectContext {
+        owner: entity.owner,
+        caster: Some(caster),
+        ability: AbilitySource::default(),
+        origin: entity.position,
+        source_point: entity.position,
+        target,
+    }
+}
+
+/// The one live spell missile of `world`.
+fn the_missile(world: &SimWorld) -> Option<ActiveMissile> {
+    world.effects().missiles().first().copied()
+}
+
+/// The impact tick of a tentacle flying `path` world units to a still target, counted from
+/// the launch by the phase law of §2.2 rule 6 in the simulation's fixed point: each tick first
+/// enters phase 1 once 4.5 has been flown, then flies the mean of its two speeds, and impacts
+/// when the path left is at most that step.
+fn tentacle_impact_tick(path: SimScalar) -> u32 {
+    let acceleration = SimScalar::from_num(0.06272);
+    let (mut speed, mut flown, mut max) =
+        (SimScalar::ZERO, SimScalar::ZERO, SimScalar::from_num(0.672));
+    (1..1000)
+        .find(|_| {
+            if flown >= SimScalar::from_num(4.5) {
+                max = SimScalar::from_num(2.24);
+            }
+            let next = (speed + acceleration).min(max);
+            let step = (speed + next) / 2;
+            if path - flown <= step {
+                return true;
+            }
+            flown += step;
+            speed = next;
+            false
+        })
+        .expect("invariant: the law reaches any path below 1000 ticks")
+}
+
+/// P-8 (WP6, D-8, B-325): Neural Parasite's tentacle starts at rest, gains 0.06272 a tick to
+/// 0.672 until it has flown 4.5, then gains 0.06272 a tick to 2.24; it reaches a still target
+/// 9 away (edge path) on the tick the phase law gives.
+#[test]
+fn tentacle_two_phases() {
+    let mut world = world(23);
+    let infestor = world
+        .spawn_unit(kind(&world, "mycelium_shaman"), BLUE, at(10.0, 20.0))
+        .expect("a free spot");
+    let target_kind = kind(&world, "pulse_bot");
+    let radius = world
+        .catalog
+        .get(target_kind)
+        .expect("listed")
+        .collision_radius;
+    let path = SimScalar::from_num(9);
+    let target_at = SimVec2::new(
+        SimScalar::from_num(10) + path + radius,
+        SimScalar::from_num(20),
+    );
+    let target = world
+        .spawn_unit(target_kind, RED, target_at)
+        .expect("a free spot");
+    hold(&mut world, infestor);
+    hold(&mut world, target);
+    step(&mut world);
+    let root = world
+        .catalog
+        .spells()
+        .effect_id("neural_parasite")
+        .expect("a shipped effect");
+    let context = cast_context(&world, infestor, EffectTarget::Unit(target));
+    world.run_effect(root, context);
+    let launched = the_missile(&world).expect("the tentacle is launched");
+    assert_eq!(launched.speed, SimScalar::ZERO, "at rest");
+    let acceleration = SimScalar::from_num(0.06272);
+    let (mut previous, mut ticks) = (launched, 0_u32);
+    while let Some(missile) = {
+        step(&mut world);
+        ticks += 1;
+        the_missile(&world)
+    } {
+        let max = if missile.phase == 0 { 0.672 } else { 2.24 };
+        let expected = (previous.speed + acceleration).min(SimScalar::from_num(max));
+        assert_eq!(
+            missile.speed, expected,
+            "tick {ticks}: one tick's gain, capped"
+        );
+        assert_eq!(
+            missile.phase,
+            u8::from(previous.flown >= SimScalar::from_num(4.5)),
+            "tick {ticks}: phase 1 once 4.5 has been flown"
+        );
+        previous = missile;
+        assert!(ticks < 100, "the tentacle arrives");
+    }
+    assert!(previous.phase == 1 && previous.speed > SimScalar::from_num(0.672));
+    assert_eq!(
+        ticks,
+        tentacle_impact_tick(path),
+        "the impact tick of the law"
+    );
+}
+
+/// P-9 (WP6): Fungal Growth's missile keeps its constant 0.672 a tick from its launch and carries
+/// no flight state.
+#[test]
+fn fungal_missile_unchanged() {
+    let mut world = world(29);
+    let infestor = world
+        .spawn_unit(kind(&world, "mycelium_shaman"), BLUE, at(10.0, 20.0))
+        .expect("a free spot");
+    hold(&mut world, infestor);
+    step(&mut world);
+    let root = world
+        .catalog
+        .spells()
+        .effect_id("fungal_growth")
+        .expect("a shipped effect");
+    let context = cast_context(&world, infestor, EffectTarget::Point(at(19.0, 20.0)));
+    world.run_effect(root, context);
+    let mut x = the_missile(&world).expect("launched").position.x;
+    while let Some(missile) = {
+        step(&mut world);
+        the_missile(&world)
+    } {
+        assert_eq!(
+            missile.position.x - x,
+            SimScalar::from_num(0.672),
+            "constant speed"
+        );
+        assert_eq!(
+            (missile.speed, missile.flown, missile.phase),
+            (SimScalar::ZERO, SimScalar::ZERO, 0)
+        );
+        x = missile.position.x;
+    }
+}
+
+/// D-8's validation: a spell missile sets exactly one of `speed` and `phases`, and its phases
+/// follow the weapon missile's rules (an end on every phase but the last, none on the last, no
+/// throw or turn).
+#[test]
+fn spell_missile_phases_are_validated() {
+    let phase = "(speed: None, acceleration: 0.1, max_speed: 1.0, ends: Some(Flown(2.0)))";
+    let last = "(speed: None, acceleration: 0.1, max_speed: 1.0, ends: None)";
+    let missile = |flight: &str| {
+        format!(
+            r#"(name: "scratch_phased", node: LaunchMissile((to: TargetPoint, {flight},
+                impact: Damage((amount: 1.0)))))"#
+        )
+    };
+    let load = |flight: &str| {
+        sim_fixtures::spells_with(
+            "(statuses: [])",
+            &format!("(effects: [{}])", missile(flight)),
+        )
+    };
+    let good = load(&format!("phases: Some([{phase}, {last}])"));
+    assert!(good.is_ok(), "{good:?}");
+    assert!(load("speed: Some(0.5)").is_ok());
+    for refused in [
+        format!("speed: Some(0.5), phases: Some([{last}])"),
+        String::from("view: Projectile"),
+        String::from("phases: Some([])"),
+        format!("phases: Some([{phase}])"),
+        format!("phases: Some([{last}, {last}])"),
+        format!("phases: Some([{last}])").replace("max_speed: 1.0", "max_speed: 0.0"),
+        format!("phases: Some([{phase}, {last}])").replacen("Flown(2.0)", "Flown(0.0)", 1),
+    ] {
+        assert!(load(&refused).is_err(), "refused: {refused}");
+    }
+}
+
+/// Whether a swing of `slug` (BLUE) at a held Roach analogue discharges when the target is moved,
+/// during the wind-up, to `beyond` world units past the weapon's engagement band (its range plus
+/// both radii, centre to centre). `windup` gives the row's weapons that damage point first, for
+/// a weapon that releases on the tick it starts.
+fn discharges(slug: &str, beyond: f32, windup: Option<u16>) -> bool {
+    let mut world = world(31);
+    let attacker_kind = kind(&world, slug);
+    let target_kind = kind(&world, "rhino_beetle");
+    let arch = world.catalog.get_mut(attacker_kind).expect("listed");
+    if let Some(ticks) = windup {
+        for weapon in [
+            &mut arch.weapon,
+            &mut arch.ground_weapon,
+            &mut arch.air_weapon,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            weapon.damage_point_ticks = ticks;
+        }
+    }
+    let arch = world.catalog.get(attacker_kind).expect("listed");
+    let range = arch
+        .ground_weapon
+        .as_ref()
+        .or(arch.weapon.as_ref())
+        .expect("a ground weapon")
+        .max_range;
+    let radii = arch.collision_radius
+        + world
+            .catalog
+            .get(target_kind)
+            .expect("listed")
+            .collision_radius;
+    let band = range + radii;
+    let x = |gap: SimScalar| SimScalar::from_num(20) + band + gap;
+    let attacker = world
+        .spawn_unit(attacker_kind, BLUE, at(20.0, 20.0))
+        .expect("a free spot");
+    let target = world
+        .spawn_unit(
+            target_kind,
+            RED,
+            SimVec2::new(x(-SimScalar::HALF), SimScalar::from_num(20)),
+        )
+        .expect("a free spot");
+    hold(&mut world, target);
+    step(&mut world);
+    step_with(
+        &mut world,
+        vec![command(BLUE, attacker, UnitOrder::attack(target), false)],
+    );
+    let wound_up = (0..60).any(|_| {
+        let windup = matches!(
+            world.entities[&attacker].weapon_phase,
+            sim_core::WeaponPhase::Windup { .. }
+        );
+        if !windup {
+            step(&mut world);
+        }
+        windup
+    });
+    assert!(wound_up, "{slug} winds up");
+    let unit = world.entities.get_mut(&target).expect("alive");
+    unit.position = SimVec2::new(x(SimScalar::from_num(beyond)), SimScalar::from_num(20));
+    unit.pos_at_tick_start = unit.position;
+    for _ in 0..10 {
+        step(&mut world);
+        if !matches!(
+            world.entities[&attacker].weapon_phase,
+            sim_core::WeaponPhase::Windup { .. }
+        ) {
+            break;
+        }
+    }
+    world.entities[&attacker].weapon_cooldown_remaining > 0
+}
+
+/// P-14 (WP7, D-9, B-6): the release check reads each weapon's own `RangeSlop`: the Mutalisk
+/// analogue's (2, given a scratch wind-up, since the shipped weapon releases on the tick it
+/// starts) discharges at 1.9 beyond its band and not at 2.1; the Colossus analogue's (0) does not
+/// discharge at 0.01 beyond; the Marine analogue's (1) discharges at 0.9, which the old constant
+/// 0.5 refused, and not at 1.1.
+#[test]
+fn release_slop_per_weapon() {
+    assert!(discharges("sonic_bat", 1.9, Some(3)));
+    assert!(!discharges("sonic_bat", 2.1, Some(3)));
+    assert!(!discharges("tripod_annihilator", 0.01, None));
+    assert!(discharges("pulse_bot", 0.9, None));
+    assert!(!discharges("pulse_bot", 1.1, None));
 }

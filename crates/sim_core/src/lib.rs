@@ -50,7 +50,7 @@ pub use combat::{
     calculate_hit_damage, calculate_hit_damage_upgraded, calculate_splash_damage,
     calculate_splash_damage_upgraded, charge_random_delay, is_in_weapon_range, is_threat_to,
     is_within_firing_arc, step_entity_weapon, step_entity_weapon_tracking, DamageResolution,
-    Mandate, TargetPriorityKey, TrackingAim, WeaponTarget, MIN_DAMAGE_CLAMP, RELEASE_RANGE_SLOP,
+    Mandate, TargetPriorityKey, TrackingAim, WeaponTarget, MIN_DAMAGE_CLAMP,
 };
 pub use entity::{
     stance_cloak, ActiveBuff, ActiveProjectile, BarrierState, Cargo, Entity, LastSeen,

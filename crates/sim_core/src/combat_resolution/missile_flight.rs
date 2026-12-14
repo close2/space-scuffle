@@ -201,7 +201,7 @@ pub(super) fn choose_mover(movers: &[MissileMover], edge_distance: SimScalar) ->
 
 /// The speed a missile flying `mover` starts with: its first phase's `speed`, zero if it sets
 /// none.
-pub(super) fn launch_speed(mover: &MissileMover) -> SimScalar {
+pub(crate) fn launch_speed(mover: &MissileMover) -> SimScalar {
     mover
         .phases
         .first()
@@ -211,17 +211,17 @@ pub(super) fn launch_speed(mover: &MissileMover) -> SimScalar {
 
 /// One tick of a mover missile's flight in `phase`, from the speed it has at the tick's start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct MoverTick {
+pub(crate) struct MoverTick {
     /// Path flown this tick, world units: the mean of the speeds at the tick's two ends.
-    pub(super) step: SimScalar,
+    pub(crate) step: SimScalar,
     /// Speed at the tick's end, world units per tick: raised by the phase's acceleration, at
     /// most its top speed (a speed carried in above it drops to it).
-    pub(super) next: SimScalar,
+    pub(crate) next: SimScalar,
 }
 
 impl MoverTick {
     /// The tick of `phase` that starts at `speed`.
-    pub(super) fn of(phase: &MissilePhase, speed: SimScalar) -> Self {
+    pub(crate) fn of(phase: &MissilePhase, speed: SimScalar) -> Self {
         let next = (speed + phase.acceleration).min(phase.max_speed);
         Self {
             step: (speed + next) / 2,
@@ -244,7 +244,7 @@ const fn is_due(end: PhaseEnd, travelled: SimScalar, remaining: SimScalar) -> bo
 /// has flown `travelled` and has `remaining` left to its impact, world units, never past the
 /// last; a phase entered with its own `speed` restarts `speed` at it, one without carries
 /// `speed` in.
-pub(super) fn enter_due_phases(
+pub(crate) fn enter_due_phases(
     mover: &MissileMover,
     phase: &mut u8,
     travelled: SimScalar,
@@ -268,7 +268,7 @@ pub(super) fn enter_due_phases(
 /// The phase of `mover` with index `phase`, or its last when the index has passed it (which
 /// [`enter_due_phases`] never does); `None` for a mover without phases, which catalog validation
 /// refuses.
-pub(super) fn current_phase(mover: &MissileMover, phase: u8) -> Option<&MissilePhase> {
+pub(crate) fn current_phase(mover: &MissileMover, phase: u8) -> Option<&MissilePhase> {
     mover
         .phases
         .get(usize::from(phase))

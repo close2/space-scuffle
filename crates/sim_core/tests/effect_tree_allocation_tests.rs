@@ -145,7 +145,7 @@ fn busy_world() -> SimWorld {
            (name: "search", node: Search((radius: 4.0, child: ApplyStatus((status: "dot"))))),
            (name: "tick", node: ModifyVitals((energy: Some((change: 0.0))))),
            (name: "long_status", node: ApplyStatus((status: "long"))),
-           (name: "missile", node: LaunchMissile((to: TargetPoint, speed: 0.01,
+           (name: "missile", node: LaunchMissile((to: TargetPoint, speed: Some(0.01),
             impact: Use("tick_point")))),
            (name: "tick_point", node: Search((radius: 1.0, child: Use("tick")))),
            (name: "pull", node: Displace((flight_ticks: 250))),

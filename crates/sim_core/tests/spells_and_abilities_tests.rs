@@ -274,6 +274,7 @@ fn test_siege_mode_toggle_immobility_and_long_range_splash() {
         acquire_excludes: AttributeFlags::empty(),
         min_range: SimScalar::from_num(2),
         max_range: SimScalar::from_num(13),
+        range_slop: SimScalar::ONE,
         firing_arc: SimAngle::from_degrees(360),
         acquire_arc: SimAngle::from_degrees(360),
         has_turret: true,
