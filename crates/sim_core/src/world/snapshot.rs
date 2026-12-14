@@ -1018,7 +1018,7 @@ mod tests {
         effects.extend(
             SpellCatalog::parse_effects(
                 r#"(effects: [
-                    (name: "scratch_bolt", node: LaunchMissile((to: TargetPoint, speed: 0.5,
+                    (name: "scratch_bolt", node: LaunchMissile((to: TargetPoint, speed: Some(0.5),
                         view: Projectile, impact: Use("scratch_bolt_search")))),
                     (name: "scratch_bolt_search", node: Search((radius: 2.0,
                         child: ApplyStatus((status: "scratch_mark"))))),

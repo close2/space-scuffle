@@ -974,7 +974,7 @@ fn a_tongue_reaches_a_unit_walking_away_from_it() {
 #[test]
 fn a_missile_reaches_a_walking_and_a_flown_receding_target() {
     let statuses = r#"(name: "struck", duration_ticks: 100.0)"#;
-    let effects = r#"(name: "probe_missile", node: LaunchMissile((to: TargetUnit, speed: 1.05,
+    let effects = r#"(name: "probe_missile", node: LaunchMissile((to: TargetUnit, speed: Some(1.05),
             view: Tether, impact: ApplyStatus((status: "struck"))))),
         (name: "shove", node: Displace((flight_ticks: 40)))"#;
     for flown in [false, true] {

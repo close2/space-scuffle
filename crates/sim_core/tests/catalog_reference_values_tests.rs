@@ -4386,7 +4386,7 @@ fn abduct_values_follow_starcraft() -> TestResult {
     let EffectNode::LaunchMissile {
         channelled: false,
         to: EffectAnchor::TargetUnit,
-        speed,
+        flight: sim_core::catalog::MissileFlight::Constant(speed),
         view: MissileView::Tether,
         impact,
         visibility,
@@ -4715,16 +4715,35 @@ fn neural_parasite_values_follow_starcraft() -> TestResult {
     let root = spells.effect_id(root).ok_or("the root")?;
     let EffectNode::LaunchMissile {
         to: EffectAnchor::TargetUnit,
-        speed,
+        flight: sim_core::catalog::MissileFlight::Phased(mover),
         view: MissileView::Tether,
         impact,
         channelled: true,
         ..
     } = node(root)?
     else {
-        return Err("a channelled tentacle, liberty EffectData:1002-1017".into());
+        return Err("a channelled, phased tentacle, liberty EffectData:1002-1017".into());
     };
-    assert_close(speed, 0.672, "MaxSpeed 12, liberty MoverData:115");
+    // InfestorNeuralParasite, liberty MoverData:111-125 (plan
+    // 2026-12-13-sc2-ability-mode-and-slop-gaps §2.2 rule 6): from rest, Acceleration 20 to
+    // MaxSpeed 12 until Outro 4,5 has been flown, then Acceleration 20 to MaxSpeed 40.
+    let phases = &spells.mover(mover).ok_or("the tentacle's mover")?.phases;
+    assert_eq!(
+        phases.len(),
+        2,
+        "two motion phases, liberty MoverData:111-125"
+    );
+    for (phase, max) in phases.iter().zip([0.672, 2.24]) {
+        assert_eq!(phase.speed, None, "no Speed: carried in, from rest");
+        assert_close(phase.acceleration, 0.06272, "Acceleration 20 x 0.003136");
+        assert_close(phase.max_speed, max, "MaxSpeed 12 and 40 x 0.056");
+    }
+    assert_eq!(
+        phases[0].ends,
+        Some(PhaseEnd::Flown(SimScalar::from_num(4.5))),
+        "Outro 4,5: source-relative, its midpoint"
+    );
+    assert_eq!(phases[1].ends, None);
     let EffectNode::Persistent {
         anchor: EffectAnchor::TargetUnit,
         initial: Some(initial),
@@ -4944,7 +4963,7 @@ fn fungal_growth_values_follow_starcraft() -> TestResult {
     let EffectNode::LaunchMissile {
         channelled: false,
         to: EffectAnchor::TargetPoint,
-        speed,
+        flight: sim_core::catalog::MissileFlight::Constant(speed),
         view: MissileView::Projectile,
         impact,
         visibility,

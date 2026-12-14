@@ -88,10 +88,10 @@ pub use placement_rules::{PlacementRules, ResourceHarvest, ResourceReach, MAX_RE
 pub use raised_body::{MuzzleLook, PillarLook, RaisedBody};
 pub use runtime::{CatalogLoadError, CatalogTexts, RuntimeCatalogs};
 pub use spells::{
-    min_missile_speed, CatalogError, EffectFacts, EffectNode, FlatNode, ResolvedFilter,
-    ResolvedStatus, SpellCatalog, MAX_EFFECT_DEPTH, MAX_EFFECT_NODES, MAX_FLIGHT_TICKS,
-    MAX_MISSILE_SPEED, MAX_PERSISTENT_COUNT, MAX_SEARCH_COUNT, MAX_SEARCH_RADIUS, MAX_SET_CHILDREN,
-    MAX_TREE_NODES,
+    min_missile_speed, CatalogError, EffectFacts, EffectNode, FlatNode, MissileFlight,
+    ResolvedFilter, ResolvedStatus, SpellCatalog, MAX_EFFECT_DEPTH, MAX_EFFECT_NODES,
+    MAX_FLIGHT_TICKS, MAX_MISSILE_SPEED, MAX_PERSISTENT_COUNT, MAX_SEARCH_COUNT, MAX_SEARCH_RADIUS,
+    MAX_SET_CHILDREN, MAX_TREE_NODES,
 };
 pub use targeting::{AcquireLevel, AcquireTieBreak, PrimaryWeapon};
 pub use transport_validation::{HoldField, HoldMismatch, TransportRefusal, MAX_CARGO_SIZE};

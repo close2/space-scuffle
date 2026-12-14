@@ -7,14 +7,15 @@
 //! missile node keeps its authored visibility, a visible one revealing for at least a tick.
 
 use super::{
-    min_missile_speed, CatalogError, EffectNode, FlatNode, ResolvedFilter, ResolvedStatus,
-    SpellCatalog, StatusList, MAX_EFFECT_NODES, MAX_FLIGHT_TICKS, MAX_MISSILE_SPEED,
-    MAX_PERSISTENT_COUNT, MAX_SEARCH_COUNT, MAX_SEARCH_RADIUS, MAX_SET_CHILDREN,
+    min_missile_speed, CatalogError, EffectNode, FlatNode, MissileFlight, ResolvedFilter,
+    ResolvedStatus, SpellCatalog, StatusList, MAX_EFFECT_NODES, MAX_FLIGHT_TICKS,
+    MAX_MISSILE_SPEED, MAX_PERSISTENT_COUNT, MAX_SEARCH_COUNT, MAX_SEARCH_RADIUS, MAX_SET_CHILDREN,
 };
 use sim_types::{
     AttackVisibility, AttributeBonuses, DamageDef, EffectDef, EffectId, EffectNodeDef,
-    ModifyVitalsDef, PersistentDef, SearchDef, SetDef, SimScalar, StatusId, StatusSpec,
-    TargetFilter, TargetPlane, VitalChange, MAX_FILTER_STATUSES,
+    LaunchMissileDef, MissileMover, MissilePhase, ModifyVitalsDef, PersistentDef, PhaseEnd,
+    SearchDef, SetDef, SimScalar, StatusId, StatusSpec, TargetFilter, TargetPlane, VitalChange,
+    MAX_FILTER_STATUSES,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -42,6 +43,7 @@ pub(super) fn flatten(
         children: Vec::new(),
         labels: Vec::new(),
         by_name: BTreeMap::new(),
+        movers: Vec::new(),
     };
     for (name, node) in &named {
         if !matches!(node, EffectNodeDef::Use(_)) {
@@ -79,6 +81,7 @@ pub(super) fn flatten(
         by_name: builder.by_name,
         statuses,
         status_by_name: builder.status_by_name,
+        movers: builder.movers,
     })
 }
 
@@ -237,6 +240,50 @@ fn is_mark_only(spec: &StatusSpec) -> bool {
         }
 }
 
+/// The weapon missile's phase rules for a spell missile's `phases` (plan
+/// `2026-12-13-sc2-ability-mode-and-slop-gaps` D-8): one to four phases; each top speed positive
+/// and at most 16 per tick, each acceleration and start speed not negative, a start speed not
+/// above its top speed; every phase but the last ends, after a positive path, and the last does
+/// not; no throw and no turn rate, since a spell missile homes. The broken rule, if any.
+fn check_missile_phases(phases: &[MissilePhase]) -> Result<(), &'static str> {
+    if phases.is_empty() || phases.len() > MAX_SPELL_MISSILE_PHASES {
+        return Err("one to four phases");
+    }
+    let top = SimScalar::from_i32(MAX_MISSILE_SPEED);
+    for (index, phase) in phases.iter().enumerate() {
+        if phase.max_speed <= SimScalar::ZERO || phase.max_speed > top {
+            return Err("each max_speed is above 0 and at most 16 per tick");
+        }
+        if phase.acceleration < SimScalar::ZERO {
+            return Err("each acceleration is not negative");
+        }
+        if phase
+            .speed
+            .is_some_and(|speed| speed < SimScalar::ZERO || speed > phase.max_speed)
+        {
+            return Err("each speed is between 0 and its max_speed");
+        }
+        if phase.throw.is_some() || phase.turn_rate.is_some() {
+            return Err("a spell missile homes: no throw and no turn rate");
+        }
+        let last = index + 1 == phases.len();
+        match (phase.ends, last) {
+            (None, false) => return Err("every phase but the last ends"),
+            (Some(_), true) => return Err("the last phase does not end"),
+            (Some(PhaseEnd::Flown(at) | PhaseEnd::Remaining(at)), false)
+                if at <= SimScalar::ZERO =>
+            {
+                return Err("a phase ends after a positive distance");
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// The most phases of a spell missile's mover, as of a weapon missile's.
+const MAX_SPELL_MISSILE_PHASES: usize = 4;
+
 struct Builder {
     status_by_name: BTreeMap<String, StatusId>,
     /// The names of the `innate_only` statuses (plan `2026-12-08-control-spells` D-9).
@@ -245,9 +292,50 @@ struct Builder {
     children: Vec<EffectId>,
     labels: Vec<String>,
     by_name: BTreeMap<String, EffectId>,
+    /// The movers of the phased spell missiles, in fill order.
+    movers: Vec<MissileMover>,
 }
 
 impl Builder {
+    /// The flight of `missile`, labelled `label`: its constant speed, `0.01..=16` world units per
+    /// tick, or its phases, checked by [`check_missile_phases`] and added to the movers (plan
+    /// `2026-12-13-sc2-ability-mode-and-slop-gaps` D-8). Exactly one of the two is set.
+    fn missile_flight(
+        &mut self,
+        missile: &LaunchMissileDef,
+        label: &str,
+    ) -> Result<MissileFlight, CatalogError> {
+        match (missile.speed, &missile.phases) {
+            (Some(speed), None) => {
+                if speed < min_missile_speed() || speed > SimScalar::from_i32(MAX_MISSILE_SPEED) {
+                    return Err(CatalogError::InvalidMissileSpeed {
+                        effect: label.to_owned(),
+                    });
+                }
+                Ok(MissileFlight::Constant(speed))
+            }
+            (None, Some(phases)) => {
+                check_missile_phases(phases).map_err(|reason| {
+                    CatalogError::InvalidMissilePhases {
+                        effect: label.to_owned(),
+                        reason,
+                    }
+                })?;
+                let index = u16::try_from(self.movers.len())
+                    .map_err(|_| CatalogError::TooManyEffectNodes)?;
+                self.movers.push(MissileMover {
+                    up_to_range: None,
+                    phases: phases.clone(),
+                });
+                Ok(MissileFlight::Phased(index))
+            }
+            _ => Err(CatalogError::InvalidMissilePhases {
+                effect: label.to_owned(),
+                reason: "set exactly one of speed and phases",
+            }),
+        }
+    }
+
     fn allocate(&mut self, label: String) -> Result<EffectId, CatalogError> {
         if self.nodes.len() >= MAX_EFFECT_NODES {
             return Err(CatalogError::TooManyEffectNodes);
@@ -379,18 +467,14 @@ impl Builder {
                 self.persistent_node(persistent, label, root, counter)?
             }
             EffectNodeDef::LaunchMissile(missile) => {
-                if missile.speed < min_missile_speed()
-                    || missile.speed > SimScalar::from_i32(MAX_MISSILE_SPEED)
-                {
-                    return Err(CatalogError::InvalidMissileSpeed { effect: label });
-                }
+                let flight = self.missile_flight(missile, &label)?;
                 let visibility = visibility(missile.visibility, &label)?;
                 let require = self.require(missile.require.as_ref(), &label)?;
                 let impact = self.child(&missile.impact, root, counter)?;
                 FlatNode {
                     kind: EffectNode::LaunchMissile {
                         to: missile.to,
-                        speed: missile.speed,
+                        flight,
                         view: missile.view,
                         impact,
                         visibility,

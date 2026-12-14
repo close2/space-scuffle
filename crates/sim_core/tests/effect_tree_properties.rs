@@ -62,7 +62,7 @@ fn root() -> impl Strategy<Value = (String, bool)> {
         )),
         (search(), 1_u8..=20).prop_map(|(impact, speed)| (
             format!(
-                "LaunchMissile((to: TargetPoint, speed: {}.{}, impact: {impact}))",
+                "LaunchMissile((to: TargetPoint, speed: Some({}.{}), impact: {impact}))",
                 speed / 10,
                 speed % 10
             ),
@@ -128,7 +128,7 @@ proptest! {
             0 => ("Search((radius: 0.0, child: Damage((amount: 1.0))))",
                   |e| matches!(e, CatalogError::InvalidSearch { .. })),
             1 => ("Set((children: []))", |e| matches!(e, CatalogError::EmptySet { .. })),
-            2 => ("LaunchMissile((to: TargetPoint, speed: 100.0, impact: Damage((amount: 1.0))))",
+            2 => ("LaunchMissile((to: TargetPoint, speed: Some(100.0), impact: Damage((amount: 1.0))))",
                   |e| matches!(e, CatalogError::InvalidMissileSpeed { .. })),
             3 => ("Displace((flight_ticks: 0))",
                   |e| matches!(e, CatalogError::InvalidDisplacement { .. })),

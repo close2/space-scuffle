@@ -700,6 +700,10 @@ fields!(ActiveMissile {
     context,
     position,
     target
+} unhashed {
+    speed,
+    flown,
+    phase
 });
 fields!(Displacement {
     node,

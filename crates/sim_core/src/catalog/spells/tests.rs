@@ -270,7 +270,7 @@ fn a_search_under_a_search_is_nested() {
     load(
         "",
         r#"(name: "ok", node: Search((radius: 1.0, child: LaunchMissile((to: TargetUnit,
-            speed: 1.0, impact: Search((radius: 1.0, child: Damage((amount: 1.0)))))))))"#,
+            speed: Some(1.0), impact: Search((radius: 1.0, child: Damage((amount: 1.0)))))))))"#,
     )
     .expect("invariant: a missile impact is its own walk");
 }
@@ -336,7 +336,7 @@ fn value_bounds_are_typed() {
             error(
                 "",
                 &format!(
-                    r#"(name: "m", node: LaunchMissile((to: TargetPoint, speed: {speed},
+                    r#"(name: "m", node: LaunchMissile((to: TargetPoint, speed: Some({speed}),
                     impact: Search((radius: 1.0, child: Damage((amount: 1.0)))))))"#
                 )
             ),
@@ -397,7 +397,7 @@ fn a_unit_node_reached_with_a_point_is_a_mismatch() {
         })
     );
     // A missile to a point gives its impact a point.
-    let missile = r#"(name: "m", node: LaunchMissile((to: TargetPoint, speed: 1.0,
+    let missile = r#"(name: "m", node: LaunchMissile((to: TargetPoint, speed: Some(1.0),
         impact: Damage((amount: 1.0)))))"#;
     let catalog = load("", missile).expect("invariant: valid until rooted");
     let root = catalog.effect_id("m").expect("invariant: named");
@@ -546,7 +546,7 @@ const PLAN_EFFECTS: &str = r#"
         child: ApplyStatus((status: "psionic_storm"))))),
     (name: "psionic_storm_damage_initial", node: Damage((amount: 10.0, responses: (acquire: true, flee: true)))),
     (name: "psionic_storm_damage", node: Damage((amount: 10.0))),
-    (name: "abduct", node: LaunchMissile((to: TargetUnit, speed: 1.05, view: Tether,
+    (name: "abduct", node: LaunchMissile((to: TargetUnit, speed: Some(1.05), view: Tether,
         impact: Set((children: [
             CancelOrders((force_unburrow: true)),
             ApplyStatus((status: "abducted")),
@@ -554,7 +554,7 @@ const PLAN_EFFECTS: &str = r#"
                 tether: true, on_land: Some(RemoveStatus((status: "abducted")))))),
                 period_ticks: 1.785714, count: 1)),
         ]))))),
-    (name: "fungal_growth", node: LaunchMissile((to: TargetPoint, speed: 0.672, view: Projectile,
+    (name: "fungal_growth", node: LaunchMissile((to: TargetPoint, speed: Some(0.672), view: Projectile,
         impact: Search((radius: 2.25, filter: (alliance: Enemy, planes: [Ground, Air], structures: Exclude),
             child: Set((children: [
                 ApplyStatus((status: "fungal_growth")),
@@ -664,7 +664,7 @@ fn a_named_alias_resolves_to_its_target_and_takes_no_id() {
 fn spell_visibility_resolves_and_a_zero_reveal_is_refused() {
     let missile = |visibility: &str| {
         format!(
-            r#"(name: "m", node: LaunchMissile((to: TargetUnit, speed: 1.0,
+            r#"(name: "m", node: LaunchMissile((to: TargetUnit, speed: Some(1.0),
                 impact: Damage((amount: 1.0)){visibility})))"#
         )
     };
@@ -760,7 +760,7 @@ fn a_passenger_enumeration_is_flattened_and_never_nested() {
     load(
         "",
         r#"(name: "ok", node: EnumPassengers((child: LaunchMissile((to: TargetUnit,
-            speed: 1.0, impact: EnumPassengers((child: Damage((amount: 1.0)))))))))"#,
+            speed: Some(1.0), impact: EnumPassengers((child: Damage((amount: 1.0)))))))))"#,
     )
     .expect("invariant: a missile impact is its own walk");
 }
@@ -775,9 +775,9 @@ fn channels_are_checked_against_their_trees() {
         r#"(name: "beam", node: Persistent((anchor: TargetUnit, channelled: true,
               periodic: Some(Damage((amount: 1.0))), period_ticks: 2.0, count: 3))),
            (name: "two", node: Set((children: [Use("beam"), Use("beam")]))),
-           (name: "missile", node: LaunchMissile((to: TargetUnit, speed: 1.0, channelled: true,
+           (name: "missile", node: LaunchMissile((to: TargetUnit, speed: Some(1.0), channelled: true,
               impact: Use("beam")))),
-           (name: "bare_missile", node: LaunchMissile((to: TargetUnit, speed: 1.0,
+           (name: "bare_missile", node: LaunchMissile((to: TargetUnit, speed: Some(1.0),
               channelled: true, impact: Damage((amount: 1.0))))),
            (name: "hold", node: ApplyStatus((status: "held", unit: Caster))),
            (name: "plain", node: Damage((amount: 1.0)))"#,

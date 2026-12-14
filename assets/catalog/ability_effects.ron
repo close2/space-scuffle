@@ -85,7 +85,7 @@
             name: "abduct_tongue",
             node: LaunchMissile((
                 to: TargetUnit,
-                speed: 1.05,                                    // YoinkMissile MaxSpeed 18.75 (x 1.4 / 25), swarm MoverData:147
+                speed: Some(1.05),                                    // YoinkMissile MaxSpeed 18.75 (x 1.4 / 25), swarm MoverData:147
                 view: Tether,
                 impact: Use("abduct_contact"),                  // ImpactEffect YoinkSet, :1490
             )),
@@ -144,7 +144,7 @@
             name: "fungal_growth",
             node: LaunchMissile((
                 to: TargetPoint,                                // ImpactLocation TargetPoint, void :1143
-                speed: 0.672,                                   // FungalGrowthWeapon MaxSpeed 12 (x 1.4 / 25), void MoverData:18
+                speed: Some(0.672),                                   // FungalGrowthWeapon MaxSpeed 12 (x 1.4 / 25), void MoverData:18
                 view: Projectile,                               // AmmoUnit FungalGrowthMissile, void :1145
                 impact: Use("fungal_growth_search"),            // ImpactEffect FungalGrowthInitialSet, void :1144
             )),
@@ -283,7 +283,15 @@
             node: LaunchMissile((
                 to: TargetUnit,
                 channelled: true,
-                speed: 0.672,                                   // InfestorNeuralParasite MaxSpeed 12 (x 1.4 / 25), liberty MoverData:111-115; one guidance phase (B-325)
+                // InfestorNeuralParasite, liberty MoverData:111-125: two guidance phases (plan
+                // 2026-12-13-sc2-ability-mode-and-slop-gaps D-8, §2.2 rule 6, B-325). Phase 0 has
+                // no Speed, so it starts at rest; Acceleration 20 (x 0.003136) to MaxSpeed 12
+                // (x 0.056) until Outro 4,5 (source-relative, its midpoint 4.5) has been flown.
+                // Phase 1: Acceleration 20 to MaxSpeed 40 until impact.
+                phases: Some([
+                    (speed: None, acceleration: 0.06272, max_speed: 0.672, ends: Some(Flown(4.5))),
+                    (speed: None, acceleration: 0.06272, max_speed: 2.24, ends: None),
+                ]),
                 view: Tether,
                 impact: Use("neural_parasite_hold"),            // ImpactEffect NeuralParasitePersistentSet, :1004
             )),
