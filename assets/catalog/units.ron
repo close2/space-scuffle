@@ -845,7 +845,8 @@
                     // finishes by itself re-casts once on the same target, dropped if refused
                     // (plan 2026-12-13-sc2-ability-mode-and-slop-gaps D-5, Amendment 1).
                     name: "Graviton Beam",
-                    facing_arc_deg: 360.0,               // Unrestricted: the latent step of plan 2026-12-14-cast-facing (WP1, WP2); WP3 authors the 5.0.14 Arc
+                    // No Arc in any layer: the engine default, Arc 0, faces the target exactly
+                    // (Q0220 U-58; plan 2026-12-14-cast-facing D-3).
                     target_kind: TargetEntity,
                     energy_cost: 50.0,                  // Cost Vital Energy 50, :750
                     cooldown_ticks: 0,
@@ -2067,7 +2068,7 @@
                     // AbilData:556-559); no ToSelection or BestUnit flag, so every selected Liberator
                     // takes the order (void AbilData:1695-1700).
                     name: "Defender Mode",
-                    facing_arc_deg: 360.0,               // Unrestricted: the latent step of plan 2026-12-14-cast-facing (WP1, WP2); WP3 authors the 5.0.14 Arc
+                    facing_arc_deg: 0.0,                 // Arc 0, voidmulti AbilData:630-633, balancemulti :556-559 (void :1695-1701 sets 360); plan 2026-12-14-cast-facing D-3
                     target_kind: ToggleMode,
                     energy_cost: 0.0,
                     cooldown_ticks: 0,
@@ -2520,7 +2521,7 @@
                     energy_cost: 0.0,
                     cooldown_ticks: 179,
                     cast_range: 0.0,
-                    facing_arc_deg: 360.0,               // Unrestricted: the latent step of plan 2026-12-14-cast-facing (Amendment 1); WP3 authors the 5.0.14 Arc
+                    facing_arc_deg: 360.0,               // Arc 360, liberty AbilData:3050-3063: Blink never turns (plan 2026-12-14-cast-facing Amendment 1)
                     effect: BlinkTeleport(max_range: 8.0, cooldown_ticks: 179, placement_range: 8.0),
                 ),
             ],
@@ -2799,7 +2800,8 @@
                     // PsiStorm, liberty AbilData:2059-2071 (CAbilEffectTarget); swarm AbilData:1108-1112.
                     // Unlocked by the psionic_storm research (Requirements UsePsiStorm, liberty :2070).
                     name: "Psionic Storm",
-                    facing_arc_deg: 360.0,               // Unrestricted: the latent step of plan 2026-12-14-cast-facing (WP1, WP2); WP3 authors the 5.0.14 Arc
+                    // No Arc in any layer: the engine default, Arc 0, faces the target exactly
+                    // (Q0220 U-58; plan 2026-12-14-cast-facing D-3).
                     target_kind: TargetPosition,
                     energy_cost: 75.0,                  // Cost Vital Energy 75, liberty :2067 (swarm :1110)
                     cooldown_ticks: 36,                 // Cooldown TimeUse 2 Normal s (swarm :1111 over liberty's 2.5) = 35.71
@@ -2923,7 +2925,8 @@
                     energy_cost: 0.0,
                     cooldown_ticks: 357,
                     cast_range: 0.0,
-                    facing_arc_deg: 360.0,               // Unrestricted: the latent step of plan 2026-12-14-cast-facing (Amendment 1); WP3 authors the 5.0.14 Arc
+                    // Arc 360 is commented out in voidmulti AbilData:1301-1315 and balancemulti :1138-1152:
+                    // the engine default, Arc 0 (Q0220 U-58; plan 2026-12-14-cast-facing Amendment 1).
                     effect: BlinkTeleport(
                         max_range: 8.0,
                         range_slop: 1.0, // RangeSlop 1, core WeaponData:13 (CWeapon default)
@@ -5615,7 +5618,8 @@
                     // IsHatcheryLairOrHive: an own completed larva spawner (plan 2026-12-02-morphs-larva-warpin-power
                     // WP7, D-10).
                     name: "Inject Larva",
-                    facing_arc_deg: 360.0,               // Unrestricted: the latent step of plan 2026-12-14-cast-facing (WP1, WP2); WP3 authors the 5.0.14 Arc
+                    // No Arc in any layer: the engine default, Arc 0, faces the target exactly
+                    // (Q0220 U-58; plan 2026-12-14-cast-facing D-3).
                     target_kind: TargetEntity,
                     energy_cost: 25.0,
                     cooldown_ticks: 0,
@@ -5753,7 +5757,8 @@
                     // or in the CAbilEffect default (core AbilData:34-88), so no backswing (plan D-7.5).
                     // ToSelection on the command button (voidmulti :414) changes no rule here (SU-6).
                     name: "Fungal Growth",
-                    facing_arc_deg: 360.0,               // Unrestricted: the latent step of plan 2026-12-14-cast-facing (WP1, WP2); WP3 authors the 5.0.14 Arc
+                    // No Arc in any layer: the engine default, Arc 0, faces the target exactly
+                    // (Q0220 U-58; plan 2026-12-14-cast-facing D-3).
                     target_kind: TargetPosition,
                     energy_cost: 75.0,                  // Cost Vital Energy 75, liberty :486
                     cooldown_ticks: 0,                  // Cooldown Link Abil/Leech with no time, liberty :487
@@ -5769,7 +5774,8 @@
                     // end it (UninterruptibleArray Channel, :959). Unlocked by the research
                     // (Requirements UseNeuralParasite, libertymulti :187).
                     name: "Neural Parasite",
-                    facing_arc_deg: 360.0,               // Unrestricted: the latent step of plan 2026-12-14-cast-facing (WP1, WP2); WP3 authors the 5.0.14 Arc
+                    // No Arc in any layer: the engine default, Arc 0, faces the target exactly
+                    // (Q0220 U-58; plan 2026-12-14-cast-facing D-3).
                     target_kind: TargetEntity,
                     energy_cost: 100.0,                 // Cost Vital Energy 100, libertymulti :184
                     cooldown_ticks: 0,                  // Cooldown Link Abil/Leech with no time, liberty :950
@@ -5802,7 +5808,8 @@
                     // button requirement is commented out, :844). A cloud at the target point (plan
                     // 2026-12-08-control-spells D-8).
                     name: "Microbial Shroud",
-                    facing_arc_deg: 360.0,               // Unrestricted: the latent step of plan 2026-12-14-cast-facing (WP1, WP2); WP3 authors the 5.0.14 Arc
+                    // No Arc in any layer: the engine default, Arc 0, faces the target exactly
+                    // (Q0220 U-58; plan 2026-12-14-cast-facing D-3).
                     target_kind: TargetPosition,
                     energy_cost: 75.0,                  // Cost Vital Energy 75, :839
                     cooldown_ticks: 0,                  // no Cooldown
@@ -5932,7 +5939,8 @@
                     // No cooldown in the chain. Once cast the caster cannot cancel the pull
                     // (UninterruptibleArray Cast, Channel, Finish, :1236-1238).
                     name: "Abduct",
-                    facing_arc_deg: 360.0,               // Unrestricted: the latent step of plan 2026-12-14-cast-facing (WP1, WP2); WP3 authors the 5.0.14 Arc
+                    // No Arc in any layer: the engine default, Arc 0, faces the target exactly
+                    // (Q0220 U-58; plan 2026-12-14-cast-facing D-3).
                     target_kind: TargetEntity,
                     energy_cost: 75.0,                  // Cost Vital Energy 75, swarm :1230
                     cooldown_ticks: 0,
@@ -5968,7 +5976,8 @@
                     // CastOutroTime in the chain or the CAbilEffect default (core AbilData:34-88):
                     // no backswing.
                     name: "Blinding Cloud",
-                    facing_arc_deg: 360.0,               // Unrestricted: the latent step of plan 2026-12-14-cast-facing (WP1, WP2); WP3 authors the 5.0.14 Arc
+                    // No Arc in any layer: the engine default, Arc 0, faces the target exactly
+                    // (Q0220 U-58; plan 2026-12-14-cast-facing D-3).
                     target_kind: TargetPosition,
                     energy_cost: 100.0,                 // Cost Vital Energy 100, swarm :1202
                     cooldown_ticks: 0,

@@ -13,14 +13,17 @@
 //! re-cast of a re-executable channel faces its target too (P-11, see the plan's `## As built`).
 //!
 //! # How it fits
-//! Round A of the plan (WP2) wires the gate with every shipped arc at `360`; these tests author
-//! the arcs they need on scratch abilities or on a scratch copy of a shipped ability, so they
-//! measure the gate before WP3 authors the 5.0.14 arcs.
+//! Round A of the plan (WP2) wired the gate with every shipped arc at `360`; the first tests
+//! author the arcs they need on scratch abilities, so they measure the gate whatever the data
+//! say. The tests of WP3 (the last section) read the shipped rows' 5.0.14 arcs: the High
+//! Templar, Infestor, Phoenix and Liberator analogues' casts, the teleports, and the Coven twins
+//! (P-1, P-4 to P-6 and P-10 on the shipped rows; P-11 stays on a scratch
+//! ability: the shipped Graviton Beam's re-cast is always refused, its target still disabled).
 //!
 //! # Invariants
 //! Casters are scratch archetypes cloned from the first shipped mobile ground or air unit, given
 //! the hull rates each test needs, never a shipped identity (charter C5), except P-4 and P-11,
-//! which edit the shipped Liberator and Phoenix analogues' rows by slug. Angles are binary angle
+//! and the WP3 section, which read shipped rows by slug. Angles are binary angle
 //! units (65 536 per turn); ticks are steps of the world.
 
 #![allow(clippy::expect_used, clippy::too_many_lines)]
@@ -437,8 +440,8 @@ fn a_holding_teleporter_turns_in_place() -> TestResult {
     Ok(())
 }
 
-/// P-4 and P-7 (a zoned switch): the Liberator analogue's Defender Mode with `Arc 0` (the 5.0.14
-/// value WP3 authors) turns at 84° a tick towards its point behind it and starts its entering
+/// P-4 and P-7 (a zoned switch): the shipped Liberator analogue's Defender Mode with its 5.0.14
+/// `Arc 0` (authored at WP3) turns at 84° a tick towards its point behind it and starts its entering
 /// channel on the tick it faces the point exactly (3 ticks for 180°).
 #[test]
 fn defender_mode_faces_its_point() -> TestResult {
@@ -447,13 +450,17 @@ fn defender_mode_faces_its_point() -> TestResult {
         .catalog
         .id_by_slug("sky_bastion")
         .ok_or("the Liberator analogue")?;
-    let arch = w.catalog.get_mut(kind)?;
+    let arch = w.catalog.get(kind)?;
     let index = arch
         .abilities
         .iter()
         .position(|a| matches!(a.effect, AbilityEffectSpec::SwitchMode { .. }))
         .ok_or("Defender Mode")?;
-    arch.abilities[index].facing_arc_deg = SimScalar::ZERO;
+    assert_eq!(
+        arch.abilities[index].facing_arc_deg,
+        SimScalar::ZERO,
+        "the shipped 5.0.14 Arc 0 (WP3)"
+    );
     let rate = arch.default_locomotion.stationary_turn_rate.raw();
     let index = u8::try_from(index)?;
     let start = at(30.0, 30.0);
@@ -710,5 +717,288 @@ fn the_automatic_re_cast_faces_its_target() -> TestResult {
         n(POOL - 2 * COST),
         "paid again on the re-cast"
     );
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// WP3: the shipped rows' 5.0.14 arcs (plan D-3, Amendment 1).
+// ---------------------------------------------------------------------------------------------
+
+/// Every gated ability of the shipped catalog with its 5.0.14 `Arc` (plan D-3 and §2.1): the
+/// engine default 0 (Q0220 U-58) but for Blink's 360 (`liberty` AbilData:3050–3063); Defender
+/// Mode's 0 is authored (`voidmulti` AbilData:630–633).
+const SHIPPED_ARCS: [(&str, &str, i32); 13] = [
+    ("flying_saucer", "Graviton Beam", 0),
+    ("warp_strider", "Blink", 360),
+    ("cerebral_elder", "Psionic Storm", 0),
+    ("shadow_visitor", "Shadow Stride", 0),
+    ("hive_matron", "Inject Larva", 0),
+    ("mycelium_shaman", "Fungal Growth", 0),
+    ("mycelium_shaman", "Neural Parasite", 0),
+    ("mycelium_shaman", "Microbial Shroud", 0),
+    ("tongue_chameleon", "Abduct", 0),
+    ("tongue_chameleon", "Blinding Cloud", 0),
+    ("sky_bastion", "Defender Mode", 0),
+    ("vampire_matriarch", "Inject Larva", 0),
+    ("spectral_lasher", "Abduct", 0),
+];
+
+/// The index of the shipped ability `name` of `slug`'s row, and the row's id.
+fn shipped(
+    w: &SimWorld,
+    slug: &str,
+    name: &str,
+) -> Result<(UnitTypeId, u8), Box<dyn std::error::Error>> {
+    let kind = w.catalog.id_by_slug(slug).ok_or(format!("no row {slug}"))?;
+    let index = w
+        .catalog
+        .get(kind)?
+        .abilities
+        .iter()
+        .position(|a| a.name == name)
+        .ok_or(format!("{slug} has no {name}"))?;
+    Ok((kind, u8::try_from(index)?))
+}
+
+/// D-3 and P-10: the shipped rows carry the 5.0.14 arcs, and only Blink is unrestricted; the
+/// Coven twins of the Queen, Infestor and Viper analogues carry their sources' arcs.
+#[test]
+fn the_shipped_arcs_are_the_5_0_14_arcs() -> TestResult {
+    let w = world();
+    for (slug, name, arc) in SHIPPED_ARCS {
+        let (kind, index) = shipped(&w, slug, name)?;
+        let ability = &w.catalog.get(kind)?.abilities[usize::from(index)];
+        assert_eq!(ability.facing_arc_deg, n(arc), "{slug} {name}");
+    }
+    for (twin, source) in [
+        ("vampire_matriarch", "hive_matron"),
+        ("necro_acolyte", "mycelium_shaman"),
+        ("spectral_lasher", "tongue_chameleon"),
+    ] {
+        let arcs = |slug: &str| -> Result<Vec<SimScalar>, Box<dyn std::error::Error>> {
+            let kind = w.catalog.id_by_slug(slug).ok_or("a row")?;
+            Ok(w.catalog
+                .get(kind)?
+                .abilities
+                .iter()
+                .map(|a| a.facing_arc_deg)
+                .collect())
+        };
+        assert_eq!(arcs(twin)?, arcs(source)?, "{twin}");
+    }
+    let unrestricted: Vec<_> = w
+        .catalog
+        .archetypes()
+        .flat_map(|arch| arch.abilities.iter().map(move |a| (arch.slug.clone(), a)))
+        .filter(|(_, a)| a.facing_arc_deg >= n(360))
+        .map(|(slug, a)| format!("{slug} {}", a.name))
+        .collect();
+    assert_eq!(unrestricted, vec!["warp_strider Blink".to_owned()]);
+    Ok(())
+}
+
+/// P-1 on the shipped row: the High Templar analogue facing east storms a point due west in
+/// range: it turns at its own 55.99° a tick and casts on the 4th tick, facing the point.
+#[test]
+fn the_shipped_storm_turns_then_casts() -> TestResult {
+    let mut w = world();
+    w.research_upgrade(PlayerId(0), "psionic_storm")?;
+    let (kind, index) = shipped(&w, "cerebral_elder", "Psionic Storm")?;
+    let rate = w
+        .catalog
+        .get(kind)?
+        .default_locomotion
+        .stationary_turn_rate
+        .raw();
+    let start = at(30.0, 30.0);
+    let caster = spawn(&mut w, kind, start, SimAngle::ZERO)?;
+    let point = at(25.0, 30.0);
+    let west = bearing(start, point);
+    let mut commands = vec![command(
+        caster,
+        UnitOrder::CastAbility {
+            ability_index: index,
+            target_pos: Some(point),
+            target_entity: None,
+        },
+    )];
+    for tick in 1..=4 {
+        let before = heading(&w, caster);
+        step(&mut w, std::mem::take(&mut commands));
+        assert_eq!(
+            heading(&w, caster),
+            before.rotate_towards(west, rate),
+            "tick {tick}"
+        );
+        assert_eq!(w.entities[&caster].position, start, "it never moves");
+        let paid = energy(&w, caster) < n(POOL);
+        assert_eq!(paid, tick == 4, "tick {tick}: cast only once it faces");
+    }
+    assert_eq!(heading(&w, caster), west);
+    Ok(())
+}
+
+/// P-5 on the shipped row: the Infestor analogue on Hold Position takes a unit behind it with
+/// Neural Parasite: it turns in place, never moves, and casts once it faces.
+#[test]
+fn the_shipped_parasite_turns_in_place() -> TestResult {
+    let mut w = world();
+    w.research_upgrade(PlayerId(0), "neural_parasite")?;
+    let (kind, index) = shipped(&w, "mycelium_shaman", "Neural Parasite")?;
+    let rate = w
+        .catalog
+        .get(kind)?
+        .default_locomotion
+        .stationary_turn_rate
+        .raw();
+    let start = at(30.0, 30.0);
+    let caster = spawn(&mut w, kind, start, SimAngle::ZERO)?;
+    let target = support::unit(&mut w, 1, 26, 31);
+    w.entities
+        .get_mut(&target)
+        .ok_or("target")?
+        .issue_order(UnitOrder::HoldPosition, false)?;
+    step(&mut w, Vec::new());
+    let entity = w.entities.get_mut(&caster).ok_or("caster")?;
+    entity.issue_order(
+        UnitOrder::CastAbility {
+            ability_index: index,
+            target_pos: None,
+            target_entity: Some(target),
+        },
+        false,
+    )?;
+    entity.is_holding_position = true;
+    let toward = bearing(start, w.entities[&target].position);
+    let mut ticks = 0;
+    while w.entities[&caster].channel.is_none() {
+        ticks += 1;
+        assert!(ticks <= 4, "casts within 4 ticks");
+        let before = heading(&w, caster);
+        step(&mut w, Vec::new());
+        assert_eq!(w.entities[&caster].position, start, "it never moves");
+        assert_eq!(
+            heading(&w, caster),
+            before.rotate_towards(toward, rate),
+            "tick {ticks}"
+        );
+    }
+    assert!(ticks >= 3, "it turned first");
+    assert_eq!(heading(&w, caster), toward);
+    Ok(())
+}
+
+/// The shipped Phoenix analogue at `start` facing `heading` with a full pool, a held enemy
+/// ground unit at `(x, y)`, and the index of Graviton Beam and the hull rate.
+fn phoenix_and_prey(
+    w: &mut SimWorld,
+    start: SimVec2,
+    heading: SimAngle,
+    (x, y): (i32, i32),
+) -> Result<(EntityId, EntityId, u8, u16), Box<dyn std::error::Error>> {
+    let (kind, index) = shipped(w, "flying_saucer", "Graviton Beam")?;
+    let rate = w.catalog.get(kind)?.default_locomotion.turn_rate.raw();
+    let phoenix = spawn(w, kind, start, heading)?;
+    let prey = support::unit(w, 1, x, y);
+    w.entities
+        .get_mut(&prey)
+        .ok_or("prey")?
+        .issue_order(UnitOrder::HoldPosition, false)?;
+    step(w, Vec::new());
+    Ok((phoenix, prey, index, rate))
+}
+
+/// P-6 on the shipped row: the Phoenix analogue (`AllowMovement`, `NoDeceleration`), flying
+/// east, is ordered to lift a unit behind it in range: it turns at 84° a tick and starts the
+/// beam on the tick its target bears exactly ahead, within 3 ticks.
+#[test]
+fn the_shipped_graviton_beam_turns_to_its_target() -> TestResult {
+    let mut w = world();
+    let start = at(30.0, 30.0);
+    let (phoenix, prey, index, rate) = phoenix_and_prey(&mut w, start, SimAngle::ZERO, (27, 30))?;
+    step(
+        &mut w,
+        vec![command(
+            phoenix,
+            UnitOrder::Move {
+                target: at(60.0, 30.0),
+            },
+        )],
+    );
+    let mut commands = vec![command(
+        phoenix,
+        UnitOrder::CastAbility {
+            ability_index: index,
+            target_pos: None,
+            target_entity: Some(prey),
+        },
+    )];
+    let mut ticks = 0;
+    while w.entities[&phoenix].channel.is_none() {
+        ticks += 1;
+        assert!(ticks <= 3, "casts within 3 ticks");
+        let entity = &w.entities[&phoenix];
+        let (before, aim) = (
+            entity.heading,
+            bearing(entity.position, w.entities[&prey].position),
+        );
+        step(&mut w, std::mem::take(&mut commands));
+        assert_eq!(
+            heading(&w, phoenix),
+            before.rotate_towards(aim, rate),
+            "tick {ticks}"
+        );
+    }
+    assert!(ticks > 1, "it turned first");
+    let entity = &w.entities[&phoenix];
+    assert_eq!(
+        entity.heading,
+        bearing(entity.position, w.entities[&prey].position)
+    );
+    Ok(())
+}
+
+/// Amendment 1 on the shipped rows: the Dark Templar analogue's Shadow Stride (`Arc` default
+/// 0) turns before it strides; the Stalker analogue's Blink (`Arc 360`) never turns.
+#[test]
+fn the_shipped_teleports_face_by_their_arcs() -> TestResult {
+    let mut w = world();
+    for upgrade in ["phase_blink", "shadow_stride"] {
+        w.research_upgrade(PlayerId(0), upgrade)?;
+    }
+    for (slug, name, turns) in [
+        ("warp_strider", "Blink", false),
+        ("shadow_visitor", "Shadow Stride", true),
+    ] {
+        let (kind, index) = shipped(&w, slug, name)?;
+        let start = if turns {
+            at(30.0, 20.0)
+        } else {
+            at(30.0, 40.0)
+        };
+        let caster = spawn(&mut w, kind, start, SimAngle::ZERO)?;
+        let point = SimVec2::new(start.x - n(5), start.y);
+        let mut commands = vec![command(
+            caster,
+            UnitOrder::CastAbility {
+                ability_index: index,
+                target_pos: Some(point),
+                target_entity: None,
+            },
+        )];
+        let mut ticks = 0;
+        while w.entities[&caster].position != point {
+            ticks += 1;
+            assert!(ticks <= 4, "{name} lands within 4 ticks");
+            step(&mut w, std::mem::take(&mut commands));
+        }
+        if turns {
+            assert_eq!(ticks, 4, "{name}: 180° at 55.99° a tick");
+            assert_eq!(heading(&w, caster), bearing(start, point));
+        } else {
+            assert_eq!(ticks, 1, "{name} at once");
+            assert_eq!(heading(&w, caster), SimAngle::ZERO, "{name} never turns");
+        }
+    }
     Ok(())
 }

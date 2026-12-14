@@ -342,6 +342,16 @@ fn a_faction_derived_on_disk_loads_at_run_time() -> TestResult {
             original.slug
         );
         assert_eq!(derived.abilities.len(), original.abilities.len());
+        // P-10 of plan `2026-12-14-cast-facing`: each ability's facing arc is copied unchanged.
+        let arcs = |arch: &UnitArchetype| -> Vec<_> {
+            arch.abilities.iter().map(|a| a.facing_arc_deg).collect()
+        };
+        assert_eq!(
+            arcs(derived),
+            arcs(original),
+            "{} facing arcs",
+            original.slug
+        );
         assert_eq!(derived.modes.len(), original.modes.len());
         for (field, references, originals) in [
             (
