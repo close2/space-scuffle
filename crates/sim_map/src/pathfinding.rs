@@ -651,13 +651,6 @@ impl Pathfinder {
         self.mesh_search.uncertified
     }
 
-    /// Arrivals the legal-only retry deferred by the dominance rule and then searched since this
-    /// pathfinder was built (plan `2026-12-14-partial-knowledge-navigation` D-4 diagnostic).
-    #[must_use]
-    pub fn mesh_deferred_arrivals(&self) -> u64 {
-        self.mesh_search.deferred
-    }
-
     /// Finds a route on the navigation mesh for a disc of `request.radius` (plan D-4 to D-7):
     /// triangle A* with Demyen widths, the radius funnel, and the mesh segment predicate; the
     /// details of the route are in [`MeshRoute`].
