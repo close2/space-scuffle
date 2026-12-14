@@ -17,6 +17,10 @@
 //! to the apex circle and the direction in which they meet it. The funnel is not part of the
 //! search's lower bound: `f` is the point funnel's.
 //!
+//! The module also owns the dominance table ([`Fronts`]): per (triangle, entry edge) state and lane
+//! word, the arrivals expanded (which the search's ceiling bounds, D-3) and, per [`Signature`], the
+//! front of arrivals no other expanded arrival is no worse than (D-2).
+//!
 //! # Invariants
 //! - The funnel equals the one recomputed from the start through the node's portals (P-2 of the
 //!   plan, `the_clearance_funnel_is_incremental` in `search.rs`).
@@ -80,14 +84,6 @@ enum End {
 }
 
 /// The apex of a clearance funnel as the dominance signature reads it (D-2).
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "latent: the dominance rule of plan 2026-12-14-partial-knowledge-navigation WP3 \
-                  reads it; WP2 builds and tests the funnel alone"
-    )
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Apex {
     /// The funnel has not bent: its path is a straight leg from the start.
@@ -154,14 +150,6 @@ impl ClearanceFunnel {
         }
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "latent: the dominance rule of plan 2026-12-14-partial-knowledge-navigation \
-                      WP3 reads it; WP2 builds and tests the funnel alone"
-        )
-    )]
     /// The apex as the dominance signature reads it.
     pub(super) fn apex_key(&self) -> Apex {
         if self.apex.vertex == NONE {
@@ -171,14 +159,6 @@ impl ClearanceFunnel {
         }
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "latent: the dominance rule of plan 2026-12-14-partial-knowledge-navigation \
-                      WP3 reads it; WP2 builds and tests the funnel alone"
-        )
-    )]
     /// Whether the funnel is covered at `depth`, its node's depth (D-1): both sides are bounded by
     /// the ends of the node's entry portal, beyond the apex, so every point of the entry edge is
     /// reached by one tangent from the apex circle inside the funnel.
@@ -333,6 +313,286 @@ impl ClearanceFunnel {
     }
 }
 
+impl ClearanceFunnel {
+    /// The length of the funnel's path to `goal`, a point inside the funnel (a channel's last
+    /// portal at the goal already advanced): `L`, the arc on the apex circle and the tangent to
+    /// the goal; `None` when the funnel is pinched. P-1's model length of a channel.
+    #[cfg(test)]
+    pub(super) fn length_to(&mut self, goal: SimVec2, rho: SimScalar) -> Option<SimScalar> {
+        if self.apex.sigma == 0 && self.apex.centre == goal {
+            return (!self.pinched).then_some(self.length);
+        }
+        let point = Circle {
+            centre: goal,
+            vertex: NONE,
+            sigma: 0,
+        };
+        let (direction, from, touch) = self.tangent_to(point, rho);
+        let total = self.length + self.arc_to(direction, rho) + from.distance(touch);
+        (!self.pinched).then_some(total)
+    }
+}
+
+/// The `since_apex` of a covered node's [`Signature`]: a covered arrival is compared with every
+/// arrival at its state through the same apex, whatever its channel since the apex (D-2).
+const COVERED: u32 = u32::MAX;
+
+/// What two arrivals at one (triangle, entry edge) state must share to be compared (D-2): the
+/// apex, and the channel since the apex unless the arrival is covered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Signature {
+    /// The apex of the arrival's clearance funnel.
+    apex: Apex,
+    /// The interned channel since the apex, or [`COVERED`].
+    since_apex: u32,
+}
+
+impl ClearanceFunnel {
+    /// The funnel's dominance signature at `depth`, its node's depth, or `None` for a pinched
+    /// funnel, which is never compared (D-2). The start node is never compared either; the search
+    /// asks only for nodes with a parent.
+    pub(super) fn signature(&self, depth: u32) -> Option<Signature> {
+        if self.pinched {
+            return None;
+        }
+        let since_apex = if self.covered(depth) {
+            COVERED
+        } else {
+            self.since_apex
+        };
+        Some(Signature {
+            apex: self.apex_key(),
+            since_apex,
+        })
+    }
+}
+
+/// An arrival on a front: `L` and the direction in which the path meets the apex circle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Arrival {
+    /// `L`, in world units.
+    pub(super) length: SimScalar,
+    /// The unit arrival direction (zero for the start apex).
+    pub(super) arrival: SimVec2,
+}
+
+/// Whether arrival `first` is no worse than arrival `second` through `apex` for circles of radius
+/// `rho` (D-2): through the start always (both paths are the straight leg); through a point apex
+/// (a free vertex) when `L₁ ≤ L₂`; through a circle when the turn `α` from `a₁` to `a₂`, in
+/// `(−π, π]` and in the apex side's turning sense, is at least zero and
+/// `L₁ + ρ·α + pad ≤ L₂`, with `pad = ρ · 2π / 65,536`, one binary angle unit of arc (evidence §1.3,
+/// V-1: an angle read through `SimAngle::atan2` is within half a unit of the exact one).
+fn no_worse(apex: Apex, first: Arrival, second: Arrival, rho: SimScalar) -> bool {
+    let sigma = match apex {
+        Apex::Start => return true,
+        Apex::Vertex(_, 0) => return first.length <= second.length,
+        Apex::Vertex(_, sigma) => sigma,
+    };
+    let (cross, dot) = (
+        first.arrival.cross_2d(second.arrival),
+        first.arrival.dot(second.arrival),
+    );
+    // A left end (σ = −1) is rounded counter-clockwise, a right end clockwise.
+    let turn = if sigma < 0 {
+        SimAngle::atan2(cross, dot)
+    } else {
+        SimAngle::atan2(-cross, dot)
+    };
+    let units = i32::from(turn.0);
+    let alpha = if units > UNITS_PER_TURN / 2 {
+        units - UNITS_PER_TURN
+    } else {
+        units
+    };
+    if alpha < 0 {
+        return false;
+    }
+    let arc = rho * (SimScalar::TWO_PI * (alpha + 1) / UNITS_PER_TURN);
+    first.length.saturating_add(arc) <= second.length
+}
+
+/// The expansions of one (triangle, entry edge, lane word) state, and its first front.
+#[derive(Debug, Clone, Copy)]
+struct Group {
+    /// The interned lane word (`WORD_ROOT` for an unrestricted search).
+    word: u32,
+    /// Arrivals expanded at the state, which the ceiling bounds (D-3).
+    expansions: u16,
+    /// The state's first front entry, or [`NONE`].
+    first_front: u32,
+    /// The next group of the same (triangle, entry edge) state, or [`NONE`].
+    next: u32,
+}
+
+/// The front of one signature at one group.
+#[derive(Debug, Clone, Copy)]
+struct Front {
+    signature: Signature,
+    /// The front's first pair, or [`NONE`].
+    first_pair: u32,
+    /// The group's next front, or [`NONE`].
+    next: u32,
+}
+
+/// A pair of a front, linked to the next.
+#[derive(Debug, Clone, Copy)]
+struct Pair {
+    arrival: Arrival,
+    next: u32,
+}
+
+/// The dominance table of a TA* pass (D-2, D-3): per (triangle, entry edge) state and lane word,
+/// the arrivals expanded and, per signature, the front of `(L, arrival)` pairs no other expanded
+/// pair is no worse than. A lane-restricted search keys its states by word as well (V-3), so
+/// channels of different words are never compared; an unrestricted search has one word.
+// PERFORMANCE RATIONALE:
+// Why: Dominance is asked at every pop, and a dense table of states × words × signatures would be
+//      cleared per pass and sized by bounds that are loose (words, apexes).
+// What: One head per (triangle, entry edge) state and retained arenas of groups, fronts and pairs,
+//      linked lists appended as states are reached; a lookup walks the few entries of one state.
+// Trade-off: A short list walk per pop instead of one index, for memory linear in triangles plus
+//      expansions and no reallocation in steady state.
+#[derive(Debug, Default)]
+pub(super) struct Fronts {
+    /// Per (triangle, entry edge) state, its first group or [`NONE`].
+    heads: Vec<u32>,
+    groups: Vec<Group>,
+    entries: Vec<Front>,
+    pairs: Vec<Pair>,
+}
+
+impl Fronts {
+    /// Forgets every arrival, for a pass over `states` (triangle, entry edge) states.
+    pub(super) fn reset(&mut self, states: usize) {
+        self.heads.clear();
+        self.heads.resize(states, NONE);
+        self.groups.clear();
+        self.entries.clear();
+        self.pairs.clear();
+    }
+
+    /// The group of `state` and `word`, added when it is new.
+    pub(super) fn group(&mut self, state: usize, word: u32) -> u32 {
+        let mut entry = self.heads[state];
+        while entry != NONE {
+            let group = self.groups[entry as usize];
+            if group.word == word {
+                return entry;
+            }
+            entry = group.next;
+        }
+        let id = u32::try_from(self.groups.len()).unwrap_or(NONE);
+        self.groups.push(Group {
+            word,
+            expansions: 0,
+            first_front: NONE,
+            next: self.heads[state],
+        });
+        self.heads[state] = id;
+        id
+    }
+
+    /// The arrivals expanded in `group`.
+    pub(super) fn expansions(&self, group: u32) -> u16 {
+        self.groups[group as usize].expansions
+    }
+
+    /// The front of `signature` in `group`, if any.
+    fn front(&self, group: u32, signature: Signature) -> Option<u32> {
+        let mut entry = self.groups[group as usize].first_front;
+        while entry != NONE {
+            let front = self.entries[entry as usize];
+            if front.signature == signature {
+                return Some(entry);
+            }
+            entry = front.next;
+        }
+        None
+    }
+
+    /// Whether some pair on `signature`'s front in `group` is no worse than `arrival` (D-2).
+    pub(super) fn dominated(
+        &self,
+        group: u32,
+        signature: Signature,
+        arrival: Arrival,
+        rho: SimScalar,
+    ) -> bool {
+        let Some(front) = self.front(group, signature) else {
+            return false;
+        };
+        let mut entry = self.entries[front as usize].first_pair;
+        while entry != NONE {
+            let pair = self.pairs[entry as usize];
+            if no_worse(signature.apex, pair.arrival, arrival, rho) {
+                return true;
+            }
+            entry = pair.next;
+        }
+        false
+    }
+
+    /// Counts one expansion in `group` and, for a compared arrival (`signature` is `Some`), puts
+    /// `arrival` on its front, removing every pair it is no worse than.
+    pub(super) fn record(
+        &mut self,
+        group: u32,
+        signature: Option<Signature>,
+        arrival: Arrival,
+        rho: SimScalar,
+    ) {
+        let slot = &mut self.groups[group as usize].expansions;
+        *slot = slot.saturating_add(1);
+        let Some(signature) = signature else {
+            return;
+        };
+        let front = if let Some(front) = self.front(group, signature) {
+            front
+        } else {
+            let id = u32::try_from(self.entries.len()).unwrap_or(NONE);
+            self.entries.push(Front {
+                signature,
+                first_pair: NONE,
+                next: self.groups[group as usize].first_front,
+            });
+            self.groups[group as usize].first_front = id;
+            id
+        };
+        // Unlink every pair the new arrival is no worse than.
+        let mut previous = NONE;
+        let mut entry = self.entries[front as usize].first_pair;
+        while entry != NONE {
+            let pair = self.pairs[entry as usize];
+            if no_worse(signature.apex, arrival, pair.arrival, rho) {
+                if previous == NONE {
+                    self.entries[front as usize].first_pair = pair.next;
+                } else {
+                    self.pairs[previous as usize].next = pair.next;
+                }
+            } else {
+                previous = entry;
+            }
+            entry = pair.next;
+        }
+        let id = u32::try_from(self.pairs.len()).unwrap_or(NONE);
+        self.pairs.push(Pair {
+            arrival,
+            next: self.entries[front as usize].first_pair,
+        });
+        self.entries[front as usize].first_pair = id;
+    }
+
+    /// The most expansions any group of the pass counted (P-12's per-state half).
+    #[cfg(test)]
+    pub(super) fn most_expansions(&self) -> u16 {
+        self.groups
+            .iter()
+            .map(|group| group.expansions)
+            .max()
+            .unwrap_or(0)
+    }
+}
+
 /// The circle of a portal's `end`, or `None` for a clampable end, which the funnel leaves out.
 fn portal_circle(portal: &BoundPortal, end: End) -> Option<Circle> {
     let (centre, vertex, bounds, sigma) = match end {
@@ -354,4 +614,91 @@ fn portal_circle(portal: &BoundPortal, end: End) -> Option<Circle> {
         vertex,
         sigma,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn arrival(length: f64, x: f64, y: f64) -> Arrival {
+        Arrival {
+            length: SimScalar::from_num(length),
+            arrival: SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y)),
+        }
+    }
+
+    fn signature(apex: Apex) -> Signature {
+        Signature {
+            apex,
+            since_apex: COVERED,
+        }
+    }
+
+    /// D-2's rule on a circle apex of radius 1 passed clockwise (σ = 1): an arrival heading east
+    /// dominates one heading south (a quarter turn clockwise later on the circle) when its `L` is
+    /// at least `π/2` plus one unit of arc shorter, and never the other way round; through a point
+    /// apex only `L` counts; through the start every later arrival is dominated.
+    #[test]
+    fn the_rule_charges_the_arc_in_the_apex_sense() {
+        let rho = SimScalar::ONE;
+        let circle = Apex::Vertex(7, 1);
+        let east = arrival(1.0, 1.0, 0.0);
+        let south_far = arrival(2.58, 0.0, -1.0);
+        let south_near = arrival(2.57, 0.0, -1.0);
+        assert!(no_worse(circle, east, south_far, rho));
+        assert!(!no_worse(circle, east, south_near, rho), "1 + π/2 > 2.57");
+        assert!(
+            !no_worse(circle, south_far, east, rho),
+            "a turn against the apex sense is negative"
+        );
+        let counter = Apex::Vertex(7, -1);
+        assert!(
+            !no_worse(counter, east, south_far, rho),
+            "counter-clockwise, south is three quarters on: α < 0 in (−π, π]"
+        );
+        let point = Apex::Vertex(7, 0);
+        assert!(no_worse(point, south_near, south_far, rho));
+        assert!(!no_worse(point, south_far, south_near, rho));
+        assert!(no_worse(Apex::Start, south_far, east, rho));
+    }
+
+    /// The table counts expansions per (state, word), compares only arrivals of one signature,
+    /// and keeps a front: a new pair removes the pairs it is no worse than.
+    #[test]
+    fn fronts_count_per_state_and_word_and_keep_a_front() {
+        let rho = SimScalar::ONE;
+        let mut fronts = Fronts::default();
+        fronts.reset(6);
+        let group = fronts.group(4, 0);
+        assert_eq!(fronts.group(4, 0), group);
+        let other_word = fronts.group(4, 9);
+        assert_ne!(other_word, group, "another word has its own group");
+        let other_state = fronts.group(5, 0);
+        assert_ne!(other_state, group, "another state has its own group");
+        let point = signature(Apex::Vertex(3, 0));
+        let long = arrival(5.0, 1.0, 0.0);
+        let short = arrival(4.0, 1.0, 0.0);
+        assert!(!fronts.dominated(group, point, long, rho));
+        fronts.record(group, Some(point), long, rho);
+        assert!(fronts.dominated(group, point, long, rho));
+        assert!(!fronts.dominated(group, point, short, rho));
+        assert!(
+            !fronts.dominated(other_word, point, long, rho),
+            "words are never compared"
+        );
+        let other_apex = signature(Apex::Vertex(4, 0));
+        assert!(!fronts.dominated(group, other_apex, long, rho));
+        fronts.record(group, Some(point), short, rho);
+        let front = fronts.front(group, point).unwrap_or(NONE);
+        let first = fronts.entries[front as usize].first_pair;
+        assert_eq!(fronts.pairs[first as usize].arrival, short);
+        assert_eq!(
+            fronts.pairs[first as usize].next, NONE,
+            "the long pair left"
+        );
+        fronts.record(group, None, long, rho);
+        assert_eq!(fronts.expansions(group), 3);
+        assert_eq!(fronts.expansions(other_word), 0);
+        assert_eq!(fronts.most_expansions(), 3);
+    }
 }
