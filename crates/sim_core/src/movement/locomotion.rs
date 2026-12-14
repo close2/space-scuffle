@@ -768,6 +768,12 @@ fn known_leg_permits(
 /// remaining legs ask the mesh predicate whether the unit's disc fits along them. A body pushed
 /// into a narrow gap has a first leg its disc would not fit, and that must not cost it the route
 /// it is still able to follow.
+///
+/// A later leg from a waypoint where the disc does not fit, up to the first where it does, leads
+/// a wedged body out (plan `2026-11-20-tastar-budget` D-3) and is held to the centre line under
+/// the request's knowledge ([`known_leg_permits`]), as the first leg is and as the search held
+/// it, not to the true map (plan `2026-12-14-partial-knowledge-navigation` Amendment 2 part 3,
+/// B-374): a structure the owner has not seen is open ground to the search that drew the leg.
 fn route_is_usable(
     map: &SimMap,
     pathfinder: &mut Pathfinder,
@@ -783,14 +789,14 @@ fn route_is_usable(
         return false;
     }
     // Legs from waypoints where the disc does not fit, up to the first where it does, lead a
-    // wedged body out (plan D-3); they are held to the terrain only, as the search held them.
+    // wedged body out; they are held to the centre line under the request's knowledge (B-374).
     let mut wedged = true;
     route.windows(2).all(|leg| {
         if wedged {
             wedged = !pathfinder.segment_is_passable(map, request, leg[0], leg[0]);
         }
         if wedged {
-            policy.route_permits_segment(map, leg[0], leg[1])
+            known_leg_permits(map, pathfinder, request, policy, leg[0], leg[1])
         } else {
             pathfinder.segment_is_passable(map, request, leg[0], leg[1])
         }
@@ -5258,7 +5264,7 @@ mod tests {
         let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(0x0B_0263);
         let (map, known) = partly_known_contours(&mut rng)?;
         let mut pathfinder = Pathfinder::new(&map);
-        let (mut routes, mut through_unknown) = (0_u32, 0_u32);
+        let (mut routes, mut through_unknown, mut wedged_through_unknown) = (0_u32, 0_u32, 0_u32);
         let (mut first_refused, mut refused) = (Vec::new(), Vec::new());
         for _ in 0..600 {
             let (start, goal) = (
@@ -5316,11 +5322,23 @@ mod tests {
             if !route_is_usable(&map, &mut pathfinder, &request, policy, start, route) {
                 refused.push((start, goal, radius));
             }
+            // B-374: a later leg out of a wedge that crosses a structure the owner has not seen,
+            // which the true map's rule refuses and the check, held to the knowledge, accepts.
+            let mut wedged = true;
+            let crosses = route.windows(2).any(|leg| {
+                wedged &= !pathfinder.segment_is_passable(&map, &request, leg[0], leg[0]);
+                wedged && !policy.permits_segment(&map, leg[0], leg[1])
+            });
+            wedged_through_unknown += u32::from(crosses);
         }
         assert!(routes >= 300, "only {routes} routes searched");
         assert!(
             through_unknown >= 10,
             "only {through_unknown} first legs cross an unknown structure"
+        );
+        assert!(
+            wedged_through_unknown >= 1,
+            "no later wedged leg crosses an unknown structure (B-374 untested)"
         );
         assert!(
             first_refused.is_empty(),
