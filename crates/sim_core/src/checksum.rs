@@ -287,9 +287,12 @@ use std::collections::BTreeMap;
 /// tag — 0 `PreLaunch`, 1 `Flight`, 2 `PostLand`, 3 `MoveOut` — its ticks left in the phase, a
 /// `u32`, its launch point and its landing point), after `movement` (plan
 /// `2026-12-10-cliff-walkers-and-jumpers` D-6, §6).
+/// Schema 90 adds each entity's salvage countdown, `Entity::salvage_remaining_ticks` (a `u16`),
+/// after `larva_of`, and encodes an autocast key's `LeaveMode` (tag 3, then its mode's name)
+/// (plan `2026-12-12-sc2-mechanic-gaps` §6, D-1, D-4).
 /// The numbers are provisional (86 is the cloak/Thor build's, now on this branch's base) and each
 /// step renumbers to the next free number at merge.
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 89;
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 90;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

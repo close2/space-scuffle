@@ -320,6 +320,10 @@ impl SimWorld {
         if actor.is_cliff_jumping() {
             return Err(TransportAdmissionError::InCliffJump(passenger));
         }
+        // Nobody boards a salvaging structure (plan `2026-12-12-sc2-mechanic-gaps` D-1).
+        if source.is_salvaging() {
+            return Err(TransportAdmissionError::Busy(carrier));
+        }
         // Every boarding is stamped with the world's next place in the boarding order, so
         // passengers leave first aboard first out (plan `2026-12-07-transport-unload-cadence`
         // Amendment 1, D-A1).

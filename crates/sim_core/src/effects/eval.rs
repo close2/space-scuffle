@@ -235,8 +235,9 @@ impl SimWorld {
             EffectNode::CancelOrders {
                 force_unburrow,
                 stop_channel,
+                restore_plane,
             } => {
-                self.cancel_orders_by_effect(unit?, force_unburrow, stop_channel);
+                self.cancel_orders_by_effect(unit?, force_unburrow, stop_channel, restore_plane);
                 None
             }
             EffectNode::QueueLarvaInject {

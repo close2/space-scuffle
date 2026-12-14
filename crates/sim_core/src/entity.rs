@@ -874,6 +874,19 @@ pub struct Entity {
     /// `PeonHide 1`), until the foundation completes, is cancelled or dies. `None` for every
     /// other unit. Hashed.
     pub inside_foundation: Option<EntityId>,
+    /// Whether this unit has released its detonation (plan `2026-12-12-sc2-mechanic-gaps` D-3):
+    /// set by a `Detonate` command, by its death burst and by the suicide of its attack, so it
+    /// bursts at most once. Set only as its life drops to 0, so the same tick's reap removes it
+    /// and the checksum never reads it. Not hashed.
+    pub detonated: bool,
+    /// Ticks left of this structure's salvage (plan `2026-12-12-sc2-mechanic-gaps` D-1): set to
+    /// the `SalvageSpec::duration_ticks` of a `Salvage` cast, counted down by the upkeep, set to
+    /// 0 by damage that lands (no refund); on the tick it runs out from 1 the structure is
+    /// removed with its refund. 0 for every entity that is not salvaging.
+    pub salvage_remaining_ticks: u16,
+    /// Whether this structure's salvage ran out this tick (D-1): it is removed by the same
+    /// tick's reap with no death effect, so the checksum never reads it. Not hashed.
+    pub salvaged: bool,
     /// Independent ability cooldown timers for up to 4 ability slots.
     pub ability_cooldowns: [u16; 4],
     /// Uses so far of each of the first 4 ability slots whose ability has a charge limit
@@ -989,6 +1002,28 @@ pub struct Entity {
     pub(crate) larva_of: Option<crate::larva::LarvaLink>,
 }
 
+/// The hangar a new unit of `capabilities` holds: empty, as authored. The spawn stocks the free
+/// start members (`SimWorld::prepare_spawn`), which needs the member's archetype (plan
+/// `2026-11-28-carrier-interceptors` D-3).
+fn start_hangar(
+    capabilities: &sim_types::ArchetypeCapabilities,
+) -> Option<crate::hangar::HangarState> {
+    capabilities
+        .hangar
+        .map(|spec| crate::hangar::HangarState::new(&spec))
+}
+
+/// The larva state a new spawner of `capabilities` holds (plan
+/// `2026-12-02-morphs-larva-warpin-power` WP7); `None` for every other unit.
+fn start_larva(
+    capabilities: &sim_types::ArchetypeCapabilities,
+) -> Option<crate::larva::LarvaState> {
+    capabilities
+        .larva
+        .as_ref()
+        .map(|_| crate::larva::LarvaState::default())
+}
+
 /// The cooldowns, ticks, of `archetype`'s first 4 ability slots that become available in `mode`
 /// (`None`: at creation, for abilities usable in every stance): each such ability's
 /// `start_cooldown_ticks`, every other slot 0 (plan `2026-12-02-creep` D-10).
@@ -1098,7 +1133,7 @@ impl Entity {
     ) -> Self {
         let is_immobile_archetype = matches!(archetype.shape, ShapeKind::BuildingDome { .. })
             || archetype.default_locomotion().max_speed <= SimScalar::ZERO;
-
+        let capabilities = &archetype.capabilities;
         Self {
             id,
             unit_type_id: archetype.unit_type_id,
@@ -1163,6 +1198,9 @@ impl Entity {
             controlled_from: None,
             cliff_jump: None,
             inside_foundation: None,
+            detonated: false,
+            salvage_remaining_ticks: 0,
+            salvaged: false,
             ability_cooldowns: start_cooldowns(archetype, None),
             ability_uses: [0; 4],
             is_cloaked: stance_cloak(archetype, None),
@@ -1178,15 +1216,9 @@ impl Entity {
             status_modifiers: crate::effects::StatusModifiers::NEUTRAL,
             garrison: None,
             hull_turn_budget: archetype.default_locomotion().turn_rate.raw(),
-            // The spawn stocks the free start members (`SimWorld::prepare_spawn`), which needs
-            // the member's archetype (plan `2026-11-28-carrier-interceptors` D-3).
-            hangar: archetype
-                .capabilities
-                .hangar
-                .map(|spec| crate::hangar::HangarState::new(&spec)),
+            hangar: start_hangar(capabilities),
             hangar_link: None,
-            strike_magazine: archetype
-                .capabilities
+            strike_magazine: capabilities
                 .strike_magazine
                 .map(StrikeMagazineState::stocked),
             timed_life: None,
@@ -1195,11 +1227,7 @@ impl Entity {
             warp: None,
             warp_charge: crate::production::WarpCharge::READY,
             autocast: sim_types::AutocastMask::at_creation(&archetype.capabilities.autocasts),
-            larva: archetype
-                .capabilities
-                .larva
-                .as_ref()
-                .map(|_| crate::larva::LarvaState::default()),
+            larva: start_larva(capabilities),
             larva_of: None,
         }
     }
@@ -1940,6 +1968,9 @@ impl Entity {
         life_damage: SimScalar,
         hit_angle: SimAngle,
     ) {
+        // Damage that lands ends a salvage with no refund (plan `2026-12-12-sc2-mechanic-gaps`
+        // D-1; 5.0.14 `SalvageShared`'s damage response, Q0216 U-38).
+        self.salvage_remaining_ticks = 0;
         self.shields = (self.shields - shield_damage).max(SimScalar::ZERO);
         self.hp = (self.hp - life_damage).max(SimScalar::ZERO);
         self.ticks_since_last_damage = 0;
@@ -2493,6 +2524,19 @@ impl Entity {
     #[must_use]
     pub const fn is_morphing(&self) -> bool {
         self.morph.is_some()
+    }
+
+    /// Whether this structure is salvaging (plan `2026-12-12-sc2-mechanic-gaps` D-1): it then
+    /// takes no order, casts nothing, loads and unloads nobody, attacks and detects nothing
+    /// (5.0.14 `Salvage` behaviour: `DisableAbils`, `SuppressAttack`, `SuppressDetection`, G5).
+    #[must_use]
+    pub const fn is_salvaging(&self) -> bool {
+        self.salvage_remaining_ticks > 0
+    }
+
+    /// Starts this structure's salvage of `spec` (plan `2026-12-12-sc2-mechanic-gaps` D-1).
+    pub(crate) const fn start_salvage(&mut self, spec: sim_types::SalvageSpec) {
+        self.salvage_remaining_ticks = spec.duration_ticks;
     }
 
     /// The warp-in in progress (plan `2026-12-02-morphs-larva-warpin-power` D-13); `None` when
@@ -3876,6 +3920,10 @@ mod permanent_cloak_tests {
             orders: StanceOrders::ALL,
             abilities: sim_types::StanceAbilities::All,
             hp_regen_per_tick: None,
+            interruptible_enter: false,
+            interruptible_leave: false,
+            glides_to_rest: false,
+            auto_leave: None,
         }
     }
 

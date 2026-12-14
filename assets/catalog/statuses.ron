@@ -159,17 +159,18 @@
             // (Player Caster, :561) while the channel lasts (BuffFlags Channeled, :572), and
             // returns when it ends (plan 2026-12-08-control-spells D-7). SuppressPassenger (:564)
             // keeps it from boarding; AbilClassDisableArray CAbilTransport (:566) from loading
-            // or unloading; CAbilSpecialize (:565) from morphing, which the morph suppression
-            // also extends to warp-ins and construction (B-326). The ArchonWarp and Spray
-            // disables (:567-570) have no counterpart in the roster. The bearer is drawn in its
-            // controller's colour with the `Controlled` look (plan D-11).
+            // or unloading. CAbilSpecialize (:565) is the spray loadout class (core AbilData:907-1012,
+            // liberty :185-386), not a morph: builds, morphs and trains stay enabled, so the bearer
+            // builds, warps in a structure and morphs as its controller (plan
+            // 2026-12-12-sc2-mechanic-gaps D-7, N1, N2; B-326). The ArchonWarp and Spray disables
+            // (:567-570) have no counterpart in the roster. The bearer is drawn in its controller's
+            // colour with the `Controlled` look (plan 2026-12-08-control-spells D-11).
             name: "neural_parasite",
             duration_ticks: 267.857143,                         // Duration 15 Normal s, libertymulti :97
             channelled: true,
             transfers_control: true,
             suppress_boarding: true,
             suppress_transport: true,
-            suppress_morph: true,
             presentation: [Controlled],
         ),
         (

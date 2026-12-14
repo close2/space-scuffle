@@ -322,23 +322,59 @@ impl SimWorld {
             if entity.is_completed {
                 Self::record_cast_states(entity, arch, out);
             }
-            // Plan `2026-12-08-control-spells` D-10: the channel the unit holds, in entity order.
-            if let Some(channel) = entity.channel {
-                out.channel_states.push(ChannelStateView {
-                    entity: entity.id,
-                    ability_index: channel.ability_index,
-                    target: channel.target,
-                    cancelable: arch
-                        .abilities
-                        .get(usize::from(channel.ability_index))
-                        .and_then(|ability| ability.channel)
-                        .is_some_and(|spec| spec.cancelable),
-                });
-            }
+            Self::record_channel_and_salvage(entity, arch, out);
             self.record_morph_larva_and_warp(entity, arch, out);
         }
         if entity.is_completed {
             out.completed_types.push(entity.unit_type_id);
+        }
+    }
+
+    /// Adds `entity`'s channel and salvage records to `out`, in entity order: the spell channel
+    /// it holds (plan `2026-12-08-control-spells` D-10), or else an interruptible mode channel,
+    /// cancelable, the unit its own target (plan `2026-12-12-sc2-mechanic-gaps` D-11, V-8); and
+    /// its salvage countdown with the whole duration of its ability (D-11).
+    fn record_channel_and_salvage(
+        entity: &Entity,
+        arch: &crate::UnitArchetype,
+        out: &mut PlayerView,
+    ) {
+        if let Some(channel) = entity.channel {
+            out.channel_states.push(ChannelStateView {
+                entity: entity.id,
+                ability_index: channel.ability_index,
+                target: channel.target,
+                cancelable: arch
+                    .abilities
+                    .get(usize::from(channel.ability_index))
+                    .and_then(|ability| ability.channel)
+                    .is_some_and(|spec| spec.cancelable),
+            });
+        } else if let Some((index, _, _)) = entity
+            .pending_ability
+            .filter(|_| crate::world::mode_switch::mode_channel_interruptible(entity, arch))
+        {
+            out.channel_states.push(ChannelStateView {
+                entity: entity.id,
+                ability_index: index,
+                target: entity.id,
+                cancelable: true,
+            });
+        }
+        if entity.is_salvaging() {
+            let total_ticks = arch
+                .abilities
+                .iter()
+                .find_map(|ability| match ability.effect {
+                    sim_types::AbilityEffectSpec::Salvage(spec) => Some(spec.duration_ticks),
+                    _ => None,
+                })
+                .unwrap_or(entity.salvage_remaining_ticks);
+            out.salvages.push(sim_types::SalvageView {
+                entity: entity.id,
+                remaining_ticks: entity.salvage_remaining_ticks,
+                total_ticks,
+            });
         }
     }
 
@@ -490,6 +526,13 @@ impl SimWorld {
                 self.is_ability_unlocked(arch, viewer, ATTACK_DASH_ABILITY_SLUG)
             }
             AutocastSource::AcquireExcluded => true,
+            // The leave of a mode needs what the mode's switch needs (plan
+            // `2026-12-12-sc2-mechanic-gaps` D-4: the burrow-up's research is the Burrow's).
+            AutocastSource::LeaveMode(name) => arch.abilities.iter().any(|ability| {
+                matches!(&ability.effect, sim_types::AbilityEffectSpec::SwitchMode { mode_name }
+                    if mode_name == name)
+                    && self.is_ability_unlocked(arch, viewer, &ability.name)
+            }),
             AutocastSource::Morph(_) => {
                 let researched =
                     &Self::upgrades_of(&self.player_upgrades, viewer).completed_upgrade_slugs;

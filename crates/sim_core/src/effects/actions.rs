@@ -10,8 +10,8 @@
 use crate::combat_resolution::AttackCause;
 use crate::SimWorld;
 use sim_types::{
-    AttackVisibility, AttributeBonuses, DamageResponses, EffectContext, EntityId, SimAngle,
-    SimScalar, SimVec2, VitalChange,
+    AttackVisibility, AttributeBonuses, DamageResponses, EffectContext, EntityId, ModeDirection,
+    SimAngle, SimScalar, SimVec2, UnitOrder, VitalChange,
 };
 
 /// `change + change_fraction × current`, clamped to `0..=max`.
@@ -87,16 +87,93 @@ impl SimWorld {
     /// A mode channel in progress continues; with `force_unburrow`, a burrowed mode is left at
     /// once (D-8). With `stop_channel` the unit's spell channel ends too, as 5.0.14's
     /// `IssueOrder stop` ends it (plan `2026-12-08-control-spells` D-2): the channel pass of
-    /// this tick tears it down.
+    /// this tick tears it down. With `restore_plane`, a unit whose mode switch would leave it on
+    /// another plane than it holds now is ordered back ([`Self::restore_plane_order`], plan
+    /// `2026-12-12-sc2-mechanic-gaps` D-9).
     pub(crate) fn cancel_orders_by_effect(
         &mut self,
         unit: EntityId,
         force_unburrow: bool,
         stop_channel: bool,
+        restore_plane: bool,
     ) {
         if stop_channel {
             self.note_channel_end(unit, crate::world::channels::ChannelEnd::Stopped);
         }
+        let restore = restore_plane
+            .then(|| self.restore_plane_order(unit))
+            .flatten();
+        self.cancel_orders_and_unburrow(unit, force_unburrow);
+        if let Some(order) = restore {
+            self.queue_restore_order(unit, order);
+        }
+    }
+
+    /// The switch that returns `unit` to the stance of the plane it holds now, if the stance its
+    /// orders leave it in lies on another plane (plan `2026-12-12-sc2-mechanic-gaps` D-9, Q0216
+    /// U-42). The plane it holds is its current stance's mover, the stance it is leaving while a
+    /// mode channel runs; it ends in the running channel's result, else its stance. Only a
+    /// `SwitchMode` ability whose mode's mover differs from the default stance's is read, so
+    /// nothing is issued to a unit whose modes keep its plane, or that already holds the stance.
+    fn restore_plane_order(&self, unit: EntityId) -> Option<UnitOrder> {
+        use crate::world::mode_switch::switch_parts;
+        let entity = self.entities.get(&unit)?;
+        let arch = self.catalog.get(entity.unit_type_id).ok()?;
+        let base = arch.default_locomotion().mover_type;
+        let held = entity.locomotion(arch).mover_type;
+        let mover_of = |mode: &sim_types::UnitModeSpec| {
+            mode.locomotion
+                .map_or(base, |locomotion| locomotion.mover_type)
+        };
+        let index = (0_u8..).take(arch.abilities.len()).find(|&index| {
+            switch_parts(arch, index).is_some_and(|(_, mode)| mover_of(mode) != base)
+        })?;
+        let ends_in = match entity
+            .pending_ability
+            .filter(|_| entity.channeling_remaining_ticks > 0)
+        {
+            Some((pending, _, _)) => switch_parts(arch, pending).map_or(held, |(_, target)| {
+                if entity.active_mode.as_deref() == Some(target.mode_name.as_str()) {
+                    base
+                } else {
+                    mover_of(target)
+                }
+            }),
+            None => held,
+        };
+        (ends_in != held).then_some(UnitOrder::SwitchMode {
+            ability_index: index,
+            direction: if held == base {
+                ModeDirection::Leave
+            } else {
+                ModeDirection::Enter
+            },
+            target: None,
+        })
+    }
+
+    /// Queues `order` on `unit`, behind the mode channel that runs (D-9, Y5: neither Viking morph
+    /// is interruptible); an admission failure is a tick diagnostic.
+    fn queue_restore_order(&mut self, unit: EntityId, order: UnitOrder) {
+        let Some(entity) = self.entities.get_mut(&unit) else {
+            return;
+        };
+        if let Err(source) = entity.issue_order(order, true) {
+            self.tick_diagnostics.push(
+                crate::weapon_timing::SimulationDiagnostic::MovementInvariant {
+                    tick: sim_types::Tick(self.current_tick),
+                    source: crate::movement::MovementInvariant::Admission {
+                        entity: unit,
+                        source,
+                    },
+                },
+            );
+        }
+    }
+
+    /// Clears `unit`'s orders as [`Self::cancel_orders_by_effect`] does, leaving a burrowed mode
+    /// at once with `force_unburrow`.
+    fn cancel_orders_and_unburrow(&mut self, unit: EntityId, force_unburrow: bool) {
         let Some(entity) = self.entities.get_mut(&unit) else {
             return;
         };

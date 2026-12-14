@@ -624,6 +624,9 @@ pub enum EffectNode {
         force_unburrow: bool,
         /// End the target's own spell channel too (plan `2026-12-08-control-spells` D-2).
         stop_channel: bool,
+        /// Order a plane-changing unit back to the stance of the plane it holds (plan
+        /// `2026-12-12-sc2-mechanic-gaps` D-9).
+        restore_plane: bool,
     },
     /// Queues a larva inject on the target spawner (plan `2026-12-02-morphs-larva-warpin-power`
     /// D-10).

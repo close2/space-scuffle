@@ -16,7 +16,9 @@
 //! - death and Unload All set every passenger down at once, caches cleared, with a swing in
 //!   wind-up ended (P-9);
 //! - a struck unit answers the Bunker, not the hidden passenger (P-10);
-//! - a burst's follow-up bound grows by the bonus (P-11).
+//! - a burst's follow-up bound grows by the bonus (P-11);
+//! - a passenger set down by a Bunker with a rally walks to the rally, and one set down by a
+//!   Bunker without one stays (plan `2026-12-12-sc2-mechanic-gaps` P-5, D-2, B-337).
 //!
 //! # How it fits
 //! `structure_transport_tests` covers the Command Center analogue's transport, `garrison` unit
@@ -33,8 +35,8 @@ use sim_core::entity::WeaponPhase;
 use sim_core::{SimWorld, UnitArchetype};
 use sim_map::{CliffLevel, GameMap, MapCell};
 use sim_types::{
-    AttackOrigin, EntityId, PlayerCommand, PlayerId, PlayerSlot, SimScalar, SimVec2, Tick,
-    TickBundle, TransportSpec, UnitOrder, UnitTypeId,
+    AttackOrigin, EntityId, PlayerCommand, PlayerId, PlayerSlot, RallyTarget, SimScalar, SimVec2,
+    Tick, TickBundle, TransportSpec, UnitOrder, UnitTypeId,
 };
 use std::error::Error;
 
@@ -1117,4 +1119,60 @@ fn a_struck_player_sees_the_bunker_in_its_snapshot() -> TestResult {
         }
     }
     Err("never struck".into())
+}
+
+/// P-5 (plan `2026-12-12-sc2-mechanic-gaps` D-2, B-337; 5.0.14 `Rally,Rally1` on the Bunker's
+/// card): a passenger the Bunker sets down with no rally stays where it is set down; once the
+/// Bunker has a rally, a passenger it sets down takes the rally as a produced unit does (plan
+/// `2026-12-09-nydus-network` D-5).
+#[test]
+fn bunker_rally_sends_set_down_units() -> TestResult {
+    under_rotations(|rotation| {
+        let mut post = Post::new(rotation)?;
+        let bunker = post.bunker;
+        assert!(
+            post.world
+                .catalog
+                .get(post.world.entities[&bunker].unit_type_id)?
+                .rally
+                .is_some(),
+            "the Bunker row has a rally"
+        );
+        let first = post.garrisoned("Marine")?;
+        assert_eq!(
+            post.order(ME, &[bunker], UnitOrder::UnloadAll)?,
+            Ok(GameCommandReceipt::Accepted { recipients: 1 })
+        );
+        assert_eq!(post.front(first), None, "no rally: the unit stays idle");
+
+        let rally = at(12.5, 40.5);
+        assert!(post
+            .order(
+                ME,
+                &[bunker],
+                UnitOrder::SetRally {
+                    target: RallyTarget::Point(rally),
+                    slot: None,
+                },
+            )?
+            .is_ok());
+        let second = post.garrisoned("Marine")?;
+        assert_eq!(
+            post.order(ME, &[bunker], UnitOrder::UnloadAll)?,
+            Ok(GameCommandReceipt::Accepted { recipients: 1 })
+        );
+        assert_eq!(
+            post.front(second),
+            Some(UnitOrder::Move { target: rally }),
+            "the set-down unit takes the rally"
+        );
+        let start = post.world.entities[&second].position;
+        post.idle(40)?;
+        let end = post.world.entities[&second].position;
+        assert!(
+            end.distance(rally) < start.distance(rally),
+            "it walks towards the rally"
+        );
+        Ok(post.world.compute_checksum())
+    })
 }

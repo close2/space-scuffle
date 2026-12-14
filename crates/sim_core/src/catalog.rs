@@ -47,6 +47,7 @@ mod cliff_validation;
 mod collision_classes;
 mod creep_rules;
 mod derivation;
+mod detonation_validation;
 mod effects;
 mod factions;
 mod foundation;
@@ -62,6 +63,7 @@ mod power;
 mod raised_body;
 pub(crate) mod range_upgrades;
 mod runtime;
+mod salvage_validation;
 mod spells;
 mod strike_validation;
 mod targeting;
@@ -639,6 +641,18 @@ impl UnitArchetype {
     pub fn air_override(&self, active_mode: Option<&str>) -> Option<Option<&WeaponSpec>> {
         let mode = self.get_mode(active_mode?)?;
         mode.air_weapon_override.as_ref().map(Option::as_ref)
+    }
+
+    /// The weapon this archetype authors in `slot` of its default stance: `weapon` for
+    /// [`sim_types::WeaponSlot::Primary`], `ground_weapon` for `Ground`, `air_weapon` for `Air`
+    /// (read by a detonation, plan `2026-12-12-sc2-mechanic-gaps` D-3).
+    #[must_use]
+    pub const fn weapon_in_slot(&self, slot: sim_types::WeaponSlot) -> Option<&WeaponSpec> {
+        match slot {
+            sim_types::WeaponSlot::Primary => self.weapon.as_ref(),
+            sim_types::WeaponSlot::Ground => self.ground_weapon.as_ref(),
+            sim_types::WeaponSlot::Air => self.air_weapon.as_ref(),
+        }
     }
 
     /// The weapon against a target of locomotion `target_mover` for a unit whose stance has the
@@ -1285,6 +1299,8 @@ impl UnitCatalog {
         self.validate_strafes()?;
         self.validate_bounces()?;
         self.validate_death_spawns()?;
+        self.validate_detonations()?;
+        self.validate_salvages()?;
         self.validate_morphs()?;
         self.validate_autocasts()?;
         self.validate_transports()?;
@@ -2132,6 +2148,9 @@ struct CapabilitiesDef {
     /// none.
     #[serde(default)]
     innate_statuses: Vec<String>,
+    /// How the unit detonates (plan `2026-12-12-sc2-mechanic-gaps` D-3); omitted, it does not.
+    #[serde(default)]
+    detonation: Option<sim_types::DetonationSpec>,
     /// How the unit crosses cliffs (plan `2026-12-10-cliff-walkers-and-jumpers` D-1), authored in
     /// the simulation's units (Amendment 1 C-5); omitted, it crosses none. Validation requires it
     /// exactly on a `CliffWalker` or `CliffJumper`.
@@ -2264,6 +2283,36 @@ pub(crate) struct UnitModeSpecDef {
     /// archetype's.
     #[serde(default)]
     hp_regen_per_tick: Option<f32>,
+    /// Whether the entering channel may be ended early (plan `2026-12-12-sc2-mechanic-gaps`
+    /// D-5); omitted, `false`.
+    #[serde(default)]
+    interruptible_enter: bool,
+    /// Whether the leaving channel may be ended early (D-5); omitted, `false`.
+    #[serde(default)]
+    interruptible_leave: bool,
+    /// Whether the entering channel begins while the unit still moves (plan
+    /// `2026-12-12-sc2-mechanic-gaps` D-6); omitted, `false`.
+    #[serde(default)]
+    glides_to_rest: bool,
+    /// When the unit leaves the mode by itself (plan `2026-12-12-sc2-mechanic-gaps` D-4);
+    /// omitted, never.
+    #[serde(default)]
+    auto_leave: Option<AutoLeaveDef>,
+}
+
+/// A mode's leave by itself as authored in RON (plan `2026-12-12-sc2-mechanic-gaps` D-4): the
+/// range in world units and the three target filters.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AutoLeaveDef {
+    /// Greatest edge-to-edge distance to the enemy.
+    range: f32,
+    /// Whether a ground enemy counts.
+    ground: bool,
+    /// Whether an air enemy counts.
+    air: bool,
+    /// Whether an enemy structure counts.
+    structures: bool,
 }
 
 /// A mode's plane and motion as authored in RON (plan
@@ -2395,6 +2444,15 @@ impl UnitModeSpecDef {
             scan_range_override: self.scan_range_override.map(SimScalar::from_f32_lossy),
             abilities: self.abilities,
             hp_regen_per_tick: self.hp_regen_per_tick.map(SimScalar::from_f32_lossy),
+            interruptible_enter: self.interruptible_enter,
+            interruptible_leave: self.interruptible_leave,
+            glides_to_rest: self.glides_to_rest,
+            auto_leave: self.auto_leave.map(|leave| sim_types::AutoLeaveSpec {
+                range: SimScalar::from_f32_lossy(leave.range),
+                ground: leave.ground,
+                air: leave.air,
+                structures: leave.structures,
+            }),
             zone: self.zone.map(|zone| ModeZoneSpec {
                 radius: SimScalar::from_f32_lossy(zone.radius),
                 filter: zone.filter,
@@ -3464,6 +3522,7 @@ impl UnitArchetypeDef {
             autocasts: authored.autocasts,
             innate_statuses: authored.innate_statuses,
             cliff_traversal: authored.cliff_traversal,
+            detonation: authored.detonation,
         };
         Ok((capabilities, abilities, modes))
     }
@@ -3844,6 +3903,10 @@ struct StructureArchetypeDef {
     /// Amendment 1); omitted, `false`.
     #[serde(default)]
     pub completion_alert: bool,
+    /// Whether the structure's life armour is 0 while it is under construction (5.0.14
+    /// `ArmorDisabledWhileConstructing`; plan `2026-12-12-sc2-mechanic-gaps` D-8). Required: a
+    /// new row must state it.
+    pub armor_disabled_while_constructing: bool,
     /// The units the structure leaves when it dies (plan
     /// `2026-12-01-death-spawns-and-hangar-commands` D-1); `None` when omitted.
     #[serde(default)]
@@ -4019,6 +4082,8 @@ impl StructureArchetypeDef {
             innate_statuses: Vec::new(),
             // A structure never moves, so it crosses no cliff.
             cliff_traversal: None,
+            // A structure never detonates.
+            detonation: None,
         })
     }
 
@@ -4056,6 +4121,7 @@ impl StructureArchetypeDef {
             cancelable: self.cancelable,
             constructing_armor_bonus: self.constructing_armor_bonus,
             completion_alert: self.completion_alert,
+            armor_disabled_while_constructing: self.armor_disabled_while_constructing,
         }
         .resolve(&self.slug)
     }

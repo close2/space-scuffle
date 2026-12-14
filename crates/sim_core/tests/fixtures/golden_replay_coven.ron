@@ -31,7 +31,12 @@
 // cliff jump (`Entity::cliff_jump`, after `movement`) and the schema number are hashed. Behaviour: none. The latency
 // probe (the jump unhashed, at schema 88) reproduces the previous list at every checkpoint.
 (
-    checksum_schema: 89,
+    // Re-recorded for plan 2026-12-12-sc2-mechanic-gaps WP9 (checksum schema 89 -> 90: each
+    // entity's salvage countdown is hashed): every checkpoint changed by the schema. The plan's
+    // §8 counters (evidence §3) find none of the events WP6 and WP7 change in this replay (no
+    // foundation struck with armour, no Baneling analogue, no gliding switch, no Abduct), and
+    // WP5's trace-identity probe left every checkpoint identical at schema 89 (evidence §4).
+    checksum_schema: 90,
     seed: 0xC0E7_2026_1209,
     total_ticks: 600,
     checkpoint_interval: 50,
@@ -61,17 +66,17 @@
         (tick: 540, squads: ["swarm_pack", "swarm_line"], order: Stop),
     ],
     checksums: [
-        0xa28f32d479860274,
-        0x8fa692af1c617b3e,
-        0x7babd1c71bf86be4,
-        0x3d2775ef5aa1bc4d,
-        0x9f1068c398f9df8d,
-        0xe3ae0588e294a2b2,
-        0x77e567f230b3f543,
-        0x42526ad32d2b3389,
-        0x512900cadfc711a5,
-        0xdf4a7188df82e481,
-        0x54bc7ca906cd76f4,
-        0x8b894b715641942d,
+        0x10a27e36d75a4498,
+        0x0a54f3d7f9d0bf24,
+        0x59d353a1db63bbe0,
+        0x14b1fdf3fa97da7d,
+        0x7283020068a4c484,
+        0x629987bc86921af6,
+        0xad9447f9cb937d84,
+        0xc35fd2f0646fcab0,
+        0x3aa873a3312de1cd,
+        0xdf25b7e9aff5e359,
+        0x1ced6a7da7c8df73,
+        0x351882abdb2fa9c8,
     ],
 )

@@ -5,7 +5,8 @@
 //! Owns the caster's channel state ([`SpellChannel`] in `Entity::channel`), the reasons a channel
 //! ends ([`ChannelEnd`]), the per-tick pass that ends broken channels
 //! ([`SimWorld::end_broken_channels`]), the teardown of what a channel holds, and the
-//! `UnitOrder::CancelChannel` command.
+//! `UnitOrder::CancelChannel` command, which also ends an interruptible mode channel at once
+//! (plan `2026-12-12-sc2-mechanic-gaps` D-5; `mode_switch::SimWorld::interrupt_mode_channel`).
 //!
 //! # How it fits
 //! `commit_cast` (`world/abilities.rs`) sets the channel of an ability with a `ChannelSpec` before
@@ -316,12 +317,14 @@ impl SimWorld {
 
     /// Admits `UnitOrder::CancelChannel` (plan `2026-12-08-control-spells` D-3): notes
     /// [`ChannelEnd::Cancelled`] on each of `player`'s recipients that channels a cancelable
-    /// ability; the pass of this tick ends them. A recipient that is not channelling, or whose
-    /// channel is not cancelable, is left exactly as it was.
+    /// ability; the pass of this tick ends them. A recipient in an interruptible mode channel
+    /// (plan `2026-12-12-sc2-mechanic-gaps` D-5) ends it at once instead, staying in the stance
+    /// it was leaving; a mode channel has nothing to tear down. A recipient that is not
+    /// channelling, or whose channel is not cancelable, is left exactly as it was.
     ///
     /// # Errors
     /// The selection's own refusal, or [`GameCommandError::NoCancelableChannel`] when no
-    /// recipient channels a cancelable ability.
+    /// recipient channels a cancelable ability or an interruptible mode switch.
     pub(crate) fn admit_cancel_channel(
         &mut self,
         player: PlayerId,
@@ -330,7 +333,11 @@ impl SimWorld {
         self.validate_selection(player, recipients)?;
         let mut cancelled = 0_usize;
         for &id in recipients {
-            if !self.channel_is_cancelable(id) {
+            if self.interrupt_mode_channel(id) {
+                cancelled += 1;
+                continue;
+            }
+            if !self.spell_channel_is_cancelable(id) {
                 continue;
             }
             self.note_channel_end(id, ChannelEnd::Cancelled);
@@ -344,9 +351,23 @@ impl SimWorld {
         })
     }
 
-    /// Whether `unit` holds a channel whose ability is cancelable (`ChannelSpec::cancelable`).
+    /// Whether `unit` holds a channel that `UnitOrder::CancelChannel` ends: a spell channel
+    /// whose ability is cancelable (`ChannelSpec::cancelable`), or a mode channel whose
+    /// direction is interruptible (`UnitModeSpec::interruptible`, plan
+    /// `2026-12-12-sc2-mechanic-gaps` D-5).
     #[must_use]
     pub fn channel_is_cancelable(&self, unit: EntityId) -> bool {
+        self.spell_channel_is_cancelable(unit)
+            || self.entities.get(&unit).is_some_and(|entity| {
+                self.catalog
+                    .get(entity.unit_type_id)
+                    .is_ok_and(|arch| super::mode_switch::mode_channel_interruptible(entity, arch))
+            })
+    }
+
+    /// Whether `unit` holds a spell channel whose ability is cancelable
+    /// (`ChannelSpec::cancelable`).
+    fn spell_channel_is_cancelable(&self, unit: EntityId) -> bool {
         self.entities
             .get(&unit)
             .and_then(|entity| entity.channel)

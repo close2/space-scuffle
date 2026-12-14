@@ -98,6 +98,10 @@ impl Fixture {
             orders: sim_types::StanceOrders::ALL,
             abilities: sim_types::StanceAbilities::All,
             hp_regen_per_tick: None,
+            interruptible_enter: false,
+            interruptible_leave: false,
+            glides_to_rest: false,
+            auto_leave: None,
         }];
         let map = GameMap::new(40, 40, MapCell::default_ground(CliffLevel(0)))?;
         Ok(Self {

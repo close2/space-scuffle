@@ -1260,6 +1260,7 @@ impl References for StructureArchetypeDef {
             cancelable: _,
             constructing_armor_bonus: _,
             completion_alert: _,
+            armor_disabled_while_constructing: _,
             default_stance_orders: _,
             footprint: _,
             radius: _,
@@ -1605,6 +1606,8 @@ impl References for CapabilitiesDef {
             innate_statuses: _,
             // Numbers only: a step and a jump's motion name nothing.
             cliff_traversal: _,
+            // A weapon slot and a flag name nothing.
+            detonation: _,
         } = self;
         transport.walk(visitor)?;
         abilities.walk(visitor)?;
@@ -1712,6 +1715,11 @@ impl References for UnitModeSpecDef {
             hp_regen_per_tick: _,
             // A stance's ability list names abilities of its own row, keys inherited by the twin.
             abilities: _,
+            interruptible_enter: _,
+            interruptible_leave: _,
+            glides_to_rest: _,
+            // A range and three filters name nothing.
+            auto_leave: _,
         } = self;
         ground_weapon_override.walk(visitor)?;
         air_weapon_override.walk(visitor)
@@ -1780,7 +1788,10 @@ impl References for AutocastSpec {
         } = self;
         match source {
             AutocastSource::Morph(into) => visitor.archetype("autocasts.source", into),
-            AutocastSource::AttackDash | AutocastSource::AcquireExcluded => Ok(()),
+            // A mode name is a key of the row itself, inherited by the twin.
+            AutocastSource::AttackDash
+            | AutocastSource::AcquireExcluded
+            | AutocastSource::LeaveMode(_) => Ok(()),
         }
     }
 }
@@ -1834,7 +1845,9 @@ impl References for AbilityEffectSpec {
             | Self::BlinkTeleport { .. }
             | Self::CloakToggle { .. }
             | Self::SwitchMode { .. }
-            | Self::Effect(_) => Ok(()),
+            | Self::Effect(_)
+            | Self::Detonate
+            | Self::Salvage(_) => Ok(()),
         }
     }
 }

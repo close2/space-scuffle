@@ -81,11 +81,17 @@ pub enum AutocastSource {
     /// unit's weapons also acquire by themselves the targets their exclusions name (plan
     /// `2026-12-07-autocast-toggle` A1, D-A2).
     AcquireExcluded,
+    /// The leave of the archetype's mode with this name, when an enemy comes near (5.0.14's
+    /// burrow-ups with `Flags AutoCast`, `AutoCastRange` and `AutoCastFilters`, e.g.
+    /// `BurrowZerglingUp`, `liberty` AbilData:2758–2779): a unit settled in that mode whose switch
+    /// is on leaves it by itself by the mode's [`crate::UnitModeSpec::auto_leave`] rule (plan
+    /// `2026-12-12-sc2-mechanic-gaps` D-4).
+    LeaveMode(String),
 }
 
 impl AutocastSource {
     /// Whether `self` and `other` gate the same capability: both the attack dash, both the
-    /// acquisition exclusions, or morphs into
+    /// acquisition exclusions, leaves of the same mode name, or morphs into
     /// the same slug under the catalog's lookup semantics (ASCII case ignored). On a loaded
     /// catalog this is exactly "they resolve to the same [`AutocastKey`]", so an archetype switch
     /// can compare two archetypes' lists without the catalog.
@@ -95,6 +101,7 @@ impl AutocastSource {
             (Self::AttackDash, Self::AttackDash)
             | (Self::AcquireExcluded, Self::AcquireExcluded) => true,
             (Self::Morph(left), Self::Morph(right)) => left.eq_ignore_ascii_case(right),
+            (Self::LeaveMode(left), Self::LeaveMode(right)) => left == right,
             _ => false,
         }
     }
@@ -119,6 +126,12 @@ pub enum AutocastKey {
     },
     /// The lifted acquisition exclusions ([`AutocastSource::AcquireExcluded`]).
     AcquireExcluded,
+    /// The leave of a mode ([`AutocastSource::LeaveMode`], resolved): the mode's index in its
+    /// archetype's `modes` (plan `2026-12-12-sc2-mechanic-gaps` D-4).
+    LeaveMode {
+        /// Index of the left mode in the archetype's `modes`.
+        mode: u8,
+    },
 }
 
 /// One unit's autocast switches: bit `i` is its archetype's `i`-th autocast, on when set (plan

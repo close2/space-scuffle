@@ -734,7 +734,12 @@
 // cliff jump (`Entity::cliff_jump`, after `movement`) and the schema number are hashed. Behaviour: none. The latency
 // probe (the jump unhashed, at schema 88) reproduces the previous list at every checkpoint.
 (
-    checksum_schema: 89,
+    // Re-recorded for plan 2026-12-12-sc2-mechanic-gaps WP9 (checksum schema 89 -> 90: each
+    // entity's salvage countdown is hashed): every checkpoint changed by the schema. The plan's
+    // §8 counters (evidence §3) find none of the events WP6 and WP7 change in this replay (no
+    // foundation struck with armour, no Baneling analogue, no gliding switch, no Abduct), and
+    // WP5's trace-identity probe left every checkpoint identical at schema 89 (evidence §4).
+    checksum_schema: 90,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -760,25 +765,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
     checksums: [
-        0x2a37eddd84dc574e,
-        0xdca980cacfbd31e8,
-        0x6c1d01131886caf1,
-        0x843c786b33691acc,
-        0x027429ab4b9836a7,
-        0xcdc1da30a3e8ca6e,
-        0x1bc069e47d5d9778,
-        0x03fe76d4d2e6d251,
-        0x47644206c55ad3a8,
-        0x4edc95309061c3dc,
-        0x6b3fa20044aa6c0e,
-        0xffec42c5a9f33d41,
-        0xc238e693d9f7493f,
-        0x8e51130faace3fb8,
-        0x2a404207aa2a24e2,
-        0xfccda6925c68b593,
-        0xc1823095cfe9e3b8,
-        0x11476373c743d25a,
-        0xa719bdc7c8bc12fe,
-        0x4d858186ce0e64d7,
+        0x6e573d5e1bad1678,
+        0x0b19fbd25b34d489,
+        0xccddea6bc244efe1,
+        0x405215fb2575fc0c,
+        0xbe534e29ce4a2835,
+        0x1390b5ee58431f71,
+        0x2921602bb9115b70,
+        0x51409afee89400ad,
+        0x41815e05ee32be23,
+        0x8bd5c4ed27809aa1,
+        0xe8570e2cc4aabf1f,
+        0xa372805738a18c6b,
+        0x34d0e4a1d7a76794,
+        0xdecf7536cb22612a,
+        0x9ad1be1b5f039a6e,
+        0xec8f7345b969b279,
+        0x2131586e8f7c3744,
+        0xe3f086f899fc5b19,
+        0xfce148a0d0b867a8,
+        0x356572303c90b0cd,
     ],
 )

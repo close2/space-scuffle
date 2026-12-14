@@ -4409,8 +4409,10 @@ fn abduct_values_follow_starcraft() -> TestResult {
         EffectNode::CancelOrders {
             force_unburrow: true,
             stop_channel: false,
+            restore_plane: true,
         },
-        "YoinkCancelOrders and InstantUnburrow, swarm EffectData:1503-1504"
+        "YoinkCancelOrders and InstantUnburrow, swarm EffectData:1503-1504; the Viking's mode \
+         orders, EffectData:1654-1690, :1784-1816"
     );
     let EffectNode::ApplyStatus {
         status: applied,
@@ -4755,8 +4757,14 @@ fn neural_parasite_values_follow_starcraft() -> TestResult {
         "BuffFlags Channeled, Player Caster, liberty BehaviorData:561, :572"
     );
     assert!(
-        spec.suppress_boarding && spec.suppress_transport && spec.suppress_morph,
-        "SuppressPassenger, CAbilTransport, CAbilSpecialize, liberty BehaviorData:564-566"
+        spec.suppress_boarding && spec.suppress_transport,
+        "SuppressPassenger, CAbilTransport, liberty BehaviorData:564, :566"
+    );
+    // CAbilSpecialize (:565) is the spray loadout, not a morph: builds, warps and morphs stay
+    // enabled (plan 2026-12-12-sc2-mechanic-gaps D-7, N2; B-326).
+    assert!(
+        !spec.suppress_morph,
+        "CAbilSpecialize disables no morph, core AbilData:907-1012"
     );
 
     let ultralisk = catalogs
@@ -6594,7 +6602,12 @@ fn the_shipped_rallies_are_5_0_14s() -> TestResult {
         carriers_with_rally.push(analogue(archetype));
     }
     carriers_with_rally.sort_unstable();
-    assert_eq!(carriers_with_rally, ["Nydus Network", "Nydus Worm"]);
+    // The Bunker's rally: `Rally,Rally1` on its card (liberty UnitData:6201; plan
+    // `2026-12-12-sc2-mechanic-gaps` D-2, G9, G10).
+    assert_eq!(
+        carriers_with_rally,
+        ["Bunker", "Nydus Network", "Nydus Worm"]
+    );
     Ok(())
 }
 
@@ -7464,7 +7477,14 @@ fn autocasts_follow_starcraft() {
     let catalog = &catalogs.units;
     let mut seen = Vec::new();
     for archetype in catalog.archetypes() {
-        if archetype.capabilities.autocasts.is_empty() {
+        // The unburrow autocasts are `unburrow_autocasts_follow_starcraft`'s.
+        let autocasts: Vec<_> = archetype
+            .capabilities
+            .autocasts
+            .iter()
+            .filter(|spec| !matches!(spec.source, sim_types::AutocastSource::LeaveMode(_)))
+            .collect();
+        if autocasts.is_empty() {
             continue;
         }
         let name = analogue(archetype);
@@ -7477,17 +7497,20 @@ fn autocasts_follow_starcraft() {
         let Some(&(_, morph_into, button, on, source)) = row else {
             continue;
         };
-        assert_eq!(
-            archetype.capabilities.autocasts.len(),
-            1,
-            "{}: one autocast",
+        assert_eq!(autocasts.len(), 1, "{}: one autocast", archetype.slug);
+        let spec = autocasts[0];
+        assert!(
+            !matches!(
+                archetype.capabilities.autocasts[0].source,
+                sim_types::AutocastSource::LeaveMode(_)
+            ),
+            "{}: the unburrow autocast comes after it, so its bit stays 0",
             archetype.slug
         );
-        let spec = &archetype.capabilities.autocasts[0];
         let authored_target = match &spec.source {
-            sim_types::AutocastSource::AttackDash | sim_types::AutocastSource::AcquireExcluded => {
-                None
-            }
+            sim_types::AutocastSource::AttackDash
+            | sim_types::AutocastSource::AcquireExcluded
+            | sim_types::AutocastSource::LeaveMode(_) => None,
             sim_types::AutocastSource::Morph(slug) => catalog.get_by_slug(slug).map(analogue),
         };
         assert_eq!(
@@ -7502,6 +7525,129 @@ fn autocasts_follow_starcraft() {
     let mut expected: Vec<String> = SC2_AUTOCASTS.iter().map(|r| r.0.to_owned()).collect();
     expected.sort();
     assert_eq!(seen, expected, "every row's analogue declares its autocast");
+}
+
+/// The unburrow autocasts of 5.0.14 (plan `2026-12-12-sc2-mechanic-gaps` §2.1 A1–A8): each
+/// burrow-up with `Flags AutoCast`, its `AutoCastRange` and its filters (ground, air, structures).
+const SC2_UNBURROW_AUTOCASTS: [(&str, f32, bool, bool, bool, &str); 7] = [
+    (
+        "Baneling",
+        1.0,
+        true,
+        false,
+        false,
+        "BurrowBanelingUp: liberty AbilData:2578-2597; swarm :1742-1744",
+    ),
+    (
+        "Hydralisk",
+        5.0,
+        true,
+        true,
+        true,
+        "BurrowHydraliskUp: liberty AbilData:2665-2686",
+    ),
+    (
+        "Roach",
+        2.0,
+        true,
+        false,
+        false,
+        "BurrowRoachUp: liberty AbilData:2711-2732; swarm :73-75",
+    ),
+    (
+        "Zergling",
+        2.0,
+        true,
+        false,
+        false,
+        "BurrowZerglingUp: liberty AbilData:2758-2779; swarm :79-81",
+    ),
+    (
+        "Queen",
+        5.0,
+        true,
+        true,
+        true,
+        "BurrowQueenUp: liberty AbilData:2999-3020",
+    ),
+    (
+        "Ultralisk",
+        2.0,
+        true,
+        false,
+        false,
+        "BurrowUltraliskUp: liberty AbilData:3210-3228; swarm :76-78",
+    ),
+    (
+        "Ravager",
+        2.0,
+        true,
+        false,
+        false,
+        "BurrowRavagerUp: void AbilData:360-382",
+    ),
+];
+
+/// P-9 (plan `2026-12-12-sc2-mechanic-gaps` D-4): exactly the seven burrowing rows of 5.0.14
+/// with an unburrow autocast (and their twins) declare one, off at creation, on their burrowed
+/// mode, with the range and filters of the data; the Drone, Infestor and Lurker analogues have
+/// none (A8).
+#[test]
+fn unburrow_autocasts_follow_starcraft() {
+    let catalogs = sim_fixtures::authored_catalogs();
+    let mut seen = std::collections::BTreeSet::new();
+    for archetype in catalogs.units.archetypes() {
+        let leaves: Vec<_> = archetype
+            .capabilities
+            .autocasts
+            .iter()
+            .filter_map(|spec| match &spec.source {
+                sim_types::AutocastSource::LeaveMode(mode) => Some((mode, spec)),
+                _ => None,
+            })
+            .collect();
+        let name = analogue(archetype);
+        let row = SC2_UNBURROW_AUTOCASTS.iter().find(|row| row.0 == name);
+        let Some(&(_, range, ground, air, structures, source)) = row else {
+            assert!(
+                leaves.is_empty(),
+                "{}: no unburrow autocast",
+                archetype.slug
+            );
+            assert!(
+                archetype.modes.iter().all(|mode| mode.auto_leave.is_none()),
+                "{}: no auto_leave rule",
+                archetype.slug
+            );
+            continue;
+        };
+        assert_eq!(leaves.len(), 1, "{}: one unburrow autocast", archetype.slug);
+        let (mode_name, spec) = leaves[0];
+        assert!(
+            !spec.on_at_creation,
+            "{}: off at creation ({source})",
+            archetype.slug
+        );
+        let mode = archetype.get_mode(mode_name);
+        assert!(mode.is_some_and(|mode| mode.burrowed), "{}", archetype.slug);
+        let rule = mode.and_then(|mode| mode.auto_leave);
+        assert!(rule.is_some(), "{}: the rule", archetype.slug);
+        let Some(rule) = rule else {
+            continue;
+        };
+        assert_eq!(
+            (rule.range.to_f32(), rule.ground, rule.air, rule.structures),
+            (range, ground, air, structures),
+            "{}: as {source}",
+            archetype.slug
+        );
+        seen.insert(name.to_owned());
+    }
+    let expected: std::collections::BTreeSet<String> = SC2_UNBURROW_AUTOCASTS
+        .iter()
+        .map(|row| row.0.to_owned())
+        .collect();
+    assert_eq!(seen, expected);
 }
 
 /// A-8 (plan `2026-12-07-autocast-toggle` Amendment 1, B-306): the Baneling analogue's weapon
@@ -7559,8 +7705,10 @@ fn the_building_attack_switch_follows_starcraft() {
                 .is_some_and(|weapon| weapon.target_flags.contains(AttributeFlags::STRUCTURE)),
             "an ordered attack may strike a structure (TargetFilters)"
         );
+        // The unburrow switch follows it (plan `2026-12-12-sc2-mechanic-gaps` D-4); this one
+        // keeps bit 0.
         assert_eq!(
-            archetype.capabilities.autocasts,
+            archetype.capabilities.autocasts[..1],
             [sim_types::AutocastSpec {
                 source: sim_types::AutocastSource::AcquireExcluded,
                 name: "Building Attack".to_owned(),
@@ -8236,6 +8384,7 @@ fn the_nydus_rows_follow_starcraft() -> TestResult {
             cancelable: false,
             constructing_armor_bonus: SimScalar::from_num(2),
             completion_alert: true,
+            armor_disabled_while_constructing: false,
         }
     );
     assert_eq!(
@@ -8246,9 +8395,14 @@ fn the_nydus_rows_follow_starcraft() -> TestResult {
         worm.capabilities.off_creep_damage.is_none() && worm.capabilities.death_spawn.is_none()
     );
     for archetype in catalogs.units.archetypes().filter(|a| a.slug != worm.slug) {
+        // Every other structure disables its armour while built (plan
+        // `2026-12-12-sc2-mechanic-gaps` D-8, R1); the rest is the defaults.
         assert_eq!(
             archetype.foundation,
-            FoundationSpec::default(),
+            FoundationSpec {
+                armor_disabled_while_constructing: is_structure(archetype),
+                ..FoundationSpec::default()
+            },
             "{}: the defaults",
             archetype.slug
         );
@@ -8409,9 +8563,17 @@ fn burrowed_stances_follow_starcraft() -> TestResult {
             *orders,
             "{at}: orders"
         );
+        // A burrowed stance keeps only its unburrow, and the Baneling analogue's its Explode
+        // (`liberty` UnitData:9418; plan `2026-12-12-sc2-mechanic-gaps` D-3, E2).
+        let kept: Vec<String> = arch
+            .abilities
+            .iter()
+            .filter(|ability| matches!(ability.effect, sim_types::AbilityEffectSpec::Detonate))
+            .map(|ability| ability.name.clone())
+            .collect();
         assert_eq!(
             mode.abilities,
-            sim_types::StanceAbilities::Only(Vec::new()),
+            sim_types::StanceAbilities::Only(kept),
             "{at}: kept abilities"
         );
         assert!(!arch.stance_armed(Some(mode)), "{at}: no weapon");

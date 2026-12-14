@@ -266,6 +266,14 @@ pub enum GameCommandError {
     /// carrier a status keeps from loading.
     #[error("entity {0:?} cannot do that while a status holds it")]
     SuppressedOrder(EntityId),
+    /// A command named only structures that are salvaging, which take no order (plan
+    /// `2026-12-12-sc2-mechanic-gaps` D-1; 5.0.14 `DisableAbils`).
+    #[error("selected entity {0:?} is salvaging")]
+    Salvaging(EntityId),
+    /// A Salvage was ordered only to structures that carry passengers (plan
+    /// `2026-12-12-sc2-mechanic-gaps` D-1; 5.0.14 `HasNoCargo`, error `NotWhileOccupied`).
+    #[error("{0:?} cannot do that while occupied")]
+    CarrierOccupied(EntityId),
     /// The transport lifecycle refused the operation.
     #[error(transparent)]
     Transport(#[from] TransportAdmissionError),

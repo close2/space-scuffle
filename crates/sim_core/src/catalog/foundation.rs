@@ -11,7 +11,8 @@
 //! # How it fits
 //! A structure row of `structures.ron` authors `build_vital_start`, `cancelable`,
 //! `constructing_armor_bonus` and `completion_alert`, each optional with the value every
-//! structure had before the fields existed; a unit row authors none and takes the defaults.
+//! structure had before the fields existed, and `armor_disabled_while_constructing`, required
+//! (plan `2026-12-12-sc2-mechanic-gaps` D-8); a unit row authors none and takes the defaults.
 //! Construction (`production::construction`), command admission, the armour reader and the
 //! player view read them (plan WP3); the client hides Cancel on a structure that cannot be
 //! cancelled (WP4). Catalog data, never hashed.
@@ -99,6 +100,11 @@ pub struct FoundationSpec {
     /// Whether the structure's completion raises an alert for its owner's enemies (`NydusDetect`'s
     /// final effect; plan Amendment 1).
     pub completion_alert: bool,
+    /// Whether its life armour, armour upgrades included, is 0 while it is under construction
+    /// (5.0.14 `FlagArray ArmorDisabledWhileConstructing`, set on every structure but the Nydus
+    /// Worm; plan `2026-12-12-sc2-mechanic-gaps` D-8, R1–R3, Q0216 U-43: shield armour is
+    /// unchanged). Every structure row states it.
+    pub armor_disabled_while_constructing: bool,
 }
 
 impl Default for FoundationSpec {
@@ -108,6 +114,7 @@ impl Default for FoundationSpec {
             cancelable: true,
             constructing_armor_bonus: SimScalar::ZERO,
             completion_alert: false,
+            armor_disabled_while_constructing: false,
         }
     }
 }
@@ -124,6 +131,8 @@ pub(super) struct FoundationDef {
     pub(super) constructing_armor_bonus: f64,
     /// Whether completion alerts the owner's enemies.
     pub(super) completion_alert: bool,
+    /// Whether life armour is 0 while incomplete.
+    pub(super) armor_disabled_while_constructing: bool,
 }
 
 impl Default for FoundationDef {
@@ -134,6 +143,7 @@ impl Default for FoundationDef {
             cancelable: default_cancelable(),
             constructing_armor_bonus: 0.0,
             completion_alert: false,
+            armor_disabled_while_constructing: false,
         }
     }
 }
@@ -179,6 +189,7 @@ impl FoundationDef {
             cancelable: self.cancelable,
             constructing_armor_bonus: SimScalar::from_num(self.constructing_armor_bonus),
             completion_alert: self.completion_alert,
+            armor_disabled_while_constructing: self.armor_disabled_while_constructing,
         })
     }
 }
@@ -257,6 +268,7 @@ mod tests {
             cancelable: false,
             constructing_armor_bonus: 2.0,
             completion_alert: true,
+            armor_disabled_while_constructing: false,
         };
         let spec = worm.resolve("row")?;
         assert_eq!(spec.build_vital_start, VitalStartFactor::FULL);

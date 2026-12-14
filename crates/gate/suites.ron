@@ -538,6 +538,44 @@ SuiteCatalog(
             ],
         ),
         (
+            // StarCraft II 5.0.14 mechanic gaps (plan 2026-12-12-sc2-mechanic-gaps): interruptible
+            // mode channels (WP1), detonation (WP2), the unburrow autocast (WP3), Neural Parasite
+            // builds and morphs (WP4), and the rows that carry them, including the derived twins.
+            name: "mechanic gaps",
+            paths: [
+                "crates/sim_types/src/commands.rs",
+                "crates/sim_types/src/autocast.rs",
+                "crates/sim_core/src/catalog.rs",
+                "crates/sim_core/src/catalog/modes.rs",
+                "crates/sim_core/src/catalog/autocasts.rs",
+                "crates/sim_core/src/catalog/validation.rs",
+                "crates/sim_core/src/catalog/derivation.rs",
+                "crates/sim_core/src/world/channels.rs",
+                "crates/sim_core/src/world/mode_switch.rs",
+                "crates/sim_core/src/world/commands.rs",
+                "crates/sim_core/src/world/landing.rs",
+                "crates/sim_core/src/world/upkeep.rs",
+                "crates/sim_core/src/world/abilities.rs",
+                "crates/sim_core/src/world/autocast.rs",
+                "crates/sim_core/src/world/auto_leave.rs",
+                "crates/sim_core/src/world.rs",
+                "crates/sim_core/src/combat_resolution/detonation.rs",
+                "crates/sim_core/src/catalog/detonation_validation.rs",
+                "crates/sim_core/src/combat_resolution.rs",
+                "crates/sim_core/src/production/morph.rs",
+                "crates/sim_core/src/production/consumed.rs",
+                "assets/catalog/units.ron",
+                "assets/catalog/statuses.ron",
+            ],
+            targets: [
+                "sim_core/mechanic_gaps_tests",
+                "sim_core/coven_catalog_tests",
+                "sim_core/faction_derivation_tests",
+                "sim_core/catalog_reference_values_tests",
+                "sim_core/lib",
+            ],
+        ),
+        (
             // Range upgrades that name one weapon or one ability (plan
             // 2026-12-10-weapon-and-ability-range-upgrades, B-330, B-353, B-354, B-356): the two
             // effects and their index, the weapon keys, the one range, scan and cast-range rule

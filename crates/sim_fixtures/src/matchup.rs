@@ -1303,7 +1303,8 @@ mod tests {
     }
 
     /// The slug and mode name of the first shipped archetype with an ability that switches it
-    /// into a mode whose stance takes Hold Position, found by property, not by name (C5).
+    /// into a mode whose stance takes Hold Position and whose entering channel is not
+    /// interruptible, found by property, not by name (C5).
     fn a_mode_that_takes_hold_position() -> Result<(String, String), Box<dyn std::error::Error>> {
         let catalogs = crate::shipped_catalogs();
         let found = catalogs.units.archetypes().find_map(|archetype| {
@@ -1321,9 +1322,12 @@ mod tests {
                         .unlocks_ability(&archetype.slug, &ability.name)
                 })
                 .find_map(|ability| match &ability.effect {
+                    // An interruptible switch (a burrow, the Thor's payload) is ended by the
+                    // standing order given after it (plan `2026-12-12-sc2-mechanic-gaps` D-5,
+                    // Q0216 U-40), so only a switch that runs on can show the order surviving.
                     AbilityEffectSpec::SwitchMode { mode_name } => archetype
                         .get_mode(mode_name)
-                        .filter(|mode| mode.orders.hold_position)
+                        .filter(|mode| mode.orders.hold_position && !mode.interruptible_enter)
                         .map(|_| (archetype.slug.clone(), mode_name.clone())),
                     _ => None,
                 })

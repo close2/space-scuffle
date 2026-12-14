@@ -271,6 +271,10 @@ impl SimWorld {
         if target.status_modifiers().suppress_transport {
             return Err(GameCommandError::SuppressedOrder(carrier));
         }
+        // A salvaging structure takes nobody aboard (plan `2026-12-12-sc2-mechanic-gaps` D-1).
+        if target.is_salvaging() {
+            return Err(GameCommandError::Salvaging(carrier));
+        }
         let spec = self
             .transport_spec(carrier)
             .ok_or(GameCommandError::NotACarrier(carrier))?;

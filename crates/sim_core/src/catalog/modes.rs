@@ -20,7 +20,8 @@
 //! `UnitArchetype::stance_admits_ability`.
 //!
 //! # Invariants
-//! - A loaded zoned mode is immobile, replaces the ground weapon and is entered by exactly one
+//! - A loaded zoned mode is immobile, replaces the ground weapon, is interruptible in neither
+//!   direction and is entered by exactly one
 //!   player-cast switch whose `cast_range` is positive, so its point is approached as a
 //!   targeted cast's is.
 //! - A loaded mode that removes a weapon and leaves the unit unarmed has no Attack command;
@@ -46,7 +47,8 @@ fn invalid(definition: &str, field: &str, reason: &'static str) -> SimCoreError 
 
 /// Checks the zone rules of D-2 for a unit archetype `definition` holding `modes`, whose
 /// ability lists are `abilities` (each with its field prefix): every zone's own values
-/// ([`zone_values`]); a zoned mode is immobile and replaces its ground weapon; exactly one
+/// ([`zone_values`]); a zoned mode is immobile, replaces its ground weapon and is not
+/// interruptible (plan `2026-12-12-sc2-mechanic-gaps` D-5); exactly one
 /// `ToggleMode` ability enters it, with a positive `cast_range`, not automatic; and a
 /// `ToggleMode` ability has a positive `cast_range` only when its mode has a zone.
 ///
@@ -82,6 +84,16 @@ pub(super) fn validate_mode_zones(
                 definition,
                 &field,
                 "a zoned mode anchors the unit (is_immobile)",
+            ));
+        }
+        // An interrupted channel returns the unit to the stance it was leaving (plan
+        // `2026-12-12-sc2-mechanic-gaps` D-5); a zone's point, set or cleared when the channel
+        // starts, could not be restored with it.
+        if mode.interruptible_enter || mode.interruptible_leave {
+            return Err(invalid(
+                definition,
+                &field,
+                "a zoned mode's channel is not interruptible",
             ));
         }
         if !matches!(mode.ground_weapon_override, Some(Some(_))) {
@@ -455,6 +467,22 @@ mod tests {
                 ("is_immobile: true", "is_immobile: false"),
                 "modes.zoned.zone",
             ),
+            // Plan `2026-12-12-sc2-mechanic-gaps` D-5: a zoned mode's channel is not
+            // interruptible, in either direction.
+            (
+                (
+                    "unpushable: true",
+                    "unpushable: true, interruptible_enter: true",
+                ),
+                "modes.zoned.zone",
+            ),
+            (
+                (
+                    "unpushable: true",
+                    "unpushable: true, interruptible_leave: true",
+                ),
+                "modes.zoned.zone",
+            ),
             (
                 (
                     "ground_weapon_override: Some(Some(",
@@ -559,6 +587,10 @@ mod tests {
             orders,
             abilities: StanceAbilities::Only(Vec::new()),
             hp_regen_per_tick: Some(SimScalar::from_num(0.28)),
+            interruptible_enter: false,
+            interruptible_leave: false,
+            glides_to_rest: false,
+            auto_leave: None,
         }
     }
 

@@ -84,7 +84,8 @@ impl SimWorld {
         else {
             return;
         };
-        if spec.disabled_while_constructing && host.construction.is_some() {
+        // A salvaged structure leaves nothing (plan `2026-12-12-sc2-mechanic-gaps` D-1).
+        if host.salvaged || (spec.disabled_while_constructing && host.construction.is_some()) {
             return;
         }
         self.pending_death_spawns.push(PendingDeathSpawn {

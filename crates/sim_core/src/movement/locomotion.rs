@@ -1519,7 +1519,7 @@ impl SimWorld {
                 return Ok(ControlFlow::Break(action));
             }
             proposal.clear_route = false;
-            if actor.is_immobile || actor.channeling_remaining_ticks > 0 {
+            if self.stands_anchored(actor) {
                 proposal.velocity = SimVec2::ZERO;
             } else {
                 self.coast(entry, actor, &mut proposal)?;
@@ -1613,6 +1613,17 @@ impl SimWorld {
         )))
     }
 
+    /// Whether anchored `actor` stands still this tick: an immobile or channelling unit, but for
+    /// a channel into a mode that glides to rest, which coasts as an idle unit does (plan
+    /// `2026-12-12-sc2-mechanic-gaps` D-6). A unit merely holding coasts.
+    fn stands_anchored(&self, actor: &Entity) -> bool {
+        (actor.is_immobile || actor.channeling_remaining_ticks > 0)
+            && !self
+                .catalog
+                .get(actor.unit_type_id)
+                .is_ok_and(|arch| crate::world::mode_switch::mode_channel_glides(actor, arch))
+    }
+
     /// The cast an anchored unit (holding, immobile or channelling) makes of its front order
     /// (plan `2026-11-09-client-mode-commands` D-6b: a sieged tank told to focus and then, with
     /// Shift, to unsiege, unsieges once the target is gone): a cast or a mode switch, once no
@@ -1677,7 +1688,16 @@ impl SimWorld {
             })
             .and_then(|point| self.switch_approach_goal(actor, ability, point));
         let Some((goal, reach)) = approach else {
-            let start = cast_start(entry, ability).map_err(|e| arithmetic(id, e))?;
+            let mut start = cast_start(entry, ability).map_err(|e| arithmetic(id, e))?;
+            // A switch into a mode that glides to rest does not wait for rest (plan
+            // `2026-12-12-sc2-mechanic-gaps` D-6, 5.0.14 `WaitUntilStopped 0`).
+            if start == CastStart::WaitForRest
+                && self.catalog.get(actor.unit_type_id).is_ok_and(|arch| {
+                    crate::world::mode_switch::switch_glides(arch, ability_index, direction)
+                })
+            {
+                start = CastStart::CastGliding;
+            }
             return self.start_cast(entry, actor, (request, Some(direction)), start, proposal);
         };
         Ok(ControlFlow::Continue((

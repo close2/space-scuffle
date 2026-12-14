@@ -87,6 +87,7 @@ const PLACEHOLDER: FlatNode = FlatNode {
     kind: EffectNode::CancelOrders {
         force_unburrow: false,
         stop_channel: false,
+        restore_plane: false,
     },
     require: None,
 };
@@ -418,6 +419,7 @@ impl Builder {
                 kind: EffectNode::CancelOrders {
                     force_unburrow: cancel.force_unburrow,
                     stop_channel: cancel.stop_channel,
+                    restore_plane: cancel.restore_plane,
                 },
                 require: self.require(cancel.require.as_ref(), &label)?,
             },

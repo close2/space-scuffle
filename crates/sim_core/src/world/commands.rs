@@ -77,7 +77,10 @@ impl SimWorld {
             });
             return;
         }
-        if let Some(error) = self.untargetable_order_error(cmd) {
+        if let Some(error) = self
+            .untargetable_order_error(cmd)
+            .or_else(|| self.occupied_salvage_error(cmd))
+        {
             self.economy.outcomes.push(GameCommandOutcome {
                 tick: Tick(self.current_tick),
                 command_index,
@@ -131,18 +134,47 @@ impl SimWorld {
         (!arch.order_targetable).then_some(GameCommandError::UntargetableTarget(target))
     }
 
+    /// The refusal of a cast of a `Salvage` ability every recipient of which carries cargo
+    /// (plan `2026-12-12-sc2-mechanic-gaps` D-1; 5.0.14 `HasNoCargo`, G3, G4), naming the first
+    /// such recipient. A command with any other recipient is routed; `admit_cast` refuses each
+    /// occupied structure on its own.
+    fn occupied_salvage_error(&self, cmd: &PlayerCommand) -> Option<GameCommandError> {
+        let UnitOrder::CastAbility { ability_index, .. } = cmd.order else {
+            return None;
+        };
+        let occupied_salvager = |id: EntityId| {
+            let salvager = self.entities.get(&id).is_some_and(|entity| {
+                self.catalog.get(entity.unit_type_id).is_ok_and(|arch| {
+                    arch.abilities
+                        .get(usize::from(ability_index))
+                        .is_some_and(|ability| {
+                            matches!(ability.effect, AbilityEffectSpec::Salvage(_))
+                        })
+                })
+            });
+            salvager && self.carries_cargo(id)
+        };
+        let first = *cmd.entities.first()?;
+        cmd.entities
+            .iter()
+            .all(|&id| occupied_salvager(id))
+            .then_some(GameCommandError::CarrierOccupied(first))
+    }
+
     /// Whether `id` is dropped from a command of `order` that names it: a unit inside a
     /// structure (plan `2026-11-24-hidden-harvesters` D-8) or inside the foundation it became
     /// (plan `2026-12-10-faction-construction` D-4), a unit whose archetype is not
     /// `selectable` (plan `2026-11-28-carrier-interceptors` D-8), a morphing unit the order
     /// does not reach ([`Self::morph_refuses`]), a unit warping in, which no order reaches
     /// (plan `2026-12-02-morphs-larva-warpin-power` D-13), a unit that takes only morph
-    /// orders and `order` is none ([`Self::morph_orders_refuse`], B-298), or a unit under an
-    /// `uncommandable` status (plan `2026-12-08-control-spells` D-6).
+    /// orders and `order` is none ([`Self::morph_orders_refuse`], B-298), a unit under an
+    /// `uncommandable` status (plan `2026-12-08-control-spells` D-6), or a salvaging structure
+    /// (plan `2026-12-12-sc2-mechanic-gaps` D-1).
     fn is_dropped_recipient(&self, id: EntityId, order: &UnitOrder) -> bool {
         self.entities.get(&id).is_some_and(|entity| {
             entity.is_housed()
                 || entity.is_inside_foundation()
+                || entity.is_salvaging()
                 || entity.status_modifiers().uncommandable
                 || Self::status_suppresses(entity, order)
                 || Self::morph_refuses(entity, order)
@@ -279,8 +311,14 @@ impl SimWorld {
                     .entities
                     .get(&first)
                     .is_some_and(|entity| Self::status_suppresses(entity, &cmd.order));
+                let salvaging = self
+                    .entities
+                    .get(&first)
+                    .is_some_and(crate::entity::Entity::is_salvaging);
                 let error = if self.is_housed_unit(first) {
                     GameCommandError::HousedRecipient(first)
+                } else if salvaging {
+                    GameCommandError::Salvaging(first)
                 } else if uncommandable {
                     GameCommandError::Uncommandable(first)
                 } else if suppressed {
@@ -315,6 +353,9 @@ impl SimWorld {
     /// Routes a command whose recipients are all outside structures to the subsystem that
     /// admits it.
     fn route_command(&mut self, command_index: usize, cmd: &PlayerCommand) {
+        if Self::interrupts_mode_channel(&cmd.order) {
+            self.interrupt_for_order(cmd);
+        }
         if matches!(
             cmd.order,
             UnitOrder::Build { .. }
@@ -376,6 +417,31 @@ impl SimWorld {
             } => self.dispatch_switch(command_index, cmd, *ability_index, *direction, *target),
             _ => self.issue_plain_order(cmd),
         }
+    }
+
+    /// Whether a non-queued `order` ends an interruptible mode channel of the unit it is given
+    /// to before it is admitted (plan `2026-12-12-sc2-mechanic-gaps` D-5, Q0216 U-40): the
+    /// orders that replace a unit's own orders. A switch is judged by `dispatch_switch` (a
+    /// switch back ends the channel, evidence F-W1), `CancelChannel` by its own admission, and
+    /// the orders a unit gives as a producer, carrier or caster of a transient effect (stim,
+    /// rally, production, autocast, unloading) leave its orders alone.
+    const fn interrupts_mode_channel(order: &UnitOrder) -> bool {
+        matches!(
+            order,
+            UnitOrder::Move { .. }
+                | UnitOrder::AttackMove { .. }
+                | UnitOrder::Follow { .. }
+                | UnitOrder::Stop
+                | UnitOrder::HoldPosition
+                | UnitOrder::AttackTarget { .. }
+                | UnitOrder::CastAbility { .. }
+                | UnitOrder::Build { .. }
+                | UnitOrder::Construct { .. }
+                | UnitOrder::Harvest { .. }
+                | UnitOrder::ReturnCargo
+                | UnitOrder::Load { .. }
+                | UnitOrder::Morph { .. }
+        )
     }
 
     /// Why no command of this player is admitted any more, if that is the case.

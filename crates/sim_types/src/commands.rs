@@ -462,6 +462,35 @@ pub enum AbilityEffectSpec {
     /// `CAbilBuild` with `PeonMaintained 0`: the Queen's and the Creep Tumor's Spawn Creep Tumor;
     /// plan `2026-12-02-creep` D-10). Only for `TargetPosition` abilities.
     PlaceStructure(PlaceStructureSpec),
+    /// Releases the caster's detonation at once and kills it (5.0.14 `CAbilEffectInstant` whose
+    /// effect is the unit's weapon effect: the Baneling's `Explode`, `liberty` AbilData:460–464;
+    /// plan `2026-12-12-sc2-mechanic-gaps` D-3). Only on an `InstantSelf` ability of an
+    /// archetype with [`ArchetypeCapabilities::detonation`], as catalog validation checks; usable
+    /// while moving, burrowed or in a mode channel.
+    Detonate,
+    /// Starts the caster's salvage (5.0.14 `SalvageEffect`, a `CAbilEffectInstant` that applies
+    /// the behaviour `SalvageShared`, whose expiry removes the structure with a refund;
+    /// `voidmulti` AbilData:1851–1862, plan `2026-12-12-sc2-mechanic-gaps` D-1, G1–G9). Only on an `InstantSelf` ability of a
+    /// structure row, as catalog validation checks; refused while the structure carries cargo.
+    Salvage(SalvageSpec),
+}
+
+/// How a structure salvages itself (plan `2026-12-12-sc2-mechanic-gaps` D-1): for
+/// `duration_ticks` its abilities, transport, production, rally, attacks and detection are
+/// suppressed; then it is removed with no death effects and its owner gains
+/// `refund_fraction` of its cost, rounded half up (Q0216 U-37 (b), Amendment 1). Damage that
+/// lands meanwhile ends it with no refund (5.0.14 `SalvageShared`'s `DamageResponse`
+/// `SalvageCombatRB`, G6; Q0216 U-38), on every salvage. Catalog data, not hashed; validation
+/// requires a positive duration and a fraction in (0, 1].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SalvageSpec {
+    /// Ticks from the command to the removal (5.0.14 `Salvage` behaviour `Duration 5`, G5:
+    /// 89 ticks).
+    pub duration_ticks: u16,
+    /// The share of the structure's mineral and gas cost refunded at the removal (5.0.14
+    /// `SalvageShared` effect's `SalvageFactor` −0.75, G8: 0.75).
+    pub refund_fraction: SimScalar,
 }
 
 /// The structure an [`AbilityEffectSpec::PlaceStructure`] ability lays and the extra placement
@@ -737,6 +766,64 @@ pub struct UnitModeSpec {
     /// archetype's regeneration delay still applies. Life per tick, not negative.
     #[serde(default)]
     pub hp_regen_per_tick: Option<SimScalar>,
+    /// Whether the channel that enters this mode may be ended early (`StarCraft` II 5.0.14
+    /// `Flags Interruptible` with a Cancel button on the entering morph, e.g. the burrow-downs,
+    /// `liberty` AbilData:2554–3072): `UnitOrder::CancelChannel` or a non-queued order ends it
+    /// at once and the unit stays in the stance it was leaving (plan
+    /// `2026-12-12-sc2-mechanic-gaps` D-5). `false` (the engine default) runs it to its end.
+    /// Catalog data, not hashed.
+    #[serde(default)]
+    pub interruptible_enter: bool,
+    /// Whether the channel that leaves this mode may be ended early, as
+    /// [`Self::interruptible_enter`] for the entering one (5.0.14's Thor switches are
+    /// interruptible both ways, `swarmmulti` AbilData:138–204; no unburrow is). Catalog data,
+    /// not hashed.
+    #[serde(default)]
+    pub interruptible_leave: bool,
+    /// Whether the channel that enters this mode begins while the unit still moves, its speed
+    /// falling by the deceleration of the stance it leaves until it is at rest (5.0.14
+    /// `WaitUntilStopped 0` on the entering morph: the Observer's Surveillance Mode, the Viking's
+    /// Assault Mode, the Liberator's Defender Mode; plan `2026-12-12-sc2-mechanic-gaps` D-6, M6–M8,
+    /// Q0216 U-44). `false` (the `CAbilMorph` default `WaitUntilStopped 1`) stops the unit when
+    /// the channel begins. Catalog data, not hashed.
+    #[serde(default)]
+    pub glides_to_rest: bool,
+    /// When a unit settled in this mode leaves it by itself, if its archetype declares the
+    /// matching `AutocastSource::LeaveMode` and the unit's switch is on (5.0.14's burrow-ups
+    /// with `Flags AutoCast`; plan `2026-12-12-sc2-mechanic-gaps` D-4). `None` for every mode
+    /// left only by order. Catalog data, not hashed.
+    #[serde(default)]
+    pub auto_leave: Option<AutoLeaveSpec>,
+}
+
+/// Which enemies make a unit leave its mode by itself (plan `2026-12-12-sc2-mechanic-gaps` D-4;
+/// 5.0.14 `AutoCastRange` and `AutoCastFilters` of a burrow-up): at least one enemy of its owner
+/// within `range` of it, edge to edge (Q0216 U-39), visible to the owner, on an admitted plane,
+/// and a structure only when `structures`. Catalog data, not hashed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AutoLeaveSpec {
+    /// Greatest edge-to-edge distance to the enemy, world units; positive.
+    pub range: SimScalar,
+    /// Whether a ground enemy counts.
+    pub ground: bool,
+    /// Whether an air enemy counts.
+    pub air: bool,
+    /// Whether an enemy structure counts.
+    pub structures: bool,
+}
+
+impl UnitModeSpec {
+    /// Whether the channel of this mode's switch in the given direction may be ended early:
+    /// [`Self::interruptible_leave`] when `leaving`, else [`Self::interruptible_enter`].
+    #[must_use]
+    pub const fn interruptible(&self, leaving: bool) -> bool {
+        if leaving {
+            self.interruptible_leave
+        } else {
+            self.interruptible_enter
+        }
+    }
 }
 
 /// Static ability specification in the unit archetype.
@@ -946,6 +1033,12 @@ pub struct ArchetypeCapabilities {
     /// nothing.
     #[serde(default)]
     pub death_spawn: Option<DeathSpawnSpec>,
+    /// The weapon whose attacker-centred area this unit releases at its own position with no
+    /// target, by an [`AbilityEffectSpec::Detonate`] command and, when [`DetonationSpec::on_death`]
+    /// says so, when it dies (5.0.14 `VolatileBurst` and `BanelingExplode`; plan
+    /// `2026-12-12-sc2-mechanic-gaps` D-3). `None` for every unit that does not detonate.
+    #[serde(default)]
+    pub detonation: Option<DetonationSpec>,
     /// The name of the creep source rule (`assets/catalog/creep_rules.ron`) this structure
     /// spreads creep by (5.0.14 `CBehaviorCreepSource` on the unit, e.g. `makeCreep8x6`; plan
     /// `2026-12-02-creep` D-2). `None` for every archetype that spreads no creep.
@@ -1063,6 +1156,22 @@ pub enum BuildApproach {
     /// From the site's centre: the build range is measured to the footprint's centre point
     /// (`RangeIncludesBuilding 0`; the Drone's `ZergBuild`).
     Centre,
+}
+
+/// How a unit detonates (plan `2026-12-12-sc2-mechanic-gaps` D-3): the weapon of its default
+/// stance whose area it releases at its own position with no target, and whether a death by any
+/// other cause releases it once (5.0.14 `BanelingExplode`'s `DeathResponse`, `liberty`
+/// BehaviorData:1141–1149). Catalog validation requires the weapon to exist, to be a
+/// `suicide_on_attack` weapon and to have an attacker-centred splash. Catalog data, not hashed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DetonationSpec {
+    /// The archetype's weapon slot whose area is released (`weapon`, `ground_weapon` or
+    /// `air_weapon` of the default stance).
+    pub weapon: crate::presentation::WeaponSlot,
+    /// Whether the unit detonates when it dies of anything but its own detonation, unless it is
+    /// hidden (5.0.14 `CasterIsNotHidden`, `liberty` EffectData:1740).
+    pub on_death: bool,
 }
 
 /// What a dying unit leaves behind (plan `2026-12-01-death-spawns-and-hangar-commands` D-1):

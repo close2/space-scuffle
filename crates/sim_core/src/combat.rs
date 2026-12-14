@@ -185,7 +185,7 @@ pub fn calculate_hit_damage_upgraded(
             target_archetype,
         ),
         attacker_spec,
-        (target_archetype, SimScalar::ZERO),
+        (target_archetype, ArmorDuring::Bonus(SimScalar::ZERO)),
         target_upgrades,
         target_shields,
         target_hp,
@@ -200,19 +200,19 @@ pub fn calculate_hit_damage_upgraded(
 /// on the damage before defence, as Hardened Shield's cap does in Liquipedia's "Damage
 /// Calculation" ("Damage Capped", then defence).
 ///
-/// `target` is the target's archetype and the life armour it holds beyond the archetype's own
-/// now: [`constructing_armor`] for a foundation, 0 otherwise.
+/// `target` is the target's archetype and the life armour it holds now beside the archetype's
+/// own: [`constructing_armor`].
 pub(crate) fn mitigate_weapon_strike(
     raw_damage: SimScalar,
     attacker_spec: &WeaponSpec,
-    (target_archetype, armor_bonus): (&UnitArchetype, SimScalar),
+    (target_archetype, armor_during): (&UnitArchetype, ArmorDuring),
     target_upgrades: &PlayerUpgradeState,
     target_shields: SimScalar,
     target_hp: SimScalar,
 ) -> DamageResolution {
     mitigate_strike(
         raw_damage,
-        (target_archetype, armor_bonus),
+        (target_archetype, armor_during),
         target_upgrades,
         target_shields,
         target_hp,
@@ -220,16 +220,33 @@ pub(crate) fn mitigate_weapon_strike(
     )
 }
 
-/// The life armour a structure of `archetype` holds beyond its own while it is a foundation
-/// (`under_construction`): its row's `constructing_armor_bonus` (plan `2026-12-09-nydus-network`
-/// D-8; 5.0.14's Nydus Worm, a buff removed by `IsConstructing`), 0 once it completes and for
-/// every row that authors none.
+/// The life armour a target holds now beside its archetype's own (see [`constructing_armor`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ArmorDuring {
+    /// Its archetype's life armour and upgrades, plus this bonus (0 for a completed entity).
+    Bonus(SimScalar),
+    /// No life armour at all, upgrades included: a foundation whose row disables its armour
+    /// while it is built (plan `2026-12-12-sc2-mechanic-gaps` D-8, Q0216 U-43).
+    Disabled,
+}
+
+/// The life armour a structure of `archetype` holds while it is a foundation
+/// (`under_construction`): none when its row disables armour while constructing (5.0.14
+/// `ArmorDisabledWhileConstructing`, plan `2026-12-12-sc2-mechanic-gaps` D-8), else its own plus
+/// its row's `constructing_armor_bonus` (plan `2026-12-09-nydus-network` D-8; 5.0.14's Nydus
+/// Worm, a buff removed by `IsConstructing`); its own alone once it completes and for every row
+/// that authors neither.
 #[must_use]
-pub(crate) fn constructing_armor(archetype: &UnitArchetype, under_construction: bool) -> SimScalar {
-    if under_construction {
-        archetype.foundation.constructing_armor_bonus
+pub(crate) fn constructing_armor(
+    archetype: &UnitArchetype,
+    under_construction: bool,
+) -> ArmorDuring {
+    if !under_construction {
+        ArmorDuring::Bonus(SimScalar::ZERO)
+    } else if archetype.foundation.armor_disabled_while_constructing {
+        ArmorDuring::Disabled
     } else {
-        SimScalar::ZERO
+        ArmorDuring::Bonus(archetype.foundation.constructing_armor_bonus)
     }
 }
 
@@ -256,21 +273,24 @@ fn effective_life_armor(
 /// exceeds the shields, the shields take what they have and the rest of the *shield-mitigated*
 /// damage, less life armour, reaches life (B-15; Liquipedia "Damage Calculation", "Total
 /// Damage"). The 0.5 minimum on that life part is kept pending Q0062. With `ignores_armor`
-/// (a structure strike with `ArmorReduction` 0, B-82) neither armour applies, nor `armor_bonus`,
-/// the life armour the target holds beyond its archetype's now.
+/// (a structure strike with `ArmorReduction` 0, B-82) neither armour applies, nor the
+/// foundation's bonus, the life armour the target holds beyond its archetype's now; a
+/// foundation whose armour is [`ArmorDuring::Disabled`] has no life armour (shield armour
+/// unchanged, Q0216 U-43).
 fn mitigate_strike(
     raw_damage: SimScalar,
-    (target_archetype, armor_bonus): (&UnitArchetype, SimScalar),
+    (target_archetype, armor_during): (&UnitArchetype, ArmorDuring),
     target_upgrades: &PlayerUpgradeState,
     target_shields: SimScalar,
     target_hp: SimScalar,
     ignores_armor: bool,
 ) -> DamageResolution {
     let half = MIN_DAMAGE_CLAMP;
-    let life_armor = if ignores_armor {
-        SimScalar::ZERO
-    } else {
-        effective_life_armor(target_archetype, target_upgrades) + armor_bonus
+    let life_armor = match armor_during {
+        ArmorDuring::Bonus(bonus) if !ignores_armor => {
+            effective_life_armor(target_archetype, target_upgrades) + bonus
+        }
+        ArmorDuring::Bonus(_) | ArmorDuring::Disabled => SimScalar::ZERO,
     };
 
     let (applied_shield_damage, applied_life_damage) = if target_shields > SimScalar::ZERO {
@@ -353,7 +373,7 @@ pub fn calculate_splash_damage_upgraded(
     Some(mitigate_weapon_strike(
         raw_damage,
         attacker_spec,
-        (target_archetype, SimScalar::ZERO),
+        (target_archetype, ArmorDuring::Bonus(SimScalar::ZERO)),
         target_upgrades,
         target_shields,
         target_hp,
@@ -1308,6 +1328,39 @@ mod tests {
             let allowed = fires_without_attack_order(&weapon, false)
                 && motion_allows_swing(&unit, &arch, &weapon);
             assert_eq!(allowed, fires, "{movement:?}");
+        }
+        Ok(())
+    }
+
+    /// Plan `2026-12-12-sc2-mechanic-gaps` D-8: a foundation whose row disables its armour while
+    /// it is built holds none; one that does not (the Nydus Worm analogue) holds its bonus; a
+    /// completed structure holds its own.
+    #[test]
+    fn a_foundation_holds_its_rows_construction_armour() -> Result<(), &'static str> {
+        use super::{constructing_armor, ArmorDuring};
+        let catalogs = crate::test_support::shipped_catalogs();
+        let mut disabled = 0;
+        for arch in catalogs.units.archetypes() {
+            let foundation = arch.foundation;
+            let during = constructing_armor(arch, true);
+            if foundation.armor_disabled_while_constructing {
+                disabled += 1;
+                assert_eq!(during, ArmorDuring::Disabled, "{}", arch.slug);
+            } else {
+                assert_eq!(
+                    during,
+                    ArmorDuring::Bonus(foundation.constructing_armor_bonus),
+                    "{}",
+                    arch.slug
+                );
+            }
+            assert_eq!(
+                constructing_armor(arch, false),
+                ArmorDuring::Bonus(SimScalar::ZERO)
+            );
+        }
+        if disabled == 0 {
+            return Err("some shipped row disables its armour while built");
         }
         Ok(())
     }

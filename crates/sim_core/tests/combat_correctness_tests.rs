@@ -649,6 +649,10 @@ fn author_stances(arena: &mut Arena, cast_ticks: u16) -> EntityId {
         orders: sim_types::StanceOrders::ALL,
         abilities: sim_types::StanceAbilities::All,
         hp_regen_per_tick: None,
+        interruptible_enter: false,
+        interruptible_leave: false,
+        glides_to_rest: false,
+        auto_leave: None,
     };
     let switch = |name: &str| AbilitySpec {
         name: name.to_owned(),

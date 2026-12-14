@@ -192,11 +192,13 @@ fn mode_channel_ticks(timing: ChannelTiming, rng: &mut impl Rng) -> u16 {
 
 /// Starts `entity`'s switch of the `SwitchMode` `effect` of its archetype `arch`: a channel of
 /// `channel_ticks` that resolves the ability `pending` names (index and targets), or the
-/// transition at once when the channel is 0 ticks. The unit stops: a morph is not transient.
+/// transition at once when the channel is 0 ticks. The unit stops: a morph is not transient;
+/// unless the channel `glides` into its mode (plan `2026-12-12-sc2-mechanic-gaps` D-6, 5.0.14
+/// `WaitUntilStopped 0`), when it keeps its velocity and the movement phase coasts it to rest.
 fn start_mode_switch(
     entity: &mut Entity,
     arch: &UnitArchetype,
-    effect: &AbilityEffectSpec,
+    (effect, glides): (&AbilityEffectSpec, bool),
     channel_ticks: u16,
     (ability_index, target_pos, target_entity): (u8, Option<SimVec2>, Option<EntityId>),
 ) {
@@ -205,7 +207,9 @@ fn start_mode_switch(
     } else {
         entity.apply_mode_transition(arch, effect);
     }
-    entity.velocity = SimVec2::ZERO;
+    if !(glides && channel_ticks > 0) {
+        entity.velocity = SimVec2::ZERO;
+    }
     entity.current_funnel_waypoints.clear();
 }
 
@@ -288,7 +292,8 @@ fn commit_switch(
         entity.apply_mode_transition(arch, effect);
     } else {
         let pending = (switched.ability_index, target_pos, target_entity);
-        start_mode_switch(entity, arch, effect, channel_ticks, pending);
+        let glides = !switched.leaving && spec.glides_to_rest;
+        start_mode_switch(entity, arch, (effect, glides), channel_ticks, pending);
     }
     // The point of a switch of a mode with a landing is its site (`landing.rs`): a placing
     // switch that settled at once stands on it now (plan `2026-12-08-zerg-burrow` A3.3); a
@@ -511,6 +516,28 @@ impl SimWorld {
         )
     }
 
+    /// Whether `entity` casts nothing now: an uncompleted entity, so a foundation's energy is
+    /// never spent (plan `2026-11-23-regeneration` D-1 invariant 3), a hidden, action-locked,
+    /// morphing or unpowered one, and a salvaging structure (plan `2026-12-12-sc2-mechanic-gaps`
+    /// D-1, 5.0.14 `DisableAbils`).
+    fn casts_nothing(&self, entity: &Entity) -> bool {
+        !entity.is_completed
+            || entity.is_hidden()
+            || entity.is_action_locked()
+            || entity.is_morphing()
+            || entity.is_salvaging()
+            || self.power.is_unpowered(entity.id)
+    }
+
+    /// Whether `entity`'s state holds a cast of an ability with `effect`: a mode channel holds
+    /// every cast but a detonation, which 5.0.14's `CAbilEffectInstant` runs at once (plan
+    /// `2026-12-12-sc2-mechanic-gaps` D-3), and a structure carrying cargo does not salvage
+    /// (D-1; 5.0.14 `HasNoCargo`, G3, G4).
+    fn cast_held(&self, entity: &Entity, effect: &AbilityEffectSpec) -> bool {
+        (entity.channeling_remaining_ticks > 0 && !matches!(effect, AbilityEffectSpec::Detonate))
+            || (matches!(effect, AbilityEffectSpec::Salvage(_)) && self.carries_cargo(entity.id))
+    }
+
     /// Runs every check of a cast, in order, without mutation.
     ///
     /// Returns `Ok(None)` for an ordinary refusal (dead, uncompleted, hidden, channeling, unknown
@@ -531,15 +558,7 @@ impl SimWorld {
             _ => return Ok(None),
         };
 
-        // An uncompleted entity casts nothing, so a foundation's energy is never spent (plan
-        // `2026-11-23-regeneration` D-1 invariant 3).
-        if !entity.is_completed
-            || entity.is_hidden()
-            || entity.channeling_remaining_ticks > 0
-            || entity.is_action_locked()
-            || entity.is_morphing()
-            || self.power.is_unpowered(entity_id)
-        {
+        if self.casts_nothing(entity) {
             return Ok(None);
         }
 
@@ -551,7 +570,8 @@ impl SimWorld {
         let Some(ability) = arch.abilities.get(ability_index as usize) else {
             return Ok(None);
         };
-        if !self.is_ability_unlocked(arch, entity.owner, &ability.name)
+        if self.cast_held(entity, &ability.effect)
+            || !self.is_ability_unlocked(arch, entity.owner, &ability.name)
             || ability.usage.automatic != (caster == Caster::Itself)
             || !entity.ability_ready(arch, ability_index)
             || !switch_admitted(entity, arch, ability_index, switch, target_pos)
@@ -725,7 +745,7 @@ impl SimWorld {
         start_mode_switch(
             entity,
             arch,
-            &ability.effect,
+            (&ability.effect, false),
             channel_ticks,
             (index, None, None),
         );
@@ -771,7 +791,9 @@ impl SimWorld {
             }
             AbilityEffectSpec::SiegeModeToggle { .. }
             | AbilityEffectSpec::CloakToggle { .. }
-            | AbilityEffectSpec::SwitchMode { .. } => {}
+            | AbilityEffectSpec::SwitchMode { .. }
+            | AbilityEffectSpec::Detonate
+            | AbilityEffectSpec::Salvage(_) => {}
             AbilityEffectSpec::BlinkTeleport {
                 max_range,
                 placement_range,
@@ -896,9 +918,10 @@ impl SimWorld {
         match effect {
             AbilityEffectSpec::Overclock(_)
             | AbilityEffectSpec::Effect(_)
-            | AbilityEffectSpec::PlaceStructure(_) => {
+            | AbilityEffectSpec::PlaceStructure(_)
+            | AbilityEffectSpec::Detonate => {
                 // The prepared buff committed atomically with resources above; an effect's
-                // walk starts below, once the caster is no longer borrowed.
+                // walk and a detonation start below, once the caster is no longer borrowed.
             }
             AbilityEffectSpec::SiegeModeToggle { cast_ticks, .. } => {
                 if cast_ticks > 0 {
@@ -936,6 +959,8 @@ impl SimWorld {
                 }
             }
             AbilityEffectSpec::CloakToggle { is_burrow, .. } => toggle_cloak(entity, is_burrow),
+            // The upkeep counts it down and removes the structure (D-1).
+            AbilityEffectSpec::Salvage(spec) => entity.start_salvage(spec),
         }
 
         self.start_effect_walks(
@@ -947,6 +972,10 @@ impl SimWorld {
         );
         if let Some((structure, site)) = site {
             self.lay_cast_foundation(entity_id, owner, structure, site)?;
+        }
+        // The caster releases its weapon's area where it stands and dies (D-3).
+        if matches!(effect, AbilityEffectSpec::Detonate) {
+            self.resolve_detonation(entity_id);
         }
         Ok(true)
     }

@@ -722,3 +722,73 @@ B-362 and B-363 are reserved for findings during the build.
 - Question: **Q0216**; engine details **U-37 to U-44**.
 - No new `UnitOrder` tag (Salvage and Detonate are ability effects; `CancelChannel` is reused).
 - Scratch: `~/scratch/plan-gaps/` (census script), `~/scratch/gaps-build/` (build records).
+
+## As built (implementation agent, round A, 2026-12-12; before merge)
+
+Branch `gaps-build`, on `origin/main` `b9aa96bc` (merged). WP0–WP4, latent: every golden checkpoint and pin unchanged
+(S-G1 did not fire; evidence §2). Q0216 was answered on `main` during the round: U-39, U-40 and U-41, the defaults
+round A builds, are confirmed; **U-37 is option (b), round half up (the Sensor Tower's gas refund 38, not 37)**,
+which WP5 must build in place of §2.2 rule 1's 37 (D-1's `floor`).
+
+| WP | Commit | As built |
+|---|---|---|
+| WP0 | `83df6861` | V-1 to V-8 settled (evidence §1); B-362 registered (V-7: the Drone analogue's burrow stops at once where 5.0.14 waits to stop). The §8 counters and base records were not run in this round (decision R-A1 below) |
+| WP1 | `caadbc81` | D-5 as planned. `UnitModeSpec::interruptible(leaving)`; `mode_switch::mode_channel_interruptible`, `SimWorld::interrupt_mode_channel` (reuses landing's restore, renamed `stay_in_leaving_stance`) and `interrupt_for_order`, called from `route_command` before the non-queued orders that replace a unit's orders (`interrupts_mode_channel`: move, attack-move, follow, stop, hold, attack, cast, build, construct, harvest, return, load, morph). A non-queued switch back ends the channel and is taken (evidence F-W1). A zoned mode may not be interruptible (validation) |
+| WP2 | `2c45a34c` | D-3. `DetonationSpec { weapon: WeaponSlot, on_death }` names the existing `WeaponSlot` (`Primary` for the Baneling row's `weapon`), not a new `Ground`/`Air` pair (decision R-A2). `combat_resolution/detonation.rs` (`resolve_detonation`, `release_death_bursts`), `catalog/detonation_validation.rs`, `UnitArchetype::weapon_in_slot`. `admit_cast` lets a `Detonate` through a mode channel. `DetonationRecord` is not built (WP8's feed) |
+| WP3 | `a637ccc5` | D-4. `AutocastKey::LeaveMode { mode }` encodes as tag 3 (rides schema 90). `UnitCatalog::autocast_key` takes the archetype. `world/auto_leave.rs`: noted in the upkeep walk, acted on after the automatic morphs; the enemy test walks the entities (the spatial hash holds the previous tick's positions at upkeep; PERFORMANCE RATIONALE in the code). The switch unlocks with the mode's switch (player view, client card) |
+| WP4 | `ea6da564` | D-7. `neural_parasite` drops `suppress_morph`; `admit_morph` charges the supply to the supply owner (evidence V-5). No hide-path field (V-4) |
+| Fixes | `2fc2ad1f` | The quick gate's first run found four suites that WP1–WP3 change by design (evidence §2): `stance_orders_tests` P-1 and P-2 (an immediate order in an interruptible channel, U-40), `runtime_catalog_tests` (a target-centred area cannot carry a detonation), `sim_fixtures` `matchup` (a standing order after an interruptible switch ends it) and the charter's C7 count |
+
+**Decisions recorded (Q0002).**
+
+| # | Decision | Why | Brought back by |
+|---|---|---|---|
+| R-A1 | The WP0 §8 counters and base records move to round B, before WP6 | They count events only WP6–WP7 change; round A's S-G1 check is the golden and pin suites themselves, run green on every package | Round B |
+| R-A2 | `DetonationSpec::weapon` is the existing `WeaponSlot` (`Primary`, `Ground`, `Air`) | The Baneling row authors `weapon`, which only `Primary` names; one enum for one meaning | — |
+| R-A3 | Two catalog test tables learn WP2's and WP3's data in WP4's commit (`catalog_reference_values_tests` `burrowed_stances_follow_starcraft`, `the_building_attack_switch_follows_starcraft`) | Found when WP4 ran the whole file; the commits of WP2 and WP3 fail those two tests | — |
+
+## Amendment 1 (orchestrator, 2026-12-12): Q0216 answered; Salvage rounds half up; Q0217 filed
+
+- **Q0216 is closed on `main`.** U-37 is option **(b)**: a fractional Salvage refund **rounds half up**. U-38 to
+  U-44 confirm the defaults this plan builds.
+- **D-1, Completion** reads: its owner gains `round_half_up(refund_fraction × cost)` of each resource, that is
+  `floor(refund_fraction × cost + 1/2)` in `SimScalar` arithmetic (U-37 (b)): the Bunker analogue 100 → **75**
+  minerals; the Sensor Tower analogue 100/50 → **75 minerals, 38 gas**.
+- **§2.2 rule 1** reads "… **75 minerals, 38 gas** (U-37 (b), rounding half up)". P-1's Sensor Tower refund is 75
+  and **38** gas. §13's U-37 line records the default as superseded by (b).
+- **Q0217 filed** ([`0217`](../questions/open/0217-controlled-morph-cancel-refund.md), evidence F-W4): a cancelled
+  morph of a controlled unit refunds the original owner although the controller paid. Default **(a) keep**: fixing
+  it needs a recorded payer, a new hashed field outside this batch. The build proceeds on (a).
+
+## As built (implementation agent, round B, 2026-12-12; before merge)
+
+Branch `gaps-build`, round A's tree `2815d1a5` plus Amendment 1. WP5–WP10 in order; evidence §3–§6.
+
+| WP | Commit | As built |
+|---|---|---|
+| Amendment 1 | `7547f50f`, `ff865380` | Q0216 U-37 (b) and Q0217 (default (a), keep); the plan text landed in the second commit, which the first left out |
+| Base records | (scratch) | The §8 counters and base records before WP6 (R-A1; evidence §3): no golden, pin or matrix battle holds an (a), (c) or (d) event; (b) occurs in matrix battles 11a and 32 and one Horizon battle-check test. Callgrind base 86,222,859 Ir per tick |
+| WP5 | `a793ebb1`, `9c138ce3` | D-1, D-2. `world/salvage.rs` (`count_down_salvage`, `SimWorld::complete_salvages`, `SalvageRecord`, `salvage_share`), `catalog/salvage_validation.rs`. The probe at schema 89 left every golden and pin identical (S-G2 did not fire, evidence §4); schema 90 encodes `Entity::salvage_remaining_ticks` after `larva_of` and carries WP3's `LeaveMode` key |
+| WP6 | `ab7e154c` | D-8 (`ArmorDuring`, one weapon-strike reader; spell damage takes no armour already), D-6 (`glides_to_rest`; see F-W6), D-9 (`restore_plane`, `restore_plane_order`) |
+| WP7 | `3939a8d7` | `on_death: true` on the Baneling analogue |
+| WP8 | `a057b746` | Explode and Salvage as instant casts on the card; Cancel for an interruptible mode channel through `channel_states`; `PlayerView::salvages` and the queue column's Salvaging bar. See R-B6 |
+| WP9 | `6f52df7d` | The one re-record at schema 90 (three goldens, eight Horizon pins, battle 27, the default sandbox); matrix battles 11a (seed 11) and 32 (every seed) restated with their first difference (tick 2); evidence §5–§6 |
+| WP10 | `738612c4` | `DESIGN.md` rows, this section, the index row, evidence |
+
+**Findings.**
+
+| # | Finding | Decision |
+|---|---|---|
+| F-W6 | D-6's glide needed two lines in `movement/locomotion.rs`: the anchored branch calls the existing `coast` for a channel into a gliding mode (`stands_anchored`), and a movement-path switch into a gliding mode starts with the existing `CastStart::CastGliding` instead of `WaitForRest` (the Liberator's zoned Defender Mode reaches its switch only through that path). No new motion law or steering: both reuse existing steps | Judged inside S-G3 ("calling the existing step with no goal"); recorded for the orchestrator to confirm |
+| F-W7 | The landing glide sets `own_velocity` to 0 on each of its steps, so a coast into Assault Mode stops where the landing glide takes over (D-6's hand-off) | No change for any landing that starts at rest |
+
+**Decisions recorded (Q0002).**
+
+| # | Decision | Why | Brought back by |
+|---|---|---|---|
+| R-B1 | `SalvageSpec` has no `ended_by_damage` | 5.0.14 has one salvage behaviour, always ended by damage (G6); a field with one legal value is dead data | A salvage that survives damage |
+| R-B2 | A salvaging structure is dropped from every command at routing (`GameCommandError::Salvaging` when none is left); Load into it is refused by `admit_load`, boarding at the door with `TransportAdmissionError::Busy` | 5.0.14's `DisableAbils` disables every ability; one rule instead of one refusal per admission path | — |
+| R-B3 | The countdown counts the command's tick (the upkeep runs after commands): removal at the end of the 89th tick counting the command's, as production jobs count | One convention for countdowns started by a command | — |
+| R-B4 | `CarrierOccupied` refuses a command only when every recipient is an occupied salvager; in a mixed selection the occupied ones skip the cast | As other per-recipient cast refusals | — |
+| R-B5 | P-21's encoding test is a unit test in `checksum/encoding.rs` beside the other field tests | Where every encoding test lives | — |
+| R-B6 | WP8 builds the card buttons, the Cancel entry and the countdown bar; it does not build feed lines for `SalvageRecord` (published by `SimWorld::salvages`) or a `DetonationRecord`, nor the GPU capture of the Bunker card | No feed reads per-tick records of this kind yet; the records are the simulation's half. The capture needs the physical GPU and a showcase scene with a salvaging Bunker | A feed plan; the next HUD capture round |

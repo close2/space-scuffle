@@ -29,6 +29,7 @@ use crate::economy::{GameCommandError, GameCommandOutcome};
 use crate::entity::Entity;
 use crate::movement::MovementInvariant;
 use crate::weapon_timing::SimulationDiagnostic;
+use crate::world::stance_motion::StanceResearch;
 use crate::SimWorld;
 use sim_types::{
     AbilityEffectSpec, AbilitySpec, AbilityTargetKind, EntityId, ModeDirection, PlayerCommand,
@@ -121,6 +122,52 @@ const fn point_rejection(
         (false, Some(_)) => Some(ModeRejection::PointNotTaken),
         _ => None,
     }
+}
+
+/// Whether `entity` (of archetype `arch`) channels a mode switch whose direction may be ended
+/// early (plan `2026-12-12-sc2-mechanic-gaps` D-5): its channel's pending ability is a mode
+/// toggle whose mode is [`UnitModeSpec::interruptible`] in the channel's direction (leaving when
+/// the mode is the active one, entering otherwise).
+#[must_use]
+pub(crate) fn mode_channel_interruptible(entity: &Entity, arch: &UnitArchetype) -> bool {
+    if entity.channeling_remaining_ticks == 0 {
+        return false;
+    }
+    let Some((index, _, _)) = entity.pending_ability else {
+        return false;
+    };
+    let Some((_, mode)) = switch_parts(arch, index) else {
+        return false;
+    };
+    let leaving = entity.active_mode.as_deref() == Some(mode.mode_name.as_str());
+    mode.interruptible(leaving)
+}
+
+/// Whether `entity` (of archetype `arch`) channels into a mode that glides to rest
+/// (`UnitModeSpec::glides_to_rest`, plan `2026-12-12-sc2-mechanic-gaps` D-6): its movement then
+/// coasts, losing the deceleration of the stance it leaves each tick (Q0216 U-44), instead of
+/// standing.
+pub(crate) fn mode_channel_glides(entity: &Entity, arch: &UnitArchetype) -> bool {
+    if entity.channeling_remaining_ticks == 0 {
+        return false;
+    }
+    let Some((index, _, _)) = entity.pending_ability else {
+        return false;
+    };
+    switch_parts(arch, index).is_some_and(|(_, mode)| {
+        mode.glides_to_rest && entity.active_mode.as_deref() != Some(mode.mode_name.as_str())
+    })
+}
+
+/// Whether the switch at `ability_index` of `arch` in `direction` enters a mode that glides to
+/// rest (D-6), so it is cast while the unit still moves.
+pub(crate) fn switch_glides(
+    arch: &UnitArchetype,
+    ability_index: u8,
+    direction: ModeDirection,
+) -> bool {
+    matches!(direction, ModeDirection::Enter)
+        && switch_parts(arch, ability_index).is_some_and(|(_, mode)| mode.glides_to_rest)
 }
 
 /// Whether the switch at `ability_index` of `arch` in `direction` enters a zoned mode, so it
@@ -262,6 +309,15 @@ impl SimWorld {
             {
                 continue;
             }
+            // A non-queued switch back from an interruptible channel ends it, as Cancel does
+            // (plan `2026-12-12-sc2-mechanic-gaps` D-5, evidence F-W1): the unit stays where
+            // it was, and the switch is taken. One in the channel's own direction is refused
+            // below as before.
+            if !cmd.queue && self.reverses_interruptible_channel(id, ability_index, direction) {
+                took = true;
+                self.interrupt_mode_channel(id);
+                continue;
+            }
             match self.switch_order_admission(id, ability_index, direction, target, cmd.queue) {
                 Ok(true) => {
                     took = true;
@@ -342,6 +398,68 @@ impl SimWorld {
         if self.execute_switch_now(id, ability_index, direction, target) && !transient {
             if let Some(entity) = self.entities.get_mut(&id) {
                 entity.replace_orders_after_mode_switch();
+            }
+        }
+    }
+
+    /// Whether `id` channels an interruptible switch of the ability at `ability_index` and a
+    /// switch in `direction` would lead back from where that channel goes: its settled stance
+    /// admits the switch ([`switch_rejection`] finds no refusal).
+    fn reverses_interruptible_channel(
+        &self,
+        id: EntityId,
+        ability_index: u8,
+        direction: ModeDirection,
+    ) -> bool {
+        let Some(entity) = self.entities.get(&id) else {
+            return false;
+        };
+        let Ok(arch) = self.catalog.get(entity.unit_type_id) else {
+            return false;
+        };
+        mode_channel_interruptible(entity, arch)
+            && entity
+                .pending_ability
+                .is_some_and(|(index, _, _)| index == ability_index)
+            && switch_rejection(entity, arch, ability_index, direction, None).is_none()
+    }
+
+    /// Ends `id`'s mode channel now if it may be ended early ([`mode_channel_interruptible`];
+    /// plan `2026-12-12-sc2-mechanic-gaps` D-5): the channel stops, nothing is refunded (a
+    /// switch costs nothing), and the unit stays in the stance it was leaving, anchored and
+    /// pushable as that stance is (`landing::stay_in_leaving_stance`). Returns whether a
+    /// channel ended; any other unit is left exactly as it was.
+    pub(crate) fn interrupt_mode_channel(&mut self, id: EntityId) -> bool {
+        let Some(entity) = self.entities.get_mut(&id) else {
+            return false;
+        };
+        let Ok(arch) = self.catalog.get(entity.unit_type_id) else {
+            return false;
+        };
+        if !mode_channel_interruptible(entity, arch) {
+            return false;
+        }
+        let research = StanceResearch::new(&self.player_upgrades, &self.upgrade_catalog);
+        super::landing::stay_in_leaving_stance(entity, arch, (research, &self.catalog));
+        true
+    }
+
+    /// Ends the interruptible mode channel of each of `cmd`'s recipients its player owns, before
+    /// a non-queued order that replaces their orders is admitted (plan
+    /// `2026-12-12-sc2-mechanic-gaps` D-5, Q0216 U-40's default): the order is then judged
+    /// against the stance the unit stays in. A queued command, and every recipient without
+    /// such a channel, is left as it was.
+    pub(super) fn interrupt_for_order(&mut self, cmd: &PlayerCommand) {
+        if cmd.queue {
+            return;
+        }
+        for &id in &cmd.entities {
+            if self
+                .entities
+                .get(&id)
+                .is_some_and(|entity| entity.owner == cmd.player_id)
+            {
+                self.interrupt_mode_channel(id);
             }
         }
     }

@@ -2450,7 +2450,11 @@ mod melee_scope_tests {
     /// value). Re-pinned for checksum schema 89 (plan `2026-12-10-cliff-walkers-and-jumpers` §6,
     /// 88 -> 89): each entity's cliff jump and the schema number are hashed; behaviour unchanged
     /// (the latency probe, the jump unhashed at schema 88, reproduces the previous value).
-    const SMALL_BATTLE_27_CHECKSUM: u64 = 572_388_824_240_245_871;
+    /// Re-pinned for checksum schema 90 (plan `2026-12-12-sc2-mechanic-gaps` §6, 89 -> 90): each
+    /// entity's salvage countdown and the schema number are hashed; behaviour unchanged (WP5's
+    /// trace-identity probe reproduces the previous value at schema 89, and the plan's §8 counters
+    /// find no event of WP6 or WP7 here; evidence §3, §4).
+    const SMALL_BATTLE_27_CHECKSUM: u64 = 14_607_712_167_471_815_055;
 
     /// Ticks test 3 plays.
     const SMALL_BATTLE_27_TICKS: u32 = 200;

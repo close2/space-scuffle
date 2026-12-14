@@ -1577,6 +1577,27 @@ fn an_edited_structure_attribute_list_is_read_as_written() -> TestResult {
 /// the Baneling, outside that of the target) and one beyond the target (the other way round). The
 /// shipped catalog strikes the one behind and spares the one beyond; the same binary with the
 /// row's `impact: Attacker` edited to `impact: Target` does the opposite.
+/// `units` with its first attacker-centred area centred on the target instead, and that row's
+/// detonation, Explode ability and burrowed stance's Explode removed (the edit of
+/// [`an_edited_splash_impact_moves_the_burst`]).
+fn without_detonation(units: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let edited = units
+        .replacen("impact: Attacker", "impact: Target", 1)
+        .replacen("strike_target_on_other_level: true,", "", 1)
+        .replacen(
+            "detonation: Some((weapon: Primary, on_death: true)),",
+            "",
+            1,
+        )
+        .replacen("abilities: Only([\"Explode\"]),", "abilities: Only([]),", 1);
+    let effect = edited
+        .find("effect: Detonate,")
+        .ok_or("the shipped Explode ability")?;
+    let start = edited[..effect].rfind("(\n").ok_or("its opening")?;
+    let end = effect + edited[effect..].find("),\n").ok_or("its closing")? + "),\n".len();
+    Ok(format!("{}{}", &edited[..start], &edited[end..]))
+}
+
 #[test]
 fn an_edited_splash_impact_moves_the_burst() -> TestResult {
     let bundle = Bundle::new("splash-impact")?;
@@ -1588,12 +1609,10 @@ fn an_edited_splash_impact_moves_the_burst() -> TestResult {
         "the shipped catalog centres an area on its attacker"
     );
     // The other-level strike belongs to an attacker-centred area only (plan
-    // `2026-11-23-splash-cliff-levels` D-3), so the edit drops it with the centre.
-    std::fs::write(
-        &path,
-        text.replacen("impact: Attacker", "impact: Target", 1)
-            .replacen("strike_target_on_other_level: true,", "", 1),
-    )?;
+    // `2026-11-23-splash-cliff-levels` D-3), so the edit drops it with the centre; so does a
+    // detonation and its Explode, kept on the burrowed stance too (plan
+    // `2026-12-12-sc2-mechanic-gaps` D-3: a detonation's area is centred on the unit).
+    std::fs::write(&path, without_detonation(&text)?)?;
     let edited = bundle.load()?;
     let struck = |catalogs: RuntimeCatalogs| -> Result<(bool, bool), Box<dyn std::error::Error>> {
         let map = GameMap::new(32, 32, MapCell::default_ground(CliffLevel(0)))?;
@@ -7186,6 +7205,57 @@ fn authored_weapon_and_cast_range_changes_act_on_any_archetype() -> TestResult {
     );
     assert_eq!(after.3, before.3 + SimScalar::from_i32(2), "the cast range");
     assert_eq!(before.3, ability.cast_range);
+    bundle.finish()?;
+    Ok(())
+}
+
+/// Plan `2026-12-12-sc2-mechanic-gaps` P-17 (D-8, R1, R2): the field is required on every
+/// structure row (a row without it does not load), and every structure but the Nydus Worm
+/// analogue (and its derived twin) disables its armour while built.
+#[test]
+fn every_structure_states_whether_it_is_armoured_while_built() -> TestResult {
+    let catalogs = RuntimeCatalogs::load_from_directory(catalog_directory())?;
+    let mut armoured = Vec::new();
+    for arch in catalogs.units.archetypes() {
+        if !matches!(arch.shape, ShapeKind::BuildingDome { .. }) {
+            assert!(
+                !arch.foundation.armor_disabled_while_constructing,
+                "{}",
+                arch.slug
+            );
+            continue;
+        }
+        if !arch.foundation.armor_disabled_while_constructing {
+            armoured.push(arch.sc2_analogue().unwrap_or_default().to_owned());
+        }
+    }
+    assert!(
+        !armoured.is_empty(),
+        "the Nydus Worm analogue keeps its armour"
+    );
+    assert!(
+        armoured
+            .iter()
+            .all(|analogue| analogue.starts_with("Nydus Worm")),
+        "{armoured:?}"
+    );
+
+    let bundle = Bundle::new("armor-disabled-required")?;
+    let path = bundle.directory.join("structures.ron");
+    let source = std::fs::read_to_string(&path)?;
+    let first = source
+        .find("armor_disabled_while_constructing: true,")
+        .ok_or("a structure states the flag")?;
+    let mut edited = source.clone();
+    edited.replace_range(
+        first..first + "armor_disabled_while_constructing: true,".len(),
+        "",
+    );
+    std::fs::write(&path, edited)?;
+    assert!(
+        bundle.load().is_err(),
+        "a row without the flag does not load"
+    );
     bundle.finish()?;
     Ok(())
 }

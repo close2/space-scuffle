@@ -154,7 +154,10 @@ impl SimWorld {
     /// Admits `UnitOrder::Morph { into }` from `player` for `recipients` (D-5, D-6, Amendment 1):
     /// one source, the first in selection order whose archetype morphs into `into` and that is
     /// completed and free; then the morph's requirements, the increment's minerals and gas, and
-    /// the supply it takes now. A unit morphs at once; a structure queues the morph last.
+    /// the supply it takes now. A unit morphs at once; a structure queues the morph last. The
+    /// requirements and the payment are `player`'s; the supply is charged to the source's supply
+    /// owner, its original owner while `player` controls it (plan
+    /// `2026-12-12-sc2-mechanic-gaps` D-7, Q0216 U-41).
     ///
     /// # Errors
     /// The selection's own refusals; [`MorphAdmissionError`] for a morph refusal, the first
@@ -196,7 +199,33 @@ impl SimWorld {
         } else {
             Supply::ZERO
         };
-        let economy = charge_morph(&self.player_resources[slot], increment, supply_now)?;
+        // The commanding player pays; the supply goes to the ledger that counts the unit, its
+        // original owner's while another player controls it (plan
+        // `2026-12-12-sc2-mechanic-gaps` D-7, Q0216 U-41; `validate_supply_ledger`).
+        let supply_slot = self
+            .entities
+            .get(&id)
+            .and_then(|entity| entity.supply_owner().slot())
+            .unwrap_or(slot);
+        let (economy, supply_economy) = if supply_slot == slot {
+            (
+                charge_morph(&self.player_resources[slot], increment, supply_now)?,
+                None,
+            )
+        } else {
+            let paid = charge_morph(&self.player_resources[slot], increment, Supply::ZERO)?;
+            let resources_free = MorphIncrement {
+                minerals: 0,
+                gas: 0,
+                supply: increment.supply,
+            };
+            let counted = charge_morph(
+                &self.player_resources[supply_slot],
+                resources_free,
+                supply_now,
+            )?;
+            (paid, Some(counted))
+        };
         if queue {
             let ticks = chosen.spec.whole_ticks();
             let job = ProductionJob {
@@ -215,6 +244,9 @@ impl SimWorld {
             self.begin_unit_morph(id, into, increment)?;
         }
         self.player_resources[slot] = economy;
+        if let Some(counted) = supply_economy {
+            self.player_resources[supply_slot] = counted;
+        }
         // A morph ends an unload here (plan `2026-12-07-transport-unload-cadence` Amendment 1,
         // D-A10).
         if let Some(entity) = self.entities.get_mut(&id) {

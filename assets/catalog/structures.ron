@@ -24,6 +24,8 @@
             mineral_cost: 400,
             gas_cost: 0,
             build_time_ticks: 1786,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Mechanical, Structure (liberty UnitData:10400-10402).
             attributes: [Armored, Mechanical, Structure],
             max_hp: 1500.0,
@@ -129,6 +131,8 @@
             mineral_cost: 550,
             gas_cost: 0,
             build_time_ticks: 625,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Mechanical, Structure (liberty UnitData:10546-10548).
             attributes: [Armored, Mechanical, Structure],
             max_hp: 1500.0,
@@ -185,6 +189,8 @@
             mineral_cost: 550,
             gas_cost: 150,
             build_time_ticks: 893,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Mechanical, Structure (liberty UnitData:10684-10686).
             attributes: [Armored, Mechanical, Structure],
             max_hp: 1500.0,
@@ -316,6 +322,8 @@
             mineral_cost: 100,
             gas_cost: 0,
             build_time_ticks: 536,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Mechanical, Structure (liberty UnitData:5681-5683).
             attributes: [Armored, Mechanical, Structure],
             max_hp: 400.0,
@@ -360,6 +368,8 @@
             mineral_cost: 75,
             gas_cost: 0,
             build_time_ticks: 536,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Mechanical, Structure (liberty UnitData:5794-5796).
             attributes: [Armored, Mechanical, Structure],
             max_hp: 500.0,
@@ -407,6 +417,8 @@
             mineral_cost: 150,
             gas_cost: 0,
             build_time_ticks: 1161,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Mechanical, Structure (liberty UnitData:5856-5858).
             attributes: [Armored, Mechanical, Structure],
             max_hp: 1000.0,
@@ -454,6 +466,8 @@
             mineral_cost: 125,
             gas_cost: 0,
             build_time_ticks: 625,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Mechanical, Structure (liberty UnitData:5988-5990).
             attributes: [Armored, Mechanical, Structure],
             max_hp: 850.0,
@@ -502,6 +516,8 @@
             mineral_cost: 100,
             gas_cost: 0,
             build_time_ticks: 714,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Mechanical, Structure (liberty UnitData:6174-6176).
             attributes: [Armored, Mechanical, Structure],
             max_hp: 400.0,
@@ -521,7 +537,22 @@
             researches_upgrades: [],
             ground_weapon: None,
             air_weapon: None,
-            abilities: [],
+            abilities: [
+                (
+                    // Salvage: voidmulti AbilData:1851-1862 (SalvageEffect, a CAbilEffectInstant with no
+                    // cost) applies SalvageShared unless the Bunker carries cargo (EffectData:2489-2494,
+                    // HasNoCargo, liberty ValidatorData:1045-1048); Duration 5 = 89 ticks (liberty
+                    // BehaviorData:9-30); damage removes it with no refund (voidmulti BehaviorData:1077-1088);
+                    // at expiry 75 % of the cost is refunded (liberty EffectData:2507-2516); voidmulti
+                    // UnitData:157-173 puts it on the card (plan 2026-12-12-sc2-mechanic-gaps D-1, G1-G9).
+                    name: "Salvage",
+                    target_kind: InstantSelf,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 0,
+                    cast_range: 0.0,
+                    effect: Salvage((duration_ticks: 89, refund_fraction: 0.75)),
+                ),
+            ],
             // 5.0.14 `BunkerTransport` (plan `2026-12-09-bunker-garrison` D-1, §2.1 G1-G9;
             // `liberty` AbilData:1454-1477): 4/4/2 (:1457-1459; +2/+2 with Neosteel Armor,
             // `upgrades.ron`, G11), load `Range 0` (:1456), `MaxUnloadRange 3`, `AllowSmartCmd`
@@ -533,6 +564,10 @@
             // weapon's range and the melee `FusionCutter` disabled (BehaviorData:1087-1097, G3);
             // `AttackRedirect`, `StopRedirect`, `StimpackRedirect` (UnitData:6185-6193,
             // AbilData:3606-3638, G7, G9).
+            // The Bunker's rally (liberty UnitData:6201 card `SetBunkerRallyPoint` `Rally,Rally1`;
+            // voidmulti UnitData:157-173 AbilArray index 3 `Rally`; plan 2026-12-12-sc2-mechanic-gaps
+            // D-2, G9, G10): passengers it sets down walk to it (plan 2026-12-09-nydus-network D-5).
+            rally: Some((max_waypoints: 32, slots: [(label: "Set Rally Point")])),
             transport: Some((
                 cargo_space: 4,
                 max_cargo_count: 4,
@@ -586,6 +621,8 @@
             mineral_cost: 100,
             gas_cost: 50,
             build_time_ticks: 446,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Mechanical, Structure (liberty UnitData:9470-9472).
             attributes: [Armored, Mechanical, Structure],
             max_hp: 200.0,
@@ -605,7 +642,19 @@
             researches_upgrades: [],
             ground_weapon: None,
             air_weapon: None,
-            abilities: [],
+            abilities: [
+                (
+                    // Salvage: the Bunker's SalvageEffect (voidmulti AbilData:1851-1862), which voidmulti
+                    // UnitData:1528-1540 gives the Sensor Tower in 5.0.14 (plan 2026-12-12-sc2-mechanic-gaps
+                    // D-1, G1-G9, G12); 75 % of 100/50 is 75/38 (Q0216 U-37 (b), plan Amendment 1).
+                    name: "Salvage",
+                    target_kind: InstantSelf,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 0,
+                    cast_range: 0.0,
+                    effect: Salvage((duration_ticks: 89, refund_fraction: 0.75)),
+                ),
+            ],
             veo_prompts: {
                 "Idle": "Radar Beacon Dome: a small armored sensor dome with a short round base, its front face a large glowing cyan grid screen set flush into the armor, a short antenna stub on top, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles. The grid screen glows steadily and small signal lights blink.",
                 "Constructing": "Radar Beacon Dome: a small armored sensor dome with a short round base, its front face a large glowing cyan grid screen set flush into the armor, a short antenna stub on top, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",
@@ -630,6 +679,8 @@
             mineral_cost: 100,
             gas_cost: 0,
             build_time_ticks: 446,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Mechanical, Structure (liberty UnitData:6052-6054).
             attributes: [Armored, Mechanical, Structure],
             max_hp: 250.0,
@@ -717,6 +768,8 @@
             mineral_cost: 150,
             gas_cost: 100,
             build_time_ticks: 1071,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Mechanical, Structure (liberty UnitData:6256-6258).
             attributes: [Armored, Mechanical, Structure],
             max_hp: 1250.0,
@@ -764,6 +817,8 @@
             mineral_cost: 150,
             gas_cost: 50,
             build_time_ticks: 714,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Mechanical, Structure (liberty UnitData:9791-9793).
             attributes: [Armored, Mechanical, Structure],
             max_hp: 1250.0,
@@ -808,6 +863,8 @@
             mineral_cost: 150,
             gas_cost: 100,
             build_time_ticks: 893,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Mechanical, Structure (liberty UnitData:6389-6391).
             attributes: [Armored, Mechanical, Structure],
             max_hp: 1300.0,
@@ -855,6 +912,8 @@
             mineral_cost: 150,
             gas_cost: 50,
             build_time_ticks: 1161,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Mechanical, Structure (liberty UnitData:6524-6526).
             attributes: [Armored, Mechanical, Structure],
             max_hp: 750.0,
@@ -903,6 +962,8 @@
             mineral_cost: 150,
             gas_cost: 150,
             build_time_ticks: 1161,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Mechanical, Structure (liberty UnitData:10933-10935).
             attributes: [Armored, Mechanical, Structure],
             max_hp: 750.0,
@@ -947,6 +1008,8 @@
             mineral_cost: 50,
             gas_cost: 25,
             build_time_ticks: 446,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Mechanical, Structure (liberty UnitData:6662-6664).
             attributes: [Armored, Mechanical, Structure],
             max_hp: 400.0,
@@ -991,6 +1054,8 @@
             mineral_cost: 50,
             gas_cost: 50,
             build_time_ticks: 893,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Mechanical, Structure (liberty UnitData:6599-6601).
             attributes: [Armored, Mechanical, Structure],
             max_hp: 400.0,
@@ -1039,6 +1104,8 @@
             mineral_cost: 400, // 5.0.14 calibrated
             gas_cost: 0,
             build_time_ticks: 1786,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Structure (liberty UnitData:4208-4209).
             attributes: [Armored, Structure],
             max_hp: 1000.0,
@@ -1097,6 +1164,8 @@
             mineral_cost: 100,
             gas_cost: 0,
             build_time_ticks: 446,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Structure (liberty UnitData:4353-4354).
             attributes: [Armored, Structure],
             max_hp: 200.0,
@@ -1150,6 +1219,8 @@
             mineral_cost: 75,
             gas_cost: 0,
             build_time_ticks: 536,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Structure (liberty UnitData:4140-4141).
             attributes: [Armored, Structure],
             max_hp: 300.0,
@@ -1196,6 +1267,8 @@
             mineral_cost: 150,
             gas_cost: 0,
             build_time_ticks: 1161,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Structure (liberty UnitData:4412-4413).
             attributes: [Armored, Structure],
             max_hp: 500.0,
@@ -1278,6 +1351,8 @@
             mineral_cost: 150,
             gas_cost: 0,
             build_time_ticks: 1161,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Structure; LifeMax 500, LifeArmor 1, ShieldsMax 500,
             // ShieldRegenRate 2, ShieldRegenDelay 10, Sight 9 (liberty UnitData:4453-4475).
             attributes: [Armored, Structure],
@@ -1364,6 +1439,8 @@
             mineral_cost: 150,
             gas_cost: 0,
             build_time_ticks: 804,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Structure (liberty UnitData:4554-4555).
             attributes: [Armored, Structure],
             max_hp: 400.0,
@@ -1416,6 +1493,8 @@
             mineral_cost: 150,
             gas_cost: 0,
             build_time_ticks: 714,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Structure (liberty UnitData:11072-11073).
             attributes: [Armored, Structure],
             max_hp: 150.0,
@@ -1522,6 +1601,8 @@
             mineral_cost: 100,
             gas_cost: 0,
             build_time_ticks: 714,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Structure (liberty UnitData:1585-1586).
             attributes: [Armored, Structure],
             max_hp: 200.0,
@@ -1571,6 +1652,8 @@
             mineral_cost: 150,
             gas_cost: 0,
             build_time_ticks: 893,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Structure (liberty UnitData:10835-10836).
             attributes: [Armored, Structure],
             max_hp: 550.0,
@@ -1623,6 +1706,8 @@
             mineral_cost: 150,
             gas_cost: 100,
             build_time_ticks: 893,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Structure (liberty UnitData:4622-4623).
             attributes: [Armored, Structure],
             max_hp: 500.0,
@@ -1671,6 +1756,8 @@
             mineral_cost: 150,
             gas_cost: 150,
             build_time_ticks: 1071,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Structure (liberty UnitData:9658-9659).
             attributes: [Armored, Structure],
             max_hp: 600.0,
@@ -1722,6 +1809,8 @@
             mineral_cost: 150,
             gas_cost: 100,
             build_time_ticks: 1161,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Structure (liberty UnitData:9584-9585).
             attributes: [Armored, Structure],
             max_hp: 450.0,
@@ -1773,6 +1862,8 @@
             mineral_cost: 150,
             gas_cost: 200,
             build_time_ticks: 893,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Structure (liberty UnitData:4685-4686).
             attributes: [Armored, Structure],
             max_hp: 500.0,
@@ -1821,6 +1912,8 @@
             mineral_cost: 150,
             gas_cost: 150,
             build_time_ticks: 1786,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Structure (liberty UnitData:9528-9529).
             attributes: [Armored, Structure],
             max_hp: 500.0,
@@ -1869,6 +1962,8 @@
             mineral_cost: 150,
             gas_cost: 150,
             build_time_ticks: 1161,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Structure (liberty UnitData:9855-9856).
             attributes: [Armored, Structure],
             max_hp: 500.0,
@@ -1917,6 +2012,8 @@
             mineral_cost: 300,
             gas_cost: 200,
             build_time_ticks: 1071,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Structure (liberty UnitData:9726-9727).
             attributes: [Armored, Structure],
             max_hp: 500.0,
@@ -1970,6 +2067,8 @@
             mineral_cost: 275, // 5.0.14 calibrated
             gas_cost: 0,
             build_time_ticks: 1786,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:8232-8234).
             attributes: [Armored, Biological, Structure],
             max_hp: 1500.0,
@@ -2076,6 +2175,8 @@
             mineral_cost: 425,
             gas_cost: 100,
             build_time_ticks: 1429,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:8314-8316).
             attributes: [Armored, Biological, Structure],
             max_hp: 2000.0,
@@ -2185,6 +2286,8 @@
             mineral_cost: 625,
             gas_cost: 250,
             build_time_ticks: 1786,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:8394-8396).
             attributes: [Armored, Biological, Structure],
             max_hp: 2500.0,
@@ -2278,6 +2381,8 @@
             mineral_cost: 25,
             gas_cost: 0,
             build_time_ticks: 536,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:8167-8169).
             attributes: [Armored, Biological, Structure],
             max_hp: 500.0,
@@ -2327,6 +2432,8 @@
             mineral_cost: 200,
             gas_cost: 0,
             build_time_ticks: 1161,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:8904-8906).
             attributes: [Armored, Biological, Structure],
             max_hp: 1000.0,
@@ -2385,6 +2492,8 @@
             mineral_cost: 75,
             gas_cost: 0,
             build_time_ticks: 625,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:8462-8464).
             attributes: [Armored, Biological, Structure],
             max_hp: 750.0,
@@ -2444,6 +2553,8 @@
             mineral_cost: 100,
             gas_cost: 0,
             build_time_ticks: 893,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:8640-8642).
             attributes: [Armored, Biological, Structure],
             max_hp: 300.0,
@@ -2540,6 +2651,8 @@
             mineral_cost: 75,
             gas_cost: 0,
             build_time_ticks: 536,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:8772-8774).
             attributes: [Armored, Biological, Structure],
             max_hp: 300.0,
@@ -2617,6 +2730,8 @@
             mineral_cost: 150,
             gas_cost: 0,
             build_time_ticks: 982,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:11783-11785).
             attributes: [Armored, Biological, Structure],
             max_hp: 850.0,
@@ -2675,6 +2790,8 @@
             mineral_cost: 100,
             gas_cost: 50,
             build_time_ticks: 1071,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:9984-9986).
             attributes: [Armored, Biological, Structure],
             max_hp: 850.0,
@@ -2733,6 +2850,8 @@
             mineral_cost: 100,
             gas_cost: 100,
             build_time_ticks: 714,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:8967-8969).
             attributes: [Armored, Biological, Structure],
             max_hp: 850.0,
@@ -2792,6 +2911,8 @@
             mineral_cost: 100,
             gas_cost: 150,
             build_time_ticks: 1429,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:650-652).
             attributes: [Armored, Biological, Structure],
             max_hp: 850.0,
@@ -2851,6 +2972,8 @@
             mineral_cost: 200,
             gas_cost: 200,
             build_time_ticks: 1786,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:9029-9031).
             attributes: [Armored, Biological, Structure],
             max_hp: 850.0,
@@ -2928,6 +3051,8 @@
             mineral_cost: 300,
             gas_cost: 350,
             build_time_ticks: 1786,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:9100-9102).
             attributes: [Armored, Biological, Structure],
             max_hp: 1000.0,
@@ -2994,6 +3119,8 @@
             mineral_cost: 100,
             gas_cost: 100,
             build_time_ticks: 893,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:2046-2048).
             attributes: [Armored, Biological, Structure],
             max_hp: 850.0,
@@ -3052,6 +3179,8 @@
             mineral_cost: 150,
             gas_cost: 150,
             build_time_ticks: 893,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:9918-9920).
             attributes: [Armored, Biological, Structure],
             max_hp: 850.0,
@@ -3154,6 +3283,8 @@
             mineral_cost: 150,
             gas_cost: 200,
             build_time_ticks: 1161,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Armored, Biological, Structure (liberty UnitData:9233-9235).
             attributes: [Armored, Biological, Structure],
             max_hp: 850.0,
@@ -3229,6 +3360,8 @@
             gas_cost: 0,
             // CreepTumorBuild and QueenBuild Build1 Time 15 Normal s (liberty AbilData:3753, :3655) = 267.86 ticks.
             build_time_ticks: 268,
+            // 5.0.14 FlagArray ArmorDisabledWhileConstructing 1 (plan 2026-12-12-sc2-mechanic-gaps D-8, R1).
+            armor_disabled_while_constructing: true,
             // 5.0.14 Attributes: Light (voidmulti UnitData:277), Biological, Structure (liberty UnitData:8532-8534);
             // Armored removed (voidmulti :278).
             attributes: [Light, Biological, Structure],
@@ -3337,6 +3470,9 @@
             gas_cost: 75,
             // BuildNydusCanal Build1 Time 20 Normal s (liberty AbilData:3802) = 357.14 ticks.
             build_time_ticks: 357,
+            // 5.0.14 NydusCanal ArmorDisabledWhileConstructing 0 (voidmulti UnitData:1106, balancemulti :1010;
+            // plan 2026-12-12-sc2-mechanic-gaps D-8, R2): the Worm keeps its armour while it emerges.
+            armor_disabled_while_constructing: false,
             // VitalStartFactor Life 1, Shields 1 and Cancelable 0 (BuildinProgressNydusCanal, liberty
             // AbilData:764-769; BuildNydusCanal Cancelable 0, :3805): it emerges at full life and cannot be
             // cancelled.
