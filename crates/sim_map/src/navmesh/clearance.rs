@@ -29,6 +29,10 @@
 //!   geometry. A tangent that does not exist (two circles on opposite sides closer than `2ρ`, or a
 //!   point inside a circle) marks the funnel *pinched*; a pinched funnel stays pinched in every
 //!   descendant, and the search never compares it.
+//! - A funnel that left out a clampable end, at its node's portal or an ancestor's, is *relaxed*
+//!   (Amendment 2 part 2 of the plan), and stays relaxed in every descendant. Its length is then
+//!   only a lower bound on the channel's clearance length with the clamp, so the search lets a
+//!   relaxed arrival be dominated but never puts it on a front.
 //! - Everything is fixed point: lengths in world units (`SimScalar`), directions as unit
 //!   `SimVec2`s, the arc on the apex circle through `SimAngle::atan2` in binary angle units
 //!   (65,536 per turn; error at most half a unit, evidence §1.2 V-1).
@@ -128,6 +132,10 @@ pub(super) struct ClearanceFunnel {
     pub(super) since_apex: u32,
     /// Whether a tangent the funnel needed did not exist, here or in an ancestor.
     pub(super) pinched: bool,
+    /// Whether the funnel left out a clampable portal end (one the radius funnel may clamp
+    /// outwards), here or in an ancestor (Amendment 2 part 2): its model then omits a feature of
+    /// the pull, and it never dominates.
+    pub(super) relaxed: bool,
 }
 
 impl ClearanceFunnel {
@@ -147,6 +155,7 @@ impl ClearanceFunnel {
             right_direction: SimVec2::ZERO,
             since_apex: 0,
             pinched: false,
+            relaxed: false,
         }
     }
 
@@ -279,7 +288,8 @@ impl ClearanceFunnel {
     }
 
     /// Advances the funnel through `portals`, the first of which is at depth `first`, for circles
-    /// of radius `rho`.
+    /// of radius `rho`. A portal with a clampable end marks the funnel relaxed, whichever of its
+    /// ends the step reaches.
     ///
     /// A portal end that bounds narrows its side when its tangent from the apex circle lies
     /// inside the funnel; when it crosses the other side, the apex moves to that side and the
@@ -290,6 +300,7 @@ impl ClearanceFunnel {
         let mut i = 0;
         while let Some(portal) = portals.get(i) {
             let depth = first + u32::try_from(i).unwrap_or(u32::MAX - first);
+            self.relaxed |= !(portal.left_bounds && portal.right_bounds);
             let mut bent = false;
             for end in [End::Right, End::Left] {
                 let Some(circle) = portal_circle(portal, end) else {
@@ -700,5 +711,47 @@ mod tests {
         assert_eq!(fronts.expansions(group), 3);
         assert_eq!(fronts.expansions(other_word), 0);
         assert_eq!(fronts.most_expansions(), 3);
+    }
+
+    /// A portal of a straight corridor, `(left y, right y)` at `x`, its ends bounding unless
+    /// `clampable`.
+    fn corridor_portal(x: f64, clampable: (bool, bool)) -> BoundPortal {
+        let at = |y: f64| SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y));
+        BoundPortal {
+            left: at(3.0),
+            right: at(-3.0),
+            left_bounds: !clampable.0,
+            right_bounds: !clampable.1,
+            left_vertex: NONE,
+            right_vertex: NONE,
+            left_sigma: -1,
+            right_sigma: 1,
+        }
+    }
+
+    /// Amendment 2 part 2: a funnel is relaxed once it advances through a portal with a
+    /// clampable end, on either side, and stays relaxed through later portals that all bound; a
+    /// funnel whose portals all bound is not relaxed. The flag changes nothing else of the funnel.
+    #[test]
+    fn a_left_out_clampable_end_relaxes_the_funnel_for_good() {
+        let rho = SimScalar::ONE;
+        let start = SimVec2::ZERO;
+        let bounded = [
+            corridor_portal(1.0, (false, false)),
+            corridor_portal(2.0, (false, false)),
+        ];
+        let mut exact = ClearanceFunnel::at(start);
+        assert!(exact.advance(&bounded, 1, rho));
+        assert!(!exact.relaxed);
+        for clampable in [(true, false), (false, true)] {
+            let mut funnel = ClearanceFunnel::at(start);
+            assert!(funnel.advance(&[corridor_portal(1.0, clampable)], 1, rho));
+            assert!(funnel.relaxed, "{clampable:?} relaxes the funnel");
+            assert!(funnel.advance(&[corridor_portal(2.0, (false, false))], 2, rho));
+            assert!(funnel.relaxed, "the flag is sticky");
+            assert!(!funnel.pinched);
+            assert_eq!(funnel.length, exact.length);
+            assert_eq!(funnel.apex, exact.apex);
+        }
     }
 }

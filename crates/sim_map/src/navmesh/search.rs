@@ -33,8 +33,10 @@
 //!   the same apex of the clearance funnel (and, unless the node is covered, the same channel
 //!   since the apex) is no worse: its clearance path to every point of the entry edge is no
 //!   longer, so every continuation of the node is matched by one no longer. The start node and
-//!   pinched nodes are never compared. The legal-only search defers a dominated node instead, and
-//!   moves the deferred nodes back onto the open list when it would end with no legal route (D-4).
+//!   pinched nodes are never compared, and a *relaxed* node (one whose channel has a clampable
+//!   end, which its clearance funnel leaves out) may be dominated but never dominates
+//!   (Amendment 2 part 2). The legal-only search applies no dominance (Amendment 2 part 1): it
+//!   ranks channels by legality first, and a dominated channel may be the only legal one.
 //! - The work is bounded by the ceiling (D-3): every expansion is one of the first
 //!   [`NAV_TA_STAR_STATE_EXPANSIONS`] that dominance admits at its (triangle, entry edge) state, so
 //!   a pass expands at most `3 × NAV_TA_STAR_STATE_EXPANSIONS × T` nodes for a mesh of `T`
@@ -150,10 +152,6 @@ struct Node {
     // Trade-off: About 150 bytes more per node, a tangent per portal end and per bend, and one
     //      trie entry per node.
     clearance: ClearanceFunnel,
-    /// Whether the legal-only search deferred the node by the dominance rule and then moved it
-    /// back onto the open list (D-4 of plan `2026-12-14-partial-knowledge-navigation`): it is
-    /// expanded without being compared again.
-    revived: bool,
 }
 
 /// A portal of the point funnel (D-1 of plan `2026-11-20-tastar-budget`) and of the clearance
@@ -345,9 +343,6 @@ pub struct MeshSearch {
     /// The dominance fronts and per-state expansions of the current TA* pass (D-2, D-3 of plan
     /// `2026-12-14-partial-knowledge-navigation`).
     fronts: Fronts,
-    /// Arrivals the legal-only search's dominance rule deferred in the current pass, with their
-    /// `f` (D-4).
-    deferred_arrivals: Vec<(i64, u32)>,
     /// Per triangle, the entry edges by which [`nearest_reachable_point`]'s flood reached it.
     visits: Vec<u8>,
     portals: Vec<(u32, u32)>,
@@ -371,9 +366,6 @@ pub struct MeshSearch {
     /// longer than the least `f` the ceiling discarded, so a discarded channel may have been
     /// shorter (D-3).
     pub uncertified: u64,
-    /// Arrivals the legal-only search deferred and then moved back onto its open list, since
-    /// construction (D-4 diagnostic).
-    pub deferred: u64,
     /// Test switch of P-1: `Some((dominance, ceiling))` replaces the rule's switch and the
     /// ceiling of [`NAV_TA_STAR_STATE_EXPANSIONS`].
     #[cfg(test)]
@@ -492,7 +484,6 @@ impl MeshSearch {
     fn reset(&mut self, triangles: usize) {
         self.nodes.clear();
         self.open.clear();
-        self.deferred_arrivals.clear();
         self.apex_trie.clear();
         self.apex_trie.push(ApexTrieEntry {
             triangle: NONE,
@@ -660,7 +651,6 @@ impl MeshSearch {
                 depth: node.depth + 1,
                 funnel,
                 clearance,
-                revived: false,
             });
         }
     }
@@ -1424,34 +1414,20 @@ impl MeshSearch {
                 since_apex,
                 ..ClearanceFunnel::at(query.start)
             },
-            revived: false,
         });
-    }
-
-    /// The next open node, as `(f, id)`. When the open list is empty in a legal-only pass that has
-    /// no legal incumbent (`incumbent` false), the deferred arrivals are moved back onto it first
-    /// (D-4 of plan `2026-12-14-partial-knowledge-navigation`), in `f` order as the heap orders
-    /// them; the fronts stay as they stand.
-    fn next_open(&mut self, query: &Query<'_>, incumbent: bool) -> Option<(i64, u32)> {
-        if self.open.is_empty() && query.legal_only && !incumbent {
-            for (f, id) in std::mem::take(&mut self.deferred_arrivals) {
-                self.deferred += 1;
-                let node = &mut self.nodes[id as usize];
-                node.revived = true;
-                let triangle = node.triangle;
-                self.open.push(Reverse((f, triangle, id)));
-            }
-        }
-        self.open.pop().map(|Reverse((f, _, id))| (f, id))
     }
 
     /// The dominance rule and the ceiling at the pop of node `id` with bound `f` (D-2, D-3 of plan
     /// `2026-12-14-partial-knowledge-navigation`): whether the node is expanded. A dominated node
-    /// is not; a legal-only pass defers it instead (D-4), and a revived node is expanded without
-    /// being compared again, so each arrival is deferred at most once. A node beyond the ceiling
-    /// is not expanded and lowers `cut`, the least `f` the ceiling discarded. An expanded node is
-    /// counted at its state and, unless it is the start, pinched or revived, joins its
-    /// signature's front.
+    /// is not. A node beyond the ceiling is not expanded and lowers `cut`, the least `f` the
+    /// ceiling discarded. An expanded node is counted at its state and, unless it is the start,
+    /// pinched or relaxed, joins its signature's front.
+    ///
+    /// A legal-only pass compares nothing (Amendment 2 part 1): dominance shows that a
+    /// continuation of the dominator is no longer in clearance length, not that it is legal, and
+    /// the pass ranks legality first. Only the ceiling bounds it. A relaxed node is compared but
+    /// joins no front (part 2): its model leaves out a clampable end, so it is only a lower bound
+    /// on its channel's length and proves nothing about another arrival's continuations.
     fn admit(&mut self, query: &Query<'_>, (f, id): (i64, u32), cut: &mut Option<i64>) -> bool {
         let node = self.nodes[id as usize];
         let state = 3 * node.triangle as usize + usize::from(node.entry.min(2));
@@ -1461,7 +1437,7 @@ impl MeshSearch {
             length: node.clearance.length,
             arrival: node.clearance.arrival,
         };
-        let signature = if node.parent == NONE || node.revived {
+        let signature = if node.parent == NONE || query.legal_only {
             None
         } else {
             node.clearance.signature(node.depth)
@@ -1475,9 +1451,6 @@ impl MeshSearch {
         let ceiling = NAV_TA_STAR_STATE_EXPANSIONS;
         if let Some(signature) = signature {
             if self.fronts.dominated(group, signature, arrival, rho) {
-                if query.legal_only {
-                    self.deferred_arrivals.push((f, id));
-                }
                 return false;
             }
         }
@@ -1485,7 +1458,8 @@ impl MeshSearch {
             *cut = Some(cut.map_or(f, |least| least.min(f)));
             return false;
         }
-        self.fronts.record(group, signature, arrival, rho);
+        let front = signature.filter(|_| !node.clearance.relaxed);
+        self.fronts.record(group, front, arrival, rho);
         true
     }
 
@@ -1517,7 +1491,7 @@ impl MeshSearch {
         let mut best: Option<(FunnelRoute, Vec<(u32, u32)>)> = None;
         let mut expansions = 0u32;
         let mut cut = None;
-        while let Some((f, id)) = self.next_open(query, best.is_some()) {
+        while let Some(Reverse((f, _, id))) = self.open.pop() {
             // S11's termination (D-2): every open channel's bound is at least the incumbent's
             // length, so none can be shorter. The open list is left as it ends; `reset` clears it.
             if best
@@ -2361,6 +2335,8 @@ mod tests {
         covered: u32,
         /// Nodes whose clearance funnel is pinched.
         pinched: u32,
+        /// Nodes whose clearance funnel is relaxed (left out a clampable end, Amendment 2).
+        relaxed: u32,
     }
 
     /// Runs TA*'s first pass for `request` as `route` sets it up and checks every node it
@@ -2528,6 +2504,7 @@ mod tests {
         audit.bent += u32::from(kept.apex_key() != super::super::clearance::Apex::Start);
         audit.covered += u32::from(kept.covered(node.depth));
         audit.pinched += u32::from(kept.pinched);
+        audit.relaxed += u32::from(kept.relaxed);
         if kept != recomputed && audit.clearance_diverged == 1 {
             eprintln!("node {id}: kept {kept:?}, recomputed {recomputed:?}");
         }
@@ -2628,11 +2605,17 @@ mod tests {
                 total.bent += audit.bent;
                 total.covered += audit.covered;
                 total.pinched += audit.pinched;
+                total.relaxed += audit.relaxed;
             }
         }
         eprintln!(
-            "{} nodes: {} bent, {} covered, {} pinched, {} diverged",
-            total.nodes, total.bent, total.covered, total.pinched, total.clearance_diverged
+            "{} nodes: {} bent, {} covered, {} pinched, {} relaxed, {} diverged",
+            total.nodes,
+            total.bent,
+            total.covered,
+            total.pinched,
+            total.relaxed,
+            total.clearance_diverged
         );
         assert_eq!(total.clearance_diverged, 0);
         assert!(total.nodes > 10_000, "only {} nodes", total.nodes);
@@ -2641,6 +2624,12 @@ mod tests {
             total.covered > total.nodes / 10,
             "only {} covered",
             total.covered
+        );
+        assert!(
+            total.relaxed > 0 && total.relaxed < total.nodes,
+            "the relaxed flag is not tested: {} of {} nodes",
+            total.relaxed,
+            total.nodes
         );
         Ok(())
     }
@@ -2784,6 +2773,72 @@ mod tests {
             pruned_work < exhaustive_work,
             "dominance pruned nothing ({pruned_work} of {exhaustive_work})"
         );
+        Ok(())
+    }
+
+    /// Amendment 2 part 1 of plan `2026-12-14-partial-knowledge-navigation`: the legal-only pass
+    /// applies no dominance. On 64 of the seeded small maps, a legal-only pass with the rule on
+    /// expands exactly the nodes of the same pass with the rule off, and reaches the same least
+    /// model length, while the first pass of the same requests prunes (so the maps exercise the
+    /// rule).
+    #[test]
+    fn the_legal_only_pass_compares_nothing() -> std::result::Result<(), String> {
+        let (mut searched, mut first_pruned) = (0u32, 0u32);
+        for number in 0..64 {
+            let (map, known, requests) = small_layout(number)?;
+            let mesh = NavMesh::build(&map).map_err(|e| e.to_string())?;
+            let mut search = MeshSearch::default();
+            for (start, goal, radius) in requests {
+                let request = PathRequestWithVision {
+                    start,
+                    goal,
+                    radius,
+                    vision: None,
+                    block_unexplored_ramps: false,
+                    known_structures: known.as_deref(),
+                    class: crate::TerrainClass::GROUND,
+                };
+                let mut outcome: Option<std::result::Result<bool, String>> = None;
+                with_query(
+                    &mesh,
+                    &mut search,
+                    &map,
+                    &request,
+                    |search, query, start| {
+                        let arm = |search: &mut MeshSearch, query: &Query<'_>, rule| {
+                            search.test_arm = Some((rule, P1_GUARD));
+                            let result = model_search(search, query, start);
+                            search.test_arm = None;
+                            result
+                        };
+                        let first = (arm(search, query, true), arm(search, query, false));
+                        let legal_only = Query {
+                            legal_only: true,
+                            ..*query
+                        };
+                        let (with_rule, without) = (
+                            arm(search, &legal_only, true),
+                            arm(search, &legal_only, false),
+                        );
+                        outcome = Some(if with_rule == without {
+                            Ok(matches!(first, (Some((_, a)), Some((_, b))) if a < b))
+                        } else {
+                            Err(format!(
+                                "map {number}: {start:?} -> {goal:?}: legal-only {with_rule:?} \
+                                 with the rule, {without:?} without"
+                            ))
+                        });
+                    },
+                );
+                if let Some(outcome) = outcome {
+                    searched += 1;
+                    first_pruned += u32::from(outcome?);
+                }
+            }
+        }
+        eprintln!("{searched} searched requests, the first pass pruned on {first_pruned}");
+        assert!(searched > 250, "only {searched} requests searched");
+        assert!(first_pruned > 0, "the rule pruned no first pass");
         Ok(())
     }
 
