@@ -66,6 +66,17 @@ pub enum StateMatte {
         backdrop_srgb8: [u8; 3],
         /// The figures of checks P-3 and P-5 to P-7.
         checks: crate::plates::checks::PlatesChecks,
+        /// The plate record's `source.model_input_sha256`: the raw stream the alpha source's
+        /// models read (plan Amendment 7 §A7.4). `None` in records written before WP-H2, and
+        /// for a set whose models read the canonical decode; then not written, so such records
+        /// keep their bytes.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        model_input_sha256: Option<String>,
+        /// [`crate::plates::PLATES_ALGORITHM_VERSION`] at bake time, in plain (Amendment 7
+        /// §A7.4; `params_sha256` already hashes it). `None` in records written before WP-H2,
+        /// and then not written.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        algorithm_version: Option<u32>,
     },
     /// A format-2 record of the reviewed branch, read and written in its own shape.
     #[serde(untagged)]
@@ -83,6 +94,10 @@ struct PlatesFields {
     params_sha256: String,
     backdrop_srgb8: [u8; 3],
     checks: crate::plates::checks::PlatesChecks,
+    #[serde(default)]
+    model_input_sha256: Option<String>,
+    #[serde(default)]
+    algorithm_version: Option<u32>,
 }
 
 /// The branch's format-2 matte record (`6d5a8fca`).
@@ -175,6 +190,8 @@ impl<'de> Deserialize<'de> for StateMatte {
                 params_sha256: fields.params_sha256,
                 backdrop_srgb8: fields.backdrop_srgb8,
                 checks: fields.checks,
+                model_input_sha256: fields.model_input_sha256,
+                algorithm_version: fields.algorithm_version,
             })
         } else if names == ["reason"] {
             // `PerClipOpaque` is the only reason; RON reads a bare variant name as a unit.

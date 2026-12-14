@@ -1,0 +1,7 @@
+// The media repository (plan docs/plans/2026-12-09-grey-backdrop-ml-matting.md, Amendment 7
+// §A7.4): raw media (clips, keyframes, plate sets, matting logs) live there, and every `media`
+// reference in a provenance record under assets/textures/ points into it. The `media-verify`
+// CI job clones it from this URL.
+(
+    url: "https://github.com/close2/space-scuffle-media-pipeline",
+)

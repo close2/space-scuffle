@@ -547,6 +547,28 @@ pub fn measure_plates(
     })
 }
 
+/// Checks a plate set against its clip without measuring it (plan Amendment 7 §A7.5, the
+/// checks of `verify-media`): P-1 ([`load_plate_set`]: the record, every file's hash and
+/// `plates_sha256`) and P-2 (the clip's bytes, and its canonical decode's frame count, size
+/// and hash against the record), with the code `plates verify` and the bake run. Returns the
+/// loaded set and the canonical decode's record, whose `decoded_sha256` the caller compares
+/// with the atlas's record (S-1). The clip is decoded once.
+///
+/// # Errors
+/// Any decode error; [`PlatesError`] (through [`BakerError::Plates`]) for P-1 or P-2.
+pub fn verify_plate_set(
+    ffmpeg: &Path,
+    clip: &Path,
+    plates_dir: &Path,
+    label: &str,
+) -> Result<(LoadedPlates, DecodeRecord), BakerError> {
+    let plates = load_plate_set(plates_dir)?;
+    check_clip_file(clip, &plates, label)?;
+    let native = decode_native(ffmpeg, clip, &mut |_, _| {})?;
+    check_stream(&native, &plates, label)?;
+    Ok((plates, native.record))
+}
+
 /// A P-2 refusal for `label`.
 fn identity(label: &str, reason: String) -> PlatesError {
     PlatesError::Identity {
@@ -710,6 +732,8 @@ pub fn bake_plated_clip(
             params_sha256: request.spec.params_sha256(),
             backdrop_srgb8: measured.backdrop_srgb8,
             checks: measured.checks,
+            model_input_sha256: source.model_input_sha256.clone(),
+            algorithm_version: Some(PLATES_ALGORITHM_VERSION),
         },
     })
 }

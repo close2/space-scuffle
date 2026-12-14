@@ -363,6 +363,15 @@ SuiteCatalog(
             targets: ["asset_baker/plates_tests"],
         ),
         (
+            // The media verification script (plan 2026-12-09-grey-backdrop-ml-matting, Amendment 7
+            // §A7.5): it clones the media repository and runs `asset_baker verify-media`, in CI's
+            // `media-verify` job and locally, never in `cargo gate`, which stays offline. The
+            // command it drives is proved on the committed fixture by T-M2 of the plates tests.
+            name: "media verification",
+            paths: ["tools/media_verify/**"],
+            targets: ["asset_baker/plates_tests"],
+        ),
+        (
             // `offscreen.rs` is the canvas and capture target of every offscreen child (plan
             // 2026-11-17-gpu-test-readback D-1). No `client_diagnostics` GPU target uses it: its
             // one user there, `effect_lab`, is a review tool with no GPU test of its own.

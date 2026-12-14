@@ -179,6 +179,7 @@ committed to the media repository (WP-H3). Bake from the checkout:
 asset_baker bake-unit-videos --unit <slug> --idle ~/scratch/media-pipeline/raw/videos_g3/<slug>_idle.mp4 ... \
     --videos-dir ~/scratch/media-pipeline/raw/videos_g3 \
     --plates idle=~/scratch/media-pipeline/plates/g3/<slug>_idle/<set id> ... \
+    --media-source ~/scratch/media-pipeline=<media repository commit> \
     --ledger docs/evidence/veo/ledger.jsonl
 ```
 
@@ -186,5 +187,18 @@ The bake finds each clip's line by its bytes and records its origin as `External
 pictures, generation and the cited line). `audit-media --strict --ledger docs/evidence/veo/ledger.jsonl` verifies the
 origin against the line field for field, checks the plated state's tool (P-8), and checks that every state's matte
 agrees with its generation's alpha route (`media_style.ron` `routes`: `g3` is `Plates`, so a g3 clip baked opaque or
-keyed is refused). Until WP-H2 records where each clip is in the media repository, the audit looks for clips in
-`assets/videos/`, where no g3 clip is ever added.
+keyed is refused).
+
+`--media-source <checkout>=<commit>` records, in each state's `media`, the commit and the clip's and plate set's
+paths in the media repository, and the SHA-256 of the set's `plates.ron` (plan Amendment 7 §A7.4); a clip or set
+outside the checkout is refused. The commit must be the checkout's `HEAD`, pushed to the media repository's `main`:
+the baker records it as given and never runs git. The audit then checks the reference's form instead of looking for
+the clip in `assets/videos/`, where no g3 clip is ever added; a plated state with neither is refused, so a bake that
+forgot `--media-source` cannot ship.
+
+**3. Verify the media.** `asset_baker verify-media --media-checkouts <dir> [--rebake] [--atlas <name>]`, where
+`<dir>/<commit>/` is a checkout of each pinned commit, checks every referenced clip's and `plates.ron`'s hash, the
+plate set (P-1, P-2) and the canonical decode, and with `--rebake` re-bakes each atlas into a temporary directory and
+compares it byte for byte. `tools/media_verify/run` makes those checkouts from the repository's URL
+(`assets/media/media_repository.ron`) and runs it, exactly as CI's job `media-verify` does; `rebake --media-source
+<checkout>=<commit>` re-bakes such an atlas from a checkout.

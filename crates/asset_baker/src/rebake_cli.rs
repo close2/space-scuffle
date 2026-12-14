@@ -17,8 +17,10 @@
 //!   command fails naming it. A refused clip ends the command with its matte error.
 
 use asset_baker::prompts::MediaStyle;
-use asset_baker::provenance::MediaProvenance;
-use asset_baker::rebake::{rebake_from_provenance, rebake_reasons, seams_for, RebakeAlpha};
+use asset_baker::provenance::{MediaProvenance, MediaSource};
+use asset_baker::rebake::{
+    rebake_from_provenance, rebake_reasons, seams_for, MediaCheckouts, RebakeAlpha,
+};
 use asset_baker::veo_plan::state_slug;
 use clap::Args;
 use std::collections::BTreeSet;
@@ -56,6 +58,13 @@ pub struct RebakeArgs {
     /// (plan `2026-12-09-grey-backdrop-ml-matting.md`, O-4); needed to re-bake a plated state.
     #[arg(long)]
     pub plates_store: Option<PathBuf>,
+
+    /// `ROOT=COMMIT`: a checkout of the media repository at COMMIT (plan
+    /// `2026-12-09-grey-backdrop-ml-matting.md`, Amendment 7 §A7.4). A slice whose record names
+    /// its media is re-baked from its recorded paths in ROOT, needing neither `--videos-dir`
+    /// nor `--plates-store`, and its new record names COMMIT; needed to re-bake such a slice.
+    #[arg(long = "media-source", value_name = "ROOT=COMMIT")]
+    pub media_source: Option<String>,
 }
 
 /// The provenance records in `dir`, sorted by path.
@@ -88,6 +97,11 @@ pub(crate) fn run(assets: Option<&Path>, args: &RebakeArgs) -> RunResult {
     let videos_dir = or_default(&args.videos_dir, "videos");
     let output_dir = or_default(&args.output_dir, "textures");
     let wanted: BTreeSet<&str> = args.atlases.iter().map(String::as_str).collect();
+    let media = args
+        .media_source
+        .as_deref()
+        .map(MediaSource::parse)
+        .transpose()?;
     let mut seen = BTreeSet::new();
     let (mut baked, mut unchanged) = (0_usize, 0_usize);
     for path in records_in(&provenance_dir)? {
@@ -101,6 +115,7 @@ pub(crate) fn run(assets: Option<&Path>, args: &RebakeArgs) -> RunResult {
             matte: &style.matte,
             plates: &style.plates,
             plates_store: args.plates_store.as_deref(),
+            media: media.as_ref().map(MediaCheckouts::Source),
         };
         if args.changed_only {
             let reasons = rebake_reasons(&prior, &videos_dir, &seams, alpha)?;

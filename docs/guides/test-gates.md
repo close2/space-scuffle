@@ -15,7 +15,7 @@ behaviour through public APIs. Each crate covers at least the subjects below, in
 | `sim_types` | Fixed-point identities, overflow policy, trig, angle wrap, serialization; property tests | `math_identities.rs`, `overflow_policy_tests.rs`, `trig_determinism.rs`, `angle_extremes_tests.rs`, `scalar_serialization.rs`, `snapshot_serialization.rs`, `math_properties.rs` |
 | `sim_map` | High-ground line of sight, air reveal, ramps, structure wall-offs, clearance field, navigation mesh, triangle A* and radius funnel; property tests | `vision_tests.rs`, `ramp_vision_tests.rs`, `wall_off_tests.rs`, `clearance_field_tests.rs`, `navmesh_tests.rs`, `funnel_tests.rs`, `reachability_tests.rs`, `pathfinding_properties.rs`, `validation_tests.rs` |
 | `sim_core` | Weapon timing with cancelable backswing, turrets, shield and armour spillover, push priority versus Hold Position, a whole match through `PlayerCommand`, cross-target golden replay | `stutter_step_tests.rs`, `turret_tracking_tests.rs`, `damage_and_shields_tests.rs`, `push_priority_tests.rs`, `full_match_tests.rs`, `golden_replay_tests.rs` |
-| `asset_baker` | Fixture flipbooks, frame validation, manifest round trip, media integrity, procedural output kept out of runtime paths, pre-matted alpha plates import | `procedural_tests.rs`, `bake_integrity_tests.rs`, `manifest_tests.rs`, `media_tests.rs`, `plates_tests.rs` |
+| `asset_baker` | Fixture flipbooks, frame validation, manifest round trip, media integrity, procedural output kept out of runtime paths, pre-matted alpha plates import, media references and their verification | `procedural_tests.rs`, `bake_integrity_tests.rs`, `manifest_tests.rs`, `media_tests.rs`, `plates_tests.rs`, `provenance_tests.rs` |
 | `client` | Shader validation, uniform packing, camera, scene transitions, a skirmish won through input alone, the glass shadow | `gpu_validation_tests.rs`, `round2_visual_tests.rs`, `camera_drag_tests.rs`, `lab_scene_tests.rs`, `skirmish_match_tests.rs`, `glass_shadow_gpu_tests.rs` |
 | `client_diagnostics` | Capture pipeline, one-way dependency on `client`, and the showcase storyboard, cards and a reproducible take | `runtime_capture_tests.rs`, `dependency_direction_tests.rs`, `showcase_tests.rs` |
 | `sim_fixtures` | The embedded catalogs equal the shipped files; the battle sandbox is built whole | `fixture_tests.rs` |
@@ -49,6 +49,16 @@ batch pushes to a few a day, and run at most one or two building agents at once.
 `cargo gate` runs no Python. The matting tool's pytest suite (`tools/matting/tests/`, no torch) runs in CI's job
 `matting-tool` on every push and locally through `tools/matting/run pytest`; a change under `tools/matting/` also
 selects the `asset_baker` integration tests `plates_tests.rs`, the Rust side of the plate record (`crates/gate/suites.ron`).
+
+## The media verification
+
+`cargo gate` stays offline. The media an atlas's provenance names in the media repository (plan
+`docs/plans/2026-12-09-grey-backdrop-ml-matting.md`, Amendment 7 §A7.5) is checked by CI's job `media-verify` on
+every push and pull request, and locally by the same script, `tools/media_verify/run`: it clones the repository
+named in `assets/media/media_repository.ron`, checks out each pinned commit sparsely, and runs
+`asset_baker verify-media`, with a re-bake when the change touches the baker, the media style, the repository file
+or the atlases. Offline, `plates_tests.rs` (T-M1, T-M2) proves the same path on the committed plates fixture, and
+`provenance_tests.rs` the form of a reference, on every `cargo gate` run that selects them.
 
 ## The full gate
 

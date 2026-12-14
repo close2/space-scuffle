@@ -1,6 +1,7 @@
 //! Pre-matted alpha plates, end to end (plan `docs/plans/2026-12-09-grey-backdrop-ml-matting.md`,
 //! §6 T-P1 to T-P9, Amendment 3 §A3.5 T-L1 to T-L3 and §A3.6 T-Q1 and T-Q2, Amendment 5 T-H1,
-//! Amendment 6 T-H2, Amendment 8 T-R1, T-R2 and T-H3; WP-H1 of Amendment 7: T-V1).
+//! Amendment 6 T-H2, Amendment 8 T-R1, T-R2 and T-H3; Amendment 7: T-V1 of WP-H1, T-M1 and
+//! T-M2 of WP-H2).
 //!
 //! # Fixture
 //! `tests/fixtures/plates/` holds one real pilot clip (`aether_automaton_idle.mp4`, a
@@ -29,7 +30,10 @@
 //! its plate pushed in by the same map, re-encoded and re-hashed) and bakes it with the scale
 //! lock (Amendment 3 §A3.5). T-V1 hands the fixture clip in through hand-in v2 from a media
 //! checkout made in a temporary directory, bakes it with its plates and its ledger line, and
-//! runs `audit-media --strict`. The committed fixture is never changed.
+//! runs `audit-media --strict`. T-M1 bakes with `--media-source`; T-M2 lays the fixture out
+//! as a media repository checkout in a temporary directory, bakes from it and runs
+//! `verify-media --rebake`, then changes a copy's clip, `plates.ron` and atlas one byte at a
+//! time. The committed fixture is never changed.
 
 #![allow(
     clippy::expect_used,
@@ -47,10 +51,10 @@ use asset_baker::manifest::AtlasAlpha;
 use asset_baker::plates::checks::{CheckFailure, FrameRegion};
 use asset_baker::plates::record::{load_plate_set, plate_file, LoadedPlates, PLATE_RECORD_FILE};
 use asset_baker::plates::unmix::{count_invented, ring_clamp, unmix_frame};
-use asset_baker::plates::{measure_plates, PlatesError, PlatesSpec};
+use asset_baker::plates::{measure_plates, PlatesError, PlatesSpec, PLATES_ALGORITHM_VERSION};
 use asset_baker::provenance::{
-    verify_provenance, ClipOrigin, MediaProvenance, UnverifiedReason, VerifyContext,
-    PLATES_PROVENANCE_FORMAT_VERSION,
+    verify_provenance, ClipOrigin, MediaProvenance, MediaReference, UnverifiedReason,
+    VerifyContext, PLATES_PROVENANCE_FORMAT_VERSION,
 };
 use asset_baker::{BakerError, FlipbookAtlasMeta, MediaStyle, StateMatte};
 use sim_types::enums::AnimState;
@@ -473,6 +477,7 @@ fn plates_reasons(work: &Work, spec: &PlatesSpec) -> Vec<String> {
         styles: None,
         plates: Some(spec),
         routes: None,
+        media_repository: None,
     };
     verify_provenance(&work.slug, &media, &context)
         .into_iter()
@@ -1569,4 +1574,248 @@ fn t_v1_a_media_handin_of_the_fixture_imports_bakes_and_passes_the_strict_audit(
         "{}",
         common::cli::text(&rerouted)
     );
+}
+
+/// A full commit hash for the temporary media checkouts of T-M1 and T-M2; the baker records
+/// it as given and never runs git.
+const MEDIA_COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+/// SHA-256 of the fixture's `plates.ron`.
+fn fixture_record_sha256() -> String {
+    sha256_file(&fixture_set().join(PLATE_RECORD_FILE))
+}
+
+/// T-M1 (Amendment 7 §A7.4): `--media-source ROOT=COMMIT` records where the clip and the plate
+/// set are relative to ROOT, the commit as given, and the hash of `plates.ron`; the plated
+/// matte records the set's `model_input_sha256` and `PLATES_ALGORITHM_VERSION`; the atlas bytes
+/// do not change. A clip outside ROOT is refused before anything is written.
+#[test]
+fn t_m1_media_source_records_the_paths_and_refuses_a_clip_outside_the_root() {
+    let work = Work::new(None);
+    let refused = common::cli::baker_with_assets(&work.path)
+        .args(["bake-unit-videos", "--unit", &work.slug, "--idle"])
+        .arg(work.clip())
+        .arg("--videos-dir")
+        .arg(work.path.join("videos"))
+        .arg("--output-dir")
+        .arg(work.textures())
+        .arg("--external-origin")
+        .arg(format!("idle={}", work.path.join("origin.ron").display()))
+        .arg("--plates")
+        .arg(format!("idle={}", work.set_dir().display()))
+        .arg("--media-source")
+        .arg(format!("{}={MEDIA_COMMIT}", work.store().display()))
+        .args(["--size", &FRAME_SIZE.to_string(), "--fps", &FPS.to_string()])
+        .output()
+        .expect("run baker");
+    assert!(!refused.status.success(), "{}", common::cli::text(&refused));
+    assert!(
+        common::cli::text(&refused).contains("is not inside the media checkout"),
+        "{}",
+        common::cli::text(&refused)
+    );
+    assert!(
+        !work.png().exists(),
+        "nothing is written for a refused bake"
+    );
+
+    let output = common::cli::baker_with_assets(&work.path)
+        .args(["bake-unit-videos", "--unit", &work.slug, "--idle"])
+        .arg(work.clip())
+        .arg("--videos-dir")
+        .arg(work.path.join("videos"))
+        .arg("--output-dir")
+        .arg(work.textures())
+        .arg("--external-origin")
+        .arg(format!("idle={}", work.path.join("origin.ron").display()))
+        .arg("--plates")
+        .arg(format!("idle={}", work.set_dir().display()))
+        .arg("--media-source")
+        .arg(format!("{}={MEDIA_COMMIT}", work.path.display()))
+        .args(["--size", &FRAME_SIZE.to_string(), "--fps", &FPS.to_string()])
+        .output()
+        .expect("run baker");
+    assert!(output.status.success(), "{}", common::cli::text(&output));
+    let record = work.record();
+    assert_eq!(record.format_version, PLATES_PROVENANCE_FORMAT_VERSION);
+    let state = &record.states[&AnimState::Idle];
+    assert_eq!(
+        state.media,
+        Some(MediaReference {
+            commit: MEDIA_COMMIT.into(),
+            clip: format!("videos/{}_idle.mp4", work.slug),
+            plates: Some(format!("plates/{}_idle/{FIXTURE_SET}", work.slug)),
+            plates_record_sha256: Some(fixture_record_sha256()),
+        })
+    );
+    let fixture_record = load_plate_set(&fixture_set())
+        .expect("the fixture loads")
+        .record;
+    match &state.matte {
+        Some(StateMatte::Plates {
+            model_input_sha256,
+            algorithm_version,
+            ..
+        }) => {
+            assert!(model_input_sha256.is_some());
+            assert_eq!(
+                *model_input_sha256,
+                fixture_record.source.model_input_sha256
+            );
+            assert_eq!(*algorithm_version, Some(PLATES_ALGORITHM_VERSION));
+        }
+        other => panic!("the Idle state is not plated: {other:?}"),
+    }
+    assert_eq!(sha256_file(&work.png()), FIXTURE_ATLAS_SHA256);
+}
+
+/// A temporary media checkout of the committed fixture, laid out as the media repository is
+/// (`raw/videos_g3/`, `plates/g3/<clip stem>/<plate-set id>/`) under `<checkouts>/<commit>/`,
+/// and the bake of `work`'s unit from it with `--media-source`.
+struct MediaCheckout {
+    /// Holds the checkouts while the test runs.
+    _dir: tempfile::TempDir,
+    /// `<checkouts>`.
+    checkouts: PathBuf,
+    /// `<checkouts>/<commit>`.
+    root: PathBuf,
+    /// The clip in the checkout.
+    clip: PathBuf,
+    /// The plate set in the checkout.
+    set: PathBuf,
+}
+
+impl MediaCheckout {
+    fn new(work: &Work) -> Self {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let checkouts = dir.path().join("checkouts");
+        let root = checkouts.join(MEDIA_COMMIT);
+        let stem = format!("{}_idle", work.slug);
+        let videos = root.join("raw/videos_g3");
+        std::fs::create_dir_all(&videos).expect("videos");
+        let clip = videos.join(format!("{stem}.mp4"));
+        std::fs::copy(fixture_clip(), &clip).expect("clip");
+        let set = root.join("plates/g3").join(&stem).join(FIXTURE_SET);
+        copy_tree(&fixture_set(), &set);
+        Self {
+            _dir: dir,
+            checkouts,
+            root,
+            clip,
+            set,
+        }
+    }
+
+    /// Bakes `work`'s unit from the checkout with `--media-source` and asserts success.
+    fn bake(&self, work: &Work) {
+        let output = common::cli::baker_with_assets(&work.path)
+            .args(["bake-unit-videos", "--unit", &work.slug, "--idle"])
+            .arg(&self.clip)
+            .arg("--videos-dir")
+            .arg(self.root.join("raw/videos_g3"))
+            .arg("--output-dir")
+            .arg(work.textures())
+            .arg("--external-origin")
+            .arg(format!("idle={}", work.path.join("origin.ron").display()))
+            .arg("--plates")
+            .arg(format!("idle={}", self.set.display()))
+            .arg("--media-source")
+            .arg(format!("{}={MEDIA_COMMIT}", self.root.display()))
+            .args(["--size", &FRAME_SIZE.to_string(), "--fps", &FPS.to_string()])
+            .output()
+            .expect("run baker");
+        assert!(output.status.success(), "{}", common::cli::text(&output));
+    }
+
+    /// Runs `verify-media` over `work`'s textures with these checkouts.
+    fn verify(&self, work: &Work, extra: &[&str]) -> Output {
+        common::cli::baker_with_assets(&work.path)
+            .arg("verify-media")
+            .arg("--media-checkouts")
+            .arg(&self.checkouts)
+            .arg("--textures-dir")
+            .arg(work.textures())
+            .args(extra)
+            .output()
+            .expect("run baker")
+    }
+}
+
+/// Flips the last byte of `path`, runs `check`, and restores the file.
+fn with_flipped_byte(path: &Path, check: impl FnOnce()) {
+    let original = std::fs::read(path).expect("bytes");
+    let mut changed = original.clone();
+    let last = changed.last_mut().expect("a non-empty file");
+    *last ^= 0x01;
+    std::fs::write(path, &changed).expect("write");
+    check();
+    std::fs::write(path, &original).expect("restore");
+}
+
+/// T-M2 (Amendment 7 §A7.5): `verify-media --rebake` on a temporary media checkout made of
+/// the committed fixture passes (clip hash, `plates.ron` hash, P-1, P-2, the decode, and a
+/// byte-identical re-bake), and fails on a changed clip byte, a changed `plates.ron` and a
+/// changed atlas byte. `--print paths` names the clip and the set at the commit, and
+/// `rebake --media-source --changed-only` reads the clip from the checkout and finds the
+/// atlas unchanged. Offline, with the fixture's real clip and plates.
+#[test]
+fn t_m2_verify_media_rebakes_the_fixture_from_a_media_checkout_and_finds_each_change() {
+    let work = Work::new(None);
+    let media = MediaCheckout::new(&work);
+    media.bake(&work);
+    let stem = format!("{}_idle", work.slug);
+
+    let paths = media.verify(&work, &["--print", "paths"]);
+    assert!(paths.status.success(), "{}", common::cli::text(&paths));
+    assert_eq!(
+        String::from_utf8_lossy(&paths.stdout),
+        format!(
+            "{MEDIA_COMMIT} plates/g3/{stem}/{FIXTURE_SET}\n{MEDIA_COMMIT} raw/videos_g3/{stem}.mp4\n"
+        )
+    );
+
+    let passed = media.verify(&work, &["--rebake"]);
+    assert!(passed.status.success(), "{}", common::cli::text(&passed));
+    let text = common::cli::text(&passed);
+    assert!(text.contains("re-baked byte for byte"), "{text}");
+    assert!(
+        text.contains("1 atlas(es) with media, 1 passed, 0 failed"),
+        "{text}"
+    );
+
+    let rebake = common::cli::baker_with_assets(&work.path)
+        .arg("rebake")
+        .arg("--provenance-dir")
+        .arg(work.textures())
+        .arg("--output-dir")
+        .arg(work.textures())
+        .args(["--atlas", &work.slug, "--changed-only"])
+        .arg("--media-source")
+        .arg(format!("{}={MEDIA_COMMIT}", media.root.display()))
+        .output()
+        .expect("run baker");
+    assert!(rebake.status.success(), "{}", common::cli::text(&rebake));
+    assert!(
+        common::cli::text(&rebake).contains("unchanged; not re-baked"),
+        "{}",
+        common::cli::text(&rebake)
+    );
+
+    let fails = |what: &str, needle: &str| {
+        let output = media.verify(&work, &["--rebake"]);
+        let text = common::cli::text(&output);
+        assert!(!output.status.success(), "{what}: {text}");
+        assert!(text.contains(needle), "{what}: {text}");
+    };
+    with_flipped_byte(&media.clip, || {
+        fails("a changed clip byte", "clip 'raw/videos_g3/");
+    });
+    with_flipped_byte(&media.set.join(PLATE_RECORD_FILE), || {
+        fails("a changed plates.ron", "plates.ron hashes");
+    });
+    with_flipped_byte(&work.png(), || {
+        fails("a changed atlas byte", ".png' hashes");
+    });
+    let again = media.verify(&work, &[]);
+    assert!(again.status.success(), "{}", common::cli::text(&again));
 }

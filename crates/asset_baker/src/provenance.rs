@@ -26,7 +26,11 @@
 //! - Verification checks committed bytes against recorded hashes; it never re-bakes, so an
 //!   FFmpeg upgrade cannot change a verdict (the version is recorded for the record only).
 //! - A clip is named by its file name within the videos directory, never by a path, so a
-//!   record cannot point outside the bundle.
+//!   record cannot point outside the bundle. A state baked with `--media-source` (plan
+//!   `2026-12-09-grey-backdrop-ml-matting.md`, Amendment 7) also names where the clip and its
+//!   plate set are in the media repository ([`MediaReference`]); the audit then checks that
+//!   reference's form ([`reference_problem`]) instead of the bundle's copy of the clip, and
+//!   `verify-media` checks its contents.
 //! - `LegacyVeo` is real Veo output whose request was not recorded; it says so instead of
 //!   inventing an operation. `ExternalVeo` is real Veo output an outside generator handed in;
 //!   it cites the ledger's `external_downloaded` line and must agree with it field for field.
@@ -67,6 +71,11 @@ use sim_types::enums::AnimState;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+mod media_reference;
+pub use media_reference::{
+    reference_problem, resolve, MediaReference, MediaRepository, MediaSource, MEDIA_REPOSITORY_FILE,
+};
 
 /// Version of the provenance file format written by this module.
 /// Format 1 is the original; 2 was the reviewed branch's matte (read only); 3 adds matte v2
@@ -173,6 +182,41 @@ pub enum ProvenanceError {
     /// Baking itself failed.
     #[error(transparent)]
     Bake(#[from] BakerError),
+    /// A clip or plate set to bake with `--media-source` is not inside the media checkout, so
+    /// the record could not name it (plan Amendment 7 §A7.4).
+    #[error("the {slot} slice's '{path}' is not inside the media checkout '{root}'")]
+    MediaPathOutside {
+        /// The slice.
+        slot: SliceKey,
+        /// The clip or plate-set directory.
+        path: PathBuf,
+        /// The checkout's root.
+        root: PathBuf,
+    },
+    /// `--media-source` is not `ROOT=COMMIT` with a full lowercase commit hash.
+    #[error("--media-source '{value}' is invalid: {reason}")]
+    MediaSourceInvalid {
+        /// The value given.
+        value: String,
+        /// What is wrong.
+        reason: String,
+    },
+    /// A slice whose record names its media can be re-baked only from a media checkout.
+    #[error("'{name}': the {slot} slice's clip is in the media repository; re-baking it needs --media-source")]
+    MediaSourceRequired {
+        /// The atlas.
+        name: String,
+        /// The slice.
+        slot: SliceKey,
+    },
+    /// `media/media_repository.ron` does not name a repository the audit accepts.
+    #[error("'{path}' is invalid: {reason}")]
+    MediaRepositoryInvalid {
+        /// The file.
+        path: PathBuf,
+        /// What is wrong.
+        reason: String,
+    },
     /// The required set is not usable.
     #[error("required set '{source_name}' is invalid: {reason}")]
     RequiredSetInvalid {
@@ -268,6 +312,19 @@ pub enum ClipOrigin {
     },
 }
 
+impl ClipOrigin {
+    /// The style generation the clip's prompt was composed on, when the origin records one.
+    #[must_use]
+    pub fn style_version(&self) -> Option<&str> {
+        match self {
+            Self::Veo { style_version, .. }
+            | Self::ExternalVeo { style_version, .. }
+            | Self::ExternalClip { style_version, .. } => style_version.as_deref(),
+            Self::LegacyVeo { .. } => None,
+        }
+    }
+}
+
 /// One baked state: its clip, its frames and its origin.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -306,6 +363,13 @@ pub struct StateProvenance {
     /// existed, whose frames are opaque; then not written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matte: Option<StateMatte>,
+    /// Where the clip and the plate set are in the media repository (plan
+    /// `2026-12-09-grey-backdrop-ml-matting.md`, Amendment 7 §A7.4), for a state baked with
+    /// `--media-source`; its clip is then not looked up in the bundle's `videos` directory.
+    /// Only format-4 records carry it. Absent otherwise, and then not written, so every
+    /// existing record keeps its bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<MediaReference>,
 }
 
 /// How a state's kept frames were chosen from its decoded clip.
@@ -520,23 +584,14 @@ pub fn bake_with_provenance_with_matte(
     seams: &BTreeMap<AnimState, SeamRepair>,
     matte: Option<&MatteSpec>,
 ) -> Result<MediaProvenance, ProvenanceError> {
-    let names = clip_names(clips, videos_dir)?;
-    let slices: Vec<SliceClip> = clips
-        .iter()
-        .map(|clip| SliceClip {
-            slot: SliceKey::Action(clip.state),
-            path: clip.path.clone(),
-            origin: clip.origin.clone(),
-        })
-        .collect();
-    bake_named_slices(
+    bake_with_provenance_with_plates(
         slug,
-        &slices,
-        names,
-        output_dir,
+        clips,
+        (videos_dir, output_dir),
         spec,
-        (seams, None),
+        seams,
         (matte, None),
+        None,
     )
 }
 
@@ -546,9 +601,14 @@ pub fn bake_with_provenance_with_matte(
 /// [`StateMatte::Plates`], and a record with one is written as
 /// [`PLATES_PROVENANCE_FORMAT_VERSION`].
 ///
+/// With `media` (`--media-source`, plan Amendment 7 §A7.4) every state's record also names
+/// where its clip and plate set are in the media repository ([`MediaReference`]); a record
+/// with one is written as [`PLATES_PROVENANCE_FORMAT_VERSION`] too.
+///
 /// # Errors
 /// As [`bake_with_provenance_with_matte`], and [`BakerError::Plates`] (through
-/// [`ProvenanceError::Bake`]) for a refused plate set. Nothing is written then.
+/// [`ProvenanceError::Bake`]) for a refused plate set; [`ProvenanceError::MediaPathOutside`]
+/// for a clip or plate set outside `media`'s checkout. Nothing is written then.
 pub fn bake_with_provenance_with_plates(
     slug: &str,
     clips: &[BakeClip],
@@ -556,16 +616,19 @@ pub fn bake_with_provenance_with_plates(
     spec: FrameSpec,
     seams: &BTreeMap<AnimState, SeamRepair>,
     (matte, plates): (Option<&MatteSpec>, Option<PlatesInputs<'_>>),
+    media: Option<&MediaSource>,
 ) -> Result<MediaProvenance, ProvenanceError> {
     let names = clip_names(clips, videos_dir)?;
-    let slices: Vec<SliceClip> = clips
+    let mut slices: Vec<SliceClip> = clips
         .iter()
         .map(|clip| SliceClip {
             slot: SliceKey::Action(clip.state),
             path: clip.path.clone(),
             origin: clip.origin.clone(),
+            media: None,
         })
         .collect();
+    attach_media(&mut slices, media, plates)?;
     bake_named_slices(
         slug,
         &slices,
@@ -586,6 +649,30 @@ pub struct SliceClip {
     pub path: PathBuf,
     /// Where it came from.
     pub origin: ClipOrigin,
+    /// Where the clip and its plate set are in the media repository, recorded as the slice's
+    /// `media`; `None` for a clip that is only in the videos directory.
+    pub media: Option<MediaReference>,
+}
+
+/// Sets each slice's `media` to its reference in `media`'s checkout, the plate set from
+/// `plates` included; leaves every slice as it is without `media`.
+///
+/// # Errors
+/// [`ProvenanceError::MediaPathOutside`] or [`ProvenanceError::Io`] from
+/// [`MediaSource::reference`].
+fn attach_media(
+    slices: &mut [SliceClip],
+    media: Option<&MediaSource>,
+    plates: Option<PlatesInputs<'_>>,
+) -> Result<(), ProvenanceError> {
+    let Some(media) = media else {
+        return Ok(());
+    };
+    for slice in slices {
+        let set = plates.and_then(|plates| plates.sets.get(&slice.slot));
+        slice.media = Some(media.reference(slice.slot, &slice.path, set.map(PathBuf::as_path))?);
+    }
+    Ok(())
 }
 
 /// Bakes the clips of a mode atlas (plan `2026-11-09-effect-visualization.md` WP13) into
@@ -611,11 +698,11 @@ pub fn bake_mode_with_provenance(
     bake_mode_with_provenance_with_matte(
         atlas,
         clips,
-        videos_dir,
-        output_dir,
+        (videos_dir, output_dir),
         spec,
         (seams, reframe),
         (None, None),
+        None,
     )
 }
 
@@ -623,20 +710,23 @@ pub fn bake_mode_with_provenance(
 /// `per_clip` entry may name the mode atlas or a clip's stem; the slices `plates` names are
 /// baked from their pre-matted alpha plates instead (plan
 /// `2026-12-09-grey-backdrop-ml-matting.md`, D-4). The seam repairs and the reframe record
-/// come as one pair, and so do the matte spec and the plates.
+/// come as one pair, and so do the matte spec and the plates; `media` records each slice's
+/// place in the media repository, as for [`bake_with_provenance_with_plates`], over any
+/// `media` the clips carry.
 ///
 /// # Errors
 /// As [`bake_mode_with_provenance`], and [`BakerError::Matte`] (through
 /// [`ProvenanceError::Bake`]) for an invalid spec or a refused clip; [`BakerError::Plates`]
-/// for a refused plate set.
+/// for a refused plate set; [`ProvenanceError::MediaPathOutside`] for a clip or plate set
+/// outside `media`'s checkout.
 pub fn bake_mode_with_provenance_with_matte(
     atlas: &str,
     clips: &[SliceClip],
-    videos_dir: &Path,
-    output_dir: &Path,
+    (videos_dir, output_dir): (&Path, &Path),
     spec: FrameSpec,
     (seams, reframe): (&BTreeMap<AnimState, SeamRepair>, Option<ReframeRecord>),
     (matte, plates): (Option<&MatteSpec>, Option<PlatesInputs<'_>>),
+    media: Option<&MediaSource>,
 ) -> Result<MediaProvenance, ProvenanceError> {
     let videos = canonical(videos_dir)?;
     let names = clips
@@ -651,9 +741,11 @@ pub fn bake_mode_with_provenance_with_matte(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let mut clips = clips.to_vec();
+    attach_media(&mut clips, media, plates)?;
     bake_named_slices(
         atlas,
-        clips,
+        &clips,
         names,
         output_dir,
         spec,
@@ -665,7 +757,7 @@ pub fn bake_mode_with_provenance_with_matte(
 /// The shared bake of [`bake_with_provenance_with_matte`],
 /// [`bake_mode_with_provenance_with_matte`] and `rebake`: `names` holds each clip's file name
 /// inside the videos directory, in the order of `clips`; the seam repairs and the reframe
-/// record (if any) come as one pair.
+/// record (if any) come as one pair. Each clip's `media` is recorded as its slice's.
 pub(crate) fn bake_named_slices(
     name: &str,
     clips: &[SliceClip],
@@ -713,6 +805,7 @@ pub(crate) fn bake_named_slices(
             seam: seam.get(&clip.slot).copied().flatten(),
             decode: decode.get(&clip.slot).cloned(),
             matte: matte.get(&clip.slot).cloned().flatten(),
+            media: clip.media.clone(),
         };
         match clip.slot {
             SliceKey::Action(state) => states.insert(state, record),
@@ -726,6 +819,7 @@ pub(crate) fn bake_named_slices(
         .any(|record: &StateProvenance| {
             matches!(record.matte, Some(StateMatte::Plates { .. }))
                 || matches!(record.origin, ClipOrigin::ExternalClip { .. })
+                || record.media.is_some()
         });
     let provenance = MediaProvenance {
         format_version: if plated {
@@ -1350,6 +1444,14 @@ pub enum UnverifiedReason {
         /// Why.
         message: String,
     },
+    /// A state's `media` reference is malformed (plan Amendment 7 §A7.5 (1),
+    /// [`reference_problem`]), or no media repository is declared for it.
+    MediaReferenceInvalid {
+        /// The state, or the mode atlas slice, as text.
+        state: String,
+        /// What is wrong.
+        message: String,
+    },
     /// A state's matte disagrees with the alpha route of the style generation its clip was
     /// asked on (`media_style.ron` `routes`, plan `2026-12-09-grey-backdrop-ml-matting` D-6):
     /// for example a grey clip baked opaque, or a plated state whose clip names no generation
@@ -1445,6 +1547,9 @@ impl std::fmt::Display for UnverifiedReason {
             Self::RouteMismatch { state, message } => {
                 write!(f, "{state:?}: alpha route: {message}")
             }
+            Self::MediaReferenceInvalid { state, message } => {
+                write!(f, "{state}: media reference: {message}")
+            }
         }
     }
 }
@@ -1471,6 +1576,9 @@ pub struct VerifyContext<'a> {
     /// The `routes` of `media_style.ron` (D-6): each state's matte must agree with the route
     /// of the generation its clip was asked on. Without them no state is checked for its route.
     pub routes: Option<&'a BTreeMap<String, crate::plates::AlphaRoute>>,
+    /// The declared media repository (`media/media_repository.ron`); without it no state's
+    /// `media` reference is well formed.
+    pub media_repository: Option<&'a MediaRepository>,
 }
 
 /// Every reason why `media` of `slug` is not verified; empty when it is. See the module docs.
@@ -1511,7 +1619,12 @@ pub fn verify_provenance(
     check_sharing(&provenance, &mut reasons);
     check_concept_frames(&provenance, media, context.concept_frames, &mut reasons);
     for (state, record) in &provenance.states {
-        check_clip(*state, record, context.videos_dir, &mut reasons);
+        check_clip(
+            *state,
+            record,
+            (context.videos_dir, context.media_repository.is_some()),
+            &mut reasons,
+        );
         check_origin(slug, *state, record, context.ledger, &mut reasons);
         check_plates(*state, record, context.plates, &mut reasons);
         if let Some(routes) = context.routes {
@@ -1755,10 +1868,13 @@ fn check_concept_frames(
     }
 }
 
+/// The state's clip: a plain file name, and either its well-formed `media` reference (whose
+/// contents `verify-media` checks) or its bytes in `videos_dir`, which must hash as recorded.
+/// `repository_declared` says whether a media repository is declared.
 fn check_clip(
     state: AnimState,
     record: &StateProvenance,
-    videos_dir: &Path,
+    (videos_dir, repository_declared): (&Path, bool),
     reasons: &mut Vec<UnverifiedReason>,
 ) {
     let mut components = Path::new(&record.clip).components();
@@ -1771,6 +1887,15 @@ fn check_clip(
             state,
             clip: record.clip.clone(),
         });
+        return;
+    }
+    if record.media.is_some() {
+        if let Some(message) = reference_problem(record, repository_declared) {
+            reasons.push(UnverifiedReason::MediaReferenceInvalid {
+                state: format!("{state:?}"),
+                message,
+            });
+        }
         return;
     }
     match file_sha256(&videos_dir.join(&record.clip)) {
@@ -1803,12 +1928,7 @@ fn check_route(
     reasons: &mut Vec<UnverifiedReason>,
 ) {
     use crate::plates::AlphaRoute;
-    let generation = match &record.origin {
-        ClipOrigin::Veo { style_version, .. }
-        | ClipOrigin::ExternalVeo { style_version, .. }
-        | ClipOrigin::ExternalClip { style_version, .. } => style_version.as_deref(),
-        ClipOrigin::LegacyVeo { .. } => None,
-    };
+    let generation = record.origin.style_version();
     let route = generation.and_then(|id| routes.get(id).map(|route| (id, *route)));
     let plated = matches!(record.matte, Some(StateMatte::Plates { .. }));
     let message = match route {
@@ -2112,6 +2232,8 @@ pub struct ModeVerifyContext<'a> {
     pub ledger: Option<&'a [NumberedRecord]>,
     /// The registered style generations, as [`VerifyContext::styles`].
     pub styles: Option<&'a StyleGenerations>,
+    /// The declared media repository, as [`VerifyContext::media_repository`].
+    pub media_repository: Option<&'a MediaRepository>,
 }
 
 /// Every reason why the mode atlas of `slug` in mode `stance` (`<slug>-<mode>`, plan
@@ -2163,13 +2285,22 @@ fn check_mode_slice(
     reasons: &mut Vec<UnverifiedReason>,
 ) {
     let mismatch = |message: String| UnverifiedReason::ModeClipMismatch { slot, message };
-    match file_sha256(&context.videos_dir.join(&record.clip)) {
-        Ok(actual) if actual == record.clip_sha256 => {}
-        Ok(_) => reasons.push(mismatch(format!(
-            "clip '{}' differs from the record",
-            record.clip
-        ))),
-        Err(error) => reasons.push(mismatch(error.to_string())),
+    if record.media.is_some() {
+        if let Some(message) = reference_problem(record, context.media_repository.is_some()) {
+            reasons.push(UnverifiedReason::MediaReferenceInvalid {
+                state: slot.to_string(),
+                message,
+            });
+        }
+    } else {
+        match file_sha256(&context.videos_dir.join(&record.clip)) {
+            Ok(actual) if actual == record.clip_sha256 => {}
+            Ok(_) => reasons.push(mismatch(format!(
+                "clip '{}' differs from the record",
+                record.clip
+            ))),
+            Err(error) => reasons.push(mismatch(error.to_string())),
+        }
     }
     let Some(ledger) = context.ledger else {
         reasons.push(mismatch("no ledger was supplied (--ledger)".into()));
@@ -2283,6 +2414,7 @@ mod tests {
                         noise_milli: 9,
                         coverage_permille: 320,
                     }),
+                    media: None,
                 },
             )]),
         };
@@ -2319,7 +2451,156 @@ mod tests {
             seam: None,
             matte,
             decode: None,
+            media: None,
         }
+    }
+
+    /// A plated matte of plate set `id`, every figure zero.
+    fn plated(id: &str) -> StateMatte {
+        StateMatte::Plates {
+            plates_sha256: format!("{id}{}", "0".repeat(48)),
+            plate_set_id: id.into(),
+            tool: Box::new(crate::plates::record::PlateTool {
+                id: "tool".into(),
+                version: "1".into(),
+                tree_sha256: "a".repeat(64),
+                lock_sha256: None,
+            }),
+            alpha_source: Box::new(crate::plates::record::AlphaSourceRecord {
+                id: "source".into(),
+                models: Vec::new(),
+                seed_mask_sha256: None,
+            }),
+            params_sha256: "b".repeat(64),
+            backdrop_srgb8: [128, 128, 128],
+            checks: crate::plates::checks::PlatesChecks {
+                backdrop_delta_srgb8: 0,
+                noise_milli: 0,
+                cut_subject_ppm: 0,
+                cut_subject_region: None,
+                stray_veil_ppm: 0,
+                stray_veil_region: None,
+                far_transparent_ppm: 0,
+                kept_backdrop_ppm: 0,
+                coverage_min_permille: 0,
+                coverage_max_permille: 0,
+                core_hole: None,
+            },
+            model_input_sha256: None,
+            algorithm_version: None,
+        }
+    }
+
+    /// A plated state of `probe_idle.mp4` on generation `g3`, with a well-formed reference.
+    fn referenced_state() -> StateProvenance {
+        let mut state = routed_state(Some("g3"), Some(plated("0123456789abcdef")));
+        state.media = Some(MediaReference {
+            commit: "c".repeat(40),
+            clip: "raw/videos_g3/probe_idle.mp4".into(),
+            plates: Some("plates/g3/probe_idle/0123456789abcdef".into()),
+            plates_record_sha256: Some("d".repeat(64)),
+        });
+        state
+    }
+
+    /// A change to a reference in a test.
+    type Change = fn(&mut MediaReference);
+
+    #[test]
+    fn a_well_formed_reference_passes_and_each_malformed_field_is_named() {
+        let good = referenced_state();
+        assert_eq!(reference_problem(&good, true), None);
+        assert!(reference_problem(&good, false)
+            .is_some_and(|message| message.contains("media_repository.ron")));
+        let mut no_media = good.clone();
+        no_media.media = None;
+        assert_eq!(reference_problem(&no_media, false), None);
+        let broken: [(&str, Change); 7] = [
+            ("commit", |m| m.commit = "C".repeat(40)),
+            ("clip", |m| m.clip = "raw/videos_g3/other_idle.mp4".into()),
+            ("clip", |m| m.clip = "../probe_idle.mp4".into()),
+            ("plates", |m| {
+                m.plates = Some("plates/g2/probe_idle/0123456789abcdef".into());
+            }),
+            ("none are named", |m| m.plates = None),
+            ("plates_record_sha256", |m| m.plates_record_sha256 = None),
+            ("plates_record_sha256", |m| {
+                m.plates_record_sha256 = Some("D".repeat(64));
+            }),
+        ];
+        for (named, change) in broken {
+            let mut state = good.clone();
+            if let Some(media) = state.media.as_mut() {
+                change(media);
+            }
+            let problem = reference_problem(&state, true);
+            assert!(
+                problem.as_deref().is_some_and(|text| text.contains(named)),
+                "{named}: {problem:?}"
+            );
+        }
+        let mut opaque = good.clone();
+        opaque.matte = None;
+        assert!(reference_problem(&opaque, true).is_some());
+        let mut legacy = good;
+        legacy.origin = ClipOrigin::LegacyVeo {
+            commit: "e".repeat(40),
+        };
+        assert!(reference_problem(&legacy, true)
+            .is_some_and(|message| message.contains("style generation")));
+    }
+
+    #[test]
+    fn check_clip_judges_a_referenced_state_by_its_reference_not_the_videos_directory() {
+        let good = referenced_state();
+        let mut reasons = Vec::new();
+        check_clip(
+            AnimState::Idle,
+            &good,
+            (Path::new("/nonexistent"), true),
+            &mut reasons,
+        );
+        assert_eq!(reasons, Vec::new());
+        check_clip(
+            AnimState::Idle,
+            &good,
+            (Path::new("/nonexistent"), false),
+            &mut reasons,
+        );
+        assert!(matches!(
+            reasons.as_slice(),
+            [UnverifiedReason::MediaReferenceInvalid { .. }]
+        ));
+    }
+
+    #[test]
+    fn the_new_plates_fields_and_media_are_written_only_when_present() -> Result<(), ron::Error> {
+        let mut state = referenced_state();
+        let pretty = || PrettyConfig::default().new_line("\n".to_string());
+        let text = ron::ser::to_string_pretty(&state, pretty())?;
+        assert!(text.contains("media: Some("), "{text}");
+        assert!(!text.contains("model_input_sha256"), "{text}");
+        assert!(!text.contains("algorithm_version"), "{text}");
+        assert_eq!(
+            ron::from_str::<StateProvenance>(&text).ok(),
+            Some(state.clone())
+        );
+        if let Some(StateMatte::Plates {
+            model_input_sha256,
+            algorithm_version,
+            ..
+        }) = state.matte.as_mut()
+        {
+            *model_input_sha256 = Some("f".repeat(64));
+            *algorithm_version = Some(crate::plates::PLATES_ALGORITHM_VERSION);
+        }
+        state.media = None;
+        let text = ron::ser::to_string_pretty(&state, pretty())?;
+        assert!(!text.contains("media:"), "{text}");
+        assert!(text.contains("model_input_sha256: Some("), "{text}");
+        assert!(text.contains("algorithm_version: Some("), "{text}");
+        assert_eq!(ron::from_str::<StateProvenance>(&text).ok(), Some(state));
+        Ok(())
     }
 
     #[test]
@@ -2382,9 +2663,15 @@ mod tests {
             seam: None,
             matte: None,
             decode: None,
+            media: None,
         };
         let mut reasons = Vec::new();
-        check_clip(AnimState::Idle, &record, Path::new("."), &mut reasons);
+        check_clip(
+            AnimState::Idle,
+            &record,
+            (Path::new("."), true),
+            &mut reasons,
+        );
         assert!(matches!(
             reasons.as_slice(),
             [UnverifiedReason::ClipNameInvalid { .. }]

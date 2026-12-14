@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+# The media verification of plan docs/plans/2026-12-09-grey-backdrop-ml-matting.md, Amendment 7 §A7.5 (3):
+# the `media-verify` CI job runs exactly this script, and so can anyone locally.
+#
+# Responsibility: check every shipped atlas whose provenance names its clip and plate set in the media
+# repository against that repository at the pinned commits, with the real baker:
+#   1. a blobless clone (`git clone --filter=blob:none --no-checkout`) of the URL in
+#      assets/media/media_repository.ron (`asset_baker verify-media --print repository`);
+#   2. for each pinned commit, which must be an ancestor of the media repository's `main` (a rewritten
+#      or unpushed media history fails), a sparse `git worktree` at <work>/checkouts/<commit>/ holding
+#      only the paths the records name (`verify-media --print paths`);
+#   3. `asset_baker verify-media` over the atlases of this shard, with `--rebake` where it matters:
+#      all of them when the diff touches crates/asset_baker/, assets/catalog/media_style.ron or
+#      assets/media/media_repository.ron; only the touched atlases when it touches only
+#      assets/textures/; none otherwise. Without a diff base, all of them.
+# Nothing is skipped: a missing commit, path or file fails the run. Nothing under assets/ is written.
+# The work directory is reused between runs (CI caches it), so a second run fetches only what is new.
+#
+# Usage:
+#   tools/media_verify/run [--work DIR] [--rebake auto|all|none] [--diff-base REV] [--shard K/N]
+#                          [--baker PATH] [--assets DIR]
+#     --work DIR        clone and checkouts (default: ~/scratch/media-verify)
+#     --rebake MODE     auto (default): from the diff against --diff-base, as above
+#     --diff-base REV   the commit the change is compared with (CI: the push's `before`, or the pull
+#                       request's base); an unknown or all-zero REV re-bakes everything
+#     --shard K/N       only the K-th of N contiguous slices of the atlases in name order (default 1/1)
+#     --baker PATH      a built asset_baker; default: build the release baker with cargo
+#     --assets DIR      the asset bundle whose atlases are checked (default: the repository's assets/;
+#                       another bundle, for example a scratch bake, is checked the same way)
+set -euo pipefail
+
+REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+WORK="${HOME}/scratch/media-verify"
+REBAKE="auto"
+DIFF_BASE=""
+SHARD="1/1"
+BAKER=""
+ASSETS="${REPO_ROOT}/assets"
+
+fail() {
+    echo "media-verify: $*" >&2
+    exit 1
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --work) WORK="$2"; shift 2 ;;
+        --rebake) REBAKE="$2"; shift 2 ;;
+        --diff-base) DIFF_BASE="$2"; shift 2 ;;
+        --shard) SHARD="$2"; shift 2 ;;
+        --baker) BAKER="$2"; shift 2 ;;
+        --assets) ASSETS="$2"; shift 2 ;;
+        *) echo "media-verify: unknown argument '$1'" >&2; exit 2 ;;
+    esac
+done
+case "${REBAKE}" in auto|all|none) ;; *) echo "media-verify: --rebake must be auto, all or none" >&2; exit 2 ;; esac
+[[ "${SHARD}" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || { echo "media-verify: --shard must be K/N" >&2; exit 2; }
+SHARD_K="${BASH_REMATCH[1]}"
+SHARD_N="${BASH_REMATCH[2]}"
+(( SHARD_K <= SHARD_N )) || { echo "media-verify: shard ${SHARD} does not exist" >&2; exit 2; }
+mkdir -p "${WORK}"
+WORK="$(cd -- "${WORK}" && pwd -P)"
+
+if [[ -z "${BAKER}" ]]; then
+    (cd "${REPO_ROOT}" && cargo build --release --locked -p asset_baker --bin asset_baker)
+    BAKER="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}/release/asset_baker"
+fi
+[[ -x "${BAKER}" ]] || fail "no baker at '${BAKER}'"
+baker() {
+    "${BAKER}" --assets "${ASSETS}" "$@"
+}
+
+# The atlases of this shard, in name order.
+mapfile -t ALL_ATLASES < <(baker verify-media --print atlases)
+TOTAL=${#ALL_ATLASES[@]}
+FIRST=$(( (SHARD_K - 1) * TOTAL / SHARD_N ))
+LAST=$(( SHARD_K * TOTAL / SHARD_N ))
+ATLASES=("${ALL_ATLASES[@]:FIRST:LAST-FIRST}")
+echo "media-verify: ${TOTAL} atlas(es) with media; shard ${SHARD} checks ${#ATLASES[@]}."
+
+# Which of them to re-bake.
+rebake_all=false
+declare -A TOUCHED=()
+if [[ "${REBAKE}" == "all" ]]; then
+    rebake_all=true
+elif [[ "${REBAKE}" == "auto" ]]; then
+    if [[ -z "${DIFF_BASE}" || "${DIFF_BASE}" =~ ^0+$ ]] \
+        || ! git -C "${REPO_ROOT}" cat-file -e "${DIFF_BASE}^{commit}" 2>/dev/null; then
+        echo "media-verify: no usable diff base '${DIFF_BASE}'; re-baking every atlas."
+        rebake_all=true
+    else
+        while IFS= read -r changed; do
+            case "${changed}" in
+                crates/asset_baker/*|assets/catalog/media_style.ron|assets/media/media_repository.ron)
+                    rebake_all=true ;;
+                assets/textures/*)
+                    name="${changed#assets/textures/}"
+                    name="${name%.png}"; name="${name%.flipbook.ron}"; name="${name%.provenance.ron}"
+                    TOUCHED["${name}"]=1 ;;
+            esac
+        done < <(git -C "${REPO_ROOT}" diff --name-only "${DIFF_BASE}" HEAD)
+    fi
+fi
+REBAKED=()
+CHECKED=()
+for atlas in "${ATLASES[@]}"; do
+    if ${rebake_all} || [[ -n "${TOUCHED[${atlas}]:-}" ]]; then
+        REBAKED+=("${atlas}")
+    else
+        CHECKED+=("${atlas}")
+    fi
+done
+echo "media-verify: re-baking ${#REBAKED[@]}, checking ${#CHECKED[@]} without a re-bake."
+
+# The clone and one sparse worktree per pinned commit.
+URL="$(baker verify-media --print repository)"
+CLONE="${WORK}/clone"
+CHECKOUTS="${WORK}/checkouts"
+mkdir -p "${CHECKOUTS}"
+if [[ ! -d "${CLONE}/.git" ]]; then
+    git clone --quiet --filter=blob:none --no-checkout "${URL}" "${CLONE}"
+else
+    git -C "${CLONE}" remote set-url origin "${URL}"
+    git -C "${CLONE}" fetch --quiet --filter=blob:none origin
+fi
+git -C "${CLONE}" worktree prune
+atlas_args=()
+for atlas in "${ATLASES[@]}"; do atlas_args+=(--atlas "${atlas}"); done
+declare -A PATTERNS=()
+if [[ ${#ATLASES[@]} -gt 0 ]]; then
+    while read -r commit path; do
+        pattern="/${path}"
+        [[ "${path}" == plates/* ]] && pattern="${pattern}/"
+        PATTERNS["${commit}"]+="${pattern}"$'\n'
+    done < <(baker verify-media --print paths "${atlas_args[@]}")
+fi
+for commit in "${!PATTERNS[@]}"; do
+    git -C "${CLONE}" cat-file -e "${commit}^{commit}" 2>/dev/null \
+        || fail "commit ${commit} is not in ${URL}"
+    git -C "${CLONE}" merge-base --is-ancestor "${commit}" refs/remotes/origin/main \
+        || fail "commit ${commit} is not an ancestor of ${URL}'s main"
+    tree="${CHECKOUTS}/${commit}"
+    if [[ ! -d "${tree}" ]]; then
+        git -C "${CLONE}" worktree add --quiet --no-checkout --detach "${tree}" "${commit}"
+    fi
+    mapfile -t patterns < <(printf '%s' "${PATTERNS[${commit}]}")
+    git -C "${tree}" sparse-checkout set --no-cone -- "${patterns[@]}"
+    git -C "${tree}" checkout --quiet --detach "${commit}"
+    git -C "${tree}" reset --quiet --hard "${commit}"
+    echo "media-verify: ${commit}: ${#patterns[@]} path(s) checked out."
+done
+
+# The verification itself.
+if [[ ${TOTAL} -eq 0 ]]; then
+    baker verify-media --media-checkouts "${CHECKOUTS}"
+    exit 0
+fi
+status=0
+if [[ ${#REBAKED[@]} -gt 0 ]]; then
+    args=()
+    for atlas in "${REBAKED[@]}"; do args+=(--atlas "${atlas}"); done
+    baker verify-media --media-checkouts "${CHECKOUTS}" --rebake "${args[@]}" || status=1
+fi
+if [[ ${#CHECKED[@]} -gt 0 ]]; then
+    args=()
+    for atlas in "${CHECKED[@]}"; do args+=(--atlas "${atlas}"); done
+    baker verify-media --media-checkouts "${CHECKOUTS}" "${args[@]}" || status=1
+fi
+exit "${status}"

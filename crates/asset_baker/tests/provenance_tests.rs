@@ -186,6 +186,7 @@ impl Fixture {
                         seam: None,
                         decode: None,
                         matte: None,
+                        media: None,
                     },
                 )
             })
@@ -229,6 +230,7 @@ impl Fixture {
                 styles,
                 plates: None,
                 routes: None,
+                media_repository: None,
             },
         )
     }
@@ -1080,6 +1082,7 @@ fn a_bake_writes_provenance_that_the_audit_verifies() {
             styles: None,
             plates: None,
             routes: None,
+            media_repository: None,
         },
     );
     let entry = report.entries.iter().find(|e| e.slug == slug).unwrap();
@@ -1186,6 +1189,7 @@ fn a_repaired_state_records_its_seam_and_the_audit_still_verifies() {
             styles: None,
             plates: None,
             routes: None,
+            media_repository: None,
         },
     );
     let entry = report.entries.iter().find(|e| e.slug == slug).unwrap();
@@ -1277,6 +1281,7 @@ fn a_record_written_before_seam_repair_existed_still_loads() {
         seam: None,
         decode: None,
         matte: None,
+        media: None,
     };
     let text = ron::to_string(&record).unwrap();
     assert!(
@@ -1373,6 +1378,189 @@ fn provenance_formats_one_two_and_three_all_read() {
     assert_eq!(PROVENANCE_FORMAT_VERSION, 3);
 }
 
+// --- Media references (plan 2026-12-09-grey-backdrop-ml-matting, Amendment 7 §A7.5 (1)) ------
+
+/// The committed plates fixture's plate set: its id and the SHA-256 of its `plates.ron`.
+fn fixture_plate_set() -> (String, String) {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/plates/400b43dc651d109b");
+    let plates = asset_baker::plates::record::load_plate_set(&dir).expect("the fixture loads");
+    let record = std::fs::read(dir.join("plates.ron")).expect("plates.ron");
+    (plates.record.plate_set_id(), sha256_hex(&record))
+}
+
+impl Fixture {
+    /// Rewrites the provenance record with `change` applied to its Idle state.
+    fn edit_idle(&self, change: impl FnOnce(&mut StateProvenance)) {
+        let path = provenance_path(&self.textures(), &self.slug).expect("valid slug");
+        let mut record = MediaProvenance::load(&path).expect("record");
+        change(record.states.get_mut(&AnimState::Idle).expect("Idle"));
+        record.save(&path).expect("save");
+    }
+
+    /// The fixture's entry when audited with `repository` declared.
+    fn audited_with_repository(
+        &self,
+        repository: Option<&asset_baker::provenance::MediaRepository>,
+    ) -> MediaAuditRecord {
+        let required = self.required();
+        self.entry(&audit_media(
+            self.root.path(),
+            &catalog(),
+            &AuditInputs {
+                required: &required,
+                ledger: None,
+                styles: None,
+                plates: None,
+                routes: None,
+                media_repository: repository,
+            },
+        ))
+    }
+}
+
+fn is_media_invalid(reason: &UnverifiedReason) -> bool {
+    matches!(reason, UnverifiedReason::MediaReferenceInvalid { state, .. } if state == "Idle")
+}
+
+/// A state whose record names its clip in the media repository verifies without the clip in
+/// the bundle; each malformed field of the reference, and an undeclared repository, is named;
+/// the same record without the reference and without the clip is `ClipUnreadable`, so a bake
+/// that forgot `--media-source` cannot ship.
+#[test]
+fn a_state_that_names_its_media_verifies_without_its_clip_in_the_bundle() {
+    let fixture = Fixture::new(&combat_identity(&catalog()));
+    let repository = asset_baker::provenance::MediaRepository::load(&shipped_assets())
+        .expect("the shipped media repository loads");
+    let clip = fixture.clip_name(AnimState::Idle);
+    std::fs::remove_file(fixture.clip_path(AnimState::Idle)).expect("remove the clip");
+    let reference = asset_baker::provenance::MediaReference {
+        commit: "1".repeat(40),
+        clip: format!("raw/videos_g3/{clip}"),
+        plates: None,
+        plates_record_sha256: None,
+    };
+    fixture.edit_idle(|state| state.media = Some(reference.clone()));
+    let entry = fixture.audited_with_repository(Some(&repository));
+    assert_eq!(entry.status, MediaAuditStatus::Verified, "{entry:?}");
+    assert_unverified(&fixture.audited_with_repository(None), is_media_invalid);
+
+    let broken: [fn(&mut asset_baker::provenance::MediaReference); 5] = [
+        |m| m.commit = "not a commit".into(),
+        |m| m.clip = "raw/videos_g3/another_idle.mp4".into(),
+        |m| m.clip = "/raw/videos_g3/x.mp4".into(),
+        |m| m.plates = Some("plates/g3/x/0123456789abcdef".into()),
+        |m| m.plates_record_sha256 = Some("e".repeat(64)),
+    ];
+    for change in broken {
+        let mut malformed = reference.clone();
+        change(&mut malformed);
+        fixture.edit_idle(|state| state.media = Some(malformed));
+        assert_unverified(
+            &fixture.audited_with_repository(Some(&repository)),
+            is_media_invalid,
+        );
+    }
+
+    fixture.edit_idle(|state| state.media = None);
+    assert_unverified(
+        &fixture.audited_with_repository(Some(&repository)),
+        |reason| {
+            matches!(
+                reason,
+                UnverifiedReason::ClipUnreadable {
+                    state: AnimState::Idle,
+                    ..
+                }
+            )
+        },
+    );
+}
+
+/// A plated state's reference names the plates fixture's set at
+/// `plates/<generation>/<clip stem>/<plate-set id>` with its `plates.ron` hash; any other path,
+/// or a missing hash, is `MediaReferenceInvalid`.
+#[test]
+fn a_plated_reference_must_name_its_plate_set_under_its_generation() {
+    let fixture = Fixture::new(&combat_identity(&catalog()));
+    let repository = asset_baker::provenance::MediaRepository::load(&shipped_assets())
+        .expect("the shipped media repository loads");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/plates/400b43dc651d109b");
+    let plates = asset_baker::plates::record::load_plate_set(&dir).expect("the fixture loads");
+    let (id, record_sha256) = fixture_plate_set();
+    let clip = fixture.clip_name(AnimState::Idle);
+    let stem = clip.trim_end_matches(".mp4").to_string();
+    let spec = asset_baker::MediaStyle::load(&shipped_assets())
+        .expect("the shipped style loads")
+        .plates;
+    let matte = asset_baker::StateMatte::Plates {
+        plates_sha256: plates.record.plates_sha256.clone(),
+        plate_set_id: id.clone(),
+        tool: Box::new(plates.record.tool.clone()),
+        alpha_source: Box::new(plates.record.alpha_source.clone()),
+        params_sha256: spec.params_sha256(),
+        backdrop_srgb8: plates.record.backdrop.srgb8,
+        checks: asset_baker::plates::checks::PlatesChecks {
+            backdrop_delta_srgb8: 0,
+            noise_milli: 0,
+            cut_subject_ppm: 0,
+            cut_subject_region: None,
+            stray_veil_ppm: 0,
+            stray_veil_region: None,
+            far_transparent_ppm: 0,
+            kept_backdrop_ppm: 0,
+            coverage_min_permille: 0,
+            coverage_max_permille: 0,
+            core_hole: None,
+        },
+        model_input_sha256: plates.record.source.model_input_sha256.clone(),
+        algorithm_version: Some(asset_baker::plates::PLATES_ALGORITHM_VERSION),
+    };
+    let well_formed = asset_baker::provenance::MediaReference {
+        commit: "2".repeat(40),
+        clip: format!("raw/videos_g3/{clip}"),
+        plates: Some(format!("plates/g3/{stem}/{id}")),
+        plates_record_sha256: Some(record_sha256),
+    };
+    let audited = |reference: asset_baker::provenance::MediaReference| {
+        fixture.edit_idle(|state| {
+            state.origin = ClipOrigin::ExternalClip {
+                generator: "Flow".into(),
+                model: "Omni".into(),
+                prompt_sha256: None,
+                prompt_variant: None,
+                keyframe_sha256: None,
+                last_frame_sha256: None,
+                style_version: Some("g3".into()),
+                ledger_line: None,
+            };
+            state.matte = Some(matte.clone());
+            state.media = Some(reference);
+        });
+        fixture
+            .audited_with_repository(Some(&repository))
+            .unverified
+    };
+    let reasons = audited(well_formed.clone());
+    assert!(!reasons.iter().any(is_media_invalid), "{reasons:?}");
+    for plates in [
+        Some(format!("plates/g2/{stem}/{id}")),
+        Some(format!("plates/g3/{stem}/0000000000000000")),
+        Some(format!("plates/g3/other_idle/{id}")),
+        None,
+    ] {
+        let reasons = audited(asset_baker::provenance::MediaReference {
+            plates,
+            ..well_formed.clone()
+        });
+        assert!(reasons.iter().any(is_media_invalid), "{reasons:?}");
+    }
+    let reasons = audited(asset_baker::provenance::MediaReference {
+        plates_record_sha256: None,
+        ..well_formed
+    });
+    assert!(reasons.iter().any(is_media_invalid), "{reasons:?}");
+}
+
 // --- The shipped bundle -------------------------------------------------------------------
 
 #[test]
@@ -1405,6 +1593,8 @@ fn every_shipped_provenance_file_verifies() {
     assert!(!ledger.is_empty(), "the committed ledger was found");
     let shipped_style =
         asset_baker::MediaStyle::load(&shipped_assets()).expect("the shipped style loads");
+    let shipped_repository = asset_baker::provenance::MediaRepository::load(&shipped_assets())
+        .expect("the shipped media repository loads");
     let report = audit_media(
         &shipped_assets(),
         &catalog,
@@ -1414,6 +1604,7 @@ fn every_shipped_provenance_file_verifies() {
             styles: Some(&shipped_style.style),
             plates: Some(&shipped_style.plates),
             routes: Some(&shipped_style.routes),
+            media_repository: Some(&shipped_repository),
         },
     );
     let textures = shipped_assets().join("textures");

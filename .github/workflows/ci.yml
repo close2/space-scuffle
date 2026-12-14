@@ -300,6 +300,64 @@ jobs:
           export MATTING_ASSET_BAKER="$GITHUB_WORKSPACE/target/debug/asset_baker"
           tools/matting/run pytest -v -m "not model"
 
+  # The media an atlas's provenance names in the media repository (plan
+  # docs/plans/2026-12-09-grey-backdrop-ml-matting.md, Amendment 7 §A7.5 (3)): clips, keyframes and plate
+  # sets are not in this repository, so this job clones the media repository named in
+  # assets/media/media_repository.ron without blobs, checks out only the paths the records name at each
+  # pinned commit (which must be an ancestor of the media repository's main), and runs the release
+  # baker's `verify-media` on them. It re-bakes every atlas with media when the change touches
+  # crates/asset_baker/, assets/catalog/media_style.ron or assets/media/media_repository.ron, only the
+  # touched atlases when it touches only assets/textures/, and none otherwise (the hash, P-1, P-2 and
+  # decode checks always run). The full re-bake is about 2 CPU hours (about 25 s per state), split by
+  # atlas name over four shards. Locally: tools/media_verify/run, the same script. `cargo gate` stays
+  # offline; T-M1 and T-M2 of plates_tests.rs prove the same path on the committed fixture.
+  media-verify:
+    name: Media verification (shard ${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/4", "2/4", "3/4", "4/4"]
+    # About 30 min of re-baking per shard when everything is re-baked, plus the build and the fetch.
+    timeout-minutes: 90
+
+    steps:
+      # The whole history, so that the diff against the push's or the pull request's base is known.
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # The canonical decode reads every clip through /usr/bin/ffmpeg.
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1.100.0
+
+      - name: Rust Cargo Cache
+        uses: Swatinem/rust-cache@v2
+
+      # The blobless clone and the sparse checkouts (about 650 MB of clips when every atlas ships),
+      # keyed by the records, which name every pinned commit and path; an older cache is reused and
+      # topped up by the script.
+      - name: Media checkout cache
+        uses: actions/cache@v4
+        with:
+          path: ~/media-verify
+          key: media-verify-${{ matrix.shard }}-${{ hashFiles('assets/textures/*.provenance.ron') }}
+          restore-keys: media-verify-${{ matrix.shard }}-
+
+      # A fetch failure fails the job loudly; the job is re-run, never skipped (risk K-12).
+      - name: Verify the media (tools/media_verify/run)
+        env:
+          DIFF_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: >-
+          tools/media_verify/run --work "$HOME/media-verify" --shard "${{ matrix.shard }}"
+          --diff-base "$DIFF_BASE"
+
   # The charter requires bit-for-bit identical simulation on every target. These jobs make
   # that claim executable: each target replays the same golden fixture, in debug and release,
   # so a platform or build-profile divergence fails with the first differing checkpoint.

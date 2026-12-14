@@ -209,6 +209,12 @@ pub enum ModeCommand {
         /// keying it (plan `2026-12-09-grey-backdrop-ml-matting.md`, D-4). Repeat per slice.
         #[arg(long = "plates", value_name = "SLICE=DIR")]
         plates: Vec<String>,
+        /// `ROOT=COMMIT`: ROOT is a checkout of the media repository at COMMIT (plan
+        /// `2026-12-09-grey-backdrop-ml-matting.md`, Amendment 7 §A7.4); every slice's record
+        /// names where its clip and plate set are in it, and a clip or plate set outside ROOT
+        /// is refused.
+        #[arg(long = "media-source", value_name = "ROOT=COMMIT")]
+        media_source: Option<String>,
     },
 }
 
@@ -287,6 +293,7 @@ pub fn run(assets: Option<&Path>, command: ModeCommand) -> RunResult {
             size,
             fps,
             plates,
+            media_source,
         } => run_bake(
             assets,
             ModeAtlasId {
@@ -299,6 +306,10 @@ pub fn run(assets: Option<&Path>, command: ModeCommand) -> RunResult {
                 ledger,
                 keyframes_dir,
                 plates: slice_plates(&plates)?,
+                media: media_source
+                    .as_deref()
+                    .map(asset_baker::provenance::MediaSource::parse)
+                    .transpose()?,
             },
             (size, fps),
         ),
@@ -734,6 +745,8 @@ struct BakeDirs {
     keyframes_dir: PathBuf,
     /// Slice → plate-set directory (`--plates`).
     plates: BTreeMap<SliceKey, PathBuf>,
+    /// The media repository checkout (`--media-source`).
+    media: Option<asset_baker::provenance::MediaSource>,
 }
 
 /// Parses `--plates SLICE=DIR` values; a slice named twice is refused.
@@ -817,7 +830,12 @@ fn run_bake(
                     path.display()
                 )
             })?;
-        clips.push(SliceClip { slot, path, origin });
+        clips.push(SliceClip {
+            slot,
+            path,
+            origin,
+            media: None,
+        });
     }
     let seams: BTreeMap<AnimState, _> = spec
         .loops
@@ -837,8 +855,7 @@ fn run_bake(
     let record = bake_mode_with_provenance_with_matte(
         &id.atlas_name(),
         &clips,
-        &dirs.videos_dir,
-        &dirs.output_dir,
+        (&dirs.videos_dir, &dirs.output_dir),
         FrameSpec { size, fps, framing },
         (&seams, reframe_record(spec, id, &dirs.keyframes_dir)?),
         (
@@ -848,6 +865,7 @@ fn run_bake(
                 sets: &dirs.plates,
             }),
         ),
+        dirs.media.as_ref(),
     )?;
     println!(
         "    Wrote '{}': {} states and {} morphs at {}x{} @ {} fps, with its provenance record.",
