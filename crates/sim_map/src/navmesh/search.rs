@@ -132,8 +132,8 @@ struct Node {
     // What: Each node carries its clearance funnel and advances it by its one entry portal. Only
     //      the portals since the apex are re-read, and only when the apex moves. The channel since
     //      the apex is an interned id (`MeshSearch::apex_trie`), not a list.
-    // Trade-off: About a hundred bytes more per node, up to four tangents per child, and one trie
-    //      entry per node.
+    // Trade-off: About 150 bytes more per node, a tangent per portal end and per bend, and one
+    //      trie entry per node.
     clearance: ClearanceFunnel,
 }
 
@@ -516,10 +516,10 @@ impl MeshSearch {
         (self.lanes.excess(word) <= lane.bound).then_some(word)
     }
 
-    fn push(&mut self, node: Node) {
+    fn push(&mut self, node: &Node) {
         let id = u32::try_from(self.nodes.len()).unwrap_or(NONE);
         let f = node.g.saturating_add(node.h).raw();
-        self.nodes.push(node);
+        self.nodes.push(*node);
         self.open.push(Reverse((f, node.triangle, id)));
     }
 
@@ -612,7 +612,7 @@ impl MeshSearch {
                 .iter()
                 .position(|&v| v == tv[next(k)])
                 .map_or(0, next);
-            self.push(Node {
+            self.push(&Node {
                 triangle: child,
                 entry: u8::try_from(entry).unwrap_or(NO_EDGE),
                 via: u8::try_from(k).unwrap_or(NO_EDGE),
@@ -1381,7 +1381,7 @@ impl MeshSearch {
         self.reset(query.mesh.triangle_count(), query.lane.is_some());
         self.begin_clampable(query.mesh.vertex_count());
         let since_apex = self.intern_apex(APEX_TRIE_ROOT, start_triangle);
-        self.push(Node {
+        self.push(&Node {
             triangle: start_triangle,
             entry: NO_EDGE,
             via: NO_EDGE,
