@@ -1042,7 +1042,6 @@ fn retry_query(known: &[bool]) -> sim_map::PathRequestWithVision<'_> {
 /// legality check holds it (pathfinding D-3). On the base the retry's visit cap leaves only
 /// channels with illegal pulls, and the request falls back to 58 portal midpoints.
 #[test]
-#[ignore = "B-286: plan 2026-12-14-partial-knowledge-navigation WP4 (D-4)"]
 fn a_legal_channel_is_never_given_up_for_a_fallback() {
     for corner in [false, true] {
         let (map, known, mut pathfinder) = retry_request(corner);
