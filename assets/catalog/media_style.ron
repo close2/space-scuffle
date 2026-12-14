@@ -838,11 +838,18 @@
         far_min: 0.05,              // P-5: and farther than this (codec ringing lies within)
         // P-5 (cut subject) and P-6 (stray veil), as re-specified by the plan's Amendment 3
         // §A3.6 (WP-Q), measured on the 24 pilot plate sets and the synthetic cases of
-        // plates/checks.rs (evidence docs/evidence/2026-12-09-grey-pilot-matting.md §7):
-        // - P-5, worst frame, ppm of the subject's neighbourhood: the 12 MatAnyone 2 sets 2 to
-        //   133, the 12 BiRefNet sets 2 to 262, the synthetic smoke, projectile, fire and
-        //   dropped sparks 0; a 30x30 hole cut in the subject 5936. 1000 leaves 7.5 times the
-        //   worst accepted set and refuses the hole by 5.9 times.
+        // plates/checks.rs (evidence docs/evidence/2026-12-09-grey-pilot-matting.md §7);
+        // P-5 changed by the plan's Amendment 8: a transparent far pixel counts only when its
+        // colour implies the silhouette's alpha against the nearest silhouette pixel
+        // (distance·255 >= silhouette_alpha·that pixel's distance), so the faint fringe a correct
+        // matte drops around kept sparks and glows no longer counts. Measured with the release
+        // baker on 66 sets (evidence §13):
+        // - P-5, worst frame, ppm of the subject's neighbourhood: every accepted set at most 149
+        //   (g3 sonic_bat_walk; rhino_beetle_attack 851 -> 42, the 12 MatAnyone 2 pilot sets at
+        //   most 26); the five g3 sets refused for spark and glow fringes 13 to 288 (were 1139
+        //   to 10094); the synthetic smoke, projectile, fire, dropped sparks and a spark's
+        //   dropped halo 0; a 30x30 hole cut in the subject 5936. 1000 leaves 3.5 times the
+        //   worst correct set and refuses the hole by 5.9 times.
         // - P-6, heaviest stray component, ppm of the frame: the 12 MatAnyone 2 sets and the
         //   synthetic positives 0, BiRefNet's other 10 sets at most 17; BiRefNet's gargoyle
         //   veils 246 (walk, frame 86) and 747 (attack, frame 49), a 120x80 block at alpha 0.1
@@ -857,21 +864,26 @@
         // P-9 (persistent core hole), added by the plan's Amendment 5 (the owner's S-P3 remedy)
         // and changed by its Amendment 6: a core pixel whose decoded colour lies within far_bin
         // of the backdrop and farther than far_bin from its frame-0 colour is revealed backdrop
-        // (a moving part uncovered it) and is no hole pixel. Measured with the release baker on
-        // the 12 MatAnyone 2 pilot sets, the g3 smoke set, the six g3 production sets accepted
-        // so far, the two g3 sets Amendment 5 refused wrongly, the canonical-input
-        // siege_workshop_idle set and the synthetic cases of plates/checks/core_hole.rs
-        // (evidence docs/evidence/2026-12-09-grey-pilot-matting.md §11 and §12). Longest chain
-        // of enclosed core holes of at least 200 px: the accepted sets at most 7 frames (the
-        // automaton's walk; was 16, the gargoyle's attack, now 4); abomination_behemoth_idle and
-        // amber_ferry_cocoon_idle none (were 33 and 29, their revealed gaps); the S-P3 siege
-        // hole 47 frames (49 to 95) at 572 to 631 px; the synthetic 30x30 hole every frame, a
-        // one-frame flicker 1, a thin gap, a limb that moves away and a revealed gap none.
-        // 24 frames refuses the siege hole by 1.96 times and leaves 3.4 times the longest
-        // accepted chain; 200 px lies 2.86 times below the siege hole's smallest frame.
+        // (a moving part uncovered it) and is no hole pixel; and by its Amendment 8: the core
+        // is frame 0's opaque pixels (alpha >= opaque_alpha), not its silhouette, so a
+        // translucent effect that thins (a portal's mist) is no hole. Measured with the release
+        // baker on 66 sets: the 12 MatAnyone 2 pilot sets, the g3 smoke set, the canonical-input
+        // siege_workshop_idle set, the g3 sets of Amendments 6 and 8 and 41 accepted g3 sets,
+        // and the synthetic cases of plates/checks/core_hole.rs (evidence
+        // docs/evidence/2026-12-09-grey-pilot-matting.md §11 to §13). Longest chain of enclosed
+        // core holes of at least 200 px: the accepted sets at most 23 frames
+        // (grav_harvester_attack, revealed gaps in a gem ring, inspected; next 14,
+        // sonic_bat_attack); shadow_tunnel_construct none (was 25, its mist);
+        // stellar_portal_dome_construct 22 (was 24, a crystal whose facets drain, for the
+        // owner's sheet); the real defects stay
+        // refused: prism_weaver_attack 30 frames (66 to 95) and the S-P3 siege hole 47 frames
+        // (49 to 95) at 572 to 631 px; the synthetic 30x30 hole every frame, a one-frame flicker
+        // 1, a thin gap, a limb that moves away, a revealed gap and a thinning translucent square
+        // none. 24 frames refuses the siege hole by 1.96 times; 200 px lies 2.86 times below the
+        // siege hole's smallest frame.
         // P-9 reads far_bin, so a change of noise_k, k_far or far_min moves P-9 too: whoever
         // changes them re-runs P-9's evidence sets (evidence §12).
-        core_erode_px: 8,           // P-9: the core is frame 0's silhouette eroded by this
+        core_erode_px: 8,           // P-9: the core is frame 0's opaque pixels eroded by this
         min_core_hole_px: 200,      // P-9: an enclosed core hole counts from this size
         min_core_hole_frames: 24,   // P-9: refused when one persists this many frames
         // P-8: tools whose plate sets the strict audit accepts; a non-strict bake records an

@@ -1,13 +1,18 @@
 //! The measured import checks P-3, P-5 to P-7 and P-9 of a plate set (plan
 //! `docs/plans/2026-12-09-grey-backdrop-ml-matting.md`, D-4; P-5 and P-6 as re-specified by
-//! Amendment 3 §A3.6, WP-Q; P-9 added by Amendment 5, the S-P3 remedy, and changed by Amendment 6).
+//! Amendment 3 §A3.6, WP-Q; P-9 added by Amendment 5, the S-P3 remedy, and changed by Amendments
+//! 6 and 8; P-5's implied-alpha condition added by Amendment 8).
 //!
 //! # Responsibility
 //! - [`NoiseAccumulator`] collects the OKLab distances of the transparent border-band pixels to
 //!   the fitted backdrop and turns them into the clip's [`NoiseFloor`].
 //! - [`CheckAccumulator`] then measures, frame by frame and with that floor known:
 //!   - **P-5, cut subject:** the share of the subject's neighbourhood (the silhouette dilated by
-//!     `cut_reach_px`) that is transparent yet far from the backdrop; the worst frame counts.
+//!     `cut_reach_px`) that is transparent, far from the backdrop, and whose colour implies at
+//!     least the silhouette's alpha against the nearest silhouette pixel; the worst frame counts.
+//!     The last condition (Amendment 8) tells a cut, whose transparent pixels carry the
+//!     subject's own contrast, from the faint fringe a correct matte drops around a kept spark
+//!     or glow, whose pixels carry a small part of it.
 //!   - **P-6, stray veil:** kept pixels with no colour evidence (within the backdrop's noise),
 //!     outside the excuse zone (the silhouette and every evidenced kept pixel, dilated by
 //!     `evidence_reach_px`), grouped into 8-connected components; the heaviest component of
@@ -15,7 +20,7 @@
 //!   - **P-7:** each frame's opaque share.
 //!   - **P-9, persistent core hole:** the longest run of frames through which an enclosed
 //!     hole of at least `min_core_hole_px` pixels stays open inside the subject's core (the
-//!     silhouette of frame 0 eroded by `core_erode_px`), judged on the alpha's shape and on
+//!     opaque pixels of frame 0 eroded by `core_erode_px`), judged on the alpha's shape and on
 //!     the source only to excuse backdrop a moving part reveals; see [`core_hole`].
 //!   - The figures P-5 and P-6 had before WP-Q, whole-clip shares, kept as recorded
 //!     diagnostics (`far_transparent_ppm`, `kept_backdrop_ppm`) and never refused.
@@ -122,8 +127,9 @@ pub struct PlatesChecks {
     /// thousandths.
     pub noise_milli: u32,
     /// P-5, cut subject: in the worst frame, the share of the subject's neighbourhood that is
-    /// transparent but farther than `max(noise·k_far, far_min)` from the backdrop, ppm of the
-    /// neighbourhood's pixels.
+    /// transparent but farther than `max(noise·k_far, far_min)` from the backdrop, and whose
+    /// colour implies at least the silhouette's alpha against the nearest silhouette pixel
+    /// (Amendment 8), ppm of the neighbourhood's pixels.
     pub cut_subject_ppm: u32,
     /// Where P-5's worst frame has those pixels (their bounding box); `None` when it has none.
     pub cut_subject_region: Option<FrameRegion>,
@@ -441,6 +447,77 @@ pub struct CheckAccumulator {
 /// A distance not measured: the pixel is in the silhouette, where no check needs it.
 pub(super) const NOT_MEASURED: u16 = u16::MAX;
 
+/// One source frame as P-5 reads it. Every slice holds `width·height` pixels in row order.
+struct FrameInput<'a> {
+    /// The canonical decode, 8-bit sRGB, 3 bytes per pixel.
+    rgb: &'a [u8],
+    /// The plate's alpha.
+    alpha: &'a [u8],
+    /// The binned distances to the backdrop below the silhouette ([`NOT_MEASURED`] in it).
+    bins: &'a [u16],
+    /// Alpha ≥ `silhouette_alpha`.
+    silhouette: &'a [bool],
+    /// The frame's smoothed backdrop, which also gives the frame's size.
+    backdrop: &'a Backdrop,
+}
+
+/// The silhouette pixel nearest to `(x, y)` within its `(2·reach + 1)²` window, by squared
+/// Euclidean distance `dx² + dy²`; on equal distances the first in row-major order of the
+/// window (the smaller `dy`, then the smaller `dx`). `None` when the window holds none.
+///
+/// Searches Chebyshev rings `d = 1..=reach` outwards. Once the first silhouette pixel turns up
+/// at ring `d0`, every pixel at Euclidean distance `d0·√2` or less lies within ring
+/// `⌈d0·√2⌉`, the smallest `d` with `d² ≥ 2·d0²`, so the search stops there (or at `reach`).
+fn nearest_silhouette(
+    silhouette: &[bool],
+    (width, height): (u32, u32),
+    (column, row): (u32, u32),
+    reach: u32,
+) -> Option<usize> {
+    let (width, height) = (i64::from(width), i64::from(height));
+    let (column, row) = (i64::from(column), i64::from(row));
+    // The best so far as (dx² + dy², dy, dx): the tuple order is the documented tie-break.
+    let mut best: Option<(i64, i64, i64)> = None;
+    let mut last_ring = i64::from(reach);
+    let mut found = false;
+    let mut ring = 1;
+    while ring <= last_ring {
+        for dy in -ring..=ring {
+            let y = row + dy;
+            if y < 0 || y >= height {
+                continue;
+            }
+            // Inner rows of the ring hold only its left and right pixels.
+            let step = if dy.abs() == ring { 1 } else { 2 * ring };
+            for dx in (-ring..=ring).step_by(usize::try_from(step).unwrap_or(1)) {
+                let x = column + dx;
+                if x < 0 || x >= width {
+                    continue;
+                }
+                let index = usize::try_from(y * width + x).unwrap_or(usize::MAX);
+                if !silhouette.get(index).copied().unwrap_or(false) {
+                    continue;
+                }
+                let key = (dx * dx + dy * dy, dy, dx);
+                if best.is_none_or(|held| key < held) {
+                    best = Some(key);
+                }
+            }
+        }
+        if best.is_some() && !found {
+            // The first ring with a silhouette pixel, d0: search on through ⌈d0·√2⌉.
+            found = true;
+            let mut stop = ring;
+            while stop * stop < 2 * ring * ring {
+                stop += 1;
+            }
+            last_ring = stop.min(i64::from(reach));
+        }
+        ring += 1;
+    }
+    best.and_then(|(_, dy, dx)| usize::try_from((row + dy) * width + column + dx).ok())
+}
+
 impl CheckAccumulator {
     /// An empty accumulator for a clip whose noise floor is `floor`.
     #[must_use]
@@ -473,8 +550,16 @@ impl CheckAccumulator {
         let frame = u32::try_from(frame).unwrap_or(u32::MAX);
         let bins = self.measure_distances(rgb, alpha, backdrop, spec);
         let silhouette: Vec<bool> = alpha.iter().map(|a| *a >= spec.silhouette_alpha).collect();
+        let opaque: Vec<bool> = alpha.iter().map(|a| *a >= spec.opaque_alpha).collect();
         self.add_diagnostics(alpha, &bins, &silhouette, size, spec);
-        let (ppm, region) = self.cut_subject(frame, alpha, &bins, &silhouette, size, spec);
+        let frame_in = FrameInput {
+            rgb,
+            alpha,
+            bins: &bins,
+            silhouette: &silhouette,
+            backdrop,
+        };
+        let (ppm, region) = self.cut_subject(frame, &frame_in, spec);
         self.cut_subject.offer(ppm, region);
         let (ppm, region) = self.stray_veil(frame, alpha, &bins, &silhouette, size, spec);
         self.stray_veil.offer(ppm, region);
@@ -483,13 +568,14 @@ impl CheckAccumulator {
                 index: frame,
                 size,
                 silhouette: &silhouette,
+                opaque: &opaque,
                 rgb,
                 backdrop_bins: &bins,
                 far_bin: self.floor.far_bin,
             },
             spec,
         );
-        let opaque = alpha.iter().filter(|a| **a >= spec.opaque_alpha).count() as u64;
+        let opaque = opaque.iter().filter(|o| **o).count() as u64;
         let total = alpha.len().max(1) as u64;
         self.coverage_permille
             .push(u32::try_from(opaque * 1000 / total).unwrap_or(u32::MAX));
@@ -544,18 +630,25 @@ impl CheckAccumulator {
         }
     }
 
-    /// P-5 of one frame: the share of the subject's neighbourhood that is transparent but far
-    /// from the backdrop, ppm, and those pixels' bounding box.
+    /// P-5 of one frame: the share of the subject's neighbourhood that is cut, ppm, and the cut
+    /// pixels' bounding box.
+    ///
+    /// A neighbourhood pixel is cut when its alpha is 0, its binned distance `b` to the
+    /// backdrop exceeds `far_bin`, and `b·255 ≥ silhouette_alpha·s`, where `s` is the binned
+    /// distance to the backdrop of the nearest silhouette pixel ([`nearest_silhouette`]). Read
+    /// as compositing, the pixel's colour then implies an alpha of at least the silhouette's
+    /// against the subject beside it: a cut pixel carries the subject's own contrast and
+    /// implies about 1, while the faint fringe a correct matte drops around a kept spark,
+    /// ring or glow carries a fifth of it or so and is not counted (plan Amendment 8, §A8.2).
+    /// The condition only removes pixels, so no figure grows against Amendment 3's rule.
     fn cut_subject(
         &self,
         frame: u32,
-        alpha: &[u8],
-        bins: &[u16],
-        silhouette: &[bool],
-        size: (u32, u32),
+        input: &FrameInput<'_>,
         spec: &PlatesSpec,
     ) -> (u32, Option<FrameRegion>) {
-        let neighbourhood = dilate(silhouette, size, spec.cut_reach_px);
+        let size = (input.backdrop.width, input.backdrop.height);
+        let neighbourhood = dilate(input.silhouette, size, spec.cut_reach_px);
         let width = size.0 as usize;
         let (mut pixels, mut cut) = (0_u64, 0_u64);
         let mut bounds = Bounds::default();
@@ -564,12 +657,30 @@ impl CheckAccumulator {
                 continue;
             }
             pixels += 1;
-            if alpha[index] == 0 && usize::from(bins[index]) > self.floor.far_bin {
-                cut += 1;
-                bounds.include(
-                    u32::try_from(index % width).unwrap_or(u32::MAX),
-                    u32::try_from(index / width).unwrap_or(u32::MAX),
+            let b = input.bins[index];
+            if input.alpha[index] != 0 || usize::from(b) <= self.floor.far_bin {
+                continue;
+            }
+            let xy = (
+                u32::try_from(index % width).unwrap_or(u32::MAX),
+                u32::try_from(index / width).unwrap_or(u32::MAX),
+            );
+            let implies_silhouette =
+                nearest_silhouette(input.silhouette, size, xy, spec.cut_reach_px).is_some_and(
+                    |nearest| {
+                        let at = (
+                            u32::try_from(nearest % width).unwrap_or(u32::MAX),
+                            u32::try_from(nearest / width).unwrap_or(u32::MAX),
+                        );
+                        let s = u64::try_from(pixel_bin(input.rgb, nearest, at, input.backdrop))
+                            .unwrap_or(u64::MAX);
+                        u64::from(b) * FULL_ALPHA
+                            >= u64::from(spec.silhouette_alpha).saturating_mul(s)
+                    },
                 );
+            if implies_silhouette {
+                cut += 1;
+                bounds.include(xy.0, xy.1);
             }
         }
         let ppm = u32::try_from(cut * PPM / pixels.max(1)).unwrap_or(u32::MAX);
@@ -1058,6 +1169,193 @@ mod tests {
             }
             other => panic!("the hole: {other:?}"),
         }
+    }
+
+    /// The spark colour of U-R1 (0.355 OKLab from the backdrop).
+    const SPARK: [u8; 3] = [255, 240, 180];
+
+    /// `share` of `colour` over the backdrop, mixed in linear light, back to sRGB.
+    fn over_backdrop(colour: [u8; 3], share: f32) -> [u8; 3] {
+        let b = srgb_to_linear(BACKDROP);
+        colour.map(|c| linear_to_srgb(share * srgb_to_linear(c) + (1.0 - share) * b))
+    }
+
+    /// The binned distance of `colour` to the flat backdrop, as P-5 measures it.
+    fn backdrop_bin(colour: [u8; 3]) -> usize {
+        let backdrop = Backdrop::flat([f64::from(srgb_to_linear(BACKDROP)); 3], 1, 1);
+        pixel_bin(&colour, 0, (0, 0), &backdrop)
+    }
+
+    #[test]
+    fn u_r1_the_fringe_a_matte_drops_around_a_kept_spark_passes() {
+        // A 5×5 spark kept at alpha 255, 200 px right of the subject, and around it a ring 2 to
+        // 6 px out (Chebyshev) that the matte dropped, whose colour is 20 % spark and 80 %
+        // backdrop: the end of the spark's glow (plan Amendment 8, §A8.2).
+        let spec = shipped();
+        let halo = over_backdrop(SPARK, 0.2);
+        let (b, s) = (backdrop_bin(halo), backdrop_bin(SPARK));
+        assert!(
+            b > 500,
+            "the halo lies beyond far_min (0.05): today's rule counts it, {b}"
+        );
+        assert!(
+            b * 255 < 128 * s,
+            "it implies less than the silhouette's alpha: {b}, {s}"
+        );
+        let mut scene = Scene::with_subject();
+        let spark = (990_u32..=994, 398_u32..=402);
+        for y in spark.1.start() - 6..=spark.1.end() + 6 {
+            for x in spark.0.start() - 6..=spark.0.end() + 6 {
+                let off = |v: u32, r: &std::ops::RangeInclusive<u32>| {
+                    r.start().saturating_sub(v).max(v.saturating_sub(*r.end()))
+                };
+                if off(x, &spark.0).max(off(y, &spark.1)) >= 2 {
+                    scene.dropped[Scene::index(x, y)] = Some(halo);
+                }
+            }
+        }
+        scene.fill(spark.0, spark.1, |_, _| (SPARK, 255));
+        let clean = measure(&[Scene::with_subject()], &spec);
+        let checks = measure(&[scene], &spec);
+        println!("spark with a dropped halo: {checks:?}");
+        assert_eq!(checks.cut_subject_ppm, 0, "{checks:?}");
+        assert_eq!(checks.cut_subject_region, None, "{checks:?}");
+        assert!(
+            checks.far_transparent_ppm > clean.far_transparent_ppm,
+            "the diagnostic still reports the ring: {checks:?}"
+        );
+        assert_eq!(checks.failures(&spec), vec![]);
+    }
+
+    /// P-5 of one noise-free 32×32 frame over the flat backdrop: a 4×4 block of `subject`
+    /// colour at alpha 255 (x and y 10 to 13) and one transparent pixel of `beside` colour at
+    /// (14, 11), right of it; far threshold 500 bins (0.05).
+    fn beside_block(subject: [u8; 3], beside: [u8; 3]) -> PlatesChecks {
+        const SIDE: u32 = 32;
+        let spec = shipped();
+        let backdrop = Backdrop::flat([f64::from(srgb_to_linear(BACKDROP)); 3], SIDE, SIDE);
+        let n = (SIDE * SIDE) as usize;
+        let (mut rgb, mut alpha) = (vec![BACKDROP; 3 * n], vec![0_u8; n]);
+        let mut put = |x: u32, y: u32, colour: [u8; 3], a: u8| {
+            let i = (y * SIDE + x) as usize;
+            rgb[3 * i..3 * i + 3].copy_from_slice(&colour);
+            alpha[i] = a;
+        };
+        for y in 10..=13 {
+            for x in 10..=13 {
+                put(x, y, subject, 255);
+            }
+        }
+        put(14, 11, beside, 0);
+        let mut checks = CheckAccumulator::new(NoiseFloor {
+            noise_bin: 30,
+            far_bin: 500,
+        });
+        checks.add_frame(0, &rgb, &alpha, &backdrop, &spec);
+        checks.finish([BACKDROP; 3], [BACKDROP; 3])
+    }
+
+    #[test]
+    fn u_r2_the_implied_alpha_boundary_is_exact() {
+        // At b·255 = 128·s the pixel counts: s = 1020, b = 512.
+        let (subject, beside) = ([1, 141, 153], [94, 135, 150]);
+        assert_eq!((backdrop_bin(subject), backdrop_bin(beside)), (1020, 512));
+        assert_eq!(512 * 255, 128 * 1020);
+        let counted = beside_block(subject, beside);
+        assert!(counted.cut_subject_ppm > 0, "{counted:?}");
+        let region = counted.cut_subject_region.expect("the pixel counts");
+        assert_eq!(
+            [region.x_min, region.y_min, region.x_max, region.y_max],
+            [14, 11, 14, 11]
+        );
+        // At b·255 = 128·s − 1 it does not: s = 1022, b = 513.
+        let (subject, beside) = ([0, 141, 153], [92, 129, 132]);
+        assert_eq!((backdrop_bin(subject), backdrop_bin(beside)), (1022, 513));
+        assert_eq!(513 * 255, 128 * 1022 - 1);
+        let passed = beside_block(subject, beside);
+        assert_eq!(
+            (passed.cut_subject_ppm, passed.cut_subject_region),
+            (0, None),
+            "{passed:?}"
+        );
+    }
+
+    /// A transparent pixel of `left`'s colour at (1000, 100), between two single silhouette
+    /// pixels at equal Euclidean distance 2: `left` at (998, 100) and `right` at (1002, 100).
+    fn between(left: [u8; 3], right: [u8; 3]) -> Scene {
+        let mut scene = Scene::with_subject();
+        scene.fill(998..=998, 100..=100, |_, _| (left, 255));
+        scene.fill(1002..=1002, 100..=100, |_, _| (right, 255));
+        scene.dropped[Scene::index(1000, 100)] = Some(left);
+        scene
+    }
+
+    #[test]
+    fn u_r3_the_nearest_silhouette_pixel_is_chosen_deterministically() {
+        // Of two silhouette pixels at equal distance, the first in row-major order of the
+        // window (the left one) decides.
+        let spec = shipped();
+        let (faint, bright) = ([170, 150, 130], SPARK);
+        let (b, s_faint, s_bright) = (
+            backdrop_bin(faint),
+            backdrop_bin(faint),
+            backdrop_bin(bright),
+        );
+        assert!(b > 500 && b * 255 >= 128 * s_faint && b * 255 < 128 * s_bright);
+        // Equal pixels: the same figure either way round.
+        let equal = between(faint, faint);
+        let (straight, mirrored) = (
+            measure(std::slice::from_ref(&equal), &spec),
+            measure(&[equal.flipped()], &spec),
+        );
+        assert!(straight.cut_subject_ppm > 0, "{straight:?}");
+        assert_eq!(straight.cut_subject_ppm, mirrored.cut_subject_ppm);
+        // Unequal: the faint one on the left decides and the pixel counts; mirrored, the
+        // bright one is on the left, the pixel implies less than the silhouette's alpha against
+        // it and does not count. The documented asymmetry of the tie-break.
+        let unequal = between(faint, bright);
+        let straight = measure(std::slice::from_ref(&unequal), &spec);
+        let mirrored = measure(&[unequal.flipped()], &spec);
+        let region = straight
+            .cut_subject_region
+            .expect("the faint neighbour decides");
+        assert_eq!(
+            [region.x_min, region.y_min, region.x_max, region.y_max],
+            [1000, 100, 1000, 100]
+        );
+        assert_eq!(
+            straight.cut_subject_ppm,
+            measure(&[equal], &spec).cut_subject_ppm
+        );
+        assert_eq!(
+            (mirrored.cut_subject_ppm, mirrored.cut_subject_region),
+            (0, None),
+            "{mirrored:?}"
+        );
+    }
+
+    #[test]
+    fn nearest_silhouette_searches_past_the_first_ring_and_breaks_ties_in_row_order() {
+        // 11×11 frame around (5, 5). The first silhouette pixel turns up at ring 3, a corner
+        // (dx 3, dy 3: squared distance 18); ring 4 holds a nearer one on the axis (dx 4, dy 0:
+        // 16), which the search reaches (it runs to ring 5, the smallest d with d² ≥ 18).
+        let size = (11_u32, 11_u32);
+        let at = |x: u32, y: u32| (y * size.0 + x) as usize;
+        let mut mask = vec![false; 121];
+        mask[at(8, 8)] = true;
+        mask[at(9, 5)] = true;
+        assert_eq!(nearest_silhouette(&mask, size, (5, 5), 5), Some(at(9, 5)));
+        // Within reach 3 only the corner is seen.
+        assert_eq!(nearest_silhouette(&mask, size, (5, 5), 3), Some(at(8, 8)));
+        // An equally near pixel above (dx 0, dy −4) comes first in row-major order.
+        mask[at(5, 1)] = true;
+        assert_eq!(nearest_silhouette(&mask, size, (5, 5), 5), Some(at(5, 1)));
+        // Of two on the same row at equal distance, the left one.
+        mask[at(1, 5)] = true;
+        mask[at(5, 1)] = false;
+        assert_eq!(nearest_silhouette(&mask, size, (5, 5), 5), Some(at(1, 5)));
+        // Nothing within reach 2.
+        assert_eq!(nearest_silhouette(&mask, size, (5, 5), 2), None);
     }
 
     #[test]
