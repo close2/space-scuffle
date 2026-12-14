@@ -828,3 +828,20 @@ amended tree and stopped at **S-N5** before WP6 ([evidence §4](../evidence/2026
 | Ceiling | — | **S-N5 fires.** `64x64, 400` +0.005 %, `showcase_canyon` +0.89 %, `128x128, 400` −0.01 % at every ceiling, worlds unchanged; the razed row is above +2 % at every ceiling (+5.31 % at 64 to +81.42 % at 256; +17.55 % at 16) and its world moves at each. At 16 the search's own cost (D-1 about +0.9 M, the rest of the search about +2.2 M instructions a tick) is about +11 % of the row before the moved battle's share. The constant stays 512, unset by measurement |
 | WP6 | — | Prepared at 512 and shelved (patch in `~/scratch/nav-build/c/`): the two golden digests, `pc 58 q13`'s pin (48.192), `B258_CASES` (`(6, 8, 4, 5)` passes, its mirror `(5, 8, 4, 5)` fails by B-258's clamp, as without dominance), the property's pins emptied. No pinned world moves (golden replays, matrix, scenario and routing targets green) |
 | WP7 | — | Not built: S-N5 stopped the round. The proposed question is in the round's report |
+
+## Amendment 4 (orchestrator, 2026-12-14): S-N5 fired; exact channel choice is withdrawn, B-374 lands alone
+
+Round C built Amendment 2 and matched the diagnosis route for route (S-N2 held), then measured the ceiling (evidence §4): on the
+razed-structures row the search alone costs about +11 % per tick at ceiling 16 and the row costs +5.3 % to +81 % at every ceiling
+from 16 to 512, against S-N5's +2 %. Amendment 1 says to stop if even 16 exceeds the bar.
+
+Decision (the stop rule's own remedy; scoping is the orchestrator's call, charter §8):
+- **Withdrawn:** WP2 (the clearance funnel, which nothing else reads), WP3 and WP3a (dominance and the ceiling), WP4 and WP4′ (the
+  retry's deferral, then its removal). TA* keeps today's visit cap of 4. B-154, B-267 and B-286 stay open; their rows record this
+  attempt and its cost (evidence §2–§4), so a later plan starts from the measurement, not from a guess. Q0221 and Q0222 become moot
+  for this plan; they stay open for the owner, and an answer will be recorded if a later plan revives the approach.
+- **Kept:** WP4b (B-374): the route check holds wedged later legs to the unit's knowledge (`known_leg_permits`), a fix of the
+  knowledge rule D-K that stands on its own. WP0's records and WP1's tests stay where they test what is kept (ported `retry_map.rs`,
+  B-374's tests); tests of withdrawn parts go with them. WP5 stays withdrawn (B-258 open; record the `(6,8,4,5)`/`(5,8,4,5)` note).
+- **Bars for what lands:** S-N1 for B-374: every golden, pin and matrix battle identical unless B-374 itself moves a world, which is
+  then restated with a trace (Q0190 (a)); S-N5's rows within +2 %.
