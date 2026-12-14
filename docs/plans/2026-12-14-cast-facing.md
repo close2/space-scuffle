@@ -544,3 +544,17 @@ allows) plus this plan (`c40cc33d`) and `origin/main` `8da6ac85` (already contai
   The orchestrator decides before WP3: extend the gate to teleports aimed at a point, or record Shadow Stride as a
   deviation. Default meanwhile: WP3 leaves both teleports unauthored and B-371 open.
 - **S-F1:** evidence §2.
+
+## Amendment 1 (orchestrator, 2026-12-14): teleports aimed at a point are gated too (B-371, S-F8)
+
+Round A found that Blink and Shadow Stride are teleports, not targeted casts: the gate never reads them and validation refuses
+an arc on them (B-371). In 5.0.14 Blink carries `Arc 360` (no turn), and Shadow Stride sets no `Arc`, so it takes the engine
+default, which Q0220 U-58 reads as 0. Leaving Shadow Stride ungated would make the Dark Templar analogue the one caster of a
+point ability that skips the turn the data asks for.
+
+Decision:
+- **The gate covers teleports aimed at a point.** Validation admits `facing_arc_deg` on a teleport; the teleport's start asks the
+  same gate as a point cast (direction centre to target point, U-62), before the teleport is attempted. No new state.
+- **WP3 authors both:** Blink 360 (no turn, no change), Shadow Stride 0 under U-58. A later answer to Q0220 U-58 changes only the
+  data. B-371 closes with WP5's re-record.
+- **Order of work.** This is built at the start of round B, before WP3's arcs, with every arc still 360: S-F1 applies to it.
