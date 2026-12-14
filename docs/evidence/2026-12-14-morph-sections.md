@@ -96,3 +96,68 @@ On the head `5f5b1cd6` (WP2), in release with `--no-fail-fast`: the `sim_core` l
 matrix battle and scenario is unchanged at schema 90. S-M1 did not fire.** (`catalog_reference_values_tests`
 keeps its base failure above.) The new tests, P-1 to P-7 and P-12, pass; with the `Collide` branch disabled
 (scratch edit, reverted) P-1, P-2, P-3 and P-6 fail, so they measure the change.
+
+## 3. Round B: WP3–WP5
+
+**Tree.** `813e8357`: `morph-build` round A (`9dfb0468`) with `batch2-build` `8850f48a` (batch 2 final, schema 91)
+merged; `origin/main` `8da6ac85` already contained. On it, before WP3: `catalog_reference_values_tests` 80/80 (the
+round A base failure is gone with batch 2's restatement), `golden_replay_tests` 5/5 in debug, release and
+`wasm32-wasip1` (wasmtime), and the charter 24/24. The goldens and pins are batch 2's (round A added none).
+
+### 3.1 The V-5 note, applied
+
+`hold_mode_zones` runs in upkeep, before the same tick's weapons, so a search at tick t is read by tick t's launches
+(§1.2 V-5). WP3 keeps that order: a mark set by a search admits its target from that tick, for `mark_ticks` (6)
+ticks, t to t + 5. A unit that leaves the circle stays a target for 3 to 6 ticks after it leaves (the last search
+that found it was 0 to 3 ticks before), and one that enters is a target from the next search, 1 to 4 ticks later.
+
+**Countdowns.** The zone's search clock is set with the point when the entering channel starts and counts down in
+upkeep, as the channel's own countdown does. A zoned switch given by command whose point is already in reach commits
+after that tick's upkeep (measured: its 73-tick channel settles on the 74th step from the command's), so its
+channel's first countdown, and the zone's, run on the next tick. Both clocks start together, so the first search falls on the channel's countdown `delay + period` = 75, two
+countdowns after a 73-tick channel settles (P-8 counts countdowns, not steps).
+
+**Lost and broken zones (D-4).** A unit that is dead or hidden (carried) loses its zone at once and starts no
+channel, as before. The plan's sentence that a zone broken in the entering channel "also waits 2 ticks" concerns the
+same causes (only hiding or death break a zone in that channel) and a delay whose only effect would be to clear the
+point two ticks later on a unit that starts no channel; the build ends it at once, which D-4's sentence on units that
+die, are carried or hide in the delay also states.
+
+### 3.2 WP3: the trace-identity probe at schema 91 (S-M2)
+
+`91ed8107`: D-3 and D-4 built, `Entity::zone_marks` listed `unhashed`, schema 91. Native release
+(`~/scratch/morph-build/wp3-probe.log`): `golden_replay_tests` 5/5, `determinism_lockstep_tests` 3/3,
+`sc2_who_wins_matchup_matrix_tests` 4/4, `scenario_tests` 29/29, `horizon_wp21_tests` 5/5, `horizon_wp23_tests`
+2/2, `horizon_pocket_tests` 2/2, the library's `battle_27_in_small_switches_as_before` pin, and `sim_fixtures`'
+`fixture_tests` 3/3 (the default sandbox pin). **Every golden checkpoint and pin is identical: S-M2 did not fire.**
+That matches the counter of §1.4, which finds no Defender Mode channel (event (c)) in any pinned world; WP3 changes no
+event of it, so the counter is not run again. `12b1f075` then encodes the field at schema **92**.
+
+### 3.3 WP5: the one re-record
+
+On `12b1f075` (native release, `~/scratch/morph-build/rerecord-*.log`): the three goldens (`golden_replay` 20
+checkpoints, `_coven` 12, `_orders` 60) and the 16 checksum pins (15 values: `horizon_wp21_tests` 8,
+`horizon_wp23_tests` 5, one of which equals a `wp21` value, `horizon_pocket_tests` 1, `target_acquisition`'s small
+battle 27, `fixture_tests`' default sandbox) re-recorded at schema 92. **No world moved beyond the schema:** the
+probe of §3.2 showed every one identical at 91, so no restatement with a trace is needed (Q0190 (a)). The matrix,
+the scenarios and the showcase worlds have no defending Liberator and are unchanged.
+
+### 3.4 WP4, determinism and S-M8
+
+On `0062e38d` (WP5):
+
+- **WP4 (client).** `client` library `zone_rings` 1/1 and the stance tests 37/37, `battle_mode_tests` 22/22,
+  `stance_gpu_tests` 2/2 (2 ignored by design) on the physical GPU through `gpu_run.rs`. No production change
+  (S-M9 did not fire).
+- **Determinism (P-13).** `golden_replay_tests` 5/5 in debug, release and `wasm32-wasip1`; `morph_sections_tests`
+  10/10 (P-1, P-3, P-8, P-10 included) and `defender_zone_tests` 11/11 on `wasm32-wasip1`, the latter with the
+  movement-order rotations 0, 1 and 7 where it runs them. The four-build determinism jobs run on CI.
+- **Callgrind** (`64x64, 400`, B-348 WP3's driver; `~/scratch/morph-build/callgrind/`): base `batch2-build`
+  `8850f48a` 0 ticks 202,474,598 Ir, 300 ticks 25,916,343,890 Ir, **85,712,898 Ir per tick** (checksum after 300
+  ticks `81ca9210a23c4020`, schema 91); head 203,522,783 and 26,168,715,775 Ir, **86,550,643 Ir per tick**
+  (`efffbb0574c8a944`, schema 92): **+0.98 %**, inside S-M8's +2 % bar. The scenario has no channelling unit and no
+  zone, so round B adds one ordered scan for zoned units per tick and round A one integer test per body.
+- **Throughput** (`cargo bench -p sim_core --bench throughput -- --floor 25`): every scenario meets 25 ticks/s; the
+  slowest rows are `showcase_canyon` (43) and `64x64, 6 creep sources` (44).
+
+**S-M8 did not fire. No stop rule fired in round B.**

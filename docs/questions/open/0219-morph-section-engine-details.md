@@ -5,6 +5,8 @@
 - **Blocking:** no. Each default is one rule with its own test.
 - **Default until answered:** the defaults below, chosen as the closest reading of StarCraft II 5.0.14 (your Q0216
   answer). The build will make them.
+- **State (2026-12-14):** every default is built on branch `morph-build` (plan As built, round B): U-52 to U-54 by
+  WP1, U-55 and U-56 by WP3, U-57 recorded (not modelled, B-342). An answer of option (b) changes one rule each.
 
 ## Question
 
