@@ -13265,3 +13265,119 @@ mirror was not needed.
 The next `Horizon` amendment is **Amendment 46** (§50, reserved for `WP96`'s verdict), stop rules from **S-H137**,
 work packages from **`WP98`**, rule name **`D-H22`**, evidence §10.63 (`WP96`) then **§10.64**. New bugs take numbers
 from the registry's next free number (B-377 at this writing).
+
+## 50. Amendment 46 (measurement agent for the orchestrator, 2026-12-14) — `WP96`'s Verdict: Trial R Stops (S-H133 on R1's Rows, R2, R3 and R5's Guards; S-H135 on R4's Band); `D-H21` Turns Its Ten Scenes and Its Tests Green but Leaves Walkers Pressed Into the Crossing Stream; `D-H21` Is Not Built, `WP97` Does Not Run and B-189's `cross` Part Is Deferred
+
+- **Author:** the `WP96` phase-3 agent, for the orchestrator. Charter §6, short note: this amendment records a probe's
+  pre-registered verdict. It adds no rule, changes no bar and tunes nothing (S-H133, Q0162). **Arms:** HB (`main`
+  `3c29b29d`, whose simulation code equals `58d2c85e`, B-374's merge), HBR (HB + `mkruleR.py`, `D-H21`), print arms HBd
+  and HBRd. **Branch:** `hz-wp96`.
+- **Inputs:** §49.6 and §49.9–§49.13, applied as `WP96`'s `PREREG.md` registered them (sha256
+  `65217e5ea7b069bf…` after its records-only addendum §7; first hash `655303ac91553901…`; `mkruleR.py`
+  `bb4144082f7eb88c…`; `build-HBR.diff` `4e3e4cbd7a938b02…`; `mkdbg96.py` `82488107e1662b5b…`; `RUN.sh`
+  `2b73d53816a80091…`; `rock2.py` `0cdb22a5…`; `carry.py` `dea89410fd54bbec…`; `sha256sum -c PREREG.sha256` OK,
+  binaries included, before reading); evidence §10.63; `~/scratch/hz-wp96/`. Development seeds 1–1,000 and the tree's
+  matrix fixture only; no held-out set and no XD was played, traced or read.
+- **Order (PREREG §5).** The instruments first (0 differing traced rows, no census "DIFFER" line), then S-H132, then
+  R1–R6 in order. The bars were read once, as registered. `RUN.log` has no `FAIL` line (the self-grep that ended
+  `WP92`'s and `WP94`'s logs was dropped, §49.13).
+- **The one run (S-H133; PREREG §7).** The build agent's smoke also ran `tests.sh HBR R`, the tests on HB + the real
+  rule patch, by mistake; its logs were sealed unread in `smoke/logs/sealed/`. The orchestrator ruled that the
+  **registered run is the one run under S-H133**. The sealed logs stayed sealed: this agent did not open them, and
+  nothing in this verdict reads them.
+- **The builder's readings (PREREG §1a, §1b), recorded before any run and taken as registered.** `mkruleR.py` is
+  hz-plan45's `mkrule45.py` character for character in its code edits (only rustdoc differs); the frontier's
+  `prev_velocity` and `snap_reverses_horizon` keep the achieved velocity. The `A45D` census compares the two
+  `Option<SimAngle>` prev headings `active_prev_heading` returns. R1's carry census is `carry.py` over hz-plan45's
+  `t135.seeds` (344, checked against HB's `theta=` parameters: 0 mismatches). R2's T1 numbers are the harness
+  aggregator's; R2's rocking set is every moved `cross` scene's `A45D` walkers. R4's push intervals bootstrap HB's rows
+  or runs (2,000 resamples, seed 7). S-H132's give-up units are read from single-scene `A45G` replays on HBd. The port
+  fix (§1b) sets the showcase probe's `PathRequestWithVision::class` to `GROUND`. None of these readings decides the
+  verdict: R1's rows, R2's T1 and windows, R3's rows and answers, R4's band tick and R5's guards each fail on numbers
+  no reading touches.
+- **`main` since.** `origin/main` is `401ebee1` at this writing; `git diff 3c29b29d 401ebee1 -- crates/sim_types
+  crates/sim_map crates/sim_core assets Cargo.toml Cargo.lock` is empty, so HB is still `main`'s simulation.
+
+### 50.1 Verdict per bar (HBR against HB)
+
+| Bar | Reading | Verdict |
+|---|---|---|
+| Instruments | Traced single-scene rows differing from batch rows: 0; census rows (harness and `Horizon` matrix) equal HBR's and HB's | hold |
+| S-H132 (premise) | HB `cross` give-ups 22 (as on `99ac3ffb`), all ten scenes still give up (63 #6 t341, 71 #9 t319, 237 #2 t373, 254 #13 t328, 410 ×2, 420 ×5, 503 ×4, 560 ×2, 623 ×4, 895 #4 t361): 10 of 10. Tests 13, 14 and 16 red and 15 green on HB in debug before any rule arm (`logs/red-HB-*.log`) and again in release (`logs/tests-HB-*.log`). `mkruleR.py` applies to `BASE` | holds |
+| R1: tests | Tests 13, 14, 15 and 16 green on HBR; 15 green on HB | pass |
+| R1: `cross` give-ups | **22 → 28**; deadlocks + give-ups **44 → 56** (both must be strictly below HB's) | **miss** |
+| R1: the ten scenes | give-ups 22 → 5 (63, 71, 237, 254, 410, 503, 560 → 0; 420 5 → 2; 623 4 → 2; 895 1 → 1, another unit), as §49.8's prototype | (information inside R1) |
+| R1: θ 135° carry census | units carried back more than 5: HBd 173 in 92 scenes → HBRd **58 in 38**, all 344 metered on both | pass |
+| R2: T1 | M1 / M1-hi on HBR: `gap` **1.4810** / **0.2892**, `cross` **1.0087** / 0.0426 (above 1.0 and 0.25); `arc` 0.0014 / 0.0005, `corner` 0.4289 / 0.0901 hold | **miss** |
+| R2: against HB's interval | M1 and M1-hi worse in `gap`, `arc`, `cross`, `corner`, `hold-line`, `enemy-press`, `deep-queue`, `surround-moving`, `lanes` (M1 also `corridor`) | **miss** |
+| R2: `rock2.py` | 1,000 moved `cross` scenes, 0 missing traces: **13 new windows of 100 ticks or more** (288 #6, #10; 348 #6, #15; 489 #13; 703 #6, #16; 776 #11, #13; 952 #8, #20; 986 #11, #15; 108–202 ticks), 592 shorter | **miss** |
+| R3: rows | Not-worse failures: `gap` give-ups and deadlocks 6 → 16 (deadlocks + give-ups 12 → 32), `fo_move_max`; `hold-line` give-ups and deadlocks 100 → 267 (200 → 534), `mean_done_tick`, `fo_move_max` 0.1854 → 0.8084; `cross`, `deep-queue`, `surround-moving`, `lanes` `fo_move_max`; `enemy-press` `attack_left_band_ticks` 0 → 1 | **miss** |
+| R3: answers | Fewer in 7 families: `gap` 928 → 923, `arc` 569 → 568, `cross` 990 → 978, `corridor` 726 → 718, `hold-line` 952 → 914, `deep-queue` 640 → 623, `stutter` 940 → 934 | **miss** |
+| R3 / S-H89 | Every family moved (§49.10: all may move); moved without an `A45D` print: 0 in every family; each family's first moved scene parts at or after its first `A45D` tick. `Solver` and `Legacy` CSVs, clashes included, byte-identical | pass |
+| R4 (owner's rules) | `hold_moved_clean_ticks` 0 = 0 (matrix C1 432 = 432). **`attack_left_band_ticks` in `enemy-press` 0 → 1** (matrix 0 = 0). Enemy push inside HB's interval: `enemy-press` `shove_e` 200.866 → 231.13 [170.22, 232.65], `surround-moving` 234.442 → 261.541 [204.548, 263.98], `mirror` 94.5791 → 120.435 [70.7397, 121.357]; matrix D-SHOVE-E 63.9034 → 64.1915 [49.9996, 79.3027], `shove_e_pair` 0 = 0 | **miss: S-H135** (an attacker out of its band beyond HB's count) |
+| R5: `Horizon` matrix | 1,488 runs; 25 battles moved, each first seed attributed to an `A45D` print at or before its parting. Expectation misses **2 → 6** (four new, all `38b_marines_beat_zerglings_without_fungal`). Clock ends 187 → 182, four new (`21_lurker_vs_6_marines` seeds 21 and 3203386110; `33_24_marines_vs_12_zealots` 6, 16) | moved, attributed (restatement would be `WP97`'s) |
+| R5: guards | `horizon_guard_tests` on HBR: **battle 26 engaged 0.32593, strikes 27.6391, below the floor** (HB 0.33446, 28.3964); **guard 3 fails**: `Horizon` times out where `Solver` resolves in `21_lurker_vs_6_marines` (3203386110, 21) and `33_24_marines_vs_12_zealots` (6, 16) | **miss** |
+| R5: clashes, H-3, `Solver`, `Legacy` | stall and clash flags 0 / 0, no new flagged run; `pulse_bot` and `razor_mantis` move under `Horizon` only; `--permute 7` 0 of 14,000; `Solver` and `Legacy` byte-identical | pass |
+| R6 (information) | `A45D` prints: harness 1.2–8.8 million per movement family, matrix 2.14 million in 34 battles. Carry census θ 90° >5: 19 → 12; θ 180°: 56 → 2. Residual `cross` give-ups on HBR, split: own steps +317.2, contact −433.6, net −116.4 over the 28. Showcase `probe.txt` differs from tick 5 (side 1's units 21 and 22); the lane fight ends at t624 instead of t620, winner P0 with 3 left instead of 4. No print arm of the probe was built, so this move is **not attributed** by an `A45D` line; it is information (R6) and does not change the verdict | reported |
+
+**Trial R stops.** S-H133 fires on R1's rows (`cross` give-ups 22 → 28), on R2 (T1 above its bound in `gap` and
+`cross`, M1 worse in nine families, 13 new windows of 100 ticks or more), on R3 (rows in `gap`, `hold-line` and
+others, and fewer answers in seven families) and on R5's guards (battle 26's floor, guard 3's time-outs). S-H135
+fires on R4 (one `enemy-press` band tick). The rule does what it was written for: tests 13–16 turn green, the ten
+traced scenes go from 22 give-ups to 5, and the θ 135° carry-back falls from 173 to 58 units. But the family as a
+whole gets worse, and so do the families it was not aimed at. `D-H21` is not built and `WP97` does not run.
+B-189's `cross` part is **deferred** (§49.14 decision 4).
+
+### 50.2 What the traces show (§10.63)
+
+- **The new give-ups are walkers that hold their own heading into the oncoming stream.** HBR's 28 `cross` give-ups
+  are 5 in the ten scenes (420 ×2, 623 ×2, 895 ×1: §49.8's residual) and **23 new ones in 19 scenes where HB gave up
+  none** (θ 135° 12, θ 90° 4, θ 180° 4 scenes with 8: each a point-symmetric pair, e.g. 355 #6 and #15, 765 and 967
+  #12 and #24, 988 #6 and #15). `split.py` over all 28: own steps +317.2 along the goal, contact −433.6, net −116.4.
+  24 of the 28 take no back step and no zero step: they step forward every tick and the contact pass carries them back
+  (e.g. 355 #6: own +15.50, contact −16.49 over t195–362, while #6 drifts from (25.58, 23.88) to (26.14, 22.90),
+  away from its goal; #15 is its mirror). Four (320 #9, 374 #5, 958 #13, 986 #11) take 42–127 back steps.
+- **What HB's misreading did for these walkers.** On HB the same push, read as the walker's heading, turned the step
+  aside, and the walker slid round the oncoming group. With the own step as the heading, the step keeps pointing at
+  the goal, through the stream, and the equal-priority contact shares (D-β, which `Solver` shares) cancel it. This is
+  the residual §49.8 named for five walkers; on the whole family it is larger than the loop `D-H21` removes.
+- **The new rocking windows are mostly the same kind of pair.** 12 of the 13 windows of 100 ticks or more come in
+  pairs with the same span in the same scene (288 #6 and #10 t164–361; 348 #6 and #15 t273–412; 703 #6 t195–397 and
+  #16 t213–396; 776 #11 t191–348 and #13 t189–350; 952 #8 and #20 t252–369; 986 #11 and #15 t174–323); the
+  thirteenth is 489 #13 t251–359 alone. In each, the walker walks 0.91–1.70 world units in some 30-tick window for a
+  net of at most 0.09: pressed into the crossing. HB has no overlapping window for any of them. The 592 shorter new
+  windows (30–99 ticks) were not traced one by one; their `tr/rock/` traces are kept.
+- **The other families.** Every family moves (as §49.10 allowed), each from an `A45D` print. The worse rows are
+  in the crowded families, where walkers are pushed by friends most: `hold-line` (give-ups 100 → 267,
+  `fo_move_max` 0.1854 → 0.8084), `gap` (6 → 16), `lanes` (M1 8,037 → 18,030), and the matrix's zergling surrounds
+  (battle 26's engaged share below the floor; four new time-outs in battles 21 and 33). These were traced only to
+  their first `A45D` print (`o/attr-harness.txt`, `o/attr-matrix.txt`), not further. The likely reading, by analogy
+  with `cross` and not a traced fact: a friend's push that used to bend the step round it no longer does.
+
+**A builder's reading to state.** PREREG §7 records that the smoke ran the tests on HBR once, unread. The orchestrator
+ruled that the registered run is the one run (S-H133), and the sealed logs were not opened. The verdict reads only the
+registered run's `logs/tests-HBR-*.log`; R1's tests pass there, and the trial stops on bars the tests do not touch.
+
+### 50.3 What follows
+
+- **Records.** `DESIGN.md` B-189: the `cross` part deferred (S-H133), citing this amendment and §10.63.
+- **Red tests.** `hz-wp96`'s commit `275c2f8a` (§49.9 tests 13–16) tests `D-H21`'s target and was to merge only with
+  `WP97` (§49.14 file ownership). With `WP97` not running, the tests leave `hz-wp96`'s tip, as §46.3 and §48.3 did.
+  Outside `docs/` and `DESIGN.md`, the tip's tree equals `main` `3c29b29d`.
+  - The tests stay in the branch history.
+  - They are also kept in `~/scratch/hz-wp96/tests/` (`push-heading-tests.275c2f8a.patch`,
+    `horizon_push_heading_tests.rs`) for any successor.
+  - On HB, tests 13, 14 and 16 are red and 15 green; on HBR all four are green.
+- **Owner question (§49.14 decision 4).** The residual cause is the contact pass's equal-priority shares (D-β), a
+  catalog rule `Solver` shares: fixing the heading alone trades carried-back walkers for walkers pressed into the
+  stream. Any further rule for B-189's `cross` part needs the owner's go-ahead. The question is proposed in the
+  hand-back report, with the default "B-189's `cross` part stays deferred". This amendment does not file it.
+  - If the owner allows a successor, this trace gives one fact for it: on `cross`, `Horizon`'s misread push is also
+    what lets symmetric pairs and walkers facing the stream slip round it; a rule that keeps the walker's heading has
+    to give it another way round the stream, or the contact pass has to stop cancelling a forward step (D-β).
+  - This is recorded only. It is not a rule, and no arm with it was run.
+- **No other work starts from this trial.** Nothing is re-run with a change (S-H133).
+
+The next `Horizon` amendment is **Amendment 47** (§51), stop rules from **S-H137**, work packages from **`WP98`**,
+rule name **`D-H22`**, evidence **§10.64**. New bugs take numbers from the registry's next free number (B-378 at this
+writing).
