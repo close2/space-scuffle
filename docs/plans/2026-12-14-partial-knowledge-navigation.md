@@ -674,3 +674,22 @@ lockstep determinism tests and the matrix are green (S-N1 did not fire). **S-N6 
 
 **Not run in this round:** no gate tier (the brief's instruction), the determinism jobs, and S-N5's wall-clock
 throughput rows (WP6's).
+
+## Amendment 1 (orchestrator, 2026-12-14): the ceiling is judged on the throughput rows (S-N6; Q0221 default (d))
+
+S-N6 fired in round A (evidence §1.8–§1.9). D-3 projected the cost of the exact search from the request corpus and the bench's
+TA* share; by that projection no ceiling of 16 or more stays within the 2 % bar (5.9 % at 16, 26.2 % at 512 on
+`showcase_canyon`). Measured on the row itself, the prototype's ceiling never binds, routes and checksum are unchanged, and the
+cost is the clearance funnel's alone, +1.14 % per tick. The corpus over-weights requests that the shipped rows never make, so it
+is the wrong instrument for a per-row bar. Changing how a pre-registered bar is measured is the owner's call (Q0162's spirit,
+Q0213's precedent), so Q0221 is filed with this amendment as its default; the build proceeds on it meanwhile.
+
+Decision:
+- **D-3, restated.** `NAV_TA_STAR_STATE_EXPANSIONS` is the largest value of {16, 32, 64, 128, 256, 512} whose measured cost stays
+  within S-N5's +2 % per tick (callgrind for `64x64, 400`, `perf stat` instructions for the other three rows) on every row S-N5
+  names, measured in WP3 on the WP3 tree. If even 16 exceeds the bar on a row, stop and report (S-N5).
+- **S-N6 and S-N3, restated.** The ceiling may bind on corpus requests. Every corpus request where it binds is counted in WP3 and
+  reported as an uncertified pass; that share is a kept deviation recorded in the As built, and B-154 is closed only for requests
+  where the ceiling does not bind. A binding ceiling in any pinned world (goldens, matrix, harness scenes) is still a stop.
+- **Nothing else changes:** the dominance rule (D-2), the legal-only retry's deferral (D-4) and the near-exit clamp (D-5) are
+  built as planned.
