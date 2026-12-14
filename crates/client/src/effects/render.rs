@@ -162,6 +162,7 @@ impl Plugin for EffectRenderPlugin {
                     report_decal_age_pipelines.in_set(RenderSet::Queue),
                     queue_effects
                         .in_set(RenderSet::PhaseSort)
+                        .after(crate::transparent_order::TransparentTieOrder)
                         .before(sort_phase_system::<Transparent3d>),
                     queue_distortions
                         .in_set(RenderSet::PhaseSort)

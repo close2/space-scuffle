@@ -23,6 +23,7 @@
 //! - [`flipbook_clock`]: The shared flipbook clock, its GPU buffer and the integer frame function.
 //! - [`indicators`]: Ground selection rings, equatorial facing chevron, attack focal lens, and collar meshes.
 //! - [`glass_shadow`]: The glass shadow decal every bubble casts instead of a shadow-map shadow.
+//! - [`transparent_order`]: One fixed draw order for transparent items at the same sort distance.
 //! - [`effects`]: Data-defined layered effects (sprites, rings, decals, lights, particles).
 //! - [`offscreen`]: Windowless rendering into a canvas image for programs that read only their own pictures.
 //! - [`vfx`]: Hitscan tracers, plasma bolts, lasers, lightning, and glass shatter.
@@ -66,6 +67,7 @@ pub mod scene_controller;
 pub mod selection;
 pub mod smog;
 pub mod terrain;
+pub mod transparent_order;
 pub mod vfx;
 
 pub use assets::{try_resolve_assets_dir, AssetsDirError, ResolvedAssetsRoot};
@@ -491,10 +493,11 @@ fn add_scene_plugins(app: &mut App) {
     ));
 }
 
-/// Bubble, selection ring, combat effect and smog materials, then the smog, battle input and
-/// battle HUD feature plugins.
+/// The fixed order of tied transparent draws, bubble, selection ring, combat effect and smog
+/// materials, then the smog, battle input and battle HUD feature plugins.
 fn add_material_and_feature_plugins(app: &mut App) {
-    app.add_plugins(bubble_shader::BubbleDomeMaterialPlugin)
+    app.add_plugins(transparent_order::TransparentOrderPlugin)
+        .add_plugins(bubble_shader::BubbleDomeMaterialPlugin)
         .add_plugins(MaterialPlugin::<SelectionRingMaterial>::default())
         .add_plugins(bubble_optics::BubbleOpticsPlugin)
         .add_plugins(glass_shadow::GlassShadowPlugin)
