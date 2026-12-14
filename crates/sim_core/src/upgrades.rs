@@ -126,6 +126,10 @@ pub(crate) enum UpgradeEffectDef {
         glide_from_ticks_delta: SimScalar,
         #[serde(default)]
         glide_until_ticks_delta: SimScalar,
+        #[serde(default)]
+        collide_ticks_delta: i32,
+        #[serde(default)]
+        leave_collide_ticks_delta: i32,
     },
     ModifyModeMotion {
         target_slug: String,
@@ -243,6 +247,8 @@ impl UpgradeEffectDef {
                 leave_random_delay_max_delta,
                 glide_from_ticks_delta,
                 glide_until_ticks_delta,
+                collide_ticks_delta,
+                leave_collide_ticks_delta,
             } => UpgradeEffect::ModifyModeTiming {
                 target_slug,
                 mode_name,
@@ -252,6 +258,8 @@ impl UpgradeEffectDef {
                 leave_random_delay_max_delta,
                 glide_from_ticks_delta,
                 glide_until_ticks_delta,
+                collide_ticks_delta,
+                leave_collide_ticks_delta,
             },
             Self::ModifyModeMotion {
                 target_slug,
@@ -392,6 +400,45 @@ pub struct ModeTimingUnlock {
     pub glide_from_ticks_delta: SimScalar,
     /// Change of the landing glide's end, ticks of the entering channel.
     pub glide_until_ticks_delta: SimScalar,
+    /// Change of the entering channel's `Collide` tick, ticks (plan
+    /// `2026-12-14-morph-sections` D-2).
+    pub collide_ticks_delta: i32,
+    /// Change of the leaving channel's `Collide` tick, ticks.
+    pub leave_collide_ticks_delta: i32,
+}
+
+impl ModeTimingUnlock {
+    /// The re-timing `effect` of the upgrade `upgrade_slug` makes, field for field; `None` when
+    /// `effect` is not a [`UpgradeEffect::ModifyModeTiming`].
+    fn of(upgrade_slug: &str, effect: &UpgradeEffect) -> Option<Self> {
+        let UpgradeEffect::ModifyModeTiming {
+            target_slug: _,
+            mode_name,
+            cast_ticks_delta,
+            leave_cast_ticks_delta,
+            cast_random_delay_max_delta,
+            leave_random_delay_max_delta,
+            glide_from_ticks_delta,
+            glide_until_ticks_delta,
+            collide_ticks_delta,
+            leave_collide_ticks_delta,
+        } = effect
+        else {
+            return None;
+        };
+        Some(Self {
+            upgrade_slug: upgrade_slug.to_owned(),
+            mode_name: mode_name.clone(),
+            cast_ticks_delta: *cast_ticks_delta,
+            leave_cast_ticks_delta: *leave_cast_ticks_delta,
+            cast_random_delay_max_delta: *cast_random_delay_max_delta,
+            leave_random_delay_max_delta: *leave_random_delay_max_delta,
+            glide_from_ticks_delta: *glide_from_ticks_delta,
+            glide_until_ticks_delta: *glide_until_ticks_delta,
+            collide_ticks_delta: *collide_ticks_delta,
+            leave_collide_ticks_delta: *leave_collide_ticks_delta,
+        })
+    }
 }
 
 /// One stance motion change an upgrade makes for an archetype ([`UpgradeEffect::ModifyModeMotion`];
@@ -576,29 +623,15 @@ impl UpgradeCatalog {
                             cargo_space_delta: *cargo_space_delta,
                             max_cargo_count_delta: *max_cargo_count_delta,
                         }),
-                    UpgradeEffect::ModifyModeTiming {
-                        target_slug,
-                        mode_name,
-                        cast_ticks_delta,
-                        leave_cast_ticks_delta,
-                        cast_random_delay_max_delta,
-                        leave_random_delay_max_delta,
-                        glide_from_ticks_delta,
-                        glide_until_ticks_delta,
-                    } => catalog
-                        .mode_timings_by_target
-                        .entry(target_slug.clone())
-                        .or_default()
-                        .push(ModeTimingUnlock {
-                            upgrade_slug: def.slug.clone(),
-                            mode_name: mode_name.clone(),
-                            cast_ticks_delta: *cast_ticks_delta,
-                            leave_cast_ticks_delta: *leave_cast_ticks_delta,
-                            cast_random_delay_max_delta: *cast_random_delay_max_delta,
-                            leave_random_delay_max_delta: *leave_random_delay_max_delta,
-                            glide_from_ticks_delta: *glide_from_ticks_delta,
-                            glide_until_ticks_delta: *glide_until_ticks_delta,
-                        }),
+                    UpgradeEffect::ModifyModeTiming { target_slug, .. } => {
+                        if let Some(unlock) = ModeTimingUnlock::of(&def.slug, effect) {
+                            catalog
+                                .mode_timings_by_target
+                                .entry(target_slug.clone())
+                                .or_default()
+                                .push(unlock);
+                        }
+                    }
                     UpgradeEffect::ModifyModeMotion {
                         target_slug,
                         mode_name,
@@ -849,6 +882,8 @@ mod tests {
             leave_random_delay_max_delta: SimScalar::ZERO,
             glide_from_ticks_delta: SimScalar::ZERO,
             glide_until_ticks_delta: SimScalar::ZERO,
+            collide_ticks_delta: 0,
+            leave_collide_ticks_delta: 0,
         }
     }
 

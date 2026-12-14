@@ -29,6 +29,7 @@ pub(crate) mod tuning;
 pub use math::MovementMathError;
 
 use crate::world::stance_motion::StanceResearch;
+use crate::world::switch_clock::{switch_clock, SwitchClock};
 use crate::{Entity, SimWorld, SimulationDiagnostic, SteeringObstacle, UnitCatalog};
 use sim_map::{GameMap, TerrainClass};
 use sim_types::{
@@ -585,14 +586,17 @@ pub(crate) fn cliff_traversal_of(
 /// The collision class of `entity` (archetype `arch`, movement layer `layer`), resolved in the
 /// order of plan `2026-11-25-collision-classes` D-2, after the class its owner's research gives
 /// its stance (plan `2026-12-08-zerg-burrow` D-4, read from `research` with the class names of
-/// `catalog`):
-/// 0. the researched class of its stance, when a completed `ModifyModeMotion` sets one;
-/// 1. its active mode's authored class, when that mode authors one (the mode it is in, as
-///    [`Entity::is_burrowed`] reads it: a unit still channelling a switch keeps its old stance's
-///    class);
-/// 2. else [`CollisionClass::BURROWED`] when it is burrowed (B-93);
+/// `catalog`), for the stance [`body_stance`] names:
+/// 0. the researched class of that stance, when a completed `ModifyModeMotion` sets one;
+/// 1. that stance's authored class, when the mode authors one;
+/// 2. else [`CollisionClass::BURROWED`] when that stance is burrowed (B-93);
 /// 3. else its archetype's authored class;
-/// 4. else [`CollisionClass::GROUND`] or [`CollisionClass::AIR`] by `layer`.
+/// 4. else [`CollisionClass::GROUND`] or [`CollisionClass::AIR`] by the stance's layer.
+///
+/// The stance is the one the unit is in (as [`Entity::is_burrowed`] reads it), except that a
+/// unit channelling a switch past its `Collide` tick already has the class of the stance the
+/// switch leads to (plan `2026-12-14-morph-sections` D-1, 5.0.14's `Collide` section; Q0069).
+/// Only the class changes there: `layer` and everything else keep the stance the unit is in.
 ///
 /// With no class authored anywhere this is the class the movement code always had: ground 0,
 /// air 1, burrowed 2.
@@ -602,29 +606,94 @@ pub(crate) fn collision_class_of(
     arch: &crate::UnitArchetype,
     layer: MovementLayer,
 ) -> CollisionClass {
+    match body_stance(entity, arch, research) {
+        BodyStance::Settled => stance_class(
+            (catalog, research),
+            entity,
+            arch,
+            (active_stance(entity, arch), layer),
+        ),
+        BodyStance::Collided(stance) => {
+            let layer = MovementLayer::from_mover(arch.locomotion_in(stance).mover_type);
+            stance_class((catalog, research), entity, arch, (stance, layer))
+        }
+    }
+}
+
+/// Which stance's collision class a body has ([`body_stance`]).
+enum BodyStance<'a> {
+    /// The stance the unit is in.
+    Settled,
+    /// The stance its running switch leads to (`None`: the default stance), whose `Collide`
+    /// tick the channel has reached.
+    Collided(Option<&'a sim_types::UnitModeSpec>),
+}
+
+/// Whether `entity`'s body (archetype `arch`) has the class of its own stance or, past its
+/// running switch's `Collide` tick (read on the switch clock, timed by `research`), the class of
+/// the stance the switch leads to (plan `2026-12-14-morph-sections` D-1).
+fn body_stance<'a>(
+    entity: &Entity,
+    arch: &'a crate::UnitArchetype,
+    research: StanceResearch<'_>,
+) -> BodyStance<'a> {
+    switch_clock(entity, arch, research)
+        .filter(SwitchClock::collided)
+        .map_or(BodyStance::Settled, |clock| {
+            BodyStance::Collided(clock.destination())
+        })
+}
+
+/// The mode `entity` (of archetype `arch`) is in, `None` for its default stance.
+fn active_stance<'a>(
+    entity: &Entity,
+    arch: &'a crate::UnitArchetype,
+) -> Option<&'a sim_types::UnitModeSpec> {
+    entity
+        .active_mode
+        .as_deref()
+        .and_then(|mode| arch.get_mode(mode))
+}
+
+/// The collision class a unit `entity` of archetype `arch` has in `stance` (`None`: the default
+/// stance) on `layer`: steps 0 to 4 of [`collision_class_of`], the research override of
+/// `entity`'s owner first. The one rule for a settled stance and for the stance a switch leads
+/// to (plan `2026-12-14-morph-sections` D-1).
+pub(crate) fn stance_class(
+    (catalog, research): (&UnitCatalog, StanceResearch<'_>),
+    entity: &Entity,
+    arch: &crate::UnitArchetype,
+    (stance, layer): (Option<&sim_types::UnitModeSpec>, MovementLayer),
+) -> CollisionClass {
     research
-        .class_override(catalog, entity, arch)
-        .unwrap_or_else(|| authored_collision_class(entity, arch, layer))
+        .class_override_in(catalog, entity.owner, arch, stance)
+        .unwrap_or_else(|| authored_stance_class(arch, stance, layer))
 }
 
 /// The collision class of `entity` (archetype `arch`, movement layer `layer`) by its stance's
-/// data alone, steps 1 to 4 of [`collision_class_of`]: what a mode transition changes, so the
-/// transition knows whether to reset the unit's movement memory (plan `2026-12-08-zerg-burrow`
-/// D-5).
+/// data alone, steps 1 to 4 of [`collision_class_of`] for the stance it is in: what a mode
+/// transition changes, so the transition knows whether to reset the unit's movement memory
+/// (plan `2026-12-08-zerg-burrow` D-5).
 pub(crate) fn authored_collision_class(
     entity: &Entity,
     arch: &crate::UnitArchetype,
     layer: MovementLayer,
 ) -> CollisionClass {
-    let mode_class = entity
-        .active_mode
-        .as_deref()
-        .and_then(|mode| arch.get_mode(mode))
-        .and_then(|mode| mode.collision_class);
-    if let Some(class) = mode_class {
+    authored_stance_class(arch, active_stance(entity, arch), layer)
+}
+
+/// Steps 1 to 4 of [`collision_class_of`] for `stance` (`None`: the default stance) of `arch`
+/// on `layer`: the stance's authored class, else burrowed, else the archetype's, else by layer.
+/// Catalog data only; catalog validation reads it to know whether a switch changes the class.
+pub(crate) fn authored_stance_class(
+    arch: &crate::UnitArchetype,
+    stance: Option<&sim_types::UnitModeSpec>,
+    layer: MovementLayer,
+) -> CollisionClass {
+    if let Some(class) = stance.and_then(|mode| mode.collision_class) {
         return class;
     }
-    if entity.is_burrowed(arch) {
+    if stance.is_some_and(|mode| mode.burrowed) {
         return CollisionClass::BURROWED;
     }
     arch.collision_class.unwrap_or(match layer {

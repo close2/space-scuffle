@@ -22,6 +22,7 @@ use crate::production::construction::{Construction, ConsumedBuilder, Raising};
 use crate::production::{MorphProgress, ProductionItem, ProductionJob, WarpCharge, WarpProgress};
 use crate::world::channels::{ChannelEnd, SpellChannel};
 use crate::world::death_spawns::PendingDeathSpawn;
+use crate::world::mode_zone::ZoneMarks;
 use crate::world::PlayerResources;
 use sim_map::navmesh::lanes::LaneWord;
 use sim_map::{
@@ -485,6 +486,9 @@ fields!(Entity {
     // Plan `2026-12-08-liberator-defender-viking-landing` D-3 (schema 81): the point of a zoned
     // mode's zone, an option tag then the point.
     mode_zone,
+    // Plan `2026-12-14-morph-sections` D-3, §6 (schema 92): the zone's search clock, break
+    // countdown and marks, an option tag then their fields.
+    zone_marks,
     // Plan `2026-12-08-control-spells` §6 (schema 85): the spell channel the unit holds, an
     // option tag then its fields.
     channel,
@@ -563,6 +567,14 @@ fields!(CliffJump {
     ticks_left,
     launch,
     land,
+});
+// Plan `2026-12-14-morph-sections` §6 (schema 92): the next search's countdown, the break's
+// countdown as an option tag then a `u16`, and the marks as a count then each id and its
+// remaining ticks, in ascending id.
+fields!(ZoneMarks {
+    search_in,
+    break_in,
+    marks,
 });
 fields!(SpellChannel {
     ability_index,
@@ -1512,7 +1524,7 @@ mod tests {
         // Domain length, UTF-8 domain, schema u32, u16, i32, option tags/payload,
         // then UTF-8 string byte length and its two encoded bytes.
         let bytes = [
-            4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 91, 0, 0, 0, 0x34, 0x12, 0xfe, 0xff,
+            4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 92, 0, 0, 0, 0x34, 0x12, 0xfe, 0xff,
             0xff, 0xff, 1, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0xc3, 0xa9,
         ];
         assert_eq!(encoder.finish(), xxh64(&bytes, 0));
@@ -1595,7 +1607,7 @@ mod tests {
             let mut encoder = Encoder::new("test");
             7_u32.encode(&mut encoder);
             text.as_str().encode(&mut encoder);
-            let mut bytes = vec![4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 91, 0, 0, 0];
+            let mut bytes = vec![4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 92, 0, 0, 0];
             bytes.extend([7, 0, 0, 0]);
             bytes.extend((length as u64).to_le_bytes());
             bytes.extend(text.as_bytes());
@@ -1620,7 +1632,7 @@ mod tests {
         // then the full remaining duration u32 (0x0001_0001), total, supply (its half count), the
         // started flag and payments.
         let bytes = [
-            4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 91, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+            4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 92, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0,
             0x34, 0x12, 1, 0, 1, 0, 2, 0, 0, 0, 0x78, 0x56, 0x34, 0x12, 1, 3, 0, 0, 0, 4, 0, 0, 0,
         ];
         assert_eq!(digest(&queue), xxh64(&bytes, 0));
@@ -1631,7 +1643,7 @@ mod tests {
     #[test]
     fn rally_targets_encode_their_tag_and_payload() {
         use sim_types::{EntityId, RallyTarget, ResourceNodeId, SimScalar, SimVec2};
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 91, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 92, 0, 0, 0];
         let point = SimVec2::new(SimScalar::from_raw(0x0102), SimScalar::from_raw(-1));
         let mut bytes = header.to_vec();
         bytes.push(0);
@@ -1658,7 +1670,7 @@ mod tests {
     #[test]
     fn rally_routes_encode_their_count_slot_and_waypoints() {
         use sim_types::{EntityId, RallyRoute, RallyTarget, ResourceNodeId};
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 91, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 92, 0, 0, 0];
         let count = |n: u64| n.to_le_bytes();
         // No route.
         let mut bytes = header.to_vec();
@@ -1854,11 +1866,11 @@ mod tests {
         Ok(())
     }
 
-    /// Plan `2026-12-13-sc2-ability-mode-and-slop-gaps` §6: the autocast disabler's countdown and
-    /// a spell missile's flight state are hashed under the step after the salvage's (90), 91.
+    /// Plan `2026-12-14-morph-sections` §6: the zone's search state is hashed under the step
+    /// after batch 2's (91), 92.
     #[test]
-    fn the_schema_is_91() {
-        assert_eq!(super::super::CHECKSUM_SCHEMA_VERSION, 91);
+    fn the_schema_is_92() {
+        assert_eq!(super::super::CHECKSUM_SCHEMA_VERSION, 92);
     }
 
     /// Plan `2026-12-13-sc2-ability-mode-and-slop-gaps` P-16: two entities differing only in
@@ -2057,7 +2069,7 @@ mod tests {
     #[test]
     fn uneven_strike_gaps_encode_their_tag_count_and_ticks() {
         use sim_types::StrikeIntervals;
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 91, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 92, 0, 0, 0];
         let mut bytes = header.to_vec();
         bytes.push(0);
         assert_eq!(digest(&None::<StrikeIntervals>), xxh64(&bytes, 0));
@@ -2117,6 +2129,58 @@ mod tests {
         let mut elsewhere = still.clone();
         elsewhere.mode_zone = Some(SimVec2::new(SimScalar::ONE, SimScalar::from_num(2)));
         assert_ne!(digest(&zoned), digest(&elsewhere));
+        Ok(())
+    }
+
+    /// Plan `2026-12-14-morph-sections` P-11: two entities differing only in their zone's
+    /// presence, search countdown, break countdown, a mark's id or a mark's remaining ticks
+    /// digest differently.
+    #[test]
+    fn an_entity_hashes_its_zone_marks() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::world::mode_zone::ZoneMarks;
+        use sim_types::{EntityId, PlayerId, SimVec2};
+        let catalogs = crate::test_support::shipped_catalogs();
+        let arch = catalogs.units.archetypes().next().ok_or("a row")?;
+        let still = crate::Entity::from_archetype(EntityId(1), PlayerId(0), SimVec2::ZERO, arch);
+        let base = ZoneMarks {
+            search_in: 4,
+            break_in: None,
+            marks: vec![(EntityId(2), 6)],
+        };
+        let variants = [
+            None,
+            Some(base.clone()),
+            Some(ZoneMarks {
+                search_in: 3,
+                ..base.clone()
+            }),
+            Some(ZoneMarks {
+                break_in: Some(2),
+                ..base.clone()
+            }),
+            Some(ZoneMarks {
+                marks: vec![(EntityId(3), 6)],
+                ..base.clone()
+            }),
+            Some(ZoneMarks {
+                marks: vec![(EntityId(2), 5)],
+                ..base.clone()
+            }),
+            Some(ZoneMarks {
+                marks: Vec::new(),
+                ..base
+            }),
+        ];
+        let mut digests = Vec::new();
+        for marks in variants {
+            let mut unit = still.clone();
+            unit.zone_marks = marks;
+            digests.push(digest(&unit));
+        }
+        let mut unique = digests.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), digests.len(), "every variant digests apart");
         Ok(())
     }
 
@@ -2470,7 +2534,7 @@ mod tests {
     fn the_creep_encodes_its_cells_sources_and_patches() {
         use crate::creep::{CreepPhase, CreepSourceState, CreepWorld, RecessionPatch};
         use sim_types::{CreepSourceId, EntityId, SimScalar};
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 91, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 92, 0, 0, 0];
         let mut creep = CreepWorld::new(3, 2);
         creep.field.cells[0] = 0b101;
         creep.sources.push(CreepSourceState {
@@ -2522,7 +2586,7 @@ mod tests {
     #[test]
     fn a_bounce_chain_encodes_its_tag_radius_and_steps() {
         use sim_types::{BounceSpec, BounceStep, SimScalar};
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 91, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 92, 0, 0, 0];
         let mut bytes = header.to_vec();
         bytes.push(0);
         assert_eq!(digest(&None::<BounceSpec>), xxh64(&bytes, 0));
@@ -2547,7 +2611,7 @@ mod tests {
     #[test]
     fn a_splash_arc_encodes_its_tag_then_its_half_angle() {
         use sim_types::{SimAngle, SplashArc, SplashShape};
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 91, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 92, 0, 0, 0];
         let mut bytes = header.to_vec();
         bytes.push(0);
         assert_eq!(digest(&SplashShape::Circle), xxh64(&bytes, 0));
@@ -2567,7 +2631,7 @@ mod tests {
     fn a_throw_and_a_turn_rate_encode_their_tags_and_values() {
         use crate::entity::ThrowDraw;
         use sim_types::{AngleBand, SimAngle, SimScalar, ThrowSpec};
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 91, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 92, 0, 0, 0];
         let raw = |value: SimScalar| value.raw().to_le_bytes();
         let throw = ThrowSpec {
             yaw: SimAngle::from_raw(0x0102),
@@ -2605,7 +2669,7 @@ mod tests {
     #[test]
     fn the_pickup_encodes_its_tag_and_passenger() {
         use sim_types::{EntityId, UnitOrder};
-        let mut bytes = vec![4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 91, 0, 0, 0];
+        let mut bytes = vec![4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 92, 0, 0, 0];
         bytes.extend([23, 0x78, 0x56, 0x34, 0x12]);
         let order = UnitOrder::LoadUnit {
             passenger: EntityId(0x1234_5678),
@@ -2618,7 +2682,7 @@ mod tests {
     #[test]
     fn the_hangar_commands_encode_their_tags() {
         use sim_types::UnitOrder;
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 91, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 92, 0, 0, 0];
         for (order, tail) in [
             (UnitOrder::HangarBuild, vec![20]),
             (UnitOrder::HangarCancelLast, vec![21]),
@@ -2639,7 +2703,7 @@ mod tests {
     #[test]
     fn the_creep_generation_switch_encodes_its_tag() {
         use sim_types::UnitOrder;
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 91, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 92, 0, 0, 0];
         for (on, byte) in [(false, 0_u8), (true, 1)] {
             let mut bytes = header.to_vec();
             bytes.extend([24, byte]);
@@ -2655,7 +2719,7 @@ mod tests {
     #[test]
     fn a_hangar_state_encodes_its_switch_last() {
         use crate::hangar::HangarState;
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 91, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 92, 0, 0, 0];
         for (auto_build, byte) in [(false, 0), (true, 1)] {
             let state = HangarState {
                 docked: Vec::new(),
@@ -2679,7 +2743,7 @@ mod tests {
     #[test]
     fn a_strike_magazine_and_a_timed_life_encode_their_tags_and_counts() {
         use crate::entity::StrikeMagazineState;
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 91, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 92, 0, 0, 0];
         let mut bytes = header.to_vec();
         bytes.push(0);
         assert_eq!(digest(&None::<StrikeMagazineState>), xxh64(&bytes, 0));
@@ -2702,7 +2766,7 @@ mod tests {
     #[test]
     fn an_impact_spawn_encodes_its_unit_count_range_life_and_order() {
         use sim_types::{ImpactSpawn, SimScalar, SpawnOrder, TimedLifeSpec, UnitTypeId};
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 91, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 92, 0, 0, 0];
         let spawn = ImpactSpawn {
             unit: UnitTypeId(48),
             per_strike: 1,
@@ -2731,7 +2795,7 @@ mod tests {
     fn pending_death_spawns_encode_their_length_then_each_field() {
         use crate::world::death_spawns::PendingDeathSpawn;
         use sim_types::{PlayerId, SimAngle, SimScalar, SimVec2, UnitTypeId};
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 91, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 92, 0, 0, 0];
         let entry = PendingDeathSpawn {
             due_in: 0x0109,
             host: UnitTypeId(0x0203),
@@ -2756,7 +2820,7 @@ mod tests {
     #[test]
     fn a_phase_end_encodes_its_variant_tag_and_distance() {
         use sim_types::{PhaseEnd, SimScalar};
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 91, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 92, 0, 0, 0];
         let one = SimScalar::ONE.raw().to_le_bytes();
         for (end, tag) in [
             (PhaseEnd::Flown(SimScalar::ONE), 0),
@@ -2774,7 +2838,7 @@ mod tests {
     #[test]
     fn a_magazine_launch_encodes_its_tag_tries_and_interval() {
         use sim_types::MagazineLaunch;
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 91, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 92, 0, 0, 0];
         let mut bytes = header.to_vec();
         bytes.push(0);
         assert_eq!(digest(&None::<MagazineLaunch>), xxh64(&bytes, 0));
@@ -2792,7 +2856,7 @@ mod tests {
     #[test]
     fn a_follow_encodes_its_tag_target_and_kind() {
         use sim_types::{EntityId, FollowKind, UnitOrder};
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 91, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 92, 0, 0, 0];
         for (kind, byte) in [(FollowKind::Move, 0), (FollowKind::AcquireMove, 1)] {
             let order = UnitOrder::Follow {
                 target: EntityId(0x1234_5678),
@@ -2927,7 +2991,7 @@ mod tests {
 
     #[test]
     fn carrier_identity_has_explicit_option_tag_and_all_id_bytes() {
-        let mut bytes = vec![4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 91, 0, 0, 0];
+        let mut bytes = vec![4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 92, 0, 0, 0];
         bytes.push(0);
         assert_eq!(digest(&None::<sim_types::EntityId>), xxh64(&bytes, 0));
         bytes.pop();

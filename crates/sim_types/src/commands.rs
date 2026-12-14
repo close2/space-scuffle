@@ -611,8 +611,31 @@ pub struct ModeZoneSpec {
     /// (`LiberatorAGNotOutOfRange`, 9); beyond it the zone ends and the unit leaves the mode.
     pub leash: SimScalar,
     /// Radius revealed to the unit's owner around the point from the entering channel's start
-    /// to the zone's end (`RevealRadius 5.5`, `Unfog`); `None` reveals nothing.
+    /// to the zone's break (`RevealRadius 5.5`, `Unfog`); `None` reveals nothing.
     pub reveal_radius: Option<SimScalar>,
+    /// How the zone finds its targets: when it first searches, how often, and how long a
+    /// search's mark admits a target (plan `2026-12-14-morph-sections` D-3).
+    pub sampling: ZoneSampling,
+    /// Ticks from the zone's break to the start of the leaving channel (5.0.14
+    /// `LiberatorInterruptedMorphDelayPersistent`, 0.125 s → 2; plan `2026-12-14-morph-sections`
+    /// D-4). Marks still running in them admit targets; the zone neither searches nor reveals.
+    pub break_delay_ticks: u16,
+}
+
+/// How a zone finds its targets (plan `2026-12-14-morph-sections` D-3; 5.0.14
+/// `LiberatorTargetMorphDelayPersistent`, `LiberatorTargetMorphPersistent` and the hidden buff
+/// `LiberatorTargetMorphAGAttackable`). Catalog data, not hashed. Whole ticks, rounded half up
+/// from Normal seconds × 25 / 1.4.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ZoneSampling {
+    /// Ticks from the entering channel's start to the zone's creation (4 s → 71).
+    pub delay_ticks: u16,
+    /// Ticks between searches; the first search is one period after the creation (0.25 s → 4;
+    /// Q0219 U-55). Positive.
+    pub period_ticks: u16,
+    /// Ticks a search's mark admits its unit as a target (0.3125 s → 6). Positive.
+    pub mark_ticks: u16,
 }
 
 /// How a flyer lands into a ground stance (plan `2026-12-08-liberator-defender-viking-landing`
@@ -781,6 +804,20 @@ pub struct UnitModeSpec {
     /// the channel begins. Catalog data, not hashed.
     #[serde(default)]
     pub glides_to_rest: bool,
+    /// Tick of the entering channel at which the unit's body takes the collision class of this
+    /// mode (5.0.14 `CAbilMorph` `Collide` section end, Q0069: each section drives its own
+    /// subsystem), counted after the channel's random extra; whole ticks, rounded half up from
+    /// Normal s. Less than [`Self::cast_ticks`]. `None` (the default) switches the class with the
+    /// stance at the channel's end, as a morph with no `Collide` section or one ending with `Stats`
+    /// does (plan `2026-12-14-morph-sections` D-1, Q0219 U-52). Only the collision class changes
+    /// at that tick; plane, weapons, sight, cloak and orders wait for the channel's end (U-54).
+    /// Catalog data, not hashed.
+    #[serde(default)]
+    pub collide_ticks: Option<u16>,
+    /// The same for the leaving channel and the default stance's class: less than
+    /// [`Self::leave_cast_ticks`]. Catalog data, not hashed.
+    #[serde(default)]
+    pub leave_collide_ticks: Option<u16>,
     /// When a unit settled in this mode leaves it by itself, if its archetype declares the
     /// matching `AutocastSource::LeaveMode` and the unit's switch is on (5.0.14's burrow-ups
     /// with `Flags AutoCast`; plan `2026-12-12-sc2-mechanic-gaps` D-4). `None` for every mode
@@ -807,6 +844,18 @@ pub struct AutoLeaveSpec {
 }
 
 impl UnitModeSpec {
+    /// The authored collide tick of this mode's switch in the given direction:
+    /// [`Self::leave_collide_ticks`] when `leaving`, else [`Self::collide_ticks`]. Ticks of that
+    /// channel after its random extra; `None` when the class changes at the channel's end.
+    #[must_use]
+    pub const fn collide_ticks_for(&self, leaving: bool) -> Option<u16> {
+        if leaving {
+            self.leave_collide_ticks
+        } else {
+            self.collide_ticks
+        }
+    }
+
     /// Whether the channel of this mode's switch in the given direction may be ended early:
     /// [`Self::interruptible_leave`] when `leaving`, else [`Self::interruptible_enter`].
     #[must_use]

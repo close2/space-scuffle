@@ -296,9 +296,13 @@ use std::collections::BTreeMap;
 /// (a `u8`), after `target`; and each weapon's release slop, `WeaponSpec::range_slop`
 /// (`SimScalar` raw), after `max_range`, wherever a weapon is hashed (plan
 /// `2026-12-13-sc2-ability-mode-and-slop-gaps` §6, D-7, D-8, D-9).
+/// Schema 92 adds each entity's zone search state, `Entity::zone_marks` (an option tag, then the
+/// next search's countdown, a `u16`, the break's countdown as an option tag then a `u16`, and the
+/// marks as a count then each id and its remaining ticks, a `u16`, in ascending id), after
+/// `mode_zone` (plan `2026-12-14-morph-sections` §6, D-3, D-4).
 /// The numbers are provisional (86 is the cloak/Thor build's, now on this branch's base) and each
 /// step renumbers to the next free number at merge.
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 91;
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 92;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

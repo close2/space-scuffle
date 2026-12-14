@@ -1418,6 +1418,8 @@ impl References for UpgradeEffectDef {
                 leave_random_delay_max_delta: _,
                 glide_from_ticks_delta: _,
                 glide_until_ticks_delta: _,
+                collide_ticks_delta: _,
+                leave_collide_ticks_delta: _,
             }
             // A motion change's collision class is a class name shared by every faction.
             | Self::ModifyModeMotion {
@@ -1722,6 +1724,9 @@ impl References for UnitModeSpecDef {
             interruptible_enter: _,
             interruptible_leave: _,
             glides_to_rest: _,
+            // Ticks of the twin's own channels, copied from its source row.
+            collide_ticks: _,
+            leave_collide_ticks: _,
             // A range and three filters name nothing.
             auto_leave: _,
         } = self;

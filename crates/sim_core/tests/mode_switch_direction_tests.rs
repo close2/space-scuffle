@@ -61,6 +61,8 @@ fn scratch_world(seed: u64) -> Result<(SimWorld, EntityId), Box<dyn Error>> {
         interruptible_enter: false,
         interruptible_leave: false,
         glides_to_rest: false,
+        collide_ticks: None,
+        leave_collide_ticks: None,
         auto_leave: None,
     }];
     arch.abilities = vec![AbilitySpec {

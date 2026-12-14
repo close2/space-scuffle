@@ -33,13 +33,12 @@ use crate::catalog::{UnitArchetype, UnitCatalog};
 use crate::entity::Entity;
 use crate::movement::geometry::ground_footprint_connected;
 use crate::movement::{collision_class_of, MotionPolicy, MovementLayer};
-use crate::world::abilities::{researched_channel_ticks, researched_landing};
+use crate::world::abilities::researched_landing;
 use crate::world::spawns::{discs_overlap, RING_DIRECTIONS, RING_STEP};
 use crate::world::stance_motion::StanceResearch;
+use crate::world::switch_clock::switch_clock;
 use crate::SimWorld;
-use sim_types::{
-    AbilityEffectSpec, EntityId, LandingSpec, SimAngle, SimScalar, SimVec2, UnitModeSpec,
-};
+use sim_types::{EntityId, LandingSpec, SimAngle, SimScalar, SimVec2, UnitModeSpec};
 
 /// A switch whose channel `entity` (of archetype `arch`) is in and which places the unit (its mode
 /// has a landing and a site rides in `pending_ability`), seen by [`SimWorld::step_landings`].
@@ -58,33 +57,28 @@ struct Placing<'a> {
 }
 
 /// The placing switch `entity` (of archetype `arch`) is channelling, if any, timed by its owner's
-/// `research`.
+/// `research`, and the tick of its channel being processed (read before this tick's countdown:
+/// the clock's `completed + 1`, plan `2026-12-14-morph-sections` V-3).
 fn placing<'a>(
     entity: &Entity,
     arch: &'a UnitArchetype,
     research: StanceResearch<'_>,
-) -> Option<Placing<'a>> {
-    if entity.channeling_remaining_ticks == 0 {
-        return None;
-    }
-    let (index, Some(site), _) = entity.pending_ability? else {
+) -> Option<(Placing<'a>, i64)> {
+    let clock = switch_clock(entity, arch, research)?;
+    let (_, Some(site), _) = entity.pending_ability? else {
         return None;
     };
-    let AbilityEffectSpec::SwitchMode { mode_name } =
-        &arch.abilities.get(usize::from(index))?.effect
-    else {
-        return None;
-    };
-    let mode = arch.get_mode(mode_name)?;
     let (timings, completed) = research.mode_timing(arch, entity.owner);
-    let landing = researched_landing(mode, timings, completed)?;
-    let leaving = entity.active_mode.as_deref() == Some(mode_name.as_str());
-    Some(Placing {
-        stance: (!leaving).then_some(mode),
-        landing,
-        site,
-        channel_ticks: researched_channel_ticks(mode, leaving, timings, completed),
-    })
+    let landing = researched_landing(clock.mode, timings, completed)?;
+    Some((
+        Placing {
+            stance: clock.destination(),
+            landing,
+            site,
+            channel_ticks: clock.channel_ticks,
+        },
+        i64::from(clock.completed) + 1,
+    ))
 }
 
 /// `unit` as it will be once settled in `stance` (`None`: the default stance) at `at`.
@@ -223,10 +217,12 @@ impl SimWorld {
     ///
     /// The channel's ticks are counted from the end of its random extra, which 5.0.14 draws
     /// before the sections: after this tick's countdown the unit is `channel − (remaining − 1)`
-    /// ticks in, where `channel` is the direction's fixed length (`cast_ticks` entering,
+    /// ticks in (the switch clock's `completed + 1`, `world::switch_clock`, read here before
+    /// the countdown), where `channel` is the direction's fixed length (`cast_ticks` entering,
     /// `leave_cast_ticks` leaving), and the window its landing's, both re-timed by the owner's
-    /// research (plan `2026-12-13-sc2-ability-mode-and-slop-gaps` D-2). Inside the window, rounded to whole ticks, each tick moves it the remaining
-    /// distance over the window's remaining ticks, so its last tick lands it on the site exactly.
+    /// research (plan `2026-12-13-sc2-ability-mode-and-slop-gaps` D-2). Inside the window,
+    /// rounded to whole ticks, each tick moves it the remaining distance over the window's
+    /// remaining ticks, so its last tick lands it on the site exactly.
     pub(crate) fn step_landings(&mut self) {
         // Empty in every tick no unit lands, so it allocates only while one does.
         let mut moves: Vec<(EntityId, Option<SimVec2>)> = Vec::new();
@@ -235,17 +231,19 @@ impl SimWorld {
             let Ok(arch) = self.catalog.get(entity.unit_type_id) else {
                 continue;
             };
-            let Some(Placing {
-                stance,
-                landing,
-                site,
-                channel_ticks,
-            }) = placing(entity, arch, research)
+            let Some((
+                Placing {
+                    stance,
+                    landing,
+                    site,
+                    channel_ticks,
+                },
+                elapsed,
+            )) = placing(entity, arch, research)
             else {
                 continue;
             };
-            let remaining = i64::from(entity.channeling_remaining_ticks) - 1;
-            let elapsed = i64::from(channel_ticks) - remaining;
+            let remaining = i64::from(channel_ticks) - elapsed;
             let (from, until) = (
                 whole_tick(landing.glide_from_ticks),
                 whole_tick(landing.glide_until_ticks),

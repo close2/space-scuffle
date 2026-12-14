@@ -2459,7 +2459,11 @@ mod melee_scope_tests {
     /// and the schema number are hashed; behaviour unchanged (WP6's trace-identity probe reproduces
     /// the previous value at schema 90, and WP7's (e) counter finds no release here that the
     /// per-weapon slop decides differently; evidence §4, §5).
-    const SMALL_BATTLE_27_CHECKSUM: u64 = 1_321_614_260_037_855_064;
+    /// Re-pinned for checksum schema 92 (plan `2026-12-14-morph-sections` §6, 91 -> 92): each
+    /// entity's zone search state and the schema number are hashed; behaviour unchanged (WP3's
+    /// trace-identity probe reproduces the previous value at schema 91, and no Defender Mode channel
+    /// starts here; evidence §1.4, §3).
+    const SMALL_BATTLE_27_CHECKSUM: u64 = 15_237_624_660_751_594_629;
 
     /// Ticks test 3 plays.
     const SMALL_BATTLE_27_TICKS: u32 = 200;

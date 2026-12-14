@@ -108,7 +108,11 @@ const POCKET_TOLERANCE: f64 = 0.1;
 /// and the schema number are hashed; behaviour unchanged (WP6's trace-identity probe reproduces
 /// the previous value at schema 90, and WP7's (e) counter finds no release here that the
 /// per-weapon slop decides differently; evidence §4, §5).
-const SOLVER_CHECKSUM: u64 = 11_834_833_268_554_518_944;
+/// Re-pinned for checksum schema 92 (plan `2026-12-14-morph-sections` §6, 91 -> 92): each
+/// entity's zone search state and the schema number are hashed; behaviour unchanged (WP3's
+/// trace-identity probe reproduces the previous value at schema 91, and no Defender Mode channel
+/// starts here; evidence §1.4, §3).
+const SOLVER_CHECKSUM: u64 = 1_221_075_584_416_464_394;
 
 /// The attacker of the scene: radius 0.375, speed 0.1875, range 0.75, push priority 10.
 const ATTACKER: ScratchArchetype = ScratchArchetype {

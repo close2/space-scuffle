@@ -19,6 +19,7 @@ use crate::entity::{Entity, PreparedOverclock};
 use crate::movement::{DisplacementAdmissionError, MovementInvariant, MovementMathError};
 use crate::production::construction::Knowledge;
 use crate::upgrades::ModeTimingUnlock;
+use crate::world::mode_zone::ZoneMarks;
 use crate::world::stance_motion::StanceResearch;
 use crate::SimWorld;
 use rand::Rng;
@@ -163,6 +164,35 @@ pub(crate) fn researched_channel_ticks(
     completed: &BTreeSet<String>,
 ) -> u16 {
     mode_channel_timing(spec, leaving, unlocks, completed).base
+}
+
+/// The `Collide` tick of entering `spec` (or of leaving it when `leaving`) for an owner who has
+/// completed `completed`: the authored tick ([`UnitModeSpec::collide_ticks_for`]) plus the
+/// collide delta of that direction of every re-timing in `unlocks` that names this mode and whose
+/// upgrade is completed (5.0.14's Smart Servos on `FighterMode`'s `Collide` section; plan
+/// `2026-12-14-morph-sections` D-2). Ticks of the channel after its random extra; catalog
+/// validation keeps it at least 0 and below the researched channel. `None` when the direction
+/// authors no tick.
+pub(crate) fn researched_collide_ticks(
+    spec: &UnitModeSpec,
+    leaving: bool,
+    unlocks: &[ModeTimingUnlock],
+    completed: &BTreeSet<String>,
+) -> Option<u16> {
+    let authored = spec.collide_ticks_for(leaving)?;
+    let ticks = unlocks
+        .iter()
+        .filter(|unlock| unlock.mode_name == spec.mode_name)
+        .filter(|unlock| completed.contains(&unlock.upgrade_slug))
+        .fold(i64::from(authored), |ticks, unlock| {
+            let delta = if leaving {
+                unlock.leave_collide_ticks_delta
+            } else {
+                unlock.collide_ticks_delta
+            };
+            ticks.saturating_add(i64::from(delta))
+        });
+    Some(u16::try_from(ticks.max(0)).unwrap_or(u16::MAX))
 }
 
 /// The landing of `spec` for an owner who has completed `completed`: its authored glide window
@@ -327,6 +357,12 @@ fn commit_switch(
     } else {
         spec.zone.as_ref().and(target_pos)
     };
+    // Plan `2026-12-14-morph-sections` D-3: the search clock starts with the point.
+    entity.zone_marks = spec
+        .zone
+        .as_ref()
+        .filter(|_| entity.mode_zone.is_some())
+        .map(|zone| ZoneMarks::new(zone.sampling));
     let timing = mode_channel_timing(spec, switched.leaving, timings, completed);
     let channel_ticks = mode_channel_ticks(timing, rng);
     if switched.transient {
@@ -736,14 +772,16 @@ impl SimWorld {
     }
 
     /// Ends the zone of unit `id` (plan `2026-12-08-liberator-defender-viking-landing` D-3): its
-    /// point is cleared and, if it is in its zoned mode, it starts leaving it now, its orders
-    /// replaced as by a switch (5.0.14 orders the morph back, L6). Called by
-    /// `hold_mode_zones` for a zone that no longer holds.
+    /// point and its search state (plan `2026-12-14-morph-sections` D-4) are cleared and, if it
+    /// is in its zoned mode, it starts leaving it now, its orders replaced as by a switch (5.0.14
+    /// orders the morph back, L6). Called by `hold_mode_zones` when a broken zone's delay ends,
+    /// or at once for a unit that is dead or hidden.
     pub(super) fn break_mode_zone(&mut self, id: EntityId) {
         let Some(entity) = self.entities.get_mut(&id) else {
             return;
         };
         entity.mode_zone = None;
+        entity.zone_marks = None;
         let Ok(arch) = self.catalog.get(entity.unit_type_id) else {
             return;
         };

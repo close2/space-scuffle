@@ -27,12 +27,15 @@
 //! - A loaded mode that removes a weapon and leaves the unit unarmed has no Attack command;
 //!   every name in a loaded `StanceAbilities::Only` list is an ability of the archetype that is
 //!   not a mode switch.
+//! - A loaded `collide_ticks` or `leave_collide_ticks` lies below its channel's ticks, on a mode
+//!   whose switch changes the authored collision class (plan `2026-12-14-morph-sections` D-1).
 //! - A loaded `detection_radius_override` belongs to a detector archetype, lies above zero and
 //!   does not exceed its stance's sight (plan `2026-12-09-permanent-cloak-and-thor-modes` D-6).
 //! - Every refusal is a typed [`SimCoreError::CatalogInvalidValue`] naming the field.
 
 use super::{LandingDef, ModeZoneDef, StanceLocomotionDef, UnitArchetype, UnitModeSpecDef};
 use crate::error::{SimCoreError, SimResult};
+use crate::movement::{authored_stance_class, MovementLayer};
 use sim_types::{AbilityEffectSpec, AbilitySpec, AbilityTargetKind};
 use sim_types::{AttackCommand, MoverType, SimScalar, StanceAbilities, UnitModeSpec};
 
@@ -235,6 +238,7 @@ pub(super) fn validate_stances(archetype: &UnitArchetype) -> SimResult<()> {
             ));
         }
         stance_detection(archetype, mode)?;
+        collide_sections(archetype, mode)?;
         let StanceAbilities::Only(names) = &mode.abilities else {
             continue;
         };
@@ -290,6 +294,50 @@ fn stance_detection(archetype: &UnitArchetype, mode: &UnitModeSpec) -> SimResult
         return Ok(());
     };
     Err(invalid(&archetype.slug, &field(), reason))
+}
+
+/// Checks a mode's `Collide` ticks against its archetype (plan `2026-12-14-morph-sections`
+/// D-1): each lies below its own channel's ticks (`cast_ticks` for `collide_ticks`,
+/// `leave_cast_ticks` for `leave_collide_ticks`), so the class changes inside the channel and
+/// before the stance; and only a mode whose switch changes the authored collision class
+/// ([`authored_stance_class`] of the mode against the default stance) authors one, since a
+/// `Collide` tick there would change nothing. The research-timed bounds are
+/// `section_retiming.rs`'s.
+///
+/// # Errors
+/// [`SimCoreError::CatalogInvalidValue`] naming the mode's `collide_ticks` or
+/// `leave_collide_ticks`.
+fn collide_sections(archetype: &UnitArchetype, mode: &UnitModeSpec) -> SimResult<()> {
+    let class_in = |stance: Option<&UnitModeSpec>| {
+        let layer = MovementLayer::from_mover(archetype.locomotion_in(stance).mover_type);
+        authored_stance_class(archetype, stance, layer)
+    };
+    let changes_class = class_in(Some(mode)) != class_in(None);
+    for (name, collide, channel) in [
+        ("collide_ticks", mode.collide_ticks, mode.cast_ticks),
+        (
+            "leave_collide_ticks",
+            mode.leave_collide_ticks,
+            mode.leave_cast_ticks,
+        ),
+    ] {
+        let Some(collide) = collide else {
+            continue;
+        };
+        let reason = if collide >= channel {
+            "must lie below its channel's ticks"
+        } else if !changes_class {
+            "a switch that changes no collision class has no Collide section"
+        } else {
+            continue;
+        };
+        return Err(invalid(
+            &archetype.slug,
+            &format!("modes.{}.{name}", mode.mode_name),
+            reason,
+        ));
+    }
+    Ok(())
 }
 
 /// Checks a locomotion's own values at `field`.
@@ -395,6 +443,21 @@ fn zone_values(definition: &str, field: &str, zone: &ModeZoneDef) -> SimResult<(
     if let Some(reveal) = zone.reveal_radius {
         positive("reveal_radius", reveal)?;
     }
+    // Plan `2026-12-14-morph-sections` D-3: a search period and a mark of zero ticks would
+    // search every tick forever or mark nothing; the creation delay and the break delay may be 0.
+    let sampling = zone.sampling;
+    for (name, ticks) in [
+        ("period_ticks", sampling.period_ticks),
+        ("mark_ticks", sampling.mark_ticks),
+    ] {
+        if ticks == 0 {
+            return Err(invalid(
+                definition,
+                &format!("{field}.sampling.{name}"),
+                "must be positive, ticks",
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -419,7 +482,9 @@ mod tests {
                     orders: (stop: true, hold_position: false, attack: Attack), \
                     ground_weapon_override: Some(Some(WEAPON)), \
                     zone: Some((radius: 5.0, filter: (planes: [Ground], structures: Exclude), \
-                    leash: 9.0, reveal_radius: Some(5.5))))";
+                    leash: 9.0, reveal_radius: Some(5.5), \
+                    sampling: (delay_ticks: 71, period_ticks: 4, mark_ticks: 6), \
+                    break_delay_ticks: 2)))";
         let weapon = "(name: \"Zone Cannon\", visual_kind: Hitscan, \
                       target_flags: (bits: 255), min_range: 0.0, max_range: 10.0, range_slop: 1.0, \
                       firing_arc_deg: 360.0, acquire_arc_deg: 360.0, has_turret: false, \
@@ -462,6 +527,16 @@ mod tests {
             (
                 ("reveal_radius: Some(5.5)", "reveal_radius: Some(0.0)"),
                 "modes.zoned.zone.reveal_radius",
+            ),
+            // Plan `2026-12-14-morph-sections` P-5's zone half (D-3): a zero search period or
+            // mark is refused.
+            (
+                ("period_ticks: 4", "period_ticks: 0"),
+                "modes.zoned.zone.sampling.period_ticks",
+            ),
+            (
+                ("mark_ticks: 6", "mark_ticks: 0"),
+                "modes.zoned.zone.sampling.mark_ticks",
             ),
             (
                 ("is_immobile: true", "is_immobile: false"),
@@ -590,6 +665,8 @@ mod tests {
             interruptible_enter: false,
             interruptible_leave: false,
             glides_to_rest: false,
+            collide_ticks: None,
+            leave_collide_ticks: None,
             auto_leave: None,
         }
     }
@@ -737,6 +814,50 @@ mod tests {
             None,
             "the archetype's sight 6 bounds it"
         );
+        Ok(())
+    }
+
+    /// P-5 (plan `2026-12-14-morph-sections`, the authored half): a `Collide` tick at or beyond
+    /// its channel is refused in either direction, one below it loads, and a mode whose switch
+    /// changes no collision class may author none.
+    #[test]
+    fn a_collide_tick_lies_inside_a_class_changing_channel() -> TestResult {
+        let none = StanceOrders {
+            stop: false,
+            hold_position: false,
+            attack: AttackCommand::None,
+        };
+        let mut arch = digger(none)?;
+        // `dug` enters in 5 ticks and leaves in 4, from the ground class to the burrowed one.
+        for (collide, refused) in [(4, false), (5, true), (6, true)] {
+            arch.modes[0].collide_ticks = Some(collide);
+            let expected = refused.then_some("modes.dug.collide_ticks");
+            assert_eq!(
+                stance_refusal(&arch).as_deref(),
+                expected,
+                "enter {collide}"
+            );
+        }
+        arch.modes[0].collide_ticks = Some(0);
+        for (collide, refused) in [(3, false), (4, true)] {
+            arch.modes[0].leave_collide_ticks = Some(collide);
+            let expected = refused.then_some("modes.dug.leave_collide_ticks");
+            assert_eq!(
+                stance_refusal(&arch).as_deref(),
+                expected,
+                "leave {collide}"
+            );
+        }
+        arch.modes[0].leave_collide_ticks = None;
+        // An unburrowed stance on the default plane keeps the ground class: no section.
+        arch.modes[0].burrowed = false;
+        assert_eq!(
+            stance_refusal(&arch).as_deref(),
+            Some("modes.dug.collide_ticks"),
+            "the class does not change"
+        );
+        arch.modes[0].collide_ticks = None;
+        assert_eq!(stance_refusal(&arch), None);
         Ok(())
     }
 
