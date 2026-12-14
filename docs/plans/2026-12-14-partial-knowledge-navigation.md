@@ -657,3 +657,20 @@ A3.5, used there only on unmerged branches). **B-374 and B-375 are reserved** fo
   at WP0 under the number the legal-retry plan gave it (B-288 and B-289 appear on `main` only in that plan's text).
 - Question: none filed. The next free number is **Q0221** (Q0220 is the cast-facing plan's).
 - Scratch: `~/scratch/plan-nav/` (planning probes and dumps), `~/scratch/nav-build/` (build records).
+
+## As built (implementation agent, round A, 2026-12-14; before merge)
+
+Branch `nav-build` from `origin/main` `9866831a` with `plan-nav` `8e83a648` merged. WP0–WP2, latent: the layout
+corpus's 7,680 routes are byte-identical to the base's, and every `sim_map` test target, the golden replays, the
+lockstep determinism tests and the matrix are green (S-N1 did not fire). **S-N6 fired at WP0's ceiling derivation**
+(evidence §1.8), so the build stops before WP3: D-3's formula admits no `c`, since the corpora's expansions grow by × 1.88 at the smallest ceiling while the row's per-tick TA* share is 4.56 %. Measured on the row itself (§1.9), the prototype's ceiling never binds and costs no more than D-1's own +1.14 %. Evidence:
+[`2026-12-14-partial-knowledge-navigation`](../evidence/2026-12-14-partial-knowledge-navigation.md) §1.
+
+| WP | Commit | As built |
+|---|---|---|
+| WP0 | `8324a284` (records); measurements in the round's last commit | V-1, V-2, V-3, V-5 hold (evidence §1.2); V-1's bound is half a binary angle unit, so D-2's pad is one unit of arc (§1.3). B-154, B-267, B-286 restated; B-289 registered. The planning dumps reproduce on the build tree (§1.4); **correction to §3.2:** besides the five refused routes, three legal retry routes of the route-check property shorten with the retry uncapped. V-4: TA* is 0 % of `64x64, 400` and 4.56 % of `showcase_canyon` per tick (§1.5); `q` = 1.320 (§1.6); `w(c)` with a scratch D-2 prototype (§1.7). **The derivation admits no ceiling** (§1.8): S-N6. The prototype also shows the ceiling binding on 0.8 % to 11.2 % of the layout requests for every `c`, against §8's prediction of none (S-N3's kind). The canyon row measured directly with D-1 and the prototype: evidence §1.9. The §8 shadow counter: evidence §1.10 (no golden replay, matrix battle or harness scene exposed) |
+| WP1 | `3945d8be` | `tests/support/retry_map.rs` ported unchanged. P-4 (red on the base, ignored for WP4), P-12 (green on the base against the visit cap; WP3 swaps in the ceiling and adds the per-state half as a unit test), P-8 (red on the base, ignored for WP5). **P-1 and P-2 moved:** they need the clearance funnel's types, so P-2 landed with WP2 and P-1 lands with WP3 (its exhaustive arm is the dominance-off, ceiling-at-maximum switch that WP3 builds for P-3). B-376 registered: a pre-existing `D-H8` proptest failure the base fails too, unrelated to this plan |
+| WP2 | `a2e144fe`, `99c9b991` | D-1 as planned, in `navmesh/clearance.rs` (`ClearanceFunnel`, `Circle`, `Apex`) and `search.rs` (`child_clearance`, the apex trie, `reread_portals` shared with the point funnel). Tangents through `funnel::clearance_tangent`. The vertex stamp caches free as well as clampable (`MeshSearch::classify`); `BoundPortal` carries each end's vertex and offset sign. `pinched` is inherited by the children (a recorded choice: a pinched ancestor's `L` is not a disc's path). `Apex`, `apex_key` and `covered` are latent until WP3 (`expect(dead_code)` outside tests). The second commit keeps each side's tangent direction (one tangent per portal end instead of up to three; `q` 1.320 → 1.218, the canyon row's latent cost +1.97 % → +1.14 % per tick, evidence §1.6, §1.9). P-2 and a closed-form test of two corners green |
+
+**Not run in this round:** no gate tier (the brief's instruction), the determinism jobs, and S-N5's wall-clock
+throughput rows (WP6's).
