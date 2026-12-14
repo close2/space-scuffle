@@ -225,6 +225,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 6.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
                 firing_arc_deg: 56.25,
                 acquire_arc_deg: 45.0,
                 has_turret: true,
@@ -708,6 +709,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 7.0,
+                range_slop: 0.0,    // LongboltMissile RangeSlop 0, liberty WeaponData:308
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: true,
@@ -1526,6 +1528,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 7.0,
+                range_slop: 0.0,    // PhotonCannon RangeSlop 0, liberty WeaponData:537
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: true,
@@ -1551,6 +1554,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 7.0,
+                range_slop: 0.0,    // PhotonCannon RangeSlop 0, liberty WeaponData:537
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: true,
@@ -2587,6 +2591,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 7.0,
+                range_slop: 0.0,    // ImpalerTentacle RangeSlop 0, liberty WeaponData:372
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: true,
@@ -2684,6 +2689,7 @@
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 7.0,
+                range_slop: 0.0,    // AcidSpew RangeSlop 0, liberty WeaponData:383
                 firing_arc_deg: 11.25,
                 acquire_arc_deg: 0.0,
                 has_turret: true,

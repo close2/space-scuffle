@@ -13,6 +13,8 @@
 //! - P-12 (WP5): the Warp Gate analogue's back morph holds the Gateway's automatic morph off.
 //! - P-8, P-9 (WP6): Neural Parasite's tentacle flies its mover's two phases; Fungal Growth's
 //!   missile keeps its constant speed; the loader checks a spell missile's phases.
+//! - P-14 (WP7): the release check reads each weapon's own `RangeSlop` (P-13, the census, is in
+//!   `runtime_catalog_tests.rs`).
 //!
 //! P-4 (the published nominal length) is in `player_view_tests.rs`.
 //!
@@ -893,4 +895,96 @@ fn spell_missile_phases_are_validated() {
     ] {
         assert!(load(&refused).is_err(), "refused: {refused}");
     }
+}
+
+/// Whether a swing of `slug` (BLUE) at a held Roach analogue discharges when the target is moved,
+/// during the wind-up, to `beyond` world units past the weapon's engagement band (its range plus
+/// both radii, centre to centre). `windup` gives the row's weapons that damage point first, for
+/// a weapon that releases on the tick it starts.
+fn discharges(slug: &str, beyond: f32, windup: Option<u16>) -> bool {
+    let mut world = world(31);
+    let attacker_kind = kind(&world, slug);
+    let target_kind = kind(&world, "rhino_beetle");
+    let arch = world.catalog.get_mut(attacker_kind).expect("listed");
+    if let Some(ticks) = windup {
+        for weapon in [
+            &mut arch.weapon,
+            &mut arch.ground_weapon,
+            &mut arch.air_weapon,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            weapon.damage_point_ticks = ticks;
+        }
+    }
+    let arch = world.catalog.get(attacker_kind).expect("listed");
+    let range = arch
+        .ground_weapon
+        .as_ref()
+        .or(arch.weapon.as_ref())
+        .expect("a ground weapon")
+        .max_range;
+    let radii = arch.collision_radius
+        + world
+            .catalog
+            .get(target_kind)
+            .expect("listed")
+            .collision_radius;
+    let band = range + radii;
+    let x = |gap: SimScalar| SimScalar::from_num(20) + band + gap;
+    let attacker = world
+        .spawn_unit(attacker_kind, BLUE, at(20.0, 20.0))
+        .expect("a free spot");
+    let target = world
+        .spawn_unit(
+            target_kind,
+            RED,
+            SimVec2::new(x(-SimScalar::HALF), SimScalar::from_num(20)),
+        )
+        .expect("a free spot");
+    hold(&mut world, target);
+    step(&mut world);
+    step_with(
+        &mut world,
+        vec![command(BLUE, attacker, UnitOrder::attack(target), false)],
+    );
+    let wound_up = (0..60).any(|_| {
+        let windup = matches!(
+            world.entities[&attacker].weapon_phase,
+            sim_core::WeaponPhase::Windup { .. }
+        );
+        if !windup {
+            step(&mut world);
+        }
+        windup
+    });
+    assert!(wound_up, "{slug} winds up");
+    let unit = world.entities.get_mut(&target).expect("alive");
+    unit.position = SimVec2::new(x(SimScalar::from_num(beyond)), SimScalar::from_num(20));
+    unit.pos_at_tick_start = unit.position;
+    for _ in 0..10 {
+        step(&mut world);
+        if !matches!(
+            world.entities[&attacker].weapon_phase,
+            sim_core::WeaponPhase::Windup { .. }
+        ) {
+            break;
+        }
+    }
+    world.entities[&attacker].weapon_cooldown_remaining > 0
+}
+
+/// P-14 (WP7, D-9, B-6): the release check reads each weapon's own `RangeSlop`: the Mutalisk
+/// analogue's (2, given a scratch wind-up, since the shipped weapon releases on the tick it
+/// starts) discharges at 1.9 beyond its band and not at 2.1; the Colossus analogue's (0) does not
+/// discharge at 0.01 beyond; the Marine analogue's (1) discharges at 0.9, which the old constant
+/// 0.5 refused, and not at 1.1.
+#[test]
+fn release_slop_per_weapon() {
+    assert!(discharges("sonic_bat", 1.9, Some(3)));
+    assert!(!discharges("sonic_bat", 2.1, Some(3)));
+    assert!(!discharges("tripod_annihilator", 0.01, None));
+    assert!(discharges("pulse_bot", 0.9, None));
+    assert!(!discharges("pulse_bot", 1.1, None));
 }

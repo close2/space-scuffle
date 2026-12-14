@@ -89,6 +89,7 @@ const WINDUP_MELEE_RON: &str = r#"(
                 target_flags: (bits: 255),
                 min_range: 0.0,
                 max_range: 0.3,
+                range_slop: 1.0,
                 firing_arc_deg: 180.0,
                 acquire_arc_deg: 180.0,
                 has_turret: false,

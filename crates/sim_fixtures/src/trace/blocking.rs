@@ -40,10 +40,10 @@
 //! - A unit's first observed tick never counts a reversal: it has no previous step.
 //! - Counts are per owner slot and never decrease.
 
-use super::{attack_target, in_band, to_f64};
+use super::{attack_target, in_band, to_f64, Reach};
 use sim_core::movement::RouteOutcomeKind;
 use sim_core::{Entity, SimWorld, UnitArchetype};
-use sim_types::{EntityId, PlayerId, SimScalar, SimVec2, UnitOrder};
+use sim_types::{EntityId, PlayerId, SimVec2, UnitOrder};
 use std::collections::BTreeMap;
 
 /// Gap between body edges, world units, within which a friend counts as blocking an attacker:
@@ -320,7 +320,7 @@ fn is_blocked_attacker(world: &SimWorld, entity: &Entity, arch: &UnitArchetype) 
     else {
         return false;
     };
-    if in_band(world, entity, arch, target, SimScalar::ZERO) {
+    if in_band(world, entity, arch, target, Reach::Band) {
         return false;
     }
     let toward = target.position - entity.position;
@@ -359,7 +359,7 @@ pub fn attackers_in_range(world: &SimWorld, owner: PlayerId) -> (u32, u32) {
         let in_range = attack_target(entity)
             .and_then(|id| world.entities.get(&id))
             .filter(|target| target.is_alive())
-            .is_some_and(|target| in_band(world, entity, arch, target, SimScalar::ZERO));
+            .is_some_and(|target| in_band(world, entity, arch, target, Reach::Band));
         counts.0 += u32::from(in_range);
     }
     counts
@@ -368,6 +368,7 @@ pub fn attackers_in_range(world: &SimWorld, owner: PlayerId) -> (u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sim_types::SimScalar;
 
     #[test]
     fn opposite_steps_reverse_and_small_or_sideways_ones_do_not() {

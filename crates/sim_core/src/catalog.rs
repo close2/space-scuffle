@@ -2638,6 +2638,10 @@ struct WeaponSpecDef {
     pub(crate) acquire_excludes: AttributeFlagsDef,
     min_range: f32,
     max_range: f32,
+    /// `RangeSlop`, world units beyond the engagement band at the release (see
+    /// [`WeaponSpec::range_slop`]); required, so every row states it (plan
+    /// `2026-12-13-sc2-ability-mode-and-slop-gaps` D-9), and at least zero.
+    range_slop: f32,
     /// Engaged arc, a half angle in degrees: `Arc` ÷ 2 + `ArcSlop` of the `StarCraft` II weapon;
     /// 180 or more fires in every direction.
     firing_arc_deg: f32,
@@ -3341,6 +3345,7 @@ impl UnitArchetypeDef {
             acquire_excludes: w.acquire_excludes.into_flags(),
             min_range: SimScalar::from_f32_lossy(w.min_range),
             max_range: SimScalar::from_f32_lossy(w.max_range),
+            range_slop: SimScalar::from_f32_lossy(w.range_slop),
             firing_arc: Self::firing_half_angle(w.firing_arc_deg),
             acquire_arc: Self::firing_half_angle(w.acquire_arc_deg),
             has_turret: w.has_turret,

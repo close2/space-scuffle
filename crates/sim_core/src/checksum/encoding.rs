@@ -802,6 +802,9 @@ fields!(WeaponSpec {
     acquire_excludes,
     min_range,
     max_range,
+    // Plan `2026-12-13-sc2-ability-mode-and-slop-gaps` D-9, §6 (schema 91): the release slop,
+    // `SimScalar` raw.
+    range_slop,
     firing_arc,
     acquire_arc,
     has_turret,

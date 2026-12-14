@@ -1631,6 +1631,7 @@ impl WeaponSpecDef {
         for (field, value) in [
             ("min_range", self.min_range),
             ("max_range", self.max_range),
+            ("range_slop", self.range_slop),
             ("base_damage", self.base_damage),
             ("upgrade_bonus_per_level", self.upgrade_bonus_per_level),
             ("bonus_upgrade_per_level", self.bonus_upgrade_per_level),
@@ -1640,6 +1641,7 @@ impl WeaponSpecDef {
         for (field, value) in [
             ("min_range", self.min_range),
             ("max_range", self.max_range),
+            ("range_slop", self.range_slop),
             ("base_damage", self.base_damage),
         ] {
             nonnegative(definition, &format!("{prefix}.{field}"), f64::from(value))?;

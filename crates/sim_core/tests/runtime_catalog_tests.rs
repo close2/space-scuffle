@@ -7259,3 +7259,85 @@ fn every_structure_states_whether_it_is_armoured_while_built() -> TestResult {
     bundle.finish()?;
     Ok(())
 }
+
+/// The rows whose weapons' `RangeSlop` is not 5.0.14's default 1 (evidence
+/// `2026-12-13-sc2-ability-mode-and-slop-gaps` §1.1, the V-7 census): the row, whether only its
+/// mode's ground override carries the value (the Liberator analogue's Defender weapon), and the
+/// value.
+const RANGE_SLOP_CENSUS: [(&str, bool, f32); 9] = [
+    ("sonic_bat", false, 2.0),           // GlaiveWurm, liberty WeaponData:402
+    ("prismatic_saucer", false, 2.0),    // VoidRaySwarm, void WeaponData:167
+    ("stag_behemoth", false, 1.25),      // KaiserBlades, voidmulti WeaponData:126
+    ("tripod_annihilator", false, 0.0),  // ThermalLances, liberty WeaponData:505
+    ("sky_bastion", true, 0.0),          // LiberatorAGWeapon, balancemulti WeaponData:125
+    ("flak_array_dome", false, 0.0),     // LongboltMissile, liberty WeaponData:308
+    ("tesla_sentinel_dome", false, 0.0), // PhotonCannon, liberty WeaponData:537
+    ("thorn_lasher_dome", false, 0.0),   // ImpalerTentacle, liberty WeaponData:372
+    ("spore_spire_dome", false, 0.0),    // AcidSpew, liberty WeaponData:383
+];
+
+/// P-13 of plan `2026-12-13-sc2-ability-mode-and-slop-gaps` (D-9): every authored weapon, mode
+/// overrides included, carries the `RangeSlop` of the V-7 census (1, 5.0.14's `CWeapon` default,
+/// unless the census names another value); the derived rows copy their sources' weapons
+/// (`coven_catalog_tests.rs`). A weapon row without `range_slop` fails to load.
+#[test]
+fn every_weapon_states_its_starcraft_range_slop() -> TestResult {
+    let catalogs = sim_fixtures::authored_catalogs();
+    let mut weapons = 0;
+    for arch in catalogs.units.archetypes() {
+        let census = RANGE_SLOP_CENSUS.iter().find(|row| row.0 == arch.slug);
+        let expected = |override_weapon: bool| match census {
+            Some(&(_, only_override, value)) if override_weapon || !only_override => value,
+            _ => 1.0,
+        };
+        let base = [&arch.weapon, &arch.ground_weapon, &arch.air_weapon]
+            .into_iter()
+            .flatten()
+            .map(|weapon| (weapon, false));
+        let overrides = arch
+            .modes
+            .iter()
+            .flat_map(|mode| {
+                [
+                    (&mode.ground_weapon_override, true),
+                    (&mode.air_weapon_override, false),
+                ]
+            })
+            .filter_map(|(weapon, ground)| {
+                weapon
+                    .as_ref()
+                    .and_then(Option::as_ref)
+                    .map(|w| (w, ground))
+            });
+        for (weapon, override_ground) in base.chain(overrides) {
+            weapons += 1;
+            assert_eq!(
+                weapon.range_slop,
+                SimScalar::from_num(expected(override_ground)),
+                "{} '{}'",
+                arch.slug,
+                weapon.name
+            );
+        }
+    }
+    assert!(weapons >= 59, "the census covers {weapons} weapons");
+
+    let bundle = Bundle::new("range-slop")?;
+    let units = std::fs::read_to_string(bundle.directory.join("units.ron"))?;
+    let line = units
+        .lines()
+        .find(|line| line.trim_start().starts_with("range_slop:"))
+        .ok_or("a weapon states its slop")?;
+    std::fs::write(
+        bundle.directory.join("units.ron"),
+        units.replacen(line, "", 1),
+    )?;
+    let refused = bundle.load();
+    bundle.finish()?;
+    let message = format!(
+        "{:?}",
+        refused.err().ok_or("a weapon without its slop loads")?
+    );
+    assert!(message.contains("range_slop"), "{message}");
+    Ok(())
+}

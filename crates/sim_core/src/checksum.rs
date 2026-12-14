@@ -293,7 +293,9 @@ use std::collections::BTreeMap;
 /// Schema 91 adds each entity's autocast disabler countdown, `Entity::autocast_block_ticks` (a
 /// `u16`), after `salvage_remaining_ticks`, and each spell missile's flight state,
 /// `ActiveMissile::speed` and `ActiveMissile::flown` (`SimScalar` raw) and `ActiveMissile::phase`
-/// (a `u8`), after `target` (plan `2026-12-13-sc2-ability-mode-and-slop-gaps` §6, D-7, D-8).
+/// (a `u8`), after `target`; and each weapon's release slop, `WeaponSpec::range_slop`
+/// (`SimScalar` raw), after `max_range`, wherever a weapon is hashed (plan
+/// `2026-12-13-sc2-ability-mode-and-slop-gaps` §6, D-7, D-8, D-9).
 /// The numbers are provisional (86 is the cloak/Thor build's, now on this branch's base) and each
 /// step renumbers to the next free number at merge.
 pub const CHECKSUM_SCHEMA_VERSION: u32 = 91;

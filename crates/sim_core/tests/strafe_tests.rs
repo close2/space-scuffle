@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 
 use sim_core::catalog::UnitArchetype;
-use sim_core::{SimWorld, WeaponPhase, RELEASE_RANGE_SLOP};
+use sim_core::{SimWorld, WeaponPhase};
 use sim_map::{CliffLevel, GameMap, MapCell};
 use sim_types::{
     AttributeFlags, CombatEventVisual, EntityId, MoverType, PlayerId, RenderSnapshot, SimAngle,
@@ -293,7 +293,7 @@ impl Scene {
                 }
                 if beams.contains(&m) {
                     track.strikes.push(tick);
-                    if centre > self.facts.reach() + f(RELEASE_RANGE_SLOP) {
+                    if centre > self.facts.reach() + f(self.facts.beam.range_slop) {
                         track.faults.push(format!(
                             "tick {tick}: struck at centre {centre:.3} (reach {:.3} + slop)",
                             self.facts.reach()

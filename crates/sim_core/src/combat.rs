@@ -92,6 +92,7 @@ impl<'a> ResolvedWeapon<'a> {
     pub(crate) fn to_spec(self) -> WeaponSpec {
         WeaponSpec {
             max_range: self.max_range,
+            range_slop: SimScalar::ONE,
             period_ticks: self.period_ticks,
             ..self.spec.clone()
         }
@@ -108,13 +109,6 @@ pub struct DamageResolution {
     /// Whether the target was eliminated by this hit.
     pub killed: bool,
 }
-
-/// Extra reach a swing keeps at the moment of release, in world units.
-///
-/// An attacker stands still through its wind-up while its target keeps walking. Without this
-/// allowance a chaser would cancel every swing at a fleeing unit, one step out of range.
-/// `StarCraft` II gives its weapons the same half-cell `RangeSlop`.
-pub const RELEASE_RANGE_SLOP: SimScalar = SimScalar::HALF;
 
 /// Minimum damage clamp applied to any penetrating attack in `StarCraft` II.
 pub const MIN_DAMAGE_CLAMP: SimScalar = SimScalar::HALF;
@@ -739,13 +733,21 @@ pub(crate) fn within_band(
 /// Releases the swing against `target`. Returns true when the shot discharges.
 ///
 /// The release is the one place a shot leaves the weapon: a target that left the engagement band
-/// plus [`RELEASE_RANGE_SLOP`] cancels the swing (phase `Ready`, no cooldown charged); otherwise
-/// the cooldown is charged with `period − damage point`, so that the cycle from the start of
-/// the swing to the start of the next one is `period_ticks`, and the phase becomes `Backswing`
-/// (or `Cooldown` for a weapon without one).
+/// plus the weapon's own `RangeSlop` ([`sim_types::WeaponSpec::range_slop`], plan
+/// `2026-12-13-sc2-ability-mode-and-slop-gaps` D-9) cancels the swing (phase `Ready`, no
+/// cooldown charged); otherwise the cooldown is charged with `period − damage point`, so that
+/// the cycle from the start of the swing to the start of the next one is `period_ticks`, and
+/// the phase becomes `Backswing` (or `Cooldown` for a weapon without one).
 fn release_swing(entity: &mut Entity, weapon: ResolvedWeapon<'_>, target: WeaponTarget) -> bool {
     let distance = entity.position.distance(target.position);
-    if !in_engagement_band(distance, weapon, target.combined_radius, RELEASE_RANGE_SLOP) {
+    // An attacker stands still through its wind-up while its target keeps walking; the slop is
+    // the reach the swing keeps for that, 1 by default in 5.0.14 (`core` WeaponData:13).
+    if !in_engagement_band(
+        distance,
+        weapon,
+        target.combined_radius,
+        weapon.spec.range_slop,
+    ) {
         entity.weapon_phase = WeaponPhase::Ready;
         return false;
     }

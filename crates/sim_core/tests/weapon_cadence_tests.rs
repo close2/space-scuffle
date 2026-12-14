@@ -131,6 +131,7 @@ fn catalog_ron_with_mount(
             target_flags: (bits: 255),
             min_range: 0.0,
             max_range: 6.0,
+            range_slop: 1.0,
             {mount},
             base_damage: 10.0,
             attribute_bonuses: [],

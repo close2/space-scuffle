@@ -421,7 +421,7 @@ mod tests {
                     zone: Some((radius: 5.0, filter: (planes: [Ground], structures: Exclude), \
                     leash: 9.0, reveal_radius: Some(5.5))))";
         let weapon = "(name: \"Zone Cannon\", visual_kind: Hitscan, \
-                      target_flags: (bits: 255), min_range: 0.0, max_range: 10.0, \
+                      target_flags: (bits: 255), min_range: 0.0, max_range: 10.0, range_slop: 1.0, \
                       firing_arc_deg: 360.0, acquire_arc_deg: 360.0, has_turret: false, \
                       turret_turn_rate_deg_per_tick: 0.0, turret_idle: Hold, base_damage: 75.0, \
                       attribute_bonuses: [], attacks_count: 1, strike_interval_ticks: 0, \
