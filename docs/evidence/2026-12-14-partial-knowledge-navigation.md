@@ -562,3 +562,60 @@ Prepared on ceiling 512 to know what moves, then not committed, as the ceiling i
   scenario, group-routing, collision-and-immobility and route-following targets and the unit tests are green apart
   from the route-check pins (`~/scratch/nav-build/c/sim_core_tests.log`); every other `sim_map` target is green
   (`sim_map_tests.log`).
+
+## 5. Round D: Amendment 4, the withdrawal; B-374 lands alone (implementation agent, 2026-12-14)
+
+**Tree.** `nav-build`: WP4′/WP3a `84469ccc`, WP4 `58cfe6b7`, WP3 `54450719` and WP2 `99c9b991`, `a2e144fe` reverted
+newest first (`8d0ffeb9`, `114e5a1a`, `e8431905`, `7773ee03`, `65735d3c`); WP5 was already reverted (`d51fb1dc`).
+`crates/sim_map/src/` is then byte-identical to `origin/main`'s: TA* keeps `NAV_TA_STAR_TRIANGLE_VISITS` = 4 and the
+lane visit lists exactly as on `main`, and `navmesh/clearance.rs` is gone. What stays of the plan's code is WP4b
+`911575dc` (B-374, `sim_core`'s route check) and WP1's tests of what is kept. `origin/main` `10c7d593` merged
+(`fa01658a`). Scratch: `~/scratch/nav-build/d/` (`sn1.sh` and its logs, `meas.sh` and `out/`, `ceil_d.py`,
+`ceil_d_table.txt`); trees `trees/main_d` (`10c7d593`) and `trees/kept_d` (`fa01658a`).
+
+### 5.1 Tests
+
+- Dropped with the parts they test: P-8 (`a_clamped_end_stays_on_its_side`, D-5) and P-4
+  (`a_legal_channel_is_never_given_up_for_a_fallback`, D-4; red on the cap of 4, which is B-286, still open).
+- Kept: `tests/support/retry_map.rs` (B-286's map, ported in WP1), now tested for what it reproduces
+  (`b286s_request_starts_wedged_and_is_routed`: wedged start, the goal holds the disc, a route reaches it); P-12,
+  renamed `the_visit_cap_bounds_a_pass`, bounds a pass by the cap's `3 × NAV_TA_STAR_TRIANGLE_VISITS × T`.
+- **B-374's test.** On the cap of 4 the route-check property draws no route with a wedged later leg through an unseen
+  structure (its round C counter reads 0 there; that leg came from a channel the dominance rule chose), so the counter
+  is removed and B-374 gets a direct unit test, `a_wedged_later_leg_is_held_to_the_routes_knowledge`
+  (`movement/locomotion.rs`): a 24 × 24 map with a known and an unknown 2 × 2 structure; a route whose first waypoint
+  stands 0.3 east of the known one (radius 0.5, wedged) and whose next leg runs through the unknown one. The true
+  map's rule refuses the leg; the check accepts it, and refuses it once the structure is known. Red with the old rule
+  (`route_permits_segment`, checked by swapping it back on a scratch copy), green with `known_leg_permits`.
+- The property's five pins (`known_refused_routes()`, B-267's four and B-286's one) stay: on the cap of 4 the same
+  five routes are refused, no other.
+
+### 5.2 S-N1 for B-374
+
+On `fa01658a`, logs in `~/scratch/nav-build/d/`:
+- `cargo test -p sim_map --release`: every target green (404 passed, the one ignored test `main`'s
+  `b258_the_clamp_keeps_to_the_near_exit`), the route pins `PATH_GOLDEN`, `CONTOUR_PATH_GOLDEN` and the contour route
+  checksum among them, unchanged.
+- `cargo test -p sim_core --release`: every target green (2,916 passed), among them `golden_replay_tests`,
+  `sc2_who_wins_matchup_matrix_tests`, `determinism_lockstep_tests` and the route-check property with its five pins.
+- `golden_replay_tests` in debug, and under `wasmtime` for `wasm32-wasip1` in debug and in release: green.
+
+B-374 moves no world, so nothing is re-recorded and no restatement is needed (Q0190 (a) does not apply).
+
+### 5.3 S-N5's rows
+
+Drivers as in §4.3 (`ceil/make2.sh`), built from `trees/main_d` and `trees/kept_d` in their own target directories and
+run under the gate lock (unit `ss-nav-d-meas`); per-tick cost is (I@300 − I@0) / 300.
+
+| Arm | `64x64, 400` (callgrind Ir) | `showcase_canyon` | `128x128, 400` | razed |
+|---|---:|---:|---:|---:|
+| `main` `10c7d593` | 86,555,811 | 119,735,246 | 40,047,945 | 29,092,447 |
+| kept `fa01658a` | 86,559,809 (+0.005 %) | 119,737,602 (+0.002 %) | 40,048,239 (+0.001 %) | 29,092,681 (+0.001 %) |
+
+Every row's checksum is identical on both arms (`efffbb05…`, `4c680d84…`, `72fbe53c…`, `99f7f322…`). Within S-N5's
++2 % on every row.
+
+### 5.4 B-375
+
+Not registered. `pc 59 q9` and `ps 59 q9` fell back under the dominance search where the cap of 4 routed (§4.2); with
+`crates/sim_map/src/` back to `main`'s the search, and so every corpus route, is `main`'s request for request.

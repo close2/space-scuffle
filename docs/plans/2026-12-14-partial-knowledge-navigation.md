@@ -845,3 +845,20 @@ Decision (the stop rule's own remedy; scoping is the orchestrator's call, charte
   B-374's tests); tests of withdrawn parts go with them. WP5 stays withdrawn (B-258 open; record the `(6,8,4,5)`/`(5,8,4,5)` note).
 - **Bars for what lands:** S-N1 for B-374: every golden, pin and matrix battle identical unless B-374 itself moves a world, which is
   then restated with a trace (Q0190 (a)); S-N5's rows within +2 %.
+
+## As built (implementation agent, round D, 2026-12-14; before merge)
+
+Round D carried out Amendment 4 ([evidence §5](../evidence/2026-12-14-partial-knowledge-navigation.md)). The withdrawn
+packages were reverted newest first, so `crates/sim_map/src/` is byte-identical to `origin/main`'s and TA* keeps
+`NAV_TA_STAR_TRIANGLE_VISITS` = 4 exactly as there. `origin/main` `10c7d593` merged (`fa01658a`). No pin was re-recorded:
+none moved.
+
+| WP | Commit | As built |
+|---|---|---|
+| WP2, WP3, WP3a, WP4, WP4′ | reverted by `8d0ffeb9`, `114e5a1a`, `e8431905`, `7773ee03`, `65735d3c` | Withdrawn (Amendment 4). `navmesh/clearance.rs`, the dominance fronts, the ceiling and its certificate, the deferral and their accessors are gone. Q0221 and Q0222 stay open for the owner, moot for this plan |
+| WP5 | reverted by `d51fb1dc` (round B) | Withdrawn. B-258 open, with the `(6, 8, 4, 5)` / `(5, 8, 4, 5)` note (evidence §4.4) in its row |
+| WP0 | `8324a284`, `50849ed5` | Records kept: B-154, B-267, B-286 restated, B-289 registered, B-376 registered; WP0's measurements stay as evidence §1 |
+| WP1 | `3945d8be`, adjusted in `b4564675` | Kept where it tests what is kept: `tests/support/retry_map.rs` (B-286's map; `b286s_request_starts_wedged_and_is_routed`) and P-12, renamed `the_visit_cap_bounds_a_pass`. Dropped with their parts: P-4 (D-4) and P-8 (D-5) |
+| WP4b | `911575dc`, test in `b4564675` | B-374 fixed: the route check holds a wedged later leg to `known_leg_permits`. On the cap of 4 the route-check property draws no such leg, so its counter is removed and B-374 has a direct unit test, `a_wedged_later_leg_is_held_to_the_routes_knowledge` (red with the old rule). The property's five pins (B-267, B-286) stay |
+| WP6 | — | Not needed: S-N1 holds for B-374. `sim_map` and `sim_core` in release (every target: goldens, route pins, matrix, lockstep, route tests, unit tests) green; the golden replays green in debug and in `wasm32-wasip1` debug and release. S-N5's rows against `origin/main` `10c7d593`: `64x64, 400` +0.005 % (callgrind), `showcase_canyon` +0.002 %, `128x128, 400` +0.001 %, razed +0.001 % (`perf stat` instructions), every checksum identical |
+| WP7 | this round's last commit | `DESIGN.md` §4: B-374 registered fixed; B-154, B-267, B-286 open, each with this attempt and its cost (evidence §2–§4); B-258 open with the mirrored-pair note; B-289 and B-376 as registered. B-375 is not registered: it was a fallback of the dominance search, and with the search back to `main`'s the corpora are `main`'s. README row Done for B-374, the withdrawal stated |
