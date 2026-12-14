@@ -157,6 +157,7 @@ pub(crate) fn install(app: &mut App, config: AuditConfig) -> Result<(), AuditErr
             Render,
             phase::queued
                 .in_set(RenderSet::PhaseSort)
+                .after(client::transparent_order::TransparentTieOrder)
                 .before(sort_phase_system::<Transparent3d>),
         )
         .add_systems(

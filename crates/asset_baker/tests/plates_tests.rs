@@ -1,5 +1,6 @@
 //! Pre-matted alpha plates, end to end (plan `docs/plans/2026-12-09-grey-backdrop-ml-matting.md`,
-//! §6 T-P1 to T-P9, Amendment 3 §A3.5 T-L1 to T-L3 and §A3.6 T-Q1 and T-Q2, Amendment 5 T-H1, Amendment 6 T-H2).
+//! §6 T-P1 to T-P9, Amendment 3 §A3.5 T-L1 to T-L3 and §A3.6 T-Q1 and T-Q2, Amendment 5 T-H1,
+//! Amendment 6 T-H2, Amendment 8 T-R1, T-R2 and T-H3).
 //!
 //! # Fixture
 //! `tests/fixtures/plates/` holds one real pilot clip (`aether_automaton_idle.mp4`, a
@@ -21,7 +22,10 @@
 //! T-Q1 and T-Q2 change a temporary copy of the fixture (a pasted veil in one plate; a band of
 //! the subject's own colour reaching the frame's edge, in the clip and its plates), re-hash it
 //! as a tool would, and measure it; T-H1 cuts a persistent hole into the subject's core the
-//! same way, and T-H2 reveals backdrop there (the clip painted with the backdrop, re-encoded). T-L2 makes a zooming clip from the fixture (every frame and
+//! same way, and T-H2 reveals backdrop there (the clip painted with the backdrop, re-encoded).
+//! T-H3 makes a square of that core translucent in every frame and thinner in some. T-R1 and
+//! T-R2 paint a spark with a halo into the clip beside the subject and keep the spark in the
+//! plates while dropping the halo. T-L2 makes a zooming clip from the fixture (every frame and
 //! its plate pushed in by the same map, re-encoded and re-hashed) and bakes it with the scale
 //! lock (Amendment 3 §A3.5). The committed fixture is never changed.
 
@@ -678,15 +682,17 @@ fn the_contact_sheet_draws_the_plated_state() {
 }
 
 /// The fixture's figures under the shipped spec, as the evidence records them (plan
-/// Amendment 3 §A3.6, evidence §7): P-5 133 ppm in frame 41, P-6 no stray component.
+/// Amendment 8, evidence §13): P-5 17 ppm in frame 31 (133 ppm in frame 41 before P-5 asked a
+/// cut pixel to imply the silhouette's alpha, Amendment 3 §A3.6, evidence §7), P-6 no stray
+/// component.
 const FIXTURE_CUT_SUBJECT: (u32, FrameRegion) = (
-    133,
+    17,
     FrameRegion {
-        frame: 41,
-        x_min: 492,
-        y_min: 164,
-        x_max: 727,
-        y_max: 276,
+        frame: 31,
+        x_min: 717,
+        y_min: 177,
+        x_max: 718,
+        y_max: 177,
     },
 );
 
@@ -939,6 +945,188 @@ fn t_h2_a_revealed_gap_in_a_real_clip_passes_p9() {
     println!("revealed at ({x0}, {y0}): {checks:?}");
     assert_eq!(checks.core_hole, None, "{checks:?}");
     assert_eq!(checks.failures(&spec), vec![], "{checks:?}");
+}
+
+/// T-H3: a translucent frame-0 region passes P-9. The square of T-H1 at alpha 200 in every
+/// frame (in the silhouette, below `opaque_alpha`) and at alpha 100 in frames 30 to 69 (below
+/// the silhouette), the clip unchanged: a mist that thins. P-9's core is frame 0's opaque
+/// subject eroded, which leaves the square out, so no core hole is found (Amendment 8).
+#[test]
+fn t_h3_a_translucent_frame0_region_passes_p9() {
+    let spec = shipped_plates();
+    let fixture = load_plate_set(&fixture_set()).expect("the fixture loads");
+    let width = fixture.record.source.width as usize;
+    let (x0, y0) = core_square(&fixture, &spec, |_, _| true);
+    let mut planes = fixture.planes.clone();
+    for (index, plane) in planes.iter_mut().enumerate() {
+        let alpha = if CUT_FRAMES.contains(&index) {
+            100
+        } else {
+            200
+        };
+        for y in y0..y0 + CORE_CUT {
+            plane[y * width + x0..y * width + x0 + CORE_CUT].fill(alpha);
+        }
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    let misty = rehashed_set(dir.path(), &fixture, &planes, None);
+    let measured = measure_plates(&ffmpeg(), &fixture_clip(), &misty, &spec, "misty")
+        .expect("the misty set measures");
+    let checks = measured.checks;
+    println!("misty at ({x0}, {y0}): {checks:?}");
+    assert_eq!(checks.core_hole, None, "{checks:?}");
+    assert!(!checks.failures(&spec).contains(&CheckFailure::CoreHole));
+}
+
+/// The side of T-R1's spark, in pixels.
+const SPARK_SIDE: usize = 5;
+
+/// The width of the halo around it, in pixels.
+const HALO_PX: usize = 4;
+
+/// The frames T-R1 and T-R2 paint the spark into.
+const SPARK_FRAMES: std::ops::Range<usize> = 30..40;
+
+/// The spark's colour, a bright yellow-white.
+const SPARK_RGB: [u8; 3] = [255, 240, 180];
+
+/// The fixture with a [`SPARK_SIDE`]-pixel spark painted into the clip in [`SPARK_FRAMES`], 40
+/// pixels right of the subject's frame-0 bounding box (alpha above 0) at its middle row, ringed
+/// by a [`HALO_PX`]-pixel halo of `halo_share` spark over the record's backdrop (mixed in linear
+/// light); in the plates the spark is 255 and the halo 0. Re-encoded lossless and re-hashed under
+/// `root`. Returns the clip, the plate set and the halo's box `[x_min, y_min, x_max, y_max]`.
+fn spark_with_halo(root: &Path, halo_share: f32) -> (PathBuf, PathBuf, [u32; 4]) {
+    use asset_baker::canonical_decode::colour::{linear_to_srgb, srgb_to_linear};
+    let fixture = load_plate_set(&fixture_set()).expect("the fixture loads");
+    let (width, height) = (
+        fixture.record.source.width as usize,
+        fixture.record.source.height as usize,
+    );
+    let backdrop = fixture.record.backdrop.srgb8;
+    let halo: [u8; 3] = std::array::from_fn(|c| {
+        let mix = halo_share * srgb_to_linear(SPARK_RGB[c])
+            + (1.0 - halo_share) * srgb_to_linear(backdrop[c]);
+        linear_to_srgb(mix)
+    });
+    let kept: Vec<(usize, usize)> = (0..height)
+        .flat_map(|y| (0..width).map(move |x| (x, y)))
+        .filter(|(x, y)| fixture.planes[0][y * width + x] > 0)
+        .collect();
+    let x_max = kept
+        .iter()
+        .map(|(x, _)| *x)
+        .max()
+        .expect("the subject is kept");
+    let (y_min, y_max) = (
+        kept.iter().map(|(_, y)| *y).min().expect("kept"),
+        kept.iter().map(|(_, y)| *y).max().expect("kept"),
+    );
+    let (sx, sy) = ((x_max + 40) & !1, usize::midpoint(y_min, y_max) & !1);
+    let (hx0, hy0) = (sx - HALO_PX, sy - HALO_PX);
+    let (hx1, hy1) = (sx + SPARK_SIDE - 1 + HALO_PX, sy + SPARK_SIDE - 1 + HALO_PX);
+    assert!(
+        hx1 + 8 < width && hy1 < height,
+        "the halo lies inside the frame"
+    );
+    let frames_dir = root.join("frames");
+    std::fs::create_dir_all(&frames_dir).expect("frames dir");
+    let mut planes = fixture.planes.clone();
+    decode_native(&ffmpeg(), &fixture_clip(), &mut |index, rgb| {
+        let mut frame = image::RgbImage::from_raw(width as u32, height as u32, rgb.to_vec())
+            .expect("frame size");
+        if SPARK_FRAMES.contains(&index) {
+            for y in hy0..=hy1 {
+                for x in hx0..=hx1 {
+                    let plane = &mut planes[index];
+                    assert_eq!(plane[y * width + x], 0, "the halo lies over dropped pixels");
+                    let spark =
+                        (sx..sx + SPARK_SIDE).contains(&x) && (sy..sy + SPARK_SIDE).contains(&y);
+                    let (colour, alpha) = if spark { (SPARK_RGB, 255) } else { (halo, 0) };
+                    frame.put_pixel(x as u32, y as u32, image::Rgb(colour));
+                    plane[y * width + x] = alpha;
+                }
+            }
+        }
+        frame
+            .save(frames_dir.join(format!("f_{index:04}.png")))
+            .expect("frame png");
+    })
+    .expect("the fixture decodes");
+    let clip = root.join("spark_idle.mp4");
+    encode_lossless(&frames_dir, &clip);
+    let set = rehashed_set(root, &fixture, &planes, Some(&clip));
+    let as_u32 = |v: usize| u32::try_from(v).expect("invariant: frame sizes fit u32");
+    (
+        clip,
+        set,
+        [as_u32(hx0), as_u32(hy0), as_u32(hx1), as_u32(hy1)],
+    )
+}
+
+/// T-R1: a halo the matte drops passes P-5 in a real clip. The halo is 20 % spark and 80 %
+/// backdrop, farther than `far_min` from the backdrop (so Amendment 3's rule counted it) but
+/// implying an alpha well below the silhouette's against the kept spark beside it: the end of a
+/// correct glow ramp (Amendment 8, §A8.2). It is still reported in `far_transparent_ppm`.
+#[test]
+fn t_r1_a_halo_the_matte_drops_passes_p5_in_a_real_clip() {
+    let spec = shipped_plates();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (clip, set, halo) = spark_with_halo(dir.path(), 0.2);
+    let measured =
+        measure_plates(&ffmpeg(), &clip, &set, &spec, "halo").expect("the halo set measures");
+    let checks = measured.checks;
+    println!("halo {halo:?}: {checks:?}");
+    let fixture = measure_plates(&ffmpeg(), &fixture_clip(), &fixture_set(), &spec, "fixture")
+        .expect("the fixture measures")
+        .checks;
+    assert!(
+        checks.cut_subject_ppm <= spec.max_cut_subject_ppm,
+        "{checks:?}"
+    );
+    assert!(
+        checks.far_transparent_ppm > fixture.far_transparent_ppm,
+        "the halo is far from the backdrop: {checks:?} against {fixture:?}"
+    );
+}
+
+/// T-R2, the control of T-R1: the same halo in the spark's full colour is a cut, refused by P-5
+/// at a frame of [`SPARK_FRAMES`]. The region is the bounding box of every counted pixel of that
+/// frame: the halo's box, joined with the fixture's own counted pixels when the frame is the
+/// fixture's worst ([`FIXTURE_CUT_SUBJECT`], frame 31, which lies within the spark's frames).
+#[test]
+fn t_r2_a_halo_in_the_sparks_own_colour_is_refused_by_p5() {
+    let spec = shipped_plates();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (clip, set, [x0, y0, x1, y1]) = spark_with_halo(dir.path(), 1.0);
+    let measured =
+        measure_plates(&ffmpeg(), &clip, &set, &spec, "cut halo").expect("the cut set measures");
+    let checks = measured.checks;
+    println!("cut halo: {checks:?}");
+    match checks.verdict(&spec, "cut halo") {
+        Err(PlatesError::CutSubject {
+            ppm, limit, region, ..
+        }) => {
+            assert!(ppm > limit, "{ppm} > {limit}");
+            assert!(SPARK_FRAMES.contains(&(region.frame as usize)), "{region}");
+            let own = FIXTURE_CUT_SUBJECT.1;
+            let expected = if own.frame == region.frame {
+                [
+                    x0.min(own.x_min),
+                    y0.min(own.y_min),
+                    x1.max(own.x_max),
+                    y1.max(own.y_max),
+                ]
+            } else {
+                [x0, y0, x1, y1]
+            };
+            assert_eq!(
+                [region.x_min, region.y_min, region.x_max, region.y_max],
+                expected,
+                "{region}"
+            );
+        }
+        other => panic!("the cut halo is not refused by P-5: {other:?}"),
+    }
 }
 
 /// Encodes the frames `frames_dir/f_%04d.png` to `clip`, H.264 lossless in its YUV 4:2:0

@@ -1,6 +1,7 @@
 //! P-9, persistent core hole: refuses a hole that stays open inside the subject's solid core
 //! (plan `docs/plans/2026-12-09-grey-backdrop-ml-matting.md`, Amendment 5, the owner's S-P3
-//! remedy; Amendment 6, revealed backdrop excused).
+//! remedy; Amendment 6, revealed backdrop excused; Amendment 8, the core is frame 0's opaque
+//! subject).
 //!
 //! # Responsibility
 //! [`CoreHoleTracker`] follows, frame by frame, the holes of the matte inside the subject's
@@ -12,14 +13,18 @@
 //!
 //! # Definitions
 //! - **Silhouette** of a frame: alpha ≥ `silhouette_alpha`, as for P-5 and P-6.
-//! - **Core:** the silhouette of frame 0 eroded by `core_erode_px` (a square of side
-//!   `2·r + 1`). Frame 0 is the frame the tool seeds from the keyframe's alpha, so it is the
-//!   matte's most trustworthy frame, and on these locked-camera, in-place loops the subject
-//!   stays where frame 0 has it, give or take its moving parts. The erosion keeps the core
-//!   off the outline and away from thin gaps between limbs, which are open in frame 0 and so
-//!   widened, not covered. A per-pixel minimum over a window of frames would drop the moving
-//!   parts too, but measured no better than frame 0 alone on the pilot sets (evidence §11)
-//!   and needs one more parameter; the seed mask itself is not in the plate set.
+//! - **Core:** frame 0's opaque pixels (alpha ≥ `opaque_alpha`, the pixels the matte calls
+//!   solid subject) eroded by `core_erode_px` (a square of side `2·r + 1`). Amendment 5 took
+//!   frame 0's silhouette; a broad translucent effect that frame 0 holds above the silhouette's
+//!   alpha, such as a portal's mist at 0.57 to 0.85, then survived the erosion, and when the
+//!   mist thinned below the silhouette's alpha the core showed a "hole" that was a thinner mist
+//!   (Amendment 8, §A8.4). Frame 0 is the frame the tool seeds from the keyframe's alpha, so
+//!   it is the matte's most trustworthy frame, and on these locked-camera, in-place loops the
+//!   subject stays where frame 0 has it, give or take its moving parts. The erosion keeps the
+//!   core off the outline and away from thin gaps between limbs, which are open in frame 0 and
+//!   so widened, not covered. A per-pixel minimum over a window of frames would drop the
+//!   moving parts too, but measured no better than frame 0 alone on the pilot sets (evidence
+//!   §11) and needs one more parameter; the seed mask itself is not in the plate set.
 //! - **Revealed** pixel of frame `t`: a core pixel below the silhouette whose decoded colour
 //!   lies within the clip's `far_bin` of the frame's backdrop (P-5's own binned distance) and
 //!   farther than `far_bin` from its decoded colour in frame 0 (the same binned OKLab
@@ -52,8 +57,9 @@
 //! - Frames must arrive in order from frame 0 ([`super::super::measure_plates`] decodes the
 //!   clip in order); frame 0 defines the core and the reference colours and, the core lying
 //!   inside its silhouette, has no hole.
-//! - **Monotone:** revealed pixels are only removed from the holes of Amendment 5, so every
-//!   hole lies inside one of that rule's, no chain can grow, and a set that rule accepted is
+//! - **Monotone:** revealed pixels are only removed from the holes of Amendment 5 (Amendment
+//!   6), and the opaque core lies inside the silhouette's core (Amendment 8), so every hole lies
+//!   inside one of Amendment 5's rule, no chain can grow, and a set an earlier rule accepted is
 //!   still accepted.
 
 use super::{bin, dilate, label_components, Bounds, PlatesSpec};
@@ -147,6 +153,8 @@ pub struct CoreFrame<'a> {
     pub size: (u32, u32),
     /// Per pixel: alpha ≥ `silhouette_alpha`.
     pub silhouette: &'a [bool],
+    /// Per pixel: alpha ≥ `opaque_alpha`. Read on frame 0 only, where it defines the core.
+    pub opaque: &'a [bool],
     /// The canonical decode (D-3): 8-bit sRGB, 3 bytes per pixel.
     pub rgb: &'a [u8],
     /// P-5's binned OKLab distance (1/`BINS_PER_UNIT` units) of every pixel below the
@@ -183,7 +191,7 @@ impl CoreHoleTracker {
         }
         let core = self
             .core
-            .get_or_insert_with(|| erode(frame.silhouette, size, spec.core_erode_px));
+            .get_or_insert_with(|| erode(frame.opaque, size, spec.core_erode_px));
         let holes = core_holes(frame, core, &self.reference);
         let (labels, count) = label_components(&holes, size.0);
         let (areas, bounds) = measure(&labels, count, size.0);
@@ -340,10 +348,12 @@ mod tests {
     /// An occluder far from the backdrop (0.29 OKLab): a moving part in frame 0.
     const OCCLUDER: [u8; 3] = [230, 220, 190];
 
-    /// One synthetic frame: the silhouette and its decoded colours.
+    /// One synthetic frame: the silhouette, the opaque pixels and the decoded colours. A kept
+    /// pixel is opaque unless [`Shot::translucent`] says otherwise.
     #[derive(Clone)]
     struct Shot {
         silhouette: Vec<bool>,
+        opaque: Vec<bool>,
         rgb: Vec<u8>,
     }
 
@@ -353,6 +363,7 @@ mod tests {
             let n = (SIZE.0 * SIZE.1) as usize;
             let mut shot = Self {
                 silhouette: vec![false; n],
+                opaque: vec![false; n],
                 rgb: vec![BACKDROP; 3 * n],
             };
             shot.set(SUBJECT, true, SUBJECT_RGB);
@@ -365,6 +376,7 @@ mod tests {
                 for x in x0..=x1 {
                     let index = (y * SIZE.0 + x) as usize;
                     self.silhouette[index] = kept;
+                    self.opaque[index] = kept;
                     self.rgb[3 * index..3 * index + 3].copy_from_slice(&colour);
                 }
             }
@@ -379,6 +391,16 @@ mod tests {
         /// This shot with `rect` kept, showing `colour`.
         fn paint(mut self, rect: [u32; 4], colour: [u8; 3]) -> Self {
             self.set(rect, true, colour);
+            self
+        }
+
+        /// This shot with `rect` kept in the silhouette but below `opaque_alpha` (alpha 200, say).
+        fn translucent(mut self, [x0, y0, x1, y1]: [u32; 4]) -> Self {
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    self.opaque[(y * SIZE.0 + x) as usize] = false;
+                }
+            }
             self
         }
 
@@ -422,6 +444,7 @@ mod tests {
                 index: u32::try_from(index).unwrap(),
                 size: SIZE,
                 silhouette: &shot.silhouette,
+                opaque: &shot.opaque,
                 rgb: &shot.rgb,
                 backdrop_bins: &bins,
                 far_bin: FAR_BIN,
@@ -600,6 +623,43 @@ mod tests {
                 ..hole_through_1_to_39()
             }
         );
+    }
+
+    /// A 40×40 square inside the core, away from its outline.
+    const SQUARE: [u32; 4] = [80, 60, 119, 99];
+
+    #[test]
+    fn u_h14_a_thinning_translucent_region_is_no_hole() {
+        // Frame 0 keeps the square in the silhouette at alpha 200, not opaque (a portal's
+        // mist); frames 1 to 39 thin it below the silhouette's alpha, still showing the mist's
+        // own colour. The core is frame 0's opaque subject eroded, which leaves the square out.
+        let mut frames = vec![frame(&[]).translucent(SQUARE)];
+        frames.extend((1..40).map(|_| frame(&[SQUARE])));
+        assert_eq!(track(&frames).longest(), None);
+    }
+
+    #[test]
+    fn u_h15_the_same_square_opaque_in_frame_0_is_refused() {
+        // The control of U-H14: the square is opaque in frame 0, so it lies in the core and its
+        // loss is a hole through frames 1 to 39.
+        let mut frames = vec![frame(&[])];
+        frames.extend((1..40).map(|_| frame(&[SQUARE])));
+        let longest = track(&frames).longest().unwrap();
+        assert_eq!(
+            longest,
+            CoreHole {
+                first_frame: 1,
+                last_frame: 39,
+                frames: 39,
+                min_px: 1600,
+                max_px: 1600,
+                x_min: 80,
+                y_min: 60,
+                x_max: 119,
+                y_max: 99,
+            }
+        );
+        assert!(longest.frames >= spec().min_core_hole_frames);
     }
 
     #[test]

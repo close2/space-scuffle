@@ -368,8 +368,9 @@ impl EpochEvidence {
         self.source == other.source
             && self.views.len() == other.views.len()
             && self.views.iter().zip(&other.views).all(|(a, b)| {
-                // Queue order is intentionally observed, not required to be stable
-                // when the real distance sorter produces identical draw order.
+                // Queue order is intentionally observed, not compared. The sorted
+                // order is: the client's `TransparentTieOrder` fixes the order of
+                // items of equal distance before the engine's stable sort (B-373).
                 a.same_metadata(b)
                     && a.sorted.len() == b.sorted.len()
                     && a.sorted.iter().zip(&b.sorted).all(|(a, b)| a.same_draw(b))
