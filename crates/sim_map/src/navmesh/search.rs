@@ -27,23 +27,13 @@
 //!   start through the node's portals.
 //! - The first channel to reach the goal sets the incumbent (its funnel length), and a shorter
 //!   one replaces it. The search ends when no open node's `f` is below the incumbent (S11's own
-//!   termination, plan `2026-11-20-tastar-budget` D-2); there is no expansion budget.
-//! - **Dominance** (plan `2026-12-14-partial-knowledge-navigation` D-2): a node popped at a
-//!   (triangle, entry edge) state is not expanded when an arrival already expanded there through
-//!   the same apex of the clearance funnel (and, unless the node is covered, the same channel
-//!   since the apex) is no worse: its clearance path to every point of the entry edge is no
-//!   longer, so every continuation of the node is matched by one no longer. The start node and
-//!   pinched nodes are never compared. The legal-only search defers a dominated node instead, and
-//!   moves the deferred nodes back onto the open list when it would end with no legal route (D-4).
-//! - The work is bounded by the ceiling (D-3): every expansion is one of the first
-//!   [`NAV_TA_STAR_STATE_EXPANSIONS`] that dominance admits at its (triangle, entry edge) state, so
-//!   a pass expands at most `3 × NAV_TA_STAR_STATE_EXPANSIONS × T` nodes for a mesh of `T`
-//!   triangles, each pushing at most two children. A pass whose ceiling discards an arrival is
-//!   counted in [`MeshSearch::ceiling_passes`], and in [`MeshSearch::uncertified`] unless its
-//!   route is no longer than the least bound discarded. A lane-restricted search counts per
-//!   (state, word), and its words are the prefixes of the target extended by at most `K` letters,
-//!   at most `(|target| + 1) · (2H)^K` of them for `H` cuts (plan `2026-11-10-group-routing` D-5),
-//!   which multiplies that bound.
+//!   termination, plan `2026-11-20-tastar-budget` D-2); there is no expansion budget. The work
+//!   is bounded by the visit cap: every expansion is one of the first
+//!   [`NAV_TA_STAR_TRIANGLE_VISITS`] at its (triangle, entry edge) state, so a pass expands at
+//!   most `3 × NAV_TA_STAR_TRIANGLE_VISITS × T` nodes for a mesh of `T` triangles, each pushing at
+//!   most two children. A lane-restricted search counts per (state, word), and its words are the
+//!   prefixes of the target extended by at most `K` letters, at most `(|target| + 1) · (2H)^K` of
+//!   them for `H` cuts (plan `2026-11-10-group-routing` D-5), which multiplies that bound.
 //! - Ties break on `(f, triangle, node)`; every container is a `Vec` or `BinaryHeap` filled in
 //!   index order, so the result is a pure function of the mesh and the request.
 //! - A route is attempted in a fixed order, each step only when every earlier one gave no legal
@@ -77,7 +67,7 @@ use std::collections::BinaryHeap;
 use sim_types::{SimScalar, SimVec2};
 
 use super::cdt::NONE;
-use super::clearance::{Arrival, ClearanceFunnel, Fronts};
+use super::clearance::ClearanceFunnel;
 use super::funnel::{
     arc_middle_at, emit_waypoints, is_free, leg_keeps_clearance, portal_midpoints,
     pull_free_vertices, pull_items, radius_funnel, tangent_exists, turns_with_side, Anchor,
@@ -102,14 +92,9 @@ use crate::pathfinding::{CornerRule, PathRequestWithVision, CORNER_SAFETY_MARGIN
 /// Thousandths in a whole: the denominator of [`CornerRule::Open`]'s `per_radius_permille`.
 const PERMILLE: u16 = 1000;
 
-/// The most arrivals a TA* pass expands at one (triangle, entry edge) state, per lane word in a
-/// restricted search: the ceiling of plan `2026-12-14-partial-knowledge-navigation` D-3 (as
-/// restated by its Amendment 1). Arrivals the dominance rule (D-2) prunes do not count; the first
-/// arrival at a state is always expanded, so no reachable state is missed.
-///
-/// Its value is the largest of 16, 32, 64, 128, 256 and 512 whose cost stays within the per-row
-/// throughput bar (S-N5) on every row S-N5 names, measured on this tree (Amendment 1).
-pub const NAV_TA_STAR_STATE_EXPANSIONS: u16 = 512;
+/// How many search nodes may expand the same (triangle, entry edge) state (bounds TA*'s
+/// path-based node count; the first is always expanded, so no route is ever missed).
+pub const NAV_TA_STAR_TRIANGLE_VISITS: u8 = 4;
 
 const NO_EDGE: u8 = 3;
 
@@ -338,10 +323,6 @@ const APEX_TRIE_ROOT: u32 = 0;
 pub struct MeshSearch {
     nodes: Vec<Node>,
     open: BinaryHeap<Reverse<(i64, u32, u32)>>,
-    /// The dominance fronts and per-state expansions of the current TA* pass (D-2, D-3 of plan
-    /// `2026-12-14-partial-knowledge-navigation`).
-    fronts: Fronts,
-    /// Per triangle, the entry edges by which [`nearest_reachable_point`]'s flood reached it.
     visits: Vec<u8>,
     portals: Vec<(u32, u32)>,
     /// Flood stack of [`nearest_reachable_point`]: `(triangle, entry edge)` states.
@@ -356,18 +337,6 @@ pub struct MeshSearch {
     lanes: LaneScratch,
     /// Funnel legs that failed the segment predicate since construction (a diagnostic, D-6).
     pub fallbacks: u64,
-    /// TA* passes whose ceiling ([`NAV_TA_STAR_STATE_EXPANSIONS`]) discarded an arrival, since
-    /// construction (a diagnostic, D-3 of plan `2026-12-14-partial-knowledge-navigation`; not
-    /// hashed).
-    pub ceiling_passes: u64,
-    /// The passes of [`MeshSearch::ceiling_passes`] that are not certified: no route, or a route
-    /// longer than the least `f` the ceiling discarded, so a discarded channel may have been
-    /// shorter (D-3).
-    pub uncertified: u64,
-    /// Test switch of P-1: `Some((dominance, ceiling))` replaces the rule's switch and the
-    /// ceiling of [`NAV_TA_STAR_STATE_EXPANSIONS`].
-    #[cfg(test)]
-    test_arm: Option<(bool, u16)>,
     /// Per mesh vertex, whether it is free and whether it is clampable for the current search,
     /// stamped: `4 * generation + 2 * free + clampable`, any other generation meaning not yet
     /// asked.
@@ -479,7 +448,7 @@ struct Query<'a> {
 }
 
 impl MeshSearch {
-    fn reset(&mut self, triangles: usize) {
+    fn reset(&mut self, triangles: usize, lane: bool) {
         self.nodes.clear();
         self.open.clear();
         self.apex_trie.clear();
@@ -488,7 +457,12 @@ impl MeshSearch {
             first_child: NONE,
             next_sibling: NONE,
         });
-        self.fronts.reset(3 * triangles);
+        if lane {
+            self.lanes.reset_visits(triangles);
+        } else {
+            self.visits.clear();
+            self.visits.resize(3 * triangles, 0);
+        }
     }
 
     /// Starts a new generation of the clampable stamps, sized to `vertices`.
@@ -1393,9 +1367,18 @@ impl MeshSearch {
         (Some(first), false, spent + more)
     }
 
-    /// Starts a TA* pass: empties the search and pushes the start node.
-    fn begin(&mut self, query: &Query<'_>, start_triangle: u32) {
-        self.reset(query.mesh.triangle_count());
+    /// TA*: returns the best funnel route found and its channel in `self.portals`, and the nodes
+    /// expanded. It runs until no open node's `f` is below the best route's length (D-2 of plan
+    /// `2026-11-20-tastar-budget`), at most `3 × NAV_TA_STAR_TRIANGLE_VISITS × T` expansions on a
+    /// mesh of `T` triangles (per lane word for a restricted search, see the module invariants).
+    fn ta_star(&mut self, query: &Query<'_>, start_triangle: u32) -> (Option<FunnelRoute>, u32) {
+        let rho = query.radius + CORNER_SAFETY_MARGIN;
+        let (s, g) = (
+            query.mesh.triangle_vertices(start_triangle),
+            query.mesh.triangle_vertices(query.goal_triangle),
+        );
+        let end_vertices = [s[0], s[1], s[2], g[0], g[1], g[2]];
+        self.reset(query.mesh.triangle_count(), query.lane.is_some());
         self.begin_clampable(query.mesh.vertex_count());
         let since_apex = self.intern_apex(APEX_TRIE_ROOT, start_triangle);
         self.push(&Node {
@@ -1413,75 +1396,8 @@ impl MeshSearch {
                 ..ClearanceFunnel::at(query.start)
             },
         });
-    }
-
-    /// The dominance rule and the ceiling at the pop of node `id` with bound `f` (D-2, D-3 of plan
-    /// `2026-12-14-partial-knowledge-navigation`): whether the node is expanded. A dominated node
-    /// is not. A node beyond the ceiling is not expanded and lowers `cut`, the least `f` the
-    /// ceiling discarded. An expanded node is counted at its state and, unless it is the start or
-    /// pinched, joins its signature's front.
-    fn admit(&mut self, query: &Query<'_>, (f, id): (i64, u32), cut: &mut Option<i64>) -> bool {
-        let node = self.nodes[id as usize];
-        let state = 3 * node.triangle as usize + usize::from(node.entry.min(2));
-        let group = self.fronts.group(state, node.word);
-        let rho = query.radius + CORNER_SAFETY_MARGIN;
-        let arrival = Arrival {
-            length: node.clearance.length,
-            arrival: node.clearance.arrival,
-        };
-        let signature = if node.parent == NONE {
-            None
-        } else {
-            node.clearance.signature(node.depth)
-        };
-        #[cfg(test)]
-        let (signature, ceiling) = match self.test_arm {
-            Some((dominance, ceiling)) => (signature.filter(|_| dominance), ceiling),
-            None => (signature, NAV_TA_STAR_STATE_EXPANSIONS),
-        };
-        #[cfg(not(test))]
-        let ceiling = NAV_TA_STAR_STATE_EXPANSIONS;
-        if let Some(signature) = signature {
-            if self.fronts.dominated(group, signature, arrival, rho) {
-                return false;
-            }
-        }
-        if self.fronts.expansions(group) >= ceiling {
-            *cut = Some(cut.map_or(f, |least| least.min(f)));
-            return false;
-        }
-        self.fronts.record(group, signature, arrival, rho);
-        true
-    }
-
-    /// Counts a pass whose ceiling discarded an arrival (`cut`, the least `f` discarded) in
-    /// [`MeshSearch::ceiling_passes`], and in [`MeshSearch::uncertified`] unless its route is no
-    /// longer than `cut` (D-3's certificate).
-    fn certify(&mut self, cut: Option<i64>, route: Option<&FunnelRoute>) {
-        let Some(cut) = cut else {
-            return;
-        };
-        self.ceiling_passes += 1;
-        if route.is_none_or(|route| route.length.raw() > cut) {
-            self.uncertified += 1;
-        }
-    }
-
-    /// TA*: returns the best funnel route found and its channel in `self.portals`, and the nodes
-    /// expanded. It runs until no open node's `f` is below the best route's length (D-2 of plan
-    /// `2026-11-20-tastar-budget`), at most `3 × NAV_TA_STAR_STATE_EXPANSIONS × T` expansions on a
-    /// mesh of `T` triangles (per lane word for a restricted search, see the module invariants).
-    fn ta_star(&mut self, query: &Query<'_>, start_triangle: u32) -> (Option<FunnelRoute>, u32) {
-        let rho = query.radius + CORNER_SAFETY_MARGIN;
-        let (s, g) = (
-            query.mesh.triangle_vertices(start_triangle),
-            query.mesh.triangle_vertices(query.goal_triangle),
-        );
-        let end_vertices = [s[0], s[1], s[2], g[0], g[1], g[2]];
-        self.begin(query, start_triangle);
         let mut best: Option<(FunnelRoute, Vec<(u32, u32)>)> = None;
         let mut expansions = 0u32;
-        let mut cut = None;
         while let Some(Reverse((f, _, id))) = self.open.pop() {
             // S11's termination (D-2): every open channel's bound is at least the incumbent's
             // length, so none can be shorter. The open list is left as it ends; `reset` clears it.
@@ -1530,16 +1446,28 @@ impl MeshSearch {
                     continue;
                 }
             }
-            // Dominance and the ceiling (plan `2026-12-14-partial-knowledge-navigation` D-2,
-            // D-3), per (state, word) in a restricted search so channels of different words are
-            // never compared.
-            if !self.admit(query, (f, id), &mut cut) {
-                continue;
+            // Counted per (triangle, entry edge) state: the first arrival in a state is always
+            // expanded, so the search is complete; later arrivals explore other channels.
+            // A restricted search counts per (state, word) instead (D-5), so each word's first
+            // arrival in a state is expanded.
+            let state = 3 * node.triangle as usize + usize::from(node.entry.min(2));
+            if query.lane.is_some() {
+                if !self
+                    .lanes
+                    .visit(state, node.word, NAV_TA_STAR_TRIANGLE_VISITS)
+                {
+                    continue;
+                }
+            } else {
+                let visits = &mut self.visits[state];
+                if *visits >= NAV_TA_STAR_TRIANGLE_VISITS {
+                    continue;
+                }
+                *visits += 1;
             }
             expansions += 1;
             self.expand(query, id);
         }
-        self.certify(cut, best.as_ref().map(|(route, _)| route));
         match best {
             Some((route, portals)) => {
                 self.portals = portals;
@@ -2345,15 +2273,15 @@ mod tests {
         audit
     }
 
-    /// Sets up `request`'s query as `route` does and runs `then` with the search, the query and
-    /// the start triangle. Nothing runs for a request `route` answers without a search (an
-    /// invalid endpoint, or a straight segment that passes the segment predicate).
-    fn with_query(
+    /// Runs TA*'s first pass for `request` as `route` sets it up, then `then` with the search, the
+    /// query and the pass's route. Nothing runs for a request `route` answers without a search
+    /// (an invalid endpoint, or a straight segment that passes the segment predicate).
+    fn first_pass(
         mesh: &NavMesh,
         search: &mut MeshSearch,
         map: &GameMap,
         request: &PathRequestWithVision<'_>,
-        then: impl FnOnce(&mut MeshSearch, &Query<'_>, u32),
+        then: impl FnOnce(&mut MeshSearch, &Query<'_>, Option<FunnelRoute>),
     ) {
         let access = Access::new(mesh, map, request);
         let Ok((start_triangle, goal_triangle)) =
@@ -2377,28 +2305,8 @@ mod tests {
             lane: None,
             legal_only: false,
         };
-        then(search, &query, start_triangle);
-    }
-
-    /// Runs TA*'s first pass for `request` as `route` sets it up, then `then` with the search, the
-    /// query and the pass's route (see [`with_query`]).
-    fn first_pass(
-        mesh: &NavMesh,
-        search: &mut MeshSearch,
-        map: &GameMap,
-        request: &PathRequestWithVision<'_>,
-        then: impl FnOnce(&mut MeshSearch, &Query<'_>, Option<FunnelRoute>),
-    ) {
-        with_query(
-            mesh,
-            search,
-            map,
-            request,
-            |search, query, start_triangle| {
-                let (route, _) = search.ta_star(query, start_triangle);
-                then(search, query, route);
-            },
-        );
+        let (route, _) = search.ta_star(&query, start_triangle);
+        then(search, &query, route);
     }
 
     /// The checks of [`audit_channels`] on the nodes of the search just run.
@@ -2607,204 +2515,6 @@ mod tests {
             "only {} covered",
             total.covered
         );
-        Ok(())
-    }
-
-    /// P-1's per-state guard: the most expansions either arm makes at a state (the base's
-    /// planning arm, the visit cap at its `u8` maximum).
-    const P1_GUARD: u16 = 255;
-
-    /// P-1's model length of node `id`'s channel (plan `2026-12-14-partial-knowledge-navigation`):
-    /// the clearance funnel recomputed from the start through its portals and a last portal at the
-    /// goal, to the goal; `None` when it is pinched.
-    fn model_length(search: &mut MeshSearch, query: &Query<'_>, id: u32) -> Option<SimScalar> {
-        search.collect_portals(query.mesh, id);
-        let channel = search.portals.clone();
-        let mut portals: Vec<BoundPortal> = channel
-            .iter()
-            .map(|&portal| search.bound_portal(query, portal))
-            .collect();
-        portals.push(BoundPortal {
-            left: query.goal,
-            right: query.goal,
-            left_bounds: true,
-            right_bounds: true,
-            left_vertex: NONE,
-            right_vertex: NONE,
-            left_sigma: 0,
-            right_sigma: 0,
-        });
-        let rho = query.radius + CORNER_SAFETY_MARGIN;
-        let mut funnel = ClearanceFunnel::at(query.start);
-        assert!(
-            funnel.advance(&portals, 1, rho),
-            "the start apex never moves back"
-        );
-        funnel.length_to(query.goal, rho)
-    }
-
-    /// TA* on P-1's model: the search of `ta_star` (the same start, children, dominance and
-    /// ceiling), with each goal arrival's model length in place of its pull, and S11's termination
-    /// on the least model length. `f` bounds the model length from below (the point funnel through
-    /// the same portals). Returns the least model length of a channel that is not pinched, and the
-    /// expansions, or `None` when the ceiling discarded an arrival.
-    fn model_search(
-        search: &mut MeshSearch,
-        query: &Query<'_>,
-        start_triangle: u32,
-    ) -> Option<(Option<SimScalar>, u32)> {
-        search.begin(query, start_triangle);
-        let mut best: Option<SimScalar> = None;
-        let mut expansions = 0;
-        let mut cut = None;
-        while let Some(Reverse((f, _, id))) = search.open.pop() {
-            if best.is_some_and(|best| f >= best.raw()) {
-                break;
-            }
-            let node = search.nodes[id as usize];
-            if node.triangle == query.goal_triangle {
-                if let Some(length) = model_length(search, query, id) {
-                    best = Some(best.map_or(length, |best| best.min(length)));
-                }
-                if node.parent != NONE {
-                    continue;
-                }
-            }
-            if search.admit(query, (f, id), &mut cut) {
-                expansions += 1;
-                search.expand(query, id);
-            }
-        }
-        cut.is_none().then_some((best, expansions))
-    }
-
-    /// P-1 of plan `2026-12-14-partial-knowledge-navigation` (D-2 is sound on the model): on 128 of
-    /// the seeded small maps, the least model length (the clearance path of a channel that is not
-    /// pinched) that TA* with dominance reaches equals that of the exhaustive search (no
-    /// dominance), to one raw unit, request by request; and dominance prunes enough for the
-    /// comparison to test it. Both arms run under one per-state guard of [`P1_GUARD`] expansions
-    /// instead of the ceiling, so that the exhaustive arm ends where no channel to the goal is
-    /// unpinched (it then searches every simple channel); a request on which the guard discards
-    /// an arrival in either arm is not decided (reported, not asserted).
-    #[test]
-    fn dominance_keeps_the_least_clearance_channel() -> std::result::Result<(), String> {
-        let (mut compared, mut differ, mut pruned_work, mut exhaustive_work) = (0u32, 0u32, 0, 0);
-        let mut undecided = 0u32;
-        for number in 0..128 {
-            let (map, known, requests) = small_layout(number)?;
-            let mesh = NavMesh::build(&map).map_err(|e| e.to_string())?;
-            let mut search = MeshSearch::default();
-            for (start, goal, radius) in requests {
-                let request = PathRequestWithVision {
-                    start,
-                    goal,
-                    radius,
-                    vision: None,
-                    block_unexplored_ramps: false,
-                    known_structures: known.as_deref(),
-                    class: crate::TerrainClass::GROUND,
-                };
-                with_query(
-                    &mesh,
-                    &mut search,
-                    &map,
-                    &request,
-                    |search, query, start| {
-                        search.test_arm = Some((true, P1_GUARD));
-                        let pruned = model_search(search, query, start);
-                        search.test_arm = Some((false, P1_GUARD));
-                        let exhaustive = model_search(search, query, start);
-                        search.test_arm = None;
-                        let (Some((pruned, work)), Some((exhaustive, all))) = (pruned, exhaustive)
-                        else {
-                            undecided += 1;
-                            return;
-                        };
-                        pruned_work += work;
-                        exhaustive_work += all;
-                        compared += 1;
-                        let close = match (pruned, exhaustive) {
-                            (Some(a), Some(b)) => (a.raw() - b.raw()).abs() <= 1,
-                            (a, b) => a.is_none() && b.is_none(),
-                        };
-                        if !close {
-                            differ += 1;
-                            eprintln!(
-                                "map {number}: {start:?} -> {goal:?} r {}: dominance {pruned:?}, \
-                             exhaustive {exhaustive:?}",
-                                radius.to_f32()
-                            );
-                        }
-                    },
-                );
-            }
-        }
-        eprintln!(
-            "{compared} decided requests: {differ} differ, {undecided} undecided; {pruned_work} \
-             expansions with dominance, {exhaustive_work} without"
-        );
-        assert_eq!(differ, 0);
-        assert!(compared > 500, "only {compared} requests searched");
-        assert!(
-            pruned_work < exhaustive_work,
-            "dominance pruned nothing ({pruned_work} of {exhaustive_work})"
-        );
-        Ok(())
-    }
-
-    /// The per-state half of P-12 of plan `2026-12-14-partial-knowledge-navigation`: on a 24 × 24
-    /// map with a 16 × 16 footprint of unknown 1 × 1 structures (the known 2 × 2 block in its
-    /// middle), every request across the footprint expands no (triangle, entry edge) state more
-    /// than [`NAV_TA_STAR_STATE_EXPANSIONS`] times in a pass.
-    #[test]
-    fn no_state_exceeds_the_ceiling() -> std::result::Result<(), String> {
-        let mut map = GameMap::new(24, 24, crate::MapCell::default_ground(crate::CliffLevel(0)))
-            .map_err(|e| e.to_string())?;
-        let mut known = vec![false; 24 * 24];
-        for y in 4..20 {
-            for x in 4..20 {
-                map.place_structure(
-                    EntityId(60_000 + y * 24 + x),
-                    (x, y),
-                    StructureFootprint::square(1, 1),
-                )
-                .map_err(|e| e.to_string())?;
-                known[(y * 24 + x) as usize] = (11..=12).contains(&x) && (11..=12).contains(&y);
-            }
-        }
-        let mesh = NavMesh::build(&map).map_err(|e| e.to_string())?;
-        let mut search = MeshSearch::default();
-        let (mut searched, mut most) = (0, 0);
-        for radius in [SimScalar::HALF, SimScalar::ONE] {
-            for a in 4..20 {
-                let centre = |x, y| map.cell_to_world_center(x, y).map_err(|e| e.to_string());
-                for (start, goal) in [
-                    (centre(2, a)?, centre(21, 23 - a)?),
-                    (centre(a, 2)?, centre(23 - a, 21)?),
-                ] {
-                    let request = PathRequestWithVision {
-                        start,
-                        goal,
-                        radius,
-                        vision: None,
-                        block_unexplored_ramps: false,
-                        known_structures: Some(&known),
-                        class: crate::TerrainClass::GROUND,
-                    };
-                    first_pass(&mesh, &mut search, &map, &request, |search, _, _| {
-                        searched += 1;
-                        most = most.max(search.fronts.most_expansions());
-                    });
-                }
-            }
-        }
-        eprintln!("{searched} searched requests, at most {most} expansions at a state");
-        assert_eq!(
-            searched, 64,
-            "a request across the centre took its straight leg"
-        );
-        assert!(most <= NAV_TA_STAR_STATE_EXPANSIONS);
-        assert!(most > 1, "no state was reached twice");
         Ok(())
     }
 

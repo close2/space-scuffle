@@ -637,20 +637,6 @@ impl Pathfinder {
         self.mesh_search.fallbacks
     }
 
-    /// TA* passes whose ceiling discarded an arrival since this pathfinder was built (plan
-    /// `2026-12-14-partial-knowledge-navigation` D-3 diagnostic, not hashed).
-    #[must_use]
-    pub fn mesh_ceiling_passes(&self) -> u64 {
-        self.mesh_search.ceiling_passes
-    }
-
-    /// Of [`Pathfinder::mesh_ceiling_passes`], the passes whose route is not certified: none was
-    /// found, or it is longer than the least bound the ceiling discarded (D-3 diagnostic).
-    #[must_use]
-    pub fn mesh_uncertified_passes(&self) -> u64 {
-        self.mesh_search.uncertified
-    }
-
     /// Finds a route on the navigation mesh for a disc of `request.radius` (plan D-4 to D-7):
     /// triangle A* with Demyen widths, the radius funnel, and the mesh segment predicate; the
     /// details of the route are in [`MeshRoute`].

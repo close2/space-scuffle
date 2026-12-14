@@ -12,9 +12,7 @@
 //! words are equal.
 //!
 //! This module also owns the scratch state of the lane-restricted search (D-5): the trie that
-//! interns the words of search nodes. Its per-(state, word) expansion counts are the search's
-//! dominance table (`clearance::Fronts`, plan `2026-12-14-partial-knowledge-navigation` D-2), which
-//! keys a restricted search's states by word.
+//! interns the words of search nodes, and the per-state visit lists keyed by word.
 //!
 //! # How it fits
 //! [`crate::Pathfinder`] builds [`LaneCuts`] once from the terrain and keeps them across structure
@@ -394,7 +392,8 @@ struct TrieNode {
     next_sibling: u32,
 }
 
-/// Scratch state of the lane-restricted search (D-5): the interned words of its nodes.
+/// Scratch state of the lane-restricted search (D-5): the interned words of its nodes, and how
+/// often each `(triangle, entry edge, word)` state has been expanded.
 ///
 /// Each reduced word is one trie node, so a word is a `u32` and two nodes have the same word
 /// exactly when their ids are equal. Appending a letter that cancels the last one returns the
@@ -403,6 +402,10 @@ struct TrieNode {
 pub(crate) struct LaneScratch {
     trie: Vec<TrieNode>,
     target: Vec<i32>,
+    /// Head of each `(triangle, entry edge)` state's visit list, indexed like `MeshSearch::visits`.
+    visit_heads: Vec<u32>,
+    /// Visit lists: `(word, expansions, next entry)`.
+    visit_entries: Vec<(u32, u8, u32)>,
 }
 
 impl LaneScratch {
@@ -425,6 +428,22 @@ impl LaneScratch {
             id = self.push(id, self.target[i]);
         }
         id
+    }
+
+    /// Forgets every visit, for one TA* pass over a mesh of `triangles` triangles.
+    // PERFORMANCE RATIONALE:
+    // Why: The plan's visit cap is keyed by (triangle, entry edge, word). A dense array of
+    // 3 · triangles · words counters must be cleared or stamped per search and grows with the
+    // number of words, which K and the cut count bound only loosely.
+    // What: One head per (triangle, entry edge) state and a retained arena of (word, count, next)
+    // entries, appended as states are reached; a lookup scans the words seen at one state.
+    // Trade-off: A short list walk per expansion (one or two words at a state in practice)
+    // instead of one index, for memory linear in triangles plus expansions and no reallocation in
+    // steady state.
+    pub(crate) fn reset_visits(&mut self, triangles: usize) {
+        self.visit_heads.clear();
+        self.visit_heads.resize(3 * triangles, NONE);
+        self.visit_entries.clear();
     }
 
     /// The word `word` followed by `letter`, freely reduced.
@@ -461,6 +480,26 @@ impl LaneScratch {
     pub(crate) fn excess(&self, word: u32) -> u32 {
         let node = self.trie[word as usize];
         node.depth - node.matched
+    }
+
+    /// Counts one expansion of `word` in `state`; `false` when the state already had `cap`.
+    pub(crate) fn visit(&mut self, state: usize, word: u32, cap: u8) -> bool {
+        let mut entry = self.visit_heads[state];
+        while entry != NONE {
+            let (seen, count, next) = self.visit_entries[entry as usize];
+            if seen == word {
+                if count >= cap {
+                    return false;
+                }
+                self.visit_entries[entry as usize].1 = count + 1;
+                return true;
+            }
+            entry = next;
+        }
+        let id = u32::try_from(self.visit_entries.len()).unwrap_or(NONE);
+        self.visit_entries.push((word, 1, self.visit_heads[state]));
+        self.visit_heads[state] = id;
+        true
     }
 
     /// The letters of `word`, for diagnostics and tests.
@@ -661,5 +700,21 @@ mod tests {
         assert_eq!(scratch.excess(further), 2);
         let wrong_first = scratch.push(WORD_ROOT, -1);
         assert_eq!(scratch.excess(wrong_first), 1);
+    }
+
+    #[test]
+    fn the_visit_cap_counts_per_state_and_word() {
+        let mut scratch = LaneScratch::default();
+        scratch.begin(&LaneWord::empty());
+        scratch.reset_visits(2);
+        let other = scratch.push(WORD_ROOT, 1);
+        assert!(scratch.visit(4, WORD_ROOT, 2));
+        assert!(scratch.visit(4, WORD_ROOT, 2));
+        assert!(!scratch.visit(4, WORD_ROOT, 2));
+        assert!(scratch.visit(4, other, 2), "another word has its own count");
+        assert!(
+            scratch.visit(5, WORD_ROOT, 2),
+            "another state has its own count"
+        );
     }
 }

@@ -1117,11 +1117,12 @@ fn lattice_map() -> (GameMap, Vec<bool>) {
 /// P-12 of plan `2026-12-14-partial-knowledge-navigation`: on [`lattice_map`], every request across
 /// the footprint through its centre (from each cell row beside its west side to the mirrored row
 /// beside its east side, and from the south to the north, two radii), whose straight leg the known
-/// block refuses, expands at most `3 × NAV_TA_STAR_STATE_EXPANSIONS × T` nodes per TA* pass for a
+/// block refuses, expands at most `3 × NAV_TA_STAR_TRIANGLE_VISITS × T` nodes per TA* pass for a
 /// mesh of `T` triangles, the module's work bound (`search.rs`); a route's `expansions` sums at
-/// most its two passes (without and with the start and goal reach checks). The per-state half of
-/// P-12 (no state exceeds the ceiling) is the unit test `no_state_exceeds_the_ceiling` of
-/// `search.rs`, which sees the per-state counts.
+/// most its two passes (without and with the start and goal reach checks). Plan WP3 replaces the
+/// visit cap by the ceiling `NAV_TA_STAR_STATE_EXPANSIONS` here, and adds the per-state half of
+/// P-12 (no state exceeds the ceiling) as a unit test of `search.rs`, which sees the per-state
+/// counts.
 #[test]
 fn the_ceiling_bounds_a_pass() {
     let (map, known) = lattice_map();
@@ -1130,8 +1131,7 @@ fn the_ceiling_bounds_a_pass() {
         .navmesh()
         .expect("invariant: a 24 × 24 map has a mesh")
         .triangle_count() as u64;
-    let per_pass =
-        3 * u64::from(sim_map::navmesh::search::NAV_TA_STAR_STATE_EXPANSIONS) * triangles;
+    let per_pass = 3 * u64::from(sim_map::navmesh::search::NAV_TA_STAR_TRIANGLE_VISITS) * triangles;
     let (first, side) = LATTICE_FOOTPRINT;
     let (near, far) = (first - 2, first + side + 1);
     let mut searched = 0;
