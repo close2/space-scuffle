@@ -1092,13 +1092,6 @@ fn beside_map(symmetry: u8, diameter_q: i32, unknown: Option<(i32, i32)>) -> (Ga
     (map, known)
 }
 
-/// The cases of [`free_vertices_beside_a_wall_stay_points`] that bug B-258 fails (plan
-/// `2026-11-19-partial-knowledge-funnel` Amendment 3, A3.1 kind B): the free end sits in an exact
-/// pinch between two obstacle vertices, every near exit of the clamp lies in the other disc, and
-/// the clamp takes a far exit across an obstacle vertex. Each fails on the base too. When B-258
-/// is fixed the property's assertion that they still fail turns red, and this list is deleted.
-const B258_CASES: [(u8, i64, i32, i32); 3] = [(2, 8, 4, 5), (6, 8, 4, 5), (5, 8, 3, 6)];
-
 /// One case of [`free_vertices_beside_a_wall_stay_points`]: `symmetry`, the radius in eighths of
 /// a cell (3, 5 or 8, the sample radii), the structure's side and row. `None` when the disc does
 /// not fit at the start; else `Err` with the reason when the route falls back, has an illegal
@@ -1162,12 +1155,12 @@ fn beside_case(symmetry: u8, eighths: i64, size: i32, row: i32) -> Option<Result
 /// the segment predicate, and the route is at most 1.01 times as long as the same request's on
 /// the map without the structure (D-8 rule 8's oracle bound). Before Amendment 2 the circles of
 /// the structure's free vertices beside the wall and beside the corner's face closed the passage;
-/// before Amendment 3 a clamped point on the circle of the corner the route rounds cut its arc.
-/// The three cases of [`B258_CASES`] are bug B-258's and are asserted to fail still, so none
-/// leaves the property silently.
+/// before Amendment 3 a clamped point on the circle of the corner the route rounds cut its arc;
+/// before plan `2026-12-14-partial-knowledge-navigation` D-5 the clamp took a disc's far exit at an
+/// exact pinch (B-258, the cases of [`b258_the_clamp_keeps_to_the_near_exit`]).
 #[test]
 fn free_vertices_beside_a_wall_stay_points() {
-    let (mut cases, mut failures, mut b258_passing) = (0, Vec::new(), Vec::new());
+    let (mut cases, mut failures) = (0, Vec::new());
     for symmetry in 0..8 {
         for radius in ALL_RADII {
             let eighths = radius.raw() >> 29;
@@ -1177,12 +1170,10 @@ fn free_vertices_beside_a_wall_stay_points() {
                         continue;
                     };
                     cases += 1;
-                    let label = format!("symmetry {symmetry}, r {radius}, side {size}, row {row}");
-                    let b258 = B258_CASES.contains(&(symmetry, eighths, size, row));
-                    match (result, b258) {
-                        (Ok(()), true) => b258_passing.push(label),
-                        (Err(reason), false) => failures.push(format!("{label}: {reason}")),
-                        _ => {}
+                    if let Err(reason) = result {
+                        failures.push(format!(
+                            "symmetry {symmetry}, r {radius}, side {size}, row {row}: {reason}"
+                        ));
                     }
                 }
             }
@@ -1195,20 +1186,17 @@ fn free_vertices_beside_a_wall_stay_points() {
         failures.len(),
         failures.join("\n")
     );
-    assert!(
-        b258_passing.is_empty(),
-        "B-258's cases pass now; delete B258_CASES and un-ignore \
-         b258_the_clamp_keeps_to_the_near_exit: {b258_passing:?}"
-    );
 }
 
-/// B-258 (plan `2026-11-19-partial-knowledge-funnel` Amendment 3, A3.6): the three cases of
-/// [`B258_CASES`] pass once the clamp keeps to a disc's near exit. Ignored until B-258's own plan
-/// fixes the clamp's far exit.
+/// B-258 (plan `2026-11-19-partial-knowledge-funnel` Amendment 3, A3.1 kind B and A3.6; P-7 of
+/// plan `2026-12-14-partial-knowledge-navigation`): the cases of
+/// [`free_vertices_beside_a_wall_stay_points`] (symmetry, radius in eighths, side, row) where the
+/// free end sits in an exact pinch between two obstacle vertices and every near exit of the clamp
+/// lies in the other disc. The clamp took a far exit across an obstacle vertex, and each route
+/// failed; with the near exit only (D-5) the end stays a point and each passes.
 #[test]
-#[ignore = "B-258: the clamp takes a disc's far exit at an exact pinch; un-ignored by B-258's plan"]
 fn b258_the_clamp_keeps_to_the_near_exit() {
-    for (symmetry, eighths, size, row) in B258_CASES {
+    for (symmetry, eighths, size, row) in [(2, 8, 4, 5), (6, 8, 4, 5), (5, 8, 3, 6)] {
         let result = beside_case(symmetry, eighths, size, row)
             .expect("the disc fits at the start of every B-258 case");
         assert!(

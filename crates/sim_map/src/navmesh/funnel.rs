@@ -526,14 +526,20 @@ pub const CLAMP_PAD: SimScalar = SimScalar::from_raw(1 << 8);
 /// The point a free portal end `f` is clamped to (D-2): on the line through `f` along the unit
 /// direction `u`, at the candidate offset `t` of least `|t|` such that the point is at least
 /// `rho` from every point of `discs`. `None` when no candidate clears them, or when `discs` is
-/// empty.
+/// empty; the end then stays a point.
 ///
-/// The candidates are the two exits of each disc, `t₀ ± (√(rho² − d²) + CLAMP_PAD)` with `t₀` the
-/// offset of the disc's centre along the line and `d` its distance from the line. Zero is no
-/// candidate: every disc holds `f`, its centre being closer than `rho`. Of candidates with equal
-/// `|t|`, the earlier disc in `discs` comes first (the caller lists them by vertex index), and of
-/// one disc's two exits the positive one (beyond `f`, away from the portal's other end): a stable
-/// sort of the exits in that order. Distances are compared exactly, on squares.
+/// The candidates are the near exits of the discs (plan `2026-12-14-partial-knowledge-navigation`
+/// D-5, B-258): with `h = √(rho² − d²) + CLAMP_PAD`, `t₀` the offset of a disc's centre along the
+/// line and `d` its distance from the line, a disc whose centre lies beyond `f` (`t₀ > 0`) offers
+/// `t₀ − h`, one behind it (`t₀ < 0`) offers `t₀ + h`, and one centred on the line's foot at `f`
+/// (`t₀ = 0`) offers both. A far exit lies beyond the foot of the disc's centre, so a point there
+/// sits on the vertex's far side and the route through it would round the vertex the wrong way; a
+/// near exit keeps `f` on its own side of every vertex whose disc it leaves. When no near exit
+/// clears every disc, `f` lies in a pinch narrower than `2 rho` between obstacle vertices, where a
+/// point anchor imposes no side the disc could honour. Zero is no candidate: every disc holds `f`,
+/// its centre being closer than `rho`. Of candidates with equal `|t|`, the earlier disc in `discs`
+/// comes first (the caller lists them by vertex index), and of one disc's two exits the positive
+/// one: a stable sort of the exits in that order. Distances are compared exactly, on squares.
 fn clamp(
     f: SimVec2,
     u: SimVec2,
@@ -550,8 +556,12 @@ fn clamp(
             .sqrt()
             .unwrap_or(SimScalar::ZERO)
             + CLAMP_PAD;
-        exits.push(t0 + half);
-        exits.push(t0 - half);
+        if t0 <= SimScalar::ZERO {
+            exits.push(t0 + half);
+        }
+        if t0 >= SimScalar::ZERO {
+            exits.push(t0 - half);
+        }
     }
     exits.sort_by_key(|&t| t.abs());
     exits
@@ -2519,10 +2529,6 @@ mod tests {
         );
     }
 
-    /// D-2: for seeded free ends with one to three obstacle points closer than `rho`, at every
-    /// shipped terrain radius, the clamped point lies on the portal's line at least `rho` from
-    /// every obstacle point, and no point of the line nearer the free end (by more than the pad)
-    /// clears them all, so no candidate with a smaller offset would have done.
     /// P-8 of plan `2026-12-14-partial-knowledge-navigation` (D-5's derivation, B-258): a clamped
     /// free end never lies beyond the foot, on the portal's line, of the centre of a disc it was
     /// clamped out of. Seeded (`0xb255`, the B-255 sweep's seed) configurations as a pinch makes
@@ -2531,7 +2537,6 @@ mod tests {
     /// portal's direction from a lattice vector. On the base the clamp takes a disc's far exit
     /// when every near exit lies in another disc, which crosses that disc's vertex.
     #[test]
-    #[ignore = "B-258: plan 2026-12-14-partial-knowledge-navigation WP5 (D-5)"]
     fn a_clamped_end_stays_on_its_side() {
         use rand::{Rng, SeedableRng};
         use rand_chacha::ChaCha8Rng;
@@ -2593,6 +2598,12 @@ mod tests {
         );
     }
 
+    /// D-2 with D-5's near exits: for seeded free ends with one to three obstacle points closer
+    /// than `rho`, at every shipped terrain radius, a clamped point lies on the portal's line at
+    /// least `rho` from every obstacle point, and no point of the line on its own side of `f` and
+    /// nearer `f` (by more than the pad) clears them all while keeping to the near side of every
+    /// disc centre's foot. The clamp may return `None` (a pinch with no near exit, D-5), but for
+    /// most configurations it does not.
     #[test]
     fn the_clamp_clears_every_disc() {
         use rand::{Rng, SeedableRng};
@@ -2600,6 +2611,7 @@ mod tests {
         const SHIPPED_TERRAIN_RADII: [i64; 9] = [5, 6, 8, 9, 10, 12, 14, 15, 16];
         let mut rng = ChaCha8Rng::seed_from_u64(0x0c1a_3b5e);
         let mut exits = Vec::new();
+        let (mut tried, mut clamped) = (0_u32, 0_u32);
         for sixteenths in SHIPPED_TERRAIN_RADII {
             let rho = SimScalar::from_raw(sixteenths << 28) + CORNER_SAFETY_MARGIN;
             let rho_sq = rho * rho;
@@ -2623,7 +2635,11 @@ mod tests {
                         discs.push(f + offset);
                     }
                 }
-                let p = clamp(f, u, rho, (&discs, &mut exits)).expect("the farthest exit clears");
+                tried += 1;
+                let Some(p) = clamp(f, u, rho, (&discs, &mut exits)) else {
+                    continue;
+                };
+                clamped += 1;
                 let t = (p - f).dot(u);
                 assert!(
                     (f + u * t).distance(p) <= SimScalar::from_raw(1 << 4),
@@ -2635,18 +2651,30 @@ mod tests {
                         "{p:?} inside the disc round {q:?}"
                     );
                 }
+                // Points between `f` and the clamp that keep to the near side of every disc
+                // centre's foot (the only places a near exit can lie) clear no disc.
                 let step = SimScalar::from_raw(1 << 24);
+                let near_side = |s: SimScalar| {
+                    discs.iter().all(|&q| {
+                        let t0 = (q - f).dot(u);
+                        !((t0 > SimScalar::ZERO && s > t0) || (t0 < SimScalar::ZERO && s < t0))
+                    })
+                };
                 let mut s = -t.abs() + CLAMP_PAD * 4;
                 while s < t.abs() - CLAMP_PAD * 4 {
                     let x = f + u * s;
                     assert!(
-                        discs.iter().any(|&q| q.distance(x) < rho + CLAMP_PAD),
+                        !near_side(s) || discs.iter().any(|&q| q.distance(x) < rho + CLAMP_PAD),
                         "offset {s:?} clears every disc nearer than the clamp's {t:?}"
                     );
                     s += step;
                 }
             }
         }
+        assert!(
+            clamped * 2 > tried,
+            "only {clamped} of {tried} configurations clamp"
+        );
     }
 
     /// Distance from `p` to the line through `from` along the unit `direction`.
