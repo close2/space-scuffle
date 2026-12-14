@@ -59,6 +59,8 @@
 //! - [`rebake`]: Re-bakes an atlas from its provenance record with the current matte spec,
 //!   and says whether its inputs changed (`rebake --changed-only`).
 //! - [`media_audit`]: The read-only audit of installed media; `--strict` over the required set.
+//! - [`media_verify`]: `verify-media`, which checks the clips and plate sets an atlas's record
+//!   names in the media repository, and re-bakes the atlas from them.
 //! - [`procedural_generator`]: Pure-Rust sprite synthesizers that produce test fixtures only.
 //! - [`effects`]: The effect-texture pipeline: authored noise sheets, keying on black, channel
 //!   packing, texture sets with provenance, contact sheets, and the image-model client
@@ -89,6 +91,7 @@ pub mod matte_reference;
 pub mod matte_sheet;
 pub mod media;
 pub mod media_audit;
+pub mod media_verify;
 pub mod mode_media;
 pub mod omni_client;
 pub mod paid_clip;

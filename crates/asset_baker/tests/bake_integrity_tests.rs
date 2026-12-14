@@ -650,7 +650,10 @@ fn procedural_output_is_refused_under_an_effects_directory() {
 /// every shipped atlas whose record holds a canonical decode, a fresh decode of one of its
 /// clips on this host matches the recorded `decoded_sha256`; a mismatch names both decoders
 /// and is never re-baked over. Records from before the canonical decode (every record on
-/// `main` until WP-M4's re-bake) hold no decode: they are listed, never passed silently.
+/// `main` until WP-M4's re-bake) hold no decode: they are listed, never passed silently. An
+/// atlas whose every state names its media in the media repository (plan
+/// `2026-12-09-grey-backdrop-ml-matting.md` Amendment 7) is decoded by `verify-media` instead,
+/// and listed as such.
 #[test]
 fn one_clip_per_atlas_decodes_to_its_recorded_hash() {
     let textures = shipped_assets().join("textures");
@@ -664,14 +667,23 @@ fn one_clip_per_atlas_decodes_to_its_recorded_hash() {
         !records.is_empty(),
         "the shipped bundle has provenance records"
     );
-    let (mut verified, mut listed) = (Vec::new(), Vec::new());
+    let (mut verified, mut by_media_verify, mut listed) = (Vec::new(), Vec::new(), Vec::new());
     for path in &records {
         let record = asset_baker::provenance::MediaProvenance::load(path).expect("record loads");
-        let decoded = record
-            .states
-            .values()
-            .chain(record.morphs.values())
-            .find_map(|state| state.decode.as_ref().map(|decode| (state, decode)));
+        let mut states = record.states.values().chain(record.morphs.values());
+        // A state whose record names its media has no clip in `assets/videos/`: its decode is
+        // checked by `verify-media` against the pinned media commit (Amendment 7 §A7.5).
+        if states.clone().all(|state| state.media.is_some()) {
+            by_media_verify.push(record.name.clone());
+            continue;
+        }
+        let decoded = states.find_map(|state| {
+            state
+                .decode
+                .as_ref()
+                .filter(|_| state.media.is_none())
+                .map(|decode| (state, decode))
+        });
         let Some((state, decode)) = decoded else {
             listed.push(record.name.clone());
             continue;
@@ -686,10 +698,15 @@ fn one_clip_per_atlas_decodes_to_its_recorded_hash() {
         verified.push(record.name.clone());
     }
     println!(
-        "S-1: {} atlas(es) re-decoded to their recorded hash; {} record(s) hold no canonical decode \
-         (baked before WP-M1), listed: {listed:?}",
+        "S-1: {} atlas(es) re-decoded to their recorded hash; {} decoded by media-verify (every \
+         state names its media), listed: {by_media_verify:?}; {} record(s) hold no canonical \
+         decode of a clip in assets/videos (baked before WP-M1), listed: {listed:?}",
         verified.len(),
+        by_media_verify.len(),
         listed.len()
     );
-    assert_eq!(verified.len() + listed.len(), records.len());
+    assert_eq!(
+        verified.len() + by_media_verify.len() + listed.len(),
+        records.len()
+    );
 }

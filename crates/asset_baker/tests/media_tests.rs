@@ -73,6 +73,7 @@ fn real_catalog_media_audit_is_ordered_and_strict_passes_only_with_the_ledger() 
             styles: None,
             plates: None,
             routes: None,
+            media_repository: None,
         },
     );
     assert!(!unverified.strict_accepted);
@@ -90,6 +91,7 @@ fn real_catalog_media_audit_is_ordered_and_strict_passes_only_with_the_ledger() 
             styles: Some(&asset_baker::MediaStyle::load(&root())?.style),
             plates: None,
             routes: None,
+            media_repository: None,
         },
     );
     assert_eq!(report.entries.len(), catalogs.units.archetypes().count());

@@ -1210,6 +1210,7 @@ mod tests {
             seam: None,
             decode: None,
             matte,
+            media: None,
         };
         MediaProvenance {
             format_version,

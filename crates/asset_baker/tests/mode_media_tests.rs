@@ -860,6 +860,7 @@ fn bake_fixture_atlas(dir: &Path) -> FixtureAtlas {
             path: path.clone(),
             origin: veo_origin_of_mode_clip(&ledger, id.slug, id.stance, *slot, &sha256)
                 .expect("the ledger downloaded every clip"),
+            media: None,
         })
         .collect();
     let textures = dir.join("textures");
@@ -948,6 +949,7 @@ fn a_shipped_mode_clip_with_a_standing_rejection_fails_the_audit_until_withdrawn
                 videos_dir: &fixture.videos,
                 ledger: Some(&ledger),
                 styles: None,
+                media_repository: None,
             },
         )
     };
@@ -982,6 +984,7 @@ fn a_shipped_mode_clip_with_a_standing_rejection_fails_the_audit_until_withdrawn
             videos_dir: &fixture.videos,
             ledger: None,
             styles: None,
+            media_repository: None,
         },
     );
     assert_eq!(unsupplied.len(), 4, "{unsupplied:?}");
@@ -1071,6 +1074,7 @@ fn a_mode_clip_outside_the_videos_directory_is_refused() {
         origin: asset_baker::provenance::ClipOrigin::LegacyVeo {
             commit: "0".repeat(40),
         },
+        media: None,
     }];
     let result = bake_mode_with_provenance(
         &id.atlas_name(),

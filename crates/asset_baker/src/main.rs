@@ -32,7 +32,10 @@
 //! imported, goes through `review`, `install-clip` and `bake-unit-videos` like a download.
 //! The key-backdrop commands (`key-check`, `generate-pin`; plan
 //! `docs/plans/2026-12-03-swarm-media.md` Amendment 1) live in `pin_cli`; a picture
-//! `generate-pin` made becomes a pin by `install-pin --from-ledger <request>`.
+//! `generate-pin` made becomes a pin by `install-pin --from-ledger <request>`. `rebake` lives
+//! in `rebake_cli`, and `verify-media` (the check of an atlas's clips and plate sets in the
+//! media repository, plan `2026-12-09-grey-backdrop-ml-matting.md` Amendment 7) in
+//! `media_verify_cli`.
 //!
 //! # Invariants
 //! - The catalog is read once per run, from disk; nothing is compiled in.
@@ -72,6 +75,7 @@ use std::process::ExitCode;
 
 mod effect_cli;
 mod handin_cli;
+mod media_verify_cli;
 mod mode_cli;
 mod pin_cli;
 mod plates_cli;
@@ -352,6 +356,13 @@ enum Commands {
         #[arg(long = "plates", value_name = "STATE=DIR")]
         plates: Vec<String>,
 
+        /// `ROOT=COMMIT`: ROOT is a checkout of the media repository at COMMIT (plan
+        /// `2026-12-09-grey-backdrop-ml-matting.md`, Amendment 7 §A7.4); every state's record
+        /// names where its clip and plate set are in it, and a clip or plate set outside ROOT
+        /// is refused. COMMIT is recorded as given; `verify-media` checks what it holds.
+        #[arg(long = "media-source", value_name = "ROOT=COMMIT")]
+        media_source: Option<String>,
+
         /// Target square frame dimension in pixels.
         #[arg(short, long, default_value_t = DEFAULT_UNIT_FRAME_SIZE)]
         size: u32,
@@ -440,6 +451,12 @@ enum Commands {
     /// `2026-11-30-unit-matte-v2-and-glass-landing.md` D-10); `--changed-only` skips atlases
     /// whose inputs are unchanged.
     Rebake(rebake_cli::RebakeArgs),
+
+    /// Checks the clips and plate sets that atlas records name in the media repository against
+    /// checkouts of the pinned commits, and with `--rebake` re-bakes those atlases from them
+    /// (plan `2026-12-09-grey-backdrop-ml-matting.md`, Amendment 7 §A7.5).
+    #[command(name = "verify-media")]
+    VerifyMedia(media_verify_cli::VerifyMediaArgs),
 
     /// Decodes a clip canonically at its own size and writes every frame as an 8-bit RGB PNG,
     /// printing the raw stream's SHA-256: the exact pixels a matting tool mattes and the bake
@@ -607,6 +624,7 @@ fn run(cli: Cli) -> RunResult {
             legacy_veo,
             external_origin,
             plates,
+            media_source,
             size,
             fps,
         } => {
@@ -624,6 +642,7 @@ fn run(cli: Cli) -> RunResult {
                 legacy_veo,
                 external_origin,
                 plates,
+                media_source,
                 size,
                 fps,
             };
@@ -650,6 +669,7 @@ fn run(cli: Cli) -> RunResult {
         Commands::Handins(command) => handin_cli::run(assets, command),
         Commands::Pins(command) => pin_cli::run(assets, command),
         Commands::Rebake(args) => rebake_cli::run(assets, &args),
+        Commands::VerifyMedia(args) => media_verify_cli::run(assets, &args),
         Commands::DecodeFrames(args) => plates_cli::run_decode_frames(&args),
         Commands::Plates(command) => plates_cli::run(assets, command),
         Commands::MatteSheet(args) => run_matte_sheet(assets, &args),
@@ -855,6 +875,12 @@ fn run_audit_media(assets: Option<&Path>, args: AuditArgs) -> RunResult {
         None => None,
     };
     let style = MediaStyle::load(&root)?;
+    let repository_file = root.join(provenance::MEDIA_REPOSITORY_FILE);
+    let media_repository = if repository_file.is_file() {
+        Some(provenance::MediaRepository::load(&root)?)
+    } else {
+        None
+    };
     let audit = asset_baker::media_audit::audit_media(
         &root,
         &catalogs.units,
@@ -864,6 +890,7 @@ fn run_audit_media(assets: Option<&Path>, args: AuditArgs) -> RunResult {
             styles: Some(&style.style),
             plates: Some(&style.plates),
             routes: Some(&style.routes),
+            media_repository: media_repository.as_ref(),
         },
     );
     audit.write_json(&args.report)?;
@@ -1499,6 +1526,7 @@ struct BakeTarget {
     legacy_veo: Vec<String>,
     external_origin: Vec<String>,
     plates: Vec<String>,
+    media_source: Option<String>,
     size: u32,
     fps: u32,
 }
@@ -1562,6 +1590,11 @@ fn run_bake_unit_videos(
         spec: &style.plates,
         sets: &plate_sets,
     });
+    let media = target
+        .media_source
+        .as_deref()
+        .map(provenance::MediaSource::parse)
+        .transpose()?;
     let record = provenance::bake_with_provenance_with_plates(
         unit,
         &clips,
@@ -1569,6 +1602,7 @@ fn run_bake_unit_videos(
         spec,
         &seams,
         (Some(&style.matte), plates),
+        media.as_ref(),
     )?;
     println!(
         "    Successfully generated multi-action atlas '{}' ({} states at {}x{} @ {} fps) with its provenance record.",

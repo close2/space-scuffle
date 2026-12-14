@@ -2541,6 +2541,68 @@ published state an accepted set:
 - **Not done: the Nocturne plan's typed "prompt not recorded"** (its D-9). Its owner answers regenerate the Coven on
   grey, so every Coven clip has a recorded prompt.
 
+### A7.12 As built: WP-H2 (2026-12-14, implementation agent)
+
+**What was built, as specified.**
+- `assets/media/media_repository.ron` holds the URL. `StateProvenance.media` is a `MediaReference` (`commit`,
+  `clip`, `plates`, `plates_record_sha256`), written only when present. `StateMatte::Plates` gains
+  `model_input_sha256` (the set's `source.model_input_sha256`) and `algorithm_version`
+  (`PLATES_ALGORITHM_VERSION`), both written only when present. A bake with `media` writes format 4. No shipped
+  record or manifest changes.
+- `bake-unit-videos`, `bake-mode-videos` and `rebake` take `--media-source ROOT=COMMIT`. A clip or plate set
+  outside ROOT is `ProvenanceError::MediaPathOutside`, raised before anything is written.
+- The audit (`check_clip`, and a mode slice's check) judges a state with `media` by its reference
+  (`UnverifiedReason::MediaReferenceInvalid`), never by `assets/videos/`. A state without `media` and without its
+  clip is still `ClipUnreadable`.
+- `asset_baker verify-media --media-checkouts <DIR> [--rebake] [--atlas <name>…]` (`media_verify.rs`) checks, for
+  each state with `media`, the clip's hash, the `plates.ron` hash, P-1 and P-2 (`plates::verify_plate_set`: the
+  same `load_plate_set`, clip-file and stream checks that `plates verify` and the bake run, in one decode), that the
+  set is the matte's, and S-1. With `--rebake` it re-bakes through `rebake_from_provenance` into a temporary
+  directory and compares the PNG and manifest hashes with the record. It prints `N atlas(es) with media`; on `main`
+  today N is 0.
+- The CI job `media-verify` (4 shards) runs `tools/media_verify/run`, which anyone can run locally. The job does a
+  blobless clone of the URL, an ancestor check against `origin/main`, and one sparse worktree per pinned commit
+  holding only the recorded paths. The re-bake rule follows the push's or pull request's diff. The clone and
+  checkouts are cached per shard, keyed by the records' hash.
+- Tests: T-M1 and T-M2 (`plates_tests.rs`); in `provenance_tests.rs`, a referenced state that verifies without its
+  clip, each malformed field, an undeclared repository and the `ClipUnreadable` case, and a plated reference to
+  the fixture's set under `plates/g3/…`; unit tests of the reference's form, the path checks and the
+  serialisation; the S-1 test in `bake_integrity_tests.rs` as A7.5 says. `test-gates.md` names the subject.
+  `crates/gate/suites.ron` gains no target. It gains one path rule, `media verification`
+  (`tools/media_verify/**` → `asset_baker/plates_tests`), because C22 requires every tracked path to be covered.
+
+**Choices the plan left open.**
+- **"The strict audit refuses a reference to any other repository."** A7.4's reference carries no URL, so it
+  cannot name another repository. As built, a reference is well formed only when the bundle declares its media
+  repository: `media_repository.ron` must load and name `https://github.com/<owner>/<name>`. `verify-media` and
+  the CI job take the URL from that file alone.
+- **The reference types live in `provenance/media_reference.rs`**, a submodule of `provenance.rs`, which A7.7's file
+  list did not name.
+- **`verify-media` also checks that the committed PNG and manifest hash as recorded.** Without this check, T-M2's
+  changed atlas byte would go unseen, because the re-bake is compared with the record. It also requires a recorded
+  canonical decode for every state with `media`, since S-1 cannot be skipped.
+- **`verify-media --print repository|atlases|paths`** gives the script the URL, the atlas names (for the shards,
+  contiguous by name) and the `<commit> <path>` list (for the sparse patterns). The script parses no RON itself.
+- **`rebake` with media.** `--media-source` gives one checkout for every slice that names its media, and the new
+  record names its commit. `verify-media` gives `<DIR>/<commit>/` per recorded commit and keeps each slice's
+  recorded reference. A slice with `media` and no checkout is `ProvenanceError::MediaSourceRequired`. Without
+  `--media-source`, a slice without `media` is re-baked from `--videos-dir` and `--plates-store` as before.
+- **New typed errors** beside `MediaPathOutside`: `MediaSourceInvalid` (not `ROOT=COMMIT` with 40 lowercase hex),
+  `MediaSourceRequired`, `MediaRepositoryInvalid`; `MediaVerifyError` for the command itself.
+- **`manifest_tests.rs` is unchanged.** The 36 shipped records are formats 1 and 2. A format-1 record does not
+  re-serialise to its own bytes even on `main`, because `framing` and `bar_rgb` are written with defaults. So
+  "every existing record byte-identical" holds because no record is rewritten and the new fields are skipped when
+  absent. A unit test covers that.
+
+**Run locally (WP-H2's acceptance, scratch only).**
+- `tools/media_verify/run` on this branch printed `0 atlas(es) with media`.
+- On a scratch bundle (`~/scratch/wp-h2-g3/`, never committed), with `--rebake all`, `verify-media` passed and
+  re-baked both atlases byte for byte. The bundle holds two real g3 atlases, `astral_vagrant` (idle, walk, attack)
+  and `aerospace_hangar_dome` (idle, constructing). Both were baked from `~/scratch/media-pipeline` with
+  `--media-source ~/scratch/media-pipeline=eea1fa54111174fc4d39c73dd207aa6dd9ed9519` and checked against a clone
+  of the public repository at that commit.
+- A record pinned to a commit the repository does not have failed the run.
+
 ## Amendment 8 (planning, 2026-12-14): triage of the production refusals
 
 The g3 production run refused nine clips that Amendment 6's rule does not clear: six by P-5 (cut subject, one of them

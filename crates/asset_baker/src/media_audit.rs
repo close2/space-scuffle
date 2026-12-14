@@ -4,7 +4,8 @@
 //! For every catalog identity, admits its own atlas pair with the exact loader and classifies
 //! it: missing, malformed, a byte copy of the concept atlas, verified, or legacy (unverified,
 //! with every reason). `Verified` means the provenance record (`provenance`) matches the
-//! committed atlas, manifest and clips, every published action has its own frame range from its
+//! committed atlas, manifest and clips (or, for a state that names its media in the media
+//! repository, a well-formed reference to it), every published action has its own frame range from its
 //! own clip, no range repeats a concept frame, and every paid clip has its ledger line
 //! (plan `docs/plans/2026-11-04-phase-8-5-veo-media.md`, D-6). Every shipped mode atlas
 //! (`<slug>-<mode>`, plan `docs/plans/2026-11-09-effect-visualization.md` WP13) is checked the
@@ -306,6 +307,10 @@ pub struct AuditInputs<'a> {
     /// clip's style generation (plan `2026-12-09-grey-backdrop-ml-matting` D-6); without them
     /// no route is checked.
     pub routes: Option<&'a BTreeMap<String, crate::plates::AlphaRoute>>,
+    /// The declared media repository (`media/media_repository.ron`, plan
+    /// `2026-12-09-grey-backdrop-ml-matting` Amendment 7): a state whose record names its
+    /// media must reference it, so without it such a state is reported unverified.
+    pub media_repository: Option<&'a crate::provenance::MediaRepository>,
 }
 
 /// Audits `assets_root/textures` (and the clips in `assets_root/videos`) against the catalog.
@@ -344,6 +349,7 @@ pub fn audit_media(
                         styles: inputs.styles,
                         plates: inputs.plates,
                         routes: inputs.routes,
+                        media_repository: inputs.media_repository,
                     };
                     let record = MediaAuditRecord::loaded(slug, &media, concept_digest);
                     if record.status == MediaAuditStatus::KnownConceptDuplicate {
@@ -373,8 +379,7 @@ pub fn audit_media(
         .filter(|group| group.len() > 1)
         .collect();
     duplicate_groups.sort();
-    let mode_entries =
-        audit_mode_atlases(catalog, &textures, &videos, (inputs.ledger, inputs.styles));
+    let mode_entries = audit_mode_atlases(catalog, &textures, &videos, inputs);
     let strict_accepted = !inputs.required.identities.is_empty()
         && mode_entries.iter().all(|entry| entry.unverified.is_empty())
         && inputs.required.identities.iter().all(|identity| {
@@ -401,16 +406,14 @@ fn audit_mode_atlases(
     catalog: &UnitCatalog,
     textures: &Path,
     videos: &Path,
-    (ledger, styles): (
-        Option<&[NumberedRecord]>,
-        Option<&crate::style_generations::StyleGenerations>,
-    ),
+    inputs: &AuditInputs<'_>,
 ) -> Vec<ModeAuditRecord> {
     let context = ModeVerifyContext {
         textures_dir: textures,
         videos_dir: videos,
-        ledger,
-        styles,
+        ledger: inputs.ledger,
+        styles: inputs.styles,
+        media_repository: inputs.media_repository,
     };
     let mut records: Vec<ModeAuditRecord> = catalog
         .archetypes()

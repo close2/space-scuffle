@@ -1,0 +1,172 @@
+//! The `verify-media` command (plan `docs/plans/2026-12-09-grey-backdrop-ml-matting.md`,
+//! Amendment 7 §A7.5 (2)).
+//!
+//! # Responsibility
+//! Selects the atlases whose provenance records name media in the media repository (all, or
+//! those `--atlas` names), checks each against `--media-checkouts <DIR>`, where `<DIR>/<commit>/`
+//! is a checkout of each pinned commit, and with `--rebake` re-bakes them; prints one line per
+//! atlas and every failure, and fails when any atlas does. `--print` instead prints what the CI
+//! job needs to make the checkouts: the repository's URL, the atlas names, or every
+//! `<commit> <path>` the records name.
+//!
+//! # How it fits
+//! A binary module of `asset_baker`; `main` dispatches [`VerifyMediaArgs`] here, and the work
+//! is `asset_baker::media_verify`. The `media-verify` CI job runs it through
+//! `tools/media_verify/run`.
+//!
+//! # Invariants
+//! - Every atlas asked for is accounted for: passed, or named with its failures; an atlas
+//!   named by `--atlas` that names no media fails the command.
+//! - Nothing under `assets/` is written.
+
+use asset_baker::clip_review::DEFAULT_FFMPEG_PATH;
+use asset_baker::media_verify::{
+    media_records, referenced_paths, verify_media, MediaVerifyRequest, RebakeCheck,
+};
+use asset_baker::prompts::MediaStyle;
+use asset_baker::provenance::MediaRepository;
+use clap::{Args, ValueEnum};
+use std::error::Error;
+use std::path::{Path, PathBuf};
+
+/// Result of the command; any error ends the process with a nonzero status.
+type RunResult = Result<(), Box<dyn Error>>;
+
+/// What `--print` prints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum PrintWhat {
+    /// The URL of `media/media_repository.ron`.
+    Repository,
+    /// The names of the selected atlases with media, one per line.
+    Atlases,
+    /// `<commit> <path>` for every clip and plate set the selected atlases name, sorted.
+    Paths,
+}
+
+/// Arguments of `verify-media`.
+#[derive(Args, Debug)]
+pub struct VerifyMediaArgs {
+    /// Directory holding a checkout of each pinned media commit as `<DIR>/<commit>/`.
+    #[arg(long, required_unless_present = "print")]
+    pub media_checkouts: Option<PathBuf>,
+
+    /// Also re-bake each atlas into a temporary directory and require its PNG and manifest to
+    /// equal the recorded hashes byte for byte.
+    #[arg(long)]
+    pub rebake: bool,
+
+    /// Only these exact atlas names (repeatable); default: every atlas with media.
+    #[arg(long = "atlas")]
+    pub atlases: Vec<String>,
+
+    /// Directory of the atlases and their provenance records (default: `<assets>/textures`).
+    #[arg(long)]
+    pub textures_dir: Option<PathBuf>,
+
+    /// Directory of the bundle's clips, for any slice of a re-baked atlas that names no media
+    /// (default: `<assets>/videos`).
+    #[arg(long)]
+    pub videos_dir: Option<PathBuf>,
+
+    /// Print this and exit, without checking anything.
+    #[arg(long, value_enum)]
+    pub print: Option<PrintWhat>,
+}
+
+/// Prints `what` for `--print`.
+fn print(
+    what: PrintWhat,
+    repository: &MediaRepository,
+    records: &[asset_baker::provenance::MediaProvenance],
+) {
+    match what {
+        PrintWhat::Repository => println!("{}", repository.url),
+        PrintWhat::Atlases => {
+            for record in records {
+                println!("{}", record.name);
+            }
+        }
+        PrintWhat::Paths => {
+            for (commit, path) in referenced_paths(records) {
+                println!("{commit} {path}");
+            }
+        }
+    }
+}
+
+/// `verify-media`: see the module docs.
+pub(crate) fn run(assets: Option<&Path>, args: &VerifyMediaArgs) -> RunResult {
+    let root = asset_baker::resolve_assets_root(assets)?;
+    let repository = MediaRepository::load(&root)?;
+    let textures_dir = args
+        .textures_dir
+        .clone()
+        .unwrap_or_else(|| root.join("textures"));
+    let records = media_records(&textures_dir, &args.atlases)?;
+    if let Some(what) = args.print {
+        print(what, &repository, &records);
+        return Ok(());
+    }
+    let checkouts = args
+        .media_checkouts
+        .as_deref()
+        .ok_or("--media-checkouts is required")?;
+    let catalog = asset_baker::load_catalogs(&root)?.units;
+    let style = MediaStyle::load_for_catalog(&root, &catalog)?;
+    let videos_dir = args
+        .videos_dir
+        .clone()
+        .unwrap_or_else(|| root.join("videos"));
+    println!(
+        "==> {} atlas(es) with media in '{}' (media repository {}); checking against '{}'{}.",
+        records.len(),
+        textures_dir.display(),
+        repository.url,
+        checkouts.display(),
+        if args.rebake { ", with re-bake" } else { "" }
+    );
+    let verdicts = verify_media(
+        &records,
+        &MediaVerifyRequest {
+            textures_dir: &textures_dir,
+            checkouts,
+            ffmpeg: Path::new(DEFAULT_FFMPEG_PATH),
+            rebake: args.rebake.then_some(RebakeCheck {
+                style: &style,
+                videos_dir: &videos_dir,
+            }),
+        },
+    )?;
+    let mut failed = Vec::new();
+    for verdict in &verdicts {
+        if verdict.failures.is_empty() {
+            println!(
+                "    {}: {} slice(s) with media verified{}",
+                verdict.name,
+                verdict.slices,
+                if verdict.rebaked {
+                    "; re-baked byte for byte"
+                } else {
+                    ""
+                }
+            );
+        } else {
+            println!("    {}: FAILED", verdict.name);
+            for failure in &verdict.failures {
+                println!("        {failure}");
+            }
+            failed.push(verdict.name.clone());
+        }
+    }
+    println!(
+        "==> verify-media: {} atlas(es) with media, {} passed, {} failed.",
+        verdicts.len(),
+        verdicts.len() - failed.len(),
+        failed.len()
+    );
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("verify-media failed for {failed:?}").into())
+    }
+}
