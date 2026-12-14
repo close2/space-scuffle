@@ -347,3 +347,114 @@ ever emptying its open list, so nothing is revived, while the shorter legal chan
 whose own pull is illegal. D-4 revives only when no legal route is found at all. Together with P-6's refusal (§2.3), S-N2
 stops the build before WP6: no pin is re-recorded, and the route pins and goldens are red on this branch by design
 (§6), as between WP3 and WP6.
+
+## 3. S-N2 diagnosed (design round, 2026-12-14; scratch probes, never committed)
+
+**Tree and probe.** A copy of `nav-build` `7d8111cf` (`trees/wp4_512`, WP4 with ceiling 512) at
+`~/scratch/nav-sn2/tree`, with the switches and traces of `~/scratch/nav-sn2/probe.diff`: `PN_NODOM` (dominance off),
+`PN_CEIL` (the ceiling), `PN_REVIVE` (1: revive deferred arrivals whose `f` is below the legal incumbent before the
+retry ends; 2: no dominance in the legal-only retry), `PN_CLAMPFLAG` (a clearance funnel that left out a clampable
+end, here or in an ancestor, may be dominated but never joins a front), per-request traces of every goal arrival
+(its pull, its model length, legality, anchors, channel) and of every dominance event on a watched channel, and in
+`sim_core` `PN_WEDGED_KNOWN` (below). Outputs: `~/scratch/nav-sn2/out/`; scripts `~/scratch/nav-sn2/scripts/`.
+The arms are runtime switches of one build: **a0** as built, **a1** `PN_REVIVE=2`, **a2** `PN_REVIVE=2 PN_CLAMPFLAG=1`;
+the reference ("uncapped") is the base's cap 255 (§1.4), reproduced per traced request by `PN_NODOM=1 PN_CEIL=255`
+on the same tree. a0's layout dump is identical to round B's `corpus_wp4_512.txt` (MD5 of the first nine columns).
+
+### 3.1 `ps 8 q2` (+60.7 %): D-4's revival order
+
+Every pass of the normal search returns the illegal 43.11 (channel `224, 90, 98, 95, …`). In the legal-only retry,
+the reference's legal channel (`224, 90, 92, 114, …, 82, 36, …`, pull 46.50) reaches state (36 from 82) with
+`L` 19.71 and is dominated there by an arrival of the illegal channel's family (`L` 18.53, covered, apex vertex 47,
+right). Every goal pull of the dominator's subtree is illegal (43.11). The retry then finds a legal detour of 74.74
+long before its open list empties, so D-4, which revives only when no legal incumbent exists, never revives the
+deferred arrival (its `f` 35.76 lies far below 74.74).
+- With revival before the retry ends (`PN_REVIVE=1`): 73.96. The revived arrivals arrive after the detour has spent
+  the states' budgets, and the ceiling cuts them (`f_cut` 28.47).
+- With no dominance in the retry (`PN_REVIVE=2`): **46.504**, the reference's route.
+
+**Cause:** dominance compares model lengths; the retry asks for the shortest *legal* channel, a question the model
+cannot answer (D-4's own premise: a dominator's pull can be illegal). Deferral reorders the retry away from `f`
+order, and a legal incumbent stops it before the deferred channels return. Not the signature, not the ceiling.
+
+### 3.2 The thirteen first-pass layout routes: the pull, not the rule
+
+All thirteen are produced by the normal search's first pass in both arms (stage 1, legal). For each, the probe
+watched the reference's channel `C₂X` in the as-built search, found the arrival where it was dominated (state `σ`,
+dominator `C₁`), and looked up `C₁X`:
+- **`C₁X` is a channel in every case** (no repeated triangle: D-2 step 4's loss never occurs), and the as-built search
+  reached it as a goal channel.
+- **Its model length is no greater than the reference's in every case** (equal in nine, smaller in four). So D-2 is
+  sound on the model on all thirteen. None is an unsoundness of the signature, of the apex-length comparison or of
+  the ceiling (`pc 55 q5` binds it, but its match was found anyway).
+- **The excess is the pull's.** `C₁X`'s pull is longer than its model, or illegal, where `C₂X`'s is not:
+
+| Request | Ref. pull / model | `C₁X` pull / model | What `C₁X`'s pull adds (its anchors) | Kind |
+|---|---|---|---|---|
+| `ws 8 q6` | 46.3973 / 46.4074 | 46.3992 / 46.4027 | none; the reference's pull is 0.010 below its own model (an extra rounded free vertex, inscribed chords) | emission |
+| `ws 28 q1` | 61.4773 / 61.4888 | 68.0936 / 61.4861, illegal | five clamped ends (`Pass`) | clamp |
+| `ps 44 q0` | 27.7322 / 27.7354 | 27.7887 / 27.7340 | a D-A3 departure: the start lies 0.707 from vertex 31, inside its circle (ρ 0.925) | departure |
+| `ps 97 q1` | 36.8295 / 36.8296 | 37.1720 / 36.8296 | one clamped end | clamp |
+| `pc 16 q3` | 62.3327 / 61.9012 | 63.5503 / 61.8486, illegal | two clamped ends | clamp |
+| `pc 19 q4` | 65.1361 / 65.1384 | 65.4233 / 65.1384 | clampable vertex 24 rounded as a circle (left out of the model) | clamp |
+| `pc 50 q3` | 16.0278 / 16.0293 | 16.1848 / 16.0293 | one clamped end | clamp |
+| `pc 55 q5` | 50.6014 / 50.6060 | 51.1192 / 50.6060 | three clamped ends | clamp |
+| `pc 58 q13` | 48.1922 / 48.1990 | 48.5913 / 48.0426 | vertex 92, not a portal end of the channel | `refine` outside vertex |
+| `pc 67 q6` | 53.3359 / 53.3375 | 53.5661 / 53.3375 | clampable vertex 47 rounded as a circle | clamp |
+| `pc 85 q12` | 56.0672 / 56.0767 | 57.7195 / 56.0767 | two clamped ends | clamp |
+| `pc 98 q12` | 61.2007 / 61.3440 | 62.4571 / 61.3440, illegal | two clamped ends | clamp |
+| `pc 102 q2` | 58.2238 / 58.2244 | 58.5606 / 58.2244 | three clamped ends | clamp |
+
+Ten of the thirteen are the clamp: the clearance funnel leaves a clampable end out (D-1, as the point funnel does), so
+its model of a channel holding one is a relaxation, while the pull clamps that end (a `Pass` anchor) or rounds it.
+Under per-cell knowledge (`ps`, `pc`) free vertices beside known structures are common, so such channels are common,
+and a relaxed model wins the comparison against a channel whose model is exact. The rule is sound on its model; the
+model is too coarse exactly where partial knowledge makes clamps.
+
+### 3.3 The two golden routes
+
+- **`CONTOUR_PATH_GOLDEN` 139** (+0.35 %): two channels with the same model (42.0039); the as-built search keeps the
+  first, whose pull clamps two ends (42.1636, then 42.1447 by another channel), and drops the reference's
+  (41.9995, no clamp). **Clamp.**
+- **`PATH_GOLDEN` 335** (+2.28 %, no knowledge mask): the as-built first pass finds the reference's legal 45.3311,
+  then a channel whose pull (41.6288, model 46.46) runs through two vertices outside its channel and is illegal; being
+  shorter, it replaces the legal incumbent, and the pinned retry returns 46.36. The reference's cap cuts that channel
+  (`f_cut` 36.65) before it is reached. **`refine` outside vertex**, displacing a legal incumbent.
+
+### 3.4 P-6: not dominance, the route check's wedged leg
+
+With dominance off and the ceiling at 255 (`PN_NODOM=1 PN_CEIL=255`) the property returns the same 21.3377 route for
+(37.4109, 25.6184) → (42.8857, 5.3800) and refuses it the same way, so the refusal comes from widening the search
+(B-154's fix itself), not from D-2 to D-4. The ceiling does not bind on it (`f_cut` none). Leg by leg:
+the refused leg (37.6334, 25.7556) → (41.6538, 12.4475) starts where the disc does not fit; it is clear at radius
+0 under the request's knowledge (`is_legal`'s rule for a wedged leg) and blocked at radius 0 on the true map: it
+crosses a structure the unit has not seen. `route_is_usable` (`movement/locomotion.rs`) holds a wedged leg after the
+first to `MotionPolicy::route_permits_segment` on the true map, while its first leg goes to `known_leg_permits`, the
+knowledge rule of D-K (B-263: "a route is refused only for what its search could have avoided"). The wedged branch's
+own comment says it holds those legs "as the search held them", which it does not.
+
+With wedged legs held to `known_leg_permits` (`PN_WEDGED_KNOWN=1`): the property refuses **no** route under a2 and
+under the cap-255 reference (its assertion then fails only because `known_refused_routes()` still lists the five
+pins that WP6 empties), and on the base (cap 4) it passes unchanged (the five B-267/B-286 refusals are fallbacks, not
+wedged legs).
+
+### 3.5 The arms on the corpora (against the uncapped reference)
+
+| Arm | Layout longer | Layout `w` (× cap 4) | Layout binds | Golden longer | Golden `w` (× cap 4) | Golden binds | Fallbacks where the reference is legal |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| a0 (as built) | 14 (worst +60.7 %) | × 5.58 | 0.81 % | 2 (+2.28 %) | × 17.5 | 2.9 % | 0 |
+| a1 (no dominance in the retry) | 13 (worst +2.91 %) | × 5.58 | 0.81 % | 2 (+2.28 %) | × 17.5 | 2.9 % | 0 |
+| a2 (a1 + clamped funnels never dominate) | **2** (`ws 8 q6` +0.004 %, `ps 44 q0` +0.20 %) | × 11.11 | 1.77 % | **0** | × 30.3 | 4.6 % | 0 |
+
+- a2's two residuals are the emission and departure kinds of §3.2, neither a clamp nor `refine`.
+- New fallbacks against the base (cap 4): a0 has `pc 59 q9`; a1 and a2 have `pc 59 q9` and `ps 59 q9`. The reference
+  falls back on both too, with its ceiling binding in the retry (uncertified): the wider retry spends the states'
+  budgets on shorter illegal channels before the legal channel cap 4 reached. R-2 (P-5) holds; the fallback against
+  the base is a residual of the retry's ceiling, not of dominance.
+- **P-4** (`a_legal_channel_is_never_given_up_for_a_fallback`) and **P-12** (`the_ceiling_bounds_a_pass`) pass under
+  a0, a1 and a2.
+- **Throughput rows** (the probe build, `perf stat -e instructions:u`, 300 ticks after the row's warm ticks, not under
+  the gate lock; comparable between arms only, as the probe reads its switches per request): `showcase_canyon`
+  120,902,124 / 120,902,037 / 120,900,742 per tick, `128x128, 400` 40,048,552 / 40,045,721 / 40,048,554, razed
+  38,683,804 / 38,683,530 / 38,685,184 (a0 / a1 / a2), checksums identical across arms (canyon `4c680d8447855e43`, the
+  base's). Neither change reaches a throughput row. The ceiling's own measurement (`ss-nav-ceil`) has still not run.
