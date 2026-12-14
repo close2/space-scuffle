@@ -67,7 +67,6 @@
 )]
 
 pub mod cdt;
-mod clearance;
 pub mod funnel;
 pub mod lanes;
 pub mod predicates;

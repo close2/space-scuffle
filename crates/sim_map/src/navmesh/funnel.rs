@@ -204,28 +204,6 @@ fn tangent_between(
     }
 }
 
-/// The tangent of the clearance funnel (plan `2026-12-14-partial-knowledge-navigation` D-1) from
-/// the circle about `a` with offset sign `sa` to the circle about `b` with offset sign `sb`, both
-/// of radius `rho` in world units (a sign of zero is a point, see [`sigma`]): the unit direction,
-/// where it leaves `a`'s circle and where it touches `b`'s, all [`tangent_between`]'s, so a
-/// clearance funnel and a pull of the same channel use one geometry; and whether the tangent
-/// exists (`|d|² > k²`). When it does not, the direction is [`tangent_between`]'s degenerate one,
-/// perpendicular to `d` (zero for coincident centres).
-pub(crate) fn clearance_tangent(
-    (a, sa): (SimVec2, i32),
-    (b, sb): (SimVec2, i32),
-    rho: SimScalar,
-) -> (SimVec2, SimVec2, SimVec2, bool) {
-    let tangent = tangent_between((a, sa, rho), (b, sb, rho));
-    let k = rho * sb - rho * sa;
-    (
-        tangent.direction,
-        tangent.from,
-        tangent.to,
-        (b - a).length_sq() > k * k,
-    )
-}
-
 /// The rounding radii of an emission, in world units: one radius for every anchor (every pull),
 /// or one per anchor (rule `D-H8`'s re-emission, plan `2026-11-28-unified-crowd-horizon` §24.5).
 /// A point, a clamped point and a free vertex have no circle, so their entry is never read as a
