@@ -349,7 +349,7 @@ fn scratch_blink(world: &mut SimWorld, slug: &str) -> u8 {
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
-        facing_arc_deg: SimScalar::ZERO,
+        facing_arc_deg: SimScalar::from_i32(360),
         transient: false,
         channel: None,
     });

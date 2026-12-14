@@ -5,7 +5,9 @@
 //! Pins the rules of plan §2.2 through the public world API: a caster whose target bears outside
 //! half its ability's arc turns its hull at its own rate and casts on the tick the turn brings the
 //! target inside (P-1, P-4, P-6); a caster that already faces casts on the order's tick (P-2); an
-//! unrestricted arc never turns (P-3); a holding caster turns in place (P-5); the heading the gate
+//! unrestricted arc never turns (P-3); a holding caster turns in place (P-5); a teleport aimed at
+//! a point turns to it too, keeps the caster's other orders and turns in place on Hold Position
+//! (Amendment 1, B-371); the heading the gate
 //! predicts is the one the motion commit makes, tick by tick (P-7); a target that leaves the range
 //! while the caster turns makes it approach, and the energy is paid once (P-8); the automatic
 //! re-cast of a re-executable channel faces its target too (P-11, see the plan's `## As built`).
@@ -280,8 +282,8 @@ fn facing_caster_casts_at_once() -> TestResult {
 }
 
 /// P-3: an unrestricted arc (360°, every shipped arc in round A) casts on the order's tick with
-/// the target behind and does not turn, as before the gate; so does a teleport, which the gate
-/// does not read (B-371).
+/// the target behind and does not turn, as before the gate; so does a teleport aimed at a point
+/// with `Arc 360` (Blink, `liberty` AbilData:3050–3063; Amendment 1).
 #[test]
 fn an_unrestricted_arc_never_turns() -> TestResult {
     let mut w = world();
@@ -291,22 +293,7 @@ fn an_unrestricted_arc_never_turns() -> TestResult {
     assert_eq!(energy(&w, caster), n(POOL - COST));
     assert_eq!(heading(&w, caster), SimAngle::ZERO);
 
-    let mut blink = ability(AbilityTargetKind::TargetPosition, "facing_zone", 0);
-    blink.effect = AbilityEffectSpec::BlinkTeleport {
-        max_range: n(8),
-        cooldown_ticks: 0,
-        placement_range: SimScalar::ZERO,
-        after_effect: None,
-    };
-    let kind = register(
-        &mut w,
-        Caster {
-            mover: MoverType::Ground,
-            rate: TEMPLAR_RATE,
-            deceleration: None,
-            ability: blink,
-        },
-    )?;
+    let kind = teleporter(&mut w, 360)?;
     let blinker = spawn(&mut w, kind, at(30.0, 45.0), SimAngle::ZERO)?;
     step(&mut w, vec![cast_at(blinker, at(25.0, 45.0))]);
     assert_eq!(
@@ -315,6 +302,138 @@ fn an_unrestricted_arc_never_turns() -> TestResult {
         "blinked at once"
     );
     assert_eq!(heading(&w, blinker), SimAngle::ZERO);
+    assert!(w.entities[&blinker].order_queue.is_empty());
+    Ok(())
+}
+
+/// A halting ground caster of the Templar's rate with a teleport aimed at a point (5.0.14
+/// `CEffectTeleport`, lands within 8) of `arc_deg`.
+fn teleporter(w: &mut SimWorld, arc_deg: i32) -> Result<UnitTypeId, Box<dyn std::error::Error>> {
+    let mut blink = ability(AbilityTargetKind::TargetPosition, "facing_zone", arc_deg);
+    blink.energy_cost = SimScalar::ZERO;
+    blink.cast_range = SimScalar::ZERO;
+    blink.effect = AbilityEffectSpec::BlinkTeleport {
+        max_range: n(8),
+        cooldown_ticks: 0,
+        placement_range: SimScalar::ZERO,
+        after_effect: None,
+    };
+    register(
+        w,
+        Caster {
+            mover: MoverType::Ground,
+            rate: TEMPLAR_RATE,
+            deceleration: None,
+            ability: blink,
+        },
+    )
+}
+
+/// Amendment 1 (B-371): a teleport aimed at a point with `Arc 0` (Shadow Stride under Q0220
+/// U-58) turns its caster first. Facing east with its point due west, it turns 55.99° a tick,
+/// the predicted turn each tick, stays where it stands, and teleports on the 4th tick, facing
+/// the point; the order is then gone.
+#[test]
+fn a_teleport_turns_to_its_point() -> TestResult {
+    let mut w = world();
+    let kind = teleporter(&mut w, 0)?;
+    let start = at(30.0, 45.0);
+    let point = at(25.0, 45.0);
+    let west = bearing(start, point);
+    let blinker = spawn(&mut w, kind, start, SimAngle::ZERO)?;
+    let mut commands = vec![cast_at(blinker, point)];
+    for tick in 1..=4 {
+        let before = heading(&w, blinker);
+        step(&mut w, std::mem::take(&mut commands));
+        assert_eq!(
+            heading(&w, blinker),
+            before.rotate_towards(west, TEMPLAR_RATE),
+            "tick {tick}"
+        );
+        let landed = w.entities[&blinker].position == point;
+        assert_eq!(
+            landed,
+            tick == 4,
+            "tick {tick}: teleports only once it faces"
+        );
+        if !landed {
+            assert_eq!(w.entities[&blinker].position, start, "tick {tick}");
+        }
+    }
+    assert_eq!(heading(&w, blinker), west);
+    assert!(w.entities[&blinker].order_queue.is_empty());
+    Ok(())
+}
+
+/// Amendment 1: a teleport given without Shift to a walking caster that does not face its
+/// point leaves the walk behind it, as a teleport cast at once does: the caster turns, teleports,
+/// and then walks on to the goal of its move.
+#[test]
+fn a_teleport_keeps_the_orders_behind_it() -> TestResult {
+    let mut w = world();
+    let kind = teleporter(&mut w, 0)?;
+    let blinker = spawn(&mut w, kind, at(30.0, 45.0), SimAngle::ZERO)?;
+    let goal = at(60.0, 45.0);
+    step(
+        &mut w,
+        vec![command(blinker, UnitOrder::Move { target: goal })],
+    );
+    let from = w.entities[&blinker].position;
+    let point = SimVec2::new(from.x - n(5), from.y);
+    let mut commands = vec![cast_at(blinker, point)];
+    let mut ticks = 0;
+    while w.entities[&blinker].position.x > point.x {
+        ticks += 1;
+        assert!(ticks <= 6, "teleports within 6 ticks");
+        step(&mut w, std::mem::take(&mut commands));
+        let front = w.entities[&blinker].order_queue.back().cloned();
+        assert_eq!(
+            front,
+            Some(UnitOrder::Move { target: goal }),
+            "tick {ticks}"
+        );
+    }
+    assert!(ticks > 1, "it turned first");
+    assert_eq!(
+        w.entities[&blinker].order_queue.front(),
+        Some(&UnitOrder::Move { target: goal }),
+        "the walk resumes"
+    );
+    Ok(())
+}
+
+/// Amendment 1 and §2.2 rule 6: a teleporter on Hold Position turns in place towards its point
+/// and teleports once it faces.
+#[test]
+fn a_holding_teleporter_turns_in_place() -> TestResult {
+    let mut w = world();
+    let kind = teleporter(&mut w, 0)?;
+    let start = at(30.0, 45.0);
+    let point = at(30.0, 40.0);
+    let blinker = spawn(&mut w, kind, start, SimAngle::ZERO)?;
+    w.entities
+        .get_mut(&blinker)
+        .ok_or("blinker")?
+        .issue_order(UnitOrder::HoldPosition, false)?;
+    step(&mut w, Vec::new());
+    let toward = bearing(start, point);
+    let mut commands = vec![cast_at(blinker, point)];
+    let mut ticks = 0;
+    while w.entities[&blinker].position != point {
+        ticks += 1;
+        assert!(ticks <= 4, "teleports within 4 ticks");
+        let before = heading(&w, blinker);
+        step(&mut w, std::mem::take(&mut commands));
+        assert_eq!(
+            heading(&w, blinker),
+            before.rotate_towards(toward, TEMPLAR_RATE),
+            "tick {ticks}"
+        );
+        if w.entities[&blinker].position != point {
+            assert_eq!(w.entities[&blinker].position, start, "never moves");
+        }
+    }
+    assert_eq!(ticks, 2, "90° at 55.99° a tick");
     Ok(())
 }
 

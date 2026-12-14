@@ -1177,8 +1177,9 @@ fn cast_stopping_flags(definition: &str, field: &str, ability: &AbilitySpec) -> 
 /// Checks the cast facing arc (`facing_arc_deg`; plan `2026-12-14-cast-facing` D-1) of an
 /// ability at `field` of `definition`, whose archetype holds `modes`: the width lies in
 /// `0..=360` degrees, and a non-zero width is authored only where the gate reads it, on a
-/// targeted effect cast (an effect tree aimed at a point or a unit) or on a switch into a zoned
-/// mode. The default `0` is accepted everywhere, because nothing else reads it.
+/// targeted effect cast (an effect tree aimed at a point or a unit), on a teleport aimed at a
+/// point (Amendment 1) or on a switch into a zoned mode. The default `0` is accepted
+/// everywhere, because nothing else reads it.
 fn facing_arc(
     definition: &str,
     field: &str,
@@ -1201,6 +1202,7 @@ fn facing_arc(
     }
     let gated = match &ability.effect {
         AbilityEffectSpec::Effect(_) => ability.is_targeted_cast(),
+        AbilityEffectSpec::BlinkTeleport { .. } => ability.is_point_teleport(),
         AbilityEffectSpec::SwitchMode { mode_name } => modes
             .iter()
             .any(|mode| mode.mode_name == *mode_name && mode.zone.is_some()),
@@ -1209,7 +1211,10 @@ fn facing_arc(
     if gated {
         Ok(())
     } else {
-        refuse("only a targeted effect cast or a switch into a zoned mode faces its target")
+        refuse(
+            "only a targeted effect cast, a teleport aimed at a point or a switch into a zoned \
+             mode faces its target",
+        )
     }
 }
 
@@ -6594,10 +6599,15 @@ mod cast_stopping_flag_tests {
         Ok(())
     }
 
+    /// A teleport aimed at a point (plan `2026-12-14-cast-facing` Amendment 1).
+    fn point_teleport(ability: &AbilitySpec) -> bool {
+        ability.is_point_teleport()
+    }
+
     #[test]
-    fn a_facing_arc_is_accepted_on_effect_casts_and_zoned_switches() -> TestResult {
+    fn a_facing_arc_is_accepted_on_effect_casts_point_teleports_and_zoned_switches() -> TestResult {
         for degrees in [0, 15, 180, 360] {
-            let picks: [fn(&AbilitySpec) -> bool; 2] = [effect_cast, zoned_switch];
+            let picks: [fn(&AbilitySpec) -> bool; 3] = [effect_cast, point_teleport, zoned_switch];
             for pick in picks {
                 let field = refused_field(shipped_with(pick)?, pick, arc(degrees))?;
                 assert_eq!(field, "accepted", "{degrees}");

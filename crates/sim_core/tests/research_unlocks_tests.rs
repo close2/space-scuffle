@@ -1228,7 +1228,7 @@ fn hopper() -> String {
         weapon: RIFLE,
         extra: r#"abilities: [
             (name: "Hop", target_kind: TargetPosition, energy_cost: 10.0, cooldown_ticks: 30,
-             cast_range: 0.0,
+             cast_range: 0.0, facing_arc_deg: 360.0,
              effect: BlinkTeleport(max_range: 8.0, cooldown_ticks: 30, placement_range: 8.0,
                                    after_effect: Some("scratch_daze"))),
             (name: "Rot", target_kind: InstantSelf, energy_cost: 0.0, cooldown_ticks: 0,

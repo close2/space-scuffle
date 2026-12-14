@@ -2520,6 +2520,7 @@
                     energy_cost: 0.0,
                     cooldown_ticks: 179,
                     cast_range: 0.0,
+                    facing_arc_deg: 360.0,               // Unrestricted: the latent step of plan 2026-12-14-cast-facing (Amendment 1); WP3 authors the 5.0.14 Arc
                     effect: BlinkTeleport(max_range: 8.0, cooldown_ticks: 179, placement_range: 8.0),
                 ),
             ],
@@ -2922,6 +2923,7 @@
                     energy_cost: 0.0,
                     cooldown_ticks: 357,
                     cast_range: 0.0,
+                    facing_arc_deg: 360.0,               // Unrestricted: the latent step of plan 2026-12-14-cast-facing (Amendment 1); WP3 authors the 5.0.14 Arc
                     effect: BlinkTeleport(
                         max_range: 8.0,
                         range_slop: 1.0, // RangeSlop 1, core WeaponData:13 (CWeapon default)

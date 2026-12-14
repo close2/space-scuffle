@@ -936,8 +936,9 @@ pub struct AbilitySpec {
     /// brings the target inside. `0` (the default; Q0220 U-58, the engine default of a
     /// `CAbilEffect` that sets no `Arc`) means the caster faces the target exactly; `360` or more
     /// admits every bearing and never turns. Read only for a targeted effect cast
-    /// ([`Self::is_targeted_cast`] with an [`AbilityEffectSpec::Effect`]) and for a switch into a
-    /// zoned mode, as catalog validation checks; converted by `SimAngle::half_arc`. Catalog data,
+    /// ([`Self::is_targeted_cast`] with an [`AbilityEffectSpec::Effect`]), for a teleport aimed
+    /// at a point ([`Self::is_point_teleport`], Amendment 1) and for a switch into a zoned mode,
+    /// as catalog validation checks; converted by `SimAngle::half_arc`. Catalog data,
     /// not hashed.
     #[serde(default)]
     pub facing_arc_deg: SimScalar,
@@ -1019,10 +1020,18 @@ impl AbilitySpec {
     /// or a teleport aimed at a point. Mode toggles and the overclock have entries of their own.
     #[must_use]
     pub const fn is_cast_command(&self) -> bool {
-        self.is_targeted_cast()
-            || self.is_self_effect()
-            || (matches!(self.target_kind, AbilityTargetKind::TargetPosition)
-                && matches!(self.effect, AbilityEffectSpec::BlinkTeleport { .. }))
+        self.is_targeted_cast() || self.is_self_effect() || self.is_point_teleport()
+    }
+
+    /// Whether this ability is a teleport aimed at a point: a
+    /// [`AbilityEffectSpec::BlinkTeleport`] with [`AbilityTargetKind::TargetPosition`] (5.0.14
+    /// `CEffectTeleport` under a `CAbilEffectTarget`, such as Blink). Its caster faces the point
+    /// before it teleports, by the ability's `facing_arc_deg` (plan `2026-12-14-cast-facing`
+    /// Amendment 1).
+    #[must_use]
+    pub const fn is_point_teleport(&self) -> bool {
+        matches!(self.target_kind, AbilityTargetKind::TargetPosition)
+            && matches!(self.effect, AbilityEffectSpec::BlinkTeleport { .. })
     }
 
     /// Whether this ability runs its effect tree at once on its caster: an `InstantSelf` ability

@@ -3,11 +3,13 @@
 //! `CAbilEffect` ability).
 //!
 //! # Responsibility
-//! Owns the one test that gates the start of a targeted effect cast and of a switch into a zoned
-//! mode on the caster's heading: after this tick's hull turn towards the target, the target must
+//! Owns the one test that gates the start of a targeted effect cast, of a teleport aimed at a
+//! point and of a switch into a zoned mode on the caster's heading: after this tick's hull turn towards the target, the target must
 //! bear within half the ability's `facing_arc_deg` ([`cast_facing`]). It also owns which casts the
-//! test reads ([`SimWorld::cast_facing_of`]) and the command phase's question whether a caster
-//! already faces its target with no turn ([`SimWorld::faces_cast_now`]).
+//! test reads ([`SimWorld::cast_facing_of`]), the command phase's question whether a caster
+//! already faces its target with no turn ([`SimWorld::faces_cast_now`]), and the deferral of a
+//! teleport whose caster does not face its point to the movement phase
+//! ([`SimWorld::defers_unfaced_teleport`], Amendment 1).
 //!
 //! # How it fits
 //! A child of [`super`], the locomotion module. The movement phase's three places that start a
@@ -30,7 +32,9 @@
 use super::MotionEntry;
 use crate::entity::Entity;
 use crate::SimWorld;
-use sim_types::{AbilityEffectSpec, EntityId, ModeDirection, SimAngle, SimScalar, SimVec2};
+use sim_types::{
+    AbilityEffectSpec, AbilitySpec, EntityId, ModeDirection, SimAngle, SimScalar, SimVec2,
+};
 
 /// What the gate needs of one cast: the bearing from the caster's centre to its target, `None`
 /// when the target lies at the caster's centre, and half the ability's arc, binary angle units.
@@ -74,8 +78,9 @@ impl SimWorld {
     /// The facing test of `actor`'s cast of the ability at `ability_index` aimed at `target_pos`
     /// or `target_entity`, a mode switch in `switch`'s direction when it is one: `None` when the
     /// gate does not read this cast (plan `2026-12-14-cast-facing` D-1, D-2). The gate reads a
-    /// targeted effect cast (an effect tree aimed at a point or a unit) and a switch into a zoned
-    /// mode with its point, and only with a restricted arc, below 360°. The bearing is taken to
+    /// targeted effect cast (an effect tree aimed at a point or a unit), a teleport aimed at a
+    /// point (Amendment 1) and a switch into a zoned mode with its point, and only with a
+    /// restricted arc, below 360°. The bearing is taken to
     /// the target unit's centre while it exists, else to the target point; with neither the
     /// cast is not gated, and admission decides it.
     pub(super) fn cast_facing_of(
@@ -87,6 +92,7 @@ impl SimWorld {
         let ability = self.cast_ability(actor, ability_index)?;
         let gated = match (&ability.effect, switch) {
             (AbilityEffectSpec::Effect(_), None) => ability.is_targeted_cast(),
+            (AbilityEffectSpec::BlinkTeleport { .. }, None) => ability.is_point_teleport(),
             (AbilityEffectSpec::SwitchMode { .. }, Some(direction)) => {
                 self.catalog.get(actor.unit_type_id).is_ok_and(|arch| {
                     crate::world::mode_switch::approaches_point(arch, ability_index, direction)
@@ -123,6 +129,34 @@ impl SimWorld {
         };
         self.cast_facing_of(actor, (ability_index, target_pos, target_entity), None)
             .is_none_or(|facing| cast_facing(actor.heading, facing, 0).1)
+    }
+
+    /// Defers the non-queued teleport of `id` aimed at `target_pos` (the ability at
+    /// `ability_index`) to the movement phase when the caster does not already face the point
+    /// (plan `2026-12-14-cast-facing` Amendment 1): the cast order goes to the front of the
+    /// caster's queue, ahead of the orders it keeps, and the movement phase of the same tick
+    /// turns the caster and teleports it once it faces, then pops the order, so the caster
+    /// resumes what it did, as after a teleport cast at once. Returns whether it deferred;
+    /// `false` (the command phase teleports at once, as before the gate) for any other ability,
+    /// for a caster that faces, and for one that takes no order (loaded or inside a
+    /// foundation).
+    pub(crate) fn defers_unfaced_teleport(
+        &mut self,
+        id: EntityId,
+        ability_index: u8,
+        target_pos: Option<SimVec2>,
+    ) -> bool {
+        let teleport = self
+            .entities
+            .get(&id)
+            .and_then(|actor| self.cast_ability(actor, ability_index))
+            .is_some_and(AbilitySpec::is_point_teleport);
+        if !teleport || self.faces_cast_now(id, ability_index, (target_pos, None)) {
+            return false;
+        }
+        self.entities
+            .get_mut(&id)
+            .is_some_and(|actor| actor.issue_cast_at_front(ability_index, target_pos))
     }
 }
 

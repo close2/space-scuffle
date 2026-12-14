@@ -328,7 +328,7 @@ fn author_blink(world: &mut SimWorld, kind: UnitTypeId) -> TestResult {
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
-        facing_arc_deg: SimScalar::ZERO,
+        facing_arc_deg: SimScalar::from_i32(360),
         transient: false,
         channel: None,
     }];

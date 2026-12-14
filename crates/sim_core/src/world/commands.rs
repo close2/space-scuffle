@@ -586,6 +586,9 @@ impl SimWorld {
                                     },
                                 });
                         }
+                    } else if self.defers_unfaced_teleport(ent_id, ability_index, target_pos) {
+                        // A teleport whose caster does not face its point turns first, in the
+                        // movement phase (plan `2026-12-14-cast-facing` Amendment 1).
                     } else if self.execute_ability_prevalidated(
                         ent_id,
                         ability_index,
