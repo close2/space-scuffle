@@ -223,3 +223,127 @@ is the upper reference: D-2's routes lie between it and the base's (§1.7).
   `navmesh_tests`, skipped with it to keep the run short; their routes are no pinned world.
 - `pathfinding_properties` failed in this run on `open_corner_routes_keep_the_uniform_channel_and_their_guarantees`
   for a case proptest drew; the base fails it too, without the shadow (B-376, registered at WP1).
+
+## 2. Round B: WP3 to WP5 (implementation agent, 2026-12-14)
+
+**Tree.** `nav-build` with `origin/main` `2d223000` merged (`31e6cb73`; documents only since round A, so the base
+of every comparison stays `8e83a648`'s code). WP3 `54450719`, WP4 `58cfe6b7`, WP5 `9fbe9c79` reverted by `d51fb1dc`.
+Scratch: `~/scratch/nav-build/ceil/` (drivers `make2.sh`, build, run and corpus scripts, dumps, `cmp.py`), trees
+`trees/wp3_{16,…,512}` (WP3 with each ceiling) and `trees/wp4_512`.
+
+### 2.1 WP3 as built
+
+D-2 as recorded in §1.3, in `navmesh/clearance.rs` (`Signature`, `Arrival`, `no_worse`, the table `Fronts`) and
+`search.rs` (`admit` at the pop, `certify`, `begin`). The table keeps, per (triangle, entry edge) state and lane word,
+the expansions (which the ceiling bounds) and per signature a front; the lane search's visit lists are gone, so V-3's
+key is the table's (state, word) group. Unit tests: P-1 `dominance_keeps_the_least_clearance_channel`, P-12's
+per-state half `no_state_exceeds_the_ceiling`, the rule's arc and sense and the table's bookkeeping in
+`clearance.rs`. `the_ceiling_bounds_a_pass` (P-12) reads the ceiling.
+
+**P-1, as built.** The plan's exhaustive arm (no dominance, no ceiling) does not end on a request none of whose goal
+channels is unpinched: no model incumbent ever stops it, and it enumerates the simple channels of a 24 × 24 map (map
+8 of the set, stopped after 40 minutes). So both arms run TA*'s search with S11's termination on the least model
+length (the clearance path to the goal of an unpinched channel; `f` bounds it from below) under one per-state guard
+of 255 expansions, and a request on which the guard discards an arrival in either arm is not decided. On 128 maps:
+**553 decided requests, 0 differ** (to one raw unit), 44 undecided; 79,618 expansions with dominance, 139,667
+without. D-2 is sound on the model wherever the comparison decides.
+
+### 2.2 The ceiling (Amendment 1)
+
+**Corpus counts per ceiling** (WP3 trees; `cmp.py`; reference arms §1.4: "uncapped" is the base's cap 255):
+
+| `c` | Layout `w(c)` (× cap 4) | Layout requests where it binds (all uncertified) | Longer than uncapped | Shorter than cap 4 | New fallbacks | Golden binds | Golden longer than uncapped |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 16 | 1,332,181 (× 1.88) | 862 (11.22 %) | 57 | 245 | 0 | 146 (14.6 %) | 15 |
+| 32 | 1,811,781 (× 2.55) | 648 (8.44 %) | 34 | 251 | 0 | 116 (11.6 %) | 8 |
+| 64 | 2,340,075 (× 3.30) | 426 (5.55 %) | 18 | 254 | 2 | 93 (9.3 %) | 7 |
+| 128 | 2,860,861 (× 4.03) | 246 (3.20 %) | 14 | 256 | 1 | 77 (7.7 %) | 3 |
+| 256 | 3,410,635 (× 4.81) | 138 (1.80 %) | 13 | 258 | 1 | 47 (4.7 %) | 2 |
+| 512 | 3,960,847 (× 5.58) | 62 (0.81 %) | 14 | 258 | 1 | 28 (2.8 %) | 2 |
+
+The figures agree with the round A prototype (§1.7) within a few expansions. A first run gave identical figures for
+every `c`: cargo hashes path packages relative to the workspace root, so six copied trees whose sources predate the
+first build reused its artefacts. Each tree was then built in its own target directory; the table is that run.
+
+**Throughput per ceiling:** queued as unit `ss-nav-ceil` (`~/scratch/nav-build/ceil/run.sh` under the gate lock: callgrind on `64x64, 400`, `perf stat -e instructions:u` on `showcase_canyon`, `128x128, 400` and the razed-structures row, at 0 and 300 measured ticks after each row's warm ticks, for the base and the six WP3 trees; outputs in `ceil/out/`, statuses in `ceil/run.status`, done marker `ceil/DONE`). The value of `NAV_TA_STAR_STATE_EXPANSIONS` is set from it, as Amendment 1 says, in the round that reads it.
+
+### 2.3 WP4: the legal-only retry defers
+
+D-4's text leaves one point open: "a deferred arrival dominated again is not deferred a second time but dropped".
+Read literally (a revived arrival compared again with the fronts as they stand), every revived arrival is dropped,
+since the pair that dominated it, or a better one, is still on its front, and the revival would do nothing. As
+built: a revived arrival is expanded without a second comparison (so each arrival is deferred at most once), and its
+own dominated descendants are deferred in turn and revived when the open list next empties with no legal incumbent.
+The ceiling bounds the pass. This is the reading under which the plan's property (a channel is dropped only after its
+dominator's subtree was searched with no legal route, or at the ceiling) has content.
+
+- **P-4 green:** `a_legal_channel_is_never_given_up_for_a_fallback` (B-286, bare and corner maps).
+- **P-5 on the corpora** (WP4 tree, ceiling 512, `trees/wp4_512`): the layout and golden figures equal WP3's at 512
+  except one golden request that binds the ceiling once more (29 against 28). No request falls back while the
+  uncapped arm routes it legally. One layout request falls back that the base (cap 4) routes, **`pc 59 q9`**: the
+  base routes it legally at 53.66 (a retry, the probe's stage 4), the uncapped arm falls back too (41 points), and so does
+  every ceiling from 64 up (WP3 and WP4 alike). So R-2 holds for it, but it is a new fallback against the base.
+- **P-6 red.** In the route-check property (`a_fresh_route_passes_the_route_check_under_its_own_knowledge`, seed
+  `0x0B_0263`, 48 × 48 map) the five pinned routes of B-267 and B-286 now pass the route check. One route that the
+  base accepts is now refused: start (37.4109, 25.6184), goal (42.8857, 5.3800), radius 0.6330 (wedged start).
+  - Base: 7 points, 21.4682, 399 expansions: (37.4109, 25.6184), (37.6334, 25.7556), (37.6793, 25.0707),
+    (37.5000, 24.5347), (41.6459, 12.4720), (41.6729, 12.3668), (42.8857, 5.3800).
+  - WP4: 5 points, 21.3377, 3,485 expansions, the ceiling binding (uncertified), no revival: (37.4109, 25.6184),
+    (37.6334, 25.7556), (41.6538, 12.4475), (41.6729, 12.3668), (42.8857, 5.3800).
+  - The disc does not fit at the first two waypoints, so leg 1, from (37.6334, 25.7556), is a wedged leg. The
+    search's legality check holds a wedged leg to the request's knowledge at radius 0 (`is_legal`). The route check
+    holds it to `MotionPolicy::route_permits_segment` on the true map, which refuses it. The base's channel steps
+    out of the wedge by two more waypoints and never asks. This is one of B-267's mechanisms (one of its four routes
+    starts wedged), met on a channel that dominance chose. With the ceiling raised to 65,535 the property did not
+    finish within 42 minutes, so whether the ceiling or the rule chose this channel is not settled.
+- **Cost seen in passing:** the route-check property runs in 2.1 s (release) on the base and in 161 s on WP4, and
+  `the_ceiling_bounds_a_pass` (P-12's lattice) in 78 s. The per-cell knowledge maps are D-3's worst case.
+
+### 2.4 WP5 withdrawn (D-5)
+
+D-5 built as planned (`9fbe9c79`): the clamp lists only each disc's near exit and returns `None` when none clears.
+The three B-258 cases pass (`b258_the_clamp_keeps_to_the_near_exit`, un-ignored, `B258_CASES` deleted) and
+`the_clamp_clears_every_disc` holds with `None` allowed. Two acceptance properties fail:
+- **P-8** (`a_clamped_end_stays_on_its_side`, seed `0xb255`): 355 of 8,503 clamps lie beyond the foot of a disc
+  centre, e.g. `F` (25.0, 24.75), `u` (0.6508, 0.7593), disc at (25.25, 24.5) with `t₀` −0.027, clamped point
+  (24.9049, 24.6390) at `t` −0.146. The near exit of a second disc (centre beyond `F`) lies behind this disc's foot,
+  so D-5's derivation (a near exit keeps `F` on its own side of every vertex whose disc it leaves) holds per disc but
+  not across two discs whose centres straddle `F`'s perpendicular.
+- **P-7** (`free_vertices_beside_a_wall_stay_points`): six cases that pass on the base now fail, all symmetry 7,
+  radius 1.0, side 3, rows 0 to 5, each route 1.088 times the structure-free route (14.7065 against 13.5167 at row 0),
+  over the property's 1.01 bound. No case falls back.
+
+S-N4 names fallbacks; these are failures of WP5's own acceptance (P-7, P-8), and §9's closing rule makes a failure a
+stop. WP5 is withdrawn as S-N4 prescribes: reverted (`d51fb1dc`), B-258 stays open with this trace. Log:
+`~/scratch/nav-build/wp5_failures.log`.
+
+### 2.5 S-N2 fires: the build stops before WP6
+
+P-3 on the WP4 tree (ceiling 512) against the uncapped arm: 14 layout routes and 2 golden routes are longer. None is
+traced to `refine`'s outside vertex, a clamp or `D-H8` (S-N2 asks for that trace on every one); several are longer
+than the base's cap 4 too:
+
+| Request | Cap 4 | Uncapped | WP4 | Against uncapped | Ceiling binds |
+|---|---:|---:|---:|---:|---|
+| layout `ws 8 q6` | 46.397 | 46.397 | 46.399 | +0.004 % | no |
+| layout `ws 28 q1` | 61.477 | 61.477 | 61.511 | +0.056 % | no |
+| **layout `ps 8 q2`** | fallback 60.191 | 46.504 | 74.740 | **+60.717 %** | yes |
+| layout `ps 44 q0` | 29.197 | 27.732 | 27.789 | +0.204 % | no |
+| layout `ps 97 q1` | 36.830 | 36.830 | 37.172 | +0.930 % | no |
+| layout `pc 16 q3` | 62.450 | 62.333 | 62.354 | +0.034 % | no |
+| layout `pc 19 q4` | 65.187 | 65.136 | 65.423 | +0.441 % | no |
+| layout `pc 50 q3` | 16.068 | 16.028 | 16.045 | +0.105 % | no |
+| layout `pc 55 q5` | 52.069 | 50.601 | 51.003 | +0.794 % | yes |
+| layout `pc 58 q13` | 48.591 | 48.192 | 48.591 | +0.828 % | no |
+| layout `pc 67 q6` | 53.395 | 53.336 | 53.376 | +0.075 % | no |
+| layout `pc 85 q12` | 56.067 | 56.067 | 57.698 | +2.909 % | no |
+| layout `pc 98 q12` | 61.299 | 61.201 | 61.440 | +0.391 % | no |
+| layout `pc 102 q2` | 58.224 | 58.224 | 58.399 | +0.300 % | no |
+| golden `path 335` | 45.338 | 45.331 | 46.364 | +2.280 % | no |
+| golden `contour 139` | 42.145 | 41.999 | 42.145 | +0.346 % | no |
+
+`ps 8 q2` is the case §1.7 said D-4 exists for. D-4 does not reach it: the retry finds a legal channel (74.74) without
+ever emptying its open list, so nothing is revived, while the shorter legal channel (46.50) was pruned by an arrival
+whose own pull is illegal. D-4 revives only when no legal route is found at all. Together with P-6's refusal (§2.3), S-N2
+stops the build before WP6: no pin is re-recorded, and the route pins and goldens are red on this branch by design
+(§6), as between WP3 and WP6.

@@ -693,3 +693,17 @@ Decision:
   where the ceiling does not bind. A binding ceiling in any pinned world (goldens, matrix, harness scenes) is still a stop.
 - **Nothing else changes:** the dominance rule (D-2), the legal-only retry's deferral (D-4) and the near-exit clamp (D-5) are
   built as planned.
+
+## As built (implementation agent, round B, 2026-12-14; before merge)
+
+Round B built WP3 and WP4, withdrew WP5, and stopped at **S-N2** before WP6
+([evidence §2](../evidence/2026-12-14-partial-knowledge-navigation.md)). No pin was re-recorded. The route pins and
+goldens on this branch are red by design (§6), as between WP3 and WP6, until a later round re-records them or WP3 and
+WP4 are withdrawn.
+
+| WP | Commit | As built |
+|---|---|---|
+| WP3 | `54450719`; the ceiling's value is still 512, pending the measurement queued as unit `ss-nav-ceil` | D-2 and D-3 as in evidence §1.3 (`clearance::Fronts`, `MeshSearch::admit`, `certify`; `ceiling_passes` and `uncertified` with `Pathfinder` accessors). `NAV_TA_STAR_TRIANGLE_VISITS` and the lane visit lists are removed; the table keys a lane search's states by word (V-3). P-1 green on 128 maps (553 decided requests, 0 differ). Its exhaustive arm cannot end where no goal channel is unpinched, so both arms run under one per-state guard (255) and a request the guard cuts is not decided (44): a recorded change to P-1's harness, not to the rule (evidence §2.1). P-12 green. The ceiling per Amendment 1: evidence §2.2; its throughput half runs in unit `ss-nav-ceil` (queued on the gate lock), and the next round sets the value from it. The share of corpus requests where the ceiling binds (kept deviation under Amendment 1): 0.81 % of the layout corpus and 2.8 % of the golden corpora at 512 (11.2 % and 14.6 % at 16) |
+| WP4 | `58cfe6b7` | D-4. A revived arrival is expanded without being compared again, and its dominated descendants are deferred in turn: the reading under which D-4's "dominated again" clause is not a no-op (evidence §2.3). P-4 green (B-286 routes legally). P-5 holds on the corpora; one new fallback against the base, `pc 59 q9`, which the uncapped arm also has. **P-6 red:** B-267's and B-286's five routes now pass the route check, but a wedged-start route the base accepts is refused (evidence §2.3), B-267's wedged-leg mechanism on a channel dominance chose |
+| WP5 | `9fbe9c79`, reverted by `d51fb1dc` | D-5 as planned. The B-258 cases pass, but P-8 (355 of 8,503 clamps beyond another disc's foot) and P-7 (six new cases over the 1.01 bound) fail. Withdrawn as S-N4 prescribes; B-258 stays open with the trace (evidence §2.4, `DESIGN.md` §4) |
+| WP6, WP7 | — | Not built: S-N2 fired (evidence §2.5). P-3 finds 14 layout and 2 golden routes longer than the uncapped arm with no model-gap trace, among them `ps 8 q2` at +60.7 % (legal 74.74 against the uncapped retry's 46.50: the retry finds a longer legal channel, so D-4 never revives the shorter one). Only the bookkeeping of the stop is done (this section, evidence §2, the README row, B-258's row) |
