@@ -34,3 +34,17 @@ This is not a video batch request. It asks whether you want one, and when.
 ## Answer
 
 (a) Generate Swarm media now — agreed for the Zerg-equivalent faction (Swarm). Generate media for the Swarm faction roster (starting with the creep-play set — town hall, worker, Overlord, and Creep Tumor analogues — and covering the Swarm faction rows) under the usual `asset_baker` review rules (~4 generations, at most $4.00 per creature/row).
+
+## Resolution
+
+Overtaken by Q0174 (b) (2026-12-04: no Swarm Veo spending; the owner's pipeline makes the clips) and settled by
+Q0223 (b) (2026-12-14). The aim of (a), a playable Swarm start in which creep is seen, is carried out on **interim
+placeholder** media by plan [`2026-12-15-swarm-playable`](../../plans/2026-12-15-swarm-playable.md):
+- D-1 to D-7: real verified atlases of donor identities, marked interim in provenance, audited `InterimPlaceholder`
+  and labelled in the client;
+- the `standard_swarm` loadout and the `swarm_skirmish.ron` scenario;
+- the creep capture in its WP6.
+
+The Swarm's own media come from the owner's pipeline (grey matting plan WP-H4d), which replaces each placeholder.
+What is still owed is listed in `assets/media/interim_placeholders.ron` and tracked by B-378. No money was spent.
+Closed 2026-12-15 by the planning agent of branch `plan-swarm`.

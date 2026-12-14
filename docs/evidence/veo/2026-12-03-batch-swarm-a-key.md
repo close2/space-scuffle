@@ -1,7 +1,7 @@
 # Veo: the key-backdrop experiment A1.5 on `nectar_worker` (2026-12-03): bar P passed, bar C failed on R-4
 
 Evidence for the paid experiment of plan [`2026-12-03-swarm-media`](../../plans/2026-12-03-swarm-media.md)
-Amendment 1, A1.5 (owner answer [Q0173](../../questions/open/0173-swarm-media-for-creep-play.md) (a)), run on
+Amendment 1, A1.5 (owner answer [Q0173](../../questions/closed/0173-swarm-media-for-creep-play.md) (a)), run on
 2026-12-03 (UTC) from branch `veo-exp` (cut from `veo-k0` `36ab719f`, which holds WP-K0 and `main`). It follows the
 stopped WP1 batch ([evidence](2026-12-03-batch-swarm-a.md)), whose three text-to-video seeds on style generation g1
 drew a dim mauve studio sweep 0.19 to 0.32 OKLab from the key.

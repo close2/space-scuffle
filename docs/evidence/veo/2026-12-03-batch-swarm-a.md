@@ -1,7 +1,7 @@
 # Veo: Swarm media Tier A (2026-12-03), stopped at the seeds: Veo does not draw the key backdrop
 
 Evidence for WP1 of plan [`2026-12-03-swarm-media`](../../plans/2026-12-03-swarm-media.md) (owner answer
-[Q0173](../../questions/open/0173-swarm-media-for-creep-play.md) (a)), run on 2026-12-03 (UTC) from branch
+[Q0173](../../questions/closed/0173-swarm-media-for-creep-play.md) (a)), run on 2026-12-03 (UTC) from branch
 `swarm-media` (cut from `swarm-media-plan` `3066083a`, WP0 data on top), with the method of the
 [carrier](2026-11-26-batch-carrier.md) and [broodlings](2026-11-28-batch-broodlings.md) batches.
 

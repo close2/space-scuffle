@@ -28,3 +28,13 @@ Zerg play; (b) until then.
 ## Answer
 
 (a) Make burrowed tumors walkable — agreed. Schedule this with or right after Swarm media (WP-S, approved in Q0173) so burrowed Creep Tumors use a build-blocked, walk-allowed footprint (`Footprint1x1Underground` semantics) and do not turn creep into an obstacle course for armies.
+
+## Resolution
+
+Acted on (a) by plan [`2026-12-15-swarm-playable`](../../plans/2026-12-15-swarm-playable.md) D-8 (built in its WP4):
+a structure mode may declare `footprint: Some(Underground)` (5.0.14 `Footprint1x1Underground`). When the Creep
+Tumor analogue's burrow reaches its footprint section, its cell becomes walkable again and keeps refusing building
+and other tumors. The new hashed `PlacedStructure::ground_open` takes checksum schema 93. The section time is a
+verify item, with Q0226 U-63 as its default. Scheduled with the Swarm start on interim placeholders, as Q0223 (b) and
+Q0182's answer ask. Closed 2026-12-15 by the planning agent of branch `plan-swarm`; creep plan AB-35's walking clause
+closes when WP4 merges.
