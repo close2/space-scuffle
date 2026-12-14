@@ -683,3 +683,33 @@ Decision:
   stored pending re-cast).
 - **Order of work.** Both are built at the start of round B, before WP6's schema step; they add no hashed state. The round A
   rule (goldens and pins unchanged at schema 90) applies to them.
+
+## As built (implementation agent, round B, 2026-12-14; before merge)
+
+Branch `batch2-build`, on round A's head `59e44554` (`gaps-build` and `origin/main` merged; neither moved during the
+round). Amendment 1, then WP6–WP10, in order. No stop rule fired: S-A2 (WP6's probe) and S-A4 (WP7) did not, and
+nothing needed a clip, a movement change or a named identity. Evidence §4–§6.
+
+| WP | Commit | As built |
+|---|---|---|
+| Amendment 1 | `0c940727` | B-364: Graviton Beam's `target_filter` gains `without_statuses: ["graviton_beam"]`. B-324: `ChannelSpec::re_executable` (R-A1), set on Graviton Beam. `SimWorld::re_execute` (`world/channels.rs`), called when `end_channel` records `Finished`, gives the same cast as the caster's one order when nothing waits behind the channel and admission's target, energy and readiness checks pass now; the movement phase then casts it as any cast (range by the approach, U-51) and drops it if refused. Goldens, matrix and scenarios unchanged at 90 (evidence §4). Also restates `catalog_reference_values_tests`' burrowed kept list for WP3's Infestor card (round A had not updated it) |
+| WP6 | `7dd84749`, `176c6614` | D-8: `LaunchMissileDef { speed: Option, phases: Option }` (exactly one, `CatalogError::InvalidMissilePhases`); the spell catalog keeps the phased movers and the node a `MissileFlight` (`Constant` or `Phased(index)`); `ActiveMissile { speed, flown, phase }`; `effects/step.rs` `phased_tick` steps a phased missile by `missile_flight::{enter_due_phases, current_phase, MoverTick}` (made `pub(crate)`, no combat code copied, S-A5 did not fire). The probe at 90 was identical (S-A2 did not fire); `176c6614` encodes the disabler countdown and the flight state at **91**. P-8, P-9, P-16 |
+| WP7 | `14658ff1` | D-9: `WeaponSpec::range_slop` (required in the DTO, validated at least 0), the 60 weapon rows from the V-7 census, `RELEASE_RANGE_SLOP` removed; `combat::release_swing` reads the weapon's value, `sim_fixtures::trace` reads it through `trace::Reach::Release`. P-13 (`runtime_catalog_tests.rs`), P-14, P-15 (`sim_fixtures` `trace` unit test). Battle 27 alone moves (evidence §5) |
+| WP8 | `e757536c` | P-5 (`flipbook_clock.rs`: a re-timed channel's clip over the re-timed length). The card check found the burrowed Infestor analogue's card still offering Fungal Growth and Microbial Shroud: the player view's `CastStateView::unavailable` now also marks a cast the settled stance's `StanceAbilities::Only` list does not keep (`UnitArchetype::stance_admits_ability`), so the card shows Neural Parasite alone (`card.rs` test). Presentation only |
+| WP9 | (this round's re-record commit) | The three goldens and every checksum pin re-recorded at schema 91 on the WP8 tree (evidence §6); battle 27's restatement in evidence §5 |
+| WP10 | (this commit) | Bug rows B-6, B-307, B-324, B-325 and B-364 fixed in `DESIGN.md` §4; README row; this section |
+
+**Decisions recorded (Q0002).**
+
+| # | Decision | Why | Brought back by |
+|---|---|---|---|
+| R-B1 | P-7 and B-364's test are in `graviton_beam_tests.rs`, not the batch's file | They reuse that file's Phoenix analogue, lingering-disable constants and scratch channel | — |
+| R-B2 | The re-cast is given only when admission's target, energy and readiness checks pass at the channel's end; range is left to the approach | A re-cast the target filter refuses is dropped at once rather than walked toward and then refused; U-51 keeps the walk for a target that is merely out of range | Amendment 1, if the owner wants a refused re-cast to wait |
+| R-B3 | The re-cast lands in the tick the channel ends, not the next | The channel-end pass runs before the movement phase casts the front order, so the order is cast in the same tick; nothing waits a tick in 5.0.14's "as soon as possible" either | — |
+| R-B4 | The phases live in the spell catalog (`SpellCatalog::mover`), the node holds a `MissileFlight` | `EffectNode` is `Copy` and read by value; a `Vec` cannot sit in it | — |
+| R-B5 | A phased spell missile enters its due phases at the start of each tick (path left measured then), a weapon missile after each step | Same law; the start-of-tick check also covers the launch without a separate launch-time pass. The two differ only when a target moves between ticks across a `Remaining` end, which no spell missile authors | — |
+| R-B6 | `range_slop` is hashed (schema 91, after `max_range`) | `WeaponSpec` is hashed whole wherever a weapon is (projectiles, pending shots), with no `unhashed` list; schema 86 did the same for `uneven_strike_intervals`. A third hashed addition beside §6's two, on the same step | — |
+| R-B7 | P-16's encodings are unit tests in `checksum/encoding.rs` (`the_schema_is_91`, `an_entity_hashes_its_autocast_block`, `a_spell_missile_hashes_its_flight_state`); P-17's weapons are covered by `coven_catalog_tests.rs` (`each_derived_row_is_mechanically_its_twin` compares every derived weapon with its source's) | Where the existing per-field encoding pins and twin checks already live | — |
+| R-B8 | The card fix of WP8 is in the player view, not the card | The card already reads `unavailable` for a spent or out-of-mode cast; the stance list is the same kind of fact and admission already reads it (`stance_admits_ability`) | — |
+
+Round A's proposed Q0219 is withdrawn (Amendment 1 decided it; Q0219 is now the morph plan's).

@@ -96,3 +96,54 @@ checkpoint, stability within one process, orders at tolerance zero), `sc2_who_wi
 passed: every battle's outcome at its seeds of record), `scenario_tests` (29 passed) and
 `determinism_lockstep_tests` (3 passed). Schema 90 throughout; no pinned world moved, as §1.2 predicted. The
 package gate's full selection (debug, `wasm32-wasip1`, the movement harness pins) is the verifier's.
+
+## 4. Round B: Amendment 1 and WP6's trace-identity probe (S-A2)
+
+- **Amendment 1** (`0c940727`): B-364's filter and the re-cast. Native release on that commit, schema 90:
+  `golden_replay_tests` 5/5, `sc2_who_wins_matchup_matrix_tests` 4/4, `scenario_tests` 29/29: unchanged, as the
+  amendment requires (no pinned world casts Graviton Beam, §1.2).
+- **WP6 probe** (`7dd84749`: the spell missile movers built, the flight state and the disabler countdown both listed
+  `unhashed`, schema 90). Native release: `golden_replay_tests` 5/5, `determinism_lockstep_tests` 3/3,
+  `sc2_who_wins_matchup_matrix_tests` 4/4, `scenario_tests` 29/29 (`~/scratch/batch2-build/wp6-probe.log`).
+  **S-A2 did not fire.** `176c6614` then encodes both at schema 91.
+
+## 5. Round B: WP7's (e) counter and the matrix restatement (Q0190 (a))
+
+The counter: a scratch probe in `combat::release_swing` (not committed) printed every release whose outcome under
+the weapon's `range_slop` differs from its outcome under the old constant 0.5. Before the first such release a
+world steps exactly as before, so the first one is the world's first difference.
+
+| Pinned world | (e) events | Outcome |
+|---|---|---|
+| The three goldens (`golden_replay`, `_coven`, `_orders`) | 0 | Checkpoints move by the schema only |
+| The Horizon pins (`horizon_wp21`, `_wp23`, `_pocket`), `scenario_tests` | 0 | Move by the schema only |
+| The matrix at its seeds of record, every battle but 27 | 0 | Unchanged (outcome logs `matrix-outcomes-base.log`, `-head.log`, 248 rows each) |
+| Battle 27 (100 Zergling analogues against 8 Ultralisk analogues), seed 22 | 3 | Red keeps all 8; red lead hull 233.57 → 195.70 |
+| Battle 27, seed 3203386110 | 1 | Red keeps all 8; red lead hull 339.27 → 338.77 |
+| Battle 27, seeds 11 and 33 | 0 | Unchanged |
+
+First differences (`slop-events-matrix.log`): seed 22, tick 132: Ultralisk analogue 105's Kaiser Blades cleave at
+Zergling analogue 89, 0.692 beyond its band at the release, now discharges (slop 1.25; 0.5 cancelled it); seed
+3203386110, tick 310: Ultralisk analogue 103 at Zergling analogue 46, 0.864 beyond, now discharges. Every event
+is a discharge at a target beyond its band that the old constant cancelled: no swing cancels at a target inside its
+range and no unit stands while able to fight (the matrix claims hold), so **S-A4 did not fire**. The winner and the
+claim of battle 27 are unchanged on every seed: a genuine 5.0.14 fix (B-6) that moves only the survivors' hulls,
+allowed by Q0190 (a).
+
+The (e) counter names no 0-slop weapon: no pinned world releases a Colossus, Liberator Defender or static defence
+swing at a target that moved out during its wind-up.
+
+## 6. Round B: the re-record (WP9)
+
+On the WP8 tree `e757536c` (`~/scratch/batch2-build/pins.log`, `pins2.log`), native release, `sim_core` and
+`sim_fixtures` in full: the three goldens (12, 60 and 20 checkpoints) and the 16 checksum pins re-recorded at schema
+91 (`horizon_wp21_tests` 8, `horizon_wp23_tests` 5, `horizon_pocket_tests` 1, `target_acquisition`'s small battle
+27, `fixture_tests`' default sandbox). The scratch (e) counter ran over every one of them: no release in any pinned
+world is decided differently by the per-weapon slop, so each moves by the schema alone, as WP6's probe showed for
+the other two additions. The only (e) events of the whole suite are battle 27's (§5, in the matrix and in
+`horizon_battle_checks_tests`' battles 26 to 29, whose claims hold).
+
+The same run found three test catalogs written before `range_slop` was required (the harness corpus,
+`crowd_edge_tests`, `second_line_tests`; each now states 1, the default) and `neural_parasite_tests` P-21, which
+pinned the tentacle's old constant 0.672 per tick: it now checks each tick's path against the mean of the tick's two
+speeds (B-325). After the re-record both crates' release suites are green.

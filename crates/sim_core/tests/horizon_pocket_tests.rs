@@ -103,7 +103,12 @@ const POCKET_TOLERANCE: f64 = 0.1;
 /// entity's salvage countdown and the schema number are hashed; behaviour unchanged (WP5's
 /// trace-identity probe reproduces the previous value at schema 89, and the plan's §8 counters
 /// find no event of WP6 or WP7 here; evidence §3, §4).
-const SOLVER_CHECKSUM: u64 = 11_427_904_515_173_180_065;
+/// Re-pinned for checksum schema 91 (plan `2026-12-13-sc2-ability-mode-and-slop-gaps` §6, 90 -> 91):
+/// the autocast disabler's countdown, a spell missile's flight state, each weapon's release slop
+/// and the schema number are hashed; behaviour unchanged (WP6's trace-identity probe reproduces
+/// the previous value at schema 90, and WP7's (e) counter finds no release here that the
+/// per-weapon slop decides differently; evidence §4, §5).
+const SOLVER_CHECKSUM: u64 = 11_834_833_268_554_518_944;
 
 /// The attacker of the scene: radius 0.375, speed 0.1875, range 0.75, push priority 10.
 const ATTACKER: ScratchArchetype = ScratchArchetype {

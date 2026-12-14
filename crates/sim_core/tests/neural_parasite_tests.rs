@@ -276,7 +276,9 @@ fn p20_cost_range_research_and_targets() {
     assert_eq!(w.entities[&counter].energy, n(200), "nothing paid");
 }
 
-/// P-21: the tentacle flies at 0.672 per tick; control starts on the impact tick and lasts 268
+/// P-21: the tentacle flies its mover's phases (each tick the mean of the speeds at its two
+/// ends; plan `2026-12-13-sc2-ability-mode-and-slop-gaps` D-8, B-325, restating the constant
+/// 0.672 per tick); control starts on the impact tick and lasts 268
 /// ticks; the supply ledger is unchanged for both players and the controlled unit's sight is its
 /// controller's.
 #[test]
@@ -291,21 +293,22 @@ fn p21_the_tentacle_control_supply_and_vision() {
     let (blue_supply, red_supply) = (supply(&w, BLUE), supply(&w, RED));
     assert!(parasite(&mut w, caster, marine));
     assert_eq!(w.entities[&caster].energy, n(100), "100 energy paid");
-    let mut last: Option<SimVec2> = None;
+    let mut last: Option<(SimVec2, SimScalar)> = None;
     let impact = loop {
         step(&mut w);
         if owner(&w, marine) == PlayerId(BLUE) {
             break w.current_tick;
         }
         let missile = w.effects().missiles().first().expect("the tentacle flies");
-        if let Some(previous) = last {
+        if let Some((previous, speed)) = last {
             let travelled = (missile.position - previous).length();
+            let mean = (speed + missile.speed) / 2;
             assert!(
-                (travelled - SimScalar::from_num(0.672)).abs() < SimScalar::from_num(0.001),
-                "0.672 per tick, flew {travelled:?}"
+                (travelled - mean).abs() < SimScalar::from_num(0.001),
+                "the mean of the tick's speeds, {mean:?}, flew {travelled:?}"
             );
         }
-        last = Some(missile.position);
+        last = Some((missile.position, missile.speed));
         assert!(w.current_tick < 60, "the tentacle lands");
     };
     assert!(last.is_some(), "the tentacle flew at least one tick");
