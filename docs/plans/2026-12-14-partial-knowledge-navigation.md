@@ -793,3 +793,22 @@ WP6 as planned (re-record, `known_refused_routes()` emptied, shadow counter re-r
 WP3 and WP4 (revert `54450719`, `58cfe6b7`), keep the visit cap of 4, and leave B-154, B-267 and B-286 open with this
 evidence. Part 3 (B-374) stands on its own and could land separately, though with the cap of 4 no property route
 currently exercises it.
+
+## Amendment 3 (orchestrator, 2026-12-14): Amendment 2 is accepted; S-N2's allowed causes gain two model gaps (Q0222)
+
+Amendment 2, as proposed by the S-N2 diagnosis (evidence §3), is accepted in all three parts: the legal-only retry applies no
+dominance (D-4's deferral removed); a funnel that left out a clampable end is `relaxed` and never dominates; and the route check
+holds wedged legs to the unit's knowledge (`known_leg_permits`, B-374, a `sim_core` change added to this plan's file list).
+
+S-N2 lists the causes by which a route may come out longer than the uncapped search (`refine`, the clamp, `D-H8`). With parts 1
+and 2, two traced routes remain, each a gap of the funnel model rather than of dominance: the D-A3 departure (`ps 44 q0`, +0.20 %)
+and the inscribed arc emission (`ws 8 q6`, +0.004 %). Adding them to S-N2's list after a run changes a pre-registered stop rule,
+which is the owner's call; Q0222 is filed with this as its default, and the build proceeds on it. Any further route longer than
+the uncapped search, not traced to one of the five named causes, still stops the build.
+
+Kept deviations, recorded in WP7's As built: the share of requests where the ceiling binds (measured with Amendment 2: 1.77 % of
+layout, 4.6 % of golden requests at ceiling 512, before Amendment 1's per-row choice of the ceiling); B-375 (`pc 59 q9`, `ps 59
+q9` fall back where cap 4 routed; the uncapped search falls back too).
+
+Order of work: WP3a and WP4′ (parts 1 and 2), WP4b (part 3, B-374), then Amendment 1's ceiling measurement on the amended tree
+(`ss-nav-ceil`), then WP6 and WP7. WP5 stays withdrawn (B-258 open).
