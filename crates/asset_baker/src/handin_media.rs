@@ -204,12 +204,12 @@ pub struct LogEntry {
 pub fn parse_log_entry(text: &str, clip_file: &str) -> Result<LogEntry, String> {
     let line = text
         .lines()
-        .filter(|line| {
+        .rev()
+        .find(|line| {
             line.split(" | ")
                 .next()
                 .is_some_and(|first| first.trim() == clip_file)
         })
-        .last()
         .ok_or_else(|| "the log has no entry for it".to_string())?;
     let columns: Vec<&str> = line.split(" | ").map(str::trim).collect();
     let [_, generation, picture, ..] = columns.as_slice() else {
