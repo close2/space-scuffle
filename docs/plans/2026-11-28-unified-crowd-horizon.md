@@ -12861,3 +12861,407 @@ its crossing test. But `D-H20` is not built and `WP95` does not run. B-359 is **
 
 The next `Horizon` amendment is **Amendment 45** (§49), stop rules from **S-H132**, work packages from **`WP96`**,
 rule name **`D-H21`**, evidence **§10.62**. New bugs take numbers from **B-361**.
+
+## 49. Amendment 45 (planning agent, 2026-12-14) — B-189 Traced Under `Horizon`: a Crossing Stream's Push Is Read as the Walker's Own Heading; Rule `D-H21`, Heading Continuity Reads the Walker's Own Step (`Entity::own_velocity`); One Pre-registered Trial, Trial R (`WP96`–`WP97`)
+
+- **Author:** a planning agent for the orchestrator. Charter §6, full plan: `D-H21` changes the step of every
+  `Horizon` walker that was pushed in the tick before, so it moves harness rows, matrix battles, the showcase and the
+  goldens. **Planning base:** `origin/main` `99ac3ffb` (the merge of `solver-remeasure`). The probes were built on
+  `bbf195de`; `git diff bbf195de 99ac3ffb -- crates assets Cargo.lock` is empty. **Branch:** `hz-plan45`.
+- **Inputs:** evidence `docs/evidence/2026-12-15-solver-rows-under-horizon.md` (§2, §3: B-189 restated, `cross` 22
+  give-ups in 10 scenes, all at θ 135°, against `Solver`'s 2 on the same binary); §44–§48 for the trial method; the
+  owner's rules 2026-11-20 (survey first), Q0162 (no fitting; each arm runs once; a rule that misses is recorded and
+  stops), Q0190 (a) (restate a moved battle with a trace) and 2026-11-29 (allies nudge an attacker only within its
+  band; Hold Position never moves; enemies never push).
+- **Overfitting guard.**
+  - `D-H21` adds no constant, no clause and no state. It changes which existing vector one existing rule reads.
+  - Its text (§49.6) was written and hashed (`RULE.md`, sha256 `a8799f21bcb6116d…`) before its planning prototype
+    ran. The prototype ran once, on the ten traced scenes only (§49.8), and nothing was changed after it.
+  - No family sum, matrix, XD or held-out set was run with the rule. The family-wide census of §49.3 is the
+    print-only arm on development seeds (θ 90°, 135° and 180° scenes of `cross`, 1–1,000).
+- **Evidence** (scratch, never committed; evidence §10.62): `~/scratch/hz-plan45/`.
+
+### 49.1 The 22 give-ups: each walker is carried back 4.7–12.5 world units, then given up while it walks home
+
+The print-only arm HBp (`mkdbg45.py` + `mkdbg45b.py` on `bbf195de`) prints, per tick:
+- every entity's position and front order (`P`, as `mkdbg94.py`);
+- every `horizon_step` call of a watched walker (`H`): its inputs, its step, its side preference, its prev heading,
+  every shadow interval, the ids that cast an oncoming rotary shadow, and its neighbours;
+- every route outcome (`G`).
+
+Each of the ten scenes was replayed once on one thread, and every replayed row equals the batch row of
+`solver-remeasure`'s `harness-horizon/cross.csv` (10 of 10). All ten are θ 135°, with slow, wide bodies: v 0.1 or
+0.125, r 0.75–1, n 8–14 per group. `Solver` gives up nothing in any of them.
+
+| Scene | Give-ups (unit: tick) | Best distance → farthest | Back steps (best → farthest) | Own steps / contact along the goal |
+|---|---|---|---:|---|
+| 63 | #6: t341 | t97 13.27 → t245 24.83 (+11.55) | 130 | −3.85 / −7.69 |
+| 71 | #9: t319 | +9.98 | 111 | −1.39 / −8.57 |
+| 237 | #2: t373 | +9.65 | 62 | +1.98 / −11.60 |
+| 254 | #13: t328 | +11.78 | 122 | −3.03 / −8.74 |
+| 410 | #14: t360; #17: t408 | +8.28; +12.09 | 41; 0 | +2.21 / −10.48; +2.08 / −14.17 |
+| 420 | #10, #13: t337; #14: t347; #3, #7: t349 | +4.71 to +12.49 | 65–149 | −2.93 to +1.09 / −4.15 to −9.55 |
+| 503 | #6: t352; #10: t355; #7: t359; #3: t366 | +8.44 to +8.84 | 111–144 | −3.53 to +1.73 / −4.93 to −10.15 |
+| 560 | #9: t346; #13: t353 | +7.58; +7.37 | 127; 87 | −1.74 / −5.82; −0.15 / −7.22 |
+| 623 | #13: t340; #9: t352; #3: t363; #6: t365 | +7.04 to +10.56 | 87–166 | −2.60 to −0.29 / −5.16 to −9.07 |
+| 895 | #4: t361 | +8.10 | 105 | −1.25 / −6.83 |
+
+"Best distance → farthest" is the walker's distance to its goal at its best tick and at its farthest tick after it.
+The last column sums, over those ticks, the component along the goal of the walker's own horizon steps and of the
+rest of its displacement (the contact pass and settlement).
+
+**What the 22 share.**
+
+1. **They are carried back.** Each walker loses 4.7–12.5 world units (mean 8.8) over 107–247 ticks. Summed over the
+   22, the loss along the goal is −193.7. Of this, −22.8 comes from their own steps and **−170.9 (88 %) from the
+   contact pass**.
+2. **They are given up while they walk home.** `check_progress` counts a tick as stalled unless the remaining route
+   is 0.1 shorter than the best ever reached (`note_progress`). A walker carried back 10 units at 0.1 per tick needs
+   100 ticks to regain its best, so the count runs on while it walks forward at full speed. 21 of the 22 walk
+   forward at their give-up: 20 with at least 18 of their last 19 steps forward, and 410 #17 with 15. The 22nd,
+   623 #13, is still carried at its give-up.
+3. **The give-up comes 235–250 ticks after the walker's best tick:** the last tick that gained 0.1 starts the
+   250-tick count (`STALL_ABANDON_TICKS`). The walker would have arrived: 63 #6 (best t97, given up at t341) walks
+   1 world unit every 8 ticks from t265 and is 14.4 from its goal at t341.
+
+### 49.2 The loop: the stream's push becomes the walker's heading
+
+The trace of 63 #6 (r = 1, v = 0.125, goal (20.53, 35.48)) at the onset:
+
+- **t96.** `desired` is 117°. Group B's #17, #18, #13 and #14 are oncoming peers within the rotary range (3.2
+  radius sums; #18 touches, centres 1.99 apart). Each casts a rotary shadow (`emit_oncoming_rotary`, half about
+  43.7°, shifted counter-clockwise). `prev` is none. The step is (−0.003, 0.119), forward. The contact pass turns it
+  into an achieved displacement of (−0.031, −0.014): the walker is pushed back.
+- **t97.** `active_prev_heading` reads that achieved displacement: speed 0.034, above `top_speed / 4` (0.031),
+  heading 203.7°. The free-arc search's forward choice turns more than `HORIZON_REVERSE_SETTLE_ANGLE` (95°) off it,
+  so `apply_heading_continuity` settles. The step is zero, and the push goes on: (−0.034, −0.030).
+- **t98.** Prev heading 221.4°, from the push. The union of the rotary shadows of #18 (162.9° ± 43.7°) and #19
+  (95.3° ± 43.7°) and three smaller ones covers 51.6°–206.6°. The two edges are 51.6° − margin (65° clockwise of
+  `desired`) and 206.6° + margin (92° counter-clockwise). The right-hand bias favours the clockwise edge by 10.3°.
+  The continuity term (`HORIZON_CONTINUITY_KNEE` 80°, weight 2) charges it 173° − 80° = 93° twice over, and charges
+  the counter-clockwise edge nothing. It also outweighs the walker's full clockwise commitment (side preference
+  −1,023, worth 30°). So the search takes the back edge (−0.089, −0.050), 209°. The side preference goes from −1,023
+  to 0 and then counter-clockwise: 512, 768, 896 … 1,023 by t108.
+- **t98–t229.** For 130 ticks the walker steps 90°–122° off `desired`, across the stream and slightly back. The
+  stream (B walks at 247.5°) and the contact pass carry it back at about 0.1 per tick. Each tick's achieved
+  displacement again sets prev heading backward, so the back edge stays cheap.
+
+**The census over all 22** (`onset.py`, `recost.py`):
+
+- **Back steps.** 2,380 back steps (more than 90° off `desired`) before the give-ups. Every one has an oncoming
+  rotary shadow in its scan. In 2,349 of them, prev heading is more than 90° off `desired`.
+- **The re-derived choice.** `closest_choice` was re-derived from the printed intervals for every back step, and it
+  equals the printed step in 2,380 of 2,380. With the continuity term dropped, 1,015 would go forward. The rest are
+  held by the side preference that the back edges have already built.
+- **The onsets.** At 21 of the 22 onsets, the scan has rotary casters; at 17, prev heading is more than 90° off
+  `desired`. 410 #17 never takes a back step. It takes 164 zero steps: `apply_heading_continuity`'s settle against a
+  pushed prev heading. While it stands, the stream carries it 14.2 units.
+
+**The cause.** `HorizonInput::prev_velocity` is the walker's achieved displacement (`proposal.velocity`, set from
+`Entity::velocity`), and that includes the contact pass's pushes. T1, the continuity guard against zig-zag (M1;
+`HORIZON_CONTINUITY_KNEE`'s rustdoc), is meant to keep the walker's own heading across ticks. Under a crossing
+stream it keeps the stream's heading instead. That steers the walker's step with the push (the back edge, or a zero
+step by the settle) and never against it. So the stream's push carries the walker for the whole passage, where a
+walker pressing on would share it half and half (D-β, `moving_friends_push: true`). The walker's own back edges add
+only 12 % of the loss (§49.1 item 1). What matters is that the step the push selects lets the push run on, tick
+after tick.
+
+**Why θ 135° most** (the geometry, not traced further). At θ 135°, group B comes from group A's front-right and
+leaves to its back-left. The forward half of a walker's view is closed by the rotary shadows of two abreast peers,
+and the push runs toward the edge on the stream's side, so the continuity term and the push pick the same edge.
+§49.3 shows carry-back at every θ, most at 135°.
+
+### 49.3 The family-wide census (print-only, development seeds): carry-back is `Horizon`'s
+
+`carry.py` reads each unit's largest rise of distance to its last `Move` position while it walks, on the print arm
+under both pipelines from one binary:
+
+| `cross` scenes (1–1,000) | Units carried back > 2 | Units carried back > 5 | Largest |
+|---|---|---|---:|
+| θ 135° (344 scenes), `Horizon` | 704 (207 scenes) | **173 (92 scenes)** | 11.56 |
+| θ 135°, `Solver` | 64 (52 scenes) | 12 (11 scenes) | 9.31 |
+| θ 90° (311 scenes), `Horizon` | 180 (84 scenes) | 19 (14 scenes) | 7.78 |
+| θ 90°, `Solver` | 19 (16 scenes) | 2 (2 scenes) | 5.26 |
+| θ 180° (345 scenes), `Horizon` | 354 (94 scenes) | 56 (23 scenes) | 8.51 |
+| θ 180°, `Solver` | 157 (79 scenes) | 29 (17 scenes) | 8.89 |
+
+The 22 give-ups are the tail of this distribution: slow, wide units whose carry-back exceeds what they can regain in
+250 ticks. Why `Solver` is carried less was not traced (its steering has no `horizon_step` T1).
+
+**`gap`'s six give-ups** (`w=2; r=0.875`) are not this mechanism (§10.62).
+- Four are given up within 0.47 of the shared destination, where contact cancels their forward steps: B-158's
+  original form, the arrival crowd.
+- Two (237 #8, 481 #14) lose 2.0–2.4 units with back steps in the gap's mouth.
+
+They are recorded and left out of `D-H21`'s scope. Trial R reads `gap` only as "not worse".
+
+### 49.4 Not an open row's or a deferred question's cause
+
+| Row or question | Its mechanism | Here |
+|---|---|---|
+| B-359 (deferred), Q0215 | single-file gap between a standing friend and terrain; the step has no ray into the lane | open field, no terrain within reach, no standing body |
+| B-318, B-310 (deferred behind B-359) | a ring walker by a corner point; the ally nudge of engaged melee attackers | no target, no ring, no attacker |
+| B-311 | a friend pair the contact pass cannot part, deepened by its own walks | no pair deepens: `fo_move_max` ≤ 0.040 in the ten scenes |
+| B-312, Q0204 | an attack-mover boxed behind its own firing rank, given up after 250 stalled ticks | a plain `Move`. Here the count runs while the walker walks home (§49.1 item 2); Q0204 asks about a unit that stands |
+| B-313 | battle 26's engaged share | — |
+| Q0187 | a friend's press along a straight wall (`D-H9`) | no wall |
+| Q0211 | ranged target choice (`D-H12`) | no target |
+
+None shares the cause. B-189's `cross` part has its own mechanism, T1's input, so this amendment plans a rule. It
+does not fold the row into an owner question.
+
+### 49.5 Survey (owner, 2026-11-20)
+
+- **Extend `D-H7s`'s forward half-plane** (`HORIZON_HALF_PLANE_TURN`) to walkers with an oncoming rotary shadow.
+  Re-derived on the 2,380 back steps: 2,239 would go forward and 141 stay at 90°–92.9°. But it treats the symptom
+  that adds 12 % of the loss: a walker on the forward edge still reads the push as its heading and settles against
+  it (410 #17's form). **Rejected.**
+- **Drop continuity when prev heading lies more than 90° off `desired`.** It removes T1 from walkers rounding a wall
+  on a back edge (B-318's and B-359's walkers), where T1 is what stops the swap of back edges. **Rejected.**
+- **Remember the walker's last horizon bearing** (per-unit state). This needs a checksum field (schema 90) for a
+  quantity the entity already holds. **Rejected.**
+- **Read the walker's own step: `Entity::own_velocity`.** Schema 72 holds it: "the step this unit's own motion took
+  in the latest movement phase … before contact moved it. Pushes are never in it" (plan
+  `2026-12-03-slowing-and-no-deceleration` D-1). That plan made the same separation for the glide (B-39), for the
+  same reason: a push is not the unit's motion.
+  - In the steering literature, the continuity of a heading is the agent's own velocity, not a contact
+    displacement: Reynolds' steering behaviours (1999), and the preferred and current velocities of RVO and ORCA
+    (van den Berg et al. 2008, 2011).
+  - No state, no constant, no schema step. **Taken**, as `D-H21`.
+- **Change the contact pass's equal-priority shares** (D-β, `moving_friends_push`). That is a catalog rule shared
+  with `Solver`, and `Solver` is carried far less under it (§49.3). It is out of scope; §49.8's residual is recorded
+  against it.
+
+### 49.6 Rule `D-H21` (Horizon only; trial R, for B-189's `cross` part): a push is not a heading
+
+**Text** (as hashed in `RULE.md`, `a8799f21bcb6116d…`):
+
+> The T1 heading continuity of `horizon_step` (`active_prev_heading`, which feeds `closest_choice`'s continuity term,
+> `apply_heading_continuity`'s settle and march recovery, and `boxed_step`'s wait) reads the walker's own step of the
+> previous movement phase (`Entity::own_velocity` as the phase found it, `MotionEntry::own_velocity`) instead of its
+> achieved displacement (`Entity::velocity`, which includes the contact pass's pushes). Everything else is
+> unchanged: the speed floor (top speed / `SOLVER_M1_MIN_SPEED_DIV`), `order_continuing`, the frontier's own
+> `prev_velocity`, every constant. No state, no checksum field, no constant.
+
+**Where.** `HorizonContext` gains the walker's `own_velocity`, filled from `self.entry.own_velocity` at its three
+constructions: the walk and the pursuit in `locomotion.rs`, and the follow in `locomotion/follow.rs`.
+`compute_step_velocity` passes it as `HorizonInput::prev_velocity`, and that field's rustdoc changes to "the walker's
+own step of the last movement phase (pushes excluded)". The frontier's `FrontierQuery::prev_velocity` keeps the
+achieved velocity: no trace involves it.
+
+**Scope.** Every `Horizon` walker, ground or air, under any order that reaches `horizon_step`. A walker that was not
+pushed has `own_velocity` equal to `velocity`, and its step is unchanged. `Solver` and `Legacy` never build a
+`HorizonContext`.
+
+### 49.7 StarCraft II 5.0.14 basis
+
+A 5.0.14 unit pushed by friends keeps its order's path and turns back to it as the push ends. It does not adopt the
+direction it was shoved in as its own heading. The push and the unit's own movement are separate. This is the
+separation `Entity::own_velocity` already models for the glide (sc2-deviation-fixes, B-39). Without `D-H21`, a
+`Horizon` walker is carried 5–12 units by a crossing friendly group. A 5.0.14 unit is jostled sideways by a crossing
+group, and it is not walked back with it for 6–10 seconds. This is not a sanctioned deviation (Q0052). The local wiki
+mirror was not needed.
+
+### 49.8 The planning prototype (information only; not a bar)
+
+`mkrule45.py` (`32872af5466baade…`, applied after the print patches) was run once on the ten scenes (binary
+`7d8d24c0b0a1b8c5…`):
+
+| Scene | Give-ups HB → HBp+`D-H21` | `rev_amp` | Largest carry-back |
+|---|---|---|---|
+| 63 | 1 → 0 | 1 → 3 | 9.63 → 8.70 |
+| 71 | 1 → 0 | 1 → 3 | 6.41 → 7.83 |
+| 237 | 1 → 0 | 0 → 9 | 4.20 → 2.61 |
+| 254 | 1 → 0 | 0 → 7 | 6.24 → 6.98 |
+| 410 | 2 → 0 | 5 → 4 | 6.17 → 5.80 |
+| 420 | 5 → 2 | 1 → 2 | 6.13 → 5.80 |
+| 503 | 4 → 0 | 6 → 3 | 6.03 → 3.72 |
+| 560 | 2 → 0 | 0 → 6 | 5.50 → 4.75 |
+| 623 | 4 → 2 | 5 → 7 | 7.09 → 3.52 |
+| 895 | 1 → 1 (a different unit, #15) | 0 → 1 | 3.61 → 3.83 |
+
+- **Give-ups** fall 22 → 5. `stuck_with_room` stays 0 and `fo_move_max` stays at or below 0.029.
+- **The residual 5** take no back step. Each walks forward (own steps +7.4 to +11.7 along its goal) and is still
+  carried (contact −9.6 to −22.3). That is the contact pass's D-β share against a stream, with no help from the step
+  (§49.5, last item).
+- **`rev_amp` rises in 8 of the 10 scenes.** A walker that no longer follows the push reverses more often. That is
+  T1's M1 risk, and trial R bars it (R2).
+
+### 49.9 Tests (written in `WP96` red where marked, kept in `WP97`; scenes chosen by properties, no identity, C5)
+
+1. **Test 13 (integration, `crates/sim_core/tests/horizon_push_heading_tests.rs`): a pushed walker steps on its own
+   heading.**
+   - The scene: open 48 × 48 ground, scratch archetype r = 1, v = 0.125, `Horizon`. Take `cross` 63's tick-98
+     snapshot of walker #6 and every body within 8 of it: positions, radii, velocities, own velocities, orders.
+     `WP96` dumps it with the print arm, and the test writes it as literals.
+   - #6's `velocity` (achieved, the push) is (−0.034, −0.030), and its `own_velocity` is zero.
+   - After one tick, #6's `own_velocity` lies within 90° of the bearing to its goal (strict, exact sign of the dot
+     product).
+   - **Red on HB** (209°, 92° off). `WP96` shows it red before any rule arm.
+2. **Test 14 (integration, same file): a walker in a crossing stream is not given up.** The harness's `cross` scene
+   63 played through `sim_fixtures`' harness API under `Horizon`: no `NoProgress` outcome for any unit, and every unit
+   done by the scene's bound. **Red on HB** (#6 at t341).
+3. **Test 15 (integration, same file): a walker that is not pushed steps as before.** The scene: a lone walker
+   rounding a convex wall corner (blocked cells), with no other body. Its positions every 10 ticks equal literals
+   recorded on HB (raw values). **Green before and after.** With nothing pushing, `own_velocity` equals `velocity`
+   every tick (asserted too).
+4. **Test 16 (unit, `locomotion.rs`): `HorizonContext` carries `own_velocity`.** A walker entry whose
+   `own_velocity` and `velocity` differ passes the former as `HorizonInput::prev_velocity` (`compute_step_velocity`
+   exercised through the walk's call site).
+
+### 49.10 Worlds predicted to move
+
+- **Harness.** Every `Horizon` family **may move**: a walker pushed while walking sets `own_velocity ≠ velocity`.
+  - Each moved scene must have, at or before its first difference, an `A45D` print: a walker whose prev heading
+    differs between the two readings in that tick (it is printed by the census arm, which computes both).
+  - The movement families (`gap`, `cross`, `corner`, `corridor`, `deep-queue`, `hallway`, `lanes`) are expected to
+    move most.
+- **Matrix, clashes, showcase:** they may move. Every moved battle is attributed by its first seed's first `A45D` and
+  restated under Q0190 (a) with a trace. The clashes' stall and clash flags must not become newly flagged.
+- **Goldens and pins:** they move (the default pipeline is `Horizon`). `WP97` re-records them once, with the first
+  difference traced. The checksum schema is unchanged.
+- **Byte-identical:** `Solver` and `Legacy` (every CSV), and any scene or battle in which no `A45D` print appears.
+
+### 49.11 Bars (registered now, before any build; development seeds and XD only)
+
+- **Arms.**
+  - **HB** is `main` at `WP96`'s start, re-measured first (S-H132).
+  - **HBR** is HB + `D-H21`, from `mkruleR.py`. `WP96` writes it from §49.6 verbatim, starting from
+    `~/scratch/hz-plan45/scripts/mkrule45.py`. It is hashed in `PREREG.md` before any HBR run.
+  - The print arms HBd and HBRd: `mkdbg94.py`'s position and scene prints, ported to `A45`. They add:
+    - the `A45D <seed> <tick> <walker> <prev from velocity> <prev from own_velocity>` census print, under env
+      `A45F`, for every `horizon_step` call where the two readings differ;
+    - `~/scratch/hz-plan45/py/carry.py` (`dea89410fd54bbec…`) as the carry-back meter, unchanged.
+- **Tools.** `WP94`'s scripts and `py/`, ported with these substitutions:
+  - hz-wp94 → hz-wp96; HBZp → HBR; `A43*` → `A45*`; `mkruleZp` → `mkruleR`;
+  - §49.10's family lists in `post.sh` and `traces.sh`;
+  - tests 13–16 in `tests.sh`.
+
+  `rock2.py` (`0cdb22a5…`) is unchanged.
+- **Runs.** One run each. XD 7,000,001–7,010,000 only on the built arm (`WP97`).
+- **Forbidden held-out sets:** HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, and seeds 500,001–500,016.
+
+**Trial R (HBR against HB):**
+
+- **R1 (the cause).**
+  - Tests 13 and 14 are green on HBR, and red on HB. Tests 15 and 16 are green on HBR, and test 15 also on HB.
+  - `cross` give-ups strictly below HB's, and `cross` deadlocks + give-ups strictly below HB's.
+  - The θ 135° carry-back census (`carry.py` on the print arms, the 344 HB θ 135° scenes): units carried back more
+    than 5 strictly below HB's.
+- **R2 (no new rocking).**
+  - T1 holds on HBR in the families it is judged on (`gap`, `arc`, `cross`, `corner`; all hold on HB, evidence
+    `2026-12-15-solver-rows-under-horizon` §2): M1 ≤ 1.0 and M1-hi ≤ 0.25, as the aggregator prints them.
+  - M1 and M1-hi are not worse than HB's interval in any family (`rows.py`).
+  - `rock2.py` over the `A45D` walkers of every moved `cross` scene: any new window of 100 ticks or more fails the
+    trial. Shorter new windows are traced and reported.
+- **R3 (rows).** As Z′3:
+  - no family worse than HB's interval in done, deadlocks + give-ups, stuck with room, `in_range`, path,
+    `mean_done_tick`, `fo_move_max` or `attack_left_band_ticks`;
+  - no family with fewer `answer`s than HB (strict count);
+  - a `Solver` or `Legacy` CSV that changes, or a moved scene or battle with no `A45D` print at or before its first
+    difference, is S-H89.
+- **R4 (the owner's rules).**
+  - `hold_moved_clean_ticks` at most HB's in the harness, and matrix C1 at most HB's;
+  - `attack_left_band_ticks` at most HB's (harness and matrix);
+  - enemy push not worse than HB's: harness `shove_e` per family and matrix D-SHOVE-E and `shove_e_pair`, as a point
+    no higher than HB's or inside HB's 95 % interval.
+
+  `D-H21` changes no push, so a worse enemy push means a steering change made walkers press enemies.
+- **R5 (common).** As Z′5:
+  - the `Horizon` matrix, with each moved battle restated under Q0190 (a) with a trace;
+  - guard 1's battle-26 floor (0.3372, 28.70) and guard 3's time-outs;
+  - the clashes, with no newly flagged run; `--permute 7` H-3 0 of 14,000; `Solver` and `Legacy` byte-identical;
+  - in `WP97`: XD with no family worse, C-0 every row at least 54, and every bench scenario at least 25.
+- **R6 (information, not barred).**
+  - `A45D` events per family and battle;
+  - give-ups per family, and the ten traced scenes' rows on both arms;
+  - the θ 90° and 180° carry-back census;
+  - the residual `cross` give-ups, split as `split.py` splits them (own steps against contact);
+  - the showcase.
+
+### 49.12 Stop rules (fixed in advance)
+
+- **S-H132 (premise, `WP96`).** `WP96` re-measures HB on `main` as it then stands.
+  - It reports `cross` give-ups (22 on `99ac3ffb`) and the ten scenes' give-up units.
+  - If `main`'s HB no longer gives up in at least 7 of the ten scenes, the loop is re-traced with
+    `~/scratch/hz-plan45`'s print patches before any HBR run, and R1 reads against whatever HB gives.
+  - Tests 13 and 14 must be red on HB.
+  - `mkruleR.py` must apply to that `main`.
+  - A failed premise stops the trial and reports.
+- **S-H133 (probe, `WP96`).**
+  - `D-H21` is pre-registered in `PREREG.md` exactly as §49.6 words it, and the arm runs once.
+  - A failed bar is traced and recorded, and trial R stops. There is no new clause, scope or constant, and no second
+    arm.
+  - B-189's `cross` part then stays open with the traces. Any further rule for it needs the owner's go-ahead,
+    because the residual cause is the contact pass's catalog rule D-β, which `Solver` shares (§49.14, decision 4).
+- **S-H134 (build, `WP97`).**
+  - The built rule reproduces HBR's harness, matrix and showcase rows byte for byte. A difference stops the WP and is
+    traced.
+  - If `main` moved after `WP96`, `WP97` re-measures HB and HBR on that `main` first.
+  - A built rule that fails any bar, XD included, is reverted, and S-H133's deferral applies.
+- **S-H135 (owner's rules).** Any of these stops the WP, which goes to the orchestrator:
+  - a Hold Position unit moved beyond HB's count;
+  - an enemy push worse than HB's (R4);
+  - an attacker out of its band beyond HB's count.
+- **S-H136 (order).** §49.13.
+- **S-H89, S-H90, S-H51 and S-H57 carry.** S-H89 reads "a `Solver` or `Legacy` CSV that changes, or a moved scene or
+  battle whose trace shows no `A45D` print at or before its first difference".
+
+### 49.13 Ordering
+
+- **One heavy measurement at a time.** `WP96`'s `RUN.sh` holds the gate lock for about three hours, as `WP94`'s did.
+  - The orchestrator queues it after any running gate or `RUN.sh`.
+  - `WP96`'s build phase writes it from `~/scratch/hz-wp94/RUN.sh` with §49.11's substitutions. It drops that
+    script's final self-grep, which read its own log (§48's note), and hashes it in `PREREG.sha256` before any arm
+    runs.
+- **Concurrent work in `locomotion.rs`.** The partial-knowledge navigation plan (`2026-12-14-partial-knowledge-
+  navigation`) edits `locomotion.rs` (B-374, `known_leg_permits`). `D-H21`'s edit is three struct literals and one
+  field. Whichever lands first, the other re-measures HB on that `main` (S-H132, S-H134).
+- One building agent per rule, never two merging at once, and one `cargo gate` at a time (charter §4, §7).
+
+### 49.14 Work packages, records and decisions
+
+| WP | Scope | Size | Depends on | Done when |
+|---|---|---|---|---|
+| `WP96` | Trial R probe. **Build phase (an agent):** `PREREG.md` (with `BASE <sha>`, §49.6 verbatim, every bar of §49.11, the stop rules of §49.12, §49.10's lists) and `PREREG.sha256`, first hashes kept; `mkruleR.py` and the ported print patch (`A45D` under `A45F`), hashed before any HBR run; `wt/` = `git archive` of `BASE` with `wt/.base`; S-H132's premise; test 13's snapshot dumped and tests 13–16 written; red runs on HB recorded before any rule arm; arms built (HB, HBR, HBd, HBRd; release, `CARGO_INCREMENTAL=0`); `WP94`'s scripts ported (§49.11); a smoke on seeds 1–3 for every part; `RUN.sh` written and hashed; hand back. **Run phase (the orchestrator):** `bash ~/scratch/hz-wp96/RUN.sh`. **Reading phase (a fresh agent):** the bars once in PREREG's order, traces of each family's first moved scene and each moved battle's first seed, the verdict amendment (Amendment 46, §50) and its evidence block (§10.63) | M | this amendment on `main`; §49.13 | per-arm table recorded; trial R passed, or S-H132/S-H133 reported |
+| `WP97` | Only if `WP96` passed. Build `D-H21`: the `HorizonContext` field and its three constructions, `HorizonInput::prev_velocity`'s rustdoc citing §49.2 and §49.6. Tests 13–16. HBR reproduced byte for byte (S-H134). Every bar with XD, C-0 and the bench. Goldens and pins once, with the first difference traced. Matrix restatements under Q0190 (a) with traces. `DESIGN.md` B-189's `cross` part marked fixed, or left open with the traces | M | `WP96` passed; §49.13 | kept or reverted; records; a verifier's package gate green |
+
+**File ownership.**
+- **`WP96`:** scratch only, plus the red tests on a branch merged only with `WP97` (as §46.3).
+- **`WP97`:** `crates/sim_core/src/movement/locomotion.rs`, `crates/sim_core/src/movement/locomotion/follow.rs`,
+  `crates/sim_core/src/movement/horizon.rs` (one rustdoc), `crates/sim_core/tests/horizon_push_heading_tests.rs`, the
+  pins and goldens, and `crates/sim_core/tests/fixtures/matchup_matrix.ron` (restatements only); `DESIGN.md`
+  (B-189), this plan's "as built" note and the evidence.
+- **Untouched:** `frontier.rs`, `solver/`, `contact.rs`, `tuning.rs` (no constant), `entity.rs` (the field exists),
+  `checksum.rs` (no schema step), `sim_map`, `sim_types` and the catalog. The derived Nocturne Coven rows need
+  nothing: the rule reads an entity field.
+
+**Records.**
+- `DESIGN.md` B-189: restated with this diagnosis (§49.1–§49.3), pointing to this amendment and trial R. B-158 already
+  points at B-189.
+- Evidence §10.62 is this planning block.
+
+**Decided (agent's call, charter §8).**
+1. B-189's `cross` part is a `Horizon` defect with its own cause (T1 reads the push), not a deferred row's (§49.4).
+   So it gets a rule and a trial, not a fold into an owner question.
+2. `gap`'s six give-ups are out of `D-H21`'s scope (§49.3). They stay in B-189, untraced beyond §10.62.
+3. **The give-up count is not changed.** 21 of the 22 walkers were walking home when `check_progress` gave them up
+   (§49.1 item 2). The count is pipeline-neutral (R4, contact-solver plan) and measures against the best
+   distance ever reached. Changing it would touch `Solver` and `Legacy` and Q0204's territory. This is recorded as an
+   observation in B-189. It is not a rule and not a new row; the orchestrator may register it.
+4. **If trial R stops, B-189's `cross` part is deferred.** The residual is the contact pass's D-β share, a catalog
+   rule `Solver` shares, so any further attempt needs the owner's go-ahead. A proposed question is in the hand-back
+   report; it is not filed now (as §47.14, decision 4).
+5. **Numbers.** No new bug, no schema change and no owner question now. Rule `D-H21`; trial R; stop rules
+   S-H132–S-H136; work packages `WP96`–`WP97`; evidence §10.62 (planning) and §10.63 (`WP96`).
+
+**Out of scope:**
+- the contact pass's shares (D-β);
+- the give-up count (decision 3);
+- `gap`'s six give-ups;
+- B-359, B-318, B-310, B-311, B-312, B-313 and B-193;
+- the frontier's `prev_velocity`.
+
+The next `Horizon` amendment is **Amendment 46** (§50, reserved for `WP96`'s verdict), stop rules from **S-H137**,
+work packages from **`WP98`**, rule name **`D-H22`**, evidence §10.63 (`WP96`) then **§10.64**. New bugs take numbers
+from the registry's next free number (B-377 at this writing).

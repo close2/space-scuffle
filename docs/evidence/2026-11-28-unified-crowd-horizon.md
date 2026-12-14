@@ -4061,3 +4061,71 @@ matrix) equal HBZp's and HB's rows.
 
 Z′1, Z′3's rows and answers, Z′4's census, and Z′5 pass. `D-H20` is not built, `WP95` does not run, and B-359 is
 deferred (plan §48).
+
+### 10.62 Amendment 45 (planning: B-189's `cross` give-ups traced under `Horizon`; rule `D-H21`, trial R; plan §49)
+
+Planning agent, 2026-12-14, branch `hz-plan45` on `origin/main` `99ac3ffb`. The probes were built on `bbf195de`;
+`git diff bbf195de 99ac3ffb -- crates assets Cargo.lock` is empty. **No held-out set was played, traced, replayed or
+read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016). XD was not played. No matrix, family sum or golden was
+run with any rule. Nothing was tuned: §49.6 adds no constant.
+
+- **Arms** (release, `CARGO_INCREMENTAL=0`, target `cargo-target/hz-plan45`, scratch tree `~/scratch/hz-plan45/wt`,
+  a `git archive` of `bbf195de`):
+  - **HBp** = `mkdbg45.py` (`4d682b7f92db2fc1…`): `P` positions under `Y88P`; `H` lines (each `horizon_step` call of
+    a watched walker: inputs, step, side preference, shadow intervals, neighbours) under `H45`; `G` route outcomes
+    under `G45`. Binary `fe14d9d82d337bf9…`.
+  - **HBp2** = HBp + `mkdbg45b.py` (`d2f98ef30dcce6b3…`): the `H` line also names the peers that cast an oncoming
+    rotary shadow and the T1 prev heading. Binary `39f5c75be51ccaf8…`.
+  - **HBp2+`D-H21`** = HBp2 + `mkrule45.py` (`32872af5466baade…`), the planning prototype. Its rule text `RULE.md`
+    (`a8799f21bcb6116d…`) was hashed before it ran. Binary `7d8d24c0b0a1b8c5…`. Run once (`RULE.sha256` holds the
+    time stamp).
+- **Instrument.** Every replayed `cross` row equals `solver-remeasure`'s batch row (`harness-horizon/cross.csv`): 10 of
+  10 on HBp and 10 of 10 on HBp2. The six `gap` give-up scenes: 6 of 6.
+- **The 22 give-ups** (`py/giveups.py`, `py/split.py`, `py/onset.py`, `py/recost.py`):
+  - **Loss.** Each walker is carried back 4.71–12.49 (mean 8.82) over 107–247 ticks. Along the goal, the 22 lose
+    −193.7: own steps −22.8, contact pass and settlement −170.9.
+  - **At the give-up.** It comes 235–250 ticks after the best tick. 21 of 22 are walking forward: 20 with at least
+    18 of their last 19 steps forward, 410 #17 with 15. 623 #13 is still carried.
+  - **Back steps.** 2,380 back steps before the give-ups. All 2,380 have an oncoming rotary shadow, and 2,349 have a
+    T1 prev heading more than 90° off `desired`. Their turn off `desired` is 90.0°–122.8° (median 107.1°).
+  - **Re-derived choice.** `closest_choice` re-derived from the printed intervals equals the printed step in 2,380 of
+    2,380. Without the continuity term, 1,015 would go forward. Under `HORIZON_HALF_PLANE_TURN`, 2,239 would go
+    forward and 141 stay at 90°–92.9°.
+  - **Onsets.** 21 of 22 have rotary casters, and 17 a prev heading more than 90° off. 410 #17 has no back step: 164
+    zero steps by `apply_heading_continuity`'s settle, carried 14.17.
+  - **63 #6's onset:**
+    - t96: forward step (−0.003, 0.119), achieved (−0.031, −0.014);
+    - t97: prev 203.7°, settle to a zero step, achieved (−0.034, −0.030);
+    - t98: prev 221.4°, back edge (−0.089, −0.050) at 209° against `desired` 117°, side preference −1,023 → 0;
+    - back steps then run to t229; its farthest point is t245 (24.83 from the goal, from 13.27 at t97), and it is
+      given up at t341.
+- **Carry-back census** (`py/carry.py`, `scripts/carry.sh`; HBp2 under both pipelines; `cross` 1–1,000 by θ), as
+  units carried back > 2 / > 5 (scenes):
+
+  | θ | `Horizon` | `Solver` |
+  |---|---|---|
+  | 135° (344 scenes) | 704 (207) / 173 (92), largest 11.56 | 64 (52) / 12 (11), largest 9.31 |
+  | 90° (311 scenes) | 180 (84) / 19 (14), largest 7.78 | 19 (16) / 2 (2), largest 5.26 |
+  | 180° (345 scenes) | 354 (94) / 56 (23), largest 8.51 | 157 (79) / 29 (17), largest 8.89 |
+- **`gap`'s six give-ups** (HBp2):
+  - 165 #7, 325 #2, 568 #3 and 738 #8 are given up 0.26–0.47 from the shared destination (best 0.07–0.29). In the
+    first three, own steps go forward (+4.7 to +9.7) and contact cancels them; 738 #8 is given up at its best tick;
+  - 237 #8 and 481 #14 lose 1.96 and 2.44 with 96 and 52 back steps in the gap's mouth.
+
+  They were not traced further.
+- **Planning prototype** (once, the ten scenes):
+  - give-ups 22 → 5 (420: 2, 623: 2, 895: 1, the last a different unit);
+  - `rev_amp` up in 8 of 10;
+  - `stuck_with_room` 0 → 0, `fo_move_max` at most 0.029;
+  - the residual 5 have no back step: own steps +7.4 to +11.7, contact −9.6 to −22.3.
+
+  The rows are in plan §49.8.
+- **Scratch** `~/scratch/hz-plan45/` (never committed):
+  - `scripts/` (the three patches, `carry.sh`), `py/`, `bin/` (the three binaries);
+  - `tr/`: single-scene CSVs and stderr dumps `c<seed>.{all,b}.err`, `R<seed>.err` and `g<seed>.b.err`; the carry
+    census `carry*.txt`;
+  - `RULE.md`, `RULE.sha256`.
+
+  `wt/` and `wtR/` are removed at hand-back and rebuild from `bbf195de` with the patches.
+- **Not run:** any family row, matrix, `--permute`, C-0, the bench, XD and the goldens with `D-H21` (`WP96`, `WP97`).
+- **`WP96`'s probe block** will be §10.63.

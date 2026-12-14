@@ -657,3 +657,208 @@ A3.5, used there only on unmerged branches). **B-374 and B-375 are reserved** fo
   at WP0 under the number the legal-retry plan gave it (B-288 and B-289 appear on `main` only in that plan's text).
 - Question: none filed. The next free number is **Q0221** (Q0220 is the cast-facing plan's).
 - Scratch: `~/scratch/plan-nav/` (planning probes and dumps), `~/scratch/nav-build/` (build records).
+
+## As built (implementation agent, round A, 2026-12-14; before merge)
+
+Branch `nav-build` from `origin/main` `9866831a` with `plan-nav` `8e83a648` merged. WP0–WP2, latent: the layout
+corpus's 7,680 routes are byte-identical to the base's, and every `sim_map` test target, the golden replays, the
+lockstep determinism tests and the matrix are green (S-N1 did not fire). **S-N6 fired at WP0's ceiling derivation**
+(evidence §1.8), so the build stops before WP3: D-3's formula admits no `c`, since the corpora's expansions grow by × 1.88 at the smallest ceiling while the row's per-tick TA* share is 4.56 %. Measured on the row itself (§1.9), the prototype's ceiling never binds and costs no more than D-1's own +1.14 %. Evidence:
+[`2026-12-14-partial-knowledge-navigation`](../evidence/2026-12-14-partial-knowledge-navigation.md) §1.
+
+| WP | Commit | As built |
+|---|---|---|
+| WP0 | `8324a284` (records); measurements in the round's last commit | V-1, V-2, V-3, V-5 hold (evidence §1.2); V-1's bound is half a binary angle unit, so D-2's pad is one unit of arc (§1.3). B-154, B-267, B-286 restated; B-289 registered. The planning dumps reproduce on the build tree (§1.4); **correction to §3.2:** besides the five refused routes, three legal retry routes of the route-check property shorten with the retry uncapped. V-4: TA* is 0 % of `64x64, 400` and 4.56 % of `showcase_canyon` per tick (§1.5); `q` = 1.320 (§1.6); `w(c)` with a scratch D-2 prototype (§1.7). **The derivation admits no ceiling** (§1.8): S-N6. The prototype also shows the ceiling binding on 0.8 % to 11.2 % of the layout requests for every `c`, against §8's prediction of none (S-N3's kind). The canyon row measured directly with D-1 and the prototype: evidence §1.9. The §8 shadow counter: evidence §1.10 (no golden replay, matrix battle or harness scene exposed) |
+| WP1 | `3945d8be` | `tests/support/retry_map.rs` ported unchanged. P-4 (red on the base, ignored for WP4), P-12 (green on the base against the visit cap; WP3 swaps in the ceiling and adds the per-state half as a unit test), P-8 (red on the base, ignored for WP5). **P-1 and P-2 moved:** they need the clearance funnel's types, so P-2 landed with WP2 and P-1 lands with WP3 (its exhaustive arm is the dominance-off, ceiling-at-maximum switch that WP3 builds for P-3). B-376 registered: a pre-existing `D-H8` proptest failure the base fails too, unrelated to this plan |
+| WP2 | `a2e144fe`, `99c9b991` | D-1 as planned, in `navmesh/clearance.rs` (`ClearanceFunnel`, `Circle`, `Apex`) and `search.rs` (`child_clearance`, the apex trie, `reread_portals` shared with the point funnel). Tangents through `funnel::clearance_tangent`. The vertex stamp caches free as well as clampable (`MeshSearch::classify`); `BoundPortal` carries each end's vertex and offset sign. `pinched` is inherited by the children (a recorded choice: a pinched ancestor's `L` is not a disc's path). `Apex`, `apex_key` and `covered` are latent until WP3 (`expect(dead_code)` outside tests). The second commit keeps each side's tangent direction (one tangent per portal end instead of up to three; `q` 1.320 → 1.218, the canyon row's latent cost +1.97 % → +1.14 % per tick, evidence §1.6, §1.9). P-2 and a closed-form test of two corners green |
+
+**Not run in this round:** no gate tier (the brief's instruction), the determinism jobs, and S-N5's wall-clock
+throughput rows (WP6's).
+
+## Amendment 1 (orchestrator, 2026-12-14): the ceiling is judged on the throughput rows (S-N6; Q0221 default (d))
+
+S-N6 fired in round A (evidence §1.8–§1.9). D-3 projected the cost of the exact search from the request corpus and the bench's
+TA* share; by that projection no ceiling of 16 or more stays within the 2 % bar (5.9 % at 16, 26.2 % at 512 on
+`showcase_canyon`). Measured on the row itself, the prototype's ceiling never binds, routes and checksum are unchanged, and the
+cost is the clearance funnel's alone, +1.14 % per tick. The corpus over-weights requests that the shipped rows never make, so it
+is the wrong instrument for a per-row bar. Changing how a pre-registered bar is measured is the owner's call (Q0162's spirit,
+Q0213's precedent), so Q0221 is filed with this amendment as its default; the build proceeds on it meanwhile.
+
+Decision:
+- **D-3, restated.** `NAV_TA_STAR_STATE_EXPANSIONS` is the largest value of {16, 32, 64, 128, 256, 512} whose measured cost stays
+  within S-N5's +2 % per tick (callgrind for `64x64, 400`, `perf stat` instructions for the other three rows) on every row S-N5
+  names, measured in WP3 on the WP3 tree. If even 16 exceeds the bar on a row, stop and report (S-N5).
+- **S-N6 and S-N3, restated.** The ceiling may bind on corpus requests. Every corpus request where it binds is counted in WP3 and
+  reported as an uncertified pass; that share is a kept deviation recorded in the As built, and B-154 is closed only for requests
+  where the ceiling does not bind. A binding ceiling in any pinned world (goldens, matrix, harness scenes) is still a stop.
+- **Nothing else changes:** the dominance rule (D-2), the legal-only retry's deferral (D-4) and the near-exit clamp (D-5) are
+  built as planned.
+
+## As built (implementation agent, round B, 2026-12-14; before merge)
+
+Round B built WP3 and WP4, withdrew WP5, and stopped at **S-N2** before WP6
+([evidence §2](../evidence/2026-12-14-partial-knowledge-navigation.md)). No pin was re-recorded. The route pins and
+goldens on this branch are red by design (§6), as between WP3 and WP6, until a later round re-records them or WP3 and
+WP4 are withdrawn.
+
+| WP | Commit | As built |
+|---|---|---|
+| WP3 | `54450719`; the ceiling's value is still 512, pending the measurement queued as unit `ss-nav-ceil` | D-2 and D-3 as in evidence §1.3 (`clearance::Fronts`, `MeshSearch::admit`, `certify`; `ceiling_passes` and `uncertified` with `Pathfinder` accessors). `NAV_TA_STAR_TRIANGLE_VISITS` and the lane visit lists are removed; the table keys a lane search's states by word (V-3). P-1 green on 128 maps (553 decided requests, 0 differ). Its exhaustive arm cannot end where no goal channel is unpinched, so both arms run under one per-state guard (255) and a request the guard cuts is not decided (44): a recorded change to P-1's harness, not to the rule (evidence §2.1). P-12 green. The ceiling per Amendment 1: evidence §2.2; its throughput half runs in unit `ss-nav-ceil` (queued on the gate lock), and the next round sets the value from it. The share of corpus requests where the ceiling binds (kept deviation under Amendment 1): 0.81 % of the layout corpus and 2.8 % of the golden corpora at 512 (11.2 % and 14.6 % at 16) |
+| WP4 | `58cfe6b7` | D-4. A revived arrival is expanded without being compared again, and its dominated descendants are deferred in turn: the reading under which D-4's "dominated again" clause is not a no-op (evidence §2.3). P-4 green (B-286 routes legally). P-5 holds on the corpora; one new fallback against the base, `pc 59 q9`, which the uncapped arm also has. **P-6 red:** B-267's and B-286's five routes now pass the route check, but a wedged-start route the base accepts is refused (evidence §2.3), B-267's wedged-leg mechanism on a channel dominance chose |
+| WP5 | `9fbe9c79`, reverted by `d51fb1dc` | D-5 as planned. The B-258 cases pass, but P-8 (355 of 8,503 clamps beyond another disc's foot) and P-7 (six new cases over the 1.01 bound) fail. Withdrawn as S-N4 prescribes; B-258 stays open with the trace (evidence §2.4, `DESIGN.md` §4) |
+| WP6, WP7 | — | Not built: S-N2 fired (evidence §2.5). P-3 finds 14 layout and 2 golden routes longer than the uncapped arm with no model-gap trace, among them `ps 8 q2` at +60.7 % (legal 74.74 against the uncapped retry's 46.50: the retry finds a longer legal channel, so D-4 never revives the shorter one). Only the bookkeeping of the stop is done (this section, evidence §2, the README row, B-258's row) |
+
+## Amendment 2 (proposed, for the orchestrator): S-N2's cause and the smallest sound change
+
+Proposed by the design round of 2026-12-14 after S-N2 fired in round B. Diagnosis:
+[evidence §3](../evidence/2026-12-14-partial-knowledge-navigation.md) (scratch probes on a copy of `7d8111cf`, never
+committed). Nothing below is built; the orchestrator accepts, changes or rejects it.
+
+**Diagnosis, per failing route.**
+- **The dominance rule is sound on its model.** For each of the thirteen first-pass layout routes and the two golden
+  routes, the channel the reference returns was dominated at some state by an arrival whose continuation through the
+  same triangles is a channel (D-2 step 4 never fails) with a model length no greater (equal in nine). The signature,
+  the apex-length comparison and the ceiling are not the cause (§3.2).
+- **The model is coarser than the pull.** The returned pull exceeds the model where the model leaves something out:
+  a clampable end that the pull clamps or rounds (ten layout routes and `CONTOUR_PATH_GOLDEN` 139), `refine`'s
+  outside vertex (`pc 58 q13`; `PATH_GOLDEN` 335, whose shorter illegal pull displaces a legal incumbent), a D-A3
+  departure (`ps 44 q0`) and the inscribed emission of arcs (`ws 8 q6`, +0.004 %). The clamp dominates because under
+  per-cell knowledge relaxed models (an end left out) are common and win comparisons against exact ones (§3.2, §3.3).
+- **`ps 8 q2` is D-4's revival order:** the retry's shorter legal channel is dominated by an arrival whose every pull is
+  illegal, and the retry finds a longer legal detour before it would revive anything (§3.1).
+- **P-6 is not dominance:** the cap-255 search without dominance returns and refuses the same route. The route check
+  holds a wedged leg after the first to the true map instead of the request's knowledge, against D-K (§3.4).
+
+**Proposed change (three parts, each derived from geometry or from D-K, none from a corpus figure).**
+1. **D-4, replaced: the legal-only retry does not apply dominance.** It runs TA* with the ceiling and the certificate
+   only; `deferred_arrivals`, `revived` and the revival in `next_open` are removed. *Why sound:* dominance proves that a
+   continuation of the dominator is no longer *in clearance length*; the retry ranks channels by legality first, and a
+   dominated channel can be the only legal one (D-4's own premise). No deferral order restores `f` order once a legal
+   incumbent stops the pass (§3.1, `PN_REVIVE=1`). The retry runs only after every re-pull failed, so its cost is
+   bounded by the ceiling and off the throughput rows. Effect: `ps 8 q2` 74.74 → 46.504 (the reference's route).
+2. **D-1/D-2, restricted: a relaxed funnel never dominates.** A clearance funnel that left out a clampable end, at its
+   node or an ancestor's (a sticky flag `relaxed`, set where `portal_circle` returns `None`, inherited as `pinched`
+   is), may be dominated but never joins a front. *Why sound:* a relaxed model is a lower bound on its channel's
+   clearance length with the clamp, so `L₁ + ρα ≤ L₂` with a relaxed first arrival does not show that its
+   continuations are no longer. An exact first arrival may still dominate a relaxed second one: the second's true
+   length is at least its model, which is at least the first's. D-2's derivation then holds for the clamp as well as
+   for the rest of the model (S-N2's clamp exception is no longer needed for dominance; the clamp remains a pull
+   feature). Effect: layout routes longer than the reference 13 → 2, golden 2 → 0 (§3.5).
+3. **The route check holds a wedged leg to the request's knowledge (D-K).** In `route_is_usable`
+   (`sim_core/src/movement/locomotion.rs`), a leg from a waypoint where the disc does not fit is held to
+   `known_leg_permits` (the centre line under the request's knowledge, inside the body's domain), as the first leg
+   already is and as the search's `is_legal` holds it, instead of `MotionPolicy::route_permits_segment` on the true map.
+   *Why sound:* D-K and B-263 refuse a route only for what its search could have avoided; an unseen structure is
+   open ground to the search, and the step itself stays physical. Effect: P-6's refusals go to none (a2 and the
+   reference); the base passes the property unchanged. This touches `sim_core` (outside §12's file list) and can move
+   worlds where a wedged unit's later leg crosses an unseen structure; the §8 shadow counter is re-run for it at WP6.
+   Proposed bug row **B-374** (reserved by this plan): "the route check holds wedged legs to the true map, not the
+   request's knowledge".
+
+**S-N2's model-gap list, restated (orchestrator's call).** After parts 1 and 2 two layout routes stay longer than the
+reference: `ps 44 q0` (+0.20 %, the D-A3 departure: the start lies inside the first rounded vertex's circle, and the
+pull departs along the start's own tangent, which the model does not draw) and `ws 8 q6` (+0.004 %, the reference's
+pull is shorter than its own model by the inscribed chords of an extra rounded free vertex). Both are features of the
+pull named in its construction (`depart_from_inside`, `Emission::Inscribed`), of the same kind as the three S-N2 lists
+(`refine`'s outside vertex, the clamp, `D-H8`), so the proposal adds them to that list. That changes the text of a
+pre-registered stop rule after a run; if the orchestrator does not accept it, the alternative is to mark a funnel
+whose start lies within `ρ` of a bounding vertex of its channel as relaxed too (the derivation of part 2 applies; not
+measured), and S-N2 stays as written for the emission case (+0.004 %), which would then stop the batch.
+
+**Predicted effect on the acceptance properties** (a2 plus part 3 unless stated):
+| # | Prediction | Basis |
+|---|---|---|
+| P-1 | Green: part 2 only removes dominators, so the pruned search's least model length cannot rise above the exhaustive one | §2.1's harness, rule unchanged otherwise |
+| P-2 | Green once the recomputation sets `relaxed` the same way (a field of the funnel) | the flag is set in `advance`, which both paths call |
+| P-3 | Layout: 2 routes longer than the reference (§3.5), both traced (departure, emission); golden: 0 | §3.5 |
+| P-4 | Green | §3.5, measured |
+| P-5 | Holds (no fallback where the reference is legal). New fallbacks against the base: `pc 59 q9`, `ps 59 q9`, which the reference also has, with its retry's ceiling binding. Proposed row **B-375**: "a wider legal-only retry falls back where cap 4 routed: the ceiling binds on shorter illegal channels" | §3.5 |
+| P-6 | Green once `known_refused_routes()` is emptied at WP6 (no route refused) | §3.4, measured |
+| P-7, P-8 | Unchanged: WP5 stays withdrawn, B-258 open | round B |
+| P-9, P-10 | Predicted green (the bound is untouched); not run in this round | — |
+| P-11 | Predicted green: one more `bool` of search scratch, fixed point only, no hashed state, no schema step | D-6 |
+| P-12 | Green | §3.5, measured |
+
+**Throughput.** On the probe build the three S-N5 rows other than `64x64, 400` (which never reaches TA*) keep their
+checksums, and a2 differs from a0 by at most 0.01 % instructions per tick (§3.5): neither part 1 nor part 2 reaches a
+throughput row. On the corpora part 2 costs: layout expansions × 11.1 of cap 4 (a0: × 5.58), golden × 30.3
+(× 17.5), and the ceiling binds on 1.77 % of layout and 4.6 % of golden requests (0.81 %, 2.9 %), a kept deviation
+under Amendment 1. The ceiling's value still waits for `ss-nav-ceil`, which should be measured on the amended tree.
+
+**Work packages if accepted.** WP3a (part 2, `clearance.rs`, P-1 and P-2 extended to the flag), WP4′ (part 1, D-4's
+code removed; `deferred` diagnostic removed), WP4b (part 3, `locomotion.rs`, B-374), then the ceiling measurement, then
+WP6 as planned (re-record, `known_refused_routes()` emptied, shadow counter re-run for part 3), WP7.
+
+**If rejected.** No sound change was found that keeps D-2 for relaxed funnels, so the alternative is to withdraw
+WP3 and WP4 (revert `54450719`, `58cfe6b7`), keep the visit cap of 4, and leave B-154, B-267 and B-286 open with this
+evidence. Part 3 (B-374) stands on its own and could land separately, though with the cap of 4 no property route
+currently exercises it.
+
+## Amendment 3 (orchestrator, 2026-12-14): Amendment 2 is accepted; S-N2's allowed causes gain two model gaps (Q0222)
+
+Amendment 2, as proposed by the S-N2 diagnosis (evidence §3), is accepted in all three parts: the legal-only retry applies no
+dominance (D-4's deferral removed); a funnel that left out a clampable end is `relaxed` and never dominates; and the route check
+holds wedged legs to the unit's knowledge (`known_leg_permits`, B-374, a `sim_core` change added to this plan's file list).
+
+S-N2 lists the causes by which a route may come out longer than the uncapped search (`refine`, the clamp, `D-H8`). With parts 1
+and 2, two traced routes remain, each a gap of the funnel model rather than of dominance: the D-A3 departure (`ps 44 q0`, +0.20 %)
+and the inscribed arc emission (`ws 8 q6`, +0.004 %). Adding them to S-N2's list after a run changes a pre-registered stop rule,
+which is the owner's call; Q0222 is filed with this as its default, and the build proceeds on it. Any further route longer than
+the uncapped search, not traced to one of the five named causes, still stops the build.
+
+Kept deviations, recorded in WP7's As built: the share of requests where the ceiling binds (measured with Amendment 2: 1.77 % of
+layout, 4.6 % of golden requests at ceiling 512, before Amendment 1's per-row choice of the ceiling); B-375 (`pc 59 q9`, `ps 59
+q9` fall back where cap 4 routed; the uncapped search falls back too).
+
+Order of work: WP3a and WP4′ (parts 1 and 2), WP4b (part 3, B-374), then Amendment 1's ceiling measurement on the amended tree
+(`ss-nav-ceil`), then WP6 and WP7. WP5 stays withdrawn (B-258 open).
+
+## As built (implementation agent, round C, 2026-12-14; before merge)
+
+Round C built Amendment 2 (WP3a, WP4′, WP4b), confirmed the diagnosis figures, measured Amendment 1's ceiling on the
+amended tree and stopped at **S-N5** before WP6 ([evidence §4](../evidence/2026-12-14-partial-knowledge-navigation.md)).
+`origin/main` `a337a130` merged first (`993b8798`). No pin was re-recorded; the route pins and goldens stay red by design.
+
+| WP | Commit | As built |
+|---|---|---|
+| WP3a | `84469ccc` | Amendment 2 part 2: `ClearanceFunnel::relaxed` (any portal with a clampable end, inherited); a relaxed arrival is compared but joins no front. P-1 and P-2 green (P-2 counts 65,746 relaxed nodes of 158,902) |
+| WP4′ | `84469ccc` | Part 1: the legal-only pass compares nothing; D-4's deferral and its diagnostic (`MeshSearch::deferred`, `Pathfinder::mesh_deferred_arrivals`) removed, so §5's list loses `deferred`. `the_legal_only_pass_compares_nothing` green. P-4 green |
+| WP4b | `911575dc` | Part 3, B-374: `route_is_usable` holds wedged later legs to `known_leg_permits`; `MotionPolicy::route_permits_segment` removed (no other caller). P-6: no route refused (the five pins are WP6's to empty) |
+| Diagnosis | — | Confirmed exactly: the corpora equal the design round's a2 request by request; layout 2 routes longer than the uncapped search (`ws 8 q6`, `ps 44 q0`, Amendment 3's causes), golden 0; binds 1.77 % and 4.6 % at 512; new fallbacks `pc 59 q9`, `ps 59 q9` (B-375). S-N2 does not fire |
+| Ceiling | — | **S-N5 fires.** `64x64, 400` +0.005 %, `showcase_canyon` +0.89 %, `128x128, 400` −0.01 % at every ceiling, worlds unchanged; the razed row is above +2 % at every ceiling (+5.31 % at 64 to +81.42 % at 256; +17.55 % at 16) and its world moves at each. At 16 the search's own cost (D-1 about +0.9 M, the rest of the search about +2.2 M instructions a tick) is about +11 % of the row before the moved battle's share. The constant stays 512, unset by measurement |
+| WP6 | — | Prepared at 512 and shelved (patch in `~/scratch/nav-build/c/`): the two golden digests, `pc 58 q13`'s pin (48.192), `B258_CASES` (`(6, 8, 4, 5)` passes, its mirror `(5, 8, 4, 5)` fails by B-258's clamp, as without dominance), the property's pins emptied. No pinned world moves (golden replays, matrix, scenario and routing targets green) |
+| WP7 | — | Not built: S-N5 stopped the round. The proposed question is in the round's report |
+
+## Amendment 4 (orchestrator, 2026-12-14): S-N5 fired; exact channel choice is withdrawn, B-374 lands alone
+
+Round C built Amendment 2 and matched the diagnosis route for route (S-N2 held), then measured the ceiling (evidence §4): on the
+razed-structures row the search alone costs about +11 % per tick at ceiling 16 and the row costs +5.3 % to +81 % at every ceiling
+from 16 to 512, against S-N5's +2 %. Amendment 1 says to stop if even 16 exceeds the bar.
+
+Decision (the stop rule's own remedy; scoping is the orchestrator's call, charter §8):
+- **Withdrawn:** WP2 (the clearance funnel, which nothing else reads), WP3 and WP3a (dominance and the ceiling), WP4 and WP4′ (the
+  retry's deferral, then its removal). TA* keeps today's visit cap of 4. B-154, B-267 and B-286 stay open; their rows record this
+  attempt and its cost (evidence §2–§4), so a later plan starts from the measurement, not from a guess. Q0221 and Q0222 become moot
+  for this plan; they stay open for the owner, and an answer will be recorded if a later plan revives the approach.
+- **Kept:** WP4b (B-374): the route check holds wedged later legs to the unit's knowledge (`known_leg_permits`), a fix of the
+  knowledge rule D-K that stands on its own. WP0's records and WP1's tests stay where they test what is kept (ported `retry_map.rs`,
+  B-374's tests); tests of withdrawn parts go with them. WP5 stays withdrawn (B-258 open; record the `(6,8,4,5)`/`(5,8,4,5)` note).
+- **Bars for what lands:** S-N1 for B-374: every golden, pin and matrix battle identical unless B-374 itself moves a world, which is
+  then restated with a trace (Q0190 (a)); S-N5's rows within +2 %.
+
+## As built (implementation agent, round D, 2026-12-14; before merge)
+
+Round D carried out Amendment 4 ([evidence §5](../evidence/2026-12-14-partial-knowledge-navigation.md)). The withdrawn
+packages were reverted newest first, so `crates/sim_map/src/` is byte-identical to `origin/main`'s and TA* keeps
+`NAV_TA_STAR_TRIANGLE_VISITS` = 4 exactly as there. `origin/main` `10c7d593` merged (`fa01658a`). No pin was re-recorded:
+none moved.
+
+| WP | Commit | As built |
+|---|---|---|
+| WP2, WP3, WP3a, WP4, WP4′ | reverted by `8d0ffeb9`, `114e5a1a`, `e8431905`, `7773ee03`, `65735d3c` | Withdrawn (Amendment 4). `navmesh/clearance.rs`, the dominance fronts, the ceiling and its certificate, the deferral and their accessors are gone. Q0221 and Q0222 stay open for the owner, moot for this plan |
+| WP5 | reverted by `d51fb1dc` (round B) | Withdrawn. B-258 open, with the `(6, 8, 4, 5)` / `(5, 8, 4, 5)` note (evidence §4.4) in its row |
+| WP0 | `8324a284`, `50849ed5` | Records kept: B-154, B-267, B-286 restated, B-289 registered, B-376 registered; WP0's measurements stay as evidence §1 |
+| WP1 | `3945d8be`, adjusted in `b4564675` | Kept where it tests what is kept: `tests/support/retry_map.rs` (B-286's map; `b286s_request_starts_wedged_and_is_routed`) and P-12, renamed `the_visit_cap_bounds_a_pass`. Dropped with their parts: P-4 (D-4) and P-8 (D-5) |
+| WP4b | `911575dc`, test in `b4564675` | B-374 fixed: the route check holds a wedged later leg to `known_leg_permits`. On the cap of 4 the route-check property draws no such leg, so its counter is removed and B-374 has a direct unit test, `a_wedged_later_leg_is_held_to_the_routes_knowledge` (red with the old rule). The property's five pins (B-267, B-286) stay |
+| WP6 | — | Not needed: S-N1 holds for B-374. `sim_map` and `sim_core` in release (every target: goldens, route pins, matrix, lockstep, route tests, unit tests) green; the golden replays green in debug and in `wasm32-wasip1` debug and release. S-N5's rows against `origin/main` `10c7d593`: `64x64, 400` +0.005 % (callgrind), `showcase_canyon` +0.002 %, `128x128, 400` +0.001 %, razed +0.001 % (`perf stat` instructions), every checksum identical |
+| WP7 | this round's last commit | `DESIGN.md` §4: B-374 registered fixed; B-154, B-267, B-286 open, each with this attempt and its cost (evidence §2–§4); B-258 open with the mirrored-pair note; B-289 and B-376 as registered. B-375 is not registered: it was a fallback of the dominance search, and with the search back to `main`'s the corpora are `main`'s. README row Done for B-374, the withdrawal stated |

@@ -526,17 +526,6 @@ impl MotionPolicy {
             }
         }
     }
-
-    /// [`Self::permits_segment`] in the body's route class instead of its step class (plan
-    /// `2026-12-10-cliff-walkers-and-jumpers` D-4): what a route leg may cross, a jumpable cliff
-    /// included. Equal to [`Self::permits_segment`] for every body but a jumper.
-    pub fn route_permits_segment(self, map: &GameMap, start: SimVec2, end: SimVec2) -> bool {
-        Self {
-            step_class: self.route_class,
-            ..self
-        }
-        .permits_segment(map, start, end)
-    }
 }
 
 /// The `(route class, step class)` of a ground body moving with cliff traversal `traversal`
