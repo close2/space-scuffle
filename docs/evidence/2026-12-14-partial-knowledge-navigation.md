@@ -458,3 +458,107 @@ wedged legs).
   120,902,124 / 120,902,037 / 120,900,742 per tick, `128x128, 400` 40,048,552 / 40,045,721 / 40,048,554, razed
   38,683,804 / 38,683,530 / 38,685,184 (a0 / a1 / a2), checksums identical across arms (canyon `4c680d8447855e43`, the
   base's). Neither change reaches a throughput row. The ceiling's own measurement (`ss-nav-ceil`) has still not run.
+
+## 4. Round C: Amendments 2 and 3 built, the ceiling measured, S-N5 fires (implementation agent, 2026-12-14)
+
+**Tree.** `nav-build` with `origin/main` `a337a130` merged (`993b8798`; cast facing, no `sim_map` change, so every
+reference arm of §1.4 still applies). WP3a and WP4′ `84469ccc`, WP4b `911575dc`. Scratch: `~/scratch/nav-build/c/`
+(`run.sh`, the queued unit `ss-nav-c`; `p3/` the corpus dumps; `out/` the ceiling runs; `razed/` the attribution;
+`ceil.py`, `p3cmp.py`, `razed/attr.py`); trees `trees/am_{16,…,512}` (`911575dc` with each ceiling) and
+`trees/main_c` (`a337a130`), each driver built in its own target directory (MD5s all differ).
+
+### 4.1 As built
+
+- **WP3a (Amendment 2 part 2).** `ClearanceFunnel::relaxed`, set in `advance` for every portal with a clampable end
+  (whichever end the step reaches, so the incremental and the recomputed funnel set it alike) and inherited. `admit`
+  compares a relaxed arrival but records it on no front. P-2: 158,902 nodes, 65,746 relaxed, 0 diverged. P-1
+  unchanged: 553 decided requests, 0 differ, 44 undecided. Unit test
+  `a_left_out_clampable_end_relaxes_the_funnel_for_good`.
+- **WP4′ (part 1).** The legal-only pass compares nothing; `deferred_arrivals`, `revived`, `next_open`,
+  `MeshSearch::deferred` and `Pathfinder::mesh_deferred_arrivals` are removed. Unit test
+  `the_legal_only_pass_compares_nothing`: on 64 small maps, 308 requests whose legal-only pass expands the same nodes
+  and reaches the same least model length with the rule on and off (the first pass prunes on 91 of them).
+- **WP4b (part 3, B-374).** `route_is_usable` holds a wedged leg after the first to `known_leg_permits`.
+  `MotionPolicy::route_permits_segment` had no other caller and is removed (`known_leg_permits` asks in the request's
+  class, the body's route class, so a jumper's leg keeps its cliff). The route-check property refuses no route and
+  counts at least one wedged later leg through an unseen structure.
+- P-4 (`a_legal_channel_is_never_given_up_for_a_fallback`) green.
+
+### 4.2 The diagnosis figures, confirmed (P-3)
+
+On `trees/am_512` (ceiling 512), the layout corpus and the golden corpora are **identical, request by request (length
+and fallback), to the design round's arm a2** (§3.5): 0 of 7,680 and 0 of 1,000 differ.
+
+| Corpus | Longer than uncapped | Expansions (× cap 4) | Ceiling binds (uncertified) | New fallbacks against cap 4 | Fallbacks where uncapped is legal |
+|---|---:|---:|---:|---:|---:|
+| Layout, 7,680 | **2**: `ws 8 q6` +0.004 % (emission), `ps 44 q0` +0.204 % (D-A3 departure) | × 11.11 | 136 (1.77 %) | 2: `pc 59 q9`, `ps 59 q9` (B-375) | 0 |
+| Golden, 1,000 | **0** | × 30.32 | 46 (4.60 %) | 0 | 0 |
+
+13 → 2 layout and 2 → 0 golden, as Amendment 2 predicted; both remaining routes are the causes Amendment 3 admits.
+P-5 holds. No other longer route exists, so S-N2 does not fire.
+
+### 4.3 The ceiling (Amendment 1, on the amended tree): S-N5 fires on the razed row
+
+Per measured tick (300 ticks minus 0, after each row's warm ticks): callgrind `Ir` for `64x64, 400`, `perf stat -e
+instructions:u` for the others, run under the gate lock by `ss-nav-c`; against `main` `a337a130`; the world checksum
+after the run's last tick.
+
+| Ceiling | `64x64, 400` | `showcase_canyon` | `128x128, 400` | `razed` (12 razed structures) |
+|---|---:|---:|---:|---:|
+| `main` | 86,555,812, `efffbb05…` | 119,735,253, `4c680d84…` | 40,047,985, `72fbe53c…` | 29,092,445, `99f7f322…` |
+| 16 | +0.005 %, same | +0.89 %, same | −0.01 %, same | **+17.55 %**, `2bddbb9c…` |
+| 32 | +0.005 %, same | +0.89 %, same | −0.01 %, same | **+9.06 %**, `86970508…` |
+| 64 | +0.005 %, same | +0.89 %, same | −0.01 %, same | **+5.31 %**, `c6dd8359…` |
+| 128 | +0.005 %, same | +0.89 %, same | −0.01 %, same | **+54.59 %**, `9b8e7955…` |
+| 256 | +0.005 %, same | +0.89 %, same | −0.01 %, same | **+81.42 %**, `ea3e1798…` |
+| 512 | +0.005 %, same | +0.89 %, same | −0.01 %, same | **+32.72 %**, `2951a3d4…` |
+
+- Three rows are within the bar at every ceiling and keep `main`'s world: the flat row never reaches TA*, the canyon
+  row's cost is D-1's (as in §1.9, +1.14 % then; +0.89 % now), and the 128 row is unchanged.
+- **The razed row exceeds +2 % at every ceiling, and its world moves at every ceiling, differently for each.** By
+  Amendment 1 ("if even 16 exceeds the bar on a row, stop and report"), S-N5 fires. `NAV_TA_STAR_STATE_EXPANSIONS`
+  stays 512 on the branch, unset by measurement.
+- The cost is not monotone in the ceiling because each ceiling's battle is a different battle: the razed row's units
+  route under partial knowledge round structures (WP-K made it the only world that moved then too, `DESIGN.md` §5),
+  so a different channel at one request changes the fight that follows.
+
+**Attribution** (callgrind on the razed row, self cost per measured tick by function, grouped; `razed/attr.py`):
+
+| Group | `main` | ceiling 16 | Difference |
+|---|---:|---:|---:|
+| D-1, the clearance funnel (`ClearanceFunnel::*`, `clearance_tangent`, `tangent_between`, the apex trie) | 137,811 | 1,056,554 | +918,743 |
+| D-2, the dominance table (`Fronts::*`, `admit`, `no_worse`) | 31,242 | 28,191 | −3,051 |
+| The rest of the mesh search (TA*, pulls, segment predicates, `Access::open`) | 8,767,756 | 11,008,569 | +2,240,813 |
+| The rest of `sim_map` (grid, vision, footprints) | 3,209,193 | 3,193,867 | −15,326 |
+| Everything else (the battle; `SimAngle::atan2`, shared with the funnel's arcs) | 17,033,719 | 19,010,633 | +1,976,914 |
+| Total (callgrind, per measured tick) | 29,179,722 | 34,297,813 | +5,118,091 (+17.54 %) |
+
+The same breakdown at ceiling 512 was stopped after 55 minutes under callgrind (its warm ticks alone ran longer
+than the whole of ceiling 16's run); the perf figure above stands for it.
+
+At ceiling 16, of the +5.12 M a tick: D-1's funnel (`ClearanceFunnel::*`, `clearance_tangent`, `tangent_between`)
+about +0.9 M; the rest of the mesh search (TA* itself, the pulls, the segment predicates and `Access::open` on more
+and deeper channels) +2.2 M; D-2's table nothing measurable; the remainder, about +2.0 M, is the moved battle (and
+`SimAngle::atan2`, which the funnel's arcs share with the game). The search's own share, about +3.2 M (+11 % of
+the row), is over the bar before the battle moves; S-N5 is the search's cost, not only the moved world's.
+
+### 4.4 WP6, prepared and shelved
+
+Prepared on ceiling 512 to know what moves, then not committed, as the ceiling is unset (patch
+`~/scratch/nav-build/c/wp6_provisional_512.patch`):
+- `PATH_GOLDEN` `0xa22d_2028_ed1d_1295` → `0x33f9_be86_76f2_8e28` (19 of 500 requests change, all shorter, least
+  0.928, request 332; each the reference arm's route except request 439, shorter than it; fallbacks unchanged, 2);
+  `CONTOUR_PATH_GOLDEN` `0x826e_4103_790a_1b71` → `0x42db_c197_d405_48cc` (24 change: 21 shorter, least 0.965,
+  request 302; 3 longer by at most 0.29 %, request 405, each the reference arm's own route; request 249 shorter
+  than the reference; fallbacks unchanged, 6). Identical in native release and debug and in `wasm32-wasip1` release
+  (the `wasm32-wasip1` debug run was stopped after the stop rule). `CONTOUR_ROUTE_CHECKSUM` does not move.
+- `a_legal_channel_is_sought_before_the_midpoints` (`pc 58 q13`): 48.591 → 48.192, the reference arm's route.
+- `free_vertices_beside_a_wall_stay_points`: B-258's case `(6, 8, 4, 5)` now passes and its mirror `(5, 8, 4, 5)`
+  fails (8.414 against the structure-free 8.257). Traced: with dominance off at ceilings 255 and 4,000 the search
+  returns the same 8.414 route, whose clamp kinks at (8.0, 5.0002) → (7.5001, 5.0) as B-258's case `(5, 8, 3, 6)`
+  does; B-258 itself, on a channel the cap of 4 happened not to take. `B258_CASES` swaps the two.
+- `known_refused_routes()` emptied: the property refuses no route.
+- **No pinned world moves** on ceiling 512: `sim_core`'s golden replays, the matchup matrix, the lockstep, full-match,
+  scenario, group-routing, collision-and-immobility and route-following targets and the unit tests are green apart
+  from the route-check pins (`~/scratch/nav-build/c/sim_core_tests.log`); every other `sim_map` target is green
+  (`sim_map_tests.log`).

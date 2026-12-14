@@ -812,3 +812,19 @@ q9` fall back where cap 4 routed; the uncapped search falls back too).
 
 Order of work: WP3a and WP4′ (parts 1 and 2), WP4b (part 3, B-374), then Amendment 1's ceiling measurement on the amended tree
 (`ss-nav-ceil`), then WP6 and WP7. WP5 stays withdrawn (B-258 open).
+
+## As built (implementation agent, round C, 2026-12-14; before merge)
+
+Round C built Amendment 2 (WP3a, WP4′, WP4b), confirmed the diagnosis figures, measured Amendment 1's ceiling on the
+amended tree and stopped at **S-N5** before WP6 ([evidence §4](../evidence/2026-12-14-partial-knowledge-navigation.md)).
+`origin/main` `a337a130` merged first (`993b8798`). No pin was re-recorded; the route pins and goldens stay red by design.
+
+| WP | Commit | As built |
+|---|---|---|
+| WP3a | `84469ccc` | Amendment 2 part 2: `ClearanceFunnel::relaxed` (any portal with a clampable end, inherited); a relaxed arrival is compared but joins no front. P-1 and P-2 green (P-2 counts 65,746 relaxed nodes of 158,902) |
+| WP4′ | `84469ccc` | Part 1: the legal-only pass compares nothing; D-4's deferral and its diagnostic (`MeshSearch::deferred`, `Pathfinder::mesh_deferred_arrivals`) removed, so §5's list loses `deferred`. `the_legal_only_pass_compares_nothing` green. P-4 green |
+| WP4b | `911575dc` | Part 3, B-374: `route_is_usable` holds wedged later legs to `known_leg_permits`; `MotionPolicy::route_permits_segment` removed (no other caller). P-6: no route refused (the five pins are WP6's to empty) |
+| Diagnosis | — | Confirmed exactly: the corpora equal the design round's a2 request by request; layout 2 routes longer than the uncapped search (`ws 8 q6`, `ps 44 q0`, Amendment 3's causes), golden 0; binds 1.77 % and 4.6 % at 512; new fallbacks `pc 59 q9`, `ps 59 q9` (B-375). S-N2 does not fire |
+| Ceiling | — | **S-N5 fires.** `64x64, 400` +0.005 %, `showcase_canyon` +0.89 %, `128x128, 400` −0.01 % at every ceiling, worlds unchanged; the razed row is above +2 % at every ceiling (+5.31 % at 64 to +81.42 % at 256; +17.55 % at 16) and its world moves at each. At 16 the search's own cost (D-1 about +0.9 M, the rest of the search about +2.2 M instructions a tick) is about +11 % of the row before the moved battle's share. The constant stays 512, unset by measurement |
+| WP6 | — | Prepared at 512 and shelved (patch in `~/scratch/nav-build/c/`): the two golden digests, `pc 58 q13`'s pin (48.192), `B258_CASES` (`(6, 8, 4, 5)` passes, its mirror `(5, 8, 4, 5)` fails by B-258's clamp, as without dominance), the property's pins emptied. No pinned world moves (golden replays, matrix, scenario and routing targets green) |
+| WP7 | — | Not built: S-N5 stopped the round. The proposed question is in the round's report |
