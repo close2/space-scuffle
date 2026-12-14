@@ -586,6 +586,9 @@ impl SimWorld {
                                     },
                                 });
                         }
+                    } else if self.defers_unfaced_teleport(ent_id, ability_index, target_pos) {
+                        // A teleport whose caster does not face its point turns first, in the
+                        // movement phase (plan `2026-12-14-cast-facing` Amendment 1).
                     } else if self.execute_ability_prevalidated(
                         ent_id,
                         ability_index,
@@ -657,8 +660,12 @@ impl SimWorld {
             .entities
             .get(&ent_id)
             .and_then(|ent| self.cast_ability(ent, ability_index));
+        // A caster that does not yet face its target leaves the cast to the movement phase of
+        // this tick too, which turns it (plan `2026-12-14-cast-facing` D-2).
         let at_once = match ability {
-            Some(ability) => self.casts_at_once(ent_id, ability),
+            Some(ability) => self.casts_at_once(ent_id, ability).map(|at_once| {
+                at_once && self.faces_cast_now(ent_id, ability_index, (target_pos, target_entity))
+            }),
             None => Ok(true),
         };
         match at_once {

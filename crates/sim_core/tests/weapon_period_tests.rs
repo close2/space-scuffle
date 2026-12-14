@@ -267,6 +267,7 @@ fn invalid_overclock_admission_preserves_costs_cooldowns_and_existing_buffs() ->
             usage: sim_types::AbilityUsage::default(),
             stops_without_deceleration: false,
             casts_while_moving: false,
+            facing_arc_deg: SimScalar::ZERO,
             transient: false,
             channel: None,
         }];

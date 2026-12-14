@@ -152,6 +152,7 @@ fn grant_landing(map: GameMap, seed: u64) -> Result<(SimWorld, UnitTypeId), Box<
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        facing_arc_deg: SimScalar::ZERO,
         transient: false,
         channel: None,
     }];

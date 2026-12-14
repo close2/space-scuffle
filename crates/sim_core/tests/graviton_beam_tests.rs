@@ -718,6 +718,7 @@ fn push_scratch_channel(w: &mut SimWorld, kind: UnitTypeId) -> u8 {
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        facing_arc_deg: SimScalar::from_i32(360),
         transient: false,
         channel: Some(ChannelSpec {
             range_slop: n(4),

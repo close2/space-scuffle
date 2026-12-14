@@ -1463,6 +1463,7 @@ fn install_scratch_cast(
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        facing_arc_deg: SimScalar::from_i32(360),
         transient: false,
         channel: None,
     });
@@ -1639,6 +1640,7 @@ fn an_instant_cast_is_sent_without_a_target_and_runs_on_each_caster() -> TestRes
         usage: sim_types::AbilityUsage::default(),
         stops_without_deceleration: false,
         casts_while_moving: false,
+        facing_arc_deg: SimScalar::ZERO,
         transient: false,
         channel: None,
     });

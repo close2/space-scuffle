@@ -1825,6 +1825,8 @@ impl References for AbilitySpec {
             usage,
             stops_without_deceleration: _,
             casts_while_moving: _,
+            // The cast facing arc is a number of degrees, never a reference; the twin copies it.
+            facing_arc_deg: _,
             transient: _,
             // A channel holds only a range slop and flags: numbers, never a reference.
             channel: _,

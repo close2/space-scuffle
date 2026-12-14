@@ -170,6 +170,7 @@ fn register_burrower(world: &mut SimWorld, cast: u16, leave: u16) -> UnitTypeId 
             usage: sim_types::AbilityUsage::default(),
             stops_without_deceleration: false,
             casts_while_moving: false,
+            facing_arc_deg: SimScalar::ZERO,
             transient: false,
             channel: None,
         }];
@@ -449,6 +450,7 @@ fn register_burrow_body(
             usage: sim_types::AbilityUsage::default(),
             stops_without_deceleration: false,
             casts_while_moving: false,
+            facing_arc_deg: SimScalar::ZERO,
             transient: false,
             channel: None,
         }];

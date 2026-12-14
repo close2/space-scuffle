@@ -1014,6 +1014,7 @@ fn mode_ability(
 ) -> SimResult<()> {
     ability_usage(definition, field, ability, modes)?;
     cast_stopping_flags(definition, field, ability)?;
+    facing_arc(definition, field, ability, modes)?;
     if !matches!(ability.target_kind, AbilityTargetKind::ToggleMode) {
         return if ability.leave_name.is_some() {
             Err(invalid(
@@ -1170,6 +1171,50 @@ fn cast_stopping_flags(definition: &str, field: &str, ability: &AbilitySpec) -> 
             "only a targeted cast approaches its target",
         )),
         None => Ok(()),
+    }
+}
+
+/// Checks the cast facing arc (`facing_arc_deg`; plan `2026-12-14-cast-facing` D-1) of an
+/// ability at `field` of `definition`, whose archetype holds `modes`: the width lies in
+/// `0..=360` degrees, and a non-zero width is authored only where the gate reads it, on a
+/// targeted effect cast (an effect tree aimed at a point or a unit), on a teleport aimed at a
+/// point (Amendment 1) or on a switch into a zoned mode. The default `0` is accepted
+/// everywhere, because nothing else reads it.
+fn facing_arc(
+    definition: &str,
+    field: &str,
+    ability: &AbilitySpec,
+    modes: &[UnitModeSpecDef],
+) -> SimResult<()> {
+    let arc = ability.facing_arc_deg;
+    let refuse = |reason: &'static str| {
+        Err(invalid(
+            definition,
+            &format!("{field}.facing_arc_deg"),
+            reason,
+        ))
+    };
+    if arc < SimScalar::ZERO || arc > SimScalar::from_i32(360) {
+        return refuse("an arc is between 0 and 360 degrees wide");
+    }
+    if arc == SimScalar::ZERO {
+        return Ok(());
+    }
+    let gated = match &ability.effect {
+        AbilityEffectSpec::Effect(_) => ability.is_targeted_cast(),
+        AbilityEffectSpec::BlinkTeleport { .. } => ability.is_point_teleport(),
+        AbilityEffectSpec::SwitchMode { mode_name } => modes
+            .iter()
+            .any(|mode| mode.mode_name == *mode_name && mode.zone.is_some()),
+        _ => false,
+    };
+    if gated {
+        Ok(())
+    } else {
+        refuse(
+            "only a targeted effect cast, a teleport aimed at a point or a switch into a zoned \
+             mode faces its target",
+        )
     }
 }
 
@@ -2580,6 +2625,7 @@ mod tests {
                 usage: sim_types::AbilityUsage::default(),
                 stops_without_deceleration: false,
                 casts_while_moving: false,
+                facing_arc_deg: SimScalar::ZERO,
                 transient: false,
                 channel: None,
             };
@@ -6411,7 +6457,8 @@ mod splash_arc_tests {
 #[cfg(test)]
 mod cast_stopping_flag_tests {
     //! Plan `2026-12-07-ability-no-deceleration` P-7: the cast-stopping flags only on a targeted
-    //! cast.
+    //! cast. Plan `2026-12-14-cast-facing` P-9: the cast facing arc between 0 and 360 degrees,
+    //! and non-zero only on a targeted effect cast or a switch into a zoned mode.
     use crate::catalog::{CatalogFile, UnitArchetypeDef};
     use crate::error::SimCoreError;
     use sim_types::{AbilityEffectSpec, AbilitySpec, AbilityTargetKind, OverclockSpec, SimScalar};
@@ -6496,6 +6543,7 @@ mod cast_stopping_flag_tests {
             usage: sim_types::AbilityUsage::default(),
             stops_without_deceleration: false,
             casts_while_moving: false,
+            facing_arc_deg: SimScalar::ZERO,
             transient: false,
             channel: None,
         });
@@ -6514,6 +6562,74 @@ mod cast_stopping_flag_tests {
             assert!(field.ends_with(".stops_without_deceleration"), "{field}");
             let field = refused_field(unit()?, pick, |a| a.casts_while_moving = true)?;
             assert!(field.ends_with(".casts_while_moving"), "{field}");
+        }
+        Ok(())
+    }
+
+    /// A targeted effect cast: an effect tree aimed at a point or a unit.
+    fn effect_cast(ability: &AbilitySpec) -> bool {
+        ability.is_targeted_cast() && matches!(ability.effect, AbilityEffectSpec::Effect(_))
+    }
+
+    /// The switch into a zoned mode: validation lets exactly one `ToggleMode` ability with a
+    /// positive cast range enter a zone (`catalog::modes`).
+    fn zoned_switch(ability: &AbilitySpec) -> bool {
+        toggle(ability) && ability.cast_range > SimScalar::ZERO
+    }
+
+    fn placed_structure(ability: &AbilitySpec) -> bool {
+        matches!(ability.effect, AbilityEffectSpec::PlaceStructure(_))
+    }
+
+    /// A toggle that enters no zone.
+    fn plain_toggle(ability: &AbilitySpec) -> bool {
+        toggle(ability) && !zoned_switch(ability)
+    }
+
+    fn arc(degrees: i32) -> impl Fn(&mut AbilitySpec) {
+        move |a: &mut AbilitySpec| a.facing_arc_deg = SimScalar::from_i32(degrees)
+    }
+
+    #[test]
+    fn a_facing_arc_outside_zero_to_a_full_circle_is_refused() -> TestResult {
+        for degrees in [-1, 361, 720] {
+            let field = refused_field(shipped_with(effect_cast)?, effect_cast, arc(degrees))?;
+            assert!(field.ends_with(".facing_arc_deg"), "{degrees}: {field}");
+        }
+        Ok(())
+    }
+
+    /// A teleport aimed at a point (plan `2026-12-14-cast-facing` Amendment 1).
+    fn point_teleport(ability: &AbilitySpec) -> bool {
+        ability.is_point_teleport()
+    }
+
+    #[test]
+    fn a_facing_arc_is_accepted_on_effect_casts_point_teleports_and_zoned_switches() -> TestResult {
+        for degrees in [0, 15, 180, 360] {
+            let picks: [fn(&AbilitySpec) -> bool; 3] = [effect_cast, point_teleport, zoned_switch];
+            for pick in picks {
+                let field = refused_field(shipped_with(pick)?, pick, arc(degrees))?;
+                assert_eq!(field, "accepted", "{degrees}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_non_zero_facing_arc_elsewhere_is_refused_and_zero_accepted() -> TestResult {
+        type Unit = Result<UnitArchetypeDef, Box<dyn std::error::Error>>;
+        type Build = fn() -> Unit;
+        type Pick = fn(&AbilitySpec) -> bool;
+        let cases: [(Build, Pick); 3] = [
+            (|| shipped_with(plain_toggle), plain_toggle),
+            (with_instant, instant),
+            (|| shipped_with(placed_structure), placed_structure),
+        ];
+        for (unit, pick) in cases {
+            let field = refused_field(unit()?, pick, arc(90))?;
+            assert!(field.ends_with(".facing_arc_deg"), "{field}");
+            assert_eq!(refused_field(unit()?, pick, arc(0))?, "accepted");
         }
         Ok(())
     }
