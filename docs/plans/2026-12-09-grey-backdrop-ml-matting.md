@@ -2603,6 +2603,53 @@ published state an accepted set:
   of the public repository at that commit.
 - A record pinned to a commit the repository does not have failed the run.
 
+### A7.13 As built: WP-H4a, the Automaton Directorate (2026-12-14, implementation agent)
+
+Evidence §14 has the figures. The media pin is `eea1fa54111174fc4d39c73dd207aa6dd9ed9519`.
+
+**What was built, as specified.**
+- 69 hand-in v2 ledger lines: every published, non-`damaged` g3 clip of the faction's 30 identities.
+- 26 identities baked from the checkout with `--media-source` and `--plates` and committed: 59 states, 128.2 MB of
+  PNG in one commit. They are nine units and all 17 structures.
+- `audit-media --strict` passes, with 34 of 34 required identities.
+- `tools/media_verify/run --rebake all` passes against the public repository at the pin.
+- The review sheets are in `~/scratch/wp-h4a/review/`. The batch waits for the owner's approval.
+
+**Not shipped (an identity ships whole).**
+- **`pulse_bot`.** The scale lock refuses its ground Idle (departure 1.61 %) and its ground Walk (13.35 %). §A3.9's
+  override is for hovering states only, so this is stopped and reported, with no override. The owner decides between
+  a regenerated clip and a ground-state override.
+- **`welder_drone`, `sky_bastion` and `vector_interceptor`** publish a state with no g3 clip: Cast for the welder,
+  Attack for the other two. The media pipeline made no such clip, and the strict audit refuses an atlas without
+  it. They keep their slate atlases until the clips exist.
+- The welder's g3 Idle needs `scale_lock: false` when it ships. It is a hover bob, with a departure of 0.54 %. The
+  override is not committed now, because it would change the seam treatment of the shipped slate atlas.
+
+**Choices the plan left open.**
+- **The `--agent` text** is "owner (Flow pipeline of the media repository, flow/chain_g3.sh)", because the log
+  names no person or agent.
+- **The evidence is §14**, because Amendment 8 took §13.
+
+**Tests the hand-in needed.**
+- `media_tests.rs`: the strict audit of the shipped bundle now passes the plates block, the routes and the declared
+  media repository, as `audit-media` does. Without the repository, a g3 record's `media` cannot be judged well
+  formed.
+- `crates/client/tests/data/flipbook_coverage.ron` gains `colossus_mech`, its first flipbook.
+- `smog_golden_tests.rs`: the four system goldens are re-recorded, because the app they run reads the real atlases.
+  The proof is the same as for the Veo batches: with `assets/textures` put back to `bbf195de`, all 19 tests passed
+  on the old values.
+
+**Open: `matte_v2_tests.rs` is red (needs a note).** A7.1 and A7.5 kept this file unchanged while `assets/videos/`
+holds its clips. But WP-H4 replaces the records it reads.
+- **T-1** bakes "today's clip" of each review hard unit through its shipped record. Five of the eight now cite g3
+  clips (`cloak_gunship`, `shock_golem`, `napalm_wheeler`, `jet_jumper`, `fusion_reactor_dome`) that are not in
+  `assets/videos/`. Their old clips are still there, but no record names them.
+- **T-2 to T-8** require every non-keyed state to be opaque. A plated state is straight alpha by design.
+
+The file is WP-X's to delete. Until then it needs a short note: limit T-1 to the records that still cite
+`assets/videos/`, and exempt `Plates` states from the opacity check. The note can also bring WP-X forward. This
+package does not change the file.
+
 ## Amendment 8 (planning, 2026-12-14): triage of the production refusals
 
 The g3 production run refused nine clips that Amendment 6's rule does not clear: six by P-5 (cut subject, one of them
