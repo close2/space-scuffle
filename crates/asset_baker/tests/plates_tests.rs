@@ -478,6 +478,7 @@ fn plates_reasons(work: &Work, spec: &PlatesSpec) -> Vec<String> {
         plates: Some(spec),
         routes: None,
         media_repository: None,
+        placeholders: None,
     };
     verify_provenance(&work.slug, &media, &context)
         .into_iter()

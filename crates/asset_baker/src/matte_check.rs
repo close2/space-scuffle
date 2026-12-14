@@ -1227,6 +1227,7 @@ mod tests {
             },
             states: BTreeMap::from([(AnimState::Idle, state)]),
             morphs: BTreeMap::new(),
+            placeholder: None,
         }
     }
 

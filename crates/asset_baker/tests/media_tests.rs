@@ -74,6 +74,7 @@ fn real_catalog_media_audit_is_ordered_and_strict_passes_only_with_the_ledger() 
             plates: None,
             routes: None,
             media_repository: None,
+            placeholders: None,
         },
     );
     assert!(!unverified.strict_accepted);
@@ -92,6 +93,7 @@ fn real_catalog_media_audit_is_ordered_and_strict_passes_only_with_the_ledger() 
             plates: None,
             routes: None,
             media_repository: None,
+            placeholders: None,
         },
     );
     assert_eq!(report.entries.len(), catalogs.units.archetypes().count());

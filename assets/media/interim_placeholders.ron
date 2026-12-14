@@ -1,0 +1,10 @@
+// Interim placeholder media (plan docs/plans/2026-12-15-swarm-playable.md D-1 to D-5).
+// Authorised by Q0223 (b) for the Sylvan Swarm only. Each entry shows a real, verified atlas of
+// another identity until the owner's media pipeline delivers the identity's own clips.
+// Remove an entry in the commit that installs the identity's real atlas.
+(
+    format_version: 1,
+    authority: "Q0223 (b)",
+    faction: "sylvan_swarm",
+    placeholders: [],
+)

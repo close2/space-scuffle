@@ -109,7 +109,8 @@ pub struct AtlasVerdict {
 }
 
 /// Every provenance record in `textures_dir` whose atlas has at least one slice with a `media`
-/// reference, sorted by name; only the `wanted` names when it is not empty.
+/// reference and is not an interim placeholder's (whose donor's record is checked instead),
+/// sorted by name; only the `wanted` names when it is not empty.
 ///
 /// # Errors
 /// [`MediaVerifyError::Io`] or a record that does not load;
@@ -138,7 +139,11 @@ pub fn media_records(
     for path in paths {
         let record = MediaProvenance::load(&path)?;
         let named = wanted.is_empty() || wanted.contains(&record.name);
+        // An interim placeholder's slices are its donor's (plan `2026-12-15-swarm-playable.md`
+        // D-3): its donor's record is checked, and re-baking them under the placeholder's name
+        // would compare the wrong manifest.
         if named
+            && record.placeholder.is_none()
             && slices(&record)
                 .iter()
                 .any(|(_, slice)| slice.media.is_some())

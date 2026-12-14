@@ -1,0 +1,610 @@
+//! Interim placeholder media: the list, its loader, and the installer (plan
+//! `docs/plans/2026-12-15-swarm-playable.md`, D-1 to D-5; owner answer Q0223 (b)).
+//!
+//! # Responsibility
+//! - **The list.** [`PlaceholderList`] is `assets/media/interim_placeholders.ron`: for each
+//!   identity of one faction that ships no media of its own, the **donor** whose verified real
+//!   atlas it shows until the owner's media pipeline delivers its own clips. [`PlaceholderList`]
+//!   refuses an unknown slug or donor, a repeated slug, a slug that is also a donor (or a donor
+//!   that is itself listed), a slug outside the list's faction, a slug of the required set and a
+//!   blank authority ([`PlaceholderError`]).
+//! - **Install.** [`install`] writes, for each entry, the donor's PNG byte for byte, the donor's
+//!   manifest with only `name` changed, and a format-5 provenance record
+//!   ([`crate::provenance::PlaceholderRecord`]) under the placeholder's slug. It refuses, before
+//!   writing anything, when a donor does not audit `Verified`, lacks a state the placeholder
+//!   publishes, or when the slug already has a real atlas.
+//!
+//! # How it fits
+//! `asset_baker placeholders install | check` calls [`install`] and
+//! [`crate::media_audit::MediaAuditReport::placeholder_problems`]; the audit grades an installed
+//! placeholder `InterimPlaceholder` against this list; the client reads the list to label the
+//! identities that show a placeholder. The list is data (charter §3.3, C6): adding, removing or
+//! re-pointing an entry needs no rebuild.
+//!
+//! # Invariants
+//! - A placeholder is a byte copy of a strict-verified real atlas, never procedural, never a
+//!   concept copy and never another placeholder (charter §1.2, D-1). Nothing here edits a frame,
+//!   runs FFmpeg or reads `assets/videos/`.
+//! - Install is all or nothing: every selected entry is checked before the first file is
+//!   written, and a re-run with unchanged donors writes identical bytes.
+//! - A real atlas always wins: an identity whose atlas is not itself a placeholder is never
+//!   overwritten.
+
+use crate::ledger::sha256_hex;
+use crate::manifest::FlipbookAtlasMeta;
+use crate::media::media_paths;
+use crate::media_audit::{audit_media, AuditInputs, MediaAuditStatus};
+use crate::provenance::{
+    provenance_path, MediaProvenance, PlaceholderRecord, ProvenanceError, RequiredSet,
+    PLACEHOLDER_PROVENANCE_FORMAT_VERSION,
+};
+use serde::{Deserialize, Serialize};
+use sim_core::UnitCatalog;
+use sim_types::AnimState;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+/// The list's path relative to the asset root.
+pub const PLACEHOLDER_LIST_FILE: &str = "media/interim_placeholders.ron";
+
+/// Version of the list's file format read by this module.
+pub const PLACEHOLDER_LIST_FORMAT_VERSION: u32 = 1;
+
+/// Failures to read the list or to install a placeholder. Every variant names the entry.
+#[derive(Debug, thiserror::Error)]
+pub enum PlaceholderError {
+    /// A file could not be read, copied or written.
+    #[error("placeholder I/O error at '{path}': {source}")]
+    Io {
+        /// The file.
+        path: PathBuf,
+        /// Underlying I/O error.
+        #[source]
+        source: std::io::Error,
+    },
+    /// The list is not valid RON of the expected shape.
+    #[error("cannot parse the placeholder list '{source_name}': {message}")]
+    Parse {
+        /// Where it came from.
+        source_name: String,
+        /// Parser error.
+        message: String,
+    },
+    /// The list's format version is not [`PLACEHOLDER_LIST_FORMAT_VERSION`].
+    #[error(
+        "the placeholder list's format_version {found} is not {PLACEHOLDER_LIST_FORMAT_VERSION}"
+    )]
+    FormatVersion {
+        /// The version found.
+        found: u32,
+    },
+    /// The list names no authority.
+    #[error("the placeholder list names no authority")]
+    BlankAuthority,
+    /// The list's faction is not in `factions.ron`.
+    #[error("the placeholder list's faction '{faction}' is not a catalog faction")]
+    UnknownFaction {
+        /// The faction slug.
+        faction: String,
+    },
+    /// A listed slug is not a catalog identity.
+    #[error("placeholder '{slug}' is not a catalog identity")]
+    UnknownSlug {
+        /// The slug.
+        slug: String,
+    },
+    /// A listed donor is not a catalog identity.
+    #[error("placeholder '{slug}': donor '{donor}' is not a catalog identity")]
+    UnknownDonor {
+        /// The placeholder.
+        slug: String,
+        /// The donor.
+        donor: String,
+    },
+    /// A slug is listed twice.
+    #[error("placeholder '{slug}' is listed twice")]
+    DuplicateSlug {
+        /// The slug.
+        slug: String,
+    },
+    /// A slug is also a donor, or a donor is itself listed: a placeholder never shows another
+    /// placeholder.
+    #[error("'{slug}' is both a placeholder and a donor")]
+    SlugIsDonor {
+        /// The identity listed in both roles.
+        slug: String,
+    },
+    /// A listed slug is not of the list's faction (D-1 rule 5).
+    #[error("placeholder '{slug}' is not of the faction '{faction}' the list authorises")]
+    OutsideFaction {
+        /// The slug.
+        slug: String,
+        /// The list's faction.
+        faction: String,
+    },
+    /// A listed slug is in the required set, which only real, verified media may satisfy.
+    #[error("placeholder '{slug}' is in the required set")]
+    InRequiredSet {
+        /// The slug.
+        slug: String,
+    },
+    /// The required set could not be read.
+    #[error(transparent)]
+    Provenance(#[from] ProvenanceError),
+    /// `--slug` names an identity the list does not.
+    #[error("'{slug}' is not in the placeholder list")]
+    NotListed {
+        /// The slug.
+        slug: String,
+    },
+    /// The donor does not audit `Verified` (D-1 rule 1).
+    #[error("placeholder '{slug}': donor '{donor}' is {status}, not Verified{}", if reasons.is_empty() { String::new() } else { format!(": {}", reasons.join(", ")) })]
+    DonorNotVerified {
+        /// The placeholder.
+        slug: String,
+        /// The donor.
+        donor: String,
+        /// The donor's audit status.
+        status: String,
+        /// Why it is not verified.
+        reasons: Vec<String>,
+    },
+    /// The donor's atlas lacks a state the placeholder publishes (D-1 rule 2).
+    #[error(
+        "placeholder '{slug}': donor '{donor}' has no {state:?} clip, which '{slug}' publishes"
+    )]
+    StateMissing {
+        /// The placeholder.
+        slug: String,
+        /// The donor.
+        donor: String,
+        /// The missing state.
+        state: AnimState,
+    },
+    /// The slug already has an atlas that is not a placeholder: a real atlas always wins.
+    #[error("'{slug}' has a real atlas; a placeholder never replaces it")]
+    RealAtlasPresent {
+        /// The slug.
+        slug: String,
+    },
+    /// The donor's manifest does not hold its `name` exactly once, so a copy with only the
+    /// name changed cannot be made.
+    #[error("placeholder '{slug}': the manifest of donor '{donor}' cannot be renamed: {reason}")]
+    ManifestNotRenamable {
+        /// The placeholder.
+        slug: String,
+        /// The donor.
+        donor: String,
+        /// Why.
+        reason: String,
+    },
+}
+
+/// One listed placeholder: `slug` shows `donor`'s atlas.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlaceholderEntry {
+    /// The identity that shows a placeholder; exact catalog slug.
+    pub slug: String,
+    /// The identity whose verified atlas it shows; exact catalog slug.
+    pub donor: String,
+}
+
+/// `assets/media/interim_placeholders.ron`, checked against the catalog and the required set.
+/// See the module docs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlaceholderList {
+    /// [`PLACEHOLDER_LIST_FORMAT_VERSION`].
+    pub format_version: u32,
+    /// The owner answer that authorises the list (e.g. `Q0223 (b)`).
+    pub authority: String,
+    /// The faction slug whose identities may be listed.
+    pub faction: String,
+    /// The entries, each slug once.
+    pub placeholders: Vec<PlaceholderEntry>,
+}
+
+impl PlaceholderList {
+    /// Reads the list at `path` and checks it against `catalog` and `required`.
+    ///
+    /// # Errors
+    /// [`PlaceholderError::Io`], or as [`Self::from_ron_str`].
+    pub fn load(
+        path: &Path,
+        catalog: &UnitCatalog,
+        required: &RequiredSet,
+    ) -> Result<Self, PlaceholderError> {
+        let text = std::fs::read_to_string(path).map_err(|source| PlaceholderError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        Self::parse(&text, &path.display().to_string(), catalog, required)
+    }
+
+    /// The list of the bundle at `assets_root`, checked against `catalog` and the bundle's
+    /// required set; `None` when the bundle has no list file (a temporary test bundle). The
+    /// shipped bundle always has one, possibly with no entry.
+    ///
+    /// # Errors
+    /// As [`Self::load`], or [`PlaceholderError::Provenance`] for the required set.
+    pub fn load_from_bundle(
+        assets_root: &Path,
+        catalog: &UnitCatalog,
+    ) -> Result<Option<Self>, PlaceholderError> {
+        let path = assets_root.join(PLACEHOLDER_LIST_FILE);
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let required = RequiredSet::load(
+            &assets_root.join(crate::provenance::REQUIRED_SET_FILE),
+            catalog,
+        )?;
+        Self::load(&path, catalog, &required).map(Some)
+    }
+
+    /// Parses a list and checks it against `catalog` and `required`.
+    ///
+    /// # Errors
+    /// [`PlaceholderError::Parse`], [`PlaceholderError::FormatVersion`],
+    /// [`PlaceholderError::BlankAuthority`], [`PlaceholderError::UnknownFaction`], or the first
+    /// entry that is invalid, in list order.
+    pub fn from_ron_str(
+        text: &str,
+        catalog: &UnitCatalog,
+        required: &RequiredSet,
+    ) -> Result<Self, PlaceholderError> {
+        Self::parse(text, "<string>", catalog, required)
+    }
+
+    fn parse(
+        text: &str,
+        source_name: &str,
+        catalog: &UnitCatalog,
+        required: &RequiredSet,
+    ) -> Result<Self, PlaceholderError> {
+        let list: Self = ron::from_str(text).map_err(|error| PlaceholderError::Parse {
+            source_name: source_name.to_string(),
+            message: error.to_string(),
+        })?;
+        list.validate(catalog, required)?;
+        Ok(list)
+    }
+
+    fn validate(
+        &self,
+        catalog: &UnitCatalog,
+        required: &RequiredSet,
+    ) -> Result<(), PlaceholderError> {
+        if self.format_version != PLACEHOLDER_LIST_FORMAT_VERSION {
+            return Err(PlaceholderError::FormatVersion {
+                found: self.format_version,
+            });
+        }
+        if self.authority.trim().is_empty() {
+            return Err(PlaceholderError::BlankAuthority);
+        }
+        let faction = catalog
+            .factions()
+            .faction_by_slug(&self.faction)
+            .ok_or_else(|| PlaceholderError::UnknownFaction {
+                faction: self.faction.clone(),
+            })?
+            .faction_id;
+        let slugs: BTreeSet<&str> = self.placeholders.iter().map(|e| e.slug.as_str()).collect();
+        let donors: BTreeSet<&str> = self.placeholders.iter().map(|e| e.donor.as_str()).collect();
+        let mut seen = BTreeSet::new();
+        for entry in &self.placeholders {
+            let slug = entry.slug.clone();
+            if !seen.insert(entry.slug.as_str()) {
+                return Err(PlaceholderError::DuplicateSlug { slug });
+            }
+            let Some(archetype) = catalog.get_by_slug(&entry.slug) else {
+                return Err(PlaceholderError::UnknownSlug { slug });
+            };
+            if catalog.get_by_slug(&entry.donor).is_none() {
+                return Err(PlaceholderError::UnknownDonor {
+                    slug,
+                    donor: entry.donor.clone(),
+                });
+            }
+            if donors.contains(entry.slug.as_str()) {
+                return Err(PlaceholderError::SlugIsDonor { slug });
+            }
+            if slugs.contains(entry.donor.as_str()) {
+                return Err(PlaceholderError::SlugIsDonor {
+                    slug: entry.donor.clone(),
+                });
+            }
+            if archetype.faction != faction {
+                return Err(PlaceholderError::OutsideFaction {
+                    slug,
+                    faction: self.faction.clone(),
+                });
+            }
+            if required.tier_of(&entry.slug).is_some() {
+                return Err(PlaceholderError::InRequiredSet { slug });
+            }
+        }
+        Ok(())
+    }
+
+    /// The donor listed for `slug`, if the list names it.
+    #[must_use]
+    pub fn donor_of(&self, slug: &str) -> Option<&str> {
+        self.placeholders
+            .iter()
+            .find(|entry| entry.slug == slug)
+            .map(|entry| entry.donor.as_str())
+    }
+
+    /// Whether the list has no entry.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.placeholders.is_empty()
+    }
+}
+
+/// What [`install`] did for one entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstalledPlaceholder {
+    /// The placeholder.
+    pub slug: String,
+    /// Its donor.
+    pub donor: String,
+    /// Whether any of its three files changed (`false` on an idempotent re-run).
+    pub changed: bool,
+}
+
+/// One entry checked and ready to write: the manifest and record texts, and the PNG to copy.
+struct PlannedPlaceholder {
+    slug: String,
+    donor: String,
+    donor_png: PathBuf,
+    png: PathBuf,
+    manifest: PathBuf,
+    manifest_text: String,
+    record_path: PathBuf,
+    record: MediaProvenance,
+}
+
+/// Installs the placeholders of `list` into `assets_root/textures` (every entry, or only those
+/// of `only` when it is not empty), as the module docs and plan D-4 say. The donors are audited
+/// with `inputs` (strict: give it the ledger and the media style), so a donor is used only when
+/// it audits `Verified`.
+///
+/// # Errors
+/// [`PlaceholderError::NotListed`] for an `only` slug the list does not name; the first entry,
+/// in list order, that fails a check ([`PlaceholderError::DonorNotVerified`],
+/// [`PlaceholderError::StateMissing`], [`PlaceholderError::RealAtlasPresent`],
+/// [`PlaceholderError::ManifestNotRenamable`]), in which case nothing is written; or an I/O
+/// failure while writing.
+pub fn install(
+    assets_root: &Path,
+    catalog: &UnitCatalog,
+    list: &PlaceholderList,
+    inputs: &AuditInputs<'_>,
+    only: &[String],
+) -> Result<Vec<InstalledPlaceholder>, PlaceholderError> {
+    if let Some(slug) = only.iter().find(|slug| list.donor_of(slug).is_none()) {
+        return Err(PlaceholderError::NotListed { slug: slug.clone() });
+    }
+    let report = audit_media(assets_root, catalog, inputs);
+    let textures = assets_root.join("textures");
+    let mut planned = Vec::new();
+    for entry in list
+        .placeholders
+        .iter()
+        .filter(|entry| only.is_empty() || only.contains(&entry.slug))
+    {
+        let donor_entry = report.entries.iter().find(|e| e.slug == entry.donor);
+        if let Some(donor) = donor_entry.filter(|e| e.status != MediaAuditStatus::Verified) {
+            return Err(PlaceholderError::DonorNotVerified {
+                slug: entry.slug.clone(),
+                donor: entry.donor.clone(),
+                status: format!("{:?}", donor.status),
+                reasons: donor.unverified.iter().map(ToString::to_string).collect(),
+            });
+        }
+        planned.push(plan_entry(&textures, catalog, list, entry)?);
+    }
+    planned.into_iter().map(write_planned).collect()
+}
+
+/// Checks one entry against its donor's files and the catalog, and prepares its files.
+fn plan_entry(
+    textures: &Path,
+    catalog: &UnitCatalog,
+    list: &PlaceholderList,
+    entry: &PlaceholderEntry,
+) -> Result<PlannedPlaceholder, PlaceholderError> {
+    let (slug, donor) = (entry.slug.clone(), entry.donor.clone());
+    let slug_paths = |name: &str| -> Result<(PathBuf, PathBuf, PathBuf), PlaceholderError> {
+        let (png, manifest) =
+            media_paths(textures, name).map_err(|_| PlaceholderError::UnknownSlug {
+                slug: name.to_string(),
+            })?;
+        Ok((png, manifest, provenance_path(textures, name)?))
+    };
+    let (png, manifest, record_path) = slug_paths(&slug)?;
+    let (donor_png, donor_manifest, donor_record_path) = slug_paths(&donor)?;
+    if (png.exists() || manifest.exists()) && !is_placeholder_record(&record_path) {
+        return Err(PlaceholderError::RealAtlasPresent { slug });
+    }
+    let read = |path: &Path| {
+        std::fs::read(path).map_err(|source| PlaceholderError::Io {
+            path: path.to_path_buf(),
+            source,
+        })
+    };
+    let donor_manifest_bytes = read(&donor_manifest)?;
+    let donor_meta = FlipbookAtlasMeta::load_from_ron(&donor_manifest).map_err(|error| {
+        PlaceholderError::ManifestNotRenamable {
+            slug: slug.clone(),
+            donor: donor.clone(),
+            reason: error.to_string(),
+        }
+    })?;
+    let archetype = catalog
+        .get_by_slug(&slug)
+        .ok_or_else(|| PlaceholderError::UnknownSlug { slug: slug.clone() })?;
+    if let Some(state) = catalog
+        .publishable_actions(archetype)
+        .iter()
+        .find(|state| !donor_meta.actions.contains_key(state))
+    {
+        return Err(PlaceholderError::StateMissing { slug, donor, state });
+    }
+    let manifest_text = renamed_manifest(&donor_manifest_bytes, &donor_meta, entry)?;
+    let donor_record = MediaProvenance::load(&donor_record_path)?;
+    let record = MediaProvenance {
+        format_version: PLACEHOLDER_PROVENANCE_FORMAT_VERSION,
+        name: slug.clone(),
+        atlas_sha256: donor_record.atlas_sha256.clone(),
+        manifest_sha256: sha256_hex(manifest_text.as_bytes()),
+        bake: donor_record.bake,
+        states: donor_record.states,
+        morphs: donor_record.morphs,
+        placeholder: Some(PlaceholderRecord {
+            donor: donor.clone(),
+            donor_atlas_sha256: sha256_hex(&read(&donor_png)?),
+            donor_manifest_sha256: sha256_hex(&donor_manifest_bytes),
+            donor_provenance_sha256: sha256_hex(&read(&donor_record_path)?),
+            authority: list.authority.clone(),
+        }),
+    };
+    Ok(PlannedPlaceholder {
+        slug,
+        donor,
+        donor_png,
+        png,
+        manifest,
+        manifest_text,
+        record_path,
+        record,
+    })
+}
+
+/// The donor's manifest text with only its `name` changed to the placeholder's, checked by
+/// parsing: the result must be the donor's manifest with that one field set (D-1 rule 3).
+fn renamed_manifest(
+    donor_bytes: &[u8],
+    donor_meta: &FlipbookAtlasMeta,
+    entry: &PlaceholderEntry,
+) -> Result<String, PlaceholderError> {
+    let refuse = |reason: &str| PlaceholderError::ManifestNotRenamable {
+        slug: entry.slug.clone(),
+        donor: entry.donor.clone(),
+        reason: reason.to_string(),
+    };
+    let text = std::str::from_utf8(donor_bytes).map_err(|_| refuse("it is not UTF-8"))?;
+    let field = format!("name: \"{}\",", entry.donor);
+    if text.matches(&field).count() != 1 {
+        return Err(refuse("its `name` field does not appear exactly once"));
+    }
+    let renamed = text.replacen(&field, &format!("name: \"{}\",", entry.slug), 1);
+    let mut expected = donor_meta.clone();
+    expected.name.clone_from(&entry.slug);
+    let parsed: FlipbookAtlasMeta =
+        ron::from_str(&renamed).map_err(|_| refuse("the renamed text does not parse"))?;
+    if parsed != expected {
+        return Err(refuse("renaming changed another field"));
+    }
+    Ok(renamed)
+}
+
+/// Whether `path` holds a provenance record that is an interim placeholder's. A missing or
+/// unreadable record is not one, so an atlas without a readable placeholder record counts as
+/// real.
+fn is_placeholder_record(path: &Path) -> bool {
+    MediaProvenance::load(path).is_ok_and(|record| record.placeholder.is_some())
+}
+
+/// Writes one planned placeholder's three files, reporting whether any byte changed.
+fn write_planned(planned: PlannedPlaceholder) -> Result<InstalledPlaceholder, PlaceholderError> {
+    let io = |path: &Path| {
+        let path = path.to_path_buf();
+        move |source| PlaceholderError::Io { path, source }
+    };
+    let before = snapshot(&[&planned.png, &planned.manifest, &planned.record_path]);
+    std::fs::copy(&planned.donor_png, &planned.png).map_err(io(&planned.png))?;
+    std::fs::write(&planned.manifest, &planned.manifest_text).map_err(io(&planned.manifest))?;
+    planned.record.save(&planned.record_path)?;
+    let after = snapshot(&[&planned.png, &planned.manifest, &planned.record_path]);
+    Ok(InstalledPlaceholder {
+        slug: planned.slug,
+        donor: planned.donor,
+        changed: before != after,
+    })
+}
+
+/// The SHA-256 of each file, or `None` for one that cannot be read.
+fn snapshot(paths: &[&Path]) -> Vec<Option<String>> {
+    paths
+        .iter()
+        .map(|path| std::fs::read(path).ok().map(|bytes| sha256_hex(&bytes)))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{renamed_manifest, PlaceholderEntry, PlaceholderError};
+    use crate::manifest::{ActionSlice, AtlasAlpha, FlipbookAtlasMeta, FlipbookLayout};
+    use sim_types::AnimState;
+    use std::collections::BTreeMap;
+
+    fn meta(name: &str) -> FlipbookAtlasMeta {
+        FlipbookAtlasMeta {
+            name: name.into(),
+            frame_width: 2,
+            frame_height: 2,
+            fps: 12,
+            total_frames: 2,
+            layout: FlipbookLayout::VerticalStrip,
+            morphs: BTreeMap::new(),
+            actions: BTreeMap::from([(
+                AnimState::Idle,
+                ActionSlice {
+                    start_frame: 0,
+                    frame_count: 2,
+                    looping: true,
+                    hold_last_frame: false,
+                    duration_ms: None,
+                },
+            )]),
+            alpha: AtlasAlpha::Opaque,
+        }
+    }
+
+    fn entry() -> PlaceholderEntry {
+        PlaceholderEntry {
+            slug: "copy".into(),
+            donor: "donor".into(),
+        }
+    }
+
+    /// The renamed manifest differs from the donor's text in the name alone and parses back to
+    /// the donor's manifest with that name.
+    #[test]
+    fn renaming_changes_the_name_alone() -> Result<(), Box<dyn std::error::Error>> {
+        let donor = meta("donor");
+        let text = ron::ser::to_string_pretty(&donor, ron::ser::PrettyConfig::default())?;
+        let renamed = renamed_manifest(text.as_bytes(), &donor, &entry())?;
+        assert_eq!(renamed, text.replacen("\"donor\"", "\"copy\"", 1));
+        let parsed: FlipbookAtlasMeta = ron::from_str(&renamed)?;
+        assert_eq!(parsed, meta("copy"));
+        Ok(())
+    }
+
+    /// A manifest whose name field cannot be found once is refused, not guessed at.
+    #[test]
+    fn a_manifest_without_one_name_field_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+        let donor = meta("donor");
+        let compact = ron::to_string(&donor)?;
+        assert!(matches!(
+            renamed_manifest(compact.as_bytes(), &donor, &entry()),
+            Err(PlaceholderError::ManifestNotRenamable { .. })
+        ));
+        Ok(())
+    }
+}
