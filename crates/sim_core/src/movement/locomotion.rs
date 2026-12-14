@@ -6188,4 +6188,92 @@ mod tests {
         );
         Ok(())
     }
+
+    /// One `Horizon` walker on open ground, walking east from (10, 16) to (40, 16) for
+    /// [`PUSHED_WALK_TICKS`] ticks; then, before one more tick, its achieved displacement is set
+    /// to `pushed` times its own step (its own step unchanged). Returns its own step of that tick.
+    /// The walker is the moving ground archetype of lowest id (by capability, charter §3.3).
+    fn step_after_a_push(pushed: i64) -> Result<SimVec2, Box<dyn std::error::Error>> {
+        use sim_types::{
+            MoverType, PlayerCommand, PlayerId, ShapeKind, Tick, TickBundle, UnitOrder,
+        };
+        let map = sim_map::GameMap::new(
+            48,
+            32,
+            sim_map::MapCell::default_ground(sim_map::CliffLevel(0)),
+        )?;
+        let mut world = crate::test_support::world(map, 0xD421);
+        assert!(world
+            .catalog
+            .movement_rules()
+            .contact()
+            .pipeline
+            .runs_horizon());
+        let kind = world
+            .catalog
+            .archetypes()
+            .filter(|a| {
+                !matches!(a.shape, ShapeKind::BuildingDome { .. })
+                    && a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
+            })
+            .map(|a| a.unit_type_id)
+            .min()
+            .ok_or("a moving ground archetype")?;
+        let walker = world.spawn_unit(kind, PlayerId(0), v(10.0, 16.0))?;
+        let mut commands = vec![PlayerCommand {
+            player_id: PlayerId(0),
+            entities: vec![walker],
+            order: UnitOrder::Move {
+                target: v(40.0, 16.0),
+            },
+            queue: false,
+        }];
+        for t in 0..=PUSHED_WALK_TICKS {
+            if t == PUSHED_WALK_TICKS {
+                let actor = world.entities.get_mut(&walker).ok_or("the walker lives")?;
+                let own = actor.own_velocity;
+                actor.velocity = SimVec2::new(
+                    SimScalar::from_raw(own.x.raw() * pushed),
+                    SimScalar::from_raw(own.y.raw() * pushed),
+                );
+            }
+            world.step(&TickBundle {
+                tick: Tick(t),
+                commands: std::mem::take(&mut commands),
+                state_checksum: None,
+            });
+        }
+        Ok(world
+            .entities
+            .get(&walker)
+            .ok_or("the walker lives")?
+            .own_velocity)
+    }
+
+    /// Ticks [`step_after_a_push`] walks before the push: past its acceleration to full speed.
+    const PUSHED_WALK_TICKS: u32 = 12;
+
+    /// Plan `2026-11-28-unified-crowd-horizon` §49.9 test 16 (rule `D-H21`): `HorizonContext`
+    /// carries the walker's own step, and the walk's call of `compute_step_velocity` passes it as
+    /// `HorizonInput::prev_velocity`. A walker whose achieved displacement was a push straight
+    /// back (of the length of its own forward step, so its acceleration budget is the same) steps
+    /// exactly as the same walker unpushed: the `T1` continuity reads its own step, not the push.
+    /// Read from the push, the 180° prev heading made `apply_heading_continuity` settle (a zero
+    /// step).
+    #[test]
+    fn the_walk_passes_its_own_step_as_the_prev_velocity() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let unpushed = step_after_a_push(1)?;
+        assert!(
+            unpushed.x > SimScalar::ZERO,
+            "premise: the walker walks east, {unpushed:?}"
+        );
+        let pushed = step_after_a_push(-1)?;
+        assert_eq!(
+            pushed, unpushed,
+            "the push is not read as the walker's heading"
+        );
+        Ok(())
+    }
 }
