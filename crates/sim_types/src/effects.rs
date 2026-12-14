@@ -819,7 +819,7 @@ mod tests {
         assert_eq!(damage.visibility, AttackVisibility::Hidden);
         let missile = |visibility: &str| {
             ron::from_str::<LaunchMissileDef>(&format!(
-                r#"(to: TargetUnit, speed: 1.0, impact: Use("hit"){visibility})"#
+                r#"(to: TargetUnit, speed: Some(1.0), impact: Use("hit"){visibility})"#
             ))
         };
         assert_eq!(missile("")?.visibility, AttackVisibility::Snapshot);
