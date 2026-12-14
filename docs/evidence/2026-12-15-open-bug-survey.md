@@ -184,7 +184,7 @@ shipped match can reach.
 ## 4. Proposals for the orchestrator: what would unblock the most rows
 
 Ordered by rows unblocked. Proposed question numbers start at Q0223 (the next free number: `open/` ends at Q0222 and
-`closed/` at Q0220). None is filed here.
+`closed/` at Q0220). None is filed here; see "Acted on" below.
 
 | # | Proposal | Kind | Rows it unblocks |
 |---|---|---|---|
@@ -198,3 +198,31 @@ Ordered by rows unblocked. Proposed question numbers start at Q0223 (the next fr
 | P-8 | **Housekeeping.** B-261 has never been on `main`: move it to the matte-v2 plan's own records and drop it from §4. B-293 was not reproduced and its mechanism is tracked by B-294 and B-304: close it as not reproduced. B-352: nudge Q0208 (U-33) | Short note | 2 (+1) |
 
 Taken together, P-1 to P-8 could clear or move about 45 of the 66 rows. Only P-2 and P-4 can run without the owner.
+
+**Acted on (orchestrator decisions, 2026-12-14, branch `plan-batch3`).**
+
+- P-1, P-5, P-6: filed as Q0223, Q0224 and Q0225 in `docs/questions/open/`, each non-blocking with a default that
+  changes nothing until answered. Q0223 uses the 2026-12-08 ledger ($93.00 of $230.00 left), not the $99.62 above.
+- P-4: B-117, B-118 and B-127 closed as one-off flakes by their own rule, with the evidence in each row. B-262 stays
+  open with this survey's note (eight failed CI runs, their logs unread). B-130 keeps its own rule.
+- P-8: B-293 closed as not reproduced. B-261 moved out of the register to the matte plan's §13, with a one-line
+  pointer row in `DESIGN.md` §4. **Q0208 (U-33) is still waiting** for an answer; B-352 stays deferred under its
+  default. Q0144, Q0173 and Q0175 stay in `open/` (their answers wait on Q0174 (b); Q0223 asks it).
+- With these, 61 of the 66 rows remain open on the branch.
+
+## 5. Owner questions waiting
+
+Each line names the rows (or the build) its answer unblocks.
+
+| Question | Asks | Default | Unblocks |
+|---|---|---|---|
+| Q0187 (follow-up) | Resume `D-H9` after its landing stopped? | (b) withheld | B-300 |
+| Q0204 | Give up a boxed attack-move after 10 s? | (a) | B-312 |
+| Q0211 | Build trial G's ranged straight approach? | (b) not built | B-294 (cause 1) |
+| Q0215 | A third rule for B-359's narrow gap? | (a) deferred | B-359, then B-310 and B-318 |
+| Q0208 | Cliff-mover engine details (U-33, ramp side walls) | U-33's default | B-352 |
+| Q0221 | Cost allowance for the exact channel choice | (d) | B-154, B-258, B-267, B-286 (and B-289) |
+| Q0222 | Add two traced model gaps to S-N2's causes | (a) | The navigation build's WP3–WP4 under S-N2; with Q0221, the same four rows |
+| Q0223 | Swarm media: wait, placeholders, or resume Veo | (a) wait | B-63a, B-235, B-281, B-282, B-345, B-327 (Swarm casters); Q0144, Q0173, Q0175 |
+| Q0224 | Hellbat, Archon, Battlecruiser analogues | (a) none | B-68, B-69, B-223 |
+| Q0225 | Accept six unsourced items as deviations | (a) research | B-5, B-89, B-96, B-315, B-339, B-351; then B-176's `Move` half |
