@@ -10,7 +10,10 @@
 //! # How it fits
 //! The mesh is latent (plan `docs/plans/2026-11-09-sc2-pathfinding.md`, WP5): the search and the
 //! segment predicate are tested in `funnel_tests.rs`, `pathfinding_properties.rs` and
-//! `reachability_tests.rs`.
+//! `reachability_tests.rs`. Two search properties of plan
+//! `2026-12-14-partial-knowledge-navigation` live here because they need this file's maps: P-4
+//! (B-286's request, `support/retry_map.rs`, never falls back while a channel with a legal pull
+//! exists) and P-12 (a pass's work bound on a lattice of unknown structures).
 //!
 //! # Invariants
 //! The digest test embeds the shipped map bytes so it also runs under `wasm32-wasip1`, where the
@@ -40,6 +43,8 @@ mod bevel;
 mod diagonal;
 #[path = "support/mesh_laws.rs"]
 mod mesh_laws;
+#[path = "support/retry_map.rs"]
+mod retry_map;
 
 use mesh_laws::{check_mesh_laws, check_runs};
 use proptest::collection::vec;
@@ -999,5 +1004,175 @@ fn box_shapes_cut_the_mesh_as_before() {
         CONTOUR_STRUCTURES_MESH_DIGEST,
         "digest {:#x}",
         mesh.digest()
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Partial-knowledge navigation (plan `2026-12-14-partial-knowledge-navigation` P-4, P-12).
+// ---------------------------------------------------------------------------------------------
+
+/// B-286's request on its map (`support/retry_map.rs`), with the corner structure when `corner`,
+/// and a pathfinder built for that map.
+fn retry_request(corner: bool) -> (GameMap, Vec<bool>, sim_map::Pathfinder) {
+    let (map, known) =
+        retry_map::map(corner).expect("invariant: the property's map is built as dumped");
+    let pathfinder = sim_map::Pathfinder::new(&map);
+    (map, known, pathfinder)
+}
+
+/// The request of [`retry_map`] under the knowledge mask `known`.
+fn retry_query(known: &[bool]) -> sim_map::PathRequestWithVision<'_> {
+    sim_map::PathRequestWithVision {
+        start: retry_map::raw(retry_map::START),
+        goal: retry_map::raw(retry_map::GOAL),
+        radius: SimScalar::from_raw(retry_map::RADIUS),
+        vision: None,
+        block_unexplored_ramps: false,
+        known_structures: Some(known),
+        class: sim_map::TerrainClass::GROUND,
+    }
+}
+
+/// P-4 of plan `2026-12-14-partial-knowledge-navigation` (B-286, R-2): the request starts wedged
+/// beside a straight structure wall, and its channels include ones whose inscribed pull is legal
+/// (a 15-point route of 48.06 with the legal-only retry uncapped, evidence §1.2 V-5). The route
+/// is no portal-midpoint fallback on the bare map or with the corner structure: every leg from
+/// the first waypoint where the disc fits passes the segment predicate under the request's
+/// knowledge, and every wedged leg before it passes for the unit's centre, as the search's own
+/// legality check holds it (pathfinding D-3). On the base the retry's visit cap leaves only
+/// channels with illegal pulls, and the request falls back to 58 portal midpoints.
+#[test]
+#[ignore = "B-286: plan 2026-12-14-partial-knowledge-navigation WP4 (D-4)"]
+fn a_legal_channel_is_never_given_up_for_a_fallback() {
+    for corner in [false, true] {
+        let (map, known, mut pathfinder) = retry_request(corner);
+        let request = retry_query(&known);
+        let centre_only = sim_map::PathRequestWithVision {
+            radius: SimScalar::ZERO,
+            ..request
+        };
+        assert!(
+            !pathfinder.segment_is_passable(&map, &request, request.start, request.start),
+            "corner {corner}: the start is wedged"
+        );
+        let route = pathfinder
+            .find_route_mesh(&map, &request)
+            .expect("invariant: the request's goal is open and a channel reaches it");
+        assert!(
+            !route.fallback,
+            "corner {corner}: the route fell back to {} portal midpoints ({})",
+            route.waypoints.len(),
+            route.total_length.to_f32()
+        );
+        let mut fits = false;
+        for leg in route.waypoints.windows(2) {
+            fits = fits || pathfinder.segment_is_passable(&map, &request, leg[0], leg[0]);
+            let held = if fits { &request } else { &centre_only };
+            assert!(
+                pathfinder.segment_is_passable(&map, held, leg[0], leg[1]),
+                "corner {corner}: the leg {:?} -> {:?} is illegal (disc fits {fits})",
+                leg[0],
+                leg[1]
+            );
+        }
+        assert!(fits, "corner {corner}: the disc fits at no waypoint");
+    }
+}
+
+/// Side, in cells, of [`lattice_map`].
+const LATTICE_SIDE: u32 = 24;
+
+/// First cell, on both axes, of [`lattice_map`]'s footprint, and its side in cells.
+const LATTICE_FOOTPRINT: (u32, u32) = (4, 16);
+
+/// P-12's map: open ground with a 16 × 16 footprint of 1 × 1 square structures. The request
+/// knows only the four in its middle (cells 11 and 12 on both axes); every other one is unknown.
+/// Each structure's outline is a run of mesh constraints, so the footprint is a lattice of free
+/// vertices and narrow triangles that a request round the known block may thread in many equally
+/// short ways: the worst case for a path-based search's work.
+fn lattice_map() -> (GameMap, Vec<bool>) {
+    let mut map = GameMap::new(
+        LATTICE_SIDE,
+        LATTICE_SIDE,
+        MapCell::default_ground(CliffLevel(0)),
+    )
+    .expect("invariant: a positive side is a valid map size");
+    let (first, side) = LATTICE_FOOTPRINT;
+    let mut known = vec![false; (LATTICE_SIDE * LATTICE_SIDE) as usize];
+    for y in first..first + side {
+        for x in first..first + side {
+            map.place_structure(
+                EntityId(60_000 + y * LATTICE_SIDE + x),
+                (x, y),
+                sim_map::StructureFootprint::square(1, 1),
+            )
+            .expect("invariant: the lattice's cells are open ground and distinct");
+            known[(y * LATTICE_SIDE + x) as usize] =
+                (11..=12).contains(&x) && (11..=12).contains(&y);
+        }
+    }
+    (map, known)
+}
+
+/// P-12 of plan `2026-12-14-partial-knowledge-navigation`: on [`lattice_map`], every request across
+/// the footprint through its centre (from each cell row beside its west side to the mirrored row
+/// beside its east side, and from the south to the north, two radii), whose straight leg the known
+/// block refuses, expands at most `3 × NAV_TA_STAR_TRIANGLE_VISITS × T` nodes per TA* pass for a
+/// mesh of `T` triangles, the module's work bound (`search.rs`); a route's `expansions` sums at
+/// most its two passes (without and with the start and goal reach checks). Plan WP3 replaces the
+/// visit cap by the ceiling `NAV_TA_STAR_STATE_EXPANSIONS` here, and adds the per-state half of
+/// P-12 (no state exceeds the ceiling) as a unit test of `search.rs`, which sees the per-state
+/// counts.
+#[test]
+fn the_ceiling_bounds_a_pass() {
+    let (map, known) = lattice_map();
+    let mut pathfinder = sim_map::Pathfinder::new(&map);
+    let triangles = pathfinder
+        .navmesh()
+        .expect("invariant: a 24 × 24 map has a mesh")
+        .triangle_count() as u64;
+    let per_pass = 3 * u64::from(sim_map::navmesh::search::NAV_TA_STAR_TRIANGLE_VISITS) * triangles;
+    let (first, side) = LATTICE_FOOTPRINT;
+    let (near, far) = (first - 2, first + side + 1);
+    let mut searched = 0;
+    let mut most = 0;
+    for &radius in &[0.5, 1.0] {
+        let radius = SimScalar::from_num(radius);
+        for a in first..first + side {
+            let mirrored = LATTICE_SIDE - 1 - a;
+            for (start, goal) in [((near, a), (far, mirrored)), ((a, near), (mirrored, far))] {
+                let centre = |(x, y): (u32, u32)| {
+                    map.cell_to_world_center(x, y)
+                        .expect("invariant: the cell is on the map")
+                };
+                let request = sim_map::PathRequestWithVision {
+                    start: centre(start),
+                    goal: centre(goal),
+                    radius,
+                    vision: None,
+                    block_unexplored_ramps: false,
+                    known_structures: Some(&known),
+                    class: sim_map::TerrainClass::GROUND,
+                };
+                let route = pathfinder
+                    .find_route_mesh(&map, &request)
+                    .expect("invariant: only the middle block is known, so a route exists");
+                let expansions = u64::from(route.expansions);
+                most = most.max(expansions);
+                assert!(
+                    expansions <= 2 * per_pass,
+                    "{start:?} -> {goal:?} r {}: {expansions} expansions above two passes of \
+                     {per_pass}",
+                    radius.to_f32()
+                );
+                searched += u32::from(expansions > 0);
+            }
+        }
+    }
+    eprintln!("{searched} searched requests, at most {most} expansions, {per_pass} per pass");
+    assert_eq!(
+        searched,
+        2 * 16 * 2,
+        "a request across the centre took its straight leg"
     );
 }
