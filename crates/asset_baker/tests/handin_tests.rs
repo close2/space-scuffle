@@ -1,7 +1,10 @@
 //! Clips and start pictures handed in by an outside generator (`docs/media/README.md`): the
 //! `import-handin` checks, the `external_downloaded` and `external_pin_downloaded` ledger lines,
 //! and the path of a recorded clip through `review`, `install-clip`, `bake-unit-videos` and
-//! `audit-media --strict` with the `ExternalVeo` provenance origin.
+//! `audit-media --strict` with the `ExternalVeo` provenance origin. Hand-in v2 (`import-handin
+//! --media`, plan `2026-12-09-grey-backdrop-ml-matting` WP-H1) is checked here against a
+//! media checkout built in a temporary directory; its end-to-end path with real plates is in
+//! `plates_tests.rs` (T-V1).
 //!
 //! # Fixtures
 //! Every hand-in is built in a temporary directory. Its clips are real H.264 MP4s with an AAC
@@ -420,9 +423,37 @@ fn import_and_install(bundle: &Bundle, state: AnimState, hue: u32) {
     assert!(installed.status.success(), "{}", text(&installed));
 }
 
+/// Makes the bundle's opaque-route style generation (`media_style.ron` `routes`) its current
+/// one and returns its id: the hand-in fixtures are opaque test patterns, and a clip asked on a
+/// generation of another route may not be baked opaque.
+fn make_opaque_generation_current(bundle: &Bundle) -> String {
+    let style = bundle.data().style;
+    let opaque = style
+        .routes
+        .iter()
+        .find(|(_, route)| **route == asset_baker::plates::AlphaRoute::Opaque)
+        .map(|(id, _)| id.clone())
+        .expect("the shipped routes have an opaque generation");
+    let path = bundle.root().join(asset_baker::prompts::MEDIA_STYLE_FILE);
+    let text = std::fs::read_to_string(&path).expect("style");
+    let current = format!("current: \"{}\"", style.style.current().id);
+    assert!(
+        text.contains(&current),
+        "the style names its current generation"
+    );
+    std::fs::write(
+        &path,
+        text.replacen(&current, &format!("current: \"{opaque}\""), 1),
+    )
+    .expect("write style");
+    opaque
+}
+
 #[test]
+#[allow(clippy::too_many_lines)]
 fn a_good_handin_imports_installs_bakes_and_audits_verified() {
     let bundle = Bundle::new(true);
+    let opaque = make_opaque_generation_current(&bundle);
     let slug = bundle.slug.clone();
     let states = [
         (AnimState::Idle, 0),
@@ -494,6 +525,25 @@ fn a_good_handin_imports_installs_bakes_and_audits_verified() {
         "an external origin is verified only against the ledger: {}",
         text(&without_ledger)
     );
+
+    // Opaque states of clips asked on a generation whose route is Plates are refused (D-6).
+    let style_path = bundle.root().join(asset_baker::prompts::MEDIA_STYLE_FILE);
+    let style_text = std::fs::read_to_string(&style_path).expect("style");
+    let route = format!("\"{opaque}\": Opaque,");
+    assert!(style_text.contains(&route), "the routes are one line each");
+    std::fs::write(
+        &style_path,
+        style_text.replacen(&route, &format!("\"{opaque}\": Plates,"), 1),
+    )
+    .expect("write style");
+    let rerouted = audit(true, "report-rerouted.json");
+    assert!(!rerouted.status.success(), "{}", text(&rerouted));
+    assert!(
+        String::from_utf8_lossy(&rerouted.stdout).contains("alpha route"),
+        "{}",
+        text(&rerouted)
+    );
+    std::fs::write(&style_path, style_text).expect("restore style");
 
     // An origin that no longer says what its ledger line says is not verified.
     let provenance_path = bundle
@@ -1043,4 +1093,392 @@ fn a_veo_seed_pin_is_frame_zero_of_its_clip_with_the_catalogs_idle_prompt() {
     assert_refused(&bundle, &dir, |error| {
         matches!(error, HandinError::PinNotDerived { .. })
     });
+}
+
+// --- Hand-in v2: clips read from a media checkout ---------------------------------------------
+
+use asset_baker::handin_media::{
+    import_media_clip, MediaClipRequest, MediaHandinContext, MediaLayout,
+};
+use asset_baker::ledger::{ClipGenerator, LedgerRecord};
+use std::fmt::Write as _;
+
+/// A media checkout in a temporary directory, laid out as the media repository is for the
+/// shipped current style generation, with the bundle's identity's clips.
+struct Checkout {
+    dir: tempfile::TempDir,
+    generation: String,
+    layout: MediaLayout,
+    log: String,
+    prompts: serde_json::Map<String, Value>,
+}
+
+impl Checkout {
+    fn new(bundle: &Bundle) -> Self {
+        let generation = bundle.data().style.style.current().id.to_string();
+        let layout = MediaLayout::of(&generation);
+        let dir = tempfile::tempdir().expect("tempdir");
+        for sub in [&layout.videos, &layout.keyframes, "prompts"] {
+            std::fs::create_dir_all(dir.path().join(sub)).expect("checkout dir");
+        }
+        Self {
+            dir,
+            generation,
+            layout,
+            log: String::new(),
+            prompts: serde_json::Map::new(),
+        }
+    }
+
+    fn root(&self) -> &Path {
+        self.dir.path()
+    }
+
+    /// Adds clip `stem` of tint `hue` (silent when `silent`), its log entry naming `picture`
+    /// (`start+end`, or `start` when `start_only`), a 2720×1530 keyframe `picture` unless it
+    /// exists, and a prompt carrying the generation's sentence after `look`.
+    fn add(
+        &mut self,
+        bundle: &Bundle,
+        stem: &str,
+        picture: &str,
+        (hue, silent, start_only): (u32, bool, bool),
+    ) {
+        make_clip(
+            &self
+                .root()
+                .join(&self.layout.videos)
+                .join(format!("{stem}.mp4")),
+            "1280x720",
+            hue,
+            silent,
+        );
+        let keyframe = self
+            .root()
+            .join(&self.layout.keyframes)
+            .join(format!("{picture}.png"));
+        if !keyframe.exists() {
+            write_picture(&keyframe, 2720, 1530);
+        }
+        let roles = if start_only { "start" } else { "start+end" };
+        writeln!(
+            self.log,
+            "{stem}.mp4 | Omni 1.2 Flash (Flow, Frames, 720p, 4s, x1) | grey/{picture}.png {roles} | 61s | a test clip"
+        )
+        .expect("writing to a String cannot fail");
+        let sentence = bundle.data().style.style.current().text().to_string();
+        self.prompts.insert(
+            stem.to_string(),
+            json!({ "frame": picture, "prompt": format!("The unit moves. {sentence}") }),
+        );
+        self.write();
+    }
+
+    fn write(&self) {
+        std::fs::write(self.root().join(&self.layout.log), &self.log).expect("log");
+        std::fs::write(
+            self.root().join(&self.layout.prompts),
+            serde_json::to_vec(&self.prompts).expect("prompts encode"),
+        )
+        .expect("prompts");
+    }
+
+    /// Hands in clip `stem` through the library with `agent`.
+    fn import(
+        &self,
+        bundle: &Bundle,
+        stem: &str,
+        agent: &str,
+    ) -> Result<HandinImport, HandinError> {
+        let data = bundle.data();
+        let context = MediaHandinContext {
+            catalog: &data.catalog,
+            style: &data.style,
+            request: &data.request,
+            ffprobe: Path::new("/usr/bin/ffprobe"),
+        };
+        let records = read_ledger(&bundle.ledger()).expect("ledger");
+        let mut ledger = Ledger::open(&bundle.ledger(), "test-run".into()).expect("open ledger");
+        import_media_clip(
+            &context,
+            &records,
+            &mut ledger,
+            &MediaClipRequest {
+                checkout: self.root(),
+                clip: stem,
+                style_version: None,
+                agent,
+            },
+        )
+    }
+}
+
+/// The bundle identity's clip stem for media state word `word`.
+fn stem(bundle: &Bundle, word: &str) -> String {
+    format!("{}_{word}", bundle.slug)
+}
+
+#[test]
+fn a_media_clip_is_recorded_where_it_lies_with_its_generator_keyframe_and_prompt() {
+    let bundle = Bundle::new(false);
+    let mut checkout = Checkout::new(&bundle);
+    let idle = stem(&bundle, "idle");
+    let attack = stem(&bundle, "attack");
+    checkout.add(&bundle, &idle, &idle, (0, false, false));
+    checkout.add(&bundle, &attack, &idle, (40, false, true));
+    let imported = checkout
+        .import(&bundle, &idle, "the owner's Flow pipeline")
+        .expect("imports");
+    assert_eq!(imported.attempt_id, idle);
+    let keyframe = std::fs::read(
+        checkout
+            .root()
+            .join(&checkout.layout.keyframes)
+            .join(format!("{idle}.png")),
+    )
+    .expect("keyframe");
+    let LedgerRecord { event, .. } = &imported.record;
+    match event {
+        LedgerEvent::ExternalDownloaded {
+            model,
+            generator_environment,
+            generator_agent,
+            generator,
+            style_version,
+            keyframe_sha256,
+            last_frame_sha256,
+            negative_prompt,
+            prompt_variant,
+            cost_usd_cents,
+            path,
+            handin,
+            media,
+            generated_utc,
+            ..
+        } => {
+            assert_eq!(model, "Omni 1.2 Flash");
+            assert_eq!(generator_environment, "Flow, Frames, 720p, 4s, x1");
+            assert_eq!(generator_agent, "the owner's Flow pipeline");
+            assert_eq!(*generator, ClipGenerator::Other);
+            assert_eq!(style_version.as_deref(), Some(checkout.generation.as_str()));
+            assert_eq!(
+                keyframe_sha256.as_deref(),
+                Some(sha256_hex(&keyframe).as_str())
+            );
+            assert_eq!(last_frame_sha256, keyframe_sha256);
+            assert_eq!(*negative_prompt, None);
+            assert_eq!(*prompt_variant, None);
+            assert_eq!(*cost_usd_cents, 0);
+            assert_eq!(generated_utc, "unrecorded");
+            assert_eq!(*path, format!("{}/{idle}.mp4", checkout.layout.videos));
+            assert_eq!(*handin, checkout.layout.log);
+            let media = media.as_ref().expect("a media block");
+            assert_eq!(media.clip, *path);
+            assert_eq!(media.keyframe_size, Some((2720, 1530)));
+            assert_eq!(media.prompts, checkout.layout.prompts);
+            assert!(media.log_entry.starts_with(&format!("{idle}.mp4 | ")));
+        }
+        other => panic!("not an external_downloaded line: {other:?}"),
+    }
+    // An Attack starts on the Idle keyframe and, sent as the start picture only, has no end.
+    let attacked = checkout
+        .import(&bundle, &attack, "the owner's Flow pipeline")
+        .expect("attack");
+    match &attacked.record.event {
+        LedgerEvent::ExternalDownloaded {
+            keyframe_sha256,
+            last_frame_sha256,
+            ..
+        } => {
+            assert_eq!(
+                keyframe_sha256.as_deref(),
+                Some(sha256_hex(&keyframe).as_str())
+            );
+            assert_eq!(*last_frame_sha256, None);
+        }
+        other => panic!("not an external_downloaded line: {other:?}"),
+    }
+    // Nothing was copied into the bundle, and the import spent nothing.
+    assert_eq!(
+        std::fs::read_dir(bundle.root().join("videos"))
+            .expect("videos")
+            .count(),
+        0
+    );
+    let history = LedgerHistory::load(&bundle.ledger()).expect("history");
+    let budget = BudgetConfig::load(&bundle.root().join("media/veo_budget.ron")).expect("budget");
+    assert_eq!(budget.spent_cents(&history).expect("spent"), 0);
+    // The same bytes are never recorded twice.
+    let again = checkout.import(&bundle, &idle, "the owner's Flow pipeline");
+    assert!(
+        matches!(again, Err(HandinError::AlreadyRecorded { .. })),
+        "{again:?}"
+    );
+    assert_eq!(bundle.ledger_lines().len(), 2);
+}
+
+#[test]
+fn a_media_clip_of_no_published_state_or_with_a_foreign_picture_is_refused() {
+    let bundle = Bundle::new(false);
+    let mut checkout = Checkout::new(&bundle);
+    let idle = stem(&bundle, "idle");
+    let damaged = stem(&bundle, "damaged");
+    checkout.add(&bundle, &damaged, &idle, (0, false, false));
+    let refused = checkout.import(&bundle, &damaged, "agent");
+    assert!(
+        matches!(refused, Err(HandinError::MediaClipName { .. })),
+        "{refused:?}"
+    );
+    // A unit publishes no Constructing state.
+    let construct = stem(&bundle, "construct");
+    checkout.add(&bundle, &construct, &idle, (0, false, false));
+    let refused = checkout.import(&bundle, &construct, "agent");
+    assert!(matches!(refused, Err(HandinError::Baker(_))), "{refused:?}");
+    // A Walk may start on its own keyframe, an Attack not on the Walk's, and no clip on another
+    // identity's.
+    let walk = stem(&bundle, "walk");
+    checkout.add(&bundle, &walk, &walk, (20, false, false));
+    checkout
+        .import(&bundle, &walk, "agent")
+        .expect("a Walk on its own keyframe");
+    let attack = stem(&bundle, "attack");
+    checkout.add(&bundle, &attack, &walk, (40, false, true));
+    let refused = checkout.import(&bundle, &attack, "agent");
+    assert!(
+        matches!(refused, Err(HandinError::MediaPictureForeign { .. })),
+        "{refused:?}"
+    );
+    let other = common::cli::another_combat_unit(&common::cli::shipped_catalog(), &bundle.slug);
+    let mut foreign = Checkout::new(&bundle);
+    foreign.add(&bundle, &idle, &format!("{other}_idle"), (0, false, false));
+    let refused = foreign.import(&bundle, &idle, "agent");
+    assert!(
+        matches!(refused, Err(HandinError::MediaPictureForeign { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(bundle.ledger_lines().len(), 1, "only the Walk was recorded");
+}
+
+#[test]
+fn a_media_clip_without_its_log_entry_keyframe_or_prompt_is_refused() {
+    let bundle = Bundle::new(false);
+    let idle = stem(&bundle, "idle");
+    let fresh = || {
+        let mut checkout = Checkout::new(&bundle);
+        checkout.add(&bundle, &idle, &idle, (0, false, false));
+        checkout
+    };
+    let mut checkout = fresh();
+    checkout.log = checkout
+        .log
+        .replace(&format!("{idle}.mp4 | "), "other.mp4 | ");
+    checkout.write();
+    let refused = checkout.import(&bundle, &idle, "agent");
+    assert!(
+        matches!(refused, Err(HandinError::MediaLogEntry { .. })),
+        "{refused:?}"
+    );
+
+    let checkout = fresh();
+    std::fs::remove_file(
+        checkout
+            .root()
+            .join(&checkout.layout.keyframes)
+            .join(format!("{idle}.png")),
+    )
+    .expect("remove keyframe");
+    let refused = checkout.import(&bundle, &idle, "agent");
+    assert!(
+        matches!(refused, Err(HandinError::FileMissing { .. })),
+        "{refused:?}"
+    );
+
+    let checkout = fresh();
+    std::fs::write(
+        checkout
+            .root()
+            .join(&checkout.layout.keyframes)
+            .join(format!("{idle}.png")),
+        b"not a png",
+    )
+    .expect("overwrite keyframe");
+    let refused = checkout.import(&bundle, &idle, "agent");
+    assert!(
+        matches!(refused, Err(HandinError::FormatMismatch { .. })),
+        "{refused:?}"
+    );
+
+    let mut checkout = fresh();
+    checkout.prompts.clear();
+    checkout.write();
+    let refused = checkout.import(&bundle, &idle, "agent");
+    assert!(
+        matches!(refused, Err(HandinError::MediaPromptMissing { .. })),
+        "{refused:?}"
+    );
+
+    let mut checkout = fresh();
+    checkout.prompts.insert(
+        idle.clone(),
+        json!({ "prompt": "The unit moves, on another backdrop." }),
+    );
+    checkout.write();
+    let refused = checkout.import(&bundle, &idle, "agent");
+    assert!(
+        matches!(refused, Err(HandinError::MediaPromptStyle { .. })),
+        "{refused:?}"
+    );
+
+    let checkout = fresh();
+    let refused = checkout.import(&bundle, &idle, "  ");
+    assert!(
+        matches!(refused, Err(HandinError::MediaAgentBlank)),
+        "{refused:?}"
+    );
+    assert!(bundle.ledger_lines().is_empty(), "a refusal writes nothing");
+}
+
+#[test]
+fn a_silent_media_clip_is_refused_and_the_cli_needs_clip_and_agent() {
+    let bundle = Bundle::new(false);
+    let mut checkout = Checkout::new(&bundle);
+    let idle = stem(&bundle, "idle");
+    checkout.add(&bundle, &idle, &idle, (0, true, false));
+    let refused = checkout.import(&bundle, &idle, "agent");
+    assert!(
+        matches!(refused, Err(HandinError::FormatMismatch { .. })),
+        "{refused:?}"
+    );
+    let output = bundle
+        .baker()
+        .arg("import-handin")
+        .arg("--media")
+        .arg(checkout.root())
+        .arg("--ledger")
+        .arg(bundle.ledger())
+        .output()
+        .expect("run baker");
+    assert!(
+        !output.status.success(),
+        "--media without --clip and --agent"
+    );
+    let mut sound = Checkout::new(&bundle);
+    sound.add(&bundle, &idle, &idle, (0, false, false));
+    let output = bundle
+        .baker()
+        .arg("import-handin")
+        .arg("--media")
+        .arg(sound.root())
+        .args([
+            "--clip",
+            &idle,
+            "--agent",
+            "the owner's Flow pipeline",
+            "--ledger",
+        ])
+        .arg(bundle.ledger())
+        .output()
+        .expect("run baker");
+    assert!(output.status.success(), "{}", text(&output));
+    assert_eq!(bundle.ledger_lines()[0]["generator"], "other");
 }

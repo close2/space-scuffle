@@ -9,6 +9,8 @@
 //! - [`StyleGenerations::check_sent`] says whether the texts of one request (its prompt and
 //!   negative prompt) carry a generation's sentence and terms; the strict audit, the ledger's
 //!   immutability test and `import-handin` use it.
+//! - `pin_text_by_generation` gives a generation whose sentence describes a clip the text a
+//!   start picture's prompt ends with instead ([`StyleGenerations::pin_text`]).
 //! - [`check_ledger_generations`] checks a whole ledger: every line that names a generation
 //!   names a registered one whose texts it carries, and no unit-clip start after the first
 //!   versioned one lacks a generation.
@@ -80,6 +82,8 @@ impl<'a> StyleRef<'a> {
 struct RawGenerations {
     current: String,
     versions: BTreeMap<String, StyleVersion>,
+    #[serde(default)]
+    pin_text_by_generation: BTreeMap<String, String>,
 }
 
 /// The registered style generations and the current one. See the module docs.
@@ -92,6 +96,12 @@ pub struct StyleGenerations {
     current: StyleVersion,
     /// Every registered generation by id.
     versions: BTreeMap<String, StyleVersion>,
+    /// Per generation, the text that ends a start picture's prompt in place of `pin_text` and
+    /// the generation's sentence (`pin_text_by_generation`; plan
+    /// `2026-12-09-grey-backdrop-ml-matting` D-6): a generation whose sentence describes a clip
+    /// (a locked camera, a loop) names the still's own. A generation not listed keeps `pin_text`
+    /// and its sentence.
+    pin_texts: BTreeMap<String, String>,
 }
 
 /// Why a set of style generations is refused ([`StyleGenerations::new`]).
@@ -116,6 +126,15 @@ pub enum StyleGenerationsError {
         /// The text given.
         since: String,
     },
+    /// `pin_text_by_generation` names a generation that is not registered, or gives it a blank
+    /// text.
+    #[error("style.pin_text_by_generation {id}: {reason}")]
+    BadPinText {
+        /// The generation named.
+        id: String,
+        /// What is wrong.
+        reason: &'static str,
+    },
     /// `current` names no registered generation.
     #[error("style.current '{current}' is not a registered generation (registered: {registered})")]
     UnknownCurrent {
@@ -130,7 +149,7 @@ impl TryFrom<RawGenerations> for StyleGenerations {
     type Error = StyleGenerationsError;
 
     fn try_from(raw: RawGenerations) -> Result<Self, Self::Error> {
-        Self::new(&raw.current, raw.versions)
+        Self::new(&raw.current, raw.versions)?.with_pin_texts(raw.pin_text_by_generation)
     }
 }
 
@@ -197,7 +216,48 @@ impl StyleGenerations {
             current_id: current.to_string(),
             current: chosen.clone(),
             versions,
+            pin_texts: BTreeMap::new(),
         })
+    }
+
+    /// These generations with `pin_texts` as their start pictures' texts
+    /// (`pin_text_by_generation`).
+    ///
+    /// # Errors
+    /// [`StyleGenerationsError::BadPinText`] for a generation that is not registered or a blank
+    /// text.
+    pub fn with_pin_texts(
+        mut self,
+        pin_texts: BTreeMap<String, String>,
+    ) -> Result<Self, StyleGenerationsError> {
+        for (id, text) in &pin_texts {
+            let bad = |reason| StyleGenerationsError::BadPinText {
+                id: id.clone(),
+                reason,
+            };
+            if !self.versions.contains_key(id) {
+                return Err(bad("not a registered generation"));
+            }
+            if text.trim().is_empty() {
+                return Err(bad("the text is blank"));
+            }
+        }
+        self.pin_texts = pin_texts;
+        Ok(self)
+    }
+
+    /// The text that ends a start picture's prompt on generation `id` in place of `pin_text`
+    /// and the generation's sentence, if `pin_text_by_generation` names one.
+    #[must_use]
+    pub fn pin_text(&self, id: &str) -> Option<&str> {
+        self.pin_texts.get(id).map(String::as_str)
+    }
+
+    /// Every `(generation, text)` of `pin_text_by_generation`, ordered by id.
+    pub fn pin_texts(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.pin_texts
+            .iter()
+            .map(|(id, text)| (id.as_str(), text.as_str()))
     }
 
     /// The generation new requests use.
@@ -265,6 +325,26 @@ impl StyleGenerations {
             }
         }
         Ok(())
+    }
+}
+
+impl StyleGenerations {
+    /// Whether the prompt of a start picture (an image request, which sends no negative
+    /// prompt) carries generation `id`: its `pin_text_by_generation` text when it has one, else
+    /// its sentence.
+    ///
+    /// # Errors
+    /// [`SentMismatch::Unregistered`] or [`SentMismatch::TextMissing`].
+    pub fn check_sent_still(&self, id: &str, prompt: &str) -> Result<(), SentMismatch> {
+        let generation = self
+            .get(id)
+            .ok_or_else(|| SentMismatch::Unregistered { id: id.to_string() })?;
+        let text = self.pin_text(id).unwrap_or_else(|| generation.text());
+        if prompt.contains(text) {
+            Ok(())
+        } else {
+            Err(SentMismatch::TextMissing { id: id.to_string() })
+        }
     }
 }
 
@@ -361,7 +441,8 @@ fn named_generation(event: &LedgerEvent) -> Option<(&str, &str, Option<&str>)> {
 /// Every problem of `ledger` under `generations` (A1.3, the immutability rule):
 /// - a line that names a generation must name a registered one whose sentence is in its prompt
 ///   and whose negative terms are in its negative prompt (an image request sends no negative
-///   prompt, so only its sentence is checked);
+///   prompt, so only its sentence is checked, or the generation's `pin_text_by_generation`
+///   text when it has one, [`StyleGenerations::check_sent_still`]);
 /// - no `request_started` line after the first one that names a generation may lack one,
 ///   since every unit-clip request from then on is composed on a generation.
 #[must_use]
@@ -376,12 +457,7 @@ pub fn check_ledger_generations(
         if let Some((id, prompt, negative)) = named_generation(event) {
             let image = matches!(event, LedgerEvent::ImageRequestStarted { .. });
             let result = if image {
-                generations
-                    .check_sent(id, prompt, None)
-                    .or_else(|error| match error {
-                        SentMismatch::TermsMissing { .. } => Ok(()),
-                        other => Err(other),
-                    })
+                generations.check_sent_still(id, prompt)
             } else {
                 generations.check_sent(id, prompt, negative)
             };
@@ -519,5 +595,86 @@ mod tests {
         let unknown = r#"(current: "c", versions: {"b": (since: "2026-12-03", text: "x")})"#;
         let error = ron::from_str::<StyleGenerations>(unknown).expect_err("unknown current");
         assert!(error.to_string().contains("not a registered generation"));
+        let pinned = r#"(current: "b", versions: {"b": (since: "2026-12-03", text: "x")}, pin_text_by_generation: {"b": "A still."})"#;
+        let generations: StyleGenerations = ron::from_str(pinned).expect("parses");
+        assert_eq!(generations.pin_text("b"), Some("A still."));
+        let stray = r#"(current: "b", versions: {"b": (since: "2026-12-03", text: "x")}, pin_text_by_generation: {"c": "A still."})"#;
+        let error = ron::from_str::<StyleGenerations>(stray).expect_err("unregistered");
+        assert!(
+            error.to_string().contains("pin_text_by_generation c"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_still_carries_its_generations_pin_text_or_else_its_sentence() {
+        let generations = two()
+            .with_pin_texts(BTreeMap::from([(
+                "b".to_string(),
+                "A still picture.".to_string(),
+            )]))
+            .expect("registered");
+        assert_eq!(generations.pin_text("a"), None);
+        assert_eq!(
+            generations.check_sent_still("b", "A beetle. A still picture."),
+            Ok(())
+        );
+        // The clip's sentence does not stand in for the still's text, and no negative terms
+        // are asked of a still.
+        assert_eq!(
+            generations.check_sent_still("b", "A beetle. New sentence."),
+            Err(SentMismatch::TextMissing { id: "b".into() })
+        );
+        assert_eq!(
+            generations.check_sent_still("a", "A beetle. Old sentence."),
+            Ok(())
+        );
+        assert_eq!(
+            generations.check_sent_still("z", "A beetle."),
+            Err(SentMismatch::Unregistered { id: "z".into() })
+        );
+        assert!(two()
+            .with_pin_texts(BTreeMap::from([("b".to_string(), " ".to_string())]))
+            .is_err());
+    }
+
+    #[test]
+    fn an_image_line_is_checked_against_its_generations_pin_text() {
+        use crate::ledger::{ApiMode, ImageRequestKind, LedgerRecord};
+        let generations = two()
+            .with_pin_texts(BTreeMap::from([(
+                "b".to_string(),
+                "A still picture.".to_string(),
+            )]))
+            .expect("registered");
+        let line = |prompt: &str| NumberedRecord {
+            line: 1,
+            record: LedgerRecord {
+                time_utc: "2026-12-14T00:00:00Z".to_string(),
+                unix_seconds: 0,
+                run_id: "run".to_string(),
+                event: LedgerEvent::ImageRequestStarted {
+                    request_id: "run/1".to_string(),
+                    set: "unit_pin".to_string(),
+                    element: "beetle".to_string(),
+                    mode: ApiMode::GeminiApi,
+                    kind: ImageRequestKind::UnitPin,
+                    model: "model".to_string(),
+                    prompt: prompt.to_string(),
+                    prompt_sha256: "0".repeat(64),
+                    source_sha256: None,
+                    seed: None,
+                    style_version: Some("b".to_string()),
+                },
+            },
+        };
+        assert_eq!(
+            check_ledger_generations(&[line("A beetle. A still picture.")], &generations),
+            Vec::new()
+        );
+        assert_eq!(
+            check_ledger_generations(&[line("A beetle. New sentence.")], &generations).len(),
+            1
+        );
     }
 }

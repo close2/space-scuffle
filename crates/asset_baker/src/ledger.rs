@@ -616,12 +616,19 @@ pub enum LedgerEvent {
         /// Why the rejection is withdrawn.
         reason: String,
     },
-    /// A clip generated outside this pipeline (by an outside agent, with its own tokens) and
-    /// handed in under `docs/media/veo-handin/<slug>/<state>/`, after `import-handin` checked
-    /// its bytes, its format and its prompt (module `handin`). It is the outside counterpart of
-    /// [`Self::Downloaded`]: review and `install-clip` accept it the same way, and a bake cites
-    /// it as a `ClipOrigin::ExternalVeo`. It is not a start request, so it costs nothing
-    /// against the total budget; `cost_usd_cents` is always 0.
+    /// A clip generated outside this pipeline (by an outside agent, with its own tokens), after
+    /// `import-handin` checked its bytes, its format and its prompt. It is the outside
+    /// counterpart of [`Self::Downloaded`] and comes in two forms:
+    /// - **hand-in v1** (module `handin`): a Veo clip handed in under
+    ///   `docs/media/veo-handin/<slug>/<state>/`; review and `install-clip` accept it as they
+    ///   accept a download, and a bake cites it as a `ClipOrigin::ExternalVeo`;
+    /// - **hand-in v2** (module `handin_media`, plan `2026-12-09-grey-backdrop-ml-matting`
+    ///   WP-H1): a clip of another generator ([`ClipGenerator::Other`], for example Google Flow),
+    ///   read from a checkout of the media repository, where it stays (field `media`); a bake
+    ///   cites it as a `ClipOrigin::ExternalClip`.
+    ///
+    /// It is not a start request, so it costs nothing against the total budget;
+    /// `cost_usd_cents` is always 0.
     ExternalDownloaded {
         /// Catalog slug.
         slug: String,
@@ -680,8 +687,17 @@ pub enum LedgerEvent {
         width: u32,
         /// Frame height in pixels.
         height: u32,
-        /// Where the clip is (the hand-in file).
+        /// Where the clip is: the hand-in file (v1), or the clip's path relative to the media
+        /// checkout (v2).
         path: String,
+        /// Which kind of generator made the clip: Veo (every v1 line, and the default of lines
+        /// written before the field existed, which then keep their bytes) or another one (v2).
+        #[serde(default, skip_serializing_if = "ClipGenerator::is_veo")]
+        generator: ClipGenerator,
+        /// Where a v2 clip, its keyframe, its prompt and its generation-log entry are in the
+        /// media checkout; `None` for v1 lines, and then not written.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        media: Option<MediaHandin>,
     },
     /// A start picture (pin) generated outside this pipeline and handed in under
     /// `docs/media/veo-handin/<slug>/pin/`, after `import-handin` checked its bytes, its format,
@@ -808,6 +824,51 @@ pub enum LedgerEvent {
         /// Why the rejection is withdrawn.
         reason: String,
     },
+}
+
+/// Which kind of generator made a handed-in clip (`external_downloaded`, plan
+/// `2026-12-09-grey-backdrop-ml-matting` D-9 and WP-H1).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipGenerator {
+    /// Google's Veo, as this pipeline would have asked it (hand-in v1); the clip's provenance
+    /// origin is `ExternalVeo`. Lines written before the field existed are Veo lines.
+    #[default]
+    Veo,
+    /// Any other generator (for example Google Flow with Omni), handed in from a media checkout
+    /// (hand-in v2); the clip's provenance origin is `ExternalClip`.
+    Other,
+}
+
+impl ClipGenerator {
+    /// Whether this is [`Self::Veo`], the value a line omits.
+    #[must_use]
+    pub fn is_veo(&self) -> bool {
+        *self == Self::Veo
+    }
+}
+
+/// Where a clip handed in by hand-in v2 and its inputs are in a checkout of the media
+/// repository (plan `2026-12-09-grey-backdrop-ml-matting` A7.3). Paths are relative to the
+/// checkout's root and use `/`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MediaHandin {
+    /// The clip (`raw/videos_<generation>/<stem>.mp4`).
+    pub clip: String,
+    /// The keyframe file the start picture was made from, if the clip had one
+    /// (`raw/keyframes_<generation>/<frame>.png`). The line's `keyframe_sha256` (and
+    /// `last_frame_sha256`, when the log says the picture was also the end picture) hash this
+    /// file; the generation log entry says how the picture sent was made from it.
+    pub keyframe: Option<String>,
+    /// The keyframe's width and height in pixels, when there is one.
+    pub keyframe_size: Option<(u32, u32)>,
+    /// The request list the prompt was read from (`prompts/clips_<generation>.json`).
+    pub prompts: String,
+    /// SHA-256 of that request list as read.
+    pub prompts_sha256: String,
+    /// The clip's entry in the generation log (`raw/videos_<generation>/log.md`), verbatim.
+    pub log_entry: String,
 }
 
 /// How an outside generator made a start picture (batch 2 of the Veo requests, §4.2).

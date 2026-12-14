@@ -34,7 +34,9 @@
 
 use crate::error::BakerError;
 use crate::ffmpeg_importer::{probe_video, VideoProbe};
-use crate::ledger::{sha256_hex, Ledger, LedgerError, LedgerEvent, LedgerHistory, LedgerRecord};
+use crate::ledger::{
+    sha256_hex, ClipGenerator, Ledger, LedgerError, LedgerEvent, LedgerHistory, LedgerRecord,
+};
 use crate::prompts::{build_action_prompt_on, KeyframeSource, MediaStyle};
 use crate::style_generations::StyleRef;
 use crate::veo_client::VeoRequestSettings;
@@ -276,6 +278,58 @@ pub enum HandinError {
         /// The JPEG.
         path: PathBuf,
     },
+    /// Hand-in v2: the clip's file stem is not `<catalog slug>_<state word>` of a state the
+    /// identity publishes (module `handin_media`).
+    #[error("media clip '{clip}': {reason}")]
+    MediaClipName {
+        /// The clip's file stem.
+        clip: String,
+        /// What is wrong.
+        reason: String,
+    },
+    /// Hand-in v2: the generation log has no single, well-formed entry for the clip.
+    #[error("generation log '{log}', clip '{clip}': {reason}")]
+    MediaLogEntry {
+        /// The log.
+        log: PathBuf,
+        /// The clip's file name.
+        clip: String,
+        /// What is wrong.
+        reason: String,
+    },
+    /// Hand-in v2: the request list has no prompt for the clip.
+    #[error("request list '{prompts}' has no prompt for clip '{clip}'")]
+    MediaPromptMissing {
+        /// The request list.
+        prompts: PathBuf,
+        /// The clip's file stem.
+        clip: String,
+    },
+    /// Hand-in v2: the clip's prompt does not carry the style generation's sentence, so the
+    /// clip was not asked on that generation.
+    #[error(
+        "clip '{clip}': its prompt does not carry style generation '{style_version}': {message}"
+    )]
+    MediaPromptStyle {
+        /// The clip's file stem.
+        clip: String,
+        /// The generation.
+        style_version: String,
+        /// What is missing.
+        message: String,
+    },
+    /// Hand-in v2: the log names a start picture made from a keyframe of another identity, or
+    /// of another state than the clip's own or Idle.
+    #[error("clip '{clip}': the generation log names the start picture '{picture}', which is not a keyframe of the clip's own state or Idle of its identity")]
+    MediaPictureForeign {
+        /// The clip's file stem.
+        clip: String,
+        /// The picture the log names.
+        picture: String,
+    },
+    /// Hand-in v2: no one is named as the agent who ran the generator.
+    #[error("hand-in v2 needs a non-blank --agent: who ran the generator")]
+    MediaAgentBlank,
 }
 
 impl From<BakerError> for HandinError {
@@ -1033,6 +1087,8 @@ fn import_clip(
         width: probe.width,
         height: probe.height,
         path: path.display().to_string(),
+        generator: ClipGenerator::Veo,
+        media: None,
     })?;
     Ok(HandinImport {
         slug: slug.to_string(),

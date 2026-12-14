@@ -228,6 +228,7 @@ impl Fixture {
                 ledger,
                 styles,
                 plates: None,
+                routes: None,
             },
         )
     }
@@ -1078,6 +1079,7 @@ fn a_bake_writes_provenance_that_the_audit_verifies() {
             ledger: None,
             styles: None,
             plates: None,
+            routes: None,
         },
     );
     let entry = report.entries.iter().find(|e| e.slug == slug).unwrap();
@@ -1183,6 +1185,7 @@ fn a_repaired_state_records_its_seam_and_the_audit_still_verifies() {
             ledger: None,
             styles: None,
             plates: None,
+            routes: None,
         },
     );
     let entry = report.entries.iter().find(|e| e.slug == slug).unwrap();
@@ -1409,7 +1412,8 @@ fn every_shipped_provenance_file_verifies() {
             required: &required,
             ledger: Some(&ledger),
             styles: Some(&shipped_style.style),
-            plates: None,
+            plates: Some(&shipped_style.plates),
+            routes: Some(&shipped_style.routes),
         },
     );
     let textures = shipped_assets().join("textures");

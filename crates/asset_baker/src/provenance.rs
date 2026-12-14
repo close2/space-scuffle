@@ -29,7 +29,10 @@
 //!   record cannot point outside the bundle.
 //! - `LegacyVeo` is real Veo output whose request was not recorded; it says so instead of
 //!   inventing an operation. `ExternalVeo` is real Veo output an outside generator handed in;
-//!   it cites the ledger's `external_downloaded` line and must agree with it field for field. `Veo` cites the ledger line that downloaded the clip, and its end
+//!   it cites the ledger's `external_downloaded` line and must agree with it field for field.
+//!   `ExternalClip` is another generator's clip: hand-in v2 records it and it is checked the
+//!   same way; without a ledger line (a scratch bake) it stays unverified. `Veo` cites the
+//!   ledger line that downloaded the clip, and its end
 //!   frame (`last_frame_sha256`, plan `2026-11-04-veo-seamless-loops.md` D-4) must equal the
 //!   one the request's `request_started` line recorded.
 //! - Written files end every line in `\n` on every host.
@@ -39,6 +42,9 @@
 //!   was done, and `decode` only by a canonical decode (D-10 of plan
 //!   `2026-11-30-unit-matte-v2-and-glass-landing`); [`crate::canonical_decode::verify_decoded`]
 //!   re-decodes a clip against it.
+//! - A state's matte agrees with the alpha route of its clip's style generation
+//!   (`media_style.ron` `routes`) when the audit is given the routes; a plated state needs a
+//!   generation with the plates route.
 //! - **Format 3** (D-10 of that plan) adds each state's `matte` ([`StateMatte`]): `Keyed` with
 //!   the spec hash, measured key, noise and coverage, or `Opaque` for a `per_clip: Opaque`
 //!   clip. It is written only by a bake with a matte spec. Format 1 records (no matte) and the
@@ -48,7 +54,7 @@ use crate::canonical_decode::DecodeRecord;
 use crate::error::BakerError;
 use crate::ffmpeg_importer::{bake_slices_with_plates, FrameSpec, PlatesInputs};
 use crate::framing::BakeFraming;
-use crate::ledger::{sha256_hex, LedgerEvent, LedgerRecord, NumberedRecord};
+use crate::ledger::{sha256_hex, ClipGenerator, LedgerEvent, LedgerRecord, NumberedRecord};
 use crate::loop_metrics::SeamRepair;
 use crate::manifest::{FlipbookAtlasMeta, Morph, SliceKey};
 pub use crate::matte::{MatteSpec, OpaqueReason, StateMatte};
@@ -882,8 +888,9 @@ pub fn veo_origin_from_ledger(
     }
 }
 
-/// The [`ClipOrigin::ExternalVeo`] that an `external_downloaded` event on ledger line `line`
-/// gives its clip, or `None` for any other event.
+/// The origin that an `external_downloaded` event on ledger line `line` gives its clip: a
+/// [`ClipOrigin::ExternalVeo`] for a Veo clip (hand-in v1), a [`ClipOrigin::ExternalClip`]
+/// citing the line for another generator's clip (hand-in v2). `None` for any other event.
 #[must_use]
 pub fn external_origin(event: &LedgerEvent, line: usize) -> Option<ClipOrigin> {
     match event {
@@ -897,18 +904,34 @@ pub fn external_origin(event: &LedgerEvent, line: usize) -> Option<ClipOrigin> {
             generator_environment,
             generator_agent,
             style_version,
+            generator,
             ..
-        } => Some(ClipOrigin::ExternalVeo {
-            model: model.clone(),
-            operation: operation.clone(),
-            prompt_sha256: prompt_sha256.clone(),
-            prompt_variant: prompt_variant.clone(),
-            keyframe_sha256: keyframe_sha256.clone(),
-            last_frame_sha256: last_frame_sha256.clone(),
-            generator: format!("{generator_environment}: {generator_agent}"),
-            ledger_line: line,
-            style_version: style_version.clone(),
-        }),
+        } => {
+            let described = format!("{generator_environment}: {generator_agent}");
+            Some(match generator {
+                ClipGenerator::Veo => ClipOrigin::ExternalVeo {
+                    model: model.clone(),
+                    operation: operation.clone(),
+                    prompt_sha256: prompt_sha256.clone(),
+                    prompt_variant: prompt_variant.clone(),
+                    keyframe_sha256: keyframe_sha256.clone(),
+                    last_frame_sha256: last_frame_sha256.clone(),
+                    generator: described,
+                    ledger_line: line,
+                    style_version: style_version.clone(),
+                },
+                ClipGenerator::Other => ClipOrigin::ExternalClip {
+                    generator: described,
+                    model: model.clone(),
+                    prompt_sha256: Some(prompt_sha256.clone()),
+                    prompt_variant: prompt_variant.clone(),
+                    keyframe_sha256: keyframe_sha256.clone(),
+                    last_frame_sha256: last_frame_sha256.clone(),
+                    style_version: style_version.clone(),
+                    ledger_line: Some(line),
+                },
+            })
+        }
         _ => None,
     }
 }
@@ -1310,8 +1333,9 @@ pub enum UnverifiedReason {
         message: String,
     },
     /// An `ExternalClip` origin that cannot be verified (plan
-    /// `2026-12-09-grey-backdrop-ml-matting.md`, D-9): unrecorded, or recorded before hand-in v2
-    /// can check it.
+    /// `2026-12-09-grey-backdrop-ml-matting.md`, D-9): no ledger line or no prompt is recorded
+    /// (a scratch bake's `--external-origin`). A recorded one is checked against its
+    /// `external_downloaded` line like an `ExternalVeo` origin ([`Self::LedgerLineMismatch`]).
     ExternalClipUnverified {
         /// The state.
         state: AnimState,
@@ -1324,6 +1348,16 @@ pub enum UnverifiedReason {
         /// The state.
         state: AnimState,
         /// Why.
+        message: String,
+    },
+    /// A state's matte disagrees with the alpha route of the style generation its clip was
+    /// asked on (`media_style.ron` `routes`, plan `2026-12-09-grey-backdrop-ml-matting` D-6):
+    /// for example a grey clip baked opaque, or a plated state whose clip names no generation
+    /// with the plates route.
+    RouteMismatch {
+        /// The state.
+        state: AnimState,
+        /// What differs.
         message: String,
     },
 }
@@ -1408,6 +1442,9 @@ impl std::fmt::Display for UnverifiedReason {
             Self::PlatesNotAccepted { state, message } => {
                 write!(f, "{state:?}: P-8: {message}")
             }
+            Self::RouteMismatch { state, message } => {
+                write!(f, "{state:?}: alpha route: {message}")
+            }
         }
     }
 }
@@ -1431,6 +1468,9 @@ pub struct VerifyContext<'a> {
     /// The `plates` block of `media_style.ron`, whose accepted tools a plated state's tool and
     /// alpha source must be among (P-8); without it a plated state is unverified.
     pub plates: Option<&'a crate::plates::PlatesSpec>,
+    /// The `routes` of `media_style.ron` (D-6): each state's matte must agree with the route
+    /// of the generation its clip was asked on. Without them no state is checked for its route.
+    pub routes: Option<&'a BTreeMap<String, crate::plates::AlphaRoute>>,
 }
 
 /// Every reason why `media` of `slug` is not verified; empty when it is. See the module docs.
@@ -1474,6 +1514,9 @@ pub fn verify_provenance(
         check_clip(*state, record, context.videos_dir, &mut reasons);
         check_origin(slug, *state, record, context.ledger, &mut reasons);
         check_plates(*state, record, context.plates, &mut reasons);
+        if let Some(routes) = context.routes {
+            check_route(*state, record, routes, &mut reasons);
+        }
         if let Some(ledger) = context.ledger {
             if let Some((style_version, message)) =
                 style_problem(ledger, &record.origin, context.styles)
@@ -1491,7 +1534,8 @@ pub fn verify_provenance(
 
 /// The texts a clip's request sent and the generation its ledger line records: `(recorded
 /// generation, prompt, negative prompt)`, for the origin's start line (a `Veo` origin) or its
-/// `external_downloaded` line (an `ExternalVeo` origin); `None` when the line is not found.
+/// `external_downloaded` line (an `ExternalVeo` origin, or an `ExternalClip` origin that cites
+/// one); `None` when the line is not found or none is cited.
 fn sent_texts<'a>(
     ledger: &'a [NumberedRecord],
     origin: &ClipOrigin,
@@ -1516,7 +1560,11 @@ fn sent_texts<'a>(
             )),
             _ => None,
         },
-        ClipOrigin::ExternalVeo { ledger_line, .. } => ledger
+        ClipOrigin::ExternalVeo { ledger_line, .. }
+        | ClipOrigin::ExternalClip {
+            ledger_line: Some(ledger_line),
+            ..
+        } => ledger
             .iter()
             .find(|numbered| numbered.line == *ledger_line)
             .and_then(|numbered| match &numbered.record.event {
@@ -1743,6 +1791,70 @@ fn check_clip(
     }
 }
 
+/// The alpha route rule (plan `2026-12-09-grey-backdrop-ml-matting.md`, D-6): the state's
+/// matte must be the one the route of its clip's style generation asks for (`Opaque`: no
+/// matte or an `Opaque` one; `Keyed`: `Keyed`; `Plates`: `Plates`), and a plated state's clip
+/// must name a generation whose route is `Plates`. A clip that names no generation, or one
+/// without a route, is not checked otherwise: such records predate the routes.
+fn check_route(
+    state: AnimState,
+    record: &StateProvenance,
+    routes: &BTreeMap<String, crate::plates::AlphaRoute>,
+    reasons: &mut Vec<UnverifiedReason>,
+) {
+    use crate::plates::AlphaRoute;
+    let generation = match &record.origin {
+        ClipOrigin::Veo { style_version, .. }
+        | ClipOrigin::ExternalVeo { style_version, .. }
+        | ClipOrigin::ExternalClip { style_version, .. } => style_version.as_deref(),
+        ClipOrigin::LegacyVeo { .. } => None,
+    };
+    let route = generation.and_then(|id| routes.get(id).map(|route| (id, *route)));
+    let plated = matches!(record.matte, Some(StateMatte::Plates { .. }));
+    let message = match route {
+        None if plated => Some(format!(
+            "baked from plates, but its clip names {} with no plates route",
+            generation.map_or_else(
+                || "no style generation".to_string(),
+                |id| format!("style generation '{id}'")
+            )
+        )),
+        None => None,
+        Some((id, route)) => {
+            let agrees = match route {
+                AlphaRoute::Opaque => {
+                    matches!(record.matte, None | Some(StateMatte::Opaque { .. }))
+                }
+                AlphaRoute::Keyed => matches!(
+                    record.matte,
+                    Some(StateMatte::Keyed { .. } | StateMatte::LegacyV2(_))
+                ),
+                AlphaRoute::Plates => plated,
+            };
+            (!agrees).then(|| {
+                format!(
+                    "style generation '{id}' has the route {route:?}, but the state was baked {}",
+                    matte_kind(record.matte.as_ref())
+                )
+            })
+        }
+    };
+    if let Some(message) = message {
+        reasons.push(UnverifiedReason::RouteMismatch { state, message });
+    }
+}
+
+/// How a state was matted, in words, for [`check_route`]'s messages.
+fn matte_kind(matte: Option<&StateMatte>) -> &'static str {
+    match matte {
+        None => "without a matte (opaque)",
+        Some(StateMatte::Opaque { .. }) => "opaque",
+        Some(StateMatte::Keyed { .. }) => "keyed",
+        Some(StateMatte::LegacyV2(_)) => "keyed (a format-2 record)",
+        Some(StateMatte::Plates { .. }) => "from plates",
+    }
+}
+
 /// P-8 (plan `2026-12-09-grey-backdrop-ml-matting.md`, D-4): a plated state's tool and alpha
 /// source must be accepted by the `plates` spec, and its parameters must be today's.
 fn check_plates(
@@ -1812,18 +1924,19 @@ fn check_origin(
             prompt_sha256,
             ledger_line,
             ..
-        } => {
-            // Hand-in v2 (WP-H of plan 2026-12-09-grey-backdrop-ml-matting) records these
-            // clips in the ledger; until it lands, none can be verified.
-            let message = match (ledger_line, prompt_sha256) {
-                (None, _) => "no ledger line records the hand-in".to_string(),
-                (_, None) => "the prompt was not recorded".to_string(),
-                (Some(line), Some(_)) => format!(
-                    "ledger line {line} cannot be checked before hand-in v2 records external clips"
-                ),
-            };
-            reasons.push(UnverifiedReason::ExternalClipUnverified { state, message });
-        }
+        } => match (ledger_line, prompt_sha256) {
+            (Some(line), Some(_)) => {
+                check_external_origin(slug, state, record, *line, ledger, reasons);
+            }
+            (None, _) => reasons.push(UnverifiedReason::ExternalClipUnverified {
+                state,
+                message: "no ledger line records the hand-in".to_string(),
+            }),
+            (Some(_), None) => reasons.push(UnverifiedReason::ExternalClipUnverified {
+                state,
+                message: "the prompt was not recorded".to_string(),
+            }),
+        },
         ClipOrigin::Veo {
             operation,
             last_frame_sha256,
@@ -1900,9 +2013,11 @@ pub fn rejection_stands(
     stands
 }
 
-/// The checks of an [`ClipOrigin::ExternalVeo`] origin: the cited line must be the
-/// `external_downloaded` record of exactly these clip bytes for `slug`'s `state`, the origin
-/// must say what that line says, and no reviewer may have rejected the bytes.
+/// The checks of an [`ClipOrigin::ExternalVeo`] origin, and of an [`ClipOrigin::ExternalClip`]
+/// origin that cites a line (hand-in v2): the cited line must be the `external_downloaded`
+/// record of exactly these clip bytes for `slug`'s `state`, the origin must say what that line
+/// says ([`external_origin`], which also tells the two generators apart), and no reviewer may
+/// have rejected the bytes.
 fn check_external_origin(
     slug: &str,
     state: AnimState,
@@ -2176,6 +2291,81 @@ mod tests {
         record.save(&path)?;
         assert_eq!(MediaProvenance::load(&path)?, record);
         Ok(())
+    }
+
+    /// A state of a clip asked on `generation` (none for a legacy clip), with `matte`.
+    fn routed_state(generation: Option<&str>, matte: Option<StateMatte>) -> StateProvenance {
+        StateProvenance {
+            clip: "probe_idle.mp4".into(),
+            clip_sha256: String::new(),
+            start_frame: 0,
+            frame_count: 1,
+            origin: match generation {
+                Some(id) => ClipOrigin::ExternalClip {
+                    generator: "g".into(),
+                    model: "m".into(),
+                    prompt_sha256: None,
+                    prompt_variant: None,
+                    keyframe_sha256: None,
+                    last_frame_sha256: None,
+                    style_version: Some(id.into()),
+                    ledger_line: None,
+                },
+                None => ClipOrigin::LegacyVeo {
+                    commit: String::new(),
+                },
+            },
+            bar_rgb: None,
+            seam: None,
+            matte,
+            decode: None,
+        }
+    }
+
+    #[test]
+    fn a_states_matte_must_agree_with_its_generations_route() {
+        use crate::plates::AlphaRoute;
+        let routes = BTreeMap::from([
+            ("o".to_string(), AlphaRoute::Opaque),
+            ("k".to_string(), AlphaRoute::Keyed),
+        ]);
+        let keyed = StateMatte::Keyed {
+            spec_sha256: String::new(),
+            key_oklab_milli: [0, 0, 0],
+            noise_milli: 0,
+            coverage_permille: 0,
+        };
+        let opaque = StateMatte::Opaque {
+            reason: OpaqueReason::PerClipOpaque,
+        };
+        let reasons = |state: &StateProvenance| {
+            let mut reasons = Vec::new();
+            check_route(AnimState::Idle, state, &routes, &mut reasons);
+            reasons
+        };
+        for agreeing in [
+            routed_state(Some("o"), None),
+            routed_state(Some("o"), Some(opaque.clone())),
+            routed_state(Some("k"), Some(keyed.clone())),
+            // A generation without a route, and a clip that names none, predate the routes.
+            routed_state(Some("x"), Some(keyed.clone())),
+            routed_state(None, None),
+        ] {
+            assert_eq!(reasons(&agreeing), Vec::new(), "{agreeing:?}");
+        }
+        for disagreeing in [
+            routed_state(Some("o"), Some(keyed)),
+            routed_state(Some("k"), Some(opaque)),
+            routed_state(Some("k"), None),
+        ] {
+            assert!(
+                matches!(
+                    reasons(&disagreeing).as_slice(),
+                    [UnverifiedReason::RouteMismatch { .. }]
+                ),
+                "{disagreeing:?}"
+            );
+        }
     }
 
     #[test]

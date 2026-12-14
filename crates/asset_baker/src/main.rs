@@ -863,6 +863,7 @@ fn run_audit_media(assets: Option<&Path>, args: AuditArgs) -> RunResult {
             ledger: ledger.as_deref(),
             styles: Some(&style.style),
             plates: Some(&style.plates),
+            routes: Some(&style.routes),
         },
     );
     audit.write_json(&args.report)?;

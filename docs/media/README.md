@@ -122,3 +122,69 @@ which have no committed file, get no ledger line; the batch evidence file lists 
 A bake of an imported clip records its origin in `<slug>.provenance.ron` as `ExternalVeo` (model, operation, prompt
 hash, prompt variant, pictures, generator and the cited ledger line); `audit-media --strict` verifies every field
 against that line, as it verifies a `Veo` origin against its `downloaded` line.
+
+## 5. Hand-in v2: grey clips from the media repository
+
+The grey-backdrop clips (style generation `g3`) are made by the owner's Flow pipeline (Google Flow, Omni 1.2 Flash,
+Frames mode, the keyframe as start and end frame) and kept with their keyframes, prompts and alpha plates in the
+media repository `close2/space-scuffle-media-pipeline` (`assets/media/media_repository.ron` names it once WP-H2 has
+landed). Raw media never enter this repository; only the baked atlases and their ledger lines do (plan
+`docs/plans/2026-12-09-grey-backdrop-ml-matting.md`, Amendment 7). Hand-in v2 records a clip where it lies, in a
+checkout of the media repository.
+
+**The checkout.** Clone the media repository anywhere (for example `~/scratch/media-pipeline`). For generation `<g>`
+it holds:
+
+```text
+raw/videos_<g>/<slug>_<state>.mp4      the clips (immutable once committed)
+raw/videos_<g>/log.md                  the generation log, one line per clip:
+                                       <stem>.mp4 | <model> (<generator>) | <picture> start+end | <time> | <note>
+raw/keyframes_<g>/<slug>_<state>.png   the keyframes (2K RGBA PNG) the start pictures were flattened from
+prompts/clips_<g>.json                 the clip prompts, { "<stem>": { "prompt": "..." } }
+plates/<g>/<stem>/<plate-set id>/      the accepted alpha plate sets (WP-H3)
+```
+
+The media repository writes `construct` for the Constructing state; any state word that only one state's stem
+begins with is read as that state. `damaged` clips name no state and are not baked (D-11).
+
+**1. Record each clip** (free and offline; no `install-clip`, nothing is copied into `assets/`):
+
+```text
+asset_baker import-handin --media ~/scratch/media-pipeline --clip <slug>_<state> \
+    --agent "<who ran the Flow pipeline>" --ledger docs/evidence/veo/ledger.jsonl
+```
+
+`--style-version <g>` names the generation when it is not the current one. The command refuses, writing nothing,
+when:
+
+- the stem is not `<catalog slug>_<state word>` of a state the identity publishes;
+- the clip is not H.264, 1280×720, 24/1 fps, within 0.25 s of the requested duration, with a sound track;
+- the generation log has no entry for the clip, or its last entry (a regenerated clip appends one) does not name its
+  model, its generator and its start picture;
+- the start picture's keyframe is missing, is not a PNG, or belongs to another identity or another state than the
+  clip's own or Idle (a Walk may start on its own mid-stride keyframe, an Attack starts on Idle);
+- the prompt list has no prompt for the clip, or the prompt does not carry generation `<g>`'s sentence;
+- the ledger already records the clip's bytes for the identity and state.
+
+The `external_downloaded` line it writes has `generator: "other"`, the model and generator from the log, the prompt as
+sent (Flow takes no negative prompt), `style_version: "<g>"`, the keyframe file's SHA-256 as the start (and, for
+`start+end`, end) picture, `generated_utc: "unrecorded"` (the log keeps no time), the log's path and SHA-256 as the
+hand-in record, and a `media` block with the clip's, keyframe's and prompt list's paths in the checkout, the keyframe's
+size, the prompt list's SHA-256 and the log entry verbatim.
+
+**2. Matte, bake, audit.** The clip's plate set comes from the matting tool (`tools/matting/README.md`) and is
+committed to the media repository (WP-H3). Bake from the checkout:
+
+```text
+asset_baker bake-unit-videos --unit <slug> --idle ~/scratch/media-pipeline/raw/videos_g3/<slug>_idle.mp4 ... \
+    --videos-dir ~/scratch/media-pipeline/raw/videos_g3 \
+    --plates idle=~/scratch/media-pipeline/plates/g3/<slug>_idle/<set id> ... \
+    --ledger docs/evidence/veo/ledger.jsonl
+```
+
+The bake finds each clip's line by its bytes and records its origin as `ExternalClip` (generator, model, prompt hash,
+pictures, generation and the cited line). `audit-media --strict --ledger docs/evidence/veo/ledger.jsonl` verifies the
+origin against the line field for field, checks the plated state's tool (P-8), and checks that every state's matte
+agrees with its generation's alpha route (`media_style.ron` `routes`: `g3` is `Plates`, so a g3 clip baked opaque or
+keyed is refused). Until WP-H2 records where each clip is in the media repository, the audit looks for clips in
+`assets/videos/`, where no g3 clip is ever added.
