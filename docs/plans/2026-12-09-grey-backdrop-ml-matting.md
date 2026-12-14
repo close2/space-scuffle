@@ -729,7 +729,7 @@ Each item has the default this plan follows until the owner says otherwise.
 | O-1 | Answered (a) (Amendment 1). Step 1 is **approved**: MatAnyone 2 with haze (C2) is the production default alpha source |
 | O-2 | Answered (a) for the pilot (Amendment 1). Damaged loops are **wanted for units and buildings**; the mechanic gets its own later plan |
 | O-3 | Answered (a) (Amendment 1) |
-| O-4 | Answered **(a): plate sets are committed in git**, under `assets/plates/` (Amendment 3, A3.9). This replaces Amendment 1's default (b) |
+| O-4 | Answered **(c)** (owner, chat, 2026-12-14; Amendment 7): raw media (clips, keyframes, plate sets, matting logs) live in the media repo `close2/space-scuffle-media-pipeline`; main holds the baked atlases, whose provenance names the media repo commit and paths. This replaced (a), committed plates under `assets/plates/` (Amendment 3, A3.9), which had replaced Amendment 1's default (b) |
 | O-5 | Answered: allowed, and the tool runs **contained in a `uv`-managed environment**; nothing is installed into the owner's user environment (A3.9) |
 | O-6 | Answered **(a)** (owner, chat, 2026-12-09): the light Python CI job for the tool's model-free tests, added by WP-T1 |
 | O-7 | Answered **(a)** (owner, chat, 2026-12-09): the magenta keyer (matte v4) is frozen now and removed by WP-X after the first production plates atlas |
@@ -2148,3 +2148,630 @@ logs is checked against this rule.
 - **Production refusals after these two.** The batch had matted 8 clips when this was measured (2 refused by P-9,
   6 accepted). Further P-9 refusals are judged by the rule above; one that the rule does not clear and whose matte
   is correct reopens this amendment, with its figures.
+
+## Amendment 7 (planning, 2026-12-14): raw media in the media repo, baked assets in main
+
+The owner decided in chat on 2026-12-14 (binding): "Raw data goes into the media repository and the actual usable
+assets into the main repo." This reverses O-4 (a) of Amendment 3 (A3.1, A3.9 "WP-H with committed plates"): plate
+sets are **not** committed under `assets/plates/`. It also moves the g3 source clips out of main, because they are raw
+data that the client never reads. This amendment says what lives where (A7.2, A7.3), how main references and
+verifies media it no longer holds (A7.4, A7.5), what happens to the clips main already holds (A7.6), and replaces
+WP-H (A7.7). Everything else of A3.9 (WP-T1, WP-T2, the hovering-state rule) stands.
+
+### A7.1 What was checked for this amendment
+
+On `main` at `2d223000`, the media repo at `09dbebf`, and the plates store on 2026-12-14.
+
+**What reads what.**
+- **The client** reads `assets/textures/<name>.png` and `<name>.flipbook.ron` and nothing under `assets/videos/`
+  (no `videos` path in `crates/client/src` or `crates/client_diagnostics/src`). The only client test that lists
+  `assets/videos/` is `runtime_media_tests.rs`' burrowed-stance test, and it asserts that a clip is *absent*.
+- **The baker** reads clips from a `--videos-dir` (default `<assets>/videos`) by file name, and plate sets from
+  `--plates <state>=<dir>` (bake) or `--plates-store <store>/<clip stem>/<plate-set id>/` (`rebake`). Both already
+  take directories outside the bundle; no code change is needed to bake from a media checkout.
+- **The audit** (`verify_provenance`): `check_clip` hashes `<videos_dir>/<record.clip>` for every state and reports
+  `ClipUnreadable` when it is missing; `check_plates` (P-8) needs only the `plates` spec, not the plates.
+- **Tests that read shipped clips in `assets/videos/`:**
+  - `bake_integrity_tests.rs` `one_clip_per_atlas_decodes_to_its_recorded_hash` (S-1): for every atlas whose record
+    holds a canonical decode, which every plated atlas does;
+  - `provenance_tests.rs` `every_shipped_provenance_file_verifies` (through `check_clip`) and T-9
+    (`shock_golem_idle.mp4` as a fixture);
+  - `ffmpeg_tests.rs` (`pulse_bot_idle.mp4`) and `matte_v2_tests.rs` (the review's hard units).
+- **The plates fixture** (`crates/asset_baker/tests/fixtures/plates/`: the v4 `aether_automaton_idle.mp4`, its seed
+  mask and plate set `400b43dc651d109b`, 3.2 MB) is what T-P1 to T-P9, T-H1, T-H2 and the tool's pytest suite bake
+  and verify. It is real tool output under a test directory, never under `assets/` (D-13, S-P6).
+- **No charter check limits size.** The 300 MB line is the landing plan's stop rule S-5, a procedure.
+
+**What the provenance already records** for a plated state (format 4, `StateMatte::Plates`, as baked today):
+`clip`, `clip_sha256`, `origin: ExternalClip`, `decode` (`decoded_sha256`, decoder, matrix and range),
+`plates_sha256`, `plate_set_id`, `tool` (id, version, `tree_sha256`, `lock_sha256`), `alpha_source` (id, models
+with revision, weights SHA-256 and licence, `seed_mask_sha256`), `params_sha256` (which hashes
+`PLATES_ALGORITHM_VERSION` with the parameters), `backdrop_srgb8` and the P-figures; `bake` holds the FFmpeg
+version. Missing: where the clip and plates are, `plates.ron`'s own hash (so `model_input_sha256`, the host and the
+tool's parameters are not pinned by the atlas), `model_input_sha256` itself, and `PLATES_ALGORITHM_VERSION` in
+plain.
+
+**The media.**
+- **The media repo** `~/scratch/media-pipeline` (`github.com/close2/space-scuffle-media-pipeline`, public, `main`
+  even with `origin/main` at `09dbebf`) holds `prompts/`, `flow/`, `matting/` (the MatAnyone 2 trial scripts) and
+  `raw/`: `raw/videos_g3/` (442 clips, 949 MB) and `raw/keyframes_g3/` (3.0 GB). Its tree is 3.9 GB.
+- **The clips are 135 identities × states**: idle 135, damaged 135, construct 67, walk 62, attack 43. Every one of
+  the 135 slugs is a catalog identity on `main` (68 units, 67 structures, in four factions: Sylvan Swarm 41,
+  Nocturne Coven 33, Cosmic Enclave 31, Automaton Directorate 30).
+- **The plates store** `~/scratch/media-plates/g3/<clip stem>/<plate-set id>/` holds **431 accepted sets**, one per
+  clip, 1.4 GB, about 3.2 MB each. All 431 name tool tree `66e0bbaa…89e5a` (the accepted one) and
+  `matanyone2_haze`, keyframe-seeded. Every set's `source.clip_sha256` equals the media repo's clip of that name (all
+  431 checked).
+- **The 11 clips without a set** (refused or failed; triage and the redo unit `matting-g3-redo` are running):
+  `abomination_behemoth_attack`, `abomination_behemoth_idle`, `amber_ferry_cocoon_idle`, `dread_gargoyle_walk`,
+  `prism_weaver_attack`, `psi_grey_attack`, `shadow_tunnel_construct`, `shock_golem_attack`,
+  `stag_behemoth_attack`, `stellar_portal_dome_construct`, `welder_drone_attack`. They touch **10 identities**.
+- **The run logs**: `~/scratch/matting-env/runs/g3_batch.log` (16 KB), `g3_batch_out/<clip>.log` (1.8 MB),
+  `g3_batch.sh`, `g3_redo.sh`. The tool's work directory (previews and staging, 2.4 GB) is derived and regenerable.
+- **`damaged` is no `AnimState`** (D-11): the 135 damaged clips and sets are raw material for the later damaged
+  mechanic and are never baked by this amendment. Baked states are idle, walk, attack and construct
+  (`Constructing`): **307 clips, 296 with an accepted set**.
+
+**Atlas sizes, measured.** Four identities baked with the release baker `~/scratch/matting-env/bin/asset_baker`
+(the batch's build) from the media repo's clips and the store's sets into `~/scratch/media-split-bake/out/`, with
+the catalog of the batch's worktree (the binary predates `main`'s catalog):
+
+| Identity | States | Frames (512²) | Framing | Atlas PNG |
+|---|---|---:|---|---:|
+| `astral_vagrant` (unit) | idle, walk, attack | 3 × 10 | centre crop | 8.26 MB |
+| `bone_juggernaut` (unit) | idle, attack | 2 × 16 | letterbox | 11.24 MB |
+| `abomination_vault` (structure) | idle, constructing | 2 × 16 | letterbox | 5.54 MB |
+| `aerospace_hangar_dome` (structure) | idle, constructing | 2 × 16 | letterbox | 5.12 MB |
+
+- Mean 7.5 MB per atlas, 3.35 MB per state, 160 to 350 KB per frame. The texture budget fills about 30 to 32 frames
+  per atlas whatever the state count, so the per-atlas figure is the better estimate.
+- **The g3 roster in main is about 1.0 GB of PNG** (135 atlases × 7.5 MB; range 0.7 to 1.5 GB at the smallest and
+  largest measured). The 125 identities with every state accepted are about **0.94 GB**. Manifests are under 1 KB and
+  provenance records 7 to 11 KB each (about 1.3 MB in all).
+- **This is not smaller than today's opaque atlases** (236 MB for 39 atlases, 6.1 MB mean), against §9's
+  expectation: 71 % of a matted atlas's texels are α = 0, but the padded colour and the alpha plane cost as much as
+  the slate backdrop saved. `PIL` with `optimize` saves 11 % on `astral_vagrant`. PNG recompression is out of scope
+  (A7.9).
+- The atlases replace the slate atlases of the same names in place, so the *tree* grows by about 0.75 GB; the
+  history by about 1.0 GB.
+- **Seam repair refused 2 of 3 walks tried** (`blood_spitter`, `blighted_bloater`: the scale lock's departure from a
+  steady zoom 5.6 % and 5.1 % against 0.5 %). A3.9's hovering-state rule governs (a reviewed `scale_lock: false`
+  override per state, never a silent skip), and WP-H4 below budgets for it.
+
+### A7.2 What lives in main
+
+Only what the client loads, its records, and what CI needs to test the code:
+
+- `assets/textures/<name>.png`, `<name>.flipbook.ron` and `<name>.provenance.ron` per atlas, as today.
+- The ledger lines of the hand-ins (`docs/evidence/veo/ledger.jsonl`, `external_downloaded` with `generator`,
+  written by hand-in v2): a generation record, not media.
+- `assets/catalog/media_style.ron` (`g3`, `routes`, `plates`, `accepted_tools`) and the new
+  `assets/media/media_repository.ron` (A7.4).
+- `tools/matting/` (the tool, as today), whose tree hash the plate sets cite.
+- The test fixtures that exist today, unchanged, including the plates fixture.
+- Charter §1.2 holds: every shipped atlas is a bake of a real clip and a real matte, and its provenance names both
+  by hash and by location. Nothing is faked or replaced in main by a stand-in.
+
+Not in main: g3 clips, keyframes, plate sets, matting logs and previews. **S-P6 is widened**: any diff that adds a
+clip, plate, keyframe or matting log under `assets/` stops the package, except the existing legacy clips of A7.6.
+
+### A7.3 What lives in the media repo
+
+The repo keeps its layout and gains two directories:
+
+```text
+raw/videos_g3/<slug>_<state>.mp4            exists: the clips (immutable once committed)
+raw/keyframes_g3/...                        exists: keyframes, prompts used, generation log
+plates/g3/<clip stem>/<plate-set id>/       new: plates.ron + alpha/000000.png …, exactly as the store holds them
+matting/runs/g3/                            new: batch.log, batch.sh, redo.sh, clips/<clip>.log
+```
+
+- `plates/g3/` is laid out as `rebake --plates-store` expects (`<store>/<clip stem>/<plate-set id>/`), so
+  `--plates-store plates/g3` and `--videos-dir raw/videos_g3` work unchanged.
+- A plate-set directory is content-addressed and never edited. A re-matte adds a new id beside the old one; the old
+  one stays while any atlas in main's history cites it.
+- **All 431 accepted sets go in, the 135 damaged ones included** (raw material for the damaged mechanic). The 11
+  missing ones are added when the triage produces accepted sets.
+- The previews and the tool's work directory stay in scratch.
+- **Pushes.** Never force-push; history is append-only. GitHub refuses a push above 2 GB, so the 1.4 GB of plates
+  go in three commits by first letter (a–f, g–o, p–z), each pushed alone. The repo then holds about 5.3 GB, above
+  GitHub's recommended 5 GB (risk K-10).
+- The media repo's `README.md` gets a section on `plates/` and `matting/runs/`, and names the main repo's plan.
+- **The archive repo** (`~/scratch/media-archive`) is unchanged by this amendment: it holds the old versions that a
+  later purge of main's history may remove.
+
+### A7.4 How main references the media: `media` per state
+
+**Data.** `assets/media/media_repository.ron`:
+
+```ron
+(
+    url: "https://github.com/close2/space-scuffle-media-pipeline",
+)
+```
+
+The URL is data, so no Rust names it. The strict audit refuses a reference to any other repository.
+
+**Provenance.** `StateProvenance` gains an optional field. It is serialised only when present, so every existing
+record keeps its bytes, as `decode` and `seam` did. The format stays 4: only format-4 records (plated or
+`ExternalClip`) carry it.
+
+```ron
+media: Some((
+    commit: "<40 lowercase hex: the media repo commit that holds both files>",
+    clip: "raw/videos_g3/abomination_vault_construct.mp4",
+    plates: Some("plates/g3/abomination_vault_construct/dd9dc5e395ddd8ec"),
+    plates_record_sha256: Some("<SHA-256 of that set's plates.ron>"),
+)),
+```
+
+`StateMatte::Plates` gains `model_input_sha256: Option<String>` (from the record's `source`) and
+`algorithm_version: Option<u32>` (`PLATES_ALGORITHM_VERSION` at bake time). Both are optional and skipped when
+`None`, so the fixture's and the pilot's records parse unchanged. Together with `plates_record_sha256`, which pins
+the whole `plates.ron` (parameters, host, seed, every file's hash), the atlas's record now names every input of the
+item list: clip SHA-256, plate-set id, `model_input_sha256`, the tool and its tree, `PLATES_ALGORITHM_VERSION` and
+the media repo commit.
+
+**Baker.**
+- `bake-unit-videos`, `bake-mode-videos` and `rebake` gain `--media-source <ROOT>=<COMMIT>`.
+- `ROOT` is a checkout of the media repo. The baker records each clip's and plate set's path relative to `ROOT`, and
+  refuses a clip or plate set outside it (typed `ProvenanceError::MediaPathOutside`).
+- It records `COMMIT` as given. It never runs git; the verification of A7.5 checks the commit's contents.
+- Without `--media-source`, nothing changes (the fixture tests, scratch bakes).
+- `rebake` of an atlas whose states carry `media` reads clips and sets from `ROOT/<path>` and needs no
+  `--videos-dir` or `--plates-store` for them.
+
+### A7.5 How the atlas is verified without the plates in main
+
+**Choice: both checks run from main.** A well-formedness check runs in every test run. A media job in main's CI
+checks out the media repo at each pinned commit and re-bakes.
+
+The alternative, a re-bake job in the media repo's CI, is rejected:
+- the baker, the catalog and `media_style.ron` live in main, and a baker change that moves atlas bytes is made in
+  main, so only a job in main sees it on the push that causes it;
+- the media repo would have to clone and build main to run it;
+- main is where `cargo gate` and the charter's CI live.
+
+**(1) Well-formedness, every test run, no media needed.**
+- `verify_provenance`: a state with `media` is not looked up in `assets/videos/`. `check_clip` checks instead:
+  - `commit` is 40 lowercase hex;
+  - `clip` is a relative path of normal components whose file name equals `record.clip`;
+  - `plates` is present exactly when the matte is `Plates`, and equals `plates/<generation>/<clip stem>/<plate_set_id>`,
+    where `<generation>` is the origin's `style_version`;
+  - `plates_record_sha256` is 64 lowercase hex, with `plates`.
+
+  A failure is `UnverifiedReason::MediaReferenceInvalid { state, message }`.
+- **What stays as today:** `check_files` (atlas and manifest hashes), `check_origin` (ledger line, prompt, generation),
+  `check_plates` (P-8 accepted tool, today's `params_sha256`).
+- A plated state **without** `media` and without its clip in `assets/videos/` stays `ClipUnreadable`, so a bake that
+  forgot `--media-source` cannot ship.
+
+**(2) `asset_baker verify-media`, a new free subcommand.** `verify-media --media-checkouts <DIR> [--rebake]
+[--atlas <name>…]`, where `<DIR>/<commit>/` is a checkout of each pinned commit. For every state with `media`, it
+checks:
+- the clip's SHA-256 equals `clip_sha256`;
+- `plates.ron`'s SHA-256 equals `plates_record_sha256`;
+- the set passes P-1 (integrity, `plates_sha256`) and P-2 (identity), with `plates verify`'s own code;
+- the decode equals `decode.decoded_sha256` (S-1, which no longer runs in main for these atlases).
+
+With `--rebake` it also re-bakes each atlas through `rebake_from_provenance` into a temporary directory. The PNG and
+manifest must equal `atlas_sha256` and `manifest_sha256` byte for byte. It writes nothing under `assets/`.
+
+**(3) CI job `media-verify` in `.github/workflows/ci.yml`**, on every push and pull request:
+1. `git clone --filter=blob:none --no-checkout` of the URL in `media_repository.ron`.
+2. For each distinct pinned commit, a sparse `git worktree` holding only the paths the records name. The commit must
+   be an ancestor of the media repo's `main`, which catches a rewritten or unpushed media history.
+3. Build the release baker and run `verify-media`.
+4. **Re-bake when it matters.** `--rebake` covers every atlas with `media` when the push's diff touches
+   `crates/asset_baker/**`, `assets/catalog/media_style.ron` or `assets/media/media_repository.ron`. It covers only
+   the touched atlases when the diff touches only `assets/textures/**`. Otherwise it is off, and the checks of step 3
+   still run in full.
+   - The full re-bake is about 2 CPU hours (about 25 s per state, measured).
+   - It runs in a 4-shard matrix (`--atlas` lists by name order), about 30 min a shard.
+   - With `--rebake` off, the job fetches about 0.3 MB of records plus the clips (about 650 MB, cached by commit with
+     `actions/cache`).
+- **Why this keeps §1.2 and §4.** The job reads the real clips and real plates at the pinned commits and runs the real
+  baker; it never skips: a missing commit, path or file fails it. The fixture tests (T-P1 to T-P9) still prove the
+  plates path on every `cargo gate` run without network.
+- **Why it is not in `cargo gate`.** `cargo gate` stays offline; the network and two CPU hours belong to CI and to
+  the WP-H4 verifier. That verifier runs `verify-media --rebake` locally on the batch's atlases against
+  `~/scratch/media-pipeline`, and records the stamp-like result in the evidence.
+
+This replaces D-13's last bullet ("a `rebake` byte-identity test runs over every plates atlas in the `package` tier")
+and A3.9's "The re-bake test".
+
+**Existing tests that change (in WP-H2).**
+- `bake_integrity_tests.rs` `one_clip_per_atlas_decodes_to_its_recorded_hash`: it chooses a state whose clip is in
+  `assets/videos/`. An atlas whose states all carry `media` is counted as "decoded by `media-verify`" and listed in
+  the output, and the final count includes it. S-1 for them is `verify-media`'s decode check.
+- `provenance_tests.rs` `every_shipped_provenance_file_verifies`: unchanged in its assertions. It now exercises the
+  `media` path once g3 atlases ship. Before then, a test in the same file builds a bundle with a record carrying
+  `media` (the fixture's), and checks:
+  - it verifies;
+  - each malformed field yields `MediaReferenceInvalid`;
+  - the same record without `media` and without the clip yields `ClipUnreadable`.
+- `plates_tests.rs` gains:
+  - **T-M1:** `--media-source` records the paths, and refuses a clip outside the root;
+  - **T-M2:** `verify-media --rebake` on a temporary "media checkout" made of the committed fixture passes, and fails
+    on a changed clip byte, a changed `plates.ron`, and a changed atlas byte.
+
+  T-M2 runs with the fixture's real clip and plates, offline.
+- `crates/gate/suites.ron`: no new target (the tests live in existing files). `docs/guides/test-gates.md`'s
+  `asset_baker` row gains the subject "media references and their verification" with `plates_tests.rs` and
+  `provenance_tests.rs`.
+- `runtime_media_tests.rs`, `ffmpeg_tests.rs`, `matte_v2_tests.rs` and T-9: unchanged while `assets/videos/` holds
+  their clips (A7.6).
+
+### A7.6 The clips already in main's `assets/videos/`
+
+`assets/videos/` holds 102 clips (135 MB), the sources of the slate and mode atlases. They are raw data too, but
+they **stay for now; their move is deferred** (WP-V, A7.9), because:
+- the slate atlases that cite them stay shipped until each identity's g3 atlas replaces them (D-12), and so do the
+  mode atlases (`railgun_crawler-siege_mode`, `burrow_scorpion-burrowed`), for which no g3 media exist;
+- four test files use them as real-clip fixtures (A7.1);
+- `matte_v2_tests.rs`, one of those four, is deleted by WP-X anyway.
+
+Meanwhile:
+- **no clip is added to `assets/videos/`** (S-P6 as widened);
+- a clip whose atlas a g3 bake replaced is no longer cited. It stays in place until WP-V moves the folder as a whole,
+  so that its tests move in one package.
+
+### A7.7 WP-H, replaced
+
+A3.9's "WP-H with committed plates" and §7's WP-H row are replaced by four packages. Each is sized for one agent and
+hands back as §7 says. WP-H1 and WP-H2 touch `provenance.rs` and `media_audit.rs`, so they run one after the other;
+WP-H3 runs in parallel with either.
+
+| WP | Content | Size | Files | Depends on | Acceptance |
+|---|---|---|---|---|---|
+| **WP-H1** | §7's WP-H code, unchanged in scope:<br>- hand-in v2 for Flow clips;<br>- `external_downloaded.generator`;<br>- `g3` and `pin_text_by_generation`;<br>- `routes.g3 = Plates`;<br>- strict audit of plates (P-8, route agreement);<br>- `current` → `g3`.<br>**Changed:** hand-in v2 reads the clip, keyframes and prompts from a media checkout (`raw/videos_g3`, `raw/keyframes_g3`, `prompts/clips_g3.json`). It writes only the ledger line, and `install-clip` is not used for g3. `docs/media/README.md` describes the media checkout | M (about 700 + 600 test lines) | as §7's WP-H | WP-T2 (built) | As §7's WP-H; no file under `assets/videos/` added |
+| **WP-H2** | Media references and verification (A7.4, A7.5):<br>- `media_repository.ron`;<br>- `StateProvenance.media`;<br>- `Plates.model_input_sha256` and `algorithm_version`;<br>- `--media-source` on the three commands;<br>- `MediaReferenceInvalid` and `MediaPathOutside`;<br>- `verify-media`;<br>- the test changes of A7.5;<br>- the `media-verify` CI job;<br>- `test-gates.md` | M (about 600 + 550 test lines, 90 lines of workflow) | `crates/asset_baker/src/{provenance.rs, matte/record.rs, plates.rs, rebake.rs, rebake_cli.rs, mode_cli.rs, main.rs, media_audit.rs, error.rs, lib.rs, media_verify.rs (new)}`, `assets/media/media_repository.ron` (new), `tests/{plates_tests.rs, provenance_tests.rs, bake_integrity_tests.rs, manifest_tests.rs}`, `.github/workflows/ci.yml`, `docs/guides/test-gates.md` | WP-H1 | Every existing record and manifest byte-identical; T-M1, T-M2 green; `media-verify` green on the branch's push; with no g3 atlas yet it prints 0 atlases with `media`, and T-M2 proves the path on the fixture |
+| **WP-H3** | The media repo (data, no main change), in `~/scratch/media-pipeline`:<br>- copy the 431 sets to `plates/g3/` with `cp -a`, then check every `files_sha256` and `plates_sha256` there with `asset_baker plates verify --report-only`;<br>- copy the run logs and scripts to `matting/runs/g3/`;<br>- update the README;<br>- commit in three letter batches and push each alone (A7.3);<br>- never force | S (data, about 1.4 GB) | media repo only | — | `git status` clean; `origin/main` contains the three commits; the set count in `plates/g3` is 431; each pushed commit hash is recorded for WP-H4 |
+| **WP-H4a–d** | Production hand-in, **one package per faction**, in order Automaton Directorate, Cosmic Enclave, Nocturne Coven, Sylvan Swarm:<br>- `import-handin` (v2) of each state's clip, giving its ledger line;<br>- bake each identity with `--media-source ~/scratch/media-pipeline=<WP-H3 commit>` and `--plates` per state from `plates/g3`;<br>- seam refusals get a reviewed `scale_lock: false` override in `loops.overrides` (A3.9);<br>- contact sheets (`matte-sheet`) to the owner (S-4), then commit the atlases;<br>- the verifier runs `verify-media --rebake` on the batch and `audit-media --strict` | data (about 230 to 300 MB of PNG each) | `assets/textures/*`, `assets/catalog/media_style.ron` (overrides), `docs/evidence/veo/ledger.jsonl`, evidence file §13 (new) | WP-H1, WP-H2, WP-H3; owner's sheet approval per batch | Every baked identity verified by `audit-media --strict` and `media-verify`; no clip or plate in main; each commit ≤ 300 MB of PNG |
+
+**Per-commit size (S-5).** A commit holds at most 300 MB of PNG, measured before committing.
+- At 7.5 MB per atlas, a faction is 30 to 41 atlases, so about 225 to 310 MB.
+- Sylvan Swarm (39 identities to ship) is split into a units commit and a structures commit.
+- Any batch whose measured total exceeds 300 MB is split by kind the same way. It is never compressed or downsized
+  to fit (A7.9).
+- Pushes to main are batched as the charter says, at most one faction a day, after `cargo gate full`.
+
+**The 10 identities with a refused or failed clip are excluded** from hand-in until the running triage gives every
+published state an accepted set:
+- `abomination_behemoth`, `amber_ferry_cocoon`, `dread_gargoyle`, `prism_weaver`, `psi_grey`, `shadow_tunnel`,
+  `shock_golem`, `stag_behemoth`, `stellar_portal_dome`, `welder_drone`.
+- An identity ships whole or not at all. A g3 idle beside a slate attack would mix looks within one bubble, and
+  `PublishedActionMissing` would fail the strict audit.
+- `shock_golem`, `psi_grey` and `welder_drone` keep their slate atlases meanwhile. The others ship no media, as
+  today.
+- When the triage gives a re-matted set (a new plate-set id, or an accepted set from the redo), it goes into the
+  media repo as in WP-H3. The identity then joins the next faction batch, or a small follow-up batch after WP-H4d.
+- A regenerated clip is a new clip with a new hand-in, never a patched one (S-P5).
+
+### A7.8 Decisions
+
+- **O-4 is answered (c)** (owner, chat, 2026-12-14): plate sets, clips, keyframes and matting logs live in the media
+  repo. Main holds the baked atlases with provenance that references them by repo, commit and path. §12's state row
+  is updated.
+- §9's "Repository" option (b) store and K-9 ("plates outside git are lost") are superseded. The plates are in a git
+  repository with a public remote, append-only. `~/scratch/media-plates/` remains the matting tool's working plates
+  root.
+- **A3.9 bits superseded:**
+  - "Previews … under O-4 (a) the plates root is `assets/plates/`": the plates root is the scratch store, and WP-H3
+    copies it to the media repo;
+  - "Size per commit … plate sets": plates no longer count against S-5 in main.
+
+### A7.9 Out of scope, recorded
+
+- **WP-V: moving `assets/videos/` to the media repo** (`legacy/videos/`), with:
+  - `media` references added to the slate and mode records that still cite clips;
+  - the four test files re-pointed to small committed fixtures;
+  - the burrowed-stance test reading the catalog instead of the folder.
+
+  It follows WP-X and needs its own short note.
+- **`assets/ai_keyframes/` (25 MB) and `assets/source_art/` (8.3 MB)**: also raw inputs. They are read by the Veo
+  path (`validate-prompts`, `generate-veo`, the pin commands), and they move with WP-V or the Veo path's retirement.
+- **Purging main's history** of old media (the archive repo's `purge-main-history.sh`): the owner's call, not
+  scheduled here.
+- **Atlas compression** (a better PNG encoder, a smaller frame size, a GPU texture codec): A7.1 shows matted atlases
+  are no smaller than opaque ones. Any change of encoding or size is a separate plan with sheets, because it changes
+  every atlas's bytes and look.
+- **Git LFS** stays out of scope, as §13 says.
+- **The 12 pilot plate sets** (`~/scratch/media-plates/<pilot clip>/`) stay in scratch: the pilot never ships
+  (S-P6). They may be added to the media repo under `plates/pilot_v4/` at the owner's wish.
+- **Damaged clips** are committed as raw media (A7.3) and baked by the damaged-mechanic plan (O-2).
+
+### A7.10 Risks
+
+| # | Risk | Mitigation |
+|---|---|---|
+| K-10 | The media repo passes GitHub's recommended 5 GB (about 5.3 GB after WP-H3) and GitHub asks to shrink it | Pushes stay under 2 GB each. If GitHub objects, `raw/keyframes_g3/unused_attack/` and the 2K keyframe originals move to the archive repo first, by an amendment, never by rewriting history |
+| K-11 | A pinned media commit becomes unreachable (rewrite, deleted branch) | Append-only rule; `media-verify` requires every pinned commit to be an ancestor of the media repo's `main` on every push |
+| K-12 | `media-verify` is slow or flaky on the network | Clips cached by commit; a fetch failure fails the job loudly, and the job is re-run, never skipped |
+| K-13 | Main grows by about 1 GB of PNG | Batches ≤ 300 MB (S-5); recorded in A7.1 so that the owner can ask for A7.9's compression plan before WP-H4 |
+
+## Amendment 8 (planning, 2026-12-14): triage of the production refusals
+
+The g3 production run refused nine clips that Amendment 6's rule does not clear: six by P-5 (cut subject, one of them
+also by P-6) and three by P-9 (persistent core hole). This amendment looks at each matte, sorts the refusals into
+real defects and check misjudgements, and changes P-5 and P-9 so that the two misjudgement families measured here
+pass while every real defect, the S-P3 siege hole included, stays refused. Neither change adds a parameter. The
+figures were measured for this amendment; the implementation re-measures them with the release baker (§A8.6).
+
+### A8.1 The refusals and the verdicts
+
+**How it was judged.** Each refused set was copied to `~/scratch/refused-triage/sets/<clip>/<id>/` (the batch clears
+a clip's staging when it re-runs it) and its clip decoded with `asset_baker decode-frames`. At the flagged frame and
+region, `~/scratch/refused-triage/img/` holds, side by side: the source, the alpha, the composite over a dark and over
+a light ground, and the counted pixels in red (P-5) or the hole in red on the alpha with frame 0's source beside it
+(P-9). Every verdict below was taken on those images, not on the figures alone.
+
+| Clip, staged set (g3 batch, release baker of `6c93c7a2`, algorithm version 4) | Refused by | Verdict | Evidence |
+|---|---|---|---|
+| `stag_behemoth_attack`, `d2cc8b269170dd9e` | P-5 10 094 ppm, f19 | **misjudgement** (F1) | The counted pixels are 1 to 3 px rims around green sparks and the burst's halo, 4 to 8 px from the silhouette; the sparks themselves are kept. `stag_behemoth_attack_f19_crop.png`, `_f52_strong.png` |
+| `welder_drone_attack`, `96d45ae63149301f` | P-5 18 078 ppm, f60; P-6 283 ppm, f21 | **real defect** (P-6); P-5 is F1 | Frames 13 to 33 keep a veil over plain backdrop in the bottom-right corner: at frame 21 the corner's source equals frame 0's (mean sRGB 128/130/129, the backdrop 130/132/132) while its alpha averages 88. Grey smudge on the light composite. `welder_drone_attack_f21_veil.png`; P-5's pixels are spark rims, `_f58_strong.png` |
+| `abomination_behemoth_attack`, `a1ebb2487cbc16bd` | P-5 3060 ppm, f63 | **misjudgement** (F1) | Rims of red sparks and of the dark ground cracks. `abomination_behemoth_attack_f63_crop.png` |
+| `psi_grey_attack`, `53f2cab86a6f8b93` | P-5 4420 ppm, f16 | **misjudgement** (F1) | Rims of the purple shock ring and the beam's tinted spill between the legs. `psi_grey_attack_f16_crop.png`, `_f16_I.png` |
+| `shock_golem_attack`, `7e7498361758f1d2` | P-5 1139 ppm, f57 | **misjudgement** (F1) | Rims of small sparks at the frame's right edge; the lightning and its glow are kept. `shock_golem_attack_f57_crop.png` |
+| `dread_gargoyle_walk`, `3c603bfbb239aec0` | P-5 2758 ppm, f16 | **misjudgement** (F1); **the clip is flawed** | The counted pixels are the light-grey speed-line streaks painted into the source's backdrop, where they pass the wings. The gargoyle is whole. The matte keeps the streaks elsewhere at alpha 0.1 to 0.3, visible as grey streaks on the dark composite (`dread_gargoyle_walk_f16_dark_full.png`). That is a content flaw of the clip, not a cut, and not a P-5 matter (§A8.5). |
+| `prism_weaver_attack`, `f2d9d1c15ab84ca6` | P-9 30 frames (66 to 95), 691 to 857 px | **real defect**, refused for the right set but the wrong frames | The hole is a gap between the outer ring and the inner rings that shows backdrop: hole pixels at `dbt` median 0.015, and already backdrop in frame 0 (`db0` median 0.023 to 0.026). In frames 0 to 65 the matte keeps that gap **opaque**: 610 backdrop-coloured pixels (`dbt` ≤ 0.03) at alpha ≥ 128 in frame 0, a grey sliver on the dark composite. From frame 66 it opens it. Frames 66 to 95 are right; frames 0 to 65 keep backdrop, and the change pops. `prism_weaver_attack_p9_early.png`, `_p9.png` |
+| `shadow_tunnel_construct`, `4ad0e5ec3d3febc3` | P-9 25 frames (16 to 40), 201 to 394 px | **misjudgement** (F2) | The "hole" is a translucent red mist inside the portal. Its alpha is 0.40 to 0.43 (median 102 to 109) against 0.57 to 0.85 in frame 0 (median 146 to 216), and its colour is mist, not backdrop (`dbt` 0.075 to 0.080). Both composites show a smooth mist and no hole. `shadow_tunnel_construct_p9.png` |
+| `stellar_portal_dome_construct`, `0ebfb3fef66bd876` | P-9 24 frames (67 to 90), 246 to 537 px | **borderline, accepted** (F2 at its edge) | A faceted glass crystal with a moving inner glow. The matte keeps the upper facets translucent throughout. In frames 67 to 90 a band of the middle facets falls from alpha 255 to 0.43 to 0.47, on colours close to frame 0's (`d0` median 0.015 to 0.017, `dbt` 0.13 to 0.15). That is the S-P3 signature in the source, but over green and dark the crystal reads as glass with its light drained, not as a hole (`stellar_portal_dome_construct_green.png`, `_dark_timeline.png`). It sits exactly on the limit (24 frames). Under §A8.4 it chains 22 frames and passes; the owner's sheet looks at it (§A8.5). |
+
+**The S-P3 siege hole, for comparison** (`016f730bb88f7f7c`, frames 49 to 95): an opaque wall in frame 0, alpha
+median 52 to 55 (0.21) in the hole, `d0` below `far_bin`.
+
+### A8.2 Family F1: P-5 counts the faint fringe of kept effects
+
+**Cause, measured** (`~/scratch/refused-triage/tools/`, flat backdrop at the record's `srgb8`; the replay is within
+10 % of the baker on these frames, except where noted). P-5′ counts a pixel of the subject's neighbourhood (the
+silhouette dilated by `cut_reach_px` 6) when its alpha is 0 and its colour lies farther than `far_bin` from the
+backdrop. The silhouette includes every spark, ring and burst the matte keeps. Around each one, the matte's soft ramp
+falls to alpha 0 a few pixels out, while the effect's light still tints the backdrop a little farther. On the six
+flagged frames:
+- the counted pixels lie just beyond `far_bin`: `dbt` median 0.053 to 0.071, p90 0.058 to 0.096;
+- they lie 3 to 8 px from the silhouette (p10 3.3 to 4.8, median 5.1 to 6.4), past a ramp of kept soft pixels (alpha
+  median 101 at 1 px, 0 by 5 px on the stag);
+- they form rims: 28 to 263 components per frame.
+
+So P-5 reads the end of a correct glow ramp as a cut, and an attack with many sparks has a lot of rim.
+
+**What separates a real cut.** In a cut the transparent pixels carry the subject's own colour: their distance to the
+backdrop is about that of the silhouette beside them. In a fringe they carry a small part of it: the stag's rims
+reach 0.05 to 0.10 against spark cores at 0.3 and more. Read as compositing, a pixel's colour against the backdrop
+and against the subject next to it *implies* an alpha. A cut pixel implies about 1, a fringe pixel 0.2 or so.
+
+**Rules tried** (worst frame, ppm of the neighbourhood, on the refusals; limit 1000):
+
+| Rule: a transparent far pixel counts when also | Gargoyle | Abomination | Psi | Shock | Stag | Welder |
+|---|---|---|---|---|---|---|
+| nothing (today) | 2612 | 3359 | 3967 | 1652 | 8163 | 16 593 |
+| weighted by `min(1, (dbt − far)/far)` | 406 | 333 | 461 | 132 | 2284 | 9549 |
+| `dbt > 2·far` | 0 | 0 | 0 | 18 | 244 | 4439 |
+| its component of transparent far pixels holds a 13-px square (thickness) | 1296 | 1180 | 1030 | 0 | 3659 | 11 565 |
+| **I: implied alpha ≥ `silhouette_alpha`/255** | **77** | **293** | **195** | **13** | **235** | **830** |
+
+- Thresholds on `dbt` alone fail: the welder's cyan rims and the stag's burst rims are bright (above 0.1), and a
+  lower-contrast real cut (the siege wall reads 0.073 to 0.087) would vanish with them.
+- Thickness fails: a dropped glow haze is a wide region joined to the rims.
+- Silhouette components above a size, and contact with the silhouette within 2 or 3 px, were tried too. The first
+  fails because bursts join the body. The second fails because a soft-edged real cut reaches alpha 0 about 3 px out,
+  where the fringe starts.
+
+### A8.3 The P-5 rule: a cut pixel must imply the silhouette's alpha
+
+**P-5″, cut subject.** A pixel of the subject's neighbourhood counts as cut when all three hold:
+1. its alpha is 0 (as today);
+2. its binned distance to the backdrop `b` exceeds `far_bin` (as today);
+3. **new:** `b · 255 ≥ silhouette_alpha · s`. Here `s` is the binned distance to the backdrop of the **nearest
+   silhouette pixel**: nearest by squared Euclidean distance within the pixel's `(2·cut_reach_px + 1)²` window, ties
+   to the first in row-major order of the window. One always exists, because the neighbourhood is the silhouette
+   dilated by that square. The binned distance is P-5's own (`pixel_bin`: the canonical decode against the fitted
+   backdrop at that pixel).
+
+Condition 3 reads: the pixel's colour carries at least the silhouette's share (128/255) of the subject's contrast
+beside it, so the alpha its colour implies is at least the silhouette threshold. It is integer arithmetic on bins,
+so it is deterministic. It uses `silhouette_alpha` and `cut_reach_px`, and **adds no parameter**.
+
+- The share stays over all pixels of the neighbourhood, and the worst frame counts, as in §A3.6.
+- **Monotone:** condition 3 only removes pixels, so no figure grows and every set accepted today stays accepted.
+- **Where it is conservative.** A silhouette pixel on a soft edge has less contrast than the subject's interior, so a
+  cut pixel compared with it implies more alpha and is counted more readily.
+
+**Margins** (64 sets: the 9 refusals, the siege set, Amendment 6's two sets, the smoke set, the 12 v4 sets, all 37
+accepted g3 `*_attack` sets, and the accepted walks with the highest P-5 or P-9 figures. Table in
+`~/scratch/refused-triage/summary.md`, one JSON line per set in `results2.jsonl`):
+- **Correct mattes pass.** F1's five refusals fall to 13 to 293 ppm. The worst accepted set is `rhino_beetle_attack`
+  at 324: the flat-backdrop replay gives it 7197 against the baker's 851, so its fitted surface matters, and the
+  baker will measure it lower still. Then come `sonic_bat_walk` at 116 and the v4 sets at no more than 26. The limit
+  1000 leaves **3.1 times** the worst correct set (was below 1 for these clips).
+- **The welder** keeps 830 ppm (1.2 times below the limit). It stays refused by P-6, its real defect.
+- **Real cuts stay refused.** Each set was cut synthetically, with the alpha softened at the edge
+  (`α·(1 − blur_σ=1(mask))`), and only the cut's own pixels were counted (within 6 px of the mask):
+  - a 60×60 hole in the frame-0 body's middle (N3) is refused on **66 of 66** sets both today and under P-5″. Rule I
+    keeps 0.80 to 1.00 of today's figure (median 0.94), and its smallest figure is 1220 (`mothership_carrier_attack`;
+    today 1416);
+  - the outer 40 columns of the subject's right side (N2, a limb tip) are refused on 58 of 66 today and 57 under P-5″.
+    The one that slips is `abomination_behemoth_idle` (1010 to 849); the ratio is 0.64 to 1.00 (median 0.92);
+  - a 30×30 hole (N1) is borderline already today (refused on 49 of 66, at 594 to 2391). Under P-5″ it is refused on
+    45; the four that slip went from 1014 to 1097 to 937 to 976.
+
+  So P-5″ keeps about 92 % of today's sensitivity to a cut and removes 90 % or more of the fringe. A single-frame cut
+  near the limit can slip by about 10 %. A persistent one is P-9's (the siege hole is unaffected, §A8.4).
+
+### A8.4 Family F2 and the P-9 rule: the core is frame 0's opaque subject
+
+**Cause.** A5.2's core is frame 0's *silhouette* (alpha ≥ 128) eroded by 8. A translucent effect that frame 0 holds
+at alpha 0.57 to 0.85, such as the portal's mist, is in the silhouette, and a broad one survives the erosion. When
+the mist thins to 0.40, the alpha crosses 128 and the core shows a "hole" that is a thinner mist.
+
+**The rule.** The **core is frame 0's opaque pixels, alpha ≥ `opaque_alpha` (254), eroded by `core_erode_px`**, in
+place of its silhouette. Everything else of A5.2 and A6.3 stays: holes, enclosure on the silhouette, revealed pixels,
+chaining and limits.
+- `opaque_alpha` already means "the matte says this pixel is solid subject" (the colour stage keeps its decoded
+  colour), which is what A5.2 calls the solid core. **No new parameter.**
+- **Monotone:** the new core lies inside the old one, so no chain can grow.
+
+**Rules tried.** Two more were measured and set aside:
+- **A hole size weighted by `(128 − α)/128`.** It clears the mist, but weighs the siege hole at 312 to 351 instead of
+  572 to 631 (1.56 times the size limit).
+- **The same core with frame 0 opaque checked per pixel** (old core ∩ alpha ≥ 254). Its figures equal the chosen
+  rule's on every set measured; the chosen rule is the simpler statement.
+
+**Margins** (same 64 sets):
+
+| Set | P-9 today | Opaque core |
+|---|---|---|
+| `shadow_tunnel_construct` | 25 frames, 201 to 394 px, refused | **none** |
+| `stellar_portal_dome_construct` | 24 frames, 246 to 537 px, refused | 22 frames, 260 to 317 px, passes |
+| `prism_weaver_attack` (real defect) | 30 frames, 691 to 857 px | **30 frames, 691 to 857 px, refused** |
+| canonical `siege_workshop_idle` (S-P3) | 47 frames, 572 to 631 px | **47 frames, 572 to 631 px, refused** (1.96 times in frames, 2.86 times in size, as before) |
+| `shock_golem_attack`, `brood_mite_walk` | 15, 14 frames | none, none |
+| longest accepted (`grav_harvester_attack`, revealed gaps in a gem ring, inspected) | 23 frames | 23 frames |
+
+The stellar crystal passes by 2 frames only. Its source has the S-P3 signature, and only the eroded opaque core
+moves it below the limit. It is therefore on the owner's sheet (§A8.5) rather than called clean.
+
+### A8.5 Clips to regenerate, and what the owner's sheet sees
+
+The tool and its input are unchanged, so a re-run of the batch reproduces a refused set. A defective matte is
+therefore fixed by a **new clip**, not by re-running.
+
+| Clip | Action | What is wrong |
+|---|---|---|
+| `welder_drone_attack` | **regenerate** | The matte keeps a veil of plain backdrop in the bottom-right corner, frames 13 to 33, alpha up to about 0.35 (P-6 283 ppm at frame 21, x 1247 to 1279, y 684 to 719). The burst's cyan haze and hundreds of sparks in the same corner make it hard to matte. The new clip should keep the sparks off the frame's lower edge. |
+| `prism_weaver_attack` | **regenerate** | Frames 0 to 65 keep the backdrop gap between the outer and inner rings opaque (about 610 px of grey at frame 0); frame 66 opens it. The seed's frame-0 alpha filled an enclosed backdrop gap, which no check measures directly (§A8.8). |
+| `dread_gargoyle_walk` | **regenerate** (default; the sheet may keep it) | The matte is right, but the clip paints light-grey speed lines into its backdrop. The matte keeps them as translucent grey streaks (alpha 0.1 to 0.3) that show on a dark ground. Under P-5″ the set would pass (77 ppm). So the batch must not accept it silently: mark the clip for regeneration before the re-run, or put it on the sheet. |
+| `stellar_portal_dome_construct` | accept under §A8.4; **the sheet looks at frames 60 to 95** | Passes at 22 frames. The middle facets turn translucent for frames 67 to 90 on unchanged colours. |
+| `stag_behemoth_attack`, `abomination_behemoth_attack`, `psi_grey_attack`, `shock_golem_attack`, `shadow_tunnel_construct` | none: the batch re-mattes them with the new baker | Correct mattes, refused by F1 or F2. |
+
+### A8.6 Implementation
+
+One package, one implementation agent. It touches the following, and changes no tool and no record field:
+- `crates/asset_baker/src/plates/checks.rs` and `checks/core_hole.rs`;
+- `PLATES_ALGORITHM_VERSION` in `plates.rs`;
+- the comments in `assets/catalog/media_style.ron`;
+- the tests;
+- evidence §13 in `docs/evidence/2026-12-09-grey-pilot-matting.md`.
+
+**P-5″ in `checks.rs`.**
+- `CheckAccumulator::cut_subject` gains `rgb: &[u8]` and `backdrop: &Backdrop`, already at hand in `add_frame`.
+- For each candidate (neighbourhood, alpha 0, `bins[i] > far_bin`), a private `nearest_silhouette(silhouette, size,
+  (x, y), reach) -> usize` searches Chebyshev rings `d = 1..=reach` around the pixel.
+  - When the first silhouette pixel turns up at ring `d0`, it keeps searching through ring
+    `min(reach, ceil(d0·√2))`, computed in integers as the smallest `d` with `d² ≥ 2·d0²`. Every pixel at Euclidean
+    distance `d0` or less lies within that ring.
+  - It returns the pixel of least `dx² + dy²`, ties to the first in row-major order of the window.
+- The pixel counts when `u64::from(bins[i]) * 255 >= u64::from(spec.silhouette_alpha) * s as u64`, with
+  `s = pixel_bin(rgb, j, (xj, yj), backdrop)`. Compute `s` on demand: `bins` is `NOT_MEASURED` inside the silhouette.
+- Cost: the candidates are the few thousand rim pixels of a frame, and the ring search stops early, so no lookup
+  table and no `PERFORMANCE RATIONALE` are needed.
+  - In the worst case a frame transparent around a whole subject costs ring searches of at most 169 pixels for each
+    of some 10⁵ candidates: well below the frame's three decodes.
+  - The implementer times the slowest of the 64 sets' `plates verify`, against today's, and reports it.
+- The module doc's P-5 line and `cut_subject`'s doc state the third condition and why (A8.2's fringe).
+- The doc comment of `cut_reach_px` in `PlatesSpec` notes that it also bounds the nearest-silhouette search.
+
+**P-9 in `core_hole.rs`.**
+- `CoreFrame` gains `opaque: &'a [bool]`, documented as alpha ≥ `opaque_alpha` and read on frame 0 only.
+- `CoreHoleTracker::add_frame` builds the core as `erode(frame.opaque, size, spec.core_erode_px)`.
+- `checks.rs` builds `opaque` from `alpha` and `spec.opaque_alpha` beside `silhouette`.
+- The module doc's **Core** definition becomes "frame 0's opaque pixels (alpha ≥ `opaque_alpha`) eroded by
+  `core_erode_px`". It adds the reason (the portal mist of A8.4) and the monotonicity against Amendment 6.
+
+**Version and data.**
+- `PLATES_ALGORITHM_VERSION` becomes **5** ("Version 5: P-5 counts a cut pixel only when its colour implies the
+  silhouette's alpha; P-9's core is frame 0's opaque subject (Amendment 8)").
+- As for versions 3 and 4, plated atlases re-bake and re-record. Re-record any pinned `params_sha256` or provenance
+  text in the same commit.
+- `media_style.ron` keeps every value. Its P-5 and P-9 comments are rewritten with the figures of §A8.7.
+- `accepted_tools` does not change.
+
+**Unit tests** (`checks.rs`, on the `Scene` helpers):
+- **U-R1, a spark's fringe passes:**
+  - a 5×5 spark `[255, 240, 180]` at alpha 255, 200 px right of the subject;
+  - around it a ring 2 to 6 px out at alpha 0, whose colour is 20 % spark and 80 % backdrop (above `far_bin`, below
+    half the spark's contrast). Assert that it is above `far_bin`, so today's rule would count it.
+  - `cut_subject_ppm` is 0, and the ring is reported in `far_transparent_ppm`.
+- **U-R2, the boundary is exact:** a transparent pixel beside the subject, with its bin set so that
+  `b·255 = 128·s`, counts; at `b·255 = 128·s − 1` it does not. Build it from two hand-picked colours whose bins are
+  asserted first.
+- **U-R3, the nearest pixel is chosen deterministically:** two silhouette pixels of different contrast at equal
+  Euclidean distance; the earlier one in row-major order decides. The horizontally flipped scene (U-Q2's helper) gives
+  the same figure when the two pixels are equal, and the documented asymmetric one when they are not.
+- **U-Q1** keeps its figures: the 30×30 `hole()` carries the subject's own colour, so it implies alpha 1 and is still
+  refused with the same region.
+
+**Unit tests** (`core_hole.rs`): `track` gains an `opaque` mask, by default equal to the silhouette.
+- **U-H14, a thinning translucent region is no hole:** frame 0's silhouette is solid, but a 40×40 square has alpha
+  200, so it is silhouette and not opaque. Frames 1 to 39 put it below the silhouette. `longest()` is `None`.
+- **U-H15, the control:** the same square opaque in frame 0. Refused, frames 1 to 39, with the hole of the core's
+  eroded square.
+- U-H1 to U-H13 keep their figures.
+
+**Integration tests** (`plates_tests.rs`):
+- **T-R1, a halo the matte drops passes P-5 in a real clip.**
+  - In frames 30 to 39 of the fixture, paint into the clip a 5×5 spark 40 px right of the subject's frame-0 bounding
+    box, plus a 4-px halo at 20 % spark and 80 % backdrop colour (the record's `srgb8`).
+  - Set the plates to 255 on the spark and 0 on the halo.
+  - Encode with `encode_lossless` and rehash with `rehashed_set(.., Some(&clip))`.
+  - `cut_subject_ppm ≤ max_cut_subject_ppm`, and `far_transparent_ppm` is above the fixture's.
+- **T-R2, the control:** the same, with the halo painted in the spark's full colour. Refused by P-5 at a frame from
+  30 to 39, the region within the halo's box.
+- **T-H3, a translucent frame-0 region passes P-9.** In the fixture's plates (the clip unchanged, `rehashed_set(..,
+  None)`), give the square of T-H1 alpha 200 in every frame and alpha 100 in frames 30 to 69. `core_hole` is `None`.
+  T-H1 keeps its figures.
+
+### A8.7 Verification and stop rules
+
+The implementer runs this branch's release baker, `plates verify --report-only`, on:
+- the 9 refused sets in `~/scratch/refused-triage/sets/` with their clips in `~/scratch/video-qa/videos_g3/`;
+- the canonical siege set and Amendment 6's two sets;
+- the smoke set and the 12 v4 sets (commands in `~/scratch/matting-env/runs/corehole/cmds.sh`);
+- the 37 accepted g3 `*_attack` sets, `rhino_beetle_attack`, `sonic_bat_walk`, `grav_harvester_walk`,
+  `vampire_bat_fiend_walk` and `grav_harvester_attack` under `~/scratch/media-plates/g3/`.
+
+The list is `~/scratch/refused-triage/evalsets.txt`. Expected verdicts:
+- stag, abomination, psi, shock, gargoyle walk and shadow tunnel pass;
+- the stellar crystal passes at about 22 frames;
+- the welder is refused by P-6 only;
+- prism weaver is refused by P-9, 30 frames;
+- the siege set is refused, 47 frames, 49 to 95;
+- no accepted set's P-5 or P-9 figure grows.
+
+The figures go into evidence §13 (laid out as §12) and the `media_style.ron` comments. The baker's fitted backdrop
+moves the replay's P-5 figures; `rhino_beetle_attack` is the known case.
+
+**Stop and report** if:
+- the siege set or prism weaver passes;
+- any of the five F1 sets is still refused by P-5;
+- shadow tunnel is still refused by P-9;
+- any accepted figure grows (monotonicity broken);
+- T-R2 or U-H15 passes;
+- the slowest `plates verify` takes more than 1.5 times today's.
+
+**Afterwards.** Rebuild `~/scratch/matting-env/bin/asset_baker` from the landed tree, after the batch that is running
+has finished, never during it. Mark the three clips of §A8.5 for regeneration so the batch does not re-matte them.
+The batch then re-mattes the remaining refused clips.
+
+**Scripts** (`~/scratch/refused-triage/tools/`):
+- `panel.py` and `p9panel.py` draw the images;
+- `measure2.py` replays P-5 (today and I, with the N1, N2 and N3 negatives) and P-9 (today and the opaque core) for
+  one set;
+- `run_eval.sh` runs the list;
+- `summarize.py` writes `summary.md`;
+- `implied.py`, `holefeat.py` and `p9core.py` are the single-frame probes used above.
+
+### A8.8 Out of scope, recorded
+
+- **Opaque kept backdrop inside the subject** (prism weaver, frames 0 to 65). P-6 looks only below the silhouette,
+  and P-9 only at holes, so no check measures backdrop-coloured pixels at alpha ≥ 128 that are enclosed by the
+  subject. That would be a new check, P-10, with its own measurements; the sheet catches it meanwhile. The prism clip
+  was refused here only because the matte corrected itself later.
+- **Content flaws of a clip** (speed lines in the backdrop) are judged by the owner's sheet, not by P-5 or P-6.
+- **P-5's sensitivity to small single-frame cuts.** Already today a soft-edged 30×30 hole in a large subject measures
+  near the limit (594 to 2391 ppm), because the share is over the whole neighbourhood. Rule I lowers it by about
+  5 % (median). Making P-5 a per-component figure would be a separate change.
+- **Translucent subjects, glass and crystal.** A matte that varies a glass's opacity on unchanged colours has the
+  S-P3 signature. The opaque core clears the stellar crystal only narrowly. A further case of this kind goes to the
+  sheet and, if it is correct, reopens this amendment with its figures.

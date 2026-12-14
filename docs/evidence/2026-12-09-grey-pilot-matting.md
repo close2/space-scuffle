@@ -717,3 +717,72 @@ with the commands of `~/scratch/matting-env/runs/corehole/cmds.sh` plus the g3 s
   farther than 0.1 from the backdrop; the automaton's grey metal allows none (in the fixture's core, the best 30×30
   square's nearest pixel lies 0.0499 from the backdrop). The test takes the first square whose pixels within 0.1
   number fewer than `min_core_hole_px`, so the pixels P-9 might not excuse cannot form a qualifying hole.
+
+## 13. Amendment 8: P-5 asks a cut pixel to imply the silhouette's alpha; P-9's core is frame 0's opaque subject
+
+Two changes, no new parameter (plan Amendment 8 §A8.3, §A8.4). `PLATES_ALGORITHM_VERSION` is 5.
+- **P-5:** a transparent pixel of the subject's neighbourhood farther than `far_bin` from the backdrop counts as cut
+  only when `b·255 ≥ silhouette_alpha·s`, where `s` is the binned distance to the backdrop of the nearest silhouette
+  pixel (squared Euclidean distance within the `cut_reach_px` window, ties to the first in row-major order).
+- **P-9:** the core is frame 0's opaque pixels (alpha ≥ `opaque_alpha`) eroded by `core_erode_px`, in place of its
+  silhouette.
+
+The figures below are this branch's release baker, `plates verify --report-only`, against the baker of the tree
+before it (version 4), on the 66 sets of `~/scratch/refused-triage/evalsets.txt`: the 9 production refusals (copies
+in `~/scratch/refused-triage/sets/`), the canonical siege set, Amendment 6's two sets, the smoke set, the 12 v4 sets,
+the 37 accepted g3 `*_attack` sets and the walks `sonic_bat`, `grav_harvester`, `vampire_bat_fiend` and `brood_mite`.
+Script, outputs and the full table: `~/scratch/refused-triage/baker_eval/` (`run.sh`, `compare.py`, `table.md`).
+P-3, P-6, P-7 and the diagnostic `far_transparent_ppm` are unchanged on every set.
+
+**The refusals and the controls** (verdict at the shipped limits; plan prediction from §A8.3 and §A8.4):
+
+| Set | P-5 v4 → v5 (ppm, frame) | P-9 v4 → v5 (frames) | Verdict v4 → v5 | Plan |
+|---|---|---|---|---|
+| `stag_behemoth_attack` (`d2cc8b269170dd9e`) | 10 094, f19 → **240**, f55 | 4 → 2 | P-5 → **passes** | 235 |
+| `abomination_behemoth_attack` (`a1ebb2487cbc16bd`) | 3060, f63 → **288**, f59 | 2 → 2 | P-5 → **passes** | 293 |
+| `psi_grey_attack` (`53f2cab86a6f8b93`) | 4420, f16 → **158**, f16 | 8 → 8 | P-5 → **passes** | 195 |
+| `shock_golem_attack` (`7e7498361758f1d2`) | 1139, f57 → **13**, f32 | 15 → none | P-5 → **passes** | 13 |
+| `dread_gargoyle_walk` (`3c603bfbb239aec0`) | 2758, f16 → **74**, f15 | none | P-5 → **passes** (clip to regenerate, §A8.5) | 77 |
+| `welder_drone_attack` (`96d45ae63149301f`) | 18 078, f60 → **660**, f52 | 1 → 1 | P-5, P-6 → **P-6 only** (283 ppm, f21) | 830, P-6 |
+| `shadow_tunnel_construct` (`4ad0e5ec3d3febc3`) | 15 → 0 | 25 (16–40) → **none** | P-9 → **passes** | none |
+| `stellar_portal_dome_construct` (`0ebfb3fef66bd876`) | 8 → 8 | 24 (67–90) → **22** (55–76, 260–317 px) | P-9 → **passes** (owner's sheet, §A8.5) | 22, 260–317 px |
+| `prism_weaver_attack` (`f2d9d1c15ab84ca6`) | 10 → 3 | 30 (66–95, 691–857 px) → **30** (same) | P-9 → **P-9** | 30 |
+| canonical `siege_workshop_idle` (`016f730bb88f7f7c`) | 21 → 7 | 47 (49–95, 572–631 px) → **47** (same) | P-9 → **P-9** | 47 |
+
+**The accepted sets** (56: Amendment 6's two, the smoke set, the 12 v4 sets and the 41 g3 sets). All pass under both
+bakers. No P-5 figure and no P-9 chain grew on any of the 66 sets (`compare.py` checks it).
+- P-5, worst accepted: `sonic_bat_walk` 850 → **149**, `vampire_bat_fiend_walk` 673 → 34, `rhino_beetle_attack` 851
+  → **42** (the plan's flat-backdrop replay gave 324; the fitted surface lowers it, as §A8.3 expected),
+  `grav_harvester_walk` 791 → 0, `ghoul_thrall_attack` 508 → 8, `thorn_viper_attack` 308 → 13. The 12 v4 sets at most
+  26 (gargoyle walk; were up to 133). The fixture `aether_automaton_idle` 133 (frame 41) → 17 (frame 31).
+- The limit 1000 now leaves **3.5 times** the worst correct set (`abomination_behemoth_attack`, 288) and 6.7 times
+  the worst set accepted before (149). The welder's 660 (spark rims, a matte refused by P-6) is the closest.
+- P-9, longest accepted chain: `grav_harvester_attack` 23 (unchanged; revealed gaps in a gem ring, inspected for the
+  plan), then `sonic_bat_attack` 14; `brood_mite_walk` 14 → none, `necro_mortar_attack` 7 → 4.
+  - Where the reported chain moved to another hole of the same length (`hive_matron_attack` 1 frame, frame 13 at
+    264 px → frame 14 at 272 px), the frame-14 hole was there under version 4 as well and at least as large. The
+    opaque core only removes pixels, and the earlier frame wins ties.
+
+**Cost.** The slowest sets timed one at a time, each baker in turn (the parallel run of 66 sets, six at once on a
+shared host, is too noisy to compare: 10.6 to 14.5 s for version 4 and 11.3 to 18.6 s for version 5): `brood_mite_attack` 10.1 s → 10.0 s, `colossus_mech_attack` 9.5 → 9.6, `welder_drone_attack`
+9.6 → 9.9, `stag_behemoth_attack` 9.1 → 9.4. At most 1.03 times, below the plan's 1.5.
+
+**Synthetic cases** (`checks.rs`, `core_hole.rs`, `plates_tests.rs`):
+- U-R1: a 5×5 spark kept at alpha 255 with a ring 2 to 6 px out dropped at 20 % spark (bin 1017 against the spark's
+  3550, beyond `far_min`) gives P-5 0, and the ring raises `far_transparent_ppm`.
+- U-R2: beside a block at bin 1020, a transparent pixel at bin 512 (`512·255 = 128·1020`) counts. Beside one at 1022,
+  a pixel at 513 (`513·255 = 128·1022 − 1`) does not.
+- U-R3: between two silhouette pixels at equal distance, the left one (first in row-major order) decides. Equal
+  pixels give the same figure mirrored; a faint left and a bright right count the pixel, and mirrored they do not.
+- U-Q1 keeps its figures: the 30×30 hole carries the subject's colour and measures 5936 ppm, as before.
+- U-H14: a 40×40 square at alpha 200 in frame 0 (silhouette, not opaque) that falls below the silhouette in frames
+  1 to 39 leaves no core hole. U-H15, the same square opaque in frame 0, is refused: frames 1–39, 1600 px.
+  U-H1 to U-H13 keep their figures.
+- T-R1: the fixture with a 5×5 spark 40 px right of its frame-0 box in frames 30–39, ringed by a 4-px halo at 20 %
+  spark over the record's backdrop, kept at 255 and dropped at 0 (re-encoded lossless, re-hashed), passes P-5 at
+  17 ppm (the fixture's own). `far_transparent_ppm` is 47 against the fixture's 30.
+- T-R2: the same halo in the spark's full colour is refused by P-5, 1295 ppm at frame 31. The region is the halo's
+  box joined with the fixture's own two counted pixels of frame 31 (x 717–718, y 177), since frame 31 is also the
+  fixture's worst frame. The plan asked for a region within the halo's box; the test asserts that exact union.
+- T-H3: T-H1's square at alpha 200 in every frame and 100 in frames 30–69 (the clip unchanged) gives no core hole.
+  T-H1 keeps its figures (frames 30–69, 880 px).

@@ -59,8 +59,10 @@ use std::path::{Path, PathBuf};
 /// [`PlatesSpec::params_sha256`], so a change of either re-bakes every plated atlas and
 /// re-records its figures (`rebake --changed-only`). Version 2: P-5 and P-6 re-specified
 /// (cut subject and stray veil, plan Amendment 3 §A3.6). Version 3: P-9, persistent core
-/// hole (Amendment 5). Version 4: P-9 excuses revealed backdrop (Amendment 6).
-pub const PLATES_ALGORITHM_VERSION: u32 = 4;
+/// hole (Amendment 5). Version 4: P-9 excuses revealed backdrop (Amendment 6). Version 5: P-5
+/// counts a cut pixel only when its colour implies the silhouette's alpha; P-9's core is frame
+/// 0's opaque subject (Amendment 8).
+pub const PLATES_ALGORITHM_VERSION: u32 = 5;
 
 /// The alpha route of a style generation (`media_style.ron` `routes`, D-6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,7 +153,8 @@ pub struct PlatesSpec {
     /// ...and at least this far: the codec's ringing next to the subject lies within it.
     pub far_min: f32,
     /// P-5: the subject's neighbourhood is the silhouette dilated by this many pixels
-    /// (Chebyshev distance).
+    /// (Chebyshev distance). It also bounds the search for the nearest silhouette pixel, whose
+    /// contrast a cut pixel's colour must match by the silhouette's share (Amendment 8).
     pub cut_reach_px: u32,
     /// P-5: the largest share of the neighbourhood that may be transparent but far from the
     /// backdrop, in the worst frame, ppm of the neighbourhood's pixels.
@@ -166,8 +169,8 @@ pub struct PlatesSpec {
     pub coverage_min_permille: u32,
     /// P-7: the largest opaque share of a frame, per mille.
     pub coverage_max_permille: u32,
-    /// P-9: the subject's core is the silhouette of frame 0 eroded by this many pixels
-    /// (Chebyshev distance).
+    /// P-9: the subject's core is frame 0's opaque pixels (alpha ≥ `opaque_alpha`) eroded by
+    /// this many pixels (Chebyshev distance).
     pub core_erode_px: u32,
     /// P-9: an enclosed hole in the core counts from this many pixels.
     pub min_core_hole_px: u32,
