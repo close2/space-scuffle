@@ -113,6 +113,16 @@ fn key_check(flag: &str, path: &Path) -> Output {
         .expect("run baker")
 }
 
+/// What a start picture's prompt ends with on the current generation: its
+/// `pin_text_by_generation` text, else `pin_text` and the generation's sentence.
+fn pin_ending(style: &MediaStyle) -> String {
+    let current = style.style.current();
+    style.style.pin_text(current.id).map_or_else(
+        || format!("{} {}", style.pin_text, current.text()),
+        str::to_string,
+    )
+}
+
 #[test]
 fn key_check_passes_a_still_on_the_key_and_fails_a_dim_mauve_one() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -264,8 +274,7 @@ fn a_dry_run_prints_the_pin_prompt_on_the_current_generation_and_reads_no_creden
         report.contains(&format!("style generation {}", current.id)),
         "{report}"
     );
-    assert!(report.contains(&style.pin_text), "{report}");
-    assert!(report.contains(current.text()), "{report}");
+    assert!(report.contains(&pin_ending(&style)), "{report}");
     assert!(report.contains("Dry run"), "{report}");
     assert!(server.requests().is_empty());
     assert!(!dir.path().join("ledger.jsonl").exists());
@@ -360,8 +369,7 @@ fn paid_pins(picture: &[u8], images: u32, seed: u32) -> (tempfile::TempDir, Stri
         let prompt = body["contents"][0]["parts"][0]["text"]
             .as_str()
             .expect("text");
-        assert!(prompt.ends_with(style.style.current().text()), "{prompt}");
-        assert!(prompt.contains(&style.pin_text), "{prompt}");
+        assert!(prompt.ends_with(&pin_ending(&style)), "{prompt}");
     }
     let ids = ledger_lines(&dir.path().join("ledger.jsonl"))
         .iter()

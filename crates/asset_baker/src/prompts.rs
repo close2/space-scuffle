@@ -638,7 +638,11 @@ impl MediaStyle {
             });
             std::iter::once(text).chain(terms)
         });
-        let pin = std::iter::once(("pin_text".to_string(), self.pin_text.as_str()));
+        let pin = std::iter::once(("pin_text".to_string(), self.pin_text.as_str())).chain(
+            self.style
+                .pin_texts()
+                .map(|(id, text)| (format!("style.pin_text_by_generation {id}"), text)),
+        );
         for (place, text) in generations.chain(pin) {
             let issues: Vec<String> = check_negative_prompt(self, text)
                 .iter()
@@ -748,9 +752,11 @@ pub fn build_action_prompt_on(
 }
 
 /// The prompt of `slug`'s start picture made by the image model (`generate-pin`, plan
-/// `2026-12-03-swarm-media` A1.4): the identity's Idle `veo_prompts` text, the style's
-/// `pin_text`, then the current generation's sentence. An identity without an authored Idle
-/// text gets the display-name fallback, marked unauthored, which [`check_prompt`] refuses.
+/// `2026-12-03-swarm-media` A1.4): the identity's Idle `veo_prompts` text, then the current
+/// generation's `pin_text_by_generation` text when it has one (plan
+/// `2026-12-09-grey-backdrop-ml-matting` D-6), else the style's `pin_text` and the current
+/// generation's sentence. An identity without an authored Idle text gets the display-name
+/// fallback, marked unauthored, which [`check_prompt`] refuses.
 ///
 /// # Errors
 /// [`BakerError::UnknownArchetype`] if `slug` is not an exact catalog slug.
@@ -760,16 +766,19 @@ pub fn build_pin_prompt(
     slug: &str,
 ) -> Result<ComposedPrompt, BakerError> {
     let archetype = crate::veo_client::exact_catalog_archetype(slug, catalog)?;
-    let pin = &style.pin_text;
-    let house = style.style.current().text();
+    let current = style.style.current();
+    let ending = style.style.pin_text(current.id).map_or_else(
+        || format!("{} {}", style.pin_text, current.text()),
+        str::to_string,
+    );
     Ok(match archetype.veo_prompt(AnimState::Idle) {
         Some(look) => ComposedPrompt {
-            text: format!("{look} {pin} {house}"),
+            text: format!("{look} {ending}"),
             authored: true,
         },
         None => ComposedPrompt {
             text: format!(
-                "{}: {} {pin} {house}",
+                "{}: {} {ending}",
                 archetype.display_name, archetype.lore_description
             ),
             authored: false,

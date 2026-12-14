@@ -470,6 +470,9 @@ fn actions_every_unit_prompt_matches_the_golden_list() {
     // (b)); these are the prompts the style would compose for them.
     // Extended on 2026-12-10 by the Nocturne Coven's 24 derived units (plan
     // 2026-12-09-nocturne-coven-faction T-C3): 58 new lines, every other line unchanged.
+    // Re-taken on 2026-12-14 for style generation g3, the grey backdrop (plan
+    // 2026-12-09-grey-backdrop-ml-matting WP-H1): every line moves; composed on g2, the prompts
+    // still give the previous list exactly.
     let golden = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unit_prompts_golden.txt"),
     )
@@ -984,7 +987,7 @@ fn generations_a_prompt_on_any_generation_ends_with_its_sentence() {
 }
 
 #[test]
-fn generations_the_shipped_style_registers_an_older_one_and_a_current_one_with_terms() {
+fn generations_the_shipped_style_registers_an_older_one_and_the_newest_as_current() {
     let style = style();
     let newest = style.style.newest_first();
     assert!(
@@ -1013,7 +1016,7 @@ fn generations_the_shipped_style_registers_an_older_one_and_a_current_one_with_t
 }
 
 #[test]
-fn generations_the_pin_prompt_is_the_idle_look_the_pin_text_and_the_current_sentence() {
+fn generations_the_pin_prompt_is_the_idle_look_and_the_current_generations_pin_ending() {
     let catalog = catalog();
     let style = style();
     let (authored, unauthored) = authored_and_unauthored(&catalog);
@@ -1023,10 +1026,21 @@ fn generations_the_pin_prompt_is_the_idle_look_the_pin_text_and_the_current_sent
         .expect("an Idle look");
     let prompt = asset_baker::prompts::build_pin_prompt(&catalog, &style, &authored).expect("pin");
     assert!(prompt.authored);
-    assert_eq!(
-        prompt.text,
-        format!("{look} {} {}", style.pin_text, style.style.current().text())
+    let current = style.style.current();
+    // A generation with a `pin_text_by_generation` text ends a still's prompt with it alone
+    // (plan 2026-12-09-grey-backdrop-ml-matting D-6); any other ends it with `pin_text` and its
+    // sentence.
+    let ending = style.style.pin_text(current.id).map_or_else(
+        || format!("{} {}", style.pin_text, current.text()),
+        str::to_string,
     );
+    assert_eq!(prompt.text, format!("{look} {ending}"));
+    if style.style.pin_text(current.id).is_some() {
+        assert!(
+            !prompt.text.contains(current.text()),
+            "a clip's sentence in a still"
+        );
+    }
     assert_eq!(check_prompt(&style, &prompt), Vec::new());
     let fallback =
         asset_baker::prompts::build_pin_prompt(&catalog, &style, &unauthored).expect("fallback");
@@ -1061,5 +1075,28 @@ fn generations_an_unknown_current_or_an_unfit_text_is_refused_at_load() {
     assert!(
         matches!(&marked, Err(BakerError::DataFile { reason, .. }) if reason.contains("pin_text")),
         "{marked:?}"
+    );
+    // A generation's pin text is checked like the other house texts, and must name a
+    // registered generation.
+    let (pin_id, pin_text) = style
+        .style
+        .pin_texts()
+        .next()
+        .map(|(id, text)| (id.to_string(), text.to_string()))
+        .expect("the shipped style has a pin_text_by_generation text");
+    let denied_pin =
+        load_edited(|text| text.replace(&pin_text, &format!("{pin_text} {term} look.")));
+    assert!(
+        matches!(&denied_pin, Err(BakerError::DataFile { reason, .. }) if reason.contains("pin_text_by_generation") && reason.contains(term.as_str())),
+        "{denied_pin:?}"
+    );
+    let entry = format!("\"{pin_id}\": \"{pin_text}\"");
+    let unregistered = load_edited(|text| {
+        assert!(text.contains(&entry), "the entry is written on one line");
+        text.replace(&entry, &format!("\"missing\": \"{pin_text}\""))
+    });
+    assert!(
+        matches!(&unregistered, Err(BakerError::DataFile { reason, .. }) if reason.contains("pin_text_by_generation missing")),
+        "{unregistered:?}"
     );
 }

@@ -52,6 +52,8 @@
 //! - [`handin`] and [`handin_pin`]: Checks and records clips and start pictures that an outside
 //!   generator made with its own tokens and handed in under `docs/media/veo-handin/`, so that
 //!   review, installation, the bake and the strict audit treat them like the pipeline's own.
+//! - [`handin_media`]: Hand-in v2: records clips of another generator (Google Flow) read from
+//!   a checkout of the media repository, which the bake cites as `ExternalClip` origins.
 //! - [`provenance`]: Provenance records written with each bake, the data-defined required set,
 //!   and the checks behind the audit's `Verified` status.
 //! - [`rebake`]: Re-bakes an atlas from its provenance record with the current matte spec,
@@ -75,6 +77,7 @@ pub mod error;
 pub mod ffmpeg_importer;
 pub mod framing;
 pub mod handin;
+pub mod handin_media;
 pub mod handin_pin;
 pub mod key_check;
 pub mod ledger;

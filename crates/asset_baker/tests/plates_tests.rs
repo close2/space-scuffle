@@ -1,6 +1,6 @@
 //! Pre-matted alpha plates, end to end (plan `docs/plans/2026-12-09-grey-backdrop-ml-matting.md`,
 //! §6 T-P1 to T-P9, Amendment 3 §A3.5 T-L1 to T-L3 and §A3.6 T-Q1 and T-Q2, Amendment 5 T-H1,
-//! Amendment 6 T-H2, Amendment 8 T-R1, T-R2 and T-H3).
+//! Amendment 6 T-H2, Amendment 8 T-R1, T-R2 and T-H3; WP-H1 of Amendment 7: T-V1).
 //!
 //! # Fixture
 //! `tests/fixtures/plates/` holds one real pilot clip (`aether_automaton_idle.mp4`, a
@@ -27,7 +27,9 @@
 //! T-R2 paint a spark with a halo into the clip beside the subject and keep the spark in the
 //! plates while dropping the halo. T-L2 makes a zooming clip from the fixture (every frame and
 //! its plate pushed in by the same map, re-encoded and re-hashed) and bakes it with the scale
-//! lock (Amendment 3 §A3.5). The committed fixture is never changed.
+//! lock (Amendment 3 §A3.5). T-V1 hands the fixture clip in through hand-in v2 from a media
+//! checkout made in a temporary directory, bakes it with its plates and its ledger line, and
+//! runs `audit-media --strict`. The committed fixture is never changed.
 
 #![allow(
     clippy::expect_used,
@@ -136,6 +138,12 @@ impl Work {
 
     /// As [`Work::new`], with the Idle seam's scale lock as `scale_lock` says.
     fn with_seam(fixed: Option<PathBuf>, scale_lock: bool) -> Self {
+        let slug = common::cli::combat_unit(&common::cli::shipped_catalog());
+        Self::for_unit(fixed, scale_lock, slug)
+    }
+
+    /// As [`Work::with_seam`], for the catalog identity `slug`.
+    fn for_unit(fixed: Option<PathBuf>, scale_lock: bool, slug: String) -> Self {
         let (root, path) = if let Some(path) = fixed {
             if path.exists() {
                 std::fs::remove_dir_all(&path).expect("empty the shared bake");
@@ -147,7 +155,6 @@ impl Work {
             let path = root.path().to_path_buf();
             (Some(root), path)
         };
-        let slug = common::cli::combat_unit(&common::cli::shipped_catalog());
         for sub in ["catalog", "media"] {
             copy_tree(&common::cli::shipped_assets().join(sub), &path.join(sub));
         }
@@ -465,6 +472,7 @@ fn plates_reasons(work: &Work, spec: &PlatesSpec) -> Vec<String> {
         concept_frames: &BTreeSet::new(),
         styles: None,
         plates: Some(spec),
+        routes: None,
     };
     verify_provenance(&work.slug, &media, &context)
         .into_iter()
@@ -1416,4 +1424,149 @@ fn t_l3_rebake_follows_a_plated_seams_scale_lock() {
     let again = rebake(&work, true);
     assert!(again.contains("unchanged; not re-baked"), "{again}");
     assert_eq!(std::fs::read(work.png()).expect("atlas bytes"), locked);
+}
+
+/// T-V1 (WP-H1, Amendment 7 §A7.7): a synthetic hand-in v2 of the fixture clip. The clip, as
+/// the Idle clip of an identity that publishes only Idle, is laid out in a temporary media
+/// checkout on the current style generation (whose route is `Plates`), with a generation-log
+/// entry, a prompt carrying the generation's sentence and, as the keyframe the log names, the
+/// fixture's committed seed mask (the hand-in only hashes it and reads its size).
+/// `import-handin --media` records it; `bake-unit-videos` bakes it with the fixture's plates
+/// and finds its origin in the ledger (`ExternalClip`, citing the line); `audit-media --strict`
+/// verifies it. With the generation's route changed, the same atlas is refused for its route.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn t_v1_a_media_handin_of_the_fixture_imports_bakes_and_passes_the_strict_audit() {
+    let catalog = common::cli::shipped_catalog();
+    let slug = common::cli::identity_with_actions(&catalog, &[AnimState::Idle], false, |_| true);
+    let work = Work::for_unit(None, false, slug.clone());
+    let style = MediaStyle::load(&work.path).expect("the bundle's style loads");
+    let generation = style.style.current();
+    assert_eq!(
+        style.routes.get(generation.id),
+        Some(&asset_baker::plates::AlphaRoute::Plates),
+        "the current generation is matted into plates"
+    );
+    let layout = asset_baker::handin_media::MediaLayout::of(generation.id);
+    let checkout = work.path.join("media-checkout");
+    let stem = format!("{slug}_idle");
+    for dir in [&layout.videos, &layout.keyframes, "prompts"] {
+        std::fs::create_dir_all(checkout.join(dir)).expect("checkout dir");
+    }
+    let clip = checkout.join(&layout.videos).join(format!("{stem}.mp4"));
+    std::fs::copy(fixture_clip(), &clip).expect("clip");
+    std::fs::copy(
+        fixture_dir().join("aether_automaton_idle_seed.png"),
+        checkout.join(&layout.keyframes).join(format!("{stem}.png")),
+    )
+    .expect("keyframe");
+    std::fs::write(
+        checkout.join(&layout.log),
+        format!("{stem}.mp4 | Omni 1.2 Flash (Flow, Frames, 720p, 4s, x1) | grey/{stem}.png start+end | 61s | the pilot clip\n"),
+    )
+    .expect("log");
+    let prompts = serde_json::json!({ stem.clone(): { "prompt": format!("The automaton idles. {}", generation.text()) } });
+    std::fs::write(checkout.join(&layout.prompts), prompts.to_string()).expect("prompts");
+    let ledger = work.path.join("ledger.jsonl");
+    let imported = common::cli::baker_with_assets(&work.path)
+        .args(["import-handin", "--media"])
+        .arg(&checkout)
+        .args(["--clip", &stem, "--agent", "a test", "--ledger"])
+        .arg(&ledger)
+        .output()
+        .expect("run baker");
+    assert!(
+        imported.status.success(),
+        "{}",
+        common::cli::text(&imported)
+    );
+
+    let baked = common::cli::baker_with_assets(&work.path)
+        .args(["bake-unit-videos", "--unit", &slug, "--idle"])
+        .arg(&clip)
+        .arg("--videos-dir")
+        .arg(checkout.join(&layout.videos))
+        .arg("--output-dir")
+        .arg(work.textures())
+        .arg("--ledger")
+        .arg(&ledger)
+        .arg("--plates")
+        .arg(format!("idle={}", work.set_dir().display()))
+        .args(["--size", &FRAME_SIZE.to_string(), "--fps", &FPS.to_string()])
+        .output()
+        .expect("run baker");
+    assert!(baked.status.success(), "{}", common::cli::text(&baked));
+    let state = &work.record().states[&AnimState::Idle];
+    match &state.origin {
+        ClipOrigin::ExternalClip {
+            generator,
+            model,
+            prompt_sha256,
+            style_version,
+            ledger_line,
+            keyframe_sha256,
+            ..
+        } => {
+            assert_eq!(generator, "Flow, Frames, 720p, 4s, x1: a test");
+            assert_eq!(model, "Omni 1.2 Flash");
+            assert!(prompt_sha256.is_some());
+            assert_eq!(style_version.as_deref(), Some(generation.id));
+            assert_eq!(*ledger_line, Some(1));
+            assert!(keyframe_sha256.is_some());
+        }
+        other => panic!("not an ExternalClip origin: {other:?}"),
+    }
+    assert!(matches!(state.matte, Some(StateMatte::Plates { .. })));
+
+    // The bundle's `videos` holds the same clip bytes (Work copied the fixture there), which the
+    // audit reads until WP-H2 records where the clip is in the media repository.
+    let required = work.path.join("required.ron");
+    std::fs::write(
+        &required,
+        format!("(format_version: 1, identities: [(slug: \"{slug}\", tier: Required)])"),
+    )
+    .expect("required set");
+    let audit = |report: &str| {
+        common::cli::baker_with_assets(&work.path)
+            .args(["audit-media", "--strict", "--required-set"])
+            .arg(&required)
+            .arg("--report")
+            .arg(work.path.join(report))
+            .arg("--ledger")
+            .arg(&ledger)
+            .output()
+            .expect("run baker")
+    };
+    let verified = audit("report.json");
+    assert!(
+        verified.status.success(),
+        "{}",
+        common::cli::text(&verified)
+    );
+    assert!(
+        String::from_utf8_lossy(&verified.stdout).contains("1 of 1 verified"),
+        "{}",
+        common::cli::text(&verified)
+    );
+
+    let style_file = work.style_file();
+    let text = std::fs::read_to_string(&style_file).expect("style");
+    let route = format!("\"{}\": Plates,", generation.id);
+    assert!(text.contains(&route), "the routes are one line each");
+    std::fs::write(
+        &style_file,
+        text.replacen(&route, &format!("\"{}\": Opaque,", generation.id), 1),
+    )
+    .expect("write style");
+    let rerouted = audit("report-rerouted.json");
+    assert!(
+        !rerouted.status.success(),
+        "{}",
+        common::cli::text(&rerouted)
+    );
+    assert!(
+        String::from_utf8_lossy(&rerouted.stdout).contains("alpha route"),
+        "{}",
+        common::cli::text(&rerouted)
+    );
 }

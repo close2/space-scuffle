@@ -6,13 +6,15 @@
 //! review and regeneration correctly, that the rolling budget excludes quota refusals and old
 //! lines, and that a damaged ledger is refused with its line number. It also proves that the
 //! committed ledger carries every style generation it names (plan `2026-12-03-swarm-media`
-//! A1.3): a text a ledger line used cannot be edited without this test failing.
+//! A1.3): a text a ledger line used cannot be edited without this test failing, and that a
+//! hand-in line keeps its bytes: a v1 line writes no `generator` and no `media`, a v2 line
+//! (plan `2026-12-09-grey-backdrop-ml-matting` WP-H1) round-trips both.
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use asset_baker::ledger::{
-    format_utc, new_run_id, read_ledger, ApiMode, ImageRequestKind, Ledger, LedgerError,
-    LedgerEvent, LedgerHistory, OperationOutcome,
+    format_utc, new_run_id, read_ledger, ApiMode, ClipGenerator, ImageRequestKind, Ledger,
+    LedgerError, LedgerEvent, LedgerHistory, MediaHandin, OperationOutcome,
 };
 use asset_baker::VeoParameters;
 use sim_types::enums::AnimState;
@@ -662,4 +664,71 @@ fn a_style_version_and_a_seed_are_written_only_when_present() {
         records[0].event,
         started_on("r/1", Some("g-test"), "p", None)
     );
+}
+
+/// An `external_downloaded` line of `generator`, with `media` when given.
+fn external(generator: ClipGenerator, media: Option<MediaHandin>) -> LedgerEvent {
+    LedgerEvent::ExternalDownloaded {
+        slug: SLUG.to_string(),
+        state: AnimState::Idle,
+        model: "fixture-model".to_string(),
+        prompt: "a prompt".to_string(),
+        prompt_sha256: "0".repeat(64),
+        negative_prompt: None,
+        prompt_variant: None,
+        seed: None,
+        operation: None,
+        attempt_id: "fixture_identity_idle".to_string(),
+        generator_environment: "Fixture Studio".to_string(),
+        generator_agent: "a test".to_string(),
+        generated_utc: "unrecorded".to_string(),
+        request_id: None,
+        keyframe_sha256: Some("1".repeat(64)),
+        last_frame_sha256: Some("1".repeat(64)),
+        style_version: Some("g".to_string()),
+        handin: "raw/videos_g/log.md".to_string(),
+        handin_sha256: "2".repeat(64),
+        cost_usd_cents: 0,
+        bytes: 10,
+        sha256: "3".repeat(64),
+        duration_seconds: 4.0,
+        frames: 96,
+        width: 1280,
+        height: 720,
+        path: "raw/videos_g/fixture_identity_idle.mp4".to_string(),
+        generator,
+        media,
+    }
+}
+
+#[test]
+fn a_veo_handin_line_writes_no_generator_and_a_media_handin_line_round_trips_it() {
+    let media = MediaHandin {
+        clip: "raw/videos_g/fixture_identity_idle.mp4".to_string(),
+        keyframe: Some("raw/keyframes_g/fixture_identity_idle.png".to_string()),
+        keyframe_size: Some((2720, 1530)),
+        prompts: "prompts/clips_g.json".to_string(),
+        prompts_sha256: "4".repeat(64),
+        log_entry:
+            "fixture_identity_idle.mp4 | M (G) | grey/fixture_identity_idle.png start+end | 1s | n"
+                .to_string(),
+    };
+    let v1 = external(ClipGenerator::Veo, None);
+    let v2 = external(ClipGenerator::Other, Some(media));
+    let (_dir, path) = ledger_with(vec![v1.clone(), v2.clone()]);
+    let text = std::fs::read_to_string(&path).expect("ledger text");
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(!lines[0].contains("\"generator\""), "{}", lines[0]);
+    assert!(!lines[0].contains("\"media\""), "{}", lines[0]);
+    assert!(lines[1].contains("\"generator\":\"other\""), "{}", lines[1]);
+    assert!(
+        lines[1].contains("\"keyframe_size\":[2720,1530]"),
+        "{}",
+        lines[1]
+    );
+    let records = read_ledger(&path).expect("read");
+    // The v1 line, written without `generator`, as every line before the field existed was,
+    // reads back as a Veo hand-in.
+    assert_eq!(records[0].event, v1);
+    assert_eq!(records[1].event, v2);
 }

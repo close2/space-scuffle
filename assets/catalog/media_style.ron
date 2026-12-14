@@ -29,7 +29,7 @@
     //   `media/veo_request.ron`, before the drawing kind's and the identity's terms. None adds
     //   nothing. No term names pink, magenta or rose: it would fight the key.
     style: (
-        current: "g2",
+        current: "g3",
         versions: {
             // The rose-magenta key backdrop (#FF00AA) of plan
             // 2026-11-30-unit-matte-v2-and-glass-landing (§3.3, §12, WP-M0), which replaced the
@@ -49,6 +49,26 @@
                 text: "Stylized hand-painted 3D game character, painterly, bold proportions, 3/4 isometric front view, cut out on one solid bright hot-pink magenta colour (#FF00AA) filling the whole frame like a flat digital fill: no shading, no light falloff, no darker corners, no floor, no horizon, no shadow, no reflection. Even neutral white light on the subject from the front; its glows only in the colours named above.",
                 negative_terms: Some("photo studio, backdrop paper sweep, floor, ground plane, horizon, cast shadow, floor reflection, dark background, dim muted background"),
             ),
+            // The flat neutral mid-grey backdrop (#808080) of plan
+            // 2026-12-09-grey-backdrop-ml-matting (D-6, WP-H1), whose clips are matted into alpha
+            // plates (route Plates below). The text is, word for word, the ending every g3 clip
+            // prompt was sent with by the owner's Flow pipeline (media repository
+            // close2/space-scuffle-media-pipeline, prompts/states_g3.py, CLIP_END), so that a
+            // hand-in v2 line carries it. Flow takes no negative prompt and none was sent, so g3
+            // adds no negative terms: terms here would be missing from every g3 line.
+            "g3": (
+                since: "2026-12-09",
+                text: "Static locked-off camera, no camera movement, no zoom, no cuts. The background stays a perfectly flat uniform neutral mid-grey (#808080) throughout: no floor, no shadows, no gradient, no lighting changes. The subject stays in place, keeps its size and its 3/4 view toward the lower right. Stylized hand-painted game art exactly like the start frame. Seamless loop: the last frame matches the first.",
+                negative_terms: None,
+            ),
+        },
+        // The text that ends a start picture's prompt on a generation whose sentence describes
+        // a clip (a locked camera, a loop), in place of `pin_text` below and the sentence
+        // (D-6). g3: word for word the ending of every g3 keyframe prompt (media repository,
+        // prompts/kf_g3.py, SUFFIX): a transparent picture, which the matting tool's seed
+        // mask reads.
+        pin_text_by_generation: {
+            "g3": "Art style: stylized hand-painted 3D game art, painterly, bold chunky proportions and a clear readable silhouette, clean dark outlines; not photorealistic, not a photo. Isometric 3/4 view from above, facing toward the lower right. The whole subject fully in frame and centred, with a clear empty margin on all sides. Even neutral white light from the front. Transparent background (PNG with alpha channel): only the subject, no backdrop, no floor, no ground, no platform, no base, no ground shadow, no text. 16:9 landscape.",
         },
     ),
 
@@ -931,10 +951,13 @@
     ),
 
     // The alpha route of each style generation (D-6): g1's slate clips are opaque, g2's
-    // magenta clips are keyed by matte v4. The grey generation (Plates) is registered by WP-H.
+    // magenta clips are keyed by matte v4, g3's grey clips are baked from the matting tool's
+    // alpha plates. `audit-media --strict` refuses a state whose matte disagrees with its
+    // clip's route.
     routes: {
         "g1": Opaque,
         "g2": Keyed,
+        "g3": Plates,
     },
 
     // Media of units' catalog modes (docs/plans/2026-11-09-effect-visualization.md WP13,

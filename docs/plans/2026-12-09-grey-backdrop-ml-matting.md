@@ -2490,6 +2490,57 @@ published state an accepted set:
 | K-12 | `media-verify` is slow or flaky on the network | Clips cached by commit; a fetch failure fails the job loudly, and the job is re-run, never skipped |
 | K-13 | Main grows by about 1 GB of PNG | Batches ≤ 300 MB (S-5); recorded in A7.1 so that the owner can ask for A7.9's compression plan before WP-H4 |
 
+### A7.11 As built: WP-H1 (2026-12-14, implementation agent)
+
+**What was built, as specified.**
+- **Hand-in v2** is `asset_baker import-handin --media <checkout> --clip <stem> --agent <who>`
+  (`crates/asset_baker/src/handin_media.rs`). It reads the clip, the generation log, the keyframe and the prompt from
+  the checkout's `raw/videos_<g>/`, `raw/keyframes_<g>/` and `prompts/clips_<g>.json`, where `<g>` is the current
+  style generation or `--style-version`. It writes one `external_downloaded` line and nothing else: no
+  `install-clip`, and no file under `assets/`.
+- **`external_downloaded.generator`**: `veo` (the default, never written, so v1 lines keep their bytes) or `other`.
+  An `other` line gives a bake a `ClipOrigin::ExternalClip` that cites the line. The strict audit checks it against
+  the line field for field, as it checks `ExternalVeo`.
+- **`g3`** is registered and `current`, `routes.g3 = Plates`, and the prompt golden is re-recorded: every line moves,
+  and composed on g2 the prompts still give the previous list exactly.
+- **`pin_text_by_generation`** lives in the `style:` block. g3's text ends a start picture's prompt in place of
+  `pin_text` and the clip sentence. The ledger check reads it for image lines.
+- **The strict audit's route agreement**: `UnverifiedReason::RouteMismatch`. A state's matte must match the route of
+  its clip's generation. A plated state needs a generation whose route is `Plates`. Clips that name no generation
+  predate the routes and are not checked. P-8 was already built by WP-A.
+- **Acceptance.** T-V1 (`plates_tests.rs`) hands in the fixture clip from a temporary checkout, bakes it with its
+  plates and the ledger, and passes `audit-media --strict`; with the route changed, the audit refuses it.
+
+**Choices the plan left open.**
+- **The request a v2 clip is checked against is the media repository's prompt list, not the catalog's composition.**
+  The Flow prompts were written by the media pipeline (`prompts/states_g3.py`), and no g3 clip prompt equals the
+  catalog's composed prompt. The line records the prompt as sent, with no `prompt_variant`. It also records the
+  prompt list's path and SHA-256, and the import requires the prompt to carry g3's sentence.
+- **g3's sentence is `CLIP_END` of `prompts/states_g3.py` word for word.** Every one of the 442 g3 prompts ends with
+  it, so `check_sent` holds for every g3 line. g3's pin text is `SUFFIX` of `prompts/kf_g3.py`, which ends all 135
+  idle keyframe prompts.
+- **Model, generator and start picture come from the generation log** (`raw/videos_<g>/log.md`). The clip's last
+  entry counts, because the log is append-only and a regenerated clip (Amendment 8's three) appends one. The entry
+  is recorded verbatim. `--agent` is required, because the log does not name who ran Flow.
+- **The keyframe hash is the hash of the keyframe file in `raw/keyframes_<g>/`.** The picture actually uploaded was
+  its flattening on `#808080`, which is not in the media repository; the log entry records that. A clip may start
+  on its own state's keyframe or on Idle's, and on no other identity's.
+- **State words.** The media repository writes `construct`. A word is read as the state whose stem it is, else as
+  the only state whose stem begins with it. `damaged` matches none and is refused.
+- **`generated_utc` is `unrecorded`**, because the log keeps no time.
+- **Which `clips_g3.json` is read.** `prompts/clips_g3.json` and `raw/keyframes_g3/clips_g3.json` hold identical
+  prompts, but the first still names the set-aside attack keyframes as `frame`. Only `prompt` is read; the start
+  picture comes from the log, which names the Idle keyframe for attacks.
+
+**Deviations.**
+- **g3 has no `negative_terms`.** D-6 asked for "smoke column, coloured backdrop", but Flow takes no negative prompt
+  and none was sent. With terms, every g3 line would fail the generation check.
+- **The v1 end-to-end test hands in on the opaque-route generation.** It bakes its opaque test patterns on g1
+  instead of the current one, and also proves that the same atlas is refused once that generation's route is
+  `Plates`.
+- **Not done: the Nocturne plan's typed "prompt not recorded"** (its D-9). Its owner answers regenerate the Coven on
+  grey, so every Coven clip has a recorded prompt.
+
 ## Amendment 8 (planning, 2026-12-14): triage of the production refusals
 
 The g3 production run refused nine clips that Amendment 6's rule does not clear: six by P-5 (cut subject, one of them

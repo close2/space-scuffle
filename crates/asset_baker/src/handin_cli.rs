@@ -3,14 +3,16 @@
 //!
 //! # Responsibility
 //! Parses and runs `import-handin <dir>` (checks one attempt of a hand-in folder and records
-//! it in the ledger, [`asset_baker::handin::import_handin`]) and `install-pin` (copies a
-//! recorded start picture into the keyframes directory,
-//! [`asset_baker::handin_pin::install_pin`]).
+//! it in the ledger, [`asset_baker::handin::import_handin`]), `import-handin --media <checkout>
+//! --clip <stem>` (hand-in v2: checks one clip of a media checkout and records it,
+//! [`asset_baker::handin_media::import_media_clip`]) and `install-pin` (copies a recorded start
+//! picture into the keyframes directory, [`asset_baker::handin_pin::install_pin`]).
 //!
 //! # How it fits
 //! Both are free and offline: they read local files, run ffprobe and FFmpeg, and append to the
-//! ledger. A recorded clip then goes through the existing `review`, `install-clip` and
-//! `bake-unit-videos`; `audit-media --strict --ledger <ledger>` verifies it.
+//! ledger. A recorded v1 clip then goes through the existing `review`, `install-clip` and
+//! `bake-unit-videos`; a v2 clip stays in the media checkout and is baked from there.
+//! `audit-media --strict --ledger <ledger>` verifies either.
 //!
 //! # Invariants
 //! - The catalog, the media style and the request settings are read at run time.
@@ -20,7 +22,8 @@
 
 use asset_baker::clip_review::DEFAULT_FFMPEG_PATH;
 use asset_baker::ffmpeg_importer::DEFAULT_FFPROBE_PATH;
-use asset_baker::handin::{import_handin, HandinContext, HandinKind};
+use asset_baker::handin::{import_handin, HandinContext, HandinImport, HandinKind};
+use asset_baker::handin_media::{import_media_clip, MediaClipRequest, MediaHandinContext};
 use asset_baker::handin_pin::{install_pin, PinRequests};
 use asset_baker::ledger::{new_run_id, read_ledger, Ledger};
 use asset_baker::unit_pin::{install_pin_from_ledger, PinInstall};
@@ -37,11 +40,26 @@ type RunResult = Result<(), Box<dyn Error>>;
 #[derive(Subcommand, Debug)]
 pub enum HandinCommand {
     /// Checks one attempt of an outside generator's hand-in folder (`<slug>/<state>/` or
-    /// `<slug>/pin/` with its `handin.json`) and records it in the ledger as a free external
+    /// `<slug>/pin/` with its `handin.json`), or with `--media` one clip of a checkout of the
+    /// media repository (hand-in v2), and records it in the ledger as a free external
     /// generation. Free and offline.
     ImportHandin {
         /// The hand-in folder, e.g. `docs/media/veo-handin/colossus_mech/walk`.
-        dir: PathBuf,
+        #[arg(required_unless_present = "media", conflicts_with = "media")]
+        dir: Option<PathBuf>,
+        /// Hand-in v2: the root of a checkout of the media repository, e.g.
+        /// `~/scratch/media-pipeline`; the clip is read from `raw/videos_<generation>/`.
+        #[arg(long, requires_all = ["clip", "agent"])]
+        media: Option<PathBuf>,
+        /// Hand-in v2: the clip's file stem, e.g. `abomination_vault_construct`.
+        #[arg(long, requires = "media")]
+        clip: Option<String>,
+        /// Hand-in v2: who ran the generator, as the ledger records it.
+        #[arg(long, requires = "media")]
+        agent: Option<String>,
+        /// Hand-in v2: the style generation the clip was made on (default: the current one).
+        #[arg(long, requires = "media")]
+        style_version: Option<String>,
         /// The ledger (e.g. `docs/evidence/veo/ledger.jsonl`).
         #[arg(long)]
         ledger: PathBuf,
@@ -96,17 +114,35 @@ pub fn run(assets: Option<&Path>, command: HandinCommand) -> RunResult {
     match command {
         HandinCommand::ImportHandin {
             dir,
+            media,
+            clip,
+            agent,
+            style_version,
             ledger,
             attempt,
             requests,
             keyframes_dir,
-        } => run_import(
-            assets,
-            &dir,
-            &ledger,
-            attempt.as_deref(),
-            (requests.as_deref(), keyframes_dir),
-        ),
+        } => match (dir, media, clip, agent) {
+            (Some(dir), None, None, None) => run_import(
+                assets,
+                &dir,
+                &ledger,
+                attempt.as_deref(),
+                (requests.as_deref(), keyframes_dir),
+            ),
+            (None, Some(checkout), Some(clip), Some(agent)) => {
+                let request = MediaClipRequest {
+                    checkout: &checkout,
+                    clip: &clip,
+                    style_version: style_version.as_deref(),
+                    agent: &agent,
+                };
+                run_import_media(assets, &ledger, &request)
+            }
+            _ => Err(
+                "import-handin needs a hand-in folder, or --media with --clip and --agent".into(),
+            ),
+        },
         HandinCommand::InstallPin {
             unit,
             pin,
@@ -191,6 +227,45 @@ fn run_import(
     let records = read_ledger(ledger_path)?;
     let mut ledger = Ledger::open(ledger_path, new_run_id())?;
     let imported = import_handin(&context, &records, &mut ledger, dir, attempt)?;
+    report_import(&imported);
+    Ok(())
+}
+
+/// `import-handin --media`: hand-in v2 of one clip of a media checkout.
+fn run_import_media(
+    assets: Option<&Path>,
+    ledger_path: &Path,
+    request: &MediaClipRequest<'_>,
+) -> RunResult {
+    let root = asset_baker::resolve_assets_root(assets)?;
+    let catalog = asset_baker::load_catalogs(&root)?.units;
+    let style = MediaStyle::load_for_catalog(&root, &catalog)?;
+    let settings = VeoRequestSettings::load(&root.join(VEO_REQUEST_FILE))?;
+    let context = MediaHandinContext {
+        catalog: &catalog,
+        style: &style,
+        request: &settings,
+        ffprobe: Path::new(DEFAULT_FFPROBE_PATH),
+    };
+    let records = read_ledger(ledger_path)?;
+    let mut ledger = Ledger::open(ledger_path, new_run_id())?;
+    let imported = import_media_clip(&context, &records, &mut ledger, request)?;
+    println!(
+        "Recorded {} {} clip {} (SHA-256 {}) from the media checkout as an external generation at no cost to the budget.",
+        imported.slug,
+        match imported.kind {
+            HandinKind::Clip(state) => state_slug(state),
+            HandinKind::Pin => "pin",
+        },
+        imported.path.display(),
+        imported.sha256
+    );
+    println!("It stays in the checkout: bake it from there with --ledger (no install-clip).");
+    Ok(())
+}
+
+/// Prints what a v1 import recorded and what to do next.
+fn report_import(imported: &HandinImport) {
     let what = match imported.kind {
         HandinKind::Clip(state) => format!("{} {} clip", imported.slug, state_slug(state)),
         HandinKind::Pin => format!("{} start picture", imported.slug),
@@ -208,5 +283,4 @@ fn run_import(
         HandinKind::Clip(_) => println!("Review it (asset_baker review) before installing it."),
         HandinKind::Pin => println!("Review it before installing it (asset_baker install-pin)."),
     }
-    Ok(())
 }

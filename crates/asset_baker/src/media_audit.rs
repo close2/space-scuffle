@@ -302,6 +302,10 @@ pub struct AuditInputs<'a> {
     /// The `plates` block of `media_style.ron`, against whose accepted tools a plated state is
     /// checked (P-8); without it a plated state is reported unverified.
     pub plates: Option<&'a crate::plates::PlatesSpec>,
+    /// The `routes` of `media_style.ron`: each state's matte must agree with the route of its
+    /// clip's style generation (plan `2026-12-09-grey-backdrop-ml-matting` D-6); without them
+    /// no route is checked.
+    pub routes: Option<&'a BTreeMap<String, crate::plates::AlphaRoute>>,
 }
 
 /// Audits `assets_root/textures` (and the clips in `assets_root/videos`) against the catalog.
@@ -339,6 +343,7 @@ pub fn audit_media(
                         concept_frames: &concept_frames,
                         styles: inputs.styles,
                         plates: inputs.plates,
+                        routes: inputs.routes,
                     };
                     let record = MediaAuditRecord::loaded(slug, &media, concept_digest);
                     if record.status == MediaAuditStatus::KnownConceptDuplicate {
