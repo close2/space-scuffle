@@ -422,9 +422,11 @@
             // mode's glide bounds are read through f32 (9.5179996490478515625 and 30.9459991455078125);
             // the deltas name those values, read exactly in fixed point, so the start is exactly 0 and
             // the end exactly 17.857. The RandomDelayMax lines are commented out (no random change).
-            // The FighterMode Mover (-0.6 Delay, +0.15 Duration), Collide (-1.5) and both Actor lines
-            // change nothing: take-off has no glide and collision switches at the Stats end (B-331;
-            // Q0218 U-49).
+            // FighterMode's Collide Delay loses 1.5 Normal s (balancemulti UpgradeData:738-783; plan
+            // 2026-12-14-morph-sections D-2, C14): 26.79 -> 27 ticks becomes 0, so -27, and the lifting
+            // Viking releases the ground at once. The FighterMode Mover (-0.6 Delay, +0.15 Duration) and
+            // both Actor lines change nothing: take-off has no glide and the client draws the altitude
+            // across the channel (Q0218 U-49, narrowed).
             effects: [
                 ModifyModeTiming(
                     target_slug: "colossus_mech",
@@ -441,6 +443,7 @@
                     leave_cast_ticks_delta: -24,
                     glide_from_ticks_delta: -9.5179996490478515625,
                     glide_until_ticks_delta: -13.0889991455078125,
+                    leave_collide_ticks_delta: -27,
                 ),
             ],
         ),

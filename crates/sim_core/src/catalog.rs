@@ -53,7 +53,6 @@ mod factions;
 mod foundation;
 mod hangar_validation;
 mod holds;
-mod landing_retiming;
 mod larva;
 mod mode_motion;
 mod modes;
@@ -65,6 +64,7 @@ mod raised_body;
 pub(crate) mod range_upgrades;
 mod runtime;
 mod salvage_validation;
+mod section_retiming;
 mod spells;
 mod strike_validation;
 mod targeting;
@@ -1433,6 +1433,7 @@ impl UnitCatalog {
         }
         self.validate_mode_timings(upgrades)?;
         self.validate_landing_retimings(upgrades)?;
+        self.validate_collide_retimings(upgrades)?;
         self.validate_mode_motions(upgrades)?;
         self.validate_range_upgrades(upgrades)?;
         self.validate_upgraded_sight(upgrades)

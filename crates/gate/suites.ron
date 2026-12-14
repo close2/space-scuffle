@@ -586,7 +586,7 @@ SuiteCatalog(
                 "crates/sim_types/src/upgrades.rs",
                 "crates/sim_types/src/morph.rs",
                 "crates/sim_core/src/upgrades.rs",
-                "crates/sim_core/src/catalog/landing_retiming.rs",
+                "crates/sim_core/src/catalog/section_retiming.rs",
                 "crates/sim_core/src/catalog/morphs.rs",
                 "crates/sim_core/src/world/abilities.rs",
                 "crates/sim_core/src/world/landing.rs",

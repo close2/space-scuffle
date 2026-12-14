@@ -315,7 +315,11 @@ fn collide_sections(archetype: &UnitArchetype, mode: &UnitModeSpec) -> SimResult
     let changes_class = class_in(Some(mode)) != class_in(None);
     for (name, collide, channel) in [
         ("collide_ticks", mode.collide_ticks, mode.cast_ticks),
-        ("leave_collide_ticks", mode.leave_collide_ticks, mode.leave_cast_ticks),
+        (
+            "leave_collide_ticks",
+            mode.leave_collide_ticks,
+            mode.leave_cast_ticks,
+        ),
     ] {
         let Some(collide) = collide else {
             continue;
@@ -801,13 +805,21 @@ mod tests {
         for (collide, refused) in [(4, false), (5, true), (6, true)] {
             arch.modes[0].collide_ticks = Some(collide);
             let expected = refused.then_some("modes.dug.collide_ticks");
-            assert_eq!(stance_refusal(&arch).as_deref(), expected, "enter {collide}");
+            assert_eq!(
+                stance_refusal(&arch).as_deref(),
+                expected,
+                "enter {collide}"
+            );
         }
         arch.modes[0].collide_ticks = Some(0);
         for (collide, refused) in [(3, false), (4, true)] {
             arch.modes[0].leave_collide_ticks = Some(collide);
             let expected = refused.then_some("modes.dug.leave_collide_ticks");
-            assert_eq!(stance_refusal(&arch).as_deref(), expected, "leave {collide}");
+            assert_eq!(
+                stance_refusal(&arch).as_deref(),
+                expected,
+                "leave {collide}"
+            );
         }
         arch.modes[0].leave_collide_ticks = None;
         // An unburrowed stance on the default plane keeps the ground class: no section.

@@ -34,9 +34,9 @@ use crate::entity::Entity;
 use crate::movement::geometry::ground_footprint_connected;
 use crate::movement::{collision_class_of, MotionPolicy, MovementLayer};
 use crate::world::abilities::researched_landing;
-use crate::world::switch_clock::switch_clock;
 use crate::world::spawns::{discs_overlap, RING_DIRECTIONS, RING_STEP};
 use crate::world::stance_motion::StanceResearch;
+use crate::world::switch_clock::switch_clock;
 use crate::SimWorld;
 use sim_types::{EntityId, LandingSpec, SimAngle, SimScalar, SimVec2, UnitModeSpec};
 

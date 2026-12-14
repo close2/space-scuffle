@@ -27,7 +27,7 @@
 
 use crate::catalog::UnitArchetype;
 use crate::entity::Entity;
-use crate::world::abilities::researched_channel_ticks;
+use crate::world::abilities::{researched_channel_ticks, researched_collide_ticks};
 use crate::world::stance_motion::StanceResearch;
 use sim_types::{AbilityEffectSpec, UnitModeSpec};
 
@@ -98,7 +98,7 @@ pub(crate) fn switch_clock<'a>(
         leaving,
         channel_ticks,
         completed: i32::from(channel_ticks) - i32::from(entity.channeling_remaining_ticks),
-        collide_ticks: mode.collide_ticks_for(leaving),
+        collide_ticks: researched_collide_ticks(mode, leaving, timings, completed),
     })
 }
 
@@ -125,27 +125,35 @@ mod tests {
             .catalog
             .archetypes()
             .find_map(|arch| {
-                arch.abilities.iter().enumerate().find_map(|(index, ability)| {
-                    let AbilityEffectSpec::SwitchMode { mode_name } = &ability.effect else {
-                        return None;
-                    };
-                    let mode = arch.get_mode(mode_name)?;
-                    Some((
-                        arch.unit_type_id,
-                        u8::try_from(index).ok()?,
-                        mode_name.clone(),
-                        mode.collide_ticks?,
-                        mode.cast_ticks,
-                    ))
-                })
+                arch.abilities
+                    .iter()
+                    .enumerate()
+                    .find_map(|(index, ability)| {
+                        let AbilityEffectSpec::SwitchMode { mode_name } = &ability.effect else {
+                            return None;
+                        };
+                        let mode = arch.get_mode(mode_name)?;
+                        Some((
+                            arch.unit_type_id,
+                            u8::try_from(index).ok()?,
+                            mode_name.clone(),
+                            mode.collide_ticks?,
+                            mode.cast_ticks,
+                        ))
+                    })
             })
             .expect("a shipped switch with a Collide tick");
         let center = SimVec2::new(SimScalar::from_num(8), SimScalar::from_num(8));
-        let id = world.spawn_unit(kind, PlayerId(0), center).expect("spawned");
+        let id = world
+            .spawn_unit(kind, PlayerId(0), center)
+            .expect("spawned");
         let arch = world.catalog.get(kind).expect("registered").clone();
         let research = world.stance_research();
         let mut entity = world.entities.get(&id).expect("spawned").clone();
-        assert!(switch_clock(&entity, &arch, research).is_none(), "no channel");
+        assert!(
+            switch_clock(&entity, &arch, research).is_none(),
+            "no channel"
+        );
         entity.pending_ability = Some((index, None, None));
         let read = |entity: &crate::Entity, remaining: u16| {
             let mut probe = entity.clone();
@@ -165,7 +173,12 @@ mod tests {
         );
         assert_eq!(
             read(&entity, channel - collide + 1),
-            Some((i32::from(collide) - 1, false, Some(mode_name.clone()), channel))
+            Some((
+                i32::from(collide) - 1,
+                false,
+                Some(mode_name.clone()),
+                channel
+            ))
         );
         assert_eq!(
             read(&entity, channel - collide),

@@ -1418,6 +1418,8 @@ impl References for UpgradeEffectDef {
                 leave_random_delay_max_delta: _,
                 glide_from_ticks_delta: _,
                 glide_until_ticks_delta: _,
+                collide_ticks_delta: _,
+                leave_collide_ticks_delta: _,
             }
             // A motion change's collision class is a class name shared by every faction.
             | Self::ModifyModeMotion {

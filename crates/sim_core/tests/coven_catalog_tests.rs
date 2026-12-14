@@ -256,7 +256,13 @@ fn each_derived_mode_keeps_its_twins_collide_ticks() -> TestResult {
         let ticks = |arch: &UnitArchetype| {
             arch.modes
                 .iter()
-                .map(|mode| (mode.mode_name.clone(), mode.collide_ticks, mode.leave_collide_ticks))
+                .map(|mode| {
+                    (
+                        mode.mode_name.clone(),
+                        mode.collide_ticks,
+                        mode.leave_collide_ticks,
+                    )
+                })
                 .collect::<Vec<_>>()
         };
         assert_eq!(ticks(derived), ticks(source), "{}", row.slug);

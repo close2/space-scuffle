@@ -165,6 +165,35 @@ pub(crate) fn researched_channel_ticks(
     mode_channel_timing(spec, leaving, unlocks, completed).base
 }
 
+/// The `Collide` tick of entering `spec` (or of leaving it when `leaving`) for an owner who has
+/// completed `completed`: the authored tick ([`UnitModeSpec::collide_ticks_for`]) plus the
+/// collide delta of that direction of every re-timing in `unlocks` that names this mode and whose
+/// upgrade is completed (5.0.14's Smart Servos on `FighterMode`'s `Collide` section; plan
+/// `2026-12-14-morph-sections` D-2). Ticks of the channel after its random extra; catalog
+/// validation keeps it at least 0 and below the researched channel. `None` when the direction
+/// authors no tick.
+pub(crate) fn researched_collide_ticks(
+    spec: &UnitModeSpec,
+    leaving: bool,
+    unlocks: &[ModeTimingUnlock],
+    completed: &BTreeSet<String>,
+) -> Option<u16> {
+    let authored = spec.collide_ticks_for(leaving)?;
+    let ticks = unlocks
+        .iter()
+        .filter(|unlock| unlock.mode_name == spec.mode_name)
+        .filter(|unlock| completed.contains(&unlock.upgrade_slug))
+        .fold(i64::from(authored), |ticks, unlock| {
+            let delta = if leaving {
+                unlock.leave_collide_ticks_delta
+            } else {
+                unlock.collide_ticks_delta
+            };
+            ticks.saturating_add(i64::from(delta))
+        });
+    Some(u16::try_from(ticks.max(0)).unwrap_or(u16::MAX))
+}
+
 /// The landing of `spec` for an owner who has completed `completed`: its authored glide window
 /// plus the glide deltas of every re-timing in `unlocks` that names this mode and whose upgrade
 /// is completed (5.0.14's Smart Servos on the Viking's `AssaultMode` `Mover` section; plan

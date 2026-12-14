@@ -12,6 +12,10 @@
 //!   stance at the channel's end; the four rows without one switch both at the end.
 //! - P-3: the lifting Viking analogue touches ground bodies through tick 26 and air bodies from
 //!   tick 27, and stays on the ground plane (a ground target) until tick 42.
+//! - P-4: with Smart Servos the lift-off's class switches at once and its stance at tick 18;
+//!   without it at 27 and 42.
+//! - P-5 (research half): the loader refuses a collide delta on a direction without a tick, one
+//!   that could move the tick below 0, and one that could take it to the re-timed channel's end.
 //! - P-6: a burrow cancelled after its `Collide` tick has the ground class again on the cancel's
 //!   tick.
 //! - P-7: the landing glide, now read from the switch clock, glides on the same ticks as before.
@@ -29,11 +33,12 @@
 
 #![allow(clippy::expect_used)]
 
-use sim_core::SimWorld;
+use sim_core::catalog::{CatalogLoadError, CatalogTexts, RuntimeCatalogs};
+use sim_core::{SimCoreError, SimWorld};
 use sim_map::{CliffLevel, GameMap, MapCell};
 use sim_types::{
-    AbilityEffectSpec, CollisionClass, EntityId, ModeDirection, MoverType, PlayerCommand,
-    PlayerId, SimScalar, SimVec2, Tick, TickBundle, UnitOrder, UnitTypeId,
+    AbilityEffectSpec, CollisionClass, EntityId, ModeDirection, MoverType, PlayerCommand, PlayerId,
+    SimScalar, SimVec2, Tick, TickBundle, UnitOrder, UnitTypeId,
 };
 
 const BLUE: PlayerId = PlayerId(0);
@@ -123,11 +128,7 @@ fn class(world: &SimWorld, unit: EntityId) -> CollisionClass {
 fn pushed_apart(world: &mut SimWorld, unit: EntityId, other: EntityId) -> bool {
     let centre = world.entities[&unit].position;
     let placed = centre + at(0.2, 0.0);
-    world
-        .entities
-        .get_mut(&other)
-        .expect("a unit")
-        .position = placed;
+    world.entities.get_mut(&other).expect("a unit").position = placed;
     step(world);
     world.entities[&other].position != placed
 }
@@ -201,7 +202,10 @@ fn zergling_collides_at_its_section() {
     // The step to tick 9 still sees a ground body.
     assert!(pushed_apart(&mut world, zergling, marine), "tick 9 pushes");
     // Tick 10: the body takes the burrowed class.
-    assert!(!pushed_apart(&mut world, zergling, marine), "tick 10 passes");
+    assert!(
+        !pushed_apart(&mut world, zergling, marine),
+        "tick 10 passes"
+    );
     assert_eq!(class(&world, zergling), CollisionClass::BURROWED);
     for tick in 11..=18 {
         assert!(
@@ -255,8 +259,8 @@ fn collide_ticks_per_row() {
     }
 }
 
-/// Blue's Viking analogue landed at `point`, its extras zeroed.
-fn landed_viking(world: &mut SimWorld, point: SimVec2) -> EntityId {
+/// Blue's Viking analogue landed at `point`, its extras zeroed; its landing lasts `channel`.
+fn landed_viking_in(world: &mut SimWorld, point: SimVec2, channel: u32) -> EntityId {
     zero_extras(world, "vector_interceptor", "assault_mode");
     let viking = world
         .spawn_unit(kind(world, "vector_interceptor"), BLUE, point)
@@ -268,8 +272,13 @@ fn landed_viking(world: &mut SimWorld, point: SimVec2) -> EntityId {
         CollisionClass::GROUND,
         Some("assault_mode"),
     );
-    assert_eq!(land.settled, Some(42), "landed");
+    assert_eq!(land.settled, Some(channel), "landed");
     viking
+}
+
+/// Blue's Viking analogue landed at `point` without research, its extras zeroed.
+fn landed_viking(world: &mut SimWorld, point: SimVec2) -> EntityId {
+    landed_viking_in(world, point, 42)
 }
 
 /// The movement plane of `unit` now (the plane weapons choose by).
@@ -298,12 +307,24 @@ fn viking_releases_ground_at_collide() {
         step(&mut world);
     }
     // Each check below is one step: ticks 25, 26, 27 and 28.
-    assert!(pushed_apart(&mut world, viking, marine), "tick 25: ground contact");
-    assert!(!pushed_apart(&mut world, viking, flyer), "tick 26: no air contact");
+    assert!(
+        pushed_apart(&mut world, viking, marine),
+        "tick 25: ground contact"
+    );
+    assert!(
+        !pushed_apart(&mut world, viking, flyer),
+        "tick 26: no air contact"
+    );
     assert_eq!(class(&world, viking), CollisionClass::GROUND, "tick 26");
-    assert!(!pushed_apart(&mut world, viking, marine), "tick 27: the ground passes");
+    assert!(
+        !pushed_apart(&mut world, viking, marine),
+        "tick 27: the ground passes"
+    );
     assert_eq!(class(&world, viking), CollisionClass::AIR, "tick 27");
-    assert!(pushed_apart(&mut world, viking, flyer), "tick 28: air contact");
+    assert!(
+        pushed_apart(&mut world, viking, flyer),
+        "tick 28: air contact"
+    );
     for tick in 29..=42 {
         assert_eq!(
             plane(&world, viking),
@@ -329,7 +350,10 @@ fn cancelled_burrow_restores_class() {
         step(&mut world);
     }
     assert_eq!(class(&world, zergling), CollisionClass::BURROWED, "tick 11");
-    step_with(&mut world, vec![command(zergling, UnitOrder::CancelChannel)]);
+    step_with(
+        &mut world,
+        vec![command(zergling, UnitOrder::CancelChannel)],
+    );
     assert_eq!(class(&world, zergling), CollisionClass::GROUND, "cancelled");
     assert!(world.entities[&zergling].active_mode.is_none());
     assert_eq!(world.entities[&zergling].channeling_remaining_ticks, 0);
@@ -374,5 +398,107 @@ fn landing_glide_unchanged() {
             "seed {seed}"
         );
         assert_eq!(glided, (10..=31).collect::<Vec<_>>(), "seed {seed}");
+    }
+}
+
+/// P-4 (B-331, D-2): with Smart Servos completed, the lifting Viking analogue has the air class
+/// from the channel's first tick (its `Collide` tick 27 less 27) and its stance at tick 18;
+/// without it, at 27 and 42.
+#[test]
+fn smart_servos_collide() {
+    for (servos, collide, channel) in [(true, 1, 18), (false, 27, 42)] {
+        let mut world = world(17);
+        if servos {
+            world
+                .research_upgrade(BLUE, "smart_servos")
+                .expect("the research completes");
+        }
+        let viking = landed_viking_in(&mut world, at(20.5, 20.5), channel);
+        let seen = timeline(
+            &mut world,
+            viking,
+            ("assault_mode", ModeDirection::Leave),
+            CollisionClass::AIR,
+            None,
+        );
+        assert_eq!(seen.collided, Some(collide), "servos {servos}");
+        assert_eq!(seen.settled, Some(channel), "servos {servos}");
+    }
+}
+
+/// The shipped catalogs with `upgrades` in place of the shipped `upgrades.ron`.
+fn load_with_upgrades(upgrades: &str) -> Result<RuntimeCatalogs, CatalogLoadError> {
+    RuntimeCatalogs::from_texts(&CatalogTexts {
+        factions: sim_fixtures::FACTIONS_RON,
+        units: sim_fixtures::UNITS_RON,
+        structures: sim_fixtures::STRUCTURES_RON,
+        upgrades,
+        faction_derivations: sim_fixtures::FACTION_DERIVATIONS_RON,
+        movement_rules: sim_fixtures::MOVEMENT_RULES_RON,
+        placement_rules: sim_fixtures::PLACEMENT_RULES_RON,
+        creep_rules: sim_fixtures::CREEP_RULES_RON,
+        statuses: sim_fixtures::STATUSES_RON,
+        ability_effects: sim_fixtures::ABILITY_EFFECTS_RON,
+    })
+}
+
+/// The shipped `upgrades.ron` with its first `from` replaced by `to`.
+fn upgrades_with(from: &str, to: &str) -> String {
+    let upgrades = sim_fixtures::UPGRADES_RON;
+    assert!(upgrades.contains(from), "the shipped text has {from}");
+    upgrades.replacen(from, to, 1)
+}
+
+/// The field a refused catalog names, if it was refused for a value.
+fn refused_field(result: &Result<RuntimeCatalogs, CatalogLoadError>) -> Option<&str> {
+    match result {
+        Err(CatalogLoadError::Invalid {
+            source: SimCoreError::CatalogInvalidValue { field, .. },
+            ..
+        }) => Some(field),
+        _ => None,
+    }
+}
+
+/// P-5 (D-2, the research half): a collide delta on a mode that authors no `Collide` tick (the
+/// Thor analogue's), a lift-off delta that takes the tick below 0, and one that leaves it at the
+/// researched take-off's end (27 − 9 = 18 of 18) are refused naming their field; one tick less
+/// (17 of 18) and the shipped −27 load.
+#[test]
+fn a_collide_retiming_outside_its_channel_is_refused() {
+    let shipped = "leave_collide_ticks_delta: -27";
+    assert!(load_with_upgrades(sim_fixtures::UPGRADES_RON).is_ok());
+    assert!(load_with_upgrades(&upgrades_with(shipped, "leave_collide_ticks_delta: -10")).is_ok());
+    let cases = [
+        (
+            upgrades_with(
+                "mode_name: \"high_impact\",",
+                "mode_name: \"high_impact\", collide_ticks_delta: -1,",
+            ),
+            "ModifyModeTiming.collide_ticks_delta",
+        ),
+        (
+            upgrades_with(shipped, "leave_collide_ticks_delta: -28"),
+            "ModifyModeTiming.leave_collide_ticks_delta",
+        ),
+        (
+            upgrades_with(shipped, "leave_collide_ticks_delta: -9"),
+            "ModifyModeTiming.leave_collide_ticks_delta",
+        ),
+        (
+            upgrades_with(
+                shipped,
+                "leave_collide_ticks_delta: -27, collide_ticks_delta: -1",
+            ),
+            "ModifyModeTiming.collide_ticks_delta",
+        ),
+    ];
+    for (index, (upgrades, field)) in cases.iter().enumerate() {
+        let result = load_with_upgrades(upgrades);
+        assert_eq!(
+            refused_field(&result),
+            Some(*field),
+            "case {index}: {result:?}"
+        );
     }
 }
