@@ -88,3 +88,11 @@ deceleration at least its stance speed: `MotionEntry::deceleration` is `None`) o
 `Halt` branch and switches on the command's tick, so only the Drone analogue and its Coven twin change (P-10: a
 moving Drone analogue channels after exactly the ticks the braking law gives, a Siege Tank analogue on the move
 sieges on the order's tick). No movement code changed (S-A3).
+
+## 3. S-A1 after WP1–WP5
+
+On the round A head (WP5 `d66134d2`), native release: `golden_replay_tests` (5 passed: the three goldens at every
+checkpoint, stability within one process, orders at tolerance zero), `sc2_who_wins_matchup_matrix_tests` (4
+passed: every battle's outcome at its seeds of record), `scenario_tests` (29 passed) and
+`determinism_lockstep_tests` (3 passed). Schema 90 throughout; no pinned world moved, as §1.2 predicted. The
+package gate's full selection (debug, `wasm32-wasip1`, the movement harness pins) is the verifier's.

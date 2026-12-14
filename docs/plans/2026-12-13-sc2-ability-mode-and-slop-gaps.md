@@ -626,3 +626,40 @@ findings during the build (V-3, V-5); B-363 is the gaps plan's reservation.
   last taken).
 - No new `UnitOrder` tag.
 - Scratch: `~/scratch/plan-batch2/` (planning), `~/scratch/batch2-build/` (build records).
+
+---
+
+## As built (implementation agent, round A, 2026-12-13; before merge)
+
+Branch `batch2-build`, from `gaps-build` `01d123c3` (schema 90; `gaps-build` had not landed, so the base rule's
+fallback applies) with this plan (`plan-batch2` `a91116b5`) and `origin/main` `b9aa96bc` merged. WP0–WP5, latent:
+every golden checkpoint, the matrix at its seeds of record, the scenarios and the lockstep runs are unchanged at schema 90 (release; S-A1 did not fire, evidence §3). **Stop rule S-A9 fired for B-324 (WP3's re-execution)**; everything else of WP0–WP5 is built as planned,
+with the decisions below. Evidence: [`2026-12-13-sc2-ability-mode-and-slop-gaps`](../evidence/2026-12-13-sc2-ability-mode-and-slop-gaps.md).
+
+| WP | Commit | As built |
+|---|---|---|
+| WP0 | `b940dfad` | V-1 to V-9 settled (evidence §1); V-5 finds no missile mismatch beyond B-325 (restated in `DESIGN.md` §4), V-7's census maps the 59 weapon specs (13 not 1, §1.1), V-8 needs no held-switch field. The §8 counters (a)–(d) were read from the pinned worlds' commands rather than an instrumented build (§1.2): zero each. Every row points at this plan |
+| WP1 | `3adc1c9d` | D-1 as planned. P-1 is in `ability_mode_slop_gaps_tests.rs` (there is no `catalog_validation_tests.rs`); the transport unit test that used the variant as "some instant ability" casts a harmless `Overclock` instead. B-316 fixed |
+| WP2 | `0e3ec2f9` | D-2, D-3. `researched_landing` and `researched_channel_ticks` (`world/abilities.rs`) read through `StanceResearch::mode_timing`; `landing.rs` times the glide and the channel by them; `presentation::stance` takes the research. The validation is its own module, `catalog/landing_retiming.rs`, exact over every completed set (each bound is linear in the set) and against **both** channels, since the landing reads its window in either direction. The deltas name the mode's f32-read bounds exactly (start exactly 0, end exactly 17.857). P-2, P-3 in `ability_mode_slop_gaps_tests.rs`; P-4 there too, reading the render snapshot's `nominal_ticks` (the player view carries the same record). P-5 (client) is WP8's. B-320 fixed; B-68 keeps its Hellbat clause |
+| WP3 | `00fa4f33`, `9df77d88` | D-4 as planned, plus one line of switch admission (evidence §1.3, V-2 addendum): `switch_order_admission` now takes a switch from a unit holding a spell channel, as `order_switch` already expected, so a non-queued Unburrow ends Neural Parasite (U-50). `burrow_research_tests` P-17 now reads the burrowed stance's list from data. P-6, P-17 (twin). **D-5 not built: S-A9** (below). B-69 narrowed to the Archon merge; B-364 registered |
+| WP4 | `6ea2642f` | D-6 with no new state (V-8, evidence §2): `order_switch` keeps a non-transient, non-gliding switch at the queue's front when `casts_at_once` says the unit would not halt, and the movement phase's existing `WaitForRest` brakes it and casts on rest. No movement code changed. P-10, P-11, P-17 (twin). B-362 fixed |
+| WP5 | `d66134d2` | D-7. `MorphSpec::disables_autocast_ticks`, validated (positive, structure morph, a target with a morph autocast); `Entity::autocast_block_ticks` set on completion and listed `unhashed` in the checksum's field list until WP6 encodes it; `autocast::hold_morph_autocasts` in the upkeep walk switches the morph autocasts off and counts down before the automatic morph is noted. P-12 is in `warp_in_tests.rs`, beside the shipped Gateway field it reuses. B-307 built, closed at WP6 |
+
+**S-A9 (WP3, B-324).** Graviton Beam's persistent refuses a target under the lingering disable
+(`NoGravitonBeamInProgress`, `require: without_statuses ["graviton_beam"]`), which outlasts the channel by 8.93
+ticks, and cast admission does not read the persistent's validator. Built as D-5 says, the re-cast was admitted,
+paid 50 energy, created nothing, finished at once and re-cast again (three payments in three ticks). The sources do
+not say whether 5.0.14's re-execution waits for the validator or gives up. The re-execution code and data are not
+in the branch. Proposed amendment (evidence §1.3): mirror the validator in Graviton Beam's `target_filter` (fixes
+B-364), then (a) the re-cast is tried once and a refusal ends the order (so Graviton Beam never re-executes while
+its linger lasts; default), or (b) the kept order waits while the only refusal is the lingering status. Proposed
+owner question if the orchestrator prefers to ask: Q0219 with default (a).
+
+**Decisions recorded (Q0002).**
+
+| # | Decision | Why | Brought back by |
+|---|---|---|---|
+| R-A1 | `re_executable` would live on `ChannelSpec`, not `AbilitySpec` (when D-5 is amended and built) | Only a channelled ability has an end of its own (`ChannelEnd::Finished`) to re-cast after, so the flag cannot be set where it does nothing; `AbilitySpec` has about 70 struct literals in tests | The amendment of D-5 |
+| R-A2 | The landing re-timing check bounds the glide by both channels | `landing.rs` reads the window against the channel of the direction it places, entering or leaving | — |
+| R-A3 | P-1, P-3, P-4 are in the batch's test file; P-12 in `warp_in_tests.rs` | No `catalog_validation_tests.rs` exists; the snapshot carries `nominal_ticks` for both views; P-12 reuses the shipped Gateway field | — |
+| R-A4 | The §8 counters (a)–(d) were taken from the pinned worlds' commands, not an instrumented build | Each event needs a command no pinned world gives (§1.2); S-A1's check is the golden, pin and matrix tests themselves | Round B, if a counter is wanted |
