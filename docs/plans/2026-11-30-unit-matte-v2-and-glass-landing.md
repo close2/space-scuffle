@@ -747,6 +747,11 @@ upper body framed in the bubble's centre, and the batch-2 prompt asks for the wh
   clip: T-1 proves it would be refused.
 - **The bug register:** WP-R records B-261 (reserved by the orchestrator; B-258 and B-259 went to the funnel plan, B-260 to WP-W2): "baked matte hollows dark unit parts (branch
   only, never on `main`)", closed by WP-M4. This follows the review's note on charter §8.
+  On 2026-12-14 the orchestrator moved the row out of `DESIGN.md` §4 (open-bug survey P-8), since the defect was never on
+  `main`; its full text, as registered: the baked studio-backdrop matte of branch `feat/raised-bubble-mist-pillar-rebased`
+  (`6d5a8fca`, atlases `8cec6eca`) grows background from the frame edges through every pixel close to the dark backdrop,
+  so dark armour, hulls and wheels touching the silhouette edge are cut away (`pulse_bot`, `shock_golem`, `cloak_gunship`,
+  `napalm_wheeler` and others; review F-1). It stays open here until WP-M4 or a later matte replaces that matte.
 - **Residual 4:2:0 edge errors (Amendment 3, A3.8):** unit-side chroma bleed and three-colour junctions are reported
   and held to no regression against matte version 2, not bounded at two JND on the bake path; lone key-ward pixels
   on the rim are limited to their window's key-ward chroma (A3.6); faint coverage of colours iso-luminant with the
