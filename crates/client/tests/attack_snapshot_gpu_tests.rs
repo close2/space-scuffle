@@ -684,19 +684,29 @@ fn a_remembered_structure_is_drawn_dimmed_on_the_real_shader() -> TestResult {
         mean_chroma(&live, footprint),
     );
     let ground = mean_luminance(&without, footprint) / mean_luminance(&nofog, footprint);
-    let see_through = (mean_luminance(&nofog_image, footprint) - mean_luminance(&image, footprint))
-        / (mean_luminance(&nofog, footprint) - mean_luminance(&without, footprint));
+    // Opacity is judged where the image draws the structure: a plated atlas (grey matting plan
+    // Amendment 7, straight alpha) leaves the footprint's corners clear, and the ground rightly
+    // shows there.
+    let drawn = drawn_mask(&nofog, &nofog_image, footprint);
+    assert!(
+        drawn.len() >= MIN_DRAWN_PIXELS,
+        "the image draws the structure: {} pixels of its footprint",
+        drawn.len()
+    );
+    let see_through = (mean_luminance_of(&nofog_image, &drawn) - mean_luminance_of(&image, &drawn))
+        / (mean_luminance_of(&nofog, &drawn) - mean_luminance_of(&without, &drawn));
     let expected = ground * mean_luminance(&live, footprint);
     let remembered = mean_luminance(&image, footprint);
     let as_foundation = changed_pixels(&image, &foundation, footprint);
     let while_held = changed_pixels(&foundation, &later, footprint);
     eprintln!(
         "driver {}: footprint {footprint:?} of {pixels} pixels; the image changed {changed}; \
-         {see_through:.3} of the ground's change shows through it; mean chroma {dimmed:.2} \
+         {see_through:.3} of the ground's change shows through the {} pixels it draws; mean chroma {dimmed:.2} \
          remembered, {lit:.2} live; the fog keeps {ground:.3} of the ground's luminance; the image's luminance {remembered:.4} against {expected:.4} \
          expected ({:+.1} %); the foundation (seen at {:.3}) changed {as_foundation}, and \
          {while_held} while it finished unseen",
         gpu_run::selected_driver().driver,
+        drawn.len(),
         (remembered / expected - 1.0) * 100.0,
         report.foundation_progress,
     );
@@ -739,6 +749,42 @@ fn linear(level: u8) -> f64 {
     } else {
         ((c + 0.055) / 1.055).powf(2.4)
     }
+}
+
+/// Least number of footprint pixels the remembered image must draw, so the opacity check never
+/// judges an empty mask.
+const MIN_DRAWN_PIXELS: usize = 1000;
+
+/// The pixels of `patch` that the image draws: a channel changed by more than [`CHANGE_LEVEL`]
+/// from the bare ground `ground` to `drawn` (both unfogged).
+fn drawn_mask(
+    ground: &image::RgbImage,
+    drawn: &image::RgbImage,
+    patch: [u32; 4],
+) -> Vec<(u32, u32)> {
+    let [left, top, right, bottom] = clamp_patch(patch, ground);
+    let mut mask = Vec::new();
+    for y in top..bottom {
+        for x in left..right {
+            let (p, q) = (ground.get_pixel(x, y).0, drawn.get_pixel(x, y).0);
+            if (0..3).any(|c| p[c].abs_diff(q[c]) > CHANGE_LEVEL) {
+                mask.push((x, y));
+            }
+        }
+    }
+    mask
+}
+
+/// Mean linear luminance (Rec. 709) over the pixels `mask`.
+fn mean_luminance_of(image: &image::RgbImage, mask: &[(u32, u32)]) -> f64 {
+    let sum: f64 = mask
+        .iter()
+        .map(|&(x, y)| {
+            let [r, g, b] = image.get_pixel(x, y).0;
+            0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+        })
+        .sum();
+    sum / mask.len().max(1) as f64
 }
 
 /// Mean linear luminance (Rec. 709) over `patch`.
