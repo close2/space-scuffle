@@ -1177,8 +1177,21 @@ fn burrowing_unit(world: &mut SimWorld) -> (UnitTypeId, String) {
     (unit, mode)
 }
 
+/// Whether the shipped atlas of `slug` is opaque: its manifest declares no straight alpha. The
+/// burrow check compares the burrowed bubble's above-ground area with the pixels the standing
+/// bubble changes, which is the bubble's whole disc only when an opaque atlas fills it; a
+/// see-through (plated) atlas changes only the pixels its subject draws (grey matting plan
+/// A7.15: `pulse_bot`'s plated atlas changes 228 pixels where its slate disc filled the bubble).
+fn opaque_atlas(assets: &Path, slug: &str) -> bool {
+    std::fs::read_to_string(assets.join("textures").join(format!("{slug}.flipbook.ron")))
+        .ok()
+        .and_then(|text| ron::from_str::<asset_baker::manifest::FlipbookAtlasMeta>(&text).ok())
+        .is_some_and(|meta| meta.alpha == asset_baker::manifest::AtlasAlpha::Opaque)
+}
+
 /// A presentable, unarmed unit type of `world` with a burrowed mode but no clip for it (no
-/// mode media), and that mode's name: a mobile ground archetype nothing on the field uses,
+/// mode media), and that mode's name: a mobile ground archetype with an opaque atlas
+/// ([`opaque_atlas`]) nothing on the field uses,
 /// given in the session's catalog a copy of the shipped burrowed mode without its weapon and no
 /// weapons of its own (as `battle_harness::burrower` makes its stand-in). Only the test
 /// world's catalog changes.
@@ -1200,8 +1213,9 @@ fn plain_burrower(world: &mut SimWorld) -> (UnitTypeId, String) {
                 && arch.modes.is_empty()
                 && !in_use(world, arch.unit_type_id)
                 && presentable(&assets(), &arch.slug)
+                && opaque_atlas(&assets(), &arch.slug)
         })
-        .expect("the catalog ships a presentable ground unit nothing on the field uses")
+        .expect("the catalog ships a presentable ground unit with an opaque atlas nothing on the field uses")
         .unit_type_id;
     let archetype = world
         .catalog
