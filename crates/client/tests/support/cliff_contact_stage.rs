@@ -9,7 +9,8 @@
 //!   [`CLEARANCE_CELLS`] of them. These are the rows a camera at `MIN_CAMERA_DISTANCE` sees
 //!   round the unit; the shipped battle map has no longer straight wall clear of ramps.
 //! - [`contact_unit`] and [`brink_unit`]: the archetypes the stage writes, found by catalog
-//!   property and media present, never by slug (charter C5).
+//!   property, media present and (for the contact unit) an opaque atlas, never by slug (charter
+//!   C5).
 //! - [`Wall::low_contact`] and [`Wall::high_brink`]: where a unit of a given radius stands
 //!   tangent to the wall, on the low side or at the high side's brink.
 //!
@@ -194,16 +195,32 @@ fn ground_units<'w>(
     })
 }
 
+/// Whether the shipped atlas of `slug` is opaque: its manifest declares no straight alpha. An
+/// opaque atlas fills the unit's whole bubble, so every pixel of the drawn disc changes when the
+/// unit arrives; a see-through (plated) atlas changes only the pixels its subject draws, and the
+/// bubble's clear glass between them is indistinguishable from a cut (grey matting plan A7.15:
+/// `pulse_bot`'s plated atlas left 15 % of its disc unchanged on both sides of the band).
+fn opaque_atlas(assets: &Path, slug: &str) -> bool {
+    std::fs::read_to_string(assets.join("textures").join(format!("{slug}.flipbook.ron")))
+        .ok()
+        .and_then(|text| ron::from_str::<asset_baker::manifest::FlipbookAtlasMeta>(&text).ok())
+        .is_some_and(|meta| meta.alpha == asset_baker::manifest::AtlasAlpha::Opaque)
+}
+
 /// The ground unit with the smallest drawn radius among those whose drawn radius equals their
-/// terrain radius, so the simulation holds its drawn sphere exactly tangent to a wall, and whose
+/// terrain radius, so the simulation holds its drawn sphere exactly tangent to a wall, whose
 /// drawn diameter exceeds `band` world units, so its silhouette reaches beyond the band checked
-/// beside the wall and the test's control has pixels to judge (a Larva's 0.25 does not).
+/// beside the wall and the test's control has pixels to judge (a Larva's 0.25 does not), and
+/// whose atlas is opaque ([`opaque_atlas`]), so every pixel of its silhouette shows the unit.
 pub fn contact_unit(world: &SimWorld, assets: &Path, band: SimScalar) -> UnitTypeId {
     ground_units(world, assets)
         .filter(|a| a.drawn_radius() == a.default_locomotion.terrain_radius)
         .filter(|a| a.drawn_radius() + a.drawn_radius() > band)
+        .filter(|a| opaque_atlas(assets, &a.slug))
         .min_by_key(|a| (a.drawn_radius(), a.unit_type_id))
-        .expect("the catalog ships a ground unit drawn at its terrain radius, with media")
+        .expect(
+            "the catalog ships a ground unit drawn at its terrain radius, with an opaque atlas",
+        )
         .unit_type_id
 }
 
