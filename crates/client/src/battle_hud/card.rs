@@ -2620,6 +2620,47 @@ mod tests {
         Ok(())
     }
 
+    /// Plan `2026-12-15-swarm-playable` D-6: a product shown with interim placeholder media ends
+    /// its tooltip with its placeholder line, after its price; a product without one does not.
+    #[test]
+    fn a_placeholder_product_ends_its_tooltip_with_its_line() -> TestResult {
+        let mut world = flat_world()?;
+        let unit = worker(&mut world)?;
+        let raised = world.entities[&unit].unit_type_id;
+        let mut model = model_of(&world, &[]);
+        let first = *model
+            .catalog
+            .archetype(raised)
+            .ok_or("no entry")?
+            .raises
+            .first()
+            .ok_or("a raised structure")?;
+        let line = "Interim placeholder media: shows a donor";
+        model
+            .catalog
+            .label_placeholders(|unit_type| (unit_type == first).then(|| line.to_string()));
+        let mut card = CommandCard {
+            page: CardPage::Build { page: 0 },
+            ..CommandCard::default()
+        };
+        derive_card(&model, &[fact(&world, unit)], &mut card);
+        let mut labelled = 0;
+        for (slot, text) in card.slots.iter().zip(&card.text) {
+            let Some(slot) = slot else {
+                continue;
+            };
+            if slot.label == CardLabel::Unit(first) {
+                assert!(text.tooltip.ends_with(line), "{:?}", text.tooltip);
+                assert!(text.tooltip.len() > line.len(), "the price comes first");
+                labelled += 1;
+            } else {
+                assert!(!text.tooltip.contains(line), "{:?}", text.tooltip);
+            }
+        }
+        assert_eq!(labelled, 1);
+        Ok(())
+    }
+
     #[test]
     fn a_price_is_a_tooltip_and_shortage_is_not_a_lock() -> TestResult {
         let mut world = flat_world()?;
