@@ -815,3 +815,21 @@ round B's; this section is completed by WP8.
     commit points through `collision.rs` `held_on_creep`. It is counted by `SimWorld::contact_creep_holds`
     (unhashed).
   - Goldens and lockstep reproduce (S-W3 did not fire). B-282 is closed.
+
+## Amendment 1 (orchestrator, 2026-12-15): an open footprint is remembered for placement only (S-W10, V-3)
+
+WP0's V-3 found that the partial-knowledge memory `known_blocked_cells` serves placement (`production/construction.rs`) and
+movement alike (`movement/locomotion.rs`, `locomotion/follow.rs`, `movement/groups.rs` `known_structures`, `world/attack_dash.rs`).
+D-8's default, "the memory records an open footprint for placement only", therefore cannot hold with one array: recording a burrowed
+tumor's cell there blocks movement knowledge, and leaving it out lets a player plan a building onto it. S-W10 fired before WP4.
+
+Decision (the builder's first proposal; one array per meaning, no reader learns a new exception):
+- **Two memories.** The memory keeps `known_blocked_cells` for what blocks movement, and gains a placement-only record
+  (`known_unbuildable_cells`, same shape and lifetime, derived state like its sibling). A remembered structure whose footprint is
+  `ground_open` when the player sees it writes its cells to the placement-only record and not to `known_blocked_cells`; every other
+  remembered structure writes both, as today.
+- **Readers.** Placement reads the union of the two; the movement readers listed in V-3 keep reading `known_blocked_cells` alone and
+  are unchanged. A tumor that burrows while unseen is remembered as it was last seen, exactly as any remembered structure is today.
+- **Hashing.** If `known_blocked_cells` is hashed today, the new record is hashed beside it in WP4's schema step (93); if it is not,
+  neither is the new one. WP4's probe and P-tests cover both halves: a remembered burrowed tumor's cell is walkable in a known-map
+  route and refused for a known-map placement.
