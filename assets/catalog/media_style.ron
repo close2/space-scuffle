@@ -615,6 +615,12 @@
         // welder_drone Walk: pinned at both ends to the Idle frame 0; the default cross-fade of 2
         // of 8 frames shows a double image of the whole robot at the restart (the bob moves the
         // body by a few per cent of the frame), so it keeps loop sampling only, as the shuttle.
+        // welder_drone Idle (g3, grey matting plan Amendment 7, shipped by WP-H4b, 2026-12-15): the
+        // plated g3 Idle (welder_drone_idle.mp4, "hovering in place") is the same hover bob, and
+        // the scale lock reads it as an uneven zoom and refuses the seam repair (fitted growth
+        // 0.81 %, largest departure 0.55 % against 0.5 %). A hover is not a camera zoom, so the
+        // plan's hovering-state rule (A3.5, A3.9) turns the lock off for this state only; the
+        // cross-fade stays off for the double-image reason above.
         //
         // railgun_crawler, shock_golem, jet_jumper, specter_android Attack (batch 3, 2026-11-05):
         // a one-shot that the game follows with Idle. Unpinned, the first Attack clips of the
@@ -794,7 +800,7 @@
                 Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
             },
             "welder_drone": {
-                Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 0))),
+                Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
                 Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
             },
             "repair_shuttle": {
