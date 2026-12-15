@@ -33,6 +33,7 @@ mod casts;
 pub mod channels;
 mod commands;
 pub mod death_spawns;
+pub(crate) mod footprint_switch;
 mod garrison_orders;
 pub(crate) mod landing;
 pub mod mode_switch;
@@ -171,8 +172,14 @@ pub struct SimWorld {
     pub(crate) combat: crate::combat_resolution::CombatWorkspace,
     /// Whether pathfinding respects fog-of-war vision and known obstacles.
     pub vision_aware_pathfinding: bool,
-    /// Per-player known blocked cells (structures seen in visible cells and remembered through fog).
+    /// Per-player known blocked cells (structures seen in visible cells and remembered through fog):
+    /// the cells of seen structures that block ground movement, read by movement and placement.
     pub known_blocked_cells: PerPlayer<Vec<bool>>,
+    /// Per-player known unbuildable cells (plan `2026-12-15-swarm-playable` Amendment 1): the
+    /// cells of every seen structure, an open footprint's included, remembered through fog as
+    /// `known_blocked_cells` is. Placement reads the union of the two; movement never reads
+    /// this one, so a remembered open footprint is walkable and unbuildable. Hashed.
+    pub known_unbuildable_cells: PerPlayer<Vec<bool>>,
 
     // Reusable per-tick scratch buffers to eliminate allocations
     pub(crate) scratch_neighbors: Vec<EntityId>,
@@ -258,6 +265,7 @@ impl SimWorld {
 
         let total_cells = (width as usize) * (height as usize);
         let known_blocked_cells = PerPlayer::from_fn(|_| vec![false; total_cells]);
+        let known_unbuildable_cells = PerPlayer::from_fn(|_| vec![false; total_cells]);
 
         let mut world = Self {
             current_tick: 0,
@@ -291,6 +299,7 @@ impl SimWorld {
             combat: crate::combat_resolution::CombatWorkspace::default(),
             vision_aware_pathfinding: true,
             known_blocked_cells,
+            known_unbuildable_cells,
             scratch_neighbors: Vec::with_capacity(32),
             scratch_targets: Vec::with_capacity(64),
             scratch_acquisitions: Vec::with_capacity(64),

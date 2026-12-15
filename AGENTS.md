@@ -33,6 +33,9 @@ document, test and scale a large, real-time, deterministic project in Rust.
   binary uses, and never pass by skipping work; a local GPU opt-out panics in CI. Procedural flipbooks exist only as
   temporary test fixtures, never under `assets/`. [CI: C15 subjects, `runtime_assets_tests.rs`,
   `runtime_media_tests.rs`, `bake_integrity_tests.rs`]
+- **Interim placeholders are sanctioned by the owner (Q0223 (b)):** they are listed in
+  `assets/media/interim_placeholders.ron`, audited `InterimPlaceholder`, labelled in the client and replaced by the
+  owner's media pipeline. [CI: `placeholder_tests.rs`, `media_tests.rs`, `battle_card_tests.rs`]
 
 ---
 

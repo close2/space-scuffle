@@ -13,8 +13,8 @@
 //! A binary module of `asset_baker`; `main` dispatches [`RebakeArgs`] here.
 //!
 //! # Invariants
-//! - Every atlas asked for is accounted for: re-baked, left unchanged (and said so), or the
-//!   command fails naming it. A refused clip ends the command with its matte error.
+//! - Every atlas asked for is accounted for: re-baked, left unchanged (and said so), passed
+//!   over as an interim placeholder (and said so), or the command fails naming it. A refused clip ends the command with its matte error.
 
 use asset_baker::prompts::MediaStyle;
 use asset_baker::provenance::{MediaProvenance, MediaSource};
@@ -110,6 +110,15 @@ pub(crate) fn run(assets: Option<&Path>, args: &RebakeArgs) -> RunResult {
             continue;
         }
         seen.insert(prior.name.clone());
+        if let Some(placeholder) = &prior.placeholder {
+            // A placeholder is a byte copy of its donor (plan `2026-12-15-swarm-playable.md`
+            // D-4); re-baking it would turn it into a real-looking record of borrowed clips.
+            println!(
+                "==> '{}' is an interim placeholder of '{}'; re-run `placeholders install` instead.",
+                prior.name, placeholder.donor
+            );
+            continue;
+        }
         let seams = seams_for(&style, &prior);
         let alpha = RebakeAlpha {
             matte: &style.matte,

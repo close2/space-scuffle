@@ -290,6 +290,7 @@ mod tests {
             route_class: TerrainClass::GROUND,
             step_class: TerrainClass::GROUND,
             jumps: false,
+            creep_reach: None,
         }
     }
 

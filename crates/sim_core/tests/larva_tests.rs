@@ -863,6 +863,108 @@ fn a_larva_never_wanders_across_ground_without_creep() -> TestResult {
     Ok(())
 }
 
+/// Plan `2026-12-15-swarm-playable` P-12 (D-9, B-282; 5.0.14 `Mover Creep`): larva pushed by a
+/// crowd of larva at a creep edge never end a tick without creep within their reach. Eight larva
+/// are carried into one spot just inside the Hatchery analogue's creep edge (the cell at x = 43
+/// has creep, x = 44 has none), so their contacts push some of them outwards; the contact phase
+/// cuts those corrections back, and no larva dies.
+#[test]
+fn pushed_larva_stay_on_creep() -> TestResult {
+    let mut field = Field::new(21)?;
+    let hatchery = field.hatchery;
+    let creep = |field: &Field, x: u32| field.world.creep().field().has_creep(x, 40);
+    assert!(creep(&field, 43) && !creep(&field, 44), "the creep edge");
+    field.fill(hatchery, 8)?;
+    let larva = field.larva(hatchery);
+    let kind = field.world.catalog.get(field.id("Larva")?)?;
+    let body = kind.capabilities.larva_body.ok_or("a larva body")?;
+    let reach = kind.collision_radius + body.creep_radius_bonus;
+    for (index, &id) in larva.iter().enumerate() {
+        let offset = SimScalar::from_num(0.01) * i32::try_from(index)?;
+        let at = SimVec2::new(
+            SimScalar::from_num(43.6) + offset,
+            SimScalar::from_num(40.5),
+        );
+        let entity = field.world.entities.get_mut(&id).ok_or("a larva")?;
+        entity.position = at;
+        entity.pos_at_tick_start = at;
+    }
+    let mut holds = 0;
+    for _ in 0..200 {
+        field.step(Vec::new())?;
+        holds += field.world.contact_creep_holds();
+        assert_eq!(
+            field.world.larva_phase_stats().died_off_creep,
+            0,
+            "no larva died"
+        );
+        for &id in &larva {
+            let at = field
+                .world
+                .entities
+                .get(&id)
+                .ok_or("the larva lives")?
+                .position;
+            assert!(
+                field.world.creep().field().has_creep_near(at, reach),
+                "{id:?} within its reach of creep at {at}"
+            );
+        }
+    }
+    assert!(holds > 0, "some push was held to creep");
+    Ok(())
+}
+
+/// Plan `2026-12-15-swarm-playable` P-12 (D-9, V-5): a larva carried off creep by Abduct is not
+/// held to creep (a forced displacement), and dies off creep as in 5.0.14 (`DeathOffCreep`).
+#[test]
+fn carried_larva_die_off_creep() -> TestResult {
+    let mut field = Field::new(22)?;
+    let hatchery = field.hatchery;
+    field.fill(hatchery, 1)?;
+    let larva = field.larva(hatchery)[0];
+    let start = SimVec2::new(SimScalar::from_num(43.4), SimScalar::from_num(40.5));
+    let entity = field.world.entities.get_mut(&larva).ok_or("a larva")?;
+    entity.position = start;
+    entity.pos_at_tick_start = start;
+    // The Viper analogue stands off creep, within Abduct's range of the larva.
+    let viper = field.unit(
+        "Viper",
+        SimVec2::new(SimScalar::from_num(50.5), SimScalar::from_num(40.5)),
+    )?;
+    assert!(
+        !field.world.creep().field().has_creep(50, 40),
+        "the caster is off creep"
+    );
+    let caster = field.world.entities.get_mut(&viper).ok_or("the caster")?;
+    caster.energy = SimScalar::from_num(200);
+    let kind = field.world.entities[&viper].unit_type_id;
+    let ability = field
+        .world
+        .catalog
+        .get(kind)?
+        .abilities
+        .iter()
+        .position(|ability| {
+            matches!(ability.effect, AbilityEffectSpec::Effect(_)) && ability.name == "Abduct"
+        })
+        .ok_or("the Viper analogue's Abduct")?;
+    assert!(field
+        .world
+        .execute_ability(viper, u8::try_from(ability)?, None, Some(larva)));
+    let mut died = 0;
+    for _ in 0..80 {
+        field.step(Vec::new())?;
+        died += field.world.larva_phase_stats().died_off_creep;
+        if !field.world.entities.contains_key(&larva) {
+            break;
+        }
+    }
+    assert_eq!(died, 1, "the carried larva died off creep");
+    assert!(!field.world.entities.contains_key(&larva));
+    Ok(())
+}
+
 /// V6: a Hatchery analogue keeps spawning larva while it morphs into a Lair analogue, and the
 /// Lair analogue keeps them.
 #[test]
@@ -1087,5 +1189,56 @@ fn a_refused_larva_order_and_its_morph_commute() -> TestResult {
         Ok(checksums)
     };
     assert_eq!(run(true)?, run(false)?);
+    Ok(())
+}
+
+/// P-13 of plan `2026-12-15-swarm-playable` (the view half, D-10, B-281): the viewer's view lists
+/// each standing larva with its spawner, in ID order; a larva's conjoined larva are exactly its
+/// spawner's standing ones; an egg leaves the list and keeps its spawner's group short by one.
+#[test]
+fn the_view_lists_each_standing_larva_with_its_spawner() -> TestResult {
+    let mut field = Field::new(11)?;
+    let first = field.hatchery;
+    let second = field.structure("Hatchery", (40, 40))?;
+    field.fill(first, 2)?;
+    field.fill(second, 3)?;
+    let mut view = sim_types::PlayerView::default();
+    field.world.write_player_view(ME, &mut view);
+    let mut expected: Vec<(EntityId, EntityId)> = [first, second]
+        .iter()
+        .flat_map(|&spawner| {
+            field
+                .larva(spawner)
+                .into_iter()
+                .map(move |id| (id, spawner))
+        })
+        .collect();
+    expected.sort_unstable();
+    let listed: Vec<(EntityId, EntityId)> = view
+        .larva
+        .iter()
+        .map(|larva| (larva.entity, larva.larva_of))
+        .collect();
+    assert_eq!(listed, expected);
+    for spawner in [first, second] {
+        let mut own = field.larva(spawner);
+        own.sort_unstable();
+        for &larva in &own {
+            assert_eq!(view.larva_of(larva), Some(spawner));
+            assert_eq!(view.conjoined_larva(larva).collect::<Vec<_>>(), own);
+        }
+    }
+    assert_eq!(
+        view.conjoined_larva(first).count(),
+        0,
+        "a spawner is no larva"
+    );
+    let drone = field.id("Drone")?;
+    let receipt = field.produce(second, drone)?.map_err(|e| e.to_string())?;
+    field.world.write_player_view(ME, &mut view);
+    assert_eq!(view.larva_of(receipt.producer), None, "the egg is no larva");
+    let remaining = field.larva(second);
+    assert_eq!(remaining.len(), 2);
+    assert_eq!(view.conjoined_larva(remaining[0]).count(), 2);
     Ok(())
 }

@@ -298,7 +298,10 @@ impl ClearanceWorkspace {
     /// of its closed cells. Returns whether there were any such shapes.
     fn mark_structure_walls(&mut self, map: &GameMap) -> bool {
         let mut any = false;
-        let structures = map.structures().values().map(PlacedStructure::footprint);
+        // An open footprint (plan `2026-12-15-swarm-playable` D-8) walls nothing.
+        let structures = map
+            .ground_blocking_structures()
+            .map(PlacedStructure::footprint);
         let nodes = map
             .resources()
             .iter()

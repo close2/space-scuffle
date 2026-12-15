@@ -91,6 +91,9 @@ SuiteCatalog(
         // 2026-11-20-contact-solver Amendment 1).
         "sim_fixtures/harness_tests": (class: Slow),
         "client/battle_card_tests": (class: Slow, test_threads: Some(2)),
+        // The Swarm start's cards played live (plan 2026-12-15-swarm-playable WP6): two whole
+        // clients with the shipped atlases, capped as the card tests are.
+        "client/swarm_card_live_tests": (class: Slow, test_threads: Some(2)),
         "client/battle_card_path_tests": (class: Slow, test_threads: Some(2)),
         "client/battle_mode_tests": (class: Slow, test_threads: Some(2)),
         "client/battle_cast_tests": (class: Slow, test_threads: Some(2)),
@@ -192,12 +195,14 @@ SuiteCatalog(
             "crates/client/src/{fog_of_war/**,battle_pipeline/fog.rs,battle_pipeline/fog_field.rs,battle_hud/fog.rs,terrain/**,runtime_battle/scene.rs}",
             "assets/{shaders/fog_of_war.wgsl,shaders/terrain.wgsl,catalog/fog_of_war.ron}",
         ]),
-        // Creep on the ground and on the minimap (plan 2026-12-02-creep WP8, CR-13): two parents,
-        // each a whole skirmish client in its window child (the shipped map and the second map),
-        // six shots and three minimap readbacks each. One thread, as for the fog of war.
+        // Creep on the ground and on the minimap (plan 2026-12-02-creep WP8, CR-13): three parents,
+        // each a whole skirmish client in its window child (the shipped map, the second map and
+        // the shipped Swarm start of plan 2026-12-15-swarm-playable WP6), six shots and three
+        // minimap readbacks each. One thread, as for the fog of war.
         "client/creep_gpu_tests": (class: Gpu, test_threads: Some(1), triggers: [
             "crates/client/src/{creep/**,battle_pipeline/creep_coverage.rs,battle_pipeline/fog.rs,battle_hud/fog.rs,fog_of_war/**,terrain/**,minimap/**,runtime_battle/scene.rs}",
             "assets/{shaders/creep.wgsl,shaders/terrain.wgsl,shaders/fog_of_war.wgsl,shaders/minimap.wgsl,catalog/creep_look.ron,catalog/minimap.ron}",
+            "assets/{scenarios/swarm_skirmish.ron,media/interim_placeholders.ron}",
             "crates/sim_core/src/creep/**",
         ]),
         // A selected structure's rally (plan 2026-11-23-production-queue WP5): one child, three
@@ -847,6 +852,9 @@ SuiteCatalog(
                 "asset_baker/runtime_catalog_tests",
                 "asset_baker/media_tests",
                 "asset_baker/provenance_tests",
+                // The placeholder list is checked against the catalog's factions and published
+                // states (plan 2026-12-15-swarm-playable D-2, D-4).
+                "asset_baker/placeholder_tests",
                 "asset_baker/prompt_tests",
                 // `media_style.ron`'s house style and prompt limit (plan
                 // 2026-11-30-unit-matte-v2-and-glass-landing WP-M0): both read the shipped style.
@@ -906,6 +914,8 @@ SuiteCatalog(
                 "client/battle_fog_tests",
                 "client/editor_core_tests",
                 "client_diagnostics/showcase_storyboard_tests",
+                // Plays the shipped Swarm start (plan 2026-12-15-swarm-playable WP6).
+                "client/swarm_card_live_tests",
             ],
         ),
         (
@@ -925,6 +935,8 @@ SuiteCatalog(
                 "asset_baker/effect_veo_tests",
                 "asset_baker/mode_media_tests",
                 "asset_baker/provenance_tests",
+                // Real donors' atlases, records and clips are copied into its bundles.
+                "asset_baker/placeholder_tests",
                 "asset_baker/terrain_assets_tests",
                 "client/runtime_media_tests",
                 "client/round2_visual_tests",
@@ -943,6 +955,22 @@ SuiteCatalog(
                 "asset_baker/ledger_tests",
                 "asset_baker/provenance_tests",
                 "asset_baker/bake_integrity_tests",
+                "asset_baker/placeholder_tests",
+            ],
+        ),
+        (
+            // The interim placeholder list (plan 2026-12-15-swarm-playable D-2 to D-6): the
+            // audit grades its entries, and the client labels them and admits the Swarm start.
+            name: "interim placeholders",
+            paths: ["assets/media/interim_placeholders.ron"],
+            targets: [
+                "asset_baker/provenance_tests",
+                "asset_baker/placeholder_tests",
+                "asset_baker/media_tests",
+                "client/runtime_media_tests",
+                "client/runtime_battle_tests",
+                "client/battle_card_tests",
+                "client/swarm_card_live_tests",
             ],
         ),
         (
@@ -1029,6 +1057,8 @@ SuiteCatalog(
                 "crates/{sim_types,sim_map,sim_core,sim_fixtures}/**",
                 "assets/catalog/**",
                 "assets/maps/**",
+                // `golden_replay_swarm` plays this shipped start (plan 2026-12-15-swarm-playable WP7).
+                "assets/scenarios/swarm_skirmish.ron",
             ],
             program: "cargo",
             args: ["test", "-p", "sim_core", "--test", "golden_replay_tests", "--locked", "--release"],
@@ -1039,6 +1069,8 @@ SuiteCatalog(
                 "crates/{sim_types,sim_map,sim_core,sim_fixtures}/**",
                 "assets/catalog/**",
                 "assets/maps/**",
+                // `golden_replay_swarm` plays this shipped start (plan 2026-12-15-swarm-playable WP7).
+                "assets/scenarios/swarm_skirmish.ron",
             ],
             program: "cargo",
             args: ["test", "-p", "sim_core", "--test", "golden_replay_tests", "--target", "wasm32-wasip1", "--locked", "--release"],

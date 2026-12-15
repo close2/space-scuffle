@@ -110,6 +110,9 @@ pub struct HudGeometry {
     /// The focused larva spawner's larva and inject line in the selection column (plan
     /// `2026-12-02-morphs-larva-warpin-power` WP8).
     pub larva_line: Option<egui::Rect>,
+    /// The focused unit's interim placeholder line in the selection column (plan
+    /// `2026-12-15-swarm-playable` D-6).
+    pub placeholder_line: Option<egui::Rect>,
     /// The focused carrier's passengers line in the selection column (plan
     /// `2026-12-09-nydus-network` D-11, C-3).
     pub cargo_line: Option<egui::Rect>,

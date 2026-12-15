@@ -104,6 +104,8 @@ impl Fixture {
             collide_ticks: None,
             leave_collide_ticks: None,
             auto_leave: None,
+            footprint: None,
+            footprint_ticks: None,
         }];
         let map = GameMap::new(40, 40, MapCell::default_ground(CliffLevel(0)))?;
         Ok(Self {

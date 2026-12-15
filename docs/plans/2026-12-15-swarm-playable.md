@@ -773,3 +773,88 @@ open.
 - Provenance format **5** (4 is the grey matting plan's).
 - No new `UnitOrder` tag.
 - Scratch: `~/scratch/plan-swarm/` (planning), `~/scratch/swarm-build/` (build records).
+
+## As built (round A: WP0–WP3, branch `swarm-build`, 2026-12-15)
+
+Evidence: [`docs/evidence/2026-12-15-swarm-playable.md`](../evidence/2026-12-15-swarm-playable.md) §1–§4 (round A)
+and §5–§8 (round B, after this section's round A list).
+
+- **WP0.** V-1 to V-9 settled (evidence §1). **V-3 contradicts its default:** `known_blocked_cells` is read by
+  movement (locomotion, follow, groups, attack dash) as well as by placement, so "placement only" cannot hold in one
+  array. **S-W10 fires before WP4**: the orchestrator amends D-8 (proposed: a placement-only record of an open
+  footprint, or the movement readers skip it). V-2 found six obstacle readers that test the cell flag directly and
+  D-8 does not list (`classify_cell`, `cardinal_edge_is_connected`, `ground_footprint_connected`,
+  `partly_known_contours`, `cell_is_walkable`, `start_approaches`); each fits the obstacle class (not S-W5). V-4: one
+  commit point per pipeline (not S-W6). B-378 registered.
+- **WP1.**
+  - The CLI is the binary module `placeholders_cli.rs` (as `plates_cli.rs` and the others are), not code in
+    `main.rs`.
+  - `AuditInputs` and `VerifyContext` gained `placeholders`; `verify_provenance_verdict` returns the reasons and the
+    record's `PlaceholderRecord`, and `verify_provenance` keeps its signature.
+  - `MediaAuditRecord` gained `placeholder_donor`, and the report (format 3) gained `placeholder_problems`, which
+    strict requires empty. The donor's own `Verified` grade is checked by the audit after every identity is graded
+    (`PlaceholderDonorUnverified`), not inside `verify_provenance`.
+  - `rebake` passes over a placeholder's record, and says so, as `verify-media` does.
+  - P-1 to P-4 and P-6 are in `placeholder_tests.rs`, P-3 included (its bundles of real donors are shared there);
+    `provenance_tests.rs` `every_shipped_provenance_file_verifies` accepts a shipped placeholder only as
+    `InterimPlaceholder` with no reason.
+  - The hand-in test's temporary bundle drops the copied list, since it ships none of the listed atlases.
+- **WP2.**
+  - D-3's 39 donors installed unchanged.
+  - "`HudArchetype`" is `ArchetypeCommands` in the code: it gained `placeholder`, set by
+    `CommandCatalog::label_placeholders` from `ClientMediaStatus::placeholder_line`.
+  - A list that fails to load is recorded as the media status's failure (`ClientMediaError::PlaceholderList`).
+  - **P-7 is narrowed** (evidence §3): the Directorate's tech closure holds the Thor analogue, which ships no atlas
+    on `401ebee1`. The test asserts every fielded identity, the whole Swarm closure, and every other closure
+    identity that ships an atlas. It is in `runtime_media_tests.rs`, which builds the client's registry.
+  - Charter §1.2 records the owner's sanction.
+- **WP3.**
+  - `MotionPolicy::creep_reach` is resolved with the rest of the policy from the archetype's `larva_body`
+    capability, not stored at catalog load.
+  - The rule is one helper (`larva::hold_to_creep`, sharing `walk_stays_on_creep`'s sampling), called at the three
+    commit points through `collision.rs` `held_on_creep`. It is counted by `SimWorld::contact_creep_holds`
+    (unhashed).
+  - Goldens and lockstep reproduce (S-W3 did not fire). B-282 is closed.
+
+## Amendment 1 (orchestrator, 2026-12-15): an open footprint is remembered for placement only (S-W10, V-3)
+
+WP0's V-3 found that the partial-knowledge memory `known_blocked_cells` serves placement (`production/construction.rs`) and
+movement alike (`movement/locomotion.rs`, `locomotion/follow.rs`, `movement/groups.rs` `known_structures`, `world/attack_dash.rs`).
+D-8's default, "the memory records an open footprint for placement only", therefore cannot hold with one array: recording a burrowed
+tumor's cell there blocks movement knowledge, and leaving it out lets a player plan a building onto it. S-W10 fired before WP4.
+
+Decision (the builder's first proposal; one array per meaning, no reader learns a new exception):
+- **Two memories.** The memory keeps `known_blocked_cells` for what blocks movement, and gains a placement-only record
+  (`known_unbuildable_cells`, same shape and lifetime, derived state like its sibling). A remembered structure whose footprint is
+  `ground_open` when the player sees it writes its cells to the placement-only record and not to `known_blocked_cells`; every other
+  remembered structure writes both, as today.
+- **Readers.** Placement reads the union of the two; the movement readers listed in V-3 keep reading `known_blocked_cells` alone and
+  are unchanged. A tumor that burrows while unseen is remembered as it was last seen, exactly as any remembered structure is today.
+- **Hashing.** If `known_blocked_cells` is hashed today, the new record is hashed beside it in WP4's schema step (93); if it is not,
+  neither is the new one. WP4's probe and P-tests cover both halves: a remembered burrowed tumor's cell is walkable in a known-map
+  route and refused for a known-map placement.
+
+## As built (round B: WP4–WP8, branch `swarm-build`, 2026-12-15)
+
+Evidence §5–§8. No stop rule fired.
+
+- **WP4** (`94b632a4`, under Amendment 1).
+  - `footprint_ticks` is a `u16`, as every channel tick, not the `u32` of D-8.
+  - "No leave path" is read as: every `ToggleMode` switch into the mode is `usage.automatic` (a command cannot cast
+    it, and the automatic cast only enters), no `auto_leave` and no energy drain.
+  - Obstacle readers use `GameMap::ground_blocking_structures` or `GameMap::structure_blocks_cell`, which reads the
+    cell's registered occupant (as P-11's comparison map requires). V-2's `footprint_occupants_touched` is filtered at
+    its one `sim_core` caller, `ground_footprint_connected`, an obstacle test.
+  - Amendment 1's placement-only record is `SimWorld::known_unbuildable_cells`, hashed beside `known_blocked_cells`.
+  - The §6 probe at 92 reproduced every golden checkpoint and lockstep; §8 (a) counted 0. Callgrind +0.91 % (S-W7).
+- **WP5** (`8aa218fd`). `PlayerView` has no own-unit view, so `larva_of` is a sorted list `PlayerView::larva`
+  (`LarvaView`). A larva whose spawner died keeps its own morph order on the card.
+- **WP6** (`dea52d6d`, `60e82293`; gate catalog `e92ea601`). The capture is a third case of `creep_gpu_tests.rs` on `swarm_skirmish` with the shipped assets
+  root, not a copy of its child in `swarm_card_live_tests.rs`; that file holds the headless card tests. B-63a closed.
+- **WP7** (`48caa511`). The three goldens are re-recorded for bytes only; `golden_replay_swarm` builds its world from the shipped
+  start (`start: Some("swarm_skirmish")`) and lays a tumor by a new scripted order, `LayStructure`. The real-fight
+  check now asks for a dead starting entity. The 15 checksum pins are re-pinned for bytes only (`e8e08012`).
+  `plates_tests.rs`' bundle drops the copied placeholder list, a round-A defect the quick gate found (`f89b1559`).
+- **WP8.** `DESIGN.md` §4: B-63a and B-281 fixed (B-282 was fixed in round A), B-345 closed into B-378, the
+  media-coverage row; creep plan AB-35's walkability clause closed; the grey matting plan's Amendment 9 (pointer);
+  Q0227 records the defaults built; the README row.

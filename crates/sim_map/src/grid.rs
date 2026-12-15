@@ -294,6 +294,24 @@ pub struct PlacedStructure {
     pub prior_flags: Vec<CellFlags>,
     /// Pathing shape, centred on the footprint cells, in quarter cells; it lies in the cells.
     pub shape: FootprintShape,
+    /// Whether the footprint lets ground units walk (plan `2026-12-15-swarm-playable` D-8: a
+    /// burrowed Creep Tumor analogue's `Footprint1x1Underground`, set once by
+    /// [`GameMap::open_structure_footprint`]). An open structure keeps its cells, its
+    /// `OCCUPIED_BY_STRUCTURE` flag and its occupant, so placement still refuses them and it stays
+    /// a target; every obstacle reader (the navigation mesh, the clearance walls, flee and the
+    /// cell-walkability tests) passes over it ([`Self::blocks_ground`]). Hashed with the map.
+    #[serde(default)]
+    pub ground_open: bool,
+}
+
+impl PlacedStructure {
+    /// Whether this structure is an obstacle to ground movement: every placed structure but one
+    /// whose footprint was opened ([`Self::ground_open`]).
+    #[must_use]
+    #[inline]
+    pub const fn blocks_ground(&self) -> bool {
+        !self.ground_open
+    }
 }
 
 /// The authoritative game map representing terrain, cliffs, ramps, and obstacles.
@@ -924,6 +942,7 @@ impl GameMap {
                 height: h,
                 prior_flags,
                 shape: footprint.shape,
+                ground_open: false,
             },
         );
 
@@ -957,6 +976,65 @@ impl GameMap {
         }
 
         Ok(placed)
+    }
+
+    /// Opens structure `id`'s footprint to ground movement (plan `2026-12-15-swarm-playable`
+    /// D-8): each cell gets back the `GROUND_PATHABLE` of its prior flags (a cell that was not
+    /// walkable before placement stays unwalkable) and keeps `OCCUPIED_BY_STRUCTURE`, its
+    /// occupant and its cleared `BUILDABLE`, and the structure is marked
+    /// [`PlacedStructure::ground_open`]. [`Self::remove_structure`] restores the prior flags as
+    /// for any structure. Returns whether the footprint was closed before; opening an open one
+    /// changes nothing. The caller rebuilds the pathfinder's mesh and clearance.
+    ///
+    /// # Errors
+    /// Returns `Err(MapError::StructureNotFound)` if `id` is not registered on the map.
+    pub fn open_structure_footprint(&mut self, id: EntityId) -> Result<bool> {
+        let width = self.width as usize;
+        let placed = self
+            .structures
+            .get_mut(&id)
+            .ok_or(MapError::StructureNotFound(id))?;
+        if placed.ground_open {
+            return Ok(false);
+        }
+        placed.ground_open = true;
+        let mut prior_flags = placed.prior_flags.iter();
+        for dy in 0..placed.height {
+            for dx in 0..placed.width {
+                let cx = placed.top_left.0 as usize + usize::from(dx);
+                let cy = placed.top_left.1 as usize + usize::from(dy);
+                let walkable = prior_flags
+                    .next()
+                    .is_some_and(|flags| flags.contains(CellFlags::GROUND_PATHABLE));
+                if walkable {
+                    self.cells[cy * width + cx]
+                        .flags
+                        .insert(CellFlags::GROUND_PATHABLE);
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    /// Whether a structure on `cell` blocks ground movement there: the cell's registered occupant
+    /// is a structure whose footprint is not open ([`PlacedStructure::blocks_ground`]). A cell
+    /// with no registered occupant blocks no ground movement as a structure, whatever its flags:
+    /// it reads as an open footprint does (P-11 of plan `2026-12-15-swarm-playable`). The
+    /// cell-flag form of [`Self::ground_blocking_structures`] for readers that test cells; on a
+    /// map built by placement it agrees with `OCCUPIED_BY_STRUCTURE` but for open footprints.
+    #[must_use]
+    pub fn structure_blocks_cell(&self, cell: &MapCell) -> bool {
+        cell.occupying_structure
+            .and_then(|id| self.structures.get(&id))
+            .is_some_and(PlacedStructure::blocks_ground)
+    }
+
+    /// The placed structures that block ground movement, in ID order: every one but those
+    /// whose footprint is open ([`PlacedStructure::blocks_ground`]).
+    pub fn ground_blocking_structures(&self) -> impl Iterator<Item = &PlacedStructure> {
+        self.structures
+            .values()
+            .filter(|placed| placed.blocks_ground())
     }
 
     /// Places every resource node's footprint, in node order, by the footprint of its kind in
@@ -1219,6 +1297,7 @@ impl GameMap {
                 height: footprint.height,
                 prior_flags,
                 shape: footprint.shape,
+                ground_open: false,
             },
         );
         Ok(())

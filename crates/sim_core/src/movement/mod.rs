@@ -312,6 +312,10 @@ pub(crate) struct MovementWorkspace {
     /// Pair-list rebuilds of the contact solver in the latest collision phase (Verlet rule).
     /// Derived output for the cost report, like [`Self::contact_iterations`].
     contact_rebuilds: u8,
+    /// Contact corrections cut back or dropped in the latest collision phase to keep a
+    /// creep-bound body within reach of creep (plan `2026-12-15-swarm-playable` D-9). Derived
+    /// output for tests and the plan's counters: never read by the simulation, never hashed.
+    contact_creep_holds: u32,
     phase_ids: Vec<EntityId>,
     pursuits: Vec<(locomotion::MotionEntry, EntityId, AttackOrigin)>,
     /// Each movement actor's position and last displacement when the phase began, sorted by
@@ -411,6 +415,12 @@ pub(crate) struct MotionPolicy {
     /// spec is its archetype's `cliff_traversal.jump`, read where a jump begins. A flag, not the
     /// spec, keeps this copied policy small.
     pub jumps: bool,
+    /// For a creep-bound body (a larva body with `requires_creep`, 5.0.14 `Mover Creep`; plan
+    /// `2026-12-15-swarm-playable` D-9), its reach of creep in world units: its collision radius
+    /// plus the body's radius bonus, the death test's. A contact correction must end with creep
+    /// within it ([`crate::larva::hold_to_creep`]). `None` for every other body. Derived from
+    /// the archetype's capability, never from its identity.
+    pub creep_reach: Option<SimScalar>,
 }
 
 impl MotionPolicy {
@@ -460,6 +470,11 @@ impl MotionPolicy {
         let traversal = cliff_traversal_of(entity, arch, layer);
         let (route_class, step_class) = terrain_classes_for(traversal);
         let jumps = traversal.is_some_and(|spec| spec.is_jumper());
+        let creep_reach = arch
+            .capabilities
+            .larva_body
+            .filter(|body| body.requires_creep)
+            .map(|body| radius + body.creep_radius_bonus);
         Ok(Self {
             layer,
             radius,
@@ -468,6 +483,7 @@ impl MotionPolicy {
             route_class,
             step_class,
             jumps,
+            creep_reach,
         })
     }
 
@@ -816,6 +832,14 @@ impl SimWorld {
     #[must_use]
     pub fn contact_iterations(&self) -> u16 {
         self.movement.contact_iterations
+    }
+
+    /// Contact corrections cut back or dropped in the latest collision phase to keep a
+    /// creep-bound body within reach of creep (plan `2026-12-15-swarm-playable` D-9, B-282).
+    /// Derived output, excluded from checksums and never consulted by the simulation.
+    #[must_use]
+    pub fn contact_creep_holds(&self) -> u32 {
+        self.movement.contact_creep_holds
     }
 
     /// Pair-list rebuilds of the contact solver in the latest collision phase (plan

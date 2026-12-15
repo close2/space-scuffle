@@ -536,6 +536,11 @@ fn draw_focused_unit(
     geometry: &mut HudGeometry,
 ) {
     ui.strong(model.catalog.label(focus.unit_type));
+    // Plan `2026-12-15-swarm-playable` D-6: interim placeholder media is labelled, muted.
+    if let Some(placeholder) = model.catalog.placeholder(focus.unit_type) {
+        let line = ui.weak(placeholder);
+        geometry.placeholder_line = visible(&line, ui.clip_rect());
+    }
     ui.small("Health");
     ui.add(
         egui::ProgressBar::new(focus.health)

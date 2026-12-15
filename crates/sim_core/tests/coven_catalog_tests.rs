@@ -9,7 +9,9 @@
 //!   the plan's D-5 (plus the Burrow research's twin, plan `2026-12-08-zerg-burrow`), and each
 //!   derived row's mechanical projection equals its twin's;
 //! - T-C2: no derived display text equals a display text of the source faction;
-//! - T-C4: each derived identity publishes the same animation states as its twin.
+//! - T-C4: each derived identity publishes the same animation states as its twin;
+//! - P-14 of plan `2026-12-15-swarm-playable` (larva half): a creep-bound larva's twin is
+//!   creep-bound with the same reach.
 //!
 //! # How it fits
 //! The unit tests of `catalog/derivation.rs` prove the derivation rules on a synthetic catalog and
@@ -240,6 +242,73 @@ fn each_derived_identity_publishes_its_twins_actions() -> TestResult {
             row.slug
         );
     }
+    Ok(())
+}
+
+/// P-14 of plan `2026-12-15-swarm-playable` (larva half, D-9, D-12): every larva body the source
+/// faction ships that lives on creep has a derived twin that lives on creep too, with the same
+/// reach, so the contact phase holds both to creep alike. At least one such row is shipped.
+#[test]
+fn each_derived_creep_bound_larva_keeps_its_twins_reach() -> TestResult {
+    let (catalogs, derivation) = shipped()?;
+    let mut creep_bound = 0;
+    for row in &derivation.units {
+        let source = slug_row(&catalogs, &row.from)?;
+        let derived = slug_row(&catalogs, &row.slug)?;
+        let Some(body) = source
+            .capabilities
+            .larva_body
+            .filter(|body| body.requires_creep)
+        else {
+            continue;
+        };
+        let twin = derived
+            .capabilities
+            .larva_body
+            .ok_or("the twin is a larva body")?;
+        assert!(twin.requires_creep, "{} lives on creep", row.slug);
+        assert_eq!(
+            derived.collision_radius + twin.creep_radius_bonus,
+            source.collision_radius + body.creep_radius_bonus,
+            "{}: the same reach of creep",
+            row.slug
+        );
+        creep_bound += 1;
+    }
+    assert!(
+        creep_bound > 0,
+        "the source faction ships a creep-bound larva"
+    );
+    Ok(())
+}
+
+/// P-14 of plan `2026-12-15-swarm-playable` (tumor half, D-8, D-12): every structure mode of
+/// the source faction that changes its footprint has a twin mode, of the same name, on the derived
+/// row, with the same footprint and footprint time. At least one such mode is shipped.
+#[test]
+fn each_derived_footprint_mode_keeps_its_twins_footprint() -> TestResult {
+    let (catalogs, derivation) = shipped()?;
+    let mut opened = 0;
+    for row in &derivation.structures {
+        let source = slug_row(&catalogs, &row.from)?;
+        let derived = slug_row(&catalogs, &row.slug)?;
+        for mode in source.modes.iter().filter(|mode| mode.footprint.is_some()) {
+            let twin = derived
+                .get_mode(&mode.mode_name)
+                .ok_or("the twin has the mode")?;
+            assert_eq!(
+                (twin.footprint, twin.footprint_ticks),
+                (mode.footprint, mode.footprint_ticks),
+                "{}: the same footprint",
+                row.slug
+            );
+            opened += 1;
+        }
+    }
+    assert!(
+        opened > 0,
+        "the source faction ships a mode that opens its footprint"
+    );
     Ok(())
 }
 

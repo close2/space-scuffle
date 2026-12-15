@@ -10,6 +10,11 @@
 //!   it diverge at a named checkpoint.
 //! - `fixtures/golden_replay_coven.ron`: the derived faction against its source, two creep
 //!   factions in one world (plan `2026-12-09-nocturne-coven-faction` T-M4).
+//! - `fixtures/golden_replay_swarm.ron`: the shipped Sylvan Swarm start, `swarm_skirmish` on
+//!   `showcase_canyon` (plan `2026-12-15-swarm-playable` D-7, WP7), with its natural larva, a
+//!   Queen analogue laying a creep tumor that burrows and opens its footprint (D-8), and a fight.
+//!   A fixture may name such a shipped start (`start`); its world is the scenario's, built from
+//!   the embedded scenario, map and loadouts, before the fixture's own forces are added.
 //!
 //! # How it fits
 //! This is the charter's cross-platform determinism claim made executable. CI runs this
@@ -21,7 +26,8 @@
 //!   which is what lets it run under wasmtime with no preopened directories.
 //! - Orders go through `PlayerCommand` only; no entity state is injected.
 //! - Every replay must contain a real fight, so a script that stops exercising combat fails
-//!   rather than passing with a trivially stable checksum.
+//!   rather than passing with a trivially stable checksum: some entity present before the first
+//!   tick is gone at the end.
 //! - The recorded schema must equal `CHECKSUM_SCHEMA_VERSION`, so a schema bump cannot pass
 //!   without the fixtures being deliberately re-recorded.
 //! - The phase-order fixture must keep containing the situation each order decides, observed
@@ -42,12 +48,23 @@ use std::error::Error;
 const FIXTURE: &str = include_str!("fixtures/golden_replay.ron");
 const ORDERS_FIXTURE: &str = include_str!("fixtures/golden_replay_orders.ron");
 const COVEN_FIXTURE: &str = include_str!("fixtures/golden_replay_coven.ron");
+const SWARM_FIXTURE: &str = include_str!("fixtures/golden_replay_swarm.ron");
 const MAP: &str = include_str!("../../../assets/maps/default_arena.scmap.ron");
+/// The shipped starts a fixture may name, each with its scenario and map, embedded.
+const STARTS: [(&str, &str, &str); 1] = [(
+    "swarm_skirmish",
+    include_str!("../../../assets/scenarios/swarm_skirmish.ron"),
+    include_str!("../../../assets/maps/showcase_canyon.scmap.ron"),
+)];
 
 /// Decoded replay script and its recorded checksums.
 #[derive(Debug, Deserialize)]
 struct GoldenReplay {
     checksum_schema: u32,
+    /// The shipped start the world is built from ([`STARTS`]); `None` for the default arena,
+    /// empty.
+    #[serde(default)]
+    start: Option<String>,
     seed: u64,
     total_ticks: u32,
     checkpoint_interval: u32,
@@ -100,12 +117,21 @@ enum ScriptedOrderKind {
     HoldPosition,
     Stop,
     UseStim,
+    /// Each member casts its first ability that lays a structure at the point (plan
+    /// `2026-12-15-swarm-playable` WP7: the Queen analogue's Spawn Creep Tumor).
+    LayStructure(i32, i32),
 }
 
 impl ScriptedOrderKind {
-    fn to_unit_order(self) -> UnitOrder {
+    /// The order for the squad `members` in `world`; only [`Self::LayStructure`] reads their
+    /// archetype, from the first member still in the world.
+    fn to_unit_order(
+        self,
+        world: &SimWorld,
+        members: &[EntityId],
+    ) -> Result<UnitOrder, Box<dyn Error>> {
         let point = |x, y| SimVec2::from_i32(x, y);
-        match self {
+        Ok(match self {
             Self::Move(x, y) => UnitOrder::Move {
                 target: point(x, y),
             },
@@ -115,7 +141,32 @@ impl ScriptedOrderKind {
             Self::HoldPosition => UnitOrder::HoldPosition,
             Self::Stop => UnitOrder::Stop,
             Self::UseStim => UnitOrder::UseStim,
-        }
+            Self::LayStructure(x, y) => {
+                let kind = members
+                    .iter()
+                    .find_map(|id| world.entities.get(id))
+                    .map(|entity| entity.unit_type_id)
+                    .ok_or("the squad has no member left to lay a structure")?;
+                let index = world
+                    .catalog
+                    .get(kind)?
+                    .abilities
+                    .iter()
+                    .position(|ability| {
+                        matches!(
+                            ability.effect,
+                            sim_types::AbilityEffectSpec::PlaceStructure(_)
+                        )
+                    })
+                    .ok_or("the squad lays no structure")?;
+                let centre = SimVec2::new(SimScalar::HALF, SimScalar::HALF);
+                UnitOrder::CastAbility {
+                    ability_index: u8::try_from(index)?,
+                    target_pos: Some(point(x, y) + centre),
+                    target_entity: None,
+                }
+            }
+        })
     }
 }
 
@@ -293,11 +344,19 @@ impl ReplayObserver for PhaseOrderEvidence {
     }
 }
 
+/// What a replay left: the checksum at each checkpoint, the final world, and the entities that
+/// stood before the first tick.
+struct Replayed {
+    checksums: Vec<u64>,
+    world: SimWorld,
+    initial: Vec<EntityId>,
+}
+
 /// Runs the script, returning the checksum recorded at each checkpoint.
 fn replay_checksums(
     replay: &GoldenReplay,
     observer: &mut dyn ReplayObserver,
-) -> Result<(Vec<u64>, SimWorld), Box<dyn Error>> {
+) -> Result<Replayed, Box<dyn Error>> {
     replay_with(replay, observer, None, false)
 }
 
@@ -308,13 +367,36 @@ fn replay_with(
     observer: &mut dyn ReplayObserver,
     rules: Option<MovementRules>,
     split: bool,
-) -> Result<(Vec<u64>, SimWorld), Box<dyn Error>> {
-    let map = MapFile::from_ron_str(MAP)?.decode()?.to_game_map()?;
-    let mut world = sim_fixtures::world(map, replay.seed);
+) -> Result<Replayed, Box<dyn Error>> {
+    let mut world = match replay.start.as_deref() {
+        None => sim_fixtures::world(
+            MapFile::from_ron_str(MAP)?.decode()?.to_game_map()?,
+            replay.seed,
+        ),
+        Some(start) => {
+            let (_, scenario, map) = STARTS
+                .iter()
+                .find(|(name, ..)| *name == start)
+                .ok_or_else(|| format!("unknown fixture start {start}"))?;
+            let manifest = sim_core::scenario::ScenarioManifest::from_ron_str(scenario)?;
+            assert_eq!(
+                manifest.seed, replay.seed,
+                "{start}: the fixture plays the scenario's seed"
+            );
+            let document = MapFile::from_ron_str(map)?.decode()?;
+            sim_fixtures::scenario_world(
+                &document,
+                &sim_fixtures::shipped_loadouts(),
+                &manifest.players,
+                manifest.seed,
+            )?
+        }
+    };
     if let Some(rules) = rules {
         world.catalog.set_movement_rules(rules);
     }
     let squads = populate(&mut world, replay)?;
+    let initial: Vec<EntityId> = world.entities.keys().copied().collect();
 
     let mut checksums = Vec::new();
     for tick in 0..replay.total_ticks {
@@ -329,10 +411,11 @@ fn replay_with(
                 } else {
                     vec![members.clone()]
                 };
+                let order = scripted.order.to_unit_order(&world, members)?;
                 commands.extend(selections.into_iter().map(|entities| PlayerCommand {
                     player_id: PlayerId(*player),
                     entities,
-                    order: scripted.order.to_unit_order(),
+                    order: order.clone(),
                     queue: false,
                 }));
             }
@@ -352,7 +435,11 @@ fn replay_with(
             checksums.push(world.last_checksum());
         }
     }
-    Ok((checksums, world))
+    Ok(Replayed {
+        checksums,
+        world,
+        initial,
+    })
 }
 
 fn render_checksum_list(checksums: &[u64]) -> String {
@@ -377,7 +464,11 @@ fn assert_reproduces(
         "{name}: checksum schema changed: re-record the fixture in the commit that explains why"
     );
 
-    let (actual, world) = replay_checksums(&replay, observer)?;
+    let Replayed {
+        checksums: actual,
+        world,
+        initial,
+    } = replay_checksums(&replay, observer)?;
     let first_difference = actual
         .iter()
         .zip(&replay.checksums)
@@ -404,12 +495,9 @@ fn assert_reproduces(
     assert_eq!(actual.len(), usize::try_from(expected_checkpoints)?);
 
     // A replay in which nothing dies would stay green while proving little about combat.
-    let spawned: u32 = replay.squads.iter().map(|squad| squad.count).sum();
-    let structures = u32::try_from(replay.structures.len())?;
-    let survivors = u32::try_from(world.entities.len())?;
     assert!(
-        survivors < spawned + structures,
-        "{name} must contain real combat: all {survivors} entities survived"
+        initial.iter().any(|id| !world.entities.contains_key(id)),
+        "{name} must contain real combat: every entity present before the first tick survived"
     );
     Ok(world)
 }
@@ -423,6 +511,22 @@ fn golden_replay_reproduces_every_checkpoint() -> Result<(), Box<dyn Error>> {
 #[test]
 fn golden_replay_coven_reproduces_every_checkpoint() -> Result<(), Box<dyn Error>> {
     assert_reproduces("golden_replay_coven", COVEN_FIXTURE, &mut ChecksumsOnly)?;
+    Ok(())
+}
+
+/// Plan `2026-12-15-swarm-playable` WP7: the Swarm start reproduces every checkpoint, and its
+/// tumor burrowed and opened its footprint, so schema 93's open footprint is in the record.
+#[test]
+fn golden_replay_swarm_reproduces_every_checkpoint() -> Result<(), Box<dyn Error>> {
+    let world = assert_reproduces("golden_replay_swarm", SWARM_FIXTURE, &mut ChecksumsOnly)?;
+    assert!(
+        world
+            .map
+            .structures()
+            .values()
+            .any(|placed| placed.ground_open),
+        "golden_replay_swarm must hold a tumor whose footprint opened"
+    );
     Ok(())
 }
 
@@ -445,11 +549,11 @@ fn golden_replay_orders_reproduces_every_checkpoint() -> Result<(), Box<dyn Erro
 
 #[test]
 fn golden_replay_is_stable_within_one_process() -> Result<(), Box<dyn Error>> {
-    for source in [FIXTURE, ORDERS_FIXTURE, COVEN_FIXTURE] {
+    for source in [FIXTURE, ORDERS_FIXTURE, COVEN_FIXTURE, SWARM_FIXTURE] {
         let mut replay: GoldenReplay = ron::from_str(source)?;
         replay.total_ticks = replay.checkpoint_interval * 4;
-        let (first, _) = replay_checksums(&replay, &mut ChecksumsOnly)?;
-        let (second, _) = replay_checksums(&replay, &mut ChecksumsOnly)?;
+        let first = replay_checksums(&replay, &mut ChecksumsOnly)?.checksums;
+        let second = replay_checksums(&replay, &mut ChecksumsOnly)?.checksums;
         assert_eq!(first, second, "replaying the same script must not diverge");
     }
     Ok(())

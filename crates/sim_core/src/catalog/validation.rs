@@ -995,6 +995,8 @@ impl UnitArchetypeDef {
                 ("capabilities.abilities", &self.capabilities.abilities),
             ],
         )?;
+        // A unit's mode changes no footprint (plan `2026-12-15-swarm-playable` D-8).
+        super::modes::validate_mode_footprints(&self.slug, false, modes, &self.abilities)?;
         super::modes::validate_mode_locomotion(
             &self.slug,
             (self.mover_type, self.collision_radius),
@@ -2329,7 +2331,8 @@ impl StructureArchetypeDef {
                 &self.modes,
             )?;
         }
-        Ok(())
+        // The burrowed Creep Tumor's walkable footprint (plan `2026-12-15-swarm-playable` D-8).
+        super::modes::validate_mode_footprints(&self.slug, true, &self.modes, &self.abilities)
     }
 
     /// The foundation fields (plan `2026-12-09-nydus-network` D-8): `build_vital_start` a whole

@@ -112,7 +112,11 @@ const POCKET_TOLERANCE: f64 = 0.1;
 /// entity's zone search state and the schema number are hashed; behaviour unchanged (WP3's
 /// trace-identity probe reproduces the previous value at schema 91, and no Defender Mode channel
 /// starts here; evidence §1.4, §3).
-const SOLVER_CHECKSUM: u64 = 1_221_075_584_416_464_394;
+/// Re-pinned for checksum schema 93 (plan `2026-12-15-swarm-playable` §6, 92 -> 93): each placed
+/// structure's open footprint, each player's placement-only memory and the schema number are hashed;
+/// behaviour unchanged (WP4's trace-identity probe reproduces the previous value at schema 92, and no
+/// tumor burrows here; evidence §5).
+const SOLVER_CHECKSUM: u64 = 5_266_590_419_770_059_166;
 
 /// The attacker of the scene: radius 0.375, speed 0.1875, range 0.75, push priority 10.
 const ATTACKER: ScratchArchetype = ScratchArchetype {

@@ -2309,6 +2309,14 @@ pub(crate) struct UnitModeSpecDef {
     /// omitted, never.
     #[serde(default)]
     auto_leave: Option<AutoLeaveDef>,
+    /// What the mode does to its structure's footprint (plan `2026-12-15-swarm-playable` D-8);
+    /// omitted, nothing.
+    #[serde(default)]
+    footprint: Option<sim_types::ModeFootprint>,
+    /// The entering channel's tick at which the footprint applies (D-8); omitted, at the
+    /// channel's end.
+    #[serde(default)]
+    footprint_ticks: Option<u16>,
 }
 
 /// A mode's leave by itself as authored in RON (plan `2026-12-12-sc2-mechanic-gaps` D-4): the
@@ -2465,6 +2473,8 @@ impl UnitModeSpecDef {
             glides_to_rest: self.glides_to_rest,
             collide_ticks: self.collide_ticks,
             leave_collide_ticks: self.leave_collide_ticks,
+            footprint: self.footprint,
+            footprint_ticks: self.footprint_ticks,
             auto_leave: self.auto_leave.map(|leave| sim_types::AutoLeaveSpec {
                 range: SimScalar::from_f32_lossy(leave.range),
                 ground: leave.ground,

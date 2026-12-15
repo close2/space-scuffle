@@ -424,10 +424,18 @@ impl SimWorld {
         extra_excludes: PlacementFlags,
     ) -> Result<(), BuildRejection> {
         let width = self.map.width() as usize;
-        let memory = self.known_blocked_cells.get(player);
+        // Placement reads both memories (plan `2026-12-15-swarm-playable` Amendment 1): a
+        // remembered open footprint is unbuildable though walkable.
+        let memories = [
+            self.known_blocked_cells.get(player),
+            self.known_unbuildable_cells.get(player),
+        ];
         let remembered = |cell_x: u32, cell_y: u32| {
             let index = cell_y as usize * width + cell_x as usize;
-            memory.is_some_and(|cells| cells.get(index).copied().unwrap_or(false))
+            memories
+                .iter()
+                .flatten()
+                .any(|cells| cells.get(index).copied().unwrap_or(false))
         };
         let counts = |cell_x: u32, cell_y: u32, occupant: EntityId| match knowledge {
             Knowledge::Full => true,

@@ -3,6 +3,7 @@
 - **Asked:** 2026-12-15 (plan [`2026-12-15-swarm-playable`](../../plans/2026-12-15-swarm-playable.md) §13)
 - **Blocking:** no
 - **Default until answered:** (a), U-63 (a), U-64 (a).
+- **Defaults built** (branch `swarm-build`, 2026-12-15): (a) placeholders are Swarm only (WP2); U-63 (a) the tumor's ground opens at the burrow's `Stats` end (WP4, `world/footprint_switch.rs`); U-64 (a) a press from larva of several hatcheries goes by the hatchery card's rule (WP5, `battle_hud::card::hatch_recipient`). Each is one rule with its own test, so another answer changes one rule.
 
 ## Question
 

@@ -3949,6 +3949,8 @@ mod permanent_cloak_tests {
             collide_ticks: None,
             leave_collide_ticks: None,
             auto_leave: None,
+            footprint: None,
+            footprint_ticks: None,
         }
     }
 

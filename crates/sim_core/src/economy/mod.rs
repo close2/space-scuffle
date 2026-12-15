@@ -805,8 +805,8 @@ impl SimWorld {
     /// Whether a ground unit can stand at the middle of this cell.
     pub(crate) fn cell_is_walkable(&self, x: u32, y: u32) -> bool {
         self.map.cell(x, y).is_ok_and(|cell| {
-            cell.flags.contains(CellFlags::GROUND_PATHABLE)
-                && !cell.flags.contains(CellFlags::OCCUPIED_BY_STRUCTURE)
+            // An open footprint is walkable (plan `2026-12-15-swarm-playable` D-8).
+            cell.flags.contains(CellFlags::GROUND_PATHABLE) && !self.map.structure_blocks_cell(cell)
         })
     }
 

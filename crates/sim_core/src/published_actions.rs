@@ -230,6 +230,8 @@ mod tests {
             collide_ticks: None,
             leave_collide_ticks: None,
             auto_leave: None,
+            footprint: None,
+            footprint_ticks: None,
         });
         assert!(moded.can_ever_move());
         assert!(!anchored.can_ever_move());

@@ -31,6 +31,9 @@
 //!   whose switch changes the authored collision class (plan `2026-12-14-morph-sections` D-1).
 //! - A loaded `detection_radius_override` belongs to a detector archetype, lies above zero and
 //!   does not exceed its stance's sight (plan `2026-12-09-permanent-cloak-and-thor-modes` D-6).
+//! - A loaded `footprint` belongs to a structure's mode with no leave path, and its
+//!   `footprint_ticks` lies below the entering channel (plan `2026-12-15-swarm-playable` D-8,
+//!   [`validate_mode_footprints`]).
 //! - Every refusal is a typed [`SimCoreError::CatalogInvalidValue`] naming the field.
 
 use super::{LandingDef, ModeZoneDef, StanceLocomotionDef, UnitArchetype, UnitModeSpecDef};
@@ -410,6 +413,61 @@ fn landing_values(definition: &str, field: &str, landing: &LandingDef) -> SimRes
     Ok(())
 }
 
+/// Checks the footprint fields of `modes` of `definition` (plan `2026-12-15-swarm-playable`
+/// D-8), whose abilities are `abilities` and which is a structure row when `structure`: a mode
+/// with a [`sim_types::ModeFootprint`] belongs to a structure, has no leave path (every
+/// `ToggleMode` switch into it is automatic, so no command casts it and the automatic cast only
+/// enters it; it authors no `auto_leave` and drains no energy), since an open footprint left
+/// again would have to clear the units standing on its cells, which no source describes; and its
+/// `footprint_ticks` lies below its entering channel. `footprint_ticks` without a footprint is
+/// refused, as it would time nothing.
+///
+/// # Errors
+/// [`SimCoreError::CatalogInvalidValue`] naming the mode's `footprint` or `footprint_ticks`.
+pub(super) fn validate_mode_footprints(
+    definition: &str,
+    structure: bool,
+    modes: &[UnitModeSpecDef],
+    abilities: &[AbilitySpec],
+) -> SimResult<()> {
+    for mode in modes {
+        let field = |name: &str| format!("modes.{}.{name}", mode.mode_name);
+        let Some(_) = mode.footprint else {
+            if mode.footprint_ticks.is_some() {
+                return Err(invalid(
+                    definition,
+                    &field("footprint_ticks"),
+                    "times a footprint the mode does not author",
+                ));
+            }
+            continue;
+        };
+        let commanded = abilities.iter().any(|ability| {
+            !ability.usage.automatic
+                && switched_mode(ability, modes).is_some_and(|m| m.mode_name == mode.mode_name)
+        });
+        let reason = if !structure {
+            "only a structure's mode changes its footprint"
+        } else if commanded || mode.auto_leave.is_some() || mode.energy_cost_per_second > 0.0 {
+            "a mode that changes its footprint has no leave path (an automatic switch only, no \
+             auto_leave, no energy drain)"
+        } else if mode
+            .footprint_ticks
+            .is_some_and(|ticks| ticks >= mode.cast_ticks)
+        {
+            return Err(invalid(
+                definition,
+                &field("footprint_ticks"),
+                "must lie below the entering channel's ticks",
+            ));
+        } else {
+            continue;
+        };
+        return Err(invalid(definition, &field("footprint"), reason));
+    }
+    Ok(())
+}
+
 /// The mode of `modes` the `ToggleMode` ability `ability` switches, if it is one.
 fn switched_mode<'a>(
     ability: &AbilitySpec,
@@ -463,7 +521,7 @@ fn zone_values(definition: &str, field: &str, zone: &ModeZoneDef) -> SimResult<(
 
 #[cfg(test)]
 mod tests {
-    use super::{validate_mode_zones, validate_stances};
+    use super::{validate_mode_footprints, validate_mode_zones, validate_stances};
     use crate::catalog::{UnitArchetype, UnitModeSpecDef};
     use crate::error::SimCoreError;
     use crate::UnitCatalog;
@@ -668,6 +726,8 @@ mod tests {
             collide_ticks: None,
             leave_collide_ticks: None,
             auto_leave: None,
+            footprint: None,
+            footprint_ticks: None,
         }
     }
 
@@ -859,6 +919,109 @@ mod tests {
         );
         arch.modes[0].collide_ticks = None;
         assert_eq!(stance_refusal(&arch), None);
+        Ok(())
+    }
+
+    /// P-10 (plan `2026-12-15-swarm-playable` D-8): a footprint loads on a structure's mode
+    /// entered by an automatic switch alone, with or without a `footprint_ticks` below its
+    /// channel; it is refused on a unit's mode, on a mode a command or an `auto_leave` or an
+    /// energy drain can leave, and with `footprint_ticks` at or past the channel; a
+    /// `footprint_ticks` without a footprint is refused. Each refusal names its field.
+    #[test]
+    fn a_footprint_belongs_to_a_structure_mode_with_no_leave_path() -> TestResult {
+        let row = |extra: &str| -> Result<UnitModeSpecDef, ron::error::SpannedError> {
+            ron::from_str(&format!(
+                "(mode_name: \"buried\", cast_ticks: 18, leave_cast_ticks: 0, \
+                 cast_random_delay_max_ticks: 0.0, leave_random_delay_max_ticks: 0.0, \
+                 is_immobile: true, unpushable: true, \
+                 orders: (stop: false, hold_position: false, attack: None), {extra})"
+            ))
+        };
+        let burrow = |automatic: bool| -> Result<AbilitySpec, ron::error::SpannedError> {
+            ron::from_str(&format!(
+                "(name: \"Burrow\", target_kind: ToggleMode, energy_cost: 0.0, \
+                 cooldown_ticks: 0, cast_range: 0.0, \
+                 effect: SwitchMode(mode_name: \"buried\"), usage: (automatic: {automatic}))"
+            ))
+        };
+        let field = |structure: bool, mode: UnitModeSpecDef, automatic: bool| {
+            let abilities = [burrow(automatic)?];
+            Ok::<_, ron::error::SpannedError>(
+                match validate_mode_footprints("row", structure, &[mode], &abilities) {
+                    Err(SimCoreError::CatalogInvalidValue { field, .. }) => Some(field),
+                    _ => None,
+                },
+            )
+        };
+        let open = "footprint: Some(Underground)";
+        assert_eq!(
+            field(true, row(open)?, true)?,
+            None,
+            "the tumor's shape loads"
+        );
+        assert_eq!(
+            field(
+                true,
+                row(&format!("{open}, footprint_ticks: Some(17)"))?,
+                true
+            )?,
+            None,
+            "a tick inside the channel loads"
+        );
+        let footprint = Some("modes.buried.footprint".to_owned());
+        let ticks = Some("modes.buried.footprint_ticks".to_owned());
+        assert_eq!(field(false, row(open)?, true)?, footprint, "a unit row");
+        assert_eq!(
+            field(true, row(open)?, false)?,
+            footprint,
+            "a command leaves it"
+        );
+        let leave = "auto_leave: Some((range: 1.0, ground: true, air: false, structures: false))";
+        assert_eq!(
+            field(true, row(&format!("{open}, {leave}"))?, true)?,
+            footprint,
+            "an automatic leave"
+        );
+        assert_eq!(
+            field(
+                true,
+                row(&format!("{open}, energy_cost_per_second: 1.0"))?,
+                true
+            )?,
+            footprint,
+            "an energy drain ends the mode"
+        );
+        for at in [18, 19] {
+            assert_eq!(
+                field(
+                    true,
+                    row(&format!("{open}, footprint_ticks: Some({at})"))?,
+                    true
+                )?,
+                ticks,
+                "footprint_ticks {at} of an 18-tick channel"
+            );
+        }
+        assert_eq!(
+            field(true, row("footprint_ticks: Some(3)")?, true)?,
+            ticks,
+            "a tick without a footprint"
+        );
+        // The shipped catalog loads its one open-footprint stance, on a structure (D-8).
+        let catalogs = crate::test_support::shipped_catalogs();
+        let opened: Vec<_> = catalogs
+            .units
+            .archetypes()
+            .filter(|arch| {
+                arch.modes
+                    .iter()
+                    .any(|mode| mode.footprint == Some(sim_types::ModeFootprint::Underground))
+            })
+            .collect();
+        assert!(!opened.is_empty(), "a shipped stance opens its footprint");
+        assert!(opened
+            .iter()
+            .all(|arch| matches!(arch.shape, sim_types::ShapeKind::BuildingDome { .. })));
         Ok(())
     }
 

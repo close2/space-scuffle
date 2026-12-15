@@ -68,6 +68,14 @@ impl Bundle {
                     .expect("copy data file");
             }
         }
+        // The bundle ships none of the shipped atlases, so it carries no interim placeholder
+        // list: the strict audit would rightly refuse its listed but missing entries (plan
+        // 2026-12-15-swarm-playable D-3).
+        std::fs::remove_file(
+            dir.path()
+                .join(asset_baker::placeholders::PLACEHOLDER_LIST_FILE),
+        )
+        .expect("the copied placeholder list");
         for sub in ["textures", "videos", "ai_keyframes"] {
             std::fs::create_dir_all(dir.path().join(sub)).expect("bundle dir");
         }

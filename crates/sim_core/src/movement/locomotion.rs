@@ -4695,6 +4695,7 @@ mod tests {
             route_class: sim_map::TerrainClass::GROUND,
             step_class: sim_map::TerrainClass::GROUND,
             jumps: false,
+            creep_reach: None,
         };
         assert_eq!(
             clamp_into_domain(policy, &map, v(-3.0, 0.1)),
@@ -4832,6 +4833,7 @@ mod tests {
                 route_class: sim_map::TerrainClass::GROUND,
                 step_class: sim_map::TerrainClass::GROUND,
                 jumps: false,
+                creep_reach: None,
             },
             speed: SimScalar::from_num(0.126),
             body: ContactBody {
@@ -5291,6 +5293,7 @@ mod tests {
                 route_class: sim_map::TerrainClass::GROUND,
                 step_class: sim_map::TerrainClass::GROUND,
                 jumps: false,
+                creep_reach: None,
             };
             let request = PathRequestWithVision {
                 start,
@@ -5381,6 +5384,7 @@ mod tests {
             route_class: sim_map::TerrainClass::GROUND,
             step_class: sim_map::TerrainClass::GROUND,
             jumps: false,
+            creep_reach: None,
         };
         let (wedge, beyond) = (v(6.3, 11.0), v(16.0, 11.0));
         let mut pathfinder = Pathfinder::new(&map);

@@ -23,14 +23,19 @@
 //! - Structural availability and provenance are separate; no status claims artistic approval.
 //! - Nothing is rewritten, re-baked or guessed from a file name; FFmpeg is never run.
 //! - Entries are sorted by slug; every reason is kept.
+//! - An interim placeholder (plan `docs/plans/2026-12-15-swarm-playable.md`, D-3) is graded
+//!   [`MediaAuditStatus::InterimPlaceholder`] when its record passes every check and its donor
+//!   is `Verified`, and never `Verified`. `--strict` also requires every installed placeholder
+//!   and every listed one to be so ([`MediaAuditReport::placeholder_problems`]).
 
 use crate::ledger::NumberedRecord;
 use crate::media::media_paths;
 use crate::media::{load_unit_media, LoadedUnitMedia, MediaLoadError};
 use crate::mode_media::ModeAtlasId;
+use crate::placeholders::PlaceholderList;
 use crate::provenance::{
-    frame_hashes, provenance_path, verify_mode_provenance, verify_provenance, ModeVerifyContext,
-    RequiredSet, Tier, UnverifiedReason, VerifyContext,
+    frame_hashes, provenance_path, verify_mode_provenance, verify_provenance_verdict,
+    ModeVerifyContext, ProvenanceVerdict, RequiredSet, Tier, UnverifiedReason, VerifyContext,
 };
 use serde::Serialize;
 use sim_core::UnitCatalog;
@@ -62,10 +67,12 @@ pub enum MediaAuditError {
         #[source]
         source: serde_json::Error,
     },
-    /// Identities of the required set are not verified.
-    #[error("strict media audit failed: {} required identit{} not verified: {}", identities.len(), if identities.len() == 1 { "y is" } else { "ies are" }, identities.join("; "))]
+    /// Identities of the required set are not verified, or interim placeholders are not
+    /// graded `InterimPlaceholder` (plan `2026-12-15-swarm-playable.md`, D-3).
+    #[error("strict media audit failed: {} identit{} not accepted: {}", identities.len(), if identities.len() == 1 { "y is" } else { "ies are" }, identities.join("; "))]
     Unverified {
-        /// One `<slug> (<status>): <reasons>` line per unverified required identity.
+        /// One `<slug> (<status>): <reasons>` line per unverified required identity, and one
+        /// line per placeholder problem.
         identities: Vec<String>,
     },
 }
@@ -75,6 +82,10 @@ pub enum MediaAuditError {
 pub enum MediaAuditStatus {
     /// Own files match a provenance record that passed every check (see the module docs).
     Verified,
+    /// Own files are an interim placeholder (plan `2026-12-15-swarm-playable.md`, D-3): a
+    /// byte copy of a `Verified` donor's atlas, listed in `media/interim_placeholders.ron`,
+    /// whose record passed every check. Never final media, and never `Verified`.
+    InterimPlaceholder,
     /// Own files are structurally valid but lack verified build provenance.
     LegacyUnverified,
     /// Own PNG bytes exactly duplicate the explicitly named concept atlas.
@@ -111,6 +122,9 @@ pub struct MediaAuditRecord {
     pub unverified: Vec<UnverifiedReason>,
     /// The identity's tier in the required set, if the set lists it.
     pub required_tier: Option<Tier>,
+    /// The donor named by the identity's record when it is an interim placeholder's, whether
+    /// or not it passed; `None` for a real record or when provenance was not checked.
+    pub placeholder_donor: Option<String>,
 }
 
 impl MediaAuditRecord {
@@ -144,6 +158,7 @@ impl MediaAuditRecord {
                 .collect(),
             unverified: Vec::new(),
             required_tier: None,
+            placeholder_donor: None,
         }
     }
 
@@ -167,17 +182,35 @@ impl MediaAuditRecord {
             shared_action_ranges: Vec::new(),
             unverified: Vec::new(),
             required_tier: None,
+            placeholder_donor: None,
         }
     }
 
     /// Applies provenance verification: `Verified` when `reasons` is empty, otherwise legacy
     /// with the reasons. A concept copy keeps its status.
     #[must_use]
-    pub fn with_verification(mut self, reasons: Vec<UnverifiedReason>) -> Self {
-        if self.status == MediaAuditStatus::LegacyUnverified && reasons.is_empty() {
-            self.status = MediaAuditStatus::Verified;
+    pub fn with_verification(self, reasons: Vec<UnverifiedReason>) -> Self {
+        self.with_verdict(ProvenanceVerdict {
+            reasons,
+            placeholder: None,
+        })
+    }
+
+    /// Applies a provenance verdict: with no reason, `Verified` for a real record and
+    /// `InterimPlaceholder` for a placeholder's; otherwise legacy with the reasons. A concept
+    /// copy keeps its status.
+    #[must_use]
+    pub fn with_verdict(mut self, verdict: ProvenanceVerdict) -> Self {
+        let placeholder = verdict.placeholder.map(|record| record.donor);
+        if self.status == MediaAuditStatus::LegacyUnverified && verdict.reasons.is_empty() {
+            self.status = if placeholder.is_some() {
+                MediaAuditStatus::InterimPlaceholder
+            } else {
+                MediaAuditStatus::Verified
+            };
         }
-        self.unverified = reasons;
+        self.unverified = verdict.reasons;
+        self.placeholder_donor = placeholder;
         self
     }
 
@@ -214,6 +247,10 @@ pub struct MediaAuditReport {
     /// Every shipped mode atlas (`<slug>-<mode>`) in slug then mode order, with every reason
     /// it is not verified ([`verify_mode_provenance`]).
     pub mode_entries: Vec<ModeAuditRecord>,
+    /// Why the installed interim placeholders and the list disagree; empty when every
+    /// installed placeholder and every listed one is `InterimPlaceholder`
+    /// ([`Self::placeholder_problems`]).
+    pub placeholder_problems: Vec<String>,
 }
 
 /// The audit of one shipped mode atlas (plan `2026-11-09-effect-visualization.md` WP13).
@@ -258,6 +295,50 @@ impl MediaAuditReport {
         file.sync_all().map_err(io_error)
     }
 
+    /// The slugs graded `InterimPlaceholder`, in slug order.
+    pub fn interim_placeholders(&self) -> impl Iterator<Item = &str> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.status == MediaAuditStatus::InterimPlaceholder)
+            .map(|entry| entry.slug.as_str())
+    }
+
+    /// Why the bundle's interim placeholders and `list` disagree (plan
+    /// `2026-12-15-swarm-playable.md`, D-3 and D-4), one line each, in slug order: an installed
+    /// placeholder that is not `InterimPlaceholder` (with its reasons), and a listed identity
+    /// that is not installed as one. Empty when they agree.
+    #[must_use]
+    pub fn placeholder_problems(&self, list: Option<&PlaceholderList>) -> Vec<String> {
+        let mut problems: Vec<String> = self
+            .entries
+            .iter()
+            .filter(|entry| {
+                entry.placeholder_donor.is_some()
+                    && entry.status != MediaAuditStatus::InterimPlaceholder
+            })
+            .map(MediaAuditRecord::summary)
+            .collect();
+        for entry in list.map_or(&[][..], |list| &list.placeholders) {
+            let installed = self.entries.iter().any(|e| {
+                e.slug == entry.slug
+                    && e.status == MediaAuditStatus::InterimPlaceholder
+                    && e.placeholder_donor.as_deref() == Some(entry.donor.as_str())
+            });
+            let reported = self
+                .entries
+                .iter()
+                .any(|e| e.slug == entry.slug && e.placeholder_donor.is_some());
+            if !installed && !reported {
+                problems.push(format!(
+                    "{}: listed with donor '{}' but not installed as a placeholder",
+                    entry.slug, entry.donor
+                ));
+            }
+        }
+        problems.sort();
+        problems
+    }
+
     /// The entries of the required set that are not `Verified`, in slug order.
     pub fn unverified_required(&self) -> impl Iterator<Item = &MediaAuditRecord> {
         self.entries.iter().filter(|entry| {
@@ -266,7 +347,7 @@ impl MediaAuditReport {
     }
 
     /// Requires every identity of the required set, and every shipped mode atlas, to be
-    /// verified.
+    /// verified, and the interim placeholders to agree with their list.
     ///
     /// # Errors
     /// Returns [`MediaAuditError::Unverified`] naming each one that is not, with its reasons.
@@ -280,6 +361,7 @@ impl MediaAuditReport {
                     .filter(|entry| !entry.unverified.is_empty())
                     .map(ModeAuditRecord::summary),
             )
+            .chain(self.placeholder_problems.iter().cloned())
             .collect();
         if self.strict_accepted && identities.is_empty() {
             Ok(())
@@ -311,6 +393,10 @@ pub struct AuditInputs<'a> {
     /// `2026-12-09-grey-backdrop-ml-matting` Amendment 7): a state whose record names its
     /// media must reference it, so without it such a state is reported unverified.
     pub media_repository: Option<&'a crate::provenance::MediaRepository>,
+    /// The interim placeholder list (`media/interim_placeholders.ron`, plan
+    /// `2026-12-15-swarm-playable.md` D-2): a placeholder's record must be listed with its
+    /// donor, so without it every placeholder is reported unverified.
+    pub placeholders: Option<&'a PlaceholderList>,
 }
 
 /// Audits `assets_root/textures` (and the clips in `assets_root/videos`) against the catalog.
@@ -350,12 +436,13 @@ pub fn audit_media(
                         plates: inputs.plates,
                         routes: inputs.routes,
                         media_repository: inputs.media_repository,
+                        placeholders: inputs.placeholders,
                     };
                     let record = MediaAuditRecord::loaded(slug, &media, concept_digest);
                     if record.status == MediaAuditStatus::KnownConceptDuplicate {
                         record
                     } else {
-                        record.with_verification(verify_provenance(slug, &media, &context))
+                        record.with_verdict(verify_provenance_verdict(slug, &media, &context))
                     }
                 }
                 Err(error) => MediaAuditRecord::failed(slug, &error),
@@ -365,6 +452,7 @@ pub fn audit_media(
         })
         .collect();
     entries.sort_by(|left, right| left.slug.cmp(&right.slug));
+    require_verified_donors(&mut entries);
     let mut duplicates: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for entry in &entries {
         if let Some(digest) = &entry.png_digest {
@@ -387,8 +475,8 @@ pub fn audit_media(
                 .iter()
                 .any(|e| e.slug == identity.slug && e.status == MediaAuditStatus::Verified)
         });
-    MediaAuditReport {
-        format_version: 2,
+    let mut report = MediaAuditReport {
+        format_version: 3,
         digest_algorithm: "BLAKE3-256 lowercase hex",
         strict_accepted,
         ledger_supplied: inputs.ledger.is_some(),
@@ -396,6 +484,34 @@ pub fn audit_media(
         entries,
         duplicate_groups,
         mode_entries,
+        placeholder_problems: Vec::new(),
+    };
+    report.placeholder_problems = report.placeholder_problems(inputs.placeholders);
+    report.strict_accepted &= report.placeholder_problems.is_empty();
+    report
+}
+
+/// D-1 rule 1: a placeholder whose donor is not `Verified` is not `InterimPlaceholder`; it is
+/// reported legacy with [`UnverifiedReason::PlaceholderDonorUnverified`]. `entries` are sorted
+/// by slug.
+fn require_verified_donors(entries: &mut [MediaAuditRecord]) {
+    let verified: BTreeSet<String> = entries
+        .iter()
+        .filter(|entry| entry.status == MediaAuditStatus::Verified)
+        .map(|entry| entry.slug.clone())
+        .collect();
+    for entry in entries.iter_mut() {
+        let Some(donor) = entry.placeholder_donor.clone() else {
+            continue;
+        };
+        if !verified.contains(&donor) {
+            entry
+                .unverified
+                .push(UnverifiedReason::PlaceholderDonorUnverified { donor });
+            if entry.status == MediaAuditStatus::InterimPlaceholder {
+                entry.status = MediaAuditStatus::LegacyUnverified;
+            }
+        }
     }
 }
 

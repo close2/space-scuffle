@@ -55,10 +55,10 @@ pub use commands::{
     AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AbilityUsage, ArchetypeCapabilities,
     AttackCommand, AttackDashSpec, AttackOrigin, AutoLeaveSpec, AutoRallySpec, BarrierSpec,
     BuildApproach, BuilderSpec, ChannelSpec, DeathSpawnSpec, DetonationSpec, FollowKind,
-    HangarDeath, HangarSpec, HarvesterSpec, LandingSpec, ModeDirection, ModeZoneSpec,
-    OverclockSpec, PeonRule, PlaceStructureSpec, PlayerCommand, SalvageSpec, StanceAbilities,
-    StanceOrders, StrikeMagazineSpec, TickBundle, TickInputBundle, UnitModeSpec, UnitOrder,
-    ZoneSampling,
+    HangarDeath, HangarSpec, HarvesterSpec, LandingSpec, ModeDirection, ModeFootprint,
+    ModeZoneSpec, OverclockSpec, PeonRule, PlaceStructureSpec, PlayerCommand, SalvageSpec,
+    StanceAbilities, StanceOrders, StrikeMagazineSpec, TickBundle, TickInputBundle, UnitModeSpec,
+    UnitOrder, ZoneSampling,
 };
 pub use creep::{CreepGenerationSpec, CreepSourceId, OffCreepDamageSpec};
 pub use effects::{
@@ -88,10 +88,10 @@ pub use placement::{PlacementFlag, PlacementFlags};
 pub use player_view::{
     AbilityLockView, AttackSnapshotView, AutocastView, CarrierView, CastStateView,
     ChannelStateView, CommandOptionView, CommandSubject, CreepGenerationView, HangarView,
-    LarvaSpawnerView, ModeStateView, OptionLock, OrderPathKind, OrderPathView, PlayerView,
-    PowerFieldView, QueuedItem, QueuedJobView, RallyView, RememberedStructureView, SalvageView,
-    SiteRefusal, StructureAlertView, StructureQueueView, UnitMorphView, VisibleNodeView,
-    WarpGateView,
+    LarvaSpawnerView, LarvaView, ModeStateView, OptionLock, OrderPathKind, OrderPathView,
+    PlayerView, PowerFieldView, QueuedItem, QueuedJobView, RallyView, RememberedStructureView,
+    SalvageView, SiteRefusal, StructureAlertView, StructureQueueView, UnitMorphView,
+    VisibleNodeView, WarpGateView,
 };
 pub use power::{CliffReach, PowerNetworkId, PowerRequirement, PowerSourceSpec, PowerUserSpec};
 pub use presentation::{

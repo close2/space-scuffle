@@ -369,10 +369,10 @@ pub fn start_approaches(
                 return None;
             };
             let cell = world.map.cell(cx, cy).ok()?;
+            // An open footprint is standable (plan `2026-12-15-swarm-playable` D-8).
             (cell.flags.contains(CellFlags::GROUND_PATHABLE)
-                && !cell
-                    .flags
-                    .intersects(CellFlags::OCCUPIED_BY_STRUCTURE | CellFlags::UNPASSABLE_CLIFF)
+                && !cell.flags.contains(CellFlags::UNPASSABLE_CLIFF)
+                && !world.map.structure_blocks_cell(cell)
                 && cell.ramp.is_none())
             .then(|| {
                 SimVec2::new(
@@ -452,9 +452,8 @@ fn standable_cell_centre(
 ) -> Result<SimVec2, ScenarioError> {
     let standable = world.map.cell(cell.0, cell.1).is_ok_and(|map_cell| {
         map_cell.flags.contains(CellFlags::GROUND_PATHABLE)
-            && !map_cell
-                .flags
-                .intersects(CellFlags::OCCUPIED_BY_STRUCTURE | CellFlags::UNPASSABLE_CLIFF)
+            && !map_cell.flags.contains(CellFlags::UNPASSABLE_CLIFF)
+            && !world.map.structure_blocks_cell(map_cell)
     }) && world.map.diagonal_cut(cell.0, cell.1).is_none();
     if !standable {
         return Err(ScenarioError::OrderCellNotStandable { slot, cell });
