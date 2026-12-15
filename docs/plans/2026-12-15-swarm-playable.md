@@ -858,3 +858,27 @@ Evidence §5–§8. No stop rule fired.
 - **WP8.** `DESIGN.md` §4: B-63a and B-281 fixed (B-282 was fixed in round A), B-345 closed into B-378, the
   media-coverage row; creep plan AB-35's walkability clause closed; the grey matting plan's Amendment 9 (pointer);
   Q0227 records the defaults built; the README row.
+
+## Amendment 2 (orchestrator, 2026-12-15): Q0227 (b) extends placeholders to the Coven and the Enclave
+
+The owner answered [Q0227](../questions/closed/0227-swarm-placeholder-details.md) (b): interim placeholders are extended
+to the Nocturne Coven and the Cosmic Enclave, each with a standard start loadout. D-1 rule 5 ("only for the Sylvan
+Swarm") and §14's row "Coven and Enclave playability" are superseded as follows.
+
+- **Same rules.** Every Coven and Enclave identity without verified media gets a placeholder by D-1's rules: a byte
+  copy of a strict-verified real donor atlas, the manifest renamed only, a format-5 record, never a placeholder, a
+  concept copy, a legacy atlas or anything procedural as source, and a real atlas always wins (D-4).
+- **Donor tables.** Each faction's donors are chosen by D-3's rule with the faction's own donors first, then the
+  other non-opponent factions, then the Directorate; the same mover; structures from Directorate domes of the same
+  footprint, never the opponent's town hall for a town hall. The tables are data and the builder's visual call
+  (Q0020), recorded in the As built section.
+- **Authority per faction.** The list records each faction's grant with its own authority: the Swarm's stays
+  `Q0223 (b)` (its records keep their bytes), the Coven's and the Enclave's are `Q0227 (b)`. The loader still refuses
+  a slug outside the factions the list authorises.
+- **Starts.** Each faction gets a standard start loadout (`standard_coven`, `standard_enclave`: town hall, six
+  workers, the supply flyer where the faction's start has one, `standard_automaton`'s economy) and a skirmish scenario
+  like `swarm_skirmish` against the Directorate.
+- **Test.** The presentable-loadout test (P-7) covers every shipped loadout: every fielded identity and the whole
+  tech closure of every placeholder faction's start.
+- **Engine details.** U-63 (a) and U-64 (a) were already the defaults built (WP4, WP5); nothing changes for them.
+- **No simulation change.** Goldens and checksum pins stay identical; a difference stops the round.
