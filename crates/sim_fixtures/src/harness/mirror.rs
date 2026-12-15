@@ -15,7 +15,8 @@
 //!
 //! # How it fits
 //! Archetypes are chosen by their properties from the shipped catalog, never by name (charter
-//! §3.3). [`super::report`] reads blue's share of the decisive games with its Wilson interval
+//! §3.3), among the roster the development worlds were recorded with
+//! ([`RECORDED_ROSTER_LAST_ID`]), so a catalog addition moves no mirror world. [`super::report`] reads blue's share of the decisive games with its Wilson interval
 //! (T9): a pipeline that does not depend on entity order gives blue half of them.
 //!
 //! # Invariants
@@ -26,7 +27,7 @@ use super::corpus::{permute, Lattice, SplitMix64, LATTICE};
 use super::metrics::{point, reverses, to_f64, Point};
 use super::{Family, HarnessError, RunOptions};
 use crate::trace::contact_checks::ContactMeter;
-use sim_core::{SimWorld, UnitCatalog};
+use sim_core::{SimWorld, UnitArchetype, UnitCatalog};
 use sim_map::{CliffLevel, GameMap, MapCell};
 use sim_types::{
     EntityId, MoverType, PlayerCommand, PlayerId, ShapeKind, SimScalar, SimVec2, Tick, TickBundle,
@@ -106,26 +107,45 @@ dr10_terrain,dr10_unruled,dr10_free,shove_e";
     }
 }
 
-/// The shipped archetypes a mirror army is drawn from, by id: mobile ground units with a weapon
-/// against ground, no harvesting, supply 1 to 4 counted in whole units rounded up (a test
-/// fixture's rule, kept on whole units by plan `2026-12-05-half-unit-supply` D-8). Rows of a
-/// derived faction are left out: each is mechanically its source row (plan
-/// `2026-12-09-nocturne-coven-faction` D-2, proved by `coven_mirror_tests`), so drawing them would
-/// only re-draw the recorded armies, not test new movement.
+/// The last unit type id of the roster the mirror's development worlds were recorded with: the
+/// catalog of `main` at `f409bdea`, before plan `2026-12-15-hellbat-archon-battlecruiser` added
+/// ids 81 to 83.
+///
+/// The mirror pool is pinned to this roster because every Horizon trial compares arms on the
+/// mirror's development seeds against baselines recorded on earlier trees, and one more archetype
+/// in the pool re-permutes the draw of every seed (the pool is shuffled whole). An archetype added
+/// later therefore enters the mirror only by a deliberate re-record: raise this id, re-record
+/// `harness_tests::the_mirror_armies_are_those_recorded_before_half_supply`, and record new
+/// baselines in the plan that does it.
+pub const RECORDED_ROSTER_LAST_ID: u16 = 80;
+
+/// Whether `archetype`, by its properties alone, can stand in a mirror army: a mobile ground unit
+/// of a source (not derived) faction with a weapon against ground, no harvesting, and supply 1 to
+/// 4 counted in whole units rounded up (a test fixture's rule, kept on whole units by plan
+/// `2026-12-05-half-unit-supply` D-8). Rows of a derived faction are left out: each is
+/// mechanically its source row (plan `2026-12-09-nocturne-coven-faction` D-2, proved by
+/// `coven_mirror_tests`), so drawing them would only re-draw the recorded armies, not test new
+/// movement. How the unit is produced (trained, morphed, merged) does not matter: the mirror
+/// spawns its armies directly.
+#[must_use]
+pub fn fits_mirror(catalog: &UnitCatalog, archetype: &UnitArchetype) -> bool {
+    !catalog.factions().is_derived(archetype.faction)
+        && archetype.default_locomotion().mover_type == MoverType::Ground
+        && !archetype.is_immobile_by_default()
+        && !matches!(archetype.shape, ShapeKind::BuildingDome { .. })
+        && archetype.harvester.is_none()
+        && (1..=4).contains(&archetype.supply_cost.ceil_whole())
+        && archetype.weapon_against(MoverType::Ground, None).is_some()
+}
+
+/// The shipped archetypes a mirror army is drawn from, by id in ascending order: those that
+/// [`fits_mirror`] admits, of the roster of record (id at most [`RECORDED_ROSTER_LAST_ID`]), so
+/// that adding an archetype to the catalog moves no development world.
 #[must_use]
 pub fn eligible(catalog: &UnitCatalog) -> Vec<UnitTypeId> {
-    let factions = catalog.factions();
     let mut ids: Vec<UnitTypeId> = catalog
         .archetypes()
-        .filter(|a| {
-            !factions.is_derived(a.faction)
-                && a.default_locomotion().mover_type == MoverType::Ground
-                && !a.is_immobile_by_default()
-                && !matches!(a.shape, ShapeKind::BuildingDome { .. })
-                && a.harvester.is_none()
-                && (1..=4).contains(&a.supply_cost.ceil_whole())
-                && a.weapon_against(MoverType::Ground, None).is_some()
-        })
+        .filter(|a| a.unit_type_id.0 <= RECORDED_ROSTER_LAST_ID && fits_mirror(catalog, a))
         .map(|a| a.unit_type_id)
         .collect();
     ids.sort_unstable();
