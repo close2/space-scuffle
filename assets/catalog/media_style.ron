@@ -696,6 +696,10 @@
         // the ground-state override that plan A7.13 left open. Idle keeps the default cross-fade;
         // Walk takes none, as the other ground Walks (a cross-fade of 2 showed a double image of
         // the whole robot at the restart on the review sheet).
+        // psi_grey Idle (WP-H4b, 2026-12-15): no scale lock. Its g3 Idle (a ground unit breathing)
+        // is refused by the default lock (fitted growth -1.62 %, largest departure 1.78 %). The
+        // orchestrator extended the owner's pulse_bot decision to it on 2026-12-15 (the owner: such
+        // clips are remade if they look bad in the game). It keeps the default cross-fade.
         overrides: {
             "nectar_worker": {
                 Attack: (pin_end: true, seam: None),
@@ -810,6 +814,9 @@
             "pulse_bot": {
                 Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
                 Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
+            },
+            "psi_grey": {
+                Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
             },
         },
     ),
