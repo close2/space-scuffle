@@ -27,3 +27,5 @@ exists.
 
 ## Answer
 
+
+(b) Add all three analogues (Hellbat, Archon, and Battlecruiser) — agreed (2026-12-15).
