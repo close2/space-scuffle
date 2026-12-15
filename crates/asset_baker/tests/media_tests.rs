@@ -6,6 +6,7 @@
 use asset_baker::{
     media::{load_unit_media, media_paths, require_action, MediaLoadError, TextureLimits},
     media_audit::{audit_media, AuditInputs, MediaAuditStatus},
+    placeholders::{PlaceholderList, PLACEHOLDER_LIST_FILE},
     provenance::{RequiredSet, REQUIRED_SET_FILE},
     ActionSlice, FlipbookAtlasMeta, FlipbookLayout,
 };
@@ -58,6 +59,50 @@ fn shipped_ledger() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/evidence/veo/ledger.jsonl")
 }
 
+/// P-4 and P-5 of plan `2026-12-15-swarm-playable` on the shipped report.
+fn assert_placeholders_agree(
+    report: &asset_baker::media_audit::MediaAuditReport,
+    list: &PlaceholderList,
+) {
+    // P-4 (plan 2026-12-15-swarm-playable): every listed placeholder is installed and graded
+    // `InterimPlaceholder`, never `Verified`, and none is in the required set.
+    assert_eq!(
+        report.interim_placeholders().count(),
+        list.placeholders.len()
+    );
+    assert_eq!(report.placeholder_problems, Vec::<String>::new());
+    assert!(report
+        .entries
+        .iter()
+        .all(|entry| entry.placeholder_donor.is_none()
+            || (entry.status == MediaAuditStatus::InterimPlaceholder
+                && entry.required_tier.is_none())));
+    // P-5: the only PNGs shared by two identities are a donor and exactly its listed
+    // placeholders; any other duplicate is a copy the audit must keep reporting.
+    for group in &report.duplicate_groups {
+        let donors: Vec<&str> = group
+            .iter()
+            .filter(|slug| list.donor_of(slug).is_none())
+            .map(String::as_str)
+            .collect();
+        assert_eq!(donors.len(), 1, "one donor per shared PNG: {group:?}");
+        let mut listed: Vec<&str> = list
+            .placeholders
+            .iter()
+            .filter(|entry| entry.donor == donors[0])
+            .map(|entry| entry.slug.as_str())
+            .chain(donors.iter().copied())
+            .collect();
+        listed.sort_unstable();
+        let mut shared: Vec<&str> = group.iter().map(String::as_str).collect();
+        shared.sort_unstable();
+        assert_eq!(
+            shared, listed,
+            "the donor and exactly its listed placeholders"
+        );
+    }
+}
+
 #[test]
 fn real_catalog_media_audit_is_ordered_and_strict_passes_only_with_the_ledger() -> TestResult {
     let catalogs = RuntimeCatalogs::load_from_directory(root().join("catalog"))?;
@@ -74,6 +119,7 @@ fn real_catalog_media_audit_is_ordered_and_strict_passes_only_with_the_ledger() 
             plates: None,
             routes: None,
             media_repository: None,
+            placeholders: None,
         },
     );
     assert!(!unverified.strict_accepted);
@@ -84,22 +130,25 @@ fn real_catalog_media_audit_is_ordered_and_strict_passes_only_with_the_ledger() 
     let ledger = asset_baker::ledger::read_ledger_numbered(&shipped_ledger())?;
     // The shipped g3 atlases (plan 2026-12-09-grey-backdrop-ml-matting, Amendment 7, WP-H4) are
     // plated and name their clips and plate sets in the media repository, so the strict audit
-    // reads what `audit-media` reads: the plates block (P-8), the alpha routes and the declared
-    // media repository.
+    // reads what `audit-media` reads: the plates block (P-8), the alpha routes, the declared
+    // media repository and the interim placeholder list (Q0223 (b)).
+    let list = PlaceholderList::load(
+        &root().join(PLACEHOLDER_LIST_FILE),
+        &catalogs.units,
+        &required,
+    )?;
     let style = asset_baker::MediaStyle::load(&root())?;
     let media_repository = asset_baker::provenance::MediaRepository::load(&root())?;
-    let report = audit_media(
-        &root(),
-        &catalogs.units,
-        &AuditInputs {
-            required: &required,
-            ledger: Some(&ledger),
-            styles: Some(&style.style),
-            plates: Some(&style.plates),
-            routes: Some(&style.routes),
-            media_repository: Some(&media_repository),
-        },
-    );
+    let listed = AuditInputs {
+        required: &required,
+        ledger: Some(&ledger),
+        styles: Some(&style.style),
+        plates: Some(&style.plates),
+        routes: Some(&style.routes),
+        media_repository: Some(&media_repository),
+        placeholders: Some(&list),
+    };
+    let report = audit_media(&root(), &catalogs.units, &listed);
     assert_eq!(report.entries.len(), catalogs.units.archetypes().count());
     assert!(report
         .entries
@@ -130,7 +179,20 @@ fn real_catalog_media_audit_is_ordered_and_strict_passes_only_with_the_ledger() 
         .entries
         .iter()
         .all(|entry| entry.status != MediaAuditStatus::KnownConceptDuplicate));
-    assert_eq!(report.duplicate_groups.len(), 0);
+    assert_placeholders_agree(&report, &list);
+    // The strict audit without the list refuses every placeholder (unlisted).
+    let unlisted = audit_media(
+        &root(),
+        &catalogs.units,
+        &AuditInputs {
+            placeholders: None,
+            ..listed
+        },
+    );
+    assert_eq!(
+        list.placeholders.is_empty(),
+        unlisted.require_verified().is_ok()
+    );
     let real = report
         .entries
         .iter()

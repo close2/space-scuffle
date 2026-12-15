@@ -206,6 +206,7 @@ impl Fixture {
                 reframe: None,
             },
             states,
+            placeholder: None,
         };
         let path = provenance_path(&self.textures(), &self.slug).expect("valid slug");
         provenance.save(&path).expect("provenance");
@@ -231,6 +232,7 @@ impl Fixture {
                 plates: None,
                 routes: None,
                 media_repository: None,
+                placeholders: None,
             },
         )
     }
@@ -1083,6 +1085,7 @@ fn a_bake_writes_provenance_that_the_audit_verifies() {
             plates: None,
             routes: None,
             media_repository: None,
+            placeholders: None,
         },
     );
     let entry = report.entries.iter().find(|e| e.slug == slug).unwrap();
@@ -1190,6 +1193,7 @@ fn a_repaired_state_records_its_seam_and_the_audit_still_verifies() {
             plates: None,
             routes: None,
             media_repository: None,
+            placeholders: None,
         },
     );
     let entry = report.entries.iter().find(|e| e.slug == slug).unwrap();
@@ -1413,6 +1417,7 @@ impl Fixture {
                 plates: None,
                 routes: None,
                 media_repository: repository,
+                placeholders: None,
             },
         ))
     }
@@ -1595,6 +1600,12 @@ fn every_shipped_provenance_file_verifies() {
         asset_baker::MediaStyle::load(&shipped_assets()).expect("the shipped style loads");
     let shipped_repository = asset_baker::provenance::MediaRepository::load(&shipped_assets())
         .expect("the shipped media repository loads");
+    let placeholders = asset_baker::placeholders::PlaceholderList::load(
+        &shipped_assets().join(asset_baker::placeholders::PLACEHOLDER_LIST_FILE),
+        &catalog,
+        &required,
+    )
+    .expect("the shipped placeholder list loads");
     let report = audit_media(
         &shipped_assets(),
         &catalog,
@@ -1605,6 +1616,7 @@ fn every_shipped_provenance_file_verifies() {
             plates: Some(&shipped_style.plates),
             routes: Some(&shipped_style.routes),
             media_repository: Some(&shipped_repository),
+            placeholders: Some(&placeholders),
         },
     );
     let textures = shipped_assets().join("textures");
@@ -1619,8 +1631,14 @@ fn every_shipped_provenance_file_verifies() {
             .unverified
             .iter()
             .all(|reason| matches!(reason, UnverifiedReason::PublishedActionMissing { .. }));
+        // An interim placeholder's record (plan 2026-12-15-swarm-playable D-3) passes every
+        // check but is never `Verified`.
+        let interim = entry.placeholder_donor.is_some()
+            && entry.status == MediaAuditStatus::InterimPlaceholder
+            && entry.unverified.is_empty();
         assert!(
             entry.status == MediaAuditStatus::Verified
+                || interim
                 || (entry.status == MediaAuditStatus::LegacyUnverified && only_missing_actions),
             "{entry:?}"
         );
@@ -1651,6 +1669,7 @@ fn a_strict_audit_fails_on_an_unverified_mode_atlas() {
             atlas: "unit-mode".into(),
             unverified,
         }],
+        placeholder_problems: Vec::new(),
     };
     assert!(report(Vec::new()).require_verified().is_ok());
     let rejected = report(vec![UnverifiedReason::ModeClipRejected {

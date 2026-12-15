@@ -749,7 +749,12 @@
     // entity's zone search state is hashed): every checkpoint changed by the schema. WP3's
     // trace-identity probe left every checkpoint identical at schema 91, and no Defender Mode
     // channel starts in this replay (evidence §1.4, §3).
-    checksum_schema: 92,
+    // Re-recorded for plan 2026-12-15-swarm-playable WP7 (checksum schema 92 -> 93: each placed
+    // structure's open footprint and each player's placement-only memory are hashed): every
+    // checkpoint changed by the schema. WP4's trace-identity probe left every checkpoint
+    // identical at schema 92 with both unhashed, and no tumor burrows in this replay (the §8 (a)
+    // counter: 0 open-footprint structure-ticks; evidence §5).
+    checksum_schema: 93,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -775,25 +780,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
     checksums: [
-        0xba01a6b015dc4662,
-        0x66d26fa1d79a5c8f,
-        0x9e804ae1c8ff12cd,
-        0xed32bd544b247f0b,
-        0x6376e1e13ea0055b,
-        0x188c20ec27542eaa,
-        0xbf437059d0f396e1,
-        0xdffdc19b490db8bc,
-        0x5ea2953cf0952dae,
-        0xec1e72291875b8ff,
-        0xd68ced75fe61fce1,
-        0x35f11cc011d44e76,
-        0x154470d1bb2aa9da,
-        0x100e3ee949ceeb47,
-        0x852cfc391fc72199,
-        0x7ab3cb524a65f34c,
-        0x61a3e455047a1fb4,
-        0x5c1c29118f90fcef,
-        0x64216b460acd1f29,
-        0x8ec8474a836f72ed,
+        0x833dc34eba3c852e,
+        0xc4f5f06463b3d303,
+        0x872bb96948b79ebf,
+        0xbe689022b485cd2f,
+        0xcfb9bc65f5a8f106,
+        0xc99b6f888aa2d958,
+        0x154dfcb920fced12,
+        0x0c7e66f5353145dd,
+        0xd4a4ddb8dfcf0ba8,
+        0x9acdd7140441fcb0,
+        0x47bb02be67a9b49f,
+        0xc3db5c2afa6cc71d,
+        0x15fedf1782247df8,
+        0x8f8f1407f03fd617,
+        0x7aac2c514280bad3,
+        0xc19ca5b5090e42af,
+        0xac59d187d9afa3c7,
+        0x7a88196fda04a18d,
+        0xcf030e8778130cbc,
+        0x1d0af78f0462df7d,
     ],
 )

@@ -7,7 +7,9 @@
 //!   provenance records it (T-8): `Keyed` with today's spec hash, or a state that is **not
 //!   keyed**, with the reason (no record, a record from before mattes, `per_clip: Opaque`, the
 //!   reviewed branch's format 2), or a record that contradicts today's `media_style.ron`.
-//!   Nothing is skipped silently: every state appears in the survey.
+//!   Nothing is skipped silently: every state appears in the survey. An interim placeholder's
+//!   state (plan `2026-12-15-swarm-playable.md`, D-1 to D-3) is judged through its donor's
+//!   record ([`placeholder_status`]), never as a matte record of its own.
 //! - [`load_keyed_state`] decodes a keyed state's clip again exactly as the bake did (frame size,
 //!   rate, framing, budget and seam repair), re-measures its key and checks it against the
 //!   record, and cuts the state's frames out of the atlas.
@@ -181,6 +183,14 @@ pub enum NotKeyedReason {
     /// Baked from pre-matted alpha plates (plan `2026-12-09-grey-backdrop-ml-matting`), which
     /// matte v4's spec does not describe; `plates verify` and the strict audit check them.
     Plates,
+    /// An interim placeholder's state (plan `2026-12-15-swarm-playable.md`, D-1 to D-3) whose
+    /// donor's state is keyed: the placeholder's atlas is a byte copy of the donor's, so the
+    /// donor's own survey entry runs T-2 to T-7 on the same pixels. A placeholder whose donor
+    /// state is not keyed takes the donor state's own reason instead.
+    InterimPlaceholder {
+        /// The donor's catalog slug.
+        donor: String,
+    },
 }
 
 /// A record that contradicts today's `media_style.ron` (T-8).
@@ -201,6 +211,22 @@ pub enum RecordProblem {
     NoMatteInV2Record {
         /// The record's format version.
         format_version: u32,
+    },
+    /// An interim placeholder's donor has no record in the same directory.
+    PlaceholderDonorMissing {
+        /// The donor's catalog slug.
+        donor: String,
+    },
+    /// An interim placeholder names a donor that is itself a placeholder (D-1 rule 1).
+    PlaceholderDonorIsPlaceholder {
+        /// The donor's catalog slug.
+        donor: String,
+    },
+    /// An interim placeholder's state is not the donor's state of the same slice, copied
+    /// verbatim (D-3), so the donor's matte facts do not describe it.
+    PlaceholderStateDiffers {
+        /// The donor's catalog slug.
+        donor: String,
     },
 }
 
@@ -250,6 +276,9 @@ impl std::fmt::Display for SurveyEntry {
             }
             SurveyStatus::NotKeyed(NotKeyedReason::Plates) => {
                 "not keyed: baked from pre-matted alpha plates".into()
+            }
+            SurveyStatus::NotKeyed(NotKeyedReason::InterimPlaceholder { donor }) => {
+                format!("not keyed here: interim placeholder of keyed donor '{donor}'")
             }
             SurveyStatus::Problem(problem) => format!("T-8 PROBLEM: {problem:?}"),
         };
@@ -337,6 +366,44 @@ pub fn state_status(
     }
 }
 
+/// T-8 for one state of an interim placeholder (plan `2026-12-15-swarm-playable.md`, D-1 to
+/// D-3): the placeholder carries its donor's matte facts by reference, so the state is judged
+/// through the donor's record `donor_record` (named `donor`, `None` when it has no record), and
+/// only when it is the donor's state of the same slice copied verbatim. A placeholder never
+/// passes as a real matte record of its own: its format-5 record is never read as one, and a
+/// keyed donor state is reported as [`NotKeyedReason::InterimPlaceholder`], since the donor's
+/// own entry checks the same pixels.
+#[must_use]
+pub fn placeholder_status(
+    donor: &str,
+    donor_record: Option<&MediaProvenance>,
+    slot: SliceKey,
+    state: &StateProvenance,
+    matte: &MatteSpec,
+) -> SurveyStatus {
+    let donor = donor.to_string();
+    let Some(donor_record) = donor_record else {
+        return SurveyStatus::Problem(RecordProblem::PlaceholderDonorMissing { donor });
+    };
+    if donor_record.placeholder.is_some() {
+        return SurveyStatus::Problem(RecordProblem::PlaceholderDonorIsPlaceholder { donor });
+    }
+    let donor_state = slices(donor_record)
+        .into_iter()
+        .find_map(|(donor_slot, donor_state)| (donor_slot == slot).then_some(donor_state));
+    match donor_state {
+        Some(donor_state) if donor_state == state => {
+            match state_status(donor_record, donor_state, matte) {
+                SurveyStatus::Keyed => {
+                    SurveyStatus::NotKeyed(NotKeyedReason::InterimPlaceholder { donor })
+                }
+                other => other,
+            }
+        }
+        _ => SurveyStatus::Problem(RecordProblem::PlaceholderStateDiffers { donor }),
+    }
+}
+
 /// The names of the files in `dir` that end with `suffix`, without it, sorted.
 fn names_with_suffix(dir: &Path, suffix: &str) -> Result<Vec<String>, CheckError> {
     let io = |source| CheckError::Io {
@@ -376,12 +443,25 @@ pub fn survey(textures_dir: &Path, matte: &MatteSpec) -> Result<Survey, CheckErr
     for name in &records {
         let path = textures_dir.join(format!("{name}.provenance.ron"));
         let record = MediaProvenance::load(&path)?;
+        let donor = match &record.placeholder {
+            Some(placeholder) if records.binary_search(&placeholder.donor).is_ok() => {
+                let path = textures_dir.join(format!("{}.provenance.ron", placeholder.donor));
+                Some(MediaProvenance::load(&path)?)
+            }
+            _ => None,
+        };
         for (slot, state) in slices(&record) {
+            let status = match &record.placeholder {
+                Some(placeholder) => {
+                    placeholder_status(&placeholder.donor, donor.as_ref(), slot, state, matte)
+                }
+                None => state_status(&record, state, matte),
+            };
             entries.push(SurveyEntry {
                 atlas: record.name.clone(),
                 slot: Some(slot),
                 clip: Some(state.clip.clone()),
-                status: state_status(&record, state, matte),
+                status,
             });
         }
     }
@@ -1227,6 +1307,7 @@ mod tests {
             },
             states: BTreeMap::from([(AnimState::Idle, state)]),
             morphs: BTreeMap::new(),
+            placeholder: None,
         }
     }
 
@@ -1278,6 +1359,95 @@ mod tests {
             status(&record(v3, Some(keyed(today))), &declared),
             SurveyStatus::Problem(RecordProblem::KeyedButDeclaredOpaque)
         );
+    }
+
+    /// A placeholder of `unit` named `holder`, its states copied from `donor`.
+    fn placeholder_of(donor: &MediaProvenance) -> MediaProvenance {
+        let mut holder = donor.clone();
+        holder.name = "holder".into();
+        holder.format_version = crate::provenance::PLACEHOLDER_PROVENANCE_FORMAT_VERSION;
+        holder.placeholder = Some(crate::provenance::PlaceholderRecord {
+            donor: donor.name.clone(),
+            donor_atlas_sha256: String::new(),
+            donor_manifest_sha256: String::new(),
+            donor_provenance_sha256: String::new(),
+            authority: "Q0223 (b)".into(),
+        });
+        holder
+    }
+
+    fn holder_status(holder: &MediaProvenance, donor: Option<&MediaProvenance>) -> SurveyStatus {
+        let placeholder = holder.placeholder.as_ref().expect("a placeholder record");
+        placeholder_status(
+            &placeholder.donor,
+            donor,
+            SliceKey::Action(AnimState::Idle),
+            &holder.states[&AnimState::Idle],
+            &test_spec(),
+        )
+    }
+
+    #[test]
+    fn t8_a_placeholder_is_judged_through_its_donor_and_never_as_its_own_record() {
+        let spec = test_spec();
+        let donor = record(1, None);
+        let holder = placeholder_of(&donor);
+        assert_eq!(
+            holder_status(&holder, Some(&donor)),
+            SurveyStatus::NotKeyed(NotKeyedReason::BeforeMattes { format_version: 1 })
+        );
+        let keyed = record(
+            PROVENANCE_FORMAT_VERSION,
+            Some(StateMatte::Keyed {
+                spec_sha256: spec.clip_sha256(&spec.key),
+                key_oklab_milli: [0; 3],
+                noise_milli: 0,
+                coverage_permille: 0,
+            }),
+        );
+        assert_eq!(
+            holder_status(&placeholder_of(&keyed), Some(&keyed)),
+            SurveyStatus::NotKeyed(NotKeyedReason::InterimPlaceholder {
+                donor: "unit".into()
+            })
+        );
+        let broken = record(PROVENANCE_FORMAT_VERSION, None);
+        assert_eq!(
+            holder_status(&placeholder_of(&broken), Some(&broken)),
+            SurveyStatus::Problem(RecordProblem::NoMatteInV2Record {
+                format_version: PROVENANCE_FORMAT_VERSION
+            })
+        );
+        assert_eq!(
+            holder_status(&holder, None),
+            SurveyStatus::Problem(RecordProblem::PlaceholderDonorMissing {
+                donor: "unit".into()
+            })
+        );
+        let mut edited = holder.clone();
+        if let Some(state) = edited.states.get_mut(&AnimState::Idle) {
+            state.frame_count = 2;
+        }
+        assert_eq!(
+            holder_status(&edited, Some(&donor)),
+            SurveyStatus::Problem(RecordProblem::PlaceholderStateDiffers {
+                donor: "unit".into()
+            })
+        );
+        let chained = placeholder_of(&donor);
+        let second = placeholder_of(&chained);
+        assert_eq!(
+            holder_status(&second, Some(&chained)),
+            SurveyStatus::Problem(RecordProblem::PlaceholderDonorIsPlaceholder {
+                donor: "holder".into()
+            })
+        );
+        // A format-5 record read as a matte record of its own would be a T-8 problem: the
+        // survey never reads it so.
+        assert!(matches!(
+            status(&holder, &spec),
+            SurveyStatus::Problem(RecordProblem::NoMatteInV2Record { .. })
+        ));
     }
 
     /// Three 160×120 frames on the key: a grey body with a dark plate, swaying by a pixel.

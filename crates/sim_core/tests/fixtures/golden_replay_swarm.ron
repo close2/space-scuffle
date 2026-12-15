@@ -1,0 +1,52 @@
+// Golden lockstep replay of the shipped Sylvan Swarm start: `swarm_skirmish` (the standard Swarm start against the
+// standard Automaton start on showcase_canyon, at the scenario's seed; plan docs/plans/2026-12-15-swarm-playable.md
+// D-7, WP7), with the world checksum recorded every `checkpoint_interval` ticks.
+//
+// Every target (Linux, Windows, macOS ARM64, wasm32-wasip1) replays this script and must reproduce `checksums`
+// exactly; see tests/golden_replay_tests.rs. The Swarm's town hall spreads creep and spawns larva by itself (no larva
+// at the start, V-8). A Queen analogue lays a creep tumor on the hall's creep at tick 5; the tumor raises itself,
+// burrows and opens its footprint (D-8, schema 93's `PlacedStructure::ground_open`), and a pack of the Zergling
+// analogue then walks across its cell and attacks the Automaton start. A simulation change that alters behaviour
+// updates this list in the commit that explains why.
+//
+// Recorded for plan 2026-12-15-swarm-playable WP7 at checksum schema 93.
+(
+    checksum_schema: 93,
+    start: Some("swarm_skirmish"),
+    seed: 2026121501,
+    total_ticks: 1000,
+    checkpoint_interval: 50,
+    squads: [
+        (name: "queen", player: 0, slug: "hive_matron", count: 1, origin: (14, 10), columns: 1),
+        (name: "pack", player: 0, slug: "razor_mantis", count: 12, origin: (14, 14), columns: 3),
+    ],
+    research: [],
+    structures: [],
+    orders: [
+        (tick: 5, squads: ["queen"], order: LayStructure(19, 14)),
+        (tick: 360, squads: ["pack"], order: Move(24, 15)),
+        (tick: 460, squads: ["pack"], order: AttackMove(55, 55)),
+    ],
+    checksums: [
+        0xa02d88256978faa2,
+        0x10bcc8dc5e66919d,
+        0x1551e8500c2049ac,
+        0x692f9947474a4777,
+        0x6f0dafd6898e5018,
+        0x0364625c8b6a4653,
+        0x14444b8c6ad64593,
+        0xef85ab6e444b8f3c,
+        0xdaa699c49c216cc4,
+        0xb659603859661870,
+        0x68ca19963a9765c8,
+        0x3cc04b18fbd08f68,
+        0xe8afa7d14d5fb00b,
+        0x3ac5cf2be8f7fb6e,
+        0x4be5a17fe40f9898,
+        0xad413a9bbbfd54dd,
+        0x5c09bb11acdf5cc4,
+        0x5d2a56be189eded2,
+        0xb72a5290c89936a4,
+        0x14e80cdc363aed54,
+    ],
+)

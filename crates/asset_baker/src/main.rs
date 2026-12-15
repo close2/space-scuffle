@@ -35,7 +35,8 @@
 //! `generate-pin` made becomes a pin by `install-pin --from-ledger <request>`. `rebake` lives
 //! in `rebake_cli`, and `verify-media` (the check of an atlas's clips and plate sets in the
 //! media repository, plan `2026-12-09-grey-backdrop-ml-matting.md` Amendment 7) in
-//! `media_verify_cli`.
+//! `media_verify_cli`. `placeholders install | check` (interim placeholder media, plan
+//! `docs/plans/2026-12-15-swarm-playable.md` D-4) live in `placeholders_cli`.
 //!
 //! # Invariants
 //! - The catalog is read once per run, from disk; nothing is compiled in.
@@ -78,6 +79,7 @@ mod handin_cli;
 mod media_verify_cli;
 mod mode_cli;
 mod pin_cli;
+mod placeholders_cli;
 mod plates_cli;
 mod rebake_cli;
 
@@ -468,6 +470,11 @@ enum Commands {
     #[command(subcommand)]
     Plates(plates_cli::PlatesCommand),
 
+    /// Interim placeholder media (plan `2026-12-15-swarm-playable.md`, D-4): `install` byte
+    /// copies of verified donors from `media/interim_placeholders.ron`, or `check` them.
+    #[command(subcommand)]
+    Placeholders(placeholders_cli::PlaceholdersCommand),
+
     /// Writes the matte v2 contact sheet of every keyed atlas state to a directory outside the
     /// bundle, with the numbers of tests T-2 to T-7 and the list of states that are not keyed
     /// (plan `2026-11-30-unit-matte-v2-and-glass-landing.md` §6, stop rule S-4).
@@ -672,6 +679,7 @@ fn run(cli: Cli) -> RunResult {
         Commands::VerifyMedia(args) => media_verify_cli::run(assets, &args),
         Commands::DecodeFrames(args) => plates_cli::run_decode_frames(&args),
         Commands::Plates(command) => plates_cli::run(assets, command),
+        Commands::Placeholders(command) => placeholders_cli::run(assets, command),
         Commands::MatteSheet(args) => run_matte_sheet(assets, &args),
     }
 }
@@ -881,6 +889,16 @@ fn run_audit_media(assets: Option<&Path>, args: AuditArgs) -> RunResult {
     } else {
         None
     };
+    let list_file = root.join(asset_baker::placeholders::PLACEHOLDER_LIST_FILE);
+    let placeholders = if list_file.is_file() {
+        Some(asset_baker::placeholders::PlaceholderList::load(
+            &list_file,
+            &catalogs.units,
+            &required,
+        )?)
+    } else {
+        None
+    };
     let audit = asset_baker::media_audit::audit_media(
         &root,
         &catalogs.units,
@@ -891,6 +909,7 @@ fn run_audit_media(assets: Option<&Path>, args: AuditArgs) -> RunResult {
             plates: Some(&style.plates),
             routes: Some(&style.routes),
             media_repository: media_repository.as_ref(),
+            placeholders: placeholders.as_ref(),
         },
     );
     audit.write_json(&args.report)?;
@@ -918,6 +937,16 @@ fn run_audit_media(assets: Option<&Path>, args: AuditArgs) -> RunResult {
         required.identities.len(),
         args.report.display()
     );
+    let interim = audit.interim_placeholders().count();
+    if interim > 0 || placeholders.as_ref().is_some_and(|list| !list.is_empty()) {
+        let authority = placeholders
+            .as_ref()
+            .map_or("unlisted", |list| list.authority.as_str());
+        println!("{interim} interim placeholder(s) ({authority}); not final media.");
+    }
+    for problem in &audit.placeholder_problems {
+        println!("placeholder problem: {problem}");
+    }
     if args.strict {
         audit.require_verified()?;
     }

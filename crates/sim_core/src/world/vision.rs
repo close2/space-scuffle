@@ -2,12 +2,16 @@
 //!
 //! # Responsibility
 //! Assigns watchtowers, keeps each player's [`sim_map::PlayerVisionMap`] in step with the sight
-//! sources of this tick, and updates each player's memory of blocked structure cells.
+//! sources of this tick, and updates each player's two memories of structure cells: blocked
+//! (`known_blocked_cells`, read by movement and placement) and unbuildable
+//! (`known_unbuildable_cells`, read by placement alone; plan `2026-12-15-swarm-playable`
+//! Amendment 1).
 //!
 //! # How it fits
 //! The third phase of `step_into`, after unit tasks and before target acquisition, which reads
 //! the vision maps it leaves. Its bookkeeping is derived state: the checksum reads
-//! `vision_maps` and `known_blocked_cells`, never the counted-source lists.
+//! `vision_maps`, `known_blocked_cells` and `known_unbuildable_cells`, never the counted-source
+//! lists.
 //!
 //! The phase also counts down every entity's attack-reveal counters (plan
 //! `2026-11-23-vision-and-detection` D-5) before anything reads vision: a reveal set by a strike
@@ -33,6 +37,10 @@
 //!   ([`SimWorld::shown_to`]) and dropped only on it, written to the unhashed presentation
 //!   workspace and read by no tick decision.
 //! - Sight lists are sorted by ID and slot (a zoned unit's reveal after its own sight), with watchtowers at the top of the ID range.
+//! - A seen structure cell is remembered as unbuildable, and as blocked only while its structure
+//!   blocks ground movement: an open footprint (a burrowed tumor's) is remembered walkable and
+//!   unbuildable. A remembered cell is forgotten only when seen again without what made it
+//!   remembered.
 
 use crate::world::presentation::RememberedStructureRecord;
 use crate::SimWorld;
@@ -68,6 +76,9 @@ pub(crate) struct VisionWorkspace {
     counted_recounts: PerPlayer<u64>,
     /// Indices of the cells set in each player's `known_blocked_cells`.
     known_blocked_lists: PerPlayer<Vec<usize>>,
+    /// Indices of the cells set in each player's `known_unbuildable_cells` (plan
+    /// `2026-12-15-swarm-playable` Amendment 1).
+    known_unbuildable_lists: PerPlayer<Vec<usize>>,
 }
 
 impl SimWorld {
@@ -409,12 +420,18 @@ impl SimWorld {
         }
     }
 
-    /// Updates each player's memory of structures from the cells it sees now.
+    /// Updates each player's memory of structures from the cells it sees now: a visible cell of
+    /// any structure is remembered as unbuildable (`known_unbuildable_cells`), and as blocked
+    /// (`known_blocked_cells`) unless the structure's footprint is open (plan
+    /// `2026-12-15-swarm-playable` Amendment 1). A remembered blocked cell seen again with no
+    /// ground-blocking structure is forgotten, and a remembered unbuildable cell seen again with no
+    /// structure; a change of the blocked memory makes the player's routes recheck.
     // PERFORMANCE RATIONALE:
     // Why: Scanning every visible cell of every player is O(map area) per tick, for a record that
-    // can only change at a structure's footprint or at a cell already remembered as blocked.
-    // What: Visit those two sets alone, tracked per player in `VisionWorkspace::known_blocked_lists`.
-    // Trade-off: One retained index list per player, bounded by the structure cells on the map.
+    // can only change at a structure's footprint or at a cell already remembered.
+    // What: Visit those sets alone, tracked per player in `VisionWorkspace::known_blocked_lists`
+    //   and `known_unbuildable_lists`.
+    // Trade-off: Two retained index lists per player, bounded by the structure cells on the map.
     fn update_known_structures(&mut self) {
         let width = self.map.width() as usize;
         let total_cells = width * self.map.height() as usize;
@@ -428,17 +445,28 @@ impl SimWorld {
             if !is_active {
                 continue;
             }
-            if self.known_blocked_cells[p].len() != total_cells {
-                self.known_blocked_cells[p].resize(total_cells, false);
+            for memory in [
+                &mut self.known_blocked_cells[p],
+                &mut self.known_unbuildable_cells[p],
+            ] {
+                if memory.len() != total_cells {
+                    memory.resize(total_cells, false);
+                }
             }
             for structure in self.map.structures().values() {
+                let blocks = structure.blocks_ground();
                 let (left, top) = structure.top_left;
                 for y in top..top + u32::from(structure.height) {
                     for x in left..left + u32::from(structure.width) {
+                        if self.vision_maps[p].visibility_at(x, y) != VisibilityState::Visible {
+                            continue;
+                        }
                         let idx = y as usize * width + x as usize;
-                        if self.vision_maps[p].visibility_at(x, y) == VisibilityState::Visible
-                            && !self.known_blocked_cells[p][idx]
-                        {
+                        if !self.known_unbuildable_cells[p][idx] {
+                            self.known_unbuildable_cells[p][idx] = true;
+                            self.vision.known_unbuildable_lists[p].push(idx);
+                        }
+                        if blocks && !self.known_blocked_cells[p][idx] {
                             self.known_blocked_cells[p][idx] = true;
                             self.vision.known_blocked_lists[p].push(idx);
                             self.movement.recheck_routes[p] = true;
@@ -446,25 +474,52 @@ impl SimWorld {
                     }
                 }
             }
-            let mut list = std::mem::take(&mut self.vision.known_blocked_lists[p]);
-            list.retain(|&idx| {
-                let (Ok(x), Ok(y)) = (u32::try_from(idx % width), u32::try_from(idx / width))
-                else {
-                    return false;
-                };
-                let stale = self.vision_maps[p].visibility_at(x, y) == VisibilityState::Visible
-                    && self
-                        .map
-                        .cell(x, y)
-                        .is_ok_and(|c| !c.flags.contains(CellFlags::OCCUPIED_BY_STRUCTURE));
-                if stale {
-                    self.known_blocked_cells[p][idx] = false;
-                    self.movement.recheck_routes[p] = true;
-                }
-                !stale
-            });
-            self.vision.known_blocked_lists[p] = list;
+            self.forget_stale_known_cells(p, width);
         }
+    }
+
+    /// Forgets player `p`'s remembered cells that it sees again without what made them
+    /// remembered: a blocked cell with no ground-blocking structure (none, or an open
+    /// footprint), which makes `p`'s routes recheck, and an unbuildable cell with no structure.
+    fn forget_stale_known_cells(&mut self, p: PlayerSlot, width: usize) {
+        let cell_of = |idx: usize| {
+            u32::try_from(idx % width)
+                .ok()
+                .zip(u32::try_from(idx / width).ok())
+        };
+        let mut list = std::mem::take(&mut self.vision.known_blocked_lists[p]);
+        list.retain(|&idx| {
+            let Some((x, y)) = cell_of(idx) else {
+                return false;
+            };
+            let stale = self.vision_maps[p].visibility_at(x, y) == VisibilityState::Visible
+                && self
+                    .map
+                    .cell(x, y)
+                    .is_ok_and(|c| !self.map.structure_blocks_cell(c));
+            if stale {
+                self.known_blocked_cells[p][idx] = false;
+                self.movement.recheck_routes[p] = true;
+            }
+            !stale
+        });
+        self.vision.known_blocked_lists[p] = list;
+        let mut list = std::mem::take(&mut self.vision.known_unbuildable_lists[p]);
+        list.retain(|&idx| {
+            let Some((x, y)) = cell_of(idx) else {
+                return false;
+            };
+            let stale = self.vision_maps[p].visibility_at(x, y) == VisibilityState::Visible
+                && self
+                    .map
+                    .cell(x, y)
+                    .is_ok_and(|c| !c.flags.contains(CellFlags::OCCUPIED_BY_STRUCTURE));
+            if stale {
+                self.known_unbuildable_cells[p][idx] = false;
+            }
+            !stale
+        });
+        self.vision.known_unbuildable_lists[p] = list;
     }
 }
 

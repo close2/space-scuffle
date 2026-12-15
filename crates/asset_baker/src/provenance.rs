@@ -53,6 +53,11 @@
 //!   the spec hash, measured key, noise and coverage, or `Opaque` for a `per_clip: Opaque`
 //!   clip. It is written only by a bake with a matte spec. Format 1 records (no matte) and the
 //!   reviewed branch's format 2 records (its own matte shape) still read.
+//! - **Format 5** (plan `2026-12-15-swarm-playable.md`, D-3) is an interim placeholder's
+//!   record: a byte copy of a verified donor atlas under another identity's name, with
+//!   [`PlaceholderRecord`] naming the donor and its files. Its states are the donor's, so their
+//!   ledger lines are matched against the donor; the audit grades it `InterimPlaceholder`, never
+//!   `Verified`.
 
 use crate::canonical_decode::DecodeRecord;
 use crate::error::BakerError;
@@ -86,6 +91,11 @@ pub const PROVENANCE_FORMAT_VERSION: u32 = 3;
 /// [`ClipOrigin::ExternalClip`] (plan `2026-12-09-grey-backdrop-ml-matting.md`, D-9). Every
 /// other record is still written as [`PROVENANCE_FORMAT_VERSION`], so its bytes do not change.
 pub const PLATES_PROVENANCE_FORMAT_VERSION: u32 = 4;
+
+/// The provenance format of an interim placeholder's record, one that carries
+/// [`MediaProvenance::placeholder`] (plan `2026-12-15-swarm-playable.md`, D-3). Every other
+/// record keeps its format, so its bytes do not change.
+pub const PLACEHOLDER_PROVENANCE_FORMAT_VERSION: u32 = 5;
 
 /// The oldest provenance format this module still reads and verifies.
 pub const OLDEST_PROVENANCE_FORMAT_VERSION: u32 = 1;
@@ -463,6 +473,32 @@ pub struct MediaProvenance {
     /// before mode atlases keeps its exact text.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub morphs: BTreeMap<Morph, StateProvenance>,
+    /// Set only on an interim placeholder's record (plan `2026-12-15-swarm-playable.md`, D-3):
+    /// the atlas is a byte copy of the donor's verified atlas, `bake`, `states` and `morphs` are
+    /// the donor's record's, and the record is [`PLACEHOLDER_PROVENANCE_FORMAT_VERSION`].
+    /// Absent, and then neither read nor written, on every real record, so those keep their
+    /// bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placeholder: Option<PlaceholderRecord>,
+}
+
+/// What an interim placeholder's record says about its donor (plan
+/// `2026-12-15-swarm-playable.md`, D-1 and D-3): which identity's verified atlas it shows, the
+/// donor's files as they were when it was installed, and who authorised it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlaceholderRecord {
+    /// The donor's exact catalog slug.
+    pub donor: String,
+    /// SHA-256 of the donor's atlas PNG, lowercase hex; equal to the record's `atlas_sha256`,
+    /// since the placeholder's PNG is a byte copy.
+    pub donor_atlas_sha256: String,
+    /// SHA-256 of the donor's `.flipbook.ron` manifest, lowercase hex.
+    pub donor_manifest_sha256: String,
+    /// SHA-256 of the donor's `.provenance.ron` record, lowercase hex.
+    pub donor_provenance_sha256: String,
+    /// The owner answer that authorises the placeholder (e.g. `Q0223 (b)`).
+    pub authority: String,
 }
 
 impl MediaProvenance {
@@ -840,6 +876,7 @@ pub(crate) fn bake_named_slices(
         },
         states,
         morphs,
+        placeholder: None,
     };
     provenance.save(&provenance_path(output_dir, name)?)?;
     Ok(provenance)
@@ -1462,6 +1499,34 @@ pub enum UnverifiedReason {
         /// What differs.
         message: String,
     },
+    /// An interim placeholder's donor files are not the ones it was installed from (plan
+    /// `2026-12-15-swarm-playable.md`, D-3): the donor's atlas, manifest or record changed, or
+    /// the placeholder's recorded atlas is not the donor's. Re-run `placeholders install`.
+    PlaceholderDonorChanged {
+        /// The donor.
+        donor: String,
+        /// What differs.
+        message: String,
+    },
+    /// An interim placeholder's donor does not audit `Verified` (D-1 rule 1).
+    PlaceholderDonorUnverified {
+        /// The donor.
+        donor: String,
+    },
+    /// An interim placeholder's record is not listed with its donor in
+    /// `media/interim_placeholders.ron`, or no list was supplied.
+    PlaceholderNotListed {
+        /// The donor the record names.
+        donor: String,
+    },
+    /// An interim placeholder's manifest is not its donor's with only `name` changed (D-1
+    /// rule 3).
+    PlaceholderManifestDiffers {
+        /// The donor.
+        donor: String,
+        /// What differs.
+        message: String,
+    },
 }
 
 impl std::fmt::Display for UnverifiedReason {
@@ -1550,6 +1615,19 @@ impl std::fmt::Display for UnverifiedReason {
             Self::MediaReferenceInvalid { state, message } => {
                 write!(f, "{state}: media reference: {message}")
             }
+            Self::PlaceholderDonorChanged { donor, message } => {
+                write!(f, "placeholder of '{donor}': donor changed: {message}")
+            }
+            Self::PlaceholderDonorUnverified { donor } => {
+                write!(f, "placeholder of '{donor}': the donor is not verified")
+            }
+            Self::PlaceholderNotListed { donor } => write!(
+                f,
+                "placeholder of '{donor}': not listed with that donor in the placeholder list"
+            ),
+            Self::PlaceholderManifestDiffers { donor, message } => {
+                write!(f, "placeholder of '{donor}': manifest differs: {message}")
+            }
         }
     }
 }
@@ -1579,36 +1657,78 @@ pub struct VerifyContext<'a> {
     /// The declared media repository (`media/media_repository.ron`); without it no state's
     /// `media` reference is well formed.
     pub media_repository: Option<&'a MediaRepository>,
+    /// The interim placeholder list (`media/interim_placeholders.ron`, plan
+    /// `2026-12-15-swarm-playable.md` D-2); without it no placeholder record is listed.
+    pub placeholders: Option<&'a crate::placeholders::PlaceholderList>,
 }
 
-/// Every reason why `media` of `slug` is not verified; empty when it is. See the module docs.
+/// What [`verify_provenance_verdict`] found: every reason the identity's media is not
+/// verified, and the placeholder part of its record, if it is an interim placeholder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProvenanceVerdict {
+    /// Every reason; empty when the record passed every check.
+    pub reasons: Vec<UnverifiedReason>,
+    /// The record's [`MediaProvenance::placeholder`], when it was read. A record with it and
+    /// no reasons is an interim placeholder, never `Verified` (plan
+    /// `2026-12-15-swarm-playable.md`, D-3).
+    pub placeholder: Option<PlaceholderRecord>,
+}
+
+/// Every reason why `media` of `slug` is not verified; empty when it passed every check. An
+/// empty list for an interim placeholder's record still does not make it `Verified`: callers
+/// that grade media use [`verify_provenance_verdict`], which says whether it is one.
 #[must_use]
 pub fn verify_provenance(
     slug: &str,
     media: &LoadedUnitMedia,
     context: &VerifyContext<'_>,
 ) -> Vec<UnverifiedReason> {
+    verify_provenance_verdict(slug, media, context).reasons
+}
+
+/// Every reason why `media` of `slug` is not verified, and whether its record is an interim
+/// placeholder's. See the module docs. A placeholder's record is checked like a real one,
+/// except that its clips' ledger lines are matched against its donor, and
+/// [`check_placeholder`] checks the donor's files, the manifest and the list.
+#[must_use]
+pub fn verify_provenance_verdict(
+    slug: &str,
+    media: &LoadedUnitMedia,
+    context: &VerifyContext<'_>,
+) -> ProvenanceVerdict {
+    let failed = |reason| ProvenanceVerdict {
+        reasons: vec![reason],
+        placeholder: None,
+    };
     let path = match provenance_path(context.textures_dir, slug) {
         Ok(path) => path,
         Err(error) => {
-            return vec![UnverifiedReason::ProvenanceUnreadable {
+            return failed(UnverifiedReason::ProvenanceUnreadable {
                 message: error.to_string(),
-            }]
+            })
         }
     };
     if !path.is_file() {
-        return vec![UnverifiedReason::ProvenanceMissing];
+        return failed(UnverifiedReason::ProvenanceMissing);
     }
     let provenance = match MediaProvenance::load(&path) {
         Ok(provenance) => provenance,
         Err(error) => {
-            return vec![UnverifiedReason::ProvenanceUnreadable {
+            return failed(UnverifiedReason::ProvenanceUnreadable {
                 message: error.to_string(),
-            }]
+            })
         }
     };
     let mut reasons = Vec::new();
     check_identity(slug, &provenance, &mut reasons);
+    // A placeholder's clips were downloaded for its donor, so their ledger lines name it.
+    let origin_slug = provenance
+        .placeholder
+        .as_ref()
+        .map_or(slug, |placeholder| placeholder.donor.as_str());
+    if let Some(placeholder) = &provenance.placeholder {
+        check_placeholder(slug, &provenance, placeholder, context, &mut reasons);
+    }
     check_files(slug, &provenance, context.textures_dir, &mut reasons);
     check_actions(
         &provenance,
@@ -1625,7 +1745,7 @@ pub fn verify_provenance(
             (context.videos_dir, context.media_repository.is_some()),
             &mut reasons,
         );
-        check_origin(slug, *state, record, context.ledger, &mut reasons);
+        check_origin(origin_slug, *state, record, context.ledger, &mut reasons);
         check_plates(*state, record, context.plates, &mut reasons);
         if let Some(routes) = context.routes {
             check_route(*state, record, routes, &mut reasons);
@@ -1642,7 +1762,93 @@ pub fn verify_provenance(
             }
         }
     }
-    reasons
+    ProvenanceVerdict {
+        reasons,
+        placeholder: provenance.placeholder,
+    }
+}
+
+/// The placeholder checks of plan `2026-12-15-swarm-playable.md` D-3 for the record of `slug`:
+/// the donor's files hash as recorded and its atlas is this one's; the two manifests are equal
+/// but for `name`; and the list names `slug` with this donor. That the donor itself audits
+/// `Verified` is checked by the audit, which grades every identity
+/// ([`crate::media_audit::audit_media`]).
+fn check_placeholder(
+    slug: &str,
+    provenance: &MediaProvenance,
+    placeholder: &PlaceholderRecord,
+    context: &VerifyContext<'_>,
+    reasons: &mut Vec<UnverifiedReason>,
+) {
+    let donor = placeholder.donor.clone();
+    let listed = context
+        .placeholders
+        .and_then(|list| list.donor_of(slug))
+        .is_some_and(|listed| listed == donor);
+    if !listed {
+        reasons.push(UnverifiedReason::PlaceholderNotListed {
+            donor: donor.clone(),
+        });
+    }
+    let changed = |message: String| UnverifiedReason::PlaceholderDonorChanged {
+        donor: donor.clone(),
+        message,
+    };
+    if placeholder.donor_atlas_sha256 != provenance.atlas_sha256 {
+        reasons.push(changed("the recorded atlas is not the donor's".to_string()));
+    }
+    let (Ok((donor_png, donor_manifest)), Ok(donor_record)) = (
+        media_paths(context.textures_dir, &donor),
+        provenance_path(context.textures_dir, &donor),
+    ) else {
+        reasons.push(changed("the donor cannot name a file".to_string()));
+        return;
+    };
+    let actual = |path: &Path| file_sha256(path).unwrap_or_else(|error| error.to_string());
+    for (what, path, recorded) in [
+        ("atlas", &donor_png, &placeholder.donor_atlas_sha256),
+        (
+            "manifest",
+            &donor_manifest,
+            &placeholder.donor_manifest_sha256,
+        ),
+        (
+            "record",
+            &donor_record,
+            &placeholder.donor_provenance_sha256,
+        ),
+    ] {
+        if actual(path) != *recorded {
+            reasons.push(changed(format!(
+                "its {what} differs from the recorded hash"
+            )));
+        }
+    }
+    let (Ok((_, own_manifest)), true) = (
+        media_paths(context.textures_dir, slug),
+        donor_manifest.is_file(),
+    ) else {
+        return;
+    };
+    if let Some(message) = manifest_difference(&own_manifest, &donor_manifest, slug) {
+        reasons.push(UnverifiedReason::PlaceholderManifestDiffers { donor, message });
+    }
+}
+
+/// Why the manifest at `own` is not the one at `donor` with only `name` set to `slug`; `None`
+/// when it is (D-1 rule 3). Compared as parsed manifests, so that the check does not depend on
+/// how either file was formatted.
+fn manifest_difference(own: &Path, donor: &Path, slug: &str) -> Option<String> {
+    let own = match FlipbookAtlasMeta::load_from_ron(own) {
+        Ok(meta) => meta,
+        Err(error) => return Some(format!("its own manifest does not load: {error}")),
+    };
+    let mut expected = match FlipbookAtlasMeta::load_from_ron(donor) {
+        Ok(meta) => meta,
+        Err(error) => return Some(format!("the donor's manifest does not load: {error}")),
+    };
+    expected.name = slug.to_string();
+    (own != expected).then(|| "a field other than `name` differs".to_string())
 }
 
 /// The texts a clip's request sent and the generation its ledger line records: `(recorded
@@ -1733,11 +1939,21 @@ fn check_identity(slug: &str, provenance: &MediaProvenance, reasons: &mut Vec<Un
             message: format!("it is for '{}'", provenance.name),
         });
     }
-    if !(OLDEST_PROVENANCE_FORMAT_VERSION..=PLATES_PROVENANCE_FORMAT_VERSION)
-        .contains(&provenance.format_version)
+    let placeholder = provenance.placeholder.is_some();
+    let version = provenance.format_version;
+    if placeholder != (version == PLACEHOLDER_PROVENANCE_FORMAT_VERSION) {
+        reasons.push(UnverifiedReason::ProvenanceMismatch {
+            message: if placeholder {
+                format!("a placeholder's record is format {PLACEHOLDER_PROVENANCE_FORMAT_VERSION}, not {version}")
+            } else {
+                format!("format {PLACEHOLDER_PROVENANCE_FORMAT_VERSION} is a placeholder's, but the record names no donor")
+            },
+        });
+    } else if !(OLDEST_PROVENANCE_FORMAT_VERSION..=PLACEHOLDER_PROVENANCE_FORMAT_VERSION)
+        .contains(&version)
     {
         reasons.push(UnverifiedReason::ProvenanceMismatch {
-            message: format!("format_version {}", provenance.format_version),
+            message: format!("format_version {version}"),
         });
     }
 }
@@ -2371,6 +2587,7 @@ mod tests {
         let record = MediaProvenance {
             format_version: PROVENANCE_FORMAT_VERSION,
             morphs: BTreeMap::new(),
+            placeholder: None,
             name: "probe".into(),
             atlas_sha256: "a".repeat(64),
             manifest_sha256: "b".repeat(64),
@@ -2701,6 +2918,7 @@ mod tests {
         let provenance = MediaProvenance {
             format_version: PROVENANCE_FORMAT_VERSION,
             morphs: BTreeMap::new(),
+            placeholder: None,
             name: "probe".into(),
             atlas_sha256: String::new(),
             manifest_sha256: String::new(),

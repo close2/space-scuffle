@@ -197,6 +197,24 @@ pub struct PlayerView {
     /// Skipped when empty, so a record without a salvage keeps its serialized bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub salvages: Vec<SalvageView>,
+    /// The viewer's living, uncarried, standing larva (a larva body that is not morphing), each
+    /// with the spawner it belongs to, by entity ID (plan `2026-12-15-swarm-playable` D-10,
+    /// B-281): selecting one larva selects its spawner's standing larva, and a train press from
+    /// them goes to that spawner. The spawner may since have died (its larva stay). Never holds
+    /// another player's. Presentation output, not hashed; skipped when empty, so a record without
+    /// larva keeps its serialized bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub larva: Vec<LarvaView>,
+}
+
+/// One of the viewer's standing larva and the spawner it belongs to (plan
+/// `2026-12-15-swarm-playable` D-10; 5.0.14's conjoined larva selection).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct LarvaView {
+    /// The larva.
+    pub entity: EntityId,
+    /// The spawner it was spawned by (`larva_of`), which may since have died.
+    pub larva_of: EntityId,
 }
 
 /// One of the viewer's structures that is salvaging (plan `2026-12-12-sc2-mechanic-gaps` D-1,
@@ -258,6 +276,29 @@ impl PlayerView {
         self.channel_states.clear();
         self.structure_alerts.clear();
         self.salvages.clear();
+        self.larva.clear();
+    }
+
+    /// The spawner the viewer's standing larva `entity` belongs to, if the view lists it (plan
+    /// `2026-12-15-swarm-playable` D-10).
+    #[must_use]
+    pub fn larva_of(&self, entity: EntityId) -> Option<EntityId> {
+        self.larva
+            .binary_search_by_key(&entity, |view| view.entity)
+            .ok()
+            .and_then(|index| self.larva.get(index))
+            .map(|view| view.larva_of)
+    }
+
+    /// The viewer's standing larva conjoined with `entity` (plan `2026-12-15-swarm-playable`
+    /// D-10, B-281): every listed larva of the same spawner, `entity` included, in ID order;
+    /// empty when `entity` is no listed larva.
+    pub fn conjoined_larva(&self, entity: EntityId) -> impl Iterator<Item = EntityId> + '_ {
+        let spawner = self.larva_of(entity);
+        self.larva
+            .iter()
+            .filter(move |view| Some(view.larva_of) == spawner)
+            .map(|view| view.entity)
     }
 
     /// The salvage of the viewer's structure `entity`, if the view lists one (plan
@@ -1040,6 +1081,10 @@ mod tests {
                 remaining_ticks: 40,
                 total_ticks: 89,
             }],
+            larva: vec![LarvaView {
+                entity: EntityId(40),
+                larva_of: EntityId(3),
+            }],
         }
     }
 
@@ -1099,6 +1144,30 @@ mod tests {
         let text = ron::to_string(&view).expect("the view has no unserializable field");
         assert!(
             !text.contains("attack_snapshots"),
+            "an empty list is skipped: {text}"
+        );
+        let back: PlayerView = ron::from_str(&text).expect("a missing list reads as empty");
+        assert_eq!(back, view);
+    }
+
+    /// Plan `2026-12-15-swarm-playable` D-10: a view without standing larva serializes without
+    /// the field, so its bytes are those of a view written before it, and reads the list as
+    /// empty; a larva's spawner and its conjoined larva are read from the list.
+    #[test]
+    fn a_view_without_larva_keeps_its_bytes() {
+        let mut view = populated();
+        assert_eq!(view.larva_of(EntityId(40)), Some(EntityId(3)));
+        assert_eq!(
+            view.conjoined_larva(EntityId(40)).collect::<Vec<_>>(),
+            [EntityId(40)]
+        );
+        assert_eq!(view.larva_of(EntityId(3)), None, "a spawner is no larva");
+        let with = ron::to_string(&view).expect("the view has no unserializable field");
+        assert!(with.contains("larva:["), "a non-empty list is written");
+        view.larva.clear();
+        let text = ron::to_string(&view).expect("the view has no unserializable field");
+        assert!(
+            !text.contains("larva:["),
             "an empty list is skipped: {text}"
         );
         let back: PlayerView = ron::from_str(&text).expect("a missing list reads as empty");

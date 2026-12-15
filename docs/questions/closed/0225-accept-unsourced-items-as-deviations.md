@@ -30,3 +30,5 @@ Options:
 
 ## Answer
 
+
+(b) Accept all six unsourced behaviours (B-5, B-89, B-96, B-315, B-339, B-351) as recorded minor deviations (reopen if a source appears; settle B-176's Move half) — agreed (2026-12-15).

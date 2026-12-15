@@ -59,6 +59,8 @@
 //! - [`rebake`]: Re-bakes an atlas from its provenance record with the current matte spec,
 //!   and says whether its inputs changed (`rebake --changed-only`).
 //! - [`media_audit`]: The read-only audit of installed media; `--strict` over the required set.
+//! - [`placeholders`]: Interim placeholder media (plan `2026-12-15-swarm-playable.md`): the
+//!   list `media/interim_placeholders.ron` and the installer of byte copies of verified donors.
 //! - [`media_verify`]: `verify-media`, which checks the clips and plate sets an atlas's record
 //!   names in the media repository, and re-bakes the atlas from them.
 //! - [`procedural_generator`]: Pure-Rust sprite synthesizers that produce test fixtures only.
@@ -95,6 +97,7 @@ pub mod media_verify;
 pub mod mode_media;
 pub mod omni_client;
 pub mod paid_clip;
+pub mod placeholders;
 pub mod plates;
 pub mod procedural_generator;
 pub mod prompts;

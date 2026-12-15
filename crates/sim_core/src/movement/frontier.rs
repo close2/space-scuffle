@@ -1552,6 +1552,7 @@ impl SimWorld {
             route_class: sim_map::TerrainClass::GROUND,
             step_class: sim_map::TerrainClass::GROUND,
             jumps: false,
+            creep_reach: None,
         };
         let terrain_fault = if faulted {
             None
@@ -2087,6 +2088,7 @@ mod tests {
             route_class: sim_map::TerrainClass::GROUND,
             step_class: sim_map::TerrainClass::GROUND,
             jumps: false,
+            creep_reach: None,
         };
         let entry = MotionEntry {
             id: EntityId(1),
@@ -2489,6 +2491,7 @@ mod tests {
             route_class: sim_map::TerrainClass::GROUND,
             step_class: sim_map::TerrainClass::GROUND,
             jumps: false,
+            creep_reach: None,
         };
         let pred = predicted_target_center(
             &map,
@@ -2615,6 +2618,7 @@ mod tests {
             route_class: sim_map::TerrainClass::GROUND,
             step_class: sim_map::TerrainClass::GROUND,
             jumps: false,
+            creep_reach: None,
         };
         let query = FrontierQuery {
             entry: MotionEntry {

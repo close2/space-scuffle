@@ -162,6 +162,12 @@ impl Work {
         for sub in ["catalog", "media"] {
             copy_tree(&common::cli::shipped_assets().join(sub), &path.join(sub));
         }
+        // The bundle ships none of the shipped atlases, so it carries no interim placeholder
+        // list: the strict audit would refuse its listed but missing entries, and a listed
+        // identity this bundle bakes and requires (plan 2026-12-15-swarm-playable D-3), as in
+        // `handin_tests.rs`.
+        std::fs::remove_file(path.join(asset_baker::placeholders::PLACEHOLDER_LIST_FILE))
+            .expect("the copied placeholder list");
         for sub in ["videos", "textures"] {
             std::fs::create_dir_all(path.join(sub)).expect("dir");
         }
@@ -478,6 +484,7 @@ fn plates_reasons(work: &Work, spec: &PlatesSpec) -> Vec<String> {
         plates: Some(spec),
         routes: None,
         media_repository: None,
+        placeholders: None,
     };
     verify_provenance(&work.slug, &media, &context)
         .into_iter()

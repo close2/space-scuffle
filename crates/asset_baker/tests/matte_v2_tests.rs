@@ -582,6 +582,18 @@ fn t2_to_t8_hold_on_every_keyed_shipped_state_and_every_other_state_is_listed_an
     let mut opaque_checked = BTreeMap::new();
     for entry in &listed {
         println!("  {entry}");
+        if let SurveyStatus::NotKeyed(NotKeyedReason::InterimPlaceholder { donor }) = &entry.status
+        {
+            // A keyed donor's entry checks the same pixels (D-1 rule 3: a byte copy).
+            let png = |name: &str| {
+                std::fs::read(textures.join(format!("{name}.png"))).expect("atlas reads")
+            };
+            assert!(
+                png(&entry.atlas) == png(donor),
+                "{entry}: a placeholder's atlas is a byte copy of its donor's"
+            );
+            continue;
+        }
         if is_plated(entry) {
             continue;
         }

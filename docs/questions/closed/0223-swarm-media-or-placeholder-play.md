@@ -37,3 +37,5 @@ and is easy to replace; otherwise (a).
 
 ## Answer
 
+
+(b) Make Swarm playable now on placeholder clips (marked as interim placeholders in provenance, replaced when the owner's pipeline delivers) — agreed (2026-12-14).

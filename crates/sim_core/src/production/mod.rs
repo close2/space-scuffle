@@ -334,6 +334,10 @@ pub(crate) struct SelfDriven {
     /// The eggs whose morph ended this tick, in entity order (plan D-9); scratch, refilled by
     /// every production phase, never hashed.
     pub hatching: Vec<EntityId>,
+    /// The structures whose footprint opens this tick, in entity order (plan
+    /// `2026-12-15-swarm-playable` D-8); scratch, refilled by every production phase, never
+    /// hashed.
+    pub opening: Vec<EntityId>,
 }
 
 impl ProductionWorkspace {

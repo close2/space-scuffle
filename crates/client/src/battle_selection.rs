@@ -26,9 +26,13 @@
 //!   shows its new owner ([`BattleSelection::leave_unowned`]); its control groups keep it, as
 //!   they keep a housed unit, so it is there again once control returns. Orders already skip a
 //!   recipient the player does not own.
+//! - A standing larva is selected with its spawner's other standing larva (plan
+//!   `2026-12-15-swarm-playable` D-10, B-281; 5.0.14's conjoined larva selection): the
+//!   `*_conjoined` operations read the conjoined groups from the viewer's `PlayerView`, and every
+//!   other unit is its own group.
 
 use bevy::prelude::*;
-use sim_types::{BubbleRenderInstance, EntityId, PlayerId};
+use sim_types::{BubbleRenderInstance, EntityId, PlayerId, PlayerView};
 
 use crate::battle_pipeline::commands::SessionGeneration;
 use crate::input_bindings::CONTROL_GROUP_COUNT;
@@ -150,6 +154,51 @@ impl BattleSelection {
         self.selected.dedup();
     }
 
+    /// Replaces the selection with the local player's unit `id` and the larva conjoined with it
+    /// in `view` ([`conjoined`]; plan `2026-12-15-swarm-playable` D-10).
+    pub fn select_conjoined(&mut self, id: EntityId, view: Option<&PlayerView>) {
+        self.select_only(id);
+        self.extend(conjoined(view, id));
+    }
+
+    /// Adds the local player's unit `id` with the larva conjoined with it in `view`, or removes
+    /// them all if `id` was selected (Shift-click toggles the whole group, D-10).
+    pub fn toggle_conjoined(&mut self, id: EntityId, view: Option<&PlayerView>) {
+        if self.selected.binary_search(&id).is_ok() {
+            self.inspected = None;
+            for member in conjoined(view, id) {
+                if let Ok(index) = self.selected.binary_search(&member) {
+                    self.selected.remove(index);
+                }
+            }
+        } else {
+            self.extend(conjoined(view, id));
+        }
+    }
+
+    /// Adds the local player's units `ids` with the larva conjoined with each in `view` (a box
+    /// selection adds whole groups, D-10).
+    pub fn extend_conjoined(&mut self, ids: &[EntityId], view: Option<&PlayerView>) {
+        self.extend(ids.iter().flat_map(|&id| conjoined(view, id)));
+    }
+
+    /// Adds to the selection the larva conjoined with each selected unit in `view`, as after a
+    /// control group's recall: the group's spawners may have spawned larva since (D-10).
+    pub fn join_conjoined(&mut self, view: Option<&PlayerView>) {
+        let Some(view) = view else {
+            return;
+        };
+        let start = self.selected.len();
+        for index in 0..start {
+            let id = self.selected[index];
+            self.selected.extend(view.conjoined_larva(id));
+        }
+        if self.selected.len() > start {
+            self.selected.sort_unstable();
+            self.selected.dedup();
+        }
+    }
+
     /// Stores the selection in control group `index`. An empty selection changes nothing.
     ///
     /// An `index` of [`CONTROL_GROUP_COUNT`] or more does nothing.
@@ -222,6 +271,17 @@ impl BattleSelection {
             }
         }
     }
+}
+
+/// `id` and the standing larva conjoined with it in `view` (plan `2026-12-15-swarm-playable`
+/// D-10): every larva of its spawner when `view` lists `id` as a larva, otherwise `id` alone.
+/// Without a view (no viewer's HUD) every unit is its own group.
+pub fn conjoined(view: Option<&PlayerView>, id: EntityId) -> impl Iterator<Item = EntityId> + '_ {
+    let group = view.filter(|view| view.larva_of(id).is_some());
+    group
+        .into_iter()
+        .flat_map(move |view| view.conjoined_larva(id))
+        .chain(group.is_none().then_some(id))
 }
 
 #[cfg(test)]
@@ -442,5 +502,41 @@ mod tests {
         selection.bind_generation(SessionGeneration::FIRST.next().ok());
         assert_eq!(selection.ids().len(), 0);
         assert_eq!(selection.group(0).len(), 0);
+    }
+
+    /// A view whose larva 10 and 11 belong to spawner 1 and larva 20 to spawner 2.
+    fn larva_view() -> PlayerView {
+        let link = |entity: u32, spawner: u32| sim_types::LarvaView {
+            entity: EntityId(entity),
+            larva_of: EntityId(spawner),
+        };
+        PlayerView {
+            larva: vec![link(10, 1), link(11, 1), link(20, 2)],
+            ..PlayerView::default()
+        }
+    }
+
+    /// P-13 (plan `2026-12-15-swarm-playable` D-10, B-281): a click on one larva selects its
+    /// spawner's standing larva and no other's; Shift-click toggles the whole group; a box adds
+    /// whole groups; a recalled group joins its spawners' newer larva; other units and a
+    /// selection without a view stay single.
+    #[test]
+    fn a_larva_is_selected_with_its_conjoined_larva() {
+        let view = larva_view();
+        let mut selection = BattleSelection::default();
+        selection.select_conjoined(EntityId(11), Some(&view));
+        assert_eq!(selection.ids(), ids(&[10, 11]));
+        selection.toggle_conjoined(EntityId(20), Some(&view));
+        assert_eq!(selection.ids(), ids(&[10, 11, 20]));
+        selection.toggle_conjoined(EntityId(10), Some(&view));
+        assert_eq!(selection.ids(), ids(&[20]), "the whole group leaves");
+        selection.select_conjoined(EntityId(5), Some(&view));
+        assert_eq!(selection.ids(), ids(&[5]), "a unit is its own group");
+        selection.extend_conjoined(&ids(&[20, 7]), Some(&view));
+        assert_eq!(selection.ids(), ids(&[5, 7, 20]));
+        selection.select_conjoined(EntityId(10), None);
+        assert_eq!(selection.ids(), ids(&[10]), "no view, no group");
+        selection.join_conjoined(Some(&view));
+        assert_eq!(selection.ids(), ids(&[10, 11]), "a recall joins the group");
     }
 }

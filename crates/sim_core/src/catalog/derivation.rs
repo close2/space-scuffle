@@ -1729,6 +1729,10 @@ impl References for UnitModeSpecDef {
             leave_collide_ticks: _,
             // A range and three filters name nothing.
             auto_leave: _,
+            // A footprint class and a channel tick name nothing; the twin inherits both (plan
+            // `2026-12-15-swarm-playable` D-12).
+            footprint: _,
+            footprint_ticks: _,
         } = self;
         ground_weapon_override.walk(visitor)?;
         air_weapon_override.walk(visitor)

@@ -25,3 +25,5 @@ The choices:
   every row S-N5 names, with the corpus requests where it still binds counted and reported as a kept deviation. **Default.**
 
 ## Answer
+
+(d) Judge the ceiling on the throughput rows directly (largest ceiling staying within the 2 % bar on every S-N5 row, reporting corpus binding as a kept deviation) — agreed (2026-12-15).

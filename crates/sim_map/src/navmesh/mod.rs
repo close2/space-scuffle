@@ -619,7 +619,8 @@ impl StructureEdges {
                 edges.masks[index] |= bit;
             }
         };
-        for placed in map.structures().values() {
+        // An open footprint (plan `2026-12-15-swarm-playable` D-8) is no obstacle.
+        for placed in map.ground_blocking_structures() {
             footprint_edges(&placed.footprint(), &mut insert);
         }
         for resource in map.resources() {
@@ -818,8 +819,7 @@ impl ConstraintGraph<'_> {
             .flat_map(|y| (0..=w).map(move |x| (y * LATTICE_PER_CELL, x * LATTICE_PER_CELL)))
             .collect();
         let structures = map
-            .structures()
-            .values()
+            .ground_blocking_structures()
             .map(|placed| (placed.top_left, placed.width, placed.height));
         let nodes = map.resources().iter().filter_map(|resource| {
             resource
@@ -882,9 +882,10 @@ fn classify_cell(map: &GameMap, x: usize, y: usize) -> CellClass {
             usable: map.terrain_step_is_connected((cx, cy), (cx, cy)),
             level: cell.cliff_level.0,
             ramp: cell.ramp,
-            structure: cell
-                .flags
-                .intersects(CellFlags::OCCUPIED_BY_STRUCTURE | CellFlags::OCCUPIED_BY_RESOURCE),
+            // An open footprint is no structure cell to ground movement (plan
+            // `2026-12-15-swarm-playable` D-8).
+            structure: map.structure_blocks_cell(cell)
+                || cell.flags.contains(CellFlags::OCCUPIED_BY_RESOURCE),
         },
         Err(_) => CellClass {
             usable: false,
@@ -1077,9 +1078,12 @@ impl NavMesh {
                     .and_then(|resource| resource.placed)
                     .is_some_and(|placed| placed.footprint.contains_open_scaled(sx, sy, 3))
             });
+        // An open footprint's triangles are ground (plan `2026-12-15-swarm-playable` D-8): the
+        // structure stays a target through the structure list, not through its triangles.
         let occupant = cell
             .and_then(|cell| cell.occupying_structure)
             .and_then(|id| map.structures().get(&id))
+            .filter(|placed| placed.blocks_ground())
             .filter(|placed| placed.contains_open_scaled(sx, sy, 3));
         // A triangle beyond a cut's foot or a bevel's toe is terrain no ground unit enters (plan
         // `2026-12-02-diagonal-cliff-walkability` D-2, D-3 item 5, Amendment 3 D-3′ item 5),
@@ -1691,7 +1695,7 @@ mod edge_lookup_tests {
         fn new(map: &GameMap, graph: &'a ConstraintGraph<'a>) -> Self {
             let mut edges = Vec::new();
             let mut push = |start, direction| edges.push((start, direction));
-            for placed in map.structures().values() {
+            for placed in map.ground_blocking_structures() {
                 footprint_edges(&placed.footprint(), &mut push);
             }
             for resource in map.resources() {
@@ -2265,5 +2269,81 @@ mod class_tests {
         assert!(walker.open_clips.iter().any(|&bits| bits != 0));
         assert!(ground.open_clips.iter().all(|&bits| bits == 0));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::expect_used,
+    reason = "tests: a fixture map that does not build is a failed test"
+)]
+mod open_footprint_tests {
+    //! P-11 of plan `2026-12-15-swarm-playable` (D-8): an open footprint is ground to every
+    //! obstacle reader of the mesh and the clearance field.
+
+    use super::NavMesh;
+    use crate::grid::{CellFlags, CliffLevel, GameMap, MapCell};
+    use crate::pathfinding::Pathfinder;
+    use crate::StructureFootprint;
+    use sim_types::EntityId;
+
+    /// A flat map with a 1×1 structure at (10, 10) and a 2×2 neighbour at (11, 9), touching it.
+    fn placed() -> GameMap {
+        let mut map = GameMap::new(24, 24, MapCell::default_ground(CliffLevel(0)))
+            .expect("invariant: a positive side is a valid map size");
+        map.place_structure(EntityId(1), (10, 10), StructureFootprint::square(1, 1))
+            .expect("open ground");
+        map.place_structure(EntityId(2), (11, 9), StructureFootprint::square(2, 2))
+            .expect("open ground");
+        map
+    }
+
+    /// The mesh and the clearance field after opening the 1×1 footprint equal those of a map
+    /// where that structure never stood but its cell keeps the opened flags
+    /// (`OCCUPIED_BY_STRUCTURE`, walkable, not buildable) with no occupant; they differ from the
+    /// closed map's. The neighbour keeps blocking.
+    #[test]
+    fn open_footprint_mesh_matches_unoccupied_ground() {
+        let closed = placed();
+        let mut opened = placed();
+        assert!(opened
+            .open_structure_footprint(EntityId(1))
+            .expect("placed"));
+        assert!(!opened
+            .open_structure_footprint(EntityId(1))
+            .expect("placed"));
+        let flags = opened.cell(10, 10).expect("on the map").flags;
+        assert!(flags.contains(CellFlags::GROUND_PATHABLE | CellFlags::OCCUPIED_BY_STRUCTURE));
+        assert!(!flags.contains(CellFlags::BUILDABLE));
+        assert!(opened.structures()[&EntityId(1)].ground_open);
+        assert!(opened.structures()[&EntityId(2)].blocks_ground());
+
+        let mut bare = GameMap::new(24, 24, MapCell::default_ground(CliffLevel(0)))
+            .expect("invariant: a positive side is a valid map size");
+        bare.place_structure(EntityId(2), (11, 9), StructureFootprint::square(2, 2))
+            .expect("open ground");
+        bare.cell_mut(10, 10).expect("on the map").flags = flags;
+
+        let mesh = |map: &GameMap| NavMesh::build(map).expect("the mesh builds");
+        assert_eq!(mesh(&opened), mesh(&bare), "the mesh");
+        assert_ne!(mesh(&opened), mesh(&closed), "opening changes the mesh");
+        let field = |map: &GameMap| {
+            let pathfinder = Pathfinder::new(map);
+            (0..24)
+                .flat_map(|y| (0..24).map(move |x| (x, y)))
+                .map(|(x, y)| pathfinder.clearance_at(x, y))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(field(&opened), field(&bare), "the clearance field");
+        assert_ne!(
+            field(&opened),
+            field(&closed),
+            "opening changes the clearance"
+        );
+
+        // Removal restores the cell's prior flags, as for any structure.
+        opened.remove_structure(EntityId(1)).expect("placed");
+        let restored = opened.cell(10, 10).expect("on the map").flags;
+        assert_eq!(restored, MapCell::default_ground(CliffLevel(0)).flags);
     }
 }

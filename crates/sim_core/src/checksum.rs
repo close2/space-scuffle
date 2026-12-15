@@ -300,9 +300,13 @@ use std::collections::BTreeMap;
 /// next search's countdown, a `u16`, the break's countdown as an option tag then a `u16`, and the
 /// marks as a count then each id and its remaining ticks, a `u16`, in ascending id), after
 /// `mode_zone` (plan `2026-12-14-morph-sections` §6, D-3, D-4).
+/// Schema 93 adds each placed structure's open footprint, `PlacedStructure::ground_open` (a
+/// `bool`), after its `prior_flags`, and each player's placement-only memory,
+/// `SimWorld::known_unbuildable_cells`, after `known_blocked_cells` (plan
+/// `2026-12-15-swarm-playable` §6, D-8, Amendment 1).
 /// The numbers are provisional (86 is the cloak/Thor build's, now on this branch's base) and each
 /// step renumbers to the next free number at merge.
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 92;
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 93;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.
@@ -433,6 +437,10 @@ pub fn compute_simulation_checksum(world: &SimWorld) -> u64 {
         vision.detector_counter().encode(&mut encoder);
     }
     world.known_blocked_cells.as_slice().encode(&mut encoder);
+    world
+        .known_unbuildable_cells
+        .as_slice()
+        .encode(&mut encoder);
 
     "navigation".encode(&mut encoder);
     world.pathfinder.nav_version().encode(&mut encoder);

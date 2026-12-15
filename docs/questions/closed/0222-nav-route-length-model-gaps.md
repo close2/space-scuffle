@@ -16,3 +16,5 @@ and the emission of an inscribed arc (`ws 8 q6`, +0.004 %). Adding causes to a p
   +0.004 % emission case, so (b) likely ends in withdrawing WP3 and WP4).
 
 ## Answer
+
+(a) Add both traced funnel-model gaps (`ps 44 q0` and `ws 8 q6`) to S-N2's allowed list; the build proceeds — agreed (2026-12-15).

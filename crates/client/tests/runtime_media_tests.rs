@@ -207,6 +207,121 @@ fn presentable_refuses_an_identity_without_media() -> TestResult {
     Ok(())
 }
 
+/// The identities `start` brings into a match and everything they can make from it, closed
+/// over training, raising, morphing (eggs and cocoons included), larva and warp-ins, and the units
+/// an identity creates by itself. Read from the catalog's capabilities; no identity is named.
+fn tech_closure(catalog: &UnitCatalog, start: &[&str]) -> std::collections::BTreeSet<UnitTypeId> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut open: Vec<UnitTypeId> = start
+        .iter()
+        .filter_map(|slug| catalog.get_by_slug(slug))
+        .map(|arch| arch.unit_type_id)
+        .collect();
+    while let Some(id) = open.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let Ok(arch) = catalog.get(id) else {
+            continue;
+        };
+        let by_slug = arch
+            .trains_units
+            .iter()
+            .chain(arch.capabilities.morphs.iter().map(|spec| &spec.into))
+            .filter_map(|slug| catalog.get_by_slug(slug))
+            .map(|product| product.unit_type_id);
+        let raised = catalog
+            .archetypes()
+            .filter(|structure| arch.can_raise(structure))
+            .map(|structure| structure.unit_type_id);
+        let larva = arch.capabilities.larva.as_ref().map(|spec| spec.larva);
+        let warps = arch
+            .capabilities
+            .warp_train
+            .iter()
+            .flat_map(|spec| spec.products.iter().map(|product| product.unit));
+        open.extend(
+            by_slug
+                .chain(raised)
+                .chain(larva)
+                .chain(warps)
+                .chain(arch.created_units()),
+        );
+    }
+    seen
+}
+
+/// P-7 (plan `2026-12-15-swarm-playable` D-7), in the running client's registry, for every loadout
+/// a shipped scenario fields:
+/// - every identity it fields is presentable;
+/// - for a loadout of the faction the placeholder list authorises (the Sylvan Swarm), every
+///   identity it can make from its start is presentable too;
+/// - for any other loadout, every identity it can make that ships an atlas is presentable. The
+///   rest ship none and are locked `NoMedia` on the card, as `DESIGN.md`'s media-coverage row
+///   records (on `401ebee1` only the Thor analogue, which no placeholder covers: Q0223 (b)
+///   authorises the Swarm alone).
+///
+/// Loadouts, scenarios and the faction are read from the data.
+#[test]
+fn every_identity_a_shipped_loadout_fields_is_presentable() -> TestResult {
+    let (app, catalog) = shipped_media()?;
+    let loadouts =
+        sim_core::scenario::StartLoadoutCatalog::load(root().join("catalog/start_loadouts.ron"))?;
+    let mut fielded = std::collections::BTreeSet::new();
+    for entry in std::fs::read_dir(root().join("scenarios"))? {
+        let path = entry?.path();
+        let manifest =
+            sim_core::scenario::ScenarioManifest::from_ron_str(&std::fs::read_to_string(&path)?)?;
+        for player in &manifest.players {
+            fielded.insert(player.loadout_slug.clone());
+        }
+    }
+    assert!(!fielded.is_empty(), "the shipped scenarios field loadouts");
+    let list: asset_baker::placeholders::PlaceholderList = ron::from_str(
+        &std::fs::read_to_string(root().join(asset_baker::placeholders::PLACEHOLDER_LIST_FILE))?,
+    )?;
+    let placeholder_faction = catalog
+        .factions()
+        .faction_by_slug(&list.faction)
+        .ok_or("the list's faction")?
+        .faction_id;
+    let ships_atlas = |slug: &str| {
+        root()
+            .join("textures")
+            .join(format!("{slug}.png"))
+            .is_file()
+    };
+    let mut placeholder_starts = 0;
+    for loadout in loadouts
+        .loadouts
+        .iter()
+        .filter(|l| fielded.contains(&l.slug))
+    {
+        let start: Vec<&str> = std::iter::once(loadout.town_hall.as_str())
+            .chain(loadout.units.iter().map(|unit| unit.slug.as_str()))
+            .collect();
+        let hall = catalog
+            .get_by_slug(&loadout.town_hall)
+            .ok_or("a town hall")?;
+        let whole = hall.faction == placeholder_faction;
+        placeholder_starts += usize::from(whole);
+        for unit_type in tech_closure(&catalog, &start) {
+            let arch = catalog.get(unit_type)?;
+            let required = whole || start.contains(&arch.slug.as_str()) || ships_atlas(&arch.slug);
+            if required {
+                presentable(&app, unit_type).map_err(|error| {
+                    format!("{} from loadout {}: {error}", arch.slug, loadout.slug)
+                })?;
+            }
+        }
+    }
+    assert_eq!(
+        placeholder_starts, 1,
+        "one shipped scenario fields the Swarm's start"
+    );
+    Ok(())
+}
+
 /// Every identity of the shipped required set (`assets/media/required_set.ron`, read from the
 /// file, so no slug is named here) is admitted by the running client's registry, with every
 /// action the simulation can publish for it. The audit proves the media's provenance; this

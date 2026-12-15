@@ -1306,6 +1306,13 @@ fn player_world_map_and_rng_state_are_observable() {
         ("known obstacle length", |w| {
             w.known_blocked_cells[P0].pop();
         }),
+        // Schema 93 (plan `2026-12-15-swarm-playable` Amendment 1).
+        ("known unbuildable cell", |w| {
+            w.known_unbuildable_cells[P0][0] = true;
+        }),
+        ("known unbuildable length", |w| {
+            w.known_unbuildable_cells[P0].pop();
+        }),
         ("navigation revision", |w| {
             w.pathfinder.recompute_clearance(&w.map);
         }),
@@ -1320,6 +1327,44 @@ fn player_world_map_and_rng_state_are_observable() {
             "checksum omitted {name}"
         );
     }
+}
+
+/// P-15 (plan `2026-12-15-swarm-playable` §6, D-8): schema 93 encodes a placed structure's open
+/// footprint itself: two worlds whose cells are equal and whose structure differs only in
+/// `ground_open` have different checksums.
+#[test]
+fn an_open_footprint_changes_the_world_checksum() {
+    assert_eq!(sim_core::checksum::CHECKSUM_SCHEMA_VERSION, 93);
+    let placed = || {
+        let mut world = world();
+        world
+            .map
+            .place_structure(
+                EntityId(77),
+                (10, 10),
+                sim_map::StructureFootprint::square(1, 1),
+            )
+            .expect("clear fixture footprint");
+        world
+    };
+    let (closed, mut opened) = (placed(), placed());
+    assert_eq!(closed.compute_checksum(), opened.compute_checksum());
+    assert!(opened
+        .map
+        .open_structure_footprint(EntityId(77))
+        .expect("placed above"));
+    assert_ne!(closed.compute_checksum(), opened.compute_checksum());
+    // The cell's restored walkability alone is hashed with the cells; put it back, so only the
+    // structure's flag differs.
+    let index = 10 * 16 + 10;
+    let flags = closed.map.cells()[index].flags;
+    opened.map.cells_mut()[index].flags = flags;
+    assert_eq!(opened.map.cells(), closed.map.cells());
+    assert_ne!(
+        closed.compute_checksum(),
+        opened.compute_checksum(),
+        "checksum omitted PlacedStructure::ground_open"
+    );
 }
 
 #[test]

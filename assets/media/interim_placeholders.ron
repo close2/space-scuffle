@@ -1,0 +1,56 @@
+// Interim placeholder media (plan docs/plans/2026-12-15-swarm-playable.md D-1 to D-5).
+// Authorised by Q0223 (b) for the Sylvan Swarm only. Each entry shows a real, verified atlas of
+// another identity until the owner's media pipeline delivers the identity's own clips.
+// Remove an entry in the commit that installs the identity's real atlas.
+//
+// Donors follow D-3's rule, in order: every published state; a Swarm donor, then Enclave, then
+// Directorate; the same mover; a different donor from its neighbours where the pool allows;
+// structures from Directorate domes of the same footprint where possible.
+(
+    format_version: 1,
+    authority: "Q0223 (b)",
+    faction: "sylvan_swarm",
+    placeholders: [
+        // Units. The worker publishes Cast, which only this donor has.
+        (slug: "nectar_worker", donor: "welder_drone"),
+        (slug: "amber_pollen_dome", donor: "mothership_carrier"),
+        (slug: "amber_ferry_dome", donor: "mothership_carrier"),
+        (slug: "amber_ferry_cocoon", donor: "mothership_carrier"),
+        (slug: "hive_matron", donor: "burrow_scorpion"),
+        (slug: "razor_mantis", donor: "brood_mite"),
+        (slug: "volatile_tick", donor: "brood_mite"),
+        (slug: "baneling_cocoon", donor: "brood_mite"),
+        (slug: "grove_larva", donor: "brood_mite"),
+        (slug: "grove_larva_egg", donor: "brood_mite"),
+        (slug: "mortar_stag", donor: "burrow_scorpion"),
+        (slug: "ravager_cocoon", donor: "burrow_scorpion"),
+        (slug: "thorn_viper", donor: "burrow_scorpion"),
+        (slug: "lurker_egg", donor: "burrow_scorpion"),
+        (slug: "mycelium_shaman", donor: "burrow_scorpion"),
+        (slug: "stag_behemoth", donor: "burrow_scorpion"),
+        (slug: "sonic_bat", donor: "saucer_interceptor"),
+        (slug: "tongue_chameleon", donor: "saucer_interceptor"),
+        (slug: "sky_leviathan", donor: "spore_matriarch"),
+        (slug: "brood_lord_cocoon", donor: "spore_matriarch"),
+        // Structures. Never the opponent's town hall for the Swarm's.
+        (slug: "ancient_tree_dome", donor: "orbital_relay_dome"),
+        (slug: "canopy_grove_dome", donor: "planetary_bulwark_dome"),
+        (slug: "primal_world_tree_dome", donor: "planetary_bulwark_dome"),
+        (slug: "spore_vent_dome", donor: "plasma_siphon_dome"),
+        (slug: "spawning_hollow_dome", donor: "assembly_bay_dome"),
+        (slug: "metamorphic_chamber_dome", donor: "mechanics_lab_dome"),
+        (slug: "carapace_mound_dome", donor: "fortress_bunker_dome"),
+        (slug: "caustic_nursery_dome", donor: "machining_plant_dome"),
+        (slug: "spine_den_dome", donor: "covert_ops_nexus_dome"),
+        (slug: "burrow_spire_dome", donor: "aerospace_hangar_dome"),
+        (slug: "infestation_nursery_dome", donor: "weapons_arsenal_dome"),
+        (slug: "subterranean_network_dome", donor: "fusion_reactor_dome"),
+        (slug: "tunnel_maw_dome", donor: "fusion_reactor_dome"),
+        (slug: "behemoth_den_dome", donor: "mechanics_lab_dome"),
+        (slug: "thorn_lasher_dome", donor: "flak_array_dome"),
+        (slug: "spore_spire_dome", donor: "flak_array_dome"),
+        (slug: "chitin_spire_dome", donor: "tech_module_pod"),
+        (slug: "apex_spire_dome", donor: "tech_module_pod"),
+        (slug: "moss_seedpod_dome", donor: "radar_beacon_dome"),
+    ],
+)

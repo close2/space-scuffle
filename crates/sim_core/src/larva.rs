@@ -42,6 +42,8 @@
 
 mod wander;
 
+pub(crate) use wander::hold_to_creep;
+
 use crate::production::ProductionInvariant;
 use crate::world::spawns::SpawnOccupancy;
 use crate::SimWorld;

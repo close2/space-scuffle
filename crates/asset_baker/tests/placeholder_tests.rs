@@ -1,0 +1,765 @@
+//! Interim placeholder media (plan `docs/plans/2026-12-15-swarm-playable.md`, D-1 to D-4;
+//! properties P-1 to P-4 and P-6) through the public API, on temporary bundles.
+//!
+//! # Responsibility
+//! - P-1: `install` writes, for each entry, a PNG byte-identical to the donor's, a manifest
+//!   equal to the donor's but for `name`, and a format-5 record; a second run changes no byte.
+//! - P-2: `install` refuses an entry, writing nothing for any entry, when the donor is not
+//!   `Verified` (no record, or itself an unlisted placeholder), a published state is missing or
+//!   the slug has a real atlas; the list refuses `concept_video`, a donor that is listed, a slug
+//!   outside the faction, a slug of the required set, a repeated slug and a blank authority.
+//! - P-3: the audit grades an installed placeholder `InterimPlaceholder`, never `Verified`; a
+//!   changed donor, an unlisted record, an edited frame and an edited manifest each give their
+//!   reason.
+//! - P-4 (bundle part): a listed entry that is not installed, and a placeholder put in the
+//!   required set, fail the strict audit.
+//! - P-6: every shipped record (formats 1 to 4) and an installed format-5 record round-trip
+//!   byte for byte (but for a format-1 record without the later defaulted fields, which the
+//!   writer spells out; it reads back equal).
+//!
+//! # How it fits
+//! Each temporary bundle is a copy of the shipped `catalog/` and `media/` and of the real atlases,
+//! records and clips of the identities a test needs, audited against the committed ledger, so a
+//! donor is `Verified` exactly as in the shipped bundle (charter §1.2: no fixture media). The
+//! placeholder slugs and donors are chosen from the data (the shipped list's faction, the
+//! catalog's published states and the required set), never named here.
+//!
+//! # Invariants
+//! - Nothing under the repository's `assets/` is written.
+
+use asset_baker::ledger::{read_ledger_numbered, sha256_hex, NumberedRecord};
+use asset_baker::media_audit::{audit_media, AuditInputs, MediaAuditReport, MediaAuditStatus};
+use asset_baker::placeholders::{
+    install, PlaceholderError, PlaceholderList, PLACEHOLDER_LIST_FILE,
+};
+use asset_baker::provenance::{
+    provenance_path, MediaProvenance, MediaRepository, RequiredIdentity, RequiredSet, Tier,
+    UnverifiedReason, PLACEHOLDER_PROVENANCE_FORMAT_VERSION, REQUIRED_SET_FILE,
+};
+use asset_baker::{FlipbookAtlasMeta, MediaStyle};
+use sim_core::catalog::RuntimeCatalogs;
+use sim_core::UnitCatalog;
+use sim_types::AnimState;
+use std::path::{Path, PathBuf};
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+fn shipped() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets")
+}
+
+fn ledger() -> Result<Vec<NumberedRecord>, Box<dyn std::error::Error>> {
+    Ok(read_ledger_numbered(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/evidence/veo/ledger.jsonl"),
+    )?)
+}
+
+fn catalog() -> Result<UnitCatalog, Box<dyn std::error::Error>> {
+    Ok(RuntimeCatalogs::load_from_directory(shipped().join("catalog"))?.units)
+}
+
+/// The faction the shipped list authorises, read from the list itself.
+fn listed_faction() -> Result<String, Box<dyn std::error::Error>> {
+    let text = std::fs::read_to_string(shipped().join(PLACEHOLDER_LIST_FILE))?;
+    let list: PlaceholderList = ron::from_str(&text)?;
+    Ok(list.faction)
+}
+
+/// The shipped required set.
+fn shipped_required(catalog: &UnitCatalog) -> Result<RequiredSet, Box<dyn std::error::Error>> {
+    Ok(RequiredSet::load(
+        &shipped().join(REQUIRED_SET_FILE),
+        catalog,
+    )?)
+}
+
+/// Whether the shipped bundle has a record of `slug` that is not a placeholder's.
+fn has_real_record(slug: &str) -> bool {
+    provenance_path(&shipped().join("textures"), slug)
+        .ok()
+        .and_then(|path| MediaProvenance::load(&path).ok())
+        .is_some_and(|record| record.placeholder.is_none())
+}
+
+/// The first identity of `faction`, in slug order, that ships no atlas and publishes
+/// `wanted` (with `cast` also publishing Cast); the slug of a placeholder under test.
+fn placeholder_candidate(
+    catalog: &UnitCatalog,
+    faction: &str,
+    cast: bool,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let faction = catalog
+        .factions()
+        .faction_by_slug(faction)
+        .ok_or("the listed faction")?
+        .faction_id;
+    let mut slugs: Vec<&str> = catalog
+        .archetypes()
+        .filter(|arch| arch.faction == faction)
+        .filter(|arch| !has_real_record(&arch.slug))
+        .filter(|arch| {
+            let published = catalog.publishable_actions(arch);
+            published.iter().any(|state| state == AnimState::Cast) == cast
+                && (cast
+                    || published
+                        .iter()
+                        .any(|state| state == AnimState::Constructing))
+        })
+        .map(|arch| arch.slug.as_str())
+        .collect();
+    slugs.sort_unstable();
+    slugs
+        .first()
+        .map(ToString::to_string)
+        .ok_or_else(|| "no candidate placeholder in the data".into())
+}
+
+/// The first identity of the shipped required set, in slug order, whose shipped atlas holds
+/// every state `slug` publishes, other than those of `exclude`: a donor the shipped strict audit
+/// verifies.
+fn donor_for(
+    catalog: &UnitCatalog,
+    slug: &str,
+    exclude: &[&str],
+) -> Result<String, Box<dyn std::error::Error>> {
+    let required = shipped_required(catalog)?;
+    let wanted: Vec<AnimState> = catalog
+        .publishable_actions(catalog.get_by_slug(slug).ok_or("the slug")?)
+        .iter()
+        .collect();
+    let mut donors: Vec<&str> = required
+        .identities
+        .iter()
+        .map(|identity| identity.slug.as_str())
+        .filter(|donor| !exclude.contains(donor) && has_real_record(donor))
+        .filter(|donor| {
+            FlipbookAtlasMeta::load_from_ron(
+                &shipped()
+                    .join("textures")
+                    .join(format!("{donor}.flipbook.ron")),
+            )
+            .is_ok_and(|meta| wanted.iter().all(|state| meta.actions.contains_key(state)))
+        })
+        .collect();
+    donors.sort_unstable();
+    donors
+        .first()
+        .map(ToString::to_string)
+        .ok_or_else(|| format!("no donor for {slug}").into())
+}
+
+fn copy_dir(from: &Path, to: &Path) -> TestResult {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let path = entry?.path();
+        if path.is_file() {
+            std::fs::copy(&path, to.join(path.file_name().ok_or("a name")?))?;
+        }
+    }
+    Ok(())
+}
+
+/// A temporary bundle: the shipped catalog and media files, the concept atlas, and the real
+/// atlases, records and clips of `identities`.
+struct Bundle {
+    dir: tempfile::TempDir,
+}
+
+impl Bundle {
+    fn new(identities: &[&str]) -> Result<Self, Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        copy_dir(&shipped().join("catalog"), &root.join("catalog"))?;
+        copy_dir(&shipped().join("media"), &root.join("media"))?;
+        std::fs::create_dir_all(root.join("textures"))?;
+        std::fs::create_dir_all(root.join("videos"))?;
+        let bundle = Self { dir };
+        for name in std::iter::once("concept_video").chain(identities.iter().copied()) {
+            bundle.copy_identity(name)?;
+        }
+        Ok(bundle)
+    }
+
+    fn root(&self) -> &Path {
+        self.dir.path()
+    }
+
+    fn textures(&self) -> PathBuf {
+        self.root().join("textures")
+    }
+
+    /// Copies `name`'s atlas, manifest, record (if any) and the clips its record names.
+    fn copy_identity(&self, name: &str) -> TestResult {
+        for suffix in ["png", "flipbook.ron", "provenance.ron"] {
+            let file = format!("{name}.{suffix}");
+            let from = shipped().join("textures").join(&file);
+            if from.is_file() {
+                std::fs::copy(&from, self.textures().join(&file))?;
+            }
+        }
+        if let Ok(record) = MediaProvenance::load(
+            &shipped()
+                .join("textures")
+                .join(format!("{name}.provenance.ron")),
+        ) {
+            for state in record.states.values().chain(record.morphs.values()) {
+                let clip = shipped().join("videos").join(&state.clip);
+                if clip.is_file() {
+                    std::fs::copy(&clip, self.root().join("videos").join(&state.clip))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes the list with `entries` and the shipped authority and faction.
+    fn write_list(&self, entries: &[(&str, &str)]) -> TestResult {
+        let faction = listed_faction()?;
+        let body: Vec<String> = entries
+            .iter()
+            .map(|(slug, donor)| format!("(slug: \"{slug}\", donor: \"{donor}\")"))
+            .collect();
+        std::fs::write(
+            self.root().join(PLACEHOLDER_LIST_FILE),
+            format!(
+                "(format_version: 1, authority: \"Q0223 (b)\", faction: \"{faction}\", placeholders: [{}])",
+                body.join(", ")
+            ),
+        )?;
+        Ok(())
+    }
+
+    fn list(
+        &self,
+        catalog: &UnitCatalog,
+        required: &RequiredSet,
+    ) -> Result<PlaceholderList, Box<dyn std::error::Error>> {
+        Ok(PlaceholderList::load(
+            &self.root().join(PLACEHOLDER_LIST_FILE),
+            catalog,
+            required,
+        )?)
+    }
+
+    /// Audits the bundle as `audit-media --strict --ledger` does, with `list`.
+    fn audit(
+        &self,
+        catalog: &UnitCatalog,
+        required: &RequiredSet,
+        list: Option<&PlaceholderList>,
+    ) -> Result<MediaAuditReport, Box<dyn std::error::Error>> {
+        let records = ledger()?;
+        let style = MediaStyle::load(self.root())?;
+        let repository = MediaRepository::load(self.root()).ok();
+        Ok(audit_media(
+            self.root(),
+            catalog,
+            &AuditInputs {
+                required,
+                ledger: Some(&records),
+                styles: Some(&style.style),
+                plates: Some(&style.plates),
+                routes: Some(&style.routes),
+                media_repository: repository.as_ref(),
+                placeholders: list,
+            },
+        ))
+    }
+
+    /// Installs `list`'s entries (only `only` when not empty).
+    fn install(
+        &self,
+        catalog: &UnitCatalog,
+        required: &RequiredSet,
+        list: &PlaceholderList,
+        only: &[String],
+    ) -> Result<Vec<asset_baker::placeholders::InstalledPlaceholder>, PlaceholderError> {
+        let records = ledger().map_err(|error| PlaceholderError::Parse {
+            source_name: "ledger".into(),
+            message: error.to_string(),
+        })?;
+        let style = MediaStyle::load(self.root()).map_err(|error| PlaceholderError::Parse {
+            source_name: "media style".into(),
+            message: error.to_string(),
+        })?;
+        let repository = MediaRepository::load(self.root()).ok();
+        install(
+            self.root(),
+            catalog,
+            list,
+            &AuditInputs {
+                required,
+                ledger: Some(&records),
+                styles: Some(&style.style),
+                plates: Some(&style.plates),
+                routes: Some(&style.routes),
+                media_repository: repository.as_ref(),
+                placeholders: Some(list),
+            },
+            only,
+        )
+    }
+
+    fn file(&self, name: &str) -> Result<Vec<u8>, std::io::Error> {
+        std::fs::read(self.textures().join(name))
+    }
+}
+
+/// The two placeholders every test uses: a structure that publishes Constructing and a worker
+/// that publishes Cast, each with its donor from the required set.
+struct Pair {
+    structure: String,
+    structure_donor: String,
+    worker: String,
+    worker_donor: String,
+}
+
+fn pair(catalog: &UnitCatalog) -> Result<Pair, Box<dyn std::error::Error>> {
+    let faction = listed_faction()?;
+    let structure = placeholder_candidate(catalog, &faction, false)?;
+    let worker = placeholder_candidate(catalog, &faction, true)?;
+    let structure_donor = donor_for(catalog, &structure, &[])?;
+    let worker_donor = donor_for(catalog, &worker, &[&structure_donor])?;
+    Ok(Pair {
+        structure,
+        structure_donor,
+        worker,
+        worker_donor,
+    })
+}
+
+/// The donors as the bundle's required set, so the strict audit has something to require.
+fn donors_required(pair: &Pair) -> RequiredSet {
+    RequiredSet::new(
+        [&pair.structure_donor, &pair.worker_donor]
+            .into_iter()
+            .map(|slug| RequiredIdentity {
+                slug: slug.clone(),
+                tier: Tier::Required,
+            })
+            .collect(),
+    )
+}
+
+fn status_of<'a>(report: &'a MediaAuditReport, slug: &str) -> Option<&'a MediaAuditStatus> {
+    report
+        .entries
+        .iter()
+        .find(|entry| entry.slug == slug)
+        .map(|entry| &entry.status)
+}
+
+fn reasons_of(report: &MediaAuditReport, slug: &str) -> Vec<UnverifiedReason> {
+    report
+        .entries
+        .iter()
+        .find(|entry| entry.slug == slug)
+        .map_or_else(Vec::new, |entry| entry.unverified.clone())
+}
+
+/// P-1: byte copy, renamed manifest, format-5 record; a re-run changes nothing; the audit
+/// grades both `InterimPlaceholder` and the strict audit passes.
+#[test]
+fn install_copies_and_is_idempotent() -> TestResult {
+    let catalog = catalog()?;
+    let pair = pair(&catalog)?;
+    let bundle = Bundle::new(&[&pair.structure_donor, &pair.worker_donor])?;
+    bundle.write_list(&[
+        (&pair.structure, &pair.structure_donor),
+        (&pair.worker, &pair.worker_donor),
+    ])?;
+    let required = donors_required(&pair);
+    let list = bundle.list(&catalog, &required)?;
+    let first = bundle.install(&catalog, &required, &list, &[])?;
+    assert_eq!(first.len(), 2);
+    assert!(first.iter().all(|entry| entry.changed));
+    for (slug, donor) in [
+        (&pair.structure, &pair.structure_donor),
+        (&pair.worker, &pair.worker_donor),
+    ] {
+        assert_eq!(
+            bundle.file(&format!("{slug}.png"))?,
+            bundle.file(&format!("{donor}.png"))?,
+            "{slug}: a byte copy of {donor}"
+        );
+        let own = FlipbookAtlasMeta::load_from_ron(
+            &bundle.textures().join(format!("{slug}.flipbook.ron")),
+        )?;
+        let mut expected = FlipbookAtlasMeta::load_from_ron(
+            &bundle.textures().join(format!("{donor}.flipbook.ron")),
+        )?;
+        expected.name.clone_from(slug);
+        assert_eq!(
+            own, expected,
+            "{slug}: the donor's manifest but for its name"
+        );
+        let record = MediaProvenance::load(&provenance_path(&bundle.textures(), slug)?)?;
+        let donor_record = MediaProvenance::load(&provenance_path(&bundle.textures(), donor)?)?;
+        assert_eq!(record.format_version, PLACEHOLDER_PROVENANCE_FORMAT_VERSION);
+        assert_eq!(record.name, *slug);
+        assert_eq!(
+            record.states, donor_record.states,
+            "the donor's states, verbatim"
+        );
+        let placeholder = record.placeholder.ok_or("a placeholder record")?;
+        assert_eq!(placeholder.donor, *donor);
+        assert_eq!(placeholder.authority, list.authority);
+        assert_eq!(
+            placeholder.donor_provenance_sha256,
+            sha256_hex(&bundle.file(&format!("{donor}.provenance.ron"))?)
+        );
+    }
+    let snapshot: Vec<Vec<u8>> = [&pair.structure, &pair.worker]
+        .iter()
+        .flat_map(|slug| ["png", "flipbook.ron", "provenance.ron"].map(|s| format!("{slug}.{s}")))
+        .map(|name| bundle.file(&name))
+        .collect::<Result<_, _>>()?;
+    let second = bundle.install(&catalog, &required, &list, &[])?;
+    assert!(second.iter().all(|entry| !entry.changed), "{second:?}");
+    let again: Vec<Vec<u8>> = [&pair.structure, &pair.worker]
+        .iter()
+        .flat_map(|slug| ["png", "flipbook.ron", "provenance.ron"].map(|s| format!("{slug}.{s}")))
+        .map(|name| bundle.file(&name))
+        .collect::<Result<_, _>>()?;
+    assert!(snapshot == again, "a re-run writes identical bytes");
+    let report = bundle.audit(&catalog, &required, Some(&list))?;
+    for slug in [&pair.structure, &pair.worker] {
+        assert_eq!(
+            status_of(&report, slug),
+            Some(&MediaAuditStatus::InterimPlaceholder),
+            "{slug}: {:?}",
+            reasons_of(&report, slug)
+        );
+    }
+    assert_eq!(report.interim_placeholders().count(), 2);
+    assert_eq!(report.placeholder_problems, Vec::<String>::new());
+    assert!(report.require_verified().is_ok());
+    Ok(())
+}
+
+/// P-2 (install part): each invalid entry is refused with its typed error, and nothing is
+/// written for any entry, a valid one listed before it included.
+#[test]
+fn install_refuses_each_invalid_entry() -> TestResult {
+    let catalog = catalog()?;
+    let pair = pair(&catalog)?;
+    let required = donors_required(&pair);
+    let written = |bundle: &Bundle, slug: &str| {
+        ["png", "flipbook.ron", "provenance.ron"]
+            .iter()
+            .any(|suffix| bundle.textures().join(format!("{slug}.{suffix}")).exists())
+    };
+
+    // A published state missing: the worker's Cast from the structure's donor. The valid
+    // structure entry before it is not written either.
+    let bundle = Bundle::new(&[&pair.structure_donor, &pair.worker_donor])?;
+    bundle.write_list(&[
+        (&pair.structure, &pair.structure_donor),
+        (&pair.worker, &pair.structure_donor),
+    ])?;
+    let list = bundle.list(&catalog, &required)?;
+    let refused = bundle.install(&catalog, &required, &list, &[]);
+    assert!(
+        matches!(&refused, Err(PlaceholderError::StateMissing { slug, .. }) if *slug == pair.worker),
+        "{refused:?}"
+    );
+    assert!(!written(&bundle, &pair.structure) && !written(&bundle, &pair.worker));
+
+    // A donor without a record (legacy, unverified).
+    std::fs::remove_file(provenance_path(&bundle.textures(), &pair.structure_donor)?)?;
+    bundle.write_list(&[(&pair.structure, &pair.structure_donor)])?;
+    let list = bundle.list(&catalog, &required)?;
+    let refused = bundle.install(&catalog, &required, &list, &[]);
+    assert!(
+        matches!(&refused, Err(PlaceholderError::DonorNotVerified { status, .. }) if status == "LegacyUnverified"),
+        "{refused:?}"
+    );
+    assert!(!written(&bundle, &pair.structure));
+
+    // A real atlas present under the slug: never overwritten.
+    let bundle = Bundle::new(&[&pair.structure_donor])?;
+    std::fs::copy(
+        bundle
+            .textures()
+            .join(format!("{}.png", pair.structure_donor)),
+        bundle.textures().join(format!("{}.png", pair.structure)),
+    )?;
+    bundle.write_list(&[(&pair.structure, &pair.structure_donor)])?;
+    let list = bundle.list(&catalog, &required)?;
+    let refused = bundle.install(&catalog, &required, &list, &[]);
+    assert!(
+        matches!(&refused, Err(PlaceholderError::RealAtlasPresent { slug }) if *slug == pair.structure),
+        "{refused:?}"
+    );
+
+    // A donor that is itself a placeholder, installed but no longer listed: not Verified.
+    let bundle = Bundle::new(&[&pair.worker_donor])?;
+    bundle.write_list(&[(&pair.worker, &pair.worker_donor)])?;
+    let list = bundle.list(&catalog, &required)?;
+    bundle.install(&catalog, &required, &list, &[])?;
+    let faction = listed_faction()?;
+    let second = placeholder_candidate(&catalog, &faction, false)?;
+    bundle.write_list(&[(&second, &pair.worker)])?;
+    let list = bundle.list(&catalog, &required)?;
+    let refused = bundle.install(&catalog, &required, &list, &[]);
+    assert!(
+        matches!(&refused, Err(PlaceholderError::DonorNotVerified { donor, .. }) if *donor == pair.worker),
+        "{refused:?}"
+    );
+    assert!(!written(&bundle, &second));
+
+    // A slug the list does not name.
+    let refused = bundle.install(
+        &catalog,
+        &required,
+        &list,
+        std::slice::from_ref(&pair.structure_donor),
+    );
+    assert!(matches!(refused, Err(PlaceholderError::NotListed { .. })));
+    Ok(())
+}
+
+/// P-2 (list part): the loader refuses `concept_video`, a listed donor, a slug outside the
+/// faction, a slug of the required set, a repeated slug and a blank authority.
+#[test]
+fn the_list_refuses_each_invalid_entry() -> TestResult {
+    let catalog = catalog()?;
+    let pair = pair(&catalog)?;
+    let faction = listed_faction()?;
+    let required = donors_required(&pair);
+    let parse = |entries: &[(&str, &str)], authority: &str, required: &RequiredSet| {
+        let body: Vec<String> = entries
+            .iter()
+            .map(|(slug, donor)| format!("(slug: \"{slug}\", donor: \"{donor}\")"))
+            .collect();
+        PlaceholderList::from_ron_str(
+            &format!(
+                "(format_version: 1, authority: \"{authority}\", faction: \"{faction}\", placeholders: [{}])",
+                body.join(", ")
+            ),
+            &catalog,
+            required,
+        )
+    };
+    let (s, d, w) = (
+        pair.structure.as_str(),
+        pair.structure_donor.as_str(),
+        pair.worker.as_str(),
+    );
+    assert!(parse(&[(s, d)], "Q0223 (b)", &required).is_ok());
+    assert!(matches!(
+        parse(&[(s, "concept_video")], "Q0223 (b)", &required),
+        Err(PlaceholderError::UnknownDonor { .. })
+    ));
+    assert!(matches!(
+        parse(&[(s, d), (w, s)], "Q0223 (b)", &required),
+        Err(PlaceholderError::SlugIsDonor { .. })
+    ));
+    // The donor is of another faction, so listing it as a slug is outside the faction.
+    assert!(matches!(
+        parse(&[(d, &pair.worker_donor)], "Q0223 (b)", &required),
+        Err(PlaceholderError::OutsideFaction { .. })
+    ));
+    let with_slug = RequiredSet::new(vec![RequiredIdentity {
+        slug: s.to_string(),
+        tier: Tier::Expansion,
+    }]);
+    assert!(matches!(
+        parse(&[(s, d)], "Q0223 (b)", &with_slug),
+        Err(PlaceholderError::InRequiredSet { .. })
+    ));
+    assert!(matches!(
+        parse(&[(s, d), (s, d)], "Q0223 (b)", &required),
+        Err(PlaceholderError::DuplicateSlug { .. })
+    ));
+    assert!(matches!(
+        parse(&[(s, d)], "  ", &required),
+        Err(PlaceholderError::BlankAuthority)
+    ));
+    assert!(matches!(
+        parse(&[("no_such_identity", d)], "Q0223 (b)", &required),
+        Err(PlaceholderError::UnknownSlug { .. })
+    ));
+    Ok(())
+}
+
+/// P-3: an installed placeholder is `InterimPlaceholder`, never `Verified`; a changed donor
+/// byte, an unlisted record, an edited frame and an edited manifest each give their reason.
+#[test]
+fn placeholders_audit_as_interim_and_never_verified() -> TestResult {
+    let catalog = catalog()?;
+    let pair = pair(&catalog)?;
+    let required = donors_required(&pair);
+    let bundle = Bundle::new(&[&pair.structure_donor, &pair.worker_donor])?;
+    bundle.write_list(&[(&pair.structure, &pair.structure_donor)])?;
+    let list = bundle.list(&catalog, &required)?;
+    bundle.install(&catalog, &required, &list, &[])?;
+    let slug = pair.structure.as_str();
+    let report = bundle.audit(&catalog, &required, Some(&list))?;
+    assert_eq!(
+        status_of(&report, slug),
+        Some(&MediaAuditStatus::InterimPlaceholder)
+    );
+    assert_eq!(
+        report
+            .entries
+            .iter()
+            .find(|e| e.slug == slug)
+            .and_then(|e| e.placeholder_donor.clone()),
+        Some(pair.structure_donor.clone())
+    );
+
+    // Unlisted: no list supplied.
+    let report = bundle.audit(&catalog, &required, None)?;
+    assert_ne!(
+        status_of(&report, slug),
+        Some(&MediaAuditStatus::InterimPlaceholder)
+    );
+    assert!(reasons_of(&report, slug)
+        .iter()
+        .any(|r| matches!(r, UnverifiedReason::PlaceholderNotListed { .. })));
+    assert!(report.require_verified().is_err());
+
+    // An edited manifest whose record was re-hashed: it differs from the donor's.
+    let manifest_path = bundle.textures().join(format!("{slug}.flipbook.ron"));
+    let original_manifest = std::fs::read_to_string(&manifest_path)?;
+    let mut meta = FlipbookAtlasMeta::load_from_ron(&manifest_path)?;
+    meta.fps += 1;
+    meta.save_to_ron(&manifest_path)?;
+    let record_path = provenance_path(&bundle.textures(), slug)?;
+    let original_record = MediaProvenance::load(&record_path)?;
+    let mut record = original_record.clone();
+    record.manifest_sha256 = sha256_hex(&std::fs::read(&manifest_path)?);
+    record.save(&record_path)?;
+    let report = bundle.audit(&catalog, &required, Some(&list))?;
+    assert!(reasons_of(&report, slug)
+        .iter()
+        .any(|r| matches!(r, UnverifiedReason::PlaceholderManifestDiffers { .. })));
+    std::fs::write(&manifest_path, original_manifest)?;
+    original_record.save(&record_path)?;
+
+    // An edited frame of the placeholder fails the file hash.
+    let png = bundle.textures().join(format!("{slug}.png"));
+    let original_png = std::fs::read(&png)?;
+    let mut pixels = image::open(&png)?.to_rgba8();
+    let first = pixels.get_pixel_mut(0, 0);
+    first.0[0] ^= 0xff;
+    pixels.save_with_format(&png, image::ImageFormat::Png)?;
+    let report = bundle.audit(&catalog, &required, Some(&list))?;
+    assert!(reasons_of(&report, slug)
+        .iter()
+        .any(|r| matches!(r, UnverifiedReason::AtlasHashMismatch { .. })));
+    std::fs::write(&png, &original_png)?;
+
+    // A changed donor byte: the donor's record changes, so the donor is re-hashed differently.
+    let donor_record_path = provenance_path(&bundle.textures(), &pair.structure_donor)?;
+    let donor_text = std::fs::read_to_string(&donor_record_path)?;
+    std::fs::write(&donor_record_path, format!("{donor_text}\n"))?;
+    let report = bundle.audit(&catalog, &required, Some(&list))?;
+    assert!(reasons_of(&report, slug)
+        .iter()
+        .any(|r| matches!(r, UnverifiedReason::PlaceholderDonorChanged { .. })));
+    assert_ne!(report.placeholder_problems, Vec::<String>::new());
+    std::fs::write(&donor_record_path, donor_text)?;
+    let report = bundle.audit(&catalog, &required, Some(&list))?;
+    assert_eq!(
+        status_of(&report, slug),
+        Some(&MediaAuditStatus::InterimPlaceholder)
+    );
+    Ok(())
+}
+
+/// P-4 (bundle part): a listed entry that is not installed is a placeholder problem, and a
+/// placeholder in the required set is not `Verified`; either fails the strict audit.
+#[test]
+fn strict_fails_on_a_missing_listed_entry_or_a_required_placeholder() -> TestResult {
+    let catalog = catalog()?;
+    let pair = pair(&catalog)?;
+    let required = donors_required(&pair);
+    let bundle = Bundle::new(&[&pair.structure_donor, &pair.worker_donor])?;
+    bundle.write_list(&[
+        (&pair.structure, &pair.structure_donor),
+        (&pair.worker, &pair.worker_donor),
+    ])?;
+    let list = bundle.list(&catalog, &required)?;
+    bundle.install(
+        &catalog,
+        &required,
+        &list,
+        std::slice::from_ref(&pair.structure),
+    )?;
+    let report = bundle.audit(&catalog, &required, Some(&list))?;
+    assert!(
+        report
+            .placeholder_problems
+            .iter()
+            .any(|problem| problem.starts_with(&pair.worker)),
+        "{:?}",
+        report.placeholder_problems
+    );
+    assert!(report.require_verified().is_err());
+
+    bundle.install(&catalog, &required, &list, &[])?;
+    assert!(bundle
+        .audit(&catalog, &required, Some(&list))?
+        .require_verified()
+        .is_ok());
+    let mut with_placeholder = required.identities.clone();
+    with_placeholder.push(RequiredIdentity {
+        slug: pair.structure.clone(),
+        tier: Tier::Expansion,
+    });
+    let report = bundle.audit(&catalog, &RequiredSet::new(with_placeholder), Some(&list))?;
+    assert!(report.require_verified().is_err());
+    Ok(())
+}
+
+/// P-6: every shipped record (formats 1 to 4) round-trips byte for byte, and so does an
+/// installed format-5 record. The one exception predates this plan: a format-1 record written
+/// before `framing` and `bar_rgb` existed is written with their defaults, and reads back equal.
+#[test]
+fn every_record_round_trips_byte_for_byte() -> TestResult {
+    let check = |path: &Path| -> TestResult {
+        let bytes = std::fs::read(path)?;
+        let record = MediaProvenance::load(path)?;
+        let out = tempfile::NamedTempFile::new()?;
+        record.save(out.path())?;
+        let written = std::fs::read(out.path())?;
+        if written != bytes {
+            // A format-1 record written before letterboxing lacks the fields added since
+            // (`framing`, `bar_rgb`), which the writer spells out at their defaults; it must
+            // still read back as the same record.
+            assert!(
+                record.format_version == 1,
+                "{} does not round-trip",
+                path.display()
+            );
+            assert_eq!(MediaProvenance::load(out.path())?, record);
+        }
+        Ok(())
+    };
+    let mut shipped_records = 0;
+    for entry in std::fs::read_dir(shipped().join("textures"))? {
+        let path = entry?.path();
+        if path.to_string_lossy().ends_with(".provenance.ron") {
+            let record = MediaProvenance::load(&path)?;
+            if record.placeholder.is_none() {
+                assert!(
+                    (1..=4).contains(&record.format_version),
+                    "{}",
+                    path.display()
+                );
+                check(&path)?;
+                shipped_records += 1;
+            }
+        }
+    }
+    assert!(shipped_records > 0);
+    let catalog = catalog()?;
+    let pair = pair(&catalog)?;
+    let required = donors_required(&pair);
+    let bundle = Bundle::new(&[&pair.structure_donor])?;
+    bundle.write_list(&[(&pair.structure, &pair.structure_donor)])?;
+    bundle.install(&catalog, &required, &bundle.list(&catalog, &required)?, &[])?;
+    check(&provenance_path(&bundle.textures(), &pair.structure)?)
+}
