@@ -13,10 +13,11 @@
 //! existed.
 //!
 //! An identity listed in `media/interim_placeholders.ron` (plan
-//! `2026-12-15-swarm-playable.md`, D-6; owner answer Q0223 (b)) is admitted exactly like any
-//! other, from its own files; this module only reads the list once to label it: its line,
-//! "Interim placeholder media: shows <donor>", is built at load, and the summary counts the
-//! placeholders. Nothing is resolved from the list at run time.
+//! `2026-12-15-swarm-playable.md`, D-6 and Amendment 2; owner answers Q0223 (b) and
+//! Q0227 (b)) is admitted exactly like any other, from its own files; this module only reads the
+//! list once to label it: its line, "Interim placeholder media: shows <donor>", is built at
+//! load, and the summary counts the placeholders and names the grants' authorities. Nothing is
+//! resolved from the list at run time.
 
 use crate::bubble_shader::{FlipbookRegistry, ModeAtlas};
 use asset_baker::{
@@ -383,8 +384,8 @@ pub(crate) fn load_registry(
 }
 
 /// Labels the identities of the bundle's placeholder list (the list beside `directory`, the
-/// bundle's `textures`), returning how many of them are admitted and the list's authority;
-/// `None` for a bundle without a list (a temporary test bundle).
+/// bundle's `textures`), returning how many of them are admitted and the grants' authorities
+/// (e.g. `Q0223 (b), Q0227 (b)`); `None` for a bundle without a list (a temporary test bundle).
 fn label_placeholders(
     directory: &Path,
     catalog: &UnitCatalog,
@@ -401,7 +402,7 @@ fn label_placeholders(
         return Ok(None);
     };
     let mut admitted = 0;
-    for placeholder in &list.placeholders {
+    for (_, placeholder) in list.entries() {
         // The loader checked both slugs against this catalog.
         let (Some(slug), Some(donor)) = (
             catalog.get_by_slug(&placeholder.slug),
@@ -417,7 +418,7 @@ fn label_placeholders(
             ));
         }
     }
-    Ok(Some((admitted, list.authority)))
+    Ok(Some((admitted, list.authorities())))
 }
 
 fn register(

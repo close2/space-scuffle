@@ -1,0 +1,13 @@
+// The Cosmic Enclave against the Automaton Directorate on the showcase canyon (plan
+// docs/plans/2026-12-15-swarm-playable.md Amendment 2): `--skirmish --scenario scenarios/enclave_skirmish.ron`.
+// The Enclave's identities show interim placeholder media (Q0227 (b)), labelled in the client.
+(
+    format_version: 1,
+    map: "maps/showcase_canyon.scmap.ron",
+    seed: 2026121503,
+    players: [
+        (player_slot: 0, loadout_slug: "standard_enclave"),
+        (player_slot: 1, loadout_slug: "standard_automaton"),
+    ],
+    initial_orders: [],
+)

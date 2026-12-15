@@ -1513,8 +1513,8 @@ pub enum UnverifiedReason {
         /// The donor.
         donor: String,
     },
-    /// An interim placeholder's record is not listed with its donor in
-    /// `media/interim_placeholders.ron`, or no list was supplied.
+    /// An interim placeholder's record is not listed with its donor, under a grant of the
+    /// record's authority, in `media/interim_placeholders.ron`, or no list was supplied.
     PlaceholderNotListed {
         /// The donor the record names.
         donor: String,
@@ -1623,7 +1623,7 @@ impl std::fmt::Display for UnverifiedReason {
             }
             Self::PlaceholderNotListed { donor } => write!(
                 f,
-                "placeholder of '{donor}': not listed with that donor in the placeholder list"
+                "placeholder of '{donor}': not listed with that donor and authority in the placeholder list"
             ),
             Self::PlaceholderManifestDiffers { donor, message } => {
                 write!(f, "placeholder of '{donor}': manifest differs: {message}")
@@ -1770,7 +1770,8 @@ pub fn verify_provenance_verdict(
 
 /// The placeholder checks of plan `2026-12-15-swarm-playable.md` D-3 for the record of `slug`:
 /// the donor's files hash as recorded and its atlas is this one's; the two manifests are equal
-/// but for `name`; and the list names `slug` with this donor. That the donor itself audits
+/// but for `name`; and the list names `slug` with this donor in a grant of the record's
+/// authority (Amendment 2). That the donor itself audits
 /// `Verified` is checked by the audit, which grades every identity
 /// ([`crate::media_audit::audit_media`]).
 fn check_placeholder(
@@ -1781,10 +1782,12 @@ fn check_placeholder(
     reasons: &mut Vec<UnverifiedReason>,
 ) {
     let donor = placeholder.donor.clone();
-    let listed = context
-        .placeholders
-        .and_then(|list| list.donor_of(slug))
-        .is_some_and(|listed| listed == donor);
+    let listed = context.placeholders.is_some_and(|list| {
+        list.donor_of(slug) == Some(donor.as_str())
+            && list
+                .grant_of(slug)
+                .is_some_and(|grant| grant.authority == placeholder.authority)
+    });
     if !listed {
         reasons.push(UnverifiedReason::PlaceholderNotListed {
             donor: donor.clone(),

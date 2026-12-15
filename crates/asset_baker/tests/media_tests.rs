@@ -68,7 +68,7 @@ fn assert_placeholders_agree(
     // `InterimPlaceholder`, never `Verified`, and none is in the required set.
     assert_eq!(
         report.interim_placeholders().count(),
-        list.placeholders.len()
+        list.len()
     );
     assert_eq!(report.placeholder_problems, Vec::<String>::new());
     assert!(report
@@ -87,10 +87,9 @@ fn assert_placeholders_agree(
             .collect();
         assert_eq!(donors.len(), 1, "one donor per shared PNG: {group:?}");
         let mut listed: Vec<&str> = list
-            .placeholders
-            .iter()
-            .filter(|entry| entry.donor == donors[0])
-            .map(|entry| entry.slug.as_str())
+            .entries()
+            .filter(|(_, entry)| entry.donor == donors[0])
+            .map(|(_, entry)| entry.slug.as_str())
             .chain(donors.iter().copied())
             .collect();
         listed.sort_unstable();
@@ -185,7 +184,7 @@ fn real_catalog_media_audit_is_ordered_and_strict_passes_only_with_the_ledger() 
         },
     );
     assert_eq!(
-        list.placeholders.is_empty(),
+        list.is_empty(),
         unlisted.require_verified().is_ok()
     );
     let real = report

@@ -882,3 +882,31 @@ Swarm") and §14's row "Coven and Enclave playability" are superseded as follows
   tech closure of every placeholder faction's start.
 - **Engine details.** U-63 (a) and U-64 (a) were already the defaults built (WP4, WP5); nothing changes for them.
 - **No simulation change.** Goldens and checksum pins stay identical; a difference stops the round.
+
+## As built (Amendment 2, branch `placeholders-ce`, 2026-12-15)
+
+- **The list (format 2).** `interim_placeholders.ron` holds one grant per faction, `(authority, faction,
+  placeholders)`: the Swarm's 39 entries under `Q0223 (b)` unchanged (their files keep every byte), the Coven's 43
+  and the Enclave's 28 under `Q0227 (b)`; 110 in all. `PlaceholderList` gained `PlaceholderGrant`, `entries`,
+  `grant_of`, `authorities` and `len`; the loader also refuses an unknown or repeated faction
+  (`PlaceholderError::DuplicateFaction`), checks slug and donor roles across all grants, and reports a blank
+  authority with its faction. An installed record takes its grant's authority, and the audit's listed check
+  (`PlaceholderNotListed`) now also requires the record's authority to be its grant's. The audit, `placeholders`
+  CLI and client summary name the distinct authorities ("110 interim placeholders (Q0223 (b), Q0227 (b))").
+- **Donors.** Coven: each identity shows its Swarm twin's donor (`faction_derivations.ron`), or its twin's own
+  verified atlas where that is real (`burrow_scorpion`, `brood_mite`, `spore_matriarch`); the Roach twin
+  `bone_juggernaut`, whose twin `rhino_beetle` is legacy, shows `burrow_scorpion`. Enclave: its own two verified
+  flyers for its flyers, the Swarm's two verified ground units for its ground units (the Colossus analogue too: no
+  cliff walker is verified), `welder_drone` for the Probe analogue (the only verified Cast), and Directorate domes of
+  the same footprint for structures, the Nexus analogue on `planetary_bulwark_dome` (not the opponent's hall, not the
+  Swarm hall's donor). 11 Enclave 3×3 structures share 9 domes (the Gateway and its Warp Gate share one, and the
+  two Templar structures share one).
+- **Not placeholders.** `psi_grey` (Enclave) keeps its legacy atlas, as `rhino_beetle` does (F-W3): a real atlas
+  always wins (D-4).
+- **Starts.** `standard_coven` (Hatchery twin, six workers, the Overlord twin) and `standard_enclave` (Nexus
+  analogue, six workers), each on `standard_automaton`'s economy; `coven_skirmish.ron` and `enclave_skirmish.ron`
+  against `standard_automaton` on `showcase_canyon`. The Coven start grants no larva either (B-378's deviation).
+- **Tests.** `placeholder_tests.rs` gains the grant refusals and the per-grant authority (with the swapped-authority
+  `PlaceholderNotListed` case); P-7 covers every shipped loadout, every placeholder faction's whole tech closure, and
+  requires a shipped scenario to field each granted faction's start; P-5 (one donor and exactly its listed
+  placeholders per shared PNG) and P-8 read the list through the new accessors. No simulation code changed.

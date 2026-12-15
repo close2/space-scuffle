@@ -2018,9 +2018,8 @@ fn a_placeholder_identity_is_labelled_on_its_focus_card_and_a_real_one_is_not() 
     .expect("the list parses");
     // A listed mobile unit that lives off creep, so it can stand beside the Directorate worker.
     let (unit_type, donor_name) = list
-        .placeholders
-        .iter()
-        .find_map(|entry| {
+        .entries()
+        .find_map(|(_, entry)| {
             let catalog = &harness.world().catalog;
             let arch = catalog.get_by_slug(&entry.slug)?;
             let donor = catalog.get_by_slug(&entry.donor)?;
@@ -2061,8 +2060,8 @@ fn a_placeholder_identity_is_labelled_on_its_focus_card_and_a_real_one_is_not() 
     assert!(
         summary.contains(&format!(
             "{} interim placeholders ({})",
-            list.placeholders.len(),
-            list.authority
+            list.len(),
+            list.authorities()
         )),
         "{summary}"
     );
