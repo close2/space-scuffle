@@ -2664,6 +2664,48 @@ Evidence §15 has the figures. The media pin is `1f3b91c66206838bc186636049c1918
   the hovering rule does not apply; it is held back with no override, and keeps its slate atlas. Its two new ledger
   lines stay as genuine hand-ins.
 
+### A7.15 As built: WP-H4b, the Cosmic Enclave, and `pulse_bot` (2026-12-15, implementation agent)
+
+Evidence §16 has the figures. The media pin is `1f3b91c66206838bc186636049c191862acad5c9`.
+
+**What was built, as specified.**
+- 74 hand-in v2 ledger lines: every published, non-`damaged` g3 clip of the faction's 31 identities, none refused.
+  The `--agent` text is WP-H4a's.
+- 28 identities baked from the checkout with `--media-source` and `--plates` and committed: 12 units and all 16
+  structures, 66 states, 177.9 MB of PNG. `mothership_carrier` and `saucer_interceptor` replace their slate atlases;
+  the other 26 ship their first flipbook. No `media_style.ron` change for the faction.
+- **Amendment 9:** `mothership_carrier` and `saucer_interceptor` are placeholder donors, so `placeholders install`
+  re-copied five placeholders in the same commit (203.6 MB of PNG with them). `placeholders check` passes.
+- `audit-media --strict` passes, with 34 of 34 required identities.
+- The review sheets are in `~/scratch/wp-h4b/review/`. The batch waits for the owner's approval.
+- `stellar_portal_dome_construct` (§A8.5) passes P-9 at 22 frames (55 to 76). Its sheet shows the clip's frames 48
+  to 95 under the atlas rows, so the owner sees the frames §A8.5 names.
+
+**`pulse_bot` ships (owner's decision, 2026-12-15).** The owner chose to "ignore the size-inconsistency of the pulse
+bot": the ground-state override that §A7.13 left open. `loops.overrides.pulse_bot` gives Idle and Walk
+`scale_lock: false`, with a comment citing the decision. Idle keeps the default cross-fade of 2. Walk takes none,
+as the other ground Walks, because a cross-fade of 2 showed a double image of the whole robot at the restart. All
+three states ship from the regenerated clips (8.55 MB of PNG). This override is for `pulse_bot` only; it does not
+widen §A3.9's hovering-state rule.
+
+**Not shipped (an identity ships whole).**
+- **`psi_grey`.** The scale lock refuses its ground Idle (growth −1.62 %, departure 1.78 %). The hovering rule does
+  not apply, so it is held back with no override and keeps its slate atlas. Its Walk and Attack bake (scratch probe).
+- **`flying_saucer` (Attack) and `grav_harvester` (Cast)** publish a state with no g3 clip in the media repository.
+  The strict audit refuses an atlas without it (`PublishedActionMissing`). They ship no media, as before.
+- `welder_drone` stays held (§A7.14).
+
+**Tests the hand-in needed.**
+- `crates/client/tests/data/flipbook_coverage.ron` gains the 26 new flipbooks.
+- `smog_golden_tests.rs`: the four system goldens are re-recorded. With `assets/textures` put back to `220cb88e`,
+  all 19 tests passed on the old values.
+- `plates_tests.rs` (test-only commit): `Work` picked `pulse_bot` by being the first armed mobile unit and declared
+  its own Idle override, which `pulse_bot`'s new entry overrode. It now picks the first such unit with no `loops`
+  override.
+- `provenance_tests.rs` `committed_records_without_framing_load_as_centre_crops` is red. `pulse_bot`'s slate record
+  was the bundle's last format-1 record without framing, so the test has no subject. A proposed fix, which keeps that
+  record byte for byte as a test fixture, is handed back (`~/scratch/wp-h4b/provenance_format1-proposal.patch`).
+
 ## Amendment 8 (planning, 2026-12-14): triage of the production refusals
 
 The g3 production run refused nine clips that Amendment 6's rule does not clear: six by P-5 (cut subject, one of them
