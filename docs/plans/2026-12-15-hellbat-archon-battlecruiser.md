@@ -773,3 +773,20 @@ radius; V-1).
 - **S-R8** (evidence §7): callgrind `64x64, 400` −0.73 % Ir per tick against the base; every throughput row meets
   25 ticks/s. The determinism builds of P-21 run in the package gate.
 - **S-R7** held: no production code names a unit, ability, upgrade or status.
+
+**Round C (integration fixes, 2026-12-15).**
+- `placeholders-ce` `5ac3ccd4` merged (each byte-identical atlas decoded and uploaded once through `SharedAtlases`;
+  its 71 placeholders listed in `flipbook_coverage.ron`); `origin/main` `220cb88e` was already in round B.
+- `crates/client/tests/data/flipbook_coverage.ron` lists the roster's three placeholders, `napalm_brawler`,
+  `star_dreadnought` and `twin_soul_avatar`, under `catalog_units`.
+- Donor re-baked (swarm plan D-5): `star_dreadnought`'s donor `sky_bastion` was re-baked by `220cb88e`, and WP6
+  (`83636f96`) installed the copy after that merge. `placeholders install` re-run reports every entry `unchanged`
+  (PNG SHA-256 equal to the donor's, the manifest differing only in `name`); `placeholders check` (113 listed, all
+  installed), `audit-media --strict` (required set 34 of 34) and `placeholder_tests` (8) pass.
+- The client integration tests OOM-killed in round B were run one file at a time (GPU children on the RX 580, radv,
+  through `gpu_run.rs`), all green: `battle_card_tests` 39, `battle_cast_tests` 6, `battle_hud_tests` 36,
+  `battle_input_tests` 42, `battle_mode_tests` 22, `runtime_media_tests` 18, `runtime_assets_tests` 11,
+  `sync_steady_state_tests` 25, `swarm_card_live_tests` 2, `minimap_tests` 27, `battle_context_order_tests` 35,
+  `effect_catalog_tests` 42, `smog_golden_tests` 19, `round2_visual_tests` 22, and the GPU files that failed on
+  `placeholders-ce`: `render_pool_gpu_tests`, `stance_gpu_tests`, `attack_snapshot_gpu_tests`,
+  `cliff_contact_gpu_tests`, plus `status_gpu_tests`.
