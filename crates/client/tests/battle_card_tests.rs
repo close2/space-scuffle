@@ -2003,3 +2003,67 @@ fn the_build_list_offers_no_morph_only_row() {
     let source = harness.world().entities[&source].unit_type_id;
     assert!(raised_by(&harness, worker).contains(&source));
 }
+
+/// P-8 (plan `2026-12-15-swarm-playable` D-6): a unit shown with interim placeholder media
+/// carries, on its focus card, one muted line naming its donor; a unit with its own media does
+/// not; and the media summary counts the placeholders. The identities are read from the shipped
+/// placeholder list, never named here.
+#[test]
+fn a_placeholder_identity_is_labelled_on_its_focus_card_and_a_real_one_is_not() {
+    let mut harness = skirmish();
+    let list: asset_baker::placeholders::PlaceholderList = ron::from_str(
+        &std::fs::read_to_string(assets().join(asset_baker::placeholders::PLACEHOLDER_LIST_FILE))
+            .expect("the shipped placeholder list"),
+    )
+    .expect("the list parses");
+    // A listed mobile unit that lives off creep, so it can stand beside the Directorate worker.
+    let (unit_type, donor_name) = list
+        .placeholders
+        .iter()
+        .find_map(|entry| {
+            let catalog = &harness.world().catalog;
+            let arch = catalog.get_by_slug(&entry.slug)?;
+            let donor = catalog.get_by_slug(&entry.donor)?;
+            (!arch.is_immobile_by_default() && arch.capabilities.larva_body.is_none())
+                .then(|| (arch.unit_type_id, donor.display_name.clone()))
+        })
+        .expect("the list names a mobile unit");
+    let line = format!("Interim placeholder media: shows {donor_name}");
+
+    let worker = worker(&harness);
+    let placeholder = spawn_beside(&mut harness, worker, unit_type, LOCAL_PLAYER);
+    harness.look_at_unit(placeholder);
+    harness.select(placeholder);
+    harness.step(1);
+    let model = harness.app.world().resource::<HudModel>();
+    assert_eq!(model.focus.map(|focus| focus.unit_type), Some(unit_type));
+    assert_eq!(model.catalog.placeholder(unit_type), Some(line.as_str()));
+    assert!(
+        geometry(&harness).placeholder_line.is_some(),
+        "the line is drawn"
+    );
+
+    harness.look_at_unit(worker);
+    harness.select(worker);
+    harness.step(1);
+    let worker_type = harness.world().entities[&worker].unit_type_id;
+    let model = harness.app.world().resource::<HudModel>();
+    assert_eq!(model.focus.map(|focus| focus.unit_type), Some(worker_type));
+    assert_eq!(model.catalog.placeholder(worker_type), None);
+    assert_eq!(geometry(&harness).placeholder_line, None);
+
+    let summary = harness
+        .app
+        .world()
+        .resource::<client::media::ClientMediaStatus>()
+        .summary_text()
+        .to_string();
+    assert!(
+        summary.contains(&format!(
+            "{} interim placeholders ({})",
+            list.placeholders.len(),
+            list.authority
+        )),
+        "{summary}"
+    );
+}

@@ -1608,6 +1608,31 @@ fn write_text(text: &mut SlotText, slot: &CardSlot, model: &HudModel) {
     } else if slot.label == (CardLabel::HangarCancel { requeue: true }) {
         text.tooltip.push_str(REQUEUE_TEXT);
     }
+    // Plan `2026-12-15-swarm-playable` D-6: a product shown with interim placeholder media says
+    // so at the end of its tooltip.
+    if let Some(placeholder) =
+        product_of(slot.label).and_then(|unit| model.catalog.placeholder(unit))
+    {
+        if !text.tooltip.is_empty() {
+            text.tooltip.push('\n');
+        }
+        text.tooltip.push_str(placeholder);
+    }
+}
+
+/// The identity a slot makes or names, if it is a product entry (a unit to train or raise, a
+/// morph, a warp-in, a hatch or a hangar build).
+const fn product_of(label: CardLabel) -> Option<UnitTypeId> {
+    match label {
+        CardLabel::Unit(unit_type)
+        | CardLabel::Morph(unit_type)
+        | CardLabel::WarpIn(unit_type)
+        | CardLabel::HangarBuild(unit_type)
+        | CardLabel::Hatch {
+            product: unit_type, ..
+        } => Some(unit_type),
+        _ => None,
+    }
 }
 
 /// Stores `slot` at a position, rewriting its words only if it changed.

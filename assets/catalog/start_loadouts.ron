@@ -50,5 +50,26 @@
             ],
             starting_resources: Some((minerals: 50, gas: 0)),
         ),
+        // The Sylvan Swarm's start (plan docs/plans/2026-12-15-swarm-playable.md D-7): the
+        // Hatchery analogue, six Drone analogues and the Overlord analogue that supplies them, on
+        // standard_automaton's economy. Its identities show interim placeholder media
+        // (Q0223 (b), assets/media/interim_placeholders.ron). No larva are granted at the start:
+        // the hall's natural spawn fills to three (B-378).
+        (
+            slug: "standard_swarm",
+            display_name: "Sylvan Swarm — standard start",
+            town_hall: "ancient_tree_dome",
+            units: [
+                (
+                    slug: "nectar_worker",
+                    count: 6,
+                ),
+                (
+                    slug: "amber_pollen_dome",
+                    count: 1,
+                ),
+            ],
+            starting_resources: Some((minerals: 50, gas: 0)),
+        ),
     ],
 )

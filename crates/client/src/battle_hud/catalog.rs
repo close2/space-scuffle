@@ -20,6 +20,10 @@
 //!   [`CastId`] by name and target kind, in catalog order, the same way.
 //! - An identity is unpresentable exactly when
 //!   [`ClientMediaStatus::presentable`](crate::media::ClientMediaStatus::presentable) refuses it.
+//! - An identity's placeholder line is
+//!   [`ClientMediaStatus::placeholder_line`](crate::media::ClientMediaStatus::placeholder_line),
+//!   copied once per session generation ([`CommandCatalog::label_placeholders`]), so drawing it
+//!   allocates nothing.
 
 use std::collections::BTreeMap;
 
@@ -117,6 +121,10 @@ pub struct ArchetypeCommands {
     pub warps: Vec<UnitTypeId>,
     /// Why this identity cannot be shown, if it cannot.
     pub unpresentable: Option<String>,
+    /// "Interim placeholder media: shows <donor>" when its media is an interim placeholder
+    /// (plan `2026-12-15-swarm-playable.md` D-6), shown on its focus card and its product
+    /// tooltips.
+    pub placeholder: Option<String>,
     /// Its hangar's card facts, if it has a hangar (plan
     /// `2026-12-01-death-spawns-and-hangar-commands` D-9).
     pub hangar: Option<HangarCommands>,
@@ -338,6 +346,22 @@ impl CommandCatalog {
             .map_or("", |archetype| archetype.label.as_str())
     }
 
+    /// Sets each identity's placeholder line from `line` (plan `2026-12-15-swarm-playable.md`
+    /// D-6), which returns it or `None`; a parameter, like `build`'s `unpresentable`, so that
+    /// the catalog needs no running application.
+    pub fn label_placeholders(&mut self, line: impl Fn(UnitTypeId) -> Option<String>) {
+        for (&unit_type, archetype) in &mut self.archetypes {
+            archetype.placeholder = line(unit_type);
+        }
+    }
+
+    /// The placeholder line of `unit_type`, if its media is an interim placeholder.
+    #[must_use]
+    pub fn placeholder(&self, unit_type: UnitTypeId) -> Option<&str> {
+        self.archetype(unit_type)
+            .and_then(|archetype| archetype.placeholder.as_deref())
+    }
+
     /// The facts of the upgrade with catalog ID `upgrade`, if the catalog holds it.
     #[must_use]
     pub fn upgrade(&self, upgrade: u32) -> Option<&UpgradeCommand> {
@@ -435,6 +459,7 @@ fn commands_of(
             .flat_map(|spec| spec.products.iter().map(|product| product.unit))
             .collect(),
         unpresentable,
+        placeholder: None,
         hangar: archetype.capabilities.hangar.and_then(|spec| {
             let member = units.get(spec.member).ok()?;
             Some(HangarCommands {

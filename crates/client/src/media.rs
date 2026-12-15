@@ -11,6 +11,12 @@
 //! mode needs ([`asset_baker::mode_media::required_mode_slices`]), or the identity is not
 //! admitted at all. A mode without an atlas shows the default atlas, as before mode media
 //! existed.
+//!
+//! An identity listed in `media/interim_placeholders.ron` (plan
+//! `2026-12-15-swarm-playable.md`, D-6; owner answer Q0223 (b)) is admitted exactly like any
+//! other, from its own files; this module only reads the list once to label it: its line,
+//! "Interim placeholder media: shows <donor>", is built at load, and the summary counts the
+//! placeholders. Nothing is resolved from the list at run time.
 
 use crate::bubble_shader::{FlipbookRegistry, ModeAtlas};
 use asset_baker::{
@@ -35,6 +41,7 @@ use sim_core::{ActionSet, UnitArchetype, UnitCatalog};
 use sim_types::{AnimState, UnitTypeId};
 use std::{
     collections::BTreeMap,
+    fmt::Write as _,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -93,6 +100,12 @@ pub enum ClientMediaError {
         #[source]
         source: Arc<MediaLoadError>,
     },
+    /// The interim placeholder list (`media/interim_placeholders.ron`) could not be read.
+    #[error("cannot read the interim placeholder list: {message}")]
+    PlaceholderList {
+        /// The loader's error.
+        message: String,
+    },
     /// Public registry mutation broke the relationship to validated bytes/metadata.
     #[error("media registry binding for {slug} differs from its admitted own-file pair")]
     BindingChanged {
@@ -121,6 +134,9 @@ struct Entry {
     /// its missiles create (plan `2026-11-28-broodlings` D-12 item 1). Their media are required
     /// too.
     creates: Vec<UnitTypeId>,
+    /// "Interim placeholder media: shows <donor>" for an identity of the placeholder list,
+    /// built at load (plan `2026-12-15-swarm-playable.md` D-6); `None` for every other.
+    placeholder: Option<String>,
 }
 
 /// Persistent availability, provenance evidence and first fatal presentation error.
@@ -166,6 +182,15 @@ impl ClientMediaStatus {
     #[must_use]
     pub fn summary_text(&self) -> &str {
         &self.summary
+    }
+
+    /// The interim placeholder line of `unit_type` ("Interim placeholder media: shows
+    /// <donor>"), if the placeholder list names it (plan `2026-12-15-swarm-playable.md` D-6).
+    #[must_use]
+    pub fn placeholder_line(&self, unit_type: UnitTypeId) -> Option<&str> {
+        self.entries
+            .get(&unit_type)
+            .and_then(|entry| entry.placeholder.as_deref())
     }
 
     /// Audit evidence for an external catalog identity, including unavailable ones.
@@ -336,19 +361,63 @@ pub(crate) fn load_registry(
         .values()
         .filter(|entry| entry.audit.status == MediaAuditStatus::KnownConceptDuplicate)
         .count();
-    let summary = format!("Media unapproved: {loaded} exact legacy pairs ({concept_copies} concept copies); {} catalog entries unavailable. No verified build provenance.", entries.len() - loaded);
+    let placeholders = label_placeholders(directory, catalog, &mut entries);
+    let mut summary = format!("Media unapproved: {loaded} exact legacy pairs ({concept_copies} concept copies); {} catalog entries unavailable. No verified build provenance.", entries.len() - loaded);
+    if let Ok(Some((count, authority))) = &placeholders {
+        // Writing to a `String` cannot fail.
+        let _ = write!(summary, " {count} interim placeholders ({authority}).");
+    }
     info!("{summary}");
-    (
-        registry,
-        ClientMediaStatus {
-            entries,
-            concept,
-            failure: None,
-            failure_text: None,
-            summary,
-            policy,
-        },
-    )
+    let mut status = ClientMediaStatus {
+        entries,
+        concept,
+        failure: None,
+        failure_text: None,
+        summary,
+        policy,
+    };
+    if let Err(error) = placeholders {
+        status.record_failure(error);
+    }
+    (registry, status)
+}
+
+/// Labels the identities of the bundle's placeholder list (the list beside `directory`, the
+/// bundle's `textures`), returning how many of them are admitted and the list's authority;
+/// `None` for a bundle without a list (a temporary test bundle).
+fn label_placeholders(
+    directory: &Path,
+    catalog: &UnitCatalog,
+    entries: &mut BTreeMap<UnitTypeId, Entry>,
+) -> Result<Option<(usize, String)>, ClientMediaError> {
+    let Some(root) = directory.parent() else {
+        return Ok(None);
+    };
+    let list = asset_baker::placeholders::PlaceholderList::load_from_bundle(root, catalog)
+        .map_err(|error| ClientMediaError::PlaceholderList {
+            message: error.to_string(),
+        })?;
+    let Some(list) = list else {
+        return Ok(None);
+    };
+    let mut admitted = 0;
+    for placeholder in &list.placeholders {
+        // The loader checked both slugs against this catalog.
+        let (Some(slug), Some(donor)) = (
+            catalog.get_by_slug(&placeholder.slug),
+            catalog.get_by_slug(&placeholder.donor),
+        ) else {
+            continue;
+        };
+        if let Some(entry) = entries.get_mut(&slug.unit_type_id) {
+            admitted += usize::from(entry.admission.is_ok());
+            entry.placeholder = Some(format!(
+                "Interim placeholder media: shows {}",
+                donor.display_name
+            ));
+        }
+    }
+    Ok(Some((admitted, list.authority)))
 }
 
 fn register(
@@ -368,6 +437,7 @@ fn register(
                 admission: Err(Arc::new(error)),
                 publishable: ActionSet::EMPTY,
                 creates: Vec::new(),
+                placeholder: None,
             }
         }
     };
@@ -403,6 +473,7 @@ fn register(
         }),
         publishable: ActionSet::EMPTY,
         creates: Vec::new(),
+        placeholder: None,
     }
 }
 

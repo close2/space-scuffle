@@ -688,6 +688,9 @@ pub fn refresh_hud_model(
                     .err()
                     .map(|error| error.to_string())
             });
+        model
+            .catalog
+            .label_placeholders(|unit_type| media.placeholder_line(unit_type).map(str::to_owned));
         feed.clear();
     }
     model.viewer = presentation.controlled;

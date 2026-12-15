@@ -1600,6 +1600,12 @@ fn every_shipped_provenance_file_verifies() {
         asset_baker::MediaStyle::load(&shipped_assets()).expect("the shipped style loads");
     let shipped_repository = asset_baker::provenance::MediaRepository::load(&shipped_assets())
         .expect("the shipped media repository loads");
+    let placeholders = asset_baker::placeholders::PlaceholderList::load(
+        &shipped_assets().join(asset_baker::placeholders::PLACEHOLDER_LIST_FILE),
+        &catalog,
+        &required,
+    )
+    .expect("the shipped placeholder list loads");
     let report = audit_media(
         &shipped_assets(),
         &catalog,
@@ -1610,7 +1616,7 @@ fn every_shipped_provenance_file_verifies() {
             plates: Some(&shipped_style.plates),
             routes: Some(&shipped_style.routes),
             media_repository: Some(&shipped_repository),
-            placeholders: None,
+            placeholders: Some(&placeholders),
         },
     );
     let textures = shipped_assets().join("textures");
@@ -1625,8 +1631,14 @@ fn every_shipped_provenance_file_verifies() {
             .unverified
             .iter()
             .all(|reason| matches!(reason, UnverifiedReason::PublishedActionMissing { .. }));
+        // An interim placeholder's record (plan 2026-12-15-swarm-playable D-3) passes every
+        // check but is never `Verified`.
+        let interim = entry.placeholder_donor.is_some()
+            && entry.status == MediaAuditStatus::InterimPlaceholder
+            && entry.unverified.is_empty();
         assert!(
             entry.status == MediaAuditStatus::Verified
+                || interim
                 || (entry.status == MediaAuditStatus::LegacyUnverified && only_missing_actions),
             "{entry:?}"
         );
