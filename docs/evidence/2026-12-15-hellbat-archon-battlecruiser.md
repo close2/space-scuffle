@@ -105,3 +105,13 @@ every traced seed: **S-R3 did not fire.**
 
 Departures from §7.2's setups, none of the claims: battle 49 casts on tick 1, not 0 (above); battle 47's merge pair
 stands 2 apart, so the pair meets at once.
+
+## 6. Round B, WP8: the one re-record at schema 94
+
+The four goldens (`golden_replay`, `_orders`, `_coven`, `_swarm`) were re-recorded at schema 94 and reproduce in
+debug and release; the checksum pins of `horizon_wp21_tests` (4 scenes and 4 extension scenes), `horizon_wp23_tests`
+(5 scenes), `horizon_pocket_tests`, `sim_fixtures` `fixture_tests` (the default sandbox) and
+`target_acquisition::melee_scope_tests` (battle 27 in small) were re-pinned. Every change is the schema's bytes only:
+§4's probe reproduced every one of them at schema 93 with the new state unhashed, and no pinned world holds a unit of
+the three analogues, a Hellion morph or a merge (§1 V-10). **No world moved; nothing is restated** (S-R1 never fired).
+Logs: `~/scratch/roster-build/golden94.log`, `pins94.log`, `pins94b.log`, `pins94c.log`.

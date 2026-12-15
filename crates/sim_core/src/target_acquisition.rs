@@ -2473,7 +2473,11 @@ mod melee_scope_tests {
     /// structure's open footprint, each player's placement-only memory and the schema number are hashed;
     /// behaviour unchanged (WP4's trace-identity probe reproduces the previous value at schema 92, and no
     /// tumor burrows here; evidence §5).
-    const SMALL_BATTLE_27_CHECKSUM: u64 = 104_175_505_009_654_807;
+    /// Re-pinned for checksum schema 94 (plan `2026-12-15-hellbat-archon-battlecruiser` WP8, 93 -> 94):
+    /// each entity's merge and cast holds, each effect context's cast point and the merge command's
+    /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
+    /// schema 93, reproduces the previous value).
+    const SMALL_BATTLE_27_CHECKSUM: u64 = 16_237_368_942_878_357_776;
 
     /// Ticks test 3 plays.
     const SMALL_BATTLE_27_TICKS: u32 = 200;
