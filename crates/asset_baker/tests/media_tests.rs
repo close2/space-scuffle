@@ -59,6 +59,23 @@ fn shipped_ledger() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/evidence/veo/ledger.jsonl")
 }
 
+/// An identity is `MissingAsset` exactly when it ships no atlas. Since Amendment 2 of plan
+/// `2026-12-15-swarm-playable` every catalog identity may ship one, so no gap is required.
+fn assert_missing_exactly_without_atlas(report: &asset_baker::media_audit::MediaAuditReport) {
+    for entry in &report.entries {
+        let ships = root()
+            .join("textures")
+            .join(format!("{}.png", entry.slug))
+            .is_file();
+        assert_eq!(
+            entry.status == MediaAuditStatus::MissingAsset,
+            !ships,
+            "{}",
+            entry.slug
+        );
+    }
+}
+
 /// P-4 and P-5 of plan `2026-12-15-swarm-playable` on the shipped report.
 fn assert_placeholders_agree(
     report: &asset_baker::media_audit::MediaAuditReport,
@@ -166,20 +183,7 @@ fn real_catalog_media_audit_is_ordered_and_strict_passes_only_with_the_ledger() 
     );
 
     assert!(report.concept_failure.is_none());
-    // An identity is `MissingAsset` exactly when it ships no atlas. Since Amendment 2 of plan
-    // 2026-12-15-swarm-playable every catalog identity may ship one, so no gap is required.
-    for entry in &report.entries {
-        let ships = root()
-            .join("textures")
-            .join(format!("{}.png", entry.slug))
-            .is_file();
-        assert_eq!(
-            entry.status == MediaAuditStatus::MissingAsset,
-            !ships,
-            "{}",
-            entry.slug
-        );
-    }
+    assert_missing_exactly_without_atlas(&report);
     // Batch 2 replaced the last copies of the concept atlas (B-1).
     assert!(report
         .entries
