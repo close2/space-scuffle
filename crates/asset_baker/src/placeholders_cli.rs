@@ -105,7 +105,7 @@ pub fn run(assets: Option<&Path>, command: PlaceholdersCommand) -> RunResult {
             println!(
                 "==> {} interim placeholder(s) ({}). Run `placeholders check` next.",
                 installed.len(),
-                list.authority
+                list.authorities()
             );
             Ok(())
         }
@@ -116,7 +116,7 @@ pub fn run(assets: Option<&Path>, command: PlaceholdersCommand) -> RunResult {
             if problems.is_empty() {
                 println!(
                     "==> {count} interim placeholder(s) ({}), every listed one installed.",
-                    list.authority
+                    list.authorities()
                 );
                 Ok(())
             } else {

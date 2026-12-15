@@ -2702,6 +2702,17 @@ widen §A3.9's hovering-state rule.
 **Not shipped.** `flying_saucer` (Attack) and `grav_harvester` (Cast) publish a state with no g3 clip in the media
 repository; the strict audit refuses an atlas without it (`PublishedActionMissing`). They wait for new Flow clips.
 
+**Owner's approval (2026-12-15).** The owner said: "consider all sheets approved. as mentioned I can always
+recreate them". That approves this package's review sheets (S-4), and the sheets of later WP-H4 packages in advance.
+
+**Merging `main` at `1429c811` (placeholders-ce, Q0227 (b)).** Main made every Enclave identity without verified
+media an interim placeholder. As the list's header and the Swarm plan's D-5 say ("the same commit deletes the
+entry"), the merge removes the 26 Enclave entries whose identities this package bakes, and keeps their real atlases,
+records and manifests. `flying_saucer` and `grav_harvester` stay placeholders. Per Amendment 9, `placeholders
+install` re-copied the eight placeholders whose donors this package re-baked (`grav_harvester` and `ghoul_thrall` on
+`welder_drone`; `flying_saucer`, `vampire_bat_fiend` and `spectral_lasher` on `saucer_interceptor`; `soul_lantern`,
+`soul_ferry` and `soul_ferry_shroud` on `mothership_carrier`). The list holds 84 placeholders.
+
 **Tests the hand-in needed.**
 - `crates/client/tests/data/flipbook_coverage.ron` gains the 26 new flipbooks.
 - `smog_golden_tests.rs`: the four system goldens are re-recorded. With `assets/textures` put back to `220cb88e`,

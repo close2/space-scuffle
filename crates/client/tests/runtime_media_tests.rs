@@ -184,16 +184,34 @@ fn presentable_accepts_a_shipped_identity() -> TestResult {
 
 #[test]
 fn presentable_refuses_an_identity_without_media() -> TestResult {
-    let (app, catalog) = shipped_media()?;
+    // Since Amendment 2 of plan 2026-12-15-swarm-playable every shipped identity may have media,
+    // so the identity is withheld from a temporary bundle that ships one other identity's files.
+    let catalog = bundle()?.catalogs.units;
+    let ships = |slug: &str| {
+        root()
+            .join("textures")
+            .join(format!("{slug}.png"))
+            .is_file()
+    };
+    // The kept identity has no mode, so its own two files admit it.
+    let kept = catalog
+        .archetypes()
+        .find(|arch| arch.modes.is_empty() && ships(&arch.slug))
+        .ok_or("the catalog ships media of an identity without modes")?;
     let missing = catalog
         .archetypes()
-        .find(|arch| {
-            !root()
-                .join("textures")
-                .join(format!("{}.flipbook.ron", arch.slug))
-                .exists()
-        })
-        .ok_or("the catalog must have an identity without media")?;
+        .find(|arch| arch.unit_type_id != kept.unit_type_id && ships(&arch.slug))
+        .ok_or("the catalog ships two identities")?;
+    let directory = temporary_root()?;
+    copy_media(directory.path(), &kept.slug, true)?;
+    let mut app = app(
+        directory.path(),
+        catalog.clone(),
+        LabState::default(),
+        MediaFailurePolicy::default(),
+    )?;
+    app.update();
+    presentable(&app, kept.unit_type_id)?;
     let Err(error) = presentable(&app, missing.unit_type_id) else {
         return Err("no media was shipped for it".into());
     };
@@ -251,17 +269,17 @@ fn tech_closure(catalog: &UnitCatalog, start: &[&str]) -> std::collections::BTre
     seen
 }
 
-/// P-7 (plan `2026-12-15-swarm-playable` D-7), in the running client's registry, for every loadout
-/// a shipped scenario fields:
+/// P-7 (plan `2026-12-15-swarm-playable` D-7 and Amendment 2), in the running client's registry,
+/// for every shipped loadout:
 /// - every identity it fields is presentable;
-/// - for a loadout of the faction the placeholder list authorises (the Sylvan Swarm), every
-///   identity it can make from its start is presentable too;
+/// - for a loadout of a faction the placeholder list grants (the Sylvan Swarm, the Nocturne
+///   Coven and the Cosmic Enclave), every identity it can make from its start is presentable too;
 /// - for any other loadout, every identity it can make that ships an atlas is presentable. The
 ///   rest ship none and are locked `NoMedia` on the card, as `DESIGN.md`'s media-coverage row
-///   records (on `401ebee1` only the Thor analogue, which no placeholder covers: Q0223 (b)
-///   authorises the Swarm alone).
+///   records (only the Thor analogue, which no grant covers).
 ///
-/// Loadouts, scenarios and the faction are read from the data.
+/// Each granted faction's start is also fielded by a shipped scenario. Loadouts, scenarios and
+/// factions are read from the data.
 #[test]
 fn every_identity_a_shipped_loadout_fields_is_presentable() -> TestResult {
     let (app, catalog) = shipped_media()?;
@@ -276,35 +294,39 @@ fn every_identity_a_shipped_loadout_fields_is_presentable() -> TestResult {
             fielded.insert(player.loadout_slug.clone());
         }
     }
-    assert!(!fielded.is_empty(), "the shipped scenarios field loadouts");
     let list: asset_baker::placeholders::PlaceholderList = ron::from_str(
         &std::fs::read_to_string(root().join(asset_baker::placeholders::PLACEHOLDER_LIST_FILE))?,
     )?;
-    let placeholder_faction = catalog
-        .factions()
-        .faction_by_slug(&list.faction)
-        .ok_or("the list's faction")?
-        .faction_id;
+    let granted = list
+        .grants
+        .iter()
+        .map(|grant| {
+            catalog
+                .factions()
+                .faction_by_slug(&grant.faction)
+                .map(|faction| faction.faction_id)
+                .ok_or_else(|| format!("the grant's faction {}", grant.faction))
+        })
+        .collect::<Result<std::collections::BTreeSet<_>, _>>()?;
+    assert!(!granted.is_empty(), "the list grants a faction");
     let ships_atlas = |slug: &str| {
         root()
             .join("textures")
             .join(format!("{slug}.png"))
             .is_file()
     };
-    let mut placeholder_starts = 0;
-    for loadout in loadouts
-        .loadouts
-        .iter()
-        .filter(|l| fielded.contains(&l.slug))
-    {
+    let mut fielded_starts = std::collections::BTreeSet::new();
+    for loadout in &loadouts.loadouts {
         let start: Vec<&str> = std::iter::once(loadout.town_hall.as_str())
             .chain(loadout.units.iter().map(|unit| unit.slug.as_str()))
             .collect();
         let hall = catalog
             .get_by_slug(&loadout.town_hall)
             .ok_or("a town hall")?;
-        let whole = hall.faction == placeholder_faction;
-        placeholder_starts += usize::from(whole);
+        let whole = granted.contains(&hall.faction);
+        if whole && fielded.contains(&loadout.slug) {
+            fielded_starts.insert(hall.faction);
+        }
         for unit_type in tech_closure(&catalog, &start) {
             let arch = catalog.get(unit_type)?;
             let required = whole || start.contains(&arch.slug.as_str()) || ships_atlas(&arch.slug);
@@ -316,8 +338,8 @@ fn every_identity_a_shipped_loadout_fields_is_presentable() -> TestResult {
         }
     }
     assert_eq!(
-        placeholder_starts, 1,
-        "one shipped scenario fields the Swarm's start"
+        fielded_starts, granted,
+        "a shipped scenario fields each granted faction's start"
     );
     Ok(())
 }

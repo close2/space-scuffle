@@ -30,13 +30,14 @@
 
 use crate::ledger::NumberedRecord;
 use crate::media::media_paths;
-use crate::media::{load_unit_media, LoadedUnitMedia, MediaLoadError};
+use crate::media::{load_unit_media, LoadedUnitMedia, MediaLoadError, UnitMediaFiles};
 use crate::mode_media::ModeAtlasId;
 use crate::placeholders::PlaceholderList;
 use crate::provenance::{
     frame_hashes, provenance_path, verify_mode_provenance, verify_provenance_verdict,
     ModeVerifyContext, ProvenanceVerdict, RequiredSet, Tier, UnverifiedReason, VerifyContext,
 };
+use crate::FlipbookAtlasMeta;
 use serde::Serialize;
 use sim_core::UnitCatalog;
 use sim_types::AnimState;
@@ -127,11 +128,57 @@ pub struct MediaAuditRecord {
     pub placeholder_donor: Option<String>,
 }
 
+/// The admitted facts of one identity's media that its audit record reports.
+struct AdmittedEvidence<'a> {
+    metadata: &'a FlipbookAtlasMeta,
+    strip_height: u32,
+    png_digest: &'a str,
+    metadata_digest: &'a str,
+    alpha_range: [u8; 2],
+}
+
 impl MediaAuditRecord {
     /// Builds evidence from bytes admitted by the exact loader, without provenance checks;
     /// `concept_digest` is supplied only from successfully read explicit concept PNG bytes.
     #[must_use]
     pub fn loaded(slug: &str, media: &LoadedUnitMedia, concept_digest: Option<&str>) -> Self {
+        Self::admitted(
+            slug,
+            &AdmittedEvidence {
+                metadata: &media.metadata,
+                strip_height: media.strip_height,
+                png_digest: &media.png_digest,
+                metadata_digest: &media.metadata_digest,
+                alpha_range: media.alpha_range,
+            },
+            concept_digest,
+        )
+    }
+
+    /// Builds the same evidence as [`Self::loaded`] for an identity whose PNG bytes were read
+    /// but not decoded again because another identity's PNG with the same digest already was:
+    /// `alpha_range` is that decode's, which the identical bytes share.
+    #[must_use]
+    pub fn loaded_shared(
+        slug: &str,
+        files: &UnitMediaFiles,
+        alpha_range: [u8; 2],
+        concept_digest: Option<&str>,
+    ) -> Self {
+        Self::admitted(
+            slug,
+            &AdmittedEvidence {
+                metadata: &files.metadata,
+                strip_height: files.strip_height,
+                png_digest: &files.png_digest,
+                metadata_digest: &files.metadata_digest,
+                alpha_range,
+            },
+            concept_digest,
+        )
+    }
+
+    fn admitted(slug: &str, media: &AdmittedEvidence<'_>, concept_digest: Option<&str>) -> Self {
         let mut ranges: BTreeMap<(u32, u32), Vec<AnimState>> = BTreeMap::new();
         for (&action, slice) in &media.metadata.actions {
             ranges
@@ -141,14 +188,14 @@ impl MediaAuditRecord {
         }
         Self {
             slug: slug.into(),
-            status: if concept_digest == Some(media.png_digest.as_str()) {
+            status: if concept_digest == Some(media.png_digest) {
                 MediaAuditStatus::KnownConceptDuplicate
             } else {
                 MediaAuditStatus::LegacyUnverified
             },
             failure: None,
-            png_digest: Some(media.png_digest.clone()),
-            metadata_digest: Some(media.metadata_digest.clone()),
+            png_digest: Some(media.png_digest.to_owned()),
+            metadata_digest: Some(media.metadata_digest.to_owned()),
             dimensions: Some([media.metadata.frame_width, media.strip_height]),
             alpha_range: Some(media.alpha_range),
             actions: media.metadata.actions.keys().copied().collect(),
@@ -318,7 +365,7 @@ impl MediaAuditReport {
             })
             .map(MediaAuditRecord::summary)
             .collect();
-        for entry in list.map_or(&[][..], |list| &list.placeholders) {
+        for (_, entry) in list.into_iter().flat_map(PlaceholderList::entries) {
             let installed = self.entries.iter().any(|e| {
                 e.slug == entry.slug
                     && e.status == MediaAuditStatus::InterimPlaceholder

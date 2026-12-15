@@ -1,56 +1,126 @@
-// Interim placeholder media (plan docs/plans/2026-12-15-swarm-playable.md D-1 to D-5).
-// Authorised by Q0223 (b) for the Sylvan Swarm only. Each entry shows a real, verified atlas of
-// another identity until the owner's media pipeline delivers the identity's own clips.
-// Remove an entry in the commit that installs the identity's real atlas.
+// Interim placeholder media (plan docs/plans/2026-12-15-swarm-playable.md D-1 to D-5 and
+// Amendment 2). One grant per faction, each authorised by the owner answer it names: Q0223 (b)
+// for the Sylvan Swarm, Q0227 (b) for the Nocturne Coven and the Cosmic Enclave. Each entry
+// shows a real, verified atlas of another identity until the owner's media pipeline delivers the
+// identity's own clips. Remove an entry in the commit that installs the identity's real atlas.
 //
-// Donors follow D-3's rule, in order: every published state; a Swarm donor, then Enclave, then
-// Directorate; the same mover; a different donor from its neighbours where the pool allows;
-// structures from Directorate domes of the same footprint where possible.
+// Donors follow D-3's rule, in order: every published state; the faction's own donors, then the
+// other factions that are not its skirmish opponent (the Directorate), then the Directorate's;
+// the same mover; a different donor from its neighbours where the pool allows; structures from
+// Directorate domes of the same footprint, never the opponent's town hall. The Coven's rows are
+// the Swarm's twins (faction_derivations.ron), so each Coven identity shows its Swarm twin's
+// donor, or its twin's own atlas where that is verified. A legacy atlas (`rhino_beetle`) is
+// neither a donor nor replaced: a real atlas always wins (D-4). The Enclave identities that grey
+// matting WP-H4b baked (`psi_grey` among them) left this list in the commit that installed them.
 (
-    format_version: 1,
-    authority: "Q0223 (b)",
-    faction: "sylvan_swarm",
-    placeholders: [
-        // Units. The worker publishes Cast, which only this donor has.
-        (slug: "nectar_worker", donor: "welder_drone"),
-        (slug: "amber_pollen_dome", donor: "mothership_carrier"),
-        (slug: "amber_ferry_dome", donor: "mothership_carrier"),
-        (slug: "amber_ferry_cocoon", donor: "mothership_carrier"),
-        (slug: "hive_matron", donor: "burrow_scorpion"),
-        (slug: "razor_mantis", donor: "brood_mite"),
-        (slug: "volatile_tick", donor: "brood_mite"),
-        (slug: "baneling_cocoon", donor: "brood_mite"),
-        (slug: "grove_larva", donor: "brood_mite"),
-        (slug: "grove_larva_egg", donor: "brood_mite"),
-        (slug: "mortar_stag", donor: "burrow_scorpion"),
-        (slug: "ravager_cocoon", donor: "burrow_scorpion"),
-        (slug: "thorn_viper", donor: "burrow_scorpion"),
-        (slug: "lurker_egg", donor: "burrow_scorpion"),
-        (slug: "mycelium_shaman", donor: "burrow_scorpion"),
-        (slug: "stag_behemoth", donor: "burrow_scorpion"),
-        (slug: "sonic_bat", donor: "saucer_interceptor"),
-        (slug: "tongue_chameleon", donor: "saucer_interceptor"),
-        (slug: "sky_leviathan", donor: "spore_matriarch"),
-        (slug: "brood_lord_cocoon", donor: "spore_matriarch"),
-        // Structures. Never the opponent's town hall for the Swarm's.
-        (slug: "ancient_tree_dome", donor: "orbital_relay_dome"),
-        (slug: "canopy_grove_dome", donor: "planetary_bulwark_dome"),
-        (slug: "primal_world_tree_dome", donor: "planetary_bulwark_dome"),
-        (slug: "spore_vent_dome", donor: "plasma_siphon_dome"),
-        (slug: "spawning_hollow_dome", donor: "assembly_bay_dome"),
-        (slug: "metamorphic_chamber_dome", donor: "mechanics_lab_dome"),
-        (slug: "carapace_mound_dome", donor: "fortress_bunker_dome"),
-        (slug: "caustic_nursery_dome", donor: "machining_plant_dome"),
-        (slug: "spine_den_dome", donor: "covert_ops_nexus_dome"),
-        (slug: "burrow_spire_dome", donor: "aerospace_hangar_dome"),
-        (slug: "infestation_nursery_dome", donor: "weapons_arsenal_dome"),
-        (slug: "subterranean_network_dome", donor: "fusion_reactor_dome"),
-        (slug: "tunnel_maw_dome", donor: "fusion_reactor_dome"),
-        (slug: "behemoth_den_dome", donor: "mechanics_lab_dome"),
-        (slug: "thorn_lasher_dome", donor: "flak_array_dome"),
-        (slug: "spore_spire_dome", donor: "flak_array_dome"),
-        (slug: "chitin_spire_dome", donor: "tech_module_pod"),
-        (slug: "apex_spire_dome", donor: "tech_module_pod"),
-        (slug: "moss_seedpod_dome", donor: "radar_beacon_dome"),
+    format_version: 2,
+    grants: [
+        (
+            authority: "Q0223 (b)",
+            faction: "sylvan_swarm",
+            placeholders: [
+                // Units. The worker publishes Cast, which only this donor has.
+                (slug: "nectar_worker", donor: "welder_drone"),
+                (slug: "amber_pollen_dome", donor: "mothership_carrier"),
+                (slug: "amber_ferry_dome", donor: "mothership_carrier"),
+                (slug: "amber_ferry_cocoon", donor: "mothership_carrier"),
+                (slug: "hive_matron", donor: "burrow_scorpion"),
+                (slug: "razor_mantis", donor: "brood_mite"),
+                (slug: "volatile_tick", donor: "brood_mite"),
+                (slug: "baneling_cocoon", donor: "brood_mite"),
+                (slug: "grove_larva", donor: "brood_mite"),
+                (slug: "grove_larva_egg", donor: "brood_mite"),
+                (slug: "mortar_stag", donor: "burrow_scorpion"),
+                (slug: "ravager_cocoon", donor: "burrow_scorpion"),
+                (slug: "thorn_viper", donor: "burrow_scorpion"),
+                (slug: "lurker_egg", donor: "burrow_scorpion"),
+                (slug: "mycelium_shaman", donor: "burrow_scorpion"),
+                (slug: "stag_behemoth", donor: "burrow_scorpion"),
+                (slug: "sonic_bat", donor: "saucer_interceptor"),
+                (slug: "tongue_chameleon", donor: "saucer_interceptor"),
+                (slug: "sky_leviathan", donor: "spore_matriarch"),
+                (slug: "brood_lord_cocoon", donor: "spore_matriarch"),
+                // Structures. Never the opponent's town hall for the Swarm's.
+                (slug: "ancient_tree_dome", donor: "orbital_relay_dome"),
+                (slug: "canopy_grove_dome", donor: "planetary_bulwark_dome"),
+                (slug: "primal_world_tree_dome", donor: "planetary_bulwark_dome"),
+                (slug: "spore_vent_dome", donor: "plasma_siphon_dome"),
+                (slug: "spawning_hollow_dome", donor: "assembly_bay_dome"),
+                (slug: "metamorphic_chamber_dome", donor: "mechanics_lab_dome"),
+                (slug: "carapace_mound_dome", donor: "fortress_bunker_dome"),
+                (slug: "caustic_nursery_dome", donor: "machining_plant_dome"),
+                (slug: "spine_den_dome", donor: "covert_ops_nexus_dome"),
+                (slug: "burrow_spire_dome", donor: "aerospace_hangar_dome"),
+                (slug: "infestation_nursery_dome", donor: "weapons_arsenal_dome"),
+                (slug: "subterranean_network_dome", donor: "fusion_reactor_dome"),
+                (slug: "tunnel_maw_dome", donor: "fusion_reactor_dome"),
+                (slug: "behemoth_den_dome", donor: "mechanics_lab_dome"),
+                (slug: "thorn_lasher_dome", donor: "flak_array_dome"),
+                (slug: "spore_spire_dome", donor: "flak_array_dome"),
+                (slug: "chitin_spire_dome", donor: "tech_module_pod"),
+                (slug: "apex_spire_dome", donor: "tech_module_pod"),
+                (slug: "moss_seedpod_dome", donor: "radar_beacon_dome"),
+            ],
+        ),
+        (
+            authority: "Q0227 (b)",
+            faction: "nocturne_coven",
+            placeholders: [
+                // Units.
+                (slug: "ghoul_thrall", donor: "welder_drone"),
+                (slug: "crypt_stalker", donor: "brood_mite"),
+                (slug: "blighted_bloater", donor: "brood_mite"),
+                (slug: "necro_mortar", donor: "burrow_scorpion"),
+                (slug: "bone_juggernaut", donor: "burrow_scorpion"), // its twin's atlas is legacy
+                (slug: "blood_spitter", donor: "burrow_scorpion"),
+                (slug: "grave_burrower", donor: "burrow_scorpion"), // its twin's own atlas
+                (slug: "vampire_bat_fiend", donor: "saucer_interceptor"),
+                (slug: "dread_gargoyle", donor: "spore_matriarch"),
+                (slug: "dread_nosferatu", donor: "spore_matriarch"), // its twin's own atlas
+                (slug: "abomination_behemoth", donor: "burrow_scorpion"),
+                (slug: "vampire_matriarch", donor: "burrow_scorpion"),
+                (slug: "necro_acolyte", donor: "burrow_scorpion"),
+                (slug: "spectral_lasher", donor: "saucer_interceptor"),
+                (slug: "soul_lantern", donor: "mothership_carrier"),
+                (slug: "blood_batling", donor: "brood_mite"), // its twin's own atlas
+                (slug: "soul_ferry", donor: "mothership_carrier"),
+                (slug: "crypt_grub", donor: "brood_mite"),
+                (slug: "burial_shroud", donor: "brood_mite"),
+                (slug: "blighted_bloater_shroud", donor: "brood_mite"),
+                (slug: "necro_mortar_shroud", donor: "burrow_scorpion"),
+                (slug: "grave_burrower_shroud", donor: "burrow_scorpion"),
+                (slug: "dread_nosferatu_shroud", donor: "spore_matriarch"),
+                (slug: "soul_ferry_shroud", donor: "mothership_carrier"),
+                // Structures.
+                (slug: "crypt_citadel", donor: "orbital_relay_dome"),
+                (slug: "vampire_keep", donor: "planetary_bulwark_dome"),
+                (slug: "cathedral_of_night", donor: "planetary_bulwark_dome"),
+                (slug: "blood_well", donor: "plasma_siphon_dome"),
+                (slug: "graveyard_pit", donor: "assembly_bay_dome"),
+                (slug: "alchemical_ossuary", donor: "mechanics_lab_dome"),
+                (slug: "bone_turret", donor: "flak_array_dome"),
+                (slug: "gargoyle_perch", donor: "flak_array_dome"),
+                (slug: "flesh_forge", donor: "fortress_bunker_dome"),
+                (slug: "plague_vat", donor: "machining_plant_dome"),
+                (slug: "gargoyle_rookery", donor: "covert_ops_nexus_dome"),
+                (slug: "catacomb_shaft", donor: "aerospace_hangar_dome"),
+                (slug: "belfry_spire", donor: "tech_module_pod"),
+                (slug: "blood_belfry", donor: "tech_module_pod"),
+                (slug: "necromancy_sanctum", donor: "weapons_arsenal_dome"),
+                (slug: "shadow_tunnel", donor: "fusion_reactor_dome"),
+                (slug: "abomination_vault", donor: "mechanics_lab_dome"),
+                (slug: "grave_cairn", donor: "radar_beacon_dome"),
+                (slug: "shadow_maw", donor: "fusion_reactor_dome"),
+            ],
+        ),
+        (
+            authority: "Q0227 (b)",
+            faction: "cosmic_enclave",
+            placeholders: [
+                // Units. The Enclave's own verified donors are its two flyers.
+                (slug: "grav_harvester", donor: "welder_drone"), // the only verified Cast
+                (slug: "flying_saucer", donor: "saucer_interceptor"),
+            ],
+        ),
     ],
 )

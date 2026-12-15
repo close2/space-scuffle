@@ -151,15 +151,22 @@
 //!   passed on the previous values, so no smog code or output changed. Old values: startup
 //!   `0xe8c4_a287_a561_ee4b`, Visual Lab `0xe693_e1e0_09cd_aba2`, swarm `0x6d82_65a1_b8dd_97dd`,
 //!   live battle `0x7054_6874_6ce7_4a47`.
-//! - The Cosmic Enclave hand-in, WP-H4b (plan `2026-12-09-grey-backdrop-ml-matting`, §A7.15),
-//!   re-recorded the four system goldens (glibc 2.41, `x86_64`), because it adds or replaces the
-//!   atlases of 28 Enclave identities, `pulse_bot`, `welder_drone` and `psi_grey` and re-copies six
-//!   placeholders (values first recorded at `861bce46`: startup `0xc951_2eb7_72cc_fdb3`, Visual
-//!   Lab `0x393d_fde5_4ef1_d432`, swarm `0xa135_8351_72af_b185`, live battle
-//!   `0xa738_d131_c4e7_5bff`; re-recorded with the welder and `psi_grey`). With
-//!   `assets/textures` put back to `220cb88e`, all nineteen tests passed on the previous values, so
-//!   no smog code or output changed. Old values: startup `0xfaca_cbcb_1ff0_335b`, Visual Lab
+//! - The interim placeholders of the Nocturne Coven and the Cosmic Enclave (plan
+//!   `2026-12-15-swarm-playable`, Amendment 2, Q0227 (b)) re-recorded the four system goldens
+//!   (glibc 2.41, `x86_64`), because they add 71 identities' atlases to `assets/textures`. With
+//!   those 213 files moved out, all nineteen tests passed on the previous values, so no smog code
+//!   or output changed. Old values: startup `0xfaca_cbcb_1ff0_335b`, Visual Lab
 //!   `0x1cf7_0a29_93dc_9662`, swarm `0xb189_9955_d353_1f6d`, live battle `0x11ba_8f33_93ee_3607`.
+//! - The Cosmic Enclave hand-in, WP-H4b (plan `2026-12-09-grey-backdrop-ml-matting`, §A7.15),
+//!   re-recorded the four system goldens (glibc 2.41, `x86_64`) on its branch, because it adds or
+//!   replaces the atlases of 28 Enclave identities, `pulse_bot`, `welder_drone` and `psi_grey`; with
+//!   `assets/textures` put back to `220cb88e`, all nineteen tests passed on the previous values. On
+//!   merging `1429c811` (which retired the 26 Enclave placeholders its real atlases replace) the
+//!   goldens kept the branch's values and differ from main's. With `assets/textures`,
+//!   `assets/media` and this file put back to `1429c811`, all nineteen tests passed on main's
+//!   values, so no smog code or output changed.
+//!   Old values: startup `0xf851_8514_f86a_8a43`, Visual Lab `0x65ee_2c4d_63d6_2eb2`, swarm
+//!   `0xcbc0_0745_fb78_f825`, live battle `0xf558_ebc6_81f9_08df`.
 //! - A golden may only change together with a deliberate, documented change in smog output.
 
 #![allow(
