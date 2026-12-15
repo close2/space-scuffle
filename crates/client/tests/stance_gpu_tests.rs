@@ -177,6 +177,14 @@ const BODY_KEPT: f32 = 0.85;
 /// Share of that body's pixels allowed below [`BODY_KEPT`] (its rim, which blends with the
 /// ground at the outline).
 const BODY_DARKENED_SHARE: f64 = 0.05;
+/// Levels (largest channel) by which a pixel of the bare shot must differ from the empty shot to
+/// count as drawn by the unit at all. A straight-alpha atlas (grey matting plan, `FLAG_MEDIA_ALPHA`)
+/// leaves most of the bubble's disc clear glass, through which the darkened ground rightly shows;
+/// only what the unit draws is its body.
+const BODY_DRAWN_LEVEL: u8 = 32;
+/// Least number of body pixels the unit behind the furrow must draw, so the check never passes
+/// on an empty mask.
+const BODY_MIN_PIXELS: usize = 20;
 /// Outer falloff of the anchored look: the ground's factor goes from 0.95 to 0.75 over at
 /// least this share of the unit's radius (review 3, A3-1: round 3's edge stepped within a pixel).
 const FALLOFF_RADII: f32 = 0.15;
@@ -406,7 +414,7 @@ fn concealment_and_stance_poses_read_as_the_plan_asks() -> TestResult {
         "the unit behind the furrow is in sight"
     );
     let (siege_mid, siege_mid_bare) = (shot(Shot::SiegeMid)?, shot(Shot::SiegeMidBare)?);
-    let body = body_kept(&siege_mid_bare, &siege_mid, behind);
+    let body = body_kept(&empty, &siege_mid_bare, &siege_mid, behind);
     let ground_round = foot_darkened(&siege_mid_bare, &siege_mid, behind);
     eprintln!(
         "driver {driver}: a unit on the back of the siege furrow: {} of {} body pixels keep less \
@@ -415,6 +423,11 @@ fn concealment_and_stance_poses_read_as_the_plan_asks() -> TestResult {
         body.darkened, body.pixels, body.lowest
     );
     assert!(ground_round > 0, "the furrow runs under the unit behind it");
+    assert!(
+        body.pixels >= BODY_MIN_PIXELS,
+        "the unit behind the furrow draws a body: {} pixels",
+        body.pixels
+    );
     assert!(
         (body.darkened as f64) <= BODY_DARKENED_SHARE * body.pixels as f64,
         "the furrow darkens the body of the unit standing on it: {} of {}",
@@ -612,7 +625,7 @@ fn linear_luminance(pixel: [u8; 3]) -> f32 {
 
 /// How much light the body of `unit` keeps in `after` against `before`.
 struct BodyKept {
-    /// Body pixels (within 0.9 screen radii, short of the rim).
+    /// Body pixels: within 0.9 screen radii, drawn by the unit, the more strongly drawn half.
     pixels: usize,
     /// Of them, those keeping less than [`BODY_KEPT`] of their light.
     darkened: usize,
@@ -620,23 +633,45 @@ struct BodyKept {
     lowest: f32,
 }
 
-/// [`BodyKept`] of `unit` between `before` and `after`.
-fn body_kept(before: &image::RgbImage, after: &image::RgbImage, unit: UnitView) -> BodyKept {
+/// [`BodyKept`] of `unit` between `before` and `after`. The body is what the unit itself draws
+/// over the `empty` shot: of the pixels within 0.9 screen radii that differ from `empty` by at
+/// least [`BODY_DRAWN_LEVEL`], the half drawn most strongly (at least the median difference).
+/// A pixel the unit covers only faintly (clear glass, a soft rim) shows the ground behind it,
+/// and a darkening element below the bubble rightly darkens it; a darkening element drawn over
+/// the bubble would darken the strongly drawn half as much as the ground.
+fn body_kept(
+    empty: &image::RgbImage,
+    before: &image::RgbImage,
+    after: &image::RgbImage,
+    unit: UnitView,
+) -> BodyKept {
+    let mut drawn: Vec<(u8, u32, u32)> = Vec::new();
+    for_disc(before, unit, 0.9, |x, y| {
+        let (was, bare) = (empty.get_pixel(x, y).0, before.get_pixel(x, y).0);
+        let level = (0..3).map(|c| was[c].abs_diff(bare[c])).max().unwrap_or(0);
+        if level >= BODY_DRAWN_LEVEL {
+            drawn.push((level, x, y));
+        }
+    });
+    drawn.sort_unstable();
+    let median = drawn
+        .get(drawn.len() / 2)
+        .map_or(u8::MAX, |(level, ..)| *level);
     let mut kept = BodyKept {
         pixels: 0,
         darkened: 0,
         lowest: 1.0,
     };
-    for_disc(before, unit, 0.9, |x, y| {
-        let was = linear_luminance(before.get_pixel(x, y).0);
+    for (_, x, y) in drawn.iter().filter(|(level, ..)| *level >= median) {
+        let was = linear_luminance(before.get_pixel(*x, *y).0);
         if was <= 1e-3 {
-            return;
+            continue;
         }
-        let share = linear_luminance(after.get_pixel(x, y).0) / was;
+        let share = linear_luminance(after.get_pixel(*x, *y).0) / was;
         kept.pixels += 1;
         kept.lowest = kept.lowest.min(share);
         kept.darkened += usize::from(share < BODY_KEPT);
-    });
+    }
     kept
 }
 
