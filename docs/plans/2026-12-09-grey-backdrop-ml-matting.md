@@ -2699,8 +2699,9 @@ widen §A3.9's hovering-state rule.
 - **`psi_grey`.** The orchestrator extended the owner's `pulse_bot` decision to its ground Idle (growth −1.62 %,
   departure 1.78 %): `scale_lock: false`, with the default cross-fade of 2, judged on its sheet. All three states ship.
 
-**Not shipped.** `flying_saucer` (Attack) and `grav_harvester` (Cast) publish a state with no g3 clip in the media
-repository; the strict audit refuses an atlas without it (`PublishedActionMissing`). They wait for new Flow clips.
+**Held, then shipped.** `flying_saucer` (Attack) and `grav_harvester` (Cast) published a state with no g3 clip in
+the media repository, and the strict audit refuses an atlas without it (`PublishedActionMissing`). They were held
+until the media repository's `118c1895` added both clips (below).
 
 **Owner's approval (2026-12-15).** The owner said: "consider all sheets approved. as mentioned I can always
 recreate them". That approves this package's review sheets (S-4), and the sheets of later WP-H4 packages in advance.
@@ -2712,6 +2713,13 @@ records and manifests. `flying_saucer` and `grav_harvester` stay placeholders. P
 install` re-copied the eight placeholders whose donors this package re-baked (`grav_harvester` and `ghoul_thrall` on
 `welder_drone`; `flying_saucer`, `vampire_bat_fiend` and `spectral_lasher` on `saucer_interceptor`; `soul_lantern`,
 `soul_ferry` and `soul_ferry_shroud` on `mothership_carrier`). The list holds 84 placeholders.
+
+**`flying_saucer` and `grav_harvester` (2026-12-15, after the merge).** The media repository's commit `118c1895`
+added the two missing clips (`flying_saucer_attack`, `grav_harvester_cast`). Both identities are handed in whole,
+every state baked with the default seam treatment; the scale lock refused none, so neither takes a `loops`
+override. Their `media` references use `118c1895`; every earlier reference stays at `1f3b91c6`. Their entries leave
+`interim_placeholders.ron` in the commit that installs their atlases, and with them the Enclave's grant (Q0227 (b)),
+which lists nothing more. No placeholder uses either as a donor. The list holds 82 placeholders.
 
 **Tests the hand-in needed.**
 - `crates/client/tests/data/flipbook_coverage.ron` gains the 26 new flipbooks.

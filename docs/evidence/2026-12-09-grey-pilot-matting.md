@@ -1146,7 +1146,7 @@ restart on the sheet). 8.55 MB of PNG, replacing the slate atlas.
   bakes as §15.2 measured (Idle `scale_lock: false`, cross-fade 0), 3.99 MB of PNG; `nectar_worker` is re-copied.
 - **`psi_grey` ships** with `scale_lock: false` on its Idle (the owner's `pulse_bot` decision, extended by the
   orchestrator), cross-fade 2 judged on its sheet; 6.12 MB of PNG.
-- `flying_saucer` and `grav_harvester` stay held for new Flow clips.
+- `flying_saucer` and `grav_harvester` stay held for new Flow clips (shipped later, 16.6).
 
 | Identity | State | Plate set | P-3 | P-5 | P-6 | P-7 | P-9 |
 |---|---|---|---:|---:|---:|---|---|
@@ -1157,6 +1157,29 @@ restart on the sheet). 8.55 MB of PNG, replacing the slate atlas.
 | `welder_drone` | walk | `f269e9f03de6cc15` | 1 | 0 | 0 | 175–176 | none |
 | `welder_drone` | attack | `577f157055bc33db` | 0 | 16 | 1 | 140–178 | 1 frames (53..=53, 210..210 px) |
 | `welder_drone` | cast | `bc611206bbe41d6b` | 0 | 0 | 0 | 176–180 | 1 frames (61..=61, 200..200 px) |
+
+### 16.6 `flying_saucer` and `grav_harvester` (media `118c1895`)
+
+The media repository's commit `118c1895` added `flying_saucer_attack` and `grav_harvester_cast`. Both identities
+bake whole from it (release baker, `--media-source` at `118c1895`; earlier references stay at `1f3b91c6`). The seam
+treatment is the default for every looping state (scale lock 0 per mille, cross-fade 2); nothing was refused, so no
+override is added. 19.07 MB of PNG in all, replacing their interim placeholders. `grav_harvester`'s Attack P-9 chain
+is the 23-frame gem ring already inspected (Amendment 8). On the sheets, the subject is whole over both grounds, and
+the Attack and Cast effects reach the cell's edge.
+
+| Identity | State | Plate set | P-3 | P-5 | P-6 | P-7 | P-9 |
+|---|---|---|---:|---:|---:|---|---|
+| `flying_saucer` | idle | `55b09a64b4d00413` | 0 | 0 | 0 | 242–242 | none |
+| `flying_saucer` | walk | `1911baa8084ee01c` | 0 | 12 | 0 | 233–234 | none |
+| `flying_saucer` | attack | `d3ab840ed2a0470c` | 0 | 0 | 0 | 233–250 | none |
+| `grav_harvester` | idle | `340eed21f42feadc` | 0 | 0 | 0 | 198–199 | none |
+| `grav_harvester` | walk | `4b254e250cda417f` | 1 | 0 | 0 | 205–208 | none |
+| `grav_harvester` | attack | `93e8e519ef3944cc` | 0 | 0 | 0 | 187–226 | 23 frames (22..=44, 215..687 px) |
+| `grav_harvester` | cast | `6047aa6aa9b54487` | 0 | 0 | 0 | 198–232 | none |
+
+Their entries and the Enclave's now-empty grant leave `interim_placeholders.ron`; no placeholder uses either as a
+donor. `placeholders check`: 82 placeholders, every one installed. `audit-media --strict`: 34 of 34 required
+identities verified, both `Verified`.
 
 - **Tests after the decisions** (one step at a time under `~/scratch/bin/heavy-run`): `provenance_tests` 43 of 43
   (with the format-1 fixture), `placeholder_tests`, `media_tests`, `matte_v2_tests` and `smog_golden_tests` (goldens

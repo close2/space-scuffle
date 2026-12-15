@@ -1,6 +1,6 @@
 // Interim placeholder media (plan docs/plans/2026-12-15-swarm-playable.md D-1 to D-5 and
 // Amendment 2). One grant per faction, each authorised by the owner answer it names: Q0223 (b)
-// for the Sylvan Swarm, Q0227 (b) for the Nocturne Coven and the Cosmic Enclave. Each entry
+// for the Sylvan Swarm, Q0227 (b) for the Nocturne Coven (and, until WP-H4b, the Cosmic Enclave). Each entry
 // shows a real, verified atlas of another identity until the owner's media pipeline delivers the
 // identity's own clips. Remove an entry in the commit that installs the identity's real atlas.
 //
@@ -11,7 +11,8 @@
 // the Swarm's twins (faction_derivations.ron), so each Coven identity shows its Swarm twin's
 // donor, or its twin's own atlas where that is verified. A legacy atlas (`rhino_beetle`) is
 // neither a donor nor replaced: a real atlas always wins (D-4). The Enclave identities that grey
-// matting WP-H4b baked (`psi_grey` among them) left this list in the commit that installed them.
+// matting WP-H4b baked (`psi_grey` among them) left this list in the commit that installed them;
+// once all 28 it listed had real atlases, the Enclave's grant was removed with its last entries.
 (
     format_version: 2,
     grants: [
@@ -111,15 +112,6 @@
                 (slug: "abomination_vault", donor: "mechanics_lab_dome"),
                 (slug: "grave_cairn", donor: "radar_beacon_dome"),
                 (slug: "shadow_maw", donor: "fusion_reactor_dome"),
-            ],
-        ),
-        (
-            authority: "Q0227 (b)",
-            faction: "cosmic_enclave",
-            placeholders: [
-                // Units. The Enclave's own verified donors are its two flyers.
-                (slug: "grav_harvester", donor: "welder_drone"), // the only verified Cast
-                (slug: "flying_saucer", donor: "saucer_interceptor"),
             ],
         ),
     ],
