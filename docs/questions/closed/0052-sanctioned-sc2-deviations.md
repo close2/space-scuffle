@@ -81,3 +81,21 @@ Sanctioned by the owner's answer to [Q0140](0140-unit-exit-placement.md), for pl
   asymmetric advantages by spawn position and base placement; orienting unrallied spawns to the map's centre makes
   symmetric spawn positions behave identically and sends units out facing the battlefield rather than against a back
   edge.
+
+## Addendum (2026-12-15): six unsourced behaviours kept, from Q0225
+
+Accepted as recorded minor deviations by the owner's answer to
+[Q0225](0225-accept-unsourced-items-as-deviations.md), option (b) (open-bug survey
+`docs/evidence/2026-12-15-open-bug-survey.md` P-6). Each keeps today's behaviour, stays in the bug register of
+`DESIGN.md` §4 as a kept minor deviation, and is reopened and planned against its source if a StarCraft II 5.0.14
+source (a replay, an editor test, a reference) appears:
+
+- **B-5:** damage point and backswing do not hold an automatically attacking unit beyond what the attack itself
+  models.
+- **B-89:** the Liberator analogue's anti-air weapon is a hull weapon, not one turning on the `Liberator` turret.
+- **B-96:** an order queued behind a switch into an anchoring mode stays at the front of the anchored unit's queue.
+  This also covers B-176's queued `Move`; its non-queued `Move` is refused (plan
+  `docs/plans/2026-11-23-stance-checked-orders.md` Amendment 1).
+- **B-315:** Blink and Shadow Stride ignore their teleport's `TeleportFlags TestCliff`.
+- **B-339:** a permanently cloaked unit (the Dark Templar analogue) is concealed from its creation, warp-in included.
+- **B-351:** `PeonDisableCollision` on Terran and Protoss builds is not modelled.
