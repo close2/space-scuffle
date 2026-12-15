@@ -306,6 +306,11 @@ fn blink_rejection_is_before_energy_cooldown_and_all_entity_mutation() -> TestRe
         facing_arc_deg: SimScalar::from_i32(360),
         transient: false,
         channel: None,
+        prep_ticks: 0,
+        range_slop: SimScalar::ZERO,
+        uninterruptible: false,
+        silences_weapons: false,
+        finish_ticks: 0,
     }];
     f.world.entities.get_mut(&id).ok_or("actor")?.energy = SimScalar::from_num(20);
     f.world.map.place_structure(
@@ -598,6 +603,11 @@ fn registered_foundation_placement_rejects_before_any_actor_or_map_mutation() ->
         facing_arc_deg: SimScalar::from_i32(360),
         transient: false,
         channel: None,
+        prep_ticks: 0,
+        range_slop: SimScalar::ZERO,
+        uninterruptible: false,
+        silences_weapons: false,
+        finish_ticks: 0,
     }];
     let id = f.world.spawn_structure(kind, PlayerId(0), 10, 10)?;
     f.world.entities.get_mut(&id).ok_or("foundation")?.energy = SimScalar::from_num(100);

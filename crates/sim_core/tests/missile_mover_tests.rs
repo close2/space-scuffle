@@ -2312,6 +2312,28 @@ fn reference_digests(
 /// that tree joins with the digests of the tree that ships it (the Thor analogue's Explosive
 /// Payload, plan `2026-12-09-permanent-cloak-and-thor-modes` WP3, `46936795`).
 const T1_REFERENCE: &[(&str, MoverType, [u64; 4])] = &[
+    // Recorded at the Battlecruiser analogue's addition (plan
+    // `2026-12-15-hellbat-archon-battlecruiser` D-6): its batteries fly MissileDefault's 1.05.
+    (
+        "star_dreadnought",
+        MoverType::Ground,
+        [
+            0x6b9a_1f31_45e6_a8c3,
+            0xfc64_5af3_f63b_8109,
+            0x5d31_e745_e17c_bf70,
+            0x2904_6a6a_0e4e_89e0,
+        ],
+    ),
+    (
+        "star_dreadnought",
+        MoverType::Air,
+        [
+            0x6b9a_1f31_45e6_a8c3,
+            0xfc64_5af3_f63b_8109,
+            0x5d31_e745_e17c_bf70,
+            0x9c70_eb9f_115f_c74f,
+        ],
+    ),
     (
         "rhino_beetle",
         MoverType::Ground,

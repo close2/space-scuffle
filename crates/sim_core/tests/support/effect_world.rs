@@ -77,6 +77,7 @@ pub fn context(world: &SimWorld, caster: Option<EntityId>, target: EffectTarget)
         origin: position,
         source_point: position,
         target,
+        cast_point: None,
     }
 }
 

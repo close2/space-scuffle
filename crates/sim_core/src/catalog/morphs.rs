@@ -17,6 +17,10 @@
 //! - a negative increment (a target cheaper than its source in minerals, gas or supply);
 //! - a hangar on either side (its launched members are linked to the morphing entity);
 //! - a declared reverse whose target has no forward morph back;
+//! - a random extra below 0, or a random extra or a selection-wide command on a structure's
+//!   morph (plan `2026-12-15-hellbat-archon-battlecruiser` D-1), and a morph re-timing
+//!   ([`UpgradeEffect::ModifyMorphTiming`], D-2) naming no unit morph or able to take its
+//!   morph's duration to 0 or its random maximum below 0;
 //! - a cycle of forward morphs; and a `morph_only` row that no morph reaches or that a
 //!   structure trains.
 //!
@@ -33,7 +37,8 @@
 
 use super::{UnitArchetype, UnitCatalog};
 use crate::error::{SimCoreError, SimResult};
-use sim_types::{MorphSpec, ShapeKind, SimScalar, Supply, UnitTypeId};
+use crate::upgrades::UpgradeCatalog;
+use sim_types::{MorphSpec, ShapeKind, SimScalar, Supply, UnitTypeId, UpgradeEffect};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What one morph costs on top of the source: the target's totals less the source's (plan D-2).
@@ -238,6 +243,13 @@ impl UnitCatalog {
         if spec.refund_percent > 100 {
             return Err(invalid(slug, "refund_percent", "must be at most 100"));
         }
+        if spec.random_delay_max_ticks < SimScalar::ZERO {
+            return Err(invalid(
+                slug,
+                "random_delay_max_ticks",
+                "must be at least 0",
+            ));
+        }
         self.validate_morph_requirements(slug, spec)?;
         if spec.queue == is_structure(source) {
             self.validate_morph_shape(source, target, spec)?;
@@ -335,6 +347,11 @@ impl UnitCatalog {
                 ("mobile_while_morphing", spec.mobile_while_morphing),
                 ("cancel_kills", spec.cancel_kills),
                 ("hatch_range", spec.hatch_range.is_some()),
+                (
+                    "random_delay_max_ticks",
+                    spec.random_delay_max_ticks != SimScalar::ZERO,
+                ),
+                ("to_selection", spec.to_selection),
             ];
             if let Some((field, _)) = unit_only.into_iter().find(|(_, set)| *set) {
                 return Err(invalid(slug, field, "a structure's morph cannot carry it"));
@@ -384,6 +401,83 @@ impl UnitCatalog {
                     "via",
                     "the cocoon differs from the source and the target",
                 ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks every morph re-timing ([`UpgradeEffect::ModifyMorphTiming`]; plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` D-2): its source archetype has a unit morph into
+    /// its target, and under any set of completed upgrades the morph's duration stays positive
+    /// and its random maximum at least 0, every negative delta summed onto the authored value.
+    /// The error names the upgrade whose delta first crosses a bound, in upgrade-id order.
+    ///
+    /// # Errors
+    /// [`SimCoreError::CatalogInvalidValue`] naming the upgrade and the field.
+    pub(super) fn validate_morph_timings(&self, upgrades: &UpgradeCatalog) -> SimResult<()> {
+        // The least duration and random maximum reachable per (source, target) morph.
+        let mut least: BTreeMap<(&str, &str), (SimScalar, SimScalar)> = BTreeMap::new();
+        for upgrade in upgrades.upgrades() {
+            for effect in &upgrade.effects {
+                let UpgradeEffect::ModifyMorphTiming {
+                    source_slug,
+                    into_slug,
+                    ticks_delta,
+                    random_delay_max_delta,
+                } = effect
+                else {
+                    continue;
+                };
+                let invalid = |field: &str, reason| SimCoreError::CatalogInvalidValue {
+                    definition: upgrade.slug.clone(),
+                    field: format!("ModifyMorphTiming.{field}"),
+                    reason,
+                };
+                let spec = self
+                    .get_by_slug(source_slug)
+                    .ok_or_else(|| {
+                        invalid(
+                            "source_slug",
+                            "must reference an archetype in the unit catalog",
+                        )
+                    })?
+                    .capabilities
+                    .morphs
+                    .iter()
+                    .find(|spec| {
+                        !spec.queue
+                            && self.get_by_slug(&spec.into).is_some_and(|into| {
+                                self.get_by_slug(into_slug)
+                                    .is_some_and(|named| named.unit_type_id == into.unit_type_id)
+                            })
+                    })
+                    .ok_or_else(|| {
+                        invalid(
+                            "into_slug",
+                            "must name a unit morph the source archetype has",
+                        )
+                    })?;
+                let entry = least
+                    .entry((source_slug.as_str(), into_slug.as_str()))
+                    .or_insert((spec.ticks, spec.random_delay_max_ticks));
+                if *ticks_delta < SimScalar::ZERO {
+                    entry.0 = entry.0.saturating_add(*ticks_delta);
+                }
+                if *random_delay_max_delta < SimScalar::ZERO {
+                    entry.1 = entry.1.saturating_add(*random_delay_max_delta);
+                }
+                if entry.0 <= SimScalar::ZERO {
+                    return Err(invalid(
+                        "ticks_delta",
+                        "must keep the morph's duration positive",
+                    ));
+                }
+                if entry.1 < SimScalar::ZERO {
+                    return Err(invalid(
+                        "random_delay_max_delta",
+                        "must not take the morph's random maximum below 0 ticks",
+                    ));
+                }
             }
         }
         Ok(())
@@ -568,6 +662,8 @@ mod tests {
             hatch_range: None,
             count: 1,
             disables_autocast_ticks: None,
+            random_delay_max_ticks: SimScalar::ZERO,
+            to_selection: false,
         })
     }
 
@@ -910,6 +1006,10 @@ mod tests {
 
     /// Every rule of the module docs refuses its case, naming the field.
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one table of refusals, each case a line; tests are exempt (charter §2.4)"
+    )]
     fn invalid_morphs_are_refused_naming_the_field() -> TestResult {
         let base = without_morphs()?;
         let cast = cast(&base)?;
@@ -951,6 +1051,10 @@ mod tests {
                 "morphs.via",
             ),
             (Box::new(|m| m.back_morph = true), "morphs.back_morph"),
+            (
+                Box::new(|m| m.random_delay_max_ticks = -SimScalar::ONE),
+                "morphs.random_delay_max_ticks",
+            ),
         ];
         for (edit, field) in unit_cases {
             let mut catalog = base.clone();
@@ -999,6 +1103,16 @@ mod tests {
                 Box::new(|m| m.cancel_kills = true),
                 hall_to,
                 "morphs.cancel_kills",
+            ),
+            (
+                Box::new(|m| m.random_delay_max_ticks = SimScalar::ONE),
+                hall_to,
+                "morphs.random_delay_max_ticks",
+            ),
+            (
+                Box::new(|m| m.to_selection = true),
+                hall_to,
+                "morphs.to_selection",
             ),
         ];
         for (edit, target, field) in structure_cases {

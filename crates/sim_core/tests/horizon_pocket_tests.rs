@@ -116,7 +116,11 @@ const POCKET_TOLERANCE: f64 = 0.1;
 /// structure's open footprint, each player's placement-only memory and the schema number are hashed;
 /// behaviour unchanged (WP4's trace-identity probe reproduces the previous value at schema 92, and no
 /// tumor burrows here; evidence §5).
-const SOLVER_CHECKSUM: u64 = 5_266_590_419_770_059_166;
+/// Re-pinned for checksum schema 94 (plan `2026-12-15-hellbat-archon-battlecruiser` WP8, 93 -> 94):
+/// each entity's merge and cast holds, each effect context's cast point and the merge command's
+/// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
+/// schema 93, reproduces the previous value).
+const SOLVER_CHECKSUM: u64 = 16_597_459_379_564_146_081;
 
 /// The attacker of the scene: radius 0.375, speed 0.1875, range 0.75, push priority 10.
 const ATTACKER: ScratchArchetype = ScratchArchetype {

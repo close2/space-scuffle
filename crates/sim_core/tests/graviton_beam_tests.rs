@@ -727,6 +727,11 @@ fn push_scratch_channel(w: &mut SimWorld, kind: UnitTypeId) -> u8 {
             requires_target_visible: false,
             re_executable: false,
         }),
+        prep_ticks: 0,
+        range_slop: SimScalar::ZERO,
+        uninterruptible: false,
+        silences_weapons: false,
+        finish_ticks: 0,
     });
     u8::try_from(arch.abilities.len() - 1).expect("few abilities")
 }

@@ -175,6 +175,11 @@ pub struct PickedUnit {
     pub owner: PlayerId,
     /// Point on the ground below the unit, in Bevy world space.
     pub ground: Vec3,
+    /// Whether a status makes it untargetable now (plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` §10, the published
+    /// [`sim_types::StatusFlags::untargetable`]): it may be selected but is offered as no target,
+    /// so a press on it aims at the ground below it.
+    pub untargetable: bool,
 }
 
 /// What a press found where it aimed, before any order is chosen: the nearest unit the viewer
@@ -348,6 +353,7 @@ impl BattleView<'_, '_> {
                         id: bubble.entity_id,
                         owner: bubble.owner,
                         ground: Vec3::new(center.x, bubble.ground_z, center.z),
+                        untargetable: bubble.status.untargetable,
                     };
                     nearest_sphere = Some((unit, distance));
                 }
@@ -375,6 +381,7 @@ impl BattleView<'_, '_> {
                     id: bubble.entity_id,
                     owner: bubble.owner,
                     ground: base,
+                    untargetable: bubble.status.untargetable,
                 };
                 nearest_pillar = Some((unit, distance));
             }
@@ -443,7 +450,9 @@ impl BattleView<'_, '_> {
     /// [`Self::ground_point`] together.
     fn aim_along(&self, world: &SimWorld, owner: PlayerId, ray: Ray3d) -> PointerAim {
         PointerAim {
-            unit: self.pick_unit(world, owner, ray),
+            unit: self
+                .pick_unit(world, owner, ray)
+                .filter(|unit| !unit.untargetable),
             node: self.pick_node(world, ray),
             ground: self.ground_point(ray),
         }
@@ -832,6 +841,16 @@ pub(crate) fn targeting_press(
         if *mode == CommandMode::LoadUnit {
             let unit = aim.unit.ok_or(SubmissionError::NoDestination)?;
             let order = UnitOrder::LoadUnit { passenger: unit.id };
+            queue.submit_selection(world, frame.owner, selection.ids(), order, frame.shift)?;
+            return Ok((OrderMarkerKind::Move, unit.ground));
+        }
+        // In the targeted merge a click on a unit names the selection's partner (plan
+        // `2026-12-15-hellbat-archon-battlecruiser` D-5, §10).
+        if *mode == CommandMode::MergeWith {
+            let unit = aim.unit.ok_or(SubmissionError::NoDestination)?;
+            let order = UnitOrder::Merge {
+                partner: Some(unit.id),
+            };
             queue.submit_selection(world, frame.owner, selection.ids(), order, frame.shift)?;
             return Ok((OrderMarkerKind::Move, unit.ground));
         }

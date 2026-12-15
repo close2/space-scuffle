@@ -463,7 +463,11 @@ const fn row(
 }
 
 /// Every shipped weapon, unit and structure, mode overrides included (W-10).
-const DELIVERY_CENSUS: [DeliveryRow; 49] = [
+const DELIVERY_CENSUS: [DeliveryRow; 53] = [
+    row("napalm_brawler", "Napalm Cone", "HellionTank -> HellionTankSearch, swarm WeaponData:132-140, EffectData:2082-2115", Delivery::Instant),
+    row("twin_soul_avatar", "Twin-Soul Pulse", "PsionicShockwave -> PsionicShockwaveDamage, liberty WeaponData:171-183", Delivery::Instant),
+    row("star_dreadnought", "Broadside Lasers", "ATSLaserBattery -> ATSLaserBatteryLM, liberty WeaponData:286", Delivery::Missile),
+    row("star_dreadnought", "Flak Lasers", "ATALaserBattery -> ATALaserBatteryLM, liberty WeaponData", Delivery::Missile),
     row("welder_drone", "Drill Slash", "FusionCutter, liberty WeaponData:195", Delivery::Instant),
     row("pulse_bot", "Pulse Carbine", "GuassRifle, liberty WeaponData:203", Delivery::Instant),
     row("rhino_beetle", "Acid Saliva", "AcidSaliva -> AcidSalivaLM, liberty EffectData:2136", Delivery::Missile),
@@ -1138,7 +1142,17 @@ fn b10_primary_weapons_follow_starcraft() -> TestResult {
 /// B-11). Every other weapon keeps the engine default, the closest target. Liquipedia also names
 /// the Immortal and the unsieged Siege Tank as `ByDistanceFromTarget`, but their 5.0.14 weapons
 /// (`PhaseDisruptors`, `90mmCannons`) set nothing, and the data win.
-const SC2_ACQUIRE_TIE_BREAK: [(&str, AcquireTieBreak, &str); 3] = [
+const SC2_ACQUIRE_TIE_BREAK: [(&str, AcquireTieBreak, &str); 5] = [
+    (
+        "Hellbat",
+        AcquireTieBreak::LeastTurning,
+        "ByAngle, swarm WeaponData:137",
+    ),
+    (
+        "Battlecruiser",
+        AcquireTieBreak::LeastTurning,
+        "ByAngle, liberty WeaponData:281",
+    ),
     (
         "Thor",
         AcquireTieBreak::LeastTurning,
@@ -1337,7 +1351,10 @@ type BonusRow = (
 /// the catalog weapon a row is for when the analogue's weapons differ (plan
 /// `2026-11-05-sc2-deviation-fixes` WP6, B-14; evidence §6.1). A row whose source says "none" is
 /// an analogue whose damage effects set no `AttributeBonus` anywhere in the layer chain.
-const SC2_ATTRIBUTE_BONUSES: [BonusRow; 44] = [
+const SC2_ATTRIBUTE_BONUSES: [BonusRow; 47] = [
+    ("Hellbat", None, &[(Attribute::Light, 0.0)], "HellionTankDamage AttributeBonus Light 0, balancemulti EffectData:696-698"),
+    ("Archon", None, &[(Attribute::Biological, 10.0)], "PsionicShockwaveDamage, liberty EffectData:1358"),
+    ("Battlecruiser", None, &[], "none"),
     ("SCV", None, &[], "none"),
     ("Marine", None, &[], "none"),
     ("Roach", None, &[], "none"),
@@ -1564,7 +1581,12 @@ type SplashRow = (&'static str, &'static [(f32, f32)], &'static str);
 /// models: `(analogue, [(radius, fraction)], source)` (plan `2026-11-05-sc2-deviation-fixes`
 /// package 8a, B-16; evidence §8.1). The Hellion, Lurker, Colossus and Ultralisk areas are lines and an
 /// arc in the game, so their zones belong with their shapes (B-18, B-19; packages 8b, 8c).
-const SC2_SPLASH_ZONES: [SplashRow; 5] = [
+const SC2_SPLASH_ZONES: [SplashRow; 6] = [
+    (
+        "Archon",
+        &[(0.25, 1.0), (0.5, 0.5), (1.0, 0.25)],
+        "PsionicShockwaveDamage, libertymulti EffectData:222-224",
+    ),
     (
         "Siege Tank",
         &[(0.4687, 1.0), (0.7812, 0.5), (1.25, 0.25)],
@@ -1593,7 +1615,7 @@ const SC2_SPLASH_ZONES: [SplashRow; 5] = [
 ];
 
 /// Analogues whose splash is not a circle in the game; their zones wait for their shape.
-const NON_CIRCULAR_SPLASH: [&str; 4] = ["Hellion", "Lurker", "Colossus", "Ultralisk"];
+const NON_CIRCULAR_SPLASH: [&str; 5] = ["Hellion", "Lurker", "Colossus", "Ultralisk", "Hellbat"];
 
 #[test]
 fn b16_splash_zones_follow_starcraft() -> TestResult {
@@ -1662,7 +1684,9 @@ fn b16_splash_zones_follow_starcraft() -> TestResult {
 /// 22, package B). A `CEffectDamage` inherits 1 from `DU_WEAP` (`core` EffectData:128) unless it
 /// clears it; a line's searches are `CEffectEnumArea` effects, whose default sets no flag (`core`
 /// EffectData:71-77).
-const SC2_SPLASH_OFFSET: [(&str, bool, &str); 9] = [
+const SC2_SPLASH_OFFSET: [(&str, bool, &str); 11] = [
+    ("Hellbat", false, "HellionTankSearch, a CEffectEnumArea at the source unit (swarm EffectData:2082-2115): an area at the attacker is not offset (plan 2026-12-15-hellbat-archon-battlecruiser V-1)"),
+    ("Archon", false, "PsionicShockwaveDamage clears it: liberty EffectData:1359"),
     (
         "Siege Tank",
         false,
@@ -1755,7 +1779,19 @@ fn q0063_splash_offset_follows_starcraft() -> TestResult {
 /// models: `(analogue, impact, target radius below which the area opens, source)` (plan
 /// `2026-11-23-splash-centres` D-1 to D-5). A `CEffectDamage` impacts `TargetUnitOrPoint` unless
 /// it says otherwise (`core` EffectData:66); a line's searches are placed by their persistent.
-const SC2_SPLASH_IMPACT: [(&str, SplashImpact, Option<f32>, &str); 9] = [
+const SC2_SPLASH_IMPACT: [(&str, SplashImpact, Option<f32>, &str); 11] = [
+    (
+        "Hellbat",
+        SplashImpact::Attacker,
+        None,
+        "HellionTankSearch searches at the source unit: swarm EffectData:2082-2115",
+    ),
+    (
+        "Archon",
+        SplashImpact::Target,
+        None,
+        "PsionicShockwaveDamage impacts its target: liberty EffectData:1347-1360",
+    ),
     (
         "Siege Tank",
         SplashImpact::Target,
@@ -2011,7 +2047,7 @@ fn b18_line_splash_follows_starcraft() -> TestResult {
 fn splash_cliff_follows_starcraft() -> TestResult {
     let world = flat_world(16)?;
     let mut seen = std::collections::BTreeSet::new();
-    let (mut lines, mut circles, mut bursts) = (0, 0, 0);
+    let (mut lines, mut circles, mut bursts, mut every_level) = (0, 0, 0, 0);
     for archetype in world.catalog.archetypes() {
         let mode_weapons = archetype.modes.iter().flat_map(|mode| {
             [&mode.ground_weapon_override, &mode.air_weapon_override]
@@ -2028,9 +2064,20 @@ fn splash_cliff_follows_starcraft() -> TestResult {
             }
             let label = format!("{} {}", archetype.slug, weapon.name);
             let line = matches!(splash.shape, sim_types::SplashShape::Line(_));
-            let burst = splash.impact == SplashImpact::Attacker;
+            let arc = matches!(splash.shape, sim_types::SplashShape::Arc(_));
+            let burst = splash.impact == SplashImpact::Attacker && !arc;
+            let analogue = archetype
+                .sc2_analogue()
+                .and_then(|analogue| analogue.split(" (").next())
+                .unwrap_or_default();
+            let any_level = SC2_EVERY_LEVEL_AREAS
+                .iter()
+                .any(|(unit, _)| *unit == analogue);
             let expected = if line {
                 lines += 1;
+                sim_types::SplashCliff::Any
+            } else if any_level {
+                every_level += 1;
                 sim_types::SplashCliff::Any
             } else {
                 if burst {
@@ -2050,12 +2097,25 @@ fn splash_cliff_follows_starcraft() -> TestResult {
     // Plan `2026-12-09-permanent-cloak-and-thor-modes` D-4 adds the fifth circle, Explosive
     // Payload's `JavelinMissileLaunchersDamage` (`DU_WEAP_SPLASH`; evidence V-4).
     assert_eq!(
-        (lines, circles, bursts),
-        (3, 5, 1),
-        "§2.3's eight shipped areas and Explosive Payload's"
+        (lines, circles, bursts, every_level),
+        (3, 5, 1, 2),
+        "§2.3's eight shipped areas, Explosive Payload's, the Hellbat's cone and the Archon's pulse"
     );
     Ok(())
 }
+
+/// The areas that are not lines yet reach every cliff level in 5.0.14: `(analogue, source)` (plan
+/// `2026-12-15-hellbat-archon-battlecruiser` D-1, D-3).
+const SC2_EVERY_LEVEL_AREAS: [(&str, &str); 2] = [
+    (
+        "Hellbat",
+        "HellionTankSearch, a CEffectEnumArea, sets no SameCliff: swarm EffectData:2082-2115",
+    ),
+    (
+        "Archon",
+        "PsionicShockwaveDamage SearchFlags SameCliff 0: libertymulti EffectData:225",
+    ),
+];
 
 /// `StarCraft` II 5.0.14 analogues whose weapon's burst persistent delays its first strike, with
 /// the delay in ticks (the first `PeriodicPeriodArray` entry, Normal s ÷ 1.4 × 25, rounded half
@@ -2123,7 +2183,8 @@ fn b81_first_strike_delay_follows_starcraft() -> TestResult {
 /// the Siege Tank's `90mmCannons` and `CrucioShockCannon`, the Hellion's `InfernalFlameThrower` and
 /// the Lurker's `LurkerMP` (S8). The Void Ray's options that would clear the attack-order
 /// condition are commented out (`void` WeaponData:171–174), so it keeps it.
-const SC2_WEAPON_MOVEMENT: [(&str, AllowedMovement, bool, &str); 16] = [
+const SC2_WEAPON_MOVEMENT: [(&str, AllowedMovement, bool, &str); 17] = [
+    ("Battlecruiser", AllowedMovement::Moving, true, "ATSLaserBattery/ATALaserBattery AllowedMovement Moving, OnlyFireWhileInAttackOrder 0: voidmulti WeaponData:32-41"),
     (
         "Phoenix",
         AllowedMovement::Moving,
@@ -2328,7 +2389,8 @@ fn attack_visibility_follows_starcraft() -> TestResult {
 /// commented out (`void` WeaponData:172–173), and the Siege Tank's hidden `90mmCannonsFake`, which
 /// clears it, is modelled as a turret capability of the tank's own weapon
 /// ([`b198_turret_tracking_follows_starcraft`], plan `2026-11-26-turret-tracking-weapon` D-1).
-const SC2_FIRE_RULES: [(&str, bool, bool, &str); 5] = [
+const SC2_FIRE_RULES: [(&str, bool, bool, &str); 6] = [
+    ("Battlecruiser", true, false, "ATSLaserBattery/ATALaserBattery OnlyFireAtAttackOrderTarget 0: voidmulti WeaponData:35"),
     (
         "Phoenix",
         true,

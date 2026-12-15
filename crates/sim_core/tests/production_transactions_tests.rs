@@ -282,6 +282,7 @@ fn open_lethal_pulse(world: &mut SimWorld, owner: PlayerId, center: SimVec2) -> 
             origin: center,
             source_point: center,
             target: EffectTarget::Point(center),
+            cast_point: None,
         },
     );
     Ok(())

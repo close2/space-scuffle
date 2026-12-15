@@ -1669,5 +1669,153 @@
         ),
         expect: (blue: (1, 1), red: (0, 0), blue_lead_hp: Some((40.0, 40.0))),
     ),
+    // Battles 44 to 50 (plan 2026-12-15-hellbat-archon-battlecruiser §7.2, WP7): claims fixed before the first
+    // run; each `expect` states only the claim (who wins, and the lead's fate or hull where the claim names it).
+    // Nothing is tuned to a run (Q0162); a battle that breaks its claim stops the round (S-R3).
+    (
+        name: "44_brawlers_vs_zerglings",
+        claim: "Four Hellbat analogues beat 16 Zergling analogues (400 vs 400 minerals): an 18-damage cone two-shots a 35-life Zergling and strikes several",
+        map_cells: 64,
+        ticks: 900,
+        blue: (
+            squads: [
+                (unit: "napalm_brawler", count: 4, columns: 1, origin: (20.0, 30.5), spacing: 1.4),
+            ],
+            order: AttackMove(40, 32),
+        ),
+        red: (
+            squads: [
+                (unit: "razor_mantis", count: 16, columns: 4, origin: (38.0, 30.0), spacing: 1.0),
+            ],
+            order: AttackMove(20, 32),
+        ),
+        expect: (blue: (1, 4), red: (0, 0)),
+    ),
+    (
+        // The Hellion analogues morph on tick 0 (5.0.14 ToSelection; 72 to 76 updates) while the Zergling
+        // analogues run 40 cells (about 175 ticks at 0.2286 per tick) to them.
+        name: "45_hellions_morph_then_hold_zerglings",
+        claim: "Hellion analogues ordered to morph finish before the Zergling analogues arrive, and the Brawlers win as in 44",
+        map_cells: 96,
+        ticks: 1200,
+        blue: (
+            structures: [(structure: "weapons_arsenal_dome", cell: (4, 4))],
+            squads: [
+                (unit: "napalm_wheeler", count: 4, columns: 1, origin: (20.0, 46.5), spacing: 1.4),
+            ],
+            morphs: [(tick: 0, into: "napalm_brawler")],
+        ),
+        red: (
+            squads: [
+                (unit: "razor_mantis", count: 16, columns: 4, origin: (60.0, 46.0), spacing: 1.0),
+            ],
+            order: AttackMove(20, 48),
+        ),
+        expect: (blue: (1, 4), red: (0, 0)),
+    ),
+    (
+        name: "46_archon_vs_3_marines",
+        claim: "One Archon analogue beats three Marine analogues losing shields only: two pulses kill a 45-life Marine, three deal at most ~220 before they die",
+        map_cells: 64,
+        ticks: 600,
+        blue: (
+            squads: [
+                (unit: "twin_soul_avatar", count: 1, columns: 1, origin: (18.0, 32.0), spacing: 1.0),
+            ],
+            order: AttackMove(30, 32),
+        ),
+        red: (
+            squads: [
+                (unit: "pulse_bot", count: 3, columns: 1, origin: (28.0, 31.0), spacing: 1.0),
+            ],
+            order: AttackMove(18, 32),
+        ),
+        expect: (blue: (1, 1), red: (0, 0), blue_lead_hp: Some((10.0, 10.0))),
+    ),
+    (
+        // The merge on tick 0 (the pair meets at once, then forms 215 updates); the attack-move on tick 240.
+        name: "47_templars_merge_then_fight",
+        claim: "Two High Templar analogues merge, and the Archon analogue beats three Marine analogues on Hold Position as in 46",
+        map_cells: 64,
+        ticks: 900,
+        blue: (
+            squads: [
+                (unit: "cerebral_elder", count: 2, columns: 1, origin: (18.0, 31.0), spacing: 2.0),
+            ],
+            order: AttackMove(44, 32),
+            order_tick: 240,
+            merges: [0],
+        ),
+        red: (
+            squads: [
+                (unit: "pulse_bot", count: 3, columns: 1, origin: (38.0, 31.0), spacing: 1.0),
+            ],
+            order: HoldPosition,
+        ),
+        expect: (blue: (1, 1), red: (0, 0), blue_lead_hp: Some((10.0, 10.0))),
+    ),
+    (
+        name: "48_dreadnought_vs_6_marines",
+        claim: "One Battlecruiser analogue beats six Marine analogues with more than half its life",
+        map_cells: 64,
+        ticks: 1200,
+        blue: (
+            squads: [
+                (unit: "star_dreadnought", count: 1, columns: 1, origin: (18.0, 32.0), spacing: 1.0),
+            ],
+            order: AttackMove(34, 32),
+        ),
+        red: (
+            squads: [
+                (unit: "pulse_bot", count: 6, columns: 2, origin: (30.0, 30.0), spacing: 1.0),
+            ],
+            order: AttackMove(18, 32),
+        ),
+        expect: (blue: (1, 1), red: (0, 0), blue_lead_hp: Some((275.0, 550.0))),
+    ),
+    (
+        // The Cannon is cast on tick 1, not 0: a cast admitted on a world's first tick finds no target seen
+        // (vision is computed after commands; evidence §2). Limit: 1 + 54 prep + 8 flight + 10 = 73 ticks. The
+        // batteries alone (7 per 4 ticks after armour, silent during the prep) could not kill 175 life in 73.
+        name: "49_cannon_kills_a_sieged_tank_in_time",
+        claim: "A refit Battlecruiser analogue's Singularity Cannon kills a sieged Siege Tank analogue 8 cells away within prep, flight and 10 ticks",
+        map_cells: 64,
+        ticks: 73,
+        blue: (
+            squads: [
+                (unit: "star_dreadnought", count: 1, columns: 1, origin: (20.0, 32.0), spacing: 1.0),
+            ],
+            order: HoldPosition,
+            research: ["dreadnought_refit"],
+            casts: [(tick: 1, ability: "Singularity Cannon", at: FirstEnemy)],
+        ),
+        red: (
+            squads: [
+                (unit: "railgun_crawler", count: 1, columns: 1, origin: (28.0, 32.0), spacing: 1.0),
+            ],
+            mode: Some("siege_mode"),
+        ),
+        expect: (blue: (1, 1), red: (0, 0)),
+    ),
+    (
+        // The jump's 133-tick timeline (evidence §2); that no worker is struck before tick 133 is checked by
+        // hellbat_archon_battlecruiser_tests.rs `battle_50_strikes_no_worker_before_the_arrival`.
+        name: "50_dreadnought_jumps_onto_workers",
+        claim: "A Battlecruiser analogue Fold Jumps from one corner onto six Worker analogues in the other and kills them, living",
+        map_cells: 96,
+        ticks: 1500,
+        blue: (
+            squads: [
+                (unit: "star_dreadnought", count: 1, columns: 1, origin: (8.0, 8.0), spacing: 1.0),
+            ],
+            casts: [(tick: 0, ability: "Fold Jump", at: Point(86.0, 86.0))],
+        ),
+        red: (
+            squads: [
+                (unit: "nectar_worker", count: 6, columns: 3, origin: (85.0, 85.0), spacing: 1.0),
+            ],
+        ),
+        expect: (blue: (1, 1), red: (0, 0), blue_lead_alive: Some(true)),
+    ),
     ],
 )

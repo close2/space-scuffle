@@ -270,6 +270,11 @@ fn invalid_overclock_admission_preserves_costs_cooldowns_and_existing_buffs() ->
             facing_arc_deg: SimScalar::ZERO,
             transient: false,
             channel: None,
+            prep_ticks: 0,
+            range_slop: SimScalar::ZERO,
+            uninterruptible: false,
+            silences_weapons: false,
+            finish_ticks: 0,
         }];
         assert!(!world.execute_ability(attacker, 0, None, None));
         assert_eq!(world.entities[&attacker], before);

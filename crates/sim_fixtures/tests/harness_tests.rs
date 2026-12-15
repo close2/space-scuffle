@@ -1203,6 +1203,35 @@ fn left_band_blames_the_push_and_not_the_target() -> Result<(), Box<dyn Error>> 
     Ok(())
 }
 
+/// The mirror pool is pinned to the roster of record: every shipped archetype that fits the
+/// mirror and has an id at most `RECORDED_ROSTER_LAST_ID` is drawn, and the shipped archetypes
+/// added after it (plan `2026-12-15-hellbat-archon-battlecruiser`) that fit by their properties
+/// alone are left out by the pin, not by a property, so a catalog addition moves no
+/// development world.
+#[test]
+fn the_mirror_pool_is_pinned_to_the_roster_of_record() {
+    use sim_fixtures::harness::mirror;
+    let catalog = sim_fixtures::shipped_catalogs().units;
+    let fitting: Vec<sim_types::UnitTypeId> = catalog
+        .archetypes()
+        .filter(|a| mirror::fits_mirror(&catalog, a))
+        .map(|a| a.unit_type_id)
+        .collect();
+    let (mut recorded, mut later): (Vec<_>, Vec<_>) = fitting
+        .into_iter()
+        .partition(|id| id.0 <= mirror::RECORDED_ROSTER_LAST_ID);
+    recorded.sort_unstable();
+    later.sort_unstable();
+    assert_eq!(mirror::eligible(&catalog), recorded);
+    assert!(
+        !later.is_empty(),
+        "a shipped archetype added after the roster of record fits the mirror, so the pin is exercised"
+    );
+    for id in &later {
+        assert!(!mirror::eligible(&catalog).contains(id), "{id:?} is drawn");
+    }
+}
+
 /// Plan `2026-12-05-half-unit-supply` D-8: the mirror harness keeps its pool and army sizes on
 /// whole supply rounded up, so half-supply rows change no mirror battle. The eligible ids and
 /// each seed's army (type and count, in spawn order) for seeds 0 to 23 equal the list recorded

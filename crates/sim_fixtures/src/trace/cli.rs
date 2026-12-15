@@ -370,6 +370,7 @@ pub fn trace_battle(
                 diagnostics: format!("{diagnostics:?}"),
             });
         }
+        trace.follow_merges(run.world.completed_merges());
         trace.record(&run.world)?;
     }
     Ok(trace)

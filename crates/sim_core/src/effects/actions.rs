@@ -45,7 +45,9 @@ impl SimWorld {
         let total = bonus
             .against(arch.attributes)
             .fold(amount, SimScalar::saturating_add);
-        if total > SimScalar::ZERO {
+        // An invulnerable bearer takes nothing (plan `2026-12-15-hellbat-archon-battlecruiser`
+        // D-8).
+        if total > SimScalar::ZERO && !entity.status_modifiers().invulnerable {
             let dealt = entity
                 .barrier
                 .absorb(arch.capabilities.barrier.as_ref(), total);

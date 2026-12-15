@@ -352,6 +352,11 @@ fn scratch_blink(world: &mut SimWorld, slug: &str) -> u8 {
         facing_arc_deg: SimScalar::from_i32(360),
         transient: false,
         channel: None,
+        prep_ticks: 0,
+        range_slop: SimScalar::ZERO,
+        uninterruptible: false,
+        silences_weapons: false,
+        finish_ticks: 0,
     });
     u8::try_from(arch.abilities.len() - 1).expect("few abilities")
 }

@@ -2567,6 +2567,7 @@ fn concussive_slow(world: &mut SimWorld, id: EntityId) {
             origin: position,
             source_point: position,
             target: sim_types::EffectTarget::Unit(id),
+            cast_point: None,
         },
     );
     assert!(

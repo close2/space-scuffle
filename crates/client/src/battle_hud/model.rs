@@ -108,6 +108,14 @@ pub struct FocusedUnit {
     /// `2026-12-09-nydus-network` D-11, C-3): an exit of a shared hold reports the hold's, the
     /// same on every exit. `PlayerView` holds no other player's carrier.
     pub cargo: Option<CarrierView>,
+    /// Its forming after a merge, as a share done from 0.0 to 1.0, for one of the viewer's own
+    /// units only (plan `2026-12-15-hellbat-archon-battlecruiser` §10): drawn as a morph's
+    /// progress is.
+    pub forming: Option<f32>,
+    /// Its cast prep, as a share done from 0.0 to 1.0, for one of the viewer's own units only
+    /// (plan `2026-12-15-hellbat-archon-battlecruiser` §10): the Singularity Cannon's prep, on
+    /// the same bar.
+    pub prep: Option<f32>,
 }
 
 /// The morph a focused structure or unit is making: what it becomes and how far it has come.
@@ -249,6 +257,8 @@ impl HudModel {
             buffer!("hud.view.larva_spawners", view.larva_spawners),
             buffer!("hud.view.unit_morphs", view.unit_morphs),
             buffer!("hud.view.warp_gates", view.warp_gates),
+            buffer!("hud.view.forming", view.forming),
+            buffer!("hud.view.ability_preps", view.ability_preps),
             buffer!("hud.last_selection", self.last_selection),
             buffer!("hud.groups", self.groups),
             buffer!("hud.selected_types", self.selected_types),
@@ -404,6 +414,20 @@ impl HudModel {
                 .then(|| self.view.larva_spawner(id).copied())
                 .flatten();
             let cargo = (!foreign).then(|| carrier_of(&self.view, id)).flatten();
+            let forming = (!foreign)
+                .then(|| {
+                    self.view
+                        .forming_of(id)
+                        .map(|view| share_done(view.remaining_ticks, view.total_ticks))
+                })
+                .flatten();
+            let prep = (!foreign)
+                .then(|| {
+                    self.view
+                        .ability_prep(id)
+                        .map(|view| share_done(view.remaining_ticks, view.total_ticks))
+                })
+                .flatten();
             Some(FocusedUnit {
                 unit_type: bubble.unit_type,
                 health: bubble.hp_ratio,
@@ -412,6 +436,8 @@ impl HudModel {
                 morph,
                 larva,
                 cargo,
+                forming,
+                prep,
             })
         });
         self.rewrite_hangar_line();
@@ -630,17 +656,22 @@ fn morph_of(view: &PlayerView, id: EntityId) -> Option<MorphFocus> {
 /// A unit morph's share done, from 0.0 to 1.0, counted in whole ticks.
 #[must_use]
 pub fn unit_morph_progress(morph: &UnitMorphView) -> f32 {
-    if morph.total_ticks == 0 {
+    share_done(morph.remaining_ticks, morph.total_ticks)
+}
+
+/// The share of `total` ticks done when `remaining` are left, from 0.0 to 1.0, counted in whole
+/// ticks; 1.0 for an empty whole. A morph's, a merge's forming and a cast prep's bars read it
+/// (plan `2026-12-15-hellbat-archon-battlecruiser` §10).
+#[must_use]
+pub fn share_done(remaining: u32, total: u32) -> f32 {
+    if total == 0 {
         return 1.0;
     }
     #[expect(
         clippy::cast_precision_loss,
-        reason = "tick counts of a morph are far below f32's exact range"
+        reason = "tick counts of a morph, a merge or a prep are far below f32's exact range"
     )]
-    let (done, total) = (
-        morph.total_ticks.saturating_sub(morph.remaining_ticks) as f32,
-        morph.total_ticks as f32,
-    );
+    let (done, total) = (total.saturating_sub(remaining) as f32, total as f32);
     (done / total).clamp(0.0, 1.0)
 }
 
@@ -765,6 +796,8 @@ mod tests {
             morph,
             larva,
             cargo: None,
+            forming: None,
+            prep: None,
         }
     }
 
@@ -894,6 +927,10 @@ mod tests {
             ..morph
         };
         assert!((unit_morph_progress(&done) - 1.0).abs() < f32::EPSILON);
+        // A merge's and a prep's bars share the rule; more left than the whole reads 0.
+        assert!((super::share_done(27, 54) - 0.5).abs() < f32::EPSILON);
+        assert!(super::share_done(90, 54).abs() < f32::EPSILON);
+        assert!((super::share_done(3, 0) - 1.0).abs() < f32::EPSILON);
     }
 
     /// Plan `2026-12-05-half-unit-supply` D-9: the resource line shows half supply exactly, and

@@ -22,7 +22,9 @@ fn index(id: EffectId) -> usize {
 }
 
 /// Every edge leaving `id`: children, and for `ApplyStatus` the status's effects (the initial
-/// effect runs in the same walk, the periodic one starts its own).
+/// effect runs in the same walk, the periodic and the expire ones start their own; plan
+/// `2026-12-15-hellbat-archon-battlecruiser` D-8: a chain of expire effects that comes back to
+/// its status is a cycle the graph check refuses).
 fn edges(catalog: &SpellCatalog, id: EffectId) -> Vec<Edge> {
     let mut out = Vec::new();
     let Some(node) = catalog.node(id) else {
@@ -54,13 +56,15 @@ fn edges(catalog: &SpellCatalog, id: EffectId) -> Vec<Edge> {
             if let Some(status) = catalog.status(status) {
                 push(status.initial_effect, true);
                 push(status.periodic_effect, false);
+                push(status.expire_effect, false);
             }
         }
         EffectNode::Damage { .. }
         | EffectNode::RemoveStatus { .. }
         | EffectNode::ModifyVitals { .. }
         | EffectNode::CancelOrders { .. }
-        | EffectNode::QueueLarvaInject { .. } => {}
+        | EffectNode::QueueLarvaInject { .. }
+        | EffectNode::Teleport { .. } => {}
     }
     out
 }
@@ -85,9 +89,13 @@ pub(super) fn validate_and_compute_facts(catalog: &mut SpellCatalog) -> Result<(
     check_nested_enumerations(catalog, &adjacency)?;
     catalog.facts = facts;
     for status in &catalog.statuses {
-        for effect in [status.initial_effect, status.periodic_effect]
-            .into_iter()
-            .flatten()
+        for effect in [
+            status.initial_effect,
+            status.periodic_effect,
+            status.expire_effect,
+        ]
+        .into_iter()
+        .flatten()
         {
             check_target_kinds(catalog, effect, true, &status.spec.name)?;
         }
@@ -266,9 +274,12 @@ fn needs_unit(catalog: &SpellCatalog, node: usize) -> bool {
         || match flat.kind {
             EffectNode::Persistent { anchor, .. }
             | EffectNode::LaunchMissile { to: anchor, .. } => anchor == EffectAnchor::TargetUnit,
+            // A status or teleport node acting on the caster needs no target unit (plan
+            // `2026-12-15-hellbat-archon-battlecruiser` D-8: the Fold Jump, cast at a point).
+            EffectNode::ApplyStatus { unit, .. }
+            | EffectNode::RemoveStatus { unit, .. }
+            | EffectNode::Teleport { unit, .. } => unit == EffectUnit::Target,
             EffectNode::Damage { .. }
-            | EffectNode::ApplyStatus { .. }
-            | EffectNode::RemoveStatus { .. }
             | EffectNode::ModifyVitals { .. }
             | EffectNode::CancelOrders { .. }
             | EffectNode::QueueLarvaInject { .. }
@@ -437,7 +448,8 @@ fn fact(
         | EffectNode::ModifyVitals { .. }
         | EffectNode::CancelOrders { .. }
         | EffectNode::QueueLarvaInject { .. }
-        | EffectNode::EnumPassengers { .. } => None,
+        | EffectNode::EnumPassengers { .. }
+        | EffectNode::Teleport { .. } => None,
     };
     sync_radius[node] = radius;
     facts[node] = EffectFacts {
@@ -523,7 +535,8 @@ pub(super) fn check_target_kinds(
             | EffectNode::RemoveStatus { .. }
             | EffectNode::ModifyVitals { .. }
             | EffectNode::CancelOrders { .. }
-            | EffectNode::QueueLarvaInject { .. } => {}
+            | EffectNode::QueueLarvaInject { .. }
+            | EffectNode::Teleport { .. } => {}
         }
     }
     Ok(())

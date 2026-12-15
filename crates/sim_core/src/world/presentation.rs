@@ -45,9 +45,9 @@ use crate::entity::{Entity, ATTACK_DASH_BUFF_ID, OVERCLOCK_BUFF_ID};
 use crate::world::abilities::researched_channel_ticks;
 use crate::world::stance_motion::StanceResearch;
 use sim_types::{
-    AbilityEffectSpec, AbilitySource, Concealment, EffectSource, EntityId, ModeTransitionView,
-    PlayerId, SimAngle, SimScalar, SimVec2, StanceView, StatusFlags, Tick, UnitTypeId, WeaponKey,
-    WeaponSlot, WeaponSpec,
+    AbilityEffectSpec, AbilitySource, Concealment, EffectSource, EntityId, MergedView,
+    ModeTransitionView, PlayerId, SimAngle, SimScalar, SimVec2, StanceView, StatusFlags, Tick,
+    UnitTypeId, WeaponKey, WeaponSlot, WeaponSpec,
 };
 
 /// Where a spell missile presented as a projectile landed on this tick: the provenance of a
@@ -176,6 +176,10 @@ pub(crate) struct PresentationWorkspace {
     // Trade-off: O(n) element moves on an insertion, for n at most players times structures.
     /// Remembered structures, sorted by `(viewer, structure)`, at most one per pair.
     remembered_structures: Vec<RememberedStructureRecord>,
+    /// Merges completed on the latest tick, in the order they completed (plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` D-5, §10); cleared when the next tick begins, so
+    /// a client stepping several ticks per frame collects each tick's.
+    merges: Vec<MergedView>,
 }
 
 impl PresentationWorkspace {
@@ -247,9 +251,21 @@ impl PresentationWorkspace {
         &self.structure_alerts
     }
 
-    /// Forgets the latest tick's alerts as a new tick begins, keeping the buffer's capacity.
+    /// Forgets the latest tick's alerts and merges as a new tick begins, keeping the buffers'
+    /// capacity.
     pub(crate) fn clear_structure_alerts(&mut self) {
         self.structure_alerts.clear();
+        self.merges.clear();
+    }
+
+    /// Notes that a merge completed on this tick.
+    pub(crate) fn record_merge(&mut self, merge: MergedView) {
+        self.merges.push(merge);
+    }
+
+    /// The merges completed on the latest tick, in completion order.
+    pub(crate) fn merges(&self) -> &[MergedView] {
+        &self.merges
     }
 
     /// Records `record`, replacing the entry of the same viewer and attacker if there is one: a
@@ -502,6 +518,7 @@ pub(crate) fn status(entity: &Entity, barrier_hit: bool) -> StatusFlags {
         revealed: false,
         lifted: false,
         controlled: false,
+        untargetable: entity.status_modifiers().untargetable,
     }
 }
 

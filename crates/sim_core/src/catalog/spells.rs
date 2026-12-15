@@ -318,6 +318,13 @@ pub enum CatalogError {
         /// The inject.
         effect: String,
     },
+    /// A teleport's placement or spawn range is negative (plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` D-8).
+    #[error("teleport '{effect}' must have ranges of at least 0")]
+    InvalidTeleport {
+        /// The teleport.
+        effect: String,
+    },
     /// A spell damage or missile is `Visible` for no tick: it would reveal its caster to no one
     /// (plan `2026-11-27-launch-and-spell-visibility` D-1).
     #[error("'{effect}' {field}: a visible effect reveals its caster for at least one tick")]
@@ -638,6 +645,16 @@ pub enum EffectNode {
         /// Exact ticks a queued inject waits after the one before it.
         stack_gap_ticks: SimScalar,
     },
+    /// Moves a unit of the context to the cast's target point (plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` D-8; 5.0.14 `CEffectTeleport`).
+    Teleport {
+        /// The unit moved: the context's target or its caster.
+        unit: EffectUnit,
+        /// Greatest distance from the point at which the unit may land, world units.
+        placement_range: SimScalar,
+        /// Greatest distance by which a point off the map is drawn onto it, world units.
+        spawn_range: SimScalar,
+    },
     /// Runs `child` on each live passenger of the target carrier, in boarding order (plan
     /// `2026-12-09-bunker-garrison` D-8).
     EnumPassengers {
@@ -712,6 +729,9 @@ pub struct ResolvedStatus {
     pub initial_effect: Option<EffectId>,
     /// The effect run at each pulse.
     pub periodic_effect: Option<EffectId>,
+    /// The effect run when the status runs out by itself (plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` D-8).
+    pub expire_effect: Option<EffectId>,
 }
 
 /// How a spell missile flies (plan `2026-12-13-sc2-ability-mode-and-slop-gaps` D-8).

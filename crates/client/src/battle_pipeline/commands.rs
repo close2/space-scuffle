@@ -1065,6 +1065,9 @@ fn capable(
         // `2026-12-08-control-spells` D-3); whether its channel is cancelable is the
         // simulation's typed answer.
         UnitOrder::CancelChannel => entity.channel.is_some(),
+        // A merge goes to every selected unit that merges (plan
+        // `2026-12-15-hellbat-archon-battlecruiser` D-5); the pairing is the simulation's.
+        UnitOrder::Merge { .. } => archetype.capabilities.merge.is_some(),
         // The simulation's rule (`SimWorld::rally_ability_of`): a completed structure that
         // trains units (plan `2026-11-23-production-queue` D-3) or authors a rally (plan
         // `2026-12-09-nydus-network` D-5) has one; completion is `can_receive_order`'s check. A
@@ -1209,6 +1212,7 @@ pub(crate) fn order_subject<'w>(
         | UnitOrder::WarpIn { .. }
         | UnitOrder::SetAutocast { .. }
         | UnitOrder::CancelChannel
+        | UnitOrder::Merge { .. }
         | UnitOrder::LoadUnit { .. } => return Ok(None),
     };
     let entity = entity.ok_or(SubmissionError::InvalidTarget(aimed_at))?;

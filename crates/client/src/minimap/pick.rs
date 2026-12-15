@@ -72,7 +72,10 @@ pub fn aim_at(
         }
         match *subject {
             MarkSubject::Bubble(id) if unit.is_none() => {
-                unit = picked(sources.bubbles, id).filter(|found| can_pick(found.id, found.owner));
+                // An untargetable unit (plan `2026-12-15-hellbat-archon-battlecruiser` §10) is
+                // no target; the press aims at the ground.
+                unit = picked(sources.bubbles, id)
+                    .filter(|found| !found.untargetable && can_pick(found.id, found.owner));
             }
             MarkSubject::Node(index) if node.is_none() => {
                 node = sources
@@ -107,6 +110,7 @@ fn picked(bubbles: &[BubbleRenderInstance], id: EntityId) -> Option<PickedUnit> 
         id,
         owner: bubble.owner,
         ground: Vec3::new(bubble.world_pos[0], bubble.ground_z, bubble.world_pos[1]),
+        untargetable: bubble.status.untargetable,
     })
 }
 

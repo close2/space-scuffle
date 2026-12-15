@@ -571,6 +571,22 @@ fn draw_focused_unit(
                 .show_percentage(),
         );
     }
+    // Plan `2026-12-15-hellbat-archon-battlecruiser` §10: a merged unit's forming and a cast's
+    // prep, on the existing progress bar.
+    if let Some(forming) = focus.forming {
+        ui.add(
+            egui::ProgressBar::new(forming)
+                .desired_height(BAR_HEIGHT)
+                .text("Merging"),
+        );
+    }
+    if let Some(prep) = focus.prep {
+        ui.add(
+            egui::ProgressBar::new(prep)
+                .desired_height(BAR_HEIGHT)
+                .text("Preparing"),
+        );
+    }
     // Plan `2026-12-02-morphs-larva-warpin-power` WP8: a spawner's larva and inject, cached.
     if focus.larva.is_some() && !model.larva_line.is_empty() {
         let line = ui.small(model.larva_line.as_str());

@@ -993,6 +993,13 @@ pub struct Entity {
     /// Amendment 1, D-13: a new Warp Gate holds a ready charge); read only on archetypes with a
     /// warp ability. Hashed.
     pub(crate) warp_charge: crate::production::WarpCharge,
+    /// The unit's merge (plan `2026-12-15-hellbat-archon-battlecruiser` D-5): the partner it walks
+    /// to while it approaches, and the ticks it still forms for once a merge made it. Empty for
+    /// every unit that is not merging. Hashed (schema 94).
+    pub(crate) merge: crate::world::merge::MergeState,
+    /// The unit's cast prep and finish hold (plan D-7, D-8). Empty for every unit holding neither.
+    /// Hashed (schema 94).
+    pub(crate) holds: crate::world::prep::CastHolds,
     /// The entity's autocast switches (plan `2026-12-07-autocast-toggle` D-3; 5.0.14 `Flags
     /// AutoCast`): bit `i` is its archetype's `i`-th autocast, on when set. Created with the
     /// archetype's `on_at_creation` bits, carried across an archetype switch by
@@ -1238,6 +1245,8 @@ impl Entity {
             morph: None,
             warp: None,
             warp_charge: crate::production::WarpCharge::READY,
+            merge: crate::world::merge::MergeState::default(),
+            holds: crate::world::prep::CastHolds::default(),
             autocast: sim_types::AutocastMask::at_creation(&archetype.capabilities.autocasts),
             larva: start_larva(capabilities),
             larva_of: None,
@@ -1259,12 +1268,17 @@ impl Entity {
     }
 
     /// Whether the unit may not act of its own accord this tick: stunned by a status, locked
-    /// after a cast (`cast_lock_ticks`, D-7.4), flown by a displacement (D-8) or holding a spell
-    /// channel (plan `2026-12-08-control-spells` D-1). Such a unit does not walk, attack, acquire
+    /// after a cast (`cast_lock_ticks`, D-7.4), flown by a displacement (D-8), holding a spell
+    /// channel (plan `2026-12-08-control-spells` D-1), held in place by a status or held by a
+    /// cast's finish (plan `2026-12-15-hellbat-archon-battlecruiser` D-8). Such a unit does not walk, attack, acquire
     /// or cast; its orders wait.
     #[must_use]
     pub const fn is_action_locked(&self) -> bool {
         self.status_modifiers.stun
+            // Held by a status or by a cast's finish (plan
+            // `2026-12-15-hellbat-archon-battlecruiser` D-8).
+            || self.status_modifiers.suppress_moving
+            || self.holds.finish.is_some()
             || self.cast_lock_ticks > 0
             || self.displacement.is_some()
             || self.channel.is_some()
@@ -2576,6 +2590,20 @@ impl Entity {
         self.warp.is_some()
     }
 
+    /// The partner this unit walks to merge with (plan `2026-12-15-hellbat-archon-battlecruiser`
+    /// D-5); `None` when it is not merging.
+    #[must_use]
+    pub const fn merge_with(&self) -> Option<EntityId> {
+        self.merge.with
+    }
+
+    /// The exact ticks this merged unit has left to form (plan D-5); `None` once it has formed
+    /// and for every unit that did not come from a merge.
+    #[must_use]
+    pub const fn merging_remaining(&self) -> Option<SimScalar> {
+        self.merge.remaining
+    }
+
     /// The gate's warp charge (plan D-13); ready on every entity that has not warped.
     #[must_use]
     pub const fn warp_charge(&self) -> crate::production::WarpCharge {
@@ -2779,7 +2807,8 @@ mod order_walks_tests {
             | UnitOrder::CancelMorph
             | UnitOrder::WarpIn { .. }
             | UnitOrder::SetAutocast { .. }
-            | UnitOrder::CancelChannel => false,
+            | UnitOrder::CancelChannel
+            | UnitOrder::Merge { .. } => false,
         }
     }
 
@@ -3024,6 +3053,7 @@ mod weapon_target_tests {
                 on: false,
             },
             UnitOrder::CancelChannel,
+            UnitOrder::Merge { partner: None },
         ];
         for order in &orders {
             match order {
@@ -3059,7 +3089,8 @@ mod weapon_target_tests {
                 | UnitOrder::CancelMorph
                 | UnitOrder::WarpIn { .. }
                 | UnitOrder::SetAutocast { .. }
-                | UnitOrder::CancelChannel => {}
+                | UnitOrder::CancelChannel
+                | UnitOrder::Merge { .. } => {}
             }
         }
         orders
