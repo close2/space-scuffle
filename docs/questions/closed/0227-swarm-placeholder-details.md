@@ -30,3 +30,5 @@ pipeline's own clips for that identity are baked (grey matting plan WP-H4d). Q02
 
 ## Answer
 
+
+Main choice (b) — extend interim placeholders to the Nocturne Coven and Cosmic Enclave as well (with standard start loadouts); U-63 (a) — ground opens at burrow's end (`Stats`); U-64 (a) — hatchery with most unassigned standing larva (lowest id on tie) — agreed (2026-12-15).

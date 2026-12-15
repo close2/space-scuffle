@@ -22,3 +22,5 @@ The choices:
 - **(c)** Allow a successor heading rule that gives the walker a way round the stream instead of through it.
 
 ## Answer
+
+(c) Allow a successor heading rule that steers the walker around the opposing stream instead of pushing through it (without changing shared D-β) — agreed (2026-12-15).
