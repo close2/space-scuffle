@@ -3,13 +3,15 @@
 //! T-1 runs the production bake with the shipped `media_style.ron` spec on today's real clips
 //! of the review's hard units (`assets/videos/`, the runtime path the baker reads), which are
 //! shot on dark backdrops, and shows that matte v2 refuses every one of them: no hollow atlas
-//! can come out of these clips. The other tests bake synthetic clips on the declared key,
+//! can come out of these clips. A state whose record names a clip in the media repository (a g3
+//! hand-in, grey matting plan Amendment 7) is out of its scope; at least one must remain in it. The other tests bake synthetic clips on the declared key,
 //! written to temporary directories, through the `bake-unit-videos` command and the library.
 //! Nothing under `assets/` is written.
 //!
 //! T-2 to T-8 (WP-M3) judge the production matte of every keyed state by the independent
 //! colour-difference reference (`asset_baker::matte_reference`, D-11): on the shipped atlases,
-//! where a state that is not keyed is listed with its reason and checked to be opaque, and on a
+//! where a state that is not keyed is listed with its reason and, unless it is plated (straight
+//! alpha by design), checked to be opaque, and on a
 //! synthetic keyed atlas, where each failure of the review, done to the atlas by hand, must be
 //! caught. The `matte-sheet` command is run on the synthetic atlas.
 
@@ -130,12 +132,22 @@ fn t1_matte_v2_refuses_every_review_hard_unit_on_todays_clips() {
     let style = shipped_style();
     let house = &style.matte;
     let mut report = Vec::new();
+    let mut in_scope = 0_usize;
     for unit in REVIEW_HARD_UNITS {
         let path = shipped_assets()
             .join("textures")
             .join(format!("{unit}.provenance.ron"));
         let record = MediaProvenance::load(&path).expect("the hard unit has a record");
         for (state, entry) in &record.states {
+            if entry.media.is_some() {
+                // A g3 clip in the media repository (grey matting plan, Amendment 7): not
+                // today's dark-backdrop clip, and checked by `verify-media` and T-M1, T-M2.
+                report.push(format!(
+                    "{unit} {state:?}: media reference, out of T-1's scope"
+                ));
+                continue;
+            }
+            in_scope += 1;
             let stem = entry.clip.trim_end_matches(".mp4").to_string();
             let refused = matte_error(bake_one(&record, *state, house), &stem);
             let MatteError::KeyMismatch {
@@ -182,6 +194,10 @@ fn t1_matte_v2_refuses_every_review_hard_unit_on_todays_clips() {
     for line in &report {
         println!("T-1 {line}");
     }
+    assert!(
+        in_scope > 0,
+        "T-1 must bake at least one hard unit's clip from assets/videos"
+    );
 }
 
 // --- Synthetic clips on the declared key, through the production commands ---------------------
@@ -516,6 +532,11 @@ fn check_every_keyed_state(
     failing
 }
 
+/// Whether a surveyed state was baked from pre-matted alpha plates.
+fn is_plated(entry: &SurveyEntry) -> bool {
+    matches!(entry.status, SurveyStatus::NotKeyed(NotKeyedReason::Plates))
+}
+
 /// T-2 to T-8 on the shipped atlases. Every state of every atlas is surveyed. A keyed state
 /// must pass T-2 to T-7 against the reference; a state that is not keyed is **listed** with
 /// its reason (on today's atlases: every one, since none is keyed before WP-M4), and what can
@@ -550,6 +571,14 @@ fn t2_to_t8_hold_on_every_keyed_shipped_state_and_every_other_state_is_listed_an
         listed.len(),
         survey.entries.len()
     );
+    // Plated states (grey matting plan, Amendment 7, WP-H4) are straight alpha by design: P-1 to
+    // P-9, the strict audit and `verify-media` judge them, so only the opaque-route states (not
+    // keyed, not plated) must be fully opaque. An atlas ships whole, so none mixes the two.
+    let plated_atlases: std::collections::BTreeSet<&str> = listed
+        .iter()
+        .filter(|entry| is_plated(entry))
+        .map(|entry| entry.atlas.as_str())
+        .collect();
     let mut opaque_checked = BTreeMap::new();
     for entry in &listed {
         println!("  {entry}");
@@ -565,6 +594,13 @@ fn t2_to_t8_hold_on_every_keyed_shipped_state_and_every_other_state_is_listed_an
             );
             continue;
         }
+        if is_plated(entry) {
+            continue;
+        }
+        assert!(
+            !plated_atlases.contains(entry.atlas.as_str()),
+            "{entry}: an atlas mixes plated and opaque-route states"
+        );
         let atlas = opaque_checked
             .entry(entry.atlas.clone())
             .or_insert_with(|| load_atlas(&textures, &entry.atlas).expect("atlas decodes"));
@@ -574,6 +610,15 @@ fn t2_to_t8_hold_on_every_keyed_shipped_state_and_every_other_state_is_listed_an
             "{entry}: a state without a Keyed record must be opaque in its atlas"
         );
     }
+    assert!(
+        !opaque_checked.is_empty(),
+        "the opacity check must cover at least one opaque-route atlas"
+    );
+    println!(
+        "Opacity checked on {} opaque-route atlases; {} plated atlases exempt.",
+        opaque_checked.len(),
+        plated_atlases.len()
+    );
     let keyed = survey.keyed().count();
     println!("T-2 to T-7 run on {keyed} keyed states.");
     assert_eq!(keyed + listed.len(), survey.entries.len());
