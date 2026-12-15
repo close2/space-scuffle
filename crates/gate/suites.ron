@@ -919,6 +919,22 @@ SuiteCatalog(
             ],
         ),
         (
+            // The shipped atlases: every client test that boots the production client or the
+            // Visual Lab draws them, and GPU checks measure their pixels (a footprint share, a
+            // body under a furrow, an impact beside a bubble). WP-H4a's plated atlases (grey
+            // matting plan Amendment 7) turned `render_pool_gpu_tests`, `stance_gpu_tests` and
+            // `weapon_battle_gpu_tests` red while `media` named none of them, and the first went
+            // red on main unseen. So a texture change runs what a client change and a shader
+            // change run: every fast and slow target of both client crates and every GPU binary.
+            name: "shipped atlases",
+            paths: ["assets/textures/**"],
+            crates: ["client", "client_diagnostics"],
+            targets: [
+                "client/@gpu",
+                "client_diagnostics/@gpu",
+            ],
+        ),
+        (
             name: "media",
             paths: ["assets/{media,videos,textures,ai_keyframes,source_art,effects}/**"],
             targets: [

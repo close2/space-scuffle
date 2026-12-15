@@ -909,3 +909,73 @@ ledger lines stay: they record genuine hand-ins, and a later bake of the same cl
   T-1 skips states with a media reference, and T-2 to T-8 exempt plated states from the opacity check. Neither scope
   may be empty.
 - **Verdict:** none. The batch waits for the owner's sheet approval before it is merged (A7.7).
+
+## 15. WP-H4a follow-up: the four held-back Directorate identities (plan §A7.14)
+
+Not scratch: the two shipped atlases are committed under `assets/textures/` on `t3/wp-h4a2-handin`.
+
+- **Inputs.** Media repository at `1f3b91c66206838bc186636049c191862acad5c9` (new clips `welder_drone_cast`,
+  `sky_bastion_attack`, `vector_interceptor_attack`; regenerated `pulse_bot_idle` and `pulse_bot_walk`; their sets
+  accepted at `PLATES_ALGORITHM_VERSION` 5), checked out at `~/scratch/media-pipeline`. Release baker of `fc33376b`.
+- **Hand-in v2.** `import-handin --media … --clip <stem> --agent "owner (Flow pipeline of the media repository,
+  flow/chain_g3.sh)"` for the five new clips: five `external_downloaded` lines, none refused.
+- **Bake.** As §14, with `--media-source ~/scratch/media-pipeline=1f3b91c6…` (script `~/scratch/wp-h4a2/bake.sh`,
+  logs `~/scratch/wp-h4a2/bake-logs/`). The welder's bake needed a `media_style.ron` override (Idle
+  `scale_lock: false`), which is not committed because the welder is held back (15.2).
+- **Review.** The owner waived the visual review for this follow-up (2026-12-15).
+
+### 15.1 What ships: 2 identities, 6 states, 9.48 MB of PNG
+
+`sky_bastion` 4.93 MB and `vector_interceptor` 4.56 MB (9 482 870 bytes; the slate atlases they replace were
+9 090 645).
+
+| Identity | State | Plate set | P-3 | P-5 | P-6 | P-7 | P-9 |
+|---|---|---|---:|---:|---:|---|---|
+| `sky_bastion` | idle | `f1614575fcf455ae` | 1 | 3 | 0 | 298–307 | none |
+| `sky_bastion` | walk | `dfff408c4b99c6f2` | 0 | 3 | 0 | 304–308 | none |
+| `sky_bastion` | attack | `704b3ebabe2a1977` | 0 | 32 | 0 | 285–313 | none |
+| `vector_interceptor` | idle | `b2dabd1d625a10c5` | 0 | 3 | 0 | 260–264 | none |
+| `vector_interceptor` | walk | `12457b9a1cd49917` | 0 | 0 | 0 | 260–263 | none |
+| `vector_interceptor` | attack | `2df0a6769f21d0b7` | 1 | 162 | 0 | 255–275 | none |
+
+### 15.2 What does not ship
+
+| Identity | Cause | Figures |
+|---|---|---|
+| `pulse_bot` | **Scale lock refuses the regenerated ground Idle and Walk** (`SeamRepairRefused`). A ground unit, so no hovering override | Idle: growth −0.97 %, departure 1.02 %. Walk (probed alone): growth −1.88 %, departure 10.99 %. Attack bakes (P-5 9 ppm, P-9 6 frames) |
+| `welder_drone` | **Held back by the orchestrator (2026-12-15): `weld_sparks` reads faintly over bright ground** once the welder's bubble is see-through. `weapon_battle_gpu_tests`, wave 3 Above: 28 px changed against the 30 required (slate atlas: 59); against its blank run 23 px (slate: 47). Across 161, Below 86. The spark's glow fell on the slate atlas's opaque dark disc and now falls on bright concrete seen through clear glass. The atlas is not at fault (it does not draw the impact); the effect data needs a readability decision (brighter, larger or a darker core) before the plated welder lands | All four g3 states baked and verified (below); Idle needs `scale_lock: false` (hover bob: growth 0.81 %, departure 0.55 %, limit 0.5 %) |
+
+The welder's g3 bake, as measured (not committed; `~/scratch/wp-h4a2/bake-logs/welder_drone.log`):
+
+| State | Plate set | P-3 | P-5 | P-6 | P-7 | P-9 |
+|---|---|---:|---:|---:|---|---|
+| idle | `ff46a986037f7b2a` | 0 | 0 | 0 | 175–176 | none |
+| walk | `f269e9f03de6cc15` | 1 | 0 | 0 | 175–176 | none |
+| attack | `577f157055bc33db` | 0 | 16 | 1 | 140–178 | 1 frames (53..=53, 210..210 px) |
+| cast | `bc611206bbe41d6b` | 0 | 0 | 0 | 176–180 | 1 frames (61..=61, 200..200 px) |
+
+The welder keeps its slate atlas and `nectar_worker` stays the copy of that slate donor (Amendment 9). The ledger
+lines of `pulse_bot`'s two regenerated clips and of `welder_drone_cast` stay as genuine hand-ins.
+
+### 15.3 Verification
+
+- `placeholders check`: 39 placeholders, every one installed; `nectar_worker` is again byte for byte `main`'s copy
+  of the slate `welder_drone`.
+- `audit-media --strict --ledger docs/evidence/veo/ledger.jsonl`: 34 of 34 required identities verified;
+  `sky_bastion` and `vector_interceptor` `Verified` on their g3 atlases, `pulse_bot` and `welder_drone` `Verified`
+  on their slate atlases.
+- **`tools/media_verify/run`**: with the welder's override and atlas, `--rebake auto --diff-base fc33376b` (a full
+  re-bake, since `media_style.ron` had changed) passed 29 of 29 atlases byte for byte against a blobless clone of
+  the public repository at both pins (`~/scratch/wp-h4a2/media-verify.log`). As committed, without the welder,
+  `--rebake none` passes 28 of 28 (`~/scratch/wp-h4a2/media-verify2.log`); the two shipped atlases were among the
+  29 re-baked byte for byte.
+- **Tests.** `media_tests`, `placeholder_tests`, `matte_v2_tests`, `provenance_tests`, the gate crate's tests, and the
+  client's `smog_golden_tests`, `runtime_media_tests`, `render_pool_gpu_tests`, `stance_gpu_tests` and
+  `weapon_battle_gpu_tests` (lavapipe, one target at a time): green. `smog_golden_tests` keeps `main`'s goldens:
+  `sky_bastion` and `vector_interceptor` move none of them.
+- **Three GPU targets the package tier had not selected for WP-H4a** (orchestrator's notes, 2026-12-15):
+  `render_pool_gpu_tests` was already red on `main` from WP-H4a's `cloak_gunship` (a clear-glass flyer changes 19.4 %
+  of its footprint against a 20 % control; the control is now 10 %); `stance_gpu_tests` now judges only the pixels
+  a unit draws under the furrow; `weapon_battle_gpu_tests` keeps its 30 px and holds `welder_drone` back (15.2).
+  The gate catalog's new `shipped atlases` rule makes a change to `assets/textures/**` select every client and
+  `client_diagnostics` target and every GPU binary.

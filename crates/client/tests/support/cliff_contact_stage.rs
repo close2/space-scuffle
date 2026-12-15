@@ -195,10 +195,13 @@ fn ground_units<'w>(
 }
 
 /// The ground unit with the smallest drawn radius among those whose drawn radius equals their
-/// terrain radius, so the simulation holds its drawn sphere exactly tangent to a wall.
-pub fn contact_unit(world: &SimWorld, assets: &Path) -> UnitTypeId {
+/// terrain radius, so the simulation holds its drawn sphere exactly tangent to a wall, and whose
+/// drawn diameter exceeds `band` world units, so its silhouette reaches beyond the band checked
+/// beside the wall and the test's control has pixels to judge (a Larva's 0.25 does not).
+pub fn contact_unit(world: &SimWorld, assets: &Path, band: SimScalar) -> UnitTypeId {
     ground_units(world, assets)
         .filter(|a| a.drawn_radius() == a.default_locomotion.terrain_radius)
+        .filter(|a| a.drawn_radius() + a.drawn_radius() > band)
         .min_by_key(|a| (a.drawn_radius(), a.unit_type_id))
         .expect("the catalog ships a ground unit drawn at its terrain radius, with media")
         .unit_type_id
