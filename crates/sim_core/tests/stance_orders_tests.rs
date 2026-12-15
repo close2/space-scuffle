@@ -1145,3 +1145,75 @@ fn an_attack_move_left_with_no_recipient_is_valid_and_does_nothing(
     assert_eq!(world.compute_checksum(), untouched.compute_checksum());
     Ok(())
 }
+
+/// Plan `2026-11-23-stance-checked-orders` Amendment 1 (B-176's `Move` half; 5.0.14 gives the
+/// sieged tank no `move`, `liberty` UnitData:5172–5174): one non-queued `Move` naming a sieged
+/// tank and a marine-class unit moves the marine-class unit only; the tank is filtered out before
+/// admission and ends the tick equal, field for field, to the same tank in a world that received
+/// no command. A `Move` naming only the tank is a valid command that does nothing.
+#[test]
+fn a_move_skips_a_named_unit_anchored_in_its_settled_stance(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let catalogs = sim_fixtures::shipped_catalogs();
+    let order = UnitOrder::Move { target: at(40, 40) };
+    for (named_walker, expected) in [(true, 1), (false, 0)] {
+        let (mut world, [tank, _, walker]) = sieged_structure_and_walker(&catalogs)?;
+        let (mut untouched, _) = sieged_structure_and_walker(&catalogs)?;
+        let named = if named_walker {
+            vec![tank, walker]
+        } else {
+            vec![tank]
+        };
+        step_with(&mut world, vec![command(named, order.clone(), false)]);
+        step(&mut untouched);
+        assert_eq!(
+            world.movement_outcomes()[0]
+                .result
+                .as_ref()
+                .map(|receipt| receipt.recipient_count),
+            Ok(expected),
+            "walker named {named_walker}: only a mobile unit takes the move"
+        );
+        assert_eq!(
+            world.entities[&tank], untouched.entities[&tank],
+            "walker named {named_walker}: the sieged tank is left as it was"
+        );
+        if named_walker {
+            assert_eq!(world.entities[&walker].order_queue.back(), Some(&order));
+        } else {
+            assert_eq!(world.compute_checksum(), untouched.compute_checksum());
+        }
+    }
+    Ok(())
+}
+
+/// B-176's queued case stays with B-96, a recorded deviation (owner Q0225 (b)): a queued `Move`
+/// to a sieged tank is still admitted and queued, and a tank leaving its anchoring mode (mobile
+/// in its settled stance) takes a non-queued `Move`.
+#[test]
+fn a_queued_move_or_a_move_to_an_unsieging_tank_is_still_admitted(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let catalogs = sim_fixtures::shipped_catalogs();
+    let ((tank_arch, switches, mode), _) = sieged_and_mobile(&catalogs)?;
+    let order = UnitOrder::Move { target: at(40, 40) };
+    for (stance, queue) in [
+        (Stance::Settled(mode), true),
+        (Stance::Leaving(mode), false),
+    ] {
+        let (mut world, tank) = unit_in(&catalogs, &tank_arch, &switches, stance)?;
+        step_with(&mut world, vec![command(vec![tank], order.clone(), queue)]);
+        assert_eq!(
+            world.movement_outcomes()[0]
+                .result
+                .as_ref()
+                .map(|receipt| receipt.recipient_count),
+            Ok(1),
+            "{stance:?}, queue {queue}: the tank takes the move"
+        );
+        assert!(
+            world.entities[&tank].order_queue.contains(&order),
+            "{stance:?}, queue {queue}: the move is on the tank's queue"
+        );
+    }
+    Ok(())
+}

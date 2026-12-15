@@ -858,3 +858,74 @@ Evidence §5–§8. No stop rule fired.
 - **WP8.** `DESIGN.md` §4: B-63a and B-281 fixed (B-282 was fixed in round A), B-345 closed into B-378, the
   media-coverage row; creep plan AB-35's walkability clause closed; the grey matting plan's Amendment 9 (pointer);
   Q0227 records the defaults built; the README row.
+
+## Amendment 2 (orchestrator, 2026-12-15): Q0227 (b) extends placeholders to the Coven and the Enclave
+
+The owner answered [Q0227](../questions/closed/0227-swarm-placeholder-details.md) (b): interim placeholders are extended
+to the Nocturne Coven and the Cosmic Enclave, each with a standard start loadout. D-1 rule 5 ("only for the Sylvan
+Swarm") and §14's row "Coven and Enclave playability" are superseded as follows.
+
+- **Same rules.** Every Coven and Enclave identity without verified media gets a placeholder by D-1's rules: a byte
+  copy of a strict-verified real donor atlas, the manifest renamed only, a format-5 record, never a placeholder, a
+  concept copy, a legacy atlas or anything procedural as source, and a real atlas always wins (D-4).
+- **Donor tables.** Each faction's donors are chosen by D-3's rule with the faction's own donors first, then the
+  other non-opponent factions, then the Directorate; the same mover; structures from Directorate domes of the same
+  footprint, never the opponent's town hall for a town hall. The tables are data and the builder's visual call
+  (Q0020), recorded in the As built section.
+- **Authority per faction.** The list records each faction's grant with its own authority: the Swarm's stays
+  `Q0223 (b)` (its records keep their bytes), the Coven's and the Enclave's are `Q0227 (b)`. The loader still refuses
+  a slug outside the factions the list authorises.
+- **Starts.** Each faction gets a standard start loadout (`standard_coven`, `standard_enclave`: town hall, six
+  workers, the supply flyer where the faction's start has one, `standard_automaton`'s economy) and a skirmish scenario
+  like `swarm_skirmish` against the Directorate.
+- **Test.** The presentable-loadout test (P-7) covers every shipped loadout: every fielded identity and the whole
+  tech closure of every placeholder faction's start.
+- **Engine details.** U-63 (a) and U-64 (a) were already the defaults built (WP4, WP5); nothing changes for them.
+- **No simulation change.** Goldens and checksum pins stay identical; a difference stops the round.
+
+## As built (Amendment 2, branch `placeholders-ce`, 2026-12-15)
+
+- **The list (format 2).** `interim_placeholders.ron` holds one grant per faction, `(authority, faction,
+  placeholders)`: the Swarm's 39 entries under `Q0223 (b)` unchanged (their files keep every byte), the Coven's 43
+  and the Enclave's 28 under `Q0227 (b)`; 110 in all. `PlaceholderList` gained `PlaceholderGrant`, `entries`,
+  `grant_of`, `authorities` and `len`; the loader also refuses an unknown or repeated faction
+  (`PlaceholderError::DuplicateFaction`), checks slug and donor roles across all grants, and reports a blank
+  authority with its faction. An installed record takes its grant's authority, and the audit's listed check
+  (`PlaceholderNotListed`) now also requires the record's authority to be its grant's. The audit, `placeholders`
+  CLI and client summary name the distinct authorities ("110 interim placeholders (Q0223 (b), Q0227 (b))").
+- **Donors.** Coven: each identity shows its Swarm twin's donor (`faction_derivations.ron`), or its twin's own
+  verified atlas where that is real (`burrow_scorpion`, `brood_mite`, `spore_matriarch`); the Roach twin
+  `bone_juggernaut`, whose twin `rhino_beetle` is legacy, shows `burrow_scorpion`. Enclave: its own two verified
+  flyers for its flyers, the Swarm's two verified ground units for its ground units (the Colossus analogue too: no
+  cliff walker is verified), `welder_drone` for the Probe analogue (the only verified Cast), and Directorate domes of
+  the same footprint for structures, the Nexus analogue on `planetary_bulwark_dome` (not the opponent's hall, not the
+  Swarm hall's donor). 11 Enclave 3×3 structures share 9 domes (the Gateway and its Warp Gate share one, and the
+  two Templar structures share one).
+- **Not placeholders.** `psi_grey` (Enclave) keeps its legacy atlas, as `rhino_beetle` does (F-W3): a real atlas
+  always wins (D-4).
+- **Starts.** `standard_coven` (Hatchery twin, six workers, the Overlord twin) and `standard_enclave` (Nexus
+  analogue, six workers), each on `standard_automaton`'s economy; `coven_skirmish.ron` and `enclave_skirmish.ron`
+  against `standard_automaton` on `showcase_canyon`. The Coven start grants no larva either (B-378's deviation).
+- **Tests.** `placeholder_tests.rs` gains the grant refusals and the per-grant authority (with the swapped-authority
+  `PlaceholderNotListed` case); P-7 covers every shipped loadout, every placeholder faction's whole tech closure, and
+  requires a shipped scenario to field each granted faction's start; P-5 (one donor and exactly its listed
+  placeholders per shared PNG) and P-8 read the list through the new accessors. No simulation code changed.
+- **On merging `main`.** WP-H4a's re-baked Directorate domes made the 35 new structure placeholders stale
+  (`PlaceholderDonorChanged`); `placeholders install` was re-run as D-5 says (`3073f500`). With main's Thor analogue
+  atlas, every catalog identity now ships media, so four tests that needed a shipped gap now withhold one
+  (`ab8a5195`): `media_tests` (`MissingAsset` exactly when no atlas ships), `runtime_media_tests`
+  (`presentable_refuses_an_identity_without_media` on a temporary bundle), `showcase_storyboard_tests` (a linked
+  texture directory without one unnamed identity), and the four smog system goldens re-recorded (with the 71 new
+  identities' files moved out, all 19 smog tests passed on the previous values). Simulation goldens and checksum pins
+  are unchanged.
+- **Package gate fixes.** `flipbook_coverage.ron` lists the 71 Coven and Enclave placeholders under
+  `catalog_units`, as WP2 did for the Swarm's 39 (D-4: a placeholder is an atlas like any other). The client
+  admitted every catalog identity at startup by decoding its PNG and uploading it twice (texture array and
+  portrait): 4.55 GiB of RGBA for 150 atlases that hold only 40 distinct PNGs, since placeholders are byte copies.
+  The 71 new copies pushed GPU-test children past their 120 s limit (`status_gpu_tests`, one binary: run 88 /
+  121 / 78 s with them, 49 / 82 / 46 s with their files moved out). The client now decodes and uploads each
+  distinct (PNG digest, frame split) once and lets byte-identical identities share the images
+  (`media::SharedAtlases`, with a `PERFORMANCE RATIONALE`); every identity still reads and hashes its own files and
+  keeps its own metadata and audit record (`asset_baker::media::read_unit_media`, `UnitMediaFiles::decode`,
+  `MediaAuditRecord::loaded_shared`). The same children then ran 33 / 23 / 22 s. Loading only the identities a
+  scene fields was considered and not taken: the card, tech closure and admission read the whole catalog's media.

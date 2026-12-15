@@ -4,8 +4,11 @@
 //! malformed-input algorithms and never serve as game or visual acceptance art.
 
 use asset_baker::{
-    media::{load_unit_media, media_paths, require_action, MediaLoadError, TextureLimits},
-    media_audit::{audit_media, AuditInputs, MediaAuditStatus},
+    media::{
+        load_unit_media, media_paths, read_unit_media, require_action, MediaLoadError,
+        TextureLimits,
+    },
+    media_audit::{audit_media, AuditInputs, MediaAuditRecord, MediaAuditStatus},
     placeholders::{PlaceholderList, PLACEHOLDER_LIST_FILE},
     provenance::{RequiredSet, REQUIRED_SET_FILE},
     ActionSlice, FlipbookAtlasMeta, FlipbookLayout,
@@ -59,6 +62,23 @@ fn shipped_ledger() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/evidence/veo/ledger.jsonl")
 }
 
+/// An identity is `MissingAsset` exactly when it ships no atlas. Since Amendment 2 of plan
+/// `2026-12-15-swarm-playable` every catalog identity may ship one, so no gap is required.
+fn assert_missing_exactly_without_atlas(report: &asset_baker::media_audit::MediaAuditReport) {
+    for entry in &report.entries {
+        let ships = root()
+            .join("textures")
+            .join(format!("{}.png", entry.slug))
+            .is_file();
+        assert_eq!(
+            entry.status == MediaAuditStatus::MissingAsset,
+            !ships,
+            "{}",
+            entry.slug
+        );
+    }
+}
+
 /// P-4 and P-5 of plan `2026-12-15-swarm-playable` on the shipped report.
 fn assert_placeholders_agree(
     report: &asset_baker::media_audit::MediaAuditReport,
@@ -66,10 +86,7 @@ fn assert_placeholders_agree(
 ) {
     // P-4 (plan 2026-12-15-swarm-playable): every listed placeholder is installed and graded
     // `InterimPlaceholder`, never `Verified`, and none is in the required set.
-    assert_eq!(
-        report.interim_placeholders().count(),
-        list.placeholders.len()
-    );
+    assert_eq!(report.interim_placeholders().count(), list.len());
     assert_eq!(report.placeholder_problems, Vec::<String>::new());
     assert!(report
         .entries
@@ -87,10 +104,9 @@ fn assert_placeholders_agree(
             .collect();
         assert_eq!(donors.len(), 1, "one donor per shared PNG: {group:?}");
         let mut listed: Vec<&str> = list
-            .placeholders
-            .iter()
-            .filter(|entry| entry.donor == donors[0])
-            .map(|entry| entry.slug.as_str())
+            .entries()
+            .filter(|(_, entry)| entry.donor == donors[0])
+            .map(|(_, entry)| entry.slug.as_str())
             .chain(donors.iter().copied())
             .collect();
         listed.sort_unstable();
@@ -170,10 +186,7 @@ fn real_catalog_media_audit_is_ordered_and_strict_passes_only_with_the_ledger() 
     );
 
     assert!(report.concept_failure.is_none());
-    assert!(report
-        .entries
-        .iter()
-        .any(|entry| entry.status == MediaAuditStatus::MissingAsset));
+    assert_missing_exactly_without_atlas(&report);
     // Batch 2 replaced the last copies of the concept atlas (B-1).
     assert!(report
         .entries
@@ -189,10 +202,7 @@ fn real_catalog_media_audit_is_ordered_and_strict_passes_only_with_the_ledger() 
             ..listed
         },
     );
-    assert_eq!(
-        list.placeholders.is_empty(),
-        unlisted.require_verified().is_ok()
-    );
+    assert_eq!(list.is_empty(), unlisted.require_verified().is_ok());
     let real = report
         .entries
         .iter()
@@ -302,6 +312,70 @@ fn representation_checks_dimensions_actions_identity_and_device_limits() -> Test
     assert!(matches!(
         load_unit_media(dir.path(), &meta.name, None),
         Err(MediaLoadError::Representation { .. })
+    ));
+    Ok(())
+}
+
+#[test]
+fn reading_then_decoding_is_loading_and_a_byte_copy_shares_the_decode_evidence() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let meta = fixture();
+    write_meta(dir.path(), &meta)?;
+    let mut pixels = image::RgbaImage::new(2, 4);
+    for (index, pixel) in pixels.pixels_mut().enumerate() {
+        let value = u8::try_from(index * 30)?;
+        *pixel = image::Rgba([value, 255 - value, 7, 40 + value]);
+    }
+    pixels.save(dir.path().join("fixture_identity.png"))?;
+    let loaded = load_unit_media(dir.path(), &meta.name, None)?;
+    let files = read_unit_media(dir.path(), &meta.name, None)?;
+    assert_eq!(files.png_digest, loaded.png_digest);
+    assert_eq!(files.metadata_digest, loaded.metadata_digest);
+    assert_eq!(files.strip_height, 4);
+    let decoded = files.decode()?;
+    assert_eq!(decoded.rgba, loaded.rgba);
+    assert_eq!(decoded.alpha_range, [40, 250]);
+    assert_eq!(decoded.alpha_range, loaded.alpha_range);
+
+    // A byte copy of the PNG under its own renamed metadata, as an interim placeholder is: its
+    // evidence built from the read alone and the first decode's alpha equals a full load's.
+    std::fs::copy(
+        dir.path().join("fixture_identity.png"),
+        dir.path().join("fixture_copy.png"),
+    )?;
+    let mut copy_meta = fixture();
+    copy_meta.name = "fixture_copy".into();
+    std::fs::write(
+        dir.path().join("fixture_copy.flipbook.ron"),
+        ron::to_string(&copy_meta)?,
+    )?;
+    let copy_files = read_unit_media(dir.path(), "fixture_copy", None)?;
+    assert_eq!(copy_files.png_digest, loaded.png_digest);
+    let shared = MediaAuditRecord::loaded_shared(
+        "fixture_copy",
+        &copy_files,
+        loaded.alpha_range,
+        Some(&loaded.png_digest),
+    );
+    let full = MediaAuditRecord::loaded(
+        "fixture_copy",
+        &load_unit_media(dir.path(), "fixture_copy", None)?,
+        Some(&loaded.png_digest),
+    );
+    assert_eq!(format!("{shared:?}"), format!("{full:?}"));
+    assert_eq!(shared.status, MediaAuditStatus::KnownConceptDuplicate);
+
+    // The read checks the header only; a body that does not decode fails at the decode, with
+    // the PNG's exact path.
+    let encoded = std::fs::read(dir.path().join("fixture_identity.png"))?;
+    std::fs::write(
+        dir.path().join("fixture_identity.png"),
+        encoded.get(..encoded.len() - 20).ok_or("fixture PNG")?,
+    )?;
+    let truncated = read_unit_media(dir.path(), &meta.name, None)?;
+    assert!(matches!(
+        truncated.decode(),
+        Err(MediaLoadError::Image { path, .. }) if path == dir.path().join("fixture_identity.png")
     ));
     Ok(())
 }

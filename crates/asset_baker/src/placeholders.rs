@@ -1,13 +1,16 @@
 //! Interim placeholder media: the list, its loader, and the installer (plan
-//! `docs/plans/2026-12-15-swarm-playable.md`, D-1 to D-5; owner answer Q0223 (b)).
+//! `docs/plans/2026-12-15-swarm-playable.md`, D-1 to D-5 and Amendment 2; owner answers
+//! Q0223 (b) and Q0227 (b)).
 //!
 //! # Responsibility
-//! - **The list.** [`PlaceholderList`] is `assets/media/interim_placeholders.ron`: for each
-//!   identity of one faction that ships no media of its own, the **donor** whose verified real
-//!   atlas it shows until the owner's media pipeline delivers its own clips. [`PlaceholderList`]
-//!   refuses an unknown slug or donor, a repeated slug, a slug that is also a donor (or a donor
-//!   that is itself listed), a slug outside the list's faction, a slug of the required set and a
-//!   blank authority ([`PlaceholderError`]).
+//! - **The list.** [`PlaceholderList`] is `assets/media/interim_placeholders.ron`: one
+//!   [`PlaceholderGrant`] per authorised faction, naming the owner answer that authorises it and,
+//!   for each identity of that faction that ships no media of its own, the **donor** whose
+//!   verified real atlas it shows until the owner's media pipeline delivers its own clips.
+//!   [`PlaceholderList`] refuses a faction granted twice, an unknown faction, slug or donor, a
+//!   repeated slug, a slug that is also a donor (or a donor that is itself listed) anywhere in
+//!   the list, a slug outside its grant's faction, a slug of the required set and a blank
+//!   authority ([`PlaceholderError`]).
 //! - **Install.** [`install`] writes, for each entry, the donor's PNG byte for byte, the donor's
 //!   manifest with only `name` changed, and a format-5 provenance record
 //!   ([`crate::provenance::PlaceholderRecord`]) under the placeholder's slug. It refuses, before
@@ -48,7 +51,9 @@ use std::path::{Path, PathBuf};
 pub const PLACEHOLDER_LIST_FILE: &str = "media/interim_placeholders.ron";
 
 /// Version of the list's file format read by this module.
-pub const PLACEHOLDER_LIST_FORMAT_VERSION: u32 = 1;
+/// Version 2 groups the entries in one grant per faction (Amendment 2); version 1, a single
+/// faction's list, is no longer read.
+pub const PLACEHOLDER_LIST_FORMAT_VERSION: u32 = 2;
 
 /// Failures to read the list or to install a placeholder. Every variant names the entry.
 #[derive(Debug, thiserror::Error)]
@@ -78,12 +83,21 @@ pub enum PlaceholderError {
         /// The version found.
         found: u32,
     },
-    /// The list names no authority.
-    #[error("the placeholder list names no authority")]
-    BlankAuthority,
-    /// The list's faction is not in `factions.ron`.
-    #[error("the placeholder list's faction '{faction}' is not a catalog faction")]
+    /// A grant names no authority.
+    #[error("the placeholder grant of '{faction}' names no authority")]
+    BlankAuthority {
+        /// The grant's faction slug.
+        faction: String,
+    },
+    /// A grant's faction is not in `factions.ron`.
+    #[error("the placeholder grant's faction '{faction}' is not a catalog faction")]
     UnknownFaction {
+        /// The faction slug.
+        faction: String,
+    },
+    /// Two grants name the same faction: each faction has one authority.
+    #[error("the placeholder list grants the faction '{faction}' twice")]
+    DuplicateFaction {
         /// The faction slug.
         faction: String,
     },
@@ -114,12 +128,12 @@ pub enum PlaceholderError {
         /// The identity listed in both roles.
         slug: String,
     },
-    /// A listed slug is not of the list's faction (D-1 rule 5).
-    #[error("placeholder '{slug}' is not of the faction '{faction}' the list authorises")]
+    /// A listed slug is not of its grant's faction (D-1 rule 5).
+    #[error("placeholder '{slug}' is not of the faction '{faction}' its grant authorises")]
     OutsideFaction {
         /// The slug.
         slug: String,
-        /// The list's faction.
+        /// The grant's faction.
         faction: String,
     },
     /// A listed slug is in the required set, which only real, verified media may satisfy.
@@ -190,6 +204,19 @@ pub struct PlaceholderEntry {
     pub donor: String,
 }
 
+/// One faction's placeholders and the owner answer that authorises them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlaceholderGrant {
+    /// The owner answer that authorises the grant (e.g. `Q0223 (b)`); copied into each
+    /// installed record's `placeholder.authority`.
+    pub authority: String,
+    /// The faction slug whose identities the grant may list.
+    pub faction: String,
+    /// The entries, each slug once in the whole list.
+    pub placeholders: Vec<PlaceholderEntry>,
+}
+
 /// `assets/media/interim_placeholders.ron`, checked against the catalog and the required set.
 /// See the module docs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -197,12 +224,8 @@ pub struct PlaceholderEntry {
 pub struct PlaceholderList {
     /// [`PLACEHOLDER_LIST_FORMAT_VERSION`].
     pub format_version: u32,
-    /// The owner answer that authorises the list (e.g. `Q0223 (b)`).
-    pub authority: String,
-    /// The faction slug whose identities may be listed.
-    pub faction: String,
-    /// The entries, each slug once.
-    pub placeholders: Vec<PlaceholderEntry>,
+    /// One grant per authorised faction, each faction once.
+    pub grants: Vec<PlaceholderGrant>,
 }
 
 impl PlaceholderList {
@@ -246,9 +269,10 @@ impl PlaceholderList {
     /// Parses a list and checks it against `catalog` and `required`.
     ///
     /// # Errors
-    /// [`PlaceholderError::Parse`], [`PlaceholderError::FormatVersion`],
-    /// [`PlaceholderError::BlankAuthority`], [`PlaceholderError::UnknownFaction`], or the first
-    /// entry that is invalid, in list order.
+    /// [`PlaceholderError::Parse`], [`PlaceholderError::FormatVersion`], or the first grant or
+    /// entry that is invalid, in list order ([`PlaceholderError::BlankAuthority`],
+    /// [`PlaceholderError::UnknownFaction`], [`PlaceholderError::DuplicateFaction`] for a
+    /// grant).
     pub fn from_ron_str(
         text: &str,
         catalog: &UnitCatalog,
@@ -281,68 +305,131 @@ impl PlaceholderList {
                 found: self.format_version,
             });
         }
-        if self.authority.trim().is_empty() {
-            return Err(PlaceholderError::BlankAuthority);
-        }
-        let faction = catalog
-            .factions()
-            .faction_by_slug(&self.faction)
-            .ok_or_else(|| PlaceholderError::UnknownFaction {
-                faction: self.faction.clone(),
-            })?
-            .faction_id;
-        let slugs: BTreeSet<&str> = self.placeholders.iter().map(|e| e.slug.as_str()).collect();
-        let donors: BTreeSet<&str> = self.placeholders.iter().map(|e| e.donor.as_str()).collect();
+        let slugs: BTreeSet<&str> = self.entries().map(|(_, e)| e.slug.as_str()).collect();
+        let donors: BTreeSet<&str> = self.entries().map(|(_, e)| e.donor.as_str()).collect();
+        let mut factions = BTreeSet::new();
         let mut seen = BTreeSet::new();
-        for entry in &self.placeholders {
-            let slug = entry.slug.clone();
-            if !seen.insert(entry.slug.as_str()) {
-                return Err(PlaceholderError::DuplicateSlug { slug });
-            }
-            let Some(archetype) = catalog.get_by_slug(&entry.slug) else {
-                return Err(PlaceholderError::UnknownSlug { slug });
-            };
-            if catalog.get_by_slug(&entry.donor).is_none() {
-                return Err(PlaceholderError::UnknownDonor {
-                    slug,
-                    donor: entry.donor.clone(),
+        for grant in &self.grants {
+            if grant.authority.trim().is_empty() {
+                return Err(PlaceholderError::BlankAuthority {
+                    faction: grant.faction.clone(),
                 });
             }
-            if donors.contains(entry.slug.as_str()) {
-                return Err(PlaceholderError::SlugIsDonor { slug });
-            }
-            if slugs.contains(entry.donor.as_str()) {
-                return Err(PlaceholderError::SlugIsDonor {
-                    slug: entry.donor.clone(),
+            let faction = catalog
+                .factions()
+                .faction_by_slug(&grant.faction)
+                .ok_or_else(|| PlaceholderError::UnknownFaction {
+                    faction: grant.faction.clone(),
+                })?
+                .faction_id;
+            if !factions.insert(faction) {
+                return Err(PlaceholderError::DuplicateFaction {
+                    faction: grant.faction.clone(),
                 });
             }
-            if archetype.faction != faction {
-                return Err(PlaceholderError::OutsideFaction {
-                    slug,
-                    faction: self.faction.clone(),
-                });
-            }
-            if required.tier_of(&entry.slug).is_some() {
-                return Err(PlaceholderError::InRequiredSet { slug });
+            for entry in &grant.placeholders {
+                if !seen.insert(entry.slug.as_str()) {
+                    return Err(PlaceholderError::DuplicateSlug {
+                        slug: entry.slug.clone(),
+                    });
+                }
+                validate_entry(entry, grant, faction, (&slugs, &donors), catalog, required)?;
             }
         }
         Ok(())
     }
 
+    /// Every entry with its grant, in list order.
+    pub fn entries(&self) -> impl Iterator<Item = (&PlaceholderGrant, &PlaceholderEntry)> {
+        self.grants
+            .iter()
+            .flat_map(|grant| grant.placeholders.iter().map(move |entry| (grant, entry)))
+    }
+
+    /// The grant that lists `slug`, if any.
+    #[must_use]
+    pub fn grant_of(&self, slug: &str) -> Option<&PlaceholderGrant> {
+        self.entries()
+            .find(|(_, entry)| entry.slug == slug)
+            .map(|(grant, _)| grant)
+    }
+
+    /// The grants' distinct authorities in list order, joined by ", " (e.g.
+    /// `Q0223 (b), Q0227 (b)`), for the summaries that name them.
+    #[must_use]
+    pub fn authorities(&self) -> String {
+        let mut names: Vec<&str> = Vec::new();
+        for grant in &self.grants {
+            if !names.contains(&grant.authority.as_str()) {
+                names.push(&grant.authority);
+            }
+        }
+        names.join(", ")
+    }
+
+    /// The number of entries in all grants.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.grants
+            .iter()
+            .map(|grant| grant.placeholders.len())
+            .sum()
+    }
+
     /// The donor listed for `slug`, if the list names it.
     #[must_use]
     pub fn donor_of(&self, slug: &str) -> Option<&str> {
-        self.placeholders
-            .iter()
-            .find(|entry| entry.slug == slug)
-            .map(|entry| entry.donor.as_str())
+        self.entries()
+            .find(|(_, entry)| entry.slug == slug)
+            .map(|(_, entry)| entry.donor.as_str())
     }
 
-    /// Whether the list has no entry.
+    /// Whether the list has no entry (it may still have grants).
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.placeholders.is_empty()
+        self.len() == 0
     }
+}
+
+/// Checks one entry of `grant` (whose faction is `faction`) against the catalog, the required
+/// set and the list's slugs and donors (`roles`): a placeholder never shows another one.
+fn validate_entry(
+    entry: &PlaceholderEntry,
+    grant: &PlaceholderGrant,
+    faction: sim_types::FactionId,
+    roles: (&BTreeSet<&str>, &BTreeSet<&str>),
+    catalog: &UnitCatalog,
+    required: &RequiredSet,
+) -> Result<(), PlaceholderError> {
+    let (slugs, donors) = roles;
+    let slug = entry.slug.clone();
+    let Some(archetype) = catalog.get_by_slug(&entry.slug) else {
+        return Err(PlaceholderError::UnknownSlug { slug });
+    };
+    if catalog.get_by_slug(&entry.donor).is_none() {
+        return Err(PlaceholderError::UnknownDonor {
+            slug,
+            donor: entry.donor.clone(),
+        });
+    }
+    if donors.contains(entry.slug.as_str()) {
+        return Err(PlaceholderError::SlugIsDonor { slug });
+    }
+    if slugs.contains(entry.donor.as_str()) {
+        return Err(PlaceholderError::SlugIsDonor {
+            slug: entry.donor.clone(),
+        });
+    }
+    if archetype.faction != faction {
+        return Err(PlaceholderError::OutsideFaction {
+            slug,
+            faction: grant.faction.clone(),
+        });
+    }
+    if required.tier_of(&entry.slug).is_some() {
+        return Err(PlaceholderError::InRequiredSet { slug });
+    }
+    Ok(())
 }
 
 /// What [`install`] did for one entry.
@@ -392,10 +479,9 @@ pub fn install(
     let report = audit_media(assets_root, catalog, inputs);
     let textures = assets_root.join("textures");
     let mut planned = Vec::new();
-    for entry in list
-        .placeholders
-        .iter()
-        .filter(|entry| only.is_empty() || only.contains(&entry.slug))
+    for (grant, entry) in list
+        .entries()
+        .filter(|(_, entry)| only.is_empty() || only.contains(&entry.slug))
     {
         let donor_entry = report.entries.iter().find(|e| e.slug == entry.donor);
         if let Some(donor) = donor_entry.filter(|e| e.status != MediaAuditStatus::Verified) {
@@ -406,16 +492,17 @@ pub fn install(
                 reasons: donor.unverified.iter().map(ToString::to_string).collect(),
             });
         }
-        planned.push(plan_entry(&textures, catalog, list, entry)?);
+        planned.push(plan_entry(&textures, catalog, grant, entry)?);
     }
     planned.into_iter().map(write_planned).collect()
 }
 
-/// Checks one entry against its donor's files and the catalog, and prepares its files.
+/// Checks one entry of `grant` against its donor's files and the catalog, and prepares its
+/// files.
 fn plan_entry(
     textures: &Path,
     catalog: &UnitCatalog,
-    list: &PlaceholderList,
+    grant: &PlaceholderGrant,
     entry: &PlaceholderEntry,
 ) -> Result<PlannedPlaceholder, PlaceholderError> {
     let (slug, donor) = (entry.slug.clone(), entry.donor.clone());
@@ -470,7 +557,7 @@ fn plan_entry(
             donor_atlas_sha256: sha256_hex(&read(&donor_png)?),
             donor_manifest_sha256: sha256_hex(&donor_manifest_bytes),
             donor_provenance_sha256: sha256_hex(&read(&donor_record_path)?),
-            authority: list.authority.clone(),
+            authority: grant.authority.clone(),
         }),
     };
     Ok(PlannedPlaceholder {

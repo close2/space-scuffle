@@ -99,6 +99,40 @@ impl Fixture {
         })
     }
 
+    /// Points [`Self::textures`] at a temporary directory of links to every shipped texture
+    /// file except the three files of one catalog identity the shipped storyboard does not
+    /// name, so a mutation can name an identity without media: since plan
+    /// `2026-12-15-swarm-playable` Amendment 2 every shipped identity may have media. The
+    /// returned directory must outlive the fixture's use of it.
+    fn withhold_one_identity(&mut self) -> Result<tempfile::TempDir, Box<dyn Error>> {
+        let named = std::fs::read_to_string(assets().join(DEFAULT_STORYBOARD))?;
+        let withheld = self
+            .catalogs
+            .units
+            .archetypes()
+            .map(|archetype| archetype.slug.clone())
+            .find(|slug| {
+                self.textures.join(format!("{slug}.png")).is_file()
+                    && !named.contains(&format!("\"{slug}\""))
+            })
+            .ok_or("an identity with media that the storyboard does not name")?;
+        let withheld_files: Vec<String> = ["png", "flipbook.ron", "provenance.ron"]
+            .iter()
+            .map(|suffix| format!("{withheld}.{suffix}"))
+            .collect();
+        let directory = tempfile::tempdir()?;
+        for entry in std::fs::read_dir(&self.textures)? {
+            let path = entry?.path();
+            let name = path.file_name().ok_or("a file name")?;
+            if withheld_files.iter().any(|file| name == file.as_str()) {
+                continue;
+            }
+            link(&path, &directory.path().join(name))?;
+        }
+        self.textures = directory.path().to_path_buf();
+        Ok(directory)
+    }
+
     /// A catalog unit whose atlas is not on disk.
     fn slug_without_media(&self) -> String {
         self.catalogs
@@ -108,6 +142,18 @@ impl Fixture {
             .find(|slug| !self.textures.join(format!("{slug}.png")).exists())
             .expect("the catalog has identities without media")
     }
+}
+
+/// Links `link` to `original` without copying its bytes.
+fn link(original: &Path, link: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(original, link);
+    #[cfg(windows)]
+    return if original.is_dir() {
+        std::os::windows::fs::symlink_dir(original, link)
+    } else {
+        std::os::windows::fs::symlink_file(original, link)
+    };
 }
 
 /// Whether a validation result is the fault a case expects.
@@ -131,7 +177,8 @@ fn scene_index(
     reason = "one mutation per rule, listed in order"
 )]
 fn validation_reports_the_first_fault_in_order() -> Result<(), Box<dyn Error>> {
-    let fixture = Fixture::load()?;
+    let mut fixture = Fixture::load()?;
+    let _withheld = fixture.withhold_one_identity()?;
     fixture.validate(&fixture.storyboard)?;
     let base = fixture.storyboard.clone();
     let caption = scene_index(&base, |_, overlay| {
