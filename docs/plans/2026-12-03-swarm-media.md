@@ -1,7 +1,7 @@
 # Blueprint: Real Veo Media for the Sylvan Swarm, Creep-Play Set First (Q0173 (a))
 
 This plan carries out the owner's answer to
-[Q0173](../questions/open/0173-swarm-media-for-creep-play.md) (2026-12-03):
+[Q0173](../questions/closed/0173-swarm-media-for-creep-play.md) (2026-12-03):
 
 > (a) Generate Swarm media now — agreed for the Zerg-equivalent faction (Swarm). Generate media for the Swarm faction
 > roster (starting with the creep-play set — town hall, worker, Overlord, and Creep Tumor analogues — and covering the
