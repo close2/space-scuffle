@@ -184,16 +184,34 @@ fn presentable_accepts_a_shipped_identity() -> TestResult {
 
 #[test]
 fn presentable_refuses_an_identity_without_media() -> TestResult {
-    let (app, catalog) = shipped_media()?;
+    // Since Amendment 2 of plan 2026-12-15-swarm-playable every shipped identity may have media,
+    // so the identity is withheld from a temporary bundle that ships one other identity's files.
+    let catalog = bundle()?.catalogs.units;
+    let ships = |slug: &str| {
+        root()
+            .join("textures")
+            .join(format!("{slug}.png"))
+            .is_file()
+    };
+    // The kept identity has no mode, so its own two files admit it.
+    let kept = catalog
+        .archetypes()
+        .find(|arch| arch.modes.is_empty() && ships(&arch.slug))
+        .ok_or("the catalog ships media of an identity without modes")?;
     let missing = catalog
         .archetypes()
-        .find(|arch| {
-            !root()
-                .join("textures")
-                .join(format!("{}.flipbook.ron", arch.slug))
-                .exists()
-        })
-        .ok_or("the catalog must have an identity without media")?;
+        .find(|arch| arch.unit_type_id != kept.unit_type_id && ships(&arch.slug))
+        .ok_or("the catalog ships two identities")?;
+    let directory = temporary_root()?;
+    copy_media(directory.path(), &kept.slug, true)?;
+    let mut app = app(
+        directory.path(),
+        catalog.clone(),
+        LabState::default(),
+        MediaFailurePolicy::default(),
+    )?;
+    app.update();
+    presentable(&app, kept.unit_type_id)?;
     let Err(error) = presentable(&app, missing.unit_type_id) else {
         return Err("no media was shipped for it".into());
     };

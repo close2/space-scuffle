@@ -166,10 +166,20 @@ fn real_catalog_media_audit_is_ordered_and_strict_passes_only_with_the_ledger() 
     );
 
     assert!(report.concept_failure.is_none());
-    assert!(report
-        .entries
-        .iter()
-        .any(|entry| entry.status == MediaAuditStatus::MissingAsset));
+    // An identity is `MissingAsset` exactly when it ships no atlas. Since Amendment 2 of plan
+    // 2026-12-15-swarm-playable every catalog identity may ship one, so no gap is required.
+    for entry in &report.entries {
+        let ships = root()
+            .join("textures")
+            .join(format!("{}.png", entry.slug))
+            .is_file();
+        assert_eq!(
+            entry.status == MediaAuditStatus::MissingAsset,
+            !ships,
+            "{}",
+            entry.slug
+        );
+    }
     // Batch 2 replaced the last copies of the concept atlas (B-1).
     assert!(report
         .entries
