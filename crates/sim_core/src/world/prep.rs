@@ -32,9 +32,24 @@
 //! - No code names an ability: every rule reads the ability's spec (charter §3.3).
 
 use crate::catalog::UnitArchetype;
-use crate::entity::Entity;
+use crate::entity::{Entity, WeaponPhase};
 use crate::SimWorld;
 use sim_types::{AbilityEffectSpec, EntityId, SimVec2, UnitOrder};
+
+/// A unit's cast holds (plan `2026-12-15-hellbat-archon-battlecruiser` D-7, D-8), held on the
+/// entity. Not yet hashed (round A of the plan; WP5 encodes it).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CastHolds {
+    /// The cast prep the unit holds: set when a cast of an ability with `prep_ticks` commits,
+    /// cleared when its effect starts or it ends early. While it holds, the cast's effect waits
+    /// and a silencing ability keeps the unit's weapons silent.
+    pub prep: Option<AbilityPrep>,
+    /// The cast finish holding the unit (5.0.14 `FinishTime`): set when a cast of an ability with
+    /// `finish_ticks` commits, counted down once per tick and cleared at zero. While it is set
+    /// the unit is action-locked, and an uninterruptible ability's finish drops every order
+    /// given to it.
+    pub finish: Option<AbilityFinish>,
+}
 
 /// A cast's prep in progress (plan `2026-12-15-hellbat-archon-battlecruiser` D-7): which ability,
 /// at what, and how long it still holds. Not yet hashed (round A of the plan; WP5 encodes it).
@@ -77,17 +92,61 @@ enum PrepStep {
 }
 
 impl Entity {
+    /// Records the holds a committed cast of `ability` (at `ability_index`, of `effect`, aimed at
+    /// `targets`) makes (plan D-7, D-8): its finish hold, and its prep when it has one and its
+    /// effect is an effect tree. Returns whether the prep holds the effect, so the caller starts
+    /// the effect walk only when it does not.
+    pub(crate) fn begin_cast_holds(
+        &mut self,
+        ability: Option<&sim_types::AbilitySpec>,
+        ability_index: u8,
+        effect: &AbilityEffectSpec,
+        (target_pos, target_entity): (Option<SimVec2>, Option<EntityId>),
+    ) -> bool {
+        let (prep_ticks, finish_ticks) =
+            ability.map_or((0, 0), |ability| (ability.prep_ticks, ability.finish_ticks));
+        if finish_ticks > 0 {
+            self.holds.finish = Some(AbilityFinish {
+                ability: ability_index,
+                remaining: finish_ticks,
+            });
+        }
+        if prep_ticks == 0 || !matches!(effect, AbilityEffectSpec::Effect(_)) {
+            return false;
+        }
+        self.holds.prep = Some(AbilityPrep {
+            ability: ability_index,
+            target_pos,
+            target_entity,
+            remaining: prep_ticks,
+        });
+        true
+    }
+
     /// Counts this unit's cast finish hold down by one tick and ends it when it runs out (plan
     /// D-8): a hold of `n` set on tick `t` holds the unit on ticks `t` to `t + n − 1`. Called
     /// from the cast-lock countdown's walk.
     pub(crate) fn count_down_finish(&mut self) {
-        if let Some(finish) = self.ability_finish {
+        if let Some(finish) = self.holds.finish {
             let remaining = finish.remaining.saturating_sub(1);
-            self.ability_finish = (remaining > 0).then_some(AbilityFinish {
+            self.holds.finish = (remaining > 0).then_some(AbilityFinish {
                 remaining,
                 ..finish
             });
         }
+    }
+
+    /// Whether this unit starts no weapon swing this tick: its statuses suppress attacks, it
+    /// salvages, or its weapons are silent ([`Self::weapons_silenced`]). A swing already winding
+    /// up goes on, unless a silence holds: 5.0.14's `BattlecruiserIsNotYamatoing` refuses the
+    /// launch itself, so that swing is dropped first (plan D-6).
+    pub(crate) fn swing_suppressed(&mut self, arch: &UnitArchetype) -> bool {
+        let silenced = self.weapons_silenced(arch);
+        if silenced && matches!(self.weapon_phase, WeaponPhase::Windup { .. }) {
+            self.weapon_phase = WeaponPhase::Ready;
+        }
+        (self.status_modifiers().suppress_attack || self.is_salvaging() || silenced)
+            && !matches!(self.weapon_phase, WeaponPhase::Windup { .. })
     }
 
     /// Whether this unit's weapons are silent now (plan D-6, 5.0.14
@@ -104,20 +163,20 @@ impl Entity {
             self.order_queue.front(),
             Some(UnitOrder::CastAbility { ability_index, .. }) if silences(*ability_index)
         );
-        ordered || self.ability_prep.is_some_and(|prep| silences(prep.ability))
+        ordered || self.holds.prep.is_some_and(|prep| silences(prep.ability))
     }
 
     /// The cast finish holding this unit (plan D-8); `None` when none holds it.
     #[must_use]
     pub const fn ability_finish(&self) -> Option<AbilityFinish> {
-        self.ability_finish
+        self.holds.finish
     }
 
     /// Whether a cast's finish holds this unit and its ability is `uninterruptible` on `arch`,
     /// so no order reaches the unit until it ends (plan D-8).
     #[must_use]
     pub fn finish_refuses_orders(&self, arch: &UnitArchetype) -> bool {
-        self.ability_finish.is_some_and(|finish| {
+        self.holds.finish.is_some_and(|finish| {
             arch.abilities
                 .get(usize::from(finish.ability))
                 .is_some_and(|ability| ability.uninterruptible)
@@ -127,7 +186,7 @@ impl Entity {
     /// The cast prep this unit holds (plan D-7); `None` when it holds none.
     #[must_use]
     pub const fn ability_prep(&self) -> Option<AbilityPrep> {
-        self.ability_prep
+        self.holds.prep
     }
 }
 
@@ -156,16 +215,18 @@ impl SimWorld {
                 })
             };
             if entity
-                .ability_prep
+                .holds
+                .prep
                 .is_some_and(|prep| interruptible(prep.ability))
             {
-                entity.ability_prep = None;
+                entity.holds.prep = None;
             }
             if entity
-                .ability_finish
+                .holds
+                .finish
                 .is_some_and(|finish| interruptible(finish.ability))
             {
-                entity.ability_finish = None;
+                entity.holds.finish = None;
             }
         }
     }
@@ -183,14 +244,14 @@ impl SimWorld {
         if self
             .entities
             .values()
-            .all(|entity| entity.ability_prep.is_none())
+            .all(|entity| entity.holds.prep.is_none())
         {
             return;
         }
         let preps: Vec<(EntityId, AbilityPrep)> = self
             .entities
             .values()
-            .filter_map(|entity| entity.ability_prep.map(|prep| (entity.id, prep)))
+            .filter_map(|entity| entity.holds.prep.map(|prep| (entity.id, prep)))
             .collect();
         for (caster, prep) in preps {
             self.step_prep(caster, prep);
@@ -203,7 +264,7 @@ impl SimWorld {
             PrepStep::End => self.clear_prep(caster),
             PrepStep::Hold => {
                 if let Some(entity) = self.entities.get_mut(&caster) {
-                    entity.ability_prep = Some(AbilityPrep {
+                    entity.holds.prep = Some(AbilityPrep {
                         remaining: prep.remaining.saturating_sub(1),
                         ..prep
                     });
@@ -285,7 +346,7 @@ impl SimWorld {
     /// Clears `caster`'s prep.
     fn clear_prep(&mut self, caster: EntityId) {
         if let Some(entity) = self.entities.get_mut(&caster) {
-            entity.ability_prep = None;
+            entity.holds.prep = None;
         }
     }
 }

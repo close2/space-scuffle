@@ -1036,6 +1036,7 @@ pub(super) fn validate_morph_job(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
     use super::{morph_ticks, researched_morph_timing, MorphTiming, MorphTimingUnlock};
     use rand::SeedableRng;

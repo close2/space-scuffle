@@ -830,16 +830,8 @@ impl SimWorld {
             // A salvaging structure attacks no more (plan `2026-12-12-sc2-mechanic-gaps` D-1,
             // 5.0.14 `Salvage` `SuppressAttack`).
             // A unit casting, or holding the prep of, an ability that silences its weapons
-            // starts no swing either, and a swing winding up is dropped: 5.0.14's
-            // `BattlecruiserIsNotYamatoing` refuses the launch itself (plan
-            // `2026-12-15-hellbat-archon-battlecruiser` D-6).
-            let silenced = entity.weapons_silenced(arch);
-            if silenced && matches!(entity.weapon_phase, WeaponPhase::Windup { .. }) {
-                entity.weapon_phase = WeaponPhase::Ready;
-            }
-            let suppressed =
-                (entity.status_modifiers().suppress_attack || entity.is_salvaging() || silenced)
-                    && !matches!(entity.weapon_phase, WeaponPhase::Windup { .. });
+            // starts no swing either (plan `2026-12-15-hellbat-archon-battlecruiser` D-6).
+            let suppressed = entity.swing_suppressed(arch);
             let target_info = target_opt_id.filter(|_| !suppressed).and_then(|id| {
                 let snapshot = target_snapshot?;
                 Self::swing_target_live(&context, entity, snapshot).then_some(WeaponTarget {

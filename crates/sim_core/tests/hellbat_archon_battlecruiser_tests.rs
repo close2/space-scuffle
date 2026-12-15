@@ -235,10 +235,10 @@ fn a_morph_command_morphs_the_whole_selection() {
     let mut world = world(5);
     armory(&mut world, BLUE);
     let (hellion, brawler) = (kind(&world, HELLION), kind(&world, BRAWLER));
-    let units: Vec<EntityId> = (0..4)
+    let units: Vec<EntityId> = (0..4_u8)
         .map(|i| {
             world
-                .spawn_unit(hellion, BLUE, at(20.0 + 2.0 * i as f32, 20.0))
+                .spawn_unit(hellion, BLUE, at(20.0 + 2.0 * f32::from(i), 20.0))
                 .expect("spawned")
         })
         .collect();
@@ -491,13 +491,13 @@ fn units_of(world: &SimWorld, slug: &str) -> Vec<EntityId> {
 
 /// Steps until blue has a unit of `slug`, at most `limit` ticks; returns the ticks stepped.
 fn until_appears(world: &mut SimWorld, slug: &str, limit: u32) -> u32 {
-    for tick in 1..=limit {
+    let mut tick = 0;
+    while units_of(world, slug).is_empty() {
+        assert!(tick < limit, "no {slug} within {limit} ticks");
         step_with(world, Vec::new());
-        if !units_of(world, slug).is_empty() {
-            return tick;
-        }
+        tick += 1;
     }
-    panic!("no {slug} within {limit} ticks");
+    tick
 }
 
 /// P-6: two Mind-Storm Elders ordered to merge walk together; on contact both leave without a
@@ -826,8 +826,8 @@ fn dreadnought_batteries_share_a_cooldown() {
     let flyer = unarmed_flyer(&world);
     let mut ground = Vec::new();
     let mut air = Vec::new();
-    for index in 0..6 {
-        let x = 26.0 + 2.0 * index as f32;
+    for index in 0..6_u8 {
+        let x = 26.0 + 2.0 * f32::from(index);
         let unit = world.spawn_unit(ling, RED, at(x, 33.0)).expect("spawned");
         hold(&mut world, unit);
         ground.push(unit);
@@ -1084,6 +1084,10 @@ fn jump(world: &mut SimWorld, ship: EntityId, point: SimVec2) -> u32 {
 /// untargetable, teleports it to the point, 86 in transit and 11 arriving: 133 in all, through
 /// which the order holds it; enemies lose it as a target on tick 26; its cooldown is 1786.
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one timeline, stage by stage; tests are exempt (charter §2.4)"
+)]
 fn fold_jump_timeline() {
     let mut world = world(31);
     let ship = world

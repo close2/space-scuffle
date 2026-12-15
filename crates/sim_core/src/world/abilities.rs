@@ -261,6 +261,19 @@ fn mode_channel_ticks(timing: ChannelTiming, rng: &mut impl Rng) -> u16 {
     u16::try_from(i64::from(base).saturating_add(whole)).unwrap_or(u16::MAX)
 }
 
+/// Starts the cooldown of `entity`'s ability at `ability_index` at `cooldown_ticks` and, when it
+/// `spends_use`, counts one more use of it: the bookkeeping of a committed cast.
+fn spend_ability(entity: &mut Entity, ability_index: u8, cooldown_ticks: u16, spends_use: bool) {
+    if let Some(cooldown) = entity.ability_cooldowns.get_mut(usize::from(ability_index)) {
+        *cooldown = cooldown_ticks;
+    }
+    if spends_use {
+        if let Some(used) = entity.ability_uses.get_mut(usize::from(ability_index)) {
+            *used = used.saturating_add(1);
+        }
+    }
+}
+
 /// Starts `entity`'s switch of the `SwitchMode` `effect` of its archetype `arch`: a channel of
 /// `channel_ticks` that resolves the ability `pending` names (index and targets), or the
 /// transition at once when the channel is 0 ticks. The unit stops: a morph is not transient;
@@ -971,14 +984,7 @@ impl SimWorld {
             entity.commit_overclock(prepared);
         }
         entity.energy = energy;
-        if let Some(cooldown) = entity.ability_cooldowns.get_mut(usize::from(ability_index)) {
-            *cooldown = cooldown_ticks;
-        }
-        if spends_use {
-            if let Some(used) = entity.ability_uses.get_mut(usize::from(ability_index)) {
-                *used = used.saturating_add(1);
-            }
-        }
+        spend_ability(entity, ability_index, cooldown_ticks, spends_use);
 
         match effect {
             AbilityEffectSpec::Overclock(_)
@@ -1027,27 +1033,10 @@ impl SimWorld {
             AbilityEffectSpec::Salvage(spec) => entity.start_salvage(spec),
         }
 
-        // A cast with a prep holds its effect (plan `2026-12-15-hellbat-archon-battlecruiser` D-7):
-        // the prep's step starts the walk once the prep has run. A cast with a finish holds its
-        // caster from the commit (D-8).
-        let (prep_ticks, finish_ticks) = arch
-            .abilities
-            .get(usize::from(ability_index))
-            .map_or((0, 0), |ability| (ability.prep_ticks, ability.finish_ticks));
-        if finish_ticks > 0 {
-            entity.ability_finish = Some(crate::world::prep::AbilityFinish {
-                ability: ability_index,
-                remaining: finish_ticks,
-            });
-        }
-        if prep_ticks > 0 && matches!(effect, AbilityEffectSpec::Effect(_)) {
-            entity.ability_prep = Some(crate::world::prep::AbilityPrep {
-                ability: ability_index,
-                target_pos,
-                target_entity,
-                remaining: prep_ticks,
-            });
-        } else {
+        // A cast with a prep holds its effect, and one with a finish its caster (plan
+        // `2026-12-15-hellbat-archon-battlecruiser` D-7, D-8).
+        let ability = arch.abilities.get(usize::from(ability_index));
+        if !entity.begin_cast_holds(ability, ability_index, &effect, (target_pos, target_entity)) {
             self.start_effect_walks(
                 entity_id,
                 ability_index,

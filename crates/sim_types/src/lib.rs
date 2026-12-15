@@ -67,7 +67,8 @@ pub use effects::{
     EffectContext, EffectDef, EffectId, EffectNodeDef, EffectTarget, EffectUnit, EnumPassengersDef,
     FilterAlliance, GarrisonRule, LaunchMissileDef, LiftSpec, MissileView, ModifyVitalsDef,
     OriginPlacement, PersistentDef, QueueLarvaInjectDef, SearchDef, SetDef, StatusId, StatusRefDef,
-    StatusSpec, StructureRule, TargetFilter, TargetPlane, VitalChange, MAX_FILTER_STATUSES,
+    StatusSpec, StructureRule, TargetFilter, TargetPlane, TeleportDef, VitalChange,
+    MAX_FILTER_STATUSES,
 };
 pub use enums::{
     AnimState, AttributeFlags, MoverType, ResourceKind, ShapeKind, SilhouetteClass,

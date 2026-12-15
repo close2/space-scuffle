@@ -46,6 +46,21 @@ use crate::SimWorld;
 use sim_types::{EntityId, FollowKind, MergeSpec, PlayerId, SimScalar, SimVec2, UnitOrder};
 use thiserror::Error;
 
+/// A unit's merge state (plan `2026-12-15-hellbat-archon-battlecruiser` D-5), held on the
+/// entity. Not yet hashed (round A of the plan; WP5 encodes it).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MergeState {
+    /// The partner this unit walks to merge with: set on both units of a pair by the merge
+    /// command, each naming the other, while each follows the other; cleared when either half's
+    /// order is replaced (the pair's mutual cancellation) and when the pair merges.
+    pub with: Option<EntityId>,
+    /// The exact ticks the merged unit has left to form (5.0.14 `CAbilMerge` `Info` `Time`): set
+    /// when a merge creates the unit, on a unit spawned not completed, immobile and unpushable;
+    /// counted down once per update and cleared at zero or below, when the unit completes.
+    /// While it is set the unit is damageable but neither acts nor takes an order.
+    pub remaining: Option<SimScalar>,
+}
+
 /// Why a merge command changed nothing (plan `2026-12-15-hellbat-archon-battlecruiser` D-5),
 /// wrapped by `GameCommandError::Merge`. Selection refusals (missing, foreign, dead or carried
 /// recipients) are the game command's own.
@@ -113,8 +128,8 @@ impl SimWorld {
             && !entity.is_loaded_in_transport()
             && !entity.is_morphing()
             && !entity.is_warping()
-            && entity.merging_remaining.is_none()
-            && entity.merge_with.is_none();
+            && entity.merge.remaining.is_none()
+            && entity.merge.with.is_none();
         if !free {
             return None;
         }
@@ -221,7 +236,7 @@ impl SimWorld {
                 reason: "a free merging unit refused its follow",
             })?;
         if let Some(entity) = self.entities.get_mut(&half) {
-            entity.merge_with = Some(partner);
+            entity.merge.with = Some(partner);
         }
         Ok(())
     }
@@ -240,7 +255,7 @@ impl SimWorld {
         }
         for id in recipients {
             if let Some(entity) = self.entities.get_mut(id) {
-                entity.merge_with = None;
+                entity.merge.with = None;
             }
         }
     }
@@ -273,14 +288,14 @@ impl SimWorld {
         let mut contacts: Vec<(EntityId, EntityId)> = Vec::new();
         let mut any = false;
         for entity in self.entities.values() {
-            let Some(partner) = entity.merge_with else {
-                any |= entity.merging_remaining.is_some();
+            let Some(partner) = entity.merge.with else {
+                any |= entity.merge.remaining.is_some();
                 continue;
             };
             any = true;
             let other = self.entities.get(&partner);
             let mutual = other
-                .is_some_and(|other| other.is_alive() && other.merge_with == Some(entity.id))
+                .is_some_and(|other| other.is_alive() && other.merge.with == Some(entity.id))
                 && entity.is_alive();
             if !mutual {
                 ended.push((entity.id, partner));
@@ -328,15 +343,15 @@ impl SimWorld {
     fn count_down_forming(&mut self) {
         let catalog = &self.catalog;
         for entity in self.entities.values_mut() {
-            let Some(remaining) = entity.merging_remaining else {
+            let Some(remaining) = entity.merge.remaining else {
                 continue;
             };
             let left = remaining - SimScalar::ONE;
             if left > SimScalar::ZERO {
-                entity.merging_remaining = Some(left);
+                entity.merge.remaining = Some(left);
                 continue;
             }
-            entity.merging_remaining = None;
+            entity.merge.remaining = None;
             entity.is_completed = true;
             let immobile = catalog
                 .get(entity.unit_type_id)
@@ -351,7 +366,7 @@ impl SimWorld {
         let Some(entity) = self.entities.get_mut(&half) else {
             return;
         };
-        entity.merge_with = None;
+        entity.merge.with = None;
         let follows = |order: &UnitOrder| matches!(order, UnitOrder::Follow { target, .. } if *target == partner);
         let was_front = entity.order_queue.front().is_some_and(follows);
         entity.order_queue.retain(|order| !follows(order));
@@ -413,7 +428,7 @@ impl SimWorld {
         unit.is_completed = false;
         unit.is_immobile = true;
         unit.unpushable = true;
-        unit.merging_remaining = Some(spec.ticks);
+        unit.merge.remaining = Some(spec.ticks);
         // Every fallible step is done: the pair leave without a death and the merged unit takes
         // their place in one commit.
         self.entities.remove(&first);

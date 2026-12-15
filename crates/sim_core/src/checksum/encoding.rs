@@ -550,12 +550,10 @@ fields!(Entity {
     // Its D-1: the removal mark, set only on a structure the same tick's reap removes.
     salvaged,
     // Plan `2026-12-15-hellbat-archon-battlecruiser` D-5, §6: unhashed through round A (WP1–WP4),
-    // when no pinned world holds a merging unit (V-10); WP5 encodes both at the schema step.
-    merge_with,
-    merging_remaining,
+    // when no pinned world holds a merging unit (V-10); WP5 encodes it at the schema step.
+    merge,
     // Plan `2026-12-15-hellbat-archon-battlecruiser` D-7, D-8, §6: likewise until WP5.
-    ability_prep,
-    ability_finish,
+    holds,
 });
 // Plan `2026-12-08-control-spells` §6 (schema 85): a spell channel's reason to end, by tag.
 impl Canonical for ChannelEnd {
@@ -1384,14 +1382,9 @@ impl Canonical for UnitOrder {
     fn encode(&self, encoder: &mut Encoder) {
         match self {
             Self::Idle => 0_u8.encode(encoder),
-            Self::Move { target } => {
-                1_u8.encode(encoder);
-                target.encode(encoder);
-            }
-            Self::AttackMove { target } => {
-                2_u8.encode(encoder);
-                target.encode(encoder);
-            }
+            // A tag then its point: a tuple encodes its elements in order.
+            Self::Move { target } => (1_u8, *target).encode(encoder),
+            Self::AttackMove { target } => (2_u8, *target).encode(encoder),
             Self::AttackTarget { target, origin } => {
                 3_u8.encode(encoder);
                 target.encode(encoder);
@@ -1485,19 +1478,22 @@ impl Canonical for UnitOrder {
             Self::WarpIn { product, point } => (27_u8, *product, *point).encode(encoder),
             // Plan `2026-12-07-autocast-toggle` §5 (schema 79): the autocast switch, instant.
             Self::SetAutocast { ability, on } => (28_u8, *ability, *on).encode(encoder),
-            // Plan `2026-12-07-transport-unload-cadence` §6 (schema 80): Unload All At.
-            Self::UnloadAt { target } => (29_u8, *target).encode(encoder),
             // Plan `2026-12-08-liberator-defender-viking-landing` §6 (schema 83).
-            Self::SwitchMode { .. } | Self::CancelChannel | Self::Merge { .. } => {
-                encode_late_order(self, encoder);
-            }
-            // Plan `2026-12-07-transport-unload-cadence` Amendment 1, D-A6 (schema 81): Load All.
-            Self::LoadAll => 30_u8.encode(encoder),
+            // Plan `2026-12-07-transport-unload-cadence` §6 (schema 80) and its Amendment 1, D-A6
+            // (schema 81): Unload All At and Load All; plan
+            // `2026-12-15-hellbat-archon-battlecruiser` D-5: the merge command.
+            Self::SwitchMode { .. }
+            | Self::CancelChannel
+            | Self::UnloadAt { .. }
+            | Self::LoadAll
+            | Self::Merge { .. } => encode_late_order(self, encoder),
         }
     }
 }
 
-/// Encodes the orders of the latest schemas: a directional mode switch (plan
+/// Encodes the orders of the latest schemas: Unload All At, the tag 29 and its point, and Load
+/// All, the tag 30 alone (plan `2026-12-07-transport-unload-cadence` §6 and Amendment 1, schemas
+/// 80 and 81); a directional mode switch (plan
 /// `2026-12-08-liberator-defender-viking-landing` §6, schema 83), the tag 31, its ability index,
 /// its direction (0 `Enter`, 1 `Leave`) and its optional point; and the Cancel of a spell channel
 /// (plan `2026-12-08-control-spells` §6, schema 85), the tag 32 alone, an instant command encoded
@@ -1505,24 +1501,24 @@ impl Canonical for UnitOrder {
 /// command (plan `2026-12-15-hellbat-archon-battlecruiser` D-5), an instant command that never
 /// enters an order queue, until that plan's WP5 gives it tag 33.
 fn encode_late_order(order: &UnitOrder, encoder: &mut Encoder) {
-    if matches!(order, UnitOrder::CancelChannel) {
-        32_u8.encode(encoder);
-        return;
+    match order {
+        UnitOrder::UnloadAt { target } => (29_u8, *target).encode(encoder),
+        UnitOrder::LoadAll => 30_u8.encode(encoder),
+        UnitOrder::CancelChannel => 32_u8.encode(encoder),
+        UnitOrder::SwitchMode {
+            ability_index,
+            direction,
+            target,
+        } => {
+            let direction: u8 = match direction {
+                sim_types::ModeDirection::Enter => 0,
+                sim_types::ModeDirection::Leave => 1,
+            };
+            (31_u8, *ability_index, direction).encode(encoder);
+            target.encode(encoder);
+        }
+        _ => {}
     }
-    let UnitOrder::SwitchMode {
-        ability_index,
-        direction,
-        target,
-    } = order
-    else {
-        return;
-    };
-    let direction: u8 = match direction {
-        sim_types::ModeDirection::Enter => 0,
-        sim_types::ModeDirection::Leave => 1,
-    };
-    (31_u8, *ability_index, direction).encode(encoder);
-    target.encode(encoder);
 }
 
 #[cfg(test)]

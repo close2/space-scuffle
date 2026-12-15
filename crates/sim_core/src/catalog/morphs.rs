@@ -1006,6 +1006,10 @@ mod tests {
 
     /// Every rule of the module docs refuses its case, naming the field.
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one table of refusals, each case a line; tests are exempt (charter §2.4)"
+    )]
     fn invalid_morphs_are_refused_naming_the_field() -> TestResult {
         let base = without_morphs()?;
         let cast = cast(&base)?;

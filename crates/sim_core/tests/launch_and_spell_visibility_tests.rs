@@ -804,13 +804,15 @@ fn tree(spells: &SpellCatalog, root: EffectId) -> Vec<EffectNode> {
                         status
                             .initial_effect
                             .into_iter()
-                            .chain(status.periodic_effect),
+                            .chain(status.periodic_effect)
+                            .chain(status.expire_effect),
                     );
                 }
             }
             EffectNode::Displace { on_land, .. } => stack.extend(on_land),
             EffectNode::Damage { .. }
             | EffectNode::RemoveStatus { .. }
+            | EffectNode::Teleport { .. }
             | EffectNode::ModifyVitals { .. }
             | EffectNode::CancelOrders { .. }
             | EffectNode::QueueLarvaInject { .. } => {}

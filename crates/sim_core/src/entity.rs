@@ -993,31 +993,13 @@ pub struct Entity {
     /// Amendment 1, D-13: a new Warp Gate holds a ready charge); read only on archetypes with a
     /// warp ability. Hashed.
     pub(crate) warp_charge: crate::production::WarpCharge,
-    /// The partner this unit walks to merge with (plan `2026-12-15-hellbat-archon-battlecruiser`
-    /// D-5): set on both units of a pair by the merge command, each naming the other, while each
-    /// follows the other; cleared when either half's order is replaced (the pair's mutual
-    /// cancellation) and when the pair merges. `None` for every unit not merging. Not yet hashed
-    /// (round A of the plan; WP5 encodes it).
-    pub(crate) merge_with: Option<EntityId>,
-    /// The exact ticks the merged unit has left to form (plan D-5, 5.0.14 `CAbilMerge` `Info`
-    /// `Time`): set when a merge creates the unit, on a unit spawned not completed, immobile and
-    /// unpushable; counted down once per update and cleared at zero or below, when the unit
-    /// completes. While it is set the unit is damageable but neither acts nor takes an order.
-    /// `None` for every other entity. Not yet hashed (round A of the plan; WP5 encodes it).
-    pub(crate) merging_remaining: Option<SimScalar>,
-    /// The cast prep this unit holds (plan `2026-12-15-hellbat-archon-battlecruiser` D-7): set
-    /// when a cast of an ability with `prep_ticks` commits, cleared when its effect starts or it
-    /// ends early. While it holds, the cast's effect waits and a silencing ability keeps the
-    /// unit's weapons silent. `None` for every other unit. Not yet hashed (round A of the plan;
-    /// WP5 encodes it).
-    pub(crate) ability_prep: Option<crate::world::prep::AbilityPrep>,
-    /// The ticks a cast's finish still holds this unit (plan
-    /// `2026-12-15-hellbat-archon-battlecruiser` D-8, 5.0.14 `CAbilEffect` `FinishTime`): set when
-    /// a cast of an ability with `finish_ticks` commits; counted down once per tick, cleared at
-    /// zero. While it is set the unit is action-locked, and an uninterruptible ability's finish
-    /// drops every order given to it. `None` for every other unit. Not yet hashed (round A of
-    /// the plan; WP5 encodes it).
-    pub(crate) ability_finish: Option<crate::world::prep::AbilityFinish>,
+    /// The unit's merge (plan `2026-12-15-hellbat-archon-battlecruiser` D-5): the partner it walks
+    /// to while it approaches, and the ticks it still forms for once a merge made it. Empty for
+    /// every unit that is not merging. Not yet hashed (round A of the plan; WP5 encodes it).
+    pub(crate) merge: crate::world::merge::MergeState,
+    /// The unit's cast prep and finish hold (plan D-7, D-8). Empty for every unit holding neither.
+    /// Not yet hashed (round A of the plan; WP5 encodes it).
+    pub(crate) holds: crate::world::prep::CastHolds,
     /// The entity's autocast switches (plan `2026-12-07-autocast-toggle` D-3; 5.0.14 `Flags
     /// AutoCast`): bit `i` is its archetype's `i`-th autocast, on when set. Created with the
     /// archetype's `on_at_creation` bits, carried across an archetype switch by
@@ -1263,10 +1245,8 @@ impl Entity {
             morph: None,
             warp: None,
             warp_charge: crate::production::WarpCharge::READY,
-            merge_with: None,
-            merging_remaining: None,
-            ability_prep: None,
-            ability_finish: None,
+            merge: crate::world::merge::MergeState::default(),
+            holds: crate::world::prep::CastHolds::default(),
             autocast: sim_types::AutocastMask::at_creation(&archetype.capabilities.autocasts),
             larva: start_larva(capabilities),
             larva_of: None,
@@ -1298,7 +1278,7 @@ impl Entity {
             // Held by a status or by a cast's finish (plan
             // `2026-12-15-hellbat-archon-battlecruiser` D-8).
             || self.status_modifiers.suppress_moving
-            || self.ability_finish.is_some()
+            || self.holds.finish.is_some()
             || self.cast_lock_ticks > 0
             || self.displacement.is_some()
             || self.channel.is_some()
@@ -2614,14 +2594,14 @@ impl Entity {
     /// D-5); `None` when it is not merging.
     #[must_use]
     pub const fn merge_with(&self) -> Option<EntityId> {
-        self.merge_with
+        self.merge.with
     }
 
     /// The exact ticks this merged unit has left to form (plan D-5); `None` once it has formed
     /// and for every unit that did not come from a merge.
     #[must_use]
     pub const fn merging_remaining(&self) -> Option<SimScalar> {
-        self.merging_remaining
+        self.merge.remaining
     }
 
     /// The gate's warp charge (plan D-13); ready on every entity that has not warped.
