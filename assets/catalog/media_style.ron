@@ -548,7 +548,17 @@
         // The twelve Sylvan Swarm units without media (Swarm media plan 2026-12-03-swarm-media,
         // D-5): wide claws, horns, wings and tails, letterboxed from their first clip as every
         // Swarm creature before them.
+        //
+        // rhino_beetle, baneling_cocoon, ravager_cocoon, amber_ferry_dome (grey matting plan
+        // Amendment 7, WP-H4d, 2026-12-15): their g3 clips show a wide creature at 3/4, and the
+        // centre crop cut off the beetle's rear and horn, the cocoons' legs and the ferry's
+        // wings (the subject touched the crop's left edge in every kept frame). Letterboxed as
+        // every Swarm creature before them, they stay whole.
         overrides: {
+            "rhino_beetle": Letterbox(feather_permille: 30),
+            "baneling_cocoon": Letterbox(feather_permille: 30),
+            "ravager_cocoon": Letterbox(feather_permille: 30),
+            "amber_ferry_dome": Letterbox(feather_permille: 30),
             "nectar_worker": Letterbox(feather_permille: 30),
             "amber_pollen_dome": Letterbox(feather_permille: 30),
             "hive_matron": Letterbox(feather_permille: 30),
@@ -682,6 +692,16 @@
         // reads as an uneven zoom, and a cross-fade doubles the legs); air Idles and Walks with
         // no scale lock and a cross-fade of 2, as the Brood Lord analogue's (wing and tendril
         // motion reads as an uneven zoom). Structures and every other state keep the defaults.
+        // The Sylvan Swarm's g3 states (grey matting plan Amendment 7, WP-H4d, 2026-12-15): no
+        // scale lock for four more. The default lock refuses the seam repair of these plated
+        // clips, whose subject changes size in a way that is no steady zoom (fitted growth,
+        // largest departure, against 0.5 %): rhino_beetle Walk -0.68 %, 1.40 %; mortar_stag
+        // Idle -0.54 %, 0.92 %; thorn_viper Idle -0.79 %, 1.43 %; grove_larva Idle -0.67 %,
+        // 1.86 %. The owner decided on 2026-12-15 to "ignore the size-inconsistency" of
+        // pulse_bot, and the orchestrator extended that decision to every scale-lock seam
+        // refusal of the WP-H4 packages. rhino_beetle's ground Walk takes no cross-fade, as
+        // every Swarm ground Walk; the three Idles keep the default cross-fade of 2, because on
+        // their review sheets the body stays single at the restart.
         overrides: {
             "nectar_worker": {
                 Attack: (pin_end: true, seam: None),
@@ -705,10 +725,12 @@
             },
             "mortar_stag": {
                 Attack: (pin_end: true, seam: None),
+                Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
                 Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
             },
             "thorn_viper": {
                 Attack: (pin_end: true, seam: None),
+                Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
                 Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
             },
             "sonic_bat": {
@@ -720,6 +742,12 @@
                 Attack: (pin_end: true, seam: None),
                 Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
                 Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
+            },
+            "rhino_beetle": {
+                Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
+            },
+            "grove_larva": {
+                Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
             },
             "mycelium_shaman": {
                 Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
