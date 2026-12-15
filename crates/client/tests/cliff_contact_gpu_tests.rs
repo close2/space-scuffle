@@ -83,7 +83,7 @@ use client::scene_controller::RenderEntityMap;
 use client::RtsCamera;
 use cliff_contact_stage::Wall;
 use serde::{Deserialize, Serialize};
-use sim_types::{EntityId, SimVec2};
+use sim_types::{EntityId, SimScalar, SimVec2};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -242,7 +242,11 @@ fn run_child() {
     let wall = Wall::find(&harness.world().map);
     println!("staged wall: {wall:?}");
     let assets = battle_harness::assets();
-    let unit_type = cliff_contact_stage::contact_unit(harness.world(), &assets);
+    let unit_type = cliff_contact_stage::contact_unit(
+        harness.world(),
+        &assets,
+        SimScalar::from_f32_lossy(BAND_WIDTH),
+    );
     let radius = harness
         .world()
         .catalog
