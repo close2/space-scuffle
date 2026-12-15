@@ -78,11 +78,12 @@ fn the_shipped_files_load_with_the_four_spells() {
     assert!(!shroud.needs_origin);
     assert_eq!(
         spells.status_count(),
-        16,
+        20,
         "psionic_storm, abducted, abduct_mark, fungal_growth, fungal_growth_slow, \
          blinding_cloud, blinding_cloud_structure, concussive_shells_slow, \
          shadow_stride_attack_delay, lunge, graviton_lift, graviton_beam, graviton_caster, \
-         neural_parasite, frenzy and microbial_shroud"
+         neural_parasite, frenzy, microbial_shroud and the Fold Jump's fold_charge, fold_out, \
+         fold_transit and fold_in"
     );
 }
 

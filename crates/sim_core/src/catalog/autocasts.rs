@@ -318,15 +318,20 @@ mod tests {
             .iter()
             .position(|m| m.queue && !m.back_morph)
             .ok_or("a forward queued morph")?;
+        // A structure's reverse (a unit's reverse, the Hellbat analogue's, is refused earlier as
+        // not queued; plan `2026-12-15-hellbat-archon-battlecruiser` D-1).
         let reverse = first(&base, |a| {
-            a.capabilities.morphs.iter().any(|m| m.back_morph)
+            a.capabilities
+                .morphs
+                .iter()
+                .any(|m| m.back_morph && m.queue)
         })?;
         let reverse_index = base
             .get(reverse)?
             .capabilities
             .morphs
             .iter()
-            .position(|m| m.back_morph)
+            .position(|m| m.back_morph && m.queue)
             .ok_or("a reverse")?;
         let unit_morph = first(&base, |a| {
             !is_structure(a) && a.capabilities.morphs.iter().any(|m| !m.queue)
