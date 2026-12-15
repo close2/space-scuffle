@@ -1,5 +1,7 @@
 //! Creep on a real GPU: the creep material on the terrain, its rim, remembered creep in the fog
-//! of war and the minimap's creep tint (plan `2026-12-02-creep` CR-13, WP8; §9's capture).
+//! of war and the minimap's creep tint (plan `2026-12-02-creep` CR-13, WP8; §9's capture). The
+//! third run plays the shipped Swarm start, `swarm_skirmish`, from the shipped assets root (plan
+//! `2026-12-15-swarm-playable` WP6, B-63a): its shots show interim placeholder media.
 //!
 //! # Responsibility
 //! Proves the creep presentation all the way to pixels, on the real `terrain.wgsl`, `creep.wgsl`
@@ -109,6 +111,8 @@ const REPORT_FILE: &str = "creep.ron";
 const LOCAL_PLAYER: PlayerId = PlayerId(0);
 /// The second shipped map's scenario, written into the temporary assets root.
 const ARENA_SCENARIO: &str = "scenarios/creep_arena.ron";
+/// The shipped Swarm start (plan `2026-12-15-swarm-playable` D-7).
+const SWARM_SCENARIO: &str = "scenarios/swarm_skirmish.ron";
 
 /// Camera distance, in world units, that frames the creep, its rim and bare ground beyond.
 const CAMERA_DISTANCE: f32 = 26.0;
@@ -248,6 +252,20 @@ fn creep_is_drawn_remembered_and_tinted_on_the_second_map() -> TestResult {
     let root = tempfile::tempdir()?;
     creep_root(root.path(), Some("maps/default_arena.scmap.ron"))?;
     let (report, directory) = run_child(ARENA_SCENARIO, Some(root.path()), "creep arena")?;
+    assert_creep(&report, directory.path())
+}
+
+/// CR-13 on a Sylvan Swarm start (plan `2026-12-15-swarm-playable` WP6, D-11; B-63a): the shipped
+/// `swarm_skirmish` scenario from the shipped assets root, with no stand-in. The creep faction's
+/// town hall is presentable on its interim placeholder media (Q0223 (b)), so the child sets down
+/// the creep faction's own row, and the shots are the creep plan's §9 capture of a Swarm start.
+/// Every shot shows interim placeholder media for the Swarm's identities, not their own art.
+#[test]
+fn creep_is_drawn_remembered_and_tinted_on_a_swarm_start() -> TestResult {
+    if gpu_run::gpu_tests_opted_out() {
+        return Ok(());
+    }
+    let (report, directory) = run_child(SWARM_SCENARIO, None, "creep swarm")?;
     assert_creep(&report, directory.path())
 }
 

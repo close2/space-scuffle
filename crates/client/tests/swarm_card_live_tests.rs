@@ -1,0 +1,450 @@
+//! The Sylvan Swarm's command cards played live on its shipped start (plan
+//! `2026-12-15-swarm-playable` WP6, D-11, P-16; Q0182 (b)).
+//!
+//! # Responsibility
+//! Boots the production client on the shipped `swarm_skirmish` scenario from the shipped assets
+//! root, as a player gets it, and plays the Swarm's larva economy through real input:
+//! - the town hall's card shows its larva line and, once a Queen analogue injects it, the inject
+//!   timer, and the focus shows the interim placeholder line naming its donor (D-6);
+//! - clicking one larva selects its town hall's standing larva and no other unit (D-10, B-281);
+//! - a train press from that selection orders `Produce` on the town hall, and the simulation turns
+//!   a larva into an egg, whose card offers only its cancel;
+//! - a unit with a cocoon morph, given its required structures, morphs by its card key into a
+//!   cocoon, whose card offers only its cancel;
+//! - creep stands round the town hall from the start, and the player knows it (B-63a); the
+//!   creep's rendering on a Swarm start is captured by `creep_gpu_tests.rs`
+//!   `creep_is_drawn_remembered_and_tinted_on_a_swarm_start`, a GPU child through
+//!   `support/gpu_run.rs`.
+//!
+//! # Limits
+//! Shares the limits of `support/battle_harness.rs`: no window and no renderer.
+//!
+//! # Invariants
+//! - Rows are found by their data (a larva spawner, a cocoon morph, the unit that lays the
+//!   creep tumor), never by a slug (charter §3.3). The inject is the Queen analogue's ability
+//!   whose effect queues larva, found through the effect catalog.
+//! - Setup may fund the player, spawn larva, units and structures and set a unit's energy
+//!   through `world_mut`, as the harness allows. Every order under test arrives through an input
+//!   event.
+//! - The Swarm's identities show interim placeholder media (Q0223 (b)); nothing here is their
+//!   own art.
+
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::too_many_lines,
+    clippy::cast_precision_loss
+)]
+
+#[allow(
+    dead_code,
+    reason = "shared by several test binaries that each use a subset"
+)]
+#[path = "support/battle_harness.rs"]
+mod battle_harness;
+
+use battle_harness::{Harness, LOCAL_PLAYER};
+use bevy::prelude::*;
+use client::battle_hud::card::{CardAction, CardLabel, CommandCard};
+use client::battle_hud::model::HudModel;
+use client::battle_input::command_mode::CommandMode;
+use client::battle_pipeline::session::BattleSession;
+use client::ClientMode;
+use sim_types::{
+    AbilityEffectSpec, EntityId, PlayerCommand, ShapeKind, SimScalar, UnitOrder, UnitTypeId,
+};
+
+/// The shipped Swarm start (plan D-7).
+const SWARM_SCENARIO: &str = "scenarios/swarm_skirmish.ron";
+/// More of each resource than any test spends.
+const RICH: u32 = 100_000;
+/// The larva staged at the town hall.
+const LARVA: usize = 3;
+
+fn swarm() -> Harness {
+    let mut harness = Harness::boot_scenario(ClientMode::Skirmish, SWARM_SCENARIO);
+    let hall = hall(&harness);
+    let at = harness.simulated_position(hall);
+    harness.look_at(at);
+    harness
+}
+
+fn model(harness: &Harness) -> &HudModel {
+    harness.app.world().resource::<HudModel>()
+}
+
+fn card(harness: &Harness) -> &CommandCard {
+    harness.app.world().resource::<CommandCard>()
+}
+
+fn pending(harness: &Harness) -> Vec<PlayerCommand> {
+    harness
+        .app
+        .world()
+        .resource::<BattleSession>()
+        .commands
+        .pending_commands()
+        .map(|(_, command)| command.clone())
+        .collect()
+}
+
+/// The local player's town hall: its structure that spawns larva.
+fn hall(harness: &Harness) -> EntityId {
+    let world = harness.world();
+    world
+        .entities
+        .values()
+        .find(|unit| {
+            unit.owner == LOCAL_PLAYER
+                && world
+                    .catalog
+                    .get(unit.unit_type_id)
+                    .is_ok_and(|arch| arch.capabilities.larva.is_some())
+        })
+        .expect("the Swarm start fields a larva spawner")
+        .id
+}
+
+fn fund(harness: &mut Harness) {
+    let resources = harness
+        .world_mut()
+        .player_resources
+        .get_mut(LOCAL_PLAYER)
+        .expect("invariant: LOCAL_PLAYER has a player slot");
+    resources.minerals = RICH;
+    resources.gas = RICH;
+}
+
+/// Runs the battle `ticks` ticks and stops it again, so the view shows the latest staging.
+fn run_ticks(harness: &mut Harness, ticks: u32) {
+    let goal = harness.world().current_tick + ticks;
+    harness.resume();
+    let mut frames = 0;
+    while harness.world().current_tick < goal {
+        harness.step(1);
+        frames += 1;
+        assert!(frames < 20_000, "the battle stopped ticking");
+    }
+    harness.pause();
+}
+
+/// The town hall's standing larva, in ID order, from the simulation.
+fn standing_larva(harness: &Harness, hall: EntityId) -> Vec<EntityId> {
+    let world = harness.world();
+    let mut larva: Vec<EntityId> = world.entities[&hall]
+        .larva()
+        .map(|state| state.larva.clone())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|id| {
+            world
+                .entities
+                .get(id)
+                .is_some_and(|e| e.is_alive() && !e.is_morphing())
+        })
+        .collect();
+    larva.sort_unstable();
+    larva
+}
+
+/// The card position whose slot `wanted` accepts.
+fn slot_where(harness: &Harness, wanted: impl Fn(&CardAction, CardLabel) -> bool) -> Option<usize> {
+    card(harness).slots.iter().position(|slot| {
+        slot.as_ref()
+            .is_some_and(|slot| wanted(&slot.action, slot.label))
+    })
+}
+
+fn tap_slot(harness: &mut Harness, position: usize) {
+    let key = card(harness).slots[position]
+        .as_ref()
+        .expect("a filled slot")
+        .key;
+    harness.tap_key(key);
+}
+
+/// Clicks `id` after one frame, so a staged unit is drawn and pickable.
+fn click(harness: &mut Harness, id: EntityId) {
+    harness.step(1);
+    harness.select(id);
+    harness.step(1);
+}
+
+/// The Queen analogue (the unit that lays the creep tumor) and the index of its ability whose
+/// effect queues larva at a spawner.
+fn queen(harness: &Harness) -> (UnitTypeId, u8) {
+    let world = harness.world();
+    let catalog = &world.catalog;
+    let lays_tumor = |arch: &sim_core::catalog::UnitArchetype| {
+        !matches!(arch.shape, ShapeKind::BuildingDome { .. })
+            && arch.faction
+                == catalog
+                    .get(world.entities[&hall(harness)].unit_type_id)
+                    .expect("hall")
+                    .faction
+            && arch
+                .abilities
+                .iter()
+                .any(|ability| matches!(ability.effect, AbilityEffectSpec::PlaceStructure(_)))
+    };
+    let queen = catalog
+        .archetypes()
+        .find(|arch| lays_tumor(arch))
+        .expect("the Swarm has a unit that lays a structure");
+    let spells = catalog.spells();
+    let injects = |name: &str| {
+        spells
+            .effect_id(name)
+            .and_then(|id| spells.node(id))
+            .is_some_and(|node| {
+                matches!(
+                    node.kind,
+                    sim_core::catalog::EffectNode::QueueLarvaInject { .. }
+                )
+            })
+    };
+    let index = queen
+        .abilities
+        .iter()
+        .position(
+            |ability| matches!(&ability.effect, AbilityEffectSpec::Effect(name) if injects(name)),
+        )
+        .expect("the Queen analogue injects larva");
+    (
+        queen.unit_type_id,
+        u8::try_from(index).expect("a small index"),
+    )
+}
+
+/// D-11, P-16: the town hall's larva line and inject timer, the placeholder line, conjoined
+/// larva selection, a hatch from the larva selection and the egg's card, on the shipped Swarm
+/// start; creep round the hall from the start.
+#[test]
+fn the_swarm_town_hall_larva_and_eggs_play_live() {
+    let mut harness = swarm();
+    let hall = hall(&harness);
+    fund(&mut harness);
+    // Creep stands round the town hall from the start (D-3 of the creep plan) and the player
+    // knows it (B-63a).
+    run_ticks(&mut harness, 1);
+    let known_creep: u32 = model(&harness)
+        .view
+        .creep
+        .iter()
+        .map(|word| word.count_ones())
+        .sum();
+    assert!(
+        known_creep > 100,
+        "the player knows its hall's creep: {known_creep} cells"
+    );
+
+    // Larva of the hall and a Queen analogue beside it with energy.
+    for _ in 0..LARVA {
+        harness
+            .world_mut()
+            .spawn_larva(hall)
+            .expect("a larva spawner")
+            .expect("a place for a larva");
+    }
+    let (queen_type, inject) = queen(&harness);
+    let hall_at = harness.world().entities[&hall].position;
+    let queen = harness
+        .world_mut()
+        .spawn_unit(
+            queen_type,
+            LOCAL_PLAYER,
+            hall_at + sim_types::SimVec2::from_i32(0, -5),
+        )
+        .expect("open ground beside the hall");
+    harness
+        .world_mut()
+        .entities
+        .get_mut(&queen)
+        .expect("spawned")
+        .energy = SimScalar::from_num(50);
+    run_ticks(&mut harness, 1);
+
+    // The Queen analogue injects the hall through its card and a click on the hall.
+    click(&mut harness, queen);
+    let position = slot_where(&harness, |action, _| {
+        matches!(action, CardAction::Mode(CommandMode::CastOnUnit(key)) if key.ability_index == inject)
+    })
+    .expect("the inject is on the Queen analogue's card");
+    tap_slot(&mut harness, position);
+    harness.step(1);
+    let on_screen = harness.unit_on_screen(hall);
+    harness.click(MouseButton::Left, on_screen);
+    harness.step(1);
+    let mut ticks = 0;
+    while harness.world().entities[&hall]
+        .larva()
+        .is_none_or(|state| state.injects.is_empty())
+    {
+        run_ticks(&mut harness, 1);
+        ticks += 1;
+        assert!(ticks < 400, "the inject landed: {}", harness.status());
+    }
+    // The Queen analogue stands among the larva now; it leaves (setup), so a click finds them.
+    harness
+        .world_mut()
+        .entities
+        .get_mut(&queen)
+        .expect("the Queen analogue")
+        .hp = SimScalar::ZERO;
+    run_ticks(&mut harness, 1);
+
+    // The hall's focus: its larva line with the inject timer and its placeholder line.
+    click(&mut harness, hall);
+    assert_eq!(harness.selection().ids(), [hall]);
+    let line = model(&harness).larva_line.clone();
+    assert!(
+        line.starts_with(&format!("Larva {LARVA} · inject +")),
+        "the larva line: {line}"
+    );
+    let focus = model(&harness).focus.expect("the hall is focused");
+    let placeholder = model(&harness)
+        .catalog
+        .archetype(focus.unit_type)
+        .and_then(|archetype| archetype.placeholder.clone())
+        .expect("the hall shows interim placeholder media");
+    assert!(
+        placeholder.starts_with("Interim placeholder media: shows "),
+        "{placeholder}"
+    );
+
+    // One click on a larva selects the hall's standing larva and nothing else (D-10).
+    let larva = standing_larva(&harness, hall);
+    assert_eq!(larva.len(), LARVA);
+    click(&mut harness, larva[1]);
+    assert_eq!(harness.selection().ids(), larva.as_slice());
+
+    // A train press from the larva goes to the hall as Produce, and a larva becomes an egg.
+    let product = card(&harness)
+        .slots
+        .iter()
+        .position(|slot| {
+            slot.as_ref().is_some_and(|slot| {
+                matches!(slot.action, CardAction::Hatch(_))
+                    && matches!(slot.label, CardLabel::Hatch { .. })
+                    && slot.lock.is_none()
+            })
+        })
+        .unwrap_or_else(|| panic!("an unlocked larva product: {:?}", card(&harness).slots));
+    let CardAction::Hatch(unit_type) = card(&harness).slots[product]
+        .as_ref()
+        .expect("filled")
+        .action
+        .clone()
+    else {
+        panic!("a hatch entry");
+    };
+    tap_slot(&mut harness, product);
+    let orders = pending(&harness);
+    assert_eq!(orders.len(), 1, "status: {}", harness.status());
+    assert_eq!(orders[0].entities, [hall]);
+    assert_eq!(orders[0].order, UnitOrder::Produce { unit_type });
+    run_ticks(&mut harness, 1);
+    let left = standing_larva(&harness, hall);
+    assert_eq!(left.len(), LARVA - 1, "one larva became an egg");
+    let egg = larva
+        .iter()
+        .copied()
+        .find(|id| !left.contains(id))
+        .expect("the egg");
+    assert!(harness.world().entities[&egg].is_morphing());
+
+    // The egg's card offers its cancel and nothing else.
+    click(&mut harness, egg);
+    assert_eq!(harness.selection().ids(), [egg], "an egg is no larva");
+    let labels: Vec<CardLabel> = card(&harness)
+        .slots
+        .iter()
+        .flatten()
+        .map(|slot| slot.label)
+        .collect();
+    assert_eq!(labels, vec![CardLabel::CancelMorph]);
+}
+
+/// D-11, P-16: a unit with a cocoon morph, its required structures standing, morphs into its
+/// cocoon by its card key, and the cocoon's card offers its cancel and nothing else.
+#[test]
+fn a_swarm_cocoon_morphs_live_and_offers_its_cancel() {
+    let mut harness = swarm();
+    let hall = hall(&harness);
+    fund(&mut harness);
+    let (source, target, required) = {
+        let catalog = &harness.world().catalog;
+        let faction = catalog
+            .get(harness.world().entities[&hall].unit_type_id)
+            .expect("hall")
+            .faction;
+        catalog
+            .archetypes()
+            .filter(|arch| arch.faction == faction)
+            .find_map(|arch| {
+                let morph = arch.capabilities.morphs.iter().find(|morph| {
+                    morph.via.is_some()
+                        && morph.hatch_range.is_none()
+                        && morph.requires_upgrades.is_empty()
+                })?;
+                let target = catalog.get_by_slug(&morph.into)?.unit_type_id;
+                let required: Vec<UnitTypeId> = morph
+                    .requires_structures
+                    .iter()
+                    .filter_map(|slug| catalog.get_by_slug(slug).map(|arch| arch.unit_type_id))
+                    .collect();
+                Some((arch.unit_type_id, target, required))
+            })
+            .expect("a Swarm unit morphs through a cocoon")
+    };
+    // Its required structures, on the hall's creep, and the unit beside the hall.
+    let site = harness
+        .world()
+        .map
+        .world_to_cell(harness.world().entities[&hall].position)
+        .expect("on the map");
+    for structure in required {
+        let placed = (0..12_u32)
+            .flat_map(|dy| (0..12_u32).map(move |dx| (dx, dy)))
+            .find_map(|(dx, dy)| {
+                let (x, y) = (site.0 + 4 + dx, site.1.checked_sub(6)? + dy);
+                harness
+                    .world_mut()
+                    .spawn_structure(structure, LOCAL_PLAYER, x, y)
+                    .ok()
+            });
+        placed.expect("a site on the hall's creep for the required structure");
+    }
+    let hall_at = harness.world().entities[&hall].position;
+    let unit = harness
+        .world_mut()
+        .spawn_unit(
+            source,
+            LOCAL_PLAYER,
+            hall_at + sim_types::SimVec2::from_i32(-5, 0),
+        )
+        .expect("open ground beside the hall");
+    run_ticks(&mut harness, 1);
+
+    click(&mut harness, unit);
+    assert_eq!(harness.selection().ids(), [unit]);
+    let position = slot_where(&harness, |action, _| {
+        *action == CardAction::Order(UnitOrder::Morph { into: target })
+    })
+    .expect("the cocoon morph is on the card");
+    tap_slot(&mut harness, position);
+    run_ticks(&mut harness, 2);
+    assert!(
+        harness.world().entities[&unit].is_morphing(),
+        "the unit became its cocoon: {}",
+        harness.status()
+    );
+    click(&mut harness, unit);
+    let labels: Vec<CardLabel> = card(&harness)
+        .slots
+        .iter()
+        .flatten()
+        .map(|slot| slot.label)
+        .collect();
+    assert_eq!(labels, vec![CardLabel::CancelMorph]);
+}
