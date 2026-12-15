@@ -924,7 +924,7 @@ fn morph_command(
             })
         })
         .collect();
-    (!morphing.is_empty()).then(|| PlayerCommand {
+    (!morphing.is_empty()).then_some(PlayerCommand {
         player_id: owner,
         entities: morphing,
         order: UnitOrder::Morph { into: target },
@@ -948,7 +948,7 @@ fn merge_command(world: &SimWorld, owner: PlayerId, units: &[EntityId]) -> Optio
             })
         })
         .collect();
-    (!merging.is_empty()).then(|| PlayerCommand {
+    (!merging.is_empty()).then_some(PlayerCommand {
         player_id: owner,
         entities: merging,
         order: UnitOrder::Merge { partner: None },

@@ -1376,15 +1376,18 @@ fn a_merge_and_its_forming_are_published() {
         forming.total_ticks, 215,
         "Info Time 12 Normal s, rounded up"
     );
-    assert!(forming.remaining_ticks <= 215 && forming.progress() < 0.01);
+    assert!(forming.remaining_ticks >= 213 && forming.remaining_ticks <= 215);
     world.write_player_view(RED, &mut view);
     assert!(view.forming.is_empty(), "another player sees no progress");
     step_with(&mut world, Vec::new());
     assert!(world.completed_merges().is_empty(), "offered on one tick");
     idle(&mut world, 107);
     world.write_player_view(BLUE, &mut view);
-    let half = view.forming_of(archon).expect("still forming").progress();
-    assert!((0.45..0.55).contains(&half), "{half}");
+    let left = view
+        .forming_of(archon)
+        .expect("still forming")
+        .remaining_ticks;
+    assert!((97..=118).contains(&left), "{left}");
     idle(&mut world, 120);
     world.write_player_view(BLUE, &mut view);
     assert!(view.forming_of(archon).is_none(), "formed");
@@ -1403,7 +1406,7 @@ fn a_prep_and_an_untargetable_ship_are_published() {
     assert_eq!(prep.ability_index, index);
     assert_eq!((prep.remaining_ticks, prep.total_ticks), (53, 54));
     gunner.write_player_view(RED, &mut view);
-    assert!(view.ability_preps.is_empty());
+    assert_eq!(view.ability_preps, []);
 
     let mut world = world(43);
     let ship = world

@@ -1335,7 +1335,7 @@ fn player_world_map_and_rng_state_are_observable() {
 /// `ground_open` have different checksums.
 #[test]
 fn an_open_footprint_changes_the_world_checksum() {
-    assert!(sim_core::checksum::CHECKSUM_SCHEMA_VERSION >= 93);
+    const { assert!(sim_core::checksum::CHECKSUM_SCHEMA_VERSION >= 93) };
     let placed = || {
         let mut world = world();
         world

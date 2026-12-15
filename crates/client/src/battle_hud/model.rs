@@ -418,14 +418,14 @@ impl HudModel {
                 .then(|| {
                     self.view
                         .forming_of(id)
-                        .map(sim_types::FormingView::progress)
+                        .map(|view| share_done(view.remaining_ticks, view.total_ticks))
                 })
                 .flatten();
             let prep = (!foreign)
                 .then(|| {
                     self.view
                         .ability_prep(id)
-                        .map(sim_types::AbilityPrepView::progress)
+                        .map(|view| share_done(view.remaining_ticks, view.total_ticks))
                 })
                 .flatten();
             Some(FocusedUnit {
@@ -656,17 +656,22 @@ fn morph_of(view: &PlayerView, id: EntityId) -> Option<MorphFocus> {
 /// A unit morph's share done, from 0.0 to 1.0, counted in whole ticks.
 #[must_use]
 pub fn unit_morph_progress(morph: &UnitMorphView) -> f32 {
-    if morph.total_ticks == 0 {
+    share_done(morph.remaining_ticks, morph.total_ticks)
+}
+
+/// The share of `total` ticks done when `remaining` are left, from 0.0 to 1.0, counted in whole
+/// ticks; 1.0 for an empty whole. A morph's, a merge's forming and a cast prep's bars read it
+/// (plan `2026-12-15-hellbat-archon-battlecruiser` §10).
+#[must_use]
+pub fn share_done(remaining: u32, total: u32) -> f32 {
+    if total == 0 {
         return 1.0;
     }
     #[expect(
         clippy::cast_precision_loss,
-        reason = "tick counts of a morph are far below f32's exact range"
+        reason = "tick counts of a morph, a merge or a prep are far below f32's exact range"
     )]
-    let (done, total) = (
-        morph.total_ticks.saturating_sub(morph.remaining_ticks) as f32,
-        morph.total_ticks as f32,
-    );
+    let (done, total) = (total.saturating_sub(remaining) as f32, total as f32);
     (done / total).clamp(0.0, 1.0)
 }
 
@@ -922,6 +927,10 @@ mod tests {
             ..morph
         };
         assert!((unit_morph_progress(&done) - 1.0).abs() < f32::EPSILON);
+        // A merge's and a prep's bars share the rule; more left than the whole reads 0.
+        assert!((super::share_done(27, 54) - 0.5).abs() < f32::EPSILON);
+        assert!(super::share_done(90, 54).abs() < f32::EPSILON);
+        assert!((super::share_done(3, 0) - 1.0).abs() < f32::EPSILON);
     }
 
     /// Plan `2026-12-05-half-unit-supply` D-9: the resource line shows half supply exactly, and

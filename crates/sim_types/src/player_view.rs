@@ -221,7 +221,7 @@ pub struct PlayerView {
 
 /// One of the viewer's units forming after a merge (plan `2026-12-15-hellbat-archon-battlecruiser`
 /// D-5; 5.0.14 `CAbilMerge` `Info` `Time`). Ticks are simulation ticks (25 per second), rounded
-/// up from the exact counters.
+/// up from the exact counters; the client derives the share done.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct FormingView {
     /// The forming unit.
@@ -244,36 +244,6 @@ pub struct AbilityPrepView {
     pub remaining_ticks: u32,
     /// The ability's whole prep (`AbilitySpec::prep_ticks`).
     pub total_ticks: u32,
-}
-
-impl FormingView {
-    /// The merge's share done, from 0.0 to 1.0, counted in whole ticks.
-    #[must_use]
-    pub fn progress(&self) -> f32 {
-        share_done(self.remaining_ticks, self.total_ticks)
-    }
-}
-
-impl AbilityPrepView {
-    /// The prep's share done, from 0.0 to 1.0, counted in whole ticks.
-    #[must_use]
-    pub fn progress(&self) -> f32 {
-        share_done(self.remaining_ticks, self.total_ticks)
-    }
-}
-
-/// The share of `total` ticks done when `remaining` are left, from 0.0 to 1.0; 1.0 for an empty
-/// total.
-fn share_done(remaining: u32, total: u32) -> f32 {
-    if total == 0 {
-        return 1.0;
-    }
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "tick counts of a merge or a prep are far below f32's exact range"
-    )]
-    let (done, total) = (total.saturating_sub(remaining) as f32, total as f32);
-    (done / total).clamp(0.0, 1.0)
 }
 
 /// A merge that completed on the latest tick (plan `2026-12-15-hellbat-archon-battlecruiser`
@@ -1190,7 +1160,37 @@ mod tests {
                 entity: EntityId(40),
                 larva_of: EntityId(3),
             }],
+            forming: vec![FormingView {
+                entity: EntityId(41),
+                remaining_ticks: 100,
+                total_ticks: 215,
+            }],
+            ability_preps: vec![AbilityPrepView {
+                entity: EntityId(42),
+                ability_index: 1,
+                remaining_ticks: 27,
+                total_ticks: 54,
+            }],
         }
+    }
+
+    /// Plan `2026-12-15-hellbat-archon-battlecruiser` §5: the lookups find a forming unit and a
+    /// prep by entity, and nothing for another entity.
+    #[test]
+    fn forming_and_prep_lookups() {
+        let view = populated();
+        assert_eq!(
+            view.forming_of(EntityId(41))
+                .map(|forming| forming.total_ticks),
+            Some(215)
+        );
+        assert_eq!(
+            view.ability_prep(EntityId(42))
+                .map(|prep| prep.remaining_ticks),
+            Some(27)
+        );
+        assert!(view.forming_of(EntityId(42)).is_none());
+        assert!(view.ability_prep(EntityId(41)).is_none());
     }
 
     /// A still render record of entity `id`, as an attack snapshot publishes it.
