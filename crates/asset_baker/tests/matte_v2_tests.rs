@@ -1564,7 +1564,9 @@ fn letterboxed_identity(style: &MediaStyle) -> String {
             idle && locked && matches!(framing, asset_baker::BakeFraming::Letterbox { .. })
         })
         .map(|archetype| archetype.slug.clone())
-        .expect("the shipped catalog has a letterboxed identity that publishes a scale-locked Idle");
+        .expect(
+            "the shipped catalog has a letterboxed identity that publishes a scale-locked Idle",
+        );
     slug
 }
 
