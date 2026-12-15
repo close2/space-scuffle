@@ -81,8 +81,11 @@ fn listed_faction() -> Result<String, Box<dyn std::error::Error>> {
         .ok_or_else(|| "the shipped list has a grant".into())
 }
 
+/// One grant of a list written by a test: `(authority, faction, [(slug, donor)])`.
+type GrantText<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)]);
+
 /// A list text of format 2 with one grant per `(authority, faction, entries)`.
-fn list_text(grants: &[(&str, &str, &[(&str, &str)])]) -> String {
+fn list_text(grants: &[GrantText<'_>]) -> String {
     let grants: Vec<String> = grants
         .iter()
         .map(|(authority, faction, entries)| {
@@ -257,7 +260,7 @@ impl Bundle {
     }
 
     /// Writes the list with one grant per `(authority, faction, entries)`.
-    fn write_grants(&self, grants: &[(&str, &str, &[(&str, &str)])]) -> TestResult {
+    fn write_grants(&self, grants: &[GrantText<'_>]) -> TestResult {
         std::fs::write(self.root().join(PLACEHOLDER_LIST_FILE), list_text(grants))?;
         Ok(())
     }
@@ -633,7 +636,7 @@ fn the_list_refuses_each_invalid_grant() -> TestResult {
     let required = donors_required(&pair);
     let (first, second, other) = second_grant(&catalog)?;
     let (s, d) = (pair.structure.as_str(), pair.structure_donor.as_str());
-    let parse = |grants: &[(&str, &str, &[(&str, &str)])]| {
+    let parse = |grants: &[GrantText<'_>]| {
         PlaceholderList::from_ron_str(&list_text(grants), &catalog, &required)
     };
     let both = parse(&[
