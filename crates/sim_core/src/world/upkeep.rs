@@ -43,6 +43,10 @@
 //! - A unit settled in a mode whose `auto_leave` rule its `LeaveMode` switch turns on starts the
 //!   leave by itself, after the automatic morphs, when an enemy the rule admits is near (plan
 //!   `2026-12-12-sc2-mechanic-gaps` D-4, `world/auto_leave.rs`).
+//! - A structure whose stance changes its footprint opens it at the footprint's time on its
+//!   switch's channel clock, after the per-entity upkeep and before the unit tasks, and the
+//!   pathfinder is rebuilt once when any opened (plan `2026-12-15-swarm-playable` D-8,
+//!   `world/footprint_switch.rs`).
 //! - A foundation whose record raises itself (`Raising::Itself`: laid by an ability, plan
 //!   `2026-12-02-creep` D-10, or by a released builder, plan `2026-12-10-faction-construction`
 //!   D-2) gains one worked tick per tick after the per-entity upkeep, with no builder, so a
@@ -89,15 +93,26 @@ impl SimWorld {
         let mut auto_morphs = std::mem::take(&mut self.production.self_driven.auto_morphs);
         let mut auto_leaves = std::mem::take(&mut self.production.self_driven.auto_leaves);
         let mut salvaged = std::mem::take(&mut self.production.self_driven.salvaged);
+        let mut opening = std::mem::take(&mut self.production.self_driven.opening);
+        opening.clear();
         salvaged.clear();
         raising.clear();
         automatic.clear();
         auto_morphs.clear();
         auto_leaves.clear();
-        let (upgrades, power) = (&self.player_upgrades, &*self.power);
+        let (upgrades, power, map) = (&self.player_upgrades, &*self.power, &self.map);
         let research = StanceResearch::new(upgrades, &self.upgrade_catalog);
         for entity in self.entities.values_mut() {
             upkeep_entity(entity, catalog, research);
+            if let Ok(arch) = catalog.get(entity.unit_type_id) {
+                super::footprint_switch::note_mode_footprint(
+                    entity,
+                    arch,
+                    research,
+                    map,
+                    &mut opening,
+                );
+            }
             super::autocast::hold_morph_autocasts(entity, catalog);
             note_self_driven(entity, catalog, &mut raising, &mut automatic);
             note_auto_morph(entity, catalog, upgrades, power, &mut auto_morphs);
@@ -106,6 +121,10 @@ impl SimWorld {
                 salvaged.push(entity.id);
             }
         }
+        // Plan `2026-12-15-swarm-playable` D-8: a footprint due this tick opens before the unit
+        // tasks and movement read the map.
+        self.apply_mode_footprints(&opening);
+        self.production.self_driven.opening = opening;
         // Plan `2026-12-02-creep` D-10: a foundation that raises itself advances (plan
         // `2026-12-10-faction-construction` D-2: whoever laid it), and a unit casts its automatic
         // ability by itself, both after the per-entity upkeep.

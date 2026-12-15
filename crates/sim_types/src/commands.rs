@@ -824,6 +824,29 @@ pub struct UnitModeSpec {
     /// left only by order. Catalog data, not hashed.
     #[serde(default)]
     pub auto_leave: Option<AutoLeaveSpec>,
+    /// What this mode does to its structure's footprint (plan `2026-12-15-swarm-playable` D-8;
+    /// 5.0.14's burrowed Creep Tumor takes `Footprint1x1Underground`, Q0175 (a)): `None` (the
+    /// default) leaves the footprint as placed. Allowed only on a structure's mode with no
+    /// leave path, as catalog validation checks. Catalog data, not hashed; the opened footprint
+    /// itself is hashed with the map (`PlacedStructure::ground_open`).
+    #[serde(default)]
+    pub footprint: Option<ModeFootprint>,
+    /// Tick of the entering channel at which [`Self::footprint`] applies, counted after the
+    /// channel's random extra (5.0.14 has no `Footprint` section on any shipped morph, so no row
+    /// authors one: plan `2026-12-15-swarm-playable` V-1, Q0227 U-63); whole ticks, below
+    /// [`Self::cast_ticks`]. `None` (the default) applies it with the stance at the channel's
+    /// end, the `Stats` end. Catalog data, not hashed.
+    #[serde(default)]
+    pub footprint_ticks: Option<u16>,
+}
+
+/// What a mode does to its structure's footprint cells (plan `2026-12-15-swarm-playable` D-8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ModeFootprint {
+    /// The cells allow ground walking again and keep refusing building (5.0.14
+    /// `Footprint1x1Underground`): the structure stays on its cells, a target and an occupant
+    /// for placement, but no longer blocks ground movement.
+    Underground,
 }
 
 /// Which enemies make a unit leave its mode by itself (plan `2026-12-12-sc2-mechanic-gaps` D-4;

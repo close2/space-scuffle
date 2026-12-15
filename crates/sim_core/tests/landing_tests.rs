@@ -134,6 +134,8 @@ fn grant_landing(map: GameMap, seed: u64) -> Result<(SimWorld, UnitTypeId), Box<
         collide_ticks: None,
         leave_collide_ticks: None,
         auto_leave: None,
+        footprint: None,
+        footprint_ticks: None,
     }];
     arch.abilities = vec![AbilitySpec {
         name: "Scratch Assault".to_owned(),

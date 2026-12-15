@@ -64,6 +64,8 @@ fn scratch_world(seed: u64) -> Result<(SimWorld, EntityId), Box<dyn Error>> {
         collide_ticks: None,
         leave_collide_ticks: None,
         auto_leave: None,
+        footprint: None,
+        footprint_ticks: None,
     }];
     arch.abilities = vec![AbilitySpec {
         name: "Scratch Stance".to_owned(),

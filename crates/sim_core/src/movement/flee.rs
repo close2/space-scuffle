@@ -198,7 +198,8 @@ impl SimWorld {
     ) -> bool {
         map.ground_segment_is_connected_in(class, current_pos, target_pos, |_, next| {
             map.cell(next.0, next.1).is_ok_and(|cell| {
-                let structure = cell.flags.contains(CellFlags::OCCUPIED_BY_STRUCTURE);
+                // An open footprint is walkable ground (plan `2026-12-15-swarm-playable` D-8).
+                let structure = map.structure_blocks_cell(cell);
                 let resource = cell.flags.contains(CellFlags::OCCUPIED_BY_RESOURCE);
                 if !structure && !resource {
                     return cell.flags.contains(CellFlags::GROUND_PATHABLE);

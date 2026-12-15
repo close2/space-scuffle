@@ -3412,6 +3412,10 @@
                     unpushable: true,
                     is_cloaked: true,
                     burrowed: true,
+                    // CreepTumorBurrowed's Footprint1x1Underground (liberty UnitData:8548): its cell lets
+                    // ground units walk and keeps refusing building (Dense), Q0175 (a), plan 2026-12-15-swarm-playable
+                    // D-8. BurrowCreepTumorDown has no Footprint section (V-1), so it opens at the Stats end (U-63).
+                    footprint: Some(Underground),
                 ),
             ],
             abilities: [

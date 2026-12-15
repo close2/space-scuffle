@@ -123,6 +123,8 @@ fn grant_defence(world: &mut SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
         collide_ticks: None,
         leave_collide_ticks: None,
         auto_leave: None,
+        footprint: None,
+        footprint_ticks: None,
         zone: Some(ModeZoneSpec {
             radius: SimScalar::from_num(RADIUS),
             filter: TargetFilter {

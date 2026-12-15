@@ -1106,12 +1106,14 @@ fields!(MapCell {
     occupying_structure,
     occupying_resource
 });
+// Schema 93 (plan `2026-12-15-swarm-playable` §6): the open footprint after the prior flags.
 fields!(PlacedStructure {
     id,
     top_left,
     width,
     height,
     prior_flags,
+    ground_open,
     shape
 });
 // Schema 32 (plan `2026-11-20-resource-footprints` D-11): a leading variant tag, then a box's

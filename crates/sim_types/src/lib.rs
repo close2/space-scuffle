@@ -55,10 +55,10 @@ pub use commands::{
     AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AbilityUsage, ArchetypeCapabilities,
     AttackCommand, AttackDashSpec, AttackOrigin, AutoLeaveSpec, AutoRallySpec, BarrierSpec,
     BuildApproach, BuilderSpec, ChannelSpec, DeathSpawnSpec, DetonationSpec, FollowKind,
-    HangarDeath, HangarSpec, HarvesterSpec, LandingSpec, ModeDirection, ModeZoneSpec,
-    OverclockSpec, PeonRule, PlaceStructureSpec, PlayerCommand, SalvageSpec, StanceAbilities,
-    StanceOrders, StrikeMagazineSpec, TickBundle, TickInputBundle, UnitModeSpec, UnitOrder,
-    ZoneSampling,
+    HangarDeath, HangarSpec, HarvesterSpec, LandingSpec, ModeDirection, ModeFootprint,
+    ModeZoneSpec, OverclockSpec, PeonRule, PlaceStructureSpec, PlayerCommand, SalvageSpec,
+    StanceAbilities, StanceOrders, StrikeMagazineSpec, TickBundle, TickInputBundle, UnitModeSpec,
+    UnitOrder, ZoneSampling,
 };
 pub use creep::{CreepGenerationSpec, CreepSourceId, OffCreepDamageSpec};
 pub use effects::{

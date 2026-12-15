@@ -124,9 +124,18 @@ pub(crate) fn ground_footprint_connected(
             }
         }
     }
+    // An open footprint (plan `2026-12-15-swarm-playable` D-8) is walked over.
+    let open = |occupant: FootprintOccupant| match occupant {
+        FootprintOccupant::Structure(id) => map
+            .structures()
+            .get(&id)
+            .is_some_and(|placed| !placed.blocks_ground()),
+        FootprintOccupant::Resource(_) => false,
+    };
     !map.footprint_occupants_touched(start, end, radius)
         .any(|(occupant, footprint)| {
             exempt.map(FootprintOccupant::Structure) != Some(occupant)
+                && !open(occupant)
                 && footprint.capsule_meets(start, end, radius)
         })
 }

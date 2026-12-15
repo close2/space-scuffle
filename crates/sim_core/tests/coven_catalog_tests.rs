@@ -282,6 +282,36 @@ fn each_derived_creep_bound_larva_keeps_its_twins_reach() -> TestResult {
     Ok(())
 }
 
+/// P-14 of plan `2026-12-15-swarm-playable` (tumor half, D-8, D-12): every structure mode of
+/// the source faction that changes its footprint has a twin mode, of the same name, on the derived
+/// row, with the same footprint and footprint time. At least one such mode is shipped.
+#[test]
+fn each_derived_footprint_mode_keeps_its_twins_footprint() -> TestResult {
+    let (catalogs, derivation) = shipped()?;
+    let mut opened = 0;
+    for row in &derivation.structures {
+        let source = slug_row(&catalogs, &row.from)?;
+        let derived = slug_row(&catalogs, &row.slug)?;
+        for mode in source.modes.iter().filter(|mode| mode.footprint.is_some()) {
+            let twin = derived
+                .get_mode(&mode.mode_name)
+                .ok_or("the twin has the mode")?;
+            assert_eq!(
+                (twin.footprint, twin.footprint_ticks),
+                (mode.footprint, mode.footprint_ticks),
+                "{}: the same footprint",
+                row.slug
+            );
+            opened += 1;
+        }
+    }
+    assert!(
+        opened > 0,
+        "the source faction ships a mode that opens its footprint"
+    );
+    Ok(())
+}
+
 /// P-12 of plan `2026-12-14-morph-sections`: every derived row carries its source row's
 /// `Collide` ticks in both directions of every mode, and the derived faction's burrow rows
 /// author some (the six Swarm burrow rows with a `Collide` section before `Stats` have twins).

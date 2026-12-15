@@ -428,6 +428,8 @@ fn melee_free_mode() -> UnitModeSpec {
         collide_ticks: None,
         leave_collide_ticks: None,
         auto_leave: None,
+        footprint: None,
+        footprint_ticks: None,
     }
 }
 
