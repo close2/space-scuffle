@@ -1165,3 +1165,6 @@ restart on the sheet). 8.55 MB of PNG, replacing the slate atlas.
   slate disc filled the bubble (burrowed 93, 40.8 % against 35 %); it now picks a stand-in with an opaque atlas.
 - `audit-media --strict`: 34 of 34; `welder_drone` and `psi_grey` `Verified`; `placeholders check` passes.
 - Review sheets `review/states/psi_grey.png` and `welder_drone.png` added; `items.json` lists 31 identities.
+- **`tools/media_verify/run --rebake auto --diff-base 220cb88e`** on the final tree (a full re-bake): **59 atlases
+  with media, 59 passed, 0 failed**, every one re-baked byte for byte, `welder_drone` and `psi_grey` included
+  (`~/scratch/wp-h4b/media-verify2.log`). `cargo gate quick`: green.
