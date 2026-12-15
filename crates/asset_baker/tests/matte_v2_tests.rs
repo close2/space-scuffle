@@ -27,8 +27,8 @@
 use asset_baker::ffmpeg_importer::{bake_slices_with_matte, FrameSpec};
 use asset_baker::matte::{ClipMatte, KeySpec, MatteError, MatteSpec};
 use asset_baker::matte_check::{
-    check_state, load_atlas, load_keyed_state, survey, Finding, KeyedState, StateSource, Survey,
-    SurveyEntry,
+    check_state, load_atlas, load_keyed_state, survey, Finding, KeyedState, NotKeyedReason,
+    StateSource, Survey, SurveyEntry, SurveyStatus,
 };
 use asset_baker::matte_reference::ReferenceFrame;
 use asset_baker::prompts::SeamRepair;
@@ -553,6 +553,18 @@ fn t2_to_t8_hold_on_every_keyed_shipped_state_and_every_other_state_is_listed_an
     let mut opaque_checked = BTreeMap::new();
     for entry in &listed {
         println!("  {entry}");
+        if let SurveyStatus::NotKeyed(NotKeyedReason::InterimPlaceholder { donor }) = &entry.status
+        {
+            // A keyed donor's entry checks the same pixels (D-1 rule 3: a byte copy).
+            let png = |name: &str| {
+                std::fs::read(textures.join(format!("{name}.png"))).expect("atlas reads")
+            };
+            assert!(
+                png(&entry.atlas) == png(donor),
+                "{entry}: a placeholder's atlas is a byte copy of its donor's"
+            );
+            continue;
+        }
         let atlas = opaque_checked
             .entry(entry.atlas.clone())
             .or_insert_with(|| load_atlas(&textures, &entry.atlas).expect("atlas decodes"));
