@@ -115,3 +115,14 @@ debug and release; the checksum pins of `horizon_wp21_tests` (4 scenes and 4 ext
 §4's probe reproduced every one of them at schema 93 with the new state unhashed, and no pinned world holds a unit of
 the three analogues, a Hellion morph or a merge (§1 V-10). **No world moved; nothing is restated** (S-R1 never fired).
 Logs: `~/scratch/roster-build/golden94.log`, `pins94.log`, `pins94b.log`, `pins94c.log`.
+
+## 7. Round B: S-R8 (callgrind and throughput)
+
+Callgrind, `64x64, 400` (the driver of `~/scratch/b348-build/cgdriver/make.sh`, `~/scratch/roster-build/cg/`, log
+`~/scratch/roster-build/perf.log`): base = `origin/main` `220cb88e` merged with `placeholders-ce` `1953f06f` (tree
+`a7cb1b25`), 206,294,403 Ir at 0 ticks and 26,411,560,677 at 300, **87,350,889 Ir per tick**; head `50aa41e8`
+(WP1–WP8) 209,410,965 and 26,222,647,020, **86,710,787 Ir per tick: −0.73 %**, inside the +2 % bar. The checksums at
+300 differ by schema 94 only (the probe of §4). Throughput (`cargo bench -p sim_core --bench throughput -- --floor 25`,
+release, on the shared machine while another branch's package gate ran): every scenario meets the floor; the slowest
+rows are `showcase_canyon` 37 and `64x64, 400` 41 ticks/s. **S-R8 did not fire** for callgrind and throughput; the
+four-build determinism of P-21 is the package gate's (the goldens reproduce in debug and release here).
