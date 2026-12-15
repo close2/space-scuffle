@@ -3,9 +3,9 @@
 //! # Responsibility
 //! Pins the tier semantics of blueprint §3.3 to concrete changes of this repository: a simulation
 //! change, an `asset_baker` change, a headless client change, a renderer change, a shader change,
-//! a support-file change, a docs-only change and a workspace-wide change. Each test names the
-//! targets that must and must not be selected, so a catalog edit that silently drops a contract
-//! fails here.
+//! a support-file change, a shipped-atlas change, a docs-only change and a workspace-wide change.
+//! Each test names the targets that must and must not be selected, so a catalog edit that
+//! silently drops a contract fails here.
 //!
 //! # How it fits
 //! `suite_catalog_tests.rs` (check C22) proves the catalog is consistent with the repository;
@@ -316,6 +316,55 @@ fn a_shader_change_runs_the_gpu_binaries_without_any_crate_change() -> Result<()
     assert_every_gpu_binary(&repo, &selection);
     assert!(has(&selection, "client/headless_tests"));
     assert!(!has(&selection, "client/lib"));
+    Ok(())
+}
+
+/// A shipped atlas changed alone (a media hand-in): every GPU binary and every client target
+/// that boots the production client on the shipped assets runs, with no crate changed. WP-H4a's
+/// plated atlases turned three GPU targets red that the `media` rule did not name; one of them,
+/// `render_pool_gpu_tests`, reached `main` red.
+#[test]
+fn a_shipped_atlas_change_runs_every_gpu_binary_and_every_client_atlas_reader(
+) -> Result<(), GateError> {
+    let repo = Repo::load()?;
+    let selection = repo.select(Tier::Package, &["assets/textures/cloak_gunship.png"])?;
+    assert!(selection.complete.is_none(), "{selection:#?}");
+    assert!(selection.commands.is_empty(), "no golden replay for media");
+    for escaped in [
+        "client/render_pool_gpu_tests",
+        "client/stance_gpu_tests",
+        "client/weapon_battle_gpu_tests",
+    ] {
+        assert!(has(&selection, escaped), "{escaped} measures atlas pixels");
+    }
+    for reader in [
+        "client/smog_golden_tests",
+        "client/battle_card_tests",
+        "client/sync_steady_state_tests",
+        "client/runtime_media_tests",
+        "asset_baker/media_tests",
+    ] {
+        assert!(
+            has(&selection, reader),
+            "{reader} reads the shipped atlases"
+        );
+    }
+    assert_every_gpu_binary(&repo, &selection);
+    let loaders = repo
+        .sources
+        .targets_of("crates/client/tests/support/battle_harness.rs");
+    assert!(
+        loaders.len() >= MIN_GPU_BINARIES,
+        "the battle harness, which boots the client on the shipped assets, is loaded by \
+         {loaders:#?}"
+    );
+    for target in &loaders {
+        assert!(
+            selection.targets.contains_key(target),
+            "{target:?} boots the client on the shipped atlases"
+        );
+    }
+    assert!(!has(&selection, "sim_core/lib"), "no simulation target");
     Ok(())
 }
 
