@@ -112,6 +112,7 @@ pub fn ring_request(
         | CommandMode::Rally { .. }
         | CommandMode::UnloadAt
         | CommandMode::LoadUnit
+        | CommandMode::MergeWith
         | CommandMode::ZoneAtPoint(_) => None,
     }
 }

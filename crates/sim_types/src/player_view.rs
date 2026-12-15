@@ -205,6 +205,89 @@ pub struct PlayerView {
     /// larva keeps its serialized bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub larva: Vec<LarvaView>,
+    /// The viewer's living units forming after a merge, by entity ID (plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` §5, D-5): the focus card shows each one's
+    /// progress as a morph's. Never holds another player's. Presentation output, not hashed;
+    /// skipped when empty, so a record without one keeps its serialized bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forming: Vec<FormingView>,
+    /// The cast preps the viewer's living, uncarried units hold now, by entity ID (plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` §5, D-7): the focus card shows each one's
+    /// progress beside a channel's. Never holds another player's. Presentation output, not
+    /// hashed; skipped when empty, so a record without one keeps its serialized bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ability_preps: Vec<AbilityPrepView>,
+}
+
+/// One of the viewer's units forming after a merge (plan `2026-12-15-hellbat-archon-battlecruiser`
+/// D-5; 5.0.14 `CAbilMerge` `Info` `Time`). Ticks are simulation ticks (25 per second), rounded
+/// up from the exact counters.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct FormingView {
+    /// The forming unit.
+    pub entity: EntityId,
+    /// Whole ticks left until it acts, rounded up.
+    pub remaining_ticks: u32,
+    /// The merge's whole duration, rounded up.
+    pub total_ticks: u32,
+}
+
+/// A cast prep one of the viewer's units holds (plan `2026-12-15-hellbat-archon-battlecruiser`
+/// D-7; 5.0.14 `PrepTime`). Ticks are simulation ticks (25 per second).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct AbilityPrepView {
+    /// The preparing unit.
+    pub entity: EntityId,
+    /// Index into its archetype's `abilities` of the ability it prepares.
+    pub ability_index: u8,
+    /// Ticks left until the ability's effect starts.
+    pub remaining_ticks: u32,
+    /// The ability's whole prep (`AbilitySpec::prep_ticks`).
+    pub total_ticks: u32,
+}
+
+impl FormingView {
+    /// The merge's share done, from 0.0 to 1.0, counted in whole ticks.
+    #[must_use]
+    pub fn progress(&self) -> f32 {
+        share_done(self.remaining_ticks, self.total_ticks)
+    }
+}
+
+impl AbilityPrepView {
+    /// The prep's share done, from 0.0 to 1.0, counted in whole ticks.
+    #[must_use]
+    pub fn progress(&self) -> f32 {
+        share_done(self.remaining_ticks, self.total_ticks)
+    }
+}
+
+/// The share of `total` ticks done when `remaining` are left, from 0.0 to 1.0; 1.0 for an empty
+/// total.
+fn share_done(remaining: u32, total: u32) -> f32 {
+    if total == 0 {
+        return 1.0;
+    }
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "tick counts of a merge or a prep are far below f32's exact range"
+    )]
+    let (done, total) = (total.saturating_sub(remaining) as f32, total as f32);
+    (done / total).clamp(0.0, 1.0)
+}
+
+/// A merge that completed on the latest tick (plan `2026-12-15-hellbat-archon-battlecruiser`
+/// D-5, §10): its two sources left the world without a death and `into` took their place. The
+/// client puts `into` where either source stood in the selection and control groups (5.0.14's
+/// `BestUnit`). Presentation output, not hashed.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergedView {
+    /// The merging player.
+    pub owner: PlayerId,
+    /// The two units that merged, in the order their pair was formed.
+    pub sources: [EntityId; 2],
+    /// The merged unit.
+    pub into: EntityId,
 }
 
 /// One of the viewer's standing larva and the spawner it belongs to (plan
@@ -274,6 +357,8 @@ impl PlayerView {
         self.warp_gates.clear();
         self.autocasts.clear();
         self.channel_states.clear();
+        self.forming.clear();
+        self.ability_preps.clear();
         self.structure_alerts.clear();
         self.salvages.clear();
         self.larva.clear();
@@ -309,6 +394,26 @@ impl PlayerView {
             .binary_search_by_key(&entity, |view| view.entity)
             .ok()
             .and_then(|index| self.salvages.get(index))
+    }
+
+    /// The merge the viewer's unit `entity` is forming from, if the view lists one (plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` D-5).
+    #[must_use]
+    pub fn forming_of(&self, entity: EntityId) -> Option<&FormingView> {
+        self.forming
+            .binary_search_by_key(&entity, |view| view.entity)
+            .ok()
+            .and_then(|index| self.forming.get(index))
+    }
+
+    /// The cast prep the viewer's unit `entity` holds, if the view lists one (plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` D-7).
+    #[must_use]
+    pub fn ability_prep(&self, entity: EntityId) -> Option<&AbilityPrepView> {
+        self.ability_preps
+            .binary_search_by_key(&entity, |view| view.entity)
+            .ok()
+            .and_then(|index| self.ability_preps.get(index))
     }
 
     /// The spell channel the viewer's unit `entity` holds, if the view lists one (plan

@@ -399,7 +399,7 @@ impl SimWorld {
             .ok()
             .and_then(|arch| arch.capabilities.merge.clone())
             .ok_or_else(|| state("a merging unit's archetype has no merge"))?;
-        let into = self
+        let into_type = self
             .catalog
             .id_by_slug(&spec.into)
             .ok_or_else(|| state("a merge names no archetype"))?;
@@ -415,10 +415,10 @@ impl SimWorld {
             .ok_or(ProductionInvariant::Arithmetic {
                 operation: "merge supply",
             })?;
-        let mut prepared = self.prepare_spawn(into, owner, midpoint, released)?;
+        let mut prepared = self.prepare_spawn(into_type, owner, midpoint, released)?;
         let shields = self
             .catalog
-            .get(into)
+            .get(into_type)
             .map_or(SimScalar::ZERO, |arch| arch.max_shields);
         let unit = &mut prepared.entity;
         unit.heading = heading;
@@ -438,7 +438,12 @@ impl SimWorld {
             self.tracked_targets
                 .retain_units(|unit| entities.contains_key(&unit));
         }
-        self.commit_spawn(prepared);
+        let into = self.commit_spawn(prepared);
+        self.presentation.record_merge(sim_types::MergedView {
+            owner,
+            sources: [first, second],
+            into,
+        });
         Ok(())
     }
 }

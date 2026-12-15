@@ -192,6 +192,11 @@ pub struct StatusFlags {
     /// A control-transferring status is running ([`StatusKind::Controlled`]).
     #[serde(default, skip_serializing_if = "is_false")]
     pub controlled: bool,
+    /// A status makes the unit untargetable (plan `2026-12-15-hellbat-archon-battlecruiser` §5,
+    /// D-8: the Fold Jump's stages): no weapon, acquisition or ability admits it, so the client
+    /// offers it as no click target. A rule fact, not a look; no [`StatusKind`] draws it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub untargetable: bool,
 }
 
 impl StatusFlags {
@@ -445,6 +450,7 @@ mod tests {
             revealed: false,
             lifted: true,
             controlled: false,
+            untargetable: true,
         };
         assert!(flags.has(StatusKind::Lifted));
         assert!(!flags.has(StatusKind::Controlled));

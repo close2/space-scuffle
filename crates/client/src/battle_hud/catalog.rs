@@ -78,6 +78,9 @@ pub struct ArchetypeCommands {
     pub targeted_unload: bool,
     /// Whether it has Load All (`TransportSpec::load_all_radius`; D-A6, D-A11).
     pub load_all: bool,
+    /// Whether it may merge with a partner (`UnitCapabilities::merge`; plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` D-4, §10): its card shows Merge.
+    pub merges: bool,
     /// Its garrison (`TransportSpec::garrison`), whose redirects give its card Attack, Stop and
     /// Stim, and whose smart load gives it Load (plan `2026-12-09-bunker-garrison` D-12).
     pub garrison: Option<sim_types::GarrisonSpec>,
@@ -401,6 +404,7 @@ fn commands_of(
             .transport
             .as_ref()
             .is_some_and(|spec| spec.load_all_radius.is_some()),
+        merges: archetype.capabilities.merge.is_some(),
         garrison: archetype
             .capabilities
             .transport

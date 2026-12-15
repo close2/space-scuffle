@@ -238,6 +238,10 @@ pub enum CardLabel {
     /// End the spell channel of every selected unit that channels a cancelable ability (plan
     /// `2026-12-08-control-spells` D-10; 5.0.14's `Cancel` button).
     CancelChannel,
+    /// Merge the selected units that can into pairs, or, with one such unit, arm the targeted
+    /// merge with a chosen partner (plan `2026-12-15-hellbat-archon-battlecruiser` D-5, §10;
+    /// 5.0.14's Archon Warp, `SelectedUnits` and `WithTarget`).
+    Merge,
     /// A unit mode's enter or leave command, named by the catalog.
     Mode {
         /// The unit mode.
@@ -1136,6 +1140,9 @@ fn root_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(C
             }
         }
     }
+    if let Some(entry) = merge_entry(model, facts) {
+        emit(entry);
+    }
     if completed(model, facts).any(|archetype| !archetype.raises.is_empty()) {
         emit(CardEntry::free(CardAction::OpenBuildMenu, CardLabel::Build));
     }
@@ -1170,6 +1177,24 @@ fn root_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(C
     production_entries(model, facts, &mut emit);
     rally_entries(model, facts, &mut emit);
     structure_carrier_entries(model, facts, emit);
+}
+
+/// The selection's Merge entry (plan `2026-12-15-hellbat-archon-battlecruiser` D-5, §10), after
+/// the cast and autocast entries: with two or more selected units whose archetype merges, the
+/// instant merge of the selection, which the simulation pairs by least distance (U-65; 5.0.14
+/// `SelectedUnits`); with one, the targeted merge, whose click names its partner (`WithTarget`).
+/// `None` when no selected unit merges. Which pairs may merge is the simulation's typed answer.
+fn merge_entry(model: &HudModel, facts: &[SelectedFact]) -> Option<CardEntry> {
+    let mergers = completed(model, facts)
+        .filter(|archetype| archetype.merges)
+        .take(2)
+        .count();
+    let action = match mergers {
+        0 => return None,
+        1 => CardAction::Mode(CommandMode::MergeWith),
+        _ => CardAction::Order(UnitOrder::Merge { partner: None }),
+    };
+    Some(CardEntry::free(action, CardLabel::Merge))
 }
 
 /// Calls `emit` with the selection's Cancel entries: a foundation's Cancel, a morph's, and a
@@ -1496,6 +1521,7 @@ fn label_text(label: CardLabel, model: &HudModel) -> &str {
         CardLabel::CancelBuild => "Cancel build",
         CardLabel::CancelMorph => "Cancel morph",
         CardLabel::CancelChannel => "Cancel",
+        CardLabel::Merge => "Merge",
         CardLabel::Mode { mode, direction } => {
             model
                 .catalog
@@ -3699,6 +3725,29 @@ mod tests {
 
     fn fund(world: &mut SimWorld, minerals: u32) -> TestResult {
         world.player_resources[ME.slot().ok_or("slot")?].minerals = minerals;
+        Ok(())
+    }
+
+    /// Plan `2026-12-15-hellbat-archon-battlecruiser` §10: a selection with two units that merge
+    /// shows Merge as the instant pairing order; one such unit shows it as the targeted merge's
+    /// mode; a unit that does not merge shows no Merge. The units are found by their catalog
+    /// merge, not by name.
+    #[test]
+    fn units_that_merge_offer_merge_alone_targeted_and_together_paired() -> TestResult {
+        let mut world = flat_world()?;
+        let first = unit_where(&mut world, |a| a.capabilities.merge.is_some())?;
+        let second = unit_where(&mut world, |a| a.capabilities.merge.is_some())?;
+        let other = worker(&mut world)?;
+        let alone = card_for(&world, &[first]);
+        let merge = slot_with(&alone, CardLabel::Merge).ok_or("Merge alone")?;
+        assert_eq!(merge.action, CardAction::Mode(CommandMode::MergeWith));
+        let together = card_for(&world, &[first, second]);
+        let merge = slot_with(&together, CardLabel::Merge).ok_or("Merge together")?;
+        assert_eq!(
+            merge.action,
+            CardAction::Order(UnitOrder::Merge { partner: None })
+        );
+        assert!(!labels(&card_for(&world, &[other])).contains(&CardLabel::Merge));
         Ok(())
     }
 

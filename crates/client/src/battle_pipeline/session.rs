@@ -131,6 +131,10 @@ pub struct BattleSession {
     /// the owner of the structure that raised it (plan `2026-12-09-nydus-network` D-11): a
     /// reader keeps those `SimWorld::structure_alert_reaches` its viewer.
     pub structure_alerts: Vec<(PlayerId, sim_types::StructureAlertView)>,
+    /// Each merge completed in a tick of the latest active frame, in tick order (plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` D-5, §10): the selection puts the merged unit
+    /// where either source stood ([`crate::battle_selection::BattleSelection::take_merged`]).
+    pub merges: Vec<sim_types::MergedView>,
     /// Fatal simulation diagnostics retained after draining the authoritative output.
     pub diagnostics: Vec<sim_core::SimulationDiagnostic>,
     /// Actual outcomes whose malformed correlation caused a fatal pipeline error.
@@ -173,6 +177,7 @@ impl Default for BattleSession {
             task_events: Vec::new(),
             channel_ends: Vec::new(),
             structure_alerts: Vec::new(),
+            merges: Vec::new(),
             diagnostics: Vec::new(),
             unmatched_outcomes: Vec::new(),
             outcome_count: 0,
