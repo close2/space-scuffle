@@ -74,5 +74,52 @@ the other 39 are D-3's placeholders.
   instrumented.
 - **(b) a larva contact correction that ends without creep within reach.** The only pinned world with larva is
   `golden_replay_coven` (two creep halls spawn larva naturally, at most three each, inside their grown creep). WP3
-  adds an unhashed counter (`LarvaPhaseStats::held_to_creep`); with WP3 built, the three goldens reproduce every
-  checkpoint (§4), so no correction in them was cut back. Count: **0**.
+  adds an unhashed counter (`SimWorld::contact_creep_holds`); with WP3 built, the three goldens reproduce every
+  checkpoint (§4), and the counter summed over every tick of each is 0 (§4). Count: **0**.
+
+## 3. WP1 and WP2: the placeholder machinery and the install
+
+- **Donor table (D-3) confirmed.** `asset_baker placeholders install --ledger docs/evidence/veo/ledger.jsonl`
+  installed all 39 entries of `assets/media/interim_placeholders.ron` with D-3's donors unchanged: every donor audits
+  `Verified` against the committed ledger and holds every state its placeholders publish (§1.2). A second run
+  reports `unchanged` for all 39 and leaves the tree identical (P-1 on the shipped list).
+- **Audit.** `asset_baker audit-media --strict --ledger docs/evidence/veo/ledger.jsonl` on the WP2 tree: "Required set
+  assets/media/required_set.ron: 34 of 34 verified", "39 interim placeholder(s) (Q0223 (b)); not final media", no
+  placeholder problem, exit 0. `placeholders check`: "39 interim placeholder(s) (Q0223 (b)), every listed one
+  installed".
+- **Duplicates (P-5).** `duplicate_groups` now has one group per donor used: the donor and exactly its listed
+  placeholders (`media_tests.rs`). Git stores each copy as its donor's blob, so the repository does not grow by the
+  39 PNGs.
+- **Round trip (P-6).** Every shipped record re-serialises byte for byte but `pulse_bot.provenance.ron`, a format-1
+  record written before `framing` and `bar_rgb` existed: the writer spells out their defaults, and it reads back
+  equal. That predates this plan (`placeholder_tests.rs` `every_record_round_trips_byte_for_byte`).
+- **P-7, narrowed.** The plan's P-7 ("every identity a shipped loadout fields or can make from its start is
+  presentable") does not hold on `401ebee1` for the Automaton Directorate: its tech closure contains the Thor analogue
+  (`colossus_mech`), which ships no atlas and is locked `NoMedia` on the card, as `DESIGN.md`'s media-coverage row
+  records. No placeholder may cover it (Q0223 (b) authorises the Swarm alone; Q0227). The test
+  (`runtime_media_tests.rs` `every_identity_a_shipped_loadout_fields_is_presentable`) therefore asserts: every
+  fielded identity of every shipped scenario's loadouts is presentable; the whole closure of the Swarm's start is; and
+  in any other closure every identity that ships an atlas is. Measured: the Thor analogue is the only identity of any
+  closure that is not presentable; the Swarm's closure has none.
+- **Client (D-6).** The list is read once in `media::load_registry`. The focus card draws "Interim placeholder media:
+  shows <donor display name>" under the name, and a product's tooltip ends with it; the HUD catalog copies the line
+  once per session generation (`CommandCatalog::label_placeholders`). The summary appends "39 interim placeholders
+  (Q0223 (b))." (P-8, `battle_card_tests.rs`). A list that fails to load is recorded as the media status's failure.
+
+## 4. WP3: larva held to creep
+
+- **Rule (D-9).** `MotionPolicy::creep_reach` is `collision_radius + creep_radius_bonus` for a body whose
+  `larva_body.requires_creep` is on, else `None`. At each pipeline's single commit point (V-4) the settled end of a
+  contact correction passes through `larva::hold_to_creep`, which samples the segment as `walk_stays_on_creep` does
+  and keeps the last sample with creep within reach (or drops the correction). `SimWorld::contact_creep_holds`
+  counts the corrections it changed (unhashed).
+- **P-12.** `larva_tests.rs` `pushed_larva_stay_on_creep`: eight larva carried into one spot 0.4 inside the creep
+  edge stay within reach of creep on every one of 200 ticks, and some correction is held. With the hold bypassed (a
+  local probe, not committed) the same test fails on its first tick: a larva is pushed to (44.50, 40.50), out of
+  reach. `carried_larva_die_off_creep`: a larva abducted off creep dies there once.
+- **P-14 (larva half).** `coven_catalog_tests.rs` `each_derived_creep_bound_larva_keeps_its_twins_reach`.
+- **S-W3 (round A's stop rule): did not fire.** With WP3 built, `golden_replay_tests` reproduces every checkpoint of
+  `golden_replay`, `golden_replay_orders` and `golden_replay_coven` at schema 92, and `determinism_lockstep_tests`
+  passes; every pinned-battle and matrix test of `sim_core` and `sim_fixtures` passes unchanged. A local probe (an
+  observer over the three goldens, not committed) summed `contact_creep_holds` over every tick: 0, 0 and 0, so §8's
+  prediction for (b) holds and no pinned world moved.

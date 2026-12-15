@@ -45,6 +45,7 @@ impl SimWorld {
                 route_class: TerrainClass::GROUND,
                 step_class: TerrainClass::GROUND,
                 jumps: false,
+                creep_reach: None,
             },
             victim_pos,
             threat_pos,

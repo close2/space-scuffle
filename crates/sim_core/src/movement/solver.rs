@@ -1125,6 +1125,7 @@ mod tests {
             route_class: sim_map::TerrainClass::GROUND,
             step_class: sim_map::TerrainClass::GROUND,
             jumps: false,
+            creep_reach: None,
         }
     }
 

@@ -30,8 +30,10 @@
 //! - A drawn point never lies farther than the leash from the anchor.
 //! - With `requires_creep`, every point of the straight segment from where a larva stands to the
 //!   point it walks to lies within its reach of creep, so its own walk never takes it off creep.
-//!   Movement and steering stay general: a body pushed off its segment (a fellow larva's nudge) is
-//!   not held to it.
+//! - A contact correction (a fellow larva's push) is held to creep too: the contact phase cuts it
+//!   back with [`hold_to_creep`], reading only the body's `MotionPolicy::creep_reach` (plan
+//!   `2026-12-15-swarm-playable` D-9). A forced displacement (Abduct) and receding creep are not
+//!   held: the larva dies off creep, as in 5.0.14.
 
 use super::LarvaLink;
 use crate::creep::CreepField;
@@ -150,20 +152,67 @@ const WALK_SAMPLE_STEP: SimScalar = SimScalar::from_raw(1 << 27);
 ///
 /// Deterministic: fixed-point arithmetic only, samples in order from `from`.
 fn walk_stays_on_creep(field: &CreepField, from: SimVec2, to: SimVec2, reach: SimScalar) -> bool {
+    let Some((radius, steps)) = creep_samples(from, to, reach) else {
+        return false;
+    };
+    let delta = to - from;
+    (0..=steps).all(|k| field.has_creep_near(from + delta * k / steps, radius))
+}
+
+/// The sampling of [`walk_stays_on_creep`] for a segment from `from` to `to`: the radius each
+/// sample is tested at (`reach` less half a step) and the number of equal steps; `None` when
+/// the count does not fit an `i32`.
+fn creep_samples(from: SimVec2, to: SimVec2, reach: SimScalar) -> Option<(SimScalar, i32)> {
     let step = if reach > SimScalar::ZERO {
         WALK_SAMPLE_STEP.min(reach)
     } else {
         WALK_SAMPLE_STEP
     };
     let radius = (reach - step / 2).max(SimScalar::ZERO);
-    let delta = to - from;
-    let steps = (delta.length() / step)
+    let steps = ((to - from).length() / step)
         .saturating_ceil()
         .saturating_to_u32();
-    let Ok(steps) = i32::try_from(steps.max(1)) else {
-        return false;
-    };
-    (0..=steps).all(|k| field.has_creep_near(from + delta * k / steps, radius))
+    i32::try_from(steps.max(1))
+        .ok()
+        .map(|steps| (radius, steps))
+}
+
+/// Where a contact correction of a creep-bound body from `from` to `to` may end (plan
+/// `2026-12-15-swarm-playable` D-9, B-282; 5.0.14 `Mover Creep`, whose pathing layer is creep):
+/// `to` when every sample of the segment after `from` keeps creep within `reach`, otherwise the
+/// last sample before the first that does not, or `None` (the correction is dropped and the body
+/// stays at `from`) when the first one does not.
+///
+/// The samples are [`walk_stays_on_creep`]'s, so an end it returns passes the larva's death test
+/// ([`CreepField::has_creep_near`] at `reach`). `from` itself is not tested: a body near the
+/// edge of its reach may still be pushed deeper onto creep. A forced displacement and receding
+/// creep are not clamped here; they kill the larva as before. Deterministic: fixed-point
+/// arithmetic only, samples in order from `from`.
+#[must_use]
+pub(crate) fn hold_to_creep(
+    field: &CreepField,
+    from: SimVec2,
+    to: SimVec2,
+    reach: SimScalar,
+) -> Option<SimVec2> {
+    if from == to {
+        return Some(to);
+    }
+    let (radius, steps) = creep_samples(from, to, reach)?;
+    let delta = to - from;
+    let mut held = None;
+    for k in 1..=steps {
+        let sample = if k == steps {
+            to
+        } else {
+            from + delta * k / steps
+        };
+        if !field.has_creep_near(sample, radius) {
+            break;
+        }
+        held = Some(sample);
+    }
+    held
 }
 
 /// `point`, or, when it lies farther than `leash` from `anchor`, the point of the leash's
@@ -179,7 +228,7 @@ fn leash_point(point: SimVec2, anchor: SimVec2, leash: SimScalar) -> SimVec2 {
 
 #[cfg(test)]
 mod tests {
-    use super::{leash_point, walk_stays_on_creep};
+    use super::{hold_to_creep, leash_point, walk_stays_on_creep};
     use crate::creep::CreepField;
     use sim_types::{SimScalar, SimVec2};
 
@@ -202,6 +251,43 @@ mod tests {
     /// The shipped larva's reach: radius 0.125 plus the bonus 0.365.
     fn reach() -> SimScalar {
         SimScalar::from_num(0.49)
+    }
+
+    /// Plan `2026-12-15-swarm-playable` D-9: a correction that stays within reach of creep is
+    /// kept whole; one that crosses out of reach is cut back to its last sample within reach,
+    /// which passes the death test; one whose first sample is out of reach is dropped; a still
+    /// body keeps its place.
+    #[test]
+    fn a_correction_is_cut_back_to_the_last_sample_within_reach_of_creep() {
+        // Columns 5 and 6 have no creep: x in [5, 7) lies out of creep, and 5 + 0.49 out of
+        // reach.
+        let gap = strip(&[5, 6]);
+        assert_eq!(
+            hold_to_creep(&gap, at(3.0, 1.5), at(4.2, 1.5), reach()),
+            Some(at(4.2, 1.5))
+        );
+        let held = hold_to_creep(&gap, at(4.0, 1.5), at(6.0, 1.5), reach());
+        assert!(
+            held.is_some_and(|end| end.x > SimScalar::from_num(4.0)
+                && end.x < SimScalar::from_num(5.49)
+                && end.y == SimScalar::from_num(1.5)
+                && gap.has_creep_near(end, reach())),
+            "cut back before the gap, passing the death test: {held:?}"
+        );
+        // From the very edge of the reach, the first sample outwards is already out of it.
+        assert_eq!(
+            hold_to_creep(&gap, at(5.47, 1.5), at(6.0, 1.5), reach()),
+            None
+        );
+        // Inwards from there it is kept: the start itself is not tested.
+        assert_eq!(
+            hold_to_creep(&gap, at(5.47, 1.5), at(4.5, 1.5), reach()),
+            Some(at(4.5, 1.5))
+        );
+        assert_eq!(
+            hold_to_creep(&gap, at(6.0, 1.5), at(6.0, 1.5), reach()),
+            Some(at(6.0, 1.5))
+        );
     }
 
     /// A walk on creep is taken; one whose middle lies farther than the reach from creep is not,

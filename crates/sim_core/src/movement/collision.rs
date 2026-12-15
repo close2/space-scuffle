@@ -17,6 +17,11 @@
 //!   rule) at their terrain radius (plan `2026-11-18-structure-contact`, B-131), so it is never in
 //!   the body set, the grid or the largest-radius reach, and is never corrected (plan 49's
 //!   invariant that a foundation never moves holds by exclusion).
+//! - A creep-bound body (`MotionPolicy::creep_reach`, a larva) ends every correction with creep
+//!   within its reach: each pipeline's single commit point of a correction against terrain
+//!   (`apply_correction` here, the terrain step of `solve_contacts` under `Solver` and
+//!   `Horizon`) passes its end through [`held_on_creep`] (plan `2026-12-15-swarm-playable` D-9,
+//!   V-4).
 
 use super::contact::settle_on_terrain;
 use super::locomotion::{slide_target, MotionEntry};
@@ -27,7 +32,9 @@ use super::solver::{bodies_touch, terrain_step, ContactParty, SolverBody, Solver
 use super::tuning::STANDING_DRIFT;
 use super::tuning::{SOFT_PUSH_FLOOR, SOFT_PUSH_SPEED_SHARE};
 use super::{MovementInvariant, MovementMathError};
+use crate::creep::CreepField;
 use crate::entity::Entity;
+use crate::larva::hold_to_creep;
 use crate::steering::{
     compute_push_displacement_with_mobility, CollisionMobility, PushEntityParams,
 };
@@ -108,6 +115,27 @@ fn horizon_terrain_step(
         (body.start, body.position),
         target,
     )
+}
+
+/// The end of a correction from `from` that terrain admitted (`settled`; `None` keeps the body
+/// at `from`), held to creep for a creep-bound body (`creep_reach`, plan
+/// `2026-12-15-swarm-playable` D-9): cut back by [`hold_to_creep`] and counted in `holds` when
+/// that changed it. Every other body's end is returned as it is.
+fn held_on_creep(
+    creep: &CreepField,
+    creep_reach: Option<SimScalar>,
+    from: SimVec2,
+    settled: Option<SimVec2>,
+    holds: &mut u32,
+) -> Option<SimVec2> {
+    let (Some(reach), Some(end)) = (creep_reach, settled) else {
+        return settled;
+    };
+    let held = hold_to_creep(creep, from, end, reach);
+    if held != Some(end) {
+        *holds = holds.saturating_add(1);
+    }
+    held
 }
 
 /// Corrections accumulated for one body, kept apart because only friendly ones are speed capped.
@@ -319,6 +347,13 @@ impl SimWorld {
                 return;
             }
         };
+        let settled = held_on_creep(
+            self.creep.field(),
+            entry.policy.creep_reach,
+            from,
+            settled,
+            &mut self.movement.contact_creep_holds,
+        );
         if let (Some(position), Some(actor)) = (settled, self.entities.get_mut(&id)) {
             actor.position = position;
         }
@@ -402,6 +437,7 @@ impl SimWorld {
         }
         self.movement.contact_iterations = 0;
         self.movement.contact_rebuilds = 0;
+        self.movement.contact_creep_holds = 0;
         let mut bodies = std::mem::take(&mut self.movement.bodies);
         let mut pushes = std::mem::take(&mut self.movement.pushes);
         let mut grid = std::mem::take(&mut self.movement.collision_grid);
@@ -490,13 +526,19 @@ impl SimWorld {
             moving_friends_push: contact.moving_friends_push,
         };
         let (map, pathfinder) = (&self.map, &mut self.pathfinder);
+        let creep = self.creep.field();
+        let mut holds = 0;
         let diagnostics = &mut self.tick_diagnostics;
         let tick = Tick(self.current_tick);
         let solved = if horizon {
             solver.solve_horizon(
                 (settings, (map.width(), map.height())),
                 |a, b| bodies_touch(map, a, b),
-                |body, target| horizon_terrain_step(map, pathfinder, body, target),
+                |body, target| {
+                    let end = horizon_terrain_step(map, pathfinder, body, target)?;
+                    let reach = body.policy.creep_reach;
+                    Ok(held_on_creep(creep, reach, body.position, end, &mut holds))
+                },
                 &mut |source| {
                     diagnostics.push(SimulationDiagnostic::MovementInvariant { tick, source });
                 },
@@ -506,19 +548,22 @@ impl SimWorld {
                 (settings, (map.width(), map.height())),
                 |a, b| bodies_touch(map, a, b),
                 |body, target| {
-                    terrain_step(
+                    let end = terrain_step(
                         map,
                         pathfinder,
                         body.policy,
                         (body.start, body.position),
                         target,
-                    )
+                    )?;
+                    let reach = body.policy.creep_reach;
+                    Ok(held_on_creep(creep, reach, body.position, end, &mut holds))
                 },
                 &mut |source| {
                     diagnostics.push(SimulationDiagnostic::MovementInvariant { tick, source });
                 },
             )
         };
+        self.movement.contact_creep_holds = holds;
         self.movement.contact_iterations = solved.iterations;
         self.movement.contact_rebuilds = solved.rebuilds;
         for body in &solver.bodies {

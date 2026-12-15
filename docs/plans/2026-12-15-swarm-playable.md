@@ -773,3 +773,45 @@ open.
 - Provenance format **5** (4 is the grey matting plan's).
 - No new `UnitOrder` tag.
 - Scratch: `~/scratch/plan-swarm/` (planning), `~/scratch/swarm-build/` (build records).
+
+## As built (round A: WP0–WP3, branch `swarm-build`, 2026-12-15)
+
+Evidence: [`docs/evidence/2026-12-15-swarm-playable.md`](../evidence/2026-12-15-swarm-playable.md) §1–§4. WP4–WP8 are
+round B's; this section is completed by WP8.
+
+- **WP0.** V-1 to V-9 settled (evidence §1). **V-3 contradicts its default:** `known_blocked_cells` is read by
+  movement (locomotion, follow, groups, attack dash) as well as by placement, so "placement only" cannot hold in one
+  array. **S-W10 fires before WP4**: the orchestrator amends D-8 (proposed: a placement-only record of an open
+  footprint, or the movement readers skip it). V-2 found six obstacle readers that test the cell flag directly and
+  D-8 does not list (`classify_cell`, `cardinal_edge_is_connected`, `ground_footprint_connected`,
+  `partly_known_contours`, `cell_is_walkable`, `start_approaches`); each fits the obstacle class (not S-W5). V-4: one
+  commit point per pipeline (not S-W6). B-378 registered.
+- **WP1.**
+  - The CLI is the binary module `placeholders_cli.rs` (as `plates_cli.rs` and the others are), not code in
+    `main.rs`.
+  - `AuditInputs` and `VerifyContext` gained `placeholders`; `verify_provenance_verdict` returns the reasons and the
+    record's `PlaceholderRecord`, and `verify_provenance` keeps its signature.
+  - `MediaAuditRecord` gained `placeholder_donor`, and the report (format 3) gained `placeholder_problems`, which
+    strict requires empty. The donor's own `Verified` grade is checked by the audit after every identity is graded
+    (`PlaceholderDonorUnverified`), not inside `verify_provenance`.
+  - `rebake` passes over a placeholder's record, and says so, as `verify-media` does.
+  - P-1 to P-4 and P-6 are in `placeholder_tests.rs`, P-3 included (its bundles of real donors are shared there);
+    `provenance_tests.rs` `every_shipped_provenance_file_verifies` accepts a shipped placeholder only as
+    `InterimPlaceholder` with no reason.
+  - The hand-in test's temporary bundle drops the copied list, since it ships none of the listed atlases.
+- **WP2.**
+  - D-3's 39 donors installed unchanged.
+  - "`HudArchetype`" is `ArchetypeCommands` in the code: it gained `placeholder`, set by
+    `CommandCatalog::label_placeholders` from `ClientMediaStatus::placeholder_line`.
+  - A list that fails to load is recorded as the media status's failure (`ClientMediaError::PlaceholderList`).
+  - **P-7 is narrowed** (evidence §3): the Directorate's tech closure holds the Thor analogue, which ships no atlas
+    on `401ebee1`. The test asserts every fielded identity, the whole Swarm closure, and every other closure
+    identity that ships an atlas. It is in `runtime_media_tests.rs`, which builds the client's registry.
+  - Charter §1.2 records the owner's sanction.
+- **WP3.**
+  - `MotionPolicy::creep_reach` is resolved with the rest of the policy from the archetype's `larva_body`
+    capability, not stored at catalog load.
+  - The rule is one helper (`larva::hold_to_creep`, sharing `walk_stays_on_creep`'s sampling), called at the three
+    commit points through `collision.rs` `held_on_creep`. It is counted by `SimWorld::contact_creep_holds`
+    (unhashed).
+  - Goldens and lockstep reproduce (S-W3 did not fire). B-282 is closed.
