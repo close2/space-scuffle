@@ -682,6 +682,14 @@
         // reads as an uneven zoom, and a cross-fade doubles the legs); air Idles and Walks with
         // no scale lock and a cross-fade of 2, as the Brood Lord analogue's (wing and tendril
         // motion reads as an uneven zoom). Structures and every other state keep the defaults.
+        // pulse_bot Idle and Walk (grey matting plan, WP-H4b, 2026-12-15): no scale lock. The
+        // g3 clips of this ground unit change its size a little in a way that is no steady
+        // zoom (regenerated Idle: fitted growth -0.97 %, largest departure 1.02 %; Walk: -1.88 %
+        // and 10.99 %, against 0.5 %), so the default lock refuses the seam repair. The
+        // owner decided on 2026-12-15 to "ignore the size-inconsistency of the pulse bot":
+        // the ground-state override that plan A7.13 left open. Idle keeps the default cross-fade;
+        // Walk takes none, as the other ground Walks (a cross-fade of 2 showed a double image of
+        // the whole robot at the restart on the review sheet).
         overrides: {
             "nectar_worker": {
                 Attack: (pin_end: true, seam: None),
@@ -791,6 +799,10 @@
             },
             "repair_shuttle": {
                 Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 0))),
+                Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
+            },
+            "pulse_bot": {
+                Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
                 Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
             },
         },
