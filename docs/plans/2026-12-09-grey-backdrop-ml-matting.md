@@ -2888,3 +2888,16 @@ The batch then re-mattes the remaining refused clips.
 - **Translucent subjects, glass and crystal.** A matte that varies a glass's opacity on unchanged colours has the
   S-P3 signature. The opaque core clears the stellar crystal only narrowly. A further case of this kind goes to the
   sheet and, if it is correct, reopens this amendment with its figures.
+
+## Amendment 9 (pointer, 2026-12-15): interim Swarm placeholders hand over to WP-H4
+
+Filed by plan [`2026-12-15-swarm-playable`](2026-12-15-swarm-playable.md) WP8 (its §10 and D-5), so the media
+packages here keep the Swarm's interim placeholders exact. It changes no rule of this plan.
+
+- **Every WP-H4 package that re-bakes a donor** (an identity named as `donor` in `assets/media/interim_placeholders.ron`)
+  re-runs `asset_baker placeholders install --ledger docs/evidence/veo/ledger.jsonl` in the same commit, so each listed
+  placeholder stays a byte copy of its donor; `audit-media --strict` refuses a changed donor
+  (`PlaceholderDonorChanged`) until it does.
+- **WP-H4d deletes the list entry of each Swarm identity it bakes**, with that identity's placeholder files, in the
+  commit that adds its own atlas; the loader refuses an entry whose slug has a real atlas. B-378 closes when the list is
+  empty.

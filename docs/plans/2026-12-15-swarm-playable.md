@@ -776,8 +776,8 @@ open.
 
 ## As built (round A: WP0–WP3, branch `swarm-build`, 2026-12-15)
 
-Evidence: [`docs/evidence/2026-12-15-swarm-playable.md`](../evidence/2026-12-15-swarm-playable.md) §1–§4. WP4–WP8 are
-round B's; this section is completed by WP8.
+Evidence: [`docs/evidence/2026-12-15-swarm-playable.md`](../evidence/2026-12-15-swarm-playable.md) §1–§4 (round A)
+and §5–§8 (round B, after this section's round A list).
 
 - **WP0.** V-1 to V-9 settled (evidence §1). **V-3 contradicts its default:** `known_blocked_cells` is read by
   movement (locomotion, follow, groups, attack dash) as well as by placement, so "placement only" cannot hold in one
@@ -833,3 +833,28 @@ Decision (the builder's first proposal; one array per meaning, no reader learns 
 - **Hashing.** If `known_blocked_cells` is hashed today, the new record is hashed beside it in WP4's schema step (93); if it is not,
   neither is the new one. WP4's probe and P-tests cover both halves: a remembered burrowed tumor's cell is walkable in a known-map
   route and refused for a known-map placement.
+
+## As built (round B: WP4–WP8, branch `swarm-build`, 2026-12-15)
+
+Evidence §5–§8. No stop rule fired.
+
+- **WP4** (`94b632a4`, under Amendment 1).
+  - `footprint_ticks` is a `u16`, as every channel tick, not the `u32` of D-8.
+  - "No leave path" is read as: every `ToggleMode` switch into the mode is `usage.automatic` (a command cannot cast
+    it, and the automatic cast only enters), no `auto_leave` and no energy drain.
+  - Obstacle readers use `GameMap::ground_blocking_structures` or `GameMap::structure_blocks_cell`, which reads the
+    cell's registered occupant (as P-11's comparison map requires). V-2's `footprint_occupants_touched` is filtered at
+    its one `sim_core` caller, `ground_footprint_connected`, an obstacle test.
+  - Amendment 1's placement-only record is `SimWorld::known_unbuildable_cells`, hashed beside `known_blocked_cells`.
+  - The §6 probe at 92 reproduced every golden checkpoint and lockstep; §8 (a) counted 0. Callgrind +0.91 % (S-W7).
+- **WP5** (`8aa218fd`). `PlayerView` has no own-unit view, so `larva_of` is a sorted list `PlayerView::larva`
+  (`LarvaView`). A larva whose spawner died keeps its own morph order on the card.
+- **WP6** (`dea52d6d`, `60e82293`; gate catalog `e92ea601`). The capture is a third case of `creep_gpu_tests.rs` on `swarm_skirmish` with the shipped assets
+  root, not a copy of its child in `swarm_card_live_tests.rs`; that file holds the headless card tests. B-63a closed.
+- **WP7** (`48caa511`). The three goldens are re-recorded for bytes only; `golden_replay_swarm` builds its world from the shipped
+  start (`start: Some("swarm_skirmish")`) and lays a tumor by a new scripted order, `LayStructure`. The real-fight
+  check now asks for a dead starting entity. The 15 checksum pins are re-pinned for bytes only (`e8e08012`).
+  `plates_tests.rs`' bundle drops the copied placeholder list, a round-A defect the quick gate found (`f89b1559`).
+- **WP8.** `DESIGN.md` §4: B-63a and B-281 fixed (B-282 was fixed in round A), B-345 closed into B-378, the
+  media-coverage row; creep plan AB-35's walkability clause closed; the grey matting plan's Amendment 9 (pointer);
+  Q0227 records the defaults built; the README row.
