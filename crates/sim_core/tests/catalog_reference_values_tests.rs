@@ -853,7 +853,12 @@ const SC2_CORRECTED_COSTS: [(&str, [u32; 2], &str); 6] = [
 
 /// Research cost of every upgrade: `(upgrade slug, [minerals, gas], source)`, the research ability's
 /// `InfoArray` `Resource` entries.
-const SC2_RESEARCH_COSTS: [(&str, [u32; 2], &str); 81] = [
+const SC2_RESEARCH_COSTS: [(&str, [u32; 2], &str); 82] = [
+    (
+        "dreadnought_refit",
+        [150, 150],
+        "liberty AbilData:3359-3363 (FusionCoreResearch Research1)",
+    ),
     (
         "infantry_weapons_1",
         [100, 100],
@@ -1658,7 +1663,22 @@ fn b87_advanced_ballistics_leaves_the_anti_air_range() -> TestResult {
 
 /// Unit attributes as `AttributeFlags` bits (`CUnit` `Attributes`, every layer; the citation is the
 /// unit's element). Attributes the catalog does not model (Robotic, Hover, Summoned) are not listed.
-const SC2_UNIT_ATTRIBUTES: [(&str, [f32; 1], &str); 51] = [
+const SC2_UNIT_ATTRIBUTES: [(&str, [f32; 1], &str); 54] = [
+    (
+        "Hellbat",
+        [13.0],
+        "Light+Biological+Mechanical, swarm UnitData:979-980, swarmmulti :340",
+    ),
+    (
+        "Archon",
+        [48.0],
+        "Psionic+Massive, liberty UnitData:3606-3650",
+    ),
+    (
+        "Battlecruiser",
+        [42.0],
+        "Armored+Mechanical+Massive, liberty UnitData:5551-5553",
+    ),
     (
         "SCV",
         [13.0],
@@ -1849,7 +1869,12 @@ fn b47_unit_attributes_follow_starcraft() -> TestResult {
 
 /// Damage per strike of every armed unit (the weapon's first `CEffectDamage` `Amount`). The Brood
 /// Lord deals its damage through Broodlings (B-21) and has no row.
-const SC2_UNIT_DAMAGE: [WeaponRow; 48] = [
+const SC2_UNIT_DAMAGE: [WeaponRow; 53] = [
+    ("Hellbat", "weapon", 18.0, "HellionTankDamage, swarm EffectData:2082-2115, balancemulti :696-698"),
+    ("Archon", "weapon", 25.0, "PsionicShockwaveDamage, swarm EffectData:1204-1217"),
+    ("Archon", "air_weapon", 25.0, "PsionicShockwaveDamage, swarm EffectData:1204-1217"),
+    ("Battlecruiser", "ground_weapon", 8.0, "ATSLaserBatteryU, libertymulti EffectData:65-67"),
+    ("Battlecruiser", "air_weapon", 5.0, "ATALaserBatteryU, voidmulti EffectData:6-8"),
     (
         "SCV",
         "weapon",
@@ -2163,7 +2188,19 @@ fn b47_unit_weapon_damage_follows_starcraft() -> TestResult {
 
 /// Bonus damage gained per upgrade level by each attribute bonus (`Effect,<damage>,AttributeBonus[…]`
 /// of the weapon's `…Level1` upgrade; none for the Viking and the Void Ray).
-const SC2_BONUS_PER_LEVEL: [WeaponRow; 17] = [
+const SC2_BONUS_PER_LEVEL: [WeaponRow; 19] = [
+    (
+        "Archon",
+        "weapon",
+        1.0,
+        "PsionicShockwaveDamage AttributeBonus[Biological], liberty UpgradeData:262",
+    ),
+    (
+        "Archon",
+        "air_weapon",
+        1.0,
+        "PsionicShockwaveDamage AttributeBonus[Biological], liberty UpgradeData:262",
+    ),
     (
         "Siege Tank",
         "weapon",
@@ -2308,7 +2345,14 @@ fn b47_bonus_damage_per_level_follows_starcraft() -> TestResult {
 /// Unit life, shields and life armour (`CUnit` `LifeMax`, `ShieldsMax`, `LifeArmor`). The
 /// saucer without one analogue is class E (evidence §10.1); the Carrier takes the Carrier's
 /// (Q0129 (a); plan `2026-11-28-carrier-interceptors` D-1, B-228).
-const SC2_UNIT_VITALS: [(&str, [f32; 3], &str); 51] = [
+const SC2_UNIT_VITALS: [(&str, [f32; 3], &str); 54] = [
+    ("Hellbat", [135.0, 0.0, 0.0], "swarm UnitData:934-935"),
+    ("Archon", [10.0, 350.0, 0.0], "liberty UnitData:3610-3614"),
+    (
+        "Battlecruiser",
+        [550.0, 0.0, 3.0],
+        "liberty UnitData:5503-5505",
+    ),
     ("SCV", [45.0, 0.0, 0.0], "liberty UnitData:4729; default 0"),
     (
         "Thor",
@@ -2562,7 +2606,10 @@ fn b47_unit_vitals_follow_starcraft() -> TestResult {
 /// one (the `CUnit` default sets none), so it is no cargo and authors 0. The Viking's and the
 /// Lurker's are their walking forms' (`VikingAssault`, `LurkerMP`); a form that flies, burrows
 /// or sieges cannot board whatever it authors.
-const SC2_UNIT_CARGO_SIZE: [(&str, [f32; 1], &str); 52] = [
+const SC2_UNIT_CARGO_SIZE: [(&str, [f32; 1], &str); 55] = [
+    ("Hellbat", [4.0], "swarmmulti UnitData:347"),
+    ("Archon", [4.0], "libertymulti UnitData:78-84"),
+    ("Battlecruiser", [0.0], "none set"),
     ("SCV", [1.0], "liberty UnitData:4746"),
     ("Marine", [1.0], "liberty UnitData:4840"),
     ("Roach", [2.0], "liberty UnitData:7198"),
@@ -2634,7 +2681,10 @@ fn no_structure_is_cargo() {
 }
 
 /// Unit sight (`CUnit` `Sight`).
-const SC2_UNIT_SIGHT: [(&str, [f32; 1], &str); 51] = [
+const SC2_UNIT_SIGHT: [(&str, [f32; 1], &str); 54] = [
+    ("Hellbat", [10.0], "swarm UnitData:966"),
+    ("Archon", [9.0], "liberty UnitData:3637"),
+    ("Battlecruiser", [12.0], "liberty UnitData:5537"),
     ("SCV", [8.0], "liberty UnitData:4759"),
     ("Marine", [9.0], "liberty UnitData:4850"),
     ("Roach", [9.0], "liberty UnitData:7210"),
@@ -2697,7 +2747,17 @@ fn b47_unit_sight_follows_starcraft() -> TestResult {
 
 /// Maximum range of every armed unit's weapon (`CWeapon` `Range`; `core` WeaponData:12 is the class
 /// default 5).
-const SC2_UNIT_RANGE: [WeaponRow; 50] = [
+const SC2_UNIT_RANGE: [WeaponRow; 55] = [
+    ("Hellbat", "weapon", 2.0, "swarm WeaponData:138"),
+    ("Archon", "weapon", 3.0, "libertymulti WeaponData:7"),
+    ("Archon", "air_weapon", 3.0, "libertymulti WeaponData:7"),
+    (
+        "Battlecruiser",
+        "ground_weapon",
+        6.0,
+        "liberty WeaponData:282",
+    ),
+    ("Battlecruiser", "air_weapon", 6.0, "liberty WeaponData:294"),
     ("SCV", "weapon", 0.2, "voidmulti WeaponData:105"),
     ("Marine", "weapon", 5.0, "core WeaponData:12"),
     ("Marine", "air_weapon", 5.0, "core WeaponData:12"),
@@ -2808,7 +2868,10 @@ fn b47_unit_weapon_ranges_follow_starcraft() -> TestResult {
 }
 
 /// Unit collision radius (`CUnit` `Radius`; `core` UnitData:41 is the class default 0.5).
-const SC2_UNIT_RADIUS: [(&str, [f32; 1], &str); 51] = [
+const SC2_UNIT_RADIUS: [(&str, [f32; 1], &str); 54] = [
+    ("Hellbat", [0.625], "swarm UnitData:953"),
+    ("Archon", [1.0], "liberty UnitData:3606-3650"),
+    ("Battlecruiser", [1.25], "liberty UnitData:5526"),
     ("SCV", [0.375], "liberty UnitData:4743"),
     ("Marine", [0.375], "liberty UnitData:4837"),
     ("Roach", [0.5], "class default, core UnitData:41"),
@@ -2880,7 +2943,9 @@ fn b47_unit_radii_follow_starcraft() -> TestResult {
 /// B-116: the radius of every ground unit's disc against terrain and structures, `StarCraft` II's
 /// `min(InnerRadius, Radius)` (plan `2026-11-18-inner-radius` §2.2; 5.0.14, `5444e12f13`). Rows
 /// name analogues, never archetypes (charter §3.3).
-const SC2_UNIT_TERRAIN_RADIUS: [(&str, [f32; 1], &str); 33] = [
+const SC2_UNIT_TERRAIN_RADIUS: [(&str, [f32; 1], &str); 35] = [
+    ("Hellbat", [0.5], "swarm UnitData:955"),
+    ("Archon", [0.5625], "liberty UnitData:3606-3650"),
     ("SCV", [0.3125], "voidmulti UnitData:1528; 5.0.13 notes"),
     ("Probe", [0.3125], "voidmulti UnitData:1287; 5.0.13 notes"),
     ("Drone", [0.3125], "voidmulti UnitData:523; 5.0.13 notes"),
@@ -3059,8 +3124,9 @@ fn only_ground_units_with_a_smaller_inner_radius_author_one() -> TestResult {
         smaller += 1;
     }
     assert_eq!(
-        smaller, 18,
-        "the 17 ground analogues of plan §2.2 and the Ravager cocoon (morphs plan WP4)"
+        smaller, 20,
+        "the 17 ground analogues of plan §2.2, the Ravager cocoon (morphs plan WP4) and the \
+         Hellbat and Archon analogues (plan 2026-12-15-hellbat-archon-battlecruiser)"
     );
     Ok(())
 }
@@ -3158,7 +3224,22 @@ const ARC_UNSET: &str = "Arc not set: engine 0 (core WeaponData:3-31)";
 /// in binary angle units (65 536 a turn; 32 768 is 180°, every direction). Plan
 /// `2026-11-05-sc2-deviation-fixes` WP10, B-29; weapons per catalog-time audit §10.3. The row
 /// with block `siege_mode` is the Siege Tank's Siege Mode cannon, checked through its mode.
-const SC2_UNIT_ACQUIRE_ARC: [WeaponRow; 46] = [
+const SC2_UNIT_ACQUIRE_ARC: [WeaponRow; 51] = [
+    ("Hellbat", "weapon", 0.0, ARC_UNSET),
+    ("Archon", "weapon", 0.0, ARC_UNSET),
+    ("Archon", "air_weapon", 0.0, ARC_UNSET),
+    (
+        "Battlecruiser",
+        "ground_weapon",
+        32_768.0,
+        "Arc 360, void WeaponData:355",
+    ),
+    (
+        "Battlecruiser",
+        "air_weapon",
+        32_768.0,
+        "Arc 360, void WeaponData",
+    ),
     ("SCV", "weapon", 0.0, ARC_UNSET),
     ("Marine", "weapon", 0.0, ARC_UNSET),
     ("Marine", "air_weapon", 0.0, ARC_UNSET),
@@ -3538,12 +3619,21 @@ fn b30_turret_idle_follows_starcraft() -> TestResult {
 /// The random firing delay of every legacy weapon, `(RandomDelayMin, RandomDelayMax)` in ticks:
 /// −0.0625 and 0.125 Normal s (`core` WeaponData:35–36, the `CWeaponLegacy` default) × 25 ÷ 1.4.
 /// The 5.0.14 weapons that override it (`liberty` WeaponData:76–77 `PointDefenseLaser`, :285 and
-/// :297 the Battlecruiser's batteries, :336–337 `D8Charge`; `voidmulti` WeaponData:22–40,
+/// :297 the Battlecruiser's batteries (shipped since plan
+/// `2026-12-15-hellbat-archon-battlecruiser`, listed in [`SC2_NO_RANDOM_DELAY`]), :336–337 `D8Charge`; `voidmulti` WeaponData:22–40,
 /// :68–69, :151–152, :165–166, :281–282: the Battlecruiser, Mothership Core, Oracle and
 /// `BypassArmorDroneWeapon`) belong to no shipped analogue, so every shipped legacy weapon has it
 /// (B-3). A strafing weapon is a `CWeaponStrafe`, a sibling of `CWeaponLegacy` that does not
 /// inherit the field (`core` WeaponData:40–44), so it has none (B-254).
 const SC2_RANDOM_DELAY_TICKS: (f32, f32) = (-1.1161, 2.2321);
+
+/// The shipped weapons whose 5.0.14 weapon sets `RandomDelayMin` and `RandomDelayMax` to 0, by
+/// analogue and weapon name: the Battlecruiser's batteries (`voidmulti` WeaponData:32–41 and
+/// :22–31; plan `2026-12-15-hellbat-archon-battlecruiser` D-6).
+const SC2_NO_RANDOM_DELAY: [(&str, &str); 2] = [
+    ("Battlecruiser", "Broadside Lasers"),
+    ("Battlecruiser", "Flak Lasers"),
+];
 
 #[test]
 fn b3_every_weapon_has_the_legacy_random_delay() {
@@ -3554,7 +3644,10 @@ fn b3_every_weapon_has_the_legacy_random_delay() {
         let blocks = weapon_blocks(archetype).into_iter().filter_map(|(_, w)| w);
         for weapon in blocks.chain(modes) {
             let got = (f(weapon.random_delay_min), f(weapon.random_delay_max));
-            let want = if weapon.strafe.is_some() {
+            let zeroed = SC2_NO_RANDOM_DELAY
+                .iter()
+                .any(|&(unit, name)| unit == analogue(archetype) && name == weapon.name);
+            let want = if weapon.strafe.is_some() || zeroed {
                 (0.0, 0.0)
             } else {
                 SC2_RANDOM_DELAY_TICKS
@@ -3924,7 +4017,10 @@ fn the_a_command_is_derived_for_every_archetype_but_the_lurker_analogue() {
 
 /// Unit `Acceleration` (`CUnit`, Normal units per second squared) at 5.0.14, plan
 /// `2026-11-05-sc2-deviation-fixes` WP12 (B-39). `1000` is instant.
-const SC2_ACCELERATION: [(&str, f32, &str); 52] = [
+const SC2_ACCELERATION: [(&str, f32, &str); 55] = [
+    ("Hellbat", 1000.0, "swarm UnitData:938"),
+    ("Archon", 1000.0, "liberty UnitData:3618"),
+    ("Battlecruiser", 1.0, "liberty UnitData:5512"),
     ("SCV", 2.5, "liberty UnitData:4732"),
     ("Marine", 1000.0, "liberty UnitData:4822"),
     ("Roach", 1000.0, "liberty UnitData:7188"),
@@ -6723,10 +6819,11 @@ fn shipped_spell_visibility_follows_starcraft() -> TestResult {
         assert_eq!(visibility, expected, "{label}");
     }
     assert_eq!(
-        nodes, 8,
+        nodes, 10,
         "the storm's two damages, Abduct's tongue, Fungal's missile and two damages, \
          Graviton Beam's dummy pulse, Neural Parasite's tentacle (no Visibility, liberty \
-         EffectData:1002-1017)"
+         EffectData:1002-1017), the Singularity Cannon's missile and damage (no Visibility, \
+         liberty EffectData:1845-1860)"
     );
     Ok(())
 }
@@ -6746,7 +6843,9 @@ type ConstantMissileRow = (
 /// missile weapon without movers, from the 5.0.14 mover its launch flies (the launch's `Movers`,
 /// else its ammo unit's `Mover`; `MaxSpeed × 0.056` per tick, 3200 accelerations instant).
 /// `MissileDefault` (`core` MoverData:13-25) and its children fly 18.75, 1.05 per tick.
-const SC2_UNIT_MISSILE_SPEEDS: [ConstantMissileRow; 16] = [
+const SC2_UNIT_MISSILE_SPEEDS: [ConstantMissileRow; 18] = [
+    ("Battlecruiser", "ground_weapon", 1.05, "ATSLaserBatteryLM ammo ATSLaserBatteryLMWeapon, liberty MoverData:521-526", None),
+    ("Battlecruiser", "air_weapon", 1.05, "ATALaserBatteryLM ammo ATALaserBatteryLMWeapon, liberty MoverData:511-516", None),
     ("Roach", "weapon", 1.05, "AcidSalivaLM ammo AcidSalivaWeapon, liberty MoverData:670-679", None),
     ("Marauder", "weapon", 1.12, "PunisherGrenadesLM Movers PunisherGrenadesWeapon, liberty MoverData:662-669 (MaxSpeed 20)", None),
     ("Stalker", "weapon", 1.05, "ParticleDisruptors ammo StalkerWeapon, a MissileDefault child (liberty MoverData:601)", None),
@@ -7345,7 +7444,21 @@ fn stopping_options_follow_starcraft() {
 /// ability, `stops_without_deceleration`, `casts_while_moving`, source. The last writer of each
 /// flag along the layer chain `core → liberty → libertymulti → swarm → swarmmulti → void →
 /// voidmulti → balancemulti`.
-const SC2_CAST_STOPPING: [(&str, &str, bool, bool, &str); 9] = [
+const SC2_CAST_STOPPING: [(&str, &str, bool, bool, &str); 11] = [
+    (
+        "Battlecruiser",
+        "Singularity Cannon",
+        true,
+        true,
+        "Yamato: voidmulti AbilData:1326-1339 (Flags AllowMovement, NoDeceleration)",
+    ),
+    (
+        "Battlecruiser",
+        "Fold Jump",
+        true,
+        true,
+        "Hyperjump: void AbilData:490-508 (Flags AllowMovement, NoDeceleration)",
+    ),
     (
         "Phoenix",
         "Graviton Beam",

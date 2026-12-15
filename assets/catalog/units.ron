@@ -7203,6 +7203,8 @@
             armor_class: Some("directorate_vehicle_plating"),
             ground_weapon: Some((
                 name: "Broadside Lasers",
+                // Visibility Visible on an air unit's damage, AttackReveal 3 Normal s = 54 ticks (Q0052 S-5).
+                attack_visibility: Visible(reveal_ticks: 54),
                 visual_kind: Projectile,
                 target_flags: (bits: 255),
                 min_range: 0.0,
@@ -7242,6 +7244,8 @@
             )),
             air_weapon: Some((
                 name: "Flak Lasers",
+                // Visibility Visible on an air unit's damage, AttackReveal 3 Normal s = 54 ticks (Q0052 S-5).
+                attack_visibility: Visible(reveal_ticks: 54),
                 visual_kind: Projectile,
                 target_flags: (bits: 255),
                 min_range: 0.0,
