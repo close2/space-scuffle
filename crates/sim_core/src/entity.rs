@@ -995,10 +995,10 @@ pub struct Entity {
     pub(crate) warp_charge: crate::production::WarpCharge,
     /// The unit's merge (plan `2026-12-15-hellbat-archon-battlecruiser` D-5): the partner it walks
     /// to while it approaches, and the ticks it still forms for once a merge made it. Empty for
-    /// every unit that is not merging. Not yet hashed (round A of the plan; WP5 encodes it).
+    /// every unit that is not merging. Hashed (schema 94).
     pub(crate) merge: crate::world::merge::MergeState,
     /// The unit's cast prep and finish hold (plan D-7, D-8). Empty for every unit holding neither.
-    /// Not yet hashed (round A of the plan; WP5 encodes it).
+    /// Hashed (schema 94).
     pub(crate) holds: crate::world::prep::CastHolds,
     /// The entity's autocast switches (plan `2026-12-07-autocast-toggle` D-3; 5.0.14 `Flags
     /// AutoCast`): bit `i` is its archetype's `i`-th autocast, on when set. Created with the

@@ -1330,12 +1330,12 @@ fn player_world_map_and_rng_state_are_observable() {
     }
 }
 
-/// P-15 (plan `2026-12-15-swarm-playable` §6, D-8): schema 93 encodes a placed structure's open
+/// P-15 (plan `2026-12-15-swarm-playable` §6, D-8): schema 93 (kept by 94) encodes a placed structure's open
 /// footprint itself: two worlds whose cells are equal and whose structure differs only in
 /// `ground_open` have different checksums.
 #[test]
 fn an_open_footprint_changes_the_world_checksum() {
-    assert_eq!(sim_core::checksum::CHECKSUM_SCHEMA_VERSION, 93);
+    assert!(sim_core::checksum::CHECKSUM_SCHEMA_VERSION >= 93);
     let placed = || {
         let mut world = world();
         world

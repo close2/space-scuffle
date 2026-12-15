@@ -304,9 +304,17 @@ use std::collections::BTreeMap;
 /// `bool`), after its `prior_flags`, and each player's placement-only memory,
 /// `SimWorld::known_unbuildable_cells`, after `known_blocked_cells` (plan
 /// `2026-12-15-swarm-playable` §6, D-8, Amendment 1).
+/// Schema 94 adds each entity's merge, `Entity::merge` (the partner as an option tag then its id,
+/// then the forming countdown as an option tag then its raw fixed point), and its cast holds,
+/// `Entity::holds` (the prep as an option tag, then its ability index, target point, target unit
+/// and ticks left; the finish as an option tag, then its ability index and ticks left), after
+/// `autocast_block_ticks`; each effect context's root cast point, `EffectContext::cast_point` (an
+/// option tag then the point), after `target`; and the merge command, `UnitOrder::Merge`, as tag
+/// 33 then its partner as an option (plan `2026-12-15-hellbat-archon-battlecruiser` §6, D-5, D-7,
+/// D-8).
 /// The numbers are provisional (86 is the cloak/Thor build's, now on this branch's base) and each
 /// step renumbers to the next free number at merge.
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 93;
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 94;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

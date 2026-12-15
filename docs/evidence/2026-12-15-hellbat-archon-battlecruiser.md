@@ -63,3 +63,19 @@ and the four files pass. **S-R1 did not fire: no pinned world moved.**
 lacked the three analogues' nine lines) and `client/effect_catalog_tests` (the Brawler's cone took over the
 Outrider's reviewed `flame_line` GPU subject; the Dreadnought named its ground battery's looks on the wrong slot)
 were fixed in `604ae4ad` and pass alone. The quick tier on the final tree is queued (`~/scratch/roster-build/RUN.sh`).
+
+## 4. Round B, WP5: the trace-identity probe (S-R2) and schema 94
+
+The probe ran on `27ee3cbc` (round A with `placeholders-ce` `1953f06f` and `origin/main` merged), before any
+encoding change, at schema 93 and in release (log `~/scratch/roster-build/probe93.log`): `golden_replay_tests` 6
+passed (every checkpoint of the four goldens identical), the pinned checksums of `horizon_wp21_tests` (5),
+`horizon_wp23_tests` (2), `horizon_pocket_tests` (2) and `sim_fixtures` `fixture_tests` (3) identical,
+`checksum_state_tests` 26 passed and `sc2_who_wins_matchup_matrix_tests` 4 passed. **S-R2 did not fire:** no new
+field is read before it is hashed in a pinned world.
+
+Schema **94** then encodes, after `autocast_block_ticks`, each entity's `merge` (partner, forming countdown) and
+`holds` (the cast prep: ability, target point, target unit, ticks left; the finish hold: ability, ticks left); each
+effect context's `cast_point` after its `target`; and `UnitOrder::Merge` as tag 33 with its partner (P-19: the
+encoding unit tests `the_schema_is_94`, `an_entity_hashes_its_merge`, `an_entity_hashes_its_cast_holds`,
+`an_effect_context_hashes_its_cast_point`, `the_merge_command_encodes_its_tag_and_partner`). The goldens and pins
+are red by design from here until WP8.

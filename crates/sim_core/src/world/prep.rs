@@ -37,7 +37,7 @@ use crate::SimWorld;
 use sim_types::{AbilityEffectSpec, EntityId, SimVec2, UnitOrder};
 
 /// A unit's cast holds (plan `2026-12-15-hellbat-archon-battlecruiser` D-7, D-8), held on the
-/// entity. Not yet hashed (round A of the plan; WP5 encodes it).
+/// entity. Hashed (schema 94).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CastHolds {
     /// The cast prep the unit holds: set when a cast of an ability with `prep_ticks` commits,
@@ -52,7 +52,7 @@ pub struct CastHolds {
 }
 
 /// A cast's prep in progress (plan `2026-12-15-hellbat-archon-battlecruiser` D-7): which ability,
-/// at what, and how long it still holds. Not yet hashed (round A of the plan; WP5 encodes it).
+/// at what, and how long it still holds. Hashed (schema 94).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AbilityPrep {
     /// The ability's index on the caster's archetype.
@@ -66,8 +66,8 @@ pub struct AbilityPrep {
 }
 
 /// A cast's finish hold in progress (plan `2026-12-15-hellbat-archon-battlecruiser` D-8, 5.0.14
-/// `FinishTime`): which ability, and how many ticks it still holds the caster. Not yet hashed
-/// (round A of the plan; WP5 encodes it).
+/// `FinishTime`): which ability, and how many ticks it still holds the caster. Hashed (schema
+/// 94).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AbilityFinish {
     /// The ability's index on the caster's archetype.

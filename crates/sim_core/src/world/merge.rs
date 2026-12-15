@@ -47,7 +47,7 @@ use sim_types::{EntityId, FollowKind, MergeSpec, PlayerId, SimScalar, SimVec2, U
 use thiserror::Error;
 
 /// A unit's merge state (plan `2026-12-15-hellbat-archon-battlecruiser` D-5), held on the
-/// entity. Not yet hashed (round A of the plan; WP5 encodes it).
+/// entity. Hashed (schema 94).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MergeState {
     /// The partner this unit walks to merge with: set on both units of a pair by the merge
