@@ -871,7 +871,9 @@ impl SimWorld {
     /// An `AttackMove` reaches only the actors that are mobile in their settled stance and
     /// whose settled stance has an A command; the others are filtered out of the selection
     /// rather than refusing it, and a command left with no recipient is admitted and changes
-    /// nothing (plan `2026-11-24-attack-orders` D-9).
+    /// nothing (plan `2026-11-24-attack-orders` D-9). A non-queued `Move` is filtered the same
+    /// way to the actors mobile in their settled stance (plan `2026-11-23-stance-checked-orders`
+    /// Amendment 1, B-176).
     /// Queuing preserves existing orders; replacement preserves normal weapon interruption.
     /// Destination coordinates are world units, validated against each actual radius.
     ///
@@ -1030,7 +1032,7 @@ impl SimWorld {
         order: &UnitOrder,
         queue: bool,
     ) -> Result<MovementReceipt, MovementAdmissionError> {
-        let prepared = self.validate_movement_order(player, recipients, order);
+        let prepared = self.validate_movement_order(player, recipients, order, queue);
         if let Err(MovementAdmissionError::Invariant(ref error)) = prepared {
             self.report_movement_invariant(error.clone());
         }
@@ -1049,13 +1051,13 @@ impl SimWorld {
         let attack_move = matches!(order, UnitOrder::AttackMove { .. });
         // Validation resolved every recipient's archetype; a lookup that fails here would have
         // refused the command before any mutation. An attack-move reaches the units of D-9, a
-        // move every unit but one anchored by rule M (plan `2026-12-08-zerg-burrow` D-5).
+        // move the units of [`takes_move_order`].
         self.movement.recipients.retain(|id| {
             entities.get(id).is_some_and(|entity| {
                 if attack_move {
                     takes_attack_move((catalog, research), entity).unwrap_or(false)
                 } else {
-                    takes_move((catalog, research), entity).unwrap_or(false)
+                    takes_move_order((catalog, research), entity, queue).unwrap_or(false)
                 }
             })
         });
@@ -1090,6 +1092,7 @@ impl SimWorld {
         player: PlayerId,
         recipients: &[EntityId],
         order: &UnitOrder,
+        queue: bool,
     ) -> Result<(), MovementAdmissionError> {
         if player.slot().is_none() {
             return Err(MovementAdmissionError::InvalidPlayer(player));
@@ -1115,10 +1118,14 @@ impl SimWorld {
             if entity.is_loaded_in_transport() {
                 return Err(MovementAdmissionError::LoadedRecipient(*id));
             }
-            if matches!(order, UnitOrder::AttackMove { .. })
-                && !takes_attack_move((&self.catalog, self.stance_research()), entity)?
-            {
-                // Filtered out of the selection (D-9), so its domain is not asked.
+            let context = (&self.catalog, self.stance_research());
+            let takes = if matches!(order, UnitOrder::AttackMove { .. }) {
+                takes_attack_move(context, entity)?
+            } else {
+                takes_move_order(context, entity, queue)?
+            };
+            if !takes {
+                // Filtered out of the selection (D-9, B-176), so its domain is not asked.
                 continue;
             }
             let policy =
@@ -1321,6 +1328,33 @@ fn takes_move(
     Ok(!SimWorld::settled_stance_cannot_move(
         research, catalog, entity, archetype,
     ))
+}
+
+/// Whether a `Move` given with `queue` reaches `entity` (plan `2026-11-23-stance-checked-orders`
+/// Amendment 1, B-176's `Move` half): [`takes_move`] admits it, and a non-queued `Move` also
+/// needs a unit that is mobile in the stance it is in or is switching to
+/// ([`Entity::immobile_after_channel`] is false), since 5.0.14 gives an anchored stance no `move`
+/// (`liberty` UnitData:5172–5174, the sieged tank). A queued `Move` keeps today's admission, the
+/// recorded deviation B-96 (owner Q0225 (b)). Movement admission filters the others out of the
+/// selection instead of refusing the command.
+///
+/// # Errors
+/// [`MovementInvariant::MissingArchetype`] when `entity`'s archetype is not in `catalog`.
+fn takes_move_order(
+    (catalog, research): (&UnitCatalog, StanceResearch<'_>),
+    entity: &Entity,
+    queue: bool,
+) -> Result<bool, MovementInvariant> {
+    if !takes_move((catalog, research), entity)? {
+        return Ok(false);
+    }
+    if queue {
+        return Ok(true);
+    }
+    let archetype = catalog
+        .get(entity.unit_type_id)
+        .map_err(|_| MovementInvariant::MissingArchetype(entity.id))?;
+    Ok(!entity.immobile_after_channel(archetype))
 }
 
 /// Whether `entity` takes a follow of `kind` (plan `2026-11-26-follow-order` D-2): it is mobile in

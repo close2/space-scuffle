@@ -318,7 +318,7 @@ impl MediaAuditReport {
             })
             .map(MediaAuditRecord::summary)
             .collect();
-        for entry in list.map_or(&[][..], |list| &list.placeholders) {
+        for (_, entry) in list.into_iter().flat_map(PlaceholderList::entries) {
             let installed = self.entries.iter().any(|e| {
                 e.slug == entry.slug
                     && e.status == MediaAuditStatus::InterimPlaceholder

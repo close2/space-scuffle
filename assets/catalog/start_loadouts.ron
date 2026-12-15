@@ -71,5 +71,39 @@
             ],
             starting_resources: Some((minerals: 50, gas: 0)),
         ),
+        // The Nocturne Coven's start (plan docs/plans/2026-12-15-swarm-playable.md Amendment 2):
+        // the Swarm start's twins (faction_derivations.ron) on the same economy. Its identities
+        // show interim placeholder media (Q0227 (b), assets/media/interim_placeholders.ron).
+        (
+            slug: "standard_coven",
+            display_name: "Nocturne Coven — standard start",
+            town_hall: "crypt_citadel",
+            units: [
+                (
+                    slug: "ghoul_thrall",
+                    count: 6,
+                ),
+                (
+                    slug: "soul_lantern",
+                    count: 1,
+                ),
+            ],
+            starting_resources: Some((minerals: 50, gas: 0)),
+        ),
+        // The Cosmic Enclave's start (Amendment 2): the Nexus analogue and six Probe analogues on
+        // standard_automaton's economy; the hall supplies them, as in 5.0.14. Its identities show
+        // interim placeholder media (Q0227 (b)).
+        (
+            slug: "standard_enclave",
+            display_name: "Cosmic Enclave — standard start",
+            town_hall: "citadel_nexus_dome",
+            units: [
+                (
+                    slug: "grav_harvester",
+                    count: 6,
+                ),
+            ],
+            starting_resources: Some((minerals: 50, gas: 0)),
+        ),
     ],
 )

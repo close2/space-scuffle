@@ -59,6 +59,23 @@ fn shipped_ledger() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/evidence/veo/ledger.jsonl")
 }
 
+/// An identity is `MissingAsset` exactly when it ships no atlas. Since Amendment 2 of plan
+/// `2026-12-15-swarm-playable` every catalog identity may ship one, so no gap is required.
+fn assert_missing_exactly_without_atlas(report: &asset_baker::media_audit::MediaAuditReport) {
+    for entry in &report.entries {
+        let ships = root()
+            .join("textures")
+            .join(format!("{}.png", entry.slug))
+            .is_file();
+        assert_eq!(
+            entry.status == MediaAuditStatus::MissingAsset,
+            !ships,
+            "{}",
+            entry.slug
+        );
+    }
+}
+
 /// P-4 and P-5 of plan `2026-12-15-swarm-playable` on the shipped report.
 fn assert_placeholders_agree(
     report: &asset_baker::media_audit::MediaAuditReport,
@@ -66,10 +83,7 @@ fn assert_placeholders_agree(
 ) {
     // P-4 (plan 2026-12-15-swarm-playable): every listed placeholder is installed and graded
     // `InterimPlaceholder`, never `Verified`, and none is in the required set.
-    assert_eq!(
-        report.interim_placeholders().count(),
-        list.placeholders.len()
-    );
+    assert_eq!(report.interim_placeholders().count(), list.len());
     assert_eq!(report.placeholder_problems, Vec::<String>::new());
     assert!(report
         .entries
@@ -87,10 +101,9 @@ fn assert_placeholders_agree(
             .collect();
         assert_eq!(donors.len(), 1, "one donor per shared PNG: {group:?}");
         let mut listed: Vec<&str> = list
-            .placeholders
-            .iter()
-            .filter(|entry| entry.donor == donors[0])
-            .map(|entry| entry.slug.as_str())
+            .entries()
+            .filter(|(_, entry)| entry.donor == donors[0])
+            .map(|(_, entry)| entry.slug.as_str())
             .chain(donors.iter().copied())
             .collect();
         listed.sort_unstable();
@@ -170,10 +183,7 @@ fn real_catalog_media_audit_is_ordered_and_strict_passes_only_with_the_ledger() 
     );
 
     assert!(report.concept_failure.is_none());
-    assert!(report
-        .entries
-        .iter()
-        .any(|entry| entry.status == MediaAuditStatus::MissingAsset));
+    assert_missing_exactly_without_atlas(&report);
     // Batch 2 replaced the last copies of the concept atlas (B-1).
     assert!(report
         .entries
@@ -189,10 +199,7 @@ fn real_catalog_media_audit_is_ordered_and_strict_passes_only_with_the_ledger() 
             ..listed
         },
     );
-    assert_eq!(
-        list.placeholders.is_empty(),
-        unlisted.require_verified().is_ok()
-    );
+    assert_eq!(list.is_empty(), unlisted.require_verified().is_ok());
     let real = report
         .entries
         .iter()

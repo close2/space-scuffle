@@ -6,8 +6,11 @@
 //!   equal to the donor's but for `name`, and a format-5 record; a second run changes no byte.
 //! - P-2: `install` refuses an entry, writing nothing for any entry, when the donor is not
 //!   `Verified` (no record, or itself an unlisted placeholder), a published state is missing or
-//!   the slug has a real atlas; the list refuses `concept_video`, a donor that is listed, a slug
-//!   outside the faction, a slug of the required set, a repeated slug and a blank authority.
+//!   the slug has a real atlas; the list refuses `concept_video`, a donor that is listed (in any
+//!   grant), a slug outside its grant's faction, a slug of the required set, a repeated slug, a
+//!   blank authority, an unknown faction and a faction granted twice (Amendment 2).
+//! - Amendment 2: each installed record carries its own grant's authority, and a record whose
+//!   authority is not its grant's is not listed.
 //! - P-3: the audit grades an installed placeholder `InterimPlaceholder`, never `Verified`; a
 //!   changed donor, an unlisted record, an edited frame and an edited manifest each give their
 //!   reason.
@@ -21,7 +24,7 @@
 //! Each temporary bundle is a copy of the shipped `catalog/` and `media/` and of the real atlases,
 //! records and clips of the identities a test needs, audited against the committed ledger, so a
 //! donor is `Verified` exactly as in the shipped bundle (charter §1.2: no fixture media). The
-//! placeholder slugs and donors are chosen from the data (the shipped list's faction, the
+//! placeholder slugs and donors are chosen from the data (the shipped list's grants, the
 //! catalog's published states and the required set), never named here.
 //!
 //! # Invariants
@@ -58,11 +61,45 @@ fn catalog() -> Result<UnitCatalog, Box<dyn std::error::Error>> {
     Ok(RuntimeCatalogs::load_from_directory(shipped().join("catalog"))?.units)
 }
 
-/// The faction the shipped list authorises, read from the list itself.
-fn listed_faction() -> Result<String, Box<dyn std::error::Error>> {
+/// The shipped list's grants as (authority, faction), read from the list itself.
+fn shipped_grants() -> Result<Vec<(String, String)>, Box<dyn std::error::Error>> {
     let text = std::fs::read_to_string(shipped().join(PLACEHOLDER_LIST_FILE))?;
     let list: PlaceholderList = ron::from_str(&text)?;
-    Ok(list.faction)
+    Ok(list
+        .grants
+        .into_iter()
+        .map(|grant| (grant.authority, grant.faction))
+        .collect())
+}
+
+/// The faction of the shipped list's first grant.
+fn listed_faction() -> Result<String, Box<dyn std::error::Error>> {
+    shipped_grants()?
+        .into_iter()
+        .next()
+        .map(|(_, faction)| faction)
+        .ok_or_else(|| "the shipped list has a grant".into())
+}
+
+/// One grant of a list written by a test: `(authority, faction, [(slug, donor)])`.
+type GrantText<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)]);
+
+/// A list text of format 2 with one grant per `(authority, faction, entries)`.
+fn list_text(grants: &[GrantText<'_>]) -> String {
+    let grants: Vec<String> = grants
+        .iter()
+        .map(|(authority, faction, entries)| {
+            let body: Vec<String> = entries
+                .iter()
+                .map(|(slug, donor)| format!("(slug: \"{slug}\", donor: \"{donor}\")"))
+                .collect();
+            format!(
+                "(authority: \"{authority}\", faction: \"{faction}\", placeholders: [{}])",
+                body.join(", ")
+            )
+        })
+        .collect();
+    format!("(format_version: 2, grants: [{}])", grants.join(", "))
 }
 
 /// The shipped required set.
@@ -212,20 +249,19 @@ impl Bundle {
         Ok(())
     }
 
-    /// Writes the list with `entries` and the shipped authority and faction.
+    /// Writes the list with `entries` in one grant of the shipped first grant's authority and
+    /// faction.
     fn write_list(&self, entries: &[(&str, &str)]) -> TestResult {
-        let faction = listed_faction()?;
-        let body: Vec<String> = entries
-            .iter()
-            .map(|(slug, donor)| format!("(slug: \"{slug}\", donor: \"{donor}\")"))
-            .collect();
-        std::fs::write(
-            self.root().join(PLACEHOLDER_LIST_FILE),
-            format!(
-                "(format_version: 1, authority: \"Q0223 (b)\", faction: \"{faction}\", placeholders: [{}])",
-                body.join(", ")
-            ),
-        )?;
+        let (authority, faction) = shipped_grants()?
+            .into_iter()
+            .next()
+            .ok_or("the shipped list has a grant")?;
+        self.write_grants(&[(&authority, &faction, entries)])
+    }
+
+    /// Writes the list with one grant per `(authority, faction, entries)`.
+    fn write_grants(&self, grants: &[GrantText<'_>]) -> TestResult {
+        std::fs::write(self.root().join(PLACEHOLDER_LIST_FILE), list_text(grants))?;
         Ok(())
     }
 
@@ -403,7 +439,8 @@ fn install_copies_and_is_idempotent() -> TestResult {
         );
         let placeholder = record.placeholder.ok_or("a placeholder record")?;
         assert_eq!(placeholder.donor, *donor);
-        assert_eq!(placeholder.authority, list.authority);
+        let grant = list.grant_of(slug).ok_or("the slug's grant")?;
+        assert_eq!(placeholder.authority, grant.authority);
         assert_eq!(
             placeholder.donor_provenance_sha256,
             sha256_hex(&bundle.file(&format!("{donor}.provenance.ron"))?)
@@ -528,15 +565,8 @@ fn the_list_refuses_each_invalid_entry() -> TestResult {
     let faction = listed_faction()?;
     let required = donors_required(&pair);
     let parse = |entries: &[(&str, &str)], authority: &str, required: &RequiredSet| {
-        let body: Vec<String> = entries
-            .iter()
-            .map(|(slug, donor)| format!("(slug: \"{slug}\", donor: \"{donor}\")"))
-            .collect();
         PlaceholderList::from_ron_str(
-            &format!(
-                "(format_version: 1, authority: \"{authority}\", faction: \"{faction}\", placeholders: [{}])",
-                body.join(", ")
-            ),
+            &list_text(&[(authority, &faction, entries)]),
             &catalog,
             required,
         )
@@ -574,12 +604,136 @@ fn the_list_refuses_each_invalid_entry() -> TestResult {
     ));
     assert!(matches!(
         parse(&[(s, d)], "  ", &required),
-        Err(PlaceholderError::BlankAuthority)
+        Err(PlaceholderError::BlankAuthority { .. })
     ));
     assert!(matches!(
         parse(&[("no_such_identity", d)], "Q0223 (b)", &required),
         Err(PlaceholderError::UnknownSlug { .. })
     ));
+    Ok(())
+}
+
+/// The first two grants' factions of the shipped list and a structure placeholder candidate of
+/// the second, read from the data.
+fn second_grant(
+    catalog: &UnitCatalog,
+) -> Result<(String, String, String), Box<dyn std::error::Error>> {
+    let grants = shipped_grants()?;
+    let [(_, first), (_, second), ..] = grants.as_slice() else {
+        return Err("the shipped list grants at least two factions".into());
+    };
+    let structure = placeholder_candidate(catalog, second, false)?;
+    Ok((first.clone(), second.clone(), structure))
+}
+
+/// P-2 (grants, Amendment 2): the loader refuses an unknown faction, a faction granted twice,
+/// a slug listed under another faction's grant and a donor listed as a slug in another grant,
+/// and accepts two factions' grants side by side.
+#[test]
+fn the_list_refuses_each_invalid_grant() -> TestResult {
+    let catalog = catalog()?;
+    let pair = pair(&catalog)?;
+    let required = donors_required(&pair);
+    let (first, second, other) = second_grant(&catalog)?;
+    let (s, d) = (pair.structure.as_str(), pair.structure_donor.as_str());
+    let parse = |grants: &[GrantText<'_>]| {
+        PlaceholderList::from_ron_str(&list_text(grants), &catalog, &required)
+    };
+    let both = parse(&[
+        ("A (b)", &first, &[(s, d)]),
+        ("B (b)", &second, &[(&other, d)]),
+    ])?;
+    assert_eq!(both.len(), 2);
+    assert_eq!(both.authorities(), "A (b), B (b)");
+    assert_eq!(
+        both.grant_of(&other).map(|grant| grant.faction.as_str()),
+        Some(second.as_str())
+    );
+    let same = parse(&[
+        ("A (b)", &first, &[(s, d)]),
+        ("A (b)", &second, &[(&other, d)]),
+    ])?;
+    assert_eq!(same.authorities(), "A (b)", "each authority named once");
+    assert!(matches!(
+        parse(&[("A (b)", "no_such_faction", &[(s, d)])]),
+        Err(PlaceholderError::UnknownFaction { .. })
+    ));
+    assert!(matches!(
+        parse(&[("A (b)", &first, &[(s, d)]), ("B (b)", &first, &[])]),
+        Err(PlaceholderError::DuplicateFaction { .. })
+    ));
+    assert!(matches!(
+        parse(&[("A (b)", &first, &[(s, d)]), ("B (b)", &second, &[])]).map(|l| l.is_empty()),
+        Ok(false)
+    ));
+    assert!(matches!(
+        parse(&[("A (b)", &first, &[(&other, d)])]),
+        Err(PlaceholderError::OutsideFaction { .. })
+    ));
+    assert!(matches!(
+        parse(&[
+            ("A (b)", &first, &[(s, d)]),
+            ("B (b)", &second, &[(&other, s)])
+        ]),
+        Err(PlaceholderError::SlugIsDonor { .. })
+    ));
+    assert!(matches!(
+        parse(&[("A (b)", &first, &[(s, d)]), ("B (b)", &second, &[(s, d)])]),
+        Err(PlaceholderError::DuplicateSlug { .. })
+    ));
+    Ok(())
+}
+
+/// Amendment 2: each installed record carries its own grant's authority and audits
+/// `InterimPlaceholder`; listed under a grant of another authority, it is not listed.
+#[test]
+fn each_record_carries_its_grants_authority() -> TestResult {
+    let catalog = catalog()?;
+    let pair = pair(&catalog)?;
+    let required = donors_required(&pair);
+    let (first, second, other) = second_grant(&catalog)?;
+    let (s, d) = (pair.structure.as_str(), pair.structure_donor.as_str());
+    let bundle = Bundle::new(&[d])?;
+    bundle.write_grants(&[
+        ("A (b)", &first, &[(s, d)]),
+        ("B (b)", &second, &[(&other, d)]),
+    ])?;
+    let list = bundle.list(&catalog, &required)?;
+    let installed = bundle.install(&catalog, &required, &list, &[])?;
+    assert_eq!(installed.len(), 2);
+    for (slug, authority) in [(s, "A (b)"), (other.as_str(), "B (b)")] {
+        let record = MediaProvenance::load(&provenance_path(&bundle.textures(), slug)?)?;
+        let placeholder = record.placeholder.ok_or("a placeholder record")?;
+        assert_eq!(placeholder.authority, authority, "{slug}");
+    }
+    let report = bundle.audit(&catalog, &required, Some(&list))?;
+    for slug in [s, other.as_str()] {
+        assert_eq!(
+            status_of(&report, slug),
+            Some(&MediaAuditStatus::InterimPlaceholder),
+            "{slug}: {:?}",
+            reasons_of(&report, slug)
+        );
+    }
+    assert_eq!(report.placeholder_problems, Vec::<String>::new());
+
+    // The same entries under swapped authorities: neither record is listed any more.
+    bundle.write_grants(&[
+        ("B (b)", &first, &[(s, d)]),
+        ("A (b)", &second, &[(&other, d)]),
+    ])?;
+    let swapped = bundle.list(&catalog, &required)?;
+    let report = bundle.audit(&catalog, &required, Some(&swapped))?;
+    for slug in [s, other.as_str()] {
+        assert!(
+            reasons_of(&report, slug)
+                .iter()
+                .any(|r| matches!(r, UnverifiedReason::PlaceholderNotListed { .. })),
+            "{slug}: {:?}",
+            reasons_of(&report, slug)
+        );
+    }
+    assert!(report.require_verified().is_err());
     Ok(())
 }
 
