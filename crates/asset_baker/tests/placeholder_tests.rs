@@ -562,7 +562,11 @@ fn the_list_refuses_each_invalid_entry() -> TestResult {
     let faction = listed_faction()?;
     let required = donors_required(&pair);
     let parse = |entries: &[(&str, &str)], authority: &str, required: &RequiredSet| {
-        PlaceholderList::from_ron_str(&list_text(&[(authority, &faction, entries)]), &catalog, required)
+        PlaceholderList::from_ron_str(
+            &list_text(&[(authority, &faction, entries)]),
+            &catalog,
+            required,
+        )
     };
     let (s, d, w) = (
         pair.structure.as_str(),
@@ -642,7 +646,10 @@ fn the_list_refuses_each_invalid_grant() -> TestResult {
         both.grant_of(&other).map(|grant| grant.faction.as_str()),
         Some(second.as_str())
     );
-    let same = parse(&[("A (b)", &first, &[(s, d)]), ("A (b)", &second, &[(&other, d)])])?;
+    let same = parse(&[
+        ("A (b)", &first, &[(s, d)]),
+        ("A (b)", &second, &[(&other, d)]),
+    ])?;
     assert_eq!(same.authorities(), "A (b)", "each authority named once");
     assert!(matches!(
         parse(&[("A (b)", "no_such_faction", &[(s, d)])]),
@@ -661,7 +668,10 @@ fn the_list_refuses_each_invalid_grant() -> TestResult {
         Err(PlaceholderError::OutsideFaction { .. })
     ));
     assert!(matches!(
-        parse(&[("A (b)", &first, &[(s, d)]), ("B (b)", &second, &[(&other, s)])]),
+        parse(&[
+            ("A (b)", &first, &[(s, d)]),
+            ("B (b)", &second, &[(&other, s)])
+        ]),
         Err(PlaceholderError::SlugIsDonor { .. })
     ));
     assert!(matches!(

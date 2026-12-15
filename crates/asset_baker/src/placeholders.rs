@@ -370,7 +370,10 @@ impl PlaceholderList {
     /// The number of entries in all grants.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.grants.iter().map(|grant| grant.placeholders.len()).sum()
+        self.grants
+            .iter()
+            .map(|grant| grant.placeholders.len())
+            .sum()
     }
 
     /// The donor listed for `slug`, if the list names it.

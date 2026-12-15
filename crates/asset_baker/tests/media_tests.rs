@@ -66,10 +66,7 @@ fn assert_placeholders_agree(
 ) {
     // P-4 (plan 2026-12-15-swarm-playable): every listed placeholder is installed and graded
     // `InterimPlaceholder`, never `Verified`, and none is in the required set.
-    assert_eq!(
-        report.interim_placeholders().count(),
-        list.len()
-    );
+    assert_eq!(report.interim_placeholders().count(), list.len());
     assert_eq!(report.placeholder_problems, Vec::<String>::new());
     assert!(report
         .entries
@@ -188,10 +185,7 @@ fn real_catalog_media_audit_is_ordered_and_strict_passes_only_with_the_ledger() 
             ..listed
         },
     );
-    assert_eq!(
-        list.is_empty(),
-        unlisted.require_verified().is_ok()
-    );
+    assert_eq!(list.is_empty(), unlisted.require_verified().is_ok());
     let real = report
         .entries
         .iter()

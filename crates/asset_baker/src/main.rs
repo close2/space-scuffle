@@ -939,9 +939,10 @@ fn run_audit_media(assets: Option<&Path>, args: AuditArgs) -> RunResult {
     );
     let interim = audit.interim_placeholders().count();
     if interim > 0 || placeholders.as_ref().is_some_and(|list| !list.is_empty()) {
-        let authority = placeholders
-            .as_ref()
-            .map_or_else(|| "unlisted".to_string(), asset_baker::placeholders::PlaceholderList::authorities);
+        let authority = placeholders.as_ref().map_or_else(
+            || "unlisted".to_string(),
+            asset_baker::placeholders::PlaceholderList::authorities,
+        );
         println!("{interim} interim placeholder(s) ({authority}); not final media.");
     }
     for problem in &audit.placeholder_problems {
