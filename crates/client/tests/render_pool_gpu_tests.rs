@@ -100,8 +100,13 @@ const REPORT_FILE: &str = "report.ron";
 const DECOY_TICKS: u32 = 30;
 /// Ticks between the decoys' departure and the arrivals.
 const HIDDEN_TICKS: u32 = 5;
-/// Least share of an arrival's footprint whose pixels change from `before` to `after`.
-const FOOTPRINT_SHARE: f64 = 0.2;
+/// Least share of an arrival's footprint whose pixels change from `before` to `after`: a
+/// control that the capture sees the arrival at all. A straight-alpha atlas (grey matting plan,
+/// `FLAG_MEDIA_ALPHA`) leaves most of a bubble clear glass, so a slim flyer changes only its
+/// own outline, its glass and its shadow: the g3 `cloak_gunship` changes 841 of 4340 pixels
+/// (19.4 %) on lavapipe, where its opaque slate atlas filled its disc. The bit-identity of the
+/// reused and fresh captures, which is what this test proves, does not depend on it.
+const FOOTPRINT_SHARE: f64 = 0.1;
 /// Frames a capture may take to reach the disk.
 const CAPTURE_FRAMES: usize = 120;
 /// Frames the battle gets to load its media.
