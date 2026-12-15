@@ -1122,5 +1122,16 @@ restart on the sheet). 8.55 MB of PNG, replacing the slate atlas.
     record was the bundle's last format-1 record without framing. A proposed fix is handed back
     (`~/scratch/wp-h4b/provenance_format1-proposal.patch`); with it the target passes 43 of 43.
   - `smog_golden_tests` green on the re-recorded goldens; `runtime_media_tests` and `battle_card_tests` green.
-  - The client GPU targets and `cargo gate quick`: in the follow-up evidence commit.
+  - `smog_golden_tests`' put-back proof: with `assets/textures` and the test file put back to `220cb88e`, all 19
+    tests pass on the old values.
+  - Client GPU targets run one by one on lavapipe, all green: `battle_hud_window_tests`,
+    `battle_result_window_tests`, `capture_path_gpu_tests`, `combat_fx_slot_gpu_tests`, `concealment_gpu_tests`,
+    `media_alpha_gpu_tests`, `glass_shadow_gpu_tests`, `burrow_mover_gpu_tests` and `attack_snapshot_gpu_tests`.
+    The sweep stopped at `minimap_gpu_tests`: run with libtest's default thread count outside the gate, it filled
+    the machine's memory (2026-12-15, 13:43). The remaining GPU targets are left to the verifier's `cargo gate
+    package`, which runs them within the limits of `crates/gate/suites.ron`.
+  - `cargo gate quick`: red only on the `provenance_tests` case above. Its first run also found
+    `veo_reliability_tests` red: the tests named `pulse_bot`, whose new `loops` override kept Walk pinned and
+    stopped the Gemini-path run at `LastFrameNeedsVertex`. A test-only commit (`d6062689`) picks the unit by
+    property (no `loops` override); 19 of 19 pass.
 - **Verdict:** none. The batch waits for the owner's sheet approval before it is merged (A7.7).

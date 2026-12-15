@@ -2702,6 +2702,8 @@ widen §A3.9's hovering-state rule.
 - `plates_tests.rs` (test-only commit): `Work` picked `pulse_bot` by being the first armed mobile unit and declared
   its own Idle override, which `pulse_bot`'s new entry overrode. It now picks the first such unit with no `loops`
   override.
+- `veo_reliability_tests.rs` (test-only commit): it named `pulse_bot`, and the new override's `pin_end` survived the
+  tests' unpinning of the style's states. It now picks its unit by the same property.
 - `provenance_tests.rs` `committed_records_without_framing_load_as_centre_crops` is red. `pulse_bot`'s slate record
   was the bundle's last format-1 record without framing, so the test has no subject. A proposed fix, which keeps that
   record byte for byte as a test fixture, is handed back (`~/scratch/wp-h4b/provenance_format1-proposal.patch`).
