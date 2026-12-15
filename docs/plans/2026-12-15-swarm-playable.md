@@ -910,3 +910,11 @@ Swarm") and §14's row "Coven and Enclave playability" are superseded as follows
   `PlaceholderNotListed` case); P-7 covers every shipped loadout, every placeholder faction's whole tech closure, and
   requires a shipped scenario to field each granted faction's start; P-5 (one donor and exactly its listed
   placeholders per shared PNG) and P-8 read the list through the new accessors. No simulation code changed.
+- **On merging `main`.** WP-H4a's re-baked Directorate domes made the 35 new structure placeholders stale
+  (`PlaceholderDonorChanged`); `placeholders install` was re-run as D-5 says (`3073f500`). With main's Thor analogue
+  atlas, every catalog identity now ships media, so four tests that needed a shipped gap now withhold one
+  (`ab8a5195`): `media_tests` (`MissingAsset` exactly when no atlas ships), `runtime_media_tests`
+  (`presentable_refuses_an_identity_without_media` on a temporary bundle), `showcase_storyboard_tests` (a linked
+  texture directory without one unnamed identity), and the four smog system goldens re-recorded (with the 71 new
+  identities' files moved out, all 19 smog tests passed on the previous values). Simulation goldens and checksum pins
+  are unchanged.
