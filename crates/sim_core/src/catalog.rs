@@ -30,8 +30,8 @@ use sim_types::{
     Attribute, AttributeBonuses, AttributeFlags, AuthoredSupply, AutoRallySpec, AutocastSpec,
     BarrierSpec, BounceSpec, BounceStep, CliffTraversalSpec, CollisionClass, CreepGenerationSpec,
     DeathSpawnSpec, FactionId, FootprintShape, HangarDeath, HangarSpec, HarvesterSpec, ImpactSpawn,
-    LandingSpec, MagazineLaunch, MissileMover, MissilePhase, MissileValidation, ModeZoneSpec,
-    MorphSpec, MoverType, OffCreepDamageSpec, OverclockSpec, PhaseEnd, PlacementFlag,
+    LandingSpec, MagazineLaunch, MergeSpec, MissileMover, MissilePhase, MissileValidation,
+    ModeZoneSpec, MorphSpec, MoverType, OffCreepDamageSpec, OverclockSpec, PhaseEnd, PlacementFlag,
     PlacementFlags, ProjectileTargetLossBehavior, ResourceKind, ResourceKindSet, ShapeKind,
     SilhouetteClass, SimAngle, SimScalar, SimVec2, SpawnOrder, SplashArc, SplashCliff,
     SplashImpact, SplashLine, SplashLineAxis, SplashLineOrigin, SplashShape, StanceAbilities,
@@ -54,6 +54,7 @@ mod foundation;
 mod hangar_validation;
 mod holds;
 mod larva;
+mod merges;
 mod mode_motion;
 mod modes;
 mod morphs;
@@ -382,6 +383,12 @@ pub struct UnitArchetype {
     /// archetype's [`sim_types::MorphSpec`] names it. Catalog data, not hashed.
     #[serde(default)]
     pub morph_only: bool,
+    /// Whether this archetype comes into being only by a merge (plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` D-3, 5.0.14's Archon): no structure trains it
+    /// and no builder raises it, though a scenario may place it. Loading checks that some
+    /// archetype's [`sim_types::MergeSpec`] names it. Catalog data, not hashed.
+    #[serde(default)]
+    pub merge_only: bool,
 }
 
 impl UnitArchetype {
@@ -1303,6 +1310,7 @@ impl UnitCatalog {
         self.validate_detonations()?;
         self.validate_salvages()?;
         self.validate_morphs()?;
+        self.validate_merges()?;
         self.validate_autocasts()?;
         self.validate_transports()?;
         self.validate_cliff_traversal()?;
@@ -2143,6 +2151,10 @@ struct CapabilitiesDef {
     /// it is no larva.
     #[serde(default)]
     larva_body: Option<sim_types::LarvaBodySpec>,
+    /// The unit's merge with a partner (plan `2026-12-15-hellbat-archon-battlecruiser` D-4);
+    /// omitted, none.
+    #[serde(default)]
+    merge: Option<MergeSpec>,
     /// Whether a player's orders reach the unit only to morph it (B-298); omitted, `false`.
     #[serde(default)]
     morph_orders_only: bool,
@@ -3277,6 +3289,10 @@ struct UnitArchetypeDef {
     /// `2026-12-02-morphs-larva-warpin-power` D-3); omitted, `false`.
     #[serde(default)]
     morph_only: bool,
+    /// Whether the unit comes into being only by a merge (plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` D-3); omitted, `false`.
+    #[serde(default)]
+    merge_only: bool,
 }
 
 /// Converts authored degrees in `0..=180` to binary angle units (65 536 per turn).
@@ -3549,6 +3565,7 @@ impl UnitArchetypeDef {
             creep_generation: authored.creep_generation,
             off_creep_damage: None,
             morphs: authored.morphs,
+            merge: authored.merge,
             power_sources: Vec::new(),
             power_user: None,
             warp_train: None,
@@ -3699,6 +3716,7 @@ impl UnitArchetypeDef {
             collision_class,
             selectable: self.selectable,
             morph_only: self.morph_only,
+            merge_only: self.merge_only,
             order_targetable: self.order_targetable,
         };
         // Plan `2026-12-10-faction-construction` D-1: a units-only parse refuses a bad builder
@@ -4108,6 +4126,7 @@ impl StructureArchetypeDef {
             creep_generation: None,
             off_creep_damage: self.off_creep_damage,
             morphs: self.morphs.clone(),
+            merge: None,
             power_sources,
             power_user,
             warp_train,
@@ -4305,6 +4324,8 @@ impl StructureArchetypeDef {
             selectable: true,
             order_targetable: true,
             morph_only: self.morph_only,
+            // No structure comes into being by a merge.
+            merge_only: false,
         })
     }
 }

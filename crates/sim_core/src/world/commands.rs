@@ -166,7 +166,8 @@ impl SimWorld {
     /// (plan `2026-12-10-faction-construction` D-4), a unit whose archetype is not
     /// `selectable` (plan `2026-11-28-carrier-interceptors` D-8), a morphing unit the order
     /// does not reach ([`Self::morph_refuses`]), a unit warping in, which no order reaches
-    /// (plan `2026-12-02-morphs-larva-warpin-power` D-13), a unit that takes only morph
+    /// (plan `2026-12-02-morphs-larva-warpin-power` D-13), a unit forming from a merge, which no
+    /// order reaches either (plan `2026-12-15-hellbat-archon-battlecruiser` D-5), a unit that takes only morph
     /// orders and `order` is none ([`Self::morph_orders_refuse`], B-298), a unit under an
     /// `uncommandable` status (plan `2026-12-08-control-spells` D-6), or a salvaging structure
     /// (plan `2026-12-12-sc2-mechanic-gaps` D-1).
@@ -179,6 +180,7 @@ impl SimWorld {
                 || Self::status_suppresses(entity, order)
                 || Self::morph_refuses(entity, order)
                 || entity.is_warping()
+                || entity.merging_remaining().is_some()
                 || self.morph_orders_refuse(entity, order)
                 || self
                     .catalog
@@ -311,6 +313,10 @@ impl SimWorld {
                     .entities
                     .get(&first)
                     .is_some_and(|entity| Self::status_suppresses(entity, &cmd.order));
+                let forming = self
+                    .entities
+                    .get(&first)
+                    .is_some_and(|entity| entity.merging_remaining().is_some());
                 let salvaging = self
                     .entities
                     .get(&first)
@@ -325,6 +331,8 @@ impl SimWorld {
                     GameCommandError::SuppressedOrder(first)
                 } else if warping {
                     GameCommandError::WarpingRecipient(first)
+                } else if forming {
+                    GameCommandError::FormingRecipient(first)
                 } else if morphing {
                     GameCommandError::MorphingRecipient(first)
                 } else if morph_orders_only {
@@ -353,6 +361,9 @@ impl SimWorld {
     /// Routes a command whose recipients are all outside structures to the subsystem that
     /// admits it.
     fn route_command(&mut self, command_index: usize, cmd: &PlayerCommand) {
+        // A command that replaces a merging unit's orders cancels its half (plan
+        // `2026-12-15-hellbat-archon-battlecruiser` D-5).
+        self.cancel_merge_halves(&cmd.entities, &cmd.order, cmd.queue);
         if Self::interrupts_mode_channel(&cmd.order) {
             self.interrupt_for_order(cmd);
         }
@@ -379,6 +390,7 @@ impl SimWorld {
                 | UnitOrder::WarpIn { .. }
                 | UnitOrder::SetAutocast { .. }
                 | UnitOrder::CancelChannel
+                | UnitOrder::Merge { .. }
         ) {
             self.dispatch_game_command(command_index, cmd);
             return;

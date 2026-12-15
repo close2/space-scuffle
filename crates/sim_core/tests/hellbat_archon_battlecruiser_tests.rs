@@ -458,3 +458,306 @@ fn a_morph_retiming_is_checked_by_the_loader() {
         assert_eq!(refused_field(&result), Some(field), "{result:?}");
     }
 }
+
+const ELDER: &str = "cerebral_elder";
+const VISITOR: &str = "shadow_visitor";
+const ARCHON: &str = "twin_soul_avatar";
+const MARINE: &str = "pulse_bot";
+
+/// Orders blue's `units` to merge (with `partner` when given) and returns the outcome.
+fn merge(
+    world: &mut SimWorld,
+    units: &[EntityId],
+    partner: Option<EntityId>,
+) -> Result<GameCommandReceipt, GameCommandError> {
+    step_with(
+        world,
+        vec![command(BLUE, units, UnitOrder::Merge { partner })],
+    )
+    .pop()
+    .expect("the command's outcome")
+}
+
+/// The ids of blue's units of `slug`.
+fn units_of(world: &SimWorld, slug: &str) -> Vec<EntityId> {
+    let kind = kind(world, slug);
+    world
+        .entities
+        .values()
+        .filter(|entity| entity.owner == BLUE && entity.unit_type_id == kind)
+        .map(|entity| entity.id)
+        .collect()
+}
+
+/// Steps until blue has a unit of `slug`, at most `limit` ticks; returns the ticks stepped.
+fn until_appears(world: &mut SimWorld, slug: &str, limit: u32) -> u32 {
+    for tick in 1..=limit {
+        step_with(world, Vec::new());
+        if !units_of(world, slug).is_empty() {
+            return tick;
+        }
+    }
+    panic!("no {slug} within {limit} ticks");
+}
+
+/// P-6: two Mind-Storm Elders ordered to merge walk together; on contact both leave without a
+/// death, an Archon analogue appears at their midpoint with 10 life and 350 shields, the supply
+/// used unchanged, and it acts after 215 updates; struck meanwhile it loses shields and does not
+/// strike back.
+#[test]
+fn templars_merge() {
+    let mut world = world(11);
+    let elder = kind(&world, ELDER);
+    let a = world
+        .spawn_unit(elder, BLUE, at(18.0, 20.0))
+        .expect("spawned");
+    let b = world
+        .spawn_unit(elder, BLUE, at(22.0, 20.0))
+        .expect("spawned");
+    let supply = world.player_resources[BLUE.slot().expect("a player")].supply_used;
+    let outcome = merge(&mut world, &[a, b], None);
+    assert!(
+        matches!(outcome, Ok(GameCommandReceipt::Accepted { recipients: 2 })),
+        "{outcome:?}"
+    );
+    assert_eq!(world.entities[&a].merge_with(), Some(b));
+    assert_eq!(world.entities[&b].merge_with(), Some(a));
+    until_appears(&mut world, ARCHON, 80);
+    assert!(!world.entities.contains_key(&a) && !world.entities.contains_key(&b));
+    let archon = units_of(&world, ARCHON)[0];
+    let formed = &world.entities[&archon];
+    assert!(
+        (formed.position.x - SimScalar::from_num(20)).abs() < SimScalar::from_num(0.05)
+            && (formed.position.y - SimScalar::from_num(20)).abs() < SimScalar::from_num(0.05),
+        "at the midpoint: {:?}",
+        formed.position
+    );
+    assert_eq!(formed.hp, SimScalar::from_num(10));
+    assert_eq!(formed.shields, SimScalar::from_num(350));
+    assert!(!formed.is_completed);
+    assert_eq!(
+        world.player_resources[BLUE.slot().expect("a player")].supply_used,
+        supply,
+        "a merge changes no supply"
+    );
+    // A Marine analogue struck it while it forms; it loses shields and does not answer.
+    let marine = world
+        .spawn_unit(kind(&world, MARINE), RED, at(23.0, 20.0))
+        .expect("spawned");
+    hold(&mut world, marine);
+    let marine_hp = world.entities[&marine].hp;
+    let mut updates = 0;
+    while world.entities[&archon].merging_remaining().is_some() {
+        assert!(updates < 300, "it forms in time");
+        step_with(&mut world, Vec::new());
+        updates += 1;
+    }
+    assert_eq!(updates, 215, "Info Time 12 Normal s, rounded up");
+    assert!(world.entities[&archon].shields < SimScalar::from_num(350));
+    assert_eq!(
+        world.entities[&marine].hp, marine_hp,
+        "it did not strike back"
+    );
+    assert!(world.entities[&archon].is_completed);
+    idle(&mut world, 40);
+    assert!(
+        world.entities.get(&marine).is_none_or(|m| m.hp < marine_hp),
+        "the formed unit fights"
+    );
+}
+
+/// P-7: an Elder and a Cloaked Abductor merge, and two Abductors; an Elder and a Brawler cannot;
+/// a group of five Elders pairs into two merges by least distance and leaves the fifth with its
+/// order.
+#[test]
+fn merge_pairs_and_partners() {
+    for (first, second) in [(ELDER, VISITOR), (VISITOR, VISITOR)] {
+        let mut world = world(12);
+        let a = world
+            .spawn_unit(kind(&world, first), BLUE, at(18.0, 20.0))
+            .expect("spawned");
+        let b = world
+            .spawn_unit(kind(&world, second), BLUE, at(21.0, 20.0))
+            .expect("spawned");
+        assert!(
+            merge(&mut world, &[a], Some(b)).is_ok(),
+            "{first} + {second}"
+        );
+        until_appears(&mut world, ARCHON, 80);
+    }
+    let mut world = world(13);
+    let elder = world
+        .spawn_unit(kind(&world, ELDER), BLUE, at(18.0, 20.0))
+        .expect("spawned");
+    let brawler = world
+        .spawn_unit(kind(&world, BRAWLER), BLUE, at(20.0, 20.0))
+        .expect("spawned");
+    assert!(matches!(
+        merge(&mut world, &[elder], Some(brawler)),
+        Err(GameCommandError::Merge(
+            sim_core::world::merge::MergeAdmissionError::IneligiblePartner(_)
+        ))
+    ));
+    assert!(matches!(
+        merge(&mut world, &[elder, brawler], None),
+        Err(GameCommandError::Merge(
+            sim_core::world::merge::MergeAdmissionError::NoEligiblePair
+        ))
+    ));
+    assert_eq!(world.entities[&elder].merge_with(), None);
+    // Five Elders at x = 10, 12, 16, 18.5 and 30: the pairs (10, 12) and (16, 18.5).
+    let mut world = self::world(14);
+    let kind_elder = kind(&world, ELDER);
+    let five: Vec<EntityId> = [10.0, 12.0, 16.0, 18.5, 30.0]
+        .iter()
+        .map(|&x| {
+            world
+                .spawn_unit(kind_elder, BLUE, at(x, 20.0))
+                .expect("spawned")
+        })
+        .collect();
+    let goal = at(30.0, 40.0);
+    world
+        .entities
+        .get_mut(&five[4])
+        .expect("a unit")
+        .issue_order(UnitOrder::Move { target: goal }, false)
+        .ok();
+    let outcome = merge(&mut world, &five, None);
+    assert!(
+        matches!(outcome, Ok(GameCommandReceipt::Accepted { recipients: 4 })),
+        "{outcome:?}"
+    );
+    assert_eq!(world.entities[&five[0]].merge_with(), Some(five[1]));
+    assert_eq!(world.entities[&five[2]].merge_with(), Some(five[3]));
+    assert_eq!(world.entities[&five[4]].merge_with(), None);
+    assert!(
+        matches!(
+            world.entities[&five[4]].order_queue.front(),
+            Some(UnitOrder::Move { .. })
+        ),
+        "the fifth keeps its order"
+    );
+}
+
+/// P-8: re-ordering one half before contact ends both halves; after contact nothing reaches the
+/// forming unit.
+#[test]
+fn merge_cancel_rules() {
+    let mut world = world(15);
+    let elder = kind(&world, ELDER);
+    let a = world
+        .spawn_unit(elder, BLUE, at(10.0, 20.0))
+        .expect("spawned");
+    let b = world
+        .spawn_unit(elder, BLUE, at(40.0, 20.0))
+        .expect("spawned");
+    assert!(merge(&mut world, &[a, b], None).is_ok());
+    idle(&mut world, 5);
+    step_with(&mut world, vec![command(BLUE, &[a], UnitOrder::Stop)]);
+    step_with(&mut world, Vec::new());
+    assert_eq!(world.entities[&a].merge_with(), None);
+    assert_eq!(world.entities[&b].merge_with(), None);
+    assert!(
+        !world.entities[&b]
+            .order_queue
+            .iter()
+            .any(|order| matches!(order, UnitOrder::Follow { .. })),
+        "the partner's half ended with its follow"
+    );
+    // After contact nothing cancels the merge.
+    let c = world
+        .spawn_unit(elder, BLUE, at(20.0, 30.0))
+        .expect("spawned");
+    let d = world
+        .spawn_unit(elder, BLUE, at(22.0, 30.0))
+        .expect("spawned");
+    assert!(merge(&mut world, &[c, d], None).is_ok());
+    until_appears(&mut world, ARCHON, 80);
+    let archon = units_of(&world, ARCHON)[0];
+    let outcome = step_with(&mut world, vec![command(BLUE, &[archon], UnitOrder::Stop)]);
+    assert!(
+        matches!(
+            outcome.last(),
+            Some(Err(GameCommandError::FormingRecipient(_)))
+        ),
+        "{outcome:?}"
+    );
+    assert!(world.entities[&archon].merging_remaining().is_some());
+}
+
+/// What one pulse of an Archon analogue at (20, 20) facing +x does to a red unit of `slug` held
+/// 2.5 ahead (edge to edge within its range 3) and, when `neighbour`, to a Zergling analogue
+/// whose edge lies 0.725 beyond the target's centre (the 1.0 zone, a quarter). Returns the losses
+/// of life and shields of the target and the neighbour once the first lands.
+fn pulse(slug: &str, neighbour: bool) -> (SimScalar, SimScalar) {
+    let mut world = world(16);
+    let archon = world
+        .spawn_unit_facing(kind(&world, ARCHON), BLUE, at(20.0, 20.0), SimAngle::ZERO)
+        .expect("spawned");
+    hold(&mut world, archon);
+    let target_kind = kind(&world, slug);
+    let radius = world
+        .catalog
+        .get(target_kind)
+        .expect("a row")
+        .collision_radius;
+    let x = 21.0 + 2.5 + radius.to_f32();
+    let target = world
+        .spawn_unit(target_kind, RED, at(x, 20.0))
+        .expect("spawned");
+    hold(&mut world, target);
+    let near = neighbour.then(|| {
+        let id = world
+            .spawn_unit(kind(&world, ZERGLING), RED, at(x, 21.1))
+            .expect("spawned");
+        hold(&mut world, id);
+        id
+    });
+    // A unit the pulse killed is gone: all it had is lost.
+    let vitals = |world: &SimWorld, id: EntityId| {
+        world
+            .entities
+            .get(&id)
+            .map_or(SimScalar::ZERO, |entity| entity.hp + entity.shields)
+    };
+    let before = vitals(&world, target);
+    let near_before = near.map(|id| vitals(&world, id));
+    for _ in 0..40 {
+        step_with(&mut world, Vec::new());
+        if vitals(&world, target) < before {
+            break;
+        }
+    }
+    let lost = before - vitals(&world, target);
+    let near_lost = near
+        .zip(near_before)
+        .map_or(SimScalar::ZERO, |(id, was)| was - vitals(&world, id));
+    (lost, near_lost)
+}
+
+/// P-10: the pulse deals 35 to a Biological target and 25 to a non-Biological one, reaches air
+/// units, and splashes a quarter onto a unit in its outer zone.
+#[test]
+fn archon_pulse() {
+    let (bio, splash) = pulse(ZERGLING, true);
+    assert_eq!(bio, SimScalar::from_num(35));
+    assert_eq!(splash, SimScalar::from_num(8.75), "35 x 0.25");
+    let (mechanical, _) = pulse(HELLION, false);
+    assert_eq!(mechanical, SimScalar::from_num(25));
+    let world = world(1);
+    let flyer = world
+        .catalog
+        .archetypes()
+        .find(|arch| {
+            arch.default_locomotion.mover_type == sim_types::MoverType::Air
+                && arch.selectable
+                && !arch.attributes.contains(AttributeFlags::BIOLOGICAL)
+                && arch.life_armor == SimScalar::ZERO
+                && arch.max_shields == SimScalar::ZERO
+        })
+        .map(|arch| arch.slug.clone())
+        .expect("an unarmoured air row");
+    let (air, _) = pulse(&flyer, false);
+    assert_eq!(air, SimScalar::from_num(25), "{flyer}");
+}

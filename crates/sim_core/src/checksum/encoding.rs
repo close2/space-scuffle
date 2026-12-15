@@ -549,6 +549,10 @@ fields!(Entity {
     detonated,
     // Its D-1: the removal mark, set only on a structure the same tick's reap removes.
     salvaged,
+    // Plan `2026-12-15-hellbat-archon-battlecruiser` D-5, §6: unhashed through round A (WP1–WP4),
+    // when no pinned world holds a merging unit (V-10); WP5 encodes both at the schema step.
+    merge_with,
+    merging_remaining,
 });
 // Plan `2026-12-08-control-spells` §6 (schema 85): a spell channel's reason to end, by tag.
 impl Canonical for ChannelEnd {
@@ -1477,7 +1481,9 @@ impl Canonical for UnitOrder {
             // Plan `2026-12-07-transport-unload-cadence` §6 (schema 80): Unload All At.
             Self::UnloadAt { target } => (29_u8, *target).encode(encoder),
             // Plan `2026-12-08-liberator-defender-viking-landing` §6 (schema 83).
-            Self::SwitchMode { .. } | Self::CancelChannel => encode_late_order(self, encoder),
+            Self::SwitchMode { .. } | Self::CancelChannel | Self::Merge { .. } => {
+                encode_late_order(self, encoder);
+            }
             // Plan `2026-12-07-transport-unload-cadence` Amendment 1, D-A6 (schema 81): Load All.
             Self::LoadAll => 30_u8.encode(encoder),
         }
@@ -1488,7 +1494,9 @@ impl Canonical for UnitOrder {
 /// `2026-12-08-liberator-defender-viking-landing` §6, schema 83), the tag 31, its ability index,
 /// its direction (0 `Enter`, 1 `Leave`) and its optional point; and the Cancel of a spell channel
 /// (plan `2026-12-08-control-spells` §6, schema 85), the tag 32 alone, an instant command encoded
-/// for exhaustiveness as `CancelMorph` is. Any other order encodes nothing here.
+/// for exhaustiveness as `CancelMorph` is. Any other order encodes nothing here: the merge
+/// command (plan `2026-12-15-hellbat-archon-battlecruiser` D-5), an instant command that never
+/// enters an order queue, until that plan's WP5 gives it tag 33.
 fn encode_late_order(order: &UnitOrder, encoder: &mut Encoder) {
     if matches!(order, UnitOrder::CancelChannel) {
         32_u8.encode(encoder);

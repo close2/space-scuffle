@@ -262,6 +262,18 @@ pub enum UnitOrder {
     /// left exactly as it was. An instant command: it never enters an order queue, cancels no
     /// queued order, and Shift is ignored.
     CancelChannel,
+    /// Merge selected units into one (5.0.14 `CAbilMerge`, the templars' Archon Warp; plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` D-5). With `Some(partner)` (the `WithTarget`
+    /// button) the one selected unit that can merges with `partner`; with `None` (`SelectedUnits`)
+    /// the selected units that can are paired, repeatedly the pair at the least centre distance,
+    /// the lower ids first on a tie, and a unit left over keeps its order. Each unit of a pair
+    /// follows the other; when they touch, both leave the world without a death and the merged
+    /// unit forms between them. An instant command that gives each half a follow: with Shift the
+    /// follow is queued behind the unit's orders.
+    Merge {
+        /// The unit to merge with; `None` pairs the selection.
+        partner: Option<EntityId>,
+    },
 }
 
 impl UnitOrder {
@@ -1154,6 +1166,11 @@ pub struct ArchetypeCapabilities {
     /// archetype that morphs into nothing.
     #[serde(default)]
     pub morphs: Vec<crate::morph::MorphSpec>,
+    /// The merge this unit makes with a partner into a new unit (5.0.14 `CAbilMerge`, the
+    /// templars' Archon Warp; plan `2026-12-15-hellbat-archon-battlecruiser` D-4); `None` for
+    /// every archetype that merges with nothing.
+    #[serde(default)]
+    pub merge: Option<crate::merge::MergeSpec>,
     /// The power fields this structure provides (5.0.14 `CBehaviorPowerSource`; plan
     /// `2026-12-02-morphs-larva-warpin-power` D-12). Empty for every archetype that powers
     /// nothing.

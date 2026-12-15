@@ -993,6 +993,18 @@ pub struct Entity {
     /// Amendment 1, D-13: a new Warp Gate holds a ready charge); read only on archetypes with a
     /// warp ability. Hashed.
     pub(crate) warp_charge: crate::production::WarpCharge,
+    /// The partner this unit walks to merge with (plan `2026-12-15-hellbat-archon-battlecruiser`
+    /// D-5): set on both units of a pair by the merge command, each naming the other, while each
+    /// follows the other; cleared when either half's order is replaced (the pair's mutual
+    /// cancellation) and when the pair merges. `None` for every unit not merging. Not yet hashed
+    /// (round A of the plan; WP5 encodes it).
+    pub(crate) merge_with: Option<EntityId>,
+    /// The exact ticks the merged unit has left to form (plan D-5, 5.0.14 `CAbilMerge` `Info`
+    /// `Time`): set when a merge creates the unit, on a unit spawned not completed, immobile and
+    /// unpushable; counted down once per update and cleared at zero or below, when the unit
+    /// completes. While it is set the unit is damageable but neither acts nor takes an order.
+    /// `None` for every other entity. Not yet hashed (round A of the plan; WP5 encodes it).
+    pub(crate) merging_remaining: Option<SimScalar>,
     /// The entity's autocast switches (plan `2026-12-07-autocast-toggle` D-3; 5.0.14 `Flags
     /// AutoCast`): bit `i` is its archetype's `i`-th autocast, on when set. Created with the
     /// archetype's `on_at_creation` bits, carried across an archetype switch by
@@ -1238,6 +1250,8 @@ impl Entity {
             morph: None,
             warp: None,
             warp_charge: crate::production::WarpCharge::READY,
+            merge_with: None,
+            merging_remaining: None,
             autocast: sim_types::AutocastMask::at_creation(&archetype.capabilities.autocasts),
             larva: start_larva(capabilities),
             larva_of: None,
@@ -2574,6 +2588,20 @@ impl Entity {
     #[must_use]
     pub const fn is_warping(&self) -> bool {
         self.warp.is_some()
+    }
+
+    /// The partner this unit walks to merge with (plan `2026-12-15-hellbat-archon-battlecruiser`
+    /// D-5); `None` when it is not merging.
+    #[must_use]
+    pub const fn merge_with(&self) -> Option<EntityId> {
+        self.merge_with
+    }
+
+    /// The exact ticks this merged unit has left to form (plan D-5); `None` once it has formed
+    /// and for every unit that did not come from a merge.
+    #[must_use]
+    pub const fn merging_remaining(&self) -> Option<SimScalar> {
+        self.merging_remaining
     }
 
     /// The gate's warp charge (plan D-13); ready on every entity that has not warped.

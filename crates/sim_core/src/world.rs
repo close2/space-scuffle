@@ -36,6 +36,7 @@ pub mod death_spawns;
 pub(crate) mod footprint_switch;
 mod garrison_orders;
 pub(crate) mod landing;
+pub mod merge;
 pub mod mode_switch;
 pub mod mode_zone;
 pub(crate) mod presentation;
@@ -538,6 +539,9 @@ impl SimWorld {
         self.trigger_attack_dashes();
         self.step_movement_and_steering();
         self.resolve_collisions_and_push();
+        // Merges after movement, so a pair that walked into contact merges this tick, and before
+        // weapons, so the pair fire no more (plan `2026-12-15-hellbat-archon-battlecruiser` D-5).
+        self.update_merges();
         self.step_weapons_and_projectiles();
         self.count_down_cast_locks();
         self.reap_dead_and_emit_shatter();

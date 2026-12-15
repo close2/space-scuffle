@@ -31,6 +31,7 @@ pub mod ids;
 pub mod larva;
 pub mod locomotion;
 pub mod math;
+pub mod merge;
 pub mod morph;
 pub mod placement;
 pub mod player_view;
@@ -83,6 +84,7 @@ pub use ids::{
 pub use larva::{LarvaBodySpec, LarvaSpec};
 pub use locomotion::StanceLocomotion;
 pub use math::{SimAngle, SimScalar, SimVec2};
+pub use merge::MergeSpec;
 pub use morph::{MorphSpec, DEFAULT_MORPH_REFUND_PERCENT};
 pub use placement::{PlacementFlag, PlacementFlags};
 pub use player_view::{

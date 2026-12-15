@@ -55,8 +55,8 @@ use crate::upgrades::{UpgradeDefFile, UpgradeEffectDef, UpgradeId};
 use serde::Deserialize;
 use sim_types::{
     AbilityEffectSpec, AbilitySpec, AbilityUsage, AnimState, AutocastSource, AutocastSpec,
-    CreepGenerationSpec, MorphSpec, PlaceStructureSpec, RallySlotSpec, RallySpec, SilhouetteClass,
-    UnitTypeId, WeaponClassId, WeaponSpec,
+    CreepGenerationSpec, MergeSpec, MorphSpec, PlaceStructureSpec, RallySlotSpec, RallySpec,
+    SilhouetteClass, UnitTypeId, WeaponClassId, WeaponSpec,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1218,6 +1218,7 @@ impl References for UnitArchetypeDef {
             order_targetable: _,
             creep_speed_multiplier: _,
             morph_only: _,
+            merge_only: _,
             permanently_cloaked: _,
         } = self;
         ground_weapon.walk(visitor)?;
@@ -1616,6 +1617,7 @@ impl References for CapabilitiesDef {
             death_spawn,
             creep_generation,
             morphs,
+            merge,
             larva_body: _,
             morph_orders_only: _,
             autocasts,
@@ -1633,7 +1635,22 @@ impl References for CapabilitiesDef {
         death_spawn.walk(visitor)?;
         creep_generation.walk(visitor)?;
         morphs.walk(visitor)?;
+        if let Some(merge) = merge {
+            merge.walk(visitor)?;
+        }
         autocasts.walk(visitor)
+    }
+}
+
+impl References for MergeSpec {
+    fn walk<V: ReferenceVisitor>(&mut self, visitor: &mut V) -> VisitResult {
+        let Self {
+            into,
+            ticks: _,
+            partners,
+        } = self;
+        visitor.archetype("merge.into", into)?;
+        each(partners, "merge.partners", V::archetype, visitor)
     }
 }
 
