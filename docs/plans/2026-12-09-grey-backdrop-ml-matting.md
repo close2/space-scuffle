@@ -2664,6 +2664,51 @@ Evidence §15 has the figures. The media pin is `1f3b91c66206838bc186636049c1918
   the hovering rule does not apply; it is held back with no override, and keeps its slate atlas. Its two new ledger
   lines stay as genuine hand-ins.
 
+### A7.16 As built: WP-H4c, the Nocturne Coven (2026-12-15, implementation agent)
+
+Evidence §17 has the figures. The media pin is `1f3b91c66206838bc186636049c191862acad5c9`.
+
+**What was built, as specified.**
+- 77 hand-in v2 ledger lines: every non-`damaged` g3 clip of the faction's 43 identities in the media repository,
+  none refused. The `--agent` text is WP-H4a's.
+- 30 identities baked from the checkout with `--media-source` and `--plates` and committed: 13 units and 17 of the
+  19 structures, 70 states, 196.3 MB of PNG in one commit. Each is the identity's first real atlas.
+- `audit-media --strict` passes, with 34 of 34 required identities; all 30 new atlases audit `Verified`.
+- **The owner's approval.** The owner said on 2026-12-15: "consider all sheets approved. as mentioned I can always
+  recreate them" (§A7.15). So this package had no review stop. The sheets are in `~/scratch/wp-h4c/review/`, one PNG
+  per identity under `states/`, with `items.json`.
+
+**Scale-lock overrides (owner's decision, 2026-12-15, extended by the orchestrator).** The default scale lock
+refused the seam repair of 12 states of 10 shipped units. The owner chose to "ignore the size-inconsistency" of
+`pulse_bot` (§A7.15), and the orchestrator extended that decision to every scale-lock seam refusal of the WP-H4
+packages. `loops.overrides` gives each refused state `scale_lock: false`, with a comment citing the decision and
+every figure: the Idles of `crypt_stalker`, `dread_nosferatu`, `necro_acolyte`, `spectral_lasher` and
+`blood_batling`, and the Walks of `blighted_bloater`, `blood_spitter`, `vampire_bat_fiend`, `abomination_behemoth`,
+`vampire_matriarch`, `spectral_lasher` and `blood_batling`. The cross-fade was chosen from the sheets:
+- the ground Walks take none, as the Swarm twins' Walks (a cross-fade doubles the legs at the restart);
+- `vampire_bat_fiend`'s Walk takes none either, because a cross-fade of 2 showed a double image of its whole body;
+- the other states keep the default of 2: their body stays single, and only an arm or the wings blend.
+
+**Placeholder retirement.** Main's `1429c811` made every Coven identity an interim placeholder (Q0227 (b)). As the
+list's header and the Swarm plan's D-5 prescribe, the hand-in commit deletes the 30 shipped identities' entries from
+`interim_placeholders.ron`; the bake wrote each identity's real atlas, record and manifest over the placeholder's
+copy. No Coven identity is a donor, so Amendment 9's `placeholders install` had nothing to re-copy. `placeholders
+check` passes with 80 placeholders.
+
+**Not shipped (an identity ships whole); each keeps its placeholder.**
+- `ghoul_thrall` publishes Cast, and `dread_gargoyle` and `grave_burrower` publish Attack, with no g3 clip for that
+  state in the media repository. The strict audit refuses an atlas without it (`PublishedActionMissing`). Their
+  other states would also need overrides: the scale lock refuses `ghoul_thrall`'s Walk (growth −1.34 %, departure
+  8.23 %), `dread_gargoyle`'s Idle (5.80 %, 8.58 %) and `grave_burrower`'s Walk (−0.53 %, 1.04 %).
+- Ten identities have no g3 clip at all: `soul_ferry`, `crypt_grub`, `burial_shroud`, the five shrouds
+  (`blighted_bloater_shroud`, `necro_mortar_shroud`, `grave_burrower_shroud`, `dread_nosferatu_shroud`,
+  `soul_ferry_shroud`) and the structures `grave_cairn` and `shadow_maw`.
+- Their ledger lines stay as genuine hand-ins.
+
+**Tests the hand-in needed.** None changed. The flipbook coverage list already named every Coven identity (the
+placeholders' flipbooks), and the four smog system goldens do not move: `smog_golden_tests` passes 19 of 19 on the
+new atlases with `main`'s values.
+
 ## Amendment 8 (planning, 2026-12-14): triage of the production refusals
 
 The g3 production run refused nine clips that Amendment 6's rule does not clear: six by P-5 (cut subject, one of them
