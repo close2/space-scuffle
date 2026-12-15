@@ -137,8 +137,9 @@ pub enum CardAction {
     /// queued, lowest ID first ([`hangar_cancel_recipient`]; plan
     /// `2026-12-01-death-spawns-and-hangar-commands` D-9).
     CancelHangarBuild,
-    /// Make this product from a larva of the selected larva spawner with the most larva standing,
-    /// lowest ID first (plan `2026-12-02-morphs-larva-warpin-power` D-9, WP8).
+    /// Make this product from a larva of the selection's larva spawner (a selected spawner, or the
+    /// spawner of a selected larva) with the most larva standing, lowest ID first (plan
+    /// `2026-12-02-morphs-larva-warpin-power` D-9, WP8; plan `2026-12-15-swarm-playable` D-10).
     Hatch(UnitTypeId),
 }
 
@@ -573,11 +574,35 @@ fn standing_larva(view: &PlayerView, id: EntityId) -> u8 {
     view.larva_spawner(id).map_or(0, |spawner| spawner.larva)
 }
 
-/// The selected finished spawner whose larva hatch `product` with the most larva left, lowest ID
-/// first, as UI policy (plan `2026-12-02-morphs-larva-warpin-power` WP8): the spawner stands in
-/// for larva's conjoined selection (B-281), which draws on every selected hatchery's larva.
-/// `ordered(id)` counts the products ordered from `id` and not yet delivered, which spend its
-/// larva, so two presses in one frame spread out. `None` when no selected spawner makes it.
+/// The viewer's spawners through which the selection makes the larva product `product`: each
+/// selected finished spawner that makes it, and the living spawner of each selected standing
+/// larva that morphs into it (plan `2026-12-15-swarm-playable` D-10: a larva selection trains
+/// through its hatchery, as 5.0.14's conjoined larva do). A spawner may repeat.
+fn larva_sources<'a>(
+    model: &'a HudModel,
+    facts: &'a [SelectedFact],
+    product: UnitTypeId,
+) -> impl Iterator<Item = EntityId> + 'a {
+    facts
+        .iter()
+        .filter(|fact| !fact.foundation)
+        .filter_map(move |fact| {
+            let archetype = model.catalog.archetype(fact.unit_type)?;
+            if archetype.larva_products.contains(&product) {
+                return Some(fact.id);
+            }
+            let spawner = model.view.larva_of(fact.id)?;
+            (archetype.morphs.contains(&product) && model.view.larva_spawner(spawner).is_some())
+                .then_some(spawner)
+        })
+}
+
+/// The spawner of the selection ([`larva_sources`]) whose larva hatch `product` with the most
+/// larva left, lowest ID first, as UI policy (plan `2026-12-02-morphs-larva-warpin-power` WP8;
+/// plan `2026-12-15-swarm-playable` D-10, Q0227 U-64: a press from larva of several hatcheries
+/// goes the same way). `ordered(id)` counts the products ordered from `id` and not yet delivered,
+/// which spend its larva, so two presses in one frame spread out. `None` when no spawner of the
+/// selection makes it.
 #[must_use]
 pub fn hatch_recipient(
     model: &HudModel,
@@ -585,36 +610,21 @@ pub fn hatch_recipient(
     product: UnitTypeId,
     ordered: impl Fn(EntityId) -> usize,
 ) -> Option<EntityId> {
-    facts
-        .iter()
-        .filter(|fact| !fact.foundation)
-        .filter(|fact| {
-            model
-                .catalog
-                .archetype(fact.unit_type)
-                .is_some_and(|spawner| spawner.larva_products.contains(&product))
-        })
-        .map(|fact| {
+    larva_sources(model, facts, product)
+        .map(|spawner| {
             let left =
-                usize::from(standing_larva(&model.view, fact.id)).saturating_sub(ordered(fact.id));
-            (left, std::cmp::Reverse(fact.id))
+                usize::from(standing_larva(&model.view, spawner)).saturating_sub(ordered(spawner));
+            (left, std::cmp::Reverse(spawner))
         })
         .max()
         .map(|(_, std::cmp::Reverse(id))| id)
 }
 
-/// The lock of a larva product made through the selected spawners: none while one has a larva.
+/// The lock of a larva product made through the selection's spawners ([`larva_sources`]): none
+/// while one has a larva.
 fn larva_lock(model: &HudModel, facts: &[SelectedFact], product: UnitTypeId) -> Option<CardLock> {
-    let standing = facts
-        .iter()
-        .filter(|fact| !fact.foundation)
-        .filter(|fact| {
-            model
-                .catalog
-                .archetype(fact.unit_type)
-                .is_some_and(|archetype| archetype.larva_products.contains(&product))
-        })
-        .any(|fact| standing_larva(&model.view, fact.id) > 0);
+    let standing = larva_sources(model, facts, product)
+        .any(|spawner| standing_larva(&model.view, spawner) > 0);
     (!standing).then_some(CardLock::NoLarva)
 }
 
@@ -1372,7 +1382,9 @@ fn production_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl F
 
 /// Calls `emit` with the entry of the morph option `option` into `target`, if the selection can
 /// make it: a larva product through a selected spawner (which keeps making them while it morphs
-/// itself, V6), otherwise a selected source's own morph. One command per press: the simulation
+/// itself, V6) or through the living spawner of a selected larva (plan
+/// `2026-12-15-swarm-playable` D-10), otherwise a selected source's own morph (a larva whose
+/// spawner died morphs itself). One command per press: the simulation
 /// morphs one selected source (Q0176's default (a)); the option's price is the morph's increment,
 /// for a larva product the egg's, and `count` the units it hatches.
 fn morph_entry(
@@ -1386,7 +1398,7 @@ fn morph_entry(
         product: target,
         count: option.count,
     };
-    if completed(model, facts).any(|a| a.larva_products.contains(&target)) {
+    if larva_sources(model, facts, target).next().is_some() {
         let mut entry = option_entry(model, option, CardAction::Hatch(target), hatch);
         if entry.lock.is_none() {
             entry.lock = larva_lock(model, facts, target);
@@ -4494,32 +4506,100 @@ mod tests {
         Ok(())
     }
 
-    /// WP8: a selected larva offers the same products as its own morphs, named as products.
+    /// WP8 and plan `2026-12-15-swarm-playable` D-10: a selected larva offers the same products
+    /// as its own morphs, named as products; while its spawner lives each trains through that
+    /// spawner (`Hatch`, the hatchery's own command), and once the spawner is dead the larva
+    /// morphs itself.
     #[test]
     fn a_selected_larva_morphs_into_its_products() -> TestResult {
         let mut world = flat_world()?;
         let hatchery = spawner(&mut world, 30)?;
         let larva = world.spawn_larva(hatchery)?.ok_or("a place for a larva")?;
         let products = larva_products(&world, hatchery)?;
-        let card = card_for(&world, &[larva]);
-        for (product, price, count, _) in &products {
-            let slot = slot_with(
-                &card,
-                CardLabel::Hatch {
-                    product: *product,
-                    count: *count,
-                },
-            )
-            .ok_or("a larva product entry")?;
-            assert_eq!(
-                slot.action,
-                CardAction::Order(UnitOrder::Morph { into: *product })
-            );
-            assert_eq!(slot.price, Some(*price));
+        let check = |world: &SimWorld, through_spawner: bool| -> TestResult {
+            let card = card_for(world, &[larva]);
+            for (product, price, count, _) in &products {
+                let slot = slot_with(
+                    &card,
+                    CardLabel::Hatch {
+                        product: *product,
+                        count: *count,
+                    },
+                )
+                .ok_or("a larva product entry")?;
+                let action = if through_spawner {
+                    CardAction::Hatch(*product)
+                } else {
+                    CardAction::Order(UnitOrder::Morph { into: *product })
+                };
+                assert_eq!(slot.action, action);
+                assert_eq!(slot.price, Some(*price));
+            }
+            assert!(!labels(&card)
+                .iter()
+                .any(|label| matches!(label, CardLabel::Morph(_))));
+            Ok(())
+        };
+        check(&world, true)?;
+        let model = model_of(&world, &[]);
+        let (product, ..) = products.first().copied().ok_or("a product")?;
+        assert_eq!(
+            hatch_recipient(&model, &[fact(&world, larva)], product, |_| 0),
+            Some(hatchery),
+            "a press from the larva goes to its hatchery"
+        );
+        world.entities.get_mut(&hatchery).ok_or("the hatchery")?.hp = sim_types::SimScalar::ZERO;
+        order(&mut world, Vec::new());
+        assert!(world.entities.contains_key(&larva), "the larva outlives it");
+        check(&world, false)
+    }
+
+    /// P-13 (plan `2026-12-15-swarm-playable` D-10, Q0227 U-64): a press from larva of two
+    /// hatcheries goes to the hatchery with the most standing larva not yet ordered, the lowest ID
+    /// on a tie, as a press from the hatcheries themselves does; the larva lock lifts while one
+    /// of them has a larva.
+    #[test]
+    fn a_press_from_conjoined_larva_goes_to_their_hatchery() -> TestResult {
+        let mut world = flat_world()?;
+        let first = spawner(&mut world, 20)?;
+        let second = spawner(&mut world, 50)?;
+        let one = world.spawn_larva(first)?.ok_or("a larva")?;
+        let mut two = Vec::new();
+        for _ in 0..2 {
+            two.push(world.spawn_larva(second)?.ok_or("a larva")?);
         }
-        assert!(!labels(&card)
-            .iter()
-            .any(|label| matches!(label, CardLabel::Morph(_))));
+        let (product, ..) = larva_products(&world, first)?
+            .into_iter()
+            .find(|(.., required)| required.is_none())
+            .ok_or("a product without a requirement")?;
+        let model = model_of(&world, &[]);
+        let facts: Vec<_> = std::iter::once(one)
+            .chain(two.iter().copied())
+            .map(|id| fact(&world, id))
+            .collect();
+        assert_eq!(
+            hatch_recipient(&model, &facts, product, |_| 0),
+            Some(second)
+        );
+        let one_on_its_way = |id| usize::from(id == second);
+        assert_eq!(
+            hatch_recipient(&model, &facts, product, one_on_its_way),
+            Some(first),
+            "a tie goes to the lowest ID"
+        );
+        assert_eq!(
+            hatch_recipient(&model, &facts[..1], product, |_| 0),
+            Some(first),
+            "one larva's hatchery"
+        );
+        let card = card_for(&world, &[one]);
+        let count = larva_products(&world, first)?
+            .into_iter()
+            .find(|(candidate, ..)| *candidate == product)
+            .map(|(_, _, count, _)| count)
+            .ok_or("the product")?;
+        let slot = slot_with(&card, CardLabel::Hatch { product, count }).ok_or("the entry")?;
+        assert_eq!(slot.lock, None, "a larva stands");
         Ok(())
     }
 

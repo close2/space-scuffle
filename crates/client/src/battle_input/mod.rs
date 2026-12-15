@@ -49,6 +49,7 @@ use sim_core::SimWorld;
 use sim_types::enums::ShapeKind;
 use sim_types::{BubbleRenderInstance, EntityId, PlayerId, ResourceNodeId, SimVec2, UnitOrder};
 
+use crate::battle_hud::model::HudModel;
 use crate::battle_pipeline::commands::{any_recipient, CastOrder, ModeDirection, SubmissionError};
 use crate::battle_pipeline::fog::{presence_of, BattleFog};
 use crate::battle_pipeline::session::BattleSession;
@@ -153,6 +154,9 @@ pub struct BattleView<'w, 's> {
     fog: Option<Res<'w, BattleFog>>,
     /// Raised-body looks for pillar-capsule picking and foot box-selection.
     raised_looks: Option<Res<'w, RaisedLooks>>,
+    /// The HUD's viewer-scoped model, whose `PlayerView` names each standing larva's spawner for
+    /// conjoined selection (plan `2026-12-15-swarm-playable` D-10); absent without a HUD.
+    hud: Option<Res<'w, HudModel>>,
     bubbles: BubbleQuery<'w, 's>,
 }
 
@@ -188,6 +192,15 @@ pub struct PointerAim {
 }
 
 impl BattleView<'_, '_> {
+    /// `owner`'s view from the HUD, when the HUD is written for `owner`: what conjoined larva
+    /// selection reads (plan `2026-12-15-swarm-playable` D-10).
+    fn larva_view(&self, owner: PlayerId) -> Option<&sim_types::PlayerView> {
+        self.hud
+            .as_deref()
+            .filter(|model| model.viewer == Some(owner))
+            .map(|model| &model.view)
+    }
+
     /// Whether a battle is on screen and its controls may act.
     pub(crate) fn is_open(&self, session: &BattleSession) -> bool {
         controls_open(&self.lab, session)
@@ -645,7 +658,8 @@ fn handle_normal_pointer(
                     if !shift {
                         selection.clear();
                     }
-                    selection.extend(view.units_in_box(world, owner, area));
+                    let boxed = view.units_in_box(world, owner, area);
+                    selection.extend_conjoined(&boxed, view.larva_view(owner));
                 }
             }
         }
@@ -886,11 +900,14 @@ fn apply_click(
     let picked = view
         .ray(position)
         .and_then(|ray| view.pick_unit(world, owner, ray));
+    // A larva comes with its spawner's other standing larva (plan `2026-12-15-swarm-playable`
+    // D-10, B-281).
+    let larva = view.larva_view(owner);
     match picked {
-        Some(unit) if unit.owner == owner && additive => selection.toggle(unit.id),
+        Some(unit) if unit.owner == owner && additive => selection.toggle_conjoined(unit.id, larva),
         // Shift only adds to an army, and a foreign unit can never join one.
         _ if additive => {}
-        Some(unit) if unit.owner == owner => selection.select_only(unit.id),
+        Some(unit) if unit.owner == owner => selection.select_conjoined(unit.id, larva),
         Some(unit) => selection.inspect(unit.id),
         None => selection.clear(),
     }
@@ -975,6 +992,8 @@ pub fn collect_key_intent(
                     selection.assign_group(index);
                 } else {
                     selection.recall_group(index);
+                    let owner = view.presentation.controlled;
+                    selection.join_conjoined(owner.and_then(|owner| view.larva_view(owner)));
                 }
             } else if event.key_code == CANCEL_KEY {
                 *mode = CommandMode::Normal;

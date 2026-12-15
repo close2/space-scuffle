@@ -1191,3 +1191,54 @@ fn a_refused_larva_order_and_its_morph_commute() -> TestResult {
     assert_eq!(run(true)?, run(false)?);
     Ok(())
 }
+
+/// P-13 of plan `2026-12-15-swarm-playable` (the view half, D-10, B-281): the viewer's view lists
+/// each standing larva with its spawner, in ID order; a larva's conjoined larva are exactly its
+/// spawner's standing ones; an egg leaves the list and keeps its spawner's group short by one.
+#[test]
+fn the_view_lists_each_standing_larva_with_its_spawner() -> TestResult {
+    let mut field = Field::new(11)?;
+    let first = field.hatchery;
+    let second = field.structure("Hatchery", (40, 40))?;
+    field.fill(first, 2)?;
+    field.fill(second, 3)?;
+    let mut view = sim_types::PlayerView::default();
+    field.world.write_player_view(ME, &mut view);
+    let mut expected: Vec<(EntityId, EntityId)> = [first, second]
+        .iter()
+        .flat_map(|&spawner| {
+            field
+                .larva(spawner)
+                .into_iter()
+                .map(move |id| (id, spawner))
+        })
+        .collect();
+    expected.sort_unstable();
+    let listed: Vec<(EntityId, EntityId)> = view
+        .larva
+        .iter()
+        .map(|larva| (larva.entity, larva.larva_of))
+        .collect();
+    assert_eq!(listed, expected);
+    for spawner in [first, second] {
+        let mut own = field.larva(spawner);
+        own.sort_unstable();
+        for &larva in &own {
+            assert_eq!(view.larva_of(larva), Some(spawner));
+            assert_eq!(view.conjoined_larva(larva).collect::<Vec<_>>(), own);
+        }
+    }
+    assert_eq!(
+        view.conjoined_larva(first).count(),
+        0,
+        "a spawner is no larva"
+    );
+    let drone = field.id("Drone")?;
+    let receipt = field.produce(second, drone)?.map_err(|e| e.to_string())?;
+    field.world.write_player_view(ME, &mut view);
+    assert_eq!(view.larva_of(receipt.producer), None, "the egg is no larva");
+    let remaining = field.larva(second);
+    assert_eq!(remaining.len(), 2);
+    assert_eq!(view.conjoined_larva(remaining[0]).count(), 2);
+    Ok(())
+}

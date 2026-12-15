@@ -39,7 +39,7 @@ use sim_types::Supply;
 use sim_types::{
     AbilityLockView, AttackSnapshotView, AutocastMask, AutocastSource, AutocastView, CarrierView,
     CastStateView, ChannelStateView, CommandOptionView, CommandSubject, CreepGenerationView,
-    EntityId, HangarView, LarvaSpawnerView, ModeStateView, OptionLock, OrderPathKind,
+    EntityId, HangarView, LarvaSpawnerView, LarvaView, ModeStateView, OptionLock, OrderPathKind,
     OrderPathView, PlaceStructureSpec, PlacementFlag, PlacementFlags, PlayerId, PlayerStatusView,
     PlayerView, QueuedItem, QueuedJobView, RallyTarget, RallyView, RememberedStructureView,
     ResourceNodeId, ShapeKind, SimScalar, SimVec2, SiteRefusal, StructureAlertView,
@@ -428,6 +428,14 @@ impl SimWorld {
                 total_ticks: whole_ticks(morph.total),
                 count: spec.map_or(1, |spec| spec.count),
                 hatches: spec.is_some_and(|spec| spec.hatch_range.is_some()),
+            });
+        }
+        // A standing larva and its spawner (plan `2026-12-15-swarm-playable` D-10): an egg keeps
+        // its link but is no longer a larva to select.
+        if let Some(link) = entity.larva_of().filter(|_| entity.morph().is_none()) {
+            out.larva.push(LarvaView {
+                entity: entity.id,
+                larva_of: link.spawner,
             });
         }
         if let (Some(state), Some(spec)) = (entity.larva(), arch.capabilities.larva.as_ref()) {

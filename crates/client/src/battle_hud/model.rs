@@ -37,11 +37,15 @@ use crate::battle_selection::BattleSelection;
 use crate::bubble_shader::FlipbookRegistry;
 use crate::media::ClientMediaStatus;
 
-/// Selected units of one type.
+/// Selected units of one type; standing larva also of one spawner (plan
+/// `2026-12-15-swarm-playable` D-10: the panel shows conjoined larva per hatchery, with the count).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SelectionGroup {
     /// The type all of these units share.
     pub unit_type: UnitTypeId,
+    /// The spawner these standing larva belong to (`PlayerView::larva_of`); `None` for every
+    /// other group.
+    pub larva_of: Option<EntityId>,
     /// How many are selected.
     pub count: usize,
     /// Cached display text.
@@ -171,8 +175,9 @@ pub struct HudModel {
     /// Retained slots, of which the first `group_count` are live.
     groups: Vec<SelectionGroup>,
     group_count: usize,
-    /// Scratch list of selected types, sorted during a rebuild.
-    selected_types: Vec<UnitTypeId>,
+    /// Scratch list of selected types, each with a standing larva's spawner, sorted during a
+    /// rebuild.
+    selected_types: Vec<(UnitTypeId, Option<EntityId>)>,
     /// The selection, unit by unit.
     facts: Vec<SelectedFact>,
     /// How many times the selection has changed.
@@ -328,12 +333,13 @@ impl HudModel {
             })
         }));
         self.selected_types.clear();
+        let view = &self.view;
         self.selected_types.extend(
             selection
                 .ids()
                 .iter()
                 .filter_map(|id| bubble_of(bubbles, *id))
-                .map(|bubble| bubble.unit_type),
+                .map(|bubble| (bubble.unit_type, view.larva_of(bubble.entity_id))),
         );
         self.selected_types.sort_unstable();
         // PERFORMANCE RATIONALE:
@@ -343,21 +349,28 @@ impl HudModel {
         // Trade-off: `group_count` must be respected, so readers go through `selection_groups`.
         self.group_count = 0;
         let mut start = 0;
-        while let Some(&unit_type) = self.selected_types.get(start) {
+        while let Some(&(unit_type, larva_of)) = self.selected_types.get(start) {
             let run = self.selected_types[start..]
                 .iter()
-                .take_while(|candidate| **candidate == unit_type)
+                .take_while(|candidate| **candidate == (unit_type, larva_of))
                 .count();
             if self.group_count == self.groups.len() {
                 self.groups.push(SelectionGroup::default());
             }
             let label = self.catalog.label(unit_type);
+            let spawner = larva_of
+                .and_then(|spawner| bubble_of(bubbles, spawner))
+                .map(|bubble| self.catalog.label(bubble.unit_type));
             let group = &mut self.groups[self.group_count];
-            if group.unit_type != unit_type || group.count != run {
+            if group.unit_type != unit_type || group.larva_of != larva_of || group.count != run {
                 group.unit_type = unit_type;
+                group.larva_of = larva_of;
                 group.count = run;
                 group.label.clear();
-                let _ = write!(group.label, "{run} × {label}");
+                let _ = match spawner {
+                    Some(spawner) => write!(group.label, "{run} × {label} of {spawner}"),
+                    None => write!(group.label, "{run} × {label}"),
+                };
             }
             self.group_count += 1;
             start += run;
