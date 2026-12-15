@@ -51,5 +51,15 @@ WeaponData:N` is line N of that layer's file. One Normal second is 25 / 1.4 = 17
 
 ## 3. Round A: worlds that move (S-R1)
 
-The run of `cargo test -p sim_core` on the WP4 tree (goldens, pins, the matrix at its seeds of record): see the
-hand-back of round A; recorded here by round B with the WP5 probe.
+`cargo test -p sim_core --no-fail-fast` on the WP4 tree (`9f880408`, log `~/scratch/roster-build/simcore-tests2.log`):
+`golden_replay_tests` 7 passed (every checkpoint identical at schema 93), `sc2_who_wins_matchup_matrix_tests` 4
+passed (every existing battle keeps its recorded outcome on every seed), the checksum, determinism, Horizon and
+faction-derivation suites passed (P-20: the Coven derivation's output unchanged). The only failures were catalog
+tables that list every row and lacked the three analogues (`catalog_reference_values_tests`,
+`weapon_catalog_rules_tests`, `splash_arc_tests`, `missile_mover_tests`); their rows were added in `e50ea63a`
+and the four files pass. **S-R1 did not fire: no pinned world moved.**
+
+`cargo gate quick` on `e50ea63a`: 241 of 243 targets passed; `asset_baker/prompt_tests` (the unit prompt golden
+lacked the three analogues' nine lines) and `client/effect_catalog_tests` (the Brawler's cone took over the
+Outrider's reviewed `flame_line` GPU subject; the Dreadnought named its ground battery's looks on the wrong slot)
+were fixed in `604ae4ad` and pass alone. The quick tier on the final tree is queued (`~/scratch/roster-build/RUN.sh`).
