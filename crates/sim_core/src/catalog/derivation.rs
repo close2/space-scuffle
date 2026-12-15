@@ -55,8 +55,8 @@ use crate::upgrades::{UpgradeDefFile, UpgradeEffectDef, UpgradeId};
 use serde::Deserialize;
 use sim_types::{
     AbilityEffectSpec, AbilitySpec, AbilityUsage, AnimState, AutocastSource, AutocastSpec,
-    CreepGenerationSpec, MorphSpec, PlaceStructureSpec, RallySlotSpec, RallySpec, SilhouetteClass,
-    UnitTypeId, WeaponClassId, WeaponSpec,
+    CreepGenerationSpec, MergeSpec, MorphSpec, PlaceStructureSpec, RallySlotSpec, RallySpec,
+    SilhouetteClass, UnitTypeId, WeaponClassId, WeaponSpec,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1218,6 +1218,7 @@ impl References for UnitArchetypeDef {
             order_targetable: _,
             creep_speed_multiplier: _,
             morph_only: _,
+            merge_only: _,
             permanently_cloaked: _,
         } = self;
         ground_weapon.walk(visitor)?;
@@ -1444,6 +1445,17 @@ impl References for UpgradeEffectDef {
                 ability_name: _,
                 cast_range_delta: _,
             } => visitor.archetype("effects.target_slug", target_slug),
+            // A morph re-timing names its morph by source and target archetype (plan
+            // `2026-12-15-hellbat-archon-battlecruiser` D-2, D-12): both derive.
+            Self::ModifyMorphTiming {
+                source_slug,
+                into_slug,
+                ticks_delta: _,
+                random_delay_max_delta: _,
+            } => {
+                visitor.archetype("effects.source_slug", source_slug)?;
+                visitor.archetype("effects.into_slug", into_slug)
+            }
         }
     }
 }
@@ -1605,6 +1617,7 @@ impl References for CapabilitiesDef {
             death_spawn,
             creep_generation,
             morphs,
+            merge,
             larva_body: _,
             morph_orders_only: _,
             autocasts,
@@ -1622,7 +1635,22 @@ impl References for CapabilitiesDef {
         death_spawn.walk(visitor)?;
         creep_generation.walk(visitor)?;
         morphs.walk(visitor)?;
+        if let Some(merge) = merge {
+            merge.walk(visitor)?;
+        }
         autocasts.walk(visitor)
+    }
+}
+
+impl References for MergeSpec {
+    fn walk<V: ReferenceVisitor>(&mut self, visitor: &mut V) -> VisitResult {
+        let Self {
+            into,
+            ticks: _,
+            partners,
+        } = self;
+        visitor.archetype("merge.into", into)?;
+        each(partners, "merge.partners", V::archetype, visitor)
     }
 }
 
@@ -1771,6 +1799,8 @@ impl References for MorphSpec {
             hatch_range: _,
             disables_autocast_ticks: _,
             count: _,
+            random_delay_max_ticks: _,
+            to_selection: _,
         } = self;
         visitor.archetype("morphs.into", into)?;
         if let Some(via) = via {
@@ -1834,6 +1864,13 @@ impl References for AbilitySpec {
             transient: _,
             // A channel holds only a range slop and flags: numbers, never a reference.
             channel: _,
+            // The prep, its slop, the finish hold and the flags are numbers (plan
+            // `2026-12-15-hellbat-archon-battlecruiser` D-6 to D-8, D-12); the twin copies them.
+            prep_ticks: _,
+            range_slop: _,
+            uninterruptible: _,
+            silences_weapons: _,
+            finish_ticks: _,
         } = self;
         let AbilityUsage {
             automatic: _,

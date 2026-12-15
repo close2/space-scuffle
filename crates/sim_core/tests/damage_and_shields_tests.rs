@@ -116,6 +116,7 @@ fn dummy_target_archetype(
         selectable: true,
         order_targetable: true,
         morph_only: false,
+        merge_only: false,
     }
 }
 

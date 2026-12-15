@@ -352,10 +352,13 @@ fn b257_an_arcs_splash_event_carries_its_facing_and_half_angle() {
     assert_eq!(circle, vec![None], "a circle publishes no arc");
 }
 
-/// A-4: every shipped arc carries the 5.0.14 Ultralisk cleave's `KaiserBladesDamage` area: one
-/// zone of radius 2 at fraction 0.33, 180° wide (the 45° entry of the same radius and fraction
-/// lies inside it), centred on the target's near edge (`OffsetByUnitRadius` from `DU_WEAP`), on a
-/// melee weapon; and at least one row carries one.
+/// A-4: every shipped arc centred on its target carries the 5.0.14 Ultralisk cleave's
+/// `KaiserBladesDamage` area: one zone of radius 2 at fraction 0.33, 180° wide (the 45° entry of
+/// the same radius and fraction lies inside it), centred on the target's near edge
+/// (`OffsetByUnitRadius` from `DU_WEAP`), on a melee weapon; and at least one row carries one.
+/// Every arc centred on its attacker is the Hellbat's `HellionTankSearch` (plan
+/// `2026-12-15-hellbat-archon-battlecruiser` V-1): 45° wide, one zone of radius 2 beyond the
+/// attacker's own radius at fraction 1, not offset.
 #[test]
 fn b19_the_shipped_arcs_are_the_ultralisk_cleave() {
     let world = world();
@@ -373,6 +376,24 @@ fn b19_the_shipped_arcs_are_the_ultralisk_cleave() {
         })
         .collect();
     assert!(!arcs.is_empty(), "the shipped catalog carries an arc");
+    let (at_attacker, arcs): (Vec<_>, Vec<_>) = arcs
+        .into_iter()
+        .partition(|(_, splash)| splash.impact == SplashImpact::Attacker);
+    assert!(!at_attacker.is_empty(), "the Hellbat analogue's cone");
+    for (weapon, splash) in at_attacker {
+        assert_eq!(
+            splash.shape,
+            SplashShape::Arc(SplashArc {
+                // 22.5° either side: 65 536 × 22.5 ÷ 360 binary units.
+                half_angle: SimAngle::from_raw(4096)
+            }),
+            "{}",
+            weapon.name
+        );
+        assert_eq!(splash.zones.len(), 1, "{}", weapon.name);
+        assert_eq!(splash.zones[0].fraction, SimScalar::ONE);
+        assert!(!splash.offset_by_unit_radius);
+    }
     for (weapon, splash) in arcs {
         assert!(weapon.melee, "{}", weapon.name);
         assert_eq!(

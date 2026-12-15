@@ -881,6 +881,7 @@ fn a_second_tongue_never_meets_a_unit_whose_pull_is_under_way() {
             origin,
             source_point: source,
             target: sim_types::EffectTarget::Unit(target),
+            cast_point: None,
         };
         world.run_effect(root, walk(at(14.0, 20.0), at(18.0, 20.0)));
         for _ in 0..offset {

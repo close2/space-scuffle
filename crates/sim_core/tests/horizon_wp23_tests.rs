@@ -157,7 +157,11 @@ fn solver_is_unaffected_by_wp23() {
 /// structure's open footprint, each player's placement-only memory and the schema number are hashed;
 /// behaviour unchanged (WP4's trace-identity probe reproduces the previous value at schema 92, and no
 /// tumor burrows here; evidence §5).
-const SOLVER_GAP_A_CHECKSUM: u64 = 14_339_634_413_033_209_323;
+/// Re-pinned for checksum schema 94 (plan `2026-12-15-hellbat-archon-battlecruiser` WP8, 93 -> 94):
+/// each entity's merge and cast holds, each effect context's cast point and the merge command's
+/// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
+/// schema 93, reproduces the previous value).
+const SOLVER_GAP_A_CHECKSUM: u64 = 5_590_023_111_248_973_528;
 /// `Solver`'s world checksum after `gap` XD 7,065,557, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -223,7 +227,11 @@ const SOLVER_GAP_A_CHECKSUM: u64 = 14_339_634_413_033_209_323;
 /// structure's open footprint, each player's placement-only memory and the schema number are hashed;
 /// behaviour unchanged (WP4's trace-identity probe reproduces the previous value at schema 92, and no
 /// tumor burrows here; evidence §5).
-const SOLVER_GAP_B_CHECKSUM: u64 = 3_466_988_268_789_572_069;
+/// Re-pinned for checksum schema 94 (plan `2026-12-15-hellbat-archon-battlecruiser` WP8, 93 -> 94):
+/// each entity's merge and cast holds, each effect context's cast point and the merge command's
+/// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
+/// schema 93, reproduces the previous value).
+const SOLVER_GAP_B_CHECKSUM: u64 = 11_022_451_649_859_830_792;
 /// `Solver`'s world checksum after `gap` development seed 759, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -289,7 +297,11 @@ const SOLVER_GAP_B_CHECKSUM: u64 = 3_466_988_268_789_572_069;
 /// structure's open footprint, each player's placement-only memory and the schema number are hashed;
 /// behaviour unchanged (WP4's trace-identity probe reproduces the previous value at schema 92, and no
 /// tumor burrows here; evidence §5).
-const SOLVER_GAP_DEV_CHECKSUM: u64 = 16_499_439_432_672_052_901;
+/// Re-pinned for checksum schema 94 (plan `2026-12-15-hellbat-archon-battlecruiser` WP8, 93 -> 94):
+/// each entity's merge and cast holds, each effect context's cast point and the merge command's
+/// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
+/// schema 93, reproduces the previous value).
+const SOLVER_GAP_DEV_CHECKSUM: u64 = 3_245_180_227_934_832_264;
 /// `Solver`'s world checksum after `cross` development seed 1, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -355,7 +367,11 @@ const SOLVER_GAP_DEV_CHECKSUM: u64 = 16_499_439_432_672_052_901;
 /// structure's open footprint, each player's placement-only memory and the schema number are hashed;
 /// behaviour unchanged (WP4's trace-identity probe reproduces the previous value at schema 92, and no
 /// tumor burrows here; evidence §5).
-const SOLVER_CROSS_CHECKSUM: u64 = 4_419_756_709_065_474_902;
+/// Re-pinned for checksum schema 94 (plan `2026-12-15-hellbat-archon-battlecruiser` WP8, 93 -> 94):
+/// each entity's merge and cast holds, each effect context's cast point and the merge command's
+/// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
+/// schema 93, reproduces the previous value).
+const SOLVER_CROSS_CHECKSUM: u64 = 6_111_108_218_419_995_879;
 /// `Solver`'s world checksum after `enemy-press` development seed 311, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -427,4 +443,8 @@ const SOLVER_CROSS_CHECKSUM: u64 = 4_419_756_709_065_474_902;
 /// structure's open footprint, each player's placement-only memory and the schema number are hashed;
 /// behaviour unchanged (WP4's trace-identity probe reproduces the previous value at schema 92, and no
 /// tumor burrows here; evidence §5).
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 9_023_805_665_446_997_893;
+/// Re-pinned for checksum schema 94 (plan `2026-12-15-hellbat-archon-battlecruiser` WP8, 93 -> 94):
+/// each entity's merge and cast holds, each effect context's cast point and the merge command's
+/// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
+/// schema 93, reproduces the previous value).
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 15_223_193_489_116_969_073;

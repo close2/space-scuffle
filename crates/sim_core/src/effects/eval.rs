@@ -142,6 +142,7 @@ impl SimWorld {
             | EffectNode::ModifyVitals { .. }
             | EffectNode::CancelOrders { .. }
             | EffectNode::QueueLarvaInject { .. }
+            | EffectNode::Teleport { .. }
             | EffectNode::Displace { .. } => None,
         }
     }
@@ -250,6 +251,16 @@ impl SimWorld {
             }
             EffectNode::Displace { .. } => {
                 self.start_displacement(id, unit?, context);
+                None
+            }
+            EffectNode::Teleport {
+                unit: which,
+                placement_range,
+                spawn_range,
+            } => {
+                let (moved, _) = self.status_bearer(which, unit, context)?;
+                let point = context.cast_point?;
+                self.teleport_by_effect(moved, point, placement_range, spawn_range);
                 None
             }
         }

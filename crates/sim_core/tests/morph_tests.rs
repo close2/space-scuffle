@@ -183,6 +183,8 @@ fn rows(catalog: &mut UnitCatalog) -> Result<Rows, Box<dyn Error>> {
         hatch_range: None,
         disables_autocast_ticks: None,
         count: 1,
+        random_delay_max_ticks: SimScalar::ZERO,
+        to_selection: false,
     };
     catalog.get_mut(source)?.capabilities.morphs = vec![spec.clone()];
     let product_slug = slug(catalog, cocoon)?;

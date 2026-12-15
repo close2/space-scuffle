@@ -261,6 +261,19 @@ fn mode_channel_ticks(timing: ChannelTiming, rng: &mut impl Rng) -> u16 {
     u16::try_from(i64::from(base).saturating_add(whole)).unwrap_or(u16::MAX)
 }
 
+/// Starts the cooldown of `entity`'s ability at `ability_index` at `cooldown_ticks` and, when it
+/// `spends_use`, counts one more use of it: the bookkeeping of a committed cast.
+fn spend_ability(entity: &mut Entity, ability_index: u8, cooldown_ticks: u16, spends_use: bool) {
+    if let Some(cooldown) = entity.ability_cooldowns.get_mut(usize::from(ability_index)) {
+        *cooldown = cooldown_ticks;
+    }
+    if spends_use {
+        if let Some(used) = entity.ability_uses.get_mut(usize::from(ability_index)) {
+            *used = used.saturating_add(1);
+        }
+    }
+}
+
 /// Starts `entity`'s switch of the `SwitchMode` `effect` of its archetype `arch`: a channel of
 /// `channel_ticks` that resolves the ability `pending` names (index and targets), or the
 /// transition at once when the channel is 0 ticks. The unit stops: a morph is not transient;
@@ -971,14 +984,7 @@ impl SimWorld {
             entity.commit_overclock(prepared);
         }
         entity.energy = energy;
-        if let Some(cooldown) = entity.ability_cooldowns.get_mut(usize::from(ability_index)) {
-            *cooldown = cooldown_ticks;
-        }
-        if spends_use {
-            if let Some(used) = entity.ability_uses.get_mut(usize::from(ability_index)) {
-                *used = used.saturating_add(1);
-            }
-        }
+        spend_ability(entity, ability_index, cooldown_ticks, spends_use);
 
         match effect {
             AbilityEffectSpec::Overclock(_)
@@ -1027,13 +1033,18 @@ impl SimWorld {
             AbilityEffectSpec::Salvage(spec) => entity.start_salvage(spec),
         }
 
-        self.start_effect_walks(
-            entity_id,
-            ability_index,
-            &effect,
-            (origin, destination),
-            (target_pos, target_entity),
-        );
+        // A cast with a prep holds its effect, and one with a finish its caster (plan
+        // `2026-12-15-hellbat-archon-battlecruiser` D-7, D-8).
+        let ability = arch.abilities.get(usize::from(ability_index));
+        if !entity.begin_cast_holds(ability, ability_index, &effect, (target_pos, target_entity)) {
+            self.start_effect_walks(
+                entity_id,
+                ability_index,
+                &effect,
+                (origin, destination),
+                (target_pos, target_entity),
+            );
+        }
         if let Some((structure, site)) = site {
             self.lay_cast_foundation(entity_id, owner, structure, site)?;
         }
@@ -1175,7 +1186,7 @@ impl SimWorld {
     /// Starts the walk of an `Effect` ability's root for a committed cast: the target unit if
     /// one was given, else the target point; `origin` is the point admission placed (plan
     /// `2026-11-10-spellcaster-mechanics` D-6) and the source point the caster's position.
-    fn start_cast_walk(
+    pub(crate) fn start_cast_walk(
         &mut self,
         caster: EntityId,
         ability_index: u8,
@@ -1204,6 +1215,7 @@ impl SimWorld {
             origin,
             source_point: entity.position,
             target,
+            cast_point: target_pos.filter(|_| target_entity.is_none()),
         };
         self.run_effect_walk(root, context);
     }

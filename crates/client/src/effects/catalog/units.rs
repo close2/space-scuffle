@@ -672,7 +672,8 @@ fn push_children(spells: &SpellCatalog, kind: EffectNode, stack: &mut Vec<SpellE
         | EffectNode::RemoveStatus { .. }
         | EffectNode::ModifyVitals { .. }
         | EffectNode::CancelOrders { .. }
-        | EffectNode::QueueLarvaInject { .. } => {}
+        | EffectNode::QueueLarvaInject { .. }
+        | EffectNode::Teleport { .. } => {}
     }
 }
 

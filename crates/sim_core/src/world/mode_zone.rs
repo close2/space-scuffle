@@ -309,6 +309,7 @@ impl SimWorld {
                 origin: point,
                 source_point: caster.position,
                 target: EffectTarget::Unit(target.id),
+                cast_point: None,
             };
             if passes_filter(
                 filter,

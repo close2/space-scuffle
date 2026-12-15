@@ -62,7 +62,7 @@ matrix battles, and work across `sim_types`, `sim_core`, `sim_fixtures`, `asset_
 
 ## 1. Summary
 
-- **Hellbat analogue `napalm_brawler` ("Pyre Brawler", unit type 57).** 135 life, Light + Biological + Mechanical,
+- **Hellbat analogue `napalm_brawler` ("Pyre Brawler", unit type 81; Amendment 1).** 135 life, Light + Biological + Mechanical,
   speed 0.126 per tick, cargo 4, vehicle weapons and plating. Weapon "Napalm Cone": 18 damage, range 2, a 45° arc
   of radius 2 from the attacker (the existing `SplashShape::Arc`), period 36 ticks, ground only. Trained at the
   Factory analogue (`machining_plant_dome`) with the Armory analogue (`weapons_arsenal_dome`).
@@ -74,7 +74,7 @@ matrix battles, and work across `sim_types`, `sim_core`, `sim_fixtures`, `asset_
 - **Smart Servos and Infernal Pre-Igniter (D-2, B-68).** A new upgrade effect `ModifyMorphTiming` re-times a unit
   morph: Smart Servos takes both Hellion morphs from 4 s to 2 s (−35.714 ticks) and their random extra to 0.
   Infernal Pre-Igniter gains `ModifyUnitStat` +12 vs Light on the Brawler. B-68 closes.
-- **Archon analogue `twin_soul_avatar` ("Twin-Soul Avatar", unit type 58, D-3).** 10 life, 350 shields (regen
+- **Archon analogue `twin_soul_avatar` ("Twin-Soul Avatar", unit type 82, D-3).** 10 life, 350 shields (regen
   0.112 per tick after 179 ticks), Psionic + Massive, speed 0.1575, radius 1, cargo 4, supply 4. Weapon
   "Twin-Soul Pulse": 25 (+10 vs Biological), range 3, ground and air, period 31, splash 0.25 / 0.5 / 1 at
   1 / 0.5 / 0.25 on every cliff level. `morph_only`-like: no structure trains it (`merge_only: true`).
@@ -84,13 +84,13 @@ matrix battles, and work across `sim_types`, `sim_core`, `sim_fixtures`, `asset_
   group command pairs the selected units (U-65). The pair walk to each other; on contact both leave the world
   without dying and a new Archon entity appears at their midpoint (U-66) in a merging state for 215 updates, with
   full vitals and targetable, unable to act or take orders (U-67). B-69 closes.
-- **Battlecruiser analogue `star_dreadnought` ("Star Dreadnought", unit type 59, D-6–D-9).** 550 life, armour 3,
+- **Battlecruiser analogue `star_dreadnought` ("Star Dreadnought", unit type 83, D-6–D-9).** 550 life, armour 3,
   Armored + Mechanical + Massive, air, speed 0.105, radius 1.25, supply 6, 400/300, trained at the Starport
   analogue (`aerospace_hangar_dome`) with the Fusion Core analogue (`fusion_reactor_dome`). Two laser batteries
   ("Broadside Lasers" 8 vs ground, "Flak Lasers" 5 vs air), range 6, period 4 ticks, firing while moving, in any
   order and at any target, sharing one cooldown (`cooldown_link`), silent while the cannon is ordered.
 - **"Singularity Cannon" (D-7).** Targeted, range 10 (slop 10), prep 54 ticks during which the caster may move, then
-  a missile of 240 damage; cooldown 1786 ticks; needs research "Dreadnought Refit" (upgrade 113, 150/150, 2500
+  a missile of 240 damage; cooldown 1786 ticks; needs research "Dreadnought Refit" (upgrade 114, 150/150, 2500
   ticks, at `fusion_reactor_dome`).
 - **"Fold Jump" (D-8).** Any point on the map; cooldown 1786 ticks; a 25-tick channel that holds the ship and
   silences its lasers, then 11 ticks invulnerable and untargetable, the teleport to the point, 86 ticks in transit
@@ -367,7 +367,7 @@ paid), the caster holds the cast for `prep_ticks` before the effect runs; the co
 toward the order's goal and may be ordered to move without cancelling (**verify** B6's `AllowMovement` reading, V-12).
 **Hashed:** `Entity::ability_prep: Option<(ability index, target, remaining)>`.
 
-The research `dreadnought_refit` (upgrade 113, 150/150, 2500 ticks, at `fusion_reactor_dome`, B8) unlocks it through
+The research `dreadnought_refit` (upgrade 114, 150/150, 2500 ticks, at `fusion_reactor_dome`, B8) unlocks it through
 the existing `UnlockAbility` effect.
 
 ### D-8. The Fold Jump
@@ -416,7 +416,7 @@ minor deviation (unsourced engine default) with the plan as its record. Option (
 No existing archetype's numbers change except `napalm_wheeler` (its morph), `cerebral_elder` and `shadow_visitor`
 (their merge), `machining_plant_dome`, `aerospace_hangar_dome` and `fusion_reactor_dome` (training and research
 lists), `smart_servos` and `infernal_preigniter` (new lines). Every rule reads a field. No production code names a
-slug, ability or upgrade (S-R7). Unit types 57–59 and upgrade 113 are new and unused.
+slug, ability or upgrade (S-R7). Unit types 81–83 and upgrade 114 are new and unused (Amendment 1: 57–80 and 113 are the Coven's derived rows).
 
 ### D-11. Media: interim placeholders (charter §1.2)
 
@@ -705,5 +705,88 @@ WP4 (kept minor deviation under U-68 (a)).
   reservations.
 - Question: **Q0228**; engine details **U-65 to U-68** (Q0227 ends at U-64).
 - `UnitOrder` tag **33** (`Merge`); `CancelChannel` is 32.
-- Unit types **57, 58, 59**; upgrade id **113**.
+- Unit types **81, 82, 83**; upgrade id **114** (Amendment 1: 57–80 and 113 are the Nocturne Coven's derived rows, which the
+  census of planning missed).
 - Scratch: `~/scratch/plan-roster/` (planning), `~/scratch/roster-build/` (build records).
+
+## Amendment 1 (orchestrator, 2026-12-15): round A's numbers and the far Fold Jump
+
+Recorded by the round B builder on the orchestrator's brief.
+- **Numbers.** Unit types 57–80 and upgrade 113 are the Nocturne Coven's derived rows (`faction_derivations.ron`),
+  which the planning census missed. The orchestrator accepts round A's renumbering: the Brawler is unit type **81**,
+  the Archon analogue **82**, the Dreadnought **83**, and `dreadnought_refit` upgrade **114**. §1, D-7, D-10 and §17
+  are corrected to match.
+- **A Fold Jump far off the map.** P-15's "or is refused" is not built: a jump to a point more than `spawn_range` (10)
+  off the map is accepted at the order (admission knows nothing of the tree's teleport), its stages run, and the
+  ship stays where it was (evidence V-9). The orchestrator keeps this default; it is recorded as a minor detail.
+
+## As built (rounds A and B, branch `roster-build`, 2026-12-15)
+
+**Round A (WP0–WP4)**, `ee03d701`, `cbec7d35`, `aae6de0b`, `c4164afe`, `e35f08de`; evidence §1–§3. Departures from the
+blueprint, each recorded in the evidence:
+1. Unit types 81–83 and upgrade 114 (Amendment 1).
+2. V-4: a morph command to a selection morphs every unit only where the morph says so, `MorphSpec::to_selection`
+   (default `false`, so every existing morph keeps 5.0.14's `BestUnit`); both Hellion morphs set it.
+3. V-7: `WeaponSpec::cooldown_link` is **not built**. An entity already has one weapon cooldown for all its weapons and
+   acquisition ranks one target across both slots, so the two batteries share the cooldown as 5.0.14's switch weapon
+   does; P-11 proves one battery every 4 ticks, and P-17 has nothing to refuse. The `GroundTarget` sort is B-381 (kept,
+   minor).
+4. V-9: the far Fold Jump is accepted and the ship stays (Amendment 1).
+5. V-11: `EffectContext::cast_point` carries the root cast's point to the `Teleport` node.
+6. P-5 narrowed: the roster has no heal or repair (B-382 registered).
+7. The Fold Jump's hold counts from the commit (`finish_ticks: 133`), and its statuses carry no attack suppression:
+   the hold action-locks the ship, which silences both batteries.
+8. The Cannon's silence also drops a swing already winding up when it starts.
+The Brawler's cone is an attacker-centred `SplashShape::Arc` of radius 2.625 (the search's 2 extended by its own
+radius; V-1).
+
+**Round B (WP5–WP9).**
+- **WP5** (`0e1f0e23`; evidence §4): the trace-identity probe at schema 93, on round A with `placeholders-ce`
+  `1953f06f` and `origin/main` merged, reproduced every golden checkpoint and pin (S-R2 did not fire). Schema **94**
+  encodes `Entity::merge` (partner, forming countdown) and `Entity::holds` (prep: ability, target point, target unit,
+  ticks; finish: ability, ticks) after `autocast_block_ticks`, `EffectContext::cast_point` after `target`, and
+  `UnitOrder::Merge` as tag 33 with its partner (P-19).
+- **WP6** (`83636f96`): donors (the builder's visual call, Q0020): `twin_soul_avatar` ← `colossus_mech` under the
+  Enclave's `Q0227 (b)` grant (the Enclave's only verified ground donors, `burrow_scorpion` and `brood_mite`, are the
+  templars' it merges from, so the next tier, the Directorate's ground unit of its radius 1); a new Directorate grant
+  with authority `Q0224 (b)` (Q0228 default (a)): `napalm_brawler` ← `shock_golem` (a Directorate ground donor, not the
+  Hellion analogue's), `star_dreadnought` ← `sky_bastion` (the Directorate's largest air footprint, radius 0.75, tied
+  with three; never the Enclave's capital ship). `placeholders install` and `check`: 113 listed, all installed and
+  `InterimPlaceholder`. Published (§5): `PlayerView::forming` and `::ability_preps` (ticks left and whole; the client
+  derives the share), `StatusFlags::untargetable`, and `SimWorld::completed_merges` (`MergedView`, offered on the merge's
+  tick) for the client's selection. Client (§10): one Merge entry, the instant pairing when two or more selected units
+  merge (`SelectedUnits`) and the targeted `CommandMode::MergeWith` with one (`WithTarget`); "Merging" and "Preparing"
+  bars on the focus card; an untargetable unit is no click target for a right click, a targeted mode or the minimap,
+  but stays selectable; a merged unit takes its sources' places in the selection and control groups
+  (`BattleSelection::take_merged`). Tests: `a_merge_and_its_forming_are_published`,
+  `a_prep_and_an_untargetable_ship_are_published`, the encoding units of P-19, the card's
+  `units_that_merge_offer_merge_alone_targeted_and_together_paired` and the selection's
+  `a_merged_unit_takes_its_sources_places`.
+- **WP7** (`672ed38e`; evidence §5): the script gained `structures`, `order_tick`, `morphs` and `merges`; the run and
+  the trace tool follow merges. Battles 44–50 hold their claims on every seed of record (S-R3 did not fire). Battle 49
+  casts on tick 1 (a first-tick cast sees no target); battle 50's no-strike clause is the test
+  `battle_50_strikes_no_worker_before_the_arrival`.
+- **WP8** (`50aa41e8`; evidence §6): the four goldens and every checksum pin re-recorded for the schema's bytes only; no
+  world moved, nothing restated.
+- **WP9**: B-68 and B-69 **fixed**, B-223 **kept** (minor, U-68 (a)) in `DESIGN.md` §4; this section; the README row;
+  Q0228 stays open with its state noted (every default built).
+- **S-R8** (evidence §7): callgrind `64x64, 400` −0.73 % Ir per tick against the base; every throughput row meets
+  25 ticks/s. The determinism builds of P-21 run in the package gate.
+- **S-R7** held: no production code names a unit, ability, upgrade or status.
+
+**Round C (integration fixes, 2026-12-15).**
+- `placeholders-ce` `5ac3ccd4` merged (each byte-identical atlas decoded and uploaded once through `SharedAtlases`;
+  its 71 placeholders listed in `flipbook_coverage.ron`); `origin/main` `220cb88e` was already in round B.
+- `crates/client/tests/data/flipbook_coverage.ron` lists the roster's three placeholders, `napalm_brawler`,
+  `star_dreadnought` and `twin_soul_avatar`, under `catalog_units`.
+- Donor re-baked (swarm plan D-5): `star_dreadnought`'s donor `sky_bastion` was re-baked by `220cb88e`, and WP6
+  (`83636f96`) installed the copy after that merge. `placeholders install` re-run reports every entry `unchanged`
+  (PNG SHA-256 equal to the donor's, the manifest differing only in `name`); `placeholders check` (113 listed, all
+  installed), `audit-media --strict` (required set 34 of 34) and `placeholder_tests` (8) pass.
+- The client integration tests OOM-killed in round B were run one file at a time (GPU children on the RX 580, radv,
+  through `gpu_run.rs`), all green: `battle_card_tests` 39, `battle_cast_tests` 6, `battle_hud_tests` 36,
+  `battle_input_tests` 42, `battle_mode_tests` 22, `runtime_media_tests` 18, `runtime_assets_tests` 11,
+  `sync_steady_state_tests` 25, `swarm_card_live_tests` 2, `minimap_tests` 27, `battle_context_order_tests` 35,
+  `effect_catalog_tests` 42, `smog_golden_tests` 19, `round2_visual_tests` 22, and the GPU files that failed on
+  `placeholders-ce`: `render_pool_gpu_tests`, `stance_gpu_tests`, `attack_snapshot_gpu_tests`,
+  `cliff_contact_gpu_tests`, plus `status_gpu_tests`.

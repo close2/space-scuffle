@@ -732,6 +732,7 @@ fn cast_context(world: &SimWorld, caster: EntityId, target: EffectTarget) -> Eff
         origin: entity.position,
         source_point: entity.position,
         target,
+        cast_point: None,
     }
 }
 

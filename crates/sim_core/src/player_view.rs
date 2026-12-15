@@ -324,10 +324,61 @@ impl SimWorld {
             }
             Self::record_channel_and_salvage(entity, arch, out);
             self.record_morph_larva_and_warp(entity, arch, out);
+            self.record_forming_and_prep(entity, arch, out);
         }
         if entity.is_completed {
             out.completed_types.push(entity.unit_type_id);
         }
+    }
+
+    /// Adds `entity`'s merge forming and cast prep records to `out`, in entity order (plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` §5): a merged unit's forming countdown over its
+    /// merge's whole duration, read from the merge that names its archetype as `into` (D-5),
+    /// and a cast prep's ticks left over its ability's `prep_ticks` (D-7).
+    fn record_forming_and_prep(
+        &self,
+        entity: &Entity,
+        arch: &crate::UnitArchetype,
+        out: &mut PlayerView,
+    ) {
+        if let Some(remaining) = entity.merging_remaining() {
+            let total = self
+                .catalog
+                .archetypes()
+                .find_map(|source| {
+                    source
+                        .capabilities
+                        .merge
+                        .as_ref()
+                        .filter(|spec| spec.into == arch.slug)
+                })
+                .map_or(remaining, |spec| spec.ticks);
+            out.forming.push(sim_types::FormingView {
+                entity: entity.id,
+                remaining_ticks: whole_ticks(remaining),
+                total_ticks: whole_ticks(total),
+            });
+        }
+        if let Some(prep) = entity.holds.prep {
+            let total = arch
+                .abilities
+                .get(usize::from(prep.ability))
+                .map_or(prep.remaining, |ability| ability.prep_ticks);
+            out.ability_preps.push(sim_types::AbilityPrepView {
+                entity: entity.id,
+                ability_index: prep.ability,
+                remaining_ticks: u32::from(prep.remaining),
+                total_ticks: u32::from(total),
+            });
+        }
+    }
+
+    /// The merges completed on the latest tick, in completion order (plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` D-5, §10), for a client that steps several ticks
+    /// per frame: each names its owner, so a client keeps only its own player's.
+    #[must_use]
+    pub fn completed_merges(&self) -> &[sim_types::MergedView] {
+        self.presentation.merges()
     }
 
     /// Adds `entity`'s channel and salvage records to `out`, in entity order: the spell channel

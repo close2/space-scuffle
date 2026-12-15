@@ -42,8 +42,8 @@ pub const DEFAULT_MORPH_REFUND_PERCENT: u8 = 75;
 #[serde(deny_unknown_fields)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "independent authored facts about one morph (queue, movement, heal, cancel \
-              and reversal), each read by a different rule"
+    reason = "independent authored facts about one morph (queue, movement, heal, cancel, \
+              reversal and selection), each read by a different rule"
 )]
 pub struct MorphSpec {
     /// The target archetype's slug.
@@ -113,6 +113,19 @@ pub struct MorphSpec {
     /// positive.
     #[serde(default)]
     pub disables_autocast_ticks: Option<u16>,
+    /// The greatest random extra, in exact ticks, added to a unit morph's countdown when it
+    /// starts (5.0.14 `CAbilMorph` `RandomDelayMax`, 0.25 Normal s on the Hellion's morphs,
+    /// `swarm` AbilData:583–603, :737–756; plan `2026-12-15-hellbat-archon-battlecruiser` D-1).
+    /// A positive maximum draws one value uniformly in `0..=max` from the world's seeded
+    /// generator at the start; 0, the default, draws nothing. Unit morphs only; at least 0.
+    #[serde(default)]
+    pub random_delay_max_ticks: SimScalar,
+    /// Whether one morph command morphs every selected unit that can (5.0.14 button `Flags`
+    /// `ToSelection`, the Hellion's morphs, `swarm` AbilData:583–603; plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` D-1 rule 4) instead of the one best unit
+    /// (`BestUnit`, the default). Unit morphs only.
+    #[serde(default)]
+    pub to_selection: bool,
 }
 
 /// Serde default of [`MorphSpec::refund_percent`].
@@ -166,6 +179,8 @@ mod tests {
             hatch_range: None,
             disables_autocast_ticks: None,
             count: 1,
+            random_delay_max_ticks: SimScalar::ZERO,
+            to_selection: false,
         }
     }
 
@@ -210,6 +225,27 @@ mod tests {
         assert_eq!(pair.count, 2);
         let again: MorphSpec = ron::from_str(&ron::to_string(&pair)?)?;
         assert_eq!(again, pair);
+        Ok(())
+    }
+
+    /// Plan `2026-12-15-hellbat-archon-battlecruiser` D-1: the random extra defaults to none and
+    /// the command to the best unit; both read as authored.
+    #[test]
+    fn random_extra_and_selection_flag_default_and_parse() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let plain: MorphSpec = ron::from_str("(into: \"t\", ticks: 1.0)")?;
+        assert_eq!(plain.random_delay_max_ticks, SimScalar::ZERO);
+        assert!(!plain.to_selection);
+        let hellion: MorphSpec = ron::from_str(
+            "(into: \"t\", ticks: 71.428571428, random_delay_max_ticks: 4.4642857142, \
+             to_selection: true)",
+        )?;
+        assert_eq!(
+            hellion.random_delay_max_ticks,
+            SimScalar::from_num(4.464_285_714_2)
+        );
+        assert!(hellion.to_selection);
+        assert_eq!(hellion.whole_ticks(), 72);
         Ok(())
     }
 }

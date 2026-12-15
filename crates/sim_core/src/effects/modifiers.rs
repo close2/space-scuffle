@@ -82,6 +82,12 @@ pub struct StatusModifiers {
     /// Product of the statuses' factors on weapon strikes from air attackers, non-negative
     /// (saturating; plan `2026-12-08-control-spells` D-8).
     pub air_weapon_damage_factor: SimScalar,
+    /// The unit takes no damage (plan `2026-12-15-hellbat-archon-battlecruiser` D-8).
+    pub invulnerable: bool,
+    /// No weapon, acquisition or ability admits the unit as a target (plan D-8).
+    pub untargetable: bool,
+    /// The unit neither walks nor turns, nor acts of its own accord (plan D-8).
+    pub suppress_moving: bool,
 }
 
 impl Default for StatusModifiers {
@@ -111,6 +117,9 @@ impl StatusModifiers {
         suppress_transport: false,
         suppress_morph: false,
         air_weapon_damage_factor: SimScalar::ONE,
+        invulnerable: false,
+        untargetable: false,
+        suppress_moving: false,
     };
 
     /// Folds the statuses `entity` carries in `effects`, reading their specs from `spells`.
@@ -179,6 +188,9 @@ impl StatusModifiers {
             air_weapon_damage_factor: self
                 .air_weapon_damage_factor
                 .saturating_mul(spec.air_weapon_damage_factor),
+            invulnerable: self.invulnerable || spec.invulnerable,
+            untargetable: self.untargetable || spec.untargetable,
+            suppress_moving: self.suppress_moving || spec.suppress_moving,
         }
     }
 

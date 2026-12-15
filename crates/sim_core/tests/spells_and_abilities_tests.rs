@@ -85,6 +85,11 @@ fn test_overclock_stim_hp_cost_and_stat_multipliers() {
         facing_arc_deg: SimScalar::ZERO,
         transient: false,
         channel: None,
+        prep_ticks: 0,
+        range_slop: SimScalar::ZERO,
+        uninterruptible: false,
+        silences_weapons: false,
+        finish_ticks: 0,
     };
 
     world.catalog.get_mut(pulse_bot_id).unwrap().abilities = vec![ability];
@@ -193,6 +198,11 @@ fn stim_is_refused_unless_life_exceeds_its_cost() {
         facing_arc_deg: SimScalar::ZERO,
         transient: false,
         channel: None,
+        prep_ticks: 0,
+        range_slop: SimScalar::ZERO,
+        uninterruptible: false,
+        silences_weapons: false,
+        finish_ticks: 0,
     }];
 
     for (life, admitted) in [(9, false), (10, false), (11, true)] {
@@ -365,6 +375,11 @@ fn test_siege_mode_toggle_immobility_and_long_range_splash() {
         facing_arc_deg: SimScalar::ZERO,
         transient: false,
         channel: None,
+        prep_ticks: 0,
+        range_slop: SimScalar::ZERO,
+        uninterruptible: false,
+        silences_weapons: false,
+        finish_ticks: 0,
     };
 
     world.catalog.get_mut(crawler_id).unwrap().abilities = vec![ability];
@@ -520,6 +535,11 @@ fn test_blink_teleport_across_cliff_chasm() {
         facing_arc_deg: SimScalar::from_i32(360),
         transient: false,
         channel: None,
+        prep_ticks: 0,
+        range_slop: SimScalar::ZERO,
+        uninterruptible: false,
+        silences_weapons: false,
+        finish_ticks: 0,
     };
 
     world.catalog.get_mut(crawler_id).unwrap().abilities = vec![ability];
@@ -636,6 +656,11 @@ fn test_psionic_storm_area_damage_and_non_stacking() {
         facing_arc_deg: SimScalar::from_i32(360),
         transient: false,
         channel: None,
+        prep_ticks: 0,
+        range_slop: SimScalar::ZERO,
+        uninterruptible: false,
+        silences_weapons: false,
+        finish_ticks: 0,
     };
 
     world.catalog.get_mut(caster_type_id).unwrap().abilities = vec![storm_ability];
@@ -1210,6 +1235,11 @@ fn a_transient_ability_leaves_the_orders() {
         facing_arc_deg: SimScalar::ZERO,
         transient: false,
         channel: None,
+        prep_ticks: 0,
+        range_slop: SimScalar::ZERO,
+        uninterruptible: false,
+        silences_weapons: false,
+        finish_ticks: 0,
     }];
     command(
         &mut world,
