@@ -4129,3 +4129,97 @@ run with any rule. Nothing was tuned: §49.6 adds no constant.
   `wt/` and `wtR/` are removed at hand-back and rebuild from `bbf195de` with the patches.
 - **Not run:** any family row, matrix, `--permute`, C-0, the bench, XD and the goldens with `D-H21` (`WP96`, `WP97`).
 - **`WP96`'s probe block** will be §10.63.
+
+### 10.63 Amendment 46 (`WP96`, trial R: the probe's per-arm rows, verdict and traces; plan §49.9–§49.13, §50)
+
+Phase 1: the building agent, 2026-12-14, branch `hz-wp96` (`hz-plan45` `da86394f` + `origin/main` merged as
+`39476206` and `bc6e01d1`, the red tests `275c2f8a`), with the smoke (PREREG §7). Phase 2: the orchestrator's session
+ran `RUN.sh` (gate lock held), 2026-12-14 21:05:21 to 23:08:26 UTC, `RUN.done` = `done`.
+
+Phase 3: a fresh agent applied `PREREG.md` unchanged:
+
+- `PREREG.md` sha256 `65217e5ea7b069bf09e7bbc51667cdb8ee0a535378cb6e0acd5707c672516645`; the first hash,
+  `655303ac91553901…`, is from before the records-only addendum §7;
+- `scripts/mkruleR.py` `bb4144082f7eb88c…`, `scripts/mkdbg96.py` `82488107e1662b5b…`, `logs/build-HBR.diff`
+  `4e3e4cbd7a938b02…`, `RUN.sh` `2b73d53816a80091…`, `rock2.py` `0cdb22a5…`, `py/carry.py` `dea89410fd54bbec…`;
+- `sha256sum -c PREREG.sha256` OK, binaries included; `grep -c '^FAIL' logs/RUN.log` = 0.
+
+Development seeds 1–1,000 and the tree's matrix fixture only. **No held-out set was played, traced, replayed or read**
+(HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016), and XD was not played. Nothing was tuned, and nothing was
+re-run. The smoke's sealed HBR test logs (`smoke/logs/sealed/`, PREREG §7) were not opened; by the orchestrator's
+ruling the registered run is the one run under S-H133.
+
+- **Scratch** `~/scratch/hz-wp96/` (never committed):
+  - `PREREG.md`, `PREREG.sha256`, `PREREG.sha256.first`; `scripts/` (`mkruleR.py`, `mkdbg96.py`, `rock2.py`,
+    `measure.sh`, `tests.sh`, `traces.sh`, `post.sh`, `build.sh`, `buildall.sh`, the two probes); `RUN.sh`; `py/`;
+    `bin/` (HB, HBR and the print arms HBd, HBRd);
+  - `o/<arm>/` (harness 1–1,000 with the mirror, `hmatrix`, `smatrix`, `lmatrix`, `stall.txt`, `cstall.txt`,
+    `probe.txt`, `lane.txt`; `o/HBR/permute/`; `o/HBRd/census/`, `o/HBd/census/`; `o/HBRd/carry/`, `o/HBd/carry/`);
+  - `o/bars.txt`, `o/rows.md`, `o/y2.txt`, `o/census.txt`, `o/census.list`, `o/rock.list`, `o/moved.txt`,
+    `o/matcmp.txt`, `o/attr-harness.txt`, `o/attr-matrix.txt`, `o/split.txt`, `o/aggregate.md`;
+  - `tr/ten/`, `tr/snap/`, `tr/rock/` (every moved `cross` scene, both arms), `tr/scene/`, `tr/battle/`, `tr/resid/`
+    (HBR's 28 residual give-ups);
+  - `logs/RUN.log`, `logs/tests-<arm>-{int,unit}.log`, `logs/red-HB-{int,unit}.log`, `logs/instr-trace.txt`;
+  - `smoke/` (with `smoke/logs/sealed/`, unread);
+  - `tests/` (the red tests removed from the branch tip, §50.3).
+
+**Instruments.** Traced single-scene rows differing from the batch rows: 0. The census rows (harness and `Horizon`
+matrix) equal HBR's and HB's rows.
+
+**Per-arm rows.**
+
+| measure | HB | HBR | bar |
+|---|---:|---:|---|
+| tests 13, 14, 16 (release) | red | green | R1: pass |
+| test 15 | green | green | R1: pass |
+| `cross` give-ups / deadlocks + give-ups | 22 / 44 | **28 / 56** | R1 strictly below: **miss** |
+| the ten scenes' give-ups (63, 71, 237, 254, 410, 420, 503, 560, 623, 895) | 1, 1, 1, 1, 2, 5, 4, 2, 4, 1 (22) | 0, 0, 0, 0, 0, 2, 0, 0, 2, 1 (5) | information |
+| θ 135° carry > 5 (344 scenes) | 173 units in 92 scenes, largest 11.56 | 58 in 38, largest 11.57 | R1: pass |
+| T1 `gap` M1 / M1-hi | 0.5237 / 0.1235 | **1.4810 / 0.2892** | R2: **miss** |
+| T1 `cross` M1 / M1-hi | 0.1552 / 0.0171 | **1.0087** / 0.0426 | R2: **miss** |
+| T1 `arc`, `corner` M1 / M1-hi | 0.0000 / 0.0000; 0.2442 / 0.0487 | 0.0014 / 0.0005; 0.4289 / 0.0901 | hold (`arc`, `corner` M1 above HB's interval) |
+| `lanes` M1 / M1-hi (×1000 sums) | 8,037 / 1,671 | 18,030 / 2,726 | R2: worse |
+| new rocking windows ≥ 100 / shorter (moved `cross` scenes 1,000) | — | **13** / 592, 0 missing traces | R2: **miss** |
+| `gap` give-ups / deadlocks + give-ups | 6 / 12 | **16 / 32** | R3: **miss** |
+| `hold-line` give-ups / deadlocks + give-ups / `fo_move_max` | 100 / 200 / 0.1854 | **267 / 534 / 0.8084** | R3: **miss** |
+| `fo_move_max` `gap` / `cross` / `deep-queue` / `surround-moving` / `lanes` | 0.1071 / 0.0571 / 0.0634 / 0.0631 / 0.0770 | 0.1336 / 0.0983 / 0.0810 / 0.0712 / 0.1809 | R3: **miss** |
+| answers (fewer in 7 families) | `gap` 928, `arc` 569, `cross` 990, `corridor` 726, `hold-line` 952, `deep-queue` 640, `stutter` 940 | 923, 568, 978, 718, 914, 623, 934 | R3: **miss** |
+| moved scenes without an `A45D` print | — | 0 in every family | pass |
+| `hold_moved_clean_ticks` (harness / matrix C1) | 0 / 432 | 0 / 432 | pass |
+| `attack_left_band_ticks` (`enemy-press` / matrix) | 0 / 0 | **1** / 0 | R4: **miss (S-H135)** |
+| `shove_e` `enemy-press` / `surround-moving` / `mirror` | 200.866 / 234.442 / 94.5791 | 231.13 / 261.541 / 120.435 (inside HB's intervals [170.22, 232.65], [204.548, 263.98], [70.7397, 121.357]) | pass |
+| matrix D-SHOVE-E / `shove_e_pair` | 63.9034 / 0 | 64.1915 [49.9996, 79.3027] / 0 | pass |
+| `Horizon` matrix moved battles / misses / clock ends | — / 2 / 187 | 25 / **6** / 182 (4 new) | attributed |
+| battle 26 engaged / strikes | 0.33446 / 28.3964 | **0.32593 / 27.6391** | R5 guard 1: **miss** |
+| guard 3 (`Horizon` times out where `Solver` resolves) | none | **battle 21 seeds 3203386110, 21; battle 33 seeds 6, 16** | R5: **miss** |
+| stall and clash flags | 0 / 0 | 0 / 0 | pass |
+| `Solver`, `Legacy` (clashes included) | — | byte-identical | pass |
+| H-3 `--permute 7` | — | 0 of 14,000 | pass |
+| showcase `probe.txt` / lane fight | t296–620, P0 with 4 | differs from tick 5; t296–624, P0 with 3 | information, not attributed (no probe print arm) |
+| θ 90° / θ 180° carry > 5 | 19 / 56 | 12 / 2 | information |
+
+**Census (`A45D`, prints per family, HBRd / HBd).** `gap` 2,532,629 / 2,478,066; `arc` 1,606,764 / 1,600,388;
+`cross` 1,257,105 / 1,278,600; `corridor` 11,549 / 9,918 (316 scenes); `corner` 2,877,939 / 2,843,187; `hold-line`
+2,762,545 / 2,697,743; `enemy-press` 8,767,961 / 8,797,839; `deep-queue` 173,975 / 170,500; `wedge` 87 / 87 (42
+scenes); `hallway` 123,744 / 118,153; `stutter` 55,756 / 55,900; `surround-moving` 3,302,421 / 3,324,354; `lanes`
+6,735,287 / 6,534,197; `mirror` 475,336 / 470,833 (649 scenes); `Horizon` matrix 2,138,286 / 2,123,759 in 34 battles.
+
+**First moved scene or seed per family and moved battle** (`o/attr-harness.txt`, `o/attr-matrix.txt`): every one
+parts at or after its first `A45D` tick (e.g. `cross` 1 parts in t84, first `A45D` t80; `hold-line` 1 t33 / t7;
+`gap` 1 t20 / t17; matrix battles 26–31, 33–35, 39–41 part in t2, first `A45D` t2).
+
+**HBR's 28 residual `cross` give-ups** (`split.py`, `tr/resid/`): 5 in the ten scenes and 23 in 19 scenes HB
+completed (θ 135° 12, θ 90° 4, θ 180° 4 scenes with 8, point-symmetric pairs). Over all 28: actual along-goal −116.4,
+own steps +317.2, contact −433.6. 24 have no back step and no zero step; 320 #9, 374 #5, 958 #13 and 986 #11 have 66,
+127, 93 and 42 back steps. Example 355 #6 (θ 180°): t195–362, own +15.50, contact −16.49, position (25.58, 23.88) →
+(26.14, 22.90); #15 is its mirror through (24, 24).
+
+**The 13 long rocking windows** (`tr/rock/cross-<seed>.HBR.rock`; max walked in a 30-tick window / min net): 288 #6
+t165–361 1.70 / 0.02, #10 t164–361 1.69 / 0.02; 348 #6 and #15 t273–412 1.12 / 0.09; 489 #13 t251–359 0.91 / 0.02;
+703 #6 t195–397 1.05 / 0.00, #16 t213–396 0.99 / 0.00; 776 #11 t191–348 1.10 / 0.00, #13 t189–350 1.12 / 0.00; 952
+#8 t252–369 1.54 / 0.02, #20 t254–368 1.38 / 0.01; 986 #11 t176–323 1.40 / 0.02, #15 t174–323 1.38 / 0.02.
+
+- **`main` since the run:** `origin/main` `401ebee1`; no change under `crates/sim_*`, `assets/` or `Cargo.*` since
+  `3c29b29d`.
+- **Not run:** XD, C-0, the bench and the goldens (`WP97`'s, which does not run).
+- **The next evidence block** is §10.64.
