@@ -918,3 +918,14 @@ Swarm") and §14's row "Coven and Enclave playability" are superseded as follows
   texture directory without one unnamed identity), and the four smog system goldens re-recorded (with the 71 new
   identities' files moved out, all 19 smog tests passed on the previous values). Simulation goldens and checksum pins
   are unchanged.
+- **Package gate fixes.** `flipbook_coverage.ron` lists the 71 Coven and Enclave placeholders under
+  `catalog_units`, as WP2 did for the Swarm's 39 (D-4: a placeholder is an atlas like any other). The client
+  admitted every catalog identity at startup by decoding its PNG and uploading it twice (texture array and
+  portrait): 4.55 GiB of RGBA for 150 atlases that hold only 40 distinct PNGs, since placeholders are byte copies.
+  The 71 new copies pushed GPU-test children past their 120 s limit (`status_gpu_tests`, one binary: run 88 /
+  121 / 78 s with them, 49 / 82 / 46 s with their files moved out). The client now decodes and uploads each
+  distinct (PNG digest, frame split) once and lets byte-identical identities share the images
+  (`media::SharedAtlases`, with a `PERFORMANCE RATIONALE`); every identity still reads and hashes its own files and
+  keeps its own metadata and audit record (`asset_baker::media::read_unit_media`, `UnitMediaFiles::decode`,
+  `MediaAuditRecord::loaded_shared`). The same children then ran 33 / 23 / 22 s. Loading only the identities a
+  scene fields was considered and not taken: the card, tech closure and admission read the whole catalog's media.

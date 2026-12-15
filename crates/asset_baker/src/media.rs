@@ -137,6 +137,7 @@ pub fn media_paths(directory: &Path, slug: &str) -> Result<(PathBuf, PathBuf), M
 /// `limits` comes from the actual GPU when used for rendering; CPU audits pass
 /// `None` and make no device-compatibility claim. Image decoding retains the image
 /// crate's allocation limits. No source file is rewritten and no alias is tried.
+/// Equivalent to [`read_unit_media`] followed by [`UnitMediaFiles::decode`].
 ///
 /// # Errors
 /// Returns an exact-path typed failure for I/O, metadata, decoding, dimensions,
@@ -146,6 +147,86 @@ pub fn load_unit_media(
     slug: &str,
     limits: Option<TextureLimits>,
 ) -> Result<LoadedUnitMedia, MediaLoadError> {
+    read_unit_media(directory, slug, limits)?.decode()
+}
+
+/// One exact PNG/RON pair read and checked, before its pixels are decoded.
+///
+/// Everything [`load_unit_media`] checks except the decode itself has been checked: the
+/// metadata, the identity, the layout, the action ranges, the device limits and the PNG
+/// header's dimensions. The digests identify the bytes, so a caller holding many identities
+/// can decode each distinct PNG once (the client does, for interim placeholders, which are
+/// byte copies of their donors' PNGs).
+#[derive(Debug)]
+pub struct UnitMediaFiles {
+    /// Validated identity, dimensions and authored action ranges.
+    pub metadata: FlipbookAtlasMeta,
+    /// Full strip height in pixels, checked against multiplication overflow.
+    pub strip_height: u32,
+    /// Lowercase BLAKE3 digest of the PNG bytes read.
+    pub png_digest: String,
+    /// Lowercase BLAKE3 digest of the RON bytes that were actually parsed.
+    pub metadata_digest: String,
+    /// Exact PNG path, for decode errors.
+    png_path: PathBuf,
+    /// The encoded PNG bytes the digest describes.
+    png_bytes: Vec<u8>,
+    /// Decoded RGBA8 byte count the metadata implies.
+    expected_bytes: usize,
+}
+
+impl UnitMediaFiles {
+    /// Decodes the PNG into RGBA8 strip pixels and measures their alpha range.
+    ///
+    /// # Errors
+    /// [`MediaLoadError::Image`] when the PNG does not decode, and
+    /// [`MediaLoadError::Representation`] when the decoded byte count differs from the
+    /// authored dimensions.
+    pub fn decode(self) -> Result<LoadedUnitMedia, MediaLoadError> {
+        let rgba =
+            image::ImageReader::with_format(Cursor::new(&self.png_bytes), image::ImageFormat::Png)
+                .decode()
+                .map_err(|source| MediaLoadError::Image {
+                    path: self.png_path.clone(),
+                    source,
+                })?
+                .into_rgba8()
+                .into_raw();
+        if rgba.len() != self.expected_bytes {
+            return Err(MediaLoadError::Representation {
+                path: self.png_path,
+                reason: "decoded RGBA byte count differs from authored dimensions".into(),
+            });
+        }
+        let alpha_range = rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .fold([u8::MAX, 0], |[low, high], pixel| {
+                [low.min(pixel[3]), high.max(pixel[3])]
+            });
+        Ok(LoadedUnitMedia {
+            metadata: self.metadata,
+            rgba,
+            strip_height: self.strip_height,
+            png_digest: self.png_digest,
+            metadata_digest: self.metadata_digest,
+            alpha_range,
+        })
+    }
+}
+
+/// Reads and checks one exact PNG/RON pair from `directory` without decoding its pixels
+/// (see [`UnitMediaFiles`]); `limits` as for [`load_unit_media`].
+///
+/// # Errors
+/// As [`load_unit_media`], except decoding failures, which [`UnitMediaFiles::decode`]
+/// reports.
+pub fn read_unit_media(
+    directory: &Path,
+    slug: &str,
+    limits: Option<TextureLimits>,
+) -> Result<UnitMediaFiles, MediaLoadError> {
     let (png_path, metadata_path) = media_paths(directory, slug)?;
     let metadata_bytes = read(&metadata_path)?;
     let metadata: FlipbookAtlasMeta =
@@ -216,30 +297,14 @@ pub fn load_unit_media(
             ),
         });
     }
-    let rgba = image::ImageReader::with_format(Cursor::new(&png_bytes), image::ImageFormat::Png)
-        .decode()
-        .map_err(decode_error)?
-        .into_rgba8()
-        .into_raw();
-    if rgba.len() != expected_bytes {
-        return Err(invalid_meta(
-            "decoded RGBA byte count differs from authored dimensions",
-        ));
-    }
-    let alpha_range = rgba
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .fold([u8::MAX, 0], |[low, high], pixel| {
-            [low.min(pixel[3]), high.max(pixel[3])]
-        });
-    Ok(LoadedUnitMedia {
+    Ok(UnitMediaFiles {
         metadata,
-        rgba,
         strip_height,
         png_digest: blake3::hash(&png_bytes).to_hex().to_string(),
         metadata_digest: blake3::hash(&metadata_bytes).to_hex().to_string(),
-        alpha_range,
+        png_path,
+        png_bytes,
+        expected_bytes,
     })
 }
 

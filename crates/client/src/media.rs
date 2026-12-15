@@ -22,7 +22,7 @@
 use crate::bubble_shader::{FlipbookRegistry, ModeAtlas};
 use asset_baker::{
     media::{
-        load_unit_media, media_paths, require_slices, LoadedUnitMedia, MediaLoadError,
+        load_unit_media, media_paths, read_unit_media, require_slices, MediaLoadError,
         TextureLimits,
     },
     media_audit::{MediaAuditRecord, MediaAuditStatus},
@@ -318,30 +318,33 @@ pub(crate) fn load_registry(
     policy: MediaFailurePolicy,
 ) -> (FlipbookRegistry, ClientMediaStatus) {
     let mut registry = FlipbookRegistry::default();
-    let concept_media = load_unit_media(directory, "concept_video", limits);
+    let mut atlases = SharedAtlases::default();
+    let concept_media = atlases.admit(directory, "concept_video", limits, None, images);
     let concept_digest = concept_media
         .as_ref()
         .ok()
-        .map(|media| media.png_digest.clone());
+        .and_then(|media| media.audit.png_digest.clone());
     let concept = register(
         directory,
         "concept_video",
         None,
         concept_media,
-        None,
-        images,
         &mut registry,
     );
     let mut entries = BTreeMap::new();
     for archetype in catalog.archetypes() {
-        let media = load_unit_media(directory, &archetype.slug, limits);
+        let media = atlases.admit(
+            directory,
+            &archetype.slug,
+            limits,
+            concept_digest.as_deref(),
+            images,
+        );
         let mut entry = register(
             directory,
             &archetype.slug,
             Some(archetype.unit_type_id),
             media,
-            concept_digest.as_deref(),
-            images,
             &mut registry,
         );
         entry.publishable = catalog.publishable_actions(archetype);
@@ -421,13 +424,112 @@ fn label_placeholders(
     Ok(Some((admitted, list.authorities())))
 }
 
+/// One identity's admitted media: its own audit and metadata, and the (possibly shared)
+/// texture array and portrait of its PNG's pixels.
+struct AdmittedMedia {
+    audit: MediaAuditRecord,
+    metadata: FlipbookAtlasMeta,
+    texture: Handle<Image>,
+    portrait: Handle<Image>,
+}
+
+/// The GPU images of one decoded PNG and the alpha range its decode measured.
+struct SharedAtlas {
+    texture: Handle<Image>,
+    portrait: Handle<Image>,
+    alpha_range: [u8; 2],
+}
+
+/// The atlases decoded so far at startup, keyed by the PNG's BLAKE3 digest and the frame
+/// split its texture array's layers follow (`frame_height`, `total_frames`; the width and
+/// strip height are the PNG's own, so equal bytes give equal values).
+#[derive(Default)]
+struct SharedAtlases {
+    by_png: BTreeMap<(String, u32, u32), SharedAtlas>,
+}
+
+impl SharedAtlases {
+    /// Admits `slug`'s own files from `directory`: reads and checks them, then decodes and
+    /// uploads the PNG unless an identity admitted earlier had a PNG with the same digest and
+    /// frame split, whose images it then shares. Each identity keeps its own metadata and audit
+    /// record; `concept_digest` marks a concept copy as in [`MediaAuditRecord::loaded`].
+    ///
+    /// # Errors
+    /// The identity's first read, check or decode failure; nothing is shared for it.
+    // PERFORMANCE RATIONALE:
+    // Why: startup admits every catalog identity, and interim placeholders (plan
+    //   `2026-12-15-swarm-playable.md`, D-1 and Amendment 2) are byte copies of a few donor PNGs:
+    //   110 of the 150 shipped atlases share 40 distinct PNGs. Decoding and uploading each copy
+    //   took 4.55 GiB of RGBA (twice, as array and portrait) and doubled GPU-test startup
+    //   (status_gpu_tests: 22-30 s without the 71 Coven and Enclave copies, 55-68 s with them).
+    // What: decode and upload one texture array and one portrait per distinct (PNG digest,
+    //   frame split); later identities with those bytes reuse the handles.
+    // Trade-off: identities may share an `Image` handle, so no code may mutate a unit's atlas
+    //   image in place (none does: atlases are immutable once admitted); the PNG bytes are still
+    //   read and hashed per identity, so admission and the digest evidence stay per identity.
+    fn admit(
+        &mut self,
+        directory: &Path,
+        slug: &str,
+        limits: Option<TextureLimits>,
+        concept_digest: Option<&str>,
+        images: &mut Assets<Image>,
+    ) -> Result<AdmittedMedia, MediaLoadError> {
+        let files = read_unit_media(directory, slug, limits)?;
+        let key = (
+            files.png_digest.clone(),
+            files.metadata.frame_height,
+            files.metadata.total_frames,
+        );
+        if let Some(shared) = self.by_png.get(&key) {
+            return Ok(AdmittedMedia {
+                audit: MediaAuditRecord::loaded_shared(
+                    slug,
+                    &files,
+                    shared.alpha_range,
+                    concept_digest,
+                ),
+                metadata: files.metadata,
+                texture: shared.texture.clone(),
+                portrait: shared.portrait.clone(),
+            });
+        }
+        let media = files.decode()?;
+        let audit = MediaAuditRecord::loaded(slug, &media, concept_digest);
+        let texture = images.add(texture_array(&media.metadata, media.rgba.clone()));
+        let portrait = images.add(Image::new(
+            Extent3d {
+                width: media.metadata.frame_width,
+                height: media.strip_height,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            media.rgba,
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::default(),
+        ));
+        self.by_png.insert(
+            key,
+            SharedAtlas {
+                texture: texture.clone(),
+                portrait: portrait.clone(),
+                alpha_range: media.alpha_range,
+            },
+        );
+        Ok(AdmittedMedia {
+            audit,
+            metadata: media.metadata,
+            texture,
+            portrait,
+        })
+    }
+}
+
 fn register(
     directory: &Path,
     slug: &str,
     unit_type: Option<UnitTypeId>,
-    media: Result<LoadedUnitMedia, MediaLoadError>,
-    concept_digest: Option<&str>,
-    images: &mut Assets<Image>,
+    media: Result<AdmittedMedia, MediaLoadError>,
     registry: &mut FlipbookRegistry,
 ) -> Entry {
     let media = match media {
@@ -442,33 +544,24 @@ fn register(
             }
         }
     };
-    let audit = MediaAuditRecord::loaded(slug, &media, concept_digest);
-    let texture = images.add(texture_array(&media.metadata, media.rgba.clone()));
-    let portrait = images.add(Image::new(
-        Extent3d {
-            width: media.metadata.frame_width,
-            height: media.strip_height,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        media.rgba,
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::default(),
-    ));
+    let AdmittedMedia {
+        audit,
+        metadata,
+        texture,
+        portrait,
+    } = media;
     if let Some(id) = unit_type {
         registry.textures_by_id.insert(id, texture.clone());
-        registry.manifests_by_id.insert(id, media.metadata.clone());
+        registry.manifests_by_id.insert(id, metadata.clone());
         registry.portrait_images_by_id.insert(id, portrait.clone());
     }
     registry.textures.insert(slug.into(), texture.clone());
-    registry
-        .manifests
-        .insert(slug.into(), media.metadata.clone());
+    registry.manifests.insert(slug.into(), metadata.clone());
     registry.portrait_images.insert(slug.into(), portrait);
     Entry {
         audit,
         admission: Ok(Admitted {
-            metadata: media.metadata,
+            metadata,
             metadata_path: directory.join(format!("{slug}.flipbook.ron")),
             texture,
         }),
@@ -560,5 +653,107 @@ pub(crate) fn reject(
     status.record_failure(error);
     if status.policy.fail_fast {
         exit.send(AppExit::error());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use asset_baker::{manifest::AtlasAlpha, ActionSlice, FlipbookLayout};
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// A one-action vertical strip of `total_frames` frames of 2×`frame_height` pixels.
+    fn meta(name: &str, frame_height: u32, total_frames: u32) -> FlipbookAtlasMeta {
+        FlipbookAtlasMeta {
+            name: name.to_owned(),
+            frame_width: 2,
+            frame_height,
+            fps: 12,
+            total_frames,
+            layout: FlipbookLayout::VerticalStrip,
+            actions: BTreeMap::from([(
+                AnimState::Idle,
+                ActionSlice {
+                    start_frame: 0,
+                    frame_count: total_frames,
+                    looping: true,
+                    hold_last_frame: false,
+                    duration_ms: None,
+                },
+            )]),
+            morphs: BTreeMap::new(),
+            alpha: AtlasAlpha::Opaque,
+        }
+    }
+
+    /// Writes `name`'s metadata and a 2×4 PNG whose pixels all have red `shade`.
+    fn write(directory: &Path, meta: &FlipbookAtlasMeta, shade: u8) -> TestResult {
+        std::fs::write(
+            directory.join(format!("{}.flipbook.ron", meta.name)),
+            ron::to_string(meta)?,
+        )?;
+        image::RgbaImage::from_pixel(2, 4, image::Rgba([shade, 0, 0, 255]))
+            .save(directory.join(format!("{}.png", meta.name)))?;
+        Ok(())
+    }
+
+    #[test]
+    fn byte_identical_atlases_are_decoded_and_uploaded_once_and_keep_their_own_evidence(
+    ) -> TestResult {
+        let dir = tempfile::tempdir()?;
+        write(dir.path(), &meta("donor", 2, 2), 10)?;
+        write(dir.path(), &meta("copy", 2, 2), 10)?;
+        write(dir.path(), &meta("other", 2, 2), 200)?;
+        // Same PNG bytes, another frame split: its texture array has other layers.
+        write(dir.path(), &meta("resplit", 4, 1), 10)?;
+        let mut images = Assets::<Image>::default();
+        let mut atlases = SharedAtlases::default();
+        let mut admit = |slug: &str| atlases.admit(dir.path(), slug, None, None, &mut images);
+        let donor = admit("donor")?;
+        let copy = admit("copy")?;
+        let other = admit("other")?;
+        let resplit = admit("resplit")?;
+
+        assert_eq!(copy.texture, donor.texture);
+        assert_eq!(copy.portrait, donor.portrait);
+        assert_ne!(other.texture, donor.texture);
+        assert_ne!(other.portrait, donor.portrait);
+        assert_ne!(resplit.texture, donor.texture);
+        // donor, other and resplit each upload one array and one portrait; the copy none.
+        assert_eq!(images.len(), 6);
+
+        assert_eq!(copy.metadata.name, "copy");
+        assert_eq!(copy.audit.slug, "copy");
+        assert_eq!(copy.audit.png_digest, donor.audit.png_digest);
+        assert_ne!(copy.audit.metadata_digest, donor.audit.metadata_digest);
+        assert_eq!(copy.audit.alpha_range, Some([255, 255]));
+        assert_eq!(resplit.metadata.total_frames, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_identity_shares_nothing_and_reports_its_own_error() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        write(dir.path(), &meta("donor", 2, 2), 10)?;
+        let mut images = Assets::<Image>::default();
+        let mut atlases = SharedAtlases::default();
+        atlases.admit(dir.path(), "donor", None, None, &mut images)?;
+        // A copy whose metadata names another identity is refused before any sharing.
+        std::fs::copy(dir.path().join("donor.png"), dir.path().join("copy.png"))?;
+        std::fs::write(
+            dir.path().join("copy.flipbook.ron"),
+            ron::to_string(&meta("donor", 2, 2))?,
+        )?;
+        assert!(matches!(
+            atlases.admit(dir.path(), "copy", None, None, &mut images),
+            Err(MediaLoadError::Representation { .. })
+        ));
+        assert!(matches!(
+            atlases.admit(dir.path(), "absent", None, None, &mut images),
+            Err(MediaLoadError::Io { .. })
+        ));
+        assert_eq!(images.len(), 2);
+        Ok(())
     }
 }

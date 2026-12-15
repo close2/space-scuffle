@@ -4,8 +4,11 @@
 //! malformed-input algorithms and never serve as game or visual acceptance art.
 
 use asset_baker::{
-    media::{load_unit_media, media_paths, require_action, MediaLoadError, TextureLimits},
-    media_audit::{audit_media, AuditInputs, MediaAuditStatus},
+    media::{
+        load_unit_media, media_paths, read_unit_media, require_action, MediaLoadError,
+        TextureLimits,
+    },
+    media_audit::{audit_media, AuditInputs, MediaAuditRecord, MediaAuditStatus},
     placeholders::{PlaceholderList, PLACEHOLDER_LIST_FILE},
     provenance::{RequiredSet, REQUIRED_SET_FILE},
     ActionSlice, FlipbookAtlasMeta, FlipbookLayout,
@@ -309,6 +312,70 @@ fn representation_checks_dimensions_actions_identity_and_device_limits() -> Test
     assert!(matches!(
         load_unit_media(dir.path(), &meta.name, None),
         Err(MediaLoadError::Representation { .. })
+    ));
+    Ok(())
+}
+
+#[test]
+fn reading_then_decoding_is_loading_and_a_byte_copy_shares_the_decode_evidence() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let meta = fixture();
+    write_meta(dir.path(), &meta)?;
+    let mut pixels = image::RgbaImage::new(2, 4);
+    for (index, pixel) in pixels.pixels_mut().enumerate() {
+        let value = u8::try_from(index * 30)?;
+        *pixel = image::Rgba([value, 255 - value, 7, 40 + value]);
+    }
+    pixels.save(dir.path().join("fixture_identity.png"))?;
+    let loaded = load_unit_media(dir.path(), &meta.name, None)?;
+    let files = read_unit_media(dir.path(), &meta.name, None)?;
+    assert_eq!(files.png_digest, loaded.png_digest);
+    assert_eq!(files.metadata_digest, loaded.metadata_digest);
+    assert_eq!(files.strip_height, 4);
+    let decoded = files.decode()?;
+    assert_eq!(decoded.rgba, loaded.rgba);
+    assert_eq!(decoded.alpha_range, [40, 250]);
+    assert_eq!(decoded.alpha_range, loaded.alpha_range);
+
+    // A byte copy of the PNG under its own renamed metadata, as an interim placeholder is: its
+    // evidence built from the read alone and the first decode's alpha equals a full load's.
+    std::fs::copy(
+        dir.path().join("fixture_identity.png"),
+        dir.path().join("fixture_copy.png"),
+    )?;
+    let mut copy_meta = fixture();
+    copy_meta.name = "fixture_copy".into();
+    std::fs::write(
+        dir.path().join("fixture_copy.flipbook.ron"),
+        ron::to_string(&copy_meta)?,
+    )?;
+    let copy_files = read_unit_media(dir.path(), "fixture_copy", None)?;
+    assert_eq!(copy_files.png_digest, loaded.png_digest);
+    let shared = MediaAuditRecord::loaded_shared(
+        "fixture_copy",
+        &copy_files,
+        loaded.alpha_range,
+        Some(&loaded.png_digest),
+    );
+    let full = MediaAuditRecord::loaded(
+        "fixture_copy",
+        &load_unit_media(dir.path(), "fixture_copy", None)?,
+        Some(&loaded.png_digest),
+    );
+    assert_eq!(format!("{shared:?}"), format!("{full:?}"));
+    assert_eq!(shared.status, MediaAuditStatus::KnownConceptDuplicate);
+
+    // The read checks the header only; a body that does not decode fails at the decode, with
+    // the PNG's exact path.
+    let encoded = std::fs::read(dir.path().join("fixture_identity.png"))?;
+    std::fs::write(
+        dir.path().join("fixture_identity.png"),
+        encoded.get(..encoded.len() - 20).ok_or("fixture PNG")?,
+    )?;
+    let truncated = read_unit_media(dir.path(), &meta.name, None)?;
+    assert!(matches!(
+        truncated.decode(),
+        Err(MediaLoadError::Image { path, .. }) if path == dir.path().join("fixture_identity.png")
     ));
     Ok(())
 }
