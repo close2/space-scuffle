@@ -1135,3 +1135,33 @@ restart on the sheet). 8.55 MB of PNG, replacing the slate atlas.
     stopped the Gemini-path run at `LastFrameNeedsVertex`. A test-only commit (`d6062689`) picks the unit by
     property (no `loops` override); 19 of 19 pass.
 - **Verdict:** none. The batch waits for the owner's sheet approval before it is merged (A7.7).
+
+### 16.5 The orchestrator's decisions of 2026-12-15
+
+- **`welder_drone` ships** (the owner: "just choose.. it really isn't that important. if it doesn't look good in the
+  game, we will simply remake them"). The orchestrator chose a darker core for `weld_sparks`. As built: a first
+  layer of the impact, an alpha-blended Radial `droplet` sprite on the new ramp `weld_backing` (near-black, opacity
+  0.55 at its rim to 0.85 at its centre), size 0.44, duration 0.18, `sort_bias` −0.10, under the hot point; data
+  only. `weapon_battle_gpu_tests` passes at its unchanged 30 px (5 of 5, lavapipe, `--test-threads=1`). The welder
+  bakes as §15.2 measured (Idle `scale_lock: false`, cross-fade 0), 3.99 MB of PNG; `nectar_worker` is re-copied.
+- **`psi_grey` ships** with `scale_lock: false` on its Idle (the owner's `pulse_bot` decision, extended by the
+  orchestrator), cross-fade 2 judged on its sheet; 6.12 MB of PNG.
+- `flying_saucer` and `grav_harvester` stay held for new Flow clips.
+
+| Identity | State | Plate set | P-3 | P-5 | P-6 | P-7 | P-9 |
+|---|---|---|---:|---:|---:|---|---|
+| `psi_grey` | idle | `bdeb176f26ec7c3f` | 0 | 15 | 0 | 104–106 | none |
+| `psi_grey` | walk | `82495ac0119b4b9d` | 0 | 77 | 4 | 91–102 | none |
+| `psi_grey` | attack | `53f2cab86a6f8b93` | 1 | 158 | 0 | 73–106 | 8 frames (43..=50, 547..1244 px) |
+| `welder_drone` | idle | `ff46a986037f7b2a` | 0 | 0 | 0 | 175–176 | none |
+| `welder_drone` | walk | `f269e9f03de6cc15` | 1 | 0 | 0 | 175–176 | none |
+| `welder_drone` | attack | `577f157055bc33db` | 0 | 16 | 1 | 140–178 | 1 frames (53..=53, 210..210 px) |
+| `welder_drone` | cast | `bc611206bbe41d6b` | 0 | 0 | 0 | 176–180 | 1 frames (61..=61, 200..200 px) |
+
+- **Tests after the decisions** (one step at a time under `~/scratch/bin/heavy-run`): `provenance_tests` 43 of 43
+  (with the format-1 fixture), `placeholder_tests`, `media_tests`, `matte_v2_tests` and `smog_golden_tests` (goldens
+  re-recorded) green; `weapon_battle_gpu_tests` and `stance_gpu_tests` green. `stance_gpu_tests` needed a test-only
+  fix: its clipless burrower stood in as `pulse_bot`, whose see-through atlas changes 228 pixels standing where the
+  slate disc filled the bubble (burrowed 93, 40.8 % against 35 %); it now picks a stand-in with an opaque atlas.
+- `audit-media --strict`: 34 of 34; `welder_drone` and `psi_grey` `Verified`; `placeholders check` passes.
+- Review sheets `review/states/psi_grey.png` and `welder_drone.png` added; `items.json` lists 31 identities.

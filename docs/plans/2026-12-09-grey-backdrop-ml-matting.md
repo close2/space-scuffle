@@ -2664,7 +2664,7 @@ Evidence §15 has the figures. The media pin is `1f3b91c66206838bc186636049c1918
   the hovering rule does not apply; it is held back with no override, and keeps its slate atlas. Its two new ledger
   lines stay as genuine hand-ins.
 
-### A7.15 As built: WP-H4b, the Cosmic Enclave, and `pulse_bot` (2026-12-15, implementation agent)
+### A7.15 As built: WP-H4b, the Cosmic Enclave, `pulse_bot` and `welder_drone` (2026-12-15, implementation agent)
 
 Evidence §16 has the figures. The media pin is `1f3b91c66206838bc186636049c191862acad5c9`.
 
@@ -2688,12 +2688,19 @@ as the other ground Walks, because a cross-fade of 2 showed a double image of th
 three states ship from the regenerated clips (8.55 MB of PNG). This override is for `pulse_bot` only; it does not
 widen §A3.9's hovering-state rule.
 
-**Not shipped (an identity ships whole).**
-- **`psi_grey`.** The scale lock refuses its ground Idle (growth −1.62 %, departure 1.78 %). The hovering rule does
-  not apply, so it is held back with no override and keeps its slate atlas. Its Walk and Attack bake (scratch probe).
-- **`flying_saucer` (Attack) and `grav_harvester` (Cast)** publish a state with no g3 clip in the media repository.
-  The strict audit refuses an atlas without it (`PublishedActionMissing`). They ship no media, as before.
-- `welder_drone` stays held (§A7.14).
+**Shipped after the orchestrator's decisions (2026-12-15).**
+- **`welder_drone`.** The owner said: "just choose.. it really isn't that important. if it doesn't look good in the
+  game, we will simply remake them". The orchestrator chose a **darker core** for `weld_sparks`, because only a dark
+  core adds contrast over bright ground. As built, in data only (`effects.ron`, no code path): a first layer, an
+  alpha-blended Radial sprite on a new ramp `weld_backing` (near-black, opacity 0.55 to 0.85), size 0.44, under the
+  hot point (`sort_bias` −0.10). The hot point, the halo and the sparks are unchanged. `weapon_battle_gpu_tests`
+  passes at its unchanged 30 px. The welder ships idle, walk, attack and cast as WP-H4a2 baked them, with the hover
+  Idle's `scale_lock: false` (cross-fade 0). `placeholders install` re-copied `nectar_worker`.
+- **`psi_grey`.** The orchestrator extended the owner's `pulse_bot` decision to its ground Idle (growth −1.62 %,
+  departure 1.78 %): `scale_lock: false`, with the default cross-fade of 2, judged on its sheet. All three states ship.
+
+**Not shipped.** `flying_saucer` (Attack) and `grav_harvester` (Cast) publish a state with no g3 clip in the media
+repository; the strict audit refuses an atlas without it (`PublishedActionMissing`). They wait for new Flow clips.
 
 **Tests the hand-in needed.**
 - `crates/client/tests/data/flipbook_coverage.ron` gains the 26 new flipbooks.
@@ -2704,9 +2711,12 @@ widen §A3.9's hovering-state rule.
   override.
 - `veo_reliability_tests.rs` (test-only commit): it named `pulse_bot`, and the new override's `pin_end` survived the
   tests' unpinning of the style's states. It now picks its unit by the same property.
-- `provenance_tests.rs` `committed_records_without_framing_load_as_centre_crops` is red. `pulse_bot`'s slate record
-  was the bundle's last format-1 record without framing, so the test has no subject. A proposed fix, which keeps that
-  record byte for byte as a test fixture, is handed back (`~/scratch/wp-h4b/provenance_format1-proposal.patch`).
+- `provenance_tests.rs` `committed_records_without_framing_load_as_centre_crops`: `pulse_bot`'s slate record was the
+  bundle's last format-1 record without framing, so the test had no subject. Orchestrator's decision (2026-12-15):
+  that record is kept byte for byte as a test fixture, so the compatibility test keeps a real input.
+- `stance_gpu_tests.rs` (test-only commit): its clipless burrower stood in as `pulse_bot`, whose see-through atlas
+  changes only the pixels the robot draws (228) where the slate disc filled the bubble. It now picks a stand-in with
+  an opaque atlas; the 35 % share is unchanged.
 
 ## Amendment 8 (planning, 2026-12-14): triage of the production refusals
 
