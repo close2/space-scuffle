@@ -2649,14 +2649,16 @@ Evidence §15 has the figures. The media pin is `1f3b91c66206838bc186636049c1918
 `pulse_bot_walk`. **The owner waived the visual review (S-4) for this follow-up (2026-12-15)**; no sheets were made.
 
 - **Five hand-in v2 ledger lines**, one per new clip, none refused.
-- **Shipped:** `welder_drone` (idle, walk, attack, cast), `sky_bastion` and `vector_interceptor` (idle, walk,
-  attack), 10 states, 13.5 MB of PNG. `audit-media --strict` passes, 34 of 34 required identities.
-- **The welder's Idle override.** Its g3 Idle (`welder_drone_idle.mp4`, "hovering in place") is refused by the scale
-  lock (fitted growth 0.81 %, departure 0.55 %, limit 0.5 %). It is a hover bob, so §A3.5's hovering-state rule
-  applies: `loops.overrides.welder_drone.Idle` in `assets/catalog/media_style.ron` turns `scale_lock` off and keeps
-  the entry's cross-fade of 0. The other states keep their treatments.
-- **Amendment 9:** `welder_drone` is the donor of `nectar_worker`, so `placeholders install` re-ran in the same
-  commit and re-copied that placeholder; `placeholders check` passes.
+- **Shipped:** `sky_bastion` and `vector_interceptor` (idle, walk, attack), 6 states, 9.48 MB of PNG.
+  `audit-media --strict` passes, 34 of 34 required identities.
+- **Held back: `welder_drone`** (orchestrator's decision, 2026-12-15). Its four g3 states bake and verify (the
+  hovering Idle with a `scale_lock: false` override, §A3.5: fitted growth 0.81 %, departure 0.55 %, limit 0.5 %),
+  but `weapon_battle_gpu_tests` finds that its `weld_sparks` impact reads faintly over bright ground once the
+  welder's bubble is see-through. Wave 3 Above changes 28 px against the 30 required; with the slate atlas, whose
+  opaque dark disc sat behind the spark, it was 59. **The effect data of `weld_sparks` needs a readability decision
+  (brighter, larger or a darker core) before the welder's plated atlas can land.** Until then the welder keeps its
+  slate atlas, the override is not committed, and `nectar_worker` stays the copy of that slate donor (Amendment 9;
+  `placeholders check` passes). The welder's Cast ledger line stays as a genuine hand-in.
 - **Still not shipped: `pulse_bot`.** The regenerated ground Idle and Walk are refused by the scale lock as well
   (Idle growth −0.97 %, departure 1.02 %; Walk growth −1.88 %, departure 10.99 %). The unit stands on the ground, so
   the hovering rule does not apply; it is held back with no override, and keeps its slate atlas. Its two new ledger
