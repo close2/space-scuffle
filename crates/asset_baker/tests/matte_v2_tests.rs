@@ -1543,7 +1543,9 @@ const EDGE_CLIP_FRAMES: u32 = 8;
 
 /// An identity that publishes Idle and is letterboxed by the shipped framing policy, so its
 /// 512 px bake has the library path's geometry (1280×720 to 512×288) and the antenna is 2 px
-/// wide in both paths.
+/// wide in both paths. Its Idle keeps the scale lock, so the edge clip is decoded supersampled,
+/// as the keyed bakes these tests were written against were; a hovering identity whose Idle
+/// turns the lock off (`loops.overrides`) is decoded at the frame size instead.
 fn letterboxed_identity(style: &MediaStyle) -> String {
     let catalog = common::cli::shipped_catalog();
     let slug = catalog
@@ -1554,10 +1556,15 @@ fn letterboxed_identity(style: &MediaStyle) -> String {
                 .iter()
                 .any(|state| state == AnimState::Idle);
             let framing = style.framing.framing_for(&archetype.slug, &archetype.shape);
-            idle && matches!(framing, asset_baker::BakeFraming::Letterbox { .. })
+            let locked = style
+                .loops
+                .spec_for(&archetype.slug, AnimState::Idle)
+                .and_then(|spec| spec.seam)
+                .is_some_and(|seam| seam.scale_lock);
+            idle && locked && matches!(framing, asset_baker::BakeFraming::Letterbox { .. })
         })
         .map(|archetype| archetype.slug.clone())
-        .expect("the shipped catalog has a letterboxed identity that publishes Idle");
+        .expect("the shipped catalog has a letterboxed identity that publishes a scale-locked Idle");
     slug
 }
 
