@@ -401,5 +401,33 @@
                 amount: 240.0,
             )),
         ),
+        // ---- Fold Jump (the Hyperjump analogue; plan 2026-12-15-hellbat-archon-battlecruiser D-8): voidmulti
+        // EffectData:255-277, void EffectData:1031-1080. Each stage is a status on the ship whose expiry
+        // (statuses.ron) runs the next; every node acts on the caster, the status's own context. ----
+        (
+            // HyperjumpInitialCP's start: the charge hold on the ship.
+            name: "fold_jump",
+            node: ApplyStatus((status: "fold_charge", unit: Caster)),
+        ),
+        (
+            // HyperjumpCreatePrecursor's spawn effect HyperjumpTeleportOutABSet (void :1031-1043): the teleport-out.
+            name: "fold_out_start",
+            node: ApplyStatus((status: "fold_out", unit: Caster)),
+        ),
+        (
+            // At the teleport-out's expiry: HyperjumpTeleport (void :1063-1071, voidmulti :2425-2427) to the cast's
+            // point around the precursor (PlacementRange 15; the precursor's SpawnRange 10, voidmulti :418-419;
+            // ClearQueuedOrders 0), then the transit hold.
+            name: "fold_teleport",
+            node: Set((children: [
+                Teleport((unit: Caster, placement_range: 15.0, spawn_range: 10.0)),
+                ApplyStatus((status: "fold_transit", unit: Caster)),
+            ])),
+        ),
+        (
+            // At the transit's expiry: HyperjumpTeleportIn.
+            name: "fold_in_start",
+            node: ApplyStatus((status: "fold_in", unit: Caster)),
+        ),
     ],
 )

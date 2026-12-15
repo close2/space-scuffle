@@ -553,8 +553,9 @@ fields!(Entity {
     // when no pinned world holds a merging unit (V-10); WP5 encodes both at the schema step.
     merge_with,
     merging_remaining,
-    // Plan `2026-12-15-hellbat-archon-battlecruiser` D-7, §6: likewise until WP5.
+    // Plan `2026-12-15-hellbat-archon-battlecruiser` D-7, D-8, §6: likewise until WP5.
     ability_prep,
+    ability_finish,
 });
 // Plan `2026-12-08-control-spells` §6 (schema 85): a spell channel's reason to end, by tag.
 impl Canonical for ChannelEnd {
@@ -680,7 +681,11 @@ fields!(EffectContext {
     ability,
     origin,
     source_point,
-    target
+    target,
+} unhashed {
+    // Plan `2026-12-15-hellbat-archon-battlecruiser` D-8, §6: unhashed through round A, when no
+    // pinned world casts at a point with a teleport (V-10); WP5 encodes it.
+    cast_point,
 });
 impl Canonical for PersistentAnchor {
     fn encode(&self, encoder: &mut Encoder) {
@@ -1919,6 +1924,7 @@ mod tests {
                 origin: SimVec2::ZERO,
                 source_point: SimVec2::ZERO,
                 target,
+                cast_point: None,
             },
             position: SimVec2::ZERO,
             target,

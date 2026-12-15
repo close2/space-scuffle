@@ -810,6 +810,7 @@ fn status_flags_follow_buffs() {
             origin: position,
             source_point: position,
             target: EffectTarget::Unit(unit),
+            cast_point: None,
         },
     );
     let status = bubble(&step(&mut world), unit).status;
@@ -1198,6 +1199,7 @@ fn launch_at(world: &mut SimWorld, root: sim_types::EffectId, from: SimVec2, tar
             origin: from,
             source_point: from,
             target: EffectTarget::Unit(target),
+            cast_point: None,
         },
     );
 }

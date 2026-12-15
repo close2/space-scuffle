@@ -223,10 +223,12 @@ fn resolve_status(
     };
     let initial_effect = lookup(&spec.initial_effect)?;
     let periodic_effect = lookup(&spec.periodic_effect)?;
+    let expire_effect = lookup(&spec.expire_effect)?;
     Ok(ResolvedStatus {
         spec,
         initial_effect,
         periodic_effect,
+        expire_effect,
     })
 }
 
@@ -521,6 +523,21 @@ impl Builder {
                         stack_gap_ticks: inject.stack_gap_ticks,
                     },
                     require: self.require(inject.require.as_ref(), &label)?,
+                }
+            }
+            EffectNodeDef::Teleport(teleport) => {
+                if teleport.placement_range < SimScalar::ZERO
+                    || teleport.spawn_range < SimScalar::ZERO
+                {
+                    return Err(CatalogError::InvalidTeleport { effect: label });
+                }
+                FlatNode {
+                    kind: EffectNode::Teleport {
+                        unit: teleport.unit,
+                        placement_range: teleport.placement_range,
+                        spawn_range: teleport.spawn_range,
+                    },
+                    require: self.require(teleport.require.as_ref(), &label)?,
                 }
             }
             EffectNodeDef::EnumPassengers(enumerate) => {

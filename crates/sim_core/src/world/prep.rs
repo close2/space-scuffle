@@ -11,11 +11,16 @@
 //!   with its cooldown spent (5.0.14 `CancelEffect Prep` charges the cooldown). A replacing order
 //!   ends a prep that is not `uninterruptible` ([`SimWorld::cancel_interruptible_preps`]); an
 //!   uninterruptible one runs to its end while the caster may move on other orders.
+//! - **Finish.** A cast of an ability with `finish_ticks` holds its caster that long from the
+//!   commit (5.0.14 `FinishTime`, the Hyperjump's; plan D-8): the caster is action-locked, and an
+//!   `uninterruptible` ability's finish drops every order given to it
+//!   ([`Entity::finish_refuses_orders`]); a replacing order ends an interruptible one.
 //! - **Silence.** [`Entity::weapons_silenced`]: no weapon of a unit swings while its front order
 //!   casts, or its prep holds, an ability with `silences_weapons`.
 //!
 //! # How it fits
-//! `abilities::commit_cast` records the prep; `SimWorld::step_into` runs
+//! `abilities::commit_cast` records the prep and the finish; the cast-lock countdown counts the
+//! finish down ([`Entity::count_down_finish`]); `SimWorld::step_into` runs
 //! [`SimWorld::update_ability_preps`] after the weapon phase with the cast locks; the combat phase
 //! reads [`Entity::weapons_silenced`]; `world::commands` calls
 //! [`SimWorld::cancel_interruptible_preps`] for every routed command.
@@ -45,6 +50,17 @@ pub struct AbilityPrep {
     pub remaining: u16,
 }
 
+/// A cast's finish hold in progress (plan `2026-12-15-hellbat-archon-battlecruiser` D-8, 5.0.14
+/// `FinishTime`): which ability, and how many ticks it still holds the caster. Not yet hashed
+/// (round A of the plan; WP5 encodes it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AbilityFinish {
+    /// The ability's index on the caster's archetype.
+    pub ability: u8,
+    /// Ticks the hold still lasts, the current tick included.
+    pub remaining: u16,
+}
+
 /// What a prep does on one tick ([`SimWorld::update_ability_preps`]).
 enum PrepStep {
     /// The caster, its ability or its target is gone, or the target left the slop: it ends.
@@ -61,6 +77,19 @@ enum PrepStep {
 }
 
 impl Entity {
+    /// Counts this unit's cast finish hold down by one tick and ends it when it runs out (plan
+    /// D-8): a hold of `n` set on tick `t` holds the unit on ticks `t` to `t + n − 1`. Called
+    /// from the cast-lock countdown's walk.
+    pub(crate) fn count_down_finish(&mut self) {
+        if let Some(finish) = self.ability_finish {
+            let remaining = finish.remaining.saturating_sub(1);
+            self.ability_finish = (remaining > 0).then_some(AbilityFinish {
+                remaining,
+                ..finish
+            });
+        }
+    }
+
     /// Whether this unit's weapons are silent now (plan D-6, 5.0.14
     /// `BattlecruiserIsNotYamatoing`): its front order casts, or its prep holds, an ability of
     /// `arch` with `silences_weapons`.
@@ -78,6 +107,23 @@ impl Entity {
         ordered || self.ability_prep.is_some_and(|prep| silences(prep.ability))
     }
 
+    /// The cast finish holding this unit (plan D-8); `None` when none holds it.
+    #[must_use]
+    pub const fn ability_finish(&self) -> Option<AbilityFinish> {
+        self.ability_finish
+    }
+
+    /// Whether a cast's finish holds this unit and its ability is `uninterruptible` on `arch`,
+    /// so no order reaches the unit until it ends (plan D-8).
+    #[must_use]
+    pub fn finish_refuses_orders(&self, arch: &UnitArchetype) -> bool {
+        self.ability_finish.is_some_and(|finish| {
+            arch.abilities
+                .get(usize::from(finish.ability))
+                .is_some_and(|ability| ability.uninterruptible)
+        })
+    }
+
     /// The cast prep this unit holds (plan D-7); `None` when it holds none.
     #[must_use]
     pub const fn ability_prep(&self) -> Option<AbilityPrep> {
@@ -86,8 +132,8 @@ impl Entity {
 }
 
 impl SimWorld {
-    /// Ends the prep of every recipient of a command whose order replaces its orders, unless the
-    /// prep's ability is `uninterruptible` (plan D-7). A queued order, or one that leaves a
+    /// Ends the prep and the finish hold of every recipient of a command whose order replaces
+    /// its orders, unless their ability is `uninterruptible` (plan D-7, D-8). A queued order, or one that leaves a
     /// unit's orders alone, ends nothing.
     pub(crate) fn cancel_interruptible_preps(
         &mut self,
@@ -102,16 +148,24 @@ impl SimWorld {
             let Some(entity) = self.entities.get_mut(id) else {
                 continue;
             };
-            let Some(prep) = entity.ability_prep else {
-                continue;
+            let interruptible = |index: u8| {
+                self.catalog.get(entity.unit_type_id).is_ok_and(|arch| {
+                    arch.abilities
+                        .get(usize::from(index))
+                        .is_some_and(|ability| !ability.uninterruptible)
+                })
             };
-            let uninterruptible = self.catalog.get(entity.unit_type_id).is_ok_and(|arch| {
-                arch.abilities
-                    .get(usize::from(prep.ability))
-                    .is_some_and(|ability| ability.uninterruptible)
-            });
-            if !uninterruptible {
+            if entity
+                .ability_prep
+                .is_some_and(|prep| interruptible(prep.ability))
+            {
                 entity.ability_prep = None;
+            }
+            if entity
+                .ability_finish
+                .is_some_and(|finish| interruptible(finish.ability))
+            {
+                entity.ability_finish = None;
             }
         }
     }

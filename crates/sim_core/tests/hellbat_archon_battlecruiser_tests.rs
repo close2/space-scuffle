@@ -1041,3 +1041,299 @@ fn singularity_cannon_refusals() {
         "nothing launched"
     );
 }
+
+/// A cast command of blue's `unit` of `ability` at `point`.
+fn cast_to(unit: EntityId, ability: u8, point: SimVec2) -> PlayerCommand {
+    command(
+        BLUE,
+        &[unit],
+        UnitOrder::CastAbility {
+            ability_index: ability,
+            target_pos: Some(point),
+            target_entity: None,
+        },
+    )
+}
+
+/// Whether `unit` bears the status `name`.
+fn bears(world: &SimWorld, unit: EntityId, name: &str) -> bool {
+    let id = world
+        .catalog
+        .spells()
+        .status_id(name)
+        .expect("a shipped status");
+    world.effects().has_status(unit, id)
+}
+
+/// Orders blue's Dreadnought `ship` to Fold Jump to `point` and steps until the cast commits
+/// (the ship first turns to face the point, the engine default Arc 0); returns the ticks the
+/// command and the turn took.
+fn jump(world: &mut SimWorld, ship: EntityId, point: SimVec2) -> u32 {
+    let index = ability_index(world, ship, "Fold Jump");
+    step_with(world, vec![cast_to(ship, index, point)]);
+    let mut ticks = 1;
+    while world.entities[&ship].ability_finish().is_none() {
+        assert!(ticks < 20, "the jump commits");
+        step_with(world, Vec::new());
+        ticks += 1;
+    }
+    ticks
+}
+
+/// P-14: the Fold Jump holds the ship 25 ticks (damage taken), then 11 invulnerable and
+/// untargetable, teleports it to the point, 86 in transit and 11 arriving: 133 in all, through
+/// which the order holds it; enemies lose it as a target on tick 26; its cooldown is 1786.
+#[test]
+fn fold_jump_timeline() {
+    let mut world = world(31);
+    let ship = world
+        .spawn_unit(kind(&world, DREADNOUGHT), BLUE, at(12.0, 12.0))
+        .expect("spawned");
+    let marine = kind(&world, MARINE);
+    let shooters: Vec<EntityId> = [(16.0, 12.0), (12.0, 16.0)]
+        .into_iter()
+        .map(|(x, y)| {
+            let id = world.spawn_unit(marine, RED, at(x, y)).expect("spawned");
+            hold(&mut world, id);
+            id
+        })
+        .collect();
+    idle(&mut world, 1);
+    let index = ability_index(&world, ship, "Fold Jump");
+    let goal = at(50.0, 50.0);
+    jump(&mut world, ship, goal);
+    // Tick 1 of the jump is the commit's; a cast that commits in the movement phase, after its
+    // turn, has not yet been counted down that tick.
+    let cooldown = world.entities[&ship].ability_cooldowns[usize::from(index)];
+    assert!((1785..=1786).contains(&cooldown), "{cooldown}");
+    assert!(bears(&world, ship, "fold_charge"));
+    let start = world.entities[&ship].position;
+    let hp_at_commit = world.entities[&ship].hp;
+    let mut tick = 1;
+    while tick < 25 {
+        step_with(&mut world, Vec::new());
+        tick += 1;
+        assert_eq!(world.entities[&ship].position, start, "tick {tick}: held");
+    }
+    assert!(
+        world.entities[&ship].hp < hp_at_commit,
+        "struck while it charges"
+    );
+    step_with(&mut world, Vec::new());
+    tick += 1;
+    assert_eq!(tick, 26);
+    assert!(bears(&world, ship, "fold_out"), "out from tick 26");
+    let hp_out = world.entities[&ship].hp;
+    step_with(&mut world, Vec::new());
+    tick += 1;
+    for &shooter in &shooters {
+        let target = world.entities[&shooter]
+            .order_queue
+            .front()
+            .and_then(|order| match order {
+                UnitOrder::AttackTarget { target, .. } => Some(*target),
+                _ => None,
+            });
+        assert_ne!(
+            target,
+            Some(ship),
+            "an untargetable ship is lost as a target"
+        );
+    }
+    while !bears(&world, ship, "fold_transit") {
+        assert_eq!(
+            world.entities[&ship].position, start,
+            "tick {tick}: not yet moved"
+        );
+        step_with(&mut world, Vec::new());
+        tick += 1;
+    }
+    assert_eq!(
+        tick, 37,
+        "the teleport at the out's end: ticks 1-25 charge, 26-36 out"
+    );
+    assert!(
+        world.entities[&ship].position.distance(goal) < SimScalar::from_num(1),
+        "at the point: {:?}",
+        world.entities[&ship].position
+    );
+    let landed = world.entities[&ship].position;
+    while world.entities[&ship].ability_finish().is_some() {
+        assert!(tick < 200);
+        assert_eq!(world.entities[&ship].position, landed, "tick {tick}: held");
+        assert_eq!(
+            world.entities[&ship].hp, hp_out,
+            "tick {tick}: invulnerable"
+        );
+        if tick == 122 {
+            assert!(bears(&world, ship, "fold_transit"));
+        }
+        if tick == 123 {
+            assert!(bears(&world, ship, "fold_in"), "arriving from 36 + 86 + 1");
+        }
+        step_with(&mut world, Vec::new());
+        tick += 1;
+    }
+    assert_eq!(tick, 133, "held on ticks 1 to 133");
+    step_with(&mut world, Vec::new());
+    assert!(!bears(&world, ship, "fold_in"), "arrived: 123 + 11");
+    // Orders reach the ship again.
+    step_with(
+        &mut world,
+        vec![command(
+            BLUE,
+            &[ship],
+            UnitOrder::Move {
+                target: at(40.0, 40.0),
+            },
+        )],
+    );
+    idle(&mut world, 5);
+    assert_ne!(world.entities[&ship].position, landed);
+}
+
+/// P-15: a jump to a point off the map within 10 of it lands on the map within its placement
+/// range of the nearest point; one farther off lands nowhere and the ship stays.
+#[test]
+fn fold_jump_placement() {
+    let mut world = world(32);
+    let ship = world
+        .spawn_unit(kind(&world, DREADNOUGHT), BLUE, at(20.0, 32.0))
+        .expect("spawned");
+    idle(&mut world, 1);
+    jump(&mut world, ship, at(70.0, 32.0));
+    idle(&mut world, 40);
+    let landed = world.entities[&ship].position;
+    assert!(landed.x <= SimScalar::from_num(64) && landed.x > SimScalar::from_num(49));
+    assert!(landed.distance(at(64.0, 32.0)) <= SimScalar::from_num(15));
+    let mut world = self::world(33);
+    let ship = world
+        .spawn_unit(kind(&world, DREADNOUGHT), BLUE, at(20.0, 32.0))
+        .expect("spawned");
+    idle(&mut world, 1);
+    let index = ability_index(&world, ship, "Fold Jump");
+    step_with(&mut world, vec![cast_to(ship, index, at(90.0, 32.0))]);
+    idle(&mut world, 60);
+    assert!(
+        world.entities[&ship].position.distance(at(20.0, 32.0)) < SimScalar::from_num(1),
+        "nothing moves the ship 26 off the map: {:?}",
+        world.entities[&ship].position
+    );
+}
+
+#[path = "support/effect_world.rs"]
+mod effect_world;
+
+/// Scratch statuses of P-16: "first" lasts 5 ticks and expires into "second".
+const EXPIRY_STATUSES: &str = r#"
+    (name: "first", duration_ticks: 5.0, expire_effect: Some("mark_second")),
+    (name: "second", duration_ticks: 50.0)
+"#;
+const EXPIRY_EFFECTS: &str = r#"
+    (name: "apply_first", node: ApplyStatus((status: "first"))),
+    (name: "mark_second", node: ApplyStatus((status: "second"))),
+    (name: "drop_first", node: RemoveStatus((status: "first")))
+"#;
+
+/// P-16: an expire effect runs when its status runs out by itself, not when it is removed; a
+/// chain of expire effects that comes back to its status is refused at load.
+#[test]
+fn expire_effects_run_on_natural_expiry_only() {
+    let mut world = effect_world::world(EXPIRY_STATUSES, EXPIRY_EFFECTS);
+    let ran = effect_world::unit(&mut world, 0, 20, 20);
+    let removed = effect_world::unit(&mut world, 0, 30, 20);
+    for unit in [ran, removed] {
+        let context = effect_world::context(&world, None, sim_types::EffectTarget::Unit(unit));
+        effect_world::run(&mut world, "apply_first", context);
+    }
+    effect_world::step(&mut world);
+    let context = effect_world::context(&world, None, sim_types::EffectTarget::Unit(removed));
+    effect_world::run(&mut world, "drop_first", context);
+    for _ in 0..8 {
+        effect_world::step(&mut world);
+    }
+    assert!(
+        bears(&world, ran, "second"),
+        "ran out: its expire effect ran"
+    );
+    assert!(!bears(&world, removed, "second"), "removed: nothing ran");
+    let cycle = sim_fixtures::spells_with(
+        r#"(statuses: [(name: "first", duration_ticks: 5.0, expire_effect: Some("again"))])"#,
+        r#"(effects: [(name: "again", node: ApplyStatus((status: "first")))])"#,
+    );
+    assert!(
+        cycle.is_err(),
+        "an expire chain back to its status is refused"
+    );
+    let teleport = |ranges: &str| {
+        sim_fixtures::spells_with(
+            "(statuses: [])",
+            &format!(r#"(effects: [(name: "hop", node: Teleport((unit: Caster, {ranges})))])"#),
+        )
+    };
+    assert!(teleport("placement_range: 15.0, spawn_range: 10.0").is_ok());
+    assert!(teleport("placement_range: -1.0, spawn_range: 10.0").is_err());
+    assert!(teleport("placement_range: 15.0, spawn_range: -1.0").is_err());
+}
+
+/// P-18 (U-68 (a)): a Dreadnought following a unit rests by it and walks again only once the
+/// unit has moved more than the world's follow slop of 1 from where it stood.
+#[test]
+fn dreadnought_follows_with_world_slop() {
+    let mut world = world(34);
+    let ship = world
+        .spawn_unit(kind(&world, DREADNOUGHT), BLUE, at(20.0, 20.0))
+        .expect("spawned");
+    let leader = world
+        .spawn_unit(kind(&world, MARINE), BLUE, at(26.0, 20.0))
+        .expect("spawned");
+    hold(&mut world, leader);
+    step_with(
+        &mut world,
+        vec![command(
+            BLUE,
+            &[ship],
+            UnitOrder::Follow {
+                target: leader,
+                kind: sim_types::FollowKind::Move,
+            },
+        )],
+    );
+    // Rest by the leader.
+    let mut rested = None;
+    for _ in 0..300 {
+        let before = world.entities[&ship].position;
+        step_with(&mut world, Vec::new());
+        if world.entities[&ship].position == before {
+            rested = Some(before);
+            break;
+        }
+    }
+    let rested = rested.expect("the ship comes to rest by its leader");
+    idle(&mut world, 3);
+    let anchor = world.entities[&leader].position;
+    world
+        .entities
+        .get_mut(&leader)
+        .expect("a unit")
+        .teleport_to(anchor + at(0.0, 0.9));
+    idle(&mut world, 10);
+    assert_eq!(
+        world.entities[&ship].position, rested,
+        "0.9 is within the slop of 1"
+    );
+    world
+        .entities
+        .get_mut(&leader)
+        .expect("a unit")
+        .teleport_to(anchor + at(0.0, 2.5));
+    idle(&mut world, 30);
+    assert_ne!(
+        world.entities[&ship].position, rested,
+        "beyond the slop it walks again"
+    );
+    assert_eq!(
+        world.catalog.movement_rules().follow_range_slop(),
+        SimScalar::ONE
+    );
+}

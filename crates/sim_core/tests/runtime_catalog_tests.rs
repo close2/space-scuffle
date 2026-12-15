@@ -4441,6 +4441,7 @@ fn an_edited_spell_visibility_changes_the_storms_image_without_recompiling() -> 
                 origin: position,
                 source_point: position,
                 target: sim_types::EffectTarget::Point(world.entities[&victim].position),
+                cast_point: None,
             },
         );
         let mut view = sim_types::PlayerView::default();

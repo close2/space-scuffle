@@ -345,6 +345,7 @@ fn every_public_entity_field_changes_the_world_checksum() {
                     origin: point(1, 1),
                     source_point: point(2, 2),
                     target: sim_types::EffectTarget::Unit(EntityId(1)),
+                    cast_point: None,
                 },
                 from: point(3, 3),
                 to: point(4, 4),

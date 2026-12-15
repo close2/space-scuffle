@@ -181,12 +181,21 @@ impl SimWorld {
                 || Self::morph_refuses(entity, order)
                 || entity.is_warping()
                 || entity.merging_remaining().is_some()
+                || self.finish_refuses(entity)
                 || self.morph_orders_refuse(entity, order)
                 || self
                     .catalog
                     .get(entity.unit_type_id)
                     .is_ok_and(|arch| !arch.selectable)
         })
+    }
+
+    /// Whether an uninterruptible cast's finish holds `entity`, so no order reaches it (plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` D-8).
+    fn finish_refuses(&self, entity: &crate::entity::Entity) -> bool {
+        self.catalog
+            .get(entity.unit_type_id)
+            .is_ok_and(|arch| entity.finish_refuses_orders(arch))
     }
 
     /// Whether a status of `entity` keeps it from `order` (plan `2026-12-08-control-spells`
@@ -305,10 +314,9 @@ impl SimWorld {
                     .entities
                     .get(&first)
                     .is_some_and(|entity| self.morph_orders_refuse(entity, &cmd.order));
-                let uncommandable = self
-                    .entities
-                    .get(&first)
-                    .is_some_and(|entity| entity.status_modifiers().uncommandable);
+                let uncommandable = self.entities.get(&first).is_some_and(|entity| {
+                    entity.status_modifiers().uncommandable || self.finish_refuses(entity)
+                });
                 let suppressed = self
                     .entities
                     .get(&first)

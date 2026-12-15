@@ -7307,6 +7307,24 @@
                     silences_weapons: true,
                     effect: Effect("singularity_cannon"),
                 ),
+                (
+                    // Hyperjump (void AbilData:490-508, voidmulti :569-584; plan D-8): Range 500, so any point of the
+                    // map; RequireTargetVision 0; Flags AllowMovement, NoDeceleration; Cooldown TimeUse 100 Normal s =
+                    // 1786 ticks; Prep and Finish uninterruptible. The ship charges 25 ticks (HyperjumpInitialCP),
+                    // then FinishTime 6 Normal s covers the 108 ticks of out (11), transit (86) and arrival (11). The
+                    // cast here commits at the charge's start, so its finish counts from the commit: 25 + 108 = 133
+                    // ticks, through which the order holds the ship (evidence §1, V-9).
+                    name: "Fold Jump",
+                    target_kind: TargetPosition,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 1786,
+                    cast_range: 500.0,
+                    casts_while_moving: true,
+                    stops_without_deceleration: true,
+                    finish_ticks: 133,
+                    uninterruptible: true,
+                    effect: Effect("fold_jump"),
+                ),
             ],
             // Presentation: existing looks (no new look; plan D-11).
             effects: (

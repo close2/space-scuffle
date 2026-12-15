@@ -1011,6 +1011,13 @@ pub struct Entity {
     /// unit's weapons silent. `None` for every other unit. Not yet hashed (round A of the plan;
     /// WP5 encodes it).
     pub(crate) ability_prep: Option<crate::world::prep::AbilityPrep>,
+    /// The ticks a cast's finish still holds this unit (plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` D-8, 5.0.14 `CAbilEffect` `FinishTime`): set when
+    /// a cast of an ability with `finish_ticks` commits; counted down once per tick, cleared at
+    /// zero. While it is set the unit is action-locked, and an uninterruptible ability's finish
+    /// drops every order given to it. `None` for every other unit. Not yet hashed (round A of
+    /// the plan; WP5 encodes it).
+    pub(crate) ability_finish: Option<crate::world::prep::AbilityFinish>,
     /// The entity's autocast switches (plan `2026-12-07-autocast-toggle` D-3; 5.0.14 `Flags
     /// AutoCast`): bit `i` is its archetype's `i`-th autocast, on when set. Created with the
     /// archetype's `on_at_creation` bits, carried across an archetype switch by
@@ -1259,6 +1266,7 @@ impl Entity {
             merge_with: None,
             merging_remaining: None,
             ability_prep: None,
+            ability_finish: None,
             autocast: sim_types::AutocastMask::at_creation(&archetype.capabilities.autocasts),
             larva: start_larva(capabilities),
             larva_of: None,
@@ -1280,12 +1288,17 @@ impl Entity {
     }
 
     /// Whether the unit may not act of its own accord this tick: stunned by a status, locked
-    /// after a cast (`cast_lock_ticks`, D-7.4), flown by a displacement (D-8) or holding a spell
-    /// channel (plan `2026-12-08-control-spells` D-1). Such a unit does not walk, attack, acquire
+    /// after a cast (`cast_lock_ticks`, D-7.4), flown by a displacement (D-8), holding a spell
+    /// channel (plan `2026-12-08-control-spells` D-1), held in place by a status or held by a
+    /// cast's finish (plan `2026-12-15-hellbat-archon-battlecruiser` D-8). Such a unit does not walk, attack, acquire
     /// or cast; its orders wait.
     #[must_use]
     pub const fn is_action_locked(&self) -> bool {
         self.status_modifiers.stun
+            // Held by a status or by a cast's finish (plan
+            // `2026-12-15-hellbat-archon-battlecruiser` D-8).
+            || self.status_modifiers.suppress_moving
+            || self.ability_finish.is_some()
             || self.cast_lock_ticks > 0
             || self.displacement.is_some()
             || self.channel.is_some()

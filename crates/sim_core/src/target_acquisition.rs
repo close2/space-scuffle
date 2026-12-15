@@ -199,7 +199,11 @@ impl SimWorld {
     #[must_use]
     #[inline]
     pub(crate) fn is_damageable(target: &Entity) -> bool {
-        target.is_alive() && !target.is_hidden() && !target.is_invulnerable
+        target.is_alive()
+            && !target.is_hidden()
+            && !target.is_invulnerable
+            // A status's invulnerability (plan `2026-12-15-hellbat-archon-battlecruiser` D-8).
+            && !target.status_modifiers().invulnerable
     }
 
     /// Whether `viewer` sees the enemy `target`: a viewer without a vision map sees everything;
@@ -315,7 +319,9 @@ impl SimWorld {
         vision_maps: &PerPlayer<PlayerVisionMap>,
         attacker_owner: PlayerId,
     ) -> bool {
-        if !Self::is_damageable(target) {
+        // An untargetable unit is lost as a vanished target (plan
+        // `2026-12-15-hellbat-archon-battlecruiser` D-8).
+        if !Self::is_damageable(target) || target.status_modifiers().untargetable {
             return false;
         }
         !target.is_concealed()

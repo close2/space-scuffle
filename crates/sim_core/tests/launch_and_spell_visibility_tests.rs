@@ -946,6 +946,7 @@ impl Stage {
             origin: caster.position,
             source_point: caster.position,
             target,
+            cast_point: None,
         };
         self.world.run_effect(root, context);
     }

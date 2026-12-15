@@ -1028,11 +1028,18 @@ impl SimWorld {
         }
 
         // A cast with a prep holds its effect (plan `2026-12-15-hellbat-archon-battlecruiser` D-7):
-        // the prep's step starts the walk once the prep has run.
-        let prep_ticks = arch
+        // the prep's step starts the walk once the prep has run. A cast with a finish holds its
+        // caster from the commit (D-8).
+        let (prep_ticks, finish_ticks) = arch
             .abilities
             .get(usize::from(ability_index))
-            .map_or(0, |ability| ability.prep_ticks);
+            .map_or((0, 0), |ability| (ability.prep_ticks, ability.finish_ticks));
+        if finish_ticks > 0 {
+            entity.ability_finish = Some(crate::world::prep::AbilityFinish {
+                ability: ability_index,
+                remaining: finish_ticks,
+            });
+        }
         if prep_ticks > 0 && matches!(effect, AbilityEffectSpec::Effect(_)) {
             entity.ability_prep = Some(crate::world::prep::AbilityPrep {
                 ability: ability_index,
@@ -1219,6 +1226,7 @@ impl SimWorld {
             origin,
             source_point: entity.position,
             target,
+            cast_point: target_pos.filter(|_| target_entity.is_none()),
         };
         self.run_effect_walk(root, context);
     }
