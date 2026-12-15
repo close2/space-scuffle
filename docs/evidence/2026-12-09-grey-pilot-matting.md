@@ -909,3 +909,51 @@ ledger lines stay: they record genuine hand-ins, and a later bake of the same cl
   T-1 skips states with a media reference, and T-2 to T-8 exempt plated states from the opacity check. Neither scope
   may be empty.
 - **Verdict:** none. The batch waits for the owner's sheet approval before it is merged (A7.7).
+
+## 15. WP-H4a follow-up: the four held-back Directorate identities (plan §A7.14)
+
+Not scratch: the atlases are committed under `assets/textures/` on `t3/wp-h4a2-handin`.
+
+- **Inputs.** Media repository at `1f3b91c66206838bc186636049c191862acad5c9` (new clips `welder_drone_cast`,
+  `sky_bastion_attack`, `vector_interceptor_attack`; regenerated `pulse_bot_idle` and `pulse_bot_walk`; their sets
+  accepted at `PLATES_ALGORITHM_VERSION` 5), checked out at `~/scratch/media-pipeline`. Release baker of `fc33376b`.
+- **Hand-in v2.** `import-handin --media … --clip <stem> --agent "owner (Flow pipeline of the media repository,
+  flow/chain_g3.sh)"` for the five new clips: five `external_downloaded` lines, none refused.
+- **Bake.** As §14, with `--media-source ~/scratch/media-pipeline=1f3b91c6…` (script `~/scratch/wp-h4a2/bake.sh`,
+  logs `~/scratch/wp-h4a2/bake-logs/`). One `media_style.ron` change: `welder_drone` Idle `scale_lock: false`.
+- **Review.** The owner waived the visual review for this follow-up (2026-12-15).
+
+### 15.1 What ships: 3 identities, 10 states, 13.5 MB of PNG
+
+`welder_drone` 3.99 MB, `sky_bastion` 4.93 MB, `vector_interceptor` 4.56 MB (13 470 615 bytes; the slate atlases
+they replace were 14 474 060). The placeholder `nectar_worker` is re-copied from its donor `welder_drone`
+(Amendment 9).
+
+| Identity | State | Plate set | P-3 | P-5 | P-6 | P-7 | P-9 |
+|---|---|---|---:|---:|---:|---|---|
+| `welder_drone` | idle | `ff46a986037f7b2a` | 0 | 0 | 0 | 175–176 | none |
+| `welder_drone` | walk | `f269e9f03de6cc15` | 1 | 0 | 0 | 175–176 | none |
+| `welder_drone` | attack | `577f157055bc33db` | 0 | 16 | 1 | 140–178 | 1 frames (53..=53, 210..210 px) |
+| `welder_drone` | cast | `bc611206bbe41d6b` | 0 | 0 | 0 | 176–180 | 1 frames (61..=61, 200..200 px) |
+| `sky_bastion` | idle | `f1614575fcf455ae` | 1 | 3 | 0 | 298–307 | none |
+| `sky_bastion` | walk | `dfff408c4b99c6f2` | 0 | 3 | 0 | 304–308 | none |
+| `sky_bastion` | attack | `704b3ebabe2a1977` | 0 | 32 | 0 | 285–313 | none |
+| `vector_interceptor` | idle | `b2dabd1d625a10c5` | 0 | 3 | 0 | 260–264 | none |
+| `vector_interceptor` | walk | `12457b9a1cd49917` | 0 | 0 | 0 | 260–263 | none |
+| `vector_interceptor` | attack | `2df0a6769f21d0b7` | 1 | 162 | 0 | 255–275 | none |
+
+The welder's Idle bakes only with its override: without it the scale lock refuses it (fitted growth 0.81 %, largest
+departure 0.55 %, limit 0.5 %), a hover bob ("hovering in place" in the generation log). Cast keeps the default seam
+(scale lock 6 per mille, cross-fade 2).
+
+### 15.2 What does not ship
+
+| Identity | Cause | Figures |
+|---|---|---|
+| `pulse_bot` | **Scale lock refuses the regenerated ground Idle and Walk** (`SeamRepairRefused`). A ground unit, so no hovering override | Idle: growth −0.97 %, departure 1.02 %. Walk (probed alone): growth −1.88 %, departure 10.99 %. Attack bakes (P-5 9 ppm, P-9 6 frames) |
+
+### 15.3 Verification
+
+- `placeholders check`: 39 placeholders, every one installed.
+- `audit-media --strict --ledger docs/evidence/veo/ledger.jsonl`: 34 of 34 required identities verified; the three
+  shipped identities `Verified`, `pulse_bot` `Verified` on its slate atlas.

@@ -2642,6 +2642,26 @@ Evidence §14 has the figures. The media pin is `eea1fa54111174fc4d39c73dd207aa6
   no media reference, and T-2 to T-8 exempt plated states from the opacity check. Each asserts that its scope is not
   empty. WP-X still deletes the file.
 
+### A7.14 As built: WP-H4a follow-up, the four held-back identities (2026-12-15, implementation agent)
+
+Evidence §15 has the figures. The media pin is `1f3b91c66206838bc186636049c191862acad5c9`, which adds
+`welder_drone_cast`, `sky_bastion_attack` and `vector_interceptor_attack` and regenerates `pulse_bot_idle` and
+`pulse_bot_walk`. **The owner waived the visual review (S-4) for this follow-up (2026-12-15)**; no sheets were made.
+
+- **Five hand-in v2 ledger lines**, one per new clip, none refused.
+- **Shipped:** `welder_drone` (idle, walk, attack, cast), `sky_bastion` and `vector_interceptor` (idle, walk,
+  attack), 10 states, 13.5 MB of PNG. `audit-media --strict` passes, 34 of 34 required identities.
+- **The welder's Idle override.** Its g3 Idle (`welder_drone_idle.mp4`, "hovering in place") is refused by the scale
+  lock (fitted growth 0.81 %, departure 0.55 %, limit 0.5 %). It is a hover bob, so §A3.5's hovering-state rule
+  applies: `loops.overrides.welder_drone.Idle` in `assets/catalog/media_style.ron` turns `scale_lock` off and keeps
+  the entry's cross-fade of 0. The other states keep their treatments.
+- **Amendment 9:** `welder_drone` is the donor of `nectar_worker`, so `placeholders install` re-ran in the same
+  commit and re-copied that placeholder; `placeholders check` passes.
+- **Still not shipped: `pulse_bot`.** The regenerated ground Idle and Walk are refused by the scale lock as well
+  (Idle growth −0.97 %, departure 1.02 %; Walk growth −1.88 %, departure 10.99 %). The unit stands on the ground, so
+  the hovering rule does not apply; it is held back with no override, and keeps its slate atlas. Its two new ledger
+  lines stay as genuine hand-ins.
+
 ## Amendment 8 (planning, 2026-12-14): triage of the production refusals
 
 The g3 production run refused nine clips that Amendment 6's rule does not clear: six by P-5 (cut subject, one of them

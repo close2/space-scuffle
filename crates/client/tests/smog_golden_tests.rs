@@ -151,6 +151,13 @@
 //!   passed on the previous values, so no smog code or output changed. Old values: startup
 //!   `0xe8c4_a287_a561_ee4b`, Visual Lab `0xe693_e1e0_09cd_aba2`, swarm `0x6d82_65a1_b8dd_97dd`,
 //!   live battle `0x7054_6874_6ce7_4a47`.
+//! - The follow-up hand-in of WP-H4a (plan `2026-12-09-grey-backdrop-ml-matting`, §A7.14)
+//!   re-recorded the four system goldens (glibc 2.41, `x86_64`), because it replaces the atlases of
+//!   `welder_drone`, `sky_bastion` and `vector_interceptor` and re-copies the placeholder
+//!   `nectar_worker`. With `assets/textures` put back to `fc33376b`, all nineteen tests passed on
+//!   the previous values, so no smog code or output changed. Old values: startup
+//!   `0xfaca_cbcb_1ff0_335b`, Visual Lab `0x1cf7_0a29_93dc_9662`, swarm `0xb189_9955_d353_1f6d`,
+//!   live battle `0x11ba_8f33_93ee_3607`.
 //! - A golden may only change together with a deliberate, documented change in smog output.
 
 #![allow(
@@ -1030,11 +1037,11 @@ fn require_smog_activity(app: &App) -> usize {
     stats.active_bubbles
 }
 
-const GOLDEN_SYSTEMS_STARTUP: u64 = 0xfaca_cbcb_1ff0_335b;
+const GOLDEN_SYSTEMS_STARTUP: u64 = 0xdd4c_bc0d_333e_2833;
 const GOLDEN_SYSTEMS_NOISE: u64 = 0x1fe2_2cc0_e03e_f783;
-const GOLDEN_SYSTEMS_VISUAL_LAB: u64 = 0x1cf7_0a29_93dc_9662;
-const GOLDEN_SYSTEMS_SWARM: u64 = 0xb189_9955_d353_1f6d;
-const GOLDEN_SYSTEMS_LIVE_BATTLE: u64 = 0x11ba_8f33_93ee_3607;
+const GOLDEN_SYSTEMS_VISUAL_LAB: u64 = 0x0f8a_11e5_9dee_4342;
+const GOLDEN_SYSTEMS_SWARM: u64 = 0xf55b_219e_0c9a_51f5;
+const GOLDEN_SYSTEMS_LIVE_BATTLE: u64 = 0x1868_2a6d_c58c_52df;
 
 /// The headless Visual Lab app after its startup frame (the clock's first update has `dt = 0`).
 fn startup_app() -> Result<App, Box<dyn std::error::Error>> {
