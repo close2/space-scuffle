@@ -553,6 +553,8 @@ fields!(Entity {
     // when no pinned world holds a merging unit (V-10); WP5 encodes both at the schema step.
     merge_with,
     merging_remaining,
+    // Plan `2026-12-15-hellbat-archon-battlecruiser` D-7, §6: likewise until WP5.
+    ability_prep,
 });
 // Plan `2026-12-08-control-spells` §6 (schema 85): a spell channel's reason to end, by tag.
 impl Canonical for ChannelEnd {

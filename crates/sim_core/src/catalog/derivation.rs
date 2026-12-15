@@ -1864,6 +1864,13 @@ impl References for AbilitySpec {
             transient: _,
             // A channel holds only a range slop and flags: numbers, never a reference.
             channel: _,
+            // The prep, its slop, the finish hold and the flags are numbers (plan
+            // `2026-12-15-hellbat-archon-battlecruiser` D-6 to D-8, D-12); the twin copies them.
+            prep_ticks: _,
+            range_slop: _,
+            uninterruptible: _,
+            silences_weapons: _,
+            finish_ticks: _,
         } = self;
         let AbilityUsage {
             automatic: _,

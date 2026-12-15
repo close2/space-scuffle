@@ -1027,13 +1027,28 @@ impl SimWorld {
             AbilityEffectSpec::Salvage(spec) => entity.start_salvage(spec),
         }
 
-        self.start_effect_walks(
-            entity_id,
-            ability_index,
-            &effect,
-            (origin, destination),
-            (target_pos, target_entity),
-        );
+        // A cast with a prep holds its effect (plan `2026-12-15-hellbat-archon-battlecruiser` D-7):
+        // the prep's step starts the walk once the prep has run.
+        let prep_ticks = arch
+            .abilities
+            .get(usize::from(ability_index))
+            .map_or(0, |ability| ability.prep_ticks);
+        if prep_ticks > 0 && matches!(effect, AbilityEffectSpec::Effect(_)) {
+            entity.ability_prep = Some(crate::world::prep::AbilityPrep {
+                ability: ability_index,
+                target_pos,
+                target_entity,
+                remaining: prep_ticks,
+            });
+        } else {
+            self.start_effect_walks(
+                entity_id,
+                ability_index,
+                &effect,
+                (origin, destination),
+                (target_pos, target_entity),
+            );
+        }
         if let Some((structure, site)) = site {
             self.lay_cast_foundation(entity_id, owner, structure, site)?;
         }
@@ -1175,7 +1190,7 @@ impl SimWorld {
     /// Starts the walk of an `Effect` ability's root for a committed cast: the target unit if
     /// one was given, else the target point; `origin` is the point admission placed (plan
     /// `2026-11-10-spellcaster-mechanics` D-6) and the source point the caster's position.
-    fn start_cast_walk(
+    pub(crate) fn start_cast_walk(
         &mut self,
         caster: EntityId,
         ability_index: u8,

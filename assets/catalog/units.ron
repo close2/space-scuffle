@@ -7145,5 +7145,177 @@
                 ],
             ),
         ),
+        // Battlecruiser analogue (plan 2026-12-15-hellbat-archon-battlecruiser D-6 to D-9, Q0224 (b)): Battlecruiser,
+        // liberty UnitData:5498-5568, swarmmulti :778-783, voidmulti :110-136. Trained at the Starport analogue with the
+        // Fusion Core analogue (StarportTrain Train4, Time 90, HaveAttachedStarportTechLabAndFusionCore).
+        (
+            slug: "star_dreadnought",
+            // Unit type 83: 57-80 are the Nocturne Coven's derived rows (evidence §1, numbers).
+            unit_type_id: 83,
+            faction: "automaton_directorate",
+            display_name: "Star Dreadnought",
+            lore: "A flying fortress whose broadside lasers never fall silent, saving its singularity cannon for the one target that matters.",
+            sc2_analogue: "Battlecruiser (Capital Ship with Yamato Cannon and Tactical Jump)",
+            showcase_hero: false,
+            showcase_order: None,
+            shape: UnitSphere,
+            silhouette: HeavyHex,
+            mover_type: Air,
+            // Armored, Mechanical, Massive (liberty UnitData:5551-5553): bits 2 + 8 + 32.
+            attributes: (bits: 42),
+            // LifeMax 550, LifeArmor 3 (TerranShipPlating); no energy in 5.0.14 multiplayer (voidmulti UnitData:113-115).
+            max_hp: 550.0,
+            max_shields: 0.0,
+            max_energy: 0.0,
+            start_energy: 0.0,
+            life_armor: 3.0,
+            shield_armor: 0.0,
+            hp_regen_per_tick: 0.00,
+            shield_regen_per_tick: 0.00,
+            energy_regen_per_tick: 0.000,
+            // Speed 1.875 x 0.056 (voidmulti UnitData:130); Acceleration 1 x 0.003136, as every air row converts it.
+            // TurningRate 720 (core CUnit default) x 0.056.
+            max_speed: 0.105,
+            acceleration: 0.003136,
+            deceleration: 0.003136,
+            turn_rate_deg_per_tick: 40.32,
+            // Radius 1.25, SeparationRadius 1.25 (liberty UnitData:5526-5527).
+            collision_radius: 1.25,
+            separation_radius: 1.25,
+            // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
+            push_priority: 10,
+            // Sight 12 (liberty UnitData:5537); MinScanRange 5 (core CWeapon default).
+            sight_radius: 12.0,
+            scan_range: 5.0,
+            attack_target_priority: 20,
+            primary_weapon: Either,
+            // AcquirePrioritization ByAngle on the batteries (liberty WeaponData:281).
+            acquire_tie_break: LeastTurning,
+            mineral_cost: 400,
+            gas_cost: 300,
+            supply_cost: 6,
+            supply_provided: 0,
+            // 5.0.14 Battlecruiser sets no CargoSize: no carrier takes it.
+            cargo_size: 0,
+            // StarportTrain Train4 Time 90 Normal s = 1607.1 -> 1607 ticks.
+            build_time_ticks: 1607,
+            requires_structures: ["fusion_reactor_dome"],
+            armor_class: Some("directorate_vehicle_plating"),
+            ground_weapon: Some((
+                name: "Broadside Lasers",
+                visual_kind: Projectile,
+                target_flags: (bits: 255),
+                min_range: 0.0,
+                // ATSLaserBattery Range 6, ground (TargetFilters Ground, liberty WeaponData:280); ATSLaserBatteryU 8 (voidmulti EffectData:6-8 sets the air 5; libertymulti :65-67).
+                max_range: 6.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
+                // Arc 360 (void WeaponData:355: rigid turrets with look-ats), so the hull never turns to fire.
+                firing_arc_deg: 360.0,
+                acquire_arc_deg: 360.0,
+                has_turret: false,
+                turret_turn_rate_deg_per_tick: 0.0,
+                turret_idle: Hold,
+                // AllowedMovement Moving, OnlyFireWhileInAttackOrder 0, OnlyFireAtAttackOrderTarget 0 (voidmulti
+                // WeaponData:32-41): the batteries fire while the ship flies, at any target, without an attack order.
+                allowed_movement: Moving,
+                fires_outside_attack_order: true,
+                fires_at_other_targets: true,
+                base_damage: 8.0,
+                attribute_bonuses: [],
+                attacks_count: 1,
+                strike_interval_ticks: 0,
+                // Period 0.225 Normal s = 4.02 -> 4 ticks; Cost Cooldown TimeUse 0.225 at Location Unit (voidmulti
+                // :36-38): with the other battery's Cooldown Link the two share one cooldown, which the entity's
+                // single weapon cooldown already is (evidence §1, V-7). CWeapon defaults DamagePoint 0.167 s -> 3
+                // ticks, Backswing 0.5 s -> 9 ticks; RandomDelayMin/Max 0 (voidmulti :33, :40).
+                period_ticks: 4,
+                damage_point_ticks: 3,
+                backswing_ticks: 9,
+                random_delay_ticks: (0.0, 0.0),
+                splash: None,
+                // ATSLaserBatteryLMWeapon / ATALaserBatteryLMWeapon MaxSpeed 18.75 x 0.056 (liberty MoverData:511-526).
+                projectile_speed: Some(1.05),
+                // TerranVehicleAndShipWeapons: +1 a level on ATSLaserBatteryU / ATALaserBatteryU (swarmmulti UpgradeData).
+                weapon_class: Some("directorate_ship_weapons"),
+                upgrade_bonus_per_level: 1.0,
+                bonus_upgrade_per_level: 0.0,
+            )),
+            air_weapon: Some((
+                name: "Flak Lasers",
+                visual_kind: Projectile,
+                target_flags: (bits: 255),
+                min_range: 0.0,
+                // ATALaserBattery Range 6, air; ATALaserBatteryU Amount 5 (voidmulti EffectData:6-8).
+                max_range: 6.0,
+                range_slop: 1.0,    // RangeSlop 1, core WeaponData:13 (CWeapon default)
+                // Arc 360 (void WeaponData:355: rigid turrets with look-ats), so the hull never turns to fire.
+                firing_arc_deg: 360.0,
+                acquire_arc_deg: 360.0,
+                has_turret: false,
+                turret_turn_rate_deg_per_tick: 0.0,
+                turret_idle: Hold,
+                // AllowedMovement Moving, OnlyFireWhileInAttackOrder 0, OnlyFireAtAttackOrderTarget 0 (voidmulti
+                // WeaponData:32-41): the batteries fire while the ship flies, at any target, without an attack order.
+                allowed_movement: Moving,
+                fires_outside_attack_order: true,
+                fires_at_other_targets: true,
+                base_damage: 5.0,
+                attribute_bonuses: [],
+                attacks_count: 1,
+                strike_interval_ticks: 0,
+                // Period 0.225 Normal s = 4.02 -> 4 ticks; Cost Cooldown TimeUse 0.225 at Location Unit (voidmulti
+                // :36-38): with the other battery's Cooldown Link the two share one cooldown, which the entity's
+                // single weapon cooldown already is (evidence §1, V-7). CWeapon defaults DamagePoint 0.167 s -> 3
+                // ticks, Backswing 0.5 s -> 9 ticks; RandomDelayMin/Max 0 (voidmulti :33, :40).
+                period_ticks: 4,
+                damage_point_ticks: 3,
+                backswing_ticks: 9,
+                random_delay_ticks: (0.0, 0.0),
+                splash: None,
+                // ATSLaserBatteryLMWeapon / ATALaserBatteryLMWeapon MaxSpeed 18.75 x 0.056 (liberty MoverData:511-526).
+                projectile_speed: Some(1.05),
+                // TerranVehicleAndShipWeapons: +1 a level on ATSLaserBatteryU / ATALaserBatteryU (swarmmulti UpgradeData).
+                weapon_class: Some("directorate_ship_weapons"),
+                upgrade_bonus_per_level: 1.0,
+                bonus_upgrade_per_level: 0.0,
+            )),
+            capabilities: (
+                overclock: None,
+                harvester: None,
+                is_resource_dropoff: false,
+            ),
+            abilities: [
+                (
+                    // Yamato (liberty AbilData:1391-1409, voidmulti :1326-1339; plan D-7): Range 10 and RangeSlop 10,
+                    // PrepTime 3 Normal s = 53.57 -> 54 ticks, uninterruptible in every phase, Flags AllowMovement and
+                    // NoDeceleration; Cooldown TimeUse 100 Normal s = 1785.7 -> 1786 ticks, charged at the commit
+                    // (CancelEffect Prep BattlecruiserYamatoCD). No laser launches while its order runs (B4). Its button
+                    // requires the Weapon Refit analogue (UseBattlecruiserSpecializations), which unlocks it.
+                    name: "Singularity Cannon",
+                    target_kind: TargetEntity,
+                    energy_cost: 0.0,
+                    cooldown_ticks: 1786,
+                    cast_range: 10.0,
+                    // YamatoTargetFilters "-;Self,Stasis,Dead,Hidden,Invulnerable" (liberty ValidatorData:1305): any
+                    // unit but itself, of any owner, ground or air.
+                    target_filter: Some((alliance: AnyButSelf, planes: [Ground, Air])),
+                    casts_while_moving: true,
+                    stops_without_deceleration: true,
+                    prep_ticks: 54,
+                    range_slop: 10.0,
+                    uninterruptible: true,
+                    silences_weapons: true,
+                    effect: Effect("singularity_cannon"),
+                ),
+            ],
+            // Presentation: existing looks (no new look; plan D-11).
+            effects: (
+                weapons: [
+                    (weapon: Primary, travel: Some("plasma_bolt"), impact: Some("plasma_hit")),
+                    (weapon: Air, travel: Some("plasma_bolt"), impact: Some("plasma_hit")),
+                ],
+                death: Some("vehicle_wreck"),
+            ),
+        ),
     ]
 )

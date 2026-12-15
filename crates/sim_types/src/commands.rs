@@ -993,6 +993,34 @@ pub struct AbilitySpec {
     /// hashed.
     #[serde(default)]
     pub channel: Option<ChannelSpec>,
+    /// The prep of this ability's cast, ticks (5.0.14 `CAbilEffect` `PrepTime`, the Yamato's 3
+    /// Normal s; plan `2026-12-15-hellbat-archon-battlecruiser` D-7): once the cast commits (in
+    /// range, target admitted, cost paid and cooldown started) the caster holds it this long
+    /// before the effect runs. `0` (the default) runs the effect at the commit. Read only for a
+    /// targeted effect cast. Catalog data, not hashed.
+    #[serde(default)]
+    pub prep_ticks: u16,
+    /// How far, in world units beyond [`Self::cast_range`] (both edge to edge), the target may go
+    /// during the prep before the cast ends with its cooldown spent (5.0.14 `RangeSlop`, the
+    /// Yamato's 10; plan D-7); at least zero. Read only with a prep. Catalog data, not hashed.
+    #[serde(default)]
+    pub range_slop: SimScalar,
+    /// Whether no order of the caster's ends the cast's prep or finish hold (5.0.14 phases in
+    /// `UninterruptibleArray`; the Yamato and the Hyperjump; plan D-7, D-8). Read only with a prep
+    /// or a finish hold. Catalog data, not hashed.
+    #[serde(default)]
+    pub uninterruptible: bool,
+    /// Whether none of the caster's weapons launches while this ability's order is the unit's
+    /// current order or its prep runs (5.0.14 `BattlecruiserIsNotYamatoing` on the laser
+    /// batteries' launches; plan D-6). Catalog data, not hashed.
+    #[serde(default)]
+    pub silences_weapons: bool,
+    /// The hold after the cast's effect has started, ticks (5.0.14 `CAbilEffect` `FinishTime`,
+    /// the Hyperjump's out, transit and arrival; plan D-8): the caster's order stays this
+    /// ability's this long, so it neither moves nor takes another order when
+    /// [`Self::uninterruptible`]. `0` (the default) holds nothing. Catalog data, not hashed.
+    #[serde(default)]
+    pub finish_ticks: u16,
 }
 
 /// A channelled ability (5.0.14 `CAbilEffect` with a `Channeled` effect; plan

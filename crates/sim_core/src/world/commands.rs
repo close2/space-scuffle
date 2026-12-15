@@ -364,6 +364,8 @@ impl SimWorld {
         // A command that replaces a merging unit's orders cancels its half (plan
         // `2026-12-15-hellbat-archon-battlecruiser` D-5).
         self.cancel_merge_halves(&cmd.entities, &cmd.order, cmd.queue);
+        // And ends a cast's prep that its ability lets an order interrupt (plan D-7).
+        self.cancel_interruptible_preps(&cmd.entities, &cmd.order, cmd.queue);
         if Self::interrupts_mode_channel(&cmd.order) {
             self.interrupt_for_order(cmd);
         }

@@ -819,6 +819,11 @@ fn channels_are_checked_against_their_trees() {
         facing_arc_deg: SimScalar::from_i32(360),
         transient: false,
         channel,
+        prep_ticks: 0,
+        range_slop: SimScalar::ZERO,
+        uninterruptible: false,
+        silences_weapons: false,
+        finish_ticks: 0,
     };
     let check =
         |effect, kind, channel| check_ability(&spells, "unit", &ability(effect, kind, channel));

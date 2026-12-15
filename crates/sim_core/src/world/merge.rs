@@ -246,7 +246,7 @@ impl SimWorld {
     }
 
     /// Whether a non-queued `order` replaces the orders of the unit it is given to.
-    const fn replaces_orders(order: &UnitOrder) -> bool {
+    pub(crate) const fn replaces_orders(order: &UnitOrder) -> bool {
         matches!(
             order,
             UnitOrder::Move { .. }

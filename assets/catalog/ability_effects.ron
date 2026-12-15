@@ -382,5 +382,24 @@
                 ApplyStatus((status: "graviton_beam")),         // GravitonBeamBehavior, :1274-1277
             ])),
         ),
+        // ---- Singularity Cannon (the Yamato analogue; plan 2026-12-15-hellbat-archon-battlecruiser D-7): liberty
+        // EffectData:1845-1860, voidmulti :1032-1034 ----
+        (
+            // Yamato, liberty :1845-1852: a missile homing on the target unit, whose impact runs YamatoU.
+            name: "singularity_cannon",
+            node: LaunchMissile((
+                to: TargetUnit,
+                speed: Some(1.12),                              // YamatoWeapon MaxSpeed 20 (x 1.4 / 25), liberty MoverData:568-575
+                view: Projectile,
+                impact: Use("singularity_cannon_damage"),
+            )),
+        ),
+        (
+            // YamatoU, liberty :1853-1860, voidmulti :1032-1034: 240 spell damage.
+            name: "singularity_cannon_damage",
+            node: Damage((
+                amount: 240.0,
+            )),
+        ),
     ],
 )

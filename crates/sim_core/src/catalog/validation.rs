@@ -1016,6 +1016,7 @@ fn mode_ability(
 ) -> SimResult<()> {
     ability_usage(definition, field, ability, modes)?;
     cast_stopping_flags(definition, field, ability)?;
+    cast_holds(definition, field, ability)?;
     facing_arc(definition, field, ability, modes)?;
     if !matches!(ability.target_kind, AbilityTargetKind::ToggleMode) {
         return if ability.leave_name.is_some() {
@@ -1174,6 +1175,44 @@ fn cast_stopping_flags(definition: &str, field: &str, ability: &AbilitySpec) -> 
         )),
         None => Ok(()),
     }
+}
+
+/// Checks a cast's prep and finish hold (plan `2026-12-15-hellbat-archon-battlecruiser` D-7, D-8)
+/// of an ability at `field` of `definition`: a prep (`prep_ticks`) or a finish hold
+/// (`finish_ticks`) is authored only on a targeted effect cast (an effect tree aimed at a point
+/// or a unit), and never with a spell channel, which holds the caster its own way; a range slop
+/// is at least 0 and authored only with a prep; `uninterruptible` only with a prep or a finish
+/// hold, the phases it protects.
+fn cast_holds(definition: &str, field: &str, ability: &AbilitySpec) -> SimResult<()> {
+    let refuse = |name: &str, reason: &'static str| {
+        Err(invalid(definition, &format!("{field}.{name}"), reason))
+    };
+    let effect_cast =
+        ability.is_targeted_cast() && matches!(ability.effect, AbilityEffectSpec::Effect(_));
+    for (name, ticks) in [
+        ("prep_ticks", ability.prep_ticks),
+        ("finish_ticks", ability.finish_ticks),
+    ] {
+        if ticks > 0 && (!effect_cast || ability.channel.is_some()) {
+            return refuse(
+                name,
+                "only a targeted effect cast without a spell channel holds a prep or a finish",
+            );
+        }
+    }
+    if ability.range_slop < SimScalar::ZERO {
+        return refuse("range_slop", "must be at least 0");
+    }
+    if ability.range_slop > SimScalar::ZERO && ability.prep_ticks == 0 {
+        return refuse("range_slop", "only a prep reads a cast's range slop");
+    }
+    if ability.uninterruptible && ability.prep_ticks == 0 && ability.finish_ticks == 0 {
+        return refuse(
+            "uninterruptible",
+            "only a prep or a finish hold can be uninterrupted",
+        );
+    }
+    Ok(())
 }
 
 /// Checks the cast facing arc (`facing_arc_deg`; plan `2026-12-14-cast-facing` D-1) of an
@@ -2636,6 +2675,11 @@ mod tests {
                 facing_arc_deg: SimScalar::ZERO,
                 transient: false,
                 channel: None,
+                prep_ticks: 0,
+                range_slop: SimScalar::ZERO,
+                uninterruptible: false,
+                silences_weapons: false,
+                finish_ticks: 0,
             };
             for capability_list in [false, true] {
                 let mut file: CatalogFile = ron::from_str(units)?;
@@ -6571,6 +6615,11 @@ mod cast_stopping_flag_tests {
             facing_arc_deg: SimScalar::ZERO,
             transient: false,
             channel: None,
+            prep_ticks: 0,
+            range_slop: SimScalar::ZERO,
+            uninterruptible: false,
+            silences_weapons: false,
+            finish_ticks: 0,
         });
         Ok(unit)
     }
@@ -6588,6 +6637,40 @@ mod cast_stopping_flag_tests {
             let field = refused_field(unit()?, pick, |a| a.casts_while_moving = true)?;
             assert!(field.ends_with(".casts_while_moving"), "{field}");
         }
+        Ok(())
+    }
+
+    /// Plan `2026-12-15-hellbat-archon-battlecruiser` D-7, D-8: a prep or a finish hold only on a
+    /// targeted effect cast without a channel; a range slop at least 0 and only with a prep;
+    /// `uninterruptible` only with a prep or a finish. The shipped cannon validates.
+    #[test]
+    fn a_cast_hold_is_checked() -> TestResult {
+        type Unit = Result<UnitArchetypeDef, Box<dyn std::error::Error>>;
+        type Build = fn() -> Unit;
+        type Pick = fn(&AbilitySpec) -> bool;
+        let cases: [(Build, Pick); 2] =
+            [(|| shipped_with(toggle), toggle), (with_instant, instant)];
+        for (unit, pick) in cases {
+            let field = refused_field(unit()?, pick, |a| a.prep_ticks = 3)?;
+            assert!(field.ends_with(".prep_ticks"), "{field}");
+            let field = refused_field(unit()?, pick, |a| a.finish_ticks = 3)?;
+            assert!(field.ends_with(".finish_ticks"), "{field}");
+        }
+        let held = |ability: &AbilitySpec| ability.prep_ticks > 0;
+        let unit = || shipped_with(held);
+        assert_eq!(refused_field(unit()?, held, |_| {})?, "accepted");
+        let field = refused_field(unit()?, held, |a| a.range_slop = -SimScalar::ONE)?;
+        assert!(field.ends_with(".range_slop"), "{field}");
+        let field = refused_field(unit()?, held, |a| a.prep_ticks = 0)?;
+        assert!(field.ends_with(".range_slop"), "{field}");
+        let field = refused_field(unit()?, held, |a| {
+            a.prep_ticks = 0;
+            a.range_slop = SimScalar::ZERO;
+        })?;
+        assert!(field.ends_with(".uninterruptible"), "{field}");
+        let channelled = |ability: &AbilitySpec| ability.channel.is_some();
+        let field = refused_field(shipped_with(channelled)?, channelled, |a| a.prep_ticks = 3)?;
+        assert!(field.ends_with(".prep_ticks"), "{field}");
         Ok(())
     }
 

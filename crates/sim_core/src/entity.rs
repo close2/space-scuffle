@@ -1005,6 +1005,12 @@ pub struct Entity {
     /// completes. While it is set the unit is damageable but neither acts nor takes an order.
     /// `None` for every other entity. Not yet hashed (round A of the plan; WP5 encodes it).
     pub(crate) merging_remaining: Option<SimScalar>,
+    /// The cast prep this unit holds (plan `2026-12-15-hellbat-archon-battlecruiser` D-7): set
+    /// when a cast of an ability with `prep_ticks` commits, cleared when its effect starts or it
+    /// ends early. While it holds, the cast's effect waits and a silencing ability keeps the
+    /// unit's weapons silent. `None` for every other unit. Not yet hashed (round A of the plan;
+    /// WP5 encodes it).
+    pub(crate) ability_prep: Option<crate::world::prep::AbilityPrep>,
     /// The entity's autocast switches (plan `2026-12-07-autocast-toggle` D-3; 5.0.14 `Flags
     /// AutoCast`): bit `i` is its archetype's `i`-th autocast, on when set. Created with the
     /// archetype's `on_at_creation` bits, carried across an archetype switch by
@@ -1252,6 +1258,7 @@ impl Entity {
             warp_charge: crate::production::WarpCharge::READY,
             merge_with: None,
             merging_remaining: None,
+            ability_prep: None,
             autocast: sim_types::AutocastMask::at_creation(&archetype.capabilities.autocasts),
             larva: start_larva(capabilities),
             larva_of: None,
@@ -2807,7 +2814,8 @@ mod order_walks_tests {
             | UnitOrder::CancelMorph
             | UnitOrder::WarpIn { .. }
             | UnitOrder::SetAutocast { .. }
-            | UnitOrder::CancelChannel => false,
+            | UnitOrder::CancelChannel
+            | UnitOrder::Merge { .. } => false,
         }
     }
 
@@ -3052,6 +3060,7 @@ mod weapon_target_tests {
                 on: false,
             },
             UnitOrder::CancelChannel,
+            UnitOrder::Merge { partner: None },
         ];
         for order in &orders {
             match order {
@@ -3087,7 +3096,8 @@ mod weapon_target_tests {
                 | UnitOrder::CancelMorph
                 | UnitOrder::WarpIn { .. }
                 | UnitOrder::SetAutocast { .. }
-                | UnitOrder::CancelChannel => {}
+                | UnitOrder::CancelChannel
+                | UnitOrder::Merge { .. } => {}
             }
         }
         orders

@@ -39,6 +39,7 @@ pub(crate) mod landing;
 pub mod merge;
 pub mod mode_switch;
 pub mod mode_zone;
+pub mod prep;
 pub(crate) mod presentation;
 pub(crate) mod range_research;
 pub mod salvage;
@@ -544,6 +545,9 @@ impl SimWorld {
         self.update_merges();
         self.step_weapons_and_projectiles();
         self.count_down_cast_locks();
+        // A cast's prep holds after the weapon phase it silences, and its effect starts here on
+        // the tick its prep ends (plan `2026-12-15-hellbat-archon-battlecruiser` D-7).
+        self.update_ability_preps();
         self.reap_dead_and_emit_shatter();
         // Presentation only, after the last phase that changes an entity: each player's memory
         // of the structures it was shown (plan `2026-12-01-minimap` Amendment 1, D-16).

@@ -2078,5 +2078,28 @@
                 ),
             ],
         ),
+        (
+            // Weapon Refit (liberty AbilData:3359-3363, voidmulti :417-418: FusionCoreResearch Research1): 150/150, Time 140
+            // Normal s = 2500 ticks. The Yamato's button requires it (UseBattlecruiserSpecializations, B6); in 5.0.14
+            // multiplayer it unlocks the cannon only (plan 2026-12-15-hellbat-archon-battlecruiser D-7, §14). Upgrade id
+            // 114: 113 is the Nocturne Coven's derived row (evidence §1, numbers).
+            upgrade_id: 114,
+            slug: "dreadnought_refit",
+            name: "dreadnought_refit",
+            display_name: "Dreadnought Refit",
+            faction: "automaton_directorate",
+            level: 1,
+            mineral_cost: 150,
+            gas_cost: 150,
+            research_ticks: 2500,
+            researched_at: "fusion_reactor_dome",
+            requires_structures: [],
+            effects: [
+                UnlockAbility(
+                    target_slug: "star_dreadnought",
+                    ability_slug: "Singularity Cannon",
+                ),
+            ],
+        ),
     ]
 )

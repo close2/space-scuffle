@@ -761,3 +761,283 @@ fn archon_pulse() {
     let (air, _) = pulse(&flyer, false);
     assert_eq!(air, SimScalar::from_num(25), "{flyer}");
 }
+
+const DREADNOUGHT: &str = "star_dreadnought";
+const ULTRALISK: &str = "stag_behemoth";
+
+/// The index of `unit`'s ability named `name`.
+fn ability_index(world: &SimWorld, unit: EntityId, name: &str) -> u8 {
+    let arch = world
+        .catalog
+        .get(world.entities[&unit].unit_type_id)
+        .expect("registered");
+    let index = arch
+        .abilities
+        .iter()
+        .position(|ability| ability.name == name)
+        .expect("the unit has the ability");
+    u8::try_from(index).expect("invariant: few abilities")
+}
+
+/// A cast command of blue's `unit` of `ability` at `target`.
+fn cast_at(unit: EntityId, ability: u8, target: EntityId) -> PlayerCommand {
+    command(
+        BLUE,
+        &[unit],
+        UnitOrder::CastAbility {
+            ability_index: ability,
+            target_pos: None,
+            target_entity: Some(target),
+        },
+    )
+}
+
+/// A shipped air row without weapons, armour or shields that the Dreadnought's air battery
+/// strikes for its full 5, and that strikes nothing back.
+fn unarmed_flyer(world: &SimWorld) -> UnitTypeId {
+    world
+        .catalog
+        .archetypes()
+        .find(|arch| {
+            arch.default_locomotion.mover_type == sim_types::MoverType::Air
+                && arch.selectable
+                && arch.weapon.is_none()
+                && arch.ground_weapon.is_none()
+                && arch.air_weapon.is_none()
+                && arch.life_armor == SimScalar::ZERO
+                && arch.max_shields == SimScalar::ZERO
+                && arch.max_hp >= SimScalar::from_num(100)
+                && !arch.permanently_cloaked
+        })
+        .map(|arch| arch.unit_type_id)
+        .expect("an unarmed air row")
+}
+
+/// P-11: a Dreadnought flying past ground and air enemies fires without stopping, one battery
+/// every 4 ticks in all (the batteries share the entity's one cooldown), 8 to a ground unit and
+/// 5 to an air unit.
+#[test]
+fn dreadnought_batteries_share_a_cooldown() {
+    let mut world = world(21);
+    let ship = world
+        .spawn_unit(kind(&world, DREADNOUGHT), BLUE, at(8.0, 30.0))
+        .expect("spawned");
+    let ling = kind(&world, ZERGLING);
+    let flyer = unarmed_flyer(&world);
+    let mut ground = Vec::new();
+    let mut air = Vec::new();
+    for index in 0..6 {
+        let x = 26.0 + 2.0 * index as f32;
+        let unit = world.spawn_unit(ling, RED, at(x, 33.0)).expect("spawned");
+        hold(&mut world, unit);
+        ground.push(unit);
+        let unit = world.spawn_unit(flyer, RED, at(x, 27.0)).expect("spawned");
+        hold(&mut world, unit);
+        air.push(unit);
+    }
+    step_with(
+        &mut world,
+        vec![command(
+            BLUE,
+            &[ship],
+            UnitOrder::Move {
+                target: at(56.0, 30.0),
+            },
+        )],
+    );
+    let mut starts = Vec::new();
+    let mut last_x = world.entities[&ship].position.x;
+    let mut first_ground = None;
+    let mut first_air = None;
+    let hp =
+        |world: &SimWorld, id: EntityId| world.entities.get(&id).map_or(SimScalar::ZERO, |e| e.hp);
+    let ground_hp: Vec<SimScalar> = ground.iter().map(|&id| hp(&world, id)).collect();
+    let air_hp: Vec<SimScalar> = air.iter().map(|&id| hp(&world, id)).collect();
+    for tick in 0..300 {
+        let before = world.entities[&ship].weapon_cooldown_remaining;
+        step_with(&mut world, Vec::new());
+        let ship_now = &world.entities[&ship];
+        if ship_now.weapon_cooldown_remaining > before {
+            starts.push(tick);
+        }
+        if !starts.is_empty() && starts.len() < 20 {
+            assert!(
+                ship_now.position.x > last_x,
+                "tick {tick}: it flies on while it fires"
+            );
+        }
+        last_x = ship_now.position.x;
+        if first_ground.is_none() {
+            first_ground = ground
+                .iter()
+                .zip(&ground_hp)
+                .map(|(&id, &was)| was - hp(&world, id))
+                .find(|lost| *lost > SimScalar::ZERO);
+        }
+        if first_air.is_none() {
+            first_air = air
+                .iter()
+                .zip(&air_hp)
+                .map(|(&id, &was)| was - hp(&world, id))
+                .find(|lost| *lost > SimScalar::ZERO);
+        }
+    }
+    assert!(starts.len() >= 20, "{starts:?}");
+    for pair in starts[..20].windows(2) {
+        assert_eq!(
+            pair[1] - pair[0],
+            4,
+            "one battery every 4 ticks: {starts:?}"
+        );
+    }
+    assert_eq!(first_ground, Some(SimScalar::from_num(8)));
+    assert_eq!(first_air, Some(SimScalar::from_num(5)));
+}
+
+/// A refit Dreadnought at (20, 30) and a held red Ultralisk analogue whose edge lies 5 beyond
+/// the ship's (inside the batteries' 6 and the cannon's 10); the world and both ids.
+fn cannon_range(refit: bool) -> (SimWorld, EntityId, EntityId) {
+    let mut world = world(22);
+    if refit {
+        world
+            .research_upgrade(BLUE, "dreadnought_refit")
+            .expect("the research completes");
+    }
+    let ship = world
+        .spawn_unit(kind(&world, DREADNOUGHT), BLUE, at(20.0, 30.0))
+        .expect("spawned");
+    hold(&mut world, ship);
+    let big = kind(&world, ULTRALISK);
+    let radius = world
+        .catalog
+        .get(big)
+        .expect("a row")
+        .collision_radius
+        .to_f32();
+    let target = world
+        .spawn_unit(big, RED, at(20.0 + 1.25 + 5.0 + radius, 30.0))
+        .expect("spawned");
+    hold(&mut world, target);
+    // Vision is read before it is first computed on the first tick: a cast waits a tick.
+    idle(&mut world, 1);
+    (world, ship, target)
+}
+
+/// P-12: with the refit the Cannon commits in range, holds 54 ticks while no battery launches
+/// (the ship moving when ordered), launches 240 at its target and starts its 1786-tick cooldown
+/// at the commit.
+#[test]
+fn singularity_cannon() {
+    let (mut world, ship, target) = cannon_range(true);
+    let index = ability_index(&world, ship, "Singularity Cannon");
+    step_with(&mut world, vec![cast_at(ship, index, target)]);
+    let full = world.entities[&target].hp;
+    let prep = world.entities[&ship]
+        .ability_prep()
+        .expect("the cast holds its prep");
+    assert_eq!(prep.remaining, 53, "counted once on the commit tick");
+    assert_eq!(
+        world.entities[&ship].ability_cooldowns[usize::from(index)],
+        1786 - 1,
+        "the cooldown started at the commit"
+    );
+    // Ordered to move during the prep: it moves, and the prep runs on.
+    step_with(
+        &mut world,
+        vec![command(
+            BLUE,
+            &[ship],
+            UnitOrder::Move {
+                target: at(20.0, 33.0),
+            },
+        )],
+    );
+    let start = world.entities[&ship].position;
+    for tick in 2..=54 {
+        step_with(&mut world, Vec::new());
+        assert_eq!(
+            world.entities[&target].hp, full,
+            "tick {tick}: nothing launched"
+        );
+        if tick < 54 {
+            assert!(
+                world.entities[&ship].ability_prep().is_some(),
+                "tick {tick}"
+            );
+        }
+    }
+    assert!(
+        world.entities[&ship].position != start,
+        "the ship moved during the prep"
+    );
+    assert!(
+        world.entities[&ship].ability_prep().is_none(),
+        "launched on tick 54"
+    );
+    let mut landed = None;
+    for tick in 0..30 {
+        step_with(&mut world, Vec::new());
+        let lost = full - world.entities[&target].hp;
+        if lost >= SimScalar::from_num(240) {
+            landed = Some((tick, lost));
+            break;
+        }
+    }
+    let (_, lost) = landed.expect("the cannon lands");
+    assert!(
+        lost >= SimScalar::from_num(240) && lost < SimScalar::from_num(260),
+        "{lost}"
+    );
+}
+
+/// P-13: without the refit the Cannon is refused; a target leaving range plus slop during the
+/// prep ends the cast with the cooldown spent.
+#[test]
+fn singularity_cannon_refusals() {
+    let (mut world, ship, target) = cannon_range(false);
+    let index = ability_index(&world, ship, "Singularity Cannon");
+    step_with(&mut world, vec![cast_at(ship, index, target)]);
+    assert!(world.entities[&ship].ability_prep().is_none(), "locked");
+    assert_eq!(
+        world.entities[&ship].ability_cooldowns[usize::from(index)],
+        0
+    );
+    let (mut world, ship, _) = cannon_range(true);
+    let ling = world
+        .spawn_unit(kind(&world, ZERGLING), RED, at(20.0, 40.0))
+        .expect("spawned");
+    idle(&mut world, 1);
+    step_with(&mut world, vec![cast_at(ship, index, ling)]);
+    // The ship turns to face the target first (the engine default Arc 0, Q0220 U-58).
+    for _ in 0..10 {
+        if world.entities[&ship].ability_prep().is_some() {
+            break;
+        }
+        step_with(&mut world, Vec::new());
+    }
+    assert!(world.entities[&ship].ability_prep().is_some(), "committed");
+    // No unit of the roster outruns 10 + 10 in 54 ticks: the target is teleported (as a
+    // `CEffectTeleport` moves a unit) beyond the ship's range plus slop.
+    world
+        .entities
+        .get_mut(&ling)
+        .expect("a unit")
+        .teleport_to(at(20.0, 56.0));
+    let full = world.entities[&ling].hp;
+    let mut ended = None;
+    for tick in 1..54 {
+        step_with(&mut world, Vec::new());
+        if world.entities[&ship].ability_prep().is_none() {
+            ended = Some(tick);
+            break;
+        }
+    }
+    assert!(ended.is_some(), "the prep ended early");
+    assert!(world.entities[&ship].ability_cooldowns[usize::from(index)] > 1700);
+    idle(&mut world, 60);
+    assert_eq!(
+        world.entities.get(&ling).map(|e| e.hp),
+        Some(full),
+        "nothing launched"
+    );
+}
