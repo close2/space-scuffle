@@ -177,9 +177,10 @@ fn reach(subject: &SplashSubject) -> f32 {
 }
 
 /// Every splash effect the units of [`lab_units`] name, with its weapon's bindings, sorted by
-/// name. An effect several weapons name is bound to the one with the widest splash reach (the
-/// first in catalog order on a tie), so a smaller weapon reusing a reviewed look (plan
-/// `2026-12-09-permanent-cloak-and-thor-modes` WP5) never shrinks the look the GPU tests draw.
+/// name. An effect several weapons of one shape name is bound to the one with the widest splash
+/// reach (the first in catalog order on a tie), so a smaller weapon reusing a reviewed look (plan
+/// `2026-12-09-permanent-cloak-and-thor-modes` WP5) never shrinks the look the GPU tests draw;
+/// a weapon of another shape (line or not) never takes the subject over.
 pub fn splash_subjects() -> Vec<SplashSubject> {
     let units = lab_units();
     let mut subjects: Vec<SplashSubject> = Vec::new();
@@ -201,8 +202,13 @@ pub fn splash_subjects() -> Vec<SplashSubject> {
                 line,
             };
             match subjects.iter_mut().find(|known| &known.effect == effect) {
-                // A wider reuse takes over the subject; a narrower one never shrinks it.
-                Some(known) if reach(&subject) > reach(known) => *known = subject,
+                // A wider reuse of the same shape takes over the subject; a narrower one never
+                // shrinks it, and a reuse by another shape (the Hellbat analogue's cone reusing
+                // the Hellion analogue's line look; plan `2026-12-15-hellbat-archon-battlecruiser`
+                // D-11) leaves it on the shape it was reviewed on.
+                Some(known) if known.line == subject.line && reach(&subject) > reach(known) => {
+                    *known = subject;
+                }
                 Some(_) => {}
                 None => subjects.push(subject),
             }

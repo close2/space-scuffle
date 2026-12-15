@@ -6991,7 +6991,8 @@
                     to_selection: true,
                 )],
             ),
-            // Presentation: the Outrider's napalm looks (no new look; plan D-11).
+            // Presentation: the Outrider's napalm looks (no new look; plan D-11). The flame_line subject stays
+            // the Outrider's line, which its review drew.
             effects: (
                 weapons: [(weapon: Primary, splash: Some("flame_line"))],
                 death: Some("vehicle_wreck"),
@@ -7333,7 +7334,7 @@
             // Presentation: existing looks (no new look; plan D-11).
             effects: (
                 weapons: [
-                    (weapon: Primary, travel: Some("plasma_bolt"), impact: Some("plasma_hit")),
+                    (weapon: Ground, travel: Some("plasma_bolt"), impact: Some("plasma_hit")),
                     (weapon: Air, travel: Some("plasma_bolt"), impact: Some("plasma_hit")),
                 ],
                 death: Some("vehicle_wreck"),
