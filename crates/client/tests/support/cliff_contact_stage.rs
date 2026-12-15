@@ -218,9 +218,7 @@ pub fn contact_unit(world: &SimWorld, assets: &Path, band: SimScalar) -> UnitTyp
         .filter(|a| a.drawn_radius() + a.drawn_radius() > band)
         .filter(|a| opaque_atlas(assets, &a.slug))
         .min_by_key(|a| (a.drawn_radius(), a.unit_type_id))
-        .expect(
-            "the catalog ships a ground unit drawn at its terrain radius, with an opaque atlas",
-        )
+        .expect("the catalog ships a ground unit drawn at its terrain radius, with an opaque atlas")
         .unit_type_id
 }
 
