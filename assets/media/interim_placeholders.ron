@@ -67,21 +67,8 @@
             placeholders: [
                 // Units.
                 (slug: "ghoul_thrall", donor: "welder_drone"),
-                (slug: "crypt_stalker", donor: "brood_mite"),
-                (slug: "blighted_bloater", donor: "brood_mite"),
-                (slug: "necro_mortar", donor: "burrow_scorpion"),
-                (slug: "bone_juggernaut", donor: "burrow_scorpion"), // its twin's atlas is legacy
-                (slug: "blood_spitter", donor: "burrow_scorpion"),
                 (slug: "grave_burrower", donor: "burrow_scorpion"), // its twin's own atlas
-                (slug: "vampire_bat_fiend", donor: "saucer_interceptor"),
                 (slug: "dread_gargoyle", donor: "spore_matriarch"),
-                (slug: "dread_nosferatu", donor: "spore_matriarch"), // its twin's own atlas
-                (slug: "abomination_behemoth", donor: "burrow_scorpion"),
-                (slug: "vampire_matriarch", donor: "burrow_scorpion"),
-                (slug: "necro_acolyte", donor: "burrow_scorpion"),
-                (slug: "spectral_lasher", donor: "saucer_interceptor"),
-                (slug: "soul_lantern", donor: "mothership_carrier"),
-                (slug: "blood_batling", donor: "brood_mite"), // its twin's own atlas
                 (slug: "soul_ferry", donor: "mothership_carrier"),
                 (slug: "crypt_grub", donor: "brood_mite"),
                 (slug: "burial_shroud", donor: "brood_mite"),
@@ -91,23 +78,6 @@
                 (slug: "dread_nosferatu_shroud", donor: "spore_matriarch"),
                 (slug: "soul_ferry_shroud", donor: "mothership_carrier"),
                 // Structures.
-                (slug: "crypt_citadel", donor: "orbital_relay_dome"),
-                (slug: "vampire_keep", donor: "planetary_bulwark_dome"),
-                (slug: "cathedral_of_night", donor: "planetary_bulwark_dome"),
-                (slug: "blood_well", donor: "plasma_siphon_dome"),
-                (slug: "graveyard_pit", donor: "assembly_bay_dome"),
-                (slug: "alchemical_ossuary", donor: "mechanics_lab_dome"),
-                (slug: "bone_turret", donor: "flak_array_dome"),
-                (slug: "gargoyle_perch", donor: "flak_array_dome"),
-                (slug: "flesh_forge", donor: "fortress_bunker_dome"),
-                (slug: "plague_vat", donor: "machining_plant_dome"),
-                (slug: "gargoyle_rookery", donor: "covert_ops_nexus_dome"),
-                (slug: "catacomb_shaft", donor: "aerospace_hangar_dome"),
-                (slug: "belfry_spire", donor: "tech_module_pod"),
-                (slug: "blood_belfry", donor: "tech_module_pod"),
-                (slug: "necromancy_sanctum", donor: "weapons_arsenal_dome"),
-                (slug: "shadow_tunnel", donor: "fusion_reactor_dome"),
-                (slug: "abomination_vault", donor: "mechanics_lab_dome"),
                 (slug: "grave_cairn", donor: "radar_beacon_dome"),
                 (slug: "shadow_maw", donor: "fusion_reactor_dome"),
             ],
