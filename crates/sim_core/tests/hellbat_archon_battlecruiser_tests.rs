@@ -1341,3 +1341,131 @@ fn dreadnought_follows_with_world_slop() {
         SimScalar::ONE
     );
 }
+
+/// Plan §5, §10 (WP6): a completed merge is offered for one tick with its owner, its two sources
+/// and the merged unit; the owner's view lists the forming unit's progress over the merge's
+/// whole 215 ticks, and another player's view does not.
+#[test]
+fn a_merge_and_its_forming_are_published() {
+    let mut world = world(41);
+    let elder = kind(&world, ELDER);
+    let a = world
+        .spawn_unit(elder, BLUE, at(18.0, 20.0))
+        .expect("spawned");
+    let b = world
+        .spawn_unit(elder, BLUE, at(22.0, 20.0))
+        .expect("spawned");
+    merge(&mut world, &[a, b], None).expect("the merge is admitted");
+    let mut ticks = 0;
+    while world.completed_merges().is_empty() {
+        assert!(ticks < 80, "the pair meets");
+        step_with(&mut world, Vec::new());
+        ticks += 1;
+    }
+    let archon = units_of(&world, ARCHON)[0];
+    let merged = world.completed_merges()[0];
+    assert_eq!(merged.owner, BLUE);
+    assert_eq!(merged.into, archon);
+    let mut sources = merged.sources;
+    sources.sort_unstable();
+    assert_eq!(sources, [a.min(b), a.max(b)]);
+    let mut view = sim_types::PlayerView::default();
+    world.write_player_view(BLUE, &mut view);
+    let forming = *view.forming_of(archon).expect("the owner sees it form");
+    assert_eq!(
+        forming.total_ticks, 215,
+        "Info Time 12 Normal s, rounded up"
+    );
+    assert!(forming.remaining_ticks <= 215 && forming.progress() < 0.01);
+    world.write_player_view(RED, &mut view);
+    assert!(view.forming.is_empty(), "another player sees no progress");
+    step_with(&mut world, Vec::new());
+    assert!(world.completed_merges().is_empty(), "offered on one tick");
+    idle(&mut world, 107);
+    world.write_player_view(BLUE, &mut view);
+    let half = view.forming_of(archon).expect("still forming").progress();
+    assert!((0.45..0.55).contains(&half), "{half}");
+    idle(&mut world, 120);
+    world.write_player_view(BLUE, &mut view);
+    assert!(view.forming_of(archon).is_none(), "formed");
+}
+
+/// Plan §5, §10 (WP6): the Cannon's prep is published with its 54-tick whole; a Fold Jump's
+/// untargetable stages raise the bubble's `untargetable` flag, and only those.
+#[test]
+fn a_prep_and_an_untargetable_ship_are_published() {
+    let (mut gunner, ship, target) = cannon_range(true);
+    let index = ability_index(&gunner, ship, "Singularity Cannon");
+    step_with(&mut gunner, vec![cast_at(ship, index, target)]);
+    let mut view = sim_types::PlayerView::default();
+    gunner.write_player_view(BLUE, &mut view);
+    let prep = *view.ability_prep(ship).expect("the prep is listed");
+    assert_eq!(prep.ability_index, index);
+    assert_eq!((prep.remaining_ticks, prep.total_ticks), (53, 54));
+    gunner.write_player_view(RED, &mut view);
+    assert!(view.ability_preps.is_empty());
+
+    let mut world = world(43);
+    let ship = world
+        .spawn_unit(kind(&world, DREADNOUGHT), BLUE, at(12.0, 12.0))
+        .expect("spawned");
+    idle(&mut world, 1);
+    let flagged = |world: &mut SimWorld| {
+        world
+            .build_render_snapshot()
+            .bubbles
+            .iter()
+            .find(|bubble| bubble.entity_id == ship)
+            .is_some_and(|bubble| bubble.status.untargetable)
+    };
+    assert!(!flagged(&mut world));
+    jump(&mut world, ship, at(50.0, 50.0));
+    let mut flagged_ticks = 0;
+    for tick in 0..140 {
+        let shown = flagged(&mut world);
+        assert_eq!(
+            shown,
+            world.entities[&ship].status_modifiers().untargetable,
+            "tick {tick}: the flag is the rule's"
+        );
+        flagged_ticks += u32::from(shown);
+        step_with(&mut world, Vec::new());
+    }
+    assert!(
+        flagged_ticks >= 100,
+        "out, transit and arrival: {flagged_ticks}"
+    );
+    assert!(!flagged(&mut world), "targetable again after the jump");
+}
+
+/// Plan §7.2, battle 50's second clause: on every matrix seed of record no Worker analogue is
+/// struck before the jump's hold ends on tick 133.
+#[test]
+fn battle_50_strikes_no_worker_before_the_arrival() {
+    use sim_fixtures::matchup::{BattleRun, Matrix, MATRIX_RON};
+    let matrix = Matrix::from_ron_str(MATRIX_RON).expect("the shipped matrix parses");
+    let battle = matrix
+        .battle("50_dreadnought_jumps_onto_workers")
+        .expect("battle 50");
+    for &seed in &matrix.seeds {
+        let mut run = BattleRun::new(
+            battle,
+            sim_fixtures::shipped_catalogs(),
+            seed,
+            matrix.jitter_for(seed),
+        )
+        .expect("the battle sets up");
+        let full: Vec<SimScalar> = run.red.iter().map(|id| run.world.entities[id].hp).collect();
+        while run.ticks_played() < 133 {
+            assert!(run.step().is_empty(), "seed {seed}: no diagnostic");
+            for (id, hp) in run.red.iter().zip(&full) {
+                assert_eq!(
+                    run.world.entities.get(id).map(|worker| worker.hp),
+                    Some(*hp),
+                    "seed {seed}, tick {}: worker {id:?} struck",
+                    run.ticks_played()
+                );
+            }
+        }
+    }
+}

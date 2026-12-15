@@ -79,3 +79,29 @@ effect context's `cast_point` after its `target`; and `UnitOrder::Merge` as tag 
 encoding unit tests `the_schema_is_94`, `an_entity_hashes_its_merge`, `an_entity_hashes_its_cast_holds`,
 `an_effect_context_hashes_its_cast_point`, `the_merge_command_encodes_its_tag_and_partner`). The goldens and pins
 are red by design from here until WP8.
+
+## 5. Round B, WP7: matrix battles 44–50 (S-R3)
+
+The matchup script gained, all optional per side: `structures` (completed structures placed before the squads, no
+combatants), `order_tick` (the standing order on a later tick, to the units alive then), `morphs` (a morph into a
+slug, one command to every living unit that has it) and `merges` (ticks on which every living unit that merges is
+ordered to merge as one selection, paired by U-65). The run's unit lists follow merges (the merged unit takes its
+first source's place), and the trace tool's team map adds a merged unit to its sources' side.
+
+Claims and ranges were written before the first run (§7.2); `expect` states only the claim. First run, release, on
+the four seeds of record (`sc2_who_wins_matchup_matrix_tests`, 4 passed) and traced with `matchup_trace --seeds 4`
+(the record seeds plus 4; `~/scratch/roster-build/wp7-trace/<battle>/seeds.csv`). Every battle holds its claim on
+every traced seed: **S-R3 did not fire.**
+
+| Battle | End tick (record, 11, 22, 33) | Blue survivors | Blue health left | Notes |
+|---|---|---|---|---|
+| `44_brawlers_vs_zerglings` | 174, 175, 169, 169 | 4, 3, 4, 4 | 315–375 of 540 | First contact tick 51–52 |
+| `45_hellions_morph_then_hold_zerglings` | 338, 326, 360, 302 | 4, 4, 3, 4 | 315–380 | The morph ends by update 76; first contact 213–215 |
+| `46_archon_vs_3_marines` | 122, 121, 121, 122 | 1 | 258–270 of 360 (life 10, shields only lost) | |
+| `47_templars_merge_then_fight` | 436, 434, 438, 435 | 1 (the merged unit) | 258–270 (life 10) | Formed before tick 240; first contact 339–340 |
+| `48_dreadnought_vs_6_marines` | 200, 201, 201, 200 | 1 | 439–442 of 550 | |
+| `49_cannon_kills_a_sieged_tank_in_time` | 63 on every seed | 1 | 550 | Cast on tick 1 (a first-tick cast sees no target, §2); limit 73 |
+| `50_dreadnought_jumps_onto_workers` | 288 on every seed | 1 | 550 | No worker struck before tick 133 (`battle_50_strikes_no_worker_before_the_arrival`) |
+
+Departures from §7.2's setups, none of the claims: battle 49 casts on tick 1, not 0 (above); battle 47's merge pair
+stands 2 apart, so the pair meets at once.

@@ -95,6 +95,23 @@ pub enum MatchupError {
     /// A side scripts a cast of an ability that none of its units has.
     #[error("no unit of the casting side has an ability named `{0}`")]
     NoCastAbility(String),
+    /// A side scripts a morph into an archetype that none of its units morphs into (plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` §7.2).
+    #[error("no unit of the side morphs into `{0}`")]
+    NoMorph(String),
+    /// A side scripts a merge and none of its units merges (plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` §7.2).
+    #[error("a side scripts a merge and none of its units merges")]
+    NoMerge,
+    /// A side's structure could not be placed.
+    #[error("cannot place `{structure}`: {source}")]
+    Structure {
+        /// The structure slug from the fixture.
+        structure: String,
+        /// The simulation's reason.
+        #[source]
+        source: SimCoreError,
+    },
     /// A terrain region's first corner lies beyond its last.
     #[error("terrain region {0} is empty: its `from` corner lies beyond its `to` corner")]
     EmptyRegion(usize),
@@ -291,7 +308,7 @@ pub fn arena(battle: &Battle) -> Result<GameMap, MatchupError> {
 }
 
 /// One player's forces and instructions.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct Side {
     /// Rectangular groups of identical units, spawned in order.
     pub squads: Vec<Squad>,
@@ -313,6 +330,45 @@ pub struct Side {
     /// ability, after the standing order (plan `2026-11-10-spellcaster-mechanics` §10.1).
     #[serde(default)]
     pub casts: Vec<ScriptedCast>,
+    /// Completed structures placed for the side before its squads spawn, such as a morph's
+    /// required structure (plan `2026-12-15-hellbat-archon-battlecruiser` §7.2). They are no
+    /// combatants: neither side's unit lists hold them.
+    #[serde(default)]
+    pub structures: Vec<PlacedStructure>,
+    /// The tick (from 0) the standing order, the squads' own orders and the stim are issued on,
+    /// to the side's units alive then (a merged unit in its sources' place); 0, the default,
+    /// issues them with the first tick's commands (plan `2026-12-15-hellbat-archon-battlecruiser`
+    /// §7.2, battle 47: a merge first, the attack after).
+    #[serde(default)]
+    pub order_tick: u32,
+    /// Morphs the side orders on later ticks, each to all its living units that morph into the
+    /// target, in one command, after the standing order (plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` §7.2).
+    #[serde(default)]
+    pub morphs: Vec<ScriptedMorph>,
+    /// Ticks on which the side orders all its living units that merge to merge, in one command,
+    /// so the simulation pairs them by least distance (plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` §7.2, U-65).
+    #[serde(default)]
+    pub merges: Vec<u32>,
+}
+
+/// A completed structure a side places before its squads spawn.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PlacedStructure {
+    /// Catalog slug of the structure.
+    pub structure: String,
+    /// The footprint's first cell `(x, y)`.
+    pub cell: (u32, u32),
+}
+
+/// A morph a side orders on a given tick, as a player would click it on a selection.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ScriptedMorph {
+    /// The tick (from 0, the tick of the standing orders) the command is issued on.
+    pub tick: u32,
+    /// Catalog slug of the archetype the units morph into; the fixture names it (C5).
+    pub into: String,
 }
 
 /// One cast a side makes on a given tick, as a player would click it.
@@ -536,13 +592,15 @@ fn facing(from: SimVec2, towards: Option<SimVec2>) -> SimAngle {
     })
 }
 
-/// Completes `side`'s research for `owner`, then spawns its squads row by row, nudged by
+/// Completes `side`'s research for `owner`, places its structures, then spawns its squads row by
+/// row, nudged by
 /// `jitter`, each unit facing `enemy_centre` (plan `2026-11-04-combat-sc2-alignment` D-8 item
 /// 5: with finite hull turning, a side that spawned facing away would start late, an artefact
 /// of the fixture). Returns the spawned entities in spawn order.
 ///
 /// # Errors
-/// [`MatchupError::Research`], [`MatchupError::UnknownUnit`] or [`MatchupError::Spawn`].
+/// [`MatchupError::Research`], [`MatchupError::UnknownUnit`], [`MatchupError::Structure`] or
+/// [`MatchupError::Spawn`].
 pub fn spawn_side(
     world: &mut SimWorld,
     owner: PlayerId,
@@ -555,6 +613,18 @@ pub fn spawn_side(
             .research_upgrade(owner, upgrade)
             .map_err(|source| MatchupError::Research {
                 upgrade: upgrade.clone(),
+                source,
+            })?;
+    }
+    for placed in &side.structures {
+        let structure = world
+            .catalog
+            .id_by_slug(&placed.structure)
+            .ok_or_else(|| MatchupError::UnknownUnit(placed.structure.clone()))?;
+        world
+            .spawn_structure(structure, owner, placed.cell.0, placed.cell.1)
+            .map_err(|source| MatchupError::Structure {
+                structure: placed.structure.clone(),
                 source,
             })?;
     }
@@ -826,14 +896,110 @@ fn check_casts(world: &SimWorld, side: &Side, units: &[EntityId]) -> Result<(), 
     Ok(())
 }
 
+/// The command ordering `owner`'s living `units` that morph into `into` to morph, or `None` when
+/// none lives (plan `2026-12-15-hellbat-archon-battlecruiser` §7.2).
+fn morph_command(
+    world: &SimWorld,
+    owner: PlayerId,
+    into: &str,
+    units: &[EntityId],
+) -> Option<PlayerCommand> {
+    let target = world.catalog.id_by_slug(into)?;
+    let morphing: Vec<EntityId> = units
+        .iter()
+        .copied()
+        .filter(|unit| {
+            world.entities.get(unit).is_some_and(|entity| {
+                entity.is_alive()
+                    && world
+                        .catalog
+                        .get(entity.unit_type_id)
+                        .is_ok_and(|archetype| {
+                            archetype
+                                .capabilities
+                                .morphs
+                                .iter()
+                                .any(|morph| morph.into == into)
+                        })
+            })
+        })
+        .collect();
+    (!morphing.is_empty()).then(|| PlayerCommand {
+        player_id: owner,
+        entities: morphing,
+        order: UnitOrder::Morph { into: target },
+        queue: false,
+    })
+}
+
+/// The command ordering `owner`'s living `units` that merge to merge as one selection, which
+/// the simulation pairs by least distance (U-65), or `None` when none lives.
+fn merge_command(world: &SimWorld, owner: PlayerId, units: &[EntityId]) -> Option<PlayerCommand> {
+    let merging: Vec<EntityId> = units
+        .iter()
+        .copied()
+        .filter(|unit| {
+            world.entities.get(unit).is_some_and(|entity| {
+                entity.is_alive()
+                    && world
+                        .catalog
+                        .get(entity.unit_type_id)
+                        .is_ok_and(|archetype| archetype.capabilities.merge.is_some())
+            })
+        })
+        .collect();
+    (!merging.is_empty()).then(|| PlayerCommand {
+        player_id: owner,
+        entities: merging,
+        order: UnitOrder::Merge { partner: None },
+        queue: false,
+    })
+}
+
+/// Fails with [`MatchupError::NoMorph`] or [`MatchupError::NoMerge`] when `side` scripts a morph
+/// or a merge that none of `units` can make.
+fn check_morphs_and_merges(
+    world: &SimWorld,
+    side: &Side,
+    units: &[EntityId],
+) -> Result<(), MatchupError> {
+    for morph in &side.morphs {
+        if world.catalog.id_by_slug(&morph.into).is_none() {
+            return Err(MatchupError::UnknownUnit(morph.into.clone()));
+        }
+        if morph_command(world, BLUE, &morph.into, units).is_none() {
+            return Err(MatchupError::NoMorph(morph.into.clone()));
+        }
+    }
+    if !side.merges.is_empty() && merge_command(world, BLUE, units).is_none() {
+        return Err(MatchupError::NoMerge);
+    }
+    Ok(())
+}
+
+/// Puts each merged unit of `merges` owned by `owner` in its first source's place in `units`
+/// and drops its other source, so the side's lists follow its units (plan
+/// `2026-12-15-hellbat-archon-battlecruiser` §7.2).
+fn follow_merges(units: &mut Vec<EntityId>, owner: PlayerId, merges: &[sim_types::MergedView]) {
+    for merge in merges.iter().filter(|merge| merge.owner == owner) {
+        let Some(first) = units.iter().position(|unit| merge.sources.contains(unit)) else {
+            continue;
+        };
+        units[first] = merge.into;
+        units.retain(|unit| !merge.sources.contains(unit));
+    }
+}
+
 /// One battle in progress: the world, both sides' units and the first tick's commands.
 pub struct BattleRun {
     /// The battle's world; read it between steps, never mutate it.
     pub world: SimWorld,
-    /// Blue's units in spawn order.
+    /// Blue's units in spawn order; a merged unit takes its first source's place.
     pub blue: Vec<EntityId>,
-    /// Red's units in spawn order.
+    /// Red's units in spawn order; a merged unit takes its first source's place.
     pub red: Vec<EntityId>,
+    /// Both sides as the fixture states them, for the orders, morphs and merges of later ticks.
+    sides: [Side; 2],
     /// Commands issued on the next tick: the standing orders before the first tick, then none.
     commands: Vec<PlayerCommand>,
     /// Both sides' scripted casts with the casting player, issued on their ticks.
@@ -865,6 +1031,8 @@ impl BattleRun {
         let red = spawn_side(&mut world, RED, &battle.red, blue_centre, &mut nudges)?;
         check_casts(&world, &battle.blue, &blue)?;
         check_casts(&world, &battle.red, &red)?;
+        check_morphs_and_merges(&world, &battle.blue, &blue)?;
+        check_morphs_and_merges(&world, &battle.red, &red)?;
         let casts = (battle.blue.casts.iter().map(|cast| (BLUE, cast.clone())))
             .chain(battle.red.casts.iter().map(|cast| (RED, cast.clone())))
             .collect();
@@ -872,12 +1040,21 @@ impl BattleRun {
         // replaces the unit's orders (plan `2026-11-09-client-mode-commands` D-6a).
         let mut commands = mode_commands(&world, BLUE, &battle.blue, &blue)?;
         commands.extend(mode_commands(&world, RED, &battle.red, &red)?);
-        commands.extend(side_commands(BLUE, &battle.blue, &blue, &red)?);
-        commands.extend(side_commands(RED, &battle.red, &red, &blue)?);
+        // A side's orders are checked now even when they are deferred (`Side::order_tick`).
+        for (owner, side, units, enemies) in [
+            (BLUE, &battle.blue, &blue, &red),
+            (RED, &battle.red, &red, &blue),
+        ] {
+            let orders = side_commands(owner, side, units, enemies)?;
+            if side.order_tick == 0 {
+                commands.extend(orders);
+            }
+        }
         Ok(Self {
             world,
             blue,
             red,
+            sides: [battle.blue.clone(), battle.red.clone()],
             commands,
             casts,
             ticks_played: 0,
@@ -908,6 +1085,7 @@ impl BattleRun {
             return Vec::new();
         }
         let mut commands = std::mem::take(&mut self.commands);
+        self.scripted_commands(&mut commands);
         for (owner, cast) in self
             .casts
             .iter()
@@ -926,7 +1104,34 @@ impl BattleRun {
             state_checksum: None,
         });
         self.ticks_played += 1;
+        let merges = self.world.completed_merges();
+        follow_merges(&mut self.blue, BLUE, merges);
+        follow_merges(&mut self.red, RED, merges);
         self.world.drain_diagnostics().collect()
+    }
+
+    /// Adds this tick's deferred standing orders, morphs and merges of both sides to
+    /// `commands`, in that order, each side blue first (plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` §7.2).
+    fn scripted_commands(&self, commands: &mut Vec<PlayerCommand>) {
+        let tick = self.ticks_played;
+        for (owner, side, units, enemies) in [
+            (BLUE, &self.sides[0], &self.blue, &self.red),
+            (RED, &self.sides[1], &self.red, &self.blue),
+        ] {
+            if side.order_tick == tick && tick > 0 {
+                // Checked when the run was built: the enemy side spawned units.
+                if let Ok(orders) = side_commands(owner, side, units, enemies) {
+                    commands.extend(orders);
+                }
+            }
+            for morph in side.morphs.iter().filter(|morph| morph.tick == tick) {
+                commands.extend(morph_command(&self.world, owner, &morph.into, units));
+            }
+            if side.merges.contains(&tick) {
+                commands.extend(merge_command(&self.world, owner, units));
+            }
+        }
     }
 }
 
@@ -1039,6 +1244,7 @@ mod tests {
                 stim: false,
                 mode: None,
                 casts: Vec::new(),
+                ..Side::default()
             },
             red: Side {
                 squads: Vec::new(),
@@ -1047,6 +1253,7 @@ mod tests {
                 stim: false,
                 mode: None,
                 casts: Vec::new(),
+                ..Side::default()
             },
             expect: Expected {
                 blue: (0, 0),
@@ -1224,6 +1431,7 @@ mod tests {
             stim: false,
             mode: None,
             casts: Vec::new(),
+            ..Side::default()
         }
     }
 
@@ -1266,6 +1474,7 @@ mod tests {
             stim: false,
             mode: None,
             casts: Vec::new(),
+            ..Side::default()
         };
         assert!(matches!(
             side_commands(BLUE, &side, &[], &[]),
