@@ -4548,7 +4548,7 @@ mod tests {
             Some(hatchery),
             "a press from the larva goes to its hatchery"
         );
-        world.entities.get_mut(&hatchery).ok_or("the hatchery")?.hp = sim_types::SimScalar::ZERO;
+        world.entities.get_mut(&hatchery).ok_or("the hatchery")?.hp = SimScalar::ZERO;
         order(&mut world, Vec::new());
         assert!(world.entities.contains_key(&larva), "the larva outlives it");
         check(&world, false)

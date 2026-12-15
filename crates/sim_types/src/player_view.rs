@@ -1081,6 +1081,10 @@ mod tests {
                 remaining_ticks: 40,
                 total_ticks: 89,
             }],
+            larva: vec![LarvaView {
+                entity: EntityId(40),
+                larva_of: EntityId(3),
+            }],
         }
     }
 
@@ -1140,6 +1144,30 @@ mod tests {
         let text = ron::to_string(&view).expect("the view has no unserializable field");
         assert!(
             !text.contains("attack_snapshots"),
+            "an empty list is skipped: {text}"
+        );
+        let back: PlayerView = ron::from_str(&text).expect("a missing list reads as empty");
+        assert_eq!(back, view);
+    }
+
+    /// Plan `2026-12-15-swarm-playable` D-10: a view without standing larva serializes without
+    /// the field, so its bytes are those of a view written before it, and reads the list as
+    /// empty; a larva's spawner and its conjoined larva are read from the list.
+    #[test]
+    fn a_view_without_larva_keeps_its_bytes() {
+        let mut view = populated();
+        assert_eq!(view.larva_of(EntityId(40)), Some(EntityId(3)));
+        assert_eq!(
+            view.conjoined_larva(EntityId(40)).collect::<Vec<_>>(),
+            [EntityId(40)]
+        );
+        assert_eq!(view.larva_of(EntityId(3)), None, "a spawner is no larva");
+        let with = ron::to_string(&view).expect("the view has no unserializable field");
+        assert!(with.contains("larva:["), "a non-empty list is written");
+        view.larva.clear();
+        let text = ron::to_string(&view).expect("the view has no unserializable field");
+        assert!(
+            !text.contains("larva:["),
             "an empty list is skipped: {text}"
         );
         let back: PlayerView = ron::from_str(&text).expect("a missing list reads as empty");

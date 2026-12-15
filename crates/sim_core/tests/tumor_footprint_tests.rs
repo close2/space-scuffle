@@ -24,6 +24,11 @@
 //!   entities, never while a crossing is measured.
 //! - Every step must leave no diagnostic.
 
+#![allow(
+    clippy::too_many_lines,
+    reason = "one scenario per pipeline, read top to bottom; test code is exempt (charter §2.4)"
+)]
+
 use sim_core::catalog::{MovementPipeline, UnitArchetype};
 use sim_core::SimWorld;
 use sim_map::{CellFlags, CliffLevel, GameMap, MapCell};

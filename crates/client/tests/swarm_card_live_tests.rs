@@ -133,8 +133,7 @@ fn standing_larva(harness: &Harness, hall: EntityId) -> Vec<EntityId> {
     let world = harness.world();
     let mut larva: Vec<EntityId> = world.entities[&hall]
         .larva()
-        .map(|state| state.larva.clone())
-        .unwrap_or_default()
+        .map_or_else(Vec::new, |state| state.larva.clone())
         .into_iter()
         .filter(|id| {
             world
