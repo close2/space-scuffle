@@ -170,6 +170,28 @@ pub enum UpgradeEffect {
         #[serde(default)]
         leave_collide_ticks_delta: i32,
     },
+    /// Changes the duration and random extra of a unit morph once the owner has completed the
+    /// upgrade (5.0.14's `EffectArray` on a `CAbilMorph`'s `Stats` section and `RandomDelayMax`,
+    /// Smart Servos on the Hellion's two morphs, `balancemulti` UpgradeData:738–784; plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` D-2).
+    ///
+    /// Adds no per-player state: the completed upgrade slug is the unlock, read when a morph
+    /// starts; a morph already running keeps its countdown. Each delta is added to the morph's
+    /// authored value (`MorphSpec::ticks`, `MorphSpec::random_delay_max_ticks`); catalog
+    /// validation keeps the duration positive and the random maximum at least 0 with every
+    /// re-timing applied.
+    ModifyMorphTiming {
+        /// Slug of the morphing archetype, whose `morphs` list holds the morph.
+        source_slug: String,
+        /// Slug of the morph's target (`MorphSpec::into`), naming which of the source's morphs.
+        into_slug: String,
+        /// Change of the morph's duration, exact ticks (negative is faster).
+        #[serde(default)]
+        ticks_delta: SimScalar,
+        /// Change of the morph's greatest random extra, exact ticks.
+        #[serde(default)]
+        random_delay_max_delta: SimScalar,
+    },
     /// Changes how a unit type moves in one stance once the owner has completed the upgrade
     /// (plan `2026-12-08-zerg-burrow` D-4): 5.0.14 upgrades that name a morphed unit type's
     /// `Speed`, `Acceleration` or `Collide` (Tunneling Claws on `RoachBurrowed`, `voidmulti`
@@ -387,6 +409,7 @@ impl PlayerUpgradeState {
                 // carrier's spec query (plan `2026-12-07-transport-unload-cadence` D-A9) reads it.
                 UpgradeEffect::WeaponHitEffect { .. }
                 | UpgradeEffect::ModifyModeTiming { .. }
+                | UpgradeEffect::ModifyMorphTiming { .. }
                 | UpgradeEffect::ModifyModeMotion { .. }
                 | UpgradeEffect::ModifyWeapon { .. }
                 | UpgradeEffect::ModifyAbilityRange { .. }

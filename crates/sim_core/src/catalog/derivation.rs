@@ -1444,6 +1444,17 @@ impl References for UpgradeEffectDef {
                 ability_name: _,
                 cast_range_delta: _,
             } => visitor.archetype("effects.target_slug", target_slug),
+            // A morph re-timing names its morph by source and target archetype (plan
+            // `2026-12-15-hellbat-archon-battlecruiser` D-2, D-12): both derive.
+            Self::ModifyMorphTiming {
+                source_slug,
+                into_slug,
+                ticks_delta: _,
+                random_delay_max_delta: _,
+            } => {
+                visitor.archetype("effects.source_slug", source_slug)?;
+                visitor.archetype("effects.into_slug", into_slug)
+            }
         }
     }
 }
@@ -1771,6 +1782,8 @@ impl References for MorphSpec {
             hatch_range: _,
             disables_autocast_ticks: _,
             count: _,
+            random_delay_max_ticks: _,
+            to_selection: _,
         } = self;
         visitor.archetype("morphs.into", into)?;
         if let Some(via) = via {

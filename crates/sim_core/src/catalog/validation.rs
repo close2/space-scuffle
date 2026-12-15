@@ -1793,19 +1793,24 @@ impl SplashSpecDef {
     }
 
     /// Checks where the area is centred and when it opens (plan `2026-11-23-splash-centres` D-1,
-    /// D-3): an attacker-centred area is a circle (a line's searches are placed by its own
-    /// origin) and is not offset by a radius (the attacker is its own impact unit, so no edge
+    /// D-3): an attacker-centred area is a circle or an arc facing along the attacker's heading
+    /// (a line's searches are placed by its own origin; plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` V-1) and is not offset by a radius (the attacker is its own impact unit, so no edge
     /// faces anything); a target radius condition is positive and finite; then the cliff rule
     /// ([`Self::validate_cliff`]). The weapon checks that an attacker-centred area is on an
     /// instant weapon.
     fn validate_centre(&self, definition: &str, prefix: &str) -> SimResult<()> {
         if self.impact == SplashImpact::Attacker {
-            if !matches!(self.shape, SplashShapeDef::Circle) {
+            // An arc at the attacker faces along the attacker's heading, its apex on the
+            // attacker: 5.0.14's `CEffectEnumArea` at the source unit with an `Arc`, the
+            // Hellbat's `HellionTankSearch` (`swarm` EffectData:2082–2115; plan
+            // `2026-12-15-hellbat-archon-battlecruiser` D-1, V-1).
+            if matches!(self.shape, SplashShapeDef::Line { .. }) {
                 return Err(invalid(
                     definition,
                     &format!("{prefix}.impact"),
-                    "a line's searches are placed by its origin and an arc faces away from the \
-                     attacker from its target; impact applies to a circle",
+                    "a line's searches are placed by its origin; impact applies to a circle or \
+                     an arc",
                 ));
             }
             if self.offset_by_unit_radius {
@@ -6361,7 +6366,9 @@ mod missile_mover_tests {
 mod splash_arc_tests {
     use crate::catalog::{CatalogFile, SplashShapeDef, SplashSpecDef, UnitArchetypeDef};
     use crate::error::SimCoreError;
-    use sim_types::{SimAngle, SplashArc, SplashImpact, SplashShape};
+    use sim_types::{
+        SimAngle, SplashArc, SplashImpact, SplashLineAxis, SplashLineOrigin, SplashShape,
+    };
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -6445,10 +6452,25 @@ mod splash_arc_tests {
         Ok(())
     }
 
+    /// Plan `2026-12-15-hellbat-archon-battlecruiser` V-1: an arc at the attacker (the
+    /// Hellbat's `HellionTankSearch`, a `CEffectEnumArea` at the source unit) is accepted and
+    /// faces along the attacker's heading; a line at the attacker is still refused.
     #[test]
-    fn b19_an_attacker_centred_arc_is_refused() -> TestResult {
+    fn an_attacker_centred_arc_is_accepted_and_a_line_refused() -> TestResult {
         let field = refused_field(|splash| {
-            splash.shape = SplashShapeDef::Arc { arc_deg: 180.0 };
+            splash.shape = SplashShapeDef::Arc { arc_deg: 45.0 };
+            splash.impact = SplashImpact::Attacker;
+            splash.offset_by_unit_radius = false;
+        })?;
+        assert!(field.starts_with("not a field refusal: Ok"), "{field}");
+        let field = refused_field(|splash| {
+            splash.shape = SplashShapeDef::Line {
+                origin: SplashLineOrigin::Attacker,
+                axis: SplashLineAxis::Along,
+                offsets: vec![1.0],
+                period_ticks: 0,
+                count: None,
+            };
             splash.impact = SplashImpact::Attacker;
             splash.offset_by_unit_radius = false;
         })?;

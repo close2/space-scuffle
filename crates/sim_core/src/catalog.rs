@@ -1432,6 +1432,7 @@ impl UnitCatalog {
             }
         }
         self.validate_mode_timings(upgrades)?;
+        self.validate_morph_timings(upgrades)?;
         self.validate_landing_retimings(upgrades)?;
         self.validate_collide_retimings(upgrades)?;
         self.validate_mode_motions(upgrades)?;

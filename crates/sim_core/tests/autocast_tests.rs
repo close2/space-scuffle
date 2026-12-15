@@ -229,6 +229,8 @@ fn queued_morph(into: &str, ticks: i32, back_morph: bool) -> MorphSpec {
         hatch_range: None,
         disables_autocast_ticks: None,
         count: 1,
+        random_delay_max_ticks: SimScalar::ZERO,
+        to_selection: false,
     }
 }
 
