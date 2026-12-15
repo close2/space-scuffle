@@ -153,7 +153,11 @@ fn solver_is_unaffected_by_wp23() {
 /// entity's zone search state and the schema number are hashed; behaviour unchanged (WP3's
 /// trace-identity probe reproduces the previous value at schema 91, and no Defender Mode channel
 /// starts here; evidence §1.4, §3).
-const SOLVER_GAP_A_CHECKSUM: u64 = 17_732_781_972_103_658_496;
+/// Re-pinned for checksum schema 93 (plan `2026-12-15-swarm-playable` §6, 92 -> 93): each placed
+/// structure's open footprint, each player's placement-only memory and the schema number are hashed;
+/// behaviour unchanged (WP4's trace-identity probe reproduces the previous value at schema 92, and no
+/// tumor burrows here; evidence §5).
+const SOLVER_GAP_A_CHECKSUM: u64 = 14_339_634_413_033_209_323;
 /// `Solver`'s world checksum after `gap` XD 7,065,557, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -215,7 +219,11 @@ const SOLVER_GAP_A_CHECKSUM: u64 = 17_732_781_972_103_658_496;
 /// entity's zone search state and the schema number are hashed; behaviour unchanged (WP3's
 /// trace-identity probe reproduces the previous value at schema 91, and no Defender Mode channel
 /// starts here; evidence §1.4, §3).
-const SOLVER_GAP_B_CHECKSUM: u64 = 5_218_218_744_918_903_688;
+/// Re-pinned for checksum schema 93 (plan `2026-12-15-swarm-playable` §6, 92 -> 93): each placed
+/// structure's open footprint, each player's placement-only memory and the schema number are hashed;
+/// behaviour unchanged (WP4's trace-identity probe reproduces the previous value at schema 92, and no
+/// tumor burrows here; evidence §5).
+const SOLVER_GAP_B_CHECKSUM: u64 = 3_466_988_268_789_572_069;
 /// `Solver`'s world checksum after `gap` development seed 759, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -277,7 +285,11 @@ const SOLVER_GAP_B_CHECKSUM: u64 = 5_218_218_744_918_903_688;
 /// entity's zone search state and the schema number are hashed; behaviour unchanged (WP3's
 /// trace-identity probe reproduces the previous value at schema 91, and no Defender Mode channel
 /// starts here; evidence §1.4, §3).
-const SOLVER_GAP_DEV_CHECKSUM: u64 = 3_564_863_300_483_200_517;
+/// Re-pinned for checksum schema 93 (plan `2026-12-15-swarm-playable` §6, 92 -> 93): each placed
+/// structure's open footprint, each player's placement-only memory and the schema number are hashed;
+/// behaviour unchanged (WP4's trace-identity probe reproduces the previous value at schema 92, and no
+/// tumor burrows here; evidence §5).
+const SOLVER_GAP_DEV_CHECKSUM: u64 = 16_499_439_432_672_052_901;
 /// `Solver`'s world checksum after `cross` development seed 1, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -339,7 +351,11 @@ const SOLVER_GAP_DEV_CHECKSUM: u64 = 3_564_863_300_483_200_517;
 /// entity's zone search state and the schema number are hashed; behaviour unchanged (WP3's
 /// trace-identity probe reproduces the previous value at schema 91, and no Defender Mode channel
 /// starts here; evidence §1.4, §3).
-const SOLVER_CROSS_CHECKSUM: u64 = 7_204_670_704_735_456_542;
+/// Re-pinned for checksum schema 93 (plan `2026-12-15-swarm-playable` §6, 92 -> 93): each placed
+/// structure's open footprint, each player's placement-only memory and the schema number are hashed;
+/// behaviour unchanged (WP4's trace-identity probe reproduces the previous value at schema 92, and no
+/// tumor burrows here; evidence §5).
+const SOLVER_CROSS_CHECKSUM: u64 = 4_419_756_709_065_474_902;
 /// `Solver`'s world checksum after `enemy-press` development seed 311, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -407,4 +423,8 @@ const SOLVER_CROSS_CHECKSUM: u64 = 7_204_670_704_735_456_542;
 /// entity's zone search state and the schema number are hashed; behaviour unchanged (WP3's
 /// trace-identity probe reproduces the previous value at schema 91, and no Defender Mode channel
 /// starts here; evidence §1.4, §3).
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 4_014_616_674_897_218_250;
+/// Re-pinned for checksum schema 93 (plan `2026-12-15-swarm-playable` §6, 92 -> 93): each placed
+/// structure's open footprint, each player's placement-only memory and the schema number are hashed;
+/// behaviour unchanged (WP4's trace-identity probe reproduces the previous value at schema 92, and no
+/// tumor burrows here; evidence §5).
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 9_023_805_665_446_997_893;

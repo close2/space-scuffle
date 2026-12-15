@@ -2463,7 +2463,11 @@ mod melee_scope_tests {
     /// entity's zone search state and the schema number are hashed; behaviour unchanged (WP3's
     /// trace-identity probe reproduces the previous value at schema 91, and no Defender Mode channel
     /// starts here; evidence §1.4, §3).
-    const SMALL_BATTLE_27_CHECKSUM: u64 = 15_237_624_660_751_594_629;
+    /// Re-pinned for checksum schema 93 (plan `2026-12-15-swarm-playable` §6, 92 -> 93): each placed
+    /// structure's open footprint, each player's placement-only memory and the schema number are hashed;
+    /// behaviour unchanged (WP4's trace-identity probe reproduces the previous value at schema 92, and no
+    /// tumor burrows here; evidence §5).
+    const SMALL_BATTLE_27_CHECKSUM: u64 = 104_175_505_009_654_807;
 
     /// Ticks test 3 plays.
     const SMALL_BATTLE_27_TICKS: u32 = 200;

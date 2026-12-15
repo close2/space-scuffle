@@ -287,7 +287,11 @@ use std::path::PathBuf;
 /// entity's zone search state and the schema number are hashed; behaviour unchanged (WP3's
 /// trace-identity probe reproduces the previous value at schema 91, and no Defender Mode channel
 /// starts here; evidence §1.4, §3).
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 5_762_588_870_890_491_918;
+/// Re-pinned for checksum schema 93 (plan `2026-12-15-swarm-playable` §6, 92 -> 93): each placed
+/// structure's open footprint, each player's placement-only memory and the schema number are hashed;
+/// behaviour unchanged (WP4's trace-identity probe reproduces the previous value at schema 92, and no
+/// tumor burrows here; evidence §5).
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 8_500_167_095_286_435_146;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")
