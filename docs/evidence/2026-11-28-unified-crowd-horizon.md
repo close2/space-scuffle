@@ -4223,3 +4223,80 @@ t165–361 1.70 / 0.02, #10 t164–361 1.69 / 0.02; 348 #6 and #15 t273–412 1.
   `3c29b29d`.
 - **Not run:** XD, C-0, the bench and the goldens (`WP97`'s, which does not run).
 - **The next evidence block** is §10.64.
+
+### 10.64 Amendment 47 (planning: Q0226 (c), trial R's new give-ups traced; rule `D-H22` probed and rejected; plan §51)
+
+Planning agent, 2026-12-15, branch `hz-plan47` on `origin/main` `f409bdea`. `git diff 3c29b29d f409bdea --
+crates/sim_core/src/movement` holds only the Sylvan Swarm's creep hold (D-9) and open footprints (D-8); the probe's HB
+rows equal `WP96`'s. **No held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE,
+500,001–500,016). XD was not played. No family sum, matrix or golden was run with any rule. Nothing was tuned: §51.4
+adds no constant.
+
+- **Arms** (release, `CARGO_INCREMENTAL=0`, target `cargo-target/hz-plan47`, scratch tree `~/scratch/hz-plan47/wt`, a
+  `git archive` of `f409bdea`):
+  - **`mh47`** (`0d46d39f76f2cfea…`) = hz-plan45's `mkdbg45.py` + `mkdbg45b.py` + `mkdbg47.py` (the `H` line gains the
+    walker's own step and achieved displacement and each neighbour's achieved velocity; env `A47R=R` plays `D-H21`).
+  - **`mh47c`** (`22f3ebf89404612a…`) and **`mt47c`** (`53dd4ec1d1c78dfa…`, the matrix) = `mh47`'s patches +
+    `mkrule47.py`: env `A47R=S` plays `D-H22`; env `A47F` prints the census `A47C <scene> <tick> <walker> <t1>
+    <peer>` and `A47B <id> <battle> <seed>`.
+  - `RULE.md` (`f21f412818b9836c…`), hashed at 2026-12-15T07:36:05Z before the prototype ran (`RULE.sha256`).
+- **Instrument.** Single-scene `cross` rows equal `WP96`'s batch rows on HB and on HBR: `mh47` 6 of 6 (63, 355, 420),
+  `mh47c` 8 of 8 (1, 63, 355, 420). The census run's 14 family
+  CSVs and its `Horizon` matrix CSV are byte-identical to `WP96`'s HB files; the four battle seeds of the second
+  prototype end on HB at `WP96`'s HB end ticks (398, 439, 468, 404).
+- **Trial R's 28 residual give-ups** (`py/press.py` over `~/scratch/hz-wp96/tr/resid/` and `o/split.txt`):
+  - **Form 1, knots (15):** 288 #10, 355 #6 and #15, 489 #13, 632 #16, 734 #16, 765 #12 and #24, 895 #15, 926 #13,
+    967 #12 and #24, 975 #13, 988 #6 and #15: 30–118 ticks each touching a peer of the other group ahead that is slow
+    by its achieved displacement (below `top_speed / 5`) and walks at the walker by its own step. Totals over the 28
+    (contact-ticks): ahead, other group, oncoming by both readings 4,425; side, other group, oncoming 1,525; **ahead,
+    other group, slow, own step oncoming 1,256**; behind, own group 1,088 and more.
+  - **355 #6 at t250 (HBR):** desired 147.3°; #18 touching at bearing 138°, velocity (0.0023, 0.0017), no shadow in
+    the scan; step (−0.0841, 0.0542) on desired. #6/#15/#9/#18 stand t195–t362.
+  - **Form 2, swept (13):** 320 #9, 374 #5, 420 #22 and #26, 623 #18 and #22, 703 #16, 752 #25, 794 #18, 94 #18, 952
+    #20, 958 #13, 986 #11: two to five touching peers of the other group ahead or beside, oncoming by both readings.
+  - **420 #26:** HB and HBR equal at t80; prev 314.5° (HB) against 338.5° (HBR) at t84; HBR's scan holds a touching
+    oncoming rotary shadow (41.3° ± 43.7°) from t89 and the walker holds the clockwise edge at side −1,023 to t300
+    (steps 343°–352°, carried south 11.95; own +10.30, contact −22.25); HB steps on desired from t88, side −1,023 →
+    −54 by t100, passes ahead of the stream.
+- **Trial R's scenes with more give-ups than HB** (`~/scratch/hz-wp96/o/<arm>/harness/`): `hold-line` 73 (100 → 267),
+  `gap` 7 (6 → 16), `cross` 19 (22 → 28), `lanes` 2 (4 → 3 in all), `surround-moving` 46 (and 78 fewer; 1,242 →
+  1,204), `enemy-press` 139 (and 161 fewer). Moved scenes: `gap` 999, `hold-line` 1,000, `cross` 1,000, `corner`
+  1,000, `lanes` 1,000, `surround-moving` 983, `arc` 521, `deep-queue` 298, `stutter` 160, `corridor` 96.
+- **Planning prototype** (`A47R=S`, once, the 31 traced `cross` scenes; `tr/proto/`):
+  - give-ups HB 22 → HBR 28 → `D-H22` **3** (the ten: 22 → 5 → 0, done 216 → 233 → 238 of 238; trial R's 19: 0 →
+    23 → 3, all in 794; 348, 776: 0 → 0 → 0);
+  - `rev_amp` sums HB 40, HBR 895, `D-H22` 98 (up over HB in 18 scenes, down in 7); `fo_move_max` at most 0.03996;
+  - 794 (θ 90°): #9 t377, #1 t380, #2 t392; `split.py`: own −1.41 / contact −5.15, +2.49 / −10.22, +1.40 / −8.43;
+    back steps 136, 59, 51, all in meetings with T1 on the own step (#9: 136 back and 57 forward steps, every one in a
+    meeting); at t130 the rotary shadows close 150.5°–322.2° round desired 211.5°, side +1,023, prev 292.2°.
+  - On the prototype arm, `A47C` lines in 420 / 623 / 752: 3,953 / 3,837 / 2,484, of which with a peer reclassified
+    2,190 / 2,167 / 1,161.
+- **Test 13's tick** (63 #6, t98, HB): a meeting (`A47C 63 98 6 1 0`; rotary casters 17, 18, 19, 13, 14; own step
+  zero, achieved (−0.0341, −0.0301), prev 221.4°).
+- **Census of `D-H22`'s firing on HB** (`scripts/census.sh HB`, gate lock, ending 08:19:34 UTC; `py/census.py`):
+  scenes where it can fire, of 1,000 (`A47C` lines): `gap` 889 (161,568), `arc` 676 (14,158), `cross` 1,000
+  (675,789), `corridor` 68 (1,160), `corner` 806 (65,985), `hold-line` 929 (253,606), `enemy-press` 1,000
+  (1,118,091), `deep-queue` 316 (39,221), `wedge` 0, `hallway` 1,000 (101,033), `stutter` 151 (251),
+  `surround-moving` 991 (73,096), `lanes` 1,000 (613,181), `mirror` 170 (123,929); matrix 409 of 1,488 runs
+  (295,898; every run of 26–31, 33–36, 38a, 38b; 21 in 17 of 24). Every one of trial R's scenes with more give-ups
+  than HB is within reach (`gap` 7, `hold-line` 73, `cross` 19, `enemy-press` 139, `surround-moving` 46, `lanes`
+  2). Lines count clause 2 only and are a lower bound (on HB a clause-1-only shadow is never cast; `peer` is 0 on
+  every line by construction).
+- **`hold-line` 1's meetings** (HB, 62 `A47C` lines; `tr/HB-hl1.err.gz`): of 107 rotary casters, 57 have an own step
+  with cosine below 0 against the walker's desired bearing, 25 between 0 and 0.15, and the rest above (by the casters'
+  steps of the tick before, an approximation of their own steps).
+- **Second prototype** (declared `tr/proto2/DECLARE.md` 2026-12-15T08:09:49Z, sha256 in `DECLARE.md.sha256`;
+  `A47R=S`, once): trial R's 73 `hold-line` scenes give-ups HB 41, HBR 247, `D-H22` 60 (more than HB in 19: 105,
+  175, 299, 354, 376, 402, 431, 491, 584, 599, 636, 669, 787, 804, 812, 861, 930, 946, 985; equal 43; fewer 11);
+  trial R's 7 `gap` scenes 2, 12, 8 (more in 406, 481, 738); battle end ticks (HB / HBR / `D-H22`): 21 seed 21
+  398 / 500 / 434; 21 seed 3203386110 439 / 500 / 500; 33 seed 6 468 / 500 / 468; 33 seed 16 404 / 500 / 500.
+- **Scratch** `~/scratch/hz-plan47/` (never committed): `RULE.md`, `RULE.sha256`; `scripts/` (`mkdbg47.py`,
+  `mkrule47.py`, `census.sh`, and hz-plan45's three patches); `py/press.py`; `bin/` (`mh47`, `mh47c`, `mt47c`);
+  `tr/` (`R355`, `R420`, `B420` dumps, `tr/proto/` and `tr/proto2/` the prototypes' rows and dumps,
+  `R-worse-<family>.txt`, `HB-hl1.err.gz`); `py/census.py`; `o/HB/`
+  (the census: family CSVs, `<family>.a47.gz`, `matrix.a47.gz`, `hmatrix/`); `logs/`. `wt/` is removed at hand-back
+  and rebuilds from `f409bdea` with the four patches.
+- **Verdict (plan §51.9):** no sound rule within Q0226 (c); `D-H22` rejected in planning; no trial registered; B-189's
+  `cross` part stays deferred.
+- **Not run:** any family sum, matrix, `--permute`, C-0, the bench, XD and the goldens with `D-H22`.
+- **The next evidence block** is §10.65.

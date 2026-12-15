@@ -13381,3 +13381,302 @@ registered run's `logs/tests-HBR-*.log`; R1's tests pass there, and the trial st
 The next `Horizon` amendment is **Amendment 47** (§51), stop rules from **S-H137**, work packages from **`WP98`**,
 rule name **`D-H22`**, evidence **§10.64**. New bugs take numbers from the registry's next free number (B-378 at this
 writing).
+
+## 51. Amendment 47 (planning agent, 2026-12-15) — Q0226 (c): Trial R's New Give-ups Traced (a Pressed Head-on Peer Casts No Shadow; a Lone Walker Swept Along a Group's Front); Rule `D-H22`, in a Meeting of Oncoming Walkers a Step Is Read as a Step, Probed in Planning and Rejected: Its Scope Reaches the Crowded Families and It Reproduces Part of Trial R's Regressions There; No Trial Is Registered and B-189's `cross` Part Stays Deferred
+
+- **Author:** a planning agent for the orchestrator. Charter §6, full plan level (a rule for a movement row that
+  would move harness rows, matrix battles and the goldens). **Outcome:** no rule is registered; this amendment
+  records the traces, the rule that was designed and why it is rejected (§51.9).
+  **Planning base:** `origin/main` `f409bdea`. `git diff 3c29b29d f409bdea -- crates/sim_core/src/movement` touches
+  only the creep hold of a creep-bound body (the Sylvan Swarm's larva, plan `2026-12-15-swarm-playable` D-9) and the
+  walkable footprint of an open structure (D-8); no harness scene and no matrix battle of this trial has either.
+  The probe's HB rows equal `WP96`'s HB rows (§51.1). **Branch:** `hz-plan47`.
+- **Inputs:** Q0226 (closed, (c): a successor heading rule that steers the walker round the opposing stream instead of
+  pushing through it, without changing the shared D-β); §49–§50 and evidence §10.62–§10.63; `~/scratch/hz-wp96/`
+  (trial R's traces: `tr/resid/`, `tr/rock/`, `o/split.txt`, `o/<arm>/harness/`); the owner's rules 2026-11-20 (survey
+  first), Q0162 (no fitting; each arm runs once; a rule that misses is recorded and stops), Q0190 (a) (restate a moved
+  battle with a trace) and 2026-11-29 (allies nudge an attacker only within its band; Hold Position never moves;
+  enemies never push).
+- **Overfitting guard.**
+  - `D-H22` adds no constant and no state. Both its clauses read an existing vector (`own_velocity`) in place of
+    another (`velocity`), and its scope is an existing event (an oncoming rotary shadow), tested with the existing
+    constants.
+  - Its text (§51.4) was written and hashed (`RULE.md`, sha256 `f21f412818b9836c…`, 2026-12-15T07:36:05Z) before its
+    planning prototype ran. The prototype ran once on the 31 traced `cross` scenes (§51.6), and once on a second set
+    declared and hashed before it ran: trial R's own regressed scenes and battle seeds (§51.8,
+    `tr/proto2/DECLARE.md`). Nothing was changed after either.
+  - No family sum, matrix, XD or held-out set was run with the rule. The family-wide census of §51.7 is a print-only
+    arm on HB (development seeds 1–1,000 and the tree's matrix fixture): it prints where the rule would fire and
+    changes nothing.
+- **Evidence** (scratch, never committed; evidence §10.64): `~/scratch/hz-plan47/`.
+
+### 51.1 The probe
+
+The print arm (`mkdbg45.py` + `mkdbg45b.py` from hz-plan45, then `mkdbg47.py` and `mkrule47.py`, on a `git archive`
+of `f409bdea`) prints, per `horizon_step` call of a watched walker, its inputs, step, side preference, every shadow
+interval, the ids that cast an oncoming rotary shadow, its own step and achieved displacement of the last phase, the
+T1 prev heading, and each neighbour's position and achieved velocity (`H`); every entity's position per tick (`P`);
+route outcomes (`G`); and the census line `A47C <scene> <tick> <walker> <t1> <peer>` (§51.7). Env `A47R=R` plays
+`D-H21` (trial R's arm) and `A47R=S` plays `D-H22`; with no env the binary plays HB.
+
+- **Instrument.** Single-scene rows equal `WP96`'s batch rows on HB (no env) and on HBR (`A47R=R`): `cross` 63, 355
+  and 420 on the first binary (`mh47`, 6 of 6), and 1, 63, 355 and 420 on the census binary (`mh47c`, 8 of 8). The
+  census run's 14 family CSVs and its `Horizon` matrix CSV are byte-identical to `WP96`'s HB files, and the four
+  battle seeds of §51.8 end on HB at `WP96`'s HB end ticks.
+
+### 51.2 Trial R's new `cross` give-ups: two forms
+
+`py/press.py` reads, for each of trial R's 28 residual give-ups (§50.2, `o/split.txt`), every tick of its loss window
+and every body touching it (centre distance below the radius sum plus 0.05). It classes each contact by its bearing
+off the walker's desired bearing (ahead within 56°, the rotary cone; side; behind), by its group (its goal opposes the
+walker's or not), by its achieved displacement (slow below `top_speed / 5`, the rotary floor; otherwise oncoming,
+crossing or comoving by `HORIZON_ONCOMING_COS` and `HORIZON_COMOVING_COS`) and by its own step (the `H` line's step
+of that peer in that tick).
+
+**Form 1, the knot (15 of 28).** 288 #10, 355 #6 and #15, 489 #13, 632 #16, 734 #16, 765 #12 and #24, 895 #15, 926
+#13, 967 #12 and #24, 975 #13, 988 #6 and #15 each spend 30–118 ticks touching a peer of the other group that lies
+ahead, whose own step walks at the walker, and whose achieved displacement is below the rotary floor: the two press
+into each other and neither moves. The trace of 355 #6 (r 0.875, v 0.1, goal (14.16, 31.03)), on the probe with
+`A47R=R`:
+
+- **t250.** #6 stands at (25.90, 23.47), desired 147.3°. Its only neighbour within reach of its step is #18 at
+  (24.60, 24.64), 1.75 away (touching), bearing 138°, 9° clockwise of desired. #18's achieved displacement is
+  (0.0023, 0.0017): slow. `cast_moving_ally_shadow` reads that displacement, finds the peer slow, and a slow peer casts
+  nothing for a walker with no target (`emit_slow_pursuit_shadow` is a pursuit's). The scan holds no shadow at all.
+  The step is desired, (−0.0841, 0.0542), straight into #18; #18's step is straight into #6; the contact pass cancels
+  both (D-β). #9 and #15 are the mirror pair through (24, 24). The four stand so from t195 to t362.
+- **On HB** the same pairs never form: T1 read each walker's push as its heading and turned it off the line before
+  the pair stopped (355 gives up nothing on HB).
+
+So the knot is the peer-side twin of §49.2's cause. `D-H21` stopped reading the walker's own push, but the walker
+still reads its peer by the peer's push. A peer pressed to a stop while it walks at the walker is, to the horizon, a
+body with nowhere to go, and a body with nowhere to go casts no shadow for a walker under a `Move`.
+
+**Form 2, swept along a stream's front (13 of 28).** 320 #9, 374 #5, 420 #22 and #26, 623 #18 and #22, 703 #16, 752
+#25, 794 #18, 94 #18, 952 #20, 958 #13 and 986 #11 touch two to five peers of the other group ahead or at the side,
+moving at their own speed, oncoming by both readings. Their rotary shadows close the forward arc, the walker takes
+the clockwise edge, and the stream carries it. The trace of 420 #26 (r 1, v 0.1):
+
+- **t80–t100.** The arms start the same (positions equal to four places at t80) and part through T1 (prev heading
+  314.5° on HB, the push, against 338.5° on HBR, the own step, at t84). From t89 a touching oncoming peer closes the
+  walker's desired bearing on HBR (41.3° ± 43.7°); the walker takes the clockwise edge (−25°, the right-hand pass)
+  with side preference −1,023 and holds it. On HB no peer closes desired from t88; the walker steps on desired, its
+  side preference decays (−1,023 → −54 by t100) and it passes ahead of the stream on its left.
+- **t100–t300 (HBR).** The walker steps at 343°–352°, square across the stream (B walks at about 255°), and the stream
+  carries it south 11.95 world units (own steps +10.30 along its goal, contact −22.25). It is given up at t309.
+
+Form 2 is not a reading error: every input of these scans is what the walker meets. It is a lone walker in front of a
+wide group whose members, by the right-hand convention, all pass it on the same side. Under equal shares (D-β) the
+group carries it. HB's misreading let some such walkers slip round the other way; that is the "slide round the
+oncoming group" §50.2 recorded. No heading rule within Q0226 (c) can stop a group's push; a rule can only avoid
+creating the encounter. `D-H22` does not aim at form 2.
+
+### 51.3 Trial R's family-wide regressions: walkers pushed by friends
+
+`D-H21` read the own step of **every** pushed `Horizon` walker. Its census (§10.63) printed 1.2–8.8 million
+differing prev headings per movement family, and every family moved from its first `A45D` print (`hold-line` 1
+parts at t33, first `A45D` t7; `gap` 1 t20 / t17; matrix battles 26–31, 33–35, 39–41 at t2). In those families the
+walkers are pushed by friends that walk their way: `hold-line`'s walkers against the holders and each other,
+`gap`'s and `lanes`' at the wall's gaps, the zergling surrounds of battles 26–31. For them the push was the way the
+crowd opened, and reading it was what bent their step round a friend (§50.2, last item, recorded there as a
+reading by analogy). Trial R's scenes with more give-ups than HB: `hold-line` 73 (100 → 267 in all), `gap` 7 (6 →
+16), `cross` 19, `lanes` 2, and the four new time-outs of battles 21 and 33 (`tr/R-worse-<family>.txt`).
+
+`D-H22` was designed to leave these walkers alone. It fires only in a scan where a peer walks **at** the walker by
+its own step (§51.4). A friend pushing from behind or beside, walking the same way, has an own step along the
+walker's desired bearing and is no meeting, so the walker would read its achieved displacement as on HB. §51.7
+measures this premise on HB, family by family, and finds it false: crowds hold meetings too.
+
+### 51.4 Rule `D-H22` (Horizon only; designed for B-189's `cross` part, rejected in planning): in a meeting of oncoming walkers, a step is read as a step
+
+**Text** (as hashed in `RULE.md`, `f21f412818b9836c…`):
+
+> A *meeting* is a `horizon_step` scan in which at least one moving ally casts its oncoming rotary shadow
+> (`emit_oncoming_rotary`, every existing range, cone, `admits` and target condition unchanged) **because of its own
+> step**: the peer's own step of the last movement phase (`SteeringObstacle::own_velocity`, filled from
+> `MotionEntry::own_velocity`; zero for a peer whose order was replaced this tick, as `velocity` is) is faster than
+> `top_speed · HORIZON_MOVING_PEER_SPEED_FRAC` and opposes the walker's desired bearing by the existing test
+> (`own · desired < |own| · HORIZON_ONCOMING_COS`, after the early exit `own · desired ≥ |own|₁ · HORIZON_ONCOMING_COS`
+> that `cast_moving_ally_shadow` applies to a walker with no target). Two readings change, and nothing else:
+>
+> 1. **The peer.** `cast_moving_ally_shadow` classifies a moving ally whose own step is oncoming by that own step
+>    instead of its achieved displacement (`velocity`). A peer pressed to a near stop, or pushed sideways or back,
+>    while it walks at the walker still casts its right-hand rotary shadow. A peer whose own step is not oncoming is
+>    classified by its achieved displacement, as now.
+> 2. **The walker.** In a meeting, the `T1` heading continuity (`active_prev_heading`, which feeds `closest_choice`'s
+>    continuity term, `apply_heading_continuity`'s settle and march recovery, and `boxed_step`'s wait) reads the
+>    walker's own step of the last movement phase (`MotionEntry::own_velocity`) instead of its achieved displacement,
+>    with the same speed floor and `order_continuing`. In every other scan it reads the achieved displacement, as
+>    now.
+>
+> No constant, no state, no checksum field. `SteeringObstacle` gains one derived snapshot field (`own_velocity`),
+> never hashed. The frontier's `prev_velocity` is unchanged.
+
+**Why this is a way round, not a push through.** Clause 1 gives the walker the right-hand pass round a peer it is
+pressed against: the rotary shadow (shifted counter-clockwise by 0.35 of its raw half-width) closes desired and the
+search takes the clockwise edge. The peer, by the same clause, takes its own clockwise edge, so the pair turns the
+same way round each other (the convention `head_on_equal_priority_movers_both_choose_clockwise_right_hand_pass`
+tests). Clause 2 keeps that pass from being undone by the push: the walker's continuity follows the edge it chose,
+not the direction the stream shoves it (§49.2's loop). Neither clause touches the contact pass (D-β).
+
+**Where (as it would have been built).** `SteeringObstacle` gains `own_velocity` (`steering.rs`), filled in
+`obstacle_of` from
+`entry.own_velocity`; `SteeringObstacle::new` sets it equal to `velocity` (a body nothing pushed).
+`cast_moving_ally_shadow` reads it as clause 1 says and reports the meeting through `BodyScanModifiers`.
+`HorizonInput` gains `own_prev_velocity`, filled from a new `HorizonContext::own_velocity` at the three
+constructions §49.6 names; `horizon_step` passes it to `active_prev_heading` in a meeting (clause 2).
+
+**Scope.** Every `Horizon` walker, ground or air, under any order that reaches `horizon_step`, in a scan that is a
+meeting. A walker that meets no oncoming walker steps as on HB. `Solver` and `Legacy` never build a `HorizonContext`.
+
+### 51.5 StarCraft II 5.0.14 basis
+
+§49.7 holds for clause 2: a 5.0.14 unit shoved by friends keeps its order's heading. For clause 1: two 5.0.14 units
+walking into each other head-on sidestep and pass; neither stands pressed against the other because the other was
+slowed by the press. A unit's avoidance reads where the other is going, not only where it was shoved. A pressed head-on
+pair standing 167 ticks (6.7 s) is not 5.0.14 behaviour and not a sanctioned deviation (Q0052). The local wiki mirror
+was not needed.
+
+### 51.6 The planning prototype (information only; not a bar)
+
+The probe with `A47R=S` (binary `mh47c`, `22f3ebf89404612a…`) was run once on the 31 traced `cross` scenes: the ten
+of §49.1, the 19 in which trial R gave up a unit HB completed, and the two remaining long-window scenes of §50.2
+(348, 776). Rows against `WP96`'s HB and HBR rows:
+
+| Scenes | Give-ups HB → HBR → `D-H22` | Notes |
+|---|---|---|
+| The ten (63, 71, 237, 254, 410, 420, 503, 560, 623, 895) | 22 → 5 → **0** | done 216 → 233 → **238** of 238 |
+| Trial R's 19 (94, 288, 320, 355, 374, 489, 632, 703, 734, 752, 765, 794, 926, 952, 958, 967, 975, 986, 988) | 0 → 23 → **3** | all 3 in 794 (θ 90°), HB 0 |
+| 348, 776 | 0 → 0 → 0 | 348's `rev_amp` 2 → 146 → 0 |
+| All 31 | 22 → 28 → **3** | |
+
+- **`rev_amp`** rises over HB in 18 of the 31 (most, 623: 5 → 22; HBR 7), falls in 7 and is equal in 6 (sums
+  HB 40, HBR 895, `D-H22` 98). T1's M1 risk stays.
+- **`fo_move_max`** stays at or below 0.040 in all 31 (largest 0.03996; HB's 0.03999).
+- **794's three** (#9, #1, #2, given up at t377, t380 and t392) are a third form: each takes back steps (136, 59 and
+  51) in meetings. In 794 #9's 193 traced ticks, every step is in a meeting and T1 reads the walker's own step. The
+  rotary shadows close 150°–322° round its desired 211° (t130); with its side preference committed
+  counter-clockwise (+1,023, worth 60° between the sides) against the right-hand bias (10.3°), the counter-clockwise
+  edge (325°, 114° off) costs within a degree of the clockwise one (148°, 64° off) before continuity. The
+  continuity term then holds the counter-clockwise edge, because the walker's own last step was
+  that edge (prev 292°). This is §49.2's loop with the walker's own back step as its heading in place of the push.
+  The rule does not reach it, and nothing is changed for it (Q0162). Own steps −1.41 along the goal, contact −5.15
+  over its window.
+
+The prototype says the rule does what it is written for on the scenes it was written from. §49.8's prototype said
+the same for `D-H21` (22 → 5 on its ten) and trial R failed on the family. These rows are not evidence about the
+family; §51.7's census and §51.8's second set are.
+
+### 51.7 Where the rule can fire: the census on HB (print-only, development seeds and matrix fixture)
+
+`scripts/census.sh HB` ran the census binary (`mh47c`, `mt47c`) with env `A47F` over every harness family (seeds
+1–1,000, `--pipeline horizon`) and the `Horizon` matrix (`--all-battles --seeds 20`), under the gate lock,
+ending 2026-12-15 08:19:34 UTC. It plays HB and prints `A47C` at every `horizon_step` call where `D-H22` would change
+an input. A scene with no `A47C` line is one the rule cannot reach: it would be byte-identical.
+
+| Family | Scenes where `D-H22` can fire (of 1,000) | `A47C` lines | Trial R's scenes with more give-ups than HB / of them out of reach |
+|---|---:|---:|---|
+| `gap` | 889 | 161,568 | 7 / 0 |
+| `arc` | 676 | 14,158 | — |
+| `cross` | 1,000 | 675,789 | 19 / 0 |
+| `corridor` | 68 | 1,160 | — |
+| `corner` | 806 | 65,985 | — |
+| `hold-line` | 929 | 253,606 | 73 / 0 |
+| `enemy-press` | 1,000 | 1,118,091 | 139 / 0 |
+| `deep-queue` | 316 | 39,221 | — |
+| `wedge` | 0 | 0 | — |
+| `hallway` | 1,000 | 101,033 | — |
+| `stutter` | 151 | 251 | — |
+| `surround-moving` | 991 | 73,096 | 46 / 0 |
+| `lanes` | 1,000 | 613,181 | 2 / 0 |
+| `mirror` | 170 | 123,929 | — |
+| `Horizon` matrix | 409 of 1,488 runs | 295,898 | battle 21 reachable in 17 of 24 runs; 26–31 and 33 in 24 of 24 |
+
+- **What the counts are.** Every line counted is clause 2's firing: a meeting whose own-step prev heading differs
+  from the achieved one. They are a lower bound. On HB a shadow that only clause 1 would cast is never cast, so the
+  print sees neither that peer nor a meeting made by it alone (the `peer` field is 0 on every line, by this
+  construction). The reach can only be larger.
+- **Why crowds meet.** `HORIZON_ONCOMING_COS` counts a peer as oncoming when its step is less than about 81° from
+  straight at the walker, which is how the rotary shadow covers crossing peers as well as head-on ones. In a crowd
+  rounding an obstacle, walkers on different legs of their routes cross each other. `hold-line` 1 (18 walkers round
+  6 holders; 62 `A47C` lines on HB): of the 107 rotary casters in those scans, 57 have an own step that points
+  against the walker's goal (cosine below 0) and 25 more one that crosses it (cosine 0–0.15). These are walkers
+  rounding the holder line from its two ends, walking at each other.
+- **Battles.** The rule can fire in every run of battles 26–31 (the zergling, roach and marauder masses), 33–36, 38a
+  and 38b; in 17 of 21's 24 runs, in 20 of 32's and 39a's, 21 of 40's, 9 of 39b's, 8 of 10's and 2 of 41's. It never
+  fires in the duels and small fights (1–9, 11–20, 22–25, 37, 42, 43).
+
+So `D-H22`'s scope is not separated from trial R's regressions: every scene and battle in which trial R gave up
+more, or timed out, is within its reach.
+
+### 51.8 The second prototype: trial R's regressed scenes and seeds (information only; declared before it ran)
+
+`tr/proto2/DECLARE.md` (sha256 in `DECLARE.md.sha256`, 2026-12-15T08:09:49Z) named the set before it ran: the 73
+`hold-line` and 7 `gap` scenes in which trial R gave up more than HB, and trial R's four new time-outs (battle 21
+seeds 21 and 3203386110, battle 33 seeds 6 and 16). Each ran once with `A47R=S`, rule unchanged.
+
+| Set | HB | HBR (`D-H21`) | `D-H22` |
+|---|---:|---:|---:|
+| `hold-line`, 73 scenes: give-ups | 41 | 247 | **60** (more than HB in 19 scenes, equal in 43, fewer in 11) |
+| `gap`, 7 scenes: give-ups | 2 | 12 | **8** (more than HB in 3: 406, 481, 738; equal in 4) |
+| battle 21 seed 21: end tick | 398 | 500 (time-out) | 434 |
+| battle 21 seed 3203386110 | 439 | 500 (time-out) | **500 (time-out)** |
+| battle 33 seed 6 | 468 | 500 (time-out) | 468 |
+| battle 33 seed 16 | 404 | 500 (time-out) | **500 (time-out)** |
+
+`D-H22` fires about a tenth as often as `D-H21` in these families (`hold-line` 253,606 `A47C` lines against
+2,697,743 `A45D` on HBd, §10.63). It gives up much less than trial R did, but more than HB, and it times out in two
+of the four battle seeds. A trial would be read against HB's interval on whole families. This sample was chosen
+as trial R's worst scenes, so it cannot say whether such a trial would pass. It does show that `D-H22` reproduces
+trial R's regressions in kind, in the families §51.3 meant to keep out of scope.
+
+### 51.9 Verdict: no sound rule within Q0226 (c); B-189's `cross` part stays deferred
+
+- **What a sound rule needs, from the traces.**
+  - HB's 22 give-ups need T1 to stop reading the stream's push (§49.2).
+  - Trial R's knots need the peer to stop being read by its push (§51.2, form 1).
+  - Trial R's family-wide regressions need both readings left as they are wherever walkers are pushed by friends
+    (§51.3).
+- **Why `D-H22` is not that rule.** It does the first two on the 31 traced `cross` scenes: 22 → 3 give-ups (§51.6).
+  But its scope, a meeting, is a local event. It is just as common where walkers cross each other in a crowd as where
+  two groups cross (§51.7: it can fire in 889 `gap`, 929 `hold-line` and 806 `corner` scenes and in every run of
+  battles 26–31 and 33). Where it fires there, it reproduces part of trial R's regressions (§51.8).
+- **Why no narrower scope is sound.**
+  - The horizon's local view is: neighbours' positions, their achieved velocities and their own steps. It does not
+    tell a crossing group from a crowd's crossing walkers.
+  - A narrower test would be a new threshold: a stricter cosine, a count of casters, or a speed or group-size
+    cutoff. Any such threshold would be chosen after seeing §51.7 and §51.8. That is fitting to the census (Q0162),
+    and no mechanism would justify it.
+  - A group identity would be a hardcoded identity (charter §3.3) and is not available to the movement code.
+- **Form 2 is out of any heading rule's reach.** A lone walker in front of a wide oncoming group is carried by the
+  group's equal shares, whatever bearing it chooses (§51.2). That is D-β, which Q0226 (c) leaves alone.
+- **Therefore** no trial is registered. `D-H22` is not built. B-189's `cross` part stays **deferred**, as Q0226's
+  default (a) and §50.3 left it. The traces of §51.2–§51.8 are kept for any successor.
+
+### 51.10 Records, decisions and numbers
+
+**Records.**
+- `DESIGN.md` B-189: Q0226 (c) planned and rejected in planning (this amendment, evidence §10.64); the two forms of
+  trial R's new give-ups; the `cross` part stays deferred.
+- Evidence §10.64 is this planning block.
+
+**Decided (agent's call, charter §8).**
+1. **Q0226 (c) is answered with "no sound rule".** The planning evidence (§51.7, §51.8) predicts that a trial of
+   `D-H22` would repeat trial R's kind of failure in `gap`, `hold-line` and battles 21 and 33. A three-hour trial is
+   not spent to
+   confirm it. The rule, its hash, both prototype sets and the census are recorded, so the decision can be checked
+   and reversed.
+2. **No narrowed `D-H22` is tried** (§51.9, third item). A rule written after the census to dodge it would be fitted.
+3. **Form 2 and 794's form (§51.6) are recorded, not targeted.**
+4. **The give-up count is not changed** (§49.14 decision 3; B-377).
+5. **A proposed owner question goes in the hand-back report, not in `docs/questions/`.** It asks whether a successor
+   may change D-β (Q0226 (b)), or B-189's `cross` part should be accepted as a recorded deviation. Its default is
+   (a): keep the part deferred.
+
+**Out of scope:** the contact pass's shares (D-β); form 2; the give-up count (B-377); `gap`'s six give-ups; B-359,
+B-318, B-310, B-311, B-312, B-313 and B-193; the frontier's `prev_velocity`.
+
+**Numbers.** Rule name `D-H22` is spent on this rejected rule. No work package, stop rule, bug, schema step or owner
+question is taken. The next `Horizon` amendment is **Amendment 48** (§52), stop rules from **S-H137**, work packages
+from **`WP98`**, rule name **`D-H23`**, evidence **§10.65**. New bugs take numbers from the registry's next free
+number (B-381 at this writing).
