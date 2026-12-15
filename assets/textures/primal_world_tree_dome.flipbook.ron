@@ -21,4 +21,5 @@
             duration_ms: Some(3933),
         ),
     },
+    alpha: Straight,
 )

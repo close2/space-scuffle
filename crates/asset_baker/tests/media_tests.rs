@@ -128,19 +128,24 @@ fn real_catalog_media_audit_is_ordered_and_strict_passes_only_with_the_ledger() 
         Err(asset_baker::media_audit::MediaAuditError::Unverified { identities }) if !identities.is_empty()
     ));
     let ledger = asset_baker::ledger::read_ledger_numbered(&shipped_ledger())?;
+    // The shipped g3 atlases (plan 2026-12-09-grey-backdrop-ml-matting, Amendment 7, WP-H4) are
+    // plated and name their clips and plate sets in the media repository, so the strict audit
+    // reads what `audit-media` reads: the plates block (P-8), the alpha routes, the declared
+    // media repository and the interim placeholder list (Q0223 (b)).
     let list = PlaceholderList::load(
         &root().join(PLACEHOLDER_LIST_FILE),
         &catalogs.units,
         &required,
     )?;
     let style = asset_baker::MediaStyle::load(&root())?;
+    let media_repository = asset_baker::provenance::MediaRepository::load(&root())?;
     let listed = AuditInputs {
         required: &required,
         ledger: Some(&ledger),
         styles: Some(&style.style),
-        plates: None,
-        routes: None,
-        media_repository: None,
+        plates: Some(&style.plates),
+        routes: Some(&style.routes),
+        media_repository: Some(&media_repository),
         placeholders: Some(&list),
     };
     let report = audit_media(&root(), &catalogs.units, &listed);
