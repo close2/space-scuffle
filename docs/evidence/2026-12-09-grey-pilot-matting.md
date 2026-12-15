@@ -957,3 +957,13 @@ departure 0.55 %, limit 0.5 %), a hover bob ("hovering in place" in the generati
 - `placeholders check`: 39 placeholders, every one installed.
 - `audit-media --strict --ledger docs/evidence/veo/ledger.jsonl`: 34 of 34 required identities verified; the three
   shipped identities `Verified`, `pulse_bot` `Verified` on its slate atlas.
+- **`tools/media_verify/run --rebake auto --diff-base fc33376b`** (a full re-bake, since `media_style.ron` changed)
+  against a blobless clone of the public repository at both pins (`~/scratch/wp-h4a2/media-verify/`): **29 atlases
+  with media, 29 passed, 0 failed**, every one re-baked byte for byte. So the welder's override moves no other atlas.
+  Log `~/scratch/wp-h4a2/media-verify.log`.
+- **Tests.** `cargo gate quick` green. `handin_tests`, `media_tests`, `placeholder_tests`, `plates_tests`,
+  `provenance_tests`, and the client's `runtime_media_tests`, `battle_card_tests` and `smog_golden_tests` (lavapipe)
+  green. `smog_golden_tests`' four system goldens are re-recorded; with the previous atlases put back, all 19 tests
+  pass on the old values. `matte_v2_tests`' `t2_to_t8_hold_on_the_edge_fixture` is red: it bakes its keyed edge
+  fixture as the first letterboxed identity that publishes Idle, `welder_drone`, whose Idle no longer decodes
+  through the scale lock's supersampled path. It waits for an orchestrator's note.
