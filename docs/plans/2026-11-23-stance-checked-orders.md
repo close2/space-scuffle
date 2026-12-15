@@ -780,3 +780,31 @@ wording, "Must target a unit", is not copied.
 **Closing (2026-11-24):** B-174 and B-175, deferred by D-8, are fixed by plan
 [`2026-11-24-attack-orders`](2026-11-24-attack-orders.md) (WP1 to WP3); B-176's `AttackMove` half is that plan's WP5,
 after the contact solver merges.
+
+## Amendment 1 (orchestrator, 2026-12-15): B-176's `Move` half — a non-queued `Move` skips an anchored unit
+
+**What changes.** D-8 deferred B-176's `Move` half because its queued case depended on B-96. The owner's answer to
+Q0225 (b) keeps B-96 as a recorded minor deviation (`docs/questions/closed/0052-sanctioned-sc2-deviations.md`,
+addendum 2026-12-15), which settles the rest. The rule the simulation now follows:
+
+- **A non-queued `Move` reaches only the recipients that are mobile in their settled stance** (the stance they are in
+  or are switching to, `Entity::immobile_after_channel` false) and that rule M of plan `2026-12-08-zerg-burrow` D-5
+  does not anchor. The others are filtered out of the selection rather than refusing the command, their domain is
+  not asked, and a command left with no recipient is admitted and changes nothing, exactly as plan
+  `2026-11-24-attack-orders` D-9 filters an `AttackMove` (`takes_move_order`, `movement/mod.rs`). A non-queued
+  `Move` still ends an interruptible mode channel first (`route_command`), so admission reads the stance that is left.
+- **A queued `Move` keeps today's admission** (rule M only): the order queued for a stance the unit may not be in
+  when it is reached is B-96, kept.
+
+**Why.** 5.0.14 gives the sieged tank no `move` (`liberty` UnitData:5172–5174, S3), and the client already refuses
+it; the simulation admitted it, so a scripted or replayed `Move` replaced a sieged tank's orders with one it could not
+carry out and stopped it acquiring targets.
+
+**How it is tested.** `sim_core/tests/stance_orders_tests.rs`:
+`a_move_skips_a_named_unit_anchored_in_its_settled_stance` (a `Move` naming a sieged tank and a marine-class unit
+reaches the walker alone, the tank ends the tick equal to an uncommanded one, and a `Move` naming only the tank is
+admitted with no recipient and leaves the world checksum unchanged) and
+`a_queued_move_or_a_move_to_an_unsieging_tank_is_still_admitted` (B-96's queued case, and a tank leaving its mode).
+
+**Worlds.** None moved: `cargo test --release -p sim_core -p sim_fixtures` passes on the change, golden replays
+included, with no golden or expected outcome re-recorded.
