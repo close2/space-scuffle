@@ -76,6 +76,44 @@ pub(super) struct RampSample {
     pub position_raw: [i64; 2],
 }
 
+/// Summary of the on-screen bubble diameters of one frame, in physical pixels.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(super) struct DiameterStats {
+    /// Number of bubbles measured.
+    pub count: usize,
+    /// Smallest diameter.
+    pub min: f32,
+    /// Median diameter (the mean of the two middle values for an even count).
+    pub median: f32,
+    /// Largest diameter.
+    pub max: f32,
+}
+
+impl DiameterStats {
+    /// Summarizes the finite values of `diameters`; `None` when there is none.
+    pub(super) fn of(diameters: &[f32]) -> Option<Self> {
+        let mut sorted: Vec<f32> = diameters
+            .iter()
+            .copied()
+            .filter(|d| d.is_finite())
+            .collect();
+        sorted.sort_by(f32::total_cmp);
+        let (&min, &max) = (sorted.first()?, sorted.last()?);
+        let middle = sorted.len() / 2;
+        let median = if sorted.len() % 2 == 1 {
+            sorted[middle]
+        } else {
+            (sorted[middle - 1] + sorted[middle]) / 2.0
+        };
+        Some(Self {
+            count: sorted.len(),
+            min,
+            median,
+            max,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub(super) struct Record {
     pub shell_audit: Option<PathBuf>,
@@ -106,6 +144,8 @@ pub(super) struct Record {
     pub lights: usize,
     pub combat_effects: usize,
     pub source_pixel: Option<[f32; 2]>,
+    /// On-screen bubble diameters of the gameplay region, `None` when no bubble is visible.
+    pub bubble_diameter_px: Option<DiameterStats>,
     pub visible_units: usize,
     pub scene_roots: usize,
     pub terrain_chunks: usize,
@@ -149,7 +189,33 @@ pub(super) fn write_manifest(
 
 #[cfg(test)]
 mod tests {
-    use super::measure;
+    use super::{measure, DiameterStats};
+
+    #[test]
+    fn diameter_stats_summarize_odd_even_empty_and_nonfinite_inputs() {
+        assert_eq!(DiameterStats::of(&[]), None);
+        assert_eq!(DiameterStats::of(&[f32::NAN, f32::INFINITY]), None);
+        let odd = DiameterStats::of(&[30.0, 10.0, 20.0]);
+        assert_eq!(
+            odd,
+            Some(DiameterStats {
+                count: 3,
+                min: 10.0,
+                median: 20.0,
+                max: 30.0
+            })
+        );
+        let even = DiameterStats::of(&[40.0, 10.0, 20.0, f32::NAN, 30.0]);
+        assert_eq!(
+            even,
+            Some(DiameterStats {
+                count: 4,
+                min: 10.0,
+                median: 25.0,
+                max: 40.0
+            })
+        );
+    }
 
     #[test]
     #[expect(
