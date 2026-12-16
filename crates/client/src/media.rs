@@ -16,7 +16,10 @@
 //! `2026-12-15-swarm-playable.md`, D-6 and Amendment 2; owner answers Q0223 (b) and
 //! Q0227 (b)) is admitted exactly like any other, from its own files; this module only reads the
 //! list once to label it: its line, "Interim placeholder media: shows <donor>", is built at
-//! load, and the summary counts the placeholders and names the grants' authorities. Nothing is
+//! load, and the summary counts the placeholders and names the grants' authorities. A retained
+//! mode atlas the list names (`mode_atlases`, owner decision of 2026-12-16: its clips left the
+//! bundle with `assets/videos/`) labels its unit "Interim placeholder media: <mode> mode keeps
+//! its earlier atlas until its clips are re-created", and the summary counts it too. Nothing is
 //! resolved from the list at run time.
 
 use crate::bubble_shader::{FlipbookRegistry, ModeAtlas};
@@ -135,8 +138,9 @@ struct Entry {
     /// its missiles create (plan `2026-11-28-broodlings` D-12 item 1). Their media are required
     /// too.
     creates: Vec<UnitTypeId>,
-    /// "Interim placeholder media: shows <donor>" for an identity of the placeholder list,
-    /// built at load (plan `2026-12-15-swarm-playable.md` D-6); `None` for every other.
+    /// "Interim placeholder media: shows <donor>" for an identity of the placeholder list, or
+    /// the retained-mode line for the unit of a listed mode atlas, built at load (plan
+    /// `2026-12-15-swarm-playable.md` D-6); `None` for every other.
     placeholder: Option<String>,
 }
 
@@ -186,7 +190,8 @@ impl ClientMediaStatus {
     }
 
     /// The interim placeholder line of `unit_type` ("Interim placeholder media: shows
-    /// <donor>"), if the placeholder list names it (plan `2026-12-15-swarm-playable.md` D-6).
+    /// <donor>", or the retained-mode line of a listed mode atlas, module docs), if the
+    /// placeholder list names it (plan `2026-12-15-swarm-playable.md` D-6).
     #[must_use]
     pub fn placeholder_line(&self, unit_type: UnitTypeId) -> Option<&str> {
         self.entries
@@ -387,8 +392,9 @@ pub(crate) fn load_registry(
 }
 
 /// Labels the identities of the bundle's placeholder list (the list beside `directory`, the
-/// bundle's `textures`), returning how many of them are admitted and the grants' authorities
-/// (e.g. `Q0223 (b), Q0227 (b)`); `None` for a bundle without a list (a temporary test bundle).
+/// bundle's `textures`) and the units of its retained mode atlases, returning how many of them
+/// are admitted (identities and mode atlases together) and the grants' authorities (e.g.
+/// `Q0223 (b), Q0227 (b)`); `None` for a bundle without a list (a temporary test bundle).
 fn label_placeholders(
     directory: &Path,
     catalog: &UnitCatalog,
@@ -419,6 +425,24 @@ fn label_placeholders(
                 "Interim placeholder media: shows {}",
                 donor.display_name
             ));
+        }
+    }
+    for (_, retained) in list.mode_entries() {
+        // The loader checked the slug and its mode against this catalog.
+        let Some(unit) = catalog.get_by_slug(&retained.slug) else {
+            continue;
+        };
+        if let Some(entry) = entries.get_mut(&unit.unit_type_id) {
+            admitted += usize::from(entry.admission.is_ok());
+            let line = format!(
+                "Interim placeholder media: {} mode keeps its earlier atlas until its clips are \
+                 re-created",
+                retained.mode
+            );
+            entry.placeholder = Some(match entry.placeholder.take() {
+                Some(earlier) => format!("{earlier}; {line}"),
+                None => line,
+            });
         }
     }
     Ok(Some((admitted, list.authorities())))

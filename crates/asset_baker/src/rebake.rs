@@ -325,7 +325,10 @@ pub fn rebake_from_provenance(
     seams: &BTreeMap<AnimState, SeamRepair>,
     alpha: RebakeAlpha<'_>,
 ) -> Result<MediaProvenance, ProvenanceError> {
-    let videos = canonical(videos_dir)?;
+    // The videos directory is resolved only for a slice that names no media: an atlas whose
+    // every slice names its media re-bakes without it (the bundle holds no clips since the
+    // owner removed `assets/videos/` on 2026-12-16).
+    let mut videos: Option<PathBuf> = None;
     let mut clips = Vec::new();
     let mut names = Vec::new();
     let mut plate_sets = BTreeMap::new();
@@ -348,7 +351,11 @@ pub fn rebake_from_provenance(
             (media.clip, name, Some(media.reference))
         } else {
             let path = videos_dir.join(&record.clip);
-            let name = file_name_inside(&videos, &path).ok_or_else(|| {
+            let videos = match &videos {
+                Some(videos) => videos,
+                None => videos.insert(canonical(videos_dir)?),
+            };
+            let name = file_name_inside(videos, &path).ok_or_else(|| {
                 ProvenanceError::SliceOutsideVideos {
                     slot,
                     clip: path.clone(),

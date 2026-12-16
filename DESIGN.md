@@ -105,7 +105,10 @@ cannot break the tool that selects its tests.
   and prompts against the catalog and records them as `external_downloaded` (or `external_pin_downloaded`) ledger
   lines that cost nothing against the budget; `review`, `install-clip` and `bake-unit-videos` then treat such a clip
   as a download, its provenance origin is `ExternalVeo`, and `install-pin` installs a recorded start picture
-  ([`docs/media/README.md`](docs/media/README.md)).
+  ([`docs/media/README.md`](docs/media/README.md)). Main holds no clips: the owner removed `assets/videos/` on
+  2026-12-16; every clip lives in the media repository, and a bake reads its clips from a checkout of it
+  (`--videos-dir`, `--media-source`). The two mode atlases whose clips lived only in `assets/videos/` are retained
+  interim placeholders (`mode_atlases` of `assets/media/interim_placeholders.ron`).
 - **`client`** — the Bevy game: renderer, bubble and dome shaders, smog fog presentation, HUD and command card,
   selection and input, result screen, the Visual Lab, and the map editor.
 - **`client_diagnostics`** — capture, audit and probe tools built on the client; nothing in the game depends on
