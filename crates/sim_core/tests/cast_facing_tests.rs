@@ -146,6 +146,11 @@ fn ability(target_kind: AbilityTargetKind, effect: &str, arc_deg: i32) -> Abilit
         facing_arc_deg: n(arc_deg),
         transient: false,
         channel: None,
+        prep_ticks: 0,
+        range_slop: SimScalar::ZERO,
+        uninterruptible: false,
+        silences_weapons: false,
+        finish_ticks: 0,
     }
 }
 

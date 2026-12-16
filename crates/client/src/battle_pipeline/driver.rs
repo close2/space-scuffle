@@ -121,6 +121,7 @@ impl BattleSession {
         self.task_events.clear();
         self.channel_ends.clear();
         self.structure_alerts.clear();
+        self.merges.clear();
         self.diagnostics.clear();
         self.unmatched_outcomes.clear();
         if !self.ready {
@@ -175,6 +176,7 @@ impl BattleSession {
                 }));
             self.structure_alerts
                 .extend(world.raised_structure_alerts());
+            self.merges.extend_from_slice(world.completed_merges());
             let outcomes = self.capture_outcomes(world);
             self.clock.consume_tick()?;
             publication?;

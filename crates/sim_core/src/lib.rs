@@ -66,8 +66,8 @@ pub use steering::{
 };
 pub use tech_tree::TechTreeValidator;
 pub use upgrades::{
-    CastRangeUnlock, ModeTimingUnlock, UpgradeCatalog, UpgradeDef, UpgradeId, WeaponChangeUnlock,
-    WeaponHitUnlock,
+    CastRangeUnlock, ModeTimingUnlock, MorphTimingUnlock, UpgradeCatalog, UpgradeDef, UpgradeId,
+    WeaponChangeUnlock, WeaponHitUnlock,
 };
 pub use weapon_timing::{
     AttackRate, InvalidAttackRate, InvalidBuffAttackRate, SimulationDiagnostic,

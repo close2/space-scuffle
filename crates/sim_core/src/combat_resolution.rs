@@ -829,8 +829,9 @@ impl SimWorld {
             // `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-4; 5.0.14 `SuppressAttack`).
             // A salvaging structure attacks no more (plan `2026-12-12-sc2-mechanic-gaps` D-1,
             // 5.0.14 `Salvage` `SuppressAttack`).
-            let suppressed = (entity.status_modifiers().suppress_attack || entity.is_salvaging())
-                && !matches!(entity.weapon_phase, WeaponPhase::Windup { .. });
+            // A unit casting, or holding the prep of, an ability that silences its weapons
+            // starts no swing either (plan `2026-12-15-hellbat-archon-battlecruiser` D-6).
+            let suppressed = entity.swing_suppressed(arch);
             let target_info = target_opt_id.filter(|_| !suppressed).and_then(|id| {
                 let snapshot = target_snapshot?;
                 Self::swing_target_live(&context, entity, snapshot).then_some(WeaponTarget {
@@ -1771,6 +1772,7 @@ impl SimWorld {
                 origin: source.origin,
                 source_point: at,
                 target: EffectTarget::Unit(target_id),
+                cast_point: None,
             };
             self.run_effect_walk(root, context);
         }
@@ -2900,6 +2902,7 @@ mod tests {
                 origin: start,
                 source_point: start,
                 target: unit,
+                cast_point: None,
             },
             position: start,
             target: unit,
@@ -3578,6 +3581,7 @@ mod tests {
                                 origin,
                                 source_point: origin,
                                 target: EffectTarget::Unit(victim),
+                                cast_point: None,
                             },
                         ),
                     };

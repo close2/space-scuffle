@@ -1582,6 +1582,11 @@ fn scratch_cast(energy_cost: i32) -> sim_types::AbilitySpec {
         facing_arc_deg: SimScalar::from_i32(360),
         transient: false,
         channel: None,
+        prep_ticks: 0,
+        range_slop: SimScalar::ZERO,
+        uninterruptible: false,
+        silences_weapons: false,
+        finish_ticks: 0,
     }
 }
 

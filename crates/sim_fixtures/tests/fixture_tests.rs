@@ -291,7 +291,11 @@ use std::path::PathBuf;
 /// structure's open footprint, each player's placement-only memory and the schema number are hashed;
 /// behaviour unchanged (WP4's trace-identity probe reproduces the previous value at schema 92, and no
 /// tumor burrows here; evidence §5).
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 8_500_167_095_286_435_146;
+/// Re-pinned for checksum schema 94 (plan `2026-12-15-hellbat-archon-battlecruiser` WP8, 93 -> 94):
+/// each entity's merge and cast holds, each effect context's cast point and the merge command's
+/// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
+/// schema 93, reproduces the previous value).
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 17_122_195_093_218_831_235;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")

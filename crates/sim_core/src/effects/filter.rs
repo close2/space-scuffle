@@ -115,7 +115,9 @@ pub(crate) fn passes_filter_on_cargo(
     entity: &Entity,
     (catalog, effects, entities): (&UnitCatalog, &EffectWorld, &BTreeMap<EntityId, Entity>),
 ) -> bool {
-    if !entity.is_alive() || entity.is_invulnerable {
+    // A status's invulnerability refuses it too (plan `2026-12-15-hellbat-archon-battlecruiser`
+    // D-8): no validator admits the bearer.
+    if !entity.is_alive() || entity.is_invulnerable || entity.status_modifiers().invulnerable {
         return false;
     }
     let alliance = match filter.alliance {
@@ -237,6 +239,7 @@ mod tests {
             origin: SimVec2::ZERO,
             source_point: SimVec2::ZERO,
             target: EffectTarget::Unit(EntityId(2)),
+            cast_point: None,
         };
         entities.insert(ultralisk.id, ultralisk.clone());
         let pass = |entity: &Entity, entities: &BTreeMap<EntityId, Entity>| {

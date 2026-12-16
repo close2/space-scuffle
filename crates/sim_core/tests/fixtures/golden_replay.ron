@@ -754,7 +754,13 @@
     // checkpoint changed by the schema. WP4's trace-identity probe left every checkpoint
     // identical at schema 92 with both unhashed, and no tumor burrows in this replay (the §8 (a)
     // counter: 0 open-footprint structure-ticks; evidence §5).
-    checksum_schema: 93,
+    // Re-recorded for plan 2026-12-15-hellbat-archon-battlecruiser WP8 (checksum schema 93 -> 94:
+    // each entity's merge and cast holds, each effect context's cast point and the merge
+    // command's tag 33 are hashed): every checkpoint changed by the schema only. WP5's
+    // trace-identity probe left every checkpoint identical at schema 93 with all of them
+    // unhashed, and no unit of the three analogues, no Hellion morph and no merge is in this
+    // replay (evidence §1 V-10, §4).
+    checksum_schema: 94,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -780,25 +786,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
     checksums: [
-        0x833dc34eba3c852e,
-        0xc4f5f06463b3d303,
-        0x872bb96948b79ebf,
-        0xbe689022b485cd2f,
-        0xcfb9bc65f5a8f106,
-        0xc99b6f888aa2d958,
-        0x154dfcb920fced12,
-        0x0c7e66f5353145dd,
-        0xd4a4ddb8dfcf0ba8,
-        0x9acdd7140441fcb0,
-        0x47bb02be67a9b49f,
-        0xc3db5c2afa6cc71d,
-        0x15fedf1782247df8,
-        0x8f8f1407f03fd617,
-        0x7aac2c514280bad3,
-        0xc19ca5b5090e42af,
-        0xac59d187d9afa3c7,
-        0x7a88196fda04a18d,
-        0xcf030e8778130cbc,
-        0x1d0af78f0462df7d,
+        0x445bf3599cc470da,
+        0x0316b1e4372c15bc,
+        0x9d3338646641317c,
+        0xad43b86625ab6762,
+        0x97c68782af4e6b11,
+        0x054cf55e976f2594,
+        0xf22c212a20f85452,
+        0x70624af48d73cb76,
+        0xfce98b455613c3e0,
+        0x0998fd9fc607496d,
+        0xe82f49fac29b9228,
+        0x7b9bc01be84cd943,
+        0x431516db65c91702,
+        0x7812f92d167751ad,
+        0x6c08c5f282f188f8,
+        0xa08df0106e11b8e7,
+        0xd54b69ef29720018,
+        0x9a8f512a271d00dd,
+        0x6d1fc4f04f4ff9a5,
+        0x890610d1d9c8b649,
     ],
 )

@@ -13,7 +13,8 @@
 //! the shipped battle, kills the mobile units, turns the smog volume off
 //! (`LabState::opt_smog_volume`), and stages a straight cliff wall `x = c`
 //! (`support/cliff_contact_stage.rs`). The ground unit with the smallest drawn radius among
-//! those drawn at their terrain radius is written tangent to the wall on the low side, not
+//! those drawn at their terrain radius, wider than the band and with an opaque atlas (so its
+//! whole silhouette shows the unit), is written tangent to the wall on the low side, not
 //! selected. The RTS camera has no yaw, so with its target on the wall at
 //! `MIN_CAMERA_DISTANCE` the whole wall projects onto the canvas's centre column `x_c`. The child
 //! captures `B` (unit at the wall) and then `A` (unit written [`AWAY_CELLS`] cells away), each

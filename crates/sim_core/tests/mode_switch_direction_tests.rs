@@ -87,6 +87,11 @@ fn scratch_world(seed: u64) -> Result<(SimWorld, EntityId), Box<dyn Error>> {
         facing_arc_deg: SimScalar::ZERO,
         transient: false,
         channel: None,
+        prep_ticks: 0,
+        range_slop: SimScalar::ZERO,
+        uninterruptible: false,
+        silences_weapons: false,
+        finish_ticks: 0,
     }];
     let unit = world.spawn_unit(kind, PlayerId(0), SimVec2::from_i32(10, 16))?;
     Ok((world, unit))

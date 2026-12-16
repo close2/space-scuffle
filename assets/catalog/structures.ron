@@ -787,7 +787,9 @@
             is_gas_extractor: false,
             hides_harvesters: false,
             requires_structures: ["assembly_bay_dome"],
-            trains_units: ["napalm_wheeler", "railgun_crawler", "colossus_mech"],
+            // The Hellbat analogue (FactoryTrain Train7, swarmmulti AbilData:224-226; plan
+            // 2026-12-15-hellbat-archon-battlecruiser D-1, F-R4).
+            trains_units: ["napalm_wheeler", "railgun_crawler", "colossus_mech", "napalm_brawler"],
             // Rally (liberty AbilData:859; core AbilData:671-701): one InfoArray entry, no filter.
             // Waypoints: "up to four" (TeamLiquid 2011, plan 2026-11-25-rallies S10, verify).
             rally: Some((max_waypoints: 32, slots: [(label: "Set Rally Point")])),
@@ -882,7 +884,8 @@
             is_gas_extractor: false,
             hides_harvesters: false,
             requires_structures: ["machining_plant_dome"],
-            trains_units: ["vector_interceptor", "repair_shuttle", "sky_bastion", "cloak_gunship", "omni_probe_drone"],
+            // The Battlecruiser analogue (StarportTrain Train4, Time 90; plan 2026-12-15-hellbat-archon-battlecruiser D-6).
+            trains_units: ["vector_interceptor", "repair_shuttle", "sky_bastion", "cloak_gunship", "omni_probe_drone", "star_dreadnought"],
             // Rally (liberty AbilData:859; core AbilData:671-701): one InfoArray entry, no filter.
             // Waypoints: "up to four" (TeamLiquid 2011, plan 2026-11-25-rallies S10, verify).
             rally: Some((max_waypoints: 32, slots: [(label: "Set Rally Point")])),
@@ -982,7 +985,8 @@
             hides_harvesters: false,
             requires_structures: ["aerospace_hangar_dome"],
             trains_units: [],
-            researches_upgrades: ["advanced_ballistics"],
+            // Weapon Refit (FusionCoreResearch Research1; plan 2026-12-15-hellbat-archon-battlecruiser D-7, B8).
+            researches_upgrades: ["advanced_ballistics", "dreadnought_refit"],
             ground_weapon: None,
             air_weapon: None,
             abilities: [],

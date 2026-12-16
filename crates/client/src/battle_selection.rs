@@ -257,6 +257,24 @@ impl BattleSelection {
         });
     }
 
+    /// Puts the merged unit of `merge` where either of its sources stood (plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` D-5, §10; 5.0.14's `BestUnit`): in the
+    /// selection when a source was selected, and in every control group that held a source; the
+    /// sources leave both. A merge of another player, or of units this selection never held,
+    /// changes nothing. The lists stay sorted and without duplicates.
+    pub fn take_merged(&mut self, merge: &sim_types::MergedView) {
+        if self.owner != Some(merge.owner) {
+            return;
+        }
+        if self.inspected.is_some_and(|id| merge.sources.contains(&id)) {
+            self.inspected = None;
+        }
+        replace_sources(&mut self.selected, merge);
+        for group in &mut self.groups {
+            replace_sources(group, merge);
+        }
+    }
+
     /// Removes a unit that has left the battle from the selection and every control group.
     pub fn forget(&mut self, id: EntityId) {
         if self.inspected == Some(id) {
@@ -269,6 +287,18 @@ impl BattleSelection {
             if let Ok(index) = group.binary_search(&id) {
                 group.remove(index);
             }
+        }
+    }
+}
+
+/// Removes `merge`'s sources from the sorted list `ids` and, if it held either, inserts the merged
+/// unit in order (once).
+fn replace_sources(ids: &mut Vec<EntityId>, merge: &sim_types::MergedView) {
+    let before = ids.len();
+    ids.retain(|id| !merge.sources.contains(id));
+    if ids.len() != before {
+        if let Err(index) = ids.binary_search(&merge.into) {
+            ids.insert(index, merge.into);
         }
     }
 }
@@ -290,6 +320,51 @@ mod tests {
 
     fn ids(values: &[u32]) -> Vec<EntityId> {
         values.iter().copied().map(EntityId).collect()
+    }
+
+    /// Plan `2026-12-15-hellbat-archon-battlecruiser` §10: the merged unit replaces either
+    /// source in the selection and in each control group that held one; a group without a source
+    /// and another player's merge change nothing.
+    #[test]
+    fn a_merged_unit_takes_its_sources_places() {
+        let owner = PlayerId(0);
+        let mut selection = BattleSelection::default();
+        selection.bind_owner(Some(owner));
+        selection.extend(ids(&[2, 4, 7]));
+        selection.assign_group(0);
+        selection.clear();
+        selection.extend(ids(&[7]));
+        selection.assign_group(1);
+        selection.clear();
+        selection.extend(ids(&[1]));
+        selection.assign_group(2);
+        selection.clear();
+        selection.extend(ids(&[4, 7, 9]));
+        let merge = sim_types::MergedView {
+            owner,
+            sources: [EntityId(4), EntityId(7)],
+            into: EntityId(12),
+        };
+        let foreign = sim_types::MergedView {
+            owner: PlayerId(1),
+            ..merge
+        };
+        selection.take_merged(&foreign);
+        assert_eq!(selection.ids(), ids(&[4, 7, 9]), "another player's merge");
+        selection.take_merged(&merge);
+        assert_eq!(selection.ids(), ids(&[9, 12]));
+        assert_eq!(selection.group(0), ids(&[2, 12]).as_slice());
+        assert_eq!(selection.group(1), ids(&[12]).as_slice());
+        assert_eq!(selection.group(2), ids(&[1]).as_slice(), "held no source");
+        // An inspected source is no longer inspected.
+        selection.inspect(EntityId(30));
+        let watched = sim_types::MergedView {
+            sources: [EntityId(30), EntityId(31)],
+            into: EntityId(40),
+            ..merge
+        };
+        selection.take_merged(&watched);
+        assert_eq!(selection.inspected(), None);
     }
 
     #[test]

@@ -251,6 +251,13 @@ pub enum GameCommandError {
     /// A command named only units warping in, which take no order (plan D-13).
     #[error("selected entity {0:?} is warping in")]
     WarpingRecipient(EntityId),
+    /// A command named only units forming from a merge, which take no order (plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` D-5).
+    #[error("selected entity {0:?} is still forming from a merge")]
+    FormingRecipient(EntityId),
+    /// A merge command changed nothing (plan `2026-12-15-hellbat-archon-battlecruiser` D-5).
+    #[error(transparent)]
+    Merge(#[from] crate::world::merge::MergeAdmissionError),
     /// A command other than a morph or a morph cancel named only units whose orders reach them
     /// only to morph (`ArchetypeCapabilities::morph_orders_only`, B-298: 5.0.14's larva, which
     /// takes no order but `LarvaTrain`).
@@ -575,6 +582,9 @@ impl SimWorld {
                 self.admit_autocast_command(player, recipients, ability, on)
             }
             UnitOrder::CancelChannel => self.admit_cancel_channel(player, recipients),
+            UnitOrder::Merge { partner } => {
+                self.admit_merge(player, recipients, partner, cmd.queue)
+            }
             _ => Err(GameCommandError::UnsupportedOrder),
         }
     }

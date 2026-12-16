@@ -26,7 +26,7 @@
                 keyframe_sha256: Some("83f3c50faf51e2a92f88d2cee9fdfa00d80658c2d00b6d1d3bd57fe8131b6c3e"),
                 last_frame_sha256: Some("83f3c50faf51e2a92f88d2cee9fdfa00d80658c2d00b6d1d3bd57fe8131b6c3e"),
                 style_version: Some("g3"),
-                ledger_line: Some(1828),
+                ledger_line: Some(1981),
             ),
             bar_rgb: None,
             seam: Some((
@@ -103,7 +103,7 @@
                 keyframe_sha256: Some("796e592f2ade3084e18f9e6666b7b72bf8a8ca8a95df4628fdbd5911527424b4"),
                 last_frame_sha256: Some("796e592f2ade3084e18f9e6666b7b72bf8a8ca8a95df4628fdbd5911527424b4"),
                 style_version: Some("g3"),
-                ledger_line: Some(1829),
+                ledger_line: Some(1982),
             ),
             bar_rgb: None,
             seam: Some((
@@ -180,7 +180,7 @@
                 keyframe_sha256: Some("83f3c50faf51e2a92f88d2cee9fdfa00d80658c2d00b6d1d3bd57fe8131b6c3e"),
                 last_frame_sha256: Some("83f3c50faf51e2a92f88d2cee9fdfa00d80658c2d00b6d1d3bd57fe8131b6c3e"),
                 style_version: Some("g3"),
-                ledger_line: Some(1827),
+                ledger_line: Some(1980),
             ),
             bar_rgb: None,
             decode: Some((
@@ -243,7 +243,7 @@
         donor: "brood_mite",
         donor_atlas_sha256: "5ec956374c2a87ad300260b2130f631ba2999006f69d0576583c90248e3a98f6",
         donor_manifest_sha256: "984dd7f4a51147a93f785eccf0bfab51029b4035af426e8b379942fc37313e3d",
-        donor_provenance_sha256: "912ed62056137bb6e56b4ca655f55f110b15bf1e4264228a23eae517b0ddfc05",
+        donor_provenance_sha256: "9b6193e8451aca8e25f1cb73395f04c2296a5d37273eac547ba966eb90a52409",
         authority: "Q0227 (b)",
     )),
 )

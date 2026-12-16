@@ -194,5 +194,48 @@
             duration_ticks: 11.160714,                          // Duration 0.625 Normal s, balancemulti :140
             air_weapon_damage_factor: 0.5,                      // DamageResponse ModifyFraction 0.5, :141
         ),
+        // ---- Fold Jump (the Hyperjump analogue; plan 2026-12-15-hellbat-archon-battlecruiser D-8): voidmulti
+        // EffectData:255-277, BehaviorData:114-125; void EffectData:1031-1080, BehaviorData:307-360 ----
+        // Every stage's SuppressAttack is the cast's finish hold, which action-locks the ship for the whole jump:
+        // a caster status with suppress_attack is refused on a caster with two weapon slots (per-weapon disabling
+        // is not modelled; plan 2026-12-08-control-spells D-6), and the hold already keeps both batteries silent.
+        (
+            // HyperjumpInitialCP, voidmulti EffectData:255-267: one period of 1.4 Normal s (25 ticks), Channeled,
+            // with HyperjumpInitialDelaySuppressWeaponAB (BehaviorData:119-125): the ship neither moves, turns nor
+            // attacks while it charges; a stun-like hold that ends no channel. At its end the precursor and the
+            // teleport-out start.
+            name: "fold_charge",
+            duration_ticks: 25.0,                               // PeriodicPeriodArray 1.4 Normal s, :263
+            suppress_moving: true,
+            expire_effect: Some("fold_out_start"),
+        ),
+        (
+            // HyperjumpTeleportOut buff, void BehaviorData:307-325: 0.6 Normal s, invulnerable, untargetable,
+            // stasis, no moving, turning or attacking; its expiry runs HyperjumpTeleport.
+            name: "fold_out",
+            duration_ticks: 10.714286,                          // Duration 0.6 Normal s
+            invulnerable: true,
+            untargetable: true,
+            suppress_moving: true,
+            expire_effect: Some("fold_teleport"),
+        ),
+        (
+            // HyperjumpTeleport buff, void BehaviorData:326-342, voidmulti :114-118: 4.8 Normal s in transit,
+            // invulnerable, untargetable, stasis, no attacking (moving is not suppressed: the cast's finish
+            // holds the ship); its expiry starts the arrival.
+            name: "fold_transit",
+            duration_ticks: 85.714286,                          // Duration 4.8 Normal s
+            invulnerable: true,
+            untargetable: true,
+            expire_effect: Some("fold_in_start"),
+        ),
+        (
+            // HyperjumpTeleportIn buff, void BehaviorData:343-360: 0.6 Normal s, as the teleport-out.
+            name: "fold_in",
+            duration_ticks: 10.714286,                          // Duration 0.6 Normal s
+            invulnerable: true,
+            untargetable: true,
+            suppress_moving: true,
+        ),
     ],
 )

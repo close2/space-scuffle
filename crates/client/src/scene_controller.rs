@@ -1247,6 +1247,11 @@ pub fn sync_live_battle_system(
     if !session.is_ready() {
         return;
     }
+    // Plan `2026-12-15-hellbat-archon-battlecruiser` §10: a merged unit takes its sources'
+    // places before their departure forgets them.
+    for merge in &session.merges {
+        selection.take_merged(merge);
+    }
     let snapshot = session.frames.presented();
     render_entities.follow(&mut commands, session.commands.generation(), || {
         session_bound(&session, &snapshot.bubbles)

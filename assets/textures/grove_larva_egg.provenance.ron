@@ -24,7 +24,7 @@
                 keyframe_sha256: Some("8730540c3479ce246ccbb14bc10e248292ab5940295aced893eb791542fefe9d"),
                 last_frame_sha256: Some("8730540c3479ce246ccbb14bc10e248292ab5940295aced893eb791542fefe9d"),
                 style_version: Some("g3"),
-                ledger_line: Some(1839),
+                ledger_line: Some(1992),
             ),
             bar_rgb: None,
             seam: Some((

@@ -1466,6 +1466,11 @@ fn install_scratch_cast(
         facing_arc_deg: SimScalar::from_i32(360),
         transient: false,
         channel: None,
+        prep_ticks: 0,
+        range_slop: SimScalar::ZERO,
+        uninterruptible: false,
+        silences_weapons: false,
+        finish_ticks: 0,
     });
     Ok((kind, u8::try_from(archetype.abilities.len() - 1)?))
 }
@@ -1643,6 +1648,11 @@ fn an_instant_cast_is_sent_without_a_target_and_runs_on_each_caster() -> TestRes
         facing_arc_deg: SimScalar::ZERO,
         transient: false,
         channel: None,
+        prep_ticks: 0,
+        range_slop: SimScalar::ZERO,
+        uninterruptible: false,
+        silences_weapons: false,
+        finish_ticks: 0,
     });
     let index = u8::try_from(archetype.abilities.len() - 1)?;
     assert_eq!(

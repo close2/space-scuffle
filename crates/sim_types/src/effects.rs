@@ -459,6 +459,30 @@ pub struct DisplaceDef {
     pub require: Option<TargetFilter>,
 }
 
+/// `Teleport`: moves a unit of the context to the cast's target point at once (5.0.14
+/// `CEffectTeleport` with `TargetLocation` the cast's point, the Hyperjump's `HyperjumpTeleport`;
+/// plan `2026-12-15-hellbat-archon-battlecruiser` D-8, V-9). A point off the map is first drawn
+/// to the nearest point of the map when that lies within `spawn_range` (else nothing moves);
+/// the unit then lands at the first place its body fits for its plane within
+/// `placement_range` of that point, as a teleport ability places its unit. Its orders stay
+/// (`ClearQueuedOrders 0`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TeleportDef {
+    /// The unit it moves: the context's target (default) or its caster.
+    #[serde(default)]
+    pub unit: EffectUnit,
+    /// Greatest distance from the point, world units, at which the unit may land
+    /// (`PlacementRange`); at least zero.
+    pub placement_range: SimScalar,
+    /// Greatest distance, world units, by which a point off the map is drawn onto it (the
+    /// precursor's `SpawnRange`); at least zero.
+    pub spawn_range: SimScalar,
+    /// Unit validator checked before the node runs.
+    #[serde(default)]
+    pub require: Option<TargetFilter>,
+}
+
 /// `EnumPassengers`: runs `child` on each live passenger aboard the target carrier, in boarding
 /// order (5.0.14 `CEffectEnumTransport`; plan `2026-12-09-bunker-garrison` D-8, B-334). The one
 /// path by which an effect reaches cargo: the passenger is exempt from the hidden test for
@@ -500,6 +524,9 @@ pub enum EffectNodeDef {
     QueueLarvaInject(QueueLarvaInjectDef),
     /// Runs a child on each passenger of the target carrier.
     EnumPassengers(EnumPassengersDef),
+    /// Moves a unit of the context to the cast's target point (plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` D-8).
+    Teleport(TeleportDef),
     /// A reference to a named node, resolved and erased at load.
     Use(String),
 }
@@ -576,6 +603,25 @@ pub struct StatusSpec {
     /// The bearer cannot blink.
     #[serde(default)]
     pub suppress_blink: bool,
+    /// The bearer takes no damage (5.0.14 `StateFlags Invulnerable`; the Hyperjump's out, transit
+    /// and arrival; plan `2026-12-15-hellbat-archon-battlecruiser` D-8): weapons and areas strike
+    /// it for nothing and no effect node's validator admits it.
+    #[serde(default)]
+    pub invulnerable: bool,
+    /// No weapon, acquisition or ability admits the bearer as a target (5.0.14 `StateFlags
+    /// Untargetable`; plan D-8); an attack already aimed at it loses it as a vanished target.
+    #[serde(default)]
+    pub untargetable: bool,
+    /// The bearer neither walks nor turns, nor acts of its own accord, while its orders wait (the
+    /// Hyperjump's `SuppressMoving`, `SuppressTurning` and `SuppressAttack` holds; plan D-8). Unlike
+    /// [`Self::stun`] it ends no channel.
+    #[serde(default)]
+    pub suppress_moving: bool,
+    /// An effect key of `ability_effects.ron` run when the status runs out by itself, not when it
+    /// is removed (5.0.14 `CBehaviorBuff` `ExpireEffect`; plan D-8), with the context the status
+    /// was applied with. Validation keeps the chain of statuses it applies acyclic.
+    #[serde(default)]
+    pub expire_effect: Option<String>,
     /// The bearer starts no weapon swing; it still moves, acquires and casts, and a swing it
     /// had started goes on (5.0.14 `StateFlags SuppressAttack`; plan
     /// `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-4).
@@ -659,6 +705,10 @@ impl StatusSpec {
             suppress_boarding: false,
             suppress_blink: false,
             suppress_attack: false,
+            invulnerable: false,
+            untargetable: false,
+            suppress_moving: false,
+            expire_effect: None,
             channelled: false,
             plane: None,
             uncommandable: false,
@@ -724,6 +774,10 @@ pub struct EffectContext {
     pub source_point: SimVec2,
     /// What the node acts on.
     pub target: EffectTarget,
+    /// The root cast's target point, world units, carried unchanged through every node,
+    /// status and persistent of the walk (plan `2026-12-15-hellbat-archon-battlecruiser` D-8):
+    /// `Some` for a cast aimed at a point, `None` otherwise. A `Teleport` node lands there.
+    pub cast_point: Option<SimVec2>,
 }
 
 impl EffectContext {
@@ -839,6 +893,7 @@ mod tests {
             origin: SimVec2::from_i32(1, 2),
             source_point: SimVec2::from_i32(3, 4),
             target: EffectTarget::Point(SimVec2::from_i32(5, 6)),
+            cast_point: None,
         };
         let moved = context.retarget(EffectTarget::Unit(EntityId(9)), SimVec2::from_i32(7, 8));
         assert_eq!(moved.owner, context.owner);

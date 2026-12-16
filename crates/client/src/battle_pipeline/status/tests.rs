@@ -5,6 +5,7 @@ use sim_core::{
     economy::GameCommandOutcome,
     movement::{MovementOutcome, MovementReceipt},
     production::{ProductionInvariant, ProductionJob, ProductionOutcome, ProductionReceipt},
+    world::merge::MergeAdmissionError,
 };
 use sim_types::{
     EntityId, PlacementFlag, PlayerId, ResourceNodeId, SiteRefusal, Supply, Tick, UnitTypeId,
@@ -265,6 +266,11 @@ const fn game_error_slot(error: &GameCommandError) -> usize {
         GameCommandError::RaisesItself(_) => 86,
         GameCommandError::Salvaging(_) => 87,
         GameCommandError::CarrierOccupied(_) => 88,
+        GameCommandError::FormingRecipient(_) => 89,
+        GameCommandError::Merge(rejection) => match rejection {
+            MergeAdmissionError::NoEligiblePair => 90,
+            MergeAdmissionError::IneligiblePartner(_) => 91,
+        },
     }
 }
 
@@ -272,7 +278,7 @@ const fn game_error_slot(error: &GameCommandError) -> usize {
     clippy::too_many_lines,
     reason = "one table entry per game command refusal, in the slot order of `game_error_slot`"
 )]
-fn game_errors() -> [GameCommandError; 89] {
+fn game_errors() -> [GameCommandError; 92] {
     let node = ResourceNodeId(7);
     [
         GameCommandError::MatchOver,
@@ -406,6 +412,9 @@ fn game_errors() -> [GameCommandError; 89] {
         GameCommandError::RaisesItself(ID),
         GameCommandError::Salvaging(ID),
         GameCommandError::CarrierOccupied(ID),
+        GameCommandError::FormingRecipient(ID),
+        GameCommandError::Merge(MergeAdmissionError::NoEligiblePair),
+        GameCommandError::Merge(MergeAdmissionError::IneligiblePartner(ID)),
     ]
 }
 

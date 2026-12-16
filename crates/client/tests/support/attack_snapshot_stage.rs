@@ -255,6 +255,7 @@ pub fn cast_storm(world: &mut SimWorld, staged: &SnapshotStage) {
             origin: caster,
             source_point: caster,
             target: EffectTarget::Point(sim_at(staged.low)),
+            cast_point: None,
         },
     );
 }

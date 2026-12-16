@@ -3615,6 +3615,11 @@ fn blinker_struck(catalogs: RuntimeCatalogs) -> Result<bool, Box<dyn std::error:
         facing_arc_deg: SimScalar::from_i32(360),
         transient: false,
         channel: None,
+        prep_ticks: 0,
+        range_slop: SimScalar::ZERO,
+        uninterruptible: false,
+        silences_weapons: false,
+        finish_ticks: 0,
     }];
     let blinker_type = blinker.unit_type_id;
     units.register(blinker);
@@ -4436,6 +4441,7 @@ fn an_edited_spell_visibility_changes_the_storms_image_without_recompiling() -> 
                 origin: position,
                 source_point: position,
                 target: sim_types::EffectTarget::Point(world.entities[&victim].position),
+                cast_point: None,
             },
         );
         let mut view = sim_types::PlayerView::default();

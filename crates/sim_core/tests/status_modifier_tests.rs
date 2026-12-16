@@ -362,6 +362,11 @@ fn a_unit_that_may_not_blink_is_refused_the_blink() {
         facing_arc_deg: SimScalar::from_i32(360),
         transient: false,
         channel: None,
+        prep_ticks: 0,
+        range_slop: SimScalar::ZERO,
+        uninterruptible: false,
+        silences_weapons: false,
+        finish_ticks: 0,
     });
     let index = u8::try_from(arch.abilities.len() - 1).expect("few abilities");
     let blinker = spawn(&mut w, kind, 0, SimVec2::from_i32(20, 20));

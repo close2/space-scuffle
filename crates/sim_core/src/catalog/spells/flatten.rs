@@ -223,10 +223,12 @@ fn resolve_status(
     };
     let initial_effect = lookup(&spec.initial_effect)?;
     let periodic_effect = lookup(&spec.periodic_effect)?;
+    let expire_effect = lookup(&spec.expire_effect)?;
     Ok(ResolvedStatus {
         spec,
         initial_effect,
         periodic_effect,
+        expire_effect,
     })
 }
 
@@ -444,6 +446,26 @@ impl Builder {
         require.map(|filter| self.filter(filter, label)).transpose()
     }
 
+    /// The flat node of a `Teleport` labelled `label` (plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` D-8): both ranges at least 0.
+    fn teleport_node(
+        &self,
+        teleport: &sim_types::TeleportDef,
+        label: String,
+    ) -> Result<FlatNode, CatalogError> {
+        if teleport.placement_range < SimScalar::ZERO || teleport.spawn_range < SimScalar::ZERO {
+            return Err(CatalogError::InvalidTeleport { effect: label });
+        }
+        Ok(FlatNode {
+            kind: EffectNode::Teleport {
+                unit: teleport.unit,
+                placement_range: teleport.placement_range,
+                spawn_range: teleport.spawn_range,
+            },
+            require: self.require(teleport.require.as_ref(), &label)?,
+        })
+    }
+
     /// Writes the node of `def` into slot `id`, allocating its inline children first.
     fn fill(
         &mut self,
@@ -523,6 +545,7 @@ impl Builder {
                     require: self.require(inject.require.as_ref(), &label)?,
                 }
             }
+            EffectNodeDef::Teleport(teleport) => self.teleport_node(teleport, label)?,
             EffectNodeDef::EnumPassengers(enumerate) => {
                 let require = self.require(enumerate.require.as_ref(), &label)?;
                 let child = self.child(&enumerate.child, root, counter)?;

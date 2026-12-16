@@ -93,6 +93,12 @@ pub enum CommandMode {
     /// unit walks in. Whether it may board and fits is the simulation's typed answer. A click on
     /// the ground aims at nothing. Shift keeps the mode for the next unit.
     LoadUnit,
+    /// The targeted merge, armed by the card's Merge entry when one selected unit may merge
+    /// (plan `2026-12-15-hellbat-archon-battlecruiser` D-5, §10; 5.0.14's Archon Warp
+    /// `WithTarget`): the next left click on a unit orders the selection to merge with it
+    /// (`UnitOrder::Merge` with that partner); both walk together. Whether the pair may merge is
+    /// the simulation's typed answer. A click on the ground aims at nothing.
+    MergeWith,
     /// The next left click on the ground enters the selected units that hold this zoned mode
     /// into it there (5.0.14's Defender Mode, `LiberatorAGTarget`; plan
     /// `2026-12-08-liberator-defender-viking-landing` C-2): each walks until the point is in
@@ -153,6 +159,7 @@ impl CommandMode {
             | Self::WarpIn(_)
             | Self::UnloadAt
             | Self::LoadUnit
+            | Self::MergeWith
             | Self::ZoneAtPoint(_) => None,
         }
     }
@@ -216,6 +223,9 @@ impl CommandMode {
             Self::LoadUnit => Some(UnitOrder::LoadUnit {
                 passenger: EntityId(u32::MAX),
             }),
+            Self::MergeWith => Some(UnitOrder::Merge {
+                partner: Some(EntityId(u32::MAX)),
+            }),
         }
     }
 
@@ -243,8 +253,9 @@ impl CommandMode {
             Self::Normal | Self::CastAtPoint(_) | Self::CastOnUnit(_) | Self::ZoneAtPoint(_) => {
                 Err(SubmissionError::UnsupportedOrder)
             }
-            // A Load aims at a unit, which `targeting_press` picks; the ground is no passenger.
-            Self::LoadUnit => Err(SubmissionError::NoDestination),
+            // A Load and a merge aim at a unit, which `targeting_press` picks; the ground is
+            // neither a passenger nor a partner.
+            Self::LoadUnit | Self::MergeWith => Err(SubmissionError::NoDestination),
             Self::AttackMove => {
                 let target = sim_point(ground);
                 Ok((

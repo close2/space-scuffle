@@ -262,6 +262,18 @@ pub enum UnitOrder {
     /// left exactly as it was. An instant command: it never enters an order queue, cancels no
     /// queued order, and Shift is ignored.
     CancelChannel,
+    /// Merge selected units into one (5.0.14 `CAbilMerge`, the templars' Archon Warp; plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` D-5). With `Some(partner)` (the `WithTarget`
+    /// button) the one selected unit that can merges with `partner`; with `None` (`SelectedUnits`)
+    /// the selected units that can are paired, repeatedly the pair at the least centre distance,
+    /// the lower ids first on a tie, and a unit left over keeps its order. Each unit of a pair
+    /// follows the other; when they touch, both leave the world without a death and the merged
+    /// unit forms between them. An instant command that gives each half a follow: with Shift the
+    /// follow is queued behind the unit's orders.
+    Merge {
+        /// The unit to merge with; `None` pairs the selection.
+        partner: Option<EntityId>,
+    },
 }
 
 impl UnitOrder {
@@ -981,6 +993,34 @@ pub struct AbilitySpec {
     /// hashed.
     #[serde(default)]
     pub channel: Option<ChannelSpec>,
+    /// The prep of this ability's cast, ticks (5.0.14 `CAbilEffect` `PrepTime`, the Yamato's 3
+    /// Normal s; plan `2026-12-15-hellbat-archon-battlecruiser` D-7): once the cast commits (in
+    /// range, target admitted, cost paid and cooldown started) the caster holds it this long
+    /// before the effect runs. `0` (the default) runs the effect at the commit. Read only for a
+    /// targeted effect cast. Catalog data, not hashed.
+    #[serde(default)]
+    pub prep_ticks: u16,
+    /// How far, in world units beyond [`Self::cast_range`] (both edge to edge), the target may go
+    /// during the prep before the cast ends with its cooldown spent (5.0.14 `RangeSlop`, the
+    /// Yamato's 10; plan D-7); at least zero. Read only with a prep. Catalog data, not hashed.
+    #[serde(default)]
+    pub range_slop: SimScalar,
+    /// Whether no order of the caster's ends the cast's prep or finish hold (5.0.14 phases in
+    /// `UninterruptibleArray`; the Yamato and the Hyperjump; plan D-7, D-8). Read only with a prep
+    /// or a finish hold. Catalog data, not hashed.
+    #[serde(default)]
+    pub uninterruptible: bool,
+    /// Whether none of the caster's weapons launches while this ability's order is the unit's
+    /// current order or its prep runs (5.0.14 `BattlecruiserIsNotYamatoing` on the laser
+    /// batteries' launches; plan D-6). Catalog data, not hashed.
+    #[serde(default)]
+    pub silences_weapons: bool,
+    /// The hold after the cast's effect has started, ticks (5.0.14 `CAbilEffect` `FinishTime`,
+    /// the Hyperjump's out, transit and arrival; plan D-8): the caster's order stays this
+    /// ability's this long, so it neither moves nor takes another order when
+    /// [`Self::uninterruptible`]. `0` (the default) holds nothing. Catalog data, not hashed.
+    #[serde(default)]
+    pub finish_ticks: u16,
 }
 
 /// A channelled ability (5.0.14 `CAbilEffect` with a `Channeled` effect; plan
@@ -1154,6 +1194,11 @@ pub struct ArchetypeCapabilities {
     /// archetype that morphs into nothing.
     #[serde(default)]
     pub morphs: Vec<crate::morph::MorphSpec>,
+    /// The merge this unit makes with a partner into a new unit (5.0.14 `CAbilMerge`, the
+    /// templars' Archon Warp; plan `2026-12-15-hellbat-archon-battlecruiser` D-4); `None` for
+    /// every archetype that merges with nothing.
+    #[serde(default)]
+    pub merge: Option<crate::merge::MergeSpec>,
     /// The power fields this structure provides (5.0.14 `CBehaviorPowerSource`; plan
     /// `2026-12-02-morphs-larva-warpin-power` D-12). Empty for every archetype that powers
     /// nothing.

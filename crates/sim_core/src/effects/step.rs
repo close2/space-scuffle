@@ -275,7 +275,8 @@ impl SimWorld {
     }
 
     /// (c) Runs each status's due pulses in `(EntityId, StatusId)` order, then removes it when
-    /// it has expired or its bearer is gone. Statuses applied on this tick are skipped: no
+    /// it has expired or its bearer is gone; an expired one runs its expire effect (plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` D-8). Statuses applied on this tick are skipped: no
     /// pulse can be due on the tick of application, since periods are at least one tick.
     fn step_statuses(&mut self) {
         let spells = self.catalog.spells_handle();
@@ -309,8 +310,17 @@ impl SimWorld {
             }
             if let Ok(index) = self.effects.find_status(key.0, key.1) {
                 if SimScalar::from_num(elapsed) >= self.effects.statuses[index].expires_at {
+                    let context = self.effects.statuses[index].context;
                     self.effects.statuses.remove(index);
                     self.refresh_status_modifiers(key.0);
+                    // Run out by itself: its expire effect runs with the context it was
+                    // applied with, while its bearer may be acted on (plan
+                    // `2026-12-15-hellbat-archon-battlecruiser` D-8). A removal runs nothing.
+                    if let Some(effect) = status.expire_effect {
+                        if unit_target(&self.entities, key.0).is_some() {
+                            self.run_effect_walk(effect, context);
+                        }
+                    }
                 }
             }
         }
@@ -495,6 +505,7 @@ mod tests {
                 origin: position,
                 source_point: position,
                 target,
+                cast_point: None,
             },
             position,
             target,

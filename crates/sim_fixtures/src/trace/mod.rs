@@ -262,6 +262,22 @@ impl BattleTrace {
         Ok(trace)
     }
 
+    /// Adds each merged unit of `merges` to the team of its sources, so a merge (plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` §7.2) keeps its side's count: the sources leave
+    /// the world and are counted as gone, the merged unit as alive. A merge of units the trace
+    /// does not follow is ignored. Call after every step, before [`Self::record`].
+    pub fn follow_merges(&mut self, merges: &[sim_types::MergedView]) {
+        for merge in merges {
+            let team = merge
+                .sources
+                .iter()
+                .find_map(|source| self.teams.get(source).copied());
+            if let Some(team) = team {
+                self.teams.insert(merge.into, team);
+            }
+        }
+    }
+
     /// Records the tick `world` has just stepped. Call once after every `SimWorld::step`.
     ///
     /// # Errors

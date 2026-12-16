@@ -175,6 +175,11 @@ fn register_burrower(world: &mut SimWorld, cast: u16, leave: u16) -> UnitTypeId 
             facing_arc_deg: SimScalar::ZERO,
             transient: false,
             channel: None,
+            prep_ticks: 0,
+            range_slop: SimScalar::ZERO,
+            uninterruptible: false,
+            silences_weapons: false,
+            finish_ticks: 0,
         }];
     })
 }
@@ -457,6 +462,11 @@ fn register_burrow_body(
             facing_arc_deg: SimScalar::ZERO,
             transient: false,
             channel: None,
+            prep_ticks: 0,
+            range_slop: SimScalar::ZERO,
+            uninterruptible: false,
+            silences_weapons: false,
+            finish_ticks: 0,
         }];
     })
 }

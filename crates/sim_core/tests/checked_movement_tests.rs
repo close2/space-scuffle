@@ -87,6 +87,11 @@ impl Fixture {
             facing_arc_deg: SimScalar::ZERO,
             transient: false,
             channel: None,
+            prep_ticks: 0,
+            range_slop: SimScalar::ZERO,
+            uninterruptible: false,
+            silences_weapons: false,
+            finish_ticks: 0,
         }];
         Ok(())
     }
@@ -502,6 +507,11 @@ fn widened_blink_and_flee_queries_preserve_exact_admission_and_payments() -> Tes
         facing_arc_deg: SimScalar::from_i32(360),
         transient: false,
         channel: None,
+        prep_ticks: 0,
+        range_slop: SimScalar::ZERO,
+        uninterruptible: false,
+        silences_weapons: false,
+        finish_ticks: 0,
     }];
     let id = f.spawn(f.air, point(2, 2))?;
     f.world.entities.get_mut(&id).ok_or("actor")?.energy = SimScalar::from_num(10);
@@ -702,6 +712,11 @@ fn queued_blink_commits_pre_cast_origin_with_exact_destination_and_payment() -> 
         facing_arc_deg: SimScalar::from_i32(360),
         transient: false,
         channel: None,
+        prep_ticks: 0,
+        range_slop: SimScalar::ZERO,
+        uninterruptible: false,
+        silences_weapons: false,
+        finish_ticks: 0,
     }];
     let origin = point(8, 8);
     let destination = point(18, 8);

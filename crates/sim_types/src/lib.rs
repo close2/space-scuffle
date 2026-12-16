@@ -31,6 +31,7 @@ pub mod ids;
 pub mod larva;
 pub mod locomotion;
 pub mod math;
+pub mod merge;
 pub mod morph;
 pub mod placement;
 pub mod player_view;
@@ -66,7 +67,8 @@ pub use effects::{
     EffectContext, EffectDef, EffectId, EffectNodeDef, EffectTarget, EffectUnit, EnumPassengersDef,
     FilterAlliance, GarrisonRule, LaunchMissileDef, LiftSpec, MissileView, ModifyVitalsDef,
     OriginPlacement, PersistentDef, QueueLarvaInjectDef, SearchDef, SetDef, StatusId, StatusRefDef,
-    StatusSpec, StructureRule, TargetFilter, TargetPlane, VitalChange, MAX_FILTER_STATUSES,
+    StatusSpec, StructureRule, TargetFilter, TargetPlane, TeleportDef, VitalChange,
+    MAX_FILTER_STATUSES,
 };
 pub use enums::{
     AnimState, AttributeFlags, MoverType, ResourceKind, ShapeKind, SilhouetteClass,
@@ -83,15 +85,16 @@ pub use ids::{
 pub use larva::{LarvaBodySpec, LarvaSpec};
 pub use locomotion::StanceLocomotion;
 pub use math::{SimAngle, SimScalar, SimVec2};
+pub use merge::MergeSpec;
 pub use morph::{MorphSpec, DEFAULT_MORPH_REFUND_PERCENT};
 pub use placement::{PlacementFlag, PlacementFlags};
 pub use player_view::{
-    AbilityLockView, AttackSnapshotView, AutocastView, CarrierView, CastStateView,
-    ChannelStateView, CommandOptionView, CommandSubject, CreepGenerationView, HangarView,
-    LarvaSpawnerView, LarvaView, ModeStateView, OptionLock, OrderPathKind, OrderPathView,
-    PlayerView, PowerFieldView, QueuedItem, QueuedJobView, RallyView, RememberedStructureView,
-    SalvageView, SiteRefusal, StructureAlertView, StructureQueueView, UnitMorphView,
-    VisibleNodeView, WarpGateView,
+    AbilityLockView, AbilityPrepView, AttackSnapshotView, AutocastView, CarrierView, CastStateView,
+    ChannelStateView, CommandOptionView, CommandSubject, CreepGenerationView, FormingView,
+    HangarView, LarvaSpawnerView, LarvaView, MergedView, ModeStateView, OptionLock, OrderPathKind,
+    OrderPathView, PlayerView, PowerFieldView, QueuedItem, QueuedJobView, RallyView,
+    RememberedStructureView, SalvageView, SiteRefusal, StructureAlertView, StructureQueueView,
+    UnitMorphView, VisibleNodeView, WarpGateView,
 };
 pub use power::{CliffReach, PowerNetworkId, PowerRequirement, PowerSourceSpec, PowerUserSpec};
 pub use presentation::{

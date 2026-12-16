@@ -192,6 +192,7 @@ mod tests {
             origin: SimVec2::from_i32(1, 1),
             source_point: SimVec2::from_i32(2, 2),
             target: EffectTarget::Point(SimVec2::from_i32(3, 3)),
+            cast_point: None,
         }
     }
 
