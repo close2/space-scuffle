@@ -547,3 +547,24 @@ D-8, after Q0231 is answered and the pipeline has delivered. It is an amendment 
 - **Schema:** none taken; `main` is at 94.
 - **Bugs:** none.
 - **Plan date:** 2026-12-16.
+
+---
+
+## As built
+
+Built on branch `creep-build` from `plan-creep-look` `1c145ad2`, merged with `origin/main` `a86c5f97`, 2026-12-16;
+one commit per work package (WP0 `7d145136`, WP1 `4677a09e`, WP2 `1a6d7293`, WP3 `a5230daf`, WP4 `06b82e81`, WP5
+this section). Records in the [evidence](../evidence/2026-12-16-per-faction-creep.md).
+
+- **As planned:** D-1 to D-6; P-1 to P-12 as the tests §7 names; no schema step (94), no golden or pin re-recorded.
+- **V-3 found no view byte pin**, so WP4 re-recorded nothing (evidence §1).
+- **`checksum/encoding.rs` is edited, its bytes are not.** Its `fields!` macro destructures every field, so the two new
+  unhashed fields (`CreepSourceState::faction`, `RecessionPatch::faction`) are listed in its `unhashed { .. }`
+  clauses. No byte is encoded differently; `attribution_is_not_hashed` and the unchanged goldens show it (§6's "not
+  edited" meant no hashing change).
+- **Tests that give a look-less faction creep** (`creep_presentation_tests`, `sync_steady_state_tests`,
+  `sync_allocation_count_tests` in memory, `creep_gpu_tests::creep_root` on disk) map that faction to the shipped
+  look, since start-up refuses a creep faction without one (D-2). Their frames are unchanged.
+- **S-C2:** callgrind `64x64, 400` +0.74 % and `creep` +0.95 % Ir per tick against WP0's base, checksums identical;
+  the `creep` row projects to about 57 ticks/s (evidence §3). No stop rule fired.
+- **WP-M** stays open behind Q0231.

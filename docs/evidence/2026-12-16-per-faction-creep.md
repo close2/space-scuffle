@@ -36,3 +36,37 @@ Driver: `~/scratch/creep-build/cgdriver/run_cg.sh <tree> <name>`, adapted from `
 |---|---:|---:|---:|---|
 | `64x64, 400` | 209,189,899 | 26,222,458,227 | 86.711 M | `1737a24e5ec44ac0` |
 | `creep` (64x64, 6 creep sources) | 31,246,625,177 | 61,627,359,068 | 101.269 M | `8929b7bd75fd754b` |
+
+## 3. Head callgrind (WP2, S-C2)
+
+Same driver and session conditions as §2; head tree: the worktree after WP2–WP4 (commits `1a6d7293`..`06b82e81`;
+`cgdriver/head`). The `creep` row's 0-tick run was repeated once after the first was cut short by the out-of-memory
+kill of an unrelated test process; only complete runs are listed.
+
+| Row | Ir at 0 | Ir at 300 | Ir per tick | Change against §2 | Checksum at 300 |
+|---|---:|---:|---:|---:|---|
+| `64x64, 400` | 209,235,671 | 26,414,051,229 | 87.349 M | +0.74 % | `1737a24e5ec44ac0` (same) |
+| `creep` (64x64, 6 creep sources) | 31,516,933,842 | 62,184,937,878 | 102.227 M | +0.95 % | `8929b7bd75fd754b` (same) |
+
+Both rows stay within S-C2's +1.0 %. The checksums at 0 and 300 ticks equal the base's (P-6: no world moved). At the
+`creep` row's `Q` of 5.839 G/s (`DESIGN.md` §5) 102.2 M instructions a tick project to about 57 ticks/s, above the
+25 ticks/s floor. Nothing was tuned.
+
+## 4. Tests run (WP1–WP4)
+
+On the physical GPU (RX 580, radv, `gpu_run.rs` locking one child at a time), 2026-12-16:
+- `client/creep_gpu_tests` (`--test-threads=1`): 4 passed in 330 s. P-10: the three existing children
+  (`…_on_the_real_shaders`, `…_on_the_second_map`, `…_on_a_swarm_start`) pass unchanged with the one shipped look. P-9:
+  `two_factions_creep_draws_in_two_looks` passes: two layers in the coverage texture (`texture_layers: 2`, V-4), the
+  Swarm hall's region in layer 0 and the Coven hall's in layer 1, the two regions shifted toward their own looks, and
+  the minimap tinting each with its look's tint (`(0.107, 0.013, 0.084, 0.7)` and the fixture's
+  `(0.010, 0.263, 0.007, 0.7)`). Capture: `~/scratch/creep-look/creep_two_looks/` (`two_looks.png`,
+  `two_looks_nocreep.png`, `minimap_two_looks.png`, `two_looks.ron`); reviewed: no seam beyond each region's own fade.
+  The fixture look lives only in the test's temporary assets root, never under `assets/` (S-C3).
+- `client/minimap_gpu_tests` (`--test-threads=1`): 8 passed in 444 s (the minimap reads the look's tint, D-1).
+- Without a GPU: `client/creep_presentation_tests` 5 passed (P-1's refusal, P-11's cross-fade), `client/minimap_tests`
+  27 passed, `client/sync_steady_state_tests` 25 passed (P-12); `sim_core`'s
+  `creep_attribution_tests` (P-2 to P-4), `creep_knowledge_tests` (P-5), `checksum_state_tests` (P-6),
+  `faction_catalog_tests` and `faction_derivation_tests` (P-7) passed; `golden_replay_tests` passed natively in debug
+  and release and on `wasm32-wasip1` in release, every golden unchanged and the attribution digests at P-4's
+  checkpoints equal on each (P-8). `cargo clippy --workspace --all-targets -- -D warnings` is clean.
