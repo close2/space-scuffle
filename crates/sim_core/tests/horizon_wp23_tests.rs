@@ -231,7 +231,13 @@ const SOLVER_GAP_A_CHECKSUM: u64 = 5_590_023_111_248_973_528;
 /// each entity's merge and cast holds, each effect context's cast point and the merge command's
 /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
 /// schema 93, reproduces the previous value).
-const SOLVER_GAP_B_CHECKSUM: u64 = 11_022_451_649_859_830_792;
+/// Re-pinned for plan `2026-12-16-refine-cycle-closure` (B-289; P-8, bucket K4): behaviour moves,
+/// traced request by request (the base `c2ca1b83` reproduces the previous value). The scene's
+/// opening orders give five changed routes to (40, 22) at r 0.46875, and on the base each one's
+/// pull reached the refinement's round bound in a cycle: from (11.25, 23) twice, 29.405 -> 29.443;
+/// (9.75, 24.5) 30.694 -> 30.733; (11.25, 26) 29.169 -> 29.206; (12.75, 24.5) 27.704 -> 27.742.
+/// Every later change follows from those, from tick 0 on.
+const SOLVER_GAP_B_CHECKSUM: u64 = 50_044_502_843_295_941;
 /// `Solver`'s world checksum after `gap` development seed 759, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are

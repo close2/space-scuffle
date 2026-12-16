@@ -640,6 +640,23 @@ impl Pathfinder {
         self.mesh_search.fallbacks
     }
 
+    /// Funnel pulls whose refinement stopped at its round bound rather than on a converged
+    /// anchor list since this pathfinder was built (plan `2026-12-16-refine-cycle-closure` D-3).
+    /// A diagnostic that no route reads, as [`Self::mesh_funnel_fallbacks`].
+    #[must_use]
+    pub fn mesh_refine_bound_hits(&self) -> u64 {
+        self.mesh_search.refine_bound_hits()
+    }
+
+    /// Cycles the funnel refinement closed since this pathfinder was built (plan
+    /// `2026-12-16-refine-cycle-closure` D-1, D-3): pulls that repeated a well-turned anchor
+    /// list and went on from the cycle's list with the shortest emitted route. A diagnostic that
+    /// no route reads, as [`Self::mesh_funnel_fallbacks`].
+    #[must_use]
+    pub fn mesh_refine_closures(&self) -> u64 {
+        self.mesh_search.refine_closures()
+    }
+
     /// Finds a route on the navigation mesh for a disc of `request.radius` (plan D-4 to D-7):
     /// triangle A* with Demyen widths, the radius funnel, and the mesh segment predicate; the
     /// details of the route are in [`MeshRoute`].

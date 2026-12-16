@@ -142,7 +142,17 @@ const PATH_SEED: u64 = 0x0009_2a7e_45ee_d500;
 /// `0xf2b9_70aa_3b0a_5ed7`): every map's convex corners are bevelled, so the mesh round them, and the triangles
 /// fanning from them across open ground, change; the corpus still finds 255 cornered paths and
 /// 142 failures, as before (evidence §12).
-const CONTOUR_PATH_GOLDEN: u64 = 0x826e_4103_790a_1b71;
+///
+/// Re-recorded for plan `2026-12-16-refine-cycle-closure` WP3 (B-289; before,
+/// `0x826e_4103_790a_1b71`, which the base `1274885e` reproduces): the funnel's refinement closes
+/// its cycles instead of stopping at its round bound. Three requests change, each with a pull that
+/// cycled to the bound on the base (P-3's buckets), all r 1.0: (16.75, 24.5) -> (58, 53.5), K4,
+/// 57.881 -> 57.960; (42.25, 54.5) -> (15, 7.5), K4, a zero-room route of 70.212 -> a route that
+/// keeps the corner margin, 70.260; (34.5, 23.5) -> (50, 47.5), K2, a zero-room route of 52.071 ->
+/// 51.445 with the margin. No other request moves, and the cornered paths (255) and failures (142)
+/// are unchanged. The new value is the same in native debug and release and in `wasm32-wasip1`
+/// release and debug.
+const CONTOUR_PATH_GOLDEN: u64 = 0x98d1_54df_1d88_673d;
 /// Documents at the head of the validation corpus: both shipped maps, the short grid and the
 /// walled arena.
 const FIXED_DOCUMENTS: usize = 4;
@@ -260,7 +270,15 @@ const DECODE_GOLDEN: u64 = 0x8aa3_3f5e_c0af_266e;
 /// `0x5bfc_6643_c551_9c1c`): every map's convex corners are bevelled, so the mesh round them, and the triangles
 /// fanning from them across open ground, change; the corpus still finds 166 cornered paths and
 /// 200 failures, as before (evidence §12).
-const PATH_GOLDEN: u64 = 0xa22d_2028_ed1d_1295;
+///
+/// Re-recorded for plan `2026-12-16-refine-cycle-closure` WP3 (B-289; before,
+/// `0xa22d_2028_ed1d_1295`, which the base `1274885e` reproduces): the funnel's refinement closes
+/// its cycles instead of stopping at its round bound. Two requests change, each with a pull that
+/// cycled to the bound on the base (P-3's buckets): (36, 40.5) -> (27.5, 1.5), r 1.0, K2, still a
+/// portal-midpoint fallback, 64.794 -> 58.004; (0.25, 0.5) -> (42, 53.5), r 0.625, K4, 83.277 ->
+/// 83.350. No other request moves, and the cornered paths (166) and failures (200) are unchanged.
+/// The new value is the same in native debug and release and in `wasm32-wasip1` release and debug.
+const PATH_GOLDEN: u64 = 0x7678_7e44_6220_27d3;
 
 /// Builds the validation corpus: both shipped maps, then the seeded mutations.
 fn document_corpus() -> Vec<MapDocument> {

@@ -305,6 +305,15 @@ fn contour_route_checksum() {
     // requests answer differently; the corpus still finds 803 routes with 9 portal-midpoint
     // fallbacks (among other requests) and is 0.17 % longer in total (evidence §12). The new
     // value is the same in native debug and release and in `wasm32-wasip1` release and debug.
-    const CONTOUR_ROUTE_CHECKSUM: u64 = 0x189b_ff04_8cea_09b9;
+    //
+    // Re-pinned for plan `2026-12-16-refine-cycle-closure` WP3 (B-289; before,
+    // `0x189b_ff04_8cea_09b9`, which the base `1274885e` reproduces): the funnel's refinement
+    // closes its cycles instead of stopping at its round bound. Three of the 1,000 requests
+    // change, each with a pull that cycled to the bound on the base (P-3's buckets), all r 1.0:
+    // (13.75, 20) -> (46.5, 52.25), K2, 52.934 -> 47.353; (13.75, 8.25) -> (15, 22), K2,
+    // 30.005 -> 23.795; (16, 11.25) -> (42.5, 2.5), K4, 32.651 -> 32.652. No other request moves.
+    // The new value is the same in native debug and release and in `wasm32-wasip1` release and
+    // debug.
+    const CONTOUR_ROUTE_CHECKSUM: u64 = 0x3a86_838e_d98c_13e1;
     assert_eq!(checksum, CONTOUR_ROUTE_CHECKSUM, "contour routes diverged");
 }

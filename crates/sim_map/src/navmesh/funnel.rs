@@ -60,6 +60,17 @@
 //!   radii reproduce the uniform tangent bit for bit, so a re-emission with every radius at
 //!   `r + CORNER_SAFETY_MARGIN` is the pull's own emission. Each arc then keeps its own floor
 //!   `ρ_j − dip`.
+//! - **The refinement closes its cycles** (plan `2026-12-16-refine-cycle-closure` D-1, D-2;
+//!   B-289). One round of [`refine`] is a pure function of the anchor list, so every trajectory is
+//!   eventually periodic, and a channel with no taut string over its candidate discs (an end
+//!   inside a candidate's circle, or two candidates on opposite sides closer than `2ρ`) has no
+//!   reachable fixed point: its trajectory cycles. A cycle is closed at its first repeated
+//!   well-turned list. The cycle's well-turned list with the shortest route under the pull's own
+//!   emission is kept, the insertion that list made is barred at that exact list, and the
+//!   refinement goes on in a new epoch. A pull that never repeats a list is refined exactly as
+//!   before closure existed. The round bound applies per epoch and only caps cost: closures add
+//!   distinct bars from a finite set, so the refinement ends without it (Theorem T). Bound hits,
+//!   closures and the longest epoch are counted in [`FunnelScratch`], diagnostics no route reads.
 
 use sim_types::{SimScalar, SimVec2};
 
@@ -114,6 +125,7 @@ pub struct FunnelRoute {
 }
 
 /// One tangent between two anchors.
+#[derive(Debug, Clone, Copy)]
 struct Tangent {
     /// Unit direction of travel.
     direction: SimVec2,
@@ -266,6 +278,136 @@ pub struct FunnelScratch {
     discs: Vec<SimVec2>,
     /// The clamp's candidate offsets along the portal's line (D-2).
     exits: Vec<SimScalar>,
+    /// Pulls whose refinement stopped at its round bound rather than on a converged list, since
+    /// the scratch was built (plan `2026-12-16-refine-cycle-closure` D-3): a diagnostic that no
+    /// route reads, never hashed.
+    pub(crate) bound_hits: u64,
+    /// Cycles the refinement closed since the scratch was built (D-3): a diagnostic that no
+    /// route reads, never hashed.
+    pub(crate) closures: u64,
+    /// The most rounds of any one epoch of any pull since the scratch was built (D-3): the
+    /// rounds from a pull's start, or from its last closure, to its end or its next closure. A
+    /// diagnostic that no route reads, never hashed.
+    pub(crate) longest_epoch: u64,
+    /// The refinement's epoch history and bars (D-1, D-4), cleared per pull and reused.
+    cycles: Cycles,
+    /// The vertices barred at the refinement's current list, cleared per round and reused.
+    barred: Vec<u32>,
+    /// The waypoints of a list the cycle selection measures (D-4), reused.
+    measured: Vec<SimVec2>,
+    /// The tangent legs of the list being emitted, reused by every emission of a pull.
+    tangents: Vec<Tangent>,
+    /// Every cycle closed since the scratch was built, for the unit tests of cycle closure only.
+    #[cfg(test)]
+    closed: Vec<ClosedCycle>,
+}
+
+/// A cycle the refinement closed (D-1), as the unit tests read it.
+#[cfg(test)]
+#[derive(Debug, Clone)]
+struct ClosedCycle {
+    /// The cycle's well-turned lists, in the order the history met them.
+    lists: Vec<Vec<Anchor>>,
+    /// The list kept, `A*`.
+    kept: Vec<Anchor>,
+    /// The vertex barred at `A*`, `v*`.
+    barred: u32,
+}
+
+/// A list stored in an arena of [`Cycles`]: the anchors at `[at, at + len)` and the vertex
+/// inserted on that list (a history entry) or barred at it (a bar).
+#[derive(Debug, Clone, Copy)]
+struct StoredList {
+    /// Where the list starts in its arena.
+    at: usize,
+    /// The list's anchor count.
+    len: usize,
+    /// The mesh vertex inserted on the list, or barred at it.
+    vertex: u32,
+}
+
+/// The state of cycle closure for one pull (plan `2026-12-16-refine-cycle-closure` D-1, D-4): the
+/// epoch's history `H` of well-turned lists with the vertex each inserted, and the pull's bars,
+/// each list stored in a flat arena so the buffers are reused from pull to pull.
+// PERFORMANCE RATIONALE:
+// Why: Every well-turned round of every pull asks whether its list was met before in the epoch,
+// and which vertices are barred at it.
+// What: Lists live back to back in two flat arenas with a (start, length, vertex) entry each, and
+// a lookup compares the length first and the anchors only on equal lengths, with no hash.
+// Trade-off: A linear scan of the epoch's entries (at most the per-epoch bound, a handful on a
+// converging pull) and of the pull's bars, instead of a hash index whose upkeep would cost more
+// than the scans it saves on lists this short.
+#[derive(Debug, Default)]
+struct Cycles {
+    /// The anchors of every history entry, back to back.
+    history: Vec<Anchor>,
+    /// The epoch's history `H`, in round order.
+    entries: Vec<StoredList>,
+    /// The anchors of every barred list, back to back.
+    barred: Vec<Anchor>,
+    /// The pull's bars.
+    bars: Vec<StoredList>,
+}
+
+impl Cycles {
+    /// Forgets the history and the bars: a new pull begins.
+    fn clear(&mut self) {
+        self.history.clear();
+        self.entries.clear();
+        self.barred.clear();
+        self.bars.clear();
+    }
+
+    /// The list of history entry `k`.
+    fn list(&self, k: usize) -> &[Anchor] {
+        let StoredList { at, len, .. } = self.entries[k];
+        &self.history[at..at + len]
+    }
+
+    /// The index of the history entry whose list equals `anchors`, anchor for anchor, if any.
+    fn entry_of(&self, anchors: &[Anchor]) -> Option<usize> {
+        (0..self.entries.len())
+            .find(|&k| self.entries[k].len == anchors.len() && self.list(k) == anchors)
+    }
+
+    /// Appends `anchors` to the history, with the vertex `vertex` inserted on it.
+    fn record(&mut self, anchors: &[Anchor], vertex: u32) {
+        let at = self.history.len();
+        self.history.extend_from_slice(anchors);
+        self.entries.push(StoredList {
+            at,
+            len: anchors.len(),
+            vertex,
+        });
+    }
+
+    /// Fills `out` (cleared first) with the vertices barred at exactly the list `anchors`.
+    fn barred_at(&self, anchors: &[Anchor], out: &mut Vec<u32>) {
+        out.clear();
+        out.extend(
+            self.bars
+                .iter()
+                .filter(|bar| {
+                    bar.len == anchors.len() && &self.barred[bar.at..bar.at + bar.len] == anchors
+                })
+                .map(|bar| bar.vertex),
+        );
+    }
+
+    /// Bars the vertex history entry `k` inserted at that entry's list, and empties the
+    /// history: a new epoch begins.
+    fn bar_and_restart(&mut self, k: usize) {
+        let StoredList { at, len, vertex } = self.entries[k];
+        let barred_at = self.barred.len();
+        self.barred.extend_from_slice(&self.history[at..at + len]);
+        self.bars.push(StoredList {
+            at: barred_at,
+            len,
+            vertex,
+        });
+        self.history.clear();
+        self.entries.clear();
+    }
 }
 
 /// How the funnel turns each rounded vertex's arc into waypoints.
@@ -350,27 +492,78 @@ pub(crate) fn radius_funnel(
         (rho, obstacles.access),
         (&mut free, &mut obstacles.scratch.judged),
     );
-    let anchors = string_pull(mesh, (&items, extra), (rho, strategy), &free, obstacles);
-    let (waypoints, departed) = match emission {
-        Emission::Inscribed { dip } => {
-            emit_waypoints(mesh, &anchors, (Radii::Uniform(rho), dip), &free, None)
-        }
-        Emission::ZeroRoom { radius } => (
-            emit_zero_room(mesh, &anchors, (rho, radius), &free, obstacles),
-            false,
-        ),
-    };
+    let anchors = string_pull(
+        mesh,
+        (&items, extra),
+        (rho, strategy, emission),
+        &free,
+        obstacles,
+    );
+    let mut waypoints = Vec::new();
+    let mut tangents = std::mem::take(&mut obstacles.scratch.tangents);
+    let departed = emit(
+        mesh,
+        &anchors,
+        (rho, emission),
+        &free,
+        obstacles,
+        (&mut waypoints, &mut tangents),
+    );
+    obstacles.scratch.tangents = tangents;
     obstacles.scratch.free = free;
-    let mut length = SimScalar::ZERO;
-    for pair in waypoints.windows(2) {
-        length += pair[0].distance(pair[1]);
-    }
+    let length = polyline_length(&waypoints);
     FunnelRoute {
         anchors,
         waypoints,
         length,
         departed,
     }
+}
+
+/// The pull's emission of `anchors` at the padded radius `rho` (plan
+/// `2026-12-16-refine-cycle-closure` D-1): the waypoints, written into `points` (cleared first),
+/// and whether the first leg is a D-A3 departure. `tangents` is a reused buffer. Both
+/// [`radius_funnel`] and the refinement's cycle selection emit through it, so the length the
+/// selection compares is exactly the length of the route the pull returns on that list.
+fn emit(
+    mesh: &NavMesh,
+    anchors: &[Anchor],
+    (rho, emission): (SimScalar, Emission),
+    free: &[u32],
+    obstacles: &mut Obstacles<'_, '_>,
+    (points, tangents): (&mut Vec<SimVec2>, &mut Vec<Tangent>),
+) -> bool {
+    match emission {
+        Emission::Inscribed { dip } => emit_waypoints_into(
+            mesh,
+            anchors,
+            (Radii::Uniform(rho), dip),
+            free,
+            None,
+            (points, tangents),
+        ),
+        Emission::ZeroRoom { radius } => {
+            emit_zero_room(
+                mesh,
+                anchors,
+                (rho, radius),
+                free,
+                obstacles,
+                (points, tangents),
+            );
+            false
+        }
+    }
+}
+
+/// The sum of the leg lengths of the polyline `points`, in world units, summed in order (the
+/// length [`FunnelRoute::length`] reports).
+fn polyline_length(points: &[SimVec2]) -> SimScalar {
+    let mut length = SimScalar::ZERO;
+    for pair in points.windows(2) {
+        length += pair[0].distance(pair[1]);
+    }
+    length
 }
 
 /// Fills `items` (cleared first) with the pull's items: the start, each portal as its left and
@@ -616,11 +809,12 @@ fn triarea2(a: SimVec2, b: SimVec2, c: SimVec2) -> SimScalar {
 /// an obstacle's clearance is first clamped out of it (D-2), in both strategies, and becomes an
 /// [`Anchor::Pass`]. Step 2 makes the turns exact for circles: a turn that bends against its side
 /// is dropped, and a candidate vertex closer than `rho` to a tangent leg is inserted, until
-/// neither happens.
+/// neither happens, closing every cycle it enters ([`refine`]); `emission` is the pull's, by which
+/// a cycle's lists are measured.
 fn string_pull(
     mesh: &NavMesh,
     (items, extra): (&[(Anchor, Anchor)], &[u32]),
-    (rho, strategy): (SimScalar, PullStrategy),
+    (rho, strategy, emission): (SimScalar, PullStrategy, Emission),
     free: &[u32],
     obstacles: &mut Obstacles<'_, '_>,
 ) -> Vec<Anchor> {
@@ -697,7 +891,14 @@ fn string_pull(
     }
     path.push(items[items.len() - 1].0);
     path.dedup();
-    refine(mesh, (items, extra), path, (rho, strategy), free, obstacles)
+    refine(
+        mesh,
+        (items, extra),
+        path,
+        (rho, strategy, emission),
+        free,
+        obstacles,
+    )
 }
 
 /// Whether `turn` (a cross product of travel directions) bends in the sense `side` requires.
@@ -760,13 +961,15 @@ fn distance_to_segment(p: SimVec2, a: SimVec2, b: SimVec2) -> SimScalar {
 /// candidates are, in this order, the portal vertices, the start and goal triangles' vertices,
 /// and the obstacle vertices near the leg; of equally deep ones the first wins, so a vertex of the channel keeps its portal side. A free vertex (`free`) is no
 /// candidate: it bounds nothing, and the segment predicate judges the leg (plan
-/// `2026-11-19-partial-knowledge-funnel` D-4).
+/// `2026-11-19-partial-knowledge-funnel` D-4). Nor is a vertex in `barred`, the vertices cycle
+/// closure barred at `anchors` (plan `2026-12-16-refine-cycle-closure` D-1 (C-b)), so the result
+/// is the leg's deepest candidate that is not barred.
 fn deepest_violation(
     mesh: &NavMesh,
     (items, extra): (&[(Anchor, Anchor)], &[u32]),
     anchors: &[Anchor],
     (j, radii, rho): (usize, Radii<'_>, SimScalar),
-    free: &[u32],
+    (free, barred): (&[u32], &[u32]),
     obstacles: &mut Obstacles<'_, '_>,
 ) -> Option<(Anchor, bool)> {
     let leg = leg(mesh, anchors, j, radii, free);
@@ -809,7 +1012,7 @@ fn deepest_violation(
         let Anchor::Vertex(v, _) = candidate else {
             continue;
         };
-        if rounded(v) || free.binary_search(&v).is_ok() {
+        if rounded(v) || free.binary_search(&v).is_ok() || barred.contains(&v) {
             continue;
         }
         let p = centre(mesh, candidate);
@@ -869,12 +1072,40 @@ fn implied_pass(mesh: &NavMesh, anchors: &[Anchor], rho: SimScalar, free: &[u32]
 }
 
 /// Step 2 of [`string_pull`]: drops clamped points implied by the circle beside them
-/// ([`implied_pass`], Amendment 3), drops turns against their side and inserts violated vertices.
+/// ([`implied_pass`], Amendment 3), drops turns against their side and inserts violated vertices,
+/// closing every cycle it enters (plan `2026-12-16-refine-cycle-closure` D-1, D-2; B-289).
 ///
-/// At most `4 (items + outside) + 8` rounds, where `outside` counts the distinct vertices outside
-/// the channel and its end triangles inserted so far (D-3): each candidate may be inserted and
-/// dropped a bounded number of times, the outside candidates are finite, and a clamped point is
-/// never inserted, so its removals are bounded by the pull's portals; the loop ends.
+/// One round `R` on the list `A` makes the first of these changes that applies:
+/// 1. the first implied clamped point is dropped;
+/// 2. else the first anchor that turns against its side is dropped;
+/// 3. else `A` is **well-turned**, and:
+///    - **(C-a) closure:** if `A` equals, anchor for anchor, a list of the epoch's history `H`,
+///      the entries from that one to the last are the cycle's well-turned lists. The list becomes
+///      the one of them, `A*`, that is least by the key of [`close_cycle`] (the length of its route
+///      under the pull's `emission`, then its anchor count, then [`canonical_order`]); the vertex
+///      `v*` that `A*`'s entry inserted is barred at exactly `A*`; `H` is emptied, which starts a
+///      new epoch;
+///    - **(C-b) insertion:** else the legs are scanned in order and each leg's candidates deepest
+///      first, ties to the earlier candidate ([`deepest_violation`]); the first candidate not
+///      barred at `A` is inserted, and `A` is appended to `H` with it;
+///    - **(C-c) convergence:** else (no violation, or every one barred) `A` is returned.
+///
+/// `R` is a pure function of `A`, so every trajectory is eventually periodic. A fixed point is a
+/// taut string over the candidate discs, and none is reachable when, for a candidate that is not
+/// exempt, an end lies inside its circle (E1, a wedged start) or two candidates on opposite sides
+/// are closer than `2ρ` (E2, a pinch): each list then fails a test, without the circle a leg
+/// violates it and with it a degenerate tangent turns it against its side, and the pull cycles.
+/// With no bar the insertion is the deepest violation of the first violated leg, so a pull that
+/// never repeats a list is refined exactly as before closure existed. Bars and `H` last one pull.
+///
+/// **The round bound applies per epoch** (D-2): at most `4 (items + outside) + 8` rounds since the
+/// pull began or since its last closure, where `outside` counts the distinct vertices outside the
+/// channel and its end triangles inserted so far (D-3). A pull at the bound returns its current
+/// list and is counted in [`FunnelScratch`]'s `bound_hits`. The bound caps cost; it is not what
+/// ends the loop. **Theorem T:** every closure adds a bar `(A*, v*)` that was not present (`A*`'s
+/// entry inserted `v*`, so it was unbarred at `A*`), bars are pairs from the finite set of
+/// reachable lists and the finite candidate pool, so a pull makes finitely many closures, and
+/// between closures an epoch lasts at most the bound's rounds.
 // PERFORMANCE RATIONALE:
 // Why: Each round must first drop a clamped point that the circle beside it implies (Amendment 3).
 // What: One pass over the anchors per round, which finds nothing at once on a pull without an
@@ -885,12 +1116,17 @@ fn refine(
     mesh: &NavMesh,
     (items, extra): (&[(Anchor, Anchor)], &[u32]),
     mut anchors: Vec<Anchor>,
-    (rho, strategy): (SimScalar, PullStrategy),
+    (rho, strategy, emission): (SimScalar, PullStrategy, Emission),
     free: &[u32],
     obstacles: &mut Obstacles<'_, '_>,
 ) -> Vec<Anchor> {
     obstacles.scratch.outside.clear();
-    let mut round = 0;
+    // The history and the barred list are moved out of the scratch for the pull, so the
+    // selection's emission can borrow the rest of the scratch, and moved back with their capacity.
+    let mut cycles = std::mem::take(&mut obstacles.scratch.cycles);
+    let mut barred = std::mem::take(&mut obstacles.scratch.barred);
+    cycles.clear();
+    let (mut round, mut longest, mut converged) = (0, 0, false);
     while round < 4 * (items.len() + obstacles.scratch.outside.len()) + 8 {
         round += 1;
         if let Some(j) = implied_pass(mesh, &anchors, rho, free) {
@@ -903,32 +1139,178 @@ fn refine(
             anchors.remove(j);
             continue;
         }
-        let mut violation = None;
-        for j in 0..anchors.len() - 1 {
-            if let Some(found) = deepest_violation(
+        if let Some(k) = cycles.entry_of(&anchors) {
+            close_cycle(
                 mesh,
-                (items, extra),
-                &anchors,
-                (j, Radii::Uniform(rho), rho),
+                (&mut cycles, k),
+                (rho, emission),
                 free,
                 obstacles,
-            ) {
-                violation = Some((j, found));
-                break;
-            }
+                &mut anchors,
+            );
+            longest = longest.max(round);
+            round = 0;
+            continue;
         }
-        let Some((j, (vertex, outside))) = violation else {
+        cycles.barred_at(&anchors, &mut barred);
+        let Some((j, (vertex, outside))) = first_violation(
+            mesh,
+            (items, extra),
+            &anchors,
+            rho,
+            (free, &barred),
+            obstacles,
+        ) else {
+            converged = true;
             break;
         };
-        if let (true, Anchor::Vertex(v, _)) = (outside, vertex) {
-            let known = &mut obstacles.scratch.outside;
-            if let Err(at) = known.binary_search(&v) {
-                known.insert(at, v);
+        if let Anchor::Vertex(v, _) = vertex {
+            if outside {
+                let known = &mut obstacles.scratch.outside;
+                if let Err(at) = known.binary_search(&v) {
+                    known.insert(at, v);
+                }
             }
+            cycles.record(&anchors, v);
         }
         anchors.insert(j + 1, vertex);
     }
+    barred.clear();
+    let scratch = &mut *obstacles.scratch;
+    scratch.cycles = cycles;
+    scratch.barred = barred;
+    scratch.longest_epoch = scratch
+        .longest_epoch
+        .max(u64::try_from(longest.max(round)).unwrap_or(u64::MAX));
+    scratch.bound_hits += u64::from(!converged);
     anchors
+}
+
+/// (C-b) of [`refine`]: the first leg `j` of `anchors`, in order, with a violating candidate not
+/// in `barred`, and that leg's deepest such candidate with whether it lies outside the channel
+/// ([`deepest_violation`]); `None` when no leg has one.
+fn first_violation(
+    mesh: &NavMesh,
+    (items, extra): (&[(Anchor, Anchor)], &[u32]),
+    anchors: &[Anchor],
+    rho: SimScalar,
+    (free, barred): (&[u32], &[u32]),
+    obstacles: &mut Obstacles<'_, '_>,
+) -> Option<(usize, (Anchor, bool))> {
+    (0..anchors.len() - 1).find_map(|j| {
+        deepest_violation(
+            mesh,
+            (items, extra),
+            anchors,
+            (j, Radii::Uniform(rho), rho),
+            (free, barred),
+            obstacles,
+        )
+        .map(|found| (j, found))
+    })
+}
+
+/// (C-a) of [`refine`] (plan `2026-12-16-refine-cycle-closure` D-1): closes the cycle whose
+/// well-turned lists are the history entries from `k` to the last. The list kept, `A*`, is the
+/// least by a lexicographic key that is a function of the list alone, so `A*` does not depend on
+/// where the trajectory entered the cycle:
+/// 1. the length of the route the pull's `emission` makes of the list at `rho`
+///    ([`emitted_length`]; not computed when the cycle has one well-turned list);
+/// 2. the anchor count;
+/// 3. [`canonical_order`].
+///
+/// `anchors` becomes `A*`, the vertex `A*`'s entry inserted is barred at `A*`, the history is
+/// emptied, and the closure is counted.
+fn close_cycle(
+    mesh: &NavMesh,
+    (cycles, k): (&mut Cycles, usize),
+    (rho, emission): (SimScalar, Emission),
+    free: &[u32],
+    obstacles: &mut Obstacles<'_, '_>,
+    anchors: &mut Vec<Anchor>,
+) {
+    let last = cycles.entries.len();
+    let mut kept = k;
+    if last - k > 1 {
+        let mut best = emitted_length(mesh, cycles.list(k), (rho, emission), free, obstacles);
+        for entry in k + 1..last {
+            let length = emitted_length(mesh, cycles.list(entry), (rho, emission), free, obstacles);
+            let (list, held) = (cycles.list(entry), cycles.list(kept));
+            let order = (length, list.len())
+                .cmp(&(best, held.len()))
+                .then_with(|| canonical_order(list, held));
+            if order == std::cmp::Ordering::Less {
+                (kept, best) = (entry, length);
+            }
+        }
+    }
+    anchors.clear();
+    anchors.extend_from_slice(cycles.list(kept));
+    #[cfg(test)]
+    obstacles.scratch.closed.push(ClosedCycle {
+        lists: (k..last).map(|e| cycles.list(e).to_vec()).collect(),
+        kept: anchors.clone(),
+        barred: cycles.entries[kept].vertex,
+    });
+    cycles.bar_and_restart(kept);
+    obstacles.scratch.closures += 1;
+}
+
+/// Key 1 of the cycle selection (D-1): the length, in world units, of the route the pull's
+/// `emission` makes of `anchors` at the padded radius `rho` ([`emit`]), that is the
+/// [`FunnelRoute::length`] [`radius_funnel`] returns had its refinement ended on `anchors`. The
+/// waypoints are written into the scratch's reused buffer (D-4).
+fn emitted_length(
+    mesh: &NavMesh,
+    anchors: &[Anchor],
+    (rho, emission): (SimScalar, Emission),
+    free: &[u32],
+    obstacles: &mut Obstacles<'_, '_>,
+) -> SimScalar {
+    let mut points = std::mem::take(&mut obstacles.scratch.measured);
+    let mut tangents = std::mem::take(&mut obstacles.scratch.tangents);
+    emit(
+        mesh,
+        anchors,
+        (rho, emission),
+        free,
+        obstacles,
+        (&mut points, &mut tangents),
+    );
+    let length = polyline_length(&points);
+    obstacles.scratch.measured = points;
+    obstacles.scratch.tangents = tangents;
+    length
+}
+
+/// Key 3 of the cycle selection (D-1): the canonical order of two anchor lists, compared anchor
+/// by anchor ([`anchor_order`]), the shorter first when one is a prefix of the other.
+fn canonical_order(a: &[Anchor], b: &[Anchor]) -> std::cmp::Ordering {
+    a.iter()
+        .zip(b)
+        .map(|(&x, &y)| anchor_order(x, y))
+        .find(|order| order.is_ne())
+        .unwrap_or_else(|| a.len().cmp(&b.len()))
+}
+
+/// The canonical order of two anchors (D-1, key 3): a point before a clamped point before a
+/// vertex; points by raw `(x, y)`, clamped points by raw `(x, y)` and then side, vertices by
+/// index and then side, with `Left` before `Right`. Raw Q32.32 only, no float.
+fn anchor_order(a: Anchor, b: Anchor) -> std::cmp::Ordering {
+    let side = |s: Side| u8::from(s == Side::Right);
+    let kind = |a: Anchor| match a {
+        Anchor::Point(_) => 0_u8,
+        Anchor::Pass(..) => 1,
+        Anchor::Vertex(..) => 2,
+    };
+    match (a, b) {
+        (Anchor::Point(p), Anchor::Point(q)) => (p.x.raw(), p.y.raw()).cmp(&(q.x.raw(), q.y.raw())),
+        (Anchor::Pass(p, s), Anchor::Pass(q, t)) => {
+            (p.x.raw(), p.y.raw(), side(s)).cmp(&(q.x.raw(), q.y.raw(), side(t)))
+        }
+        (Anchor::Vertex(v, s), Anchor::Vertex(w, t)) => (v, side(s)).cmp(&(w, side(t))),
+        _ => kind(a).cmp(&kind(b)),
+    }
 }
 
 /// How far a leg between two arc waypoints may dip inside the circle of `r + margin`, in world
@@ -997,12 +1379,35 @@ pub(crate) fn emit_waypoints(
     anchors: &[Anchor],
     (radii, dip): (Radii<'_>, SimScalar),
     free: &[u32],
-    mut owners: Option<&mut Vec<usize>>,
+    owners: Option<&mut Vec<usize>>,
 ) -> (Vec<SimVec2>, bool) {
-    let tangents: Vec<Tangent> = (0..anchors.len().saturating_sub(1))
-        .map(|j| leg(mesh, anchors, j, radii, free))
-        .collect();
-    let mut points = vec![centre(mesh, anchors[0])];
+    let (mut points, mut tangents) = (Vec::new(), Vec::new());
+    let departed = emit_waypoints_into(
+        mesh,
+        anchors,
+        (radii, dip),
+        free,
+        owners,
+        (&mut points, &mut tangents),
+    );
+    (points, departed)
+}
+
+/// [`emit_waypoints`] into `points` (cleared first), with `tangents` a reused buffer of the
+/// list's tangent legs; returns whether the first leg is a D-A3 departure.
+fn emit_waypoints_into(
+    mesh: &NavMesh,
+    anchors: &[Anchor],
+    (radii, dip): (Radii<'_>, SimScalar),
+    free: &[u32],
+    mut owners: Option<&mut Vec<usize>>,
+    (points, tangents): (&mut Vec<SimVec2>, &mut Vec<Tangent>),
+) -> bool {
+    tangents.clear();
+    tangents
+        .extend((0..anchors.len().saturating_sub(1)).map(|j| leg(mesh, anchors, j, radii, free)));
+    points.clear();
+    points.push(centre(mesh, anchors[0]));
     let mut departed = false;
     if let Some(owners) = owners.as_deref_mut() {
         owners.clear();
@@ -1013,18 +1418,18 @@ pub(crate) fn emit_waypoints(
             mesh,
             (anchors, j),
             (radii, dip),
-            (free, &tangents),
-            (&mut points, &mut departed),
+            (free, tangents),
+            (points, &mut departed),
         );
         own(owners.as_deref_mut(), points.len(), j);
     }
     points.push(centre(mesh, anchors[anchors.len() - 1]));
     own(owners.as_deref_mut(), points.len(), anchors.len() - 1);
     match owners {
-        Some(owners) => dedup_with_owners(&mut points, owners),
+        Some(owners) => dedup_with_owners(points, owners),
         None => points.dedup(),
     }
-    (points, departed)
+    departed
 }
 
 /// Pushes the waypoints of anchor `j` of [`emit_waypoints`]: a point, a clamped point and a free
@@ -1252,7 +1657,7 @@ pub(crate) fn leg_keeps_clearance(
         (items, extra),
         anchors,
         (j, radii, rho),
-        free,
+        (free, &[]),
         obstacles,
     )
     .is_none()
@@ -1627,20 +2032,25 @@ fn emit_arc(
 ///
 /// A point anchor within `rho` of the vertex gives its end of the arc the direction to the
 /// point, since the tangent from a point inside the circle is degenerate. A free vertex (`free`,
-/// D-1) has no circle and no gate: it is emitted once, as itself.
+/// D-1) has no circle and no gate: it is emitted once, as itself. The waypoints are written into
+/// `points` (cleared first); `tangents` is a reused buffer of the list's tangent legs.
 fn emit_zero_room(
     mesh: &NavMesh,
     anchors: &[Anchor],
     (rho, radius): (SimScalar, SimScalar),
     free: &[u32],
     obstacles: &mut Obstacles<'_, '_>,
-) -> Vec<SimVec2> {
-    let tangents: Vec<Tangent> = anchors
-        .windows(2)
-        .map(|pair| tangent(mesh, (pair[0], pair[1]), rho, free))
-        .collect();
+    (points, tangents): (&mut Vec<SimVec2>, &mut Vec<Tangent>),
+) {
+    tangents.clear();
+    tangents.extend(
+        anchors
+            .windows(2)
+            .map(|pair| tangent(mesh, (pair[0], pair[1]), rho, free)),
+    );
     let run = gate_run(radius);
-    let mut points = vec![centre(mesh, anchors[0])];
+    points.clear();
+    points.push(centre(mesh, anchors[0]));
     for j in 1..anchors.len().saturating_sub(1) {
         let c = centre(mesh, anchors[j]);
         let Anchor::Vertex(v, side) = anchors[j] else {
@@ -1690,14 +2100,13 @@ fn emit_zero_room(
                 (before.is_some(), point_of(anchors[j - 1])),
                 (after.is_some(), point_of(anchors[j + 1])),
             ],
-            (&mut points, &mut scratch.run_ends),
+            (&mut *points, &mut scratch.run_ends),
         );
     }
     points.push(centre(mesh, anchors[anchors.len() - 1]));
-    drop_unneeded_runs(mesh, obstacles, radius, &mut points);
-    drop_rounding_beside_the_ends(&mut points);
+    drop_unneeded_runs(mesh, obstacles, radius, points);
+    drop_rounding_beside_the_ends(points);
     points.dedup();
-    points
 }
 
 /// Drops every inner waypoint closer than [`ZERO_ROOM_SLACK`] to the start or the goal. Such a
@@ -2602,5 +3011,478 @@ mod tests {
                 assert_eq!(uniform.to, b + normal * (rho * sb));
             }
         }
+    }
+
+    // ---- Cycle closure (plan `2026-12-16-refine-cycle-closure` P-5) ----
+
+    /// The mesh vertex at the lattice point `(qx, qy)`, in quarter cells.
+    fn vertex_at(mesh: &NavMesh, (qx, qy): (i32, i32)) -> u32 {
+        let at = LatticePoint::new(qx, qy);
+        u32::try_from(
+            mesh.vertices()
+                .iter()
+                .position(|&w| w == at)
+                .expect("invariant: the lattice point is a mesh vertex"),
+        )
+        .expect("invariant: a vertex index fits u32")
+    }
+
+    /// B-286's radius, raw 3,147,011,907 (0.7327 world units).
+    fn b286_radius() -> SimScalar {
+        SimScalar::from_raw(3_147_011_907)
+    }
+
+    /// A chamfered box contour of `size` cells, half extent `half` and chamfer `chamfer` in
+    /// quarter cells.
+    fn chamfered(size: u8, half: u16, chamfer: u16) -> crate::footprint::StructureFootprint {
+        crate::footprint::StructureFootprint {
+            width: size,
+            height: size,
+            shape: sim_types::FootprintShape::Box {
+                half_width_q: half,
+                half_height_q: half,
+                chamfer_q: chamfer,
+            },
+        }
+    }
+
+    /// The wedged-wall sweep's 3 × 3 chamfered box alone (plan `2026-12-03-tastar-legal-retry-cap`
+    /// A3-3's first box: cell (10, 10), half extent 1.5 cells, chamfer 0.75) on a 24 × 24 map.
+    fn sweep_box_map() -> crate::grid::GameMap {
+        use crate::grid::{CliffLevel, GameMap, MapCell};
+        let mut map = GameMap::new(24, 24, MapCell::default_ground(CliffLevel(0)))
+            .expect("invariant: a 24 × 24 map builds");
+        map.place_structure(sim_types::EntityId(1), (10, 10), chamfered(3, 6, 3))
+            .expect("invariant: the box fits the empty map");
+        map
+    }
+
+    /// A request from `start` to `goal` for a disc of `radius` that knows every structure.
+    fn known_request(
+        start: SimVec2,
+        goal: SimVec2,
+        radius: SimScalar,
+    ) -> crate::pathfinding::PathRequestWithVision<'static> {
+        crate::pathfinding::PathRequestWithVision {
+            start,
+            goal,
+            radius,
+            vision: None,
+            block_unexplored_ramps: false,
+            known_structures: None,
+            class: crate::TerrainClass::GROUND,
+        }
+    }
+
+    /// The channel the search returns for `request`, and the vertices of its start and goal
+    /// triangles (the `extra` of the search's pulls).
+    fn channel_of(
+        mesh: &NavMesh,
+        map: &crate::grid::GameMap,
+        request: &crate::pathfinding::PathRequestWithVision<'_>,
+    ) -> (Vec<(u32, u32)>, Vec<u32>) {
+        use crate::navmesh::search::{find_route, MeshSearch};
+        let mut search = MeshSearch::default();
+        find_route(mesh, &mut search, map, request).expect("invariant: a route exists");
+        let ends = [request.start, request.goal]
+            .map(|p| mesh.triangle_vertices(mesh.locate(p).expect("invariant: on the mesh")));
+        (search.channel().to_vec(), [ends[0], ends[1]].concat())
+    }
+
+    /// What [`lemma_s_pull`] returns: the map, its mesh, the request's ends, the channel with its
+    /// `extra`, and the two wall vertices `u` and `w` as left anchors.
+    type LemmaSPull = (
+        crate::grid::GameMap,
+        NavMesh,
+        (SimVec2, SimVec2),
+        (Vec<(u32, u32)>, Vec<u32>),
+        [Anchor; 2],
+    );
+
+    /// The pull of Lemma S (plan `2026-12-03-tastar-legal-retry-cap` evidence §17.3, branch
+    /// `tastar-c`): (13.20, 10.80) → (20.5, 20.5) at B-286's radius on [`sweep_box_map`], a
+    /// wedged start inside the circles of the east face's mid-wall vertex `u` = (13, 11) and
+    /// chamfer corner `w` = (13, 10.75). Returns the map, the mesh, the request's ends, the
+    /// channel, its `extra`, and `u` and `w` as left anchors.
+    fn lemma_s_pull() -> LemmaSPull {
+        let map = sweep_box_map();
+        let mesh = NavMesh::build(&map).expect("invariant: a valid map builds a mesh");
+        let start = SimVec2::new(SimScalar::from_num(13.0 + 0.2), SimScalar::from_num(10.8));
+        let goal = SimVec2::new(SimScalar::from_num(20.5), SimScalar::from_num(20.5));
+        let channel = channel_of(&mesh, &map, &known_request(start, goal, b286_radius()));
+        let u = Anchor::Vertex(vertex_at(&mesh, (52, 44)), Side::Left);
+        let w = Anchor::Vertex(vertex_at(&mesh, (52, 43)), Side::Left);
+        (map, mesh, (start, goal), channel, [u, w])
+    }
+
+    /// The zero-room retry's padded radius and emission at B-286's radius, the pull of Lemma S.
+    fn zero_room_kind() -> (SimScalar, Emission) {
+        let radius = b286_radius();
+        (radius + ZERO_ROOM_SLACK, Emission::ZeroRoom { radius })
+    }
+
+    /// The items and free vertices of a pull of `portals` with end-triangle vertices `extra`, as
+    /// [`radius_funnel`] sets them up for an all-known request (no free portal end, so none is
+    /// clamped).
+    fn pull_setup(
+        mesh: &NavMesh,
+        ends: (SimVec2, SimVec2),
+        (portals, extra): (&[(u32, u32)], &[u32]),
+        (rho, emission): (SimScalar, Emission),
+        obstacles: &mut Obstacles<'_, '_>,
+    ) -> (Vec<(Anchor, Anchor)>, Vec<u32>) {
+        let mut items = Vec::new();
+        pull_items(portals, ends, &mut items);
+        obstacles.scratch.exempt_all = matches!(emission, Emission::ZeroRoom { .. });
+        let mut free = Vec::new();
+        let mut judged = Vec::new();
+        pull_free_vertices(
+            mesh,
+            (portals, extra),
+            (rho, obstacles.access),
+            (&mut free, &mut judged),
+        );
+        assert!(free.is_empty(), "the request knows every structure");
+        (items, free)
+    }
+
+    /// P-5 (a), Corollary C2: a period-2 cycle (a list, its insertion, and the drop of what it
+    /// inserted) has one well-turned list, so closure keeps the list before the insertion and bars
+    /// the inserted vertex there, which is G1's outcome. Lemma S's channel pulled shrunk at the
+    /// full margin cycles this way; the pull closes such cycles and ends below the bound.
+    #[test]
+    fn a_period_two_cycle_closes_on_the_list_before_its_insertion() {
+        let (map, mesh, ends, (portals, extra), _) = lemma_s_pull();
+        let request = known_request(ends.0, ends.1, b286_radius());
+        let access = Access::new(&mesh, &map, &request);
+        let (mut segment, mut scratch) = (SegmentScratch::default(), FunnelScratch::default());
+        let mut obstacles = Obstacles {
+            access: &access,
+            segment: &mut segment,
+            scratch: &mut scratch,
+        };
+        let rho = b286_radius() + CORNER_SAFETY_MARGIN;
+        let emission = Emission::Inscribed { dip: ARC_CHORD_DIP };
+        let route = radius_funnel(
+            &mesh,
+            ends,
+            &portals,
+            &extra,
+            (rho, emission, PullStrategy::Shrunk),
+            &mut obstacles,
+        );
+        assert_eq!(route.waypoints.last(), Some(&ends.1));
+        assert_eq!(obstacles.scratch.bound_hits, 0);
+        let single: Vec<&ClosedCycle> = obstacles
+            .scratch
+            .closed
+            .iter()
+            .filter(|cycle| cycle.lists.len() == 1)
+            .collect();
+        assert!(!single.is_empty(), "{:?}", obstacles.scratch.closed);
+        for cycle in single {
+            assert_eq!(cycle.kept, cycle.lists[0], "{cycle:?}");
+            assert!(
+                !cycle
+                    .kept
+                    .iter()
+                    .any(|a| matches!(*a, Anchor::Vertex(v, _) if v == cycle.barred)),
+                "the kept list holds the barred vertex: {cycle:?}"
+            );
+        }
+    }
+
+    /// P-5 (b), Lemma S: the wedged zero-room pull of [`lemma_s_pull`] cycles through lists that
+    /// round `u` and `w`, and closure ends it on `[S, G]`, the straight segment, below the bound.
+    #[test]
+    fn a_wedged_start_inside_two_wall_circles_closes_on_the_straight_leg() {
+        let (map, mesh, ends, (portals, extra), _) = lemma_s_pull();
+        let request = known_request(ends.0, ends.1, b286_radius());
+        let access = Access::new(&mesh, &map, &request);
+        let (mut segment, mut scratch) = (SegmentScratch::default(), FunnelScratch::default());
+        let mut obstacles = Obstacles {
+            access: &access,
+            segment: &mut segment,
+            scratch: &mut scratch,
+        };
+        let (rho, emission) = zero_room_kind();
+        let route = radius_funnel(
+            &mesh,
+            ends,
+            &portals,
+            &extra,
+            (rho, emission, PullStrategy::Shrunk),
+            &mut obstacles,
+        );
+        let (s, g) = (Anchor::Point(ends.0), Anchor::Point(ends.1));
+        assert_eq!(route.anchors, [s, g]);
+        assert_eq!(obstacles.scratch.bound_hits, 0);
+        assert!(obstacles.scratch.closures > 0, "the pull did not cycle");
+    }
+
+    /// P-5 (c), entry independence: the zero-room refinement of Lemma S started at each list of
+    /// its cycle (`[S, G]`, `[S, u, G]`, `[S, u, w, G]`, `[S, w, G]`) closes its first cycle on the
+    /// same `A*`, since the selection's key is a function of the list alone, and ends on the same
+    /// list below the bound.
+    #[test]
+    fn a_cycle_closes_on_the_same_list_from_every_entry() {
+        let (map, mesh, ends, (portals, extra), [u, w]) = lemma_s_pull();
+        let request = known_request(ends.0, ends.1, b286_radius());
+        let access = Access::new(&mesh, &map, &request);
+        let (rho, emission) = zero_room_kind();
+        let (s, g) = (Anchor::Point(ends.0), Anchor::Point(ends.1));
+        let mut outcomes = Vec::new();
+        for list in [vec![s, g], vec![s, u, g], vec![s, u, w, g], vec![s, w, g]] {
+            let (mut segment, mut scratch) = (SegmentScratch::default(), FunnelScratch::default());
+            let mut obstacles = Obstacles {
+                access: &access,
+                segment: &mut segment,
+                scratch: &mut scratch,
+            };
+            let (items, free) = pull_setup(
+                &mesh,
+                ends,
+                (&portals, &extra),
+                (rho, emission),
+                &mut obstacles,
+            );
+            let pulled = refine(
+                &mesh,
+                (&items, &extra),
+                list.clone(),
+                (rho, PullStrategy::Shrunk, emission),
+                &free,
+                &mut obstacles,
+            );
+            assert_eq!(obstacles.scratch.bound_hits, 0, "from {list:?}");
+            let first = obstacles
+                .scratch
+                .closed
+                .first()
+                .expect("the trajectory from every list of the cycle closes it");
+            outcomes.push((first.kept.clone(), pulled));
+        }
+        assert!(
+            outcomes.windows(2).all(|pair| pair[0] == pair[1]),
+            "{outcomes:?}"
+        );
+    }
+
+    /// P-5 (d): plan `2026-12-03-tastar-legal-retry-cap` S-D3's corner pocket, alone. The 3 × 3
+    /// boxes at cells (5, 54) and (5, 57) and the 2 × 2 box at (8, 57) of the all-known flush
+    /// corpus's layout 1641 make a corner at (8, 57), and the start (8.5, 56.5) lies inside the
+    /// circles of wall vertices of both walls at r 0.875. The pull, which the whole-pull bound cut
+    /// in a new epoch on that plan's WP-D1, closes its cycles and ends below the per-epoch bound
+    /// on every pull of the route.
+    #[test]
+    fn a_corner_pocket_start_converges_below_the_per_epoch_bound() {
+        use crate::grid::{CliffLevel, GameMap, MapCell};
+        use crate::navmesh::search::{find_route, MeshSearch};
+        let mut map = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0)))
+            .expect("invariant: a 64 × 64 map builds");
+        for (id, cell, size, half, chamfer) in [
+            (1, (5, 54), 3, 6, 3),
+            (2, (5, 57), 3, 6, 3),
+            (3, (8, 57), 2, 4, 2),
+        ] {
+            map.place_structure(
+                sim_types::EntityId(id),
+                cell,
+                chamfered(size, half, chamfer),
+            )
+            .expect("invariant: the pocket's boxes fit the empty map");
+        }
+        let mesh = NavMesh::build(&map).expect("invariant: a valid map builds a mesh");
+        let at = |x: f64, y: f64| SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y));
+        let request = known_request(at(8.5, 56.5), at(11.5, 44.5), SimScalar::from_num(0.875));
+        let mut search = MeshSearch::default();
+        let route = find_route(&mesh, &mut search, &map, &request).expect("a route exists");
+        let scratch = search.funnel_scratch();
+        assert!(scratch.closures > 0, "the pocket's pulls closed no cycle");
+        assert_eq!(scratch.bound_hits, 0, "a pull ended at the per-epoch bound");
+        assert!(!route.fallback, "{route:?}");
+    }
+
+    /// `refine` as it was before cycle closure (`main` `1274885e`): the deepest violation of the
+    /// first violated leg is always inserted, up to the round bound over the whole pull. Returns
+    /// the list and whether the pull converged below the bound.
+    fn refine_before_closure(
+        mesh: &NavMesh,
+        (items, extra): (&[(Anchor, Anchor)], &[u32]),
+        mut anchors: Vec<Anchor>,
+        rho: SimScalar,
+        free: &[u32],
+        obstacles: &mut Obstacles<'_, '_>,
+    ) -> (Vec<Anchor>, bool) {
+        let strategy = PullStrategy::Shrunk;
+        obstacles.scratch.outside.clear();
+        let mut round = 0;
+        while round < 4 * (items.len() + obstacles.scratch.outside.len()) + 8 {
+            round += 1;
+            if let Some(j) = implied_pass(mesh, &anchors, rho, free) {
+                anchors.remove(j);
+                continue;
+            }
+            if let Some(j) = (1..anchors.len().saturating_sub(1)).find(|&j| {
+                !turns_with_side(mesh, &anchors, j, (Radii::Uniform(rho), strategy), free)
+            }) {
+                anchors.remove(j);
+                continue;
+            }
+            let Some((j, (vertex, outside))) =
+                first_violation(mesh, (items, extra), &anchors, rho, (free, &[]), obstacles)
+            else {
+                return (anchors, true);
+            };
+            if let (true, Anchor::Vertex(v, _)) = (outside, vertex) {
+                let known = &mut obstacles.scratch.outside;
+                if let Err(at) = known.binary_search(&v) {
+                    known.insert(at, v);
+                }
+            }
+            anchors.insert(j + 1, vertex);
+        }
+        (anchors, false)
+    }
+
+    /// P-5 (e), Theorem C1: a pull whose refinement converged before closure existed is refined
+    /// bit-identically with it, and closes no cycle. Starts round the sweep's box to goals beyond
+    /// it, some rounding its corners, under both emissions, each refined from the straight list
+    /// `[S, G]`; a pull that cycles before closure existed is outside the theorem and skipped.
+    #[test]
+    fn a_converging_pull_is_refined_as_before_closure() {
+        let map = sweep_box_map();
+        let mesh = NavMesh::build(&map).expect("invariant: a valid map builds a mesh");
+        let at = |x: f64, y: f64| SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y));
+        let (mut compared, mut rounded) = (0, 0);
+        for (start, goal) in [
+            (at(15.5, 11.5), at(5.5, 11.5)),
+            (at(11.5, 15.5), at(11.5, 5.5)),
+            (at(8.5, 8.5), at(15.5, 15.5)),
+            (at(15.5, 8.5), at(8.5, 15.5)),
+            (at(20.5, 2.5), at(2.5, 20.5)),
+        ] {
+            let request = known_request(start, goal, b286_radius());
+            let (portals, extra) = channel_of(&mesh, &map, &request);
+            let access = Access::new(&mesh, &map, &request);
+            for (rho, emission) in [
+                (
+                    b286_radius() + CORNER_SAFETY_MARGIN,
+                    Emission::Inscribed { dip: ARC_CHORD_DIP },
+                ),
+                zero_room_kind(),
+            ] {
+                let mut pulls = Vec::new();
+                for closure in [false, true] {
+                    if pulls.len() < usize::from(closure) {
+                        break;
+                    }
+                    let mut segment = SegmentScratch::default();
+                    let mut scratch = FunnelScratch::default();
+                    let mut obstacles = Obstacles {
+                        access: &access,
+                        segment: &mut segment,
+                        scratch: &mut scratch,
+                    };
+                    let (items, free) = pull_setup(
+                        &mesh,
+                        (start, goal),
+                        (&portals, &extra),
+                        (rho, emission),
+                        &mut obstacles,
+                    );
+                    let path = vec![Anchor::Point(start), Anchor::Point(goal)];
+                    let both = (&items[..], &extra[..]);
+                    if closure {
+                        let kind = (rho, PullStrategy::Shrunk, emission);
+                        pulls.push(refine(&mesh, both, path, kind, &free, &mut obstacles));
+                        assert_eq!(obstacles.scratch.closures, 0, "{start:?} -> {goal:?}");
+                        assert_eq!(obstacles.scratch.bound_hits, 0, "{start:?} -> {goal:?}");
+                    } else {
+                        let (pulled, converged) =
+                            refine_before_closure(&mesh, both, path, rho, &free, &mut obstacles);
+                        if converged {
+                            pulls.push(pulled);
+                        }
+                    }
+                }
+                if let [before, after] = &pulls[..] {
+                    assert_eq!(before, after, "{start:?} -> {goal:?}");
+                    compared += 1;
+                    rounded += usize::from(after.len() > 2);
+                }
+            }
+        }
+        assert!(compared >= 6, "only {compared} converging pulls compared");
+        assert!(rounded > 0, "no pull rounds a vertex");
+    }
+
+    /// D-1's bars apply only at their exact list: the barred vertex is a candidate again when one
+    /// anchor of the list changes or the list grows; another vertex is never barred; and a closure
+    /// empties the epoch's history.
+    #[test]
+    fn a_bar_matches_only_its_exact_list() {
+        let at = |x: i32, y: i32| SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y));
+        let list = [
+            Anchor::Point(at(1, 1)),
+            Anchor::Vertex(3, Side::Left),
+            Anchor::Vertex(7, Side::Right),
+            Anchor::Point(at(9, 9)),
+        ];
+        let mut cycles = Cycles::default();
+        cycles.record(&list[..2], 4);
+        cycles.record(&list, 5);
+        assert_eq!(cycles.entry_of(&list), Some(1));
+        cycles.bar_and_restart(1);
+        assert!(cycles.entries.is_empty() && cycles.history.is_empty());
+        assert_eq!(cycles.entry_of(&list), None);
+        let mut barred = Vec::new();
+        cycles.barred_at(&list, &mut barred);
+        assert_eq!(barred, [5]);
+        for k in 0..list.len() {
+            let mut changed = list;
+            changed[k] = match list[k] {
+                Anchor::Point(p) => Anchor::Point(p + at(0, 1)),
+                Anchor::Vertex(v, side) => Anchor::Vertex(v + 10, side),
+                Anchor::Pass(p, side) => Anchor::Pass(p, side),
+            };
+            cycles.barred_at(&changed, &mut barred);
+            assert_eq!(barred, Vec::<u32>::new(), "anchor {k} changed");
+        }
+        let mut longer = list.to_vec();
+        longer.insert(2, Anchor::Vertex(8, Side::Left));
+        cycles.barred_at(&longer, &mut barred);
+        assert_eq!(barred, Vec::<u32>::new());
+    }
+
+    /// Key 3 of the selection (D-1): a point before a clamped point before a vertex; points by
+    /// raw `(x, y)`; clamped points by raw `(x, y)` then side; vertices by index then side, with
+    /// `Left` before `Right`; lists anchor by anchor, a prefix first.
+    #[test]
+    fn the_canonical_order_ranks_points_then_clamped_points_then_vertices() {
+        use std::cmp::Ordering::{Greater, Less};
+        let at = |x: i32, y: i32| SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y));
+        let ordered = [
+            Anchor::Point(at(1, 5)),
+            Anchor::Point(at(2, 0)),
+            Anchor::Point(at(2, 1)),
+            Anchor::Pass(at(0, 0), Side::Right),
+            Anchor::Pass(at(1, 0), Side::Left),
+            Anchor::Pass(at(1, 0), Side::Right),
+            Anchor::Vertex(0, Side::Right),
+            Anchor::Vertex(1, Side::Left),
+            Anchor::Vertex(1, Side::Right),
+        ];
+        for (i, &a) in ordered.iter().enumerate() {
+            for (k, &b) in ordered.iter().enumerate() {
+                assert_eq!(anchor_order(a, b), i.cmp(&k), "{a:?} against {b:?}");
+            }
+        }
+        let p = Anchor::Point(at(0, 0));
+        let left = [p, Anchor::Vertex(1, Side::Left), p];
+        let right = [p, Anchor::Vertex(1, Side::Right), p];
+        assert_eq!(canonical_order(&left, &right), Less);
+        assert_eq!(canonical_order(&right, &left), Greater);
+        assert_eq!(canonical_order(&left[..2], &left), Less);
     }
 }
