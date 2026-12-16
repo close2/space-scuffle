@@ -42,3 +42,5 @@ the Automaton Directorate, which no answer has covered so far.
 
 ## Answer
 
+
+Main choice (a) — interim placeholders for the Pyre Brawler and Star Dreadnought too; U-65 (a), U-66 (a), U-67 (a), U-68 (a) — agreed on all (2026-12-16).

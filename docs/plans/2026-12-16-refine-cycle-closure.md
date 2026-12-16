@@ -1,6 +1,6 @@
 # Plan: the radius funnel's refinement closes its cycles (B-289; B-286)
 
-**Status.** Proposed. Stage 1 plan under charter §6, at full plan level: it moves four `sim_map` route pins and the
+**Status.** Done (built on branch `refine-cycles`, 2026-12-16; see the As built). Stage 1 plan under charter §6, at full plan level: it moves four `sim_map` route pins and the
 route-check property's pin list. A design agent for the orchestrator wrote it on branch `nav-fixes-plan` from
 `origin/main` `1274885e` (checksum schema 94).
 
@@ -331,3 +331,156 @@ Build with `CARGO_TARGET_DIR=/home/spacescuffle/cargo-target/refine-cycles`; scr
 
 **Numbers.** No schema step, bug number or question is taken. B-289 and B-286 close at WP4. Stop rules S-1 to S-10
 and properties P-1 to P-10 are local to this plan.
+
+## As built (branch `refine-cycles`)
+
+### WP0 — census and dumps on the base
+
+**Base:** `nav-fixes-plan` `f5fe4d3d` merged with `origin/main` `7ee0f855` (commit `c2ca1b83`); `sim_map`'s sources
+are `main` `1274885e`'s. The census reran §2.1 with the plan's probe (`probe.diff` mode 0; the B-376 probe file left
+out) and a per-request dump of every mesh route (`find_route` and `find_route_in_lane`: request, outcome, fallback and
+zero-room flags, point count, raw length, waypoint digest, and the cycling and bound-hit pulls of that request). The
+scripts and dumps are in `~/scratch/refine-cycles/` (`tools/`, `base/`). One corpus is added to §2.1's:
+`wall_off_tests::a_channel_with_room_for_the_margin_keeps_its_route`, the pin `ROUTES_WITH_ROOM_FOR_THE_MARGIN`, so
+P-3 classifies all four moved `sim_map` pins.
+
+| Corpus | Pulls | At the bound | Cycling | Periods |
+|---|---|---|---|---|
+| §2.1's corpora | 117,034 | 4,699 | 4,699 | 2: 4,644, 4: 55 |
+| `wall_off_tests` pin corpus | 46 | 18 | 18 | 2: 18 |
+| **Total** | **117,080** | **4,717** | **4,717** | **2: 4,662, 4: 55** |
+
+§2.1 reproduces exactly, corpus by corpus, as do the base outcomes of §2.3 (A-1: 58-point fallback, 63.697; all
+known 2,000 flush: 11 fallbacks; exact fit 148 of 154, worst 1.0443; mesh 564 of 565, 1.0220; partial knowledge 489
+of 489, 1.0064). The dumps hold 124,551 requests.
+
+### WP1 — counters and failing properties
+
+D-3's counters are `FunnelScratch::{bound_hits, closures, longest_epoch}`, summed by `MeshSearch::refine_bound_hits`,
+`refine_closures` and `refine_longest_epoch`, and exposed as `Pathfinder::mesh_refine_bound_hits` and
+`mesh_refine_closures`. On the base they read 110 bound hits for A-1's two requests, 64 for the exact-fit oracle and
+5 for the per-cell oracle, as the census does. P-1 and P-2 (A-1's two tests in `navmesh_tests.rs`, and the bound-hit
+assertion added to the four oracle tests) were committed with the red ones ignored. **Recorded decision:** P-5's unit
+tests read WP2's closure machinery (the history, the bars and a test-only log of closed cycles), so they could not
+compile on the base and land with WP2 instead of ignored at WP1.
+
+### WP2 — cycle closure with the bound per epoch
+
+Built as D-1 to D-5 state. Details recorded here:
+- **Bars and `H` hold vertex indices,** `v*` as a mesh vertex, as the probe did; a candidate's side follows from the
+  list and the leg, so the index names it.
+- **`H` stores no entry round** (D-4 names one): no rule reads it, since the period is not a key.
+- **The emission reaches `refine`** through `string_pull`; `radius_funnel` and the selection emit through one helper
+  (`emit`), so key 1 is exactly the length the pull would return. The inscribed emission writes into a reused point
+  buffer and a reused tangent buffer (`emit_waypoints_into`); the zero-room emission takes the same buffers.
+- **Tie-break:** the canonical order (key 3) replaces the probe's earliest-entry tie-break.
+
+Measured on the WP2 tree (scratch, `~/scratch/refine-cycles/tree/`, the same drivers and dumps as WP0):
+
+| Figure | Base | WP2 tree |
+|---|---|---|
+| Pulls at the bound, §2.1's corpora (P-2) | 4,699 | **0** (and 0 of 84 in the wall-off pin's corpus) |
+| Closures | — | 7,556 in 3,668 pulls (and 40 in the wall-off corpus) |
+| Refinement rounds, §2.1's corpora | 581,416 | 179,435 (−69.1 %) |
+| Longest pull / longest epoch | 396 / — | 459 / **16** |
+| A-1, bare and corner (P-1) | 58-point fallback, 63.697 | 11 points, 32.987, legal |
+| Fallbacks: all known 2,000 flush; layouts 1, 2, 3 | 11; 1, 2, 2 | 5; 1, 1, 1 |
+| Exact fit within 1 % (P-4) | 148 of 154, worst 1.0443 | 149 of 154, worst 1.0443 |
+| Mesh; partial knowledge; per cell (P-4) | 564 of 565, 1.0220, 0 fallbacks; 489 of 489, 1.0064; 457, 1.0169 | identical |
+| Wedged-wall sweep | 1,080 routes, no fallback, no deepening | same |
+
+**P-3, request by request** (`buckets.py`, 124,551 requests): K0 124,144; K1 10; K2 229; K4 168; **K3 0**. Every
+changed request had a cycling pull on the base. The K1 requests are A-1's two, six of all known 2,000 flush
+(51.11 → 32.20 twice, 107.50 → 41.32, 79.96 → 37.86, 98.47 → 37.86, 38.79 → 17.03), and one each of layouts 2 and 3
+(32.80 → 16.55, 61.68 → 46.56). The 168 K4 requests are admitted (each cycled on the base) and listed with both
+lengths in `~/scratch/refine-cycles/tree/buckets-full.txt`. Their median growth is 0.028; 56 of them leave a zero-room
+route for one that keeps the corner margin. The largest are layout 3's request 279 (14.748 → 16.142) and layout 2's
+request 2280 (16.375 → 17.527, a zero-room route before). Their traces (scratch, `trace_lay3_279_*.txt`,
+`trace_lay2_2280_*.txt`):
+- **Layout 3, 279** (layout 17, (23.5, 52.5) → (10.5, 56.5), r 0.875): the start lies in a corner pocket, inside the
+  circles of (23, 52.5), (23, 53) and (24, 52). On the base both full-margin pulls end at the bound; the first is cut on
+  `[S, (23, 52.5) Right, G]`, whose emission departs round that one vertex (14.748). On the tree the first pull closes
+  three cycles and converges on `[S, (23, 53) Right, (24, 52) Left, (23, 52.5) Right, G]`, which rounds the pocket's
+  three vertices before it leaves (16.142). The bar of the first closure sends the continuation to the next candidate,
+  so the pull ends on a longer list than the bound happened to cut. The route is legal; its first legs wind about
+  0.3 inside the pocket.
+- **Layout 2, 2280** (layout 142, (21.5, 50.5) → (15.5, 39.5), r 0.875): on the base every full-margin pull ends at
+  the bound and the request falls to the zero-room retry (16.375, no margin). On the tree the pulls converge and the
+  first legal one keeps the corner margin, `[S, (22, 50) Right, (21, 51) Left, (20, 51) Left, (18, 47) Right, G]`
+  (17.527).
+
+`sim_map`'s suite in release is red only on the four pins §6 names (`contour_route_checksum`, both
+`find_path_with_vision…_corpus_digest` tests, `a_channel_with_room_for_the_margin_keeps_its_route`).
+
+### WP3 — pins, route check, determinism
+
+- **Pins (§6), one re-record** (`55274998`), each with a proof header that lists every changed request with its
+  bucket and both lengths; the base reproduces every old value (WP0's runs):
+
+| Pin | Before | After | Changed requests |
+|---|---|---|---|
+| `CONTOUR_ROUTE_CHECKSUM` | `0x189b_ff04_8cea_09b9` | `0x3a86_838e_d98c_13e1` | 3 of 1,000: K2 52.934 → 47.353, K2 30.005 → 23.795, K4 32.651 → 32.652 |
+| `PATH_GOLDEN` | `0xa22d_2028_ed1d_1295` | `0x7678_7e44_6220_27d3` | 2: K2 fallback 64.794 → fallback 58.004, K4 83.277 → 83.350 |
+| `CONTOUR_PATH_GOLDEN` | `0x826e_4103_790a_1b71` | `0x98d1_54df_1d88_673d` | 3: K4 57.881 → 57.960, K4 zero-room 70.212 → 70.260 with the margin, K2 zero-room 52.071 → 51.445 with the margin |
+| `ROUTES_WITH_ROOM_FOR_THE_MARGIN` | `0xfeff_042e_30b7_7389` | `0xa908_57a9_893e_2229` | 10 of 42: 2 K2 (21.412 → 21.410), 8 K4 (+0.010 to +0.051) |
+
+  Cornered paths and failures of both golden corpora are unchanged (166 and 200; 255 and 142).
+- **P-6:** `known_refused_routes()` is `[_; 3]`; it lost exactly B-267's first pin and B-286's. The route-check property
+  and `sim_core`'s movement unit tests are green in release (200 passed, 1 ignored as on the base).
+- **P-9:** the four re-recorded `sim_map` pins and the route-check property pass on native debug and release and on
+  `wasm32-wasip1` debug and release (wasmtime).
+- **P-8, first part:** `golden_replay_tests` (6) and `sim_fixtures`'s `fixture_tests` (`DEFAULT_SANDBOX_CHECKSUM`)
+  are green on the tree, unchanged.
+- **P-7 and P-8's runs** ran on 2026-12-16 (`~/scratch/refine-cycles/p78/`: `run.sh`, `showcase.sh`, `out/`), base
+  `c2ca1b83` against tree `55274998` (whose crates are the final tree's, bar the one test pin below), release binaries,
+  each heavy command alone under the gate lock.
+- **P-7 holds.** `perf stat -e instructions:u`, median of three interleaved runs per scenario, one scenario per bench
+  binary:
+
+| # | Scenario | Base | Tree | Change |
+|---:|---|---:|---:|---:|
+| 0 | 64x64, 0 | 2.429 G | 2.428 G | −0.03 % |
+| 1 | 64x64, 100 | 9.979 G | 9.978 G | −0.01 % |
+| 2 | 64x64, 400 | 77.995 G | 77.993 G | −0.00 % |
+| 3 | 128x128, 400 | 38.343 G | 38.343 G | −0.00 % |
+| 4 | 256x256, 0 | 37.500 G | 37.488 G | −0.03 % |
+| 5 | `showcase_canyon`, 400 | 118.255 G | 118.086 G | −0.14 % |
+| 6 | 67 casters, 400 | 118.338 G | 118.337 G | −0.00 % |
+| 7 | 12 hangar units, 200 | 39.799 G | 39.798 G | −0.00 % |
+| 8 | 12 spawner units, 200 | 38.973 G | 38.973 G | +0.00 % |
+| 9 | 12 razed structures, 100 | 69.830 G | 69.951 G | +0.17 % |
+| 10 | 160 squad units, 80 | 41.542 G | 41.540 G | −0.00 % |
+| 11 | 6 creep sources, 400 | 181.737 G | 183.538 G | +0.99 % |
+| 12 | 20 power fields and 30 users, 100 | 97.041 G | 97.004 G | −0.04 % |
+| 13 | 4 larva spawners and 30 eggs, 0 | 14.534 G | 14.539 G | +0.04 % |
+
+  Every row is within +1 %; the `creep` row is the closest (+0.99 %). The 54 ticks/s bar reads the load-independent
+  projection of `DESIGN.md` §5 (`P = Q / I`), scaled by these ratios: `showcase_canyon` 55.8 → 55.9, the `creep` row
+  65 → 64.4, every other row well above. Raw ticks/s at load average 60 to 85 do not measure it: the base's own
+  `showcase_canyon` runs read 34 to 43, the tree's 42 to 47.
+- **P-8 holds; every moved world is traced.**
+  - The matrix (1,656 runs: the 24 development seeds, 4 of record and 20 more) is byte-identical, as is its summary:
+    0 expectation failures on the seeds of record, 2 over all seeds, on both arms. No winner flips.
+  - Both showcases (default seed and seeds 1–8, 3,000 ticks, `route_trace`) are byte-identical. `run.sh` passed the
+    scenario path relative to the repository; `showcase.sh` reran them with the path relative to the assets.
+  - Golden replays and `DEFAULT_SANDBOX_CHECKSUM` are unchanged (above).
+  - `movement_harness`, seeds 1–1,000 of all 13 families: 12 of 13,000 scenes move, corner 483, 489, 588, 676, 755
+    and 767 and gap 226, 247, 460, 507, 874 and 950. The aggregate's metrics are identical at the precision it prints.
+    Each scene was replayed on both arms with the per-request dump (`~/scratch/refine-cycles/wp23/`), and its first
+    changed request is one whose pull cycled to the bound on the base: K2 in corner 755 and 767 (same length, other
+    points); admitted K4 in the other ten (+0.001 to +0.041), of which five (corner 483, 489, 588 and 676 and gap
+    874) leave a zero-room route for one that keeps the corner margin.
+  - **One gate pin moved that §6 did not list:** `horizon_wp23_tests::solver_is_unaffected_by_wp23`, the `Solver`
+    world of `gap` XD 7,065,557 (`SOLVER_GAP_B_CHECKSUM`, 11,022,451,649,859,830,792 → 50,044,502,843,295,941;
+    `7ffc47aa`). `cargo gate quick` found it red; the base reproduces the old value. Five of the scene's opening
+    routes to (40, 22) at r 0.46875 change, each K4 (+0.037 to +0.038), each a pull at the bound in a cycle on the
+    base; every later change follows from them. It is re-recorded with that proof header. P-9 holds for it (native
+    debug and release, `wasm32-wasip1` debug and release).
+- **P-10:** `cargo gate quick` on the final tree (below); `package` is the verifier's.
+
+### WP4 — bookkeeping
+
+- `DESIGN.md` §4: B-289 and B-286 **fixed** with their figures; B-267 restated to its three pins. §5: a paragraph
+  with P-7's instruction changes and projections.
+- `docs/plans/README.md`: this row `Done`; plan `2026-12-03-tastar-legal-retry-cap`'s row `Superseded` for B-286 and
+  B-289.

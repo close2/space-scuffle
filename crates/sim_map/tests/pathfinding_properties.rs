@@ -564,11 +564,15 @@ const MESH_RATIO_BOUND: f64 = 1.10;
 /// 1 % of the oracle's length, none is beyond [`MESH_RATIO_BOUND`], none disagrees on
 /// existence or fails a leg, and none falls back to portal midpoints: every endpoint has room
 /// for the disc (plan `2026-11-19-funnel-fallbacks` WP4; before its D-2 and D-3, up to 2 % did).
+///
+/// No pull of any route ends at the refinement's round bound (plan
+/// `2026-12-16-refine-cycle-closure` P-2, B-289).
 #[test]
 fn mesh_route_lengths_are_within_one_percent_of_the_oracle() {
     use rand::{Rng, SeedableRng};
     let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(0x0_7ac1e);
     let (mut within, mut total, mut worst, mut fallbacks) = (0u32, 0u32, 1.0f64, 0u32);
+    let mut bound_hits = 0_u64;
     let mut maps = 0;
     while maps < 120 {
         let radius_f = 0.25 + f64::from(rng.gen_range::<u32, _>(0..=75)) * 0.01;
@@ -607,13 +611,18 @@ fn mesh_route_lengths_are_within_one_percent_of_the_oracle() {
                 worst = worst.max(ratio);
             }
         }
+        bound_hits += pathfinder.mesh_refine_bound_hits();
     }
     let share = f64::from(within) / f64::from(total.max(1));
     eprintln!(
         "mesh against oracle: {within}/{total} within 1 %, worst ratio {worst:.4}, \
-         {fallbacks} fallbacks"
+         {fallbacks} fallbacks, {bound_hits} pulls at the refinement's round bound"
     );
     assert_eq!(fallbacks, 0, "{fallbacks}/{total} fell back");
+    assert_eq!(
+        bound_hits, 0,
+        "pulls at the refinement's round bound (P-2, B-289)"
+    );
     assert!(worst <= MESH_RATIO_BOUND, "worst ratio {worst}");
     assert!(share >= 0.95, "only {within}/{total} within 1 %");
 }
@@ -634,12 +643,16 @@ fn mesh_route_lengths_are_within_one_percent_of_the_oracle() {
 /// miss a passage exactly `2r` wide (the plan's §4.3 found it reporting 0.976 and 0.899 times
 /// the mesh's length at `r`), and a hair less finds it. Routes with room for the margin keep it
 /// round their corners, so they are compared with this margin-free oracle only from below.
+///
+/// No pull of any route ends at the refinement's round bound (plan
+/// `2026-12-16-refine-cycle-closure` P-2, B-289).
 #[test]
 fn exact_fit_routes_agree_with_the_oracle() {
     use rand::{Rng, SeedableRng};
     let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(0x0e_8ac7_f175);
     let (mut routes, mut exact, mut within, mut worst) = (0u32, 0u32, 0u32, 1.0f64);
     let mut at_bevelled_corners = 0_u32;
+    let mut bound_hits = 0_u64;
     for map_index in 0..60_u32 {
         let radius_f = if map_index % 2 == 0 { 0.5 } else { 1.0 };
         let blocked: Vec<bool> = (0..CELLS)
@@ -721,11 +734,16 @@ fn exact_fit_routes_agree_with_the_oracle() {
                 within += u32::from(ratio <= 1.01);
             }
         }
+        bound_hits += pathfinder.mesh_refine_bound_hits();
     }
     eprintln!(
         "exact fits against the oracle: {routes} routes (worst ratio {worst:.4}), {within} of \
          {exact} zero-room routes within 1 %; {at_bevelled_corners} pairs at a bevelled corner \
-         cell skipped"
+         cell skipped; {bound_hits} pulls at the refinement's round bound"
+    );
+    assert_eq!(
+        bound_hits, 0,
+        "pulls at the refinement's round bound (P-2, B-289)"
     );
     assert!(
         routes >= 200 && exact >= 20,
@@ -974,9 +992,13 @@ proptest! {
 /// The oracle runs at `r - 10⁻⁵`, not at `r`: its float tolerance misses a passage exactly `2r`
 /// wide (plan `2026-11-19-funnel-fallbacks` §4.3), and a hair less finds it. Routes keep the
 /// corner margin, so they are compared with this margin-free oracle from below and by share.
+///
+/// No pull of any route ends at the refinement's round bound (plan
+/// `2026-12-16-refine-cycle-closure` P-2, B-289).
 #[test]
 fn partial_knowledge_routes_agree_with_the_oracle() {
     let (mut within, mut total, mut worst) = (0u32, 0u32, 1.0f64);
+    let mut bound_hits = 0_u64;
     for number in 0..40_u64 {
         let layout = layouts::layout(number, LayoutKind::WHOLE_SQUARES);
         let map = &layout.map;
@@ -1017,9 +1039,15 @@ fn partial_knowledge_routes_agree_with_the_oracle() {
             within += u32::from(ratio <= 1.01);
             worst = worst.max(ratio);
         }
+        bound_hits += pathfinder.mesh_refine_bound_hits();
     }
     eprintln!(
-        "partial knowledge against the oracle: {within}/{total} within 1 %, worst {worst:.4}"
+        "partial knowledge against the oracle: {within}/{total} within 1 %, worst {worst:.4}, \
+         {bound_hits} pulls at the refinement's round bound"
+    );
+    assert_eq!(
+        bound_hits, 0,
+        "pulls at the refinement's round bound (P-2, B-289)"
     );
     assert!(total >= 300, "only {total} routes compared");
     assert!(
@@ -1041,9 +1069,13 @@ fn partial_knowledge_routes_agree_with_the_oracle() {
 /// than 10⁻³, and no route from a fitting start falls back, except per-cell layout 8 q 2, the
 /// partial-knowledge funnel's class N (a free anchor beside a known face with no room for the
 /// disc; no channel has a legal pull, plan `2026-11-20-tastar-budget` §9).
+///
+/// No pull of any route ends at the refinement's round bound (plan
+/// `2026-12-16-refine-cycle-closure` P-2, B-289).
 #[test]
 fn partial_knowledge_routes_agree_with_the_oracle_per_cell() {
     let (mut total, mut worst, mut fallbacks) = (0u32, 1.0f64, Vec::new());
+    let mut bound_hits = 0_u64;
     for number in 0..40_u64 {
         let layout = layouts::layout(number, LayoutKind::PER_CELL_SQUARES);
         let map = &layout.map;
@@ -1097,8 +1129,13 @@ fn partial_knowledge_routes_agree_with_the_oracle_per_cell() {
             total += 1;
             worst = worst.max(length / reference);
         }
+        bound_hits += pathfinder.mesh_refine_bound_hits();
     }
-    eprintln!("per-cell knowledge against the oracle: {total} routes, worst ratio {worst:.4}, fallbacks {fallbacks:?}");
+    eprintln!("per-cell knowledge against the oracle: {total} routes, worst ratio {worst:.4}, fallbacks {fallbacks:?}, {bound_hits} pulls at the refinement's round bound");
+    assert_eq!(
+        bound_hits, 0,
+        "pulls at the refinement's round bound (P-2, B-289)"
+    );
     assert!(total >= 300, "only {total} routes compared");
     assert!(
         fallbacks.iter().all(|&case| case == (8, 2)),
@@ -1658,8 +1695,10 @@ proptest! {
     /// is longer than the
     /// `Uniform` route by at most `Σ (m_j − CORNER_SAFETY_MARGIN) · θ_j + 2⁻¹⁶` over its widened
     /// vertices (`θ_j` the arc's angle), the bound of the tangent-and-arc routes, plus the
-    /// amount by which the `Uniform` polyline's chords fall short of its arcs there. A vertex a
-    /// start departs from inside (D-A3) is exempt from the per-vertex laws.
+    /// amount by which the `Uniform` polyline's chords fall short of its arcs at every rounded
+    /// vertex, since widening one vertex turns the arcs of its neighbours and so their chord
+    /// counts (Amendment 48, B-376). A vertex a start departs from inside (D-A3) is exempt from
+    /// the per-vertex laws and adds no chord term.
     #[test]
     fn open_corner_routes_keep_the_uniform_channel_and_their_guarantees(
         blocked in obstacle_mask(9),
@@ -1722,11 +1761,13 @@ proptest! {
             if m > margin + D_H8_TOLERANCE && m > base_m + D_H8_TOLERANCE {
                 let c = far_clearance(&edges, v, u);
                 prop_assert!(c - 2.0 * r - m + D_H8_TOLERANCE >= 2.0 * r + m, "N2 at {:?}: c {} m {}", v, c, m);
-                // The bound is the tangent-and-arc routes'; the uniform polyline's chords fall
-                // short of its arc, which the widened polyline's need not match.
-                allowance += (m - base_m.max(margin)) * angle
-                    + chord_shortfall(&base, v, r + base_m.max(margin));
+                // The bound is the tangent-and-arc routes' (§24.4).
+                allowance += (m - base_m.max(margin)) * angle;
             }
+            // The uniform polyline's chords fall short of its arc at every rounded vertex, and
+            // widening one vertex turns the legs at its neighbours too, so the widened
+            // polyline's chords need not match anywhere (Amendment 48, B-376).
+            allowance += chord_shortfall(&base, v, r + base_m);
         }
         let grown = exact(open.total_length - uniform.total_length);
         prop_assert!(grown <= allowance + 1.0 / 65_536.0, "length grew {} over {}", grown, allowance);

@@ -21,3 +21,5 @@ separate behaviour change and needs its own trial.
 
 ## Answer
 
+
+(b) Keep waiting — count ticks spent behind a holding friend as queued rather than stalled so the unit keeps its attack-move order and flows forward once the rank moves (new rule + measured trial) — agreed (2026-12-16).

@@ -1068,6 +1068,82 @@ fn b286s_request_starts_wedged_and_is_routed() {
     }
 }
 
+/// P-1 of plan `2026-12-16-refine-cycle-closure` (A3-1 of plan `2026-12-03-tastar-legal-retry-cap`
+/// Amendment 3; B-286, B-289): B-286's request, bare and with the corner structure, starts inside
+/// the circles of the wall that wedges it, so its shortest channel's refinement has no reachable
+/// fixed point and cycled to its round bound, and the route fell back to the portal midpoints
+/// (58 points, 63.697 on `main` `1274885e`). With cycle closure the pull ends on the cycle's
+/// well-turned list with the shortest emitted route, and the route is legal on both maps: every
+/// leg from the first waypoint where the disc fits passes the segment predicate under the
+/// request's knowledge, and every wedged leg before it passes for the unit's centre, as the
+/// search's own legality check holds it. Planning: 11 points, 32.987 on both.
+#[test]
+fn a_wedged_start_beside_a_wall_pulls_its_legal_channel() {
+    for corner in [false, true] {
+        let (map, known, mut pathfinder) = retry_request(corner);
+        let request = retry_query(&known);
+        let centre_only = sim_map::PathRequestWithVision {
+            radius: SimScalar::ZERO,
+            ..request
+        };
+        assert!(
+            !pathfinder.segment_is_passable(&map, &request, request.start, request.start),
+            "corner {corner}: the start is wedged"
+        );
+        let route = pathfinder
+            .find_route_mesh(&map, &request)
+            .expect("invariant: the request's goal is open and a channel reaches it");
+        eprintln!(
+            "corner {corner}: {} points, {}",
+            route.waypoints.len(),
+            route.total_length.to_f32()
+        );
+        assert!(
+            !route.fallback,
+            "corner {corner}: the route fell back to {} portal midpoints ({})",
+            route.waypoints.len(),
+            route.total_length.to_f32()
+        );
+        let mut fits = false;
+        for leg in route.waypoints.windows(2) {
+            fits = fits || pathfinder.segment_is_passable(&map, &request, leg[0], leg[0]);
+            let held = if fits { &request } else { &centre_only };
+            assert!(
+                pathfinder.segment_is_passable(&map, held, leg[0], leg[1]),
+                "corner {corner}: the leg {:?} -> {:?} is illegal (disc fits {fits})",
+                leg[0],
+                leg[1]
+            );
+        }
+        assert!(fits, "corner {corner}: the disc fits at no waypoint");
+    }
+}
+
+/// P-2 of plan `2026-12-16-refine-cycle-closure` on P-1's two requests (A3-2 of plan
+/// `2026-12-03-tastar-legal-retry-cap` Amendment 3): no funnel pull of any stage (TA*, its second
+/// pass, the pinned, fitted and zero-room pulls, the legal-only retry) ends at the refinement's
+/// round bound. On `main` `1274885e` 110 pulls of the two requests reached it, every one in a
+/// cycle of period 2.
+#[test]
+fn a_wedged_start_pull_converges_below_its_round_bound() {
+    for corner in [false, true] {
+        let (map, known, mut pathfinder) = retry_request(corner);
+        let request = retry_query(&known);
+        pathfinder
+            .find_route_mesh(&map, &request)
+            .expect("invariant: the request's goal is open and a channel reaches it");
+        eprintln!(
+            "corner {corner}: {} cycles closed",
+            pathfinder.mesh_refine_closures()
+        );
+        assert_eq!(
+            pathfinder.mesh_refine_bound_hits(),
+            0,
+            "corner {corner}: a pull of the request ended at the refinement's round bound"
+        );
+    }
+}
+
 /// Side, in cells, of [`lattice_map`].
 const LATTICE_SIDE: u32 = 24;
 

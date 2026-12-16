@@ -5211,18 +5211,17 @@ mod tests {
     }
 
     /// The fresh routes of WP-K's property that the route check refuses for a known defect, by
-    /// exact start and goal, in the property's order: B-267's four and one B-286 case.
-    fn known_refused_routes() -> [(SimVec2, SimVec2); 5] {
-        // B-267: four fresh routes whose later legs (not D-K's) the disc predicate refuses under
-        // every knowledge. They hold 35 to 49 points on this 48 × 48 map; one starts wedged. They
-        // are pinned by their exact start and goal until that bug's own fix. Then one B-286 case,
-        // pinned the same way until B-286's fix.
+    /// exact start and goal, in the property's order: three of B-267's.
+    fn known_refused_routes() -> [(SimVec2, SimVec2); 3] {
+        // B-267: fresh routes whose later legs (not D-K's) the disc predicate refuses under every
+        // knowledge. They hold 35 to 49 points on this 48 × 48 map, and are pinned by their exact
+        // start and goal until that bug's own fix. Plan `2026-12-16-refine-cycle-closure` (B-289)
+        // made two pins legal, and they left this list: B-267's first, (44.4866, 22.4956) ->
+        // (17.4828, 35.9049); and B-286's request, (41.3880, 11.5978) ->
+        // (35.4715, 41.4276), whose legal-only retry fell back to the first channel's portal
+        // midpoints because that channel's refinement cycled to its round bound.
         let raw = |x: i64, y: i64| SimVec2::new(SimScalar::from_raw(x), SimScalar::from_raw(y));
         [
-            (
-                raw(191_068_478_800, 96_617_951_491),
-                raw(75_087_896_232, 154_210_420_631),
-            ),
             (
                 raw(165_961_874_937, 29_908_200_349),
                 raw(156_809_006_416, 155_405_996_787),
@@ -5234,17 +5233,6 @@ mod tests {
             (
                 raw(32_671_990_361, 121_935_450_270),
                 raw(38_739_918_424, 7_393_342_959),
-            ),
-            // B-286 (plan `2026-12-02-diagonal-cliff-walkability` Amendment 5): the legal-only
-            // TA* retry keeps the first four arrivals per state and drops the only channel whose
-            // pull is legal, so the route is the first channel's portal midpoints. The map's
-            // corner bevels expose it (that plan's evidence §13: `main` at `7d773a3f` gives the
-            // same 57-point fallback for this request with a known structure in the corner cell
-            // (47, 0) instead of the bevel, and a legal 51.77 route with the cap at 32). B-286's
-            // fix removes this entry.
-            (
-                raw(177_760_017_545, 49_812_353_398),
-                raw(152_348_992_770, 177_930_191_072),
             ),
         ]
     }
@@ -5344,7 +5332,7 @@ mod tests {
             .collect();
         assert_eq!(
             found, b265,
-            "fresh routes refused by the route check other than B-267's and B-286's: {refused:?}"
+            "fresh routes refused by the route check other than B-267's three: {refused:?}"
         );
         Ok(())
     }

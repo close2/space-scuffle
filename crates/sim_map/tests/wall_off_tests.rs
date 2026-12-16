@@ -591,12 +591,20 @@ fn route_bytes_digest(ks: std::ops::RangeInclusive<i64>) -> u64 {
 }
 
 /// The route bytes of [`route_bytes_digest`] for `k` in 64 to 84, recorded on the tree before the
-/// fitted retry of plan `2026-11-18-contour-footprints` Amendment 1.
-const ROUTES_WITH_ROOM_FOR_THE_MARGIN: u64 = 0xfeff_042e_30b7_7389;
+/// fitted retry of plan `2026-11-18-contour-footprints` Amendment 1 (`0xfeff_042e_30b7_7389`).
+///
+/// Re-recorded for plan `2026-12-16-refine-cycle-closure` WP3 (B-289; the base `1274885e`
+/// reproduces the old value): the funnel's refinement closes its cycles instead of stopping at its
+/// round bound. Ten of the 42 routes change, each with a pull that cycled to the bound on the base
+/// (P-3's buckets), from (3.5, 18.5) to (18.5, 3.5) and from (5.5, 20.5) to (20.5, 5.5): `k` 78 on
+/// both, K2, 21.412 -> 21.410; `k` 79 to 84 on the first and 83 and 84 on the second, K4, 21.409
+/// to 21.414 -> 21.419 to 21.465 (6 points become 8). No other route moves.
+const ROUTES_WITH_ROOM_FOR_THE_MARGIN: u64 = 0xa908_57a9_893e_2229;
 
 /// Amendment 1 guard: a channel whose spare width `w - 2t` is at least one corner margin (here
 /// `k ≤ 84`, spare 0.0509 and more) never reaches the fitted retry, so its route is byte for byte
-/// the route before the retry existed.
+/// the route of the pull at the full margin, as recorded before the retry existed and re-recorded
+/// only for changes to that pull (plan `2026-12-16-refine-cycle-closure`).
 #[test]
 fn a_channel_with_room_for_the_margin_keeps_its_route() {
     assert_eq!(

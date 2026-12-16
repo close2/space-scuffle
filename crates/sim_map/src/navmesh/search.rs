@@ -426,6 +426,36 @@ impl MeshSearch {
         }
     }
 
+    /// Funnel pulls whose refinement stopped at its round bound rather than on a converged
+    /// anchor list, over every route this search has pulled (plan
+    /// `2026-12-16-refine-cycle-closure` D-3). A diagnostic, not hashed: no route reads it.
+    #[must_use]
+    pub fn refine_bound_hits(&self) -> u64 {
+        self.funnel.bound_hits
+    }
+
+    /// Cycles the funnel refinement closed, over every route this search has pulled (plan
+    /// `2026-12-16-refine-cycle-closure` D-1, D-3). A diagnostic, not hashed: no route reads it.
+    #[must_use]
+    pub fn refine_closures(&self) -> u64 {
+        self.funnel.closures
+    }
+
+    /// The most refinement rounds of any one epoch (from a pull's start or its last closure to
+    /// its end or its next closure) over every route this search has pulled (plan
+    /// `2026-12-16-refine-cycle-closure` D-3). A diagnostic, not hashed: no route reads it.
+    #[must_use]
+    pub fn refine_longest_epoch(&self) -> u64 {
+        self.funnel.longest_epoch
+    }
+
+    /// The funnel's scratch, for the funnel's unit tests (plan
+    /// `2026-12-16-refine-cycle-closure` P-5).
+    #[cfg(test)]
+    pub(crate) fn funnel_scratch(&self) -> &FunnelScratch {
+        &self.funnel
+    }
+
     /// The channel of the last route returned by [`find_route`] or [`find_route_in_lane`]: the
     /// portals it crosses, as `(left, right)` vertex pairs, start first; empty for a straight
     /// route.
