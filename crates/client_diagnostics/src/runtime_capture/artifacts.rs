@@ -103,7 +103,7 @@ impl DiameterStats {
         let median = if sorted.len() % 2 == 1 {
             sorted[middle]
         } else {
-            (sorted[middle - 1] + sorted[middle]) / 2.0
+            f32::midpoint(sorted[middle - 1], sorted[middle])
         };
         Some(Self {
             count: sorted.len(),
