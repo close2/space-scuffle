@@ -6180,4 +6180,117 @@ mod tests {
         );
         Ok(())
     }
+
+    /// §56.9 test 20 (rule `D-H26` clause 2, plan `2026-11-28-unified-crowd-horizon` §56.5):
+    /// `closing_on_goal` is true on a fall of the remaining route of at least the give-up's own
+    /// rate, `STALL_PROGRESS` per `STALL_ABANDON_TICKS` (the least raw fall per tick that meets it),
+    /// false one raw unit below and false on a rise. Across a waypoint handoff both ends are
+    /// measured on the current route: a unit that has just reached the corner of its route, having
+    /// stepped east, while its route now runs north, has barely closed on what remains of it.
+    #[test]
+    fn closing_on_goal_reads_the_give_ups_own_rate() -> Result<(), Box<dyn std::error::Error>> {
+        use super::closing_on_goal;
+        use crate::movement::tuning::{STALL_ABANDON_TICKS, STALL_PROGRESS};
+        use sim_types::{MoverType, PlayerId};
+        let map = sim_map::GameMap::new(
+            32,
+            32,
+            sim_map::MapCell::default_ground(sim_map::CliffLevel(0)),
+        )?;
+        let mut world = crate::test_support::world(map, 0xD_4826);
+        let kind = world
+            .catalog
+            .archetypes()
+            .filter(|a| {
+                a.default_locomotion.mover_type == MoverType::Ground
+                    && a.default_locomotion.max_speed > SimScalar::ZERO
+            })
+            .map(|a| a.unit_type_id)
+            .min()
+            .ok_or("a mobile ground archetype")?;
+        let id = world.spawn_unit(kind, PlayerId(0), v(10.0, 17.0))?;
+        let mut actor = world.entities.get(&id).ok_or("the unit lives")?.clone();
+        let ticks = i64::from(STALL_ABANDON_TICKS);
+        let rate = (STALL_PROGRESS.raw() + ticks - 1) / ticks;
+        assert!(rate * ticks >= STALL_PROGRESS.raw() && (rate - 1) * ticks < STALL_PROGRESS.raw());
+        // The route after the handoff at the corner (10, 16): one leg north to the goal.
+        let goal = v(10.0, 26.0);
+        let route = [goal];
+        let mut closing = |position: SimVec2, step: (i64, i64)| {
+            actor.position = position;
+            actor.velocity = SimVec2::new(SimScalar::from_raw(step.0), SimScalar::from_raw(step.1));
+            closing_on_goal(&actor, &route, goal)
+        };
+        assert!(closing(v(10.0, 17.0), (0, rate))?, "a fall of the rate");
+        assert!(
+            !closing(v(10.0, 17.0), (0, rate - 1))?,
+            "one raw unit below the rate"
+        );
+        assert!(!closing(v(10.0, 17.0), (0, -rate))?, "a rise");
+        assert!(!closing(v(10.0, 17.0), (0, 0))?, "no change");
+        // At the corner, having stepped east by eight times the rate: on the dropped leg the
+        // remaining route fell by the whole step, on the current route by far less than the rate.
+        assert!(
+            !closing(v(10.0, 16.0), (8 * rate, 0))?,
+            "measured on the current route on both sides"
+        );
+        Ok(())
+    }
+
+    /// §56.9 test 21 (rule `D-H26` clause 1, plan `2026-11-28-unified-crowd-horizon` §56.5,
+    /// Q0204 (b)): the same neighbours, one walker of [`on_walk_context`] heading +x. A friend
+    /// under an order (not anchored, not yielding) stands one step ahead. Under `Horizon` the
+    /// attack-move walk is queued with its own step zero, and not with an own step above
+    /// `STANDING_DRIFT`, nor as a plain move; under `Solver` (an intent, no `Horizon`) it is
+    /// never queued; under `Legacy` it is queued exactly when D-4's `friend_holds_ahead` is
+    /// (with this walking friend and with an anchored one in its place).
+    #[test]
+    fn clause_1_queues_a_waiting_horizon_attack_mover_only(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use super::{friend_holds_ahead, walk_queued};
+        use crate::movement::tuning::STANDING_DRIFT;
+        let next = v(20.0, 10.0);
+        let ahead = v(1.0, 0.0);
+        let drift = SimVec2::new(STANDING_DRIFT + SimScalar::from_raw(1), SimScalar::ZERO);
+        let walking = [corner_body(v(10.8, 10.0), v(0.0, 0.0), false)];
+        let anchored = [holder(v(10.8, 10.0))];
+        let walking_cases = on_walk_context(&walking, |context, _| {
+            let queued = |horizon, intent_free, attack_moving, own| {
+                walk_queued(
+                    context,
+                    horizon,
+                    intent_free,
+                    attack_moving,
+                    false,
+                    own,
+                    next,
+                )
+            };
+            Ok::<_, super::MovementMathError>([
+                queued(true, false, true, SimVec2::ZERO)?,
+                queued(true, false, true, drift)?,
+                queued(true, false, false, SimVec2::ZERO)?,
+                queued(false, false, true, SimVec2::ZERO)?,
+                queued(false, true, true, SimVec2::ZERO)?,
+                friend_holds_ahead(context, ahead)?,
+            ])
+        })??;
+        assert_eq!(
+            walking_cases,
+            [true, false, false, false, false, false],
+            "[Horizon waiting, Horizon stepping, Horizon plain move, Solver, Legacy, D-4]"
+        );
+        let anchored_cases = on_walk_context(&anchored, |context, _| {
+            Ok::<_, super::MovementMathError>([
+                walk_queued(context, false, true, true, false, SimVec2::ZERO, next)?,
+                friend_holds_ahead(context, ahead)?,
+            ])
+        })??;
+        assert_eq!(
+            anchored_cases,
+            [true, true],
+            "[Legacy, D-4] behind an anchored friend"
+        );
+        Ok(())
+    }
 }
