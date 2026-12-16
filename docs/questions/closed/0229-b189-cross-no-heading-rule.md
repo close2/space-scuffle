@@ -19,3 +19,5 @@ seeing that census, which Q0162 forbids. So no trial was registered.
 - **(c)** Accept the `cross` give-ups as a recorded minor deviation and close that part of B-189.
 
 ## Answer
+
+(c) Accept the `cross` give-ups as a recorded minor deviation and close that part of B-189 — agreed (2026-12-16).
