@@ -74,6 +74,8 @@ Development runs on a shared VM. Its physical **AMD Radeon RX 580** (Ellesmere, 
   needs about 3 GiB per job and the threads it is given (`--threads`, all of them for about 6 min per clip), so run one
   job at a time and check the headroom above before starting one; `tools/matting/README.md` states the measured
   figures.
+- **The media pipeline's memory rules** (GPU test loops, gate runs, matting jobs, memory-capped units) are in
+  [`docs/guides/media-pipeline.md`](media-pipeline.md) §4.
 
 ## Disk
 
