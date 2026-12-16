@@ -13,7 +13,8 @@
 //!    or the target no longer passes the ability's filter or is not seen by the caster's owner
 //!    ([`HealEnd::TargetRefused`]);
 //! 2. restores nothing while the target's edge is beyond `cast_range + range_slop` of the
-//!    caster's edge (the movement phase walks the caster back into reach, D-5);
+//!    caster's edge (the movement phase walks the caster back into reach, D-5), or, for a caster
+//!    holding position, which never walks, ends with [`HealEnd::OutOfReach`];
 //! 3. otherwise restores the least of the rate, the missing points and what the payer can
 //!    afford, and pays for it (D-2, D-3);
 //! 4. ends with [`HealEnd::Full`] when the target is full, [`HealEnd::OutOfEnergy`] when the
@@ -79,6 +80,9 @@ pub enum HealEnd {
     CasterLost,
     /// The caster's front order is no longer the cast: another order replaced it.
     Ordered,
+    /// The caster holds position and its target left reach: a holding unit never walks after
+    /// it (plan `2026-12-16-heal-and-repair` As built; owner rule: Hold Position never moves).
+    OutOfReach,
 }
 
 /// One healing that ended in the current tick (plan §5): published for tests and the feed,
@@ -262,7 +266,12 @@ impl SimWorld {
             return HealStep::End(HealEnd::TargetRefused);
         }
         if !self.heal_target_in_reach(entity, ability, spec, target) {
-            return HealStep::Pause;
+            // A holding healer does not follow (Hold Position never moves).
+            return if entity.is_on_hold() {
+                HealStep::End(HealEnd::OutOfReach)
+            } else {
+                HealStep::Pause
+            };
         }
         self.heal_restore(entity, spec, target, state)
     }

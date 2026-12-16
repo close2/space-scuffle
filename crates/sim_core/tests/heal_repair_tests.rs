@@ -660,3 +660,64 @@ fn battle_52_keeps_the_thor_above_85_percent_and_pays_per_point() {
         }
     }
 }
+
+/// Owner rule "Hold Position never moves" (plan As built): a Welder Drone holding position with
+/// Auto-Repair on repairs a damaged structure it touches without moving, paying as it goes (its
+/// running cost is not reset by its hold), and its repair ends `OutOfReach`, with the drone still
+/// in place, when the structure is out of its reach; a holding Repair Shuttle does not follow a
+/// patient that leaves.
+#[test]
+fn a_holding_healer_heals_in_place_and_never_follows() {
+    let mut w = world();
+    let dome = structure(&mut w, "capacitor_dome", BLUE, 24, 20);
+    // The dome covers cells 24 and 25; the drone stands against its west face.
+    let drone = spawn(&mut w, "welder_drone", BLUE, 23.4, 21.0);
+    let max = w.entities[&dome].max_hp;
+    w.entities.get_mut(&dome).expect("spawned").hp = max - num(200.0);
+    set_bank(&mut w, BLUE, 1000, 1000);
+    step_with(
+        &mut w,
+        vec![command(BLUE, &[drone], UnitOrder::HoldPosition, false)],
+    );
+    switch(&mut w, drone, "Repair", true);
+    assert!(heals_within(&mut w, drone, 16), "it repairs in reach");
+    let spot = w.entities[&drone].position;
+    let start = bank(&w, BLUE);
+    for _ in 0..200 {
+        step(&mut w);
+        assert_eq!(
+            w.entities[&drone].position, spot,
+            "a holding drone never moves"
+        );
+    }
+    assert!(
+        bank(&w, BLUE)[0] < start[0],
+        "the repair is paid as it goes"
+    );
+    assert!(hp(&w, dome) > max - num(200.0));
+
+    let mut w = world();
+    let shuttle = spawn(&mut w, "repair_shuttle", BLUE, 20.0, 20.0);
+    let bot = spawn(&mut w, "pulse_bot", BLUE, 22.0, 20.0);
+    set_hp(&mut w, bot, 10.0);
+    step_with(
+        &mut w,
+        vec![command(BLUE, &[shuttle], UnitOrder::HoldPosition, false)],
+    );
+    assert!(heals_within(&mut w, shuttle, 16), "it heals in reach");
+    let spot = w.entities[&shuttle].position;
+    w.entities.get_mut(&bot).expect("spawned").position = at(34.0, 20.0);
+    let end = run_to_end(&mut w, shuttle, 4);
+    assert_eq!(end, HealEnd::OutOfReach);
+    for _ in 0..20 {
+        step(&mut w);
+    }
+    assert!(
+        w.entities[&shuttle].position.distance(spot) < num(0.5),
+        "the shuttle glides to rest where it stood, it does not follow"
+    );
+    assert!(matches!(
+        w.entities[&shuttle].order_queue.front(),
+        Some(UnitOrder::HoldPosition)
+    ));
+}

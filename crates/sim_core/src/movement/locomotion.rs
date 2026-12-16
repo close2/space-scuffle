@@ -1544,6 +1544,10 @@ impl SimWorld {
             } else {
                 self.coast(entry, actor, &mut proposal)?;
             }
+            // A holding healer restores where it stands (plan `2026-12-16-heal-and-repair` D-10).
+            if actor.heals_by_front_order() {
+                proposal.anim = AnimState::Attack;
+            }
             return Ok(ControlFlow::Break(MotionAction::Commit(proposal)));
         }
         match self.wind_up_motion(actor)? {
@@ -1643,7 +1647,9 @@ impl SimWorld {
         actor: &Entity,
         proposal: &mut MotionProposal,
     ) -> Option<MotionAction> {
-        if actor.channeling_remaining_ticks > 0 {
+        // A committed healer holds; it never casts its order again (plan
+        // `2026-12-16-heal-and-repair` D-4, D-5).
+        if actor.channeling_remaining_ticks > 0 || actor.heals_by_front_order() {
             return None;
         }
         if self.front_switch_refused(actor) {

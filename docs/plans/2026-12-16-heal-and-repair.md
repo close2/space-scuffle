@@ -512,8 +512,10 @@ Departures from the blueprint, each kept to one rule:
    bounds the restore between 5 ÷ 0.33 and that plus the regeneration of the ticks it lasted.
 4. **Test 8's bound.** With 2 minerals a repair restores at most (2 + 1) ÷ 0.1875 points, not 2 ÷ 0.1875 + one tick:
    the running cost under one mineral that U-69 (a) drops at the end is restored but never paid.
-5. **Hold Position (U-70 (a)).** A unit holding position looks for a target within its ability's cast range, not
-   the autocast range: a holding unit never walks out to a target.
+5. **Hold Position (U-70 (a); owner rule: Hold Position never moves).** A unit holding position looks for a target
+   within its ability's cast range, not the autocast range, restores where it stands, and never follows: its
+   healing ends with a new end, `HealEnd::OutOfReach`, when the target leaves `cast_range + range_slop` (a unit not
+   holding pauses and re-approaches, D-5). Test `a_holding_healer_heals_in_place_and_never_follows`.
 6. **Facing (D-5).** The cast's `Arc` gates the commit only; a committed healer restores whatever its heading.
 7. **Client (D-10).** The command card is positional (a slot's key is its position, D-6 of the card plan), so Heal
    and Repair take cast-entry positions, not 5.0.14's `Row 2 Column 0` and `Row 2 Column 2`; each carries its
