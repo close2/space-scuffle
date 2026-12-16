@@ -1060,7 +1060,9 @@ fn render_unit_portrait(
     } else {
         (None, None)
     };
-    let source = atlas.as_ref().and_then(|atlas| registry.atlas_source(atlas));
+    let source = atlas
+        .as_ref()
+        .and_then(|atlas| registry.atlas_source(atlas));
     let image = portrait.image.as_deref_mut();
 
     ui.allocate_ui_with_layout(

@@ -498,7 +498,8 @@ impl SharedAtlases {
         }
         let media = files.decode()?;
         let audit = MediaAuditRecord::loaded(slug, &media, concept_digest);
-        let (texture, source) = upload_atlas(images, &media.metadata, media.rgba, &media.png_digest);
+        let (texture, source) =
+            upload_atlas(images, &media.metadata, media.rgba, &media.png_digest);
         self.by_png.insert(
             key,
             SharedAtlas {
@@ -788,7 +789,10 @@ mod tests {
         assert_eq!(images.len(), 1, "one image per atlas, no portrait strip");
         let image = images.get(&donor.texture).ok_or("the array is added")?;
         assert_eq!(image.asset_usage, RenderAssetUsages::RENDER_WORLD);
-        assert!(image.texture_descriptor.usage.contains(TextureUsages::COPY_SRC));
+        assert!(image
+            .texture_descriptor
+            .usage
+            .contains(TextureUsages::COPY_SRC));
         assert_eq!(
             image
                 .texture_view_descriptor

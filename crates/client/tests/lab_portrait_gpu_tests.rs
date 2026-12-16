@@ -101,7 +101,11 @@ fn the_portrait_holds_exactly_the_requested_atlas_layer() -> TestResult {
         "the uploaded atlas must leave the main world (render-world only)"
     );
     assert_eq!(
-        report.reads.iter().map(|read| read.layer).collect::<Vec<_>>(),
+        report
+            .reads
+            .iter()
+            .map(|read| read.layer)
+            .collect::<Vec<_>>(),
         LAYERS
     );
     let frame_bytes = (frame_width * frame_height * 4) as usize;

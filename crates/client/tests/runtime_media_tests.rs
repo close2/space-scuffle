@@ -101,7 +101,9 @@ fn b388_atlases_are_render_world_only_and_no_portrait_duplicates_a_strip() -> Te
     let portrait = app.world().resource::<client::lab_portrait::LabPortrait>();
     let largest = registry.largest_frame();
     assert_eq!(portrait.size(), largest);
-    let portrait_image = images.get(portrait.image()).ok_or("the Lab portrait image")?;
+    let portrait_image = images
+        .get(portrait.image())
+        .ok_or("the Lab portrait image")?;
     assert_eq!(
         portrait_image.data.len(),
         4 * largest.x as usize * largest.y as usize,

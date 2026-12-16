@@ -162,7 +162,10 @@ impl Plugin for LabPortraitPlugin {
             render_app
                 .init_resource::<RenderLabPortrait>()
                 .add_systems(ExtractSchedule, extract_portrait_request)
-                .add_systems(Render, copy_portrait_frame.in_set(RenderSet::PrepareResources));
+                .add_systems(
+                    Render,
+                    copy_portrait_frame.in_set(RenderSet::PrepareResources),
+                );
         }
     }
 }
