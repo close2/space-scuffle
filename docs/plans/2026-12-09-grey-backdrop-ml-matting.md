@@ -2664,6 +2664,63 @@ Evidence §15 has the figures. The media pin is `1f3b91c66206838bc186636049c1918
   the hovering rule does not apply; it is held back with no override, and keeps its slate atlas. Its two new ledger
   lines stay as genuine hand-ins.
 
+### A7.17 As built: WP-H4d, the Sylvan Swarm (2026-12-15, implementation agent)
+
+Evidence §18 has the figures. The media pin is `118c18950ca4da54edf50d5d0dbf0cbca133fa41`.
+
+**What was built, as specified.**
+- 87 hand-in v2 ledger lines: every non-`damaged` g3 clip of the faction's 43 identities in the media repository,
+  none refused. The `--agent` text is WP-H4a's.
+- 36 identities baked from the checkout with `--media-source` and `--plates` and committed: 19 units and the 17
+  structures with clips, 78 states, 173.7 MB of atlas PNG. 33 were interim placeholders and ship their first real
+  atlas; `brood_mite` and `spore_matriarch` replace format-1 Veo atlases, and `rhino_beetle` its legacy slate atlas.
+- `audit-media --strict` passes, with 34 of 34 required identities; all 36 new atlases audit `Verified`.
+- **The owner's approval.** The owner said on 2026-12-15: "consider all sheets approved. as mentioned I can always
+  recreate them" (§A7.15). So this package had no review stop. The sheets are in `~/scratch/wp-h4d/review/`, one PNG
+  per identity under `states/`, with `items.json`.
+
+**Scale-lock overrides (owner's decision, 2026-12-15, extended by the orchestrator).** The Swarm's `loops.overrides`
+already free its ground Walks and air Idles and Walks (Swarm media plan §5.3). The default scale lock refused four
+more states: `rhino_beetle`'s Walk and the Idles of `mortar_stag`, `thorn_viper` and `grove_larva`. Under the owner's
+`pulse_bot` decision (§A7.15), which the orchestrator extended to every scale-lock seam refusal of the WP-H4 packages,
+each gets `scale_lock: false`, with a comment citing the decision and every figure. `rhino_beetle`'s ground Walk takes
+no cross-fade, as every Swarm ground Walk; the three Idles keep the default of 2, because their body stays single at
+the restart.
+
+**Framing overrides (a decision of this package, recorded).** `rhino_beetle`, `baneling_cocoon`, `ravager_cocoon`
+and `amber_ferry_dome` render as `UnitSphere`, so their g3 clips were centre-cropped, and the crop cut off the
+beetle's rear and horn, the cocoons' legs and the ferry's wings in every kept frame. They get
+`Letterbox(feather_permille: 30)` in `framing.overrides`, the treatment every Swarm creature before them has (Swarm
+media plan D-5) and the remedy of every earlier batch whose subject the crop cut. Re-baked, all four stay whole. No
+check changed.
+
+**Placeholder retirement and donors.** As the list's header and the Swarm plan's D-5 prescribe, the hand-in commit
+deletes the 33 shipped placeholders' entries from `interim_placeholders.ron`; the bake wrote each identity's real
+atlas, record and manifest over the placeholder's copy. Two re-baked identities are donors (`brood_mite`,
+`spore_matriarch`), so the same commit re-runs `placeholders install` (Amendment 9), which re-copied the 14
+placeholders that show them (five Swarm or Coven placeholders of `spore_matriarch`, nine Coven or Enclave
+placeholders of `brood_mite`). `placeholders check` passes with 77 placeholders. Four of the re-copied Coven
+placeholders (`crypt_stalker`, `blighted_bloater`, `blood_batling`, `dread_nosferatu`) ship real atlases on
+`t3/wp-h4c-handin`, which merges first: there the merge keeps WP-H4c's atlases and list, and `placeholders install`
+re-runs on the merged tree.
+
+**Not shipped (an identity ships whole).**
+- `nectar_worker` publishes Cast, `sky_leviathan` and `burrow_scorpion` publish Attack, and `amber_ferry_cocoon` and
+  `brood_lord_cocoon` publish Walk, with no g3 clip for that state in the media repository. The strict audit refuses
+  an atlas without it (`PublishedActionMissing`). `burrow_scorpion`'s Idle would also need an override: the scale
+  lock refuses it (growth −0.69 %, departure 0.83 %). `burrow_scorpion` keeps its format-1 Veo atlas, the others
+  their placeholders.
+- `moss_seedpod_dome` and `tunnel_maw_dome` have no g3 clip at all.
+- Their ledger lines stay as genuine hand-ins.
+
+**Tests the hand-in needed.** The four smog system goldens are re-recorded in their own commit: with `assets/` put
+back to `1429c811`, all nineteen tests passed on the previous values. The flipbook coverage list already named every
+Swarm identity.
+
+**Verification.** `audit-media --strict` 34 of 34; `placeholders check` 77; `tools/media_verify/run --rebake auto
+--diff-base 1429c811` 64 of 64 atlases re-baked byte for byte; the hand-in targets, `attack_snapshot_gpu_tests` and
+`cargo gate quick` green.
+
 ## Amendment 8 (planning, 2026-12-14): triage of the production refusals
 
 The g3 production run refused nine clips that Amendment 6's rule does not clear: six by P-5 (cut subject, one of them
