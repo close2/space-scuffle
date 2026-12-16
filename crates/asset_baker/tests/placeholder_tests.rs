@@ -24,8 +24,10 @@
 //! Each temporary bundle is a copy of the shipped `catalog/` and `media/` and of the real atlases,
 //! records and clips of the identities a test needs, audited against the committed ledger, so a
 //! donor is `Verified` exactly as in the shipped bundle (charter §1.2: no fixture media). The
-//! placeholder slugs and donors are chosen from the data (the shipped list's grants, the
-//! catalog's published states and the required set), never named here.
+//! placeholder factions, slugs and donors are chosen from the data (the catalog's factions and
+//! published states and the shipped required set), never named here. A placeholder slug is an
+//! identity outside the required set; a temporary bundle holds only the files of the identities
+//! it copies, so the slug has no atlas there even when the shipped bundle ships one.
 //!
 //! # Invariants
 //! - Nothing under the repository's `assets/` is written.
@@ -72,13 +74,25 @@ fn shipped_grants() -> Result<Vec<(String, String)>, Box<dyn std::error::Error>>
         .collect())
 }
 
-/// The faction of the shipped list's first grant.
+/// The faction of the tests' list: the first faction, in catalog order, with a structure and a
+/// worker placeholder candidate whose donors are both of other factions (so a donor listed as a
+/// slug is outside the faction).
 fn listed_faction() -> Result<String, Box<dyn std::error::Error>> {
-    shipped_grants()?
-        .into_iter()
-        .next()
-        .map(|(_, faction)| faction)
-        .ok_or_else(|| "the shipped list has a grant".into())
+    let catalog = catalog()?;
+    let faction_of = |slug: &str| catalog.get_by_slug(slug).map(|arch| arch.faction);
+    let listed = catalog
+        .factions()
+        .factions()
+        .find(|faction| {
+            pair_in(&catalog, &faction.slug).is_ok_and(|pair| {
+                [&pair.structure_donor, &pair.worker_donor]
+                    .iter()
+                    .all(|donor| faction_of(donor) != Some(faction.faction_id))
+            })
+        })
+        .map(|faction| faction.slug.clone())
+        .ok_or("a faction with placeholder candidates and donors of other factions")?;
+    Ok(listed)
 }
 
 /// One grant of a list written by a test: `(authority, faction, [(slug, donor)])`.
@@ -118,8 +132,8 @@ fn has_real_record(slug: &str) -> bool {
         .is_some_and(|record| record.placeholder.is_none())
 }
 
-/// The first identity of `faction`, in slug order, that ships no atlas and publishes
-/// `wanted` (with `cast` also publishing Cast); the slug of a placeholder under test.
+/// The first identity of `faction`, in slug order, outside the shipped required set that
+/// publishes Cast (`cast`) or, without Cast, Constructing; the slug of a placeholder under test.
 fn placeholder_candidate(
     catalog: &UnitCatalog,
     faction: &str,
@@ -130,10 +144,16 @@ fn placeholder_candidate(
         .faction_by_slug(faction)
         .ok_or("the listed faction")?
         .faction_id;
+    let required = shipped_required(catalog)?;
     let mut slugs: Vec<&str> = catalog
         .archetypes()
         .filter(|arch| arch.faction == faction)
-        .filter(|arch| !has_real_record(&arch.slug))
+        .filter(|arch| {
+            !required
+                .identities
+                .iter()
+                .any(|identity| identity.slug == arch.slug)
+        })
         .filter(|arch| {
             let published = catalog.publishable_actions(arch);
             published.iter().any(|state| state == AnimState::Cast) == cast
@@ -250,13 +270,13 @@ impl Bundle {
     }
 
     /// Writes the list with `entries` in one grant of the shipped first grant's authority and
-    /// faction.
+    /// the tests' faction ([`listed_faction`]).
     fn write_list(&self, entries: &[(&str, &str)]) -> TestResult {
-        let (authority, faction) = shipped_grants()?
+        let (authority, _) = shipped_grants()?
             .into_iter()
             .next()
             .ok_or("the shipped list has a grant")?;
-        self.write_grants(&[(&authority, &faction, entries)])
+        self.write_grants(&[(&authority, &listed_faction()?, entries)])
     }
 
     /// Writes the list with one grant per `(authority, faction, entries)`.
@@ -351,9 +371,13 @@ struct Pair {
 }
 
 fn pair(catalog: &UnitCatalog) -> Result<Pair, Box<dyn std::error::Error>> {
-    let faction = listed_faction()?;
-    let structure = placeholder_candidate(catalog, &faction, false)?;
-    let worker = placeholder_candidate(catalog, &faction, true)?;
+    pair_in(catalog, &listed_faction()?)
+}
+
+/// The [`Pair`] of `faction`'s placeholder candidates and their donors.
+fn pair_in(catalog: &UnitCatalog, faction: &str) -> Result<Pair, Box<dyn std::error::Error>> {
+    let structure = placeholder_candidate(catalog, faction, false)?;
+    let worker = placeholder_candidate(catalog, faction, true)?;
     let structure_donor = donor_for(catalog, &structure, &[])?;
     let worker_donor = donor_for(catalog, &worker, &[&structure_donor])?;
     Ok(Pair {
@@ -613,17 +637,23 @@ fn the_list_refuses_each_invalid_entry() -> TestResult {
     Ok(())
 }
 
-/// The first two grants' factions of the shipped list and a structure placeholder candidate of
-/// the second, read from the data.
+/// The tests' faction ([`listed_faction`]), the next faction in catalog order with a structure
+/// placeholder candidate, and that candidate, read from the data.
 fn second_grant(
     catalog: &UnitCatalog,
 ) -> Result<(String, String, String), Box<dyn std::error::Error>> {
-    let grants = shipped_grants()?;
-    let [(_, first), (_, second), ..] = grants.as_slice() else {
-        return Err("the shipped list grants at least two factions".into());
-    };
-    let structure = placeholder_candidate(catalog, second, false)?;
-    Ok((first.clone(), second.clone(), structure))
+    let first = listed_faction()?;
+    let (second, structure) = catalog
+        .factions()
+        .factions()
+        .filter(|faction| faction.slug != first)
+        .find_map(|faction| {
+            placeholder_candidate(catalog, &faction.slug, false)
+                .ok()
+                .map(|structure| (faction.slug.clone(), structure))
+        })
+        .ok_or("a second faction with a structure placeholder candidate")?;
+    Ok((first, second, structure))
 }
 
 /// P-2 (grants, Amendment 2): the loader refuses an unknown faction, a faction granted twice,
