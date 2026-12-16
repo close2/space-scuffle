@@ -1,6 +1,6 @@
 # Plan: the radius funnel's refinement closes its cycles (B-289; B-286)
 
-**Status.** Proposed. Stage 1 plan under charter §6, at full plan level: it moves four `sim_map` route pins and the
+**Status.** Done (built on branch `refine-cycles`, 2026-12-16; see the As built). Stage 1 plan under charter §6, at full plan level: it moves four `sim_map` route pins and the
 route-check property's pin list. A design agent for the orchestrator wrote it on branch `nav-fixes-plan` from
 `origin/main` `1274885e` (checksum schema 94).
 
@@ -412,7 +412,7 @@ request 2280 (16.375 → 17.527, a zero-room route before). Their traces (scratc
 `sim_map`'s suite in release is red only on the four pins §6 names (`contour_route_checksum`, both
 `find_path_with_vision…_corpus_digest` tests, `a_channel_with_room_for_the_margin_keeps_its_route`).
 
-### WP3 — pins, route check, determinism (P-7 and P-8 queued)
+### WP3 — pins, route check, determinism
 
 - **Pins (§6), one re-record** (`55274998`), each with a proof header that lists every changed request with its
   bucket and both lengths; the base reproduces every old value (WP0's runs):
@@ -431,7 +431,56 @@ request 2280 (16.375 → 17.527, a zero-room route before). Their traces (scratc
   `wasm32-wasip1` debug and release (wasmtime).
 - **P-8, first part:** `golden_replay_tests` (6) and `sim_fixtures`'s `fixture_tests` (`DEFAULT_SANDBOX_CHECKSUM`)
   are green on the tree, unchanged.
-- **P-7 and P-8's runs** (per-scenario `perf stat`, three interleaved runs; the matrix on the 24 development seeds; the
-  showcase on the default seed and seeds 1–8 to tick 3,000; `movement_harness` on seeds 1–1,000 of every family) last
-  over an hour, so they are queued for the orchestrator (`~/scratch/refine-cycles/p78/RUN.sh`), base `c2ca1b83`
-  against tree `55274998`. Their verdicts, WP4's records and the `Done` row wait on them.
+- **P-7 and P-8's runs** ran on 2026-12-16 (`~/scratch/refine-cycles/p78/`: `run.sh`, `showcase.sh`, `out/`), base
+  `c2ca1b83` against tree `55274998` (whose crates are the final tree's, bar the one test pin below), release binaries,
+  each heavy command alone under the gate lock.
+- **P-7 holds.** `perf stat -e instructions:u`, median of three interleaved runs per scenario, one scenario per bench
+  binary:
+
+| # | Scenario | Base | Tree | Change |
+|---:|---|---:|---:|---:|
+| 0 | 64x64, 0 | 2.429 G | 2.428 G | −0.03 % |
+| 1 | 64x64, 100 | 9.979 G | 9.978 G | −0.01 % |
+| 2 | 64x64, 400 | 77.995 G | 77.993 G | −0.00 % |
+| 3 | 128x128, 400 | 38.343 G | 38.343 G | −0.00 % |
+| 4 | 256x256, 0 | 37.500 G | 37.488 G | −0.03 % |
+| 5 | `showcase_canyon`, 400 | 118.255 G | 118.086 G | −0.14 % |
+| 6 | 67 casters, 400 | 118.338 G | 118.337 G | −0.00 % |
+| 7 | 12 hangar units, 200 | 39.799 G | 39.798 G | −0.00 % |
+| 8 | 12 spawner units, 200 | 38.973 G | 38.973 G | +0.00 % |
+| 9 | 12 razed structures, 100 | 69.830 G | 69.951 G | +0.17 % |
+| 10 | 160 squad units, 80 | 41.542 G | 41.540 G | −0.00 % |
+| 11 | 6 creep sources, 400 | 181.737 G | 183.538 G | +0.99 % |
+| 12 | 20 power fields and 30 users, 100 | 97.041 G | 97.004 G | −0.04 % |
+| 13 | 4 larva spawners and 30 eggs, 0 | 14.534 G | 14.539 G | +0.04 % |
+
+  Every row is within +1 %; the `creep` row is the closest (+0.99 %). The 54 ticks/s bar reads the load-independent
+  projection of `DESIGN.md` §5 (`P = Q / I`), scaled by these ratios: `showcase_canyon` 55.8 → 55.9, the `creep` row
+  65 → 64.4, every other row well above. Raw ticks/s at load average 60 to 85 do not measure it: the base's own
+  `showcase_canyon` runs read 34 to 43, the tree's 42 to 47.
+- **P-8 holds; every moved world is traced.**
+  - The matrix (1,656 runs: the 24 development seeds, 4 of record and 20 more) is byte-identical, as is its summary:
+    0 expectation failures on the seeds of record, 2 over all seeds, on both arms. No winner flips.
+  - Both showcases (default seed and seeds 1–8, 3,000 ticks, `route_trace`) are byte-identical. `run.sh` passed the
+    scenario path relative to the repository; `showcase.sh` reran them with the path relative to the assets.
+  - Golden replays and `DEFAULT_SANDBOX_CHECKSUM` are unchanged (above).
+  - `movement_harness`, seeds 1–1,000 of all 13 families: 12 of 13,000 scenes move, corner 483, 489, 588, 676, 755
+    and 767 and gap 226, 247, 460, 507, 874 and 950. The aggregate's metrics are identical at the precision it prints.
+    Each scene was replayed on both arms with the per-request dump (`~/scratch/refine-cycles/wp23/`), and its first
+    changed request is one whose pull cycled to the bound on the base: K2 in corner 755 and 767 (same length, other
+    points); admitted K4 in the other ten (+0.001 to +0.041), of which five (corner 483, 489, 588 and 676 and gap
+    874) leave a zero-room route for one that keeps the corner margin.
+  - **One gate pin moved that §6 did not list:** `horizon_wp23_tests::solver_is_unaffected_by_wp23`, the `Solver`
+    world of `gap` XD 7,065,557 (`SOLVER_GAP_B_CHECKSUM`, 11,022,451,649,859,830,792 → 50,044,502,843,295,941;
+    `7ffc47aa`). `cargo gate quick` found it red; the base reproduces the old value. Five of the scene's opening
+    routes to (40, 22) at r 0.46875 change, each K4 (+0.037 to +0.038), each a pull at the bound in a cycle on the
+    base; every later change follows from them. It is re-recorded with that proof header. P-9 holds for it (native
+    debug and release, `wasm32-wasip1` debug and release).
+- **P-10:** `cargo gate quick` on the final tree (below); `package` is the verifier's.
+
+### WP4 — bookkeeping
+
+- `DESIGN.md` §4: B-289 and B-286 **fixed** with their figures; B-267 restated to its three pins. §5: a paragraph
+  with P-7's instruction changes and projections.
+- `docs/plans/README.md`: this row `Done`; plan `2026-12-03-tastar-legal-retry-cap`'s row `Superseded` for B-286 and
+  B-289.
