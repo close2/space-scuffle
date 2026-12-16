@@ -22,3 +22,5 @@ and nothing was tuned.
 - **(d)** Build `D-H12` as trial G ran it and accept its churn as a recorded deviation.
 
 ## Answer
+
+(b) Accept `D-H25` as measured: register trial G″ with the battle-31 walk-away bar set to strictly lower than the base (waiving Q0162 for this bar) — agreed (2026-12-16).
