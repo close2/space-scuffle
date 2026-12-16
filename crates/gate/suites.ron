@@ -270,6 +270,7 @@ SuiteCatalog(
         // Selected like the identity scene: `effects/**`, `assets/shaders/**`, `effects.ron`.
         "client/decal_age_gpu_tests": (class: Gpu, test_threads: Some(1), shard: Some(2)),
         "client/flipbook_clock_gpu_tests": (class: Gpu),
+        "client/lab_portrait_gpu_tests": (class: Gpu),
         // On lavapipe (CI) a GPU child keeps its textures in host memory and no GPU lock
         // serializes the children, so each test thread runs a whole client at once: four threads
         // reached 10.6 GiB of private memory (20 GiB of RSS) and lost the 16 GB CI runner; one

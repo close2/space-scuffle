@@ -38,6 +38,83 @@ fn temporary_root() -> Result<tempfile::TempDir, Box<dyn std::error::Error>> {
     Ok(directory)
 }
 
+/// B-388: every shipped atlas (unit, named and mode) is one render-world-only texture array whose
+/// recorded source names the PNG the loader reads from the baked files, byte-identical atlases
+/// share one array, and the client holds no other image for them (no whole-strip portrait): the
+/// only other image is the Lab portrait, one frame of the largest atlas.
+#[test]
+fn b388_atlases_are_render_world_only_and_no_portrait_duplicates_a_strip() -> TestResult {
+    use bevy::render::render_asset::RenderAssetUsages;
+
+    let (app, catalog) = shipped_media()?;
+    let registry = app.world().resource::<FlipbookRegistry>();
+    let images = app.world().resource::<Assets<Image>>();
+    let textures_dir = root().join("textures");
+    let mut atlases = std::collections::BTreeSet::new();
+    let mut named = registry
+        .textures
+        .iter()
+        .map(|(slug, handle)| (slug.clone(), handle.clone()))
+        .collect::<Vec<_>>();
+    named.extend(
+        shipped_mode_atlases(&catalog)
+            .into_iter()
+            .map(|(_, unit_type, mode, atlas_name)| {
+                registry
+                    .get_mode(unit_type, mode)
+                    .map(|atlas| (atlas_name.clone(), atlas.texture.clone()))
+                    .ok_or_else(|| format!("missing mode atlas {atlas_name}"))
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+    );
+    for (slug, handle) in &named {
+        let image = images
+            .get(handle)
+            .ok_or_else(|| format!("{slug}: missing Image asset"))?;
+        assert_eq!(
+            image.asset_usage,
+            RenderAssetUsages::RENDER_WORLD,
+            "{slug}: an atlas lives only in the render world"
+        );
+        let source = registry
+            .atlas_source(handle)
+            .ok_or_else(|| format!("{slug}: no recorded source"))?;
+        let files = asset_baker::media::read_unit_media(&textures_dir, slug, None)?;
+        assert_eq!(
+            source.png_digest, files.png_digest,
+            "{slug}: the array is not made from its baked PNG"
+        );
+        assert_eq!(source.size, image.texture_descriptor.size, "{slug}");
+        atlases.insert(handle.id());
+    }
+    for (id, handle) in &registry.textures_by_id {
+        assert!(
+            atlases.contains(&handle.id()),
+            "{id:?}: its atlas is also registered by slug"
+        );
+    }
+    assert_eq!(
+        registry.atlas_sources.len(),
+        atlases.len(),
+        "every recorded source is a registered atlas"
+    );
+    let portrait = app.world().resource::<client::lab_portrait::LabPortrait>();
+    let largest = registry.largest_frame();
+    assert_eq!(portrait.size(), largest);
+    let portrait_image = images.get(portrait.image()).ok_or("the Lab portrait image")?;
+    assert_eq!(
+        portrait_image.data.len(),
+        4 * largest.x as usize * largest.y as usize,
+        "the Lab portrait is one frame"
+    );
+    assert_eq!(
+        images.len(),
+        atlases.len() + 1,
+        "the client holds the atlases and the Lab portrait only; no portrait strips"
+    );
+    Ok(())
+}
+
 fn copy_media(directory: &Path, slug: &str, image: bool) -> TestResult {
     for suffix in if image {
         vec![".png", ".flipbook.ron"]
@@ -1061,8 +1138,8 @@ fn a_hangar_unit_is_presentable_only_with_its_members_media() -> TestResult {
 }
 
 /// C-4 (plan `2026-11-28-natural-soap-film-glass.md` §6.2, taken by plan
-/// `2026-11-30-unit-matte-v2-and-glass-landing.md` §7 step (b)): every admitted unit atlas,
-/// mode atlas and portrait image loads as `TextureFormat::Rgba8UnormSrgb` with the alpha bytes
+/// `2026-11-30-unit-matte-v2-and-glass-landing.md` §7 step (b)): every admitted unit atlas and
+/// mode atlas loads as `TextureFormat::Rgba8UnormSrgb` with the alpha bytes
 /// of its PNG on disk, never stripped or forced opaque, so a keyed atlas reaches the shader
 /// with its matte. The branch's count of matted atlases waits for the re-bake (WP-M4): today
 /// every shipped atlas is opaque.
@@ -1072,6 +1149,8 @@ fn c4_admitted_atlases_preserve_rgba8_srgb_and_alpha_bytes() -> TestResult {
 
     let (app, catalog) = shipped_media()?;
     let registry = app.world().resource::<FlipbookRegistry>();
+    // This app has no render world, so the render-world-only arrays are never extracted and
+    // `Assets<Image>` still holds the exact bytes Bevy would upload.
     let images = app.world().resource::<Assets<Image>>();
     let textures_dir = root().join("textures");
 
@@ -1115,10 +1194,6 @@ fn c4_admitted_atlases_preserve_rgba8_srgb_and_alpha_bytes() -> TestResult {
             continue;
         };
         verify_image(&arch.slug, &handle)?;
-        let portrait = registry
-            .get_portrait_by_id(arch.unit_type_id)
-            .ok_or_else(|| format!("{}: missing portrait image", arch.slug))?;
-        verify_image(&arch.slug, &portrait)?;
         let gpu_data = &images
             .get(&handle)
             .ok_or("admitted unit texture data")?

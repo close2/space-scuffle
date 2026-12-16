@@ -512,7 +512,7 @@ fn lab_preview_plays_the_selected_slice_on_the_shared_clock() -> TestResult {
 }
 
 /// D-9: the inspector portrait shows the frame the selected bubble shows, from the selected
-/// state's slice only, as rows of the portrait strip.
+/// state's slice only (the render world copies that atlas layer into the portrait, B-388).
 #[test]
 fn lab_portrait_shows_the_selected_bubbles_frame() -> TestResult {
     let (selected, meta) = lineup_slot_with(AnimState::Idle)?;
@@ -535,14 +535,6 @@ fn lab_portrait_shows_the_selected_bubbles_frame() -> TestResult {
             (slice.start_frame..slice.start_frame + slice.frame_count).contains(&portrait.layer),
             "layer {} is outside the Idle slice",
             portrait.layer
-        );
-        let total = meta.total_frames as f32;
-        assert_eq!(
-            portrait.rows,
-            [
-                portrait.layer as f32 / total,
-                (portrait.layer + 1) as f32 / total
-            ]
         );
         seen.insert(portrait.layer);
     }
