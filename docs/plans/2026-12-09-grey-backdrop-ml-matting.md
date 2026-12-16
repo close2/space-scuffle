@@ -3169,4 +3169,6 @@ package here; it changes no rule of this plan for the Flow path.
   keyframes. No `asset_baker` command makes state keyframes.
 - **The model id.** This amendment names the model, not a Vertex AI model id. Whoever builds the API keyframe path
   checks the exact id of Nano Banana 3 against Google's model list at that time.
+- Plan [`2026-12-16-neutral-images-with-alpha`](2026-12-16-neutral-images-with-alpha.md) Amendment 1 plans an API
+  call of Nano Banana 3 for neutral map objects (WP-G0 compares it with Flow first); it makes no unit keyframes.
 - The guide [`docs/guides/media-pipeline.md`](../guides/media-pipeline.md) §5.3 states the gap.

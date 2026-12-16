@@ -54,7 +54,7 @@ Every new keyframe or clip prompt follows these rules:
 
 ## 3. Owner decisions of 2026-12-15
 
-Recorded in the grey matting plan's §A7.15 and §A7.16:
+Recorded in the grey matting plan's §A7.15 to §A7.17:
 
 - **Scale-lock seam refusals.** When the default scale lock refuses a state's seam repair, the state gets
   `scale_lock: false` in `loops.overrides` of `media_style.ron`, with a comment citing the decision and the
@@ -75,6 +75,11 @@ commands that check memory on the shared server.
   (`crates/client/tests/sync_allocation_count_tests.rs`) needs most of the machine: the comment on its target in
   `crates/gate/suites.ron` records its estimate and peak and the hang it caused beside other jobs. Start no other
   heavy job beside a gate run.
+- **Give `cargo gate` fewer CPUs on a machine with many CPUs and little free memory.** The allocation count test
+  starts one valgrind child per CPU it may use (`std::thread::available_parallelism`), so its memory grows with
+  the CPU count. Start the gate under a reduced CPU affinity with `taskset -c <cpus>`: the affinity limits what the
+  test sees, and a cgroup cpuset may not be available to user services. On 2026-12-16 the gate at 24 CPUs needed
+  about 80 GB including swap, and at 8 CPUs it passed at a peak of 41.6 GB with 20.5 GB of swap.
 - **Run one matting job at a time.**
 - **Check memory headroom before every heavy job,** as the gpu-and-disk guide says.
 - **Put long jobs in memory-capped units,** so that the OOM killer takes them before desktop applications. On
@@ -136,3 +141,6 @@ Amendment 10). Until an API keyframe path that calls Nano Banana 3 exists, keyfr
 - No `asset_baker` command makes state keyframes (walk, constructing, damaged).
 - Whoever builds the API keyframe path checks the exact Vertex AI model id of Nano Banana 3 against Google's model
   list at that time; this guide names no id for it.
+- Plan [`2026-12-16-neutral-images-with-alpha`](../plans/2026-12-16-neutral-images-with-alpha.md) Amendment 1 plans
+  an API call of Nano Banana 3 for the neutral map objects, compared first with a Flow keyframe (WP-G0). It makes no
+  unit keyframes, but an API keyframe path can start from it once it is built.
