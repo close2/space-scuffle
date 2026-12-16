@@ -1338,3 +1338,195 @@ The ledger lines of the held identities' clips stay as genuine hand-ins.
   `handin_tests`, `plates_tests`, `provenance_tests`, and the client's `runtime_media_tests`, `battle_card_tests` and
   `smog_golden_tests`: green. `smog_golden_tests` passes 19 of 19 with `main`'s goldens; the Coven atlases move none
   of them. `cargo gate quick`: green. The client GPU targets are left to the package tier.
+
+## 18. WP-H4d: the Sylvan Swarm's production hand-in (plan §A7.17)
+
+Not scratch: the atlases of this section are committed under `assets/textures/` on `t3/wp-h4d-handin`. The clips and
+plate sets stay in the media repository (A7.2, A7.3).
+
+- **Inputs.** Media repository at `118c18950ca4da54edf50d5d0dbf0cbca133fa41` (every Swarm clip with its accepted set,
+  one set per clip), checked out at `~/scratch/media-pipeline`. Release baker of `1429c811`.
+- **Hand-in v2.** `import-handin --media … --clip <stem> --agent "owner (Flow pipeline of the media repository,
+  flow/chain_g3.sh)"` for every non-`damaged` clip of the faction's 43 identities: **87 `external_downloaded`
+  lines** for the 41 identities with clips, none refused.
+- **Bake.** As §14, with `--media-source ~/scratch/media-pipeline=118c1895…` (script `~/scratch/wp-h4d/bake.sh`,
+  logs `~/scratch/wp-h4d/bake-logs/`). Four units bake with the scale-lock overrides of 18.2, four with the framing
+  overrides of 18.3.
+- **Review.** The owner approved the sheets of the later WP-H4 packages in advance (2026-12-15, §A7.15). The sheets
+  are in `~/scratch/wp-h4d/review/states/`, every frame of every state over `#141414` and `#ebebeb`, with
+  `items.json`; `review/restart-idle-xf2.png` and `review/restart-letterbox.png` show the restarts judged in 18.2
+  and the framing of 18.3.
+
+### 18.1 What ships: 36 Swarm identities, 78 states, 173.7 MB of atlas PNG
+
+19 units (`amber_ferry_dome`, `amber_pollen_dome`, `baneling_cocoon`, `brood_mite`, `grove_larva`, `grove_larva_egg`,
+`hive_matron`, `lurker_egg`, `mortar_stag`, `mycelium_shaman`, `ravager_cocoon`, `razor_mantis`, `rhino_beetle`,
+`sonic_bat`, `spore_matriarch`, `stag_behemoth`, `thorn_viper`, `tongue_chameleon`, `volatile_tick`) and the 17
+structures with clips. 33 had been interim placeholders and ship their first real atlas; `brood_mite` and
+`spore_matriarch` replace their format-1 Veo atlases, and `rhino_beetle` its legacy slate atlas, with its first
+provenance record. Atlases 2.93 MB (`razor_mantis`) to 9.35 MB (`grove_larva_egg`), 4.82 MB mean (173 668 578
+bytes). The hand-in commit also re-installs 14 placeholders (18.4): 222.0 MB of PNG in one commit, under the 300 MB
+line (S-5).
+
+| Identity | State | Plate set | P-3 | P-5 | P-6 | P-7 | P-9 |
+|---|---|---|---:|---:|---:|---|---|
+| `amber_ferry_dome` | idle | `6c03ad3ccd6828b8` | 0 | 0 | 0 | 252–256 | none |
+| `amber_ferry_dome` | walk | `7c5cee08a6cb60bf` | 0 | 43 | 0 | 259–268 | none |
+| `amber_pollen_dome` | idle | `cfb04d15a43c5efd` | 0 | 0 | 0 | 210–216 | none |
+| `amber_pollen_dome` | walk | `18f3a8d78271edef` | 0 | 11 | 0 | 218–241 | none |
+| `ancient_tree_dome` | idle | `7ded3a9fb3485e25` | 0 | 0 | 0 | 337–341 | none |
+| `ancient_tree_dome` | constructing | `0c6535fa3c11113f` | 1 | 0 | 0 | 327–329 | none |
+| `apex_spire_dome` | idle | `6fc082eaa4f80f64` | 0 | 0 | 0 | 156–157 | none |
+| `apex_spire_dome` | constructing | `d24f3d256c2f7431` | 1 | 5 | 0 | 161–163 | none |
+| `baneling_cocoon` | idle | `d5bc5b2c9a63d41e` | 0 | 0 | 0 | 270–273 | none |
+| `behemoth_den_dome` | idle | `2c74693d8f7b47a4` | 1 | 3 | 0 | 307–308 | none |
+| `behemoth_den_dome` | constructing | `e69e7c0fd9f3fcd9` | 0 | 3 | 0 | 303–305 | none |
+| `brood_mite` | idle | `6d07480cab67d8f3` | 0 | 0 | 0 | 148–150 | none |
+| `brood_mite` | walk | `acede3b1b4b17286` | 0 | 0 | 0 | 145–149 | none |
+| `brood_mite` | attack | `454ec1e07a4a1789` | 0 | 0 | 0 | 143–152 | none |
+| `burrow_spire_dome` | idle | `396f185a49872672` | 0 | 13 | 0 | 273–274 | none |
+| `burrow_spire_dome` | constructing | `5d5d0922384eee5a` | 1 | 0 | 0 | 271–272 | none |
+| `canopy_grove_dome` | idle | `1d92eafa69589fed` | 0 | 0 | 0 | 223–226 | none |
+| `canopy_grove_dome` | constructing | `e2eed4e77428fab5` | 0 | 0 | 0 | 218–219 | none |
+| `carapace_mound_dome` | idle | `d628eca8a5e0c932` | 0 | 0 | 0 | 270–271 | none |
+| `carapace_mound_dome` | constructing | `e19e48be37391954` | 0 | 0 | 0 | 263–265 | none |
+| `caustic_nursery_dome` | idle | `7176ce0f465ad5aa` | 0 | 2 | 0 | 348–351 | none |
+| `caustic_nursery_dome` | constructing | `31f7afc78dee235f` | 0 | 14 | 0 | 345–346 | none |
+| `chitin_spire_dome` | idle | `e23ad44a061cca04` | 1 | 0 | 0 | 166–166 | none |
+| `chitin_spire_dome` | constructing | `e0b23410832e991e` | 1 | 5 | 0 | 172–174 | none |
+| `grove_larva` | idle | `c3fdbdc0d29d27a0` | 0 | 0 | 0 | 141–144 | none |
+| `grove_larva` | walk | `345f5d9af572c6b6` | 0 | 0 | 0 | 138–147 | none |
+| `grove_larva_egg` | idle | `4892832e31f7fca8` | 0 | 8 | 0 | 205–206 | none |
+| `hive_matron` | idle | `4daca81441cad256` | 0 | 0 | 0 | 120–121 | none |
+| `hive_matron` | walk | `b27777b2ad6ff611` | 0 | 0 | 0 | 119–126 | none |
+| `hive_matron` | attack | `60999b0120de3eb5` | 0 | 0 | 0 | 107–131 | 1 frames (14..=14, 272..272 px) |
+| `infestation_nursery_dome` | idle | `9c81fd7e83720460` | 0 | 0 | 0 | 293–295 | none |
+| `infestation_nursery_dome` | constructing | `55404bf20a56556c` | 0 | 0 | 0 | 294–296 | none |
+| `lurker_egg` | idle | `3e476c0bde86a27c` | 1 | 0 | 0 | 215–215 | none |
+| `metamorphic_chamber_dome` | idle | `ed7bfa921bd120aa` | 0 | 0 | 0 | 340–342 | none |
+| `metamorphic_chamber_dome` | constructing | `f1c0e45239f60eb0` | 1 | 0 | 0 | 343–345 | none |
+| `mortar_stag` | idle | `6b741e2da9f144e9` | 0 | 0 | 0 | 160–164 | none |
+| `mortar_stag` | walk | `4043971680219cdc` | 0 | 0 | 0 | 157–164 | none |
+| `mortar_stag` | attack | `db6553fdad36906b` | 0 | 4 | 0 | 150–188 | 2 frames (51..=52, 270..402 px) |
+| `mycelium_shaman` | idle | `6be8f0a7131740b5` | 0 | 0 | 0 | 209–210 | none |
+| `mycelium_shaman` | walk | `5be4429cf751c6ca` | 0 | 4 | 0 | 209–216 | none |
+| `primal_world_tree_dome` | idle | `6fbbf53f0d70dbd0` | 1 | 9 | 0 | 276–278 | none |
+| `primal_world_tree_dome` | constructing | `b012c569845cb54d` | 1 | 0 | 0 | 283–284 | none |
+| `ravager_cocoon` | idle | `4de507e88d4a5397` | 0 | 0 | 0 | 250–251 | none |
+| `razor_mantis` | idle | `bf6b889ce89601c7` | 0 | 0 | 0 | 79–81 | none |
+| `razor_mantis` | walk | `b5fdd37e696ecf83` | 0 | 8 | 0 | 77–81 | none |
+| `razor_mantis` | attack | `89fb28ebb371f07f` | 0 | 23 | 0 | 66–83 | 2 frames (69..=70, 273..395 px) |
+| `rhino_beetle` | idle | `be5fa2956af4ba41` | 1 | 3 | 0 | 288–291 | none |
+| `rhino_beetle` | walk | `fe62f8cf7b63c46b` | 1 | 0 | 0 | 275–289 | none |
+| `rhino_beetle` | attack | `9662db86a03d47b0` | 0 | 42 | 0 | 284–309 | 4 frames (53..=56, 313..962 px) |
+| `sonic_bat` | idle | `c2a91584927c6383` | 0 | 3 | 0 | 202–206 | none |
+| `sonic_bat` | walk | `3e81c51ad314f3f6` | 0 | 149 | 0 | 163–177 | none |
+| `sonic_bat` | attack | `1fa278b8efd4a439` | 0 | 8 | 0 | 149–206 | 14 frames (51..=64, 245..566 px) |
+| `spawning_hollow_dome` | idle | `729baa464d04dd80` | 0 | 0 | 0 | 256–256 | none |
+| `spawning_hollow_dome` | constructing | `37ae897dbee7a6ea` | 0 | 0 | 0 | 249–252 | none |
+| `spine_den_dome` | idle | `6dbfb014a331e191` | 1 | 10 | 0 | 259–261 | none |
+| `spine_den_dome` | constructing | `452abb8df00a7f36` | 1 | 0 | 0 | 252–254 | none |
+| `spore_matriarch` | idle | `10c52a4aaed93cfc` | 0 | 0 | 0 | 192–215 | none |
+| `spore_matriarch` | walk | `0bd2537663e803cb` | 0 | 47 | 0 | 173–202 | 1 frames (94..=94, 276..276 px) |
+| `spore_matriarch` | attack | `1f65bfc3ffa71bb7` | 0 | 4 | 0 | 190–225 | 2 frames (13..=14, 204..230 px) |
+| `spore_spire_dome` | idle | `f2661ba72926d087` | 1 | 4 | 0 | 227–229 | none |
+| `spore_spire_dome` | constructing | `0ff2f2ee5626d864` | 1 | 3 | 0 | 231–235 | none |
+| `spore_vent_dome` | idle | `f14230cf46cdccc0` | 0 | 0 | 0 | 262–263 | none |
+| `spore_vent_dome` | constructing | `ba051032a1f4c389` | 0 | 0 | 0 | 270–275 | none |
+| `stag_behemoth` | idle | `bdbb43b7136acbbf` | 0 | 6 | 0 | 267–272 | none |
+| `stag_behemoth` | walk | `cac2551556280736` | 0 | 0 | 0 | 260–283 | none |
+| `stag_behemoth` | attack | `d2cc8b269170dd9e` | 0 | 240 | 0 | 223–279 | 2 frames (20..=21, 325..336 px) |
+| `subterranean_network_dome` | idle | `efaee82d329612a9` | 0 | 0 | 0 | 300–301 | none |
+| `subterranean_network_dome` | constructing | `96b5c9ae4ef77b6a` | 1 | 0 | 0 | 293–294 | none |
+| `thorn_lasher_dome` | idle | `4705dab2e7b18f70` | 1 | 0 | 0 | 244–245 | none |
+| `thorn_lasher_dome` | constructing | `44db457b3076b287` | 0 | 0 | 0 | 265–266 | none |
+| `thorn_viper` | idle | `1ba823c9ec26baa0` | 0 | 0 | 0 | 176–178 | none |
+| `thorn_viper` | walk | `7ee71a453d65b23d` | 0 | 4 | 0 | 182–198 | none |
+| `thorn_viper` | attack | `62f9fb1491f41060` | 1 | 13 | 0 | 171–186 | none |
+| `tongue_chameleon` | idle | `9f3b3ceefa6e7f1e` | 0 | 0 | 0 | 149–196 | none |
+| `tongue_chameleon` | walk | `a3960a0bbeb72dfd` | 0 | 33 | 0 | 140–196 | 4 frames (30..=33, 250..550 px) |
+| `volatile_tick` | idle | `ec7b5e4307ae4fc0` | 1 | 0 | 0 | 168–174 | none |
+| `volatile_tick` | walk | `362bc3d176c478d4` | 0 | 0 | 0 | 168–173 | none |
+| `volatile_tick` | attack | `0df7dd6f6c2773df` | 1 | 17 | 0 | 155–180 | none |
+
+### 18.2 Scale-lock overrides
+
+The Swarm's existing `loops.overrides` (Swarm media plan §5.3) already take the scale lock off every ground Walk and
+every air Idle and Walk. The default lock refused four more states' seam repair (fitted growth, largest departure from
+the fitted line, against 0.5 %). Each now has `scale_lock: false` under the owner's `pulse_bot` decision as the
+orchestrator extended it (§A7.17). The cross-fade was judged on the restart frames (the last three frames and
+frame 0).
+
+| Identity | State | Growth | Departure | Cross-fade | Why |
+|---|---|---:|---:|---:|---|
+| `rhino_beetle` | Walk | −0.68 % | 1.40 % | 0 | ground Walk |
+| `mortar_stag` | Idle | −0.54 % | 0.92 % | 2 | body single |
+| `thorn_viper` | Idle | −0.79 % | 1.43 % | 2 | body single |
+| `grove_larva` | Idle | −0.67 % | 1.86 % | 2 | body single |
+
+### 18.3 Framing overrides
+
+`rhino_beetle`, `baneling_cocoon`, `ravager_cocoon` and `amber_ferry_dome` render as `UnitSphere`, whose default
+framing is `CenterCrop`. Their g3 clips show a wide creature at 3/4, and the crop cut it: the subject (alpha above 20)
+touched the frame's left edge in every kept frame (30 of 30, 32 of 32, 32 of 32, 32 of 32), and the right edge in 30
+of 30 (`rhino_beetle`), 32 of 32 (`baneling_cocoon`) and 31 of 32 (`amber_ferry_dome`); the sheets showed the
+beetle's rear and horn, the cocoons' legs and the ferry's wings cut off. They get `Letterbox(feather_permille: 30)` in
+`framing.overrides`, as every Swarm creature before them (Swarm media plan D-5). Re-baked, `ravager_cocoon`,
+`baneling_cocoon` and `amber_ferry_dome` touch no edge, and `rhino_beetle` touches the right edge in 4 of its 30
+frames (its Attack's acid spray, as the letterboxed `razor_mantis` and `brood_mite`). The other centre-cropped units
+(`grove_larva`, `grove_larva_egg`, `lurker_egg`) touch no edge and keep the default.
+
+### 18.4 Placeholder retirement and re-installation
+
+The hand-in commit deletes the 33 shipped placeholders' entries from `interim_placeholders.ron` (Q0223 (b)); the bake
+wrote their real files over the placeholder copies. `brood_mite` and `spore_matriarch` are donors, so
+`placeholders install` (Amendment 9) re-copied the 14 placeholders that show them: `sky_leviathan`,
+`brood_lord_cocoon`, `dread_gargoyle`, `dread_nosferatu`, `dread_nosferatu_shroud` (from `spore_matriarch`) and
+`crypt_stalker`, `blighted_bloater`, `blood_batling`, `crypt_grub`, `burial_shroud`, `blighted_bloater_shroud`,
+`prism_weaver`, `astral_vagrant`, `shadow_visitor` (from `brood_mite`), 48.3 MB of PNG. `placeholders check`: 77
+placeholders, every one installed.
+
+### 18.5 What does not ship
+
+| Identity | Cause | Figures |
+|---|---|---|
+| `nectar_worker` | No g3 Cast clip; it publishes Cast (`PublishedActionMissing`) | its other states bake |
+| `sky_leviathan` | No g3 Attack clip | its other states bake |
+| `burrow_scorpion` | No g3 Attack clip | Idle also refused by the scale lock: growth −0.69 %, departure 0.83 % |
+| `amber_ferry_cocoon` | No g3 Walk clip | its Idle bakes |
+| `brood_lord_cocoon` | No g3 Walk clip | its Idle bakes |
+| `moss_seedpod_dome`, `tunnel_maw_dome` | No g3 clip at all | — |
+
+`burrow_scorpion` keeps its format-1 Veo atlas; the others keep their interim placeholders. Each bake that wrote files
+for a held identity was undone (`git checkout`). The ledger lines of the held identities' clips stay as genuine
+hand-ins. `amber_ferry_cocoon` and `brood_lord_cocoon` are wide cocoons like `baneling_cocoon` and `ravager_cocoon`;
+when they ship they will likely need the same framing override.
+
+### 18.6 Verification
+
+- `audit-media --strict --ledger docs/evidence/veo/ledger.jsonl`: 34 of 34 required identities verified; all 36 new
+  atlases `Verified`. `placeholders check`: 77 placeholders, every one installed.
+- **`tools/media_verify/run --rebake auto --diff-base 1429c811`** (a full re-bake, since `media_style.ron` changed)
+  against a blobless clone of the public repository at its three pins: **64 atlases with media, 64 passed, 0
+  failed**, every one re-baked byte for byte (`~/scratch/wp-h4d/media-verify.log`).
+- **Tests** (lavapipe, one target at a time): `asset_baker` `matte_v2_tests`, `media_tests`, `placeholder_tests`,
+  `handin_tests`, `plates_tests`, `provenance_tests`, and the client's `runtime_media_tests`, `battle_card_tests` and
+  `smog_golden_tests`: green. `smog_golden_tests`' four system goldens are re-recorded in their own commit; with
+  `assets` put back to `1429c811`, all 19 tests pass on the old values. `attack_snapshot_gpu_tests`, which stages
+  `rhino_beetle` as its missile soldier, passes 3 of 3 on its new matted atlas. `cargo gate quick`: green. The other
+  client GPU targets are left to the package tier.
+
+### 18.7 Merge of `e657c39f`
+
+- **Ledger.** Append-only: main's 153 new lines (WP-H4b, WP-H4c) first, this package's 87 after them (lines 1940 to
+  2026). The 36 identities were baked again on the merged tree with the same clips, plate sets and command: 72 of 72
+  atlases and manifests byte for byte the same; the 78 state records changed only in `ledger_line`, each by +153.
+- **Textures.** This package's files for its 36 identities; main's for every other identity, so `crypt_stalker`,
+  `blighted_bloater`, `blood_batling` and `dread_nosferatu` keep WP-H4c's atlases. The placeholder list is main's
+  minus the 33 Swarm entries. `placeholders install` re-copied seven placeholders (`sky_leviathan`,
+  `brood_lord_cocoon`, `dread_gargoyle`, `dread_nosferatu_shroud` from `spore_matriarch`; `crypt_grub`,
+  `burial_shroud`, `blighted_bloater_shroud` from `brood_mite`); `placeholders check` passes with 22 placeholders,
+  `audit-media --strict` with 34 of 34, all 36 Swarm atlases `Verified`.
+- **Smog goldens.** With main's values the four system goldens fail on the merged tree; with `assets` put back to
+  `e657c39f` all 19 tests pass on main's values. Re-recorded: startup `0xccc7_e96e_a35b_fffb`, Visual Lab
+  `0xd29d_428d_888c_9652`, swarm `0x4300_2d6c_dbb7_b5fd`, live battle `0x2989_3e82_552d_10a7`; 19 of 19 pass.
