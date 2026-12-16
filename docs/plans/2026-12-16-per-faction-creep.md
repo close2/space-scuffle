@@ -15,15 +15,15 @@ so the Coven spreads the Swarm's purple-brown veined film. This plan makes the l
 - Each cell of creep is drawn with the look of the faction whose source gave it creep.
 
 The simulation is untouched in outcome. Creep stays neutral (5.0.14). No hashed byte, no rule and no world changes
-(§6, §8). One owner question, [Q0230](../questions/open/0230-coven-creep-look.md), settles what the Coven's creep
+(§6, §8). One owner question, [Q0231](../questions/open/0231-coven-creep-look.md), settles what the Coven's creep
 and tumor should look like. Until it is answered and its media exist, the Coven keeps the Swarm's look (D-7).
 
 | Row or question | This plan |
 |---|---|
-| Owner request 2026-12-16 | Built: per-faction creep looks (D-1 to D-6); the Coven's own look waits for Q0230 and media (D-7, WP-M) |
-| Q0230 (new, non-blocking) | Filed: the Coven's creep and tumor look. Default (a): dark dead earth with a tomb as the tumor |
+| Owner request 2026-12-16 | Built: per-faction creep looks (D-1 to D-6); the Coven's own look waits for Q0231 and media (D-7, WP-M) |
+| Q0231 (new, non-blocking) | Filed: the Coven's creep and tumor look. Default (a): dark dead earth with a tomb as the tumor |
 | Q0227 (b) | Unchanged: the Coven's tumor, `grave_cairn`, keeps its interim placeholder until its own atlas exists |
-| Q0078 | Read: it covers effect textures, not terrain textures, so any creep surface texture needs Q0230's answer (D-7) |
+| Q0078 | Read: it covers effect textures, not terrain textures, so any creep surface texture needs Q0231's answer (D-7) |
 
 A full plan is required (charter §6). It is a new presentation mechanic, it changes catalog formats, and it spans
 `sim_types`, `sim_core`, data and `client`. One batch, one package gate.
@@ -57,7 +57,7 @@ A full plan is required (charter §6). It is a new presentation mechanic, it cha
 - **Media (charter §1.2), D-7.**
   - Every look value is a shader or material parameter of the existing procedural creep material. These are allowed
     rendering, as creep plan D-11 decided.
-  - A Coven ground texture, if Q0230's answer wants one, and the tomb-like tumor atlas are **media** for the owner's
+  - A Coven ground texture, if Q0231's answer wants one, and the tomb-like tumor atlas are **media** for the owner's
     pipeline.
   - The interim placeholder rule (Q0223 (b), Q0227 (b)) applies to identity atlases. The tumor already uses it. It
     does not apply to a creep surface, so the Coven keeps the Swarm's look until its media exist.
@@ -333,20 +333,20 @@ No `UnitArchetype`, structure or derivation field is added, so the Coven's deriv
 |---|---|---|---|
 | Colours, gloss, relief, pattern scale, warp, edge noise and softness, glow pulse, minimap tint | Shader and material parameters of the procedural creep material (creep plan D-11) | One global look | Per look, data only |
 | The vein pattern itself (procedural noise in `creep.wgsl`) | Rendering code: a ground material, not a stand-in for media | One pattern | Unchanged; every look uses it |
-| A tileable Coven ground texture (albedo, normal, roughness) | **Media** | None | Only if Q0230's answer asks for one; made by the owner's pipeline; Q0078 does not cover terrain textures, so Q0230 asks |
-| The tumor's atlas (`grave_cairn`, tomb-like) | **Media**, an identity atlas | Interim placeholder of `radar_beacon_dome`, Q0227 (b) | Stays a placeholder until the pipeline delivers; its Veo prompts are written in WP-M after Q0230 |
+| A tileable Coven ground texture (albedo, normal, roughness) | **Media** | None | Only if Q0231's answer asks for one; made by the owner's pipeline; Q0078 does not cover terrain textures, so Q0231 asks |
+| The tumor's atlas (`grave_cairn`, tomb-like) | **Media**, an identity atlas | Interim placeholder of `radar_beacon_dome`, Q0227 (b) | Stays a placeholder until the pipeline delivers; its Veo prompts are written in WP-M after Q0231 |
 
 **Interim rule.**
 - The tumor is an identity atlas, so Q0227 (b)'s placeholder already applies and is kept, labelled in the client as
   today.
 - A creep surface is no identity atlas, and `interim_placeholders.ron` has no form for it, so **the placeholder rule
   does not apply to creep**.
-- Therefore the Coven **keeps the Swarm's look** (`creep_look: None`, inherited) until Q0230 is answered and its
+- Therefore the Coven **keeps the Swarm's look** (`creep_look: None`, inherited) until Q0231 is answered and its
   media exist. No invented Coven palette ships ahead of the owner's choice (charter §1.2, "fail loudly, ask").
-- Recorded in §14. Q0230's option (c) lets the owner choose a parameters-only Coven look at once, which needs no
+- Recorded in §14. Q0231's option (c) lets the owner choose a parameters-only Coven look at once, which needs no
   media.
 
-### D-8. WP-M: the Coven's own look (after Q0230, not in this batch)
+### D-8. WP-M: the Coven's own look (after Q0231, not in this batch)
 
 Planned here so that, if no ground texture is wanted, the answer is data only:
 - **(a) or (b) without a ground texture:**
@@ -487,7 +487,7 @@ of `64x64, 400` and the `creep` row.
 - The orchestrator runs the package gate after hand-back.
 
 ### WP-M (later): the Coven's own look
-D-8, after Q0230 is answered and the pipeline has delivered. It is an amendment here, not part of this batch.
+D-8, after Q0231 is answered and the pipeline has delivered. It is an amendment here, not part of this batch.
 
 ---
 
@@ -506,7 +506,7 @@ D-8, after Q0230 is answered and the pipeline has delivered. It is an amendment 
 
 ## 13. Owner questions
 
-- **[Q0230](../questions/open/0230-coven-creep-look.md)**, non-blocking: what should the Coven's creep and tumor look
+- **[Q0231](../questions/open/0231-coven-creep-look.md)**, non-blocking: what should the Coven's creep and tumor look
   like?
   - (a) dark dead earth with a tomb as the tumor;
   - (b) blood-like;
@@ -518,7 +518,7 @@ D-8, after Q0230 is answered and the pipeline has delivered. It is an amendment 
 
 ## 14. Out of scope and decisions recorded (Q0002)
 
-- **The Coven's own look and its media** are deferred to WP-M (D-7, D-8). Reason: Q0230 decides the look, and its
+- **The Coven's own look and its media** are deferred to WP-M (D-7, D-8). Reason: Q0231 decides the look, and its
   media are the owner's pipeline.
 - **Textured creep surfaces** are designed (D-8) but not built. Reason: their format follows the delivered media.
 - **The Coven keeps the Swarm's look meanwhile**, because the interim placeholder rule does not cover creep (D-7).
@@ -543,7 +543,7 @@ D-8, after Q0230 is answered and the pipeline has delivered. It is an amendment 
 
 ## 16. Numbers (verified on `origin/main` `a86c5f97`, 2026-12-16)
 
-- **Question:** Q0230, the next free number (Q0229 is the last in `closed/`).
+- **Question:** Q0231, the next free number (Q0229 is the last in `closed/`).
 - **Schema:** none taken; `main` is at 94.
 - **Bugs:** none.
 - **Plan date:** 2026-12-16.

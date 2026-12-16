@@ -1,4 +1,4 @@
-# Q0230: How should the Nocturne Coven's creep and creep tumor look?
+# Q0231: How should the Nocturne Coven's creep and creep tumor look?
 
 - **Asked:** 2026-12-16
 - **Blocking:** no
