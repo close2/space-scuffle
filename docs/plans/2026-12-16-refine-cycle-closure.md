@@ -411,3 +411,27 @@ request 2280 (16.375 → 17.527, a zero-room route before). Their traces (scratc
 
 `sim_map`'s suite in release is red only on the four pins §6 names (`contour_route_checksum`, both
 `find_path_with_vision…_corpus_digest` tests, `a_channel_with_room_for_the_margin_keeps_its_route`).
+
+### WP3 — pins, route check, determinism (P-7 and P-8 queued)
+
+- **Pins (§6), one re-record** (`55274998`), each with a proof header that lists every changed request with its
+  bucket and both lengths; the base reproduces every old value (WP0's runs):
+
+| Pin | Before | After | Changed requests |
+|---|---|---|---|
+| `CONTOUR_ROUTE_CHECKSUM` | `0x189b_ff04_8cea_09b9` | `0x3a86_838e_d98c_13e1` | 3 of 1,000: K2 52.934 → 47.353, K2 30.005 → 23.795, K4 32.651 → 32.652 |
+| `PATH_GOLDEN` | `0xa22d_2028_ed1d_1295` | `0x7678_7e44_6220_27d3` | 2: K2 fallback 64.794 → fallback 58.004, K4 83.277 → 83.350 |
+| `CONTOUR_PATH_GOLDEN` | `0x826e_4103_790a_1b71` | `0x98d1_54df_1d88_673d` | 3: K4 57.881 → 57.960, K4 zero-room 70.212 → 70.260 with the margin, K2 zero-room 52.071 → 51.445 with the margin |
+| `ROUTES_WITH_ROOM_FOR_THE_MARGIN` | `0xfeff_042e_30b7_7389` | `0xa908_57a9_893e_2229` | 10 of 42: 2 K2 (21.412 → 21.410), 8 K4 (+0.010 to +0.051) |
+
+  Cornered paths and failures of both golden corpora are unchanged (166 and 200; 255 and 142).
+- **P-6:** `known_refused_routes()` is `[_; 3]`; it lost exactly B-267's first pin and B-286's. The route-check property
+  and `sim_core`'s movement unit tests are green in release (200 passed, 1 ignored as on the base).
+- **P-9:** the four re-recorded `sim_map` pins and the route-check property pass on native debug and release and on
+  `wasm32-wasip1` debug and release (wasmtime).
+- **P-8, first part:** `golden_replay_tests` (6) and `sim_fixtures`'s `fixture_tests` (`DEFAULT_SANDBOX_CHECKSUM`)
+  are green on the tree, unchanged.
+- **P-7 and P-8's runs** (per-scenario `perf stat`, three interleaved runs; the matrix on the 24 development seeds; the
+  showcase on the default seed and seeds 1–8 to tick 3,000; `movement_harness` on seeds 1–1,000 of every family) last
+  over an hour, so they are queued for the orchestrator (`~/scratch/refine-cycles/p78/RUN.sh`), base `c2ca1b83`
+  against tree `55274998`. Their verdicts, WP4's records and the `Done` row wait on them.
