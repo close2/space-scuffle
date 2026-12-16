@@ -147,11 +147,7 @@ impl HealerSpec {
 /// The points restored this tick (plan D-2): the least of `rate`, the `missing` points and the
 /// `affordable` points, never negative.
 #[must_use]
-pub fn restored_this_tick(
-    rate: SimScalar,
-    missing: SimScalar,
-    affordable: SimScalar,
-) -> SimScalar {
+pub fn restored_this_tick(rate: SimScalar, missing: SimScalar, affordable: SimScalar) -> SimScalar {
     rate.min(missing).min(affordable).max(SimScalar::ZERO)
 }
 
@@ -244,7 +240,10 @@ mod tests {
         )?;
         assert_eq!(heal.rate, HealRate::PerTick(SimScalar::from_num(0.504)));
         let autocast = heal.autocast.ok_or("an autocast")?;
-        assert_eq!(autocast.sorts, vec![HealSort::LifeFraction, HealSort::Distance]);
+        assert_eq!(
+            autocast.sorts,
+            vec![HealSort::LifeFraction, HealSort::Distance]
+        );
         assert_eq!(autocast.min_caster_energy, SimScalar::from_i32(5));
         let repair: HealerSpec = ron::from_str(
             "(vital: Life, rate: TargetBuildTime(time_factor: 1.0), \

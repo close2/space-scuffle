@@ -145,9 +145,10 @@ impl SimWorld {
             AbilityTargetKind::TargetPosition => target_pos.is_some(),
             AbilityTargetKind::TargetEntity => target_entity.is_some_and(|id| {
                 self.unit_target_admitted(caster, ability, ability_index, id)
-                    && self.entities.get(&id).is_some_and(|target| {
-                        self.healer_admits_target(ability, target)
-                    })
+                    && self
+                        .entities
+                        .get(&id)
+                        .is_some_and(|target| self.healer_admits_target(ability, target))
             }),
             AbilityTargetKind::InstantSelf | AbilityTargetKind::ToggleMode => false,
         }

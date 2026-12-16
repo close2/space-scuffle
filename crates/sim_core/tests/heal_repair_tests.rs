@@ -13,8 +13,7 @@ use sim_core::world::healing::HealEnd;
 use sim_core::SimWorld;
 use sim_map::{CliffLevel, GameMap, MapCell};
 use sim_types::{
-    AutocastKey, EntityId, PlayerCommand, PlayerId, SimScalar, SimVec2, Tick, TickBundle,
-    UnitOrder,
+    AutocastKey, EntityId, PlayerCommand, PlayerId, SimScalar, SimVec2, Tick, TickBundle, UnitOrder,
 };
 
 const BLUE: u8 = 0;
@@ -101,8 +100,9 @@ fn cast(w: &mut SimWorld, casters: &[EntityId], name: &str, target: EntityId) {
 /// Sets `unit`'s autocast for the ability `name` to `on` through the command.
 fn switch(w: &mut SimWorld, unit: EntityId, name: &str, on: bool) {
     let index = ability(w, unit, name);
+    let holder = w.entities[&unit].unit_type_id;
     let order = UnitOrder::SetAutocast {
-        ability: AutocastKey::Ability { index },
+        ability: AutocastKey::Ability { holder, index },
         on,
     };
     step_with(w, vec![command(BLUE, &[unit], order, false)]);
@@ -161,13 +161,15 @@ fn casts_within(w: &mut SimWorld, caster: EntityId, ticks: u32) -> Option<Entity
 
 /// Steps until a healing of `caster` ends, at most `limit` ticks; its end.
 fn run_to_end(w: &mut SimWorld, caster: EntityId, limit: u32) -> HealEnd {
-    for _ in 0..limit {
-        step(w);
-        if let Some(record) = w.heal_ends().iter().find(|r| r.caster == caster) {
-            return record.end;
-        }
-    }
-    panic!("the healing of {caster:?} did not end within {limit} ticks");
+    (0..limit)
+        .find_map(|_| {
+            step(w);
+            w.heal_ends()
+                .iter()
+                .find(|r| r.caster == caster)
+                .map(|record| record.end)
+        })
+        .expect("the healing ends within the limit")
 }
 
 /// The Heal row's numbers (plan §2.2): 0.504 life per tick, 0.33 energy per point.
@@ -237,7 +239,10 @@ fn heal_stops_when_the_energy_runs_out() {
     let paid_by_start = num(5.0) / heal_price();
     assert!(gained >= paid_by_start, "{gained:?}");
     // At most ~40 ticks pass, so regeneration adds under 40 × 0.0315 = 1.26 energy.
-    assert!(gained < paid_by_start + num(1.26) / heal_price(), "{gained:?}");
+    assert!(
+        gained < paid_by_start + num(1.26) / heal_price(),
+        "{gained:?}"
+    );
     assert!(energy(&w, shuttle) < heal_rate() * heal_price());
     assert!(w.entities[&shuttle].order_queue.is_empty());
     let kept = hp(&w, bot);
@@ -304,7 +309,8 @@ fn heal_admits_only_damaged_own_biological_units() {
         w.entities.get_mut(&id).expect("spawned").hp = max - num(10.0);
     }
     step(&mut w);
-    let accepts = |w: &SimWorld, target| w.would_accept_cast_order(shuttle, index, None, Some(target));
+    let accepts =
+        |w: &SimWorld, target| w.would_accept_cast_order(shuttle, index, None, Some(target));
     assert!(accepts(&w, bot), "a damaged own Biological unit");
     assert!(!accepts(&w, full), "a unit at full life (V-3)");
     assert!(!accepts(&w, enemy), "an enemy");
@@ -330,7 +336,11 @@ fn heal_follows_a_target_that_leaves_reach() {
     let before = hp(&w, bot);
     step(&mut w);
     assert_eq!(hp(&w, bot), before, "nothing restored out of reach");
-    assert_eq!(healing_target(&w, shuttle), Some(bot), "the healing goes on");
+    assert_eq!(
+        healing_target(&w, shuttle),
+        Some(bot),
+        "the healing goes on"
+    );
     let mut resumed = false;
     for _ in 0..200 {
         let before = hp(&w, bot);
@@ -412,15 +422,14 @@ fn thor_rates(w: &SimWorld, thor: EntityId) -> (SimScalar, [SimScalar; 2]) {
     let ticks = SimScalar::from_i32(i32::try_from(arch.build_time_ticks).expect("small"));
     let rate = arch.max_hp / ticks;
     let quarter = num(0.25);
-    let price = |cost: u32| quarter * SimScalar::from_i32(i32::try_from(cost).expect("small")) / arch.max_hp;
+    let price = |cost: u32| {
+        quarter * SimScalar::from_i32(i32::try_from(cost).expect("small")) / arch.max_hp
+    };
     (rate, [price(arch.mineral_cost), price(arch.gas_cost)])
 }
 
 fn bank(w: &SimWorld, owner: u8) -> [u32; 2] {
-    let resources = w
-        .player_resources
-        .get(PlayerId(owner))
-        .expect("a player");
+    let resources = w.player_resources.get(PlayerId(owner)).expect("a player");
     [resources.minerals, resources.gas]
 }
 
@@ -521,12 +530,10 @@ fn repair_admits_own_completed_mechanical_targets() {
         let max = w.entities[&id].max_hp;
         w.entities.get_mut(&id).expect("spawned").hp = max - num(10.0);
     }
-    w.entities
-        .get_mut(&building)
-        .expect("spawned")
-        .is_completed = false;
+    w.entities.get_mut(&building).expect("spawned").is_completed = false;
     step(&mut w);
-    let accepts = |w: &SimWorld, target| w.would_accept_cast_order(drone, index, None, Some(target));
+    let accepts =
+        |w: &SimWorld, target| w.would_accept_cast_order(drone, index, None, Some(target));
     assert!(accepts(&w, dome), "a completed own structure");
     assert!(accepts(&w, other), "another Welder Drone");
     assert!(!accepts(&w, bot), "a Biological-only unit");
@@ -565,4 +572,91 @@ fn auto_repair_is_off_at_creation_and_repairs_when_on() {
     };
     step_with(&mut w, vec![command(BLUE, &[drone], moved, false)]);
     assert_eq!(casts_within(&mut w, drone, 24), None, "a moving drone");
+}
+
+/// Plan §10, D-10: while a healer restores in reach of its target its snapshot reports the
+/// `Attack` state (the row's own Attack clip; no beam is drawn in code).
+#[test]
+fn a_restoring_healer_shows_its_attack_state() {
+    let mut w = world();
+    let shuttle = spawn(&mut w, "repair_shuttle", BLUE, 20.0, 20.0);
+    let bot = spawn(&mut w, "pulse_bot", BLUE, 21.5, 20.0);
+    set_energy(&mut w, shuttle, 200.0);
+    set_hp(&mut w, bot, 5.0);
+    cast(&mut w, &[shuttle], "Heal", bot);
+    assert!(heals_within(&mut w, shuttle, 20));
+    let tick = Tick(w.current_tick);
+    let snapshot = w.step(&TickBundle {
+        tick,
+        commands: Vec::new(),
+        state_checksum: None,
+    });
+    let instance = snapshot
+        .bubbles
+        .iter()
+        .find(|bubble| bubble.entity_id == shuttle)
+        .expect("the shuttle is drawn");
+    assert_eq!(instance.anim_state, sim_types::AnimState::Attack);
+    let mut view = sim_types::PlayerView::default();
+    w.write_player_view(PlayerId(BLUE), &mut view);
+    assert_eq!(
+        view.healing(shuttle).map(|healing| healing.target),
+        Some(bot)
+    );
+}
+
+/// Plan §7.2, battle 52 (`52_welders_repair_thor`): on every matrix seed the Thor analogue never
+/// drops below 85 % of its life, and the owner pays 0.1875 minerals and 0.125 gas per point
+/// restored, within one unit per repairer. The points restored are measured independently of
+/// the payment: a tick on which the Thor took no damage (`ticks_since_last_damage` above 0)
+/// counts its whole life gain as restored, so the measure is a lower bound, and a damaged tick
+/// can hide at most four repairers' rate.
+#[test]
+fn battle_52_keeps_the_thor_above_85_percent_and_pays_per_point() {
+    use sim_fixtures::matchup::{BattleRun, Matrix, MATRIX_RON};
+    let matrix = Matrix::from_ron_str(MATRIX_RON).expect("the shipped matrix parses");
+    let battle = matrix.battle("52_welders_repair_thor").expect("battle 52");
+    for &seed in &matrix.seeds {
+        let mut run = BattleRun::new(
+            battle,
+            sim_fixtures::shipped_catalogs(),
+            seed,
+            matrix.jitter_for(seed),
+        )
+        .expect("the battle sets up");
+        let thor = run.blue[0];
+        let repairers = u32::try_from(run.blue.len() - 1).expect("few");
+        let (rate, price) = thor_rates(&run.world, thor);
+        let floor = run.world.entities[&thor].max_hp * num(0.85);
+        let start_bank = bank(&run.world, BLUE);
+        let (mut measured, mut damaged_ticks) = (SimScalar::ZERO, 0_i32);
+        while !run.is_finished() {
+            let before = run.world.entities[&thor].hp;
+            assert!(run.step().is_empty(), "seed {seed}: no diagnostic");
+            let thor_now = &run.world.entities[&thor];
+            assert!(thor_now.hp >= floor, "seed {seed}: {:?}", thor_now.hp);
+            if thor_now.ticks_since_last_damage > 0 {
+                measured += (thor_now.hp - before).max(SimScalar::ZERO);
+            } else {
+                damaged_ticks += 1;
+            }
+        }
+        let hidden = rate * SimScalar::from_i32(4 * damaged_ticks);
+        let paid = [
+            start_bank[0] - bank(&run.world, BLUE)[0],
+            start_bank[1] - bank(&run.world, BLUE)[1],
+        ];
+        let slack = SimScalar::from_i32(i32::try_from(repairers).expect("few"));
+        for (resource, (&paid, &price)) in paid.iter().zip(&price).enumerate() {
+            let paid = SimScalar::from_i32(i32::try_from(paid).expect("small"));
+            assert!(
+                paid >= measured * price - slack,
+                "seed {seed}, resource {resource}: {paid:?} for {measured:?} points"
+            );
+            assert!(
+                paid <= (measured + hidden) * price,
+                "seed {seed}, resource {resource}: {paid:?} for {measured:?} + {hidden:?}"
+            );
+        }
+    }
 }

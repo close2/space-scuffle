@@ -871,10 +871,10 @@ impl SimWorld {
             AbilityEffectSpec::SiegeModeToggle { .. }
             | AbilityEffectSpec::SwitchMode { .. }
             | AbilityEffectSpec::Detonate
-            | AbilityEffectSpec::Salvage(_) => {}
-            // The target, its damage and range were admitted by `admit_cast` (`casts.rs`, plan
-            // `2026-12-16-heal-and-repair` D-5, V-3); nothing is paid up front.
-            AbilityEffectSpec::Healer(_) => {}
+            | AbilityEffectSpec::Salvage(_)
+            // A healer's target, its damage and range were admitted by `admit_cast` (`casts.rs`,
+            // plan `2026-12-16-heal-and-repair` D-5, V-3); nothing is paid up front.
+            | AbilityEffectSpec::Healer(_) => {}
             AbilityEffectSpec::BlinkTeleport {
                 max_range,
                 placement_range,
@@ -1034,16 +1034,8 @@ impl SimWorld {
             }
             // The upkeep counts it down and removes the structure (D-1).
             AbilityEffectSpec::Salvage(spec) => entity.start_salvage(spec),
-            // The caster heals its target from now on, while its order stays this cast (plan
-            // `2026-12-16-heal-and-repair` D-4); the healing pass restores and pays.
-            AbilityEffectSpec::Healer(_) => {
-                entity.healing =
-                    target_entity.map(|target| crate::world::healing::HealingState {
-                        ability: ability_index,
-                        target,
-                        owed: [SimScalar::ZERO; 2],
-                    });
-            }
+            // The caster heals from now on (plan `2026-12-16-heal-and-repair` D-4).
+            AbilityEffectSpec::Healer(_) => entity.begin_healing(ability_index, target_entity),
         }
 
         // A cast with a prep holds its effect, and one with a finish its caster (plan

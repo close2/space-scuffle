@@ -53,9 +53,6 @@ pub use autocast::{
     AutocastKey, AutocastMask, AutocastSource, AutocastSpec, ToggleNames, MAX_AUTOCASTS,
 };
 pub use cliff::{CliffJumpSpec, CliffTraversalSpec};
-pub use healer::{
-    restored_this_tick, HealDrain, HealRate, HealSort, HealedVital, HealerAutocast, HealerSpec,
-};
 pub use commands::{
     AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AbilityUsage, ArchetypeCapabilities,
     AttackCommand, AttackDashSpec, AttackOrigin, AutoLeaveSpec, AutoRallySpec, BarrierSpec,
@@ -82,6 +79,9 @@ pub use errors::MathError;
 pub use footprint::{
     FootprintShape, QuarterOutline, FOOTPRINT_QUARTERS_PER_CELL, QUARTER_OUTLINE_CAPACITY,
 };
+pub use healer::{
+    restored_this_tick, HealDrain, HealRate, HealSort, HealedVital, HealerAutocast, HealerSpec,
+};
 pub use ids::{
     ArmorClassId, CollisionClass, EntityId, FactionId, HoldId, PerPlayer, PlayerId, PlayerSlot,
     PlayerSlotError, ResourceNodeId, TeamId, Tick, UnitTypeId, WeaponClassId, MAX_PLAYERS,
@@ -95,8 +95,8 @@ pub use placement::{PlacementFlag, PlacementFlags};
 pub use player_view::{
     AbilityLockView, AbilityPrepView, AttackSnapshotView, AutocastView, CarrierView, CastStateView,
     ChannelStateView, CommandOptionView, CommandSubject, CreepGenerationView, FormingView,
-    HangarView, LarvaSpawnerView, LarvaView, MergedView, ModeStateView, OptionLock, OrderPathKind,
-    OrderPathView, PlayerView, PowerFieldView, QueuedItem, QueuedJobView, RallyView,
+    HangarView, HealingView, LarvaSpawnerView, LarvaView, MergedView, ModeStateView, OptionLock,
+    OrderPathKind, OrderPathView, PlayerView, PowerFieldView, QueuedItem, QueuedJobView, RallyView,
     RememberedStructureView, SalvageView, SiteRefusal, StructureAlertView, StructureQueueView,
     UnitMorphView, VisibleNodeView, WarpGateView,
 };

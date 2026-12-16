@@ -1034,6 +1034,14 @@ fn start_hangar(
         .map(|spec| crate::hangar::HangarState::new(&spec))
 }
 
+/// The strike magazine a new unit of `capabilities` holds: stocked as authored (plan
+/// `2026-11-28-broodlings` D-3).
+fn start_magazine(capabilities: &sim_types::ArchetypeCapabilities) -> Option<StrikeMagazineState> {
+    capabilities
+        .strike_magazine
+        .map(StrikeMagazineState::stocked)
+}
+
 /// The larva state a new spawner of `capabilities` holds (plan
 /// `2026-12-02-morphs-larva-warpin-power` WP7); `None` for every other unit.
 fn start_larva(
@@ -1241,9 +1249,7 @@ impl Entity {
             hull_turn_budget: archetype.default_locomotion().turn_rate.raw(),
             hangar: start_hangar(capabilities),
             hangar_link: None,
-            strike_magazine: capabilities
-                .strike_magazine
-                .map(StrikeMagazineState::stocked),
+            strike_magazine: start_magazine(capabilities),
             timed_life: None,
             generating_creep: false,
             morph: None,

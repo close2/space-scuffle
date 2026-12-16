@@ -138,10 +138,14 @@ pub enum AutocastKey {
         /// Index of the left mode in the archetype's `modes`.
         mode: u8,
     },
-    /// A healer ability started by itself ([`AutocastSource::Ability`], resolved): the
-    /// ability's index in its archetype's `abilities` (plan `2026-12-16-heal-and-repair` D-6).
+    /// A healer ability started by itself ([`AutocastSource::Ability`], resolved): the ability
+    /// at `index` of the archetype `holder` (plan `2026-12-16-heal-and-repair` D-6, as built: the
+    /// holder makes the key unambiguous in a selection of several healers, whose abilities may
+    /// share an index).
     Ability {
-        /// Index of the ability in the archetype's `abilities`.
+        /// The archetype that declares the ability.
+        holder: UnitTypeId,
+        /// Index of the ability in the holder's `abilities`.
         index: u8,
     },
 }

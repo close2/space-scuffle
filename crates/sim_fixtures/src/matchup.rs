@@ -103,6 +103,10 @@ pub enum MatchupError {
     /// `2026-12-15-hellbat-archon-battlecruiser` §7.2).
     #[error("a side scripts a merge and none of its units merges")]
     NoMerge,
+    /// A side scripts an autocast switch of an ability that none of its units has an autocast
+    /// for (plan `2026-12-16-heal-and-repair` §7.2).
+    #[error("no unit of the side has an autocast of the ability `{0}`")]
+    NoAutocast(String),
     /// A side's structure could not be placed.
     #[error("cannot place `{structure}`: {source}")]
     Structure {
@@ -351,6 +355,27 @@ pub struct Side {
     /// `2026-12-15-hellbat-archon-battlecruiser` §7.2, U-65).
     #[serde(default)]
     pub merges: Vec<u32>,
+    /// Autocast switches the side sets on later ticks, each for all its living units with an
+    /// autocast of the named ability, in one command (plan `2026-12-16-heal-and-repair` §7.2:
+    /// battle 52's Auto-Repair).
+    #[serde(default)]
+    pub autocasts: Vec<ScriptedAutocast>,
+}
+
+/// An autocast switch a side sets on a given tick, as a player would right-click its button.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ScriptedAutocast {
+    /// The tick (from 0, the tick of the standing orders) the command is issued on.
+    pub tick: u32,
+    /// The ability's catalog `name`; the fixture names it, never production Rust (C5).
+    pub ability: String,
+    /// The switch's new state; on when omitted.
+    #[serde(default = "switched_on")]
+    pub on: bool,
+}
+
+const fn switched_on() -> bool {
+    true
 }
 
 /// A completed structure a side places before its squads spawn.
@@ -956,8 +981,58 @@ fn merge_command(world: &SimWorld, owner: PlayerId, units: &[EntityId]) -> Optio
     })
 }
 
-/// Fails with [`MatchupError::NoMorph`] or [`MatchupError::NoMerge`] when `side` scripts a morph
-/// or a merge that none of `units` can make.
+/// The autocast key of the ability named `ability` on `unit`'s archetype, if an autocast of the
+/// archetype names it.
+fn autocast_key(world: &SimWorld, unit: EntityId, ability: &str) -> Option<sim_types::AutocastKey> {
+    let entity = world.entities.get(&unit)?;
+    let archetype = world.catalog.get(entity.unit_type_id).ok()?;
+    archetype.capabilities.autocasts.iter().find_map(|spec| {
+        let named =
+            matches!(&spec.source, sim_types::AutocastSource::Ability(name) if name == ability);
+        named
+            .then(|| world.catalog.autocast_key(archetype, spec))
+            .flatten()
+    })
+}
+
+/// The command switching the autocast of `switch.ability` of `owner`'s living `units` that have
+/// it (those sharing the first such unit's key) to `switch.on`, or `None` when none lives (plan
+/// `2026-12-16-heal-and-repair` §7.2).
+fn autocast_command(
+    world: &SimWorld,
+    owner: PlayerId,
+    switch: &ScriptedAutocast,
+    units: &[EntityId],
+) -> Option<PlayerCommand> {
+    let living = |unit: &EntityId| {
+        world
+            .entities
+            .get(unit)
+            .is_some_and(sim_core::Entity::is_alive)
+    };
+    let key = units
+        .iter()
+        .filter(|unit| living(unit))
+        .find_map(|&unit| autocast_key(world, unit, &switch.ability))?;
+    let switched: Vec<EntityId> = units
+        .iter()
+        .copied()
+        .filter(|unit| living(unit) && autocast_key(world, *unit, &switch.ability) == Some(key))
+        .collect();
+    Some(PlayerCommand {
+        player_id: owner,
+        entities: switched,
+        order: UnitOrder::SetAutocast {
+            ability: key,
+            on: switch.on,
+        },
+        queue: false,
+    })
+}
+
+/// Fails with [`MatchupError::NoMorph`], [`MatchupError::NoMerge`] or
+/// [`MatchupError::NoAutocast`] when `side` scripts a morph, a merge or an autocast switch that
+/// none of `units` can make.
 fn check_morphs_and_merges(
     world: &SimWorld,
     side: &Side,
@@ -973,6 +1048,11 @@ fn check_morphs_and_merges(
     }
     if !side.merges.is_empty() && merge_command(world, BLUE, units).is_none() {
         return Err(MatchupError::NoMerge);
+    }
+    for switch in &side.autocasts {
+        if autocast_command(world, BLUE, switch, units).is_none() {
+            return Err(MatchupError::NoAutocast(switch.ability.clone()));
+        }
     }
     Ok(())
 }
@@ -1110,7 +1190,8 @@ impl BattleRun {
         self.world.drain_diagnostics().collect()
     }
 
-    /// Adds this tick's deferred standing orders, morphs and merges of both sides to
+    /// Adds this tick's deferred standing orders, morphs, merges and autocast switches of both
+    /// sides to
     /// `commands`, in that order, each side blue first (plan
     /// `2026-12-15-hellbat-archon-battlecruiser` §7.2).
     fn scripted_commands(&self, commands: &mut Vec<PlayerCommand>) {
@@ -1130,6 +1211,9 @@ impl BattleRun {
             }
             if side.merges.contains(&tick) {
                 commands.extend(merge_command(&self.world, owner, units));
+            }
+            for switch in side.autocasts.iter().filter(|switch| switch.tick == tick) {
+                commands.extend(autocast_command(&self.world, owner, switch, units));
             }
         }
     }

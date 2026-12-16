@@ -371,6 +371,14 @@ impl SimWorld {
                 total_ticks: u32::from(total),
             });
         }
+        // Plan `2026-12-16-heal-and-repair` §5: the healing's target, for the order line.
+        if let Some(healing) = entity.healing {
+            out.healings.push(sim_types::HealingView {
+                entity: entity.id,
+                ability_index: healing.ability,
+                target: healing.target,
+            });
+        }
     }
 
     /// The merges completed on the latest tick, in completion order (plan

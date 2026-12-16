@@ -121,7 +121,10 @@ impl UnitCatalog {
                 .iter()
                 .position(|ability| ability.name == *name)
                 .and_then(|index| u8::try_from(index).ok())
-                .map(|index| AutocastKey::Ability { index }),
+                .map(|index| AutocastKey::Ability {
+                    holder: archetype.unit_type_id,
+                    index,
+                }),
         }
     }
 

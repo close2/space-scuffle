@@ -159,6 +159,18 @@ impl Entity {
         }
     }
 
+    /// Records the healing a committed cast of the healer ability at `ability_index` on
+    /// `target` starts (plan D-4): the order stays the cast, nothing is owed yet, and the
+    /// healing pass restores and pays from this tick's upkeep on. A cast without a target
+    /// records nothing.
+    pub(crate) fn begin_healing(&mut self, ability_index: u8, target: Option<EntityId>) {
+        self.healing = target.map(|target| HealingState {
+            ability: ability_index,
+            target,
+            owed: [SimScalar::ZERO; 2],
+        });
+    }
+
     /// The healing this unit performs, if any (plan D-4).
     #[must_use]
     pub const fn healing(&self) -> Option<HealingState> {
@@ -200,7 +212,11 @@ impl SimWorld {
         //      retained scratch list, in ascending id, and stepped.
         // Trade-off: A world with a healer walks the entities twice that tick; the list grows to
         //      its high-water mark once.
-        if self.entities.values().all(|entity| entity.healing.is_none()) {
+        if self
+            .entities
+            .values()
+            .all(|entity| entity.healing.is_none())
+        {
             return;
         }
         let mut healers = std::mem::take(&mut self.effect_scratch.healers);
@@ -239,8 +255,7 @@ impl SimWorld {
         let Some(spec) = ability.effect.healer() else {
             return HealStep::End(HealEnd::CasterLost);
         };
-        let Some(target) = crate::effects::filter::unit_target(&self.entities, state.target)
-        else {
+        let Some(target) = crate::effects::filter::unit_target(&self.entities, state.target) else {
             return HealStep::End(HealEnd::TargetLost);
         };
         if !self.unit_target_admitted(entity, ability, state.ability, target.id) {
@@ -401,7 +416,8 @@ impl SimWorld {
             }
             Payment::Bank { whole, owed } => {
                 let owner = self.entities.get(&caster).map(|entity| entity.owner);
-                if let Some(resources) = owner.and_then(|owner| self.player_resources.get_mut(owner))
+                if let Some(resources) =
+                    owner.and_then(|owner| self.player_resources.get_mut(owner))
                 {
                     resources.minerals = resources.minerals.saturating_sub(whole[0]);
                     resources.gas = resources.gas.saturating_sub(whole[1]);

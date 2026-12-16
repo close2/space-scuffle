@@ -147,7 +147,9 @@ impl SimWorld {
         let largest = self
             .catalog
             .archetypes()
-            .fold(SimScalar::ZERO, |largest, arch| largest.max(arch.collision_radius));
+            .fold(SimScalar::ZERO, |largest, arch| {
+                largest.max(arch.collision_radius)
+            });
         let mut neighbors = std::mem::take(&mut self.effect_scratch.heal_neighbors);
         for &(caster, index) in &scans {
             if let Some(target) = self.heal_autocast_target(caster, index, largest, &mut neighbors)
@@ -226,8 +228,85 @@ fn rank(rule: &HealerAutocast, target: &Entity, edge: SimScalar) -> [SimScalar; 
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
+    use sim_map::{CliffLevel, GameMap, MapCell};
+    use sim_types::{PlayerId, SimVec2, Tick, TickBundle};
+
+    /// Plan §7.1 test 11: the healing pass and the autocast scan allocate nothing in steady
+    /// state. Ten shuttles with Heal on, each beside a damaged Biological unit kept damaged,
+    /// search and heal for 200 ticks after a warm-up; the retained scratch lists of both keep
+    /// their capacity, so none of them grew (the passes allocate in no other place).
+    #[test]
+    fn the_scan_and_the_pass_keep_their_scratch_in_steady_state() {
+        let map = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0)))
+            .expect("invariant: a flat map");
+        let mut world = crate::test_support::world(map, 0x0B_38B);
+        let healer = world
+            .catalog
+            .archetypes()
+            .find(|arch| {
+                arch.capabilities.autocasts.iter().any(|spec| {
+                    matches!(spec.source, AutocastSource::Ability(_)) && spec.on_at_creation
+                })
+            })
+            .map(|arch| arch.unit_type_id)
+            .expect("a shipped healer whose autocast is on at creation");
+        let patient = world
+            .catalog
+            .archetypes()
+            .find(|arch| {
+                arch.attributes
+                    .contains(sim_types::AttributeFlags::BIOLOGICAL)
+                    && !matches!(arch.shape, sim_types::ShapeKind::BuildingDome { .. })
+                    && arch.max_hp > SimScalar::from_i32(40)
+            })
+            .map(|arch| arch.unit_type_id)
+            .expect("a Biological unit");
+        let mut patients = Vec::new();
+        for row in 0..10 {
+            let y = 6 + row * 5;
+            let shuttle = world
+                .spawn_unit(healer, PlayerId(0), SimVec2::from_i32(20, y))
+                .expect("open ground");
+            world.entities.get_mut(&shuttle).expect("spawned").energy = SimScalar::from_i32(200);
+            patients.push(
+                world
+                    .spawn_unit(patient, PlayerId(0), SimVec2::from_i32(22, y))
+                    .expect("open ground"),
+            );
+        }
+        let run = |world: &mut SimWorld| {
+            for &id in &patients {
+                world.entities.get_mut(&id).expect("spawned").hp = SimScalar::from_i32(10);
+            }
+            world.step(&TickBundle {
+                tick: Tick(world.current_tick),
+                commands: Vec::new(),
+                state_checksum: None,
+            });
+            assert!(world.diagnostics().is_empty(), "{:?}", world.diagnostics());
+        };
+        for _ in 0..40 {
+            run(&mut world);
+        }
+        let capacities = |world: &SimWorld| {
+            let scratch = &world.effect_scratch;
+            [
+                scratch.heal_scans.capacity(),
+                scratch.heal_neighbors.capacity(),
+                scratch.healers.capacity(),
+                scratch.heal_ends.capacity(),
+            ]
+        };
+        let warm = capacities(&world);
+        assert!(warm[2] >= 10, "the shuttles heal: {warm:?}");
+        for _ in 0..200 {
+            run(&mut world);
+            assert_eq!(capacities(&world), warm);
+        }
+    }
 
     /// D-6: each id searches on exactly one tick of every period, the one its stagger names, so
     /// a target admissible from tick `t` on is searched for by tick `t + 7` at the latest.

@@ -208,11 +208,7 @@ mod tests {
     #[test]
     fn each_healer_rule_refuses_its_broken_ability() -> TestResult {
         let catalogs = catalogs()?;
-        let archetype = catalogs
-            .units
-            .archetypes()
-            .next()
-            .ok_or("an archetype")?;
+        let archetype = catalogs.units.archetypes().next().ok_or("an archetype")?;
         let good = "(vital: Life, rate: PerTick(0.504), drain: CasterEnergy(per_point: 0.33), \
                     range_slop: 1.0, autocast: Some((range: 6.0, min_caster_energy: 5.0)))";
         assert_eq!(refused(archetype, &healer("TargetEntity", good)?), None);
@@ -295,7 +291,9 @@ mod tests {
             .find(|arch| {
                 arch.faction == repairer.1
                     && arch.unit_type_id != repairer.0
-                    && arch.attributes.contains(sim_types::AttributeFlags::MECHANICAL)
+                    && arch
+                        .attributes
+                        .contains(sim_types::AttributeFlags::MECHANICAL)
             })
             .map(|arch| arch.unit_type_id)
             .ok_or("a Mechanical row of the faction")?;

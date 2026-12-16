@@ -15,7 +15,7 @@
 //! | `Idle` | `Entity::from_archetype`, every task end, arrival | none: every entity starts idle |
 //! | `Constructing` | `production::construction`, when a foundation is placed | a `Build` order, admitted only for a builder that [`UnitArchetype::can_raise`] the structure, or a `PlaceStructure` cast for a structure `placed_by_ability` (plan `2026-12-02-creep` D-10) |
 //! | `Walk` | `movement::locomotion::step_toward` | the actor is not `is_immobile` on that tick |
-//! | `Attack` | `movement::locomotion`, in range during a weapon windup or backswing | the actor is not immobile and has a weapon |
+//! | `Attack` | `movement::locomotion`, in range during a weapon windup or backswing, or a committed healer in reach of its target (plan `2026-12-16-heal-and-repair` D-10) | the actor is not immobile and has a weapon or a healer ability |
 //! | `Cast` | `economy::harvest` at a node, `production::construction` at a foundation | `capabilities.harvester` or `capabilities.can_construct()` |
 //! | `Die` | none | a dying entity leaves the snapshot; its shatter is a combat event |
 //!
@@ -106,6 +106,17 @@ impl UnitArchetype {
     }
 }
 
+impl UnitArchetype {
+    /// Whether an ability of this archetype is a healer (plan `2026-12-16-heal-and-repair`
+    /// D-10): its unit plays `Attack` while it restores a target.
+    #[must_use]
+    pub fn heals(&self) -> bool {
+        self.abilities
+            .iter()
+            .any(|ability| ability.effect.healer().is_some())
+    }
+}
+
 impl UnitCatalog {
     /// Every animation state the simulation can publish for an entity of `archetype`.
     ///
@@ -124,7 +135,10 @@ impl UnitCatalog {
             .with(AnimState::Idle)
             .with_if(AnimState::Constructing, raised)
             .with_if(AnimState::Walk, mobile)
-            .with_if(AnimState::Attack, mobile && archetype.can_ever_be_armed())
+            .with_if(
+                AnimState::Attack,
+                mobile && (archetype.can_ever_be_armed() || archetype.heals()),
+            )
             .with_if(AnimState::Cast, casts)
     }
 }
