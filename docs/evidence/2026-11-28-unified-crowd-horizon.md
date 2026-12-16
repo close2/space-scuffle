@@ -4300,3 +4300,27 @@ adds no constant.
   `cross` part stays deferred.
 - **Not run:** any family sum, matrix, `--permute`, C-0, the bench, XD and the goldens with `D-H22`.
 - **The next evidence block** is §10.65.
+
+### 10.67 Amendment 51 (planning: Q0211 (c), rule `D-H25`, trial G′; plan §55)
+
+Planning agent, 2026-12-16, branch `hz-plan51` (`origin/main` `a86c5f97`, schema 94). Development seeds only (the
+matrix's development seeds on the tree's fixture). **No held-out set was played, traced, replayed or read** (HZ-A, HZ-H,
+HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016); XD was not played; no harness family was run. Nothing was tuned.
+
+- **Scratch** `~/scratch/hz-plan51/` (never committed): `scripts/` (`b294_probe.rs`, `g12.py`, `mkGs.py`, `trace.py`,
+  `swr.py` copied from `~/scratch/hz-wp76/scripts/` unchanged; `mkH25.py`, the `D-H25` prototype patch; `h2.py`, the
+  flip-flop path census; `stallcmp.py`; `build.sh`, `measure.sh`); `bin/` (`kp_b294_probe-{B,G,H}`,
+  `kp_stall_probe-{B,G,H}`; release, `a86c5f97`; G = `mkGs.py Gs gdbg`, H = G + `mkH25.py H`; diffs in
+  `logs/build-{G,H}.diff`); `FIX.ron` (the tree's fixture); `o/B/` (`matrix.txt`, `show.txt`); `RUN.sh`,
+  `RUN.sha256`, `STATE.md`; `wt/` (a detached worktree of `a86c5f97`, removed once the queued run is read).
+- **Base B (plan §55.1),** `g12.py o/B/matrix.txt`: ranged switches 3 (battle 45 seeds 2, 3, 4; ticks 230–246; none a
+  return), flip-flops 0, two-cycles 0; ranged pursuit episodes 9,076; away > diameter 456 (battle 30 76, 31 262, 34
+  83); battle 31 summed away 758.60; away > 0.75 708. Battles in the probe's output: trial G's set plus 43–48. Every
+  G1 figure equals trial G's B′ (§10.55).
+- **Instrument check.** `stallcmp.py` on trial G's own outputs (`~/scratch/hz-wp76/o/{Bp,BpG}/`) reproduces §10.55's
+  moved battles and battle 33's six new clock ends.
+- **Prototype run (plan §55.5): queued, not run.** The gate lock was held by another agent's multi-hour census with a
+  merge gate queued behind it; under the cost rule the run is `RUN.sh` (kprobe G and H, the classifier on B and H,
+  then `g12.py`, `h2.py`, `stallcmp.py`), to be read by the next round as `STATE.md` says, against §55.5's reading
+  stated before any figure existed.
+- **The next evidence block** is the orchestrator's (parallel rounds hold §10.65–§10.66 and §10.68+).
