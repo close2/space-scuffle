@@ -214,13 +214,54 @@ fn is_natural_layer(layer: i32) -> bool {
     return !lattice && !regular;
 }
 
-// D-3: one albedo tap at FAR_SCALE of the frequency, rotated by 37 degrees.
+// D-3: the far-scale albedo at FAR_SCALE of the frequency, rotated by 37 degrees, hex-tiled like
+// the base (albedo only). A single plain tap, as the plan first had it, repeats with a 16-unit
+// period: WP1 measured an autocorrelation peak of 0.85 to 0.90 at 16 units on the top-down
+// captures (evidence docs/evidence/2026-12-16-map-look.md, section 2), so the far tap is
+// hex-tiled too, three albedo taps where the plan budgeted one.
 fn far_albedo(layer: i32, uv: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>) -> vec3<f32> {
     let rot = mat2x2<f32>(FAR_ROTATION_COS, FAR_ROTATION_SIN, -FAR_ROTATION_SIN, FAR_ROTATION_COS);
-    let uv_far = rot * uv * FAR_SCALE;
-    let ddx_far = rot * ddx * FAR_SCALE;
-    let ddy_far = rot * ddy * FAR_SCALE;
-    return textureSampleGrad(albedo_array, albedo_sampler, uv_far, layer, ddx_far, ddy_far).rgb;
+    return hex_albedo(layer, rot * uv * FAR_SCALE, rot * ddx * FAR_SCALE, rot * ddy * FAR_SCALE);
+}
+
+// Hex-tiling of the albedo alone: the three vertex taps of `hex_sample` without the normal and
+// ORM maps.
+fn hex_albedo(layer: i32, uv: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>) -> vec3<f32> {
+    let r = mat2x2<f32>(1.0, 0.0, -0.57735027, 1.15470054);
+    let uv_skew = r * uv;
+    let base = floor(uv_skew);
+    let f = uv_skew - base;
+    var v0 = base;
+    var w = vec3<f32>(1.0 - f.x - f.y, f.x, f.y);
+    if (f.x + f.y >= 1.0) {
+        v0 = base + vec2<f32>(1.0, 1.0);
+        w = vec3<f32>(f.x + f.y - 1.0, 1.0 - f.y, 1.0 - f.x);
+    }
+    let a0 = hex_vertex_albedo(layer, uv, ddx, ddy, v0);
+    let a1 = hex_vertex_albedo(layer, uv, ddx, ddy, base + vec2<f32>(1.0, 0.0));
+    let a2 = hex_vertex_albedo(layer, uv, ddx, ddy, base + vec2<f32>(0.0, 1.0));
+    let lum = vec3<f32>(
+        dot(a0, vec3<f32>(0.299, 0.587, 0.114)),
+        dot(a1, vec3<f32>(0.299, 0.587, 0.114)),
+        dot(a2, vec3<f32>(0.299, 0.587, 0.114)),
+    );
+    var w_sharp = pow(w, vec3<f32>(params.hex_contrast)) * (vec3<f32>(0.5) + lum);
+    w_sharp = w_sharp / (w_sharp.x + w_sharp.y + w_sharp.z + 1e-5);
+    return a0 * w_sharp.x + a1 * w_sharp.y + a2 * w_sharp.z;
+}
+
+// One hex vertex's albedo tap, rotated and offset by the vertex's hash as in `hex_vertex_sample`.
+fn hex_vertex_albedo(
+    layer: i32, uv: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>, vertex: vec2<f32>,
+) -> vec3<f32> {
+    let h = hash2(vec2<i32>(vertex));
+    let theta = h.x * 6.2831853;
+    let c = cos(theta);
+    let s = sin(theta);
+    let uv_r = vec2<f32>(c * uv.x - s * uv.y, s * uv.x + c * uv.y) + h;
+    let ddx_r = vec2<f32>(c * ddx.x - s * ddx.y, s * ddx.x + c * ddx.y);
+    let ddy_r = vec2<f32>(c * ddy.x - s * ddy.y, s * ddy.x + c * ddy.y);
+    return textureSampleGrad(albedo_array, albedo_sampler, uv_r, layer, ddx_r, ddy_r).rgb;
 }
 
 // D-3: how much of the far tap a natural layer's albedo takes, from the footprint (base texture
