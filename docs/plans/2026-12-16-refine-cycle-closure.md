@@ -331,3 +331,25 @@ Build with `CARGO_TARGET_DIR=/home/spacescuffle/cargo-target/refine-cycles`; scr
 
 **Numbers.** No schema step, bug number or question is taken. B-289 and B-286 close at WP4. Stop rules S-1 to S-10
 and properties P-1 to P-10 are local to this plan.
+
+## As built (branch `refine-cycles`)
+
+### WP0 — census and dumps on the base
+
+**Base:** `nav-fixes-plan` `f5fe4d3d` merged with `origin/main` `7ee0f855` (commit `c2ca1b83`); `sim_map`'s sources
+are `main` `1274885e`'s. The census reran §2.1 with the plan's probe (`probe.diff` mode 0; the B-376 probe file left
+out) and a per-request dump of every mesh route (`find_route` and `find_route_in_lane`: request, outcome, fallback and
+zero-room flags, point count, raw length, waypoint digest, and the cycling and bound-hit pulls of that request). The
+scripts and dumps are in `~/scratch/refine-cycles/` (`tools/`, `base/`). One corpus is added to §2.1's:
+`wall_off_tests::a_channel_with_room_for_the_margin_keeps_its_route`, the pin `ROUTES_WITH_ROOM_FOR_THE_MARGIN`, so
+P-3 classifies all four moved `sim_map` pins.
+
+| Corpus | Pulls | At the bound | Cycling | Periods |
+|---|---|---|---|---|
+| §2.1's corpora | 117,034 | 4,699 | 4,699 | 2: 4,644, 4: 55 |
+| `wall_off_tests` pin corpus | 46 | 18 | 18 | 2: 18 |
+| **Total** | **117,080** | **4,717** | **4,717** | **2: 4,662, 4: 55** |
+
+§2.1 reproduces exactly, corpus by corpus, as do the base outcomes of §2.3 (A-1: 58-point fallback, 63.697; all
+known 2,000 flush: 11 fallbacks; exact fit 148 of 154, worst 1.0443; mesh 564 of 565, 1.0220; partial knowledge 489
+of 489, 1.0064). The dumps hold 124,551 requests.

@@ -266,6 +266,17 @@ pub struct FunnelScratch {
     discs: Vec<SimVec2>,
     /// The clamp's candidate offsets along the portal's line (D-2).
     exits: Vec<SimScalar>,
+    /// Pulls whose refinement stopped at its round bound rather than on a converged list, since
+    /// the scratch was built (plan `2026-12-16-refine-cycle-closure` D-3): a diagnostic that no
+    /// route reads, never hashed.
+    pub(crate) bound_hits: u64,
+    /// Cycles the refinement closed since the scratch was built (D-3): a diagnostic that no
+    /// route reads, never hashed.
+    pub(crate) closures: u64,
+    /// The most rounds of any one epoch of any pull since the scratch was built (D-3): the
+    /// rounds from a pull's start, or from its last closure, to its end or its next closure. A
+    /// diagnostic that no route reads, never hashed.
+    pub(crate) longest_epoch: u64,
 }
 
 /// How the funnel turns each rounded vertex's arc into waypoints.
@@ -891,6 +902,7 @@ fn refine(
 ) -> Vec<Anchor> {
     obstacles.scratch.outside.clear();
     let mut round = 0;
+    let mut converged = false;
     while round < 4 * (items.len() + obstacles.scratch.outside.len()) + 8 {
         round += 1;
         if let Some(j) = implied_pass(mesh, &anchors, rho, free) {
@@ -918,6 +930,7 @@ fn refine(
             }
         }
         let Some((j, (vertex, outside))) = violation else {
+            converged = true;
             break;
         };
         if let (true, Anchor::Vertex(v, _)) = (outside, vertex) {
@@ -928,6 +941,11 @@ fn refine(
         }
         anchors.insert(j + 1, vertex);
     }
+    let scratch = &mut *obstacles.scratch;
+    scratch.longest_epoch = scratch
+        .longest_epoch
+        .max(u64::try_from(round).unwrap_or(u64::MAX));
+    scratch.bound_hits += u64::from(!converged);
     anchors
 }
 
