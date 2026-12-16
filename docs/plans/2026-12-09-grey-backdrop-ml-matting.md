@@ -3089,3 +3089,19 @@ packages here keep the Swarm's interim placeholders exact. It changes no rule of
 - **WP-H4d deletes the list entry of each Swarm identity it bakes**, with that identity's placeholder files, in the
   commit that adds its own atlas; the loader refuses an entry whose slug has a real atlas. B-378 closes when the list is
   empty.
+
+## Amendment 10 (owner decision, 2026-12-16): unit keyframes on the API path use Nano Banana 3
+
+The owner decided on 2026-12-16, on the media pipeline guide's comparison of Flow and the API: "then it should be
+stated, that the Api should also use banana 3". It is a documented requirement and a known gap, not work of any
+package here; it changes no rule of this plan for the Flow path.
+
+- **The requirement.** An API path that makes unit keyframes (idle and state keyframes) uses the same image model as
+  Flow: Nano Banana 3, which the media repository's `flow/kf_g3.py` and `flow/kf_states.py` use.
+- **Until it exists, keyframes come from Flow only.** `asset_baker generate-pin` makes idle start pictures with
+  `gemini-nano-banana-2.1` by default, and the image models priced in `assets/media/veo_budget.ron` are
+  `gemini-nano-banana-2.1` and `gemini-3.1-flash-image`, used for effects. Neither is acceptable for unit
+  keyframes. No `asset_baker` command makes state keyframes.
+- **The model id.** This amendment names the model, not a Vertex AI model id. Whoever builds the API keyframe path
+  checks the exact id of Nano Banana 3 against Google's model list at that time.
+- The guide [`docs/guides/media-pipeline.md`](../guides/media-pipeline.md) §5.3 states the gap.
