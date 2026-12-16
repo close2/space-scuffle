@@ -13680,3 +13680,70 @@ B-318, B-310, B-311, B-312, B-313 and B-193; the frontier's `prev_velocity`.
 question is taken. The next `Horizon` amendment is **Amendment 48** (§52), stop rules from **S-H137**, work packages
 from **`WP98`**, rule name **`D-H23`**, evidence **§10.65**. New bugs take numbers from the registry's next free
 number (B-381 at this writing).
+
+## 52. Amendment 48 (design agent for the orchestrator, 2026-12-16) — B-376 Traced: §24.9 Test 8's Length Allowance Leaves Out the `Uniform` Chords at the Vertices `D-H8` Does Not Widen; the Route Is Right and the Test's Bound Is Restated
+
+- **Author:** a design agent for the orchestrator. Charter §6, **short note**: a test-only fix with a single cause
+  and an obvious test. No route, pin, golden or schema moves. **Base:** `origin/main` `1274885e`. **Branch:**
+  `nav-fixes-plan`.
+- **Defect (B-376).** `open_corner_routes_keep_the_uniform_channel_and_their_guarantees` fails for the case kept
+  at `~/scratch/nav-build/b376_open_corner_case.txt`: start cell (3, 15), goal cell (8, 2), tier 0 (r 0.375).
+  The `Open` route is 0.069817 longer than the `Uniform` route, and the test allows 0.069782.
+
+### 52.1 Trace (scratch probe, never committed)
+
+The probe replays the case and reads both routes vertex by vertex. Its source is
+`~/scratch/nav-fixes-plan/probe.diff`, file `probe_b376.rs`.
+
+| Rounded vertex | Widened | `θ` (Uniform → Open) | Chords (U → O) | `Uniform` chord shortfall | `Open` chord shortfall |
+|---|---|---|---|---|---|
+| (5, 15) Right | no, `m` 0.05 on both | 1.3599 → 1.3789 | 2 → 4 | 0.011070 | 0.002898 |
+| (7, 8) Left | yes, `m` 0.05 → 0.1875 | 0.4326 → 0.4971 | 1 → 1 | 0.001430 | 0.002870 |
+| (8, 5) Right | no | 0.5640 → 0.6094 | 1 → 1 | 0.003164 | 0.003989 |
+
+- **The tangent-and-arc routes obey the bound.** The polylines plus their chord shortfalls give the arc routes:
+  15.314516 (`Uniform`) and 15.378426 (`Open`). Their difference, 0.063910, is below `(m − margin) · θ` =
+  0.068351 at the one widened vertex, as §24.4's bound states. The emission is right: every waypoint is on its
+  circle, and the route is legal.
+- **The polyline is what crossed the bound.** Widening (7, 8) turns the route's legs, so the arc round the
+  *unwidened* vertex (5, 15) grows from 1.3599 to 1.3789 rad. That crosses the inscribed emission's halving
+  threshold, 4 · acos(1 − dip / ρ) = 1.3749 rad at ρ = 0.425 and dip 0.025. The arc is then drawn with four chords
+  instead of two. The `Uniform` polyline's two chords fall 0.011070 short of its arc. The `Open` polyline's four
+  chords fall only 0.002898 short. The `Open` polyline is therefore 0.008172 nearer its arc there, and that
+  difference adds to the length.
+- **The test's allowance** adds the `Uniform` chords' shortfall only at the widened vertices. Its own doc gives the
+  reason: "the widened polyline's [chords] need not match". The same holds at every vertex whose arc the widening
+  changes, so the allowance misses this term.
+
+### 52.2 The sound bound and the decision
+
+For inscribed polylines `P_O ≤ A_O` and `A_U = P_U + Σ_all s_U(v)`, where `A` is the tangent-and-arc length, `P` the
+polyline length and `s_U(v)` the `Uniform` chords' shortfall at rounded vertex `v`. §24.4 gives
+`A_O − A_U ≤ Σ_widened (m_j − margin) · θ_j`. So:
+
+> `P_O − P_U ≤ Σ_widened (m_j − margin) · θ_j + Σ_{every rounded vertex} s_U(v)` (+ 2⁻¹⁶)
+
+**Decision (test-only).** §24.9 test 8's length clause is restated to this bound. In the test:
+- the per-widened term becomes `(m − base_m.max(margin)) · angle` alone;
+- `chord_shortfall(&base, v, r + base_m)` is added at **every** rounded vertex the loop reads. A vertex the start
+  departs from inside (D-A3) is still skipped, as for the per-vertex laws; leaving its term out only shrinks the
+  allowance.
+
+N2, N3, the sides and the legality clauses are unchanged. The test's doc comment gets the new bound and the reason
+in one sentence.
+
+**Evidence that the restatement is not a loosening fitted to the case.** The bound is derived above, not read off
+the case. With it, the probe ran the property on 40,000 fresh random cases in release (68 s), and all passed. The
+kept case passes with an allowance of 0.084015 against a growth of 0.069817.
+
+### 52.3 Test, records and numbers
+
+- **Test.** The kept case is committed as a regression line in
+  `crates/sim_map/tests/pathfinding_properties.proptest-regressions` (the `cc 7ece8cf6…` line of the scratch file),
+  in the same commit as the restated allowance. It is red without the restatement and green with it.
+- **Gate.** `cargo gate quick` and `cargo test -p sim_map --test pathfinding_properties --release`.
+- **Records.** `DESIGN.md` B-376: fixed by this amendment, with the commit, at the build. This amendment changes no
+  other row.
+- **Numbers.** No work package, stop rule, rule name, bug or question is taken. The next `Horizon` amendment is
+  still **Amendment 49** (§53), stop rules from **S-H137**, work packages from **`WP98`**, rule name **`D-H23`**,
+  evidence **§10.65**.
