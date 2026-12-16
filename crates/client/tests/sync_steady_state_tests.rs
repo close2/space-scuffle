@@ -513,15 +513,19 @@ fn unready(harness: &Harness, battle: bool) -> Option<String> {
     let images = world.resource::<Assets<Image>>();
     let registry = world.resource::<FlipbookRegistry>();
     let map = world.get_resource::<MapPresentation>();
+    // Atlases live only in the render world (B-388): one is ready once admitted with its
+    // source; map sprites are loaded by the asset server.
     let pending = registry
         .textures_by_id
         .values()
-        .chain(registry.portrait_images_by_id.values())
         .chain(registry.textures.values())
-        .chain(registry.portrait_images.values())
-        .chain(map.iter().flat_map(|map| &map.sprite_images))
-        .filter(|image| !images.contains(*image))
-        .count();
+        .filter(|image| registry.atlas_source(image).is_none())
+        .count()
+        + map
+            .iter()
+            .flat_map(|map| &map.sprite_images)
+            .filter(|image| !images.contains(*image))
+            .count();
     if registry.textures_by_id.is_empty() {
         Some("no flipbook is registered".to_owned())
     } else if pending > 0 {

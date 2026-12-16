@@ -128,13 +128,12 @@ pub fn boot_on_gpu_from(assets: &Path, scenario: &str, size: UVec2, mode: Client
 pub fn ready(harness: &mut Harness) {
     for _ in 0..READY_FRAMES {
         let world = harness.app.world();
-        let images = world.resource::<Assets<Image>>();
         let registry = world.resource::<client::FlipbookRegistry>();
         let loaded = !registry.textures_by_id.is_empty()
             && registry
                 .textures_by_id
                 .values()
-                .all(|image| images.contains(image));
+                .all(|image| registry.atlas_source(image).is_some());
         if loaded && !world.resource::<RenderEntityMap>().is_empty() {
             return;
         }
