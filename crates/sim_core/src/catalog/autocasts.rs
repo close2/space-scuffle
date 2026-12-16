@@ -15,6 +15,8 @@
 //! - a `Morph` entry that names no morph of the archetype, or a morph that is not a structure's
 //!   queue job, is a declared reverse (a reverse switches the autocast off; it never starts by
 //!   itself), or belongs to an archetype that is not a structure;
+//! - an `Ability` entry that names no healer ability of the archetype with an autocast rule (plan
+//!   `2026-12-16-heal-and-repair` D-6);
 //! - a `LeaveMode` entry that names no mode of the archetype with an `auto_leave` rule, a mode
 //!   with an `auto_leave` rule that no `LeaveMode` entry names, or an `auto_leave` range that is
 //!   not positive (plan `2026-12-12-sc2-mechanic-gaps` D-4).
@@ -84,13 +86,18 @@ pub enum AutocastRefusal {
     /// the mode's (plan `2026-12-12-sc2-mechanic-gaps` D-4).
     #[error("a mode with an auto_leave rule needs a LeaveMode autocast")]
     RuleWithoutLeaveMode,
+    /// An `Ability` entry names no ability of the archetype whose effect is a healer with an
+    /// autocast rule (plan `2026-12-16-heal-and-repair` D-6).
+    #[error("an Ability autocast must name a healer ability with an autocast rule")]
+    AbilityWithoutHealerAutocast,
 }
 
 impl UnitCatalog {
     /// The key `spec`, an autocast of `archetype`, resolves to: [`AutocastKey::AttackDash`],
-    /// [`AutocastKey::AcquireExcluded`], the morph's target found by its slug, or the left
-    /// mode's index in `archetype`'s modes. `None` only for a morph slug no archetype has or a
-    /// mode the archetype lacks, which validation refuses.
+    /// [`AutocastKey::AcquireExcluded`], the morph's target found by its slug, the left
+    /// mode's index in `archetype`'s modes, or the named ability's index in its abilities.
+    /// `None` only for a morph slug no archetype has, or a mode or ability the archetype lacks,
+    /// which validation refuses.
     #[must_use]
     pub fn autocast_key(
         &self,
@@ -109,6 +116,12 @@ impl UnitCatalog {
                 .position(|mode| mode.mode_name == *name)
                 .and_then(|index| u8::try_from(index).ok())
                 .map(|mode| AutocastKey::LeaveMode { mode }),
+            AutocastSource::Ability(name) => archetype
+                .abilities
+                .iter()
+                .position(|ability| ability.name == *name)
+                .and_then(|index| u8::try_from(index).ok())
+                .map(|index| AutocastKey::Ability { index }),
         }
     }
 
@@ -200,6 +213,15 @@ impl UnitCatalog {
                 .chain(mode_weapons)
                 .any(|weapon| !weapon.acquire_excludes.is_empty());
                 (!excludes).then_some(AutocastRefusal::NoAcquireExclusion)
+            }
+            AutocastSource::Ability(name) => {
+                let healer = archetype
+                    .abilities
+                    .iter()
+                    .find(|ability| ability.name == *name)
+                    .and_then(|ability| ability.effect.healer())
+                    .is_some_and(|spec| spec.autocast.is_some());
+                (!healer).then_some(AutocastRefusal::AbilityWithoutHealerAutocast)
             }
             AutocastSource::LeaveMode(name) => {
                 let ruled = archetype

@@ -39,6 +39,8 @@ pub(crate) mod landing;
 pub mod merge;
 pub mod mode_switch;
 pub mod mode_zone;
+pub mod healing;
+mod heal_autocast;
 pub mod prep;
 pub(crate) mod presentation;
 pub(crate) mod range_research;
@@ -537,6 +539,9 @@ impl SimWorld {
         // range before acquisition reads its order (plan `2026-11-26-follow-order` Amendment 1).
         self.switch_follows_to_attacks();
         self.acquire_targets();
+        // A healer whose autocast is on looks for a target in the grid acquisition has just
+        // rebuilt, before movement walks it there (plan `2026-12-16-heal-and-repair` D-6).
+        self.start_healer_autocasts();
         self.trigger_attack_dashes();
         self.step_movement_and_steering();
         self.resolve_collisions_and_push();

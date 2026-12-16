@@ -592,6 +592,8 @@ impl SimWorld {
                     if mode_name == name)
                     && self.is_ability_unlocked(arch, viewer, &ability.name)
             }),
+            // A healer ability needs what its cast needs (plan `2026-12-16-heal-and-repair` D-6).
+            AutocastSource::Ability(name) => self.is_ability_unlocked(arch, viewer, name),
             AutocastSource::Morph(_) => {
                 let researched =
                     &Self::upgrades_of(&self.player_upgrades, viewer).completed_upgrade_slugs;

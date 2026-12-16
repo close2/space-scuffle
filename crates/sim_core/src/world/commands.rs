@@ -700,7 +700,9 @@ impl SimWorld {
                     target_entity,
                 ) {
                     if let Some(ent) = self.entities.get_mut(&ent_id) {
-                        ent.order_queue.pop_front();
+                        // A committed healing keeps its order (plan
+                        // `2026-12-16-heal-and-repair` D-4).
+                        ent.complete_cast_order();
                     }
                 }
             }

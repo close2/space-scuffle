@@ -478,6 +478,13 @@ pub enum AbilityEffectSpec {
     /// `voidmulti` AbilData:1851–1862, plan `2026-12-12-sc2-mechanic-gaps` D-1, G1–G9). Only on an `InstantSelf` ability of a
     /// structure row, as catalog validation checks; refused while the structure carries cargo.
     Salvage(SalvageSpec),
+    /// Restores a vital of the target unit over time while the caster's order is this cast
+    /// (5.0.14 `CEffectCreateHealer`: the Medivac's Heal, the SCV's Repair; plan
+    /// `2026-12-16-heal-and-repair` D-1). Only on a `TargetEntity` ability without a channel,
+    /// prep or finish, as catalog validation checks. A targeted cast: admission, approach and
+    /// facing are the cast pipeline's; the commit records the healing on the caster and keeps
+    /// its order, and `sim_core`'s healing pass restores and pays each tick.
+    Healer(crate::healer::HealerSpec),
 }
 
 /// How a structure salvages itself (plan `2026-12-12-sc2-mechanic-gaps` D-1): for
@@ -1057,11 +1064,23 @@ pub struct ChannelSpec {
 
 impl AbilityEffectSpec {
     /// Whether this effect is one the targeted cast pipeline runs when its ability aims at a
-    /// point or a unit: an effect tree or a placed structure. Whether a given ability is a
+    /// point or a unit: an effect tree, a placed structure or a healer. Whether a given ability is a
     /// targeted cast is [`AbilitySpec::is_targeted_cast`], which also reads its target kind.
     #[must_use]
     pub const fn is_targeted_cast(&self) -> bool {
-        matches!(self, Self::Effect(_) | Self::PlaceStructure(_))
+        matches!(
+            self,
+            Self::Effect(_) | Self::PlaceStructure(_) | Self::Healer(_)
+        )
+    }
+
+    /// The healer payload of this effect, if it is one (plan `2026-12-16-heal-and-repair` D-1).
+    #[must_use]
+    pub const fn healer(&self) -> Option<&crate::healer::HealerSpec> {
+        match self {
+            Self::Healer(spec) => Some(spec),
+            _ => None,
+        }
     }
 }
 

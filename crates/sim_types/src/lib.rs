@@ -27,6 +27,7 @@ pub mod effects;
 pub mod enums;
 pub mod errors;
 pub mod footprint;
+pub mod healer;
 pub mod ids;
 pub mod larva;
 pub mod locomotion;
@@ -52,6 +53,9 @@ pub use autocast::{
     AutocastKey, AutocastMask, AutocastSource, AutocastSpec, ToggleNames, MAX_AUTOCASTS,
 };
 pub use cliff::{CliffJumpSpec, CliffTraversalSpec};
+pub use healer::{
+    restored_this_tick, HealDrain, HealRate, HealSort, HealedVital, HealerAutocast, HealerSpec,
+};
 pub use commands::{
     AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AbilityUsage, ArchetypeCapabilities,
     AttackCommand, AttackDashSpec, AttackOrigin, AutoLeaveSpec, AutoRallySpec, BarrierSpec,

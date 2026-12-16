@@ -1329,7 +1329,9 @@ impl SimWorld {
                         if entry.policy.layer == MovementLayer::Air {
                             actor.current_funnel_waypoints.clear();
                         }
-                        actor.order_queue.pop_front();
+                        // A committed healing keeps its order (plan
+                        // `2026-12-16-heal-and-repair` D-4).
+                        actor.complete_cast_order();
                     }
                 }
                 Err(source) => self.report_movement_invariant(source),
@@ -1586,6 +1588,12 @@ impl SimWorld {
                 // brakes into its reach unless the ability stops without deceleration (plan
                 // `2026-12-07-ability-no-deceleration` D-2).
                 let request = (id, ability_index, target_pos, target_entity);
+                // A committed healer keeps its target in reach rather than casting again (plan
+                // `2026-12-16-heal-and-repair` D-5): it holds (gliding on) within the cast range
+                // and walks back into it beyond.
+                if actor.heals_by_front_order() {
+                    return self.healer_motion(entry, actor, ability_index, target_entity, proposal);
+                }
                 let Some(ability) = self.cast_ability(actor, ability_index) else {
                     return Ok(ControlFlow::Break(MotionAction::Cast(PreparedCast {
                         request,
@@ -1697,6 +1705,41 @@ impl SimWorld {
             glide: None,
             turn,
         }))
+    }
+
+    /// The motion of a committed healer (plan `2026-12-16-heal-and-repair` D-5, 5.0.14
+    /// `ReApproachable`): within the cast range of its target it coasts as an idle unit does
+    /// (gliding on, `AllowMovement`); beyond it, it walks towards the target's position this
+    /// tick, braking into its reach unless the ability stops without deceleration. A target gone
+    /// coasts too: the healing pass ends the healing next.
+    fn healer_motion(
+        &self,
+        entry: MotionEntry,
+        actor: &Entity,
+        ability_index: u8,
+        target_entity: Option<EntityId>,
+        mut proposal: MotionProposal,
+    ) -> Result<ControlFlow<MotionAction, (MotionProposal, WalkGoal)>, MovementInvariant> {
+        let approach = self
+            .cast_ability(actor, ability_index)
+            .and_then(|ability| {
+                self.cast_approach_goal(actor, ability, None, target_entity)
+                    .map(|goal| (goal, ability.stops_without_deceleration))
+            });
+        let Some(((goal, reach), no_deceleration)) = approach else {
+            self.coast(entry, actor, &mut proposal)?;
+            if proposal.velocity == SimVec2::ZERO && proposal.anim == AnimState::Walk {
+                proposal.anim = AnimState::Idle;
+            }
+            return Ok(ControlFlow::Break(MotionAction::Commit(proposal)));
+        };
+        Ok(ControlFlow::Continue((
+            proposal,
+            WalkGoal {
+                point: clamp_into_domain(entry.policy, &self.map, goal),
+                brake_short: (!no_deceleration).then_some(reach),
+            },
+        )))
     }
 
     /// The motion of a mobile unit whose front order is a mode switch (plan

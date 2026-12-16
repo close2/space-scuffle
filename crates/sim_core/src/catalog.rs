@@ -64,6 +64,7 @@ mod power;
 mod raised_body;
 pub(crate) mod range_upgrades;
 mod runtime;
+mod healer_validation;
 mod salvage_validation;
 mod section_retiming;
 mod spells;
@@ -1309,6 +1310,7 @@ impl UnitCatalog {
         self.validate_death_spawns()?;
         self.validate_detonations()?;
         self.validate_salvages()?;
+        self.validate_healers()?;
         self.validate_morphs()?;
         self.validate_merges()?;
         self.validate_autocasts()?;

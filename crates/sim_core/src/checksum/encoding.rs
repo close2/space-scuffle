@@ -265,7 +265,8 @@ impl Canonical for sim_types::AutocastMask {
 // Plan `2026-12-07-autocast-toggle` §5 (schema 79): an autocast's key, tag 0 the attack dash, tag
 // 1 a morph followed by its target; Amendment 1, §A1.5 (schema 82): tag 2 the lifted acquisition
 // exclusions, no payload; plan `2026-12-12-sc2-mechanic-gaps` D-4 (rides schema 90): tag 3 a
-// mode's leave followed by the mode's index.
+// mode's leave followed by the mode's index; plan `2026-12-16-heal-and-repair` §6 (schema 95):
+// tag 4 a healer ability started by itself, followed by the ability's index.
 impl Canonical for sim_types::AutocastKey {
     fn encode(&self, encoder: &mut Encoder) {
         match self {
@@ -278,6 +279,10 @@ impl Canonical for sim_types::AutocastKey {
             Self::LeaveMode { mode } => {
                 3_u8.encode(encoder);
                 mode.encode(encoder);
+            }
+            Self::Ability { index } => {
+                4_u8.encode(encoder);
+                index.encode(encoder);
             }
         }
     }
@@ -559,6 +564,7 @@ fields!(Entity {
     detonated,
     // Its D-1: the removal mark, set only on a structure the same tick's reap removes.
     salvaged,
+    healing,
 });
 fields!(MergeState { with, remaining });
 fields!(CastHolds { prep, finish });

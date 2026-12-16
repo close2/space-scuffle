@@ -1,0 +1,568 @@
+//! Heal and Repair on the shipped catalog (plan `2026-12-16-heal-and-repair` §7.1, tests 1 to
+//! 10; B-382): the healer capability's rate and price, its ends, its filter, its re-approach,
+//! and the autocast that starts it by itself.
+//!
+//! Units are named by slug, as tests may: the Repair Shuttle (the Medivac analogue) heals, the
+//! Welder Drone (the SCV analogue) repairs, the Pulse Bot (Light, Biological) and the Colossus
+//! Mech (the Thor analogue: 400 life, 300/200, 1,071 build ticks) are restored. Expected values
+//! are derived from the plan's 5.0.14 numbers in `SimScalar`, never read back from the world.
+
+#![allow(clippy::expect_used, clippy::too_many_lines)]
+
+use sim_core::world::healing::HealEnd;
+use sim_core::SimWorld;
+use sim_map::{CliffLevel, GameMap, MapCell};
+use sim_types::{
+    AutocastKey, EntityId, PlayerCommand, PlayerId, SimScalar, SimVec2, Tick, TickBundle,
+    UnitOrder,
+};
+
+const BLUE: u8 = 0;
+const RED: u8 = 1;
+
+/// A 64 × 64 flat world with the shipped catalogs, stepped once so vision exists.
+fn world() -> SimWorld {
+    let map = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0)))
+        .expect("invariant: a flat map");
+    let mut w = sim_fixtures::world(map, 0x0B_382);
+    step(&mut w);
+    w
+}
+
+fn num(value: f64) -> SimScalar {
+    SimScalar::from_num(value)
+}
+
+fn at(x: f32, y: f32) -> SimVec2 {
+    SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y))
+}
+
+fn spawn(w: &mut SimWorld, slug: &str, owner: u8, x: f32, y: f32) -> EntityId {
+    let kind = w.catalog.id_by_slug(slug).expect("a shipped unit");
+    w.spawn_unit(kind, PlayerId(owner), at(x, y))
+        .expect("invariant: a free spot")
+}
+
+fn structure(w: &mut SimWorld, slug: &str, owner: u8, x: u32, y: u32) -> EntityId {
+    let kind = w.catalog.id_by_slug(slug).expect("a shipped structure");
+    w.spawn_structure(kind, PlayerId(owner), x, y)
+        .expect("invariant: open ground")
+}
+
+fn step_with(w: &mut SimWorld, commands: Vec<PlayerCommand>) {
+    let tick = Tick(w.current_tick);
+    w.step(&TickBundle {
+        tick,
+        commands,
+        state_checksum: None,
+    });
+    let diagnostics: Vec<_> = w.drain_diagnostics().collect();
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+fn step(w: &mut SimWorld) {
+    step_with(w, Vec::new());
+}
+
+fn command(player: u8, units: &[EntityId], order: UnitOrder, queue: bool) -> PlayerCommand {
+    PlayerCommand {
+        player_id: PlayerId(player),
+        entities: units.to_vec(),
+        order,
+        queue,
+    }
+}
+
+/// The index of the ability named `name` on `caster`'s archetype.
+fn ability(w: &SimWorld, caster: EntityId, name: &str) -> u8 {
+    let arch = w
+        .catalog
+        .get(w.entities[&caster].unit_type_id)
+        .expect("registered");
+    let index = arch
+        .abilities
+        .iter()
+        .position(|ability| ability.name == name)
+        .expect("the ability");
+    u8::try_from(index).expect("few abilities")
+}
+
+/// Orders `casters` to cast `name` on `target`.
+fn cast(w: &mut SimWorld, casters: &[EntityId], name: &str, target: EntityId) {
+    let ability_index = ability(w, casters[0], name);
+    let order = UnitOrder::CastAbility {
+        ability_index,
+        target_pos: None,
+        target_entity: Some(target),
+    };
+    step_with(w, vec![command(BLUE, casters, order, false)]);
+}
+
+/// Sets `unit`'s autocast for the ability `name` to `on` through the command.
+fn switch(w: &mut SimWorld, unit: EntityId, name: &str, on: bool) {
+    let index = ability(w, unit, name);
+    let order = UnitOrder::SetAutocast {
+        ability: AutocastKey::Ability { index },
+        on,
+    };
+    step_with(w, vec![command(BLUE, &[unit], order, false)]);
+}
+
+fn hp(w: &SimWorld, id: EntityId) -> SimScalar {
+    w.entities[&id].hp
+}
+
+fn set_hp(w: &mut SimWorld, id: EntityId, value: f64) {
+    w.entities.get_mut(&id).expect("spawned").hp = num(value);
+}
+
+fn energy(w: &SimWorld, id: EntityId) -> SimScalar {
+    w.entities[&id].energy
+}
+
+fn set_energy(w: &mut SimWorld, id: EntityId, value: f64) {
+    w.entities.get_mut(&id).expect("spawned").energy = num(value);
+}
+
+fn healing_target(w: &SimWorld, id: EntityId) -> Option<EntityId> {
+    w.entities[&id].healing().map(|state| state.target)
+}
+
+/// Steps until `caster` heals or `ticks` pass; whether it heals.
+fn heals_within(w: &mut SimWorld, caster: EntityId, ticks: u32) -> bool {
+    for _ in 0..ticks {
+        if w.entities[&caster].healing().is_some() {
+            return true;
+        }
+        step(w);
+    }
+    w.entities[&caster].healing().is_some()
+}
+
+/// The unit `caster` casts `name`'s healer at: its committed healing's target, or the target of
+/// its front cast order.
+fn cast_target(w: &SimWorld, caster: EntityId) -> Option<EntityId> {
+    healing_target(w, caster).or_else(|| match w.entities[&caster].order_queue.front() {
+        Some(&UnitOrder::CastAbility { target_entity, .. }) => target_entity,
+        _ => None,
+    })
+}
+
+/// Steps until `caster` has a cast at a unit (ordered or committed) or `ticks` pass; its target.
+fn casts_within(w: &mut SimWorld, caster: EntityId, ticks: u32) -> Option<EntityId> {
+    for _ in 0..ticks {
+        if let Some(target) = cast_target(w, caster) {
+            return Some(target);
+        }
+        step(w);
+    }
+    cast_target(w, caster)
+}
+
+/// Steps until a healing of `caster` ends, at most `limit` ticks; its end.
+fn run_to_end(w: &mut SimWorld, caster: EntityId, limit: u32) -> HealEnd {
+    for _ in 0..limit {
+        step(w);
+        if let Some(record) = w.heal_ends().iter().find(|r| r.caster == caster) {
+            return record.end;
+        }
+    }
+    panic!("the healing of {caster:?} did not end within {limit} ticks");
+}
+
+/// The Heal row's numbers (plan §2.2): 0.504 life per tick, 0.33 energy per point.
+fn heal_rate() -> SimScalar {
+    num(0.504)
+}
+
+fn heal_price() -> SimScalar {
+    num(0.33)
+}
+
+fn shuttle_regen(w: &SimWorld, shuttle: EntityId) -> SimScalar {
+    w.catalog
+        .get(w.entities[&shuttle].unit_type_id)
+        .expect("registered")
+        .energy_regen_per_tick
+}
+
+/// Test 1. A Repair Shuttle with 50 energy beside a Pulse Bot at 10 life restores 0.504 per
+/// tick and spends 0.33 per point: over 50 restoring ticks the bot gains 50 × 0.504 = 25.2 and
+/// the shuttle's energy changes by 50 × (0.0315 − 0.504 × 0.33), exactly in `SimScalar`.
+#[test]
+fn heal_restores_at_its_rate_and_price() {
+    let mut w = world();
+    let shuttle = spawn(&mut w, "repair_shuttle", BLUE, 20.0, 20.0);
+    let bot = spawn(&mut w, "pulse_bot", BLUE, 21.5, 20.0);
+    set_energy(&mut w, shuttle, 50.0);
+    set_hp(&mut w, bot, 10.0);
+    cast(&mut w, &[shuttle], "Heal", bot);
+    assert!(heals_within(&mut w, shuttle, 20), "the heal commits");
+    let regen = shuttle_regen(&w, shuttle);
+    let per_tick_energy = regen - heal_rate() * heal_price();
+    let (hp0, energy0) = (hp(&w, bot), energy(&w, shuttle));
+    for tick in 0..50 {
+        let (before_hp, before_energy) = (hp(&w, bot), energy(&w, shuttle));
+        step(&mut w);
+        assert_eq!(hp(&w, bot) - before_hp, heal_rate(), "tick {tick}");
+        assert_eq!(
+            energy(&w, shuttle) - before_energy,
+            per_tick_energy,
+            "tick {tick}"
+        );
+    }
+    assert_eq!(hp(&w, bot) - hp0, heal_rate() * SimScalar::from_i32(50));
+    assert_eq!(
+        energy(&w, shuttle) - energy0,
+        per_tick_energy * SimScalar::from_i32(50)
+    );
+    assert!(hp0 >= num(10.0) && hp0 < num(10.0) + heal_rate() * SimScalar::from_i32(20));
+}
+
+/// Test 2. A shuttle with 5 energy restores what its energy pays for (5 ÷ 0.33 = 15.15 life,
+/// plus what the regeneration of those ticks pays), then ends `OutOfEnergy` with its energy
+/// spent; the bot keeps the life.
+#[test]
+fn heal_stops_when_the_energy_runs_out() {
+    let mut w = world();
+    let shuttle = spawn(&mut w, "repair_shuttle", BLUE, 20.0, 20.0);
+    let bot = spawn(&mut w, "pulse_bot", BLUE, 21.5, 20.0);
+    set_energy(&mut w, shuttle, 5.0);
+    set_hp(&mut w, bot, 5.0);
+    let start = hp(&w, bot);
+    cast(&mut w, &[shuttle], "Heal", bot);
+    let end = run_to_end(&mut w, shuttle, 200);
+    assert_eq!(end, HealEnd::OutOfEnergy);
+    let gained = hp(&w, bot) - start;
+    let paid_by_start = num(5.0) / heal_price();
+    assert!(gained >= paid_by_start, "{gained:?}");
+    // At most ~40 ticks pass, so regeneration adds under 40 × 0.0315 = 1.26 energy.
+    assert!(gained < paid_by_start + num(1.26) / heal_price(), "{gained:?}");
+    assert!(energy(&w, shuttle) < heal_rate() * heal_price());
+    assert!(w.entities[&shuttle].order_queue.is_empty());
+    let kept = hp(&w, bot);
+    step(&mut w);
+    assert_eq!(hp(&w, bot), kept, "the bot keeps the life");
+}
+
+/// Test 3. A heal stops on full without over-filling, ends `Full`, and the queue advances to
+/// the order queued behind it.
+#[test]
+fn heal_stops_on_full_and_the_queue_advances() {
+    let mut w = world();
+    let shuttle = spawn(&mut w, "repair_shuttle", BLUE, 20.0, 20.0);
+    let bot = spawn(&mut w, "pulse_bot", BLUE, 21.5, 20.0);
+    set_energy(&mut w, shuttle, 50.0);
+    let max = w.entities[&bot].max_hp;
+    w.entities.get_mut(&bot).expect("spawned").hp = max - num(1.0);
+    let heal = UnitOrder::CastAbility {
+        ability_index: ability(&w, shuttle, "Heal"),
+        target_pos: None,
+        target_entity: Some(bot),
+    };
+    let moved = UnitOrder::Move {
+        target: at(30.0, 30.0),
+    };
+    // The cast and the order queued behind it arrive together; the end is read from the next
+    // tick on, so the commit lands no earlier than that tick's upkeep.
+    w.entities.get_mut(&shuttle).expect("spawned").heading = sim_types::SimAngle::ZERO;
+    step_with(
+        &mut w,
+        vec![
+            command(BLUE, &[shuttle], heal, false),
+            command(BLUE, &[shuttle], moved, true),
+        ],
+    );
+    let end = if let Some(record) = w.heal_ends().iter().find(|r| r.caster == shuttle) {
+        record.end
+    } else {
+        run_to_end(&mut w, shuttle, 50)
+    };
+    assert_eq!(end, HealEnd::Full);
+    assert_eq!(hp(&w, bot), max);
+    assert!(matches!(
+        w.entities[&shuttle].order_queue.front(),
+        Some(UnitOrder::Move { .. })
+    ));
+}
+
+/// Test 4. Heal refuses a structure, a Mechanical-only unit, an enemy, itself and a unit at full
+/// life (V-3); it accepts a damaged own Biological unit.
+#[test]
+fn heal_admits_only_damaged_own_biological_units() {
+    let mut w = world();
+    let shuttle = spawn(&mut w, "repair_shuttle", BLUE, 20.0, 20.0);
+    set_energy(&mut w, shuttle, 50.0);
+    let index = ability(&w, shuttle, "Heal");
+    let bot = spawn(&mut w, "pulse_bot", BLUE, 22.0, 20.0);
+    let full = spawn(&mut w, "pulse_bot", BLUE, 22.0, 22.0);
+    let enemy = spawn(&mut w, "pulse_bot", RED, 22.0, 18.0);
+    let mech = spawn(&mut w, "colossus_mech", BLUE, 16.0, 20.0);
+    let dome = structure(&mut w, "capacitor_dome", BLUE, 24, 24);
+    for id in [bot, enemy, mech, dome, shuttle] {
+        let max = w.entities[&id].max_hp;
+        w.entities.get_mut(&id).expect("spawned").hp = max - num(10.0);
+    }
+    step(&mut w);
+    let accepts = |w: &SimWorld, target| w.would_accept_cast_order(shuttle, index, None, Some(target));
+    assert!(accepts(&w, bot), "a damaged own Biological unit");
+    assert!(!accepts(&w, full), "a unit at full life (V-3)");
+    assert!(!accepts(&w, enemy), "an enemy");
+    assert!(!accepts(&w, mech), "a Mechanical-only unit");
+    assert!(!accepts(&w, dome), "a structure");
+    assert!(!accepts(&w, shuttle), "itself");
+}
+
+/// Test 5 (V-1, Q0232 U-72 (a)). A healed bot carried out of reach pauses the restore (beyond
+/// 4 + 1 edge to edge) without ending it; the shuttle follows and restoring resumes in reach.
+#[test]
+fn heal_follows_a_target_that_leaves_reach() {
+    let mut w = world();
+    let shuttle = spawn(&mut w, "repair_shuttle", BLUE, 20.0, 20.0);
+    let bot = spawn(&mut w, "pulse_bot", BLUE, 21.5, 20.0);
+    set_energy(&mut w, shuttle, 200.0);
+    set_hp(&mut w, bot, 5.0);
+    cast(&mut w, &[shuttle], "Heal", bot);
+    assert!(heals_within(&mut w, shuttle, 20));
+    step(&mut w);
+    // Carry the bot 9 world units away: its edge is beyond 4 + 1 of the shuttle's.
+    w.entities.get_mut(&bot).expect("spawned").position = at(30.0, 20.0);
+    let before = hp(&w, bot);
+    step(&mut w);
+    assert_eq!(hp(&w, bot), before, "nothing restored out of reach");
+    assert_eq!(healing_target(&w, shuttle), Some(bot), "the healing goes on");
+    let mut resumed = false;
+    for _ in 0..200 {
+        let before = hp(&w, bot);
+        step(&mut w);
+        assert!(w.heal_ends().is_empty(), "{:?}", w.heal_ends());
+        if hp(&w, bot) > before {
+            resumed = true;
+            break;
+        }
+    }
+    assert!(resumed, "the shuttle walked back into reach and restored");
+    let radius = |id: EntityId| {
+        w.catalog
+            .get(w.entities[&id].unit_type_id)
+            .expect("registered")
+            .collision_radius
+    };
+    let edge = w.entities[&shuttle]
+        .position
+        .distance(w.entities[&bot].position)
+        - radius(shuttle)
+        - radius(bot);
+    assert!(edge <= num(5.0) + num(0.2), "{edge:?}");
+}
+
+/// Test 6 (Q0232 U-70 (a)). An idle shuttle with Heal on and at least 5 energy heals the
+/// lowest-life-fraction Biological unit within 6 within 8 ticks; with the switch off, with 4
+/// energy, or while moving, it does not.
+#[test]
+fn autocast_heal_takes_the_lowest_life_fraction() {
+    let setup = |energy_points: f64| {
+        let mut w = world();
+        let shuttle = spawn(&mut w, "repair_shuttle", BLUE, 20.0, 20.0);
+        let low = spawn(&mut w, "pulse_bot", BLUE, 24.0, 20.0);
+        let near = spawn(&mut w, "pulse_bot", BLUE, 21.5, 20.0);
+        let far = spawn(&mut w, "pulse_bot", BLUE, 40.0, 20.0);
+        set_hp(&mut w, low, 10.0);
+        set_hp(&mut w, near, 30.0);
+        set_hp(&mut w, far, 1.0);
+        set_energy(&mut w, shuttle, energy_points);
+        (w, shuttle, low)
+    };
+    let (mut w, shuttle, low) = setup(50.0);
+    assert!(
+        w.entities[&shuttle].autocast().is_on(0),
+        "Heal is on at creation"
+    );
+    assert_eq!(
+        casts_within(&mut w, shuttle, 8),
+        Some(low),
+        "found within the period"
+    );
+    assert!(heals_within(&mut w, shuttle, 40), "and healed");
+    assert_eq!(healing_target(&w, shuttle), Some(low));
+
+    let (mut w, shuttle, _) = setup(50.0);
+    switch(&mut w, shuttle, "Heal", false);
+    assert_eq!(casts_within(&mut w, shuttle, 24), None, "switched off");
+
+    let (mut w, shuttle, _) = setup(4.0);
+    // The regeneration of 24 ticks (0.756) keeps it below 5.
+    assert_eq!(casts_within(&mut w, shuttle, 24), None, "under 5 energy");
+
+    let (mut w, shuttle, _) = setup(50.0);
+    let moved = UnitOrder::Move {
+        target: at(20.0, 60.0),
+    };
+    step_with(&mut w, vec![command(BLUE, &[shuttle], moved, false)]);
+    assert_eq!(casts_within(&mut w, shuttle, 24), None, "moving");
+}
+
+/// Repair's numbers on the Thor analogue (plan §2.3): life per tick per repairer, and minerals
+/// and gas per point.
+fn thor_rates(w: &SimWorld, thor: EntityId) -> (SimScalar, [SimScalar; 2]) {
+    let arch = w
+        .catalog
+        .get(w.entities[&thor].unit_type_id)
+        .expect("registered");
+    let ticks = SimScalar::from_i32(i32::try_from(arch.build_time_ticks).expect("small"));
+    let rate = arch.max_hp / ticks;
+    let quarter = num(0.25);
+    let price = |cost: u32| quarter * SimScalar::from_i32(i32::try_from(cost).expect("small")) / arch.max_hp;
+    (rate, [price(arch.mineral_cost), price(arch.gas_cost)])
+}
+
+fn bank(w: &SimWorld, owner: u8) -> [u32; 2] {
+    let resources = w
+        .player_resources
+        .get(PlayerId(owner))
+        .expect("a player");
+    [resources.minerals, resources.gas]
+}
+
+fn set_bank(w: &mut SimWorld, owner: u8, minerals: u32, gas: u32) {
+    let resources = w
+        .player_resources
+        .get_mut(PlayerId(owner))
+        .expect("a player");
+    resources.minerals = minerals;
+    resources.gas = gas;
+}
+
+/// Test 7. Two Welder Drones repairing a Thor analogue at 100 life each restore 400 ÷ 1,071 per
+/// tick; when the Thor is full (300 points) the owner has paid at most 300 × 0.1875 = 56.25
+/// minerals and 300 × 0.125 = 37.5 gas, and less by under one unit per repairer (U-69 (a)).
+#[test]
+fn repair_restores_at_the_build_rate_for_a_quarter_of_the_cost() {
+    let mut w = world();
+    let thor = spawn(&mut w, "colossus_mech", BLUE, 20.0, 20.0);
+    let left = spawn(&mut w, "welder_drone", BLUE, 18.5, 20.0);
+    let right = spawn(&mut w, "welder_drone", BLUE, 21.5, 20.0);
+    set_hp(&mut w, thor, 100.0);
+    set_bank(&mut w, BLUE, 1000, 1000);
+    let (rate, price) = thor_rates(&w, thor);
+    cast(&mut w, &[left, right], "Repair", thor);
+    let start_bank = bank(&w, BLUE);
+    let start_hp = hp(&w, thor);
+    let mut both = false;
+    for _ in 0..2000 {
+        let before = hp(&w, thor);
+        step(&mut w);
+        let delta = hp(&w, thor) - before;
+        if delta == rate + rate {
+            both = true;
+        }
+        assert!(delta <= rate + rate, "{delta:?}");
+        if hp(&w, thor) == w.entities[&thor].max_hp {
+            break;
+        }
+    }
+    assert!(both, "both drones restored at the build rate on one tick");
+    assert_eq!(hp(&w, thor), w.entities[&thor].max_hp);
+    let restored = hp(&w, thor) - start_hp;
+    let paid = [
+        start_bank[0] - bank(&w, BLUE)[0],
+        start_bank[1] - bank(&w, BLUE)[1],
+    ];
+    for (resource, (&paid, &price)) in paid.iter().zip(&price).enumerate() {
+        let owed = restored * price;
+        let paid = SimScalar::from_i32(i32::try_from(paid).expect("small"));
+        assert!(paid <= owed, "resource {resource}: {paid:?} > {owed:?}");
+        assert!(
+            paid > owed - SimScalar::from_i32(2),
+            "resource {resource}: {paid:?} vs {owed:?}"
+        );
+    }
+    let ends: Vec<_> = w.heal_ends().iter().map(|r| r.end).collect();
+    assert!(ends.iter().all(|end| *end == HealEnd::Full), "{ends:?}");
+}
+
+/// Test 8. With 2 minerals a repair ends `Unaffordable`; the bank never pays more than it holds.
+/// It restores at most (2 + 1) ÷ 0.1875 points: the 2 whole minerals paid, plus the running cost
+/// under one mineral that U-69 (a) drops when the repair ends (the plan's "2 ÷ 0.1875 + one tick"
+/// left that remainder out; restated in its As built).
+#[test]
+fn repair_stops_when_the_bank_cannot_pay() {
+    let mut w = world();
+    let thor = spawn(&mut w, "colossus_mech", BLUE, 20.0, 20.0);
+    let drone = spawn(&mut w, "welder_drone", BLUE, 21.5, 20.0);
+    set_hp(&mut w, thor, 100.0);
+    set_bank(&mut w, BLUE, 2, 1000);
+    let (rate, price) = thor_rates(&w, thor);
+    let start = hp(&w, thor);
+    cast(&mut w, &[drone], "Repair", thor);
+    let end = run_to_end(&mut w, drone, 2000);
+    assert_eq!(end, HealEnd::Unaffordable);
+    let restored = hp(&w, thor) - start;
+    assert!(restored <= num(3.0) / price[0], "{restored:?}");
+    assert!(restored >= num(2.0) / price[0] - rate, "{restored:?}");
+    assert!(restored > SimScalar::ZERO);
+    assert_eq!(bank(&w, BLUE)[0], 0, "both minerals paid, no more");
+}
+
+/// Test 9. A drone repairs a completed own structure and another Welder Drone (Mechanical), not
+/// a Pulse Bot, not a structure under construction, not an enemy.
+#[test]
+fn repair_admits_own_completed_mechanical_targets() {
+    let mut w = world();
+    let drone = spawn(&mut w, "welder_drone", BLUE, 20.0, 20.0);
+    let index = ability(&w, drone, "Repair");
+    let dome = structure(&mut w, "capacitor_dome", BLUE, 24, 24);
+    // A structure that provides no supply, so an unfinished one keeps the supply ledger valid.
+    let building = structure(&mut w, "assembly_bay_dome", BLUE, 30, 24);
+    let other = spawn(&mut w, "welder_drone", BLUE, 22.0, 18.0);
+    let bot = spawn(&mut w, "pulse_bot", BLUE, 22.0, 22.0);
+    let enemy = spawn(&mut w, "welder_drone", RED, 18.0, 18.0);
+    for id in [dome, building, other, bot, enemy] {
+        let max = w.entities[&id].max_hp;
+        w.entities.get_mut(&id).expect("spawned").hp = max - num(10.0);
+    }
+    w.entities
+        .get_mut(&building)
+        .expect("spawned")
+        .is_completed = false;
+    step(&mut w);
+    let accepts = |w: &SimWorld, target| w.would_accept_cast_order(drone, index, None, Some(target));
+    assert!(accepts(&w, dome), "a completed own structure");
+    assert!(accepts(&w, other), "another Welder Drone");
+    assert!(!accepts(&w, bot), "a Biological-only unit");
+    assert!(!accepts(&w, building), "a structure under construction");
+    assert!(!accepts(&w, enemy), "an enemy");
+}
+
+/// Test 10. Auto-Repair is off at creation; switched on, an idle drone repairs a damaged
+/// structure within 7 by itself; a drone carrying out an order (a move) does not.
+#[test]
+fn auto_repair_is_off_at_creation_and_repairs_when_on() {
+    let setup = || {
+        let mut w = world();
+        let drone = spawn(&mut w, "welder_drone", BLUE, 20.0, 20.0);
+        let dome = structure(&mut w, "capacitor_dome", BLUE, 24, 20);
+        let max = w.entities[&dome].max_hp;
+        w.entities.get_mut(&dome).expect("spawned").hp = max - num(50.0);
+        (w, drone, dome)
+    };
+    let (mut w, drone, dome) = setup();
+    assert!(!w.entities[&drone].autocast().is_on(0), "off at creation");
+    assert_eq!(casts_within(&mut w, drone, 24), None, "no repair while off");
+    switch(&mut w, drone, "Repair", true);
+    assert_eq!(
+        casts_within(&mut w, drone, 8),
+        Some(dome),
+        "found within the period"
+    );
+    assert!(heals_within(&mut w, drone, 60), "and repaired on contact");
+    assert_eq!(healing_target(&w, drone), Some(dome));
+
+    let (mut w, drone, _) = setup();
+    switch(&mut w, drone, "Repair", true);
+    let moved = UnitOrder::Move {
+        target: at(20.0, 60.0),
+    };
+    step_with(&mut w, vec![command(BLUE, &[drone], moved, false)]);
+    assert_eq!(casts_within(&mut w, drone, 24), None, "a moving drone");
+}

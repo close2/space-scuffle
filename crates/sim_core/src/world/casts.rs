@@ -85,6 +85,9 @@ impl SimWorld {
     ) -> bool {
         match effect {
             AbilityEffectSpec::Effect(key) => self.catalog.spells().effect_id(key).is_some(),
+            // A healer's target is judged by `cast_target_admitted` (plan
+            // `2026-12-16-heal-and-repair` D-1).
+            AbilityEffectSpec::Healer(_) => true,
             AbilityEffectSpec::PlaceStructure(spec) => {
                 match (self.placed_structure(spec), target_pos) {
                     (Some(structure), Some(point)) => self
@@ -128,7 +131,9 @@ impl SimWorld {
     /// Whether the cast's target suits the ability (plan D-7.7): a point for a point ability;
     /// for a unit ability a unit that lives in the world, passes the ability's `target_filter`
     /// for the caster, and is the caster's owner's own or seen by that owner (a visible cell,
-    /// and detected if concealed).
+    /// and detected if concealed) ([`Self::unit_target_admitted`]); for a healer, also a unit
+    /// the healer can restore ([`Self::healer_admits_target`], plan
+    /// `2026-12-16-heal-and-repair` V-3).
     pub(super) fn cast_target_admitted(
         &self,
         caster: &Entity,
@@ -138,33 +143,49 @@ impl SimWorld {
     ) -> bool {
         match ability.target_kind {
             AbilityTargetKind::TargetPosition => target_pos.is_some(),
-            AbilityTargetKind::TargetEntity => {
-                // No ability admits an untargetable unit (plan
-                // `2026-12-15-hellbat-archon-battlecruiser` D-8).
-                let Some(target) = target_entity
-                    .and_then(|id| unit_target(&self.entities, id))
-                    .filter(|target| !target.status_modifiers().untargetable)
-                else {
-                    return false;
-                };
-                let filtered = ability.target_filter.as_ref().is_none_or(|filter| {
-                    self.catalog
-                        .spells()
-                        .resolve_filter(filter)
-                        .is_some_and(|resolved| {
-                            let context = cast_context(caster, ability_index, target.id);
-                            passes_filter(
-                                resolved,
-                                &context,
-                                target,
-                                (&self.catalog, &self.effects, &self.entities),
-                            )
-                        })
-                });
-                filtered && (target.owner == caster.owner || self.is_seen_by(caster.owner, target))
-            }
+            AbilityTargetKind::TargetEntity => target_entity.is_some_and(|id| {
+                self.unit_target_admitted(caster, ability, ability_index, id)
+                    && self.entities.get(&id).is_some_and(|target| {
+                        self.healer_admits_target(ability, target)
+                    })
+            }),
             AbilityTargetKind::InstantSelf | AbilityTargetKind::ToggleMode => false,
         }
+    }
+
+    /// Whether the unit `target_entity` suits a unit ability of `caster` (plan D-7.7): it lives
+    /// in the world, is targetable, passes the ability's `target_filter` for the caster, and is
+    /// the caster's owner's own or seen by that owner. The healing pass asks it every tick
+    /// (plan `2026-12-16-heal-and-repair` D-4).
+    pub(super) fn unit_target_admitted(
+        &self,
+        caster: &Entity,
+        ability: &AbilitySpec,
+        ability_index: u8,
+        target_entity: EntityId,
+    ) -> bool {
+        // No ability admits an untargetable unit (plan
+        // `2026-12-15-hellbat-archon-battlecruiser` D-8).
+        let Some(target) = unit_target(&self.entities, target_entity)
+            .filter(|target| !target.status_modifiers().untargetable)
+        else {
+            return false;
+        };
+        let filtered = ability.target_filter.as_ref().is_none_or(|filter| {
+            self.catalog
+                .spells()
+                .resolve_filter(filter)
+                .is_some_and(|resolved| {
+                    let context = cast_context(caster, ability_index, target.id);
+                    passes_filter(
+                        resolved,
+                        &context,
+                        target,
+                        (&self.catalog, &self.effects, &self.entities),
+                    )
+                })
+        });
+        filtered && (target.owner == caster.owner || self.is_seen_by(caster.owner, target))
     }
 
     /// Whether `viewer` sees `target` well enough to aim a spell at it: its cell is visible to
