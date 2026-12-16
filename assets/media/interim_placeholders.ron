@@ -14,45 +14,13 @@
 // donor, or its twin's own atlas where that is verified. A legacy atlas (`rhino_beetle`) is
 // neither a donor nor replaced: a real atlas always wins (D-4). The 28 Enclave identities that
 // grey matting WP-H4b baked (`psi_grey` among them) left this list in the commit that installed
-// them; the Enclave's grant keeps only the Archon analogue, which has no clips yet.
+// them; the Enclave's grant keeps only the Archon analogue, which has no Attack clip yet. Grey
+// matting WP-H4e baked the last Sylvan Swarm and Nocturne Coven identities and the Directorate's
+// Hellbat and Battlecruiser analogues, so the Swarm's, the Coven's and the Directorate's grants
+// left this list.
 (
     format_version: 2,
     grants: [
-        (
-            authority: "Q0223 (b)",
-            faction: "sylvan_swarm",
-            placeholders: [
-                // Units. The worker publishes Cast, which only this donor has.
-                (slug: "nectar_worker", donor: "welder_drone"),
-                (slug: "amber_ferry_cocoon", donor: "mothership_carrier"),
-                (slug: "sky_leviathan", donor: "spore_matriarch"),
-                (slug: "brood_lord_cocoon", donor: "spore_matriarch"),
-                // Structures. Never the opponent's town hall for the Swarm's.
-                (slug: "tunnel_maw_dome", donor: "fusion_reactor_dome"),
-                (slug: "moss_seedpod_dome", donor: "radar_beacon_dome"),
-            ],
-        ),
-        (
-            authority: "Q0227 (b)",
-            faction: "nocturne_coven",
-            placeholders: [
-                // Units.
-                (slug: "ghoul_thrall", donor: "welder_drone"),
-                (slug: "grave_burrower", donor: "burrow_scorpion"), // its twin's own atlas
-                (slug: "dread_gargoyle", donor: "spore_matriarch"),
-                (slug: "soul_ferry", donor: "mothership_carrier"),
-                (slug: "crypt_grub", donor: "brood_mite"),
-                (slug: "burial_shroud", donor: "brood_mite"),
-                (slug: "blighted_bloater_shroud", donor: "brood_mite"),
-                (slug: "necro_mortar_shroud", donor: "burrow_scorpion"),
-                (slug: "grave_burrower_shroud", donor: "burrow_scorpion"),
-                (slug: "dread_nosferatu_shroud", donor: "spore_matriarch"),
-                (slug: "soul_ferry_shroud", donor: "mothership_carrier"),
-                // Structures.
-                (slug: "grave_cairn", donor: "radar_beacon_dome"),
-                (slug: "shadow_maw", donor: "fusion_reactor_dome"),
-            ],
-        ),
         (
             authority: "Q0227 (b)",
             faction: "cosmic_enclave",
@@ -61,21 +29,6 @@
                 // Enclave's verified ground donors are the templars' it merges from, so the
                 // Directorate's ground unit of its footprint (radius 1).
                 (slug: "twin_soul_avatar", donor: "colossus_mech"),
-            ],
-        ),
-        (
-            // Plan 2026-12-15-hellbat-archon-battlecruiser D-11: Q0224 (b) asked for these units
-            // with media under charter §1.2; Q0228 asks the owner to confirm the grant (default
-            // (a)). Directorate donors other than the unit a morph or the opponent shows.
-            authority: "Q0224 (b)",
-            faction: "automaton_directorate",
-            placeholders: [
-                // The Hellbat analogue: a ground donor other than the Hellion analogue it morphs
-                // from, so a morph is seen to change the unit.
-                (slug: "napalm_brawler", donor: "shock_golem"),
-                // The Battlecruiser analogue: an air donor of the Directorate's largest footprint
-                // (radius 0.75), never the Enclave's capital ship.
-                (slug: "star_dreadnought", donor: "sky_bastion"),
             ],
         ),
     ],
