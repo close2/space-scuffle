@@ -62,9 +62,15 @@ pub fn boot_on_gpu(scenario: &str, size: UVec2) -> Harness {
 /// [`boot_on_gpu`] in `mode`: `ClientMode::Skirmish` presents the battle as a person playing
 /// sees it (`BattleProfile::Player`: fog, HUD, housed units hidden).
 pub fn boot_on_gpu_in(scenario: &str, size: UVec2, mode: ClientMode) -> Harness {
+    boot_on_gpu_from(&battle_harness::assets(), scenario, size, mode)
+}
+
+/// [`boot_on_gpu_in`] from the assets root `assets` instead of the shipped one: a test's
+/// temporary root that links the shipped files but for a test fixture (for example
+/// `support/fixture_root.rs`).
+pub fn boot_on_gpu_from(assets: &Path, scenario: &str, size: UVec2, mode: ClientMode) -> Harness {
     assert_launched_by_gpu_run();
-    let root =
-        client::ResolvedAssetsRoot::from_directory(&battle_harness::assets()).expect("assets root");
+    let root = client::ResolvedAssetsRoot::from_directory(assets).expect("assets root");
     let definition =
         client::runtime_battle::BattleDefinition::load(root.as_path(), scenario.as_ref())
             .expect("battle scenario");

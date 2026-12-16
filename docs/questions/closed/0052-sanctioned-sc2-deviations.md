@@ -99,3 +99,17 @@ source (a replay, an editor test, a reference) appears:
 - **B-315:** Blink and Shadow Stride ignore their teleport's `TeleportFlags TestCliff`.
 - **B-339:** a permanently cloaked unit (the Dark Templar analogue) is concealed from its creation, warp-in included.
 - **B-351:** `PeonDisableCollision` on Terran and Protoss builds is not modelled.
+
+## Addendum (2026-12-16): `Horizon`'s `cross` give-ups kept, from Q0229
+
+Accepted as a recorded minor deviation by the owner's answer to [Q0229](0229-b189-cross-no-heading-rule.md),
+option (c), which closes B-189's `cross` part in the bug register of `DESIGN.md` §4 (the row stays open for `gap`):
+
+- **B-189 `cross`:** under `Horizon`, a walker whose `Move` crosses an oncoming group at a steep angle (the
+  development range's θ 135° scenes) may be carried back by the group's contact shares and give its order up after
+  the 10 s stall rule, where a StarCraft II 5.0.14 unit would get through. Plan
+  `docs/plans/2026-11-28-unified-crowd-horizon.md` traced it (§49–§51; evidence §10.62–§10.64): the give-ups are
+  head-on knots and lone walkers swept along a wide group's front by the equal-priority contact shares (D-β). Trial R
+  (`D-H21`, §50) stopped, and the best successor, `D-H22` (§51), reached the crowded families and could not be
+  narrowed without a fitted threshold (Q0162). No rule is planned; changing D-β (Q0229 (b)) would reopen it.
+

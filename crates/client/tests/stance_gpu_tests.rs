@@ -63,6 +63,12 @@ mod battle_harness;
     dead_code,
     reason = "shared by several test binaries that each use a subset"
 )]
+#[path = "support/fixture_root.rs"]
+mod fixture_root;
+#[allow(
+    dead_code,
+    reason = "shared by several test binaries that each use a subset"
+)]
 #[path = "support/gpu_run.rs"]
 mod gpu_run;
 
@@ -342,9 +348,26 @@ fn concealment_and_stance_poses_read_as_the_plan_asks() -> TestResult {
         return Ok(());
     }
     let directory = tempfile::tempdir()?;
+    // The plain burrower's stand-in fills its bubble only with an opaque atlas, and no shipped
+    // unit atlas is opaque any more: the child boots from a root where the stand-in's is.
+    let stand_in = {
+        let harness =
+            battle_harness::Harness::boot_scenario(ClientMode::Skirmish, SKIRMISH_SCENARIO);
+        let world = harness.world();
+        let slug = world
+            .catalog
+            .archetypes()
+            .find(|arch| plain_candidate(world, arch, &assets()))
+            .expect("the catalog ships a presentable ground unit nothing on the field uses")
+            .slug
+            .clone();
+        slug
+    };
+    let root = fixture_root::root_with_opaque_atlas(&assets(), &stand_in);
     let mut command = gpu_run::virtual_gpu_command(&std::env::current_exe()?);
     command.args(["--ignored", "--exact", "--nocapture", "stance_pose_child"]);
     command.env(CHILD_OUT_VAR, directory.path());
+    command.env("SPACE_SCUFFLE_ASSETS", root.path());
     command.allow_for_hex_tiling_driver_defect();
     command.assert_passes_validation("stance poses");
     let report: PoseReport = ron::from_str(&std::fs::read_to_string(
@@ -1177,11 +1200,13 @@ fn burrowing_unit(world: &mut SimWorld) -> (UnitTypeId, String) {
     (unit, mode)
 }
 
-/// Whether the shipped atlas of `slug` is opaque: its manifest declares no straight alpha. The
-/// burrow check compares the burrowed bubble's above-ground area with the pixels the standing
-/// bubble changes, which is the bubble's whole disc only when an opaque atlas fills it; a
-/// see-through (plated) atlas changes only the pixels its subject draws (grey matting plan
+/// Whether the atlas of `slug` under `assets` is opaque: its manifest declares no straight
+/// alpha. The burrow check compares the burrowed bubble's above-ground area with the pixels the
+/// standing bubble changes, which is the bubble's whole disc only when an opaque atlas fills it;
+/// a see-through (plated) atlas changes only the pixels its subject draws (grey matting plan
 /// A7.15: `pulse_bot`'s plated atlas changes 228 pixels where its slate disc filled the bubble).
+/// Since the grey matting hand-ins no shipped unit atlas is opaque, so the pose test boots its
+/// child from [`fixture_root::root_with_opaque_atlas`] for the stand-in.
 fn opaque_atlas(assets: &Path, slug: &str) -> bool {
     std::fs::read_to_string(assets.join("textures").join(format!("{slug}.flipbook.ron")))
         .ok()
@@ -1189,9 +1214,26 @@ fn opaque_atlas(assets: &Path, slug: &str) -> bool {
         .is_some_and(|meta| meta.alpha == asset_baker::manifest::AtlasAlpha::Opaque)
 }
 
+/// Whether `arch` may stand in for the plain burrower in `world` with the media under `assets`:
+/// a presentable mobile ground archetype with no modes that nothing on the field uses.
+fn plain_candidate(
+    world: &SimWorld,
+    arch: &sim_core::catalog::UnitArchetype,
+    assets: &Path,
+) -> bool {
+    arch.default_locomotion.max_speed > SimScalar::ZERO
+        && arch.default_locomotion.mover_type == MoverType::Ground
+        && arch.modes.is_empty()
+        && !world
+            .entities
+            .values()
+            .any(|unit| unit.unit_type_id == arch.unit_type_id)
+        && presentable(assets, &arch.slug)
+}
+
 /// A presentable, unarmed unit type of `world` with a burrowed mode but no clip for it (no
-/// mode media), and that mode's name: a mobile ground archetype with an opaque atlas
-/// ([`opaque_atlas`]) nothing on the field uses,
+/// mode media), and that mode's name: a candidate ([`plain_candidate`]) with an opaque atlas
+/// ([`opaque_atlas`]) in the root the client booted from,
 /// given in the session's catalog a copy of the shipped burrowed mode without its weapon and no
 /// weapons of its own (as `battle_harness::burrower` makes its stand-in). Only the test
 /// world's catalog changes.
@@ -1201,20 +1243,11 @@ fn plain_burrower(world: &mut SimWorld) -> (UnitTypeId, String) {
         .archetypes()
         .find_map(|arch| free_burrow(world, arch).cloned())
         .expect("the shipped catalog has a burrowing unit");
-    let in_use = |world: &SimWorld, id: UnitTypeId| {
-        world.entities.values().any(|unit| unit.unit_type_id == id)
-    };
+    let root = client::resolve_assets_dir();
     let stand_in = world
         .catalog
         .archetypes()
-        .find(|arch| {
-            arch.default_locomotion.max_speed > SimScalar::ZERO
-                && arch.default_locomotion.mover_type == MoverType::Ground
-                && arch.modes.is_empty()
-                && !in_use(world, arch.unit_type_id)
-                && presentable(&assets(), &arch.slug)
-                && opaque_atlas(&assets(), &arch.slug)
-        })
+        .find(|arch| plain_candidate(world, arch, &root) && opaque_atlas(&root, &arch.slug))
         .expect("the catalog ships a presentable ground unit with an opaque atlas nothing on the field uses")
         .unit_type_id;
     let archetype = world

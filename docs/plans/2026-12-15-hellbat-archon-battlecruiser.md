@@ -56,7 +56,7 @@ matrix battles, and work across `sim_types`, `sim_core`, `sim_fixtures`, `asset_
 | Nocturne Coven: derived rows copy every mechanic of their Swarm twin | Read: the Coven derives from the Sylvan Swarm only (`faction_derivations.ron`); none of the three units, nor the rows they change, is a Swarm row. No twin applies. P-20 pins that the derivation output is unchanged | D-12 |
 | Q0052 (sanctioned deviations) | Read; none touches these units | — |
 | Open questions in `docs/questions/open/` (read 2026-12-15: Q0144, Q0187, Q0204–Q0211, Q0214, Q0215) | None bears on these units | — |
-| New owner question | [Q0228](../questions/open/0228-hellbat-archon-battlecruiser-details.md): the Directorate's placeholder grant and engine details U-65 to U-68; the plan proceeds on its defaults | §13 |
+| New owner question | [Q0228](../questions/closed/0228-hellbat-archon-battlecruiser-details.md): the Directorate's placeholder grant and engine details U-65 to U-68; the plan proceeds on its defaults | §13 |
 
 ---
 
@@ -641,13 +641,13 @@ Re-record goldens and pins once (schema only, §8). Restate nothing unless a wor
 | WP6 | `assets/media/interim_placeholders.ron`, installed atlases and records, `crates/sim_core/src/snapshot*`, `crates/client/src/**` (card, selection, progress), client tests |
 | WP7 | `crates/sim_fixtures/src/matchup.rs`, `crates/sim_core/tests/fixtures/matchup_matrix.ron`, the evidence file |
 | WP8 | golden and pin fixtures, the evidence file |
-| WP9 | `DESIGN.md`, `docs/plans/README.md`, this plan, `docs/questions/open/0228-hellbat-archon-battlecruiser-details.md` |
+| WP9 | `DESIGN.md`, `docs/plans/README.md`, this plan, `docs/questions/closed/0228-hellbat-archon-battlecruiser-details.md` |
 
 ---
 
 ## 13. Owner questions (filed)
 
-[Q0228](../questions/open/0228-hellbat-archon-battlecruiser-details.md). Blocking: no. Each default is one rule with
+[Q0228](../questions/closed/0228-hellbat-archon-battlecruiser-details.md). Blocking: no. Each default is one rule with
 its own test, chosen as the closest reading of 5.0.14 (the owner's Q0216 answer):
 
 - **Main: the Directorate's placeholder grant.** (a) default: the Brawler and the Dreadnought get interim
@@ -790,3 +790,9 @@ radius; V-1).
   `effect_catalog_tests` 42, `smog_golden_tests` 19, `round2_visual_tests` 22, and the GPU files that failed on
   `placeholders-ce`: `render_pool_gpu_tests`, `stance_gpu_tests`, `attack_snapshot_gpu_tests`,
   `cliff_contact_gpu_tests`, plus `status_gpu_tests`.
+
+**Owner confirmation (2026-12-16).** The owner answered [Q0228](../questions/closed/0228-hellbat-archon-battlecruiser-details.md)
+with every default this plan was built on: main choice (a), the Pyre Brawler and the Star Dreadnought keep their
+interim placeholders under the Directorate grant `Q0224 (b)` (WP6), and U-65 (a), U-66 (a), U-67 (a) and U-68 (a)
+(each already under its own test; B-223 kept, minor). Nothing changes in code, data or media; S-R10 does not fire, and
+Q0228 is closed.

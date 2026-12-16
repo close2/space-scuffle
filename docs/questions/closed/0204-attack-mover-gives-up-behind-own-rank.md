@@ -23,3 +23,10 @@ separate behaviour change and needs its own trial.
 
 
 (b) Keep waiting — count ticks spent behind a holding friend as queued rather than stalled so the unit keeps its attack-move order and flows forward once the rank moves (new rule + measured trial) — agreed (2026-12-16).
+
+## Resolution
+
+Planned as plan [`2026-11-28-unified-crowd-horizon`](../../plans/2026-11-28-unified-crowd-horizon.md) Amendment 52
+(§56): rule `D-H26` clause 1 queues a `Horizon` attack-move walk that waits behind a friend it may not push, in one
+pre-registered trial (trial Q, `WP104`–`WP105`) together with B-377's fix (clause 2). The trace found that the
+existing queue for attack-move walks (D-4, Q0089) never runs under `Horizon` (§56.1). (Design agent, 2026-12-16.)
