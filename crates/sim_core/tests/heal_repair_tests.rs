@@ -574,34 +574,63 @@ fn auto_repair_is_off_at_creation_and_repairs_when_on() {
     assert_eq!(casts_within(&mut w, drone, 24), None, "a moving drone");
 }
 
-/// Plan §10, D-10: while a healer restores in reach of its target its snapshot reports the
-/// `Attack` state (the row's own Attack clip; no beam is drawn in code).
+/// Plan §10, D-10 and Amendment 1: while a healer restores in reach of its target its snapshot
+/// reports the `Attack` state exactly when its archetype publishes `Attack` (the Welder Drone's
+/// welding arc); the Repair Shuttle, whose atlas has no Attack clip yet (Q0238), keeps the state
+/// of its motion. No beam is drawn in code. The view names the target either way.
 #[test]
 fn a_restoring_healer_shows_its_attack_state() {
     let mut w = world();
     let shuttle = spawn(&mut w, "repair_shuttle", BLUE, 20.0, 20.0);
     let bot = spawn(&mut w, "pulse_bot", BLUE, 21.5, 20.0);
+    let drone = spawn(&mut w, "welder_drone", BLUE, 30.0, 20.0);
+    let walker = spawn(&mut w, "welder_drone", BLUE, 31.0, 20.0);
     set_energy(&mut w, shuttle, 200.0);
     set_hp(&mut w, bot, 5.0);
+    set_hp(&mut w, walker, 5.0);
     cast(&mut w, &[shuttle], "Heal", bot);
+    cast(&mut w, &[drone], "Repair", walker);
     assert!(heals_within(&mut w, shuttle, 20));
+    assert!(heals_within(&mut w, drone, 20));
     let tick = Tick(w.current_tick);
     let snapshot = w.step(&TickBundle {
         tick,
         commands: Vec::new(),
         state_checksum: None,
     });
-    let instance = snapshot
-        .bubbles
-        .iter()
-        .find(|bubble| bubble.entity_id == shuttle)
-        .expect("the shuttle is drawn");
-    assert_eq!(instance.anim_state, sim_types::AnimState::Attack);
+    let anim = |id: EntityId| {
+        snapshot
+            .bubbles
+            .iter()
+            .find(|bubble| bubble.entity_id == id)
+            .map(|bubble| bubble.anim_state)
+    };
+    assert_eq!(
+        anim(drone),
+        Some(sim_types::AnimState::Attack),
+        "a welding arc"
+    );
+    let shown = anim(shuttle).expect("the shuttle is drawn");
+    assert_ne!(shown, sim_types::AnimState::Attack, "no Attack clip yet");
+    assert!(
+        w.catalog
+            .publishable_actions(
+                w.catalog
+                    .get(w.entities[&shuttle].unit_type_id)
+                    .expect("registered")
+            )
+            .contains(shown),
+        "{shown:?} is published for the shuttle"
+    );
     let mut view = sim_types::PlayerView::default();
     w.write_player_view(PlayerId(BLUE), &mut view);
     assert_eq!(
         view.healing(shuttle).map(|healing| healing.target),
         Some(bot)
+    );
+    assert_eq!(
+        view.healing(drone).map(|healing| healing.target),
+        Some(walker)
     );
 }
 

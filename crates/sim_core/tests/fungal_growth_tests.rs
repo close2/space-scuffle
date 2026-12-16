@@ -18,8 +18,9 @@
 use sim_core::SimWorld;
 use sim_map::{CliffLevel, GameMap, MapCell};
 use sim_types::{
-    AbilityEffectSpec, AbilitySource, AbilitySpec, AbilityTargetKind, CombatEventVisual, EntityId,
-    PlayerCommand, PlayerId, SimScalar, SimVec2, StatusKind, Tick, TickBundle, UnitOrder,
+    AbilityEffectSpec, AbilitySource, AbilitySpec, AbilityTargetKind, AutocastKey,
+    CombatEventVisual, EntityId, PlayerCommand, PlayerId, SimScalar, SimVec2, StatusKind, Tick,
+    TickBundle, UnitOrder,
 };
 
 const BLUE: PlayerId = PlayerId(0);
@@ -108,6 +109,40 @@ fn step(world: &mut SimWorld) {
     });
     let diagnostics: Vec<_> = world.drain_diagnostics().collect();
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+/// Switches off, through `owner`'s command on one tick, the autocast of every healer ability of
+/// `unit` (plan `2026-12-16-heal-and-repair` D-6: the Repair Shuttle's Heal is on at creation).
+fn heal_off(world: &mut SimWorld, owner: PlayerId, unit: EntityId) {
+    let holder = world.entities[&unit].unit_type_id;
+    let arch = world.catalog.get(holder).expect("registered");
+    let commands = arch
+        .abilities
+        .iter()
+        .zip(0_u8..)
+        .filter(|(ability, _)| ability.effect.healer().is_some())
+        .map(|(_, index)| PlayerCommand {
+            player_id: owner,
+            entities: vec![unit],
+            order: UnitOrder::SetAutocast {
+                ability: AutocastKey::Ability { holder, index },
+                on: false,
+            },
+            queue: false,
+        })
+        .collect();
+    let tick = Tick(world.current_tick);
+    world.step(&TickBundle {
+        tick,
+        commands,
+        state_checksum: None,
+    });
+    let diagnostics: Vec<_> = world.drain_diagnostics().collect();
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert!(
+        !world.entities[&unit].autocast().is_on(0),
+        "its one autocast, Heal, is off"
+    );
 }
 
 fn steps(world: &mut SimWorld, count: u32) {
@@ -239,6 +274,10 @@ fn the_search_takes_enemies_within_2_25_ground_and_air_but_no_own_unit_or_struct
     let structure = world
         .spawn_structure(dome, RED, 15, 17)
         .expect("a free site");
+    // The Repair Shuttle heals its own Biological units by autocast (plan
+    // 2026-12-16-heal-and-repair D-6), so its owner switches Heal off: only the spell may touch
+    // `inside`.
+    heal_off(&mut world, RED, air);
     let starts = [inside, outside, own, structure].map(|id| vitals(&world, id));
     assert!(fungal(&mut world, caster, 16.0, 20.0));
     step_to_impact(&mut world, inside);

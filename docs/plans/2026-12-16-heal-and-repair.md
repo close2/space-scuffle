@@ -495,7 +495,8 @@ state, each one rule with its own test:
 Built in one round on `heal-build` from `origin/main` `27a14f66`; evidence
 [`2026-12-16-heal-and-repair`](../evidence/2026-12-16-heal-and-repair.md) §1 (WP0) and §2 (WP5–WP8). Numbers: schema
 **95** (no other branch claims it); **B-382** fixed, **B-385** and **B-386** registered (V-6: Caduceus Reactor is
-offered in 5.0.14), B-387 unused; matrix battles **51–52**; no new question (Q0232's defaults are built). The
+offered in 5.0.14), B-387 unused; matrix battles **51–52**; Q0232's defaults are built; Q0238 (the Repair Shuttle's Attack clip) is
+Amendment 1's. The
 Nocturne Coven rows gain nothing (no Swarm row changes, D-11); `coven_*` tests unchanged.
 
 Departures from the blueprint, each kept to one rule:
@@ -531,3 +532,37 @@ Departures from the blueprint, each kept to one rule:
 90 life before the fight ends. 52: the Thor analogue wins every seed with all five units alive; the drones restore
 0 to 19 life in a fight of about 100 ticks, and `battle_52_keeps_the_thor_above_85_percent_and_pays_per_point`
 checks the floor and the price per point.
+
+## Amendment 1 (2026-12-16, the build's quick gate): the restoring look waits for the shuttle's clip
+
+**What changed.** D-10's *Looks* bullet rested on a premise the shipped media do not hold: the Repair Shuttle's
+atlas (`assets/textures/repair_shuttle.flipbook.ron`, g3) authors only Idle and Walk. Its catalog row has carried an
+Attack prompt ("a concentrated emerald nanite healing beam") since the media plans, but no clip was ever generated,
+and the media repository holds none. Publishing `Attack` for every healer therefore made the shuttle unpresentable
+(`client/runtime_media_tests`: "repair_shuttle ... has no authored Attack action"), asked a new prompt of the media
+audit (`asset_baker/prompt_tests`) and failed the strict audit (`asset_baker/media_tests`). Charter §1.2 forbids a
+stand-in, and an interim placeholder needs the owner's grant, so the scope narrows instead (charter §8):
+
+- A committed healer in reach shows `Attack` exactly when its archetype already publishes `Attack`
+  (`UnitArchetype::shows_attack_while_healing`: mobile and armed). The Welder Drone, armed and with a real Attack
+  clip, shows its welding arc while it repairs; the Repair Shuttle keeps the state of its motion (Idle while it
+  hovers in reach, Walk while it re-approaches).
+- Healing never widens the published set (`UnitCatalog::publishable_actions` is as on `main`), so no new prompt,
+  audit entry or atlas state is asked for.
+- The player view still names each healer's target (the order line), so the heal is visible in the HUD.
+
+**Owner question.** [Q0238](../questions/open/0238-repair-shuttle-attack-clip.md), non-blocking: generate the
+shuttle's Attack clip from its existing prompt; once its atlas authors Attack, a follow-up adds healers to the
+`Attack` row of the published set. Default (a): wait for the media pipeline's next batch.
+
+**Tests.** `heal_repair_tests::a_restoring_healer_shows_its_attack_state` now checks both rows: the repairing drone
+reports `Attack`, the healing shuttle a published state that is not `Attack`, and the view names both targets.
+`current_anim` is hashed, but no golden replay or matrix fixture records a restoring healer's checksum, and no
+behaviour reads the state (`golden_replay_tests` and battles 51–52 unchanged).
+
+**Two test fixtures restated (the shuttle is no longer inert).** `fungal_growth_tests::the_search_takes_enemies_...`
+used the unarmed shuttle as an air target "that nothing but the spell touches"; its Heal (on at creation) now heals
+the struck Infestor analogue beside it, so its owner switches Heal off by command before the cast.
+`player_view_tests::cast_states_report_...` picks the first shipped unarmed unit, now the shuttle with Heal, a cast
+command that the view rightly lists; the test keeps that unit's non-cast abilities and drops its casts and
+autocasts before adding its scratch cast (on `main` the unit had none, so the test's meaning is unchanged).

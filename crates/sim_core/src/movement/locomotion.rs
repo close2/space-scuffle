@@ -1544,9 +1544,10 @@ impl SimWorld {
             } else {
                 self.coast(entry, actor, &mut proposal)?;
             }
-            // A holding healer restores where it stands (plan `2026-12-16-heal-and-repair` D-10).
+            // A holding healer restores where it stands (plan `2026-12-16-heal-and-repair` D-10,
+            // Amendment 1).
             if actor.heals_by_front_order() {
-                proposal.anim = AnimState::Attack;
+                self.show_restoring(actor, &mut proposal);
             }
             return Ok(ControlFlow::Break(MotionAction::Commit(proposal)));
         }
@@ -1734,9 +1735,10 @@ impl SimWorld {
 
     /// The motion of a committed healer (plan `2026-12-16-heal-and-repair` D-5, 5.0.14
     /// `ReApproachable`): within the cast range of its target it coasts as an idle unit does
-    /// (gliding on, `AllowMovement`) and shows its `Attack` state (D-10); beyond it, it walks towards the target's position this
-    /// tick, braking into its reach unless the ability stops without deceleration. A target gone
-    /// coasts too: the healing pass ends the healing next.
+    /// (gliding on, `AllowMovement`) and shows its restoring (D-10, `show_restoring`); beyond
+    /// it, it walks towards the target's position this tick, braking into its reach unless the
+    /// ability stops without deceleration. A target gone coasts too: the healing pass ends the
+    /// healing next.
     fn healer_motion(
         &self,
         entry: MotionEntry,
@@ -1751,9 +1753,7 @@ impl SimWorld {
         });
         let Some(((goal, reach), no_deceleration)) = approach else {
             self.coast(entry, actor, &mut proposal)?;
-            // In reach the healer plays its Attack clip (plan D-10: a healing beam, a welding
-            // arc); no beam or shape is drawn in code.
-            proposal.anim = AnimState::Attack;
+            self.show_restoring(actor, &mut proposal);
             return Ok(ControlFlow::Break(MotionAction::Commit(proposal)));
         };
         Ok(ControlFlow::Continue((
@@ -1763,6 +1763,20 @@ impl SimWorld {
                 brake_short: (!no_deceleration).then_some(reach),
             },
         )))
+    }
+
+    /// Shows a healer restoring in reach of its target (plan `2026-12-16-heal-and-repair` D-10,
+    /// Amendment 1): its `Attack` clip (the Welder Drone's welding arc) when its archetype
+    /// publishes `Attack`, else the state of its motion, which `proposal` already holds. No beam
+    /// or shape is drawn in code (charter §1.2).
+    fn show_restoring(&self, actor: &Entity, proposal: &mut MotionProposal) {
+        if self
+            .catalog
+            .get(actor.unit_type_id)
+            .is_ok_and(crate::UnitArchetype::shows_attack_while_healing)
+        {
+            proposal.anim = AnimState::Attack;
+        }
     }
 
     /// The motion of a mobile unit whose front order is a mode switch (plan
