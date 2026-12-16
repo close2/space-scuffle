@@ -4300,3 +4300,52 @@ adds no constant.
   `cross` part stays deferred.
 - **Not run:** any family sum, matrix, `--permute`, C-0, the bench, XD and the goldens with `D-H22`.
 - **The next evidence block** is §10.65.
+
+### 10.65 Amendment 49 (planning: Q0215 (b), trial Z′'s corner firings traced to the map's corner bevels; rule `D-H23`, trial Z″; plan §53)
+
+Planning agent, 2026-12-16, branch `hz-plan49` on `origin/main` `a86c5f97`. **No arm that plays `D-H23` or `D-H20`
+was built or run, and no held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE,
+500,001–500,016). XD was not played. Nothing was tuned: §53.4 adds no constant.
+
+- **Segment census** (`scripts/hull_census.rs`, `a7671c57670718af…`, a scratch `sim_fixtures` example removed after
+  the run; `o/hull_census.txt`). Every distinct map of the 13 harness families on seeds 1–1,000, built as the harness
+  builds it (open ground, blocked cells without flags, geysers), and every blocking ground-mesh segment met by a
+  radius-2 query at each cell centre:
+  - the seven open families (`arc`, `cross`, `hold-line`, `enemy-press`, `wedge`, `stutter`, `surround-moving`; the
+    mirror, generated apart, plays on an all-open map, §10.60): one map each, 4 same-side segments and 4 corner toes, (0, 0.5)–(0.5, 0),
+    (47.5, 0)–(48, 0.5), (0, 47.5)–(0.5, 48), (47.5, 48)–(48, 47.5);
+  - `gap` (54 maps), `corner` (35) and `lanes` (4): the same four toes on every map, and interior walls with one end on
+    the boundary, e.g. (24, 0)–(24, 17);
+  - `corridor` (3 maps), `deep-queue` (4) and `hallway` (3): no toe; the walls run across the map with both ends on
+    the boundary, e.g. (0, 10)–(64, 10).
+- **Trial Z′'s firings classed** (`scripts/qclass.py`, `18b72cb1f3410025…`, over `~/scratch/hz-wp94/o/HBZpd/census/`):
+  `enemy-press` 3,435 of 3,435 with Q_s on a corner toe; `corridor` 393, `deep-queue` 2,415 and `gap` 22 on interior
+  terrain; the matrix's 9 (battle 41, 96-cell arena) at x = 47.0, its cliff.
+- **Arms** (release, `CARGO_INCREMENTAL=0`, target `cargo-target/hz-plan49-tools`, scratch tree
+  `~/scratch/hz-plan49/wt`, a `git archive` of `a86c5f97`):
+  - **HB**: `wt/` unchanged. `movement_harness` `ec120604839ccd84…`, `matchup_trace` `3e6a82d6204c8277…`.
+  - **HBs** (print-only shadow): `mkruleZp49.py` (`b9d24c4105ada328…`: `WP94`'s `mkruleZp.py` with the
+    `contact_request(class, …)` port alone) + `mkdbg49.py` (`cc6ace8776f2f701…`: `mkdbg94.py` with the same port) +
+    `mkshadow49.py` (`a7201562b049e4c5…`). `movement_harness` `26eea8823bad0735…`, `matchup_trace`
+    `c3970edf3563f542…`. Under env `A49S` it prints `A49S <seed> <tick> <walker> <D-H20> <D-H23> <same>` at each
+    hook where either would fire, and applies neither.
+- **Runs** (once each, development seeds 1–1,000, `--jobs 6`, `nice 19`): HB `corridor` and `gap` (and the matrix,
+  20 seeds); HBs `corridor`, `enemy-press`, `gap`, `corner`, `lanes`, `deep-queue`, `hallway` and the matrix. They did
+  not hold the gate lock. A first locked attempt queued behind another round's measurement and a census, with the
+  machine at load 100–360 on 16 cores. The census is a print-only family run like §10.64's, and the slice's `anon`
+  stayed at 11–16 GiB. A `callgrind` bench of another round was running; it counts instructions, not time.
+- **Instrument.** HBs's CSVs equal HB's for `corridor`, `gap` and the matrix, byte for byte. HB `corridor`,
+  `enemy-press`, `lanes`, `deep-queue` and `hallway` equal `WP94`'s HB files; `gap`, `corner` and the matrix moved
+  with `main`.
+- **Shadow counts** (hooks where `D-H20` fires / `D-H23` fires / differ; scenes): `corridor` 2,255 / 2,255 / 0 (79);
+  `deep-queue` 4,135 / 4,135 / 0 (246); `gap` 35 / 35 / 0 (14); `enemy-press` 6,941 / 0 / 6,941 (107; first seed 1
+  tick 331 walker #7, all Q_s on a corner toe); `corner`, `lanes`, `hallway` 0; matrix 31 / 31 / 0 (8 seeds, all
+  battle 41). Every Q_s in `corridor`, `deep-queue` and `gap` is interior.
+- **Base.** HB `corridor` 788, 673, 839: done 3, give-ups 0, stuck with room 513, 497, 448 (as `WP94`).
+  `mkruleZp.py` applies to `a86c5f97` but fails to compile (`contact_request` takes the class first).
+  `narrow-passage-tests.9cc40333.patch` passes `git apply --check`.
+- **Not run:** any `D-H23` or `D-H20` arm, the seven open families (their passage terrain is empty by the census),
+  `--permute`, C-0, the bench, XD, the goldens, the showcase and the tests.
+- **Scratch** `~/scratch/hz-plan49/` (never committed): `scripts/`, `bin/`, `o/HB`, `o/HBs` (CSVs and `.a49` prints),
+  `o/hull_census.txt`, `logs/`.
+- **`WP98`'s probe block** takes the next free evidence number at its time.

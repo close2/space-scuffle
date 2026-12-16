@@ -13747,3 +13747,343 @@ kept case passes with an allowance of 0.084015 against a growth of 0.069817.
 - **Numbers.** No work package, stop rule, rule name, bug or question is taken. The next `Horizon` amendment is
   still **Amendment 49** (§53), stop rules from **S-H137**, work packages from **`WP98`**, rule name **`D-H23`**,
   evidence **§10.65**.
+
+## 53. Amendment 49 (planning agent, 2026-12-16) — Q0215 (b): Trial Z′'s Corner Firings Traced to the Mesh's Corner Bevels; Rule `D-H23`, `D-H20` With the Map's Whole Outer Hull (Straight Sides and the Four Corner Toes) Left Out of Passage Terrain; One Pre-registered Trial, Trial Z″ (`WP98`–`WP99`)
+
+- **Author:** a planning agent for the orchestrator. Charter §6, full plan: `D-H23` changes the horizon step of ground
+  walkers beside interior terrain, so it moves harness rows and may move matrix battles, the showcase and the goldens.
+  **Planning base:** `origin/main` `a86c5f97`. **Branch:** `hz-plan49`.
+- **Owner's go-ahead.** Q0215, closed (b) on 2026-12-16: one more pre-registered rule for B-359, for example `D-H20`
+  with the diagonal map-corner segments left out, on development seeds only. §47.14 decision 4 and S-H128's deferral
+  are lifted for this one trial only.
+- **Inputs:** §47 (`D-H20`, trial Z′), §48 (its verdict), evidence §10.60–§10.61, `~/scratch/hz-wp94/` (`PREREG.md`,
+  `scripts/`, `o/HBZpd/census/`). The owner's rules apply: 2026-11-20 (survey first), Q0162 (no fitting; each arm runs
+  once; a rule that misses is recorded and stops), Q0190 (a) (restate a moved battle with a trace), and 2026-11-29
+  (allies nudge an attacker only within its band; Hold Position never moves; enemies never push).
+- **Overfitting guard.** `D-H23` is `D-H20` with one more class of segment left out of passage terrain, and that class
+  is defined by `sim_map`'s own construction (the convex bevel it cuts at each corner of every map), not by any scene.
+  It adds no constant: the half cell is the bevel's own size (`ConvexBevel::foot_constant_doubled`). No arm that
+  plays `D-H23` (or `D-H20`) was built or run. The planning probes were a segment census of the harness maps and a
+  print-only shadow arm on HB, which evaluates both rules at every hook and applies neither (§53.2, evidence §10.65).
+- **Evidence** (scratch, never committed; evidence §10.65): `~/scratch/hz-plan49/`.
+
+### 53.1 Where trial Z′'s corner segments come from: `sim_map`'s convex bevels at the map's four corners
+
+- **The census of the harness maps** (`hull_census`, evidence §10.65). Every distinct map of the 13 harness families
+  on development seeds 1–1,000 was built as the harness builds it, and every blocking segment of its ground mesh was
+  listed. Each segment falls in one of three classes, by where its two ends lie on the map rectangle:
+  - **same side** (both ends on x = 0, x = width, y = 0 or y = height): the straight sides, which `D-H20` already
+    leaves out;
+  - **two sides, at a corner**: exactly four per open map, (0, 0.5)–(0.5, 0), (47.5, 0)–(48, 0.5), (0, 47.5)–(0.5, 48)
+    and (47.5, 48)–(48, 47.5) on the 48 × 48 maps;
+  - **two sides, across the map**: the `corridor`, `deep-queue` and `hallway` walls, e.g. (0, 10)–(64, 10). The mesh
+    merges a collinear run of wall edges into one segment, and these walls run from the west edge to the east edge.
+- **The corner segments are bevel toes.** Off the map counts as void (`marching_level` returns −1 there), so each
+  corner cell of an open map is higher than its two neighbours towards the corner, and `ConvexBevel::corners_of_block`
+  bevels it (`sim_map` test `a_flat_map_is_bevelled_at_its_four_corners`). The toe is the 45° line through the two
+  edge midpoints beside the corner C, `C − (0, dy/2)` and `C − (dx/2, 0)`. It is a blocking wall edge of the mesh, and
+  it lies wholly inside the closed half-cell square at C.
+- **Every trial Z′ firing classed** (`o/HBZpd/census/`, `qclass.py`): `enemy-press` 3,435 with Q_s on a corner toe
+  (all of them); `corridor` 393, `deep-queue` 2,415, `gap` 22 and the matrix's 9 (battle 41, Q_s at x = 47.0 on a
+  96-cell arena: its cliff) on interior terrain; none on a straight side. §48.2's reading holds: a toe's two ends lie
+  on two adjacent sides, so `D-H20`'s same-side test kept it.
+- **What a fix must not do.** "Both ends on the map's boundary" is not the hull: the corridor walls have both ends on
+  the boundary, on opposite sides. Leaving those out would remove the passage walls `D-H20` exists for. The exclusion
+  must name the corners.
+
+### 53.2 The shadow probe on today's `main`: `D-H23` keeps every interior decision of `D-H20` and drops every corner one
+
+A print-only arm **HBs** was built on `a86c5f97` from `WP94`'s `mkruleZp.py` and `mkdbg94.py` (ported; see the base below) and a
+new `mkshadow49.py`. At each of `D-H20`'s two hooks (boxed, back edge) it evaluates `D-H20` and `D-H23` on the same
+input and prints `A49S <seed> <tick> <walker> <D-H20 fires> <D-H23 fires> <same outcome>`. It applies neither: the
+walker steps as on HB. So HBs plays HB's trajectories, and the prints say what each rule would decide at each hook.
+
+The runs (development seeds 1–1,000; the tree's `Horizon` matrix, 20 seeds), each once (evidence §10.65):
+
+| World | HB rows against `WP94`'s HB | Hooks where `D-H20` fires | `D-H23` fires | Decisions that differ | Scenes or seeds |
+|---|---|---|---|---|---|
+| `corridor` | byte-identical | 2,255 | 2,255 | 0 | 79 scenes |
+| `deep-queue` | byte-identical | 4,135 | 4,135 | 0 | 246 scenes |
+| `gap` | moved (`main` moved) | 35 | 35 | 0 | 14 scenes |
+| `enemy-press` | byte-identical | 6,941 | **0** | **6,941** | 107 scenes |
+| `corner`, `lanes`, `hallway` | `corner` moved; `lanes`, `hallway` byte-identical | 0 | 0 | 0 | none |
+| `Horizon` matrix | moved (`main` moved) | 31 | 31 | 0 | 8 seeds, all of battle 41 |
+
+- **The instrument.** HBs's CSVs equal plain HB's for `corridor`, `gap` and the matrix, byte for byte (the arms HB and
+  HBs were built from the same `wt/`). HBs's other CSVs equal `WP94`'s HB where the table says so.
+- **Where `D-H20` would fire on today's HB,** every Q_s in `enemy-press` lies on a corner toe (6,941 of 6,941), and
+  every Q_s in `corridor`, `deep-queue` and `gap` lies on interior terrain. The first `enemy-press` hook is seed 1,
+  tick 331, walker #7: trial Z′'s first moved `enemy-press` scene parted in that tick (§48.1). The first `corridor` hook
+  is seed 5, tick 270, also Z′'s.
+- **So on HB's trajectories `D-H23` removes every `enemy-press` firing and changes no other decision**, in the harness
+  and in the matrix. "Same outcome" compares the replacing step and side preference bit for bit.
+- **The seven open families** (`arc`, `cross`, `hold-line`, `wedge`, `stutter`, `surround-moving` and the mirror)
+  were not run: §53.1's census shows that every blocking segment of their maps is a straight side or a corner toe,
+  so `D-H23`'s passage terrain is empty there and it cannot fire.
+- **The base on today's `main`.** `main` has moved by 32 commits under `crates/sim_core/src/movement` since trial Z′'s
+  base `52ed5f2a` (merges included: B-374, B-360, B-348, the cliff movers, the Swarm's creep hold and others). `corridor` 788,
+  673 and 839 are unchanged on HB: done 3, give-ups 0, stuck with room 513, 497 and 448. `mkruleZp.py` still applies
+  textually, but no longer compiles: `contact_request` now takes the terrain class first. The port is one argument,
+  `input.policy.step_class`, as `edge_passage_shut` passes it (`mkruleZp49.py`, `mkdbg49.py`). `9cc40333`'s test patch
+  applies to `a86c5f97` without conflict (`git apply --check`).
+
+### 53.3 Survey (owner, 2026-11-20)
+
+- **A `WallSegment` flag in `sim_map` marking mesh edges on the outer face** (the CDT's boundary edges). It names the
+  hull exactly, the toes included, but it is an API change in `sim_map` for one caller, and §47.4 already chose to
+  read the map's rectangle in `sim_core`. **Rejected** as wider than needed.
+- **"Both ends on the rectangle's boundary".** Removes the corridor walls (§53.1). **Rejected.**
+- **"Both ends on two adjacent sides".** Names the toes on these maps, but it reads the toe's shape off the census, and
+  it would also take an interior wall that happens to join two adjacent sides near a corner. **Rejected.**
+- **The bevel's own square: both ends in the closed half-cell square at a map corner.** The half cell is
+  `ConvexBevel`'s toe offset (`foot_constant_doubled`: the toe passes through the edge midpoints beside C), so the
+  square contains the whole toe by construction, also if the mesh ever splits the toe at its quarter-lattice midpoint.
+  Interior walls cannot lie in it: a blocked cell's edges lie on whole-cell lines, and the only whole-cell lines
+  through the square are the map's own sides. **Taken.**
+- **Excluding the map's corners from the step goal or the candidate set** (no firing for a walker near a corner).
+  It would read a distance off the scenes. **Rejected** (Q0162).
+
+### 53.4 Rule `D-H23` (Horizon only; trial Z″, for B-359): `D-H20` with the map's whole outer hull left out of passage terrain
+
+`D-H23` is §47.5 (`D-H20`) word for word, scope, firing test steps 1–5, the firing, the print and what it adds, with
+one change to **Passage terrain**, which reads:
+
+> **Passage terrain.** These are the blocking segments within f + 2r of b, queried as `edge_passage_shut` queries them
+> (`contact_request(input.policy.step_class, b, f + 2r)`). A segment of the map's **outer hull** is left out. A
+> segment is of the outer hull when either:
+> - (i) **a straight side:** its two ends lie on the same side of the map rectangle: x = 0, x = width, y = 0 or
+>   y = height (`D-H20`); or
+> - (ii) **a corner toe:** its two ends both lie in the closed half-cell square at one corner C of the map rectangle,
+>   C ∈ {(0, 0), (width, 0), (0, height), (width, height)}: |x − C_x| ≤ ½ and |y − C_y| ≤ ½.
+>
+> Width and height are `GameMap::width`/`height` in world units (one per cell). Both tests compare raw Q32.32 values
+> exactly. The contact Q_s on side s is the nearest remaining contact on that side, by exact squared distance. Sides are
+> as `edge_passage_shut` takes them: the sign of the cross product of (b − p) with (Q − b).
+
+The prototype prints `A49Z …` (the fields of `A43Z`) under env `A49F`, in probe arms only. Nothing else changes:
+no per-unit state, no checksum field and no constant; the schema is unchanged. `probe_permits`, the wall shadows,
+`edge_passage_shut` and `D-B304′` keep the whole mesh, the hull included.
+
+**Why it ends, and what it changes from `D-H20`:** as §47.5. It differs from `D-H20` only in a call where a corner toe
+lies within f + 2r of a candidate body, so only within about f + 2r + ½√2 of a map corner.
+
+### 53.5 StarCraft II 5.0.14 basis
+
+As §47.6. A 5.0.14 map's edge, its corners included, is unpathable like any other grid cell, and a unit is never routed
+through a gap whose far side is off the map. Leaving the hull out only narrows where this reimplementation needs
+`D-H23`. The wall shadows still keep walkers off the edge and out of the corner, as on HB. This is not a sanctioned
+deviation (Q0052). The local wiki mirror was not needed.
+
+### 53.6 What the traces predict (information; no `D-H23` arm was run)
+
+- **`enemy-press`, `arc`, `cross`, `hold-line`, `wedge`, `stutter`, `surround-moving` and the mirror:**
+  byte-identical. Their passage terrain is empty (§53.1), and on HB `D-H23` fires at no hook of `enemy-press` (§53.2).
+- **`corridor` 788, 673 and 839.** `D-H23` decides as `D-H20` at every hook (§53.2). Trial Z′ took them to stuck with
+  room 0 and done 4, and `corridor` is byte-identical between the two bases, so the same is expected. This is not a
+  bar: Z″1's bar is stuck with room strictly below HB's.
+- **`corridor`, `deep-queue` and `gap` as a whole.** The same decisions as `D-H20` on HB's trajectories. Trial Z′ moved
+  them, and every bar of trial Z′ outside `enemy-press` held: Z′2's 100-tick windows were all in `enemy-press`;
+  `deep-queue`'s 32 and `gap`'s 7 shorter windows (30–92 ticks) were reported, not barred; Z′3's rows held; Z′4's only
+  miss was `enemy-press`'s enemy push. **So the traces do not show trial Z″ failing.**
+- **What the traces cannot show.** Once a rule fires, trajectories leave HB's, and the shadow follows HB's only. A
+  walker that a `D-H23` firing carries towards a map corner is not covered. Trial Z′'s firings in these families were
+  on interior walls, far from the corners (§53.1), but this is a prediction, not a proof. `gap` and `corner` moved
+  with `main` since trial Z′, so their rows are not Z′'s. XD and C-0 were never run with `D-H20`. The matrix's battle 41
+  is expected to move again, attributed as in §48.1.
+
+### 53.7 Tests (written in `WP98` red where marked, kept in `WP99`; scenes chosen by properties, no identity, C5)
+
+1. **§47.8's tests 1–7 and 9–12, unchanged** (`~/scratch/hz-wp94/tests/narrow-passage-tests.9cc40333.patch`, which
+   applies to `a86c5f97` without conflict). Tests 1, 5 (every case), 9 and 11 are red on HB.
+2. **Test 17 (`horizon.rs` unit): a map's corner is not a passage.**
+   - The scene is a snapshot dumped from HB by `WP98`, chosen by rule, not by hand: the `enemy-press` scene with the
+     lowest seed, then the lowest tick, at which HBs prints `A49S … 1 0 0` (`D-H20` fires, `D-H23` does not). It holds
+     the walker, its step goal and every neighbour within its scan, on the 48 × 48 open map.
+   - `horizon_step`'s step equals HB's bit for bit. Green on HB and HBZ″ (it would be red under `D-H20`; `WP98` shows
+     that with the print arm's `A49S` line, not with a `D-H20` test arm).
+3. **Test 18 (`horizon.rs` unit): the hull classifier.** The helper's passage-terrain test, run on every blocking
+   segment of three maps built as the harness builds them:
+   - a 48 × 48 open map: all eight segments are hull (four sides, four toes);
+   - a 64-wide `corridor` map with walls at y = 6 and y = 10: the two walls (0, 6)–(64, 6) and (0, 10)–(64, 10) are not
+     hull;
+   - a `gap` map: the wall (24, 0)–(24, y) is not hull, and the four toes are.
+   It tests the rule's own code, so it exists only on HBZ″ (`WP98` writes it with the prototype; `WP99` keeps it).
+4. **Test 8** (`WP88`'s B-318 test 5) is run for information, as in §47.8.
+
+### 53.8 Worlds predicted to move
+
+- **Harness.**
+  - **May move:** `gap`, `corner`, `corridor`, `deep-queue`, `hallway` and `lanes` (interior terrain). Each moved
+    scene must have an `A49Z` firing at or before its first difference.
+  - **Predicted byte-identical:** `arc`, `cross`, `hold-line`, `enemy-press`, `wedge`, `stutter`, `surround-moving`
+    and the mirror. Every blocking segment of their maps is of the outer hull (§53.1; the mirror's map is all open
+    ground, §47.2), so passage terrain is empty and step 3 can never hold.
+- **Matrix.** As §47.9: a battle moves only if a ground walker is boxed or takes a back edge while its way crosses a
+  single-file waist between a standing body and interior terrain. Battles whose arena has no terrain are
+  byte-identical. Every move is attributed by the first `A49Z` on its first moved seed.
+- **Clashes:** byte-identical (open ground).
+- **Showcase:** it may move. Unlike `WP94`, `WP98` builds the showcase probe as a print arm too, so a move is
+  attributed by its first `A49Z` line, not by a side-preference signature (§48.1).
+- **Goldens and pins:** they may move. `WP99` re-records them once, with the first difference traced. The known
+  answers' `answer` counts must not fall (Z″3).
+- **`Solver` and `Legacy`:** byte-identical. Air units are untouched.
+
+### 53.9 Bars (registered now, before any build; development seeds and XD only)
+
+- **Arms.**
+  - **HB** is `main` at `WP98`'s start, re-measured first (S-H137).
+  - **HBZ″** is HB + `D-H23`, from `mkruleZpp.py`. `WP98` writes it from §53.4 verbatim, starting from `WP94`'s
+    `mkruleZp.py` (`603e52d05d76252e…`) with exactly three changes: (1) clause (ii) of the passage terrain; (2) the
+    port of the passage query to today's `contact_request(class, point, radius)` (`input.policy.step_class`, as
+    `edge_passage_shut` passes it; `mkruleZp.py` no longer compiles on `a86c5f97` without it, §53.2); (3) the print
+    renamed `A43Z`/`A43F` → `A49Z`/`A49F`. `hz-plan49`'s `scripts/mkruleZp49.py` is change (2) alone and may be the
+    starting point. The script is hashed in `PREREG.md` before any HBZ″ run.
+  - The print arms are HBd and HBZ″d: `mkdbg94.py` with `A43`→`A49` and the same `contact_request` port
+    (`hz-plan49`'s `mkdbg49.py` is the port alone), plus `mkshadow49.py`'s `A49S` line on HBd only, so that test 17's
+    snapshot and Z″1's premise read the same instrument as §53.2.
+- **Tools.** `WP94`'s scripts and `py/`, ported with these substitutions:
+  - hz-wp94 → hz-wp98; HBZp → HBZpp; `A43F`/`A43Z`/`A43C`/`A43B` → `A49F`/`A49Z`/`A49C`/`A49B`; `mkruleZp` →
+    `mkruleZpp`;
+  - §47.9's family lists → §53.8's, in `post.sh` and `traces.sh`;
+  - tests 17 and 18 in `tests.sh`;
+  - the showcase probe (`kp_detour_probe`) built for HBd and HBZ″d too, and its `A49Z` lines kept;
+  - `RUN.sh`'s last check writes `grep -h '^FAIL'` over `logs/RUN.log` into `logs/FAILS.txt`, not into `RUN.log`
+    itself (§48's "input file is also the output").
+
+  `rock2.py` (`0cdb22a5…`) is unchanged.
+- **Runs.** One run each. XD 7,000,001–7,010,000 only on the built arm (`WP99`).
+- **Forbidden held-out sets:** HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, and seeds 500,001–500,016.
+
+**Trial Z″ (HBZ″ against HB):**
+
+- **Z″1 (the cause).**
+  - Tests 1, 5 (every case), 9 and 11 are green on HBZ″.
+  - Tests 2, 3, 4, 6, 7, 10, 12 and 17 are green on both arms; test 18 is green on HBZ″.
+  - `corridor` 788, 673 and 839: done at least HB's, give-ups at most HB's, and stuck with room **strictly below**
+    HB's, each with an `A49Z` firing.
+- **Z″2 (no new rocking).** As Z′2, over every scene with an `A49Z` firing.
+  - Any new window of 100 ticks or more fails the trial.
+  - Shorter new windows are traced and reported.
+- **Z″3 (rows).** As Z′3:
+  - no family worse than HB's interval in done, deadlocks + give-ups, stuck with room, `fo_move_max` or
+    `attack_left_band_ticks`;
+  - no family with fewer `answer`s than HB (strict count);
+  - a predicted byte-identical family that moves is S-H89.
+- **Z″4 (the owner's rules).** As Z′4:
+  - `hold_moved_clean_ticks` and enemy pushes equal to HB's in the harness and the matrix;
+  - `attack_left_band_ticks` at most HB's;
+  - every `A49Z` step passes rule step 5, recomputed by the census arm, and one failure fails the trial;
+  - every `A49Z` print's crossing point lies strictly inside both segments, recomputed from the print;
+  - **added:** no `A49Z` print has its Q_s on the outer hull (a straight side, or the closed half-cell square at a
+    map corner), recomputed from the print's raw fields and the scene's map size. One such print fails the trial.
+- **Z″5 (common).** As Z′5:
+  - the `Horizon` matrix with each moved battle restated under Q0190 (a) with a trace;
+  - guard 1's battle-26 floor and guard 3's time-outs;
+  - the clashes; `--permute 7` H-3 0 of 14,000; `Solver` and `Legacy` byte-identical;
+  - the showcase: moved or not, a move attributed by its first `A49Z`;
+  - in `WP99`: XD with no family worse, C-0 every row at least 54, and every bench scenario at least 25.
+- **Z″6 (information, not barred).**
+  - `A49Z` firings per family and battle;
+  - `corridor` 314 and 96 and `deep-queue` 601 and 368 rows on both arms;
+  - `path` per family; §44.6's companion count (as Z′6);
+  - test 8;
+  - the HBd `A49S` table of §53.2, re-counted on `WP98`'s HB.
+
+### 53.10 Stop rules (fixed in advance)
+
+- **S-H137 (premise, `WP98`).** `WP98` re-measures HB on `main` as it then stands.
+  - It reports `corridor` 788, 673 and 839 (done, give-ups, stuck with room). If 788 is no longer at done 3 with room,
+    its cycle is re-traced on HB with `mkdbg41.py`, and Z″1's scene bar reads against whatever HB gives.
+  - Tests 1, 9 and 11 must be red on HB, and test 5 red at least for (0.5, 0.044).
+  - `mkruleZpp.py` must apply to that `main` and compile.
+  - §53.2's premise is re-counted on HBd: in every predicted byte-identical family, no `A49S` line has `D-H23 fires`
+    = 1.
+  - A failed premise stops the trial and reports.
+- **S-H138 (probe, `WP98`).**
+  - `D-H23` is pre-registered in `PREREG.md` exactly as §53.4 words it, and the arm runs once.
+  - A failed bar is traced and recorded, and trial Z″ stops. There is no new clause, scope or constant, and no second
+    arm.
+  - B-359 then stays open with the traces and is **deferred** for good under Q0215: the owner allowed one more rule,
+    and this is it. B-318 and B-310 stay deferred behind it.
+- **S-H139 (build, `WP99`).**
+  - The built rule reproduces HBZ″'s harness, matrix and showcase rows byte for byte. A difference stops the WP and is
+    traced.
+  - If `main` moved after `WP98` in `crates/sim_*`, `assets/` or `Cargo.*`, `WP99` re-measures HB and HBZ″ on that
+    `main` first.
+  - A built rule that fails any bar, XD included, is reverted, and S-H138's deferral applies.
+- **S-H140 (owner's rules).** Any of these stops the WP, which goes to the orchestrator:
+  - a moved Hold Position unit;
+  - a changed enemy push;
+  - an attacker out of its band beyond HB's count;
+  - an `A49Z` step that fails its segment test, its crossing or the hull test of Z″4.
+- **S-H141 (order).** §53.11.
+- **S-H89, S-H90, S-H51 and S-H57 carry.** S-H89 reads "a family or battle predicted byte-identical that moves, or a
+  moved scene or battle whose trace shows no `A49Z` firing at or before its first difference".
+
+### 53.11 Ordering, and what follows trial Z″
+
+- **One heavy measurement at a time.** `WP98`'s `RUN.sh` holds the gate lock for about three hours, as `WP94`'s did.
+  - The orchestrator queues it after any running gate or `RUN.sh`.
+  - `WP98`'s build phase writes it from `~/scratch/hz-wp94/RUN.sh` with §53.9's substitutions, and hashes it in
+    `PREREG.sha256` before any arm runs.
+- **The PREREG procedure** is `WP94`'s (§47.13): `PREREG.md` carries `BASE <sha>`, §53.4 verbatim with §45.4's
+  geometry and §47.5's text it amends, every bar of §53.9, the stop rules of §53.10 and §53.8's lists. `PREREG.sha256`
+  hashes it with the rule script, the print patch, the build, run and read scripts, `RUN.sh` and the binaries;
+  `PREREG.sha256.first` keeps the first hashes. A later fact goes into a dated, records-only addendum, re-hashed, the
+  first hashes kept. The reading agent runs `sha256sum -c PREREG.sha256` before reading any bar.
+- **Other `Horizon` trials.** `D-H23` edits only `horizon.rs`. A trial that lands on `main` first makes the other
+  re-measure HB on that `main` (S-H137, S-H139).
+- **If `D-H23` is kept,** B-318's successor is planned next, with `D-H17` re-measured on the new `main` (§44.4 option 4,
+  §44.6's companion registered before its run).
+- **If trial Z″ stops,** B-359, B-318 and B-310 stay deferred (S-H138).
+- One building agent per rule, never two merging at once, and one `cargo gate` at a time (charter §4, §7).
+
+### 53.12 Work packages
+
+| WP | Scope | Size | Depends on | Done when |
+|---|---|---|---|---|
+| `WP98` | Trial Z″ probe. **Build phase (an agent):** `PREREG.md` (with `BASE <sha>`, §53.4 verbatim with §45.4's geometry and §47.5, every bar of §53.9, the stop rules of §53.10, §53.8's lists) and `PREREG.sha256`, first hashes kept; `mkruleZpp.py` (`D-H23` + `A49Z` under `A49F`) and the ported print patch, hashed before any HBZ″ run; `wt/` = `git archive` of `BASE` with `wt/.base`; S-H137's premise; tests 17–18 written, test 17's snapshot dumped by §53.7's rule, and tests 1–7 and 9–12 re-applied from `9cc40333`'s patch; red runs on HB recorded before any rule arm; arms built (HB, HBZ″, HBd, HBZ″d; release, `CARGO_INCREMENTAL=0`; the showcase probe in every arm); `WP94`'s scripts ported (§53.9); a smoke on seeds 1–3 for every part; `RUN.sh` written and hashed; hand back. **Run phase (the orchestrator):** `bash ~/scratch/hz-wp98/RUN.sh`. **Reading phase (a fresh agent):** the bars once in PREREG's order, traces of each family's first moved scene and each moved battle's first seed, the verdict amendment and its evidence block (numbers from `common.md` at that time) | M | this amendment on `main`; §53.11 | per-arm table recorded; trial Z″ passed, or S-H137/S-H138 reported |
+| `WP99` | Only if `WP98` passed, and after §53.11's order. Build `D-H23` in `horizon.rs`: a helper beside `edge_passage_shut`, called after `shut_passage_verdict` on the boxed and back-edge outcomes, with rustdoc citing §45.4, §47.1, §47.5, §53.1 and §53.4. Tests 1–7, 9–12, 17 and 18. HBZ″ reproduced byte for byte (S-H139). Every bar with XD, C-0 and the bench. Goldens and pins once, first difference traced. Matrix restatements under Q0190 (a) with traces. `DESIGN.md` B-359 marked fixed, or left open with the traces | L | `WP98` passed; §53.11 | kept or reverted; records; a verifier's package gate green |
+
+**File ownership.**
+
+- **`WP98`:** scratch only, plus the red tests on a branch merged only with `WP99`. Its tip leaves them out if `WP99`
+  does not run (as §46.3, §48.3).
+- **`WP99`:**
+  - `crates/sim_core/src/movement/horizon.rs` (the helper, its call, and the retained index list in
+    `HorizonScratch`);
+  - `crates/sim_core/tests/horizon_narrow_passage_tests.rs`, the pins and goldens, and
+    `crates/sim_core/tests/fixtures/matchup_matrix.ron` (restatements only);
+  - `DESIGN.md` (B-359), this plan's "as built" note and the evidence.
+- **Untouched:** `locomotion.rs`, `frontier.rs`, `frontier/pocket.rs`, `ring.rs`, `concave.rs`, `contact.rs`,
+  `solver/`, `tuning.rs` (no constant is added), `sim_map` (the hull is read from `GameMap`'s size), `sim_types` and
+  the catalog. The derived Nocturne Coven rows need nothing: the rule reads radii and positions only.
+
+### 53.13 Records, decisions and out of scope
+
+- **Records.**
+  - `DESIGN.md` B-359: reopened for trial Z″ under Q0215 (b), pointing to this amendment.
+  - B-318 and B-310 stay deferred behind B-359.
+  - Evidence §10.65 is the planning block.
+- **Decided (agent's call, charter §8).**
+  1. The outer hull is the straight sides and the four corner toes, read from `GameMap`'s size, not a `sim_map` flag
+     (§53.3).
+  2. Terrain that lies wholly inside a map corner's half-cell square counts as the map's corner. On a map whose corner
+     cell holds a structure or resource footprint, a footprint edge inside that square is left out too. No harness
+     map or matrix arena has one (§53.1), and such an edge bounds no passage a route can use.
+  3. The wall shadows, `probe_permits`, `edge_passage_shut` and `D-B304′` keep the whole mesh (as §47.14 decision 2).
+  4. **If trial Z″ stops, B-359 is deferred for good under Q0215.** No fourth rule is planned without a new owner
+     question.
+  5. **Numbers.** No new bug, no schema change and no owner question. Rule `D-H23`; stop rules S-H137–S-H141; work
+     packages `WP98`–`WP99`; evidence §10.65 (planning). Tests 17 and 18 take the next free test numbers of this plan;
+     a parallel amendment that lands first with tests of its own renumbers these at `WP98`.
+- **Out of scope:**
+  - body–body single-file passages;
+  - commitment against a push from behind (none traced);
+  - truncated shadows;
+  - B-318's successor, B-310, B-312, B-311, B-313, B-319 and B-328;
+  - the eight `corridor` scenes `w=3;r=0.5;cap=2` of §44.3.
+
+The verdict of `WP98` takes the next free `Horizon` amendment and evidence block at its time; this amendment reserves
+none, because other `Horizon` rounds plan in parallel. Stop rules continue from **S-H142**, work packages from
+**`WP100`**, rule names from **`D-H24`**.
