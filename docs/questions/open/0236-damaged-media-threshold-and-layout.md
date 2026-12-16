@@ -3,8 +3,9 @@
 - **Asked:** 2026-12-16
 - **Blocking:** no
 - **Default until answered:** (a) life below 1/3, back at 0.40; (b) one rule for every faction, units and
-  structures; (c) the damaged clip in the identity's own atlas. Agents build this (plan
-  [`2026-12-16-damaged-media-state`](../../plans/2026-12-16-damaged-media-state.md), D-2, D-5, D-6).
+  structures; (c) the damaged clip in a separate companion atlas per identity, loaded for a match only when the memory budget
+  allows (Amendment 1, 2026-12-16; the earlier default packed it into the identity's own atlas). Agents build this (plan
+  [`2026-12-16-damaged-media-state`](../../plans/2026-12-16-damaged-media-state.md), D-2 and Amendment 1, D-5, D-6).
 
 ## Question
 
@@ -23,11 +24,14 @@ around the threshold does not flicker). Alternatives: below 1/2, or below 2/3. T
 structures. In 5.0.14 the Protoss structures' fire needs shields below 1/4 *and* life below 3/4, and units have no
 such stage at all. Alternative: give the Cosmic Enclave the shields-and-life rule.
 
-**(c) Where the damaged clip lives.** An atlas holds at most 32 frames of 512 pixels, shared evenly by its clips.
-- **Default: in the identity's own atlas.** No extra memory (atlas memory just turned CI red, B-388), but every
-  other clip of the identity is re-baked with fewer frames: most buildings 16 → 10 per clip, most units 10 → 8.
-- Alternative: a second, separate damaged atlas per identity. The existing atlases keep their frames, but texture
-  memory grows by about 2.3 GiB (on top of today's 4.65 GiB).
+**(c) Where the damaged clip lives.** (Changed 2026-12-16 after your question on memory; plan
+`2026-12-16-flipbook-media-memory` and [Q0237](0237-flipbook-memory-budget-and-frames.md).)
+- **Default: a separate damaged atlas per identity**, which the game loads for the units of a match only when its
+  memory budget allows (else those units show their undamaged clip). Your approved atlases keep their frames and are
+  not re-baked for this. This relies on the compressed textures and per-match loading of the memory plan, which make
+  room for it (about 1.1 GiB for the largest match with 24 frames per clip, against 4 GiB today).
+- Alternative: the damaged clip inside the identity's own atlas (no extra memory, but every other clip of the
+  identity is re-baked with fewer frames: most buildings 16 → 10 per clip, most units 10 → 8).
 
 Either way you bake the media (plan §9 lists the exact steps and file names); the code switch is the same.
 

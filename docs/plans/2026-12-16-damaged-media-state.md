@@ -472,3 +472,41 @@ is `assets/catalog/damaged_look.ron`, editable without a rebuild.
   identity are re-recorded by WP4 on the owner's tree only.
 - **S-2.** If WP1 finds that keeping existing manifests and provenance byte-identical is impossible, it stops and
   reports (that would invalidate every pinned reference).
+
+## Amendment 1 (orchestrator, 2026-12-16): the damaged clip is a companion atlas, composed in when the budget allows
+
+**Why.** The owner asked (2026-12-16) whether damaged clips could be loaded only when there is enough GPU memory,
+how other games handle this, and found 10 frames per clip very low. Plan
+[`2026-12-16-flipbook-media-memory`](2026-12-16-flipbook-media-memory.md) (branch `plan-media-memory`) answers: GPU
+block compression (BC7, a quarter of today's bytes), uploading only the match's working set (the playing factions,
+at most 57 % of the identities), trimming each identity's transparent border (≈ half) and a budget with tiers from data.
+With those, 24 frames per state plus a separate damaged clip need 1.13 GiB for the largest match (its §3.3), against
+4.01 GiB uploaded on `main` today. D-2's reason for (a), memory, then no longer holds, and (a)'s cost, every
+approved atlas re-baked with fewer frames, is avoidable.
+
+**A1.1 D-2's default becomes (b′): a companion atlas.** The damaged clip of an identity is baked into its own atlas
+`<slug>.damaged` (`<slug>.damaged.png`, `.flipbook.ron`, `.provenance.ron`, and the memory plan's `.ktx2`). The
+identity's own atlas is **not** re-baked and keeps its frames and bytes. At session start the client composes one
+texture array per identity from the identity's atlas and, when the memory plan's budget tier includes damaged clips,
+its companion (layers of the companion follow the identity's; its slices are shifted into the composed manifest's
+`damaged` map; memory plan D-4). The switch therefore stays a lanes change within one texture and material, as (a)
+promised (R9). When the tier excludes damaged clips, the composed manifest has no `damaged` map and D-3's fallback
+(show the undamaged clip) applies; no new rule. D-2's table row "(b) a second atlas … ≈ 2.3 GiB" is superseded by the
+memory plan's §3.3.
+
+**A1.2 D-1 is unchanged** (`SliceKey::Damaged`, the `damaged` maps in manifest and provenance). A companion manifest
+has an empty `actions` map and only `damaged` slices; its validation: frame size equal to its identity's, each
+damaged slice's base state present in the identity's manifest (checked at the companion's bake and at client
+composition). A default manifest with a `damaged` map (layout (a)) stays valid, so an owner who prefers (a) for an
+identity loses nothing.
+
+**A1.3 Work packages.** WP1 unchanged. WP2: `bake-unit-videos --companion damaged --unit <slug> --damaged <clip>
+--plates damaged=<set> …` writes the companion (a damaged slice only, frames from the memory plan's `frame_budget`,
+24 by default); the packed form stays available. WP3: `damaged` is read from the composed manifest (the memory plan's
+WP3 builds the composition); the Lab preview composes its identity's companion when the tier allows. Order: this
+plan's WP1 → the memory plan's WP1–WP3 → this plan's WP2, WP3 → WP-O → WP4.
+
+**A1.4 §9 step 3** bakes the companion only; the identity's atlas, its sheets and the owner's earlier approval are
+untouched. Step 4: `placeholders install` copies the donor's companion too.
+
+**A1.5 R-1 is retired** (no frame loss). Q0236 (c)'s default text is updated to (b′).
