@@ -4300,3 +4300,91 @@ adds no constant.
   `cross` part stays deferred.
 - **Not run:** any family sum, matrix, `--permute`, C-0, the bench, XD and the goldens with `D-H22`.
 - **The next evidence block** is §10.65.
+
+### 10.68 Amendment 52 (planning: Q0204 (b) and B-377 traced; rule `D-H26`, trial Q; plan §56)
+
+Design agent, 2026-12-16, branch `hz-plan52` on `origin/main` `a86c5f97`.
+
+**Discipline.**
+- **No held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016).
+  XD was not played.
+- No family sum, matrix, `--permute`, C-0, bench or golden was run with any rule.
+- Nothing was tuned: §56.5 adds no constant.
+- The census ran under the gate lock. The single-scene traces and the prototype rows ran unlocked, as light runs.
+
+**Arms** (release, `CARGO_INCREMENTAL=0`; scratch trees are `git archive` of `a86c5f97`):
+- **`mh52`** (`5f7810bec4fde57e…`) and **`mt52`** (`26142131d043bc90…`, the matrix): `mkdbg52.py` in its first form,
+  print only.
+  - `P52G <scene> <tick> <unit> <kind> <am> <hz> <n> | <features over the stalled run> | <motion> | <shadows>`: one
+    line at each tick a stall count is at or past 250.
+  - `P52T`: one line per stall-count call of one unit.
+  - `P52B <id> <battle> <seed>`: one per matrix run.
+- **`mh52f`** (`2f98a499ebee6d42…`), **`mt52f`** (`2a0bdee74664d677…`) and **`sc52f`** (`5bb642ba7e8816ab…`, the
+  showcase replay, 1,400 ticks, no commands): `mkdbg52.py` (`36a2f885f9145d6e…`, which adds the `P52E` stall-run
+  line) plus `mkrule52.py` (`f966332e7b0ec1f4…`, `D-H26`'s third draft).
+  - `P52R` selects: 0 = HB, 1 = `D-H26`, 2 = clause 2 alone, 3 = clause 1 alone.
+  - `P52R=0` reproduced HB byte for byte: `enemy-press` 1–30 against `mh52`'s CSV, and the showcase checksum
+    4867530525662367374 under 0 and 2.
+- **`RULE.md`'s three drafts**, each hashed before any arm in which it could fire:
+  - `6db23b19…` (`RULE1.sha256`);
+  - `b698a16f…` (`RULE2.sha256`, 2026-12-16T08:39:34Z);
+  - `a1bb95b0bd798454…` (`RULE.sha256`, 2026-12-16T09:48:56Z), which is §56.5.
+- **Classes** (`py/classify.py`, `038ac347a91b1e44…`), fixed before the census was read:
+  - H: a non-yielding friend one step ahead on at least half the stalled run, and own steps summing to under 0.01 per
+    tick;
+  - W: the remaining route falling on at least 15 of the last 20 ticks, and at least 1.0 below the run's farthest
+    point;
+  - O: the rest.
+
+**The census** (`scripts/census.sh`, `scripts/mcensus.sh`; `o/<pipeline>/`):
+- **`Horizon`, development 1–1,000, 14 families.** Stall give-ups: `cross` 22 (W 18), `gap` 6 (W 2), `hold-line` 100
+  (W 24), `lanes` 4 (W 1), `enemy-press` 1,277 (W 40), `surround-moving` 1,242 (W 15). The other eight families have 0.
+  - All 2,651 are walks with `am` 0. No class H.
+  - CSV `giveups` equals the `P52G` count in every family but `enemy-press` (3,233). There the CSV also counts
+    `PursuitAbandoned`, and no chase reached the stall count.
+- **`Horizon` matrix (all battles, 20 seeds):** 69 battles, 1,656 runs, **no** `P52G` line (no stall count reached 250); the 414-run sample on `mh52` agrees.
+- **`Solver` and `Legacy` (`gap`, `cross`, 1–1,000):** - `Solver`: `gap` 46 (W 16, O 30), `cross` 2 (W 2: 704 #22 t379, 900 #9 t437).
+- `Legacy`: `gap` 414 (H 396, O 18), `cross` 152 (H 138, O 14), no W.
+- All are walks with `am` 0, and in all four the CSV `giveups` equals the `P52G` count. `Legacy` `gap`'s deadlocked
+  416 includes two units that were not given up.
+- The other 12 families were not run under `Solver` or `Legacy` (a planning subset, §56.6). `WP104` runs them in full..
+
+**Q0204's case (the showcase, `sc52f`, `P52R=0`).**
+- P0 #7 on `AttackMove` is given up at t1,219.
+- Its stalled run: `friend_holds_ahead` true on 214 ticks, `friend_unyielding_ahead` 214, an anchored friend within
+  r + rF + 2r + step 250, queued 0.
+- Own steps sum 23.0 over the run; net −0.55. The remaining route swings 4.83–5.73 (`tr/sc7.HB.txt`).
+- Cause: `walk`'s queue test requires `intent.is_none()`, and `MotionScene::intent` is `Some` whenever `runs_solver()`
+  holds, which includes `Horizon`.
+- Under `P52R=1`: 49 stalled ticks queued (own step 0, a non-yielding friend ahead), `NoProgress` at t1,268, checksum
+  16306583926985783720 (`tr/sc7.R1.txt`).
+
+**B-377's case (`cross` 63 #6, `tr/c63-6.HB.txt`, `tr/c63-6.R2.txt`).**
+- On HB: best 13.3549 at t91 (the last reset), farthest 24.8250 at t245. At t341 (stall 250) the remaining route is
+  14.4238, falling 0.1250 a tick on its last 20 ticks, and it is given up.
+- Under clause 2: closing t341–t350, best regained at t351 (13.2988), arrival at t457.
+
+**The rejected first draft** (shadows S1 and S2 in `mh52`'s `P52G`/`P52T`; `tr/ep1-3.txt`):
+- `enemy-press` 1 #3 is given up on HB at t509 with own steps 11.55, net −1.79 and carry 3.43.
+- S1 = 30 and S2 = 22 at that tick: both reset every few ticks, as forward own steps (about 0.028) and push-backs
+  (0.01–0.10) alternate.
+
+**Prototype rows** (`scripts/proto.sh`, `o/proto/`; information only, §56.8):
+- `cross` 10 scenes: give-ups 22 → 5 (420: 5 → 3; 503: 4 → 1; 560: 2 → 1; the rest 0).
+- `gap` 6 scenes: give-ups 6 → 5 (738: 1 → 0).
+- `hold-line` 48 scenes: give-ups 100 → 66.
+- `enemy-press` 1–30: deadlocked 946 → 1,015, give-ups 65 → 63, five scenes moved (8, 18, 23 carry the rise); clause 1
+  alone moves none.
+- **Scene 18** (`tr/e18-*.R2.txt`): unit #4 (`am` 0) is closing at t631–t632 (dR −0.0044, −0.0051), past 250, and is
+  given up at t633 (dR +0.0007). HB gave it up at t631.
+
+**Scratch** `~/scratch/hz-plan52/` (never committed):
+- `RULE.md`, `RULE.sha256`, `RULE1.sha256`, `RULE2.sha256`, `BASE`;
+- `scripts/` (`mkdbg52.py`, `mkrule52.py`, `census.sh`, `census-subset.sh`, `mcensus.sh`, `proto.sh`, `sc52.rs`);
+- `py/classify.py`;
+- `bin/`; `o/` (census CSVs and `P52` prints per pipeline, `proto/`, `msample/`, `sc*.p52`); `tr/` (traces); `logs/`.
+- `wt/`, `wtR/` and `wtE/` rebuild from `a86c5f97` with the patches.
+
+**Verdict:** rule `D-H26` (§56.5) is registered with trial Q (§56.11–§56.12). Nothing is built.
+
+**The next evidence block** is the orchestrator's to assign.
