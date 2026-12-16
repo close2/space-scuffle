@@ -395,7 +395,19 @@ changed request had a cycling pull on the base. The K1 requests are A-1's two, s
 (32.80 → 16.55, 61.68 → 46.56). The 168 K4 requests are admitted (each cycled on the base) and listed with both
 lengths in `~/scratch/refine-cycles/tree/buckets-full.txt`. Their median growth is 0.028; 56 of them leave a zero-room
 route for one that keeps the corner margin. The largest are layout 3's request 279 (14.748 → 16.142) and layout 2's
-request 2280 (16.375 → 17.527, a zero-room route before); TRACE_K4.
+request 2280 (16.375 → 17.527, a zero-room route before). Their traces (scratch, `trace_lay3_279_*.txt`,
+`trace_lay2_2280_*.txt`):
+- **Layout 3, 279** (layout 17, (23.5, 52.5) → (10.5, 56.5), r 0.875): the start lies in a corner pocket, inside the
+  circles of (23, 52.5), (23, 53) and (24, 52). On the base both full-margin pulls end at the bound; the first is cut on
+  `[S, (23, 52.5) Right, G]`, whose emission departs round that one vertex (14.748). On the tree the first pull closes
+  three cycles and converges on `[S, (23, 53) Right, (24, 52) Left, (23, 52.5) Right, G]`, which rounds the pocket's
+  three vertices before it leaves (16.142). The bar of the first closure sends the continuation to the next candidate,
+  so the pull ends on a longer list than the bound happened to cut. The route is legal; its first legs wind about
+  0.3 inside the pocket.
+- **Layout 2, 2280** (layout 142, (21.5, 50.5) → (15.5, 39.5), r 0.875): on the base every full-margin pull ends at
+  the bound and the request falls to the zero-room retry (16.375, no margin). On the tree the pulls converge and the
+  first legal one keeps the corner margin, `[S, (22, 50) Right, (21, 51) Left, (20, 51) Left, (18, 47) Right, G]`
+  (17.527).
 
 `sim_map`'s suite in release is red only on the four pins §6 names (`contour_route_checksum`, both
 `find_path_with_vision…_corpus_digest` tests, `a_channel_with_room_for_the_margin_keeps_its_route`).
