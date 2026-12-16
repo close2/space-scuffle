@@ -123,6 +123,27 @@ fn matte_error(result: Result<(), BakerError>, clip: &str) -> MatteError {
     }
 }
 
+/// The record T-1 reads for `unit`: its shipped record, unless every state of it names a g3 clip
+/// in the media repository and the unit's last record before its g3 hand-in is kept under
+/// `tests/fixtures/provenance/` (`pulse_bot`, grey matting WP-H4b; `brood_mite`, WP-H4d). The
+/// kept record names the unit's dark-backdrop clips, which stay in `assets/videos`.
+fn hard_unit_record(unit: &str) -> MediaProvenance {
+    let shipped = MediaProvenance::load(
+        &shipped_assets()
+            .join("textures")
+            .join(format!("{unit}.provenance.ron")),
+    )
+    .expect("the hard unit has a record");
+    let kept = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/provenance")
+        .join(format!("{unit}_format1.provenance.ron"));
+    if shipped.states.values().all(|entry| entry.media.is_some()) && kept.is_file() {
+        MediaProvenance::load(&kept).expect("the kept record loads")
+    } else {
+        shipped
+    }
+}
+
 /// T-1: every clip of every review hard unit is refused with R-1 under the house key. With
 /// each clip's own measured dark key declared instead, the clips of plan §1's table are
 /// refused with R-2, and every other clip is refused too (its rule is printed); no clip of
@@ -134,10 +155,7 @@ fn t1_matte_v2_refuses_every_review_hard_unit_on_todays_clips() {
     let mut report = Vec::new();
     let mut in_scope = 0_usize;
     for unit in REVIEW_HARD_UNITS {
-        let path = shipped_assets()
-            .join("textures")
-            .join(format!("{unit}.provenance.ron"));
-        let record = MediaProvenance::load(&path).expect("the hard unit has a record");
+        let record = hard_unit_record(unit);
         for (state, entry) in &record.states {
             if entry.media.is_some() {
                 // A g3 clip in the media repository (grey matting plan, Amendment 7): not
