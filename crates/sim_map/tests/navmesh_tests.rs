@@ -1078,7 +1078,6 @@ fn b286s_request_starts_wedged_and_is_routed() {
 /// request's knowledge, and every wedged leg before it passes for the unit's centre, as the
 /// search's own legality check holds it. Planning: 11 points, 32.987 on both.
 #[test]
-#[ignore = "B-289, WP2"]
 fn a_wedged_start_beside_a_wall_pulls_its_legal_channel() {
     for corner in [false, true] {
         let (map, known, mut pathfinder) = retry_request(corner);
@@ -1126,7 +1125,6 @@ fn a_wedged_start_beside_a_wall_pulls_its_legal_channel() {
 /// round bound. On `main` `1274885e` 110 pulls of the two requests reached it, every one in a
 /// cycle of period 2.
 #[test]
-#[ignore = "B-289, WP2"]
 fn a_wedged_start_pull_converges_below_its_round_bound() {
     for corner in [false, true] {
         let (map, known, mut pathfinder) = retry_request(corner);

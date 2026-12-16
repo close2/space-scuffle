@@ -353,3 +353,49 @@ P-3 classifies all four moved `sim_map` pins.
 §2.1 reproduces exactly, corpus by corpus, as do the base outcomes of §2.3 (A-1: 58-point fallback, 63.697; all
 known 2,000 flush: 11 fallbacks; exact fit 148 of 154, worst 1.0443; mesh 564 of 565, 1.0220; partial knowledge 489
 of 489, 1.0064). The dumps hold 124,551 requests.
+
+### WP1 — counters and failing properties
+
+D-3's counters are `FunnelScratch::{bound_hits, closures, longest_epoch}`, summed by `MeshSearch::refine_bound_hits`,
+`refine_closures` and `refine_longest_epoch`, and exposed as `Pathfinder::mesh_refine_bound_hits` and
+`mesh_refine_closures`. On the base they read 110 bound hits for A-1's two requests, 64 for the exact-fit oracle and
+5 for the per-cell oracle, as the census does. P-1 and P-2 (A-1's two tests in `navmesh_tests.rs`, and the bound-hit
+assertion added to the four oracle tests) were committed with the red ones ignored. **Recorded decision:** P-5's unit
+tests read WP2's closure machinery (the history, the bars and a test-only log of closed cycles), so they could not
+compile on the base and land with WP2 instead of ignored at WP1.
+
+### WP2 — cycle closure with the bound per epoch
+
+Built as D-1 to D-5 state. Details recorded here:
+- **Bars and `H` hold vertex indices,** `v*` as a mesh vertex, as the probe did; a candidate's side follows from the
+  list and the leg, so the index names it.
+- **`H` stores no entry round** (D-4 names one): no rule reads it, since the period is not a key.
+- **The emission reaches `refine`** through `string_pull`; `radius_funnel` and the selection emit through one helper
+  (`emit`), so key 1 is exactly the length the pull would return. The inscribed emission writes into a reused point
+  buffer and a reused tangent buffer (`emit_waypoints_into`); the zero-room emission takes the same buffers.
+- **Tie-break:** the canonical order (key 3) replaces the probe's earliest-entry tie-break.
+
+Measured on the WP2 tree (scratch, `~/scratch/refine-cycles/tree/`, the same drivers and dumps as WP0):
+
+| Figure | Base | WP2 tree |
+|---|---|---|
+| Pulls at the bound, §2.1's corpora (P-2) | 4,699 | **0** (and 0 of 84 in the wall-off pin's corpus) |
+| Closures | — | 7,556 in 3,668 pulls (and 40 in the wall-off corpus) |
+| Refinement rounds, §2.1's corpora | 581,416 | 179,435 (−69.1 %) |
+| Longest pull / longest epoch | 396 / — | 459 / **16** |
+| A-1, bare and corner (P-1) | 58-point fallback, 63.697 | 11 points, 32.987, legal |
+| Fallbacks: all known 2,000 flush; layouts 1, 2, 3 | 11; 1, 2, 2 | 5; 1, 1, 1 |
+| Exact fit within 1 % (P-4) | 148 of 154, worst 1.0443 | 149 of 154, worst 1.0443 |
+| Mesh; partial knowledge; per cell (P-4) | 564 of 565, 1.0220, 0 fallbacks; 489 of 489, 1.0064; 457, 1.0169 | identical |
+| Wedged-wall sweep | 1,080 routes, no fallback, no deepening | same |
+
+**P-3, request by request** (`buckets.py`, 124,551 requests): K0 124,144; K1 10; K2 229; K4 168; **K3 0**. Every
+changed request had a cycling pull on the base. The K1 requests are A-1's two, six of all known 2,000 flush
+(51.11 → 32.20 twice, 107.50 → 41.32, 79.96 → 37.86, 98.47 → 37.86, 38.79 → 17.03), and one each of layouts 2 and 3
+(32.80 → 16.55, 61.68 → 46.56). The 168 K4 requests are admitted (each cycled on the base) and listed with both
+lengths in `~/scratch/refine-cycles/tree/buckets-full.txt`. Their median growth is 0.028; 56 of them leave a zero-room
+route for one that keeps the corner margin. The largest are layout 3's request 279 (14.748 → 16.142) and layout 2's
+request 2280 (16.375 → 17.527, a zero-room route before); TRACE_K4.
+
+`sim_map`'s suite in release is red only on the four pins §6 names (`contour_route_checksum`, both
+`find_path_with_vision…_corpus_digest` tests, `a_channel_with_room_for_the_margin_keeps_its_route`).

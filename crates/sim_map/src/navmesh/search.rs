@@ -449,6 +449,13 @@ impl MeshSearch {
         self.funnel.longest_epoch
     }
 
+    /// The funnel's scratch, for the funnel's unit tests (plan
+    /// `2026-12-16-refine-cycle-closure` P-5).
+    #[cfg(test)]
+    pub(crate) fn funnel_scratch(&self) -> &FunnelScratch {
+        &self.funnel
+    }
+
     /// The channel of the last route returned by [`find_route`] or [`find_route_in_lane`]: the
     /// portals it crosses, as `(left, right)` vertex pairs, start first; empty for a straight
     /// route.

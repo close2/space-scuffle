@@ -647,7 +647,6 @@ fn mesh_route_lengths_are_within_one_percent_of_the_oracle() {
 /// No pull of any route ends at the refinement's round bound (plan
 /// `2026-12-16-refine-cycle-closure` P-2, B-289).
 #[test]
-#[ignore = "B-289, WP2"]
 fn exact_fit_routes_agree_with_the_oracle() {
     use rand::{Rng, SeedableRng};
     let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(0x0e_8ac7_f175);
@@ -1074,7 +1073,6 @@ fn partial_knowledge_routes_agree_with_the_oracle() {
 /// No pull of any route ends at the refinement's round bound (plan
 /// `2026-12-16-refine-cycle-closure` P-2, B-289).
 #[test]
-#[ignore = "B-289, WP2"]
 fn partial_knowledge_routes_agree_with_the_oracle_per_cell() {
     let (mut total, mut worst, mut fallbacks) = (0u32, 1.0f64, Vec::new());
     let mut bound_hits = 0_u64;
