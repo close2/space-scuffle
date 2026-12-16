@@ -1,4 +1,4 @@
-# Q0231: Should map decorations (trees, rocks, ruins) ever block movement or sight?
+# Q0233: Should map decorations (trees, rocks, ruins) ever block movement or sight?
 
 - **Asked:** 2026-12-16
 - **Blocking:** no
