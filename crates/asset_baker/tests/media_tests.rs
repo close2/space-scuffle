@@ -203,20 +203,54 @@ fn real_catalog_media_audit_is_ordered_and_strict_passes_only_with_the_ledger() 
         },
     );
     assert_eq!(list.is_empty(), unlisted.require_verified().is_ok());
-    let real = report
-        .entries
-        .iter()
-        .find(|entry| entry.status == MediaAuditStatus::LegacyUnverified)
-        .ok_or("no own legacy media")?;
-    let loaded = load_unit_media(&root().join("textures"), &real.slug, None)?;
+    assert_legacy_entry_describes_its_atlas(&report, &catalogs, &listed)
+}
+
+/// An atlas without a provenance record audits `LegacyUnverified`, with the digest and alpha
+/// range `load_unit_media` reads. The shipped bundle's last legacy atlases (`psi_grey`,
+/// `rhino_beetle`) were re-baked with g3 records (grey matting plan WP-H4b, WP-H4d), so when the
+/// bundle has none, the claim is checked on a bundle holding only the first verified identity's
+/// real atlas and manifest, without its record.
+fn assert_legacy_entry_describes_its_atlas(
+    report: &asset_baker::media_audit::MediaAuditReport,
+    catalogs: &RuntimeCatalogs,
+    listed: &AuditInputs<'_>,
+) -> TestResult {
+    let legacy = |entries: &[MediaAuditRecord]| {
+        entries
+            .iter()
+            .find(|entry| entry.status == MediaAuditStatus::LegacyUnverified)
+            .cloned()
+    };
+    let bundle = tempfile::tempdir()?;
+    let (textures, real) = if let Some(real) = legacy(&report.entries) {
+        (root().join("textures"), real)
+    } else {
+        let donor = report
+            .entries
+            .iter()
+            .find(|entry| entry.status == MediaAuditStatus::Verified)
+            .ok_or("no verified media")?;
+        let textures = bundle.path().join("textures");
+        std::fs::create_dir(&textures)?;
+        for file in [
+            format!("{}.png", donor.slug),
+            format!("{}.flipbook.ron", donor.slug),
+        ] {
+            std::fs::copy(root().join("textures").join(&file), textures.join(&file))?;
+        }
+        let stripped = audit_media(bundle.path(), &catalogs.units, listed);
+        let real = legacy(&stripped.entries).ok_or("no legacy media without its record")?;
+        assert_eq!(real.slug, donor.slug);
+        (textures, real)
+    };
+    let loaded = load_unit_media(&textures, &real.slug, None)?;
     assert_eq!(real.png_digest.as_ref(), Some(&loaded.png_digest));
     assert_eq!(
         loaded.png_digest,
-        blake3::hash(&std::fs::read(
-            root().join("textures").join(format!("{}.png", real.slug))
-        )?)
-        .to_hex()
-        .as_str()
+        blake3::hash(&std::fs::read(textures.join(format!("{}.png", real.slug)))?)
+            .to_hex()
+            .as_str()
     );
     assert_eq!(real.alpha_range, Some(loaded.alpha_range));
     Ok(())
