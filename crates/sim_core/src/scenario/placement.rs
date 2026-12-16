@@ -30,7 +30,7 @@
 //!   [`ScenarioError::NotEnoughSpawnCells`] with the counts; no world is returned.
 //! - Integer cell arithmetic only; the region is a `Vec<bool>` and a `VecDeque`, built at most
 //!   once per player at setup and never during a tick.
-//! - **No two starting bodies overlap (B-388).** [`SpawnClaims`] records every placed unit's
+//! - **No two starting bodies overlap (B-390).** [`SpawnClaims`] records every placed unit's
 //!   disc; a cell is taken only when the unit's disc at the cell centre clears every placed disc
 //!   of the same movement layer (`distance >= r_a + r_b`, touching allowed). One unit per cell
 //!   leaves cell centres 1 world unit apart, so this skips cells only for units whose radii sum
@@ -56,7 +56,7 @@ struct PlacedBody {
 }
 
 /// What the starting units of one build have taken so far, across every player: the cells they
-/// stand on and their discs (B-388).
+/// stand on and their discs (B-390).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct SpawnClaims {
     /// Cells holding a starting unit, `(x, y)`.
@@ -805,7 +805,7 @@ mod tests {
         )
     }
 
-    /// B-388: a loadout of units wider than half a cell skips the cells their discs would
+    /// B-390: a loadout of units wider than half a cell skips the cells their discs would
     /// overlap, so no two start overlapping; with radii of at most one cell, every other cell of
     /// ring 1 is taken.
     #[test]
@@ -869,7 +869,7 @@ mod tests {
         Ok(())
     }
 
-    /// B-388: [`SpawnClaims::try_spawn`] refuses a held cell and a disc that overlaps a placed one
+    /// B-390: [`SpawnClaims::try_spawn`] refuses a held cell and a disc that overlaps a placed one
     /// of the same layer, and admits one of the other layer, which shares no space with it.
     #[test]
     fn a_claim_refuses_overlap_only_within_a_layer() -> Result<(), ScenarioError> {

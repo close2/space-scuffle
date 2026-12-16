@@ -11,7 +11,7 @@
 //! not a ramp, no structure, not claimed). Every existing scenario was placed by that rule, so
 //! the builder must reproduce it cell for cell wherever it applies; that is what keeps every
 //! existing scenario's checksum unchanged. `shipped_scenarios_match_the_three_ring_oracle`
-//! checks it on every scenario under `assets/scenarios/`, with the clearance rule of B-388: a
+//! checks it on every scenario under `assets/scenarios/`, with the clearance rule of B-390: a
 //! unit skips an oracle cell where its collision disc would overlap one already placed of the
 //! same movement layer ([`oracle_placement`]). The generated loadouts here use units no wider
 //! than half a cell, which never skip a cell, so the properties below test the plain oracle.
@@ -268,7 +268,7 @@ fn oracle_cells(world: &SimWorld, hall: Rect, level: CliffLevel) -> Vec<(i32, i3
         .collect()
 }
 
-/// The three-ring oracle with B-388's clearance: walks [`oracle_cells`] in order and gives each
+/// The three-ring oracle with B-390's clearance: walks [`oracle_cells`] in order and gives each
 /// of `units` (in spawn order) the next cell at whose centre its collision disc clears every disc
 /// already placed in the same movement layer (touching allowed). Returns the cells used.
 fn oracle_placement(
@@ -689,7 +689,7 @@ fn assets_root() -> PathBuf {
 }
 
 /// Every shipped scenario, built from the real assets root by the production loader, places
-/// each player's units exactly where the three-ring oracle with B-388's clearance does (plan
+/// each player's units exactly where the three-ring oracle with B-390's clearance does (plan
 /// §4.3).
 #[test]
 fn shipped_scenarios_match_the_three_ring_oracle() {
