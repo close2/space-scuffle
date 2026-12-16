@@ -23,6 +23,8 @@
 //!   legacy slate atlases had none; the client presents media by its manifest.
 //! - Unix only: the mirror is made of symbolic links.
 
+#![allow(clippy::expect_used)]
+
 use std::path::Path;
 
 use asset_baker::manifest::{AtlasAlpha, FlipbookAtlasMeta};
@@ -146,7 +148,7 @@ pub fn root_with_constructing_alias(shipped: &Path, slug: &str) -> tempfile::Tem
     let mut constructing = meta
         .actions
         .get(&AnimState::Idle)
-        .cloned()
+        .copied()
         .expect("the unit's manifest has an Idle slice");
     constructing.looping = false;
     constructing.hold_last_frame = true;
