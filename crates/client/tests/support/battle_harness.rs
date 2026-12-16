@@ -189,6 +189,32 @@ impl Harness {
             .expect("committed battle")
     }
 
+    /// Draws the creep of every faction without a creep look in the shipped look, as a
+    /// `factions.ron` row naming it would (plan `2026-12-16-per-faction-creep` D-2): for a test
+    /// that gives a row of such a faction a creep source in memory, after start-up resolved the
+    /// looks. A setup helper, like [`Self::world_mut`].
+    pub fn draw_unlooked_creep_in_the_shipped_look(&mut self) {
+        let factions: Vec<_> = self
+            .world()
+            .catalog
+            .factions()
+            .factions()
+            .map(|def| def.faction_id)
+            .collect();
+        let mut looks = self
+            .app
+            .world_mut()
+            .resource_mut::<client::creep::look::CreepLooks>();
+        let shipped = looks.layers()[0].name.clone();
+        for faction in factions {
+            if looks.layer_of(faction).is_none() {
+                looks
+                    .map_faction(faction, &shipped)
+                    .expect("the shipped look is a layer");
+            }
+        }
+    }
+
     /// A presentable burrowing unit type and its burrowed mode's name, see [`burrower`].
     pub fn burrower(&mut self) -> (UnitTypeId, String) {
         burrower(self.world_mut(), &assets())
@@ -797,5 +823,36 @@ pub fn root_with_two_rally_slots(slug: &str) -> tempfile::TempDir {
         edited.insert_str(from, &format!(", slot: {worker_slot}"));
     }
     std::fs::write(catalog.join("structures.ron"), edited).expect("temporary structures");
+    directory
+}
+
+/// A temporary assets root, the shipped one but for the catalog files `files` names, each
+/// written with its given text (plan `2026-12-16-per-faction-creep` V-5): every other directory
+/// and catalog file links to the shipped one, so nothing under `assets/` is touched. The
+/// directory must outlive whatever is booted from it. Unix only: the mirror is made of symbolic
+/// links.
+#[cfg(unix)]
+pub fn root_with_catalog_files(files: &[(&str, String)]) -> tempfile::TempDir {
+    let directory = tempfile::tempdir().expect("temporary root");
+    for entry in std::fs::read_dir(assets()).expect("shipped root") {
+        let entry = entry.expect("shipped root entry");
+        if entry.file_name() != "catalog" {
+            std::os::unix::fs::symlink(entry.path(), directory.path().join(entry.file_name()))
+                .expect("link to a shipped directory");
+        }
+    }
+    let catalog = directory.path().join("catalog");
+    std::fs::create_dir(&catalog).expect("temporary catalog directory");
+    for entry in std::fs::read_dir(assets().join("catalog")).expect("shipped catalog") {
+        let entry = entry.expect("shipped catalog file");
+        let replaced = files.iter().any(|(name, _)| entry.file_name() == *name);
+        if !replaced {
+            std::os::unix::fs::symlink(entry.path(), catalog.join(entry.file_name()))
+                .expect("link to a shipped catalog file");
+        }
+    }
+    for (name, text) in files {
+        std::fs::write(catalog.join(name), text).expect("temporary catalog file");
+    }
     directory
 }

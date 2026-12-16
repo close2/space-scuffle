@@ -7,16 +7,18 @@
 //! - Binds the fog of war's look ([`FogOfWarParams`], 110) and its per-cell field, a filtered
 //!   `R8Unorm` texture (111/112), applied after lighting under [`OVERLAY_FLAG_FOG_OF_WAR`] (plan
 //!   `2026-12-02-fog-of-war-presentation` D-4).
-//! - Binds creep's look ([`CreepLookParams`], 113) and the per-cell creep coverage, a filtered
-//!   `R8Unorm` texture (114/115), composed into the ground before lighting under
-//!   [`OVERLAY_FLAG_CREEP`] (plan `2026-12-02-creep` §4, D-11). The creep plan's §4 first named
-//!   bindings 110/111 for the coverage; the fog of war took 110–112 first, so creep follows at
-//!   113–115 (creep plan AB-26).
+//! - Binds creep's looks, a read-only storage buffer of [`CreepLookParams`] with one entry per
+//!   look layer (113, always [`CREEP_LOOKS_BUFFER`]), and the creep coverage, a filtered
+//!   `R8Unorm` texture array with one layer per look (114/115), composed into the ground before
+//!   lighting under [`OVERLAY_FLAG_CREEP`] (plan `2026-12-02-creep` §4, D-11; plan
+//!   `2026-12-16-per-faction-creep` D-5). The creep plan's §4 first named bindings 110/111 for the
+//!   coverage; the fog of war took 110–112 first, so creep follows at 113–115 (creep plan AB-26).
 //! - Declares the fragment shader extension pointing to `shaders/terrain.wgsl`.
 use asset_baker::TerrainTheme;
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderRef};
+use bevy::render::storage::ShaderStorageBuffer;
 
 /// Default sharpening exponent applied to hex-tiling blending weights.
 pub const HEX_CONTRAST: f32 = 6.0;
@@ -39,9 +41,9 @@ pub const OVERLAY_FLAG_VALIDATION: u32 = 1 << 5;
 /// Set only for a battle presented to a player (`BattleProfile::Player`); kept apart from the
 /// editor's hard-edged [`OVERLAY_FLAG_LOS`] preview, which reads the overlay texture.
 pub const OVERLAY_FLAG_FOG_OF_WAR: u32 = 1 << 6;
-/// Overlay bitflag: creep, a procedural ground material composed before lighting wherever the
-/// creep coverage (binding 114) says so, with the look of binding 113 (plan `2026-12-02-creep`
-/// D-11).
+/// Overlay bitflag: creep, a procedural ground material composed before lighting wherever a
+/// layer of the creep coverage (binding 114) says so, with that layer's look of binding 113 (plan
+/// `2026-12-02-creep` D-11; plan `2026-12-16-per-faction-creep` D-5).
 ///
 /// Set for a battle's terrain (both profiles) when the creep look is loaded; the editor's
 /// terrain never sets it, so it never reads the coverage.
@@ -102,8 +104,8 @@ mod gpu_layout {
         pub shape: Vec4,
     }
 
-    /// Uniform buffer struct bound at `@group(2) @binding(113)`: creep's look, `creep.wgsl`'s
-    /// `CreepLook` (112 bytes, std140). Colours are linear RGB.
+    /// One entry of the storage buffer bound at `@group(2) @binding(113)`: one look of creep,
+    /// `creep.wgsl`'s `CreepLook` (112 bytes). Colours are linear RGB.
     #[derive(Clone, Copy, Debug, PartialEq, ShaderType, Reflect)]
     pub struct CreepLookParams {
         /// The film between the veins; `w` its perceptual roughness.
@@ -198,18 +200,31 @@ pub struct TerrainExtension {
     #[texture(111)]
     #[sampler(112)]
     pub fog_field: Handle<Image>,
-    /// Creep's look, read only under [`OVERLAY_FLAG_CREEP`].
-    #[uniform(113)]
-    pub creep: CreepLookParams,
-    /// The creep coverage: one `R8Unorm` byte per map cell, sampled bilinearly, read only under
+    /// Creep's looks, one per coverage layer, always [`CREEP_LOOKS_BUFFER`]; read only under
     /// [`OVERLAY_FLAG_CREEP`].
-    #[texture(114)]
+    #[storage(113, read_only, visibility(fragment))]
+    pub creep_looks: Handle<ShaderStorageBuffer>,
+    /// The creep coverage: an array of one `R8Unorm` layer per look, one byte per map cell,
+    /// sampled bilinearly, read only under [`OVERLAY_FLAG_CREEP`].
+    #[texture(114, dimension = "2d_array")]
     #[sampler(115)]
     pub creep_coverage: Handle<Image>,
 }
 
+/// Fixed id of the creep looks every terrain material binds at binding 113 (plan
+/// `2026-12-16-per-faction-creep` D-5).
+///
+/// The handle is weak: the asset is inserted under this id at plugin build holding one
+/// [`CreepLookParams::NONE`] (no terrain reads it then, as only a battle with loaded looks sets
+/// [`OVERLAY_FLAG_CREEP`]), and is rewritten once with the loaded looks, in layer order, by
+/// [`load_creep_looks`](crate::creep::load_creep_looks) at start-up. Nothing removes it, because
+/// no strong handle exists whose drop could.
+pub const CREEP_LOOKS_BUFFER: Handle<ShaderStorageBuffer> =
+    Handle::weak_from_u128(0x0c4e_e9b0_2026_1216_9e4f_ac71_0c4e_e9b1);
+
 impl CreepLookParams {
-    /// The look of a terrain that draws no creep (the editor). The shader reads it only under
+    /// The look [`CREEP_LOOKS_BUFFER`] holds before the looks are loaded, which a terrain that
+    /// draws no creep (the editor) binds. The shader reads it only under
     /// [`OVERLAY_FLAG_CREEP`], which such a terrain never sets.
     pub const NONE: Self = Self {
         base: Vec4::ZERO,
@@ -229,9 +244,19 @@ pub struct TerrainLayers {
     /// The fog of war's look, for a battle presented to a player: when given,
     /// [`OVERLAY_FLAG_FOG_OF_WAR`] is set and the ground is shaded from the fog field.
     pub fog_of_war: Option<FogOfWarParams>,
-    /// Creep's look, for a battle: when given, [`OVERLAY_FLAG_CREEP`] is set and creep is
-    /// composed from the creep coverage.
-    pub creep: Option<CreepLookParams>,
+    /// Creep's look layers, for a battle, as their count: when given, [`OVERLAY_FLAG_CREEP`] is
+    /// set, the creep coverage has that many layers (at least one), and creep is composed from
+    /// them with the looks of [`CREEP_LOOKS_BUFFER`].
+    pub creep: Option<u32>,
+}
+
+impl TerrainLayers {
+    /// The number of layers the creep coverage needs: the battle's look layers, and one bare
+    /// layer when there are none (the editor, or a catalog without creep).
+    #[must_use]
+    pub fn creep_coverage_layers(&self) -> u32 {
+        self.creep.unwrap_or(1).max(1)
+    }
 }
 
 impl TerrainLayers {

@@ -589,7 +589,26 @@ fn refresh_snapshot_fog(
 fn add_snapshot_presentation(app: &mut App) -> TestResult {
     let root = app.world().resource::<client::ResolvedAssetsRoot>().clone();
     let look = client::fog_of_war::look::FogOfWarLook::load(root.as_path())?;
-    let creep = client::creep::look::CreepLook::load(root.as_path())?;
+    let catalog = app.world().resource::<client::CatalogResource>();
+    let mut creep = client::creep::look::CreepLooks::load(root.as_path(), catalog)?;
+    // `grow_start_creep` gives a row of a faction that names no creep look a creep source in
+    // memory; that faction is drawn in the shipped look, as a `factions.ron` row naming it would
+    // be (plan `2026-12-16-per-faction-creep` D-2).
+    let shipped = creep
+        .layers()
+        .first()
+        .ok_or("a shipped creep look")?
+        .name
+        .clone();
+    let unmapped: Vec<_> = catalog
+        .factions()
+        .factions()
+        .map(|def| def.faction_id)
+        .filter(|&id| creep.layer_of(id).is_none())
+        .collect();
+    for faction in unmapped {
+        creep.map_faction(faction, &shipped)?;
+    }
     app.init_resource::<HeldView>()
         .init_resource::<client::battle_pipeline::fog::BattleFog>()
         .init_resource::<client::battle_pipeline::fog_field::FogField>()

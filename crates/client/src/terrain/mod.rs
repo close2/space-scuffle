@@ -25,9 +25,9 @@ pub use fields::{
 };
 pub use material::{
     create_default_terrain_base_material, CreepLookParams, FogOfWarParams, TerrainExtension,
-    TerrainLayers, TerrainMaterial, TerrainParams, HEX_CONTRAST, OVERLAY_FLAG_BRUSH,
-    OVERLAY_FLAG_BUILDABILITY, OVERLAY_FLAG_CREEP, OVERLAY_FLAG_FOG_OF_WAR, OVERLAY_FLAG_GRID,
-    OVERLAY_FLAG_LOS, OVERLAY_FLAG_PATHABILITY, OVERLAY_FLAG_VALIDATION,
+    TerrainLayers, TerrainMaterial, TerrainParams, CREEP_LOOKS_BUFFER, HEX_CONTRAST,
+    OVERLAY_FLAG_BRUSH, OVERLAY_FLAG_BUILDABILITY, OVERLAY_FLAG_CREEP, OVERLAY_FLAG_FOG_OF_WAR,
+    OVERLAY_FLAG_GRID, OVERLAY_FLAG_LOS, OVERLAY_FLAG_PATHABILITY, OVERLAY_FLAG_VALIDATION,
 };
 pub use mesher::{
     apply_scratch_to_mesh, build_chunk_mesh, cliff_level_height, compute_floor_ao,
@@ -183,6 +183,18 @@ impl Plugin for TerrainPlugin {
                 Update,
                 update_terrain_system.run_if(resource_exists::<TerrainState>),
             );
+        // Every terrain material binds the creep looks; until a battle's looks are loaded the
+        // buffer holds one look no terrain reads. A headless app has no storage buffer assets
+        // and draws nothing.
+        if let Some(mut buffers) = app
+            .world_mut()
+            .get_resource_mut::<Assets<bevy::render::storage::ShaderStorageBuffer>>()
+        {
+            buffers.insert(
+                CREEP_LOOKS_BUFFER.id(),
+                bevy::render::storage::ShaderStorageBuffer::from(vec![CreepLookParams::NONE]),
+            );
+        }
     }
 }
 
@@ -331,6 +343,22 @@ pub fn spawn_terrain(
     )
 }
 
+/// Adds `map`'s field images: the splat and overlay from the map, a bare fog field, and a bare
+/// creep coverage of `creep_layers` look layers.
+fn add_field_images(
+    images: &mut Assets<Image>,
+    map: &GameMap,
+    creep_layers: u32,
+) -> TerrainFieldImages {
+    let (width, height) = (map.width(), map.height());
+    TerrainFieldImages {
+        splat: images.add(create_splat_image(map)),
+        overlay: images.add(create_overlay_image(map)),
+        fog_field: images.add(create_fog_field_image(width, height)),
+        creep_coverage: images.add(create_creep_coverage_image(width, height, creep_layers)),
+    }
+}
+
 /// Spawns terrain with optional explicit ownership for runtime reset and tab visibility.
 ///
 /// All chunks, the directional light and the backdrop become children of `owner`. The cliffs are
@@ -375,13 +403,8 @@ pub fn spawn_terrain_owned(
     let normal_handle = images.add(gpu_textures.normal);
     let orm_handle = images.add(gpu_textures.orm);
 
-    // 2. Generate splat and overlay field images
-    let splat_image = create_splat_image(&map);
-    let overlay_image = create_overlay_image(&map);
-    let splat_handle = images.add(splat_image);
-    let overlay_handle = images.add(overlay_image);
-    let fog_field_handle = images.add(create_fog_field_image(width, height));
-    let creep_coverage_handle = images.add(create_creep_coverage_image(width, height));
+    // 2. Generate the splat, overlay, fog and creep field images
+    let fields = add_field_images(images, &map, layers.creep_coverage_layers());
 
     // 3. Construct TerrainParams uniform
     let mut params = TerrainParams::from_theme(theme, width, height);
@@ -397,12 +420,12 @@ pub fn spawn_terrain_owned(
         albedo: albedo_handle,
         normal: normal_handle,
         orm: orm_handle,
-        splat: splat_handle.clone(),
-        overlay: overlay_handle.clone(),
+        splat: fields.splat.clone(),
+        overlay: fields.overlay.clone(),
         fog_of_war: layers.fog_of_war.unwrap_or(FogOfWarParams::CLEAR),
-        fog_field: fog_field_handle.clone(),
-        creep: layers.creep.unwrap_or(CreepLookParams::NONE),
-        creep_coverage: creep_coverage_handle.clone(),
+        fog_field: fields.fog_field.clone(),
+        creep_looks: CREEP_LOOKS_BUFFER,
+        creep_coverage: fields.creep_coverage.clone(),
     };
     let mat_handle = materials.add(ExtendedMaterial {
         base: base_material,
@@ -479,12 +502,7 @@ pub fn spawn_terrain_owned(
         rows,
     });
     commands.insert_resource(TerrainMaterialHandle(mat_handle));
-    commands.insert_resource(TerrainFieldImages {
-        splat: splat_handle,
-        overlay: overlay_handle,
-        fog_field: fog_field_handle,
-        creep_coverage: creep_coverage_handle,
-    });
+    commands.insert_resource(fields);
     commands.insert_resource(TerrainParamsState(params));
 
     Ok(())
