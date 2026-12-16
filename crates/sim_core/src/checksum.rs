@@ -312,9 +312,13 @@ use std::collections::BTreeMap;
 /// option tag then the point), after `target`; and the merge command, `UnitOrder::Merge`, as tag
 /// 33 then its partner as an option (plan `2026-12-15-hellbat-archon-battlecruiser` §6, D-5, D-7,
 /// D-8).
+/// Schema 95 adds each entity's healing, `Entity::healing` (an option tag, then its ability index,
+/// its target unit and the two raws of its running repair cost), after `holds`; and the healer
+/// autocast key, `AutocastKey::Ability`, as tag 4 then its holder archetype and ability index
+/// (plan `2026-12-16-heal-and-repair` §6, D-4, D-6).
 /// The numbers are provisional (86 is the cloak/Thor build's, now on this branch's base) and each
 /// step renumbers to the next free number at merge.
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 94;
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 95;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

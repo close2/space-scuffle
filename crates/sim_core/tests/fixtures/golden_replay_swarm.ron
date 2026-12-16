@@ -17,7 +17,11 @@
     // trace-identity probe left every checkpoint identical at schema 93 with all of them
     // unhashed, and no unit of the three analogues, no Hellion morph and no merge is in this
     // replay (evidence §1 V-10, §4).
-    checksum_schema: 94,
+    // Re-recorded for plan 2026-12-16-heal-and-repair WP8 (checksum schema 94 -> 95: each
+    // entity's healing and the healer autocast key's tag 4 are hashed): every checkpoint changed
+    // by the schema only. WP5's probe left every checkpoint identical at schema 94 with the
+    // healing unhashed, and no healer casts and no healer switch is on in this replay (evidence §2).
+    checksum_schema: 95,
     start: Some("swarm_skirmish"),
     seed: 2026121501,
     total_ticks: 1000,
@@ -34,25 +38,25 @@
         (tick: 460, squads: ["pack"], order: AttackMove(55, 55)),
     ],
     checksums: [
-        0xd3dfe7a1c9fdc12a,
-        0xf2b3d088e6911db8,
-        0x325972a715844a05,
-        0x35d34b7d2186c82d,
-        0x7b52ab1d582026f9,
-        0x3bf46f0aba2b1ac9,
-        0x1289430c228ecb53,
-        0xfe100633cae691e8,
-        0x908942dd59040c6c,
-        0x5f081b66d8eaa747,
-        0x26021938998ae4cc,
-        0xfab437b452e8cf94,
-        0x013c4d02496e61f4,
-        0x7619bee17ecb19b8,
-        0xb5cafb6a197e4975,
-        0x90bc9b9106b83cb1,
-        0x9a357870ac2acf75,
-        0x5db6e74026823209,
-        0xc1217aa3d3f04273,
-        0x42ee9831239611b9,
+        0x0e5c40cd01b53442,
+        0x8a43f87a01d6e121,
+        0x7e0a300ea0096eee,
+        0xa7c15c43b93a2b10,
+        0x80a7db3a35326394,
+        0x01ee7a9674bb7330,
+        0x988f70ea4c6fd3e2,
+        0x8cbdc4ab1eb07d09,
+        0xb5f75d4d3ddc6737,
+        0xde5d023391b4948a,
+        0xf2a5ba9fb6ba169f,
+        0x6e76ca4f950394bb,
+        0x41208e4b46b02269,
+        0xcbab426512239915,
+        0xbca74cd7c9b77bcd,
+        0x095b4aeba0a19fec,
+        0x09ca36961809f716,
+        0xd107c4aeafa7bdea,
+        0xa98704fdc38d94ba,
+        0xdd2770968d8b6ade,
     ],
 )

@@ -1,6 +1,6 @@
 # Blueprint: heal and repair (B-382) — one healer capability for the Medivac's Heal and the SCV's Repair, with autocast
 
-**Status:** Proposed (owner-free; Q0232 non-blocking, defaults stated). **Branch:** `plan-heal-repair` from
+**Status:** Built on `heal-build` (2026-12-16; `## As built`); owner-free, Q0232 non-blocking, its defaults built. **Branch:** `plan-heal-repair` from
 `origin/main` `a86c5f97`. **Bug:** closes [B-382](../../DESIGN.md) (registered by plan
 [`2026-12-15-hellbat-archon-battlecruiser`](2026-12-15-hellbat-archon-battlecruiser.md) P-5, Q0224 (b)).
 **Schema:** one step, 95 provisional. **Batch:** one build batch, one re-record, one package gate.
@@ -487,3 +487,45 @@ state, each one rule with its own test:
 - Order tags: none new (Heal and Repair are `CastAbility`; switching is `SetAutocast`).
 - Matrix battles: **51–52**.
 - Unit types and upgrades: none new.
+
+---
+
+## As built (WP0–WP9, branch `heal-build`, 2026-12-16)
+
+Built in one round on `heal-build` from `origin/main` `27a14f66`; evidence
+[`2026-12-16-heal-and-repair`](../evidence/2026-12-16-heal-and-repair.md) §1 (WP0) and §2 (WP5–WP8). Numbers: schema
+**95** (no other branch claims it); **B-382** fixed, **B-385** and **B-386** registered (V-6: Caduceus Reactor is
+offered in 5.0.14), B-387 unused; matrix battles **51–52**; no new question (Q0232's defaults are built). The
+Nocturne Coven rows gain nothing (no Swarm row changes, D-11); `coven_*` tests unchanged.
+
+Departures from the blueprint, each kept to one rule:
+
+1. **Autocast key (D-6, §6).** `AutocastKey::Ability { holder, index }`, not `{ index }`: the Repair Shuttle's Heal and
+   the Welder Drone's Repair are both ability 0 of their rows, so an index alone would let a mixed selection's switch
+   of one also switch the other. The key encodes as tag 4, then the holder archetype, then the index.
+2. **Files (§12).** The capability's types are their own module, `sim_types/src/healer.rs`, and the autocast scan is
+   `sim_core/src/world/heal_autocast.rs` (beside `world/healing.rs`), not `world/autocast.rs`, which keeps the
+   switch command. The scan runs right after acquisition, whose phase rebuilds the spatial grid from this tick's
+   positions, rather than inside the upkeep.
+3. **Ends (D-3, D-4, test 2).** A heal ends `OutOfEnergy` on the tick the caster's energy limits the restore below
+   the rate (it restores what the energy pays, then ends); energy regenerated during the heal is spent too, so test 2
+   bounds the restore between 5 ÷ 0.33 and that plus the regeneration of the ticks it lasted.
+4. **Test 8's bound.** With 2 minerals a repair restores at most (2 + 1) ÷ 0.1875 points, not 2 ÷ 0.1875 + one tick:
+   the running cost under one mineral that U-69 (a) drops at the end is restored but never paid.
+5. **Hold Position (U-70 (a)).** A unit holding position looks for a target within its ability's cast range, not
+   the autocast range: a holding unit never walks out to a target.
+6. **Facing (D-5).** The cast's `Arc` gates the commit only; a committed healer restores whatever its heading.
+7. **Client (D-10).** The command card is positional (a slot's key is its position, D-6 of the card plan), so Heal
+   and Repair take cast-entry positions, not 5.0.14's `Row 2 Column 0` and `Row 2 Column 2`; each carries its
+   autocast switch on its right click (the "(auto)" look), and no separate autocast entry is shown. The smart heal
+   rows come first among a friend's rows (5.0.14 lists `MedivacHeal` before `MedivacTransport`, and `Repair` before
+   `SCVHarvest` and `TerranBuild`); a friend at full life refuses them (V-3) and the next row takes the click: for
+   the Repair Shuttle on its own walker that is the transport's pickup (`LoadUnit`), not Follow.
+8. **Tests 10 and 11.** Test 10's busy drone carries a Move, not a harvest (the same rule: a unit carrying out an
+   order of its own does not acquire); test 11 checks that the scan's and the pass's retained scratch keep their
+   capacity over 200 steady ticks with ten shuttles healing (no valgrind child).
+
+**Battles.** 51: the healed side wins every one of 8 traced seeds with 3 to 7 of 7 left; the shuttle restores 58 to
+90 life before the fight ends. 52: the Thor analogue wins every seed with all five units alive; the drones restore
+0 to 19 life in a fight of about 100 ticks, and `battle_52_keeps_the_thor_above_85_percent_and_pays_per_point`
+checks the floor and the price per point.

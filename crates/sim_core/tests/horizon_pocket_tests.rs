@@ -120,7 +120,10 @@ const POCKET_TOLERANCE: f64 = 0.1;
 /// each entity's merge and cast holds, each effect context's cast point and the merge command's
 /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
 /// schema 93, reproduces the previous value).
-const SOLVER_CHECKSUM: u64 = 16_597_459_379_564_146_081;
+/// Re-pinned for checksum schema 95 (plan `2026-12-16-heal-and-repair` WP8, 94 -> 95): each entity's
+/// healing and the healer autocast key's tag are hashed; behaviour unchanged (WP5's probe, the healing
+/// unhashed at schema 94, reproduces the previous value).
+const SOLVER_CHECKSUM: u64 = 10_486_907_044_607_965_748;
 
 /// The attacker of the scene: radius 0.375, speed 0.1875, range 0.75, push priority 10.
 const ATTACKER: ScratchArchetype = ScratchArchetype {
