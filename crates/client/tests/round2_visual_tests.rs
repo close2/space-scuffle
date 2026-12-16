@@ -5,6 +5,9 @@
 //!   validation under each shader-def variant the mesh pipeline can request.
 //! - Module IR of shipped shaders matches the Rust uniform layouts, bindings and feature flags.
 //! - `BubbleUniformGpu` memory layout is strictly 192 bytes and 16-byte aligned.
+//! - `terrain.wgsl`'s `TerrainParams` uniform has the size of the Rust `TerrainParams` (96 bytes
+//!   with the map-look plan's lattice and height-blend fields), and the shader holds the plan's
+//!   anti-tiling functions (T-10 of `docs/plans/2026-12-16-map-look.md`).
 //! - The catalog units with flipbooks are exactly the audited set, each 512 wide and within the
 //!   WebGPU 16384 height limit.
 //! - Ray-sphere selection math passes direct hit, tangent, and miss scenarios.
@@ -161,6 +164,43 @@ fn test_validation_rejects_unknown_import() {
     );
     compose_and_validate("selection_ring.wgsl", &source, SHADER_VARIANTS[0])
         .expect_err("an unknown import must not compose");
+}
+
+#[test]
+fn the_terrain_shader_matches_its_uniform_and_holds_the_map_look_functions() {
+    use bevy::render::render_resource::ShaderType;
+    let source = shipped_source("terrain.wgsl");
+    for variant in SHADER_VARIANTS {
+        let shader = compose_and_validate("terrain.wgsl", &source, variant)
+            .unwrap_or_else(|error| panic!("{error}"));
+        let (name, span) = shader.uniform_struct_at(2, 100);
+        assert_eq!(name, "TerrainParams", "[{}]", variant.name);
+        assert_eq!(
+            u64::try_from(span).expect("a small struct"),
+            client::terrain::TerrainParams::min_size().get(),
+            "[{}]",
+            variant.name
+        );
+        assert_eq!(span, 96, "[{}]", variant.name);
+        for function in [
+            "lattice_uv",
+            "two_layer_cap",
+            "height_blend",
+            "far_mix",
+            "biplanar_axes",
+            "cliff_projection_sample",
+        ] {
+            assert!(
+                shader
+                    .module
+                    .functions
+                    .iter()
+                    .any(|(_, f)| f.name.as_deref() == Some(function)),
+                "terrain.wgsl [{}] lacks {function}",
+                variant.name
+            );
+        }
+    }
 }
 
 #[test]

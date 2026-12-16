@@ -14,6 +14,7 @@
 //! - Unwalkable abyss drops fade into the void backdrop according to theme settings.
 
 pub mod fields;
+pub mod look;
 pub mod material;
 pub mod mesher;
 pub mod picking;
@@ -24,10 +25,10 @@ pub use fields::{
     update_overlay_image, update_splat_image,
 };
 pub use material::{
-    create_default_terrain_base_material, CreepLookParams, FogOfWarParams, TerrainExtension,
-    TerrainLayers, TerrainMaterial, TerrainParams, HEX_CONTRAST, OVERLAY_FLAG_BRUSH,
-    OVERLAY_FLAG_BUILDABILITY, OVERLAY_FLAG_CREEP, OVERLAY_FLAG_FOG_OF_WAR, OVERLAY_FLAG_GRID,
-    OVERLAY_FLAG_LOS, OVERLAY_FLAG_PATHABILITY, OVERLAY_FLAG_VALIDATION,
+    create_default_terrain_base_material, lattice_cells, CreepLookParams, FogOfWarParams,
+    TerrainExtension, TerrainLayers, TerrainMaterial, TerrainParams, HEX_CONTRAST,
+    OVERLAY_FLAG_BRUSH, OVERLAY_FLAG_BUILDABILITY, OVERLAY_FLAG_CREEP, OVERLAY_FLAG_FOG_OF_WAR,
+    OVERLAY_FLAG_GRID, OVERLAY_FLAG_LOS, OVERLAY_FLAG_PATHABILITY, OVERLAY_FLAG_VALIDATION,
 };
 pub use mesher::{
     apply_scratch_to_mesh, build_chunk_mesh, cliff_level_height, compute_floor_ao,

@@ -42,6 +42,17 @@
 //! All pyramid operations are shift-equivariant under periodic wrap-around boundary addressing,
 //! guaranteeing zero residual seams in both dimensions.
 //!
+//! ## Height in the Albedo's Alpha (plan `2026-12-16-map-look` D-5)
+//! The baked albedo's alpha channel holds the layer's height field ([`derive_height`], the same
+//! field the normal and ORM maps derive from), quantised to 8 bits. The terrain shader blends
+//! ground layers by height (moss fills the hollows of the regolith first) from it, so no extra
+//! texture is bound. The colour channels are unchanged by it.
+//!
+//! ## Lattice Check (plan `2026-12-16-map-look` D-1)
+//! A layer that declares a panel lattice is measured with
+//! [`crate::terrain_lattice::lattice_check`] after tiling, and the bake refuses it unless every
+//! grid line is a full-length seam.
+//!
 //! ## Resampling in Linear Space (`load_and_resize`)
 //! Gamma-space downsampling darkens high-frequency specular highlights and misrepresents physical
 //! radiant flux. Source images are decoded and converted to linear `f32` buffers *prior* to Lanczos3
@@ -65,6 +76,7 @@
     clippy::many_single_char_names
 )]
 
+use crate::terrain_lattice::{lattice_check, LatticeReport};
 use crate::terrain_theme::{
     BakedLayerPaths, TerrainThemeCatalog, TerrainThemeError, ThemeLayer, TilingMode,
 };
@@ -965,6 +977,8 @@ pub struct LayerBakeReport {
     pub seam_score_before: f32,
     /// Wrap seam score after tiling processing.
     pub seam_score_after: f32,
+    /// The lattice measurement of a layer that declares one (it passed, or the bake failed).
+    pub lattice: Option<LatticeReport>,
 }
 
 /// Helper function to process and bake all four texture products for a single layer.
@@ -1000,13 +1014,18 @@ fn bake_single_layer(
         }
     };
 
-    let albedo_u8 = linear_to_srgb_image(&tiled_linear);
+    let lattice = match layer.lattice {
+        Some(declared) => Some(require_lattice(layer, &tiled_linear, declared.cells)?),
+        None => None,
+    };
+
+    let height_field = derive_height(&tiled_linear);
+    let albedo_u8 = albedo_with_height(&tiled_linear, &height_field);
     let abs_albedo = assets_dir.join(&baked_paths.albedo);
     albedo_u8.save(&abs_albedo).map_err(|e| {
         TerrainThemeError::Image(format!("Failed to save {}: {e}", abs_albedo.display()))
     })?;
 
-    let height_field = derive_height(&tiled_linear);
     let normal_map = derive_normal(&height_field, layer.normal_strength);
     let abs_normal = assets_dir.join(&baked_paths.normal);
     normal_map.save(&abs_normal).map_err(|e| {
@@ -1031,6 +1050,47 @@ fn bake_single_layer(
         paths: baked_paths.clone(),
         seam_score_before,
         seam_score_after,
+        lattice,
+    })
+}
+
+/// The sRGB albedo of `linear` with the height field `height` (`[0, 1]`) in its alpha channel,
+/// rounded to 8 bits (D-5).
+#[must_use]
+pub fn albedo_with_height(linear: &Rgba32FImage, height: &GrayF32Image) -> Rgba8Image {
+    let mut albedo = linear_to_srgb_image(linear);
+    for (pixel, h) in albedo.pixels_mut().zip(height.pixels()) {
+        pixel[3] = (h[0].clamp(0.0, 1.0) * 255.0).round() as u8;
+    }
+    albedo
+}
+
+/// Measures `tiled` against the `cells`×`cells` lattice `layer` declares.
+///
+/// # Errors
+/// [`TerrainThemeError::NotALattice`], naming the worst grid line, unless every line is a
+/// full-length seam.
+fn require_lattice(
+    layer: &ThemeLayer,
+    tiled: &Rgba32FImage,
+    cells: u32,
+) -> Result<LatticeReport, TerrainThemeError> {
+    let report = lattice_check(tiled, cells);
+    if report.passes() {
+        return Ok(report);
+    }
+    let worst = report
+        .worst_line()
+        .copied()
+        .ok_or_else(|| TerrainThemeError::Image(format!("lattice of {cells} has no lines")))?;
+    Err(TerrainThemeError::NotALattice {
+        layer: layer.name.clone(),
+        cells,
+        axis: worst.axis,
+        index: worst.index,
+        peak_ratio: worst.peak_ratio,
+        offset_px: worst.offset_px,
+        coverage_pct: worst.coverage * 100.0,
     })
 }
 

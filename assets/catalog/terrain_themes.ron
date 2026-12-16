@@ -49,6 +49,7 @@
             baked_dir: "textures/terrain/orbital_foundry",
             ground_tiles_per_unit: 0.25,
             cliff_tiles_per_unit: 0.20,
+            height_blend_depth: 0.2,
             lighting: (
                 sun_illuminance_lux: 14000.0,
                 sun_elevation_deg: 48.0,

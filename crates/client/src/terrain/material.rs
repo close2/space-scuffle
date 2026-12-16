@@ -59,7 +59,8 @@ mod gpu_layout {
 
     /// Uniform buffer struct bound at `@group(2) @binding(100)`.
     ///
-    /// Memory layout strictly satisfies std140 16-byte alignment rules (64 bytes total).
+    /// Memory layout strictly satisfies std140 16-byte alignment rules (96 bytes total: the
+    /// last 12 are the struct's trailing alignment padding).
     #[derive(Clone, Copy, Debug, ShaderType, Reflect)]
     pub struct TerrainParams {
         /// Map width and height in cell units.
@@ -84,6 +85,13 @@ mod gpu_layout {
         pub pad: u32,
         /// Linear emissive color multiplied by intensity for ramp guard rails.
         pub guardrail_emissive: Vec4,
+        /// Panel lattice module count of each texture-array layer (grass, metal plate, dirt,
+        /// cliff), 0 for a layer without one: such a ground layer is sampled by random module
+        /// selection instead of hex-tiling (plan `2026-12-16-map-look` D-1).
+        pub lattice_cells: UVec4,
+        /// Height-blend depth between ground layers, in the albedo alpha's height units
+        /// (`[0, 1]`, D-5).
+        pub height_blend_depth: f32,
     }
 
     /// Uniform buffer struct bound at `@group(2) @binding(110)`: the fog of war's look,
@@ -161,8 +169,20 @@ impl TerrainParams {
                 gr_b * intensity,
                 1.0,
             ),
+            lattice_cells: lattice_cells(theme),
+            height_blend_depth: theme.height_blend_depth,
         }
     }
+}
+
+/// The lattice module count of each of the theme's four layers in texture-array order, 0 where a
+/// layer declares no lattice.
+#[must_use]
+pub fn lattice_cells(theme: &TerrainTheme) -> UVec4 {
+    let [grass, metal, dirt, cliff] = theme
+        .ordered_layers()
+        .map(|layer| layer.lattice.map_or(0, |lattice| lattice.cells));
+    UVec4::new(grass, metal, dirt, cliff)
 }
 
 /// Material extension providing terrain uniform and texture array bindings.

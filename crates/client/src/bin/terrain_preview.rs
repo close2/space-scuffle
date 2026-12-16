@@ -382,6 +382,10 @@ fn main() -> Result<AppExit, PreviewError> {
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
 )]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each Bevy system parameter is a separate declared data dependency"
+)]
 fn setup_preview_scene(
     mut commands: Commands<'_, '_>,
     mut meshes: ResMut<'_, Assets<Mesh>>,

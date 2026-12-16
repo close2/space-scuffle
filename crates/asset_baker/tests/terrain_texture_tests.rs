@@ -22,11 +22,11 @@
 )]
 
 use asset_baker::{
-    bake_theme, derive_height, derive_normal, derive_orm, find_horizontal_min_cut,
-    find_vertical_min_cut, linear_to_srgb, load_and_resize, make_tileable, seam_score,
-    srgb_to_linear, tiled_preview, GrayF32Image, MinCutBuffers, Rgba32FImage, Rgba8Image,
-    TerrainTheme, TerrainThemeCatalog, TerrainThemeError, ThemeBackdrop, ThemeLayer, ThemeLayers,
-    ThemeLighting, TilingMode, LAYER_INDEX_CLIFF, LAYER_INDEX_DIRT, LAYER_INDEX_GRASS,
+    albedo_with_height, bake_theme, derive_height, derive_normal, derive_orm,
+    find_horizontal_min_cut, find_vertical_min_cut, linear_to_srgb, load_and_resize, make_tileable,
+    seam_score, srgb_to_linear, tiled_preview, GrayF32Image, MinCutBuffers, Rgba32FImage,
+    Rgba8Image, TerrainTheme, TerrainThemeCatalog, TerrainThemeError, ThemeBackdrop, ThemeLayer,
+    ThemeLayers, ThemeLighting, TilingMode, LAYER_INDEX_CLIFF, LAYER_INDEX_DIRT, LAYER_INDEX_GRASS,
     LAYER_INDEX_METAL_PLATE,
 };
 use image::{Luma, Rgba};
@@ -98,6 +98,7 @@ fn sample_theme() -> TerrainTheme {
                 name: "moss".to_string(),
                 source: "source_art/moss.png".to_string(),
                 tiling: TilingMode::MinCutBlend,
+                lattice: None,
                 metallic: 0.0,
                 roughness_range: (0.70, 0.95),
                 normal_strength: 2.0,
@@ -107,6 +108,7 @@ fn sample_theme() -> TerrainTheme {
                 name: "metal".to_string(),
                 source: "source_art/metal.png".to_string(),
                 tiling: TilingMode::MinCutBlend,
+                lattice: None,
                 metallic: 0.65,
                 roughness_range: (0.30, 0.60),
                 normal_strength: 3.0,
@@ -116,6 +118,7 @@ fn sample_theme() -> TerrainTheme {
                 name: "dirt".to_string(),
                 source: "source_art/dirt.png".to_string(),
                 tiling: TilingMode::MinCutBlend,
+                lattice: None,
                 metallic: 0.0,
                 roughness_range: (0.80, 1.00),
                 normal_strength: 2.5,
@@ -125,6 +128,7 @@ fn sample_theme() -> TerrainTheme {
                 name: "cliff".to_string(),
                 source: "source_art/cliff.png".to_string(),
                 tiling: TilingMode::MinCutBlend,
+                lattice: None,
                 metallic: 0.05,
                 roughness_range: (0.55, 0.90),
                 normal_strength: 4.0,
@@ -138,6 +142,7 @@ fn sample_theme() -> TerrainTheme {
         baked_dir: "textures/terrain/test_theme".to_string(),
         ground_tiles_per_unit: 0.25,
         cliff_tiles_per_unit: 0.20,
+        height_blend_depth: 0.2,
         lighting: ThemeLighting {
             sun_illuminance_lux: 14000.0,
             sun_elevation_deg: 48.0,
@@ -427,6 +432,7 @@ fn orm_ranges_respected() {
         name: "test_layer".to_string(),
         source: "dummy.png".to_string(),
         tiling: TilingMode::MinCutBlend,
+        lattice: None,
         metallic: 0.65,
         roughness_range: (0.30, 0.70),
         normal_strength: 3.0,
@@ -1036,7 +1042,8 @@ fn source_seamless_layer_is_passed_through() {
         metal_report.seam_score_after
     );
 
-    // Read the baked albedo PNG back from disk and verify bit-for-bit exact identity
+    // Read the baked albedo PNG back from disk and verify bit-for-bit exact colour identity;
+    // the alpha channel carries the derived height field (plan 2026-12-16-map-look D-5).
     let baked_albedo = image::open(assets_dir.join(&metal_report.paths.albedo))
         .expect("open baked albedo")
         .to_rgba8();
@@ -1047,11 +1054,21 @@ fn source_seamless_layer_is_passed_through() {
             let expected = periodic_img.get_pixel(x, y);
             let actual = baked_albedo.get_pixel(x, y);
             assert_eq!(
-                actual, expected,
-                "Bit-exact mismatch at ({x}, {y}): baked {actual:?}, expected {expected:?}"
+                actual.0[..3],
+                expected.0[..3],
+                "Bit-exact colour mismatch at ({x}, {y}): baked {actual:?}, expected {expected:?}"
             );
         }
     }
+    let linear = load_and_resize(&source_dir.join("metal.png"), size).expect("the source loads");
+    let expected_alpha = albedo_with_height(&linear, &derive_height(&linear));
+    assert!(
+        baked_albedo
+            .pixels()
+            .zip(expected_alpha.pixels())
+            .all(|(baked, expected)| baked[3] == expected[3]),
+        "the baked alpha is the source's height field"
+    );
 }
 
 #[test]
@@ -1113,4 +1130,102 @@ fn source_seamless_rejects_seamed_source() {
         }
         other => panic!("Expected SourceNotSeamless error, got {other:?}"),
     }
+}
+
+#[test]
+fn lattice_and_height_blend_declarations_are_validated() {
+    use asset_baker::Lattice;
+    let mut theme = sample_theme();
+    theme.layers.metal_plate.lattice = Some(Lattice { cells: 4 });
+    theme
+        .validate()
+        .expect("a 4x4 lattice on a ground layer is valid");
+    for cells in [0, 1, 17] {
+        theme.layers.metal_plate.lattice = Some(Lattice { cells });
+        assert!(theme.validate().is_err(), "{cells} cells must be refused");
+    }
+    let mut cliff = sample_theme();
+    cliff.layers.cliff.lattice = Some(Lattice { cells: 4 });
+    let error = cliff.validate().expect_err("a cliff lattice is refused");
+    assert!(error.to_string().contains("biplanar"), "{error}");
+    for depth in [0.0, -0.1, 1.5, f32::NAN] {
+        let mut theme = sample_theme();
+        theme.height_blend_depth = depth;
+        assert!(theme.validate().is_err(), "depth {depth} must be refused");
+    }
+}
+
+/// Bakes the synthetic theme whose metal plate is `metal` and declares a `cells` lattice.
+fn bake_with_lattice(
+    metal: &Rgba8Image,
+    cells: u32,
+) -> Result<asset_baker::BakeReport, asset_baker::TerrainThemeError> {
+    let temp_dir = tempfile::tempdir().expect("tempdir");
+    let assets_dir = temp_dir.path().to_path_buf();
+    let source_dir = assets_dir.join("source_art").join("test_theme");
+    std::fs::create_dir_all(&source_dir).expect("create source_dir");
+    let size = metal.width();
+    metal
+        .save(source_dir.join("metal.png"))
+        .expect("save metal.png");
+    for &fname in &["moss.png", "dirt.png", "cliff.png", "void.png"] {
+        let flat = Rgba8Image::from_pixel(size, size, Rgba([128, 128, 128, 255]));
+        flat.save(source_dir.join(fname)).expect("save flat source");
+    }
+    let mut theme = sample_theme();
+    theme.texture_size = size;
+    theme.layers.grass.source = "source_art/test_theme/moss.png".to_string();
+    theme.layers.metal_plate.source = "source_art/test_theme/metal.png".to_string();
+    theme.layers.metal_plate.tiling = TilingMode::SourceSeamless {
+        max_seam_score: 3.0,
+    };
+    theme.layers.metal_plate.lattice = Some(asset_baker::Lattice { cells });
+    theme.layers.dirt.source = "source_art/test_theme/dirt.png".to_string();
+    theme.layers.cliff.source = "source_art/test_theme/cliff.png".to_string();
+    theme.backdrop.source = "source_art/test_theme/void.png".to_string();
+    let catalog_path = temp_dir.path().join("terrain_themes.ron");
+    let catalog = TerrainThemeCatalog {
+        themes: vec![theme],
+    };
+    std::fs::write(
+        &catalog_path,
+        ron::to_string(&catalog).expect("serialize catalog"),
+    )
+    .expect("write catalog");
+    bake_theme(&catalog_path, "test_theme", &assets_dir)
+}
+
+/// A 256 px panel texture (test fixture only): textured panels with two-pixel dark grooves
+/// on every `module`-pixel grid line, wrapping seamlessly.
+fn panel_fixture(module: u32) -> Rgba8Image {
+    Rgba8Image::from_fn(256, 256, |x, y| {
+        // The groove straddles each grid line (pixels k·module - 1 and k·module), so the wrap
+        // from the last column to the first runs inside a groove, like every other line.
+        if (x + 1) % module < 2 || (y + 1) % module < 2 {
+            Rgba([10, 10, 12, 255])
+        } else {
+            let h = (x.wrapping_mul(374_761_393) ^ y.wrapping_mul(668_265_263)) >> 24;
+            let v = 110 + (h % 24) as u8;
+            Rgba([v, v, v + 4, 255])
+        }
+    })
+}
+
+#[test]
+fn a_declared_lattice_bakes_only_when_the_texture_is_one() {
+    let report = bake_with_lattice(&panel_fixture(64), 4).expect("a 4x4 panel grid bakes");
+    let lattice = report.layers[LAYER_INDEX_METAL_PLATE]
+        .lattice
+        .as_ref()
+        .expect("the declared lattice is measured");
+    assert!(lattice.passes());
+    let error =
+        bake_with_lattice(&panel_fixture(128), 4).expect_err("a 2x2 grid is not a 4x4 lattice");
+    assert!(
+        matches!(
+            error,
+            asset_baker::TerrainThemeError::NotALattice { cells: 4, .. }
+        ),
+        "{error}"
+    );
 }

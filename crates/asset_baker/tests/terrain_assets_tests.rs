@@ -16,6 +16,11 @@
 //!   - `MinCutBlend` layers: `seam_score < 1.5`.
 //!   - `SourceSeamless` layers: `seam_score <= max_seam_score`.
 //! - If any file is missing, the test fails loudly with the exact path rather than skipping.
+//! - Re-baking the shipped theme from its committed sources reproduces every committed baked
+//!   byte (plan `2026-12-16-map-look` D-5, T-11), and every baked albedo carries a height field,
+//!   not a constant, in its alpha channel.
+//! - The shipped `deck_plating` is not a uniform 4×4 panel lattice (D-1's premise, recorded by
+//!   WP0): mixed panel sizes leave grid lines that are seams along only part of their length.
 
 #![allow(
     clippy::doc_markdown,
@@ -26,7 +31,8 @@
 )]
 
 use asset_baker::{
-    load_and_resize, seam_score, TerrainThemeCatalog, ThemeBackdrop, ThemeLayer, TilingMode,
+    bake_theme, lattice_check, load_and_resize, seam_score, TerrainThemeCatalog, ThemeBackdrop,
+    ThemeLayer, TilingMode,
 };
 use image::GenericImageView;
 use std::path::{Path, PathBuf};
@@ -298,4 +304,108 @@ fn baked_real_assets_exist_and_are_tileable() {
     for layer in theme.ordered_layers() {
         verify_layer(&assets_dir, layer, &theme.baked_dir, expected_size);
     }
+}
+
+/// Copies `relative` from `from` to `to`, creating parent directories.
+fn copy_relative(from: &Path, to: &Path, relative: &str) {
+    let destination = to.join(relative);
+    std::fs::create_dir_all(destination.parent().expect("a file path has a parent"))
+        .expect("the temporary assets tree is writable");
+    std::fs::copy(from.join(relative), &destination)
+        .unwrap_or_else(|e| panic!("copying {relative}: {e}"));
+}
+
+#[test]
+fn rebaking_the_shipped_theme_reproduces_every_committed_byte() {
+    let assets_dir = find_assets_dir();
+    let catalog_path = assets_dir.join("catalog/terrain_themes.ron");
+    let catalog = TerrainThemeCatalog::load(&catalog_path).expect("the shipped catalog parses");
+    let theme = catalog
+        .get("orbital_foundry")
+        .expect("the shipped catalog has orbital_foundry");
+
+    let scratch = tempfile::tempdir().expect("a temporary directory");
+    let root = scratch.path();
+    for layer in theme.ordered_layers() {
+        copy_relative(&assets_dir, root, &layer.source);
+    }
+    copy_relative(&assets_dir, root, &theme.backdrop.source);
+    bake_theme(&catalog_path, &theme.slug, root).expect("the shipped theme bakes");
+
+    let mut baked = Vec::new();
+    for layer in theme.ordered_layers() {
+        let paths = theme.baked_paths(layer);
+        baked.extend([paths.albedo, paths.normal, paths.orm, paths.tiled_preview]);
+    }
+    baked.push(PathBuf::from(&theme.baked_dir).join("void_nebula.png"));
+    for relative in baked {
+        let committed = std::fs::read(assets_dir.join(&relative))
+            .unwrap_or_else(|e| panic!("reading the committed {}: {e}", relative.display()));
+        let rebaked = std::fs::read(root.join(&relative))
+            .unwrap_or_else(|e| panic!("reading the re-baked {}: {e}", relative.display()));
+        assert!(
+            committed == rebaked,
+            "re-baking {} from its committed source changed its bytes; re-bake the theme with \
+             `asset_baker bake-terrain-theme --theme {}` and commit the result",
+            relative.display(),
+            theme.slug
+        );
+    }
+}
+
+#[test]
+fn every_shipped_albedo_carries_a_height_field_in_its_alpha() {
+    let assets_dir = find_assets_dir();
+    let catalog = TerrainThemeCatalog::load(&assets_dir.join("catalog/terrain_themes.ron"))
+        .expect("the shipped catalog parses");
+    let theme = catalog
+        .get("orbital_foundry")
+        .expect("the shipped catalog has orbital_foundry");
+    for layer in theme.ordered_layers() {
+        let path = assets_dir.join(theme.baked_paths(layer).albedo);
+        let albedo = image::open(&path)
+            .unwrap_or_else(|e| panic!("decoding {}: {e}", path.display()))
+            .to_rgba8();
+        let (low, high) = albedo.pixels().fold((u8::MAX, u8::MIN), |(lo, hi), p| {
+            (lo.min(p[3]), hi.max(p[3]))
+        });
+        // derive_height normalises to the full [0, 1] range.
+        assert_eq!(
+            (low, high),
+            (0, 255),
+            "{}: the alpha must be the layer's normalised height field",
+            path.display()
+        );
+    }
+}
+
+#[test]
+fn the_shipped_deck_plating_is_not_a_four_cell_lattice() {
+    let assets_dir = find_assets_dir();
+    let catalog = TerrainThemeCatalog::load(&assets_dir.join("catalog/terrain_themes.ron"))
+        .expect("the shipped catalog parses");
+    let theme = catalog
+        .get("orbital_foundry")
+        .expect("the shipped catalog has orbital_foundry");
+    let plating = &theme.layers.metal_plate;
+    let image = load_and_resize(&assets_dir.join(&plating.source), theme.texture_size)
+        .expect("the plating source decodes");
+    let report = lattice_check(&image, 4);
+    for line in &report.lines {
+        println!(
+            "deck_plating 4x4 lattice: {:?} line {}: offset {:+} px, energy peak {:.2}x median, \
+             seam along {:.0} %, {}",
+            line.axis,
+            line.index,
+            line.offset_px,
+            line.peak_ratio,
+            line.coverage * 100.0,
+            if line.passes() { "pass" } else { "FAIL" }
+        );
+    }
+    assert!(
+        !report.passes(),
+        "the shipped deck_plating passes the 4x4 lattice check; D-1's premise (mixed panel \
+         sizes) no longer holds, so the layer could declare `lattice: (cells: 4)`"
+    );
 }

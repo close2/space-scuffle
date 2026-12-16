@@ -23,6 +23,10 @@ struct TerrainParams {
     regular_tiling_mask: u32,
     _pad: u32,
     guardrail_emissive: vec4<f32>,
+    // Panel lattice module count per texture-array layer, 0 for none (map-look plan D-1).
+    lattice_cells: vec4<u32>,
+    // Height-blend depth between ground layers, in albedo-alpha height units (D-5).
+    height_blend_depth: f32,
 };
 
 @group(2) @binding(100) var<uniform> params: TerrainParams;
@@ -41,6 +45,36 @@ struct TerrainParams {
 @group(2) @binding(113) var<uniform> creep_look: CreepLook;
 @group(2) @binding(114) var creep_coverage: texture_2d<f32>;
 @group(2) @binding(115) var creep_coverage_sampler: sampler;
+
+// -----------------------------------------------------------------------------
+// Map-look constants (plan docs/plans/2026-12-16-map-look.md). `client::terrain::look` mirrors
+// every function below that uses them on the CPU, and its tests read these values from this file.
+// -----------------------------------------------------------------------------
+
+// D-3: the far-scale tap samples each natural ground layer at this fraction of its frequency
+// (a 16-unit period for the 4-unit ground texture).
+const FAR_SCALE: f32 = 0.25;
+// D-3: the far tap's lattice is rotated by 37 degrees so it never aligns with the base one.
+const FAR_ROTATION_COS: f32 = 0.79863551;
+const FAR_ROTATION_SIN: f32 = 0.60181502;
+// D-3: the footprint is 1 when one base texture period spans this many pixels on screen.
+const FAR_PERIOD_PIXELS: f32 = 80.0;
+// D-3: far_mix = smoothstep(FAR_MIX_START, FAR_MIX_END, footprint), at most FAR_MIX_MAX of albedo.
+const FAR_MIX_START: f32 = 0.35;
+const FAR_MIX_END: f32 = 1.0;
+const FAR_MIX_MAX: f32 = 0.6;
+// D-2: a splat weight below this samples no layer.
+const GROUND_WEIGHT_EPSILON: f32 = 0.01;
+// D-6: each stretch of wall this long shows its own part of the cliff texture.
+const CLIFF_SEGMENT_UNITS: f32 = 3.0;
+// D-6: across this band, centred on a segment boundary, the two segments' offsets blend.
+const CLIFF_SEGMENT_BAND_UNITS: f32 = 0.5;
+// D-6: biplanar weights are remapped from |n| = 1/sqrt(3) (all axes equal) and sharpened.
+const BIPLANAR_DROPOUT: f32 = 0.57735027;
+const BIPLANAR_SHARPNESS: f32 = 4.0;
+// Slope band over which a surface turns from ground to cliff, in 1 - |n.y|.
+const CLIFF_SLOPE_START: f32 = 0.55;
+const CLIFF_SLOPE_END: f32 = 0.85;
 
 // -----------------------------------------------------------------------------
 // Noise & Pseudo-Random Utilities (Jarzynski & Olano 2020)
@@ -78,25 +112,39 @@ fn macro_variation(xz: vec2<f32>) -> f32 {
 }
 
 // -----------------------------------------------------------------------------
-// Hex-Tiling (Mikkelsen 2022, "Practical Real-Time Hex-Tiling", JCGT 11(2))
+// Ground layer sampling. Every sample takes explicit gradients computed in uniform control flow
+// at the top of the fragment shader, so the samples may sit inside branches.
 // -----------------------------------------------------------------------------
 
 struct HexSample {
+    // rgb: albedo; a: the layer's height (D-5, baked into the albedo's alpha).
     albedo: vec4<f32>,
     normal_ts: vec3<f32>,
     orm: vec3<f32>,
 };
 
-fn hex_sample(layer: i32, uv: vec2<f32>) -> HexSample {
-    // Authored seamless panel seams must remain aligned. Random rotations are
-    // appropriate for natural textures, but destroy manufactured surface continuity.
-    if ((params.regular_tiling_mask & (1u << u32(layer))) != 0u) {
-        var regular: HexSample;
-        regular.albedo = textureSampleGrad(albedo_array, albedo_sampler, uv, layer, dpdx(uv), dpdy(uv));
-        regular.normal_ts = normalize(textureSampleGrad(normal_array, normal_sampler, uv, layer, dpdx(uv), dpdy(uv)).rgb * 2.0 - 1.0);
-        regular.orm = textureSampleGrad(orm_array, orm_sampler, uv, layer, dpdx(uv), dpdy(uv)).rgb;
-        return regular;
-    }
+// One plain tap of all three maps at `uv` with the gradients `ddx`, `ddy`.
+fn plain_sample(layer: i32, uv: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>) -> HexSample {
+    var result: HexSample;
+    result.albedo = textureSampleGrad(albedo_array, albedo_sampler, uv, layer, ddx, ddy);
+    result.normal_ts = normalize(textureSampleGrad(normal_array, normal_sampler, uv, layer, ddx, ddy).rgb * 2.0 - 1.0);
+    result.orm = textureSampleGrad(orm_array, orm_sampler, uv, layer, ddx, ddy).rgb;
+    return result;
+}
+
+// D-1: random selection on a uniform lattice. World module `floor(uv * cells)` shows the texture
+// module picked by its hash; the switch from one module to the next always falls on a seam line
+// of both, so nothing is cut. The gradients are the unmapped ones, so the mip level is continuous
+// across a switch. Mirrored by `client::terrain::look::lattice_uv`.
+fn lattice_uv(uv: vec2<f32>, cells: u32) -> vec2<f32> {
+    let n = f32(cells);
+    let cell = floor(uv * n);
+    let pick = min(floor(hash2(vec2<i32>(cell)) * n), vec2<f32>(n - 1.0));
+    return (pick + fract(uv * n)) / n;
+}
+
+// Hex-tiling (Mikkelsen 2022, "Practical Real-Time Hex-Tiling", JCGT 11(2)).
+fn hex_sample(layer: i32, uv: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>) -> HexSample {
     let r = mat2x2<f32>(1.0, 0.0, -0.57735027, 1.15470054);
     let uv_skew = r * uv;
     let base = floor(uv_skew);
@@ -119,67 +167,130 @@ fn hex_sample(layer: i32, uv: vec2<f32>) -> HexSample {
         w = vec3<f32>(f.x + f.y - 1.0, 1.0 - f.y, 1.0 - f.x);
     }
 
-    let dpdx = dpdx(uv);
-    let dpdy = dpdy(uv);
-
-    // Vertex 0 sample
-    let h0 = hash2(vec2<i32>(v0));
-    let theta0 = h0.x * 6.2831853;
-    let cos0 = cos(theta0);
-    let sin0 = sin(theta0);
-    let uv0 = vec2<f32>(cos0 * uv.x - sin0 * uv.y, sin0 * uv.x + cos0 * uv.y) + h0;
-    let dpdx0 = vec2<f32>(cos0 * dpdx.x - sin0 * dpdx.y, sin0 * dpdx.x + cos0 * dpdx.y);
-    let dpdy0 = vec2<f32>(cos0 * dpdy.x - sin0 * dpdy.y, sin0 * dpdy.x + cos0 * dpdy.y);
-    let alb0 = textureSampleGrad(albedo_array, albedo_sampler, uv0, layer, dpdx0, dpdy0);
-    let n_raw0 = textureSampleGrad(normal_array, normal_sampler, uv0, layer, dpdx0, dpdy0).rgb * 2.0 - 1.0;
-    let n0 = vec3<f32>(cos0 * n_raw0.x + sin0 * n_raw0.y, -sin0 * n_raw0.x + cos0 * n_raw0.y, n_raw0.z);
-    let orm0 = textureSampleGrad(orm_array, orm_sampler, uv0, layer, dpdx0, dpdy0).rgb;
-
-    // Vertex 1 sample
-    let h1 = hash2(vec2<i32>(v1));
-    let theta1 = h1.x * 6.2831853;
-    let cos1 = cos(theta1);
-    let sin1 = sin(theta1);
-    let uv1 = vec2<f32>(cos1 * uv.x - sin1 * uv.y, sin1 * uv.x + cos1 * uv.y) + h1;
-    let dpdx1 = vec2<f32>(cos1 * dpdx.x - sin1 * dpdx.y, sin1 * dpdx.x + cos1 * dpdx.y);
-    let dpdy1 = vec2<f32>(cos1 * dpdy.x - sin1 * dpdy.y, sin1 * dpdy.x + cos1 * dpdy.y);
-    let alb1 = textureSampleGrad(albedo_array, albedo_sampler, uv1, layer, dpdx1, dpdy1);
-    let n_raw1 = textureSampleGrad(normal_array, normal_sampler, uv1, layer, dpdx1, dpdy1).rgb * 2.0 - 1.0;
-    let n1 = vec3<f32>(cos1 * n_raw1.x + sin1 * n_raw1.y, -sin1 * n_raw1.x + cos1 * n_raw1.y, n_raw1.z);
-    let orm1 = textureSampleGrad(orm_array, orm_sampler, uv1, layer, dpdx1, dpdy1).rgb;
-
-    // Vertex 2 sample
-    let h2 = hash2(vec2<i32>(v2));
-    let theta2 = h2.x * 6.2831853;
-    let cos2 = cos(theta2);
-    let sin2 = sin(theta2);
-    let uv2 = vec2<f32>(cos2 * uv.x - sin2 * uv.y, sin2 * uv.x + cos2 * uv.y) + h2;
-    let dpdx2 = vec2<f32>(cos2 * dpdx.x - sin2 * dpdx.y, sin2 * dpdx.x + cos2 * dpdx.y);
-    let dpdy2 = vec2<f32>(cos2 * dpdy.x - sin2 * dpdy.y, sin2 * dpdy.x + cos2 * dpdy.y);
-    let alb2 = textureSampleGrad(albedo_array, albedo_sampler, uv2, layer, dpdx2, dpdy2);
-    let n_raw2 = textureSampleGrad(normal_array, normal_sampler, uv2, layer, dpdx2, dpdy2).rgb * 2.0 - 1.0;
-    let n2 = vec3<f32>(cos2 * n_raw2.x + sin2 * n_raw2.y, -sin2 * n_raw2.x + cos2 * n_raw2.y, n_raw2.z);
-    let orm2 = textureSampleGrad(orm_array, orm_sampler, uv2, layer, dpdx2, dpdy2).rgb;
+    let s0 = hex_vertex_sample(layer, uv, ddx, ddy, v0);
+    let s1 = hex_vertex_sample(layer, uv, ddx, ddy, v1);
+    let s2 = hex_vertex_sample(layer, uv, ddx, ddy, v2);
 
     // Sharpen weights by contrast and bias by sample luminance
     let lum = vec3<f32>(
-        dot(alb0.rgb, vec3<f32>(0.299, 0.587, 0.114)),
-        dot(alb1.rgb, vec3<f32>(0.299, 0.587, 0.114)),
-        dot(alb2.rgb, vec3<f32>(0.299, 0.587, 0.114)),
+        dot(s0.albedo.rgb, vec3<f32>(0.299, 0.587, 0.114)),
+        dot(s1.albedo.rgb, vec3<f32>(0.299, 0.587, 0.114)),
+        dot(s2.albedo.rgb, vec3<f32>(0.299, 0.587, 0.114)),
     );
     var w_sharp = pow(w, vec3<f32>(params.hex_contrast)) * (vec3<f32>(0.5) + lum);
     let sum_w = w_sharp.x + w_sharp.y + w_sharp.z + 1e-5;
     w_sharp = w_sharp / sum_w;
 
     var result: HexSample;
-    result.albedo = alb0 * w_sharp.x + alb1 * w_sharp.y + alb2 * w_sharp.z;
-    result.normal_ts = normalize(n0 * w_sharp.x + n1 * w_sharp.y + n2 * w_sharp.z);
-    result.orm = orm0 * w_sharp.x + orm1 * w_sharp.y + orm2 * w_sharp.z;
+    result.albedo = s0.albedo * w_sharp.x + s1.albedo * w_sharp.y + s2.albedo * w_sharp.z;
+    result.normal_ts = normalize(s0.normal_ts * w_sharp.x + s1.normal_ts * w_sharp.y + s2.normal_ts * w_sharp.z);
+    result.orm = s0.orm * w_sharp.x + s1.orm * w_sharp.y + s2.orm * w_sharp.z;
     return result;
 }
 
+// One hex vertex's tap: the texture rotated and offset by the vertex's hash.
+fn hex_vertex_sample(
+    layer: i32, uv: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>, vertex: vec2<f32>,
+) -> HexSample {
+    let h = hash2(vec2<i32>(vertex));
+    let theta = h.x * 6.2831853;
+    let c = cos(theta);
+    let s = sin(theta);
+    let uv_r = vec2<f32>(c * uv.x - s * uv.y, s * uv.x + c * uv.y) + h;
+    let ddx_r = vec2<f32>(c * ddx.x - s * ddx.y, s * ddx.x + c * ddx.y);
+    let ddy_r = vec2<f32>(c * ddy.x - s * ddy.y, s * ddy.x + c * ddy.y);
+    var result: HexSample;
+    result.albedo = textureSampleGrad(albedo_array, albedo_sampler, uv_r, layer, ddx_r, ddy_r);
+    let n_raw = textureSampleGrad(normal_array, normal_sampler, uv_r, layer, ddx_r, ddy_r).rgb * 2.0 - 1.0;
+    result.normal_ts = vec3<f32>(c * n_raw.x + s * n_raw.y, -s * n_raw.x + c * n_raw.y, n_raw.z);
+    result.orm = textureSampleGrad(orm_array, orm_sampler, uv_r, layer, ddx_r, ddy_r).rgb;
+    return result;
+}
+
+// Whether `layer` is a natural layer (hex-tiled), not a lattice or an authored regular surface.
+fn is_natural_layer(layer: i32) -> bool {
+    let lattice = params.lattice_cells[layer] > 0u;
+    let regular = (params.regular_tiling_mask & (1u << u32(layer))) != 0u;
+    return !lattice && !regular;
+}
+
+// D-3: one albedo tap at FAR_SCALE of the frequency, rotated by 37 degrees.
+fn far_albedo(layer: i32, uv: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>) -> vec3<f32> {
+    let rot = mat2x2<f32>(FAR_ROTATION_COS, FAR_ROTATION_SIN, -FAR_ROTATION_SIN, FAR_ROTATION_COS);
+    let uv_far = rot * uv * FAR_SCALE;
+    let ddx_far = rot * ddx * FAR_SCALE;
+    let ddy_far = rot * ddy * FAR_SCALE;
+    return textureSampleGrad(albedo_array, albedo_sampler, uv_far, layer, ddx_far, ddy_far).rgb;
+}
+
+// D-3: how much of the far tap a natural layer's albedo takes, from the footprint (base texture
+// periods per pixel times FAR_PERIOD_PIXELS). Mirrored by `client::terrain::look::far_mix`.
+fn far_mix(footprint: f32) -> f32 {
+    return FAR_MIX_MAX * smoothstep(FAR_MIX_START, FAR_MIX_END, footprint);
+}
+
+// One ground layer: lattice selection, an authored regular surface, or hex-tiling with the far
+// tap mixed in.
+fn ground_sample(
+    layer: i32, uv: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>, far_weight: f32,
+) -> HexSample {
+    let cells = params.lattice_cells[layer];
+    if (cells > 0u) {
+        return plain_sample(layer, lattice_uv(uv, cells), ddx, ddy);
+    }
+    if ((params.regular_tiling_mask & (1u << u32(layer))) != 0u) {
+        // Authored seamless panel seams must remain aligned: no rotation, no far tap.
+        return plain_sample(layer, uv, ddx, ddy);
+    }
+    var result = hex_sample(layer, uv, ddx, ddy);
+    if (far_weight > 0.0) {
+        result.albedo = vec4<f32>(
+            mix(result.albedo.rgb, far_albedo(layer, uv, ddx, ddy), far_weight),
+            result.albedo.a,
+        );
+    }
+    return result;
+}
+
+// D-2: the two ground layers a fragment samples: the two largest splat weights, renormalised.
+// The smallest weight is dropped (on a tie, the lowest index). Mirrored by
+// `client::terrain::look::two_layer_cap`.
+struct TwoLayers {
+    layers: vec2<i32>,
+    weights: vec2<f32>,
+};
+
+fn two_layer_cap(w: vec3<f32>) -> TwoLayers {
+    var result: TwoLayers;
+    if (w.x <= w.y && w.x <= w.z) {
+        result.layers = vec2<i32>(1, 2);
+        result.weights = w.yz;
+    } else if (w.y <= w.z) {
+        result.layers = vec2<i32>(0, 2);
+        result.weights = w.xz;
+    } else {
+        result.layers = vec2<i32>(0, 1);
+        result.weights = w.xy;
+    }
+    result.weights = result.weights / max(result.weights.x + result.weights.y, 1e-5);
+    return result;
+}
+
+// D-5: height blending (Mishkinis). A layer contributes where its height plus weight lies within
+// `depth` of the highest; an inactive layer (`live` false) contributes nothing. Mirrored by
+// `client::terrain::look::height_blend`.
+fn height_blend(
+    heights: vec2<f32>, weights: vec2<f32>, live: vec2<bool>, depth: f32,
+) -> vec2<f32> {
+    let h = heights + weights;
+    let top = max(select(-1e9, h.x, live.x), select(-1e9, h.y, live.y));
+    var blended = max(h - vec2<f32>(top - depth), vec2<f32>(0.0));
+    blended = select(vec2<f32>(0.0), blended, live);
+    return blended / max(blended.x + blended.y, 1e-5);
+}
+
 // -----------------------------------------------------------------------------
-// Triplanar Cliff Mapping (Golus 2017)
+// Biplanar Cliff Mapping (Quilez 2020) with per-segment offsets (map-look plan D-6)
 // -----------------------------------------------------------------------------
 
 struct TriplanarSample {
@@ -188,45 +299,116 @@ struct TriplanarSample {
     orm: vec3<f32>,
 };
 
-fn triplanar_cliff_sample(wp: vec3<f32>, n_geo: vec3<f32>) -> TriplanarSample {
-    let uv_scale = params.cliff_tiles_per_unit;
+// Gradients of the world position, taken in uniform control flow.
+struct WorldGrads {
+    ddx: vec3<f32>,
+    ddy: vec3<f32>,
+};
 
-    // Weights from absolute geometric normal raised to power 4
-    var blend_w = pow(abs(n_geo), vec3<f32>(4.0));
-    let sum_w = blend_w.x + blend_w.y + blend_w.z + 1e-5;
-    blend_w = blend_w / sum_w;
+// The planar projection of `v` onto axis `axis` (0: x, onto (z, y); 1: y, onto (x, z); 2: z,
+// onto (x, y)).
+fn project(v: vec3<f32>, axis: i32) -> vec2<f32> {
+    if (axis == 0) {
+        return v.zy;
+    }
+    if (axis == 1) {
+        return v.xz;
+    }
+    return v.xy;
+}
 
-    let uv_x = vec2<f32>(wp.z, wp.y) * uv_scale;
-    let uv_y = vec2<f32>(wp.x, wp.z) * uv_scale;
-    let uv_z = vec2<f32>(wp.x, wp.y) * uv_scale;
+// The texture offset of wall segment `segment` along projection `axis`, in texture periods.
+fn segment_offset(segment: f32, axis: i32) -> vec2<f32> {
+    return hash2(vec2<i32>(i32(segment), axis));
+}
 
-    let cliff_layer = 3i;
-
-    let alb_x = textureSample(albedo_array, albedo_sampler, uv_x, cliff_layer);
-    let alb_y = textureSample(albedo_array, albedo_sampler, uv_y, cliff_layer);
-    let alb_z = textureSample(albedo_array, albedo_sampler, uv_z, cliff_layer);
-
-    let orm_x = textureSample(orm_array, orm_sampler, uv_x, cliff_layer).rgb;
-    let orm_y = textureSample(orm_array, orm_sampler, uv_y, cliff_layer).rgb;
-    let orm_z = textureSample(orm_array, orm_sampler, uv_z, cliff_layer).rgb;
-
-    let n_ts_x = textureSample(normal_array, normal_sampler, uv_x, cliff_layer).rgb * 2.0 - 1.0;
-    let n_ts_y = textureSample(normal_array, normal_sampler, uv_y, cliff_layer).rgb * 2.0 - 1.0;
-    let n_ts_z = textureSample(normal_array, normal_sampler, uv_z, cliff_layer).rgb * 2.0 - 1.0;
-
-    // World normal projection with sign correction
-    let sign_x = sign(n_geo.x);
-    let sign_y = sign(n_geo.y);
-    let sign_z = sign(n_geo.z);
-
-    let n_proj_x = normalize(vec3<f32>(n_ts_x.z * sign_x, n_ts_x.y, n_ts_x.x));
-    let n_proj_y = normalize(vec3<f32>(n_ts_y.x, n_ts_y.z * sign_y, n_ts_y.y));
-    let n_proj_z = normalize(vec3<f32>(n_ts_z.x, n_ts_z.y, n_ts_z.z * sign_z));
-
+// One projection's sample: the wall projections (x and z) are offset per CLIFF_SEGMENT_UNITS of
+// wall, blending two offsets across the band at a segment boundary; the top projection (y) is
+// not offset. Mirrored by `client::terrain::look::segment_taps`.
+fn cliff_projection_sample(
+    axis: i32, wp: vec3<f32>, n_geo: vec3<f32>, grads: WorldGrads,
+) -> TriplanarSample {
+    let scale = params.cliff_tiles_per_unit;
+    let uv = project(wp, axis) * scale;
+    let ddx = project(grads.ddx, axis) * scale;
+    let ddy = project(grads.ddy, axis) * scale;
+    var tap: HexSample;
+    if (axis == 1) {
+        tap = plain_sample(3i, uv, ddx, ddy);
+    } else {
+        // The coordinate along the wall: z for the x projection, x for the z projection.
+        let along = select(wp.x, wp.z, axis == 0);
+        let boundary = round(along / CLIFF_SEGMENT_UNITS);
+        let d = along - boundary * CLIFF_SEGMENT_UNITS;
+        let half_band = 0.5 * CLIFF_SEGMENT_BAND_UNITS;
+        if (abs(d) < half_band) {
+            let t = smoothstep(-half_band, half_band, d);
+            let before = plain_sample(3i, uv + segment_offset(boundary - 1.0, axis), ddx, ddy);
+            let after = plain_sample(3i, uv + segment_offset(boundary, axis), ddx, ddy);
+            tap.albedo = mix(before.albedo, after.albedo, t);
+            tap.normal_ts = normalize(mix(before.normal_ts, after.normal_ts, t));
+            tap.orm = mix(before.orm, after.orm, t);
+        } else {
+            let own = floor(along / CLIFF_SEGMENT_UNITS);
+            tap = plain_sample(3i, uv + segment_offset(own, axis), ddx, ddy);
+        }
+    }
+    // World normal from the projection's tangent-space normal, with sign correction.
+    let n = tap.normal_ts;
+    var world_normal: vec3<f32>;
+    if (axis == 0) {
+        world_normal = normalize(vec3<f32>(n.z * sign(n_geo.x), n.y, n.x));
+    } else if (axis == 1) {
+        world_normal = normalize(vec3<f32>(n.x, n.z * sign(n_geo.y), n.y));
+    } else {
+        world_normal = normalize(vec3<f32>(n.x, n.y, n.z * sign(n_geo.z)));
+    }
     var result: TriplanarSample;
-    result.albedo = alb_x * blend_w.x + alb_y * blend_w.y + alb_z * blend_w.z;
-    result.world_normal = normalize(n_proj_x * blend_w.x + n_proj_y * blend_w.y + n_proj_z * blend_w.z);
-    result.orm = orm_x * blend_w.x + orm_y * blend_w.y + orm_z * blend_w.z;
+    result.albedo = tap.albedo;
+    result.world_normal = world_normal;
+    result.orm = tap.orm;
+    return result;
+}
+
+// The major and median axes of `n` and their biplanar weights (Quilez 2020): of the three
+// triplanar projections only the two with the largest |n| components are sampled, with weights
+// remapped from |n| = 1/sqrt(3) so the third's dropout is continuous. Mirrored by
+// `client::terrain::look::biplanar_weights`.
+struct BiplanarAxes {
+    major: i32,
+    median: i32,
+    weights: vec2<f32>,
+};
+
+fn biplanar_axes(n: vec3<f32>) -> BiplanarAxes {
+    let a = abs(n);
+    var major = 0i;
+    var minor = 0i;
+    if (a.y > a[major]) { major = 1i; }
+    if (a.z > a[major]) { major = 2i; }
+    if (a.y < a[minor]) { minor = 1i; }
+    if (a.z < a[minor]) { minor = 2i; }
+    if (major == minor) { minor = (major + 1) % 3; }
+    var result: BiplanarAxes;
+    result.major = major;
+    result.median = 3 - major - minor;
+    var w = vec2<f32>(a[result.major], a[result.median]);
+    w = clamp((w - BIPLANAR_DROPOUT) / (1.0 - BIPLANAR_DROPOUT), vec2<f32>(0.0), vec2<f32>(1.0));
+    w = pow(w, vec2<f32>(BIPLANAR_SHARPNESS));
+    result.weights = w / max(w.x + w.y, 1e-5);
+    return result;
+}
+
+fn biplanar_cliff_sample(wp: vec3<f32>, n_geo: vec3<f32>, grads: WorldGrads) -> TriplanarSample {
+    let axes = biplanar_axes(n_geo);
+    let a = cliff_projection_sample(axes.major, wp, n_geo, grads);
+    var result = a;
+    if (axes.weights.y > 0.0) {
+        let b = cliff_projection_sample(axes.median, wp, n_geo, grads);
+        result.albedo = a.albedo * axes.weights.x + b.albedo * axes.weights.y;
+        result.world_normal = normalize(a.world_normal * axes.weights.x + b.world_normal * axes.weights.y);
+        result.orm = a.orm * axes.weights.x + b.orm * axes.weights.y;
+    }
     return result;
 }
 
@@ -254,48 +436,48 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let splat_uv = (wp.xz + warp) / params.map_size;
     let splat_raw = textureSample(splat_texture, splat_sampler, splat_uv);
 
-    // 2. Height-blend ground layers
+    // Gradients for every texture tap, taken here in uniform control flow so the taps below may
+    // sit in branches (they use textureSampleGrad).
     let uv_ground = wp.xz * params.ground_tiles_per_unit;
+    let ddx_ground = dpdx(uv_ground);
+    let ddy_ground = dpdy(uv_ground);
+    let grads = WorldGrads(dpdx(wp), dpdy(wp));
+    // D-3: base texture periods per pixel, scaled so 1 means one period spans FAR_PERIOD_PIXELS.
+    let footprint = max(length(ddx_ground), length(ddy_ground)) * FAR_PERIOD_PIXELS;
+    let far_weight = far_mix(footprint);
 
-    // Sample candidate ground layers: 0 = grass, 1 = metal plate, 2 = dirt
-    var w_ground = vec3<f32>(splat_raw.r, splat_raw.g, splat_raw.b);
-
-    var samp0 = HexSample(vec4<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0));
-    var samp1 = HexSample(vec4<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0));
-    var samp2 = HexSample(vec4<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0));
-
-    if (w_ground.x > 0.01) {
-        samp0 = hex_sample(0i, uv_ground);
-        let lum0 = dot(samp0.albedo.rgb, vec3<f32>(0.299, 0.587, 0.114));
-        w_ground.x *= (0.5 + lum0);
+    // 2. Ground layers (0 = grass, 1 = metal plate, 2 = dirt): the two largest splat weights
+    //    (D-2), each sampled once, then blended by height (D-5).
+    let two = two_layer_cap(splat_raw.rgb);
+    let live = two.weights > vec2<f32>(GROUND_WEIGHT_EPSILON);
+    var samp_a = HexSample(vec4<f32>(0.0), vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0));
+    var samp_b = HexSample(vec4<f32>(0.0), vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0));
+    if (live.x) {
+        let far_a = select(0.0, far_weight, is_natural_layer(two.layers.x));
+        samp_a = ground_sample(two.layers.x, uv_ground, ddx_ground, ddy_ground, far_a);
     }
-    if (w_ground.y > 0.01) {
-        samp1 = hex_sample(1i, uv_ground);
-        let lum1 = dot(samp1.albedo.rgb, vec3<f32>(0.299, 0.587, 0.114));
-        w_ground.y *= (0.5 + lum1);
+    if (live.y) {
+        let far_b = select(0.0, far_weight, is_natural_layer(two.layers.y));
+        samp_b = ground_sample(two.layers.y, uv_ground, ddx_ground, ddy_ground, far_b);
     }
-    if (w_ground.z > 0.01) {
-        samp2 = hex_sample(2i, uv_ground);
-        let lum2 = dot(samp2.albedo.rgb, vec3<f32>(0.299, 0.587, 0.114));
-        w_ground.z *= (0.5 + lum2);
-    }
-
-    let sum_ground = w_ground.x + w_ground.y + w_ground.z + 1e-5;
-    w_ground = w_ground / sum_ground;
+    let w_ground = height_blend(
+        vec2<f32>(samp_a.albedo.a, samp_b.albedo.a), two.weights, live, params.height_blend_depth,
+    );
 
     // 3. Ground aggregate
-    let ground_albedo = samp0.albedo * w_ground.x + samp1.albedo * w_ground.y + samp2.albedo * w_ground.z;
-    let ground_normal_ts = normalize(samp0.normal_ts * w_ground.x + samp1.normal_ts * w_ground.y + samp2.normal_ts * w_ground.z);
-    let ground_orm = samp0.orm * w_ground.x + samp1.orm * w_ground.y + samp2.orm * w_ground.z;
+    let ground_albedo = samp_a.albedo * w_ground.x + samp_b.albedo * w_ground.y;
+    let ground_normal_ts = normalize(samp_a.normal_ts * w_ground.x + samp_b.normal_ts * w_ground.y);
+    let ground_orm = samp_a.orm * w_ground.x + samp_b.orm * w_ground.y;
 
     // Ground top projection tangent frame: T = +X, B = +Z, N = +Y
     let ground_world_normal = normalize(vec3<f32>(ground_normal_ts.x, ground_normal_ts.z, ground_normal_ts.y));
 
-    // 4. Cliff triplanar sample
-    let cliff = triplanar_cliff_sample(wp, n_geo);
-
-    // 5. Cliff vs Ground slope transition
-    let cliff_w = smoothstep(0.55, 0.85, 1.0 - abs(n_geo.y));
+    // 4. Cliff vs ground slope transition; the cliff is sampled only where it shows (D-6).
+    let cliff_w = smoothstep(CLIFF_SLOPE_START, CLIFF_SLOPE_END, 1.0 - abs(n_geo.y));
+    var cliff = TriplanarSample(vec4<f32>(0.0), n_geo, vec3<f32>(0.0));
+    if (cliff_w > 0.0) {
+        cliff = biplanar_cliff_sample(wp, n_geo, grads);
+    }
 
     let blended_albedo = mix(ground_albedo.rgb, cliff.albedo.rgb, cliff_w);
     var blended_normal = normalize(mix(ground_world_normal, cliff.world_normal, cliff_w));

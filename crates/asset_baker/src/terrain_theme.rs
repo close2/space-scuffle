@@ -13,7 +13,12 @@
 //! - Metallic parameters must reside within `[0.0, 1.0]`.
 //! - Normal strengths and tiling frequencies must be strictly positive.
 //! - All 4 texture layer names within a theme must be unique to avoid file collision.
+//! - A [`Lattice`] is declared only on a ground layer, with a module count in
+//!   [`LATTICE_CELLS_RANGE`]; the bake then refuses an albedo that is not such a lattice
+//!   (plan `2026-12-16-map-look` D-1, [`crate::terrain_lattice`]).
+//! - The height-blend depth lies in `(0, 1]` (D-5).
 
+use crate::terrain_lattice::{LatticeAxis, LATTICE_CELLS_RANGE};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fmt;
@@ -86,6 +91,30 @@ pub enum TerrainThemeError {
         max: f32,
     },
 
+    /// A layer declared as a lattice whose baked albedo is not one (plan `2026-12-16-map-look`
+    /// D-1): some grid line is not a full-length seam.
+    #[error(
+        "Layer '{layer}' declares a {cells}x{cells} lattice, but its {axis:?} line {index} is not a \
+         full-length seam (energy peak {peak_ratio:.2}x the median at {offset_px:+} px, seam along \
+         {coverage_pct:.0} % of its length)"
+    )]
+    NotALattice {
+        /// Name of the failing layer.
+        layer: String,
+        /// The declared module count.
+        cells: u32,
+        /// Axis of the worst grid line.
+        axis: LatticeAxis,
+        /// Index of the worst grid line.
+        index: u32,
+        /// Its energy peak over the median column (or row) energy.
+        peak_ratio: f32,
+        /// Distance of its strongest column (or row) from the line, in pixels.
+        offset_px: i32,
+        /// Share of its length along which the seam is present, in percent.
+        coverage_pct: f32,
+    },
+
     /// Image processing, decoding, or encoding failure.
     #[error("Image processing error: {0}")]
     Image(String),
@@ -146,6 +175,10 @@ pub struct TerrainTheme {
     pub ground_tiles_per_unit: f32,
     /// UV tiling frequency for vertical cliff wall meshes (tiles per world unit).
     pub cliff_tiles_per_unit: f32,
+    /// Depth of the height blend between ground layers, in the albedo alpha's height units
+    /// (`[0, 1]`): a layer contributes where its height plus splat weight lies within this depth
+    /// of the highest layer's (plan `2026-12-16-map-look` D-5; 0.2 in the plan).
+    pub height_blend_depth: f32,
     /// Directional and ambient lighting settings associated with this theme.
     pub lighting: ThemeLighting,
 }
@@ -230,6 +263,20 @@ impl TerrainTheme {
                 self.cliff_tiles_per_unit
             )));
         }
+        if !(self.height_blend_depth > 0.0 && self.height_blend_depth <= 1.0) {
+            return Err(invalid(format!(
+                "height_blend_depth must lie in (0, 1], found {}",
+                self.height_blend_depth
+            )));
+        }
+        if let Some(lattice) = self.layers.cliff.lattice {
+            return Err(invalid(format!(
+                "the cliff layer '{name}' declares a {cells}x{cells} lattice, but cliffs are \
+                 mapped biplanarly and take no lattice",
+                name = self.layers.cliff.name,
+                cells = lattice.cells
+            )));
+        }
 
         // Layer names must be unique
         let mut seen_names = BTreeSet::new();
@@ -303,6 +350,18 @@ fn validate_layer(theme: &str, layer: &ThemeLayer) -> Result<(), TerrainThemeErr
         )));
     }
 
+    if let Some(lattice) = layer.lattice {
+        if !LATTICE_CELLS_RANGE.contains(&lattice.cells) {
+            return Err(invalid(format!(
+                "Layer '{}' lattice cells must lie in {}..={}, found {}",
+                layer.name,
+                LATTICE_CELLS_RANGE.start(),
+                LATTICE_CELLS_RANGE.end(),
+                lattice.cells
+            )));
+        }
+    }
+
     // Tiling mode validation
     match layer.tiling {
         TilingMode::MinCutBlend => {}
@@ -368,6 +427,10 @@ pub struct ThemeLayer {
     /// Tiling strategy (defaults to [`TilingMode::MinCutBlend`]).
     #[serde(default)]
     pub tiling: TilingMode,
+    /// The uniform panel lattice of a manufactured ground layer, if it has one (plan
+    /// `2026-12-16-map-look` D-1). Absent for natural layers, which the shader hex-tiles.
+    #[serde(default)]
+    pub lattice: Option<Lattice>,
     /// Uniform metallic reflectance coefficient in `[0.0, 1.0]`.
     pub metallic: f32,
     /// Target roughness interval `(min, max)` within `[0.0, 1.0]`.
@@ -376,6 +439,15 @@ pub struct ThemeLayer {
     pub normal_strength: f32,
     /// Text prompt used for generative source art synthesis.
     pub prompt: String,
+}
+
+/// A uniform `cells`×`cells` grid of panel seams in a layer's texture: every grid line is a seam
+/// running the texture's whole width or height, so the shader may show any texture module in
+/// any world module (plan `2026-12-16-map-look` D-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lattice {
+    /// Modules per texture period along each axis, in [`LATTICE_CELLS_RANGE`].
+    pub cells: u32,
 }
 
 /// Backdrop void texture specification.

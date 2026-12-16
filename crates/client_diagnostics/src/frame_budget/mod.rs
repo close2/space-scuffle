@@ -991,6 +991,8 @@ mod tests {
             regular_tiling_mask: 0,
             pad: 0,
             guardrail_emissive: Vec4::ZERO,
+            lattice_cells: UVec4::ZERO,
+            height_blend_depth: 0.2,
         };
         let mut app = App::new();
         app.add_systems(Update, clear_fog_of_war_flag);

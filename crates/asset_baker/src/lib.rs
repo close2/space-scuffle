@@ -104,6 +104,7 @@ pub mod prompts;
 pub mod provenance;
 pub mod rebake;
 pub mod style_generations;
+pub mod terrain_lattice;
 pub mod terrain_texture;
 pub mod terrain_theme;
 pub mod unit_pin;
@@ -128,17 +129,21 @@ pub use procedural_generator::{
     generate_procedural_unit_atlas, write_procedural_atlas, ProceduralAtlasOutput,
 };
 pub use prompts::{build_action_prompt, MediaStyle};
+pub use terrain_lattice::{
+    lattice_check, LatticeAxis, LatticeLine, LatticeReport, LATTICE_CELLS_RANGE,
+    LATTICE_MIN_COVERAGE, LATTICE_PEAK_RATIO, LATTICE_TOLERANCE,
+};
 pub use terrain_texture::{
-    bake_theme, derive_height, derive_normal, derive_orm, find_horizontal_min_cut,
-    find_vertical_min_cut, linear_to_srgb, linear_to_srgb_image, load_and_resize, make_tileable,
-    seam_score, smoothstep, srgb_to_linear, tiled_preview, BakeReport, GrayF32Image,
-    LayerBakeReport, MinCutBuffers, Rgba32FImage, Rgba8Image, AO_MAX_CLAMP, AO_MIN_CLAMP, AO_SCALE,
-    LUMA_REC709_B, LUMA_REC709_G, LUMA_REC709_R, MAX_ASPECT_RATIO_DEVIATION, PYRAMID_LEVELS,
-    SEAM_CORE_WIDTH_DIVISOR, SEAM_HALF_WIDTH_DIVISOR, SEAM_SCORE_DISCONTINUITY_SENTINEL,
-    STDDEV_5X5_RADIUS,
+    albedo_with_height, bake_theme, derive_height, derive_normal, derive_orm,
+    find_horizontal_min_cut, find_vertical_min_cut, linear_to_srgb, linear_to_srgb_image,
+    load_and_resize, make_tileable, seam_score, smoothstep, srgb_to_linear, tiled_preview,
+    BakeReport, GrayF32Image, LayerBakeReport, MinCutBuffers, Rgba32FImage, Rgba8Image,
+    AO_MAX_CLAMP, AO_MIN_CLAMP, AO_SCALE, LUMA_REC709_B, LUMA_REC709_G, LUMA_REC709_R,
+    MAX_ASPECT_RATIO_DEVIATION, PYRAMID_LEVELS, SEAM_CORE_WIDTH_DIVISOR, SEAM_HALF_WIDTH_DIVISOR,
+    SEAM_SCORE_DISCONTINUITY_SENTINEL, STDDEV_5X5_RADIUS,
 };
 pub use terrain_theme::{
-    BakedLayerPaths, TerrainTheme, TerrainThemeCatalog, TerrainThemeError, ThemeBackdrop,
+    BakedLayerPaths, Lattice, TerrainTheme, TerrainThemeCatalog, TerrainThemeError, ThemeBackdrop,
     ThemeLayer, ThemeLayers, ThemeLighting, TilingMode, LAYER_INDEX_CLIFF, LAYER_INDEX_DIRT,
     LAYER_INDEX_GRASS, LAYER_INDEX_METAL_PLATE, MAX_THEME_TEXTURE_SIZE, MIN_THEME_TEXTURE_SIZE,
 };
