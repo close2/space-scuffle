@@ -1658,8 +1658,10 @@ proptest! {
     /// is longer than the
     /// `Uniform` route by at most `Σ (m_j − CORNER_SAFETY_MARGIN) · θ_j + 2⁻¹⁶` over its widened
     /// vertices (`θ_j` the arc's angle), the bound of the tangent-and-arc routes, plus the
-    /// amount by which the `Uniform` polyline's chords fall short of its arcs there. A vertex a
-    /// start departs from inside (D-A3) is exempt from the per-vertex laws.
+    /// amount by which the `Uniform` polyline's chords fall short of its arcs at every rounded
+    /// vertex, since widening one vertex turns the arcs of its neighbours and so their chord
+    /// counts (Amendment 48, B-376). A vertex a start departs from inside (D-A3) is exempt from
+    /// the per-vertex laws and adds no chord term.
     #[test]
     fn open_corner_routes_keep_the_uniform_channel_and_their_guarantees(
         blocked in obstacle_mask(9),
@@ -1722,11 +1724,13 @@ proptest! {
             if m > margin + D_H8_TOLERANCE && m > base_m + D_H8_TOLERANCE {
                 let c = far_clearance(&edges, v, u);
                 prop_assert!(c - 2.0 * r - m + D_H8_TOLERANCE >= 2.0 * r + m, "N2 at {:?}: c {} m {}", v, c, m);
-                // The bound is the tangent-and-arc routes'; the uniform polyline's chords fall
-                // short of its arc, which the widened polyline's need not match.
-                allowance += (m - base_m.max(margin)) * angle
-                    + chord_shortfall(&base, v, r + base_m.max(margin));
+                // The bound is the tangent-and-arc routes' (§24.4).
+                allowance += (m - base_m.max(margin)) * angle;
             }
+            // The uniform polyline's chords fall short of its arc at every rounded vertex, and
+            // widening one vertex turns the legs at its neighbours too, so the widened
+            // polyline's chords need not match anywhere (Amendment 48, B-376).
+            allowance += chord_shortfall(&base, v, r + base_m);
         }
         let grown = exact(open.total_length - uniform.total_length);
         prop_assert!(grown <= allowance + 1.0 / 65_536.0, "length grew {} over {}", grown, allowance);
