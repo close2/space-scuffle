@@ -1391,3 +1391,53 @@ fn no_golden_structure_stands_on_a_node() {
     }
     assert_eq!(checked, 2, "golden_replay's two halls");
 }
+
+/// B-385 (owner report 2026-12-16: the showcase's siege line started with its Siege Tank and
+/// Lurker analogues overlapping): in every shipped scenario, no two mobile units of the same
+/// movement layer start overlapping. Discs are the archetypes' collision radii; discs that only
+/// touch are allowed. Read after the initial orders, at tick 0.
+#[test]
+fn no_two_units_of_any_shipped_scenario_start_overlapping() {
+    let root = assets_root();
+    let mut scenarios: Vec<PathBuf> = std::fs::read_dir(root.join("scenarios"))
+        .expect("shipped scenarios directory")
+        .map(|entry| entry.expect("scenario entry").path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "ron"))
+        .collect();
+    scenarios.sort();
+    assert!(!scenarios.is_empty(), "the game ships scenarios");
+    for path in scenarios {
+        let relative = path.strip_prefix(&root).expect("under the assets root");
+        let world = load_scenario_battle(&root, relative).expect("every shipped scenario builds");
+        let bodies: Vec<_> = world
+            .entities
+            .values()
+            .filter_map(|entity| {
+                let arch = world.catalog.get(entity.unit_type_id).ok()?;
+                matches!(arch.shape, ShapeKind::UnitSphere).then(|| {
+                    let layer = sim_core::movement::MovementLayer::from_mover(
+                        entity.locomotion(arch).mover_type,
+                    );
+                    (entity.id, &arch.slug, entity.position, arch.collision_radius, layer)
+                })
+            })
+            .collect();
+        assert!(!bodies.is_empty(), "{} fields units", relative.display());
+        for (i, a) in bodies.iter().enumerate() {
+            for b in bodies[i + 1..].iter().filter(|b| b.4 == a.4) {
+                let reach = a.3 + b.3;
+                assert!(
+                    a.2.distance_sq(b.2) >= reach * reach,
+                    "{}: {} {:?} at {:?} overlaps {} {:?} at {:?}",
+                    relative.display(),
+                    a.1,
+                    a.0,
+                    a.2,
+                    b.1,
+                    b.0,
+                    b.2
+                );
+            }
+        }
+    }
+}

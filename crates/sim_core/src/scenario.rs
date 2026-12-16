@@ -22,7 +22,7 @@
 //! - **State Consistency:** World checksum is deterministically recalculated after all structures
 //!   and units are placed.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -614,8 +614,9 @@ pub fn load_scenario_world(
 ///    - Centers the town hall inside the footprint `(top_left + (fp - hall) / 2)` and spawns it.
 ///    - Spawns mobile units in loadout order on concentric rings `d = 1, 2, 3`
 ///      (`INNER_RING_COUNT`) around the town hall footprint, on in-bounds, ground-pathable,
-///      non-abyss, non-ramp cells of the hall's cliff level that hold no structure and no unit.
-///      This is the rule every existing scenario was built with, kept as its own code path.
+///      non-abyss, non-ramp cells of the hall's cliff level that hold no structure and no unit,
+///      one unit per cell at its centre, skipping a cell where the unit's collision disc would
+///      overlap an already placed unit's of the same movement layer (B-385).
 ///    - Units that remain continue on rings `d = 4, 5, …`, on cells that also lie in the hall's
 ///      4-connected ground region, outside every other start location's footprint grown by
 ///      three cells, and off resource and watchtower cells. The rings end where the region ends.
@@ -678,7 +679,7 @@ pub fn build_world_with_catalogs(
     let mut sorted_starts = doc.start_locations.clone();
     sorted_starts.sort_by_key(|loc| loc.player_slot);
 
-    let mut claimed_cells = BTreeSet::new();
+    let mut claims = placement::SpawnClaims::new();
     let outer_rules = placement::OuterRingRules::from_document(doc);
 
     // 5. Spawn structures and units for each player in start location slot order.
@@ -698,7 +699,7 @@ pub fn build_world_with_catalogs(
             start_loc.player_slot,
             &hall,
             &resolved.units,
-            &mut claimed_cells,
+            &mut claims,
             &outer_rules,
         )?;
     }
@@ -868,9 +869,10 @@ fn place_town_hall(
 
 /// Step 5, the units: spawns `units` for player `slot` on rings `d = 1..=INNER_RING_COUNT`
 /// around `hall`, each ring in [`ring_perimeter`] order, skipping cells that are off the map, on
-/// another plateau, not ground-pathable, abyss, ramp, occupied by a structure, or in
-/// `claimed_cells`. Units that remain go to the outer rings under `outer_rules`
-/// (`placement::place_outer_rings`).
+/// another plateau, not ground-pathable, abyss, ramp, or occupied by a structure, and on which
+/// `claims` refuses the unit (`placement::SpawnClaims::try_spawn`: the cell holds a unit, or the
+/// unit's disc would overlap a placed one; B-385). Units that remain go to the outer rings under
+/// `outer_rules` (`placement::place_outer_rings`).
 ///
 /// The loop over rings 1 to 3 is the original rule, unchanged: it evaluates exactly that
 /// predicate in that order and returns before any outer-ring code runs when it places every
@@ -884,7 +886,7 @@ fn place_ring_units(
     slot: u8,
     hall: &PlacedHall,
     units: &[UnitTypeId],
-    claimed_cells: &mut BTreeSet<(u32, u32)>,
+    claims: &mut placement::SpawnClaims,
     outer_rules: &placement::OuterRingRules,
 ) -> Result<(), ScenarioError> {
     let map_w = i32::try_from(world.map.width()).unwrap_or(i32::MAX);
@@ -933,18 +935,9 @@ fn place_ring_units(
             if cell.occupying_structure.is_some() {
                 continue;
             }
-            if claimed_cells.contains(&(ux, uy)) {
-                continue;
+            if claims.try_spawn(world, slot, units[spawned_count], (ux, uy))? {
+                spawned_count += 1;
             }
-
-            let pos = SimVec2::new(
-                SimScalar::from_num(ux) + SimScalar::HALF,
-                SimScalar::from_num(uy) + SimScalar::HALF,
-            );
-            let unit_type = units[spawned_count];
-            world.spawn_unit(unit_type, PlayerId(slot), pos)?;
-            claimed_cells.insert((ux, uy));
-            spawned_count += 1;
         }
     }
 
@@ -955,7 +948,7 @@ fn place_ring_units(
             hall,
             units,
             spawned_count,
-            claimed_cells,
+            claims,
             outer_rules,
         );
     }
