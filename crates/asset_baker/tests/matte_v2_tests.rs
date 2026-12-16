@@ -1545,7 +1545,9 @@ const EDGE_CLIP_FRAMES: u32 = 8;
 /// 512 px bake has the library path's geometry (1280×720 to 512×288) and the antenna is 2 px
 /// wide in both paths. Its Idle keeps the scale lock, so the edge clip is decoded supersampled,
 /// as the keyed bakes these tests were written against were; a hovering identity whose Idle
-/// turns the lock off (`loops.overrides`) is decoded at the frame size instead.
+/// turns the lock off (`loops.overrides`) is decoded at the frame size instead. Its Idle takes no
+/// cross-fade either, so the kept frames are the clip's own: E-6's pockets move from frame to
+/// frame, and a cross-fade into frame 0 would blend two pocket positions at the restart.
 fn letterboxed_identity(style: &MediaStyle) -> String {
     let catalog = common::cli::shipped_catalog();
     let slug = catalog
@@ -1560,12 +1562,12 @@ fn letterboxed_identity(style: &MediaStyle) -> String {
                 .loops
                 .spec_for(&archetype.slug, AnimState::Idle)
                 .and_then(|spec| spec.seam)
-                .is_some_and(|seam| seam.scale_lock);
+                .is_some_and(|seam| seam.scale_lock && seam.crossfade_frames == 0);
             idle && locked && matches!(framing, asset_baker::BakeFraming::Letterbox { .. })
         })
         .map(|archetype| archetype.slug.clone())
         .expect(
-            "the shipped catalog has a letterboxed identity that publishes a scale-locked Idle",
+            "the shipped catalog has a letterboxed identity that publishes a scale-locked Idle with no cross-fade",
         );
     slug
 }
