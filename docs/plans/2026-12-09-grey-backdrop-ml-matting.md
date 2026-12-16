@@ -2664,6 +2664,79 @@ Evidence §15 has the figures. The media pin is `1f3b91c66206838bc186636049c1918
   the hovering rule does not apply; it is held back with no override, and keeps its slate atlas. Its two new ledger
   lines stay as genuine hand-ins.
 
+### A7.15 As built: WP-H4b, the Cosmic Enclave, `pulse_bot` and `welder_drone` (2026-12-15, implementation agent)
+
+Evidence §16 has the figures. The media pin is `1f3b91c66206838bc186636049c191862acad5c9`.
+
+**What was built, as specified.**
+- 74 hand-in v2 ledger lines: every published, non-`damaged` g3 clip of the faction's 31 identities, none refused.
+  The `--agent` text is WP-H4a's.
+- 28 identities baked from the checkout with `--media-source` and `--plates` and committed: 12 units and all 16
+  structures, 66 states, 177.9 MB of PNG. `mothership_carrier` and `saucer_interceptor` replace their slate atlases;
+  the other 26 ship their first flipbook. No `media_style.ron` change for the faction.
+- **Amendment 9:** `mothership_carrier` and `saucer_interceptor` are placeholder donors, so `placeholders install`
+  re-copied five placeholders in the same commit (203.6 MB of PNG with them). `placeholders check` passes.
+- `audit-media --strict` passes, with 34 of 34 required identities.
+- The review sheets are in `~/scratch/wp-h4b/review/`. The batch waits for the owner's approval.
+- `stellar_portal_dome_construct` (§A8.5) passes P-9 at 22 frames (55 to 76). Its sheet shows the clip's frames 48
+  to 95 under the atlas rows, so the owner sees the frames §A8.5 names.
+
+**`pulse_bot` ships (owner's decision, 2026-12-15).** The owner chose to "ignore the size-inconsistency of the pulse
+bot": the ground-state override that §A7.13 left open. `loops.overrides.pulse_bot` gives Idle and Walk
+`scale_lock: false`, with a comment citing the decision. Idle keeps the default cross-fade of 2. Walk takes none,
+as the other ground Walks, because a cross-fade of 2 showed a double image of the whole robot at the restart. All
+three states ship from the regenerated clips (8.55 MB of PNG). This override is for `pulse_bot` only; it does not
+widen §A3.9's hovering-state rule.
+
+**Shipped after the orchestrator's decisions (2026-12-15).**
+- **`welder_drone`.** The owner said: "just choose.. it really isn't that important. if it doesn't look good in the
+  game, we will simply remake them". The orchestrator chose a **darker core** for `weld_sparks`, because only a dark
+  core adds contrast over bright ground. As built, in data only (`effects.ron`, no code path): a first layer, an
+  alpha-blended Radial sprite on a new ramp `weld_backing` (near-black, opacity 0.55 to 0.85), size 0.44, under the
+  hot point (`sort_bias` −0.10). The hot point, the halo and the sparks are unchanged. `weapon_battle_gpu_tests`
+  passes at its unchanged 30 px. The welder ships idle, walk, attack and cast as WP-H4a2 baked them, with the hover
+  Idle's `scale_lock: false` (cross-fade 0). `placeholders install` re-copied `nectar_worker`.
+- **`psi_grey`.** The orchestrator extended the owner's `pulse_bot` decision to its ground Idle (growth −1.62 %,
+  departure 1.78 %): `scale_lock: false`, with the default cross-fade of 2, judged on its sheet. All three states ship.
+
+**Held, then shipped.** `flying_saucer` (Attack) and `grav_harvester` (Cast) published a state with no g3 clip in
+the media repository, and the strict audit refuses an atlas without it (`PublishedActionMissing`). They were held
+until the media repository's `118c1895` added both clips (below).
+
+**Owner's approval (2026-12-15).** The owner said: "consider all sheets approved. as mentioned I can always
+recreate them". That approves this package's review sheets (S-4), and the sheets of later WP-H4 packages in advance.
+
+**Merging `main` at `1429c811` (placeholders-ce, Q0227 (b)).** Main made every Enclave identity without verified
+media an interim placeholder. As the list's header and the Swarm plan's D-5 say ("the same commit deletes the
+entry"), the merge removes the 26 Enclave entries whose identities this package bakes, and keeps their real atlases,
+records and manifests. `flying_saucer` and `grav_harvester` stay placeholders. Per Amendment 9, `placeholders
+install` re-copied the eight placeholders whose donors this package re-baked (`grav_harvester` and `ghoul_thrall` on
+`welder_drone`; `flying_saucer`, `vampire_bat_fiend` and `spectral_lasher` on `saucer_interceptor`; `soul_lantern`,
+`soul_ferry` and `soul_ferry_shroud` on `mothership_carrier`). The list holds 84 placeholders.
+
+**`flying_saucer` and `grav_harvester` (2026-12-15, after the merge).** The media repository's commit `118c1895`
+added the two missing clips (`flying_saucer_attack`, `grav_harvester_cast`). Both identities are handed in whole,
+every state baked with the default seam treatment; the scale lock refused none, so neither takes a `loops`
+override. Their `media` references use `118c1895`; every earlier reference stays at `1f3b91c6`. Their entries leave
+`interim_placeholders.ron` in the commit that installs their atlases, and with them the Enclave's grant (Q0227 (b)),
+which lists nothing more. No placeholder uses either as a donor. The list holds 82 placeholders.
+
+**Tests the hand-in needed.**
+- `crates/client/tests/data/flipbook_coverage.ron` gains the 26 new flipbooks.
+- `smog_golden_tests.rs`: the four system goldens are re-recorded. With `assets/textures` put back to `220cb88e`,
+  all 19 tests passed on the old values.
+- `plates_tests.rs` (test-only commit): `Work` picked `pulse_bot` by being the first armed mobile unit and declared
+  its own Idle override, which `pulse_bot`'s new entry overrode. It now picks the first such unit with no `loops`
+  override.
+- `veo_reliability_tests.rs` (test-only commit): it named `pulse_bot`, and the new override's `pin_end` survived the
+  tests' unpinning of the style's states. It now picks its unit by the same property.
+- `provenance_tests.rs` `committed_records_without_framing_load_as_centre_crops`: `pulse_bot`'s slate record was the
+  bundle's last format-1 record without framing, so the test had no subject. Orchestrator's decision (2026-12-15):
+  that record is kept byte for byte as a test fixture, so the compatibility test keeps a real input.
+- `stance_gpu_tests.rs` (test-only commit): its clipless burrower stood in as `pulse_bot`, whose see-through atlas
+  changes only the pixels the robot draws (228) where the slate disc filled the bubble. It now picks a stand-in with
+  an opaque atlas; the 35 % share is unchanged.
+
 ## Amendment 8 (planning, 2026-12-14): triage of the production refusals
 
 The g3 production run refused nine clips that Amendment 6's rule does not clear: six by P-5 (cut subject, one of them

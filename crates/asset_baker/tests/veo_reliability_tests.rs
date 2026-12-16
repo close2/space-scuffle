@@ -29,11 +29,25 @@ fn catalog() -> sim_core::UnitCatalog {
     sim_fixtures::shipped_catalogs().units
 }
 
+/// The unit these tests generate: the first armed mobile unit with authored Idle, Walk and
+/// Attack prompts and no `loops` override in the shipped style, so that unpinning the style's
+/// states (see [`plan`]) leaves none of its clips pinned. Picked by that property, never by
+/// name.
+fn catalog_unit() -> String {
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let style = MediaStyle::load(&assets).expect("the shipped style loads");
+    common::cli::identity_with_actions(
+        &catalog(),
+        &[AnimState::Idle, AnimState::Walk, AnimState::Attack],
+        true,
+        |archetype| !style.loops.overrides.contains_key(&archetype.slug),
+    )
+}
+
 const KEY: &str = "AIzaFAKE-test-only-not-a-credential";
 const DOWNLOAD_URL: &str =
     "https://generativelanguage.googleapis.com/v1beta/files/abc:download?alt=media";
 const HTML_ERROR: &str = "<html><body>Error 403 Forbidden, this is not a video</body></html>";
-const CATALOG_UNIT: &str = "pulse_bot";
 
 fn client(shim: &CurlShim) -> VeoClient {
     VeoClient::with_credentials(VeoCredentials {
@@ -252,11 +266,11 @@ fn b3_poisoned_cache_entry_is_refused_without_spending_money() {
     let dir = tempfile::tempdir().expect("tempdir");
     let videos = dir.path().join("videos");
     std::fs::create_dir_all(&videos).expect("videos dir");
-    let poisoned = videos.join(format!("{CATALOG_UNIT}_idle.mp4"));
+    let poisoned = videos.join(format!("{}_idle.mp4", catalog_unit()));
     // Larger than the old 1000-byte heuristic, which accepted any such file.
     std::fs::write(&poisoned, HTML_ERROR.repeat(50)).expect("poison cache");
 
-    let result = run_unit(&client(&shim), dir.path(), CATALOG_UNIT);
+    let result = run_unit(&client(&shim), dir.path(), &catalog_unit());
 
     match result {
         Err(BakerError::CachedVideoInvalid { path, .. }) => assert_eq!(path, poisoned),
@@ -451,7 +465,7 @@ fn b4_an_interrupted_run_resumes_the_paid_operation_instead_of_paying_again() {
     let shim = CurlShim::new(&server);
     let dir = tempfile::tempdir().expect("tempdir");
 
-    let first = run_unit(&client(&shim), dir.path(), CATALOG_UNIT);
+    let first = run_unit(&client(&shim), dir.path(), &catalog_unit());
     assert!(
         matches!(first, Err(BakerError::VeoTransientExhausted { .. })),
         "{first:?}"
@@ -459,7 +473,7 @@ fn b4_an_interrupted_run_resumes_the_paid_operation_instead_of_paying_again() {
     assert_eq!(count_initiates(&server), 1);
     let pending = LedgerHistory::load(&dir.path().join("ledger.jsonl"))
         .expect("ledger")
-        .clip(CATALOG_UNIT, AnimState::Idle)
+        .clip(&catalog_unit(), AnimState::Idle)
         .and_then(|clip| clip.pending.clone());
     assert!(
         pending.is_some(),
@@ -467,7 +481,7 @@ fn b4_an_interrupted_run_resumes_the_paid_operation_instead_of_paying_again() {
     );
 
     outage.store(false, Ordering::SeqCst);
-    let summary = run_unit(&client(&shim), dir.path(), CATALOG_UNIT).expect("second run");
+    let summary = run_unit(&client(&shim), dir.path(), &catalog_unit()).expect("second run");
 
     assert_eq!(
         summary.started, 2,
@@ -492,11 +506,11 @@ fn b4_a_failed_download_keeps_the_operation_so_the_result_is_not_paid_for_twice(
     let shim = CurlShim::new(&server);
     let dir = tempfile::tempdir().expect("tempdir");
 
-    assert!(run_unit(&client(&shim), dir.path(), CATALOG_UNIT).is_err());
+    assert!(run_unit(&client(&shim), dir.path(), &catalog_unit()).is_err());
     assert_eq!(count_initiates(&server), 1);
 
     outage.store(false, Ordering::SeqCst);
-    run_unit(&client(&shim), dir.path(), CATALOG_UNIT).expect("second run completes");
+    run_unit(&client(&shim), dir.path(), &catalog_unit()).expect("second run completes");
     assert_eq!(count_initiates(&server), 3);
 }
 
@@ -514,7 +528,7 @@ fn b4_a_terminally_failed_operation_is_recorded_and_never_regenerated_silently()
     let shim = CurlShim::new(&server);
     let dir = tempfile::tempdir().expect("tempdir");
 
-    let result = run_unit(&client(&shim), dir.path(), CATALOG_UNIT);
+    let result = run_unit(&client(&shim), dir.path(), &catalog_unit());
 
     match result {
         Err(BakerError::VeoRunStopped { reason }) => {
@@ -524,7 +538,7 @@ fn b4_a_terminally_failed_operation_is_recorded_and_never_regenerated_silently()
     }
     assert_eq!(count_initiates(&server), 1);
     let history = LedgerHistory::load(&dir.path().join("ledger.jsonl")).expect("ledger");
-    let plan = plan(dir.path(), CATALOG_UNIT, &history).expect("plan");
+    let plan = plan(dir.path(), &catalog_unit(), &history).expect("plan");
     assert_eq!(
         plan.clips[0].action,
         ClipAction::Generate { regeneration: true }
@@ -532,7 +546,7 @@ fn b4_a_terminally_failed_operation_is_recorded_and_never_regenerated_silently()
     assert!(dir
         .path()
         .join("clips")
-        .join(CATALOG_UNIT)
+        .join(catalog_unit())
         .join("idle")
         .join("doomed.json")
         .is_file());
