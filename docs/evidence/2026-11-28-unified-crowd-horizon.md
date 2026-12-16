@@ -4300,3 +4300,140 @@ adds no constant.
   `cross` part stays deferred.
 - **Not run:** any family sum, matrix, `--permute`, C-0, the bench, XD and the goldens with `D-H22`.
 - **The next evidence block** is §10.65.
+
+### 10.65 Amendment 49 (planning: Q0215 (b), trial Z′'s corner firings traced to the map's corner bevels; rule `D-H23`, trial Z″; plan §53)
+
+Planning agent, 2026-12-16, branch `hz-plan49` on `origin/main` `a86c5f97`. **No arm that plays `D-H23` or `D-H20`
+was built or run, and no held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE,
+500,001–500,016). XD was not played. Nothing was tuned: §53.4 adds no constant.
+
+- **Segment census** (`scripts/hull_census.rs`, `a7671c57670718af…`, a scratch `sim_fixtures` example removed after
+  the run; `o/hull_census.txt`). Every distinct map of the 13 harness families on seeds 1–1,000, built as the harness
+  builds it (open ground, blocked cells without flags, geysers), and every blocking ground-mesh segment met by a
+  radius-2 query at each cell centre:
+  - the seven open families (`arc`, `cross`, `hold-line`, `enemy-press`, `wedge`, `stutter`, `surround-moving`; the
+    mirror, generated apart, plays on an all-open map, §10.60): one map each, 4 same-side segments and 4 corner toes, (0, 0.5)–(0.5, 0),
+    (47.5, 0)–(48, 0.5), (0, 47.5)–(0.5, 48), (47.5, 48)–(48, 47.5);
+  - `gap` (54 maps), `corner` (35) and `lanes` (4): the same four toes on every map, and interior walls with one end on
+    the boundary, e.g. (24, 0)–(24, 17);
+  - `corridor` (3 maps), `deep-queue` (4) and `hallway` (3): no toe; the walls run across the map with both ends on
+    the boundary, e.g. (0, 10)–(64, 10).
+- **Trial Z′'s firings classed** (`scripts/qclass.py`, `18b72cb1f3410025…`, over `~/scratch/hz-wp94/o/HBZpd/census/`):
+  `enemy-press` 3,435 of 3,435 with Q_s on a corner toe; `corridor` 393, `deep-queue` 2,415 and `gap` 22 on interior
+  terrain; the matrix's 9 (battle 41, 96-cell arena) at x = 47.0, its cliff.
+- **Arms** (release, `CARGO_INCREMENTAL=0`, target `cargo-target/hz-plan49-tools`, scratch tree
+  `~/scratch/hz-plan49/wt`, a `git archive` of `a86c5f97`):
+  - **HB**: `wt/` unchanged. `movement_harness` `ec120604839ccd84…`, `matchup_trace` `3e6a82d6204c8277…`.
+  - **HBs** (print-only shadow): `mkruleZp49.py` (`b9d24c4105ada328…`: `WP94`'s `mkruleZp.py` with the
+    `contact_request(class, …)` port alone) + `mkdbg49.py` (`cc6ace8776f2f701…`: `mkdbg94.py` with the same port) +
+    `mkshadow49.py` (`a7201562b049e4c5…`). `movement_harness` `26eea8823bad0735…`, `matchup_trace`
+    `c3970edf3563f542…`. Under env `A49S` it prints `A49S <seed> <tick> <walker> <D-H20> <D-H23> <same>` at each
+    hook where either would fire, and applies neither.
+- **Runs** (once each, development seeds 1–1,000, `--jobs 6`, `nice 19`): HB `corridor` and `gap` (and the matrix,
+  20 seeds); HBs `corridor`, `enemy-press`, `gap`, `corner`, `lanes`, `deep-queue`, `hallway` and the matrix. They did
+  not hold the gate lock. A first locked attempt queued behind another round's measurement and a census, with the
+  machine at load 100–360 on 16 cores. The census is a print-only family run like §10.64's, and the slice's `anon`
+  stayed at 11–16 GiB. A `callgrind` bench of another round was running; it counts instructions, not time.
+- **Instrument.** HBs's CSVs equal HB's for `corridor`, `gap` and the matrix, byte for byte. HB `corridor`,
+  `enemy-press`, `lanes`, `deep-queue` and `hallway` equal `WP94`'s HB files; `gap`, `corner` and the matrix moved
+  with `main`.
+- **Shadow counts** (hooks where `D-H20` fires / `D-H23` fires / differ; scenes): `corridor` 2,255 / 2,255 / 0 (79);
+  `deep-queue` 4,135 / 4,135 / 0 (246); `gap` 35 / 35 / 0 (14); `enemy-press` 6,941 / 0 / 6,941 (107; first seed 1
+  tick 331 walker #7, all Q_s on a corner toe); `corner`, `lanes`, `hallway` 0; matrix 31 / 31 / 0 (8 seeds, all
+  battle 41). Every Q_s in `corridor`, `deep-queue` and `gap` is interior.
+- **Base.** HB `corridor` 788, 673, 839: done 3, give-ups 0, stuck with room 513, 497, 448 (as `WP94`).
+  `mkruleZp.py` applies to `a86c5f97` but fails to compile (`contact_request` takes the class first).
+  `narrow-passage-tests.9cc40333.patch` passes `git apply --check`.
+- **Not run:** any `D-H23` or `D-H20` arm, the seven open families (their passage terrain is empty by the census),
+  `--permute`, C-0, the bench, XD, the goldens, the showcase and the tests.
+- **Scratch** `~/scratch/hz-plan49/` (never committed): `scripts/`, `bin/`, `o/HB`, `o/HBs` (CSVs and `.a49` prints),
+  `o/hull_census.txt`, `logs/`.
+- **`WP98`'s probe block** takes the next free evidence number at its time.
+
+### 10.68 Amendment 52 (planning: Q0204 (b) and B-377 traced; rule `D-H26`, trial Q; plan §56)
+
+Design agent, 2026-12-16, branch `hz-plan52` on `origin/main` `a86c5f97`.
+
+**Discipline.**
+- **No held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016).
+  XD was not played.
+- No family sum, matrix, `--permute`, C-0, bench or golden was run with any rule.
+- Nothing was tuned: §56.5 adds no constant.
+- The census ran under the gate lock. The single-scene traces and the prototype rows ran unlocked, as light runs.
+
+**Arms** (release, `CARGO_INCREMENTAL=0`; scratch trees are `git archive` of `a86c5f97`):
+- **`mh52`** (`5f7810bec4fde57e…`) and **`mt52`** (`26142131d043bc90…`, the matrix): `mkdbg52.py` in its first form,
+  print only.
+  - `P52G <scene> <tick> <unit> <kind> <am> <hz> <n> | <features over the stalled run> | <motion> | <shadows>`: one
+    line at each tick a stall count is at or past 250.
+  - `P52T`: one line per stall-count call of one unit.
+  - `P52B <id> <battle> <seed>`: one per matrix run.
+- **`mh52f`** (`2f98a499ebee6d42…`), **`mt52f`** (`2a0bdee74664d677…`) and **`sc52f`** (`5bb642ba7e8816ab…`, the
+  showcase replay, 1,400 ticks, no commands): `mkdbg52.py` (`36a2f885f9145d6e…`, which adds the `P52E` stall-run
+  line) plus `mkrule52.py` (`f966332e7b0ec1f4…`, `D-H26`'s third draft).
+  - `P52R` selects: 0 = HB, 1 = `D-H26`, 2 = clause 2 alone, 3 = clause 1 alone.
+  - `P52R=0` reproduced HB byte for byte: `enemy-press` 1–30 against `mh52`'s CSV, and the showcase checksum
+    4867530525662367374 under 0 and 2.
+- **`RULE.md`'s three drafts**, each hashed before any arm in which it could fire:
+  - `6db23b19…` (`RULE1.sha256`);
+  - `b698a16f…` (`RULE2.sha256`, 2026-12-16T08:39:34Z);
+  - `a1bb95b0bd798454…` (`RULE.sha256`, 2026-12-16T09:48:56Z), which is §56.5.
+- **Classes** (`py/classify.py`, `038ac347a91b1e44…`), fixed before the census was read:
+  - H: a non-yielding friend one step ahead on at least half the stalled run, and own steps summing to under 0.01 per
+    tick;
+  - W: the remaining route falling on at least 15 of the last 20 ticks, and at least 1.0 below the run's farthest
+    point;
+  - O: the rest.
+
+**The census** (`scripts/census.sh`, `scripts/mcensus.sh`; `o/<pipeline>/`):
+- **`Horizon`, development 1–1,000, 14 families.** Stall give-ups: `cross` 22 (W 18), `gap` 6 (W 2), `hold-line` 100
+  (W 24), `lanes` 4 (W 1), `enemy-press` 1,277 (W 40), `surround-moving` 1,242 (W 15). The other eight families have 0.
+  - All 2,651 are walks with `am` 0. No class H.
+  - CSV `giveups` equals the `P52G` count in every family but `enemy-press` (3,233). There the CSV also counts
+    `PursuitAbandoned`, and no chase reached the stall count.
+- **`Horizon` matrix (all battles, 20 seeds):** 69 battles, 1,656 runs, **no** `P52G` line (no stall count reached 250); the 414-run sample on `mh52` agrees.
+- **`Solver` and `Legacy` (`gap`, `cross`, 1–1,000):** - `Solver`: `gap` 46 (W 16, O 30), `cross` 2 (W 2: 704 #22 t379, 900 #9 t437).
+- `Legacy`: `gap` 414 (H 396, O 18), `cross` 152 (H 138, O 14), no W.
+- All are walks with `am` 0, and in all four the CSV `giveups` equals the `P52G` count. `Legacy` `gap`'s deadlocked
+  416 includes two units that were not given up.
+- The other 12 families were not run under `Solver` or `Legacy` (a planning subset, §56.6). `WP104` runs them in full..
+
+**Q0204's case (the showcase, `sc52f`, `P52R=0`).**
+- P0 #7 on `AttackMove` is given up at t1,219.
+- Its stalled run: `friend_holds_ahead` true on 214 ticks, `friend_unyielding_ahead` 214, an anchored friend within
+  r + rF + 2r + step 250, queued 0.
+- Own steps sum 23.0 over the run; net −0.55. The remaining route swings 4.83–5.73 (`tr/sc7.HB.txt`).
+- Cause: `walk`'s queue test requires `intent.is_none()`, and `MotionScene::intent` is `Some` whenever `runs_solver()`
+  holds, which includes `Horizon`.
+- Under `P52R=1`: 49 stalled ticks queued (own step 0, a non-yielding friend ahead), `NoProgress` at t1,268, checksum
+  16306583926985783720 (`tr/sc7.R1.txt`).
+
+**B-377's case (`cross` 63 #6, `tr/c63-6.HB.txt`, `tr/c63-6.R2.txt`).**
+- On HB: best 13.3549 at t91 (the last reset), farthest 24.8250 at t245. At t341 (stall 250) the remaining route is
+  14.4238, falling 0.1250 a tick on its last 20 ticks, and it is given up.
+- Under clause 2: closing t341–t350, best regained at t351 (13.2988), arrival at t457.
+
+**The rejected first draft** (shadows S1 and S2 in `mh52`'s `P52G`/`P52T`; `tr/ep1-3.txt`):
+- `enemy-press` 1 #3 is given up on HB at t509 with own steps 11.55, net −1.79 and carry 3.43.
+- S1 = 30 and S2 = 22 at that tick: both reset every few ticks, as forward own steps (about 0.028) and push-backs
+  (0.01–0.10) alternate.
+
+**Prototype rows** (`scripts/proto.sh`, `o/proto/`; information only, §56.8):
+- `cross` 10 scenes: give-ups 22 → 5 (420: 5 → 3; 503: 4 → 1; 560: 2 → 1; the rest 0).
+- `gap` 6 scenes: give-ups 6 → 5 (738: 1 → 0).
+- `hold-line` 48 scenes: give-ups 100 → 66.
+- `enemy-press` 1–30: deadlocked 946 → 1,015, give-ups 65 → 63, five scenes moved (8, 18, 23 carry the rise); clause 1
+  alone moves none.
+- **Scene 18** (`tr/e18-*.R2.txt`): unit #4 (`am` 0) is closing at t631–t632 (dR −0.0044, −0.0051), past 250, and is
+  given up at t633 (dR +0.0007). HB gave it up at t631.
+
+**Scratch** `~/scratch/hz-plan52/` (never committed):
+- `RULE.md`, `RULE.sha256`, `RULE1.sha256`, `RULE2.sha256`, `BASE`;
+- `scripts/` (`mkdbg52.py`, `mkrule52.py`, `census.sh`, `census-subset.sh`, `mcensus.sh`, `proto.sh`, `sc52.rs`);
+- `py/classify.py`;
+- `bin/`; `o/` (census CSVs and `P52` prints per pipeline, `proto/`, `msample/`, `sc*.p52`); `tr/` (traces); `logs/`.
+- `wt/`, `wtR/` and `wtE/` rebuild from `a86c5f97` with the patches.
+
+**Verdict:** rule `D-H26` (§56.5) is registered with trial Q (§56.11–§56.12). Nothing is built.
+
+**The next evidence block** is the orchestrator's to assign.
