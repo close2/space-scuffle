@@ -108,7 +108,7 @@
 // Effects take added by plan 2026-11-09-effect-visualization WP14 (Amendment 31): a second battle
 // (scenarios/showcase_effects.ron), so the `battle` take's scenario and outcome are its own.
 // Player 0's siege line anchors and burrows where it spawns, in a row on the near side of its hall
-// (cells x 5, 7 and 9 on row 5 and x 11 on rows 5 and 7: since B-385 a unit wider than half a cell
+// (cells x 5, 7 and 9 on row 5 and x 11 on rows 5 and 7: since B-388 a unit wider than half a cell
 // skips the cells its disc would overlap, so the crawlers and scorpions take every other cell);
 // `entrench` (1x, ticks 0 to 100: the modes settle by tick 81) orbits
 // the row from the open side, the hall behind it, close enough to see the dig, mound, sweep and

@@ -1392,7 +1392,7 @@ fn no_golden_structure_stands_on_a_node() {
     assert_eq!(checked, 2, "golden_replay's two halls");
 }
 
-/// B-385 (owner report 2026-12-16: the showcase's siege line started with its Siege Tank and
+/// B-388 (owner report 2026-12-16: the showcase's siege line started with its Siege Tank and
 /// Lurker analogues overlapping): in every shipped scenario, no two mobile units of the same
 /// movement layer start overlapping. Discs are the archetypes' collision radii; discs that only
 /// touch are allowed. Read after the initial orders, at tick 0.

@@ -616,7 +616,7 @@ pub fn load_scenario_world(
 ///      (`INNER_RING_COUNT`) around the town hall footprint, on in-bounds, ground-pathable,
 ///      non-abyss, non-ramp cells of the hall's cliff level that hold no structure and no unit,
 ///      one unit per cell at its centre, skipping a cell where the unit's collision disc would
-///      overlap an already placed unit's of the same movement layer (B-385).
+///      overlap an already placed unit's of the same movement layer (B-388).
 ///    - Units that remain continue on rings `d = 4, 5, …`, on cells that also lie in the hall's
 ///      4-connected ground region, outside every other start location's footprint grown by
 ///      three cells, and off resource and watchtower cells. The rings end where the region ends.
@@ -871,7 +871,7 @@ fn place_town_hall(
 /// around `hall`, each ring in [`ring_perimeter`] order, skipping cells that are off the map, on
 /// another plateau, not ground-pathable, abyss, ramp, or occupied by a structure, and on which
 /// `claims` refuses the unit (`placement::SpawnClaims::try_spawn`: the cell holds a unit, or the
-/// unit's disc would overlap a placed one; B-385). Units that remain go to the outer rings under
+/// unit's disc would overlap a placed one; B-388). Units that remain go to the outer rings under
 /// `outer_rules` (`placement::place_outer_rings`).
 ///
 /// The loop over rings 1 to 3 is the original rule, unchanged: it evaluates exactly that
