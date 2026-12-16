@@ -77,10 +77,21 @@ impl Bundle {
 }
 
 /// Replaces a single complete field value in the actual authored source while
-/// respecting quoted commas and nested RON collections. Tests check the parsed result.
+/// respecting quoted commas and nested RON collections. Tests check the parsed result. The field
+/// is matched by its whole name, so `fraction` never matches inside `cost_fraction`.
 fn replace_first_field(source: &str, field: &str, replacement: &str) -> String {
     let marker = format!("{field}:");
-    let start = source.find(&marker).expect("fixture has requested field") + marker.len();
+    let start = source
+        .match_indices(&marker)
+        .find(|(index, _)| {
+            source[..*index]
+                .chars()
+                .next_back()
+                .is_none_or(|before| !(before.is_alphanumeric() || before == '_'))
+        })
+        .map(|(index, _)| index)
+        .expect("fixture has requested field")
+        + marker.len();
     let mut depth = 0_u32;
     let mut quoted = false;
     let mut escaped = false;

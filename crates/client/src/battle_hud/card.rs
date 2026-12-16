@@ -2048,7 +2048,16 @@ mod tests {
         let mut world = flat_world()?;
         let unit = worker(&mut world)?;
         let card = card_for(&world, &[unit]);
-        assert_eq!(labels(&card), [CardLabel::Attack, CardLabel::Build]);
+        // The worker's Repair is a cast entry, between Attack and Build (plan
+        // `2026-12-16-heal-and-repair` D-10).
+        let shown = labels(&card);
+        assert!(
+            matches!(
+                shown.as_slice(),
+                [CardLabel::Attack, CardLabel::Cast(_), CardLabel::Build]
+            ),
+            "{shown:?}"
+        );
         let [Some(stop), Some(hold)] = &card.fixed else {
             return Err("a mobile unit shows Stop and Hold".into());
         };
@@ -2192,9 +2201,16 @@ mod tests {
         let structure = factory(&mut world, 30)?;
         let card = card_for(&world, &[unit, other, structure]);
         let shown = labels_before_load_all(&card);
-        assert_eq!(shown[..2], [CardLabel::Attack, CardLabel::Build]);
+        // The workers' one Repair entry, not repeated (plan `2026-12-16-heal-and-repair` D-10).
+        assert!(
+            matches!(
+                shown[..3],
+                [CardLabel::Attack, CardLabel::Cast(_), CardLabel::Build]
+            ),
+            "{shown:?}"
+        );
         // The structure's trains, then its one rally entry last (plan `2026-11-25-rallies` D-8).
-        let (rally, trains) = shown[2..].split_last().ok_or("entries")?;
+        let (rally, trains) = shown[3..].split_last().ok_or("entries")?;
         assert!(trains
             .iter()
             .all(|label| matches!(label, CardLabel::Unit(_) | CardLabel::Morph(_))));

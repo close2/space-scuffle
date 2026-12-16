@@ -7444,7 +7444,7 @@ fn stopping_options_follow_starcraft() {
 /// ability, `stops_without_deceleration`, `casts_while_moving`, source. The last writer of each
 /// flag along the layer chain `core → liberty → libertymulti → swarm → swarmmulti → void →
 /// voidmulti → balancemulti`.
-const SC2_CAST_STOPPING: [(&str, &str, bool, bool, &str); 11] = [
+const SC2_CAST_STOPPING: [(&str, &str, bool, bool, &str); 13] = [
     (
         "Battlecruiser",
         "Singularity Cannon",
@@ -7521,6 +7521,21 @@ const SC2_CAST_STOPPING: [(&str, &str, bool, bool, &str); 11] = [
         false,
         false,
         "QueenBuild (CAbilBuild): no flag",
+    ),
+    // Plan `2026-12-16-heal-and-repair` D-8: the healers.
+    (
+        "Medivac",
+        "Heal",
+        true,
+        true,
+        "MedivacHeal: liberty AbilData:1272-1300 (NoDeceleration, AllowMovement)",
+    ),
+    (
+        "SCV",
+        "Repair",
+        false,
+        false,
+        "Repair: neither flag, liberty AbilData:1136-1164",
     ),
 ];
 
