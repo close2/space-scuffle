@@ -697,14 +697,28 @@ mod tests {
         let (mut world, hall) = bare_hall(&roster);
         moat(&mut world, 5);
         let units = vec![roster.first_type; 144];
-        place_ring_units(&mut world, 0, &hall, &units, &mut SpawnClaims::new(), &rules)?;
+        place_ring_units(
+            &mut world,
+            0,
+            &hall,
+            &units,
+            &mut SpawnClaims::new(),
+            &rules,
+        )?;
         let cells = cells_of(&world, 0);
         assert_eq!(cells, rings(1..=4));
 
         let (mut world, hall) = bare_hall(&roster);
         moat(&mut world, 5);
         let units = vec![roster.first_type; 150];
-        let result = place_ring_units(&mut world, 0, &hall, &units, &mut SpawnClaims::new(), &rules);
+        let result = place_ring_units(
+            &mut world,
+            0,
+            &hall,
+            &units,
+            &mut SpawnClaims::new(),
+            &rules,
+        );
         assert!(matches!(
             result,
             Err(ScenarioError::NotEnoughSpawnCells {
@@ -738,7 +752,14 @@ mod tests {
         // Rings 1 to 5 hold 200 cells; three are abyss.
         let free = 200 - 3;
         let units = vec![roster.first_type; 250];
-        let result = place_ring_units(&mut world, 0, &hall, &units, &mut SpawnClaims::new(), &rules);
+        let result = place_ring_units(
+            &mut world,
+            0,
+            &hall,
+            &units,
+            &mut SpawnClaims::new(),
+            &rules,
+        );
         assert!(
             matches!(
                 result,
@@ -777,7 +798,11 @@ mod tests {
             })
             .max_by_key(|a| a.collision_radius)
             .expect("invariant: the shipped catalog has mobile units of both layers");
-        (widest.slug.clone(), widest.unit_type_id, widest.collision_radius)
+        (
+            widest.slug.clone(),
+            widest.unit_type_id,
+            widest.collision_radius,
+        )
     }
 
     /// B-385: a loadout of units wider than half a cell skips the cells their discs would
@@ -818,7 +843,11 @@ mod tests {
         let cells = cells_of(&world, 0);
         assert_eq!(cells.len(), 10, "every unit is placed");
         let ring_one = rings(1..=1);
-        assert_eq!(cells[..2], [ring_one[0], ring_one[2]], "every other cell of ring 1");
+        assert_eq!(
+            cells[..2],
+            [ring_one[0], ring_one[2]],
+            "every other cell of ring 1"
+        );
         let units: Vec<_> = world
             .entities
             .values()
@@ -851,11 +880,20 @@ mod tests {
         let mut claims = SpawnClaims::new();
         assert!(claims.try_spawn(&mut world, 0, ground, (2, 2))?);
         assert!(claims.holds((2, 2)));
-        assert!(!claims.try_spawn(&mut world, 0, roster.first_type, (2, 2))?, "held cell");
-        assert!(!claims.try_spawn(&mut world, 0, ground, (3, 2))?, "overlapping disc");
+        assert!(
+            !claims.try_spawn(&mut world, 0, roster.first_type, (2, 2))?,
+            "held cell"
+        );
+        assert!(
+            !claims.try_spawn(&mut world, 0, ground, (3, 2))?,
+            "overlapping disc"
+        );
         assert!(!claims.holds((3, 2)), "a refused cell stays free");
         assert!(claims.try_spawn(&mut world, 0, air, (3, 2))?, "other layer");
-        assert!(claims.try_spawn(&mut world, 0, ground, (4, 2))?, "two cells apart");
+        assert!(
+            claims.try_spawn(&mut world, 0, ground, (4, 2))?,
+            "two cells apart"
+        );
         assert_eq!(cells_of(&world, 0), [(2, 2), (3, 2), (4, 2)]);
         Ok(())
     }

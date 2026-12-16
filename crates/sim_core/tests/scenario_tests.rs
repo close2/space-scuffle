@@ -1418,7 +1418,13 @@ fn no_two_units_of_any_shipped_scenario_start_overlapping() {
                     let layer = sim_core::movement::MovementLayer::from_mover(
                         entity.locomotion(arch).mover_type,
                     );
-                    (entity.id, &arch.slug, entity.position, arch.collision_radius, layer)
+                    (
+                        entity.id,
+                        &arch.slug,
+                        entity.position,
+                        arch.collision_radius,
+                        layer,
+                    )
                 })
             })
             .collect();
