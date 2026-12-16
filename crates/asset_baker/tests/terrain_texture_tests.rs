@@ -1159,7 +1159,7 @@ fn lattice_and_height_blend_declarations_are_validated() {
 fn bake_with_lattice(
     metal: &Rgba8Image,
     cells: u32,
-) -> Result<asset_baker::BakeReport, asset_baker::TerrainThemeError> {
+) -> Result<asset_baker::BakeReport, TerrainThemeError> {
     let temp_dir = tempfile::tempdir().expect("tempdir");
     let assets_dir = temp_dir.path().to_path_buf();
     let source_dir = assets_dir.join("source_art").join("test_theme");
@@ -1222,10 +1222,7 @@ fn a_declared_lattice_bakes_only_when_the_texture_is_one() {
     let error =
         bake_with_lattice(&panel_fixture(128), 4).expect_err("a 2x2 grid is not a 4x4 lattice");
     assert!(
-        matches!(
-            error,
-            asset_baker::TerrainThemeError::NotALattice { cells: 4, .. }
-        ),
+        matches!(error, TerrainThemeError::NotALattice { cells: 4, .. }),
         "{error}"
     );
 }
