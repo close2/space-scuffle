@@ -16,6 +16,9 @@
 //! 6. The mode timings ([`UpgradeEffect::ModifyModeTiming`]) are indexed the same way, so a mode
 //!    channel finds its archetype's re-timings without scanning every upgrade (plan
 //!    `2026-11-05-sc2-deviation-fixes` Amendment 31, D-31-1).
+//!    The morph re-timings ([`UpgradeEffect::ModifyMorphTiming`]) are indexed by their source
+//!    archetype likewise, so a starting morph finds them with one map probe (plan
+//!    `2026-12-15-hellbat-archon-battlecruiser` D-2).
 //! 7. The stance motions ([`UpgradeEffect::ModifyModeMotion`]) are indexed the same way, so a
 //!    unit in a mode finds its archetype's motion changes without scanning every upgrade (plan
 //!    `2026-12-08-zerg-burrow` D-4).
@@ -131,6 +134,14 @@ pub(crate) enum UpgradeEffectDef {
         #[serde(default)]
         leave_collide_ticks_delta: i32,
     },
+    ModifyMorphTiming {
+        source_slug: String,
+        into_slug: String,
+        #[serde(default)]
+        ticks_delta: SimScalar,
+        #[serde(default)]
+        random_delay_max_delta: SimScalar,
+    },
     ModifyModeMotion {
         target_slug: String,
         mode_name: String,
@@ -219,6 +230,7 @@ impl UpgradeEffectDef {
                 max_cargo_count_delta,
             },
             stance @ (Self::ModifyModeTiming { .. }
+            | Self::ModifyMorphTiming { .. }
             | Self::ModifyModeMotion { .. }
             | Self::ModifyWeapon { .. }
             | Self::ModifyAbilityRange { .. }) => {
@@ -260,6 +272,17 @@ impl UpgradeEffectDef {
                 glide_until_ticks_delta,
                 collide_ticks_delta,
                 leave_collide_ticks_delta,
+            },
+            Self::ModifyMorphTiming {
+                source_slug,
+                into_slug,
+                ticks_delta,
+                random_delay_max_delta,
+            } => UpgradeEffect::ModifyMorphTiming {
+                source_slug,
+                into_slug,
+                ticks_delta,
+                random_delay_max_delta,
             },
             Self::ModifyModeMotion {
                 target_slug,
@@ -441,6 +464,20 @@ impl ModeTimingUnlock {
     }
 }
 
+/// One morph re-timing an upgrade makes for an archetype ([`UpgradeEffect::ModifyMorphTiming`];
+/// plan `2026-12-15-hellbat-archon-battlecruiser` D-2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MorphTimingUnlock {
+    /// Slug of the upgrade whose completion applies the re-timing.
+    pub upgrade_slug: String,
+    /// Slug of the re-timed morph's target (`MorphSpec::into`).
+    pub into_slug: String,
+    /// Change of the morph's duration, exact ticks.
+    pub ticks_delta: SimScalar,
+    /// Change of the morph's greatest random extra, exact ticks.
+    pub random_delay_max_delta: SimScalar,
+}
+
 /// One stance motion change an upgrade makes for an archetype ([`UpgradeEffect::ModifyModeMotion`];
 /// plan `2026-12-08-zerg-burrow` D-4).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -519,6 +556,8 @@ pub struct UpgradeCatalog {
     transport_deltas_by_target: BTreeMap<String, Vec<TransportUnlock>>,
     /// Mode re-timings by target archetype slug, in upgrade-id then effect order.
     mode_timings_by_target: BTreeMap<String, Vec<ModeTimingUnlock>>,
+    /// Morph re-timings by source archetype slug, in upgrade-id then effect order.
+    morph_timings_by_source: BTreeMap<String, Vec<MorphTimingUnlock>>,
     /// Stance motion changes by target archetype slug, in upgrade-id then effect order.
     mode_motions_by_target: BTreeMap<String, Vec<ModeMotionUnlock>>,
     /// Weapon changes by target archetype slug, in upgrade-id then effect order.
@@ -632,6 +671,21 @@ impl UpgradeCatalog {
                                 .push(unlock);
                         }
                     }
+                    UpgradeEffect::ModifyMorphTiming {
+                        source_slug,
+                        into_slug,
+                        ticks_delta,
+                        random_delay_max_delta,
+                    } => catalog
+                        .morph_timings_by_source
+                        .entry(source_slug.clone())
+                        .or_default()
+                        .push(MorphTimingUnlock {
+                            upgrade_slug: def.slug.clone(),
+                            into_slug: into_slug.clone(),
+                            ticks_delta: *ticks_delta,
+                            random_delay_max_delta: *random_delay_max_delta,
+                        }),
                     UpgradeEffect::ModifyModeMotion {
                         target_slug,
                         mode_name,
@@ -771,6 +825,16 @@ impl UpgradeCatalog {
     pub fn mode_timings(&self, target_slug: &str) -> &[ModeTimingUnlock] {
         self.mode_timings_by_target
             .get(target_slug)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// The morph re-timings upgrades make for morphs of the archetype `source_slug`, every
+    /// morph's, in upgrade-id order; empty when none does (plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` D-2). A reader keeps those of its target.
+    #[must_use]
+    pub fn morph_timings(&self, source_slug: &str) -> &[MorphTimingUnlock] {
+        self.morph_timings_by_source
+            .get(source_slug)
             .map_or(&[], Vec::as_slice)
     }
 

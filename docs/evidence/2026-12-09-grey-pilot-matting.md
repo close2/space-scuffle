@@ -980,6 +980,218 @@ lines of `pulse_bot`'s two regenerated clips and of `welder_drone_cast` stay as 
   The gate catalog's new `shipped atlases` rule makes a change to `assets/textures/**` select every client and
   `client_diagnostics` target and every GPU binary.
 
+## 16. WP-H4b: the Cosmic Enclave's production hand-in, and `pulse_bot` (plan §A7.15)
+
+Not scratch: the atlases of this section are committed under `assets/textures/` on `t3/wp-h4b-handin`. The clips and
+plate sets stay in the media repository (A7.2, A7.3).
+
+- **Inputs.** Media repository at `1f3b91c66206838bc186636049c191862acad5c9` (every Enclave clip with an accepted
+  set at `PLATES_ALGORITHM_VERSION` 5, including the regenerated `prism_weaver_attack` of §A8.5), checked out at
+  `~/scratch/media-pipeline`. Release baker of `220cb88e`.
+- **Hand-in v2.** `import-handin --media … --clip <stem> --agent "owner (Flow pipeline of the media repository,
+  flow/chain_g3.sh)"` for every published, non-`damaged` clip of the faction's 31 identities: **74
+  `external_downloaded` lines**, none refused.
+- **Bake.** As §14, with `--media-source ~/scratch/media-pipeline=1f3b91c6…` (script `~/scratch/wp-h4b/bake.sh`,
+  logs `~/scratch/wp-h4b/bake-logs/`). The faction needed no `media_style.ron` change; `pulse_bot` bakes with the
+  owner's override (16.3).
+
+### 16.1 What ships: 28 Enclave identities, 66 states, 177.9 MB of PNG
+
+12 units (`astral_vagrant`, `cerebral_elder`, `mothership_carrier`, `phase_prism_saucer`, `prism_weaver`,
+`prismatic_saucer`, `saucer_interceptor`, `shadow_visitor`, `stealth_eye_orb`, `tripod_annihilator`, `void_goliath`,
+`warp_strider`) and all 16 structures. `mothership_carrier` and `saucer_interceptor` replace their slate atlases;
+the other 26 had none (`MissingAsset` before). Atlases 2.75 MB (`psi_pylon_dome`) to 12.42 MB (`prism_weaver`),
+6.35 MB mean. With the five re-copied placeholders (16.4) the commit holds 203.6 MB of PNG, under the 300 MB line
+(S-5).
+
+| Identity | State | Plate set | P-3 | P-5 | P-6 | P-7 | P-9 |
+|---|---|---|---:|---:|---:|---|---|
+| `astral_vagrant` | idle | `b87803b162892427` | 1 | 7 | 0 | 89–90 | none |
+| `astral_vagrant` | walk | `80c838d63b48d55a` | 0 | 21 | 0 | 149–185 | none |
+| `astral_vagrant` | attack | `a22de4b795db7cd9` | 1 | 21 | 0 | 85–91 | 3 frames (53..=55, 260..375 px) |
+| `cerebral_elder` | idle | `da993b440d54e80c` | 0 | 0 | 0 | 149–153 | none |
+| `cerebral_elder` | walk | `5d6396da41df2f4b` | 0 | 0 | 0 | 205–211 | 2 frames (77..=78, 239..317 px) |
+| `cerebral_elder` | attack | `9a9fbc638b081e8a` | 1 | 0 | 0 | 129–154 | 4 frames (45..=48, 268..531 px) |
+| `mothership_carrier` | idle | `4165d3ada8988369` | 0 | 0 | 0 | 440–441 | none |
+| `mothership_carrier` | walk | `e2cc739cde075c20` | 0 | 0 | 0 | 437–438 | none |
+| `mothership_carrier` | attack | `318bc81482394519` | 0 | 0 | 0 | 439–452 | none |
+| `phase_prism_saucer` | idle | `f01ce0b39185addf` | 0 | 0 | 0 | 234–238 | none |
+| `phase_prism_saucer` | walk | `f7903fc5758798ad` | 1 | 0 | 0 | 227–229 | none |
+| `prism_weaver` | idle | `195bf44d0f1dfe72` | 1 | 0 | 0 | 264–265 | none |
+| `prism_weaver` | walk | `09e7ef00bcac595c` | 0 | 3 | 0 | 261–264 | none |
+| `prism_weaver` | attack | `329c6c8439c5eeed` | 0 | 3 | 0 | 261–300 | none |
+| `prismatic_saucer` | idle | `560df4cfa9a1f31a` | 1 | 0 | 0 | 285–285 | none |
+| `prismatic_saucer` | walk | `95365c9651aa02fc` | 0 | 0 | 0 | 274–277 | none |
+| `prismatic_saucer` | attack | `34fd07121d637b1b` | 1 | 0 | 0 | 281–304 | none |
+| `saucer_interceptor` | idle | `07f79e08c0d2b26e` | 1 | 10 | 0 | 193–193 | none |
+| `saucer_interceptor` | walk | `23bcd23ce9f720de` | 0 | 0 | 0 | 191–193 | none |
+| `saucer_interceptor` | attack | `bd7ad45d56e78f57` | 0 | 0 | 0 | 183–197 | none |
+| `shadow_visitor` | idle | `6cd7d3ec1001ec7d` | 1 | 13 | 0 | 126–133 | none |
+| `shadow_visitor` | walk | `45efcb9487515d4d` | 1 | 128 | 0 | 117–128 | 2 frames (9..=10, 236..268 px) |
+| `shadow_visitor` | attack | `68a2856f4e4d4d36` | 1 | 6 | 13 | 111–172 | 5 frames (47..=51, 329..729 px) |
+| `stealth_eye_orb` | idle | `61ac550b6e40ba2d` | 0 | 0 | 0 | 235–236 | none |
+| `stealth_eye_orb` | walk | `a3fe51679b4c2177` | 0 | 4 | 0 | 228–233 | none |
+| `tripod_annihilator` | idle | `b5bcff176d45d73f` | 1 | 8 | 0 | 91–93 | none |
+| `tripod_annihilator` | walk | `94687ce98e8a9659` | 0 | 8 | 0 | 83–93 | none |
+| `tripod_annihilator` | attack | `6ad8476dcfd9f010` | 0 | 0 | 0 | 93–106 | none |
+| `void_goliath` | idle | `64976c9fb63fdc30` | 0 | 0 | 0 | 226–231 | none |
+| `void_goliath` | walk | `2b5d7ea704d9294b` | 0 | 8 | 0 | 219–229 | none |
+| `void_goliath` | attack | `4359f45b83176352` | 0 | 0 | 0 | 213–233 | 1 frames (39..=39, 290..290 px) |
+| `warp_strider` | idle | `bd938bcfd20a751f` | 0 | 0 | 0 | 146–152 | none |
+| `warp_strider` | walk | `5fd8e6131c335b39` | 0 | 5 | 0 | 145–153 | none |
+| `warp_strider` | attack | `a154e6c1150cc3a9` | 0 | 0 | 0 | 150–162 | none |
+| `celestial_beacon_dome` | constructing | `fe80080fb12d06fe` | 0 | 0 | 0 | 117–121 | none |
+| `celestial_beacon_dome` | idle | `ccac963bd6b25763` | 1 | 14 | 0 | 122–123 | none |
+| `citadel_nexus_dome` | constructing | `a9292c7d6c2173ba` | 1 | 0 | 0 | 182–187 | none |
+| `citadel_nexus_dome` | idle | `0fcd6376c338566f` | 1 | 0 | 0 | 249–250 | none |
+| `crystalline_forge_dome` | constructing | `2f29e7bd9f8d9717` | 0 | 0 | 0 | 330–333 | none |
+| `crystalline_forge_dome` | idle | `1086a95d9edec4b1` | 0 | 0 | 0 | 338–339 | none |
+| `cybernetics_conduit_dome` | constructing | `1924f5366c5183e5` | 1 | 0 | 0 | 127–132 | none |
+| `cybernetics_conduit_dome` | idle | `eeebd12f97280ebe` | 1 | 0 | 0 | 132–133 | none |
+| `harmonic_recharge_dome` | constructing | `e5903dcc9063cc3e` | 0 | 0 | 0 | 340–348 | none |
+| `harmonic_recharge_dome` | idle | `2625bd935c0e8a5d` | 0 | 0 | 0 | 343–343 | none |
+| `phase_gate_dome` | constructing | `739ddf5704bf2318` | 0 | 0 | 0 | 160–164 | none |
+| `phase_gate_dome` | idle | `fc9c50e14d9ed9f1` | 0 | 4 | 0 | 233–244 | none |
+| `psi_pylon_dome` | constructing | `22d95a2f58a430aa` | 0 | 0 | 0 | 87–97 | none |
+| `psi_pylon_dome` | idle | `745ab503df0c9f19` | 0 | 0 | 0 | 116–117 | none |
+| `psionic_archives_dome` | constructing | `4af025ca10c4ff67` | 0 | 0 | 0 | 80–84 | none |
+| `psionic_archives_dome` | idle | `d36c72416e58e1b3` | 0 | 14 | 0 | 110–111 | none |
+| `rift_siphon_dome` | constructing | `574b0bb59b44797f` | 0 | 0 | 0 | 248–256 | 5 frames (46..=50, 222..231 px) |
+| `rift_siphon_dome` | idle | `aa7114bd47d91f91` | 0 | 0 | 0 | 282–287 | none |
+| `robotic_assembly_bay_dome` | constructing | `668a787ba9839670` | 0 | 0 | 0 | 300–305 | 5 frames (19..=23, 252..948 px) |
+| `robotic_assembly_bay_dome` | idle | `bf77bf41535b2c40` | 0 | 0 | 0 | 313–314 | none |
+| `robotic_foundry_dome` | constructing | `5461036aa26e85dd` | 0 | 0 | 0 | 311–313 | none |
+| `robotic_foundry_dome` | idle | `d5f88c3fce20dc27` | 1 | 4 | 0 | 430–432 | none |
+| `stellar_portal_dome` | constructing | `0ebfb3fef66bd876` | 0 | 8 | 0 | 169–176 | 22 frames (55..=76, 260..317 px) |
+| `stellar_portal_dome` | idle | `923289786f5e7320` | 0 | 0 | 0 | 215–217 | none |
+| `templar_conclave_dome` | constructing | `5a2bc9ee50014ae1` | 1 | 0 | 0 | 159–163 | none |
+| `templar_conclave_dome` | idle | `ee5f37f1ac76b903` | 1 | 8 | 0 | 207–208 | none |
+| `tesla_sentinel_dome` | constructing | `7e157323ea8c4a60` | 1 | 19 | 0 | 130–135 | none |
+| `tesla_sentinel_dome` | idle | `0de2a92f44bd3b3b` | 1 | 6 | 0 | 134–136 | none |
+| `void_sanctuary_dome` | constructing | `70c0e8c0e87effd1` | 0 | 3 | 0 | 190–201 | 4 frames (68..=71, 224..405 px) |
+| `void_sanctuary_dome` | idle | `cfc88bcedbbf5889` | 1 | 0 | 0 | 283–284 | none |
+| `warp_gate_dome` | constructing | `a6b82b3028bef2a4` | 1 | 0 | 0 | 146–149 | 1 frames (62..=62, 201..201 px) |
+| `warp_gate_dome` | idle | `9a184b58ea1194f8` | 0 | 0 | 0 | 214–215 | none |
+
+**`stellar_portal_dome_construct`** (§A8.5): P-9 chains 22 frames (55 to 76), under the limit of 24. Its review sheet
+shows the atlas's 16 Constructing frames and, below them, every clip frame from 48 to 95, matted with the set's alpha
+and unmixed against its backdrop, over both grounds (`~/scratch/wp-h4b/tools/clip_frames.py`).
+
+### 16.2 What does not ship, and why
+
+| Identity | Cause | Figures |
+|---|---|---|
+| `psi_grey` | **Scale lock refuses a ground unit's Idle** (`SeamRepairRefused`). It stands and breathes; no hovering override applies. Stopped and reported, not overridden. Keeps its slate atlas | Idle: fitted growth −1.62 %, largest departure 1.78 % (limit 0.5 %). Walk and Attack bake alone (scratch probe `~/scratch/wp-h4b/psi-probe/`): Walk P-5 77 ppm; Attack P-5 158 ppm, P-9 8 frames (43..=50) |
+| `flying_saucer` | **Publishes Attack; the media repository has no g3 Attack clip** (`PublishedActionMissing`) | Idle and Walk bake |
+| `grav_harvester` | **Publishes Cast; no g3 Cast clip** (`PublishedActionMissing`) | Idle, Walk and Attack bake |
+
+Their ledger lines stay: they record genuine hand-ins, and a later bake of the same clips cites them.
+
+### 16.3 `pulse_bot` (owner's decision, 2026-12-15)
+
+The owner chose to "ignore the size-inconsistency of the pulse bot". `loops.overrides.pulse_bot` gives Idle and
+Walk `scale_lock: false`; Idle keeps the cross-fade of 2, Walk takes 0 (a cross-fade of 2 doubled the robot at the
+restart on the sheet). 8.55 MB of PNG, replacing the slate atlas.
+
+| Identity | State | Plate set | P-3 | P-5 | P-6 | P-7 | P-9 |
+|---|---|---|---:|---:|---:|---|---|
+| `pulse_bot` | idle | `01f8ceef4d974e08` | 0 | 0 | 0 | 171–172 | none |
+| `pulse_bot` | walk | `92a6cc5a4250f705` | 1 | 16 | 0 | 157–173 | none |
+| `pulse_bot` | attack | `6656df5813a03a04` | 0 | 9 | 0 | 159–172 | 6 frames (54..=59, 298..530 px) |
+
+### 16.4 Verification
+
+- `placeholders check`: 39 placeholders, every one installed. `amber_pollen_dome`, `amber_ferry_dome` and
+  `amber_ferry_cocoon` are byte copies of the g3 `mothership_carrier`, `sonic_bat` and `tongue_chameleon` of the g3
+  `saucer_interceptor` (Amendment 9).
+- `audit-media --strict --ledger docs/evidence/veo/ledger.jsonl`: 34 of 34 required identities verified; the 28
+  Enclave identities and `pulse_bot` are `Verified`. Before `placeholders install`, the five placeholders were refused
+  (`PlaceholderDonorChanged`), as Amendment 9 says.
+- **`tools/media_verify/run --rebake auto --diff-base 220cb88e`** (a full re-bake, since `media_style.ron` changed)
+  against a blobless clone of the public repository at both pins (`~/scratch/wp-h4b/media-verify/`): **57 atlases with
+  media, 57 passed, 0 failed**, every one re-baked byte for byte. Log `~/scratch/wp-h4b/media-verify.log`.
+- **Review sheets for the owner (S-4)**, `~/scratch/wp-h4b/review/`: `states/<identity>.png` (every frame of every
+  state over `#141414` and `#ebebeb`, the format of §14) and `items.json`. For the owner's eye:
+  - `stellar_portal_dome`'s Constructing, clip frames 48 to 95 (16.1);
+  - the Walks of the 12 units end in the default cross-fade of 2 frames, which shows a faint double image at the
+    restart (clearest on `warp_strider`); WP-H4a's units have the same default.
+- **Tests** (one target at a time, GPU targets on lavapipe; logs `~/scratch/wp-h4b/tests/`):
+  - `media_tests`, `placeholder_tests`, `matte_v2_tests`, `handin_tests` green. `plates_tests` green after the
+    test-only fix of `31ab18a2`.
+  - `provenance_tests`: `committed_records_without_framing_load_as_centre_crops` red, because `pulse_bot`'s slate
+    record was the bundle's last format-1 record without framing. A proposed fix is handed back
+    (`~/scratch/wp-h4b/provenance_format1-proposal.patch`); with it the target passes 43 of 43.
+  - `smog_golden_tests` green on the re-recorded goldens; `runtime_media_tests` and `battle_card_tests` green.
+  - `smog_golden_tests`' put-back proof: with `assets/textures` and the test file put back to `220cb88e`, all 19
+    tests pass on the old values.
+  - Client GPU targets run one by one on lavapipe, all green: `battle_hud_window_tests`,
+    `battle_result_window_tests`, `capture_path_gpu_tests`, `combat_fx_slot_gpu_tests`, `concealment_gpu_tests`,
+    `media_alpha_gpu_tests`, `glass_shadow_gpu_tests`, `burrow_mover_gpu_tests` and `attack_snapshot_gpu_tests`.
+    The sweep stopped at `minimap_gpu_tests`: run with libtest's default thread count outside the gate, it filled
+    the machine's memory (2026-12-15, 13:43). The remaining GPU targets are left to the verifier's `cargo gate
+    package`, which runs them within the limits of `crates/gate/suites.ron`.
+  - `cargo gate quick`: red only on the `provenance_tests` case above. Its first run also found
+    `veo_reliability_tests` red: the tests named `pulse_bot`, whose new `loops` override kept Walk pinned and
+    stopped the Gemini-path run at `LastFrameNeedsVertex`. A test-only commit (`d6062689`) picks the unit by
+    property (no `loops` override); 19 of 19 pass.
+- **Verdict:** none. The batch waits for the owner's sheet approval before it is merged (A7.7).
+
+### 16.5 The orchestrator's decisions of 2026-12-15
+
+- **`welder_drone` ships** (the owner: "just choose.. it really isn't that important. if it doesn't look good in the
+  game, we will simply remake them"). The orchestrator chose a darker core for `weld_sparks`. As built: a first
+  layer of the impact, an alpha-blended Radial `droplet` sprite on the new ramp `weld_backing` (near-black, opacity
+  0.55 at its rim to 0.85 at its centre), size 0.44, duration 0.18, `sort_bias` −0.10, under the hot point; data
+  only. `weapon_battle_gpu_tests` passes at its unchanged 30 px (5 of 5, lavapipe, `--test-threads=1`). The welder
+  bakes as §15.2 measured (Idle `scale_lock: false`, cross-fade 0), 3.99 MB of PNG; `nectar_worker` is re-copied.
+- **`psi_grey` ships** with `scale_lock: false` on its Idle (the owner's `pulse_bot` decision, extended by the
+  orchestrator), cross-fade 2 judged on its sheet; 6.12 MB of PNG.
+- `flying_saucer` and `grav_harvester` stay held for new Flow clips (shipped later, 16.6).
+
+| Identity | State | Plate set | P-3 | P-5 | P-6 | P-7 | P-9 |
+|---|---|---|---:|---:|---:|---|---|
+| `psi_grey` | idle | `bdeb176f26ec7c3f` | 0 | 15 | 0 | 104–106 | none |
+| `psi_grey` | walk | `82495ac0119b4b9d` | 0 | 77 | 4 | 91–102 | none |
+| `psi_grey` | attack | `53f2cab86a6f8b93` | 1 | 158 | 0 | 73–106 | 8 frames (43..=50, 547..1244 px) |
+| `welder_drone` | idle | `ff46a986037f7b2a` | 0 | 0 | 0 | 175–176 | none |
+| `welder_drone` | walk | `f269e9f03de6cc15` | 1 | 0 | 0 | 175–176 | none |
+| `welder_drone` | attack | `577f157055bc33db` | 0 | 16 | 1 | 140–178 | 1 frames (53..=53, 210..210 px) |
+| `welder_drone` | cast | `bc611206bbe41d6b` | 0 | 0 | 0 | 176–180 | 1 frames (61..=61, 200..200 px) |
+
+### 16.6 `flying_saucer` and `grav_harvester` (media `118c1895`)
+
+The media repository's commit `118c1895` added `flying_saucer_attack` and `grav_harvester_cast`. Both identities
+bake whole from it (release baker, `--media-source` at `118c1895`; earlier references stay at `1f3b91c6`). The seam
+treatment is the default for every looping state (scale lock 0 per mille, cross-fade 2); nothing was refused, so no
+override is added. 19.07 MB of PNG in all, replacing their interim placeholders. `grav_harvester`'s Attack P-9 chain
+is the 23-frame gem ring already inspected (Amendment 8). On the sheets, the subject is whole over both grounds, and
+the Attack and Cast effects reach the cell's edge.
+
+| Identity | State | Plate set | P-3 | P-5 | P-6 | P-7 | P-9 |
+|---|---|---|---:|---:|---:|---|---|
+| `flying_saucer` | idle | `55b09a64b4d00413` | 0 | 0 | 0 | 242–242 | none |
+| `flying_saucer` | walk | `1911baa8084ee01c` | 0 | 12 | 0 | 233–234 | none |
+| `flying_saucer` | attack | `d3ab840ed2a0470c` | 0 | 0 | 0 | 233–250 | none |
+| `grav_harvester` | idle | `340eed21f42feadc` | 0 | 0 | 0 | 198–199 | none |
+| `grav_harvester` | walk | `4b254e250cda417f` | 1 | 0 | 0 | 205–208 | none |
+| `grav_harvester` | attack | `93e8e519ef3944cc` | 0 | 0 | 0 | 187–226 | 23 frames (22..=44, 215..687 px) |
+| `grav_harvester` | cast | `6047aa6aa9b54487` | 0 | 0 | 0 | 198–232 | none |
+
+Their entries and the Enclave's now-empty grant leave `interim_placeholders.ron`; no placeholder uses either as a
+donor. `placeholders check`: 82 placeholders, every one installed. `audit-media --strict`: 34 of 34 required
+identities verified, both `Verified`.
+
+- **Tests after the decisions** (one step at a time under `~/scratch/bin/heavy-run`): `provenance_tests` 43 of 43
+  (with the format-1 fixture), `placeholder_tests`, `media_tests`, `matte_v2_tests` and `smog_golden_tests` (goldens
+  re-recorded) green; `weapon_battle_gpu_tests` and `stance_gpu_tests` green. `stance_gpu_tests` needed a test-only
+  fix: its clipless burrower stood in as `pulse_bot`, whose see-through atlas changes 228 pixels standing where the
+  slate disc filled the bubble (burrowed 93, 40.8 % against 35 %); it now picks a stand-in with an opaque atlas.
+- `audit-media --strict`: 34 of 34; `welder_drone` and `psi_grey` `Verified`; `placeholders check` passes.
+- Review sheets `review/states/psi_grey.png` and `welder_drone.png` added; `items.json` lists 31 identities.
+- **`tools/media_verify/run --rebake auto --diff-base 220cb88e`** on the final tree (a full re-bake): **59 atlases
+  with media, 59 passed, 0 failed**, every one re-baked byte for byte, `welder_drone` and `psi_grey` included
+  (`~/scratch/wp-h4b/media-verify2.log`). `cargo gate quick`: green.
+
 ## 17. WP-H4c: the Nocturne Coven's production hand-in (plan §A7.16)
 
 Not scratch: the atlases of this section are committed under `assets/textures/` on `t3/wp-h4c-handin`. The clips and

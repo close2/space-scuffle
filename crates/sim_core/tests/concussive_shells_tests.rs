@@ -124,6 +124,7 @@ fn apply_slow(world: &mut SimWorld, id: EntityId) {
             origin: position,
             source_point: position,
             target: EffectTarget::Unit(id),
+            cast_point: None,
         },
     );
 }

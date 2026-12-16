@@ -139,7 +139,11 @@ impl SimWorld {
         match ability.target_kind {
             AbilityTargetKind::TargetPosition => target_pos.is_some(),
             AbilityTargetKind::TargetEntity => {
-                let Some(target) = target_entity.and_then(|id| unit_target(&self.entities, id))
+                // No ability admits an untargetable unit (plan
+                // `2026-12-15-hellbat-archon-battlecruiser` D-8).
+                let Some(target) = target_entity
+                    .and_then(|id| unit_target(&self.entities, id))
+                    .filter(|target| !target.status_modifiers().untargetable)
                 else {
                     return false;
                 };
@@ -343,6 +347,9 @@ impl SimWorld {
     pub(crate) fn count_down_cast_locks(&mut self) {
         for entity in self.entities.values_mut() {
             entity.cast_lock_ticks = entity.cast_lock_ticks.saturating_sub(1);
+            // A cast's finish hold counts down in the same walk (plan
+            // `2026-12-15-hellbat-archon-battlecruiser` D-8).
+            entity.count_down_finish();
         }
     }
 }
@@ -359,6 +366,7 @@ fn cast_context(caster: &Entity, ability_index: u8, target: EntityId) -> EffectC
         origin: caster.position,
         source_point: caster.position,
         target: EffectTarget::Unit(target),
+        cast_point: None,
     }
 }
 

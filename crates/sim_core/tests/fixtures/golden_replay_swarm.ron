@@ -11,7 +11,13 @@
 //
 // Recorded for plan 2026-12-15-swarm-playable WP7 at checksum schema 93.
 (
-    checksum_schema: 93,
+    // Re-recorded for plan 2026-12-15-hellbat-archon-battlecruiser WP8 (checksum schema 93 -> 94:
+    // each entity's merge and cast holds, each effect context's cast point and the merge
+    // command's tag 33 are hashed): every checkpoint changed by the schema only. WP5's
+    // trace-identity probe left every checkpoint identical at schema 93 with all of them
+    // unhashed, and no unit of the three analogues, no Hellion morph and no merge is in this
+    // replay (evidence §1 V-10, §4).
+    checksum_schema: 94,
     start: Some("swarm_skirmish"),
     seed: 2026121501,
     total_ticks: 1000,
@@ -28,25 +34,25 @@
         (tick: 460, squads: ["pack"], order: AttackMove(55, 55)),
     ],
     checksums: [
-        0xa02d88256978faa2,
-        0x10bcc8dc5e66919d,
-        0x1551e8500c2049ac,
-        0x692f9947474a4777,
-        0x6f0dafd6898e5018,
-        0x0364625c8b6a4653,
-        0x14444b8c6ad64593,
-        0xef85ab6e444b8f3c,
-        0xdaa699c49c216cc4,
-        0xb659603859661870,
-        0x68ca19963a9765c8,
-        0x3cc04b18fbd08f68,
-        0xe8afa7d14d5fb00b,
-        0x3ac5cf2be8f7fb6e,
-        0x4be5a17fe40f9898,
-        0xad413a9bbbfd54dd,
-        0x5c09bb11acdf5cc4,
-        0x5d2a56be189eded2,
-        0xb72a5290c89936a4,
-        0x14e80cdc363aed54,
+        0xd3dfe7a1c9fdc12a,
+        0xf2b3d088e6911db8,
+        0x325972a715844a05,
+        0x35d34b7d2186c82d,
+        0x7b52ab1d582026f9,
+        0x3bf46f0aba2b1ac9,
+        0x1289430c228ecb53,
+        0xfe100633cae691e8,
+        0x908942dd59040c6c,
+        0x5f081b66d8eaa747,
+        0x26021938998ae4cc,
+        0xfab437b452e8cf94,
+        0x013c4d02496e61f4,
+        0x7619bee17ecb19b8,
+        0xb5cafb6a197e4975,
+        0x90bc9b9106b83cb1,
+        0x9a357870ac2acf75,
+        0x5db6e74026823209,
+        0xc1217aa3d3f04273,
+        0x42ee9831239611b9,
     ],
 )

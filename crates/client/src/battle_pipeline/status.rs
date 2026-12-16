@@ -447,6 +447,8 @@ pub fn write_game_reason(output: &mut String, error: &GameCommandError) {
         GameCommandError::MorphingRecipient(_) => "a selected unit is morphing",
         GameCommandError::WarpIn(rejection) => warp_in_reason(*rejection),
         GameCommandError::WarpingRecipient(_) => "a selected unit is warping in",
+        GameCommandError::FormingRecipient(_) => "a selected unit is still forming",
+        GameCommandError::Merge(_) => "these units cannot merge",
         GameCommandError::MorphOrdersOnlyRecipient(_) => {
             "a selected unit takes no order but its morphs"
         }

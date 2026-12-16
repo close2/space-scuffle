@@ -382,5 +382,52 @@
                 ApplyStatus((status: "graviton_beam")),         // GravitonBeamBehavior, :1274-1277
             ])),
         ),
+        // ---- Singularity Cannon (the Yamato analogue; plan 2026-12-15-hellbat-archon-battlecruiser D-7): liberty
+        // EffectData:1845-1860, voidmulti :1032-1034 ----
+        (
+            // Yamato, liberty :1845-1852: a missile homing on the target unit, whose impact runs YamatoU.
+            name: "singularity_cannon",
+            node: LaunchMissile((
+                to: TargetUnit,
+                speed: Some(1.12),                              // YamatoWeapon MaxSpeed 20 (x 1.4 / 25), liberty MoverData:568-575
+                view: Projectile,
+                impact: Use("singularity_cannon_damage"),
+            )),
+        ),
+        (
+            // YamatoU, liberty :1853-1860, voidmulti :1032-1034: 240 spell damage.
+            name: "singularity_cannon_damage",
+            node: Damage((
+                amount: 240.0,
+            )),
+        ),
+        // ---- Fold Jump (the Hyperjump analogue; plan 2026-12-15-hellbat-archon-battlecruiser D-8): voidmulti
+        // EffectData:255-277, void EffectData:1031-1080. Each stage is a status on the ship whose expiry
+        // (statuses.ron) runs the next; every node acts on the caster, the status's own context. ----
+        (
+            // HyperjumpInitialCP's start: the charge hold on the ship.
+            name: "fold_jump",
+            node: ApplyStatus((status: "fold_charge", unit: Caster)),
+        ),
+        (
+            // HyperjumpCreatePrecursor's spawn effect HyperjumpTeleportOutABSet (void :1031-1043): the teleport-out.
+            name: "fold_out_start",
+            node: ApplyStatus((status: "fold_out", unit: Caster)),
+        ),
+        (
+            // At the teleport-out's expiry: HyperjumpTeleport (void :1063-1071, voidmulti :2425-2427) to the cast's
+            // point around the precursor (PlacementRange 15; the precursor's SpawnRange 10, voidmulti :418-419;
+            // ClearQueuedOrders 0), then the transit hold.
+            name: "fold_teleport",
+            node: Set((children: [
+                Teleport((unit: Caster, placement_range: 15.0, spawn_range: 10.0)),
+                ApplyStatus((status: "fold_transit", unit: Caster)),
+            ])),
+        ),
+        (
+            // At the transit's expiry: HyperjumpTeleportIn.
+            name: "fold_in_start",
+            node: ApplyStatus((status: "fold_in", unit: Caster)),
+        ),
     ],
 )

@@ -393,6 +393,12 @@
                     attack_cooldown_delta: 0,
                     bonus_damage_delta: 5.0,
                 ),
+                // HighCapacityBarrels' Hellbat line (voidmulti UpgradeData:236-240, balancemulti :218-221): HellionTankDamage
+                // AttributeBonus Light +12 (plan 2026-12-15-hellbat-archon-battlecruiser D-2, B-68).
+                ModifyUnitStat(
+                    target_slug: "napalm_brawler",
+                    bonus_damage_delta: 12.0,
+                ),
             ],
         ),
         (
@@ -444,6 +450,23 @@
                     glide_from_ticks_delta: -9.5179996490478515625,
                     glide_until_ticks_delta: -13.0889991455078125,
                     leave_collide_ticks_delta: -27,
+                ),
+                // Its Hellion part (balancemulti UpgradeData:738-784, voidmulti :788-833; plan
+                // 2026-12-15-hellbat-archon-battlecruiser D-2, H7, B-68): on MorphToHellionTank and MorphToHellion, Stats
+                // Delay -0.33 and Duration -1.67 Normal s (4 -> 2 s: 71.428571428 -> 35.714285714 ticks, 36 updates)
+                // and RandomDelayMax -0.25 s (-> 0). The deltas name the authored values exactly, so the researched
+                // maximum is exactly 0. Collide moves with Stats (equal before and after) and Actor is the client's.
+                ModifyMorphTiming(
+                    source_slug: "napalm_wheeler",
+                    into_slug: "napalm_brawler",
+                    ticks_delta: -35.714285714,
+                    random_delay_max_delta: -4.4642857142,
+                ),
+                ModifyMorphTiming(
+                    source_slug: "napalm_brawler",
+                    into_slug: "napalm_wheeler",
+                    ticks_delta: -35.714285714,
+                    random_delay_max_delta: -4.4642857142,
                 ),
             ],
         ),
@@ -2052,6 +2075,29 @@
                 UnlockAbility(
                     target_slug: "stag_behemoth",
                     ability_slug: "Burrow",
+                ),
+            ],
+        ),
+        (
+            // Weapon Refit (liberty AbilData:3359-3363, voidmulti :417-418: FusionCoreResearch Research1): 150/150, Time 140
+            // Normal s = 2500 ticks. The Yamato's button requires it (UseBattlecruiserSpecializations, B6); in 5.0.14
+            // multiplayer it unlocks the cannon only (plan 2026-12-15-hellbat-archon-battlecruiser D-7, §14). Upgrade id
+            // 114: 113 is the Nocturne Coven's derived row (evidence §1, numbers).
+            upgrade_id: 114,
+            slug: "dreadnought_refit",
+            name: "dreadnought_refit",
+            display_name: "Dreadnought Refit",
+            faction: "automaton_directorate",
+            level: 1,
+            mineral_cost: 150,
+            gas_cost: 150,
+            research_ticks: 2500,
+            researched_at: "fusion_reactor_dome",
+            requires_structures: [],
+            effects: [
+                UnlockAbility(
+                    target_slug: "star_dreadnought",
+                    ability_slug: "Singularity Cannon",
                 ),
             ],
         ),

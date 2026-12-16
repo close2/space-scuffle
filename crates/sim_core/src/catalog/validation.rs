@@ -1016,6 +1016,7 @@ fn mode_ability(
 ) -> SimResult<()> {
     ability_usage(definition, field, ability, modes)?;
     cast_stopping_flags(definition, field, ability)?;
+    cast_holds(definition, field, ability)?;
     facing_arc(definition, field, ability, modes)?;
     if !matches!(ability.target_kind, AbilityTargetKind::ToggleMode) {
         return if ability.leave_name.is_some() {
@@ -1174,6 +1175,44 @@ fn cast_stopping_flags(definition: &str, field: &str, ability: &AbilitySpec) -> 
         )),
         None => Ok(()),
     }
+}
+
+/// Checks a cast's prep and finish hold (plan `2026-12-15-hellbat-archon-battlecruiser` D-7, D-8)
+/// of an ability at `field` of `definition`: a prep (`prep_ticks`) or a finish hold
+/// (`finish_ticks`) is authored only on a targeted effect cast (an effect tree aimed at a point
+/// or a unit), and never with a spell channel, which holds the caster its own way; a range slop
+/// is at least 0 and authored only with a prep; `uninterruptible` only with a prep or a finish
+/// hold, the phases it protects.
+fn cast_holds(definition: &str, field: &str, ability: &AbilitySpec) -> SimResult<()> {
+    let refuse = |name: &str, reason: &'static str| {
+        Err(invalid(definition, &format!("{field}.{name}"), reason))
+    };
+    let effect_cast =
+        ability.is_targeted_cast() && matches!(ability.effect, AbilityEffectSpec::Effect(_));
+    for (name, ticks) in [
+        ("prep_ticks", ability.prep_ticks),
+        ("finish_ticks", ability.finish_ticks),
+    ] {
+        if ticks > 0 && (!effect_cast || ability.channel.is_some()) {
+            return refuse(
+                name,
+                "only a targeted effect cast without a spell channel holds a prep or a finish",
+            );
+        }
+    }
+    if ability.range_slop < SimScalar::ZERO {
+        return refuse("range_slop", "must be at least 0");
+    }
+    if ability.range_slop > SimScalar::ZERO && ability.prep_ticks == 0 {
+        return refuse("range_slop", "only a prep reads a cast's range slop");
+    }
+    if ability.uninterruptible && ability.prep_ticks == 0 && ability.finish_ticks == 0 {
+        return refuse(
+            "uninterruptible",
+            "only a prep or a finish hold can be uninterrupted",
+        );
+    }
+    Ok(())
 }
 
 /// Checks the cast facing arc (`facing_arc_deg`; plan `2026-12-14-cast-facing` D-1) of an
@@ -1793,19 +1832,24 @@ impl SplashSpecDef {
     }
 
     /// Checks where the area is centred and when it opens (plan `2026-11-23-splash-centres` D-1,
-    /// D-3): an attacker-centred area is a circle (a line's searches are placed by its own
-    /// origin) and is not offset by a radius (the attacker is its own impact unit, so no edge
+    /// D-3): an attacker-centred area is a circle or an arc facing along the attacker's heading
+    /// (a line's searches are placed by its own origin; plan
+    /// `2026-12-15-hellbat-archon-battlecruiser` V-1) and is not offset by a radius (the attacker is its own impact unit, so no edge
     /// faces anything); a target radius condition is positive and finite; then the cliff rule
     /// ([`Self::validate_cliff`]). The weapon checks that an attacker-centred area is on an
     /// instant weapon.
     fn validate_centre(&self, definition: &str, prefix: &str) -> SimResult<()> {
         if self.impact == SplashImpact::Attacker {
-            if !matches!(self.shape, SplashShapeDef::Circle) {
+            // An arc at the attacker faces along the attacker's heading, its apex on the
+            // attacker: 5.0.14's `CEffectEnumArea` at the source unit with an `Arc`, the
+            // Hellbat's `HellionTankSearch` (`swarm` EffectData:2082–2115; plan
+            // `2026-12-15-hellbat-archon-battlecruiser` D-1, V-1).
+            if matches!(self.shape, SplashShapeDef::Line { .. }) {
                 return Err(invalid(
                     definition,
                     &format!("{prefix}.impact"),
-                    "a line's searches are placed by its origin and an arc faces away from the \
-                     attacker from its target; impact applies to a circle",
+                    "a line's searches are placed by its origin; impact applies to a circle or \
+                     an arc",
                 ));
             }
             if self.offset_by_unit_radius {
@@ -2631,6 +2675,11 @@ mod tests {
                 facing_arc_deg: SimScalar::ZERO,
                 transient: false,
                 channel: None,
+                prep_ticks: 0,
+                range_slop: SimScalar::ZERO,
+                uninterruptible: false,
+                silences_weapons: false,
+                finish_ticks: 0,
             };
             for capability_list in [false, true] {
                 let mut file: CatalogFile = ron::from_str(units)?;
@@ -6361,7 +6410,9 @@ mod missile_mover_tests {
 mod splash_arc_tests {
     use crate::catalog::{CatalogFile, SplashShapeDef, SplashSpecDef, UnitArchetypeDef};
     use crate::error::SimCoreError;
-    use sim_types::{SimAngle, SplashArc, SplashImpact, SplashShape};
+    use sim_types::{
+        SimAngle, SplashArc, SplashImpact, SplashLineAxis, SplashLineOrigin, SplashShape,
+    };
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -6445,10 +6496,25 @@ mod splash_arc_tests {
         Ok(())
     }
 
+    /// Plan `2026-12-15-hellbat-archon-battlecruiser` V-1: an arc at the attacker (the
+    /// Hellbat's `HellionTankSearch`, a `CEffectEnumArea` at the source unit) is accepted and
+    /// faces along the attacker's heading; a line at the attacker is still refused.
     #[test]
-    fn b19_an_attacker_centred_arc_is_refused() -> TestResult {
+    fn an_attacker_centred_arc_is_accepted_and_a_line_refused() -> TestResult {
         let field = refused_field(|splash| {
-            splash.shape = SplashShapeDef::Arc { arc_deg: 180.0 };
+            splash.shape = SplashShapeDef::Arc { arc_deg: 45.0 };
+            splash.impact = SplashImpact::Attacker;
+            splash.offset_by_unit_radius = false;
+        })?;
+        assert!(field.starts_with("not a field refusal: Ok"), "{field}");
+        let field = refused_field(|splash| {
+            splash.shape = SplashShapeDef::Line {
+                origin: SplashLineOrigin::Attacker,
+                axis: SplashLineAxis::Along,
+                offsets: vec![1.0],
+                period_ticks: 0,
+                count: None,
+            };
             splash.impact = SplashImpact::Attacker;
             splash.offset_by_unit_radius = false;
         })?;
@@ -6549,6 +6615,11 @@ mod cast_stopping_flag_tests {
             facing_arc_deg: SimScalar::ZERO,
             transient: false,
             channel: None,
+            prep_ticks: 0,
+            range_slop: SimScalar::ZERO,
+            uninterruptible: false,
+            silences_weapons: false,
+            finish_ticks: 0,
         });
         Ok(unit)
     }
@@ -6566,6 +6637,40 @@ mod cast_stopping_flag_tests {
             let field = refused_field(unit()?, pick, |a| a.casts_while_moving = true)?;
             assert!(field.ends_with(".casts_while_moving"), "{field}");
         }
+        Ok(())
+    }
+
+    /// Plan `2026-12-15-hellbat-archon-battlecruiser` D-7, D-8: a prep or a finish hold only on a
+    /// targeted effect cast without a channel; a range slop at least 0 and only with a prep;
+    /// `uninterruptible` only with a prep or a finish. The shipped cannon validates.
+    #[test]
+    fn a_cast_hold_is_checked() -> TestResult {
+        type Unit = Result<UnitArchetypeDef, Box<dyn std::error::Error>>;
+        type Build = fn() -> Unit;
+        type Pick = fn(&AbilitySpec) -> bool;
+        let cases: [(Build, Pick); 2] =
+            [(|| shipped_with(toggle), toggle), (with_instant, instant)];
+        for (unit, pick) in cases {
+            let field = refused_field(unit()?, pick, |a| a.prep_ticks = 3)?;
+            assert!(field.ends_with(".prep_ticks"), "{field}");
+            let field = refused_field(unit()?, pick, |a| a.finish_ticks = 3)?;
+            assert!(field.ends_with(".finish_ticks"), "{field}");
+        }
+        let held = |ability: &AbilitySpec| ability.prep_ticks > 0;
+        let unit = || shipped_with(held);
+        assert_eq!(refused_field(unit()?, held, |_| {})?, "accepted");
+        let field = refused_field(unit()?, held, |a| a.range_slop = -SimScalar::ONE)?;
+        assert!(field.ends_with(".range_slop"), "{field}");
+        let field = refused_field(unit()?, held, |a| a.prep_ticks = 0)?;
+        assert!(field.ends_with(".range_slop"), "{field}");
+        let field = refused_field(unit()?, held, |a| {
+            a.prep_ticks = 0;
+            a.range_slop = SimScalar::ZERO;
+        })?;
+        assert!(field.ends_with(".uninterruptible"), "{field}");
+        let channelled = |ability: &AbilitySpec| ability.channel.is_some();
+        let field = refused_field(shipped_with(channelled)?, channelled, |a| a.prep_ticks = 3)?;
+        assert!(field.ends_with(".prep_ticks"), "{field}");
         Ok(())
     }
 

@@ -8,9 +8,13 @@
 //! morph as a [`sim_types::MorphSpec`]; the price is the increment of the rows' totals
 //! ([`crate::catalog::MorphIncrement`], D-2). Two kinds run here:
 //! - **Unit morphs** (D-5): `UnitOrder::Morph { into }` morphs **one** selected unit (Amendment 1,
-//!   V4: 5.0.14's `BestUnit`), the first in selection order that is free to morph. It pays the
+//!   V4: 5.0.14's `BestUnit`), the first in selection order that is free to morph, or every
+//!   selected unit that can when the spec is selection-wide (`MorphSpec::to_selection`, 5.0.14
+//!   `ToSelection`; plan `2026-12-15-hellbat-archon-battlecruiser` D-1). It pays the
 //!   increment and takes the supply increment at once, becomes the spec's cocoon (vitals by
-//!   fraction), and records a [`MorphProgress`] on the entity. Each production phase counts the
+//!   fraction), and records a [`MorphProgress`] on the entity, whose countdown is the duration
+//!   re-timed by the owner's research plus the spec's random extra drawn from the world's
+//!   generator (`MorphSpec::random_delay_max_ticks`; none drawn when it is 0). Each production phase counts the
 //!   exact remaining ticks down; at zero or below the unit becomes the target (vitals by fraction,
 //!   filled when `heal_on_finish`; the target's start energy when the source had no energy).
 //!   `UnitOrder::CancelMorph` returns `refund_percent` of the payment and the supply and reverts
@@ -45,9 +49,12 @@
 use super::{ProductionInvariant, ProductionItem, ProductionJob, STANDARD_SUPPLY_CAP};
 use crate::catalog::{MorphIncrement, UnitArchetype, UnitCatalog};
 use crate::economy::{GameCommandError, GameCommandReceipt};
+use crate::upgrades::MorphTimingUnlock;
 use crate::{PlayerResources, SimWorld};
+use rand::Rng;
 use sim_types::Supply;
 use sim_types::{EntityId, MorphSpec, PlayerId, ShapeKind, SimScalar, UnitTypeId};
+use std::collections::BTreeSet;
 use thiserror::Error;
 
 /// A unit morph in progress, recorded on the morphing entity (plan
@@ -170,6 +177,14 @@ impl SimWorld {
         into: UnitTypeId,
     ) -> Result<GameCommandReceipt, GameCommandError> {
         let slot = self.validate_selection(player, recipients)?;
+        if recipients.len() > 1
+            && self
+                .choose_morph_source(recipients, into)?
+                .spec
+                .to_selection
+        {
+            return self.admit_morph_to_selection(player, recipients, into);
+        }
         let chosen = self.choose_morph_source(recipients, into)?;
         if let Some(missing) =
             self.missing_prerequisite(player, into, &chosen.spec.requires_structures)?
@@ -253,6 +268,42 @@ impl SimWorld {
             entity.unload_here = None;
         }
         Ok(GameCommandReceipt::Accepted { recipients: 1 })
+    }
+
+    /// Admits a morph whose spec is selection-wide ([`MorphSpec::to_selection`], 5.0.14
+    /// `ToSelection`; plan `2026-12-15-hellbat-archon-battlecruiser` D-1 rule 4) for each of
+    /// `recipients` in selection order, exactly as a command naming that unit alone; a unit
+    /// without the morph, or refused, is skipped. Each admission pays and starts its own morph,
+    /// so a later one may be refused for resources an earlier one spent.
+    ///
+    /// # Errors
+    /// The first refusal when no unit is admitted (so nothing changed); `Invariant` for corrupt
+    /// state at once.
+    fn admit_morph_to_selection(
+        &mut self,
+        player: PlayerId,
+        recipients: &[EntityId],
+        into: UnitTypeId,
+    ) -> Result<GameCommandReceipt, GameCommandError> {
+        let mut admitted = 0;
+        let mut first_refusal = None;
+        for &id in recipients {
+            match self.admit_morph(player, &[id], into) {
+                Ok(GameCommandReceipt::Accepted { recipients }) => admitted += recipients,
+                Ok(GameCommandReceipt::Refunded { .. }) => {}
+                Err(GameCommandError::Invariant(error)) => {
+                    return Err(GameCommandError::Invariant(error))
+                }
+                Err(refusal) => {
+                    first_refusal.get_or_insert(refusal);
+                }
+            }
+        }
+        match (admitted, first_refusal) {
+            (0, Some(refusal)) => Err(refusal),
+            (0, None) => Err(MorphAdmissionError::NoEligibleSource.into()),
+            (recipients, _) => Ok(GameCommandReceipt::Accepted { recipients }),
+        }
     }
 
     /// The first recipient, in selection order, that morphs into `into` and is free to; when an
@@ -408,11 +459,18 @@ impl SimWorld {
         };
         let max_hp = self.effective_max_hp(stage, owner);
         let mobile = spec.mobile_while_morphing && !stage.is_immobile_by_default();
+        let completed = &Self::upgrades_of(&self.player_upgrades, owner).completed_upgrade_slugs;
+        let timing = researched_morph_timing(
+            spec,
+            self.upgrade_catalog.morph_timings(&source.slug),
+            completed,
+        );
+        let ticks = morph_ticks(timing, &mut self.rng);
         let progress = MorphProgress {
             source: source.unit_type_id,
             target: into,
-            remaining: spec.ticks,
-            total: spec.ticks,
+            remaining: ticks,
+            total: ticks,
             paid_minerals: increment.minerals,
             paid_gas: increment.gas,
             supply_delta: increment.supply,
@@ -744,6 +802,77 @@ impl SimWorld {
     }
 }
 
+/// A unit morph's timing for an owner: the authored duration and random maximum, and the
+/// random maximum after research ([`MorphTiming`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct MorphTiming {
+    /// The duration after research, exact ticks.
+    ticks: SimScalar,
+    /// The authored greatest random extra, exact ticks: the range drawn from.
+    authored_max: SimScalar,
+    /// The greatest random extra after research, exact ticks: the range the draw is scaled to.
+    max: SimScalar,
+}
+
+/// The timing of `spec` for an owner who has completed `completed`: its authored duration and
+/// random maximum plus the deltas of every re-timing in `unlocks` (the source archetype's
+/// [`crate::upgrades::UpgradeCatalog::morph_timings`]) that names the spec's target and whose
+/// upgrade is completed (plan `2026-12-15-hellbat-archon-battlecruiser` D-2). Catalog validation
+/// keeps the duration positive and the maximum at least 0; the clamps only keep a catalog
+/// mutated after validation runnable.
+fn researched_morph_timing(
+    spec: &MorphSpec,
+    unlocks: &[MorphTimingUnlock],
+    completed: &BTreeSet<String>,
+) -> MorphTiming {
+    let (ticks, max) = unlocks
+        .iter()
+        .filter(|unlock| unlock.into_slug == spec.into)
+        .filter(|unlock| completed.contains(&unlock.upgrade_slug))
+        .fold(
+            (spec.ticks, spec.random_delay_max_ticks),
+            |(ticks, max), unlock| {
+                (
+                    ticks.saturating_add(unlock.ticks_delta),
+                    max.saturating_add(unlock.random_delay_max_delta),
+                )
+            },
+        );
+    MorphTiming {
+        ticks: ticks.max(SimScalar::from_raw(1)),
+        authored_max: spec.random_delay_max_ticks,
+        max: max.max(SimScalar::ZERO),
+    }
+}
+
+/// A starting unit morph's countdown, exact ticks: the researched duration plus a random extra
+/// uniform over `0..=timing.max` ticks, drawn with `rng`, the world's seeded generator (5.0.14
+/// `CAbilMorph` `RandomDelayMax`; plan `2026-12-15-hellbat-archon-battlecruiser` D-1).
+///
+/// A researched maximum of 0 draws nothing (plan P-3: Smart Servos takes the Hellion's extra to
+/// 0), and neither does a morph authored without an extra, so every such morph keeps the
+/// generator untouched. A positive researched maximum is drawn, as a mode channel's extra
+/// (`world::abilities`, plan `2026-11-05-sc2-deviation-fixes` Amendment 31), over the authored
+/// range and scaled to the researched one, so a research that changes the maximum without
+/// removing it leaves the generator's stream as it was. The extra stays exact: a morph's
+/// countdown is not rounded (plan `2026-12-02-morphs-larva-warpin-power` D-5).
+fn morph_ticks(timing: MorphTiming, rng: &mut impl Rng) -> SimScalar {
+    if timing.max <= SimScalar::ZERO {
+        return timing.ticks;
+    }
+    let range = if timing.authored_max > SimScalar::ZERO {
+        timing.authored_max
+    } else {
+        timing.max
+    };
+    let drawn = rng.gen_range::<i64, _>(0..=range.raw());
+    // The scale `max ÷ range` in exact integer arithmetic; both are non-negative raws and the
+    // quotient lies in 0..=max.
+    let scaled = i128::from(drawn) * i128::from(timing.max.raw()) / i128::from(range.raw());
+    let extra = SimScalar::from_raw(i64::try_from(scaled).unwrap_or(i64::MAX));
+    timing.ticks.saturating_add(extra)
+}
+
 /// Finishes one unit morph whose countdown ended (D-5): the unit becomes the target, its life
 /// and shields by fraction (filled when the spec heals), its energy the target's start energy
 /// when the source had none, and the supply increment moves into the unit's captured supply.
@@ -904,4 +1033,89 @@ pub(super) fn validate_morph_job(
         return Err(state("queued morph differs from reserved supply"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::{morph_ticks, researched_morph_timing, MorphTiming, MorphTimingUnlock};
+    use rand::SeedableRng;
+    use rand_chacha::ChaCha8Rng;
+    use sim_types::{MorphSpec, SimScalar};
+    use std::collections::BTreeSet;
+
+    fn spec(ticks: f64, max: f64) -> MorphSpec {
+        let mut spec: MorphSpec =
+            ron::from_str("(into: \"t\", ticks: 1.0)").expect("invariant: a valid spec");
+        spec.ticks = SimScalar::from_num(ticks);
+        spec.random_delay_max_ticks = SimScalar::from_num(max);
+        spec
+    }
+
+    fn unlock(upgrade: &str, into: &str, ticks: f64, max: f64) -> MorphTimingUnlock {
+        MorphTimingUnlock {
+            upgrade_slug: upgrade.to_owned(),
+            into_slug: into.to_owned(),
+            ticks_delta: SimScalar::from_num(ticks),
+            random_delay_max_delta: SimScalar::from_num(max),
+        }
+    }
+
+    /// Plan `2026-12-15-hellbat-archon-battlecruiser` D-2: only completed re-timings of the
+    /// spec's own target apply, summed; the authored maximum stays the draw's range.
+    #[test]
+    fn a_retiming_applies_to_its_target_once_completed() {
+        let spec = spec(71.5, 4.5);
+        let unlocks = [
+            unlock("servos", "t", -35.5, -4.5),
+            unlock("servos", "other", -10.0, 0.0),
+            unlock("later", "t", -1.0, 0.0),
+        ];
+        let none = BTreeSet::new();
+        let done: BTreeSet<String> = ["servos".to_owned()].into();
+        assert_eq!(
+            researched_morph_timing(&spec, &unlocks, &none),
+            MorphTiming {
+                ticks: SimScalar::from_num(71.5),
+                authored_max: SimScalar::from_num(4.5),
+                max: SimScalar::from_num(4.5),
+            }
+        );
+        assert_eq!(
+            researched_morph_timing(&spec, &unlocks, &done),
+            MorphTiming {
+                ticks: SimScalar::from_num(36),
+                authored_max: SimScalar::from_num(4.5),
+                max: SimScalar::ZERO,
+            }
+        );
+    }
+
+    /// D-1: no extra draws nothing; an extra lands in `0..=max`, exact, and a halved maximum
+    /// scales the same draw, consuming the same words of the generator.
+    #[test]
+    fn the_extra_is_drawn_exactly_and_scaled() {
+        let timing = |max: f64| MorphTiming {
+            ticks: SimScalar::from_num(10),
+            authored_max: SimScalar::from_num(4),
+            max: SimScalar::from_num(max),
+        };
+        let mut rng = ChaCha8Rng::seed_from_u64(3);
+        assert_eq!(morph_ticks(timing(0.0), &mut rng), SimScalar::from_num(10));
+        assert_eq!(rng.get_word_pos(), 0, "a maximum of 0 draws nothing");
+        for seed in 0..32 {
+            let mut full = ChaCha8Rng::seed_from_u64(seed);
+            let mut half = ChaCha8Rng::seed_from_u64(seed);
+            let drawn = morph_ticks(timing(4.0), &mut full);
+            let scaled = morph_ticks(timing(2.0), &mut half);
+            assert!(drawn >= SimScalar::from_num(10) && drawn <= SimScalar::from_num(14));
+            let extra = drawn - SimScalar::from_num(10);
+            let halved = scaled - SimScalar::from_num(10);
+            assert!(
+                (extra / SimScalar::from_num(2) - halved).abs() <= SimScalar::from_raw(1),
+                "seed {seed}"
+            );
+            assert_eq!(full.get_word_pos(), half.get_word_pos());
+        }
+    }
 }

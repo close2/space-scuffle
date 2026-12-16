@@ -26,7 +26,7 @@
                 keyframe_sha256: Some("bf557c377a9455b4c93ddf311ceffea5aa321bfd315b190cffe386670d9dba28"),
                 last_frame_sha256: Some("bf557c377a9455b4c93ddf311ceffea5aa321bfd315b190cffe386670d9dba28"),
                 style_version: Some("g3"),
-                ledger_line: Some(1858),
+                ledger_line: Some(1934),
             ),
             bar_rgb: None,
             decode: Some((
@@ -103,7 +103,7 @@
                 keyframe_sha256: Some("fe1eb9a56210a267d1e328e5f12153a488a1cc75abd71aa1bbbdb4ce3955760e"),
                 last_frame_sha256: Some("fe1eb9a56210a267d1e328e5f12153a488a1cc75abd71aa1bbbdb4ce3955760e"),
                 style_version: Some("g3"),
-                ledger_line: Some(1859),
+                ledger_line: Some(1935),
             ),
             bar_rgb: None,
             seam: Some((

@@ -92,6 +92,7 @@ pub fn open_storm(world: &mut SimWorld, owner: PlayerId, center: SimVec2) {
             origin: center,
             source_point: center,
             target: EffectTarget::Point(center),
+            cast_point: None,
         },
     );
 }

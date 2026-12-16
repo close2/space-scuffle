@@ -1078,6 +1078,7 @@ mod tests {
                 origin: launch,
                 source_point: launch,
                 target: sim_types::EffectTarget::Point(at(17, 16)),
+                cast_point: None,
             },
         );
         let mut bundle = sim_types::TickBundle {
@@ -1568,6 +1569,7 @@ mod tests {
                                 origin: position,
                                 source_point: position,
                                 target: EffectTarget::Point(point),
+                                cast_point: None,
                             },
                         );
                     }

@@ -51,7 +51,13 @@
     // checkpoint changed by the schema. WP4's trace-identity probe left every checkpoint
     // identical at schema 92 with both unhashed, and no tumor burrows in this replay (the §8 (a)
     // counter: 0 open-footprint structure-ticks; evidence §5).
-    checksum_schema: 93,
+    // Re-recorded for plan 2026-12-15-hellbat-archon-battlecruiser WP8 (checksum schema 93 -> 94:
+    // each entity's merge and cast holds, each effect context's cast point and the merge
+    // command's tag 33 are hashed): every checkpoint changed by the schema only. WP5's
+    // trace-identity probe left every checkpoint identical at schema 93 with all of them
+    // unhashed, and no unit of the three analogues, no Hellion morph and no merge is in this
+    // replay (evidence §1 V-10, §4).
+    checksum_schema: 94,
     seed: 0xC0E7_2026_1209,
     total_ticks: 600,
     checkpoint_interval: 50,
@@ -81,17 +87,17 @@
         (tick: 540, squads: ["swarm_pack", "swarm_line"], order: Stop),
     ],
     checksums: [
-        0xf2648399939bbd19,
-        0x96ef067988f3209b,
-        0x15fceee7d3fbea53,
-        0x45ceaf35461f59e1,
-        0xc1e68ef46be410e0,
-        0x2e7562dec1c11a25,
-        0xa4d981363cf5401f,
-        0x2aace5f53a24fcd5,
-        0x06641c840b02b229,
-        0xfcb9a44fe9224220,
-        0x77984ef048e59807,
-        0x17e52cdc2f6591f2,
+        0xb7492e4581ac52d7,
+        0x90629559c7e677cc,
+        0x1f43468f63cf3be0,
+        0x1c15019c131da1e6,
+        0xc0b4a842a925b81c,
+        0x1ec6c2b29e85a2cd,
+        0x77c6b9b0d5b0e893,
+        0xbde8897d9e444d22,
+        0x9070b168dcc7669a,
+        0x5fc7df47673f6e42,
+        0x4ffc019e3e7dbe7c,
+        0xcc880d9970210d54,
     ],
 )

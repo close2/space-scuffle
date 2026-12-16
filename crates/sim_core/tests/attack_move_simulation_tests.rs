@@ -448,6 +448,7 @@ fn test_dual_weapon_ground_air_and_cliffwalker_selection() {
         selectable: true,
         order_targetable: true,
         morph_only: false,
+        merge_only: false,
     };
 
     // 1. Target Ground -> Chooses Ground weapon

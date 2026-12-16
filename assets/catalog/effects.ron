@@ -594,6 +594,15 @@
             (0.70, (0.40, 0.33, 0.27, 0.75)),
             (1.00, (0.92, 0.86, 0.76, 0.80)),
         ],
+        // A tool's strike's dark backing (alpha): a near-black disc, densest at its centre, drawn
+        // under the hot arc point, so the spark keeps its contrast over bright ground seen through
+        // a see-through bubble (grey matting plan A7.15: the orchestrator's choice of a darker
+        // core, 2026-12-15).
+        "weld_backing": [
+            (0.00, (0.000, 0.000, 0.000, 0.00)),
+            (0.35, (0.020, 0.018, 0.016, 0.55)),
+            (1.00, (0.010, 0.009, 0.008, 0.85)),
+        ],
         // A tool's or a cutting beam's spark spray: welding blue-white with an orange tail.
         "weld_hot": [
             (0.00, (0.00, 0.00, 0.00, 0.0)),
@@ -3225,12 +3234,19 @@
                 (block: Particles(emitter: "claw_flecks"), size: (scale: 0.1)),
             ],
         ),
-        // A tool's strike (a worker's cutter): a hot arc point about 12 px across and a spray of
-        // sparks falling round it.
+        // A tool's strike (a worker's cutter): a hot arc point about 12 px across on a dark
+        // backing disc, and a spray of sparks falling round it. The backing (grey matting plan
+        // A7.15) gives the point the contrast over bright ground that the opaque slate atlas
+        // behind it used to give.
         "weld_sparks": (
             class: Minor,
             event: Point,
             layers: [
+                (
+                    block: Sprite(texture: "droplet", ramp: "weld_backing", shape: Radial, soft_depth: 0.1,
+                        sort_bias: -0.10),
+                    size: (scale: 0.44), size_curve: "flash_grow", duration: 0.18, curve: "body_glow",
+                ),
                 (
                     block: Sprite(texture: "droplet", ramp: "tracer_body", shape: Radial, soft_depth: 0.1,
                         sort_bias: -0.05),

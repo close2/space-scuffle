@@ -3,6 +3,11 @@
 - **Asked:** 2026-12-15 (plan [`2026-12-15-hellbat-archon-battlecruiser`](../../plans/2026-12-15-hellbat-archon-battlecruiser.md) §13)
 - **Blocking:** no
 - **Default until answered:** (a), U-65 (a), U-66 (a), U-67 (a), U-68 (a).
+- **State (2026-12-15):** built on every default on branch `roster-build` (plan round B): the Brawler shows
+  `shock_golem` and the Dreadnought `sky_bastion` as interim placeholders under the Directorate grant
+  `Q0224 (b)` in `assets/media/interim_placeholders.ron`; U-65 to U-68 each have their test (plan As built). An
+  answer (b) removes that grant and gates the two train entries and loadouts; (c) is Veo spending; a (b) for U-65 to
+  U-68 changes one rule each.
 
 ## Question
 

@@ -122,6 +122,7 @@ fn test_render_snapshot_full_serialization() {
                 revealed: i == 9,
                 lifted: i == 0,
                 controlled: i == 1,
+                untargetable: i == 2,
             },
             construction_hp_ratio: None,
             raises_itself: false,

@@ -473,6 +473,9 @@ fn actions_every_unit_prompt_matches_the_golden_list() {
     // Re-taken on 2026-12-14 for style generation g3, the grey backdrop (plan
     // 2026-12-09-grey-backdrop-ml-matting WP-H1): every line moves; composed on g2, the prompts
     // still give the previous list exactly.
+    // Extended on 2026-12-15 by the Hellbat, Archon and Battlecruiser analogues (plan
+    // 2026-12-15-hellbat-archon-battlecruiser): 9 new lines, every other line unchanged. No
+    // prompt is sent for them (D-11: interim placeholders).
     let golden = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unit_prompts_golden.txt"),
     )
