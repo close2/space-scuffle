@@ -1,0 +1,158 @@
+//! Temporary assets roots in which one unit's media is a test fixture.
+//!
+//! # Responsibility
+//! Some client tests were written against the legacy slate atlases, which every unit once had:
+//! opaque frames that filled the bubble, and a manifest whose Constructing slice aliased the
+//! Idle frames. The grey matting hand-ins (plan `2026-12-09-grey-backdrop-ml-matting`, WP-H4a to
+//! WP-H4d) replaced the last of them with see-through g3 atlases that publish only the states the
+//! catalog publishes, so no shipped unit atlas is opaque and no unit sphere has Constructing
+//! media. This module builds the root such a test boots from: the shipped root, linked entry by
+//! entry, but for one unit's atlas or manifest, which is derived from its real one:
+//! - [`root_with_opaque_atlas`]: the real frames flattened onto an opaque slate, for the GPU tests
+//!   that measure the pixels a filled bubble changes (`stance_gpu_tests.rs`,
+//!   `cliff_contact_gpu_tests.rs`);
+//! - [`root_with_constructing_alias`]: the real manifest with a Constructing slice over the Idle
+//!   frames, for `lab_scene_tests.rs`' construction slider on a sphere.
+//!
+//! # Invariants
+//! - A fixture is a temporary test fixture (charter §1.2): it lives only in the returned
+//!   temporary directory, never under `assets/`, and is removed with it.
+//! - Every other file is a symbolic link to the shipped one, so the client loads the shipped
+//!   catalog, scenarios, shaders and media through the production runtime path.
+//! - A fixture keeps the unit's real frames and frame size. It has no provenance record, as the
+//!   legacy slate atlases had none; the client presents media by its manifest.
+//! - Unix only: the mirror is made of symbolic links.
+
+#![allow(clippy::expect_used)]
+
+use std::path::Path;
+
+use asset_baker::manifest::{AtlasAlpha, FlipbookAtlasMeta};
+use sim_types::AnimState;
+
+/// The slate an opaque fixture atlas is flattened onto, in sRGB: the dark studio backdrop of the
+/// legacy Veo atlases these tests were written against (`brood_mite`'s measured letterbox bar,
+/// main `1429c811`).
+pub const SLATE_SRGB: [u8; 3] = [40, 42, 61];
+
+/// The shipped root's files of `slug`: its atlas, its manifest and its provenance record.
+fn media_files(slug: &str) -> [String; 3] {
+    [
+        format!("{slug}.png"),
+        format!("{slug}.flipbook.ron"),
+        format!("{slug}.provenance.ron"),
+    ]
+}
+
+/// A temporary root linking every entry of `shipped` and every file of its `textures/` but the
+/// media files of `slug` ([`media_files`]), which the caller writes.
+#[cfg(unix)]
+fn mirror_without(shipped: &Path, slug: &str) -> tempfile::TempDir {
+    let directory = tempfile::tempdir().expect("temporary root");
+    for entry in std::fs::read_dir(shipped).expect("shipped root") {
+        let entry = entry.expect("shipped root entry");
+        if entry.file_name() != "textures" {
+            std::os::unix::fs::symlink(entry.path(), directory.path().join(entry.file_name()))
+                .expect("link to a shipped entry");
+        }
+    }
+    let textures = directory.path().join("textures");
+    std::fs::create_dir(&textures).expect("temporary textures directory");
+    let skipped = media_files(slug);
+    for entry in std::fs::read_dir(shipped.join("textures")).expect("shipped textures") {
+        let entry = entry.expect("shipped texture");
+        let name = entry.file_name();
+        if !skipped.iter().any(|file| name == file.as_str()) {
+            std::os::unix::fs::symlink(entry.path(), textures.join(&name))
+                .expect("link to a shipped texture");
+        }
+    }
+    directory
+}
+
+/// The shipped manifest of `slug`.
+fn shipped_manifest(shipped: &Path, slug: &str) -> FlipbookAtlasMeta {
+    ron::from_str(
+        &std::fs::read_to_string(shipped.join("textures").join(&media_files(slug)[1]))
+            .expect("the unit's shipped manifest"),
+    )
+    .expect("the unit's manifest parses")
+}
+
+/// Writes `meta` as `slug`'s manifest under `root`.
+fn write_manifest(root: &Path, slug: &str, meta: &FlipbookAtlasMeta) {
+    std::fs::write(
+        root.join("textures").join(&media_files(slug)[1]),
+        ron::ser::to_string_pretty(meta, ron::ser::PrettyConfig::default())
+            .expect("the fixture manifest serializes"),
+    )
+    .expect("the fixture manifest is written");
+}
+
+/// Links `slug`'s shipped atlas into `root`.
+#[cfg(unix)]
+fn link_atlas(shipped: &Path, root: &Path, slug: &str) {
+    let atlas = &media_files(slug)[0];
+    std::os::unix::fs::symlink(
+        shipped.join("textures").join(atlas),
+        root.join("textures").join(atlas),
+    )
+    .expect("link to the unit's shipped atlas");
+}
+
+/// A temporary assets root mirroring `shipped`, in which the atlas of unit `slug` is opaque: its
+/// real frames composited (straight alpha, in sRGB) over [`SLATE_SRGB`], with its manifest
+/// declaring opaque alpha and no provenance record. The directory must outlive every process
+/// booted from it.
+///
+/// # Panics
+/// If the shipped root or the unit's atlas cannot be read, or the temporary root not written.
+#[cfg(unix)]
+pub fn root_with_opaque_atlas(shipped: &Path, slug: &str) -> tempfile::TempDir {
+    let directory = mirror_without(shipped, slug);
+    let atlas_file = &media_files(slug)[0];
+    let mut atlas = image::open(shipped.join("textures").join(atlas_file))
+        .expect("the unit's shipped atlas")
+        .to_rgba8();
+    for pixel in atlas.pixels_mut() {
+        let alpha = u32::from(pixel[3]);
+        for (channel, slate) in SLATE_SRGB.iter().enumerate() {
+            let mixed =
+                (u32::from(pixel[channel]) * alpha + u32::from(*slate) * (255 - alpha) + 127) / 255;
+            pixel[channel] = u8::try_from(mixed).expect("invariant: a mix of two bytes is a byte");
+        }
+        pixel[3] = u8::MAX;
+    }
+    atlas
+        .save(directory.path().join("textures").join(atlas_file))
+        .expect("the fixture atlas is written");
+    let mut meta = shipped_manifest(shipped, slug);
+    meta.alpha = AtlasAlpha::Opaque;
+    write_manifest(directory.path(), slug, &meta);
+    directory
+}
+
+/// A temporary assets root mirroring `shipped`, in which the manifest of unit `slug` also has a
+/// Constructing slice: its Idle slice, held on its last frame, as the legacy slate manifests had.
+/// The atlas is the shipped one; the provenance record is left out. The directory must outlive
+/// every app booted from it.
+///
+/// # Panics
+/// If the shipped root or the unit's manifest cannot be read, the manifest has no Idle slice, or
+/// the temporary root cannot be written.
+#[cfg(unix)]
+pub fn root_with_constructing_alias(shipped: &Path, slug: &str) -> tempfile::TempDir {
+    let directory = mirror_without(shipped, slug);
+    link_atlas(shipped, directory.path(), slug);
+    let mut meta = shipped_manifest(shipped, slug);
+    let mut constructing = meta
+        .actions
+        .get(&AnimState::Idle)
+        .copied()
+        .expect("the unit's manifest has an Idle slice");
+    constructing.looping = false;
+    constructing.hold_last_frame = true;
+    meta.actions.insert(AnimState::Constructing, constructing);
+    write_manifest(directory.path(), slug, &meta);
+    directory
+}
