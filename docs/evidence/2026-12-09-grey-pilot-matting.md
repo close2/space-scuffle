@@ -1191,3 +1191,150 @@ identities verified, both `Verified`.
 - **`tools/media_verify/run --rebake auto --diff-base 220cb88e`** on the final tree (a full re-bake): **59 atlases
   with media, 59 passed, 0 failed**, every one re-baked byte for byte, `welder_drone` and `psi_grey` included
   (`~/scratch/wp-h4b/media-verify2.log`). `cargo gate quick`: green.
+
+## 17. WP-H4c: the Nocturne Coven's production hand-in (plan §A7.16)
+
+Not scratch: the atlases of this section are committed under `assets/textures/` on `t3/wp-h4c-handin`. The clips and
+plate sets stay in the media repository (A7.2, A7.3).
+
+- **Inputs.** Media repository at `1f3b91c66206838bc186636049c191862acad5c9` (every Coven clip with its accepted set
+  at `PLATES_ALGORITHM_VERSION` 5), checked out at `~/scratch/media-pipeline`. Release baker of `1429c811`.
+- **Hand-in v2.** `import-handin --media … --clip <stem> --agent "owner (Flow pipeline of the media repository,
+  flow/chain_g3.sh)"` for every non-`damaged` clip of the faction's 43 identities: **77 `external_downloaded`
+  lines**, none refused.
+- **Bake.** As §14, with `--media-source ~/scratch/media-pipeline=1f3b91c6…` (script `~/scratch/wp-h4c/bake.sh`,
+  logs `~/scratch/wp-h4c/bake-logs/`). Ten units bake with the scale-lock overrides of 17.2.
+- **Review.** The owner approved the sheets of the later WP-H4 packages in advance (2026-12-15, §A7.15). The sheets
+  are in `~/scratch/wp-h4c/review/states/`, every frame of every state over `#141414` and `#ebebeb`, with
+  `items.json`. For the owner's eye: a faint white wisp near `vampire_bat_fiend`'s tail in its late Walk frames
+  (the clip's own motion line).
+
+### 17.1 What ships: 30 Coven identities, 70 states, 196.3 MB of PNG
+
+13 units (`abomination_behemoth`, `blighted_bloater`, `blood_batling`, `blood_spitter`, `bone_juggernaut`,
+`crypt_stalker`, `dread_nosferatu`, `necro_acolyte`, `necro_mortar`, `soul_lantern`, `spectral_lasher`,
+`vampire_bat_fiend`, `vampire_matriarch`) and 17 of the 19 structures. Each had been an interim placeholder (a copy
+of a donor's atlas) and ships its first real atlas. Atlases 2.08 MB (`belfry_spire`) to 11.37 MB
+(`spectral_lasher`), 6.54 MB mean (196 314 401 bytes); one commit, under the 300 MB line (S-5). The hand-in commit's
+message says 196.4 MB: that was measured before `vampire_bat_fiend` was re-baked with no Walk cross-fade (17.2).
+
+| Identity | State | Plate set | P-3 | P-5 | P-6 | P-7 | P-9 |
+|---|---|---|---:|---:|---:|---|---|
+| `abomination_behemoth` | idle | `abecdeff00d471a9` | 0 | 0 | 0 | 248–252 | none |
+| `abomination_behemoth` | walk | `368860802aea4651` | 1 | 4 | 0 | 224–271 | none |
+| `abomination_behemoth` | attack | `a1ebb2487cbc16bd` | 0 | 288 | 0 | 199–252 | 2 frames (61..=62, 807..897 px) |
+| `abomination_vault` | idle | `627f40333c236c12` | 1 | 0 | 0 | 363–364 | none |
+| `abomination_vault` | constructing | `dd9dc5e395ddd8ec` | 0 | 0 | 0 | 338–340 | none |
+| `alchemical_ossuary` | idle | `eb94028f8f0f07b7` | 0 | 3 | 4 | 240–242 | none |
+| `alchemical_ossuary` | constructing | `5d50f650d34b9706` | 0 | 3 | 0 | 230–233 | none |
+| `belfry_spire` | idle | `fb2246c0510e6a78` | 1 | 0 | 0 | 87–87 | none |
+| `belfry_spire` | constructing | `76720e2944af0e21` | 0 | 19 | 0 | 78–79 | none |
+| `blighted_bloater` | idle | `bb1d6ff7d50b37e3` | 0 | 0 | 0 | 221–225 | none |
+| `blighted_bloater` | walk | `4ebdf3cc84cc3ac8` | 0 | 0 | 0 | 219–230 | none |
+| `blighted_bloater` | attack | `7630c51910c3ffb3` | 0 | 16 | 0 | 164–226 | none |
+| `blood_batling` | idle | `d136987ad675fe48` | 0 | 0 | 0 | 184–193 | none |
+| `blood_batling` | walk | `abcf064b07be70a9` | 0 | 0 | 0 | 180–189 | none |
+| `blood_batling` | attack | `dc2f260e84b73db5` | 0 | 4 | 0 | 122–188 | 1 frames (8..=8, 264..264 px) |
+| `blood_belfry` | idle | `5381f297ccc0a30a` | 0 | 0 | 0 | 138–139 | none |
+| `blood_belfry` | constructing | `9ae32e7d2e1b8b00` | 0 | 0 | 0 | 122–124 | none |
+| `blood_spitter` | idle | `a748cc30cadf939d` | 0 | 0 | 0 | 201–207 | none |
+| `blood_spitter` | walk | `a7b6a6b8839b8e3e` | 0 | 0 | 0 | 190–206 | none |
+| `blood_spitter` | attack | `65ad49e358d1c12b` | 0 | 0 | 0 | 182–218 | 4 frames (21..=24, 203..373 px) |
+| `blood_well` | idle | `37a665cc2ad88120` | 0 | 0 | 0 | 290–291 | none |
+| `blood_well` | constructing | `d47bb98ad14ec63c` | 0 | 0 | 0 | 300–302 | none |
+| `bone_juggernaut` | idle | `491dc38eb3a1e83e` | 0 | 0 | 0 | 217–218 | none |
+| `bone_juggernaut` | walk | `57592213bf7a1369` | 0 | 4 | 0 | 190–203 | none |
+| `bone_juggernaut` | attack | `eae9f571d84a5b01` | 0 | 0 | 0 | 133–217 | 4 frames (40..=43, 213..261 px) |
+| `bone_turret` | idle | `d726b4686ea50891` | 1 | 0 | 0 | 143–143 | none |
+| `bone_turret` | constructing | `aef8cba333d73d07` | 1 | 54 | 0 | 153–153 | none |
+| `catacomb_shaft` | idle | `160961df202a9bd4` | 0 | 0 | 0 | 268–270 | none |
+| `catacomb_shaft` | constructing | `b3b09e5ed693449e` | 0 | 0 | 0 | 257–259 | none |
+| `cathedral_of_night` | idle | `4fac50824074a43d` | 1 | 4 | 0 | 191–192 | none |
+| `cathedral_of_night` | constructing | `4d7513f3e492484c` | 1 | 9 | 0 | 176–177 | none |
+| `crypt_citadel` | idle | `187b2746f41df701` | 0 | 0 | 0 | 314–316 | none |
+| `crypt_citadel` | constructing | `6a687845e0060148` | 1 | 0 | 0 | 288–290 | none |
+| `crypt_stalker` | idle | `0cce873c02c64010` | 1 | 0 | 0 | 119–123 | none |
+| `crypt_stalker` | walk | `830e6fe910981458` | 0 | 6 | 0 | 108–119 | none |
+| `crypt_stalker` | attack | `969790b5f2faf849` | 0 | 6 | 0 | 83–121 | none |
+| `dread_nosferatu` | idle | `ba7e6053ef20e25b` | 0 | 0 | 0 | 219–283 | none |
+| `dread_nosferatu` | walk | `c209e1204349e958` | 0 | 0 | 0 | 188–242 | none |
+| `dread_nosferatu` | attack | `54e83dbc6a509a1b` | 0 | 0 | 0 | 230–295 | 2 frames (14..=15, 265..843 px) |
+| `flesh_forge` | idle | `cd04e488c009ffb8` | 1 | 0 | 0 | 283–283 | none |
+| `flesh_forge` | constructing | `8b2d6797351ee9db` | 0 | 0 | 0 | 295–296 | none |
+| `gargoyle_perch` | idle | `a19e435983e52cff` | 1 | 0 | 0 | 139–139 | none |
+| `gargoyle_perch` | constructing | `f6394c0bc7cee278` | 1 | 20 | 0 | 125–126 | none |
+| `gargoyle_rookery` | idle | `26f5a33db02d9681` | 0 | 0 | 0 | 167–168 | none |
+| `gargoyle_rookery` | constructing | `c1577b898d23135d` | 0 | 0 | 0 | 170–171 | none |
+| `graveyard_pit` | idle | `314d98c82ab99da7` | 1 | 0 | 0 | 302–303 | none |
+| `graveyard_pit` | constructing | `ca6e8c234d8bf45c` | 0 | 0 | 0 | 291–291 | none |
+| `necro_acolyte` | idle | `a6bb222e4c9ff5e6` | 1 | 0 | 0 | 122–124 | none |
+| `necro_acolyte` | walk | `965b9014ea5ee82b` | 0 | 48 | 0 | 119–131 | none |
+| `necro_mortar` | idle | `689e71c2f773e194` | 0 | 0 | 0 | 207–210 | none |
+| `necro_mortar` | walk | `574dd467bb02a5a6` | 0 | 0 | 0 | 201–211 | none |
+| `necro_mortar` | attack | `ee0c26eb51c689df` | 1 | 0 | 0 | 192–223 | 4 frames (9..=12, 291..707 px) |
+| `necromancy_sanctum` | idle | `c8c66ce6b9d9702b` | 0 | 0 | 0 | 303–304 | none |
+| `necromancy_sanctum` | constructing | `abde7cccbf70a308` | 0 | 3 | 0 | 279–283 | none |
+| `plague_vat` | idle | `4ee37a95df2263ee` | 0 | 5 | 0 | 348–348 | none |
+| `plague_vat` | constructing | `d22c647b263491f0` | 1 | 11 | 0 | 336–343 | none |
+| `shadow_tunnel` | idle | `541d84c307576def` | 0 | 0 | 0 | 259–260 | none |
+| `shadow_tunnel` | constructing | `4ad0e5ec3d3febc3` | 0 | 0 | 0 | 227–229 | none |
+| `soul_lantern` | idle | `24ae64e03d46b4bf` | 0 | 0 | 0 | 200–233 | 2 frames (6..=7, 241..287 px) |
+| `soul_lantern` | walk | `c60710d61bb495bc` | 1 | 3 | 0 | 198–234 | 4 frames (54..=57, 317..394 px) |
+| `spectral_lasher` | idle | `86f47894b5a39173` | 0 | 0 | 0 | 132–155 | 1 frames (10..=10, 216..216 px) |
+| `spectral_lasher` | walk | `1f5cfe5b3525cdc4` | 0 | 153 | 0 | 172–204 | 2 frames (29..=30, 221..501 px) |
+| `vampire_bat_fiend` | idle | `ef345d1350cc1326` | 0 | 0 | 0 | 151–174 | none |
+| `vampire_bat_fiend` | walk | `2637bfcd2a79d9f0` | 0 | 34 | 0 | 133–169 | none |
+| `vampire_bat_fiend` | attack | `814420d273c9292e` | 0 | 0 | 0 | 167–179 | 1 frames (13..=13, 202..202 px) |
+| `vampire_keep` | idle | `23f623ea343c40af` | 0 | 0 | 0 | 257–257 | none |
+| `vampire_keep` | constructing | `c50f8ad5f4cf240d` | 0 | 7 | 0 | 239–240 | none |
+| `vampire_matriarch` | idle | `3415d004be0f00e2` | 0 | 0 | 0 | 170–174 | none |
+| `vampire_matriarch` | walk | `9c77f7013ea062af` | 0 | 14 | 0 | 157–169 | none |
+| `vampire_matriarch` | attack | `895390365ce056e8` | 0 | 4 | 0 | 167–183 | none |
+
+
+### 17.2 Scale-lock overrides
+
+The default lock refused these states' seam repair (fitted growth, largest departure from the fitted line, against
+0.5 %). Each now has `scale_lock: false` in `loops.overrides` under the owner's `pulse_bot` decision as the
+orchestrator extended it (§A7.16). The cross-fade was judged on the sheets' restart frames (the last three frames
+and frame 0).
+
+| Identity | State | Growth | Departure | Cross-fade | Why |
+|---|---|---:|---:|---:|---|
+| `crypt_stalker` | Idle | −2.55 % | 2.79 % | 2 | body single; an arm blends |
+| `blighted_bloater` | Walk | 0.98 % | 5.10 % | 0 | ground Walk |
+| `blood_spitter` | Walk | −1.64 % | 5.58 % | 0 | ground Walk |
+| `vampire_bat_fiend` | Walk | −8.16 % | 16.29 % | 0 | a cross-fade of 2 doubled the whole body |
+| `dread_nosferatu` | Idle | 10.36 % | 10.64 % | 2 | body single; the wings blend |
+| `abomination_behemoth` | Walk | −2.34 % | 10.79 % | 0 | ground Walk |
+| `vampire_matriarch` | Walk | 4.90 % | 8.21 % | 0 | ground Walk |
+| `necro_acolyte` | Idle | −1.40 % | 1.27 % | 2 | body single |
+| `spectral_lasher` | Idle | 3.86 % | 9.53 % | 2 | body single; the wings blend |
+| `spectral_lasher` | Walk | −4.34 % | 12.33 % | 2 | body single; the wings blend |
+| `blood_batling` | Idle | −1.02 % | 5.46 % | 2 | body single |
+| `blood_batling` | Walk | −1.27 % | 1.65 % | 0 | ground Walk |
+
+### 17.3 What does not ship
+
+Each keeps its interim placeholder (Q0227 (b)).
+
+| Identity | Cause | Figures |
+|---|---|---|
+| `ghoul_thrall` | No g3 Cast clip; it publishes Cast (`PublishedActionMissing`) | Walk also refused by the scale lock: growth −1.34 %, departure 8.23 % |
+| `dread_gargoyle` | No g3 Attack clip | Idle refused by the scale lock: 5.80 %, 8.58 % |
+| `grave_burrower` | No g3 Attack clip | Walk refused by the scale lock: −0.53 %, 1.04 % |
+| `soul_ferry`, `crypt_grub`, `burial_shroud`, `blighted_bloater_shroud`, `necro_mortar_shroud`, `grave_burrower_shroud`, `dread_nosferatu_shroud`, `soul_ferry_shroud`, `grave_cairn`, `shadow_maw` | No g3 clip at all | — |
+
+The ledger lines of the held identities' clips stay as genuine hand-ins.
+
+### 17.4 Verification
+
+- `audit-media --strict --ledger docs/evidence/veo/ledger.jsonl`: 34 of 34 required identities verified; all 30 new
+  atlases `Verified`. `placeholders check`: 80 placeholders, every one installed.
+- **`tools/media_verify/run --rebake auto --diff-base 1429c811`** (a full re-bake, since `media_style.ron` changed)
+  against a blobless clone of the public repository at both pins: **58 atlases with media, 58 passed, 0 failed**,
+  every one re-baked byte for byte (`~/scratch/wp-h4c/media-verify.log`).
+- **Tests** (lavapipe, one target at a time): `asset_baker` `matte_v2_tests`, `media_tests`, `placeholder_tests`,
+  `handin_tests`, `plates_tests`, `provenance_tests`, and the client's `runtime_media_tests`, `battle_card_tests` and
+  `smog_golden_tests`: green. `smog_golden_tests` passes 19 of 19 with `main`'s goldens; the Coven atlases move none
+  of them. `cargo gate quick`: green. The client GPU targets are left to the package tier.

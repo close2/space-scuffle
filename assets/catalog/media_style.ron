@@ -705,6 +705,54 @@
                 Attack: (pin_end: true, seam: None),
                 Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
             },
+            // The Nocturne Coven's g3 states (grey matting plan Amendment 7, WP-H4c, 2026-12-15): no
+            // scale lock. The default lock refuses the seam repair of these plated clips, whose
+            // subject changes size in a way that is no steady zoom (fitted growth, largest
+            // departure, against 0.5 %): crypt_stalker Idle -2.55 %, 2.79 %; blighted_bloater Walk
+            // 0.98 %, 5.10 %; blood_spitter Walk -1.64 %, 5.58 %; vampire_bat_fiend Walk -8.16 %,
+            // 16.29 %; dread_nosferatu Idle 10.36 %, 10.64 %; abomination_behemoth Walk -2.34 %,
+            // 10.79 %; vampire_matriarch Walk 4.90 %, 8.21 %; necro_acolyte Idle -1.40 %, 1.27 %;
+            // spectral_lasher Idle 3.86 %, 9.53 % and Walk -4.34 %, 12.33 %; blood_batling Idle
+            // -1.02 %, 5.46 % and Walk -1.27 %, 1.65 %. The owner decided on 2026-12-15 to "ignore
+            // the size-inconsistency" of pulse_bot, and the orchestrator extended that decision to
+            // every scale-lock seam refusal of the WP-H4 packages. Ground Walks take no cross-fade,
+            // as the Swarm twins' (a cross-fade doubles the legs at the restart);
+            // vampire_bat_fiend's Walk takes none either, because a cross-fade of 2 showed a double
+            // image of the whole body on its review sheet. The other states keep the default
+            // cross-fade of 2: on their sheets the body stays single and only an arm or the wings
+            // blend at the restart.
+            "crypt_stalker": {
+                Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
+            },
+            "blighted_bloater": {
+                Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
+            },
+            "blood_spitter": {
+                Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
+            },
+            "vampire_bat_fiend": {
+                Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
+            },
+            "dread_nosferatu": {
+                Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
+            },
+            "abomination_behemoth": {
+                Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
+            },
+            "vampire_matriarch": {
+                Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
+            },
+            "necro_acolyte": {
+                Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
+            },
+            "spectral_lasher": {
+                Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
+                Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
+            },
+            "blood_batling": {
+                Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
+                Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
+            },
             "amber_pollen_dome": {
                 Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
                 Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
