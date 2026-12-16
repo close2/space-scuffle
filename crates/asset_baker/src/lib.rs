@@ -56,6 +56,9 @@
 //!   a checkout of the media repository, which the bake cites as `ExternalClip` origins.
 //! - [`provenance`]: Provenance records written with each bake, the data-defined required set,
 //!   and the checks behind the audit's `Verified` status.
+//! - [`still`], [`still_handin`], [`neutral_still`], [`sprite_bake`]: neutral map-object stills
+//!   with real transparency, their checks (P-S1 to P-S5), their ledger lines (Flow hand-in or
+//!   image API) and their bake into billboard sprites with provenance (`bake-sprite`).
 //! - [`rebake`]: Re-bakes an atlas from its provenance record with the current matte spec,
 //!   and says whether its inputs changed (`rebake --changed-only`).
 //! - [`media_audit`]: The read-only audit of installed media; `--strict` over the required set.
@@ -95,6 +98,7 @@ pub mod media;
 pub mod media_audit;
 pub mod media_verify;
 pub mod mode_media;
+pub mod neutral_still;
 pub mod omni_client;
 pub mod paid_clip;
 pub mod placeholders;
@@ -103,6 +107,9 @@ pub mod procedural_generator;
 pub mod prompts;
 pub mod provenance;
 pub mod rebake;
+pub mod sprite_bake;
+pub mod still;
+pub mod still_handin;
 pub mod style_generations;
 pub mod terrain_texture;
 pub mod terrain_theme;

@@ -317,6 +317,12 @@ pub enum LedgerEvent {
         /// generations existed, and then not written, so those lines keep their bytes.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         style_version: Option<String>,
+        /// The request's `generationConfig` as sent, for a request whose settings go beyond
+        /// the model, the prompt and the seed (a transparent still, plan
+        /// `2026-12-16-neutral-images-with-alpha` Amendment 1). Absent from older lines, and
+        /// then not written.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        generation_config: Option<serde_json::Value>,
     },
     /// An image request returned an image, which was written and validated.
     ImageDownloaded {
@@ -699,6 +705,43 @@ pub enum LedgerEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         media: Option<MediaHandin>,
     },
+    /// A neutral map object's still with real transparency, made by an outside generator
+    /// (Google Flow) in the media repository and checked by `import-handin --still` (plan
+    /// `2026-12-16-neutral-images-with-alpha`, D-4). Free: the generation was paid by the
+    /// owner's Flow plan.
+    ExternalStillDownloaded {
+        /// The `map_entity_visuals.ron` entry the still is a candidate for.
+        catalog_entry: String,
+        /// The generator as the generation log names it (e.g. `Nano Banana 3 (Flow, 2K, x1,
+        /// thinking medium)`).
+        model: String,
+        /// The exact prompt sent, from the media repository's request list.
+        prompt: String,
+        /// SHA-256 of `prompt`, lowercase hex.
+        prompt_sha256: String,
+        /// The style generation whose still text ends the prompt.
+        style_version: Option<String>,
+        /// SHA-256 of the still's file, lowercase hex.
+        sha256: String,
+        /// The still's width in pixels.
+        width: u32,
+        /// The still's height in pixels.
+        height: u32,
+        /// The media repository commit that holds the still, 40 lowercase hex digits.
+        media_commit: String,
+        /// The still's path relative to the checkout's root.
+        media_path: String,
+        /// The request list the prompt was read from, relative to the root.
+        prompts: String,
+        /// SHA-256 of that request list as read.
+        prompts_sha256: String,
+        /// The still's entry in the generation log, verbatim.
+        log_entry: String,
+        /// Who ran the generator.
+        generator_agent: String,
+        /// Cost charged to this project's budget, in US cents: always 0.
+        cost_usd_cents: u64,
+    },
     /// A start picture (pin) generated outside this pipeline and handed in under
     /// `docs/media/veo-handin/<slug>/pin/`, after `import-handin` checked its bytes, its format,
     /// its prompt and its derivation from the generator's original. `install-pin` installs only
@@ -893,7 +936,15 @@ pub enum ImageRequestKind {
     /// A unit's 16:9 start picture on the key backdrop (`generate-pin`, plan
     /// `2026-12-03-swarm-media` A1.4). Its `set` is [`UNIT_PIN_SET`] and its `element` the slug.
     UnitPin,
+    /// A neutral map object's still with real transparency (`generate-still`, plan
+    /// `2026-12-16-neutral-images-with-alpha` Amendment 1). Its `set` is [`NEUTRAL_STILL_SET`]
+    /// and its `element` the `map_entity_visuals.ron` entry.
+    NeutralStill,
 }
+
+/// The `set` of the image-model lines of a neutral map object's still
+/// ([`ImageRequestKind::NeutralStill`]): their `element` is the visual catalog's entry.
+pub const NEUTRAL_STILL_SET: &str = "neutral_still";
 
 /// The `set` of the image-model lines of a unit's start picture ([`ImageRequestKind::UnitPin`]):
 /// their `element` is the catalog slug. Effect texture sets are named after effects
@@ -934,6 +985,7 @@ impl LedgerEvent {
             | Self::ModeClipRejected { .. }
             | Self::ModeClipRejectionWithdrawn { .. }
             | Self::ExternalPinDownloaded { .. }
+            | Self::ExternalStillDownloaded { .. }
             | Self::PinInstalled { .. } => None,
         }
     }
@@ -1064,6 +1116,7 @@ impl LedgerEvent {
             | Self::ImageQuotaRefused { .. }
             | Self::ImageRequestFailed { .. }
             | Self::ExternalPinDownloaded { .. }
+            | Self::ExternalStillDownloaded { .. }
             | Self::PinInstalled { .. } => return None,
         })
     }
