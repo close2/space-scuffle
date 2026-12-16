@@ -13971,8 +13971,8 @@ ran once on the scenes and runs below. `P52R=0` reproduces HB's rows byte for by
 
 **What the prototype shows.**
 - **Clause 2 does B-377's work where B-377 lives.**
-  - `cross`'s residual 5 are in 420 (3), 503 and 560, the scenes that hold HB's class O give-ups and their
-    neighbours (§10.68).
+  - `cross`'s residual 5 are in 420 (3), 503 and 560. HB's four class O give-ups are 420 #10 and #3, 503 #3 and
+    623 #13 (§10.68).
   - `cross` 63 #6 walks on as §56.2 describes.
   - `hold-line` loses a third of its give-ups.
 - **Clause 1 fires in the showcase only.** #7 stands on 49 of its stalled ticks and is held there, so its give-up
@@ -13981,8 +13981,9 @@ ran once on the scenes and runs below. `P52R=0` reproduces HB's rows byte for by
 - **The risk the trial must read: `enemy-press` deadlocks.**
   - Three of the five moved scenes carry the rise: 8 (15 → 37), 18 (1 → 40) and 23 (15 → 23).
   - Scene 18 was traced. The only rule event before the divergence is unit #4, on a walk that is not an attack-move
-    (`am` 0). It is closing at t631–632, deferred two ticks past 250, and given up at t633. From there the scene diverges, and at its end 40 attackers
-    stand pressed against the line instead of 1. Its `standing_wasted` falls (253 → 79).
+    (`am` 0). It is closing at t631–632, deferred two ticks past 250, and given up at t633.
+  - From there the scene diverges. At its end, 40 attackers stand pressed against the line instead of 1, and its
+    `standing_wasted` falls (253 → 79).
   - `deadlocked` counts a unit with a goal that has not moved for its last 50 ticks. In `enemy-press`, no attacker can
     reach its goal on either arm (done is 0 on both).
   - Q3 reads the family's deadlocks + give-ups against HB's interval over 1,000 seeds. This prototype is 30 seeds and
