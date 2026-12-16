@@ -24,3 +24,5 @@ Stop rule S-H128 defers B-359 after a second miss. The choices are:
   pre-registered trial on development seeds only (Q0162).
 
 ## Answer
+
+(b) Allow a third pre-registered rule for B-359 (e.g. `D-H20` with diagonal map-corner segments excluded) on development seeds — agreed (2026-12-16).

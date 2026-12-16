@@ -106,3 +106,7 @@ The landing you approved in (c) stopped on two of the bars you kept binding. Whi
 
 **Recommendation:** (c). The deadlocks are the failure that sank the first wall-bumping probe, and the speed floor is
 yours. Meanwhile, trial K goes ahead under (b) or (c), since it changes target choice, not wall contact.
+
+## Follow-up Answer
+
+(c) Withhold `D-H9` and plan a variant that keeps the straight-wall gains without the new corner deadlocks and extra solver work (pre-registered trial; Trial SC re-based on it) — agreed (2026-12-16).

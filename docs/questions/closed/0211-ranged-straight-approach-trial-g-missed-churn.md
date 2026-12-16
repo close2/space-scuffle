@@ -39,3 +39,7 @@ Options:
   B-294's cause 1 stays open.
 - **(c) Re-plan a variant** that keeps the straight-approach choice but holds the first pick, so it doesn't switch
   back. That needs a new pre-registered trial (a new amendment, not a change to this one).
+
+## Answer
+
+(c) Re-plan a variant of `D-H12` that keeps the straight-approach preference but holds its first pick so it does not flip-flop (new pre-registered trial) — agreed (2026-12-16).
