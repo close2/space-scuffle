@@ -3,10 +3,19 @@
 //! # Architectural Responsibilities
 //! In accordance with Plan 21 §5.7b (`docs/plans/21b-plan-map-editor.md`),
 //! this binary boots a real windowed Bevy application (1600x900), instantiates the production
-//! shared terrain renderer ([`client::terrain`]), loads `showcase_canyon.scmap.ron` under the
-//! theme named by `--theme` (default: the first entry of `catalog/terrain_themes.ron`) with the
-//! cliff shape of the shipped unit catalog (`CliffShape::for_units`), and
-//! captures screenshots from five canonical camera poses:
+//! shared terrain renderer ([`client::terrain`]), loads the map named by `--map` (default:
+//! `maps/showcase_canyon.scmap.ron`, relative to the assets root) under the theme named by
+//! `--theme` (default: the first entry of `catalog/terrain_themes.ron`) with the cliff shape of
+//! the shipped unit catalog (`CliffShape::for_units`), and captures screenshots.
+//!
+//! `--pose all` (the default) captures the five canonical perspective poses below, with the
+//! editor's cell grid drawn. `--pose topdown` captures one image, `topdown.png`: an orthographic
+//! camera looking straight down at the map's centre, world `+x` to the right and world `+z` (the
+//! map's cell `y`) down, at `TOPDOWN_PX_PER_UNIT` pixels per world unit, with every overlay off
+//! (no grid) and the theme's own sun. The map is centred in the image, so pixel
+//! `(800 + (x - w/2) * 8, 450 + (z - h/2) * 8)` shows world point `(x, z)` of a `w`×`h` map; the
+//! tiling metric of `client_diagnostics::tiling_metric` reads it with that framing (plan
+//! `docs/plans/2026-12-16-map-look.md` §6, T-1 and T-2). The five poses:
 //! 1. `overview`: Full 64x64 battlefield overview (target (32, 32), distance 70).
 //! 2. `p0_base`: Player 0 high plateau base with 45° staircase edges and ramp D (target (12, 12), distance 28).
 //! 3. `mesa`: Two-level wall rows 35..=37, ramp G, and guard rails (target (32, 30), distance 24).
@@ -16,23 +25,26 @@
 //!    `docs/plans/2026-11-09-ramp-geometry.md`).
 //!
 //! # Failure Modes & Exit Codes
-//! - Exit `0`: All five screenshots successfully written to disk.
+//! - Exit `0`: Every screenshot of the pose set successfully written to disk.
 //! - Exit `1`: Any pipeline shader compilation failure (`CachedPipelineState::Err`), or a
-//!   [`PreviewError`] before the window opens (output directory, map or theme), returned from
-//!   `main` with its message.
+//!   [`PreviewError`] before the window opens (output directory, map, theme, or a map too large
+//!   for the top-down framing), returned from `main` with its message.
 //! - Exit `2`: Timeout exceeding 600 rendered frames before completing all captures.
 //! - Exit `3`: The terrain hierarchy could not be spawned; the typed error is printed.
 
 use asset_baker::{TerrainTheme, TerrainThemeCatalog, TerrainThemeError};
 use bevy::app::AppExit;
 use bevy::prelude::*;
+use bevy::render::camera::{OrthographicProjection, Projection, ScalingMode};
 use bevy::render::render_resource::{CachedPipelineState, PipelineCache};
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
 use bevy::render::{Render, RenderApp};
 use bevy::window::PresentMode;
 use clap::Parser;
 use client::resolve_assets_dir;
-use client::terrain::{spawn_terrain, CliffShape, TerrainChunks, TerrainPlugin};
+use client::terrain::{
+    spawn_terrain_owned, CliffShape, TerrainChunks, TerrainLayers, TerrainPlugin,
+};
 use sim_core::catalog::{CatalogLoadError, RuntimeCatalogs};
 use sim_map::map_format::{MapFile, MapFormatError};
 use sim_map::GameMap;
@@ -46,8 +58,17 @@ const EXIT_CODE_PIPELINE_ERROR: NonZeroU8 = NonZeroU8::MIN;
 const EXIT_CODE_TIMEOUT: NonZeroU8 = NonZeroU8::MIN.saturating_add(1);
 const EXIT_CODE_SPAWN_FAILED: NonZeroU8 = NonZeroU8::MIN.saturating_add(2);
 
-/// Map previewed, relative to the assets root.
+/// Map previewed when `--map` is not given, relative to the assets root.
 const PREVIEW_MAP: &str = "maps/showcase_canyon.scmap.ron";
+
+/// Window size in pixels; the top-down framing is centred in it.
+const WINDOW_SIZE: (f32, f32) = (1600.0, 900.0);
+
+/// Pixels per world unit of the top-down pose (plan `2026-12-16-map-look` §6, T-1).
+const TOPDOWN_PX_PER_UNIT: f32 = 8.0;
+
+/// Height of the top-down camera above the ground plane, in world units: above every plateau.
+const TOPDOWN_CAMERA_HEIGHT: f32 = 100.0;
 
 /// Why the preview could not start.
 #[derive(Debug, thiserror::Error)]
@@ -78,6 +99,21 @@ enum PreviewError {
     /// `--theme` names no theme of the catalog.
     #[error("no terrain theme {slug:?} in {catalog:?}")]
     UnknownTheme { slug: String, catalog: PathBuf },
+    /// The map is too large for the window at the top-down scale.
+    #[error(
+        "a {width}x{height} map does not fit the {}x{} window at {TOPDOWN_PX_PER_UNIT} px per unit",
+        WINDOW_SIZE.0, WINDOW_SIZE.1
+    )]
+    TopDownDoesNotFit { width: u32, height: u32 },
+}
+
+/// Which captures a run takes.
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+enum PoseSet {
+    /// The five canonical perspective poses, editor grid on.
+    All,
+    /// One orthographic top-down capture of the whole map, every overlay off.
+    Topdown,
 }
 
 /// CLI command line options for `terrain_preview`.
@@ -91,6 +127,14 @@ struct CliArgs {
     /// Slug of the terrain theme to render (default: the first theme of the catalog).
     #[arg(long)]
     theme: Option<String>,
+
+    /// Map to render: an absolute path, or one relative to the assets root.
+    #[arg(long, default_value = PREVIEW_MAP)]
+    map: PathBuf,
+
+    /// The captures to take.
+    #[arg(long, value_enum, default_value_t = PoseSet::All)]
+    pose: PoseSet,
 }
 
 /// The map and theme the preview renders, loaded before the app starts.
@@ -104,9 +148,10 @@ struct PreviewScene {
 }
 
 impl PreviewScene {
-    /// Loads the preview map and the theme `slug` (or the catalog's first) from `assets_dir`.
-    fn load(assets_dir: PathBuf, slug: Option<&str>) -> Result<Self, PreviewError> {
-        let map_path = assets_dir.join(PREVIEW_MAP);
+    /// Loads the map `map` (absolute, or relative to `assets_dir`) and the theme `slug` (or the
+    /// catalog's first) from `assets_dir`.
+    fn load(assets_dir: PathBuf, map: &Path, slug: Option<&str>) -> Result<Self, PreviewError> {
+        let map_path = assets_dir.join(map);
         let map = MapFile::load(&map_path)
             .and_then(|file| file.decode())
             .and_then(|doc| doc.to_game_map())
@@ -190,6 +235,61 @@ const POSES: [CameraPose; 5] = [
     },
 ];
 
+/// One capture: its file stem and its camera transform.
+#[derive(Debug, Clone, Copy)]
+struct Shot {
+    name: &'static str,
+    transform: Transform,
+}
+
+/// The shots of `set` for a `width`×`height` map.
+///
+/// # Errors
+/// [`PreviewError::TopDownDoesNotFit`] when the top-down framing cannot hold the map.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "map sides are at most a few hundred cells"
+)]
+fn shots(set: PoseSet, width: u32, height: u32) -> Result<Vec<Shot>, PreviewError> {
+    match set {
+        PoseSet::All => Ok(POSES
+            .iter()
+            .map(|pose| Shot {
+                name: pose.name,
+                transform: compute_pose_transform(pose),
+            })
+            .collect()),
+        PoseSet::Topdown => {
+            let (w, h) = (width as f32, height as f32);
+            if w * TOPDOWN_PX_PER_UNIT > WINDOW_SIZE.0 || h * TOPDOWN_PX_PER_UNIT > WINDOW_SIZE.1 {
+                return Err(PreviewError::TopDownDoesNotFit { width, height });
+            }
+            let centre = Vec3::new(w / 2.0, 0.0, h / 2.0);
+            // Looking down -Y with screen-up along world -Z puts world +X right and +Z down.
+            let transform = Transform::from_translation(centre + Vec3::Y * TOPDOWN_CAMERA_HEIGHT)
+                .looking_at(centre, Vec3::NEG_Z);
+            Ok(vec![Shot {
+                name: "topdown",
+                transform,
+            }])
+        }
+    }
+}
+
+/// The camera projection of `set`: Bevy's default perspective, or an orthographic projection at
+/// `TOPDOWN_PX_PER_UNIT` pixels per world unit.
+fn projection(set: PoseSet) -> Projection {
+    match set {
+        PoseSet::All => Projection::default(),
+        PoseSet::Topdown => Projection::Orthographic(OrthographicProjection {
+            scaling_mode: ScalingMode::WindowSize,
+            scale: 1.0 / TOPDOWN_PX_PER_UNIT,
+            far: 2.0 * TOPDOWN_CAMERA_HEIGHT,
+            ..OrthographicProjection::default_3d()
+        }),
+    }
+}
+
 fn compute_pose_transform(pose: &CameraPose) -> Transform {
     let pitch_rad = 55.0 * (std::f32::consts::PI / 180.0);
     let rotation = Quat::from_rotation_x(-pitch_rad);
@@ -219,6 +319,8 @@ enum StepState {
 #[derive(Resource)]
 struct PreviewState {
     out_dir: PathBuf,
+    pose_set: PoseSet,
+    shots: Vec<Shot>,
     current_pose_idx: usize,
     step_state: StepState,
     total_frames: u32,
@@ -230,7 +332,8 @@ struct PreviewCamera;
 fn main() -> Result<AppExit, PreviewError> {
     let args = CliArgs::parse();
     create_output_directory(&args.out)?;
-    let scene = PreviewScene::load(resolve_assets_dir(), args.theme.as_deref())?;
+    let scene = PreviewScene::load(resolve_assets_dir(), &args.map, args.theme.as_deref())?;
+    let shots = shots(args.pose, scene.map.width(), scene.map.height())?;
 
     let pipeline_sync = PipelineSync {
         has_pending: Arc::new(AtomicBool::new(true)),
@@ -243,7 +346,7 @@ fn main() -> Result<AppExit, PreviewError> {
         client::presentation::GamePresentationPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "Space Scuffle — Terrain Preview & Render Verification".into(),
-                resolution: (1600.0_f32, 900.0_f32).into(),
+                resolution: WINDOW_SIZE.into(),
                 present_mode: PresentMode::AutoNoVsync,
                 ..default()
             }),
@@ -258,6 +361,8 @@ fn main() -> Result<AppExit, PreviewError> {
     .insert_resource(scene)
     .insert_resource(PreviewState {
         out_dir: args.out,
+        pose_set: args.pose,
+        shots,
         current_pose_idx: 0,
         step_state: StepState::WaitingForReadiness,
         total_frames: 0,
@@ -284,10 +389,14 @@ fn setup_preview_scene(
     mut std_materials: ResMut<'_, Assets<StandardMaterial>>,
     mut images: ResMut<'_, Assets<Image>>,
     scene: Res<'_, PreviewScene>,
+    state: Res<'_, PreviewState>,
     mut exit_events: EventWriter<'_, AppExit>,
 ) {
+    // The top-down capture is measured, so it draws no overlay; the perspective poses keep the
+    // terrain's default overlays (the editor grid).
+    let overlay_flags = (state.pose_set == PoseSet::Topdown).then_some(0);
     // Spawn terrain hierarchy, lighting, and void backdrop
-    if let Err(error) = spawn_terrain(
+    if let Err(error) = spawn_terrain_owned(
         &mut commands,
         &mut meshes,
         &mut terrain_materials,
@@ -297,15 +406,26 @@ fn setup_preview_scene(
         scene.map.clone(),
         scene.cliff_shape,
         &scene.assets_dir,
+        None,
+        overlay_flags,
+        TerrainLayers::default(),
     ) {
         eprintln!("CRITICAL: cannot spawn the terrain hierarchy: {error}; exiting code 3");
         exit_events.send(AppExit::Error(EXIT_CODE_SPAWN_FAILED));
         return;
     }
 
-    // Spawn 3D camera configured for first pose
-    let initial_transform = compute_pose_transform(&POSES[0]);
-    commands.spawn((Camera3d::default(), initial_transform, PreviewCamera));
+    // Spawn the 3D camera at the first shot
+    let initial_transform = state
+        .shots
+        .first()
+        .map_or_else(Transform::default, |shot| shot.transform);
+    commands.spawn((
+        Camera3d::default(),
+        projection(state.pose_set),
+        initial_transform,
+        PreviewCamera,
+    ));
 }
 
 #[expect(
@@ -357,21 +477,20 @@ fn update_preview_poses(
     }
     state.total_frames += 1;
 
-    if state.current_pose_idx >= POSES.len() {
+    if state.current_pose_idx >= state.shots.len() {
         println!(
             "All {} poses successfully written to disk. Exiting 0.",
-            POSES.len()
+            state.shots.len()
         );
         exit_events.send(AppExit::Success);
         return;
     }
 
-    let pose = POSES[state.current_pose_idx];
+    let pose = state.shots[state.current_pose_idx];
 
     // Ensure camera transform matches current pose
     if let Ok(mut transform) = cam_query.get_single_mut() {
-        let target_transform = compute_pose_transform(&pose);
-        *transform = target_transform;
+        *transform = pose.transform;
     }
 
     let chunks_ready = terrain_chunks.chunks.iter().all(|c| !c.dirty);
@@ -410,8 +529,8 @@ fn update_preview_poses(
                         state.current_pose_idx += 1;
                         state.step_state = StepState::WaitingForReadiness;
 
-                        if state.current_pose_idx >= POSES.len() {
-                            println!("All five poses captured successfully! Exiting 0.");
+                        if state.current_pose_idx >= state.shots.len() {
+                            println!("All poses captured successfully! Exiting 0.");
                             exit_events.send(AppExit::Success);
                         }
                     }

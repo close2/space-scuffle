@@ -2,9 +2,10 @@
 //!
 //! # Responsibility
 //! This crate owns the real-GPU capture harness, the transparent-phase audit, the native input
-//! probe, the capture input fixtures, the frame-budget measurement, the showcase video and the
-//! effect lab's contact sheets. Each one builds the production application through the
-//! public `client` API and attaches itself through ordinary plugins, schedules and state.
+//! probe, the capture input fixtures, the frame-budget measurement, the showcase video, the
+//! effect lab's contact sheets and the terrain tiling metric (`tiling_metric`). Each one that
+//! runs the game builds the production application through the public `client` API and attaches
+//! itself through ordinary plugins, schedules and state; the tiling metric only reads captures.
 //!
 //! # Place in the workspace
 //! The dependency runs one way: `client_diagnostics` depends on `client`. The client must never
@@ -26,3 +27,4 @@ pub mod palette_fixture;
 pub mod runtime_capture;
 pub mod shell_order_audit;
 pub mod showcase;
+pub mod tiling_metric;
