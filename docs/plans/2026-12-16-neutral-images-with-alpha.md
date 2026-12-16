@@ -425,3 +425,20 @@ All in [Q0230](../questions/open/0230-neutral-object-look.md), non-blocking:
 - **The Vertex AI image route with alpha:** not tested here (D-2); a separate, budgeted experiment if the owner wants
   generation without Flow.
 - **Minimap marks** use catalog colours, not the sprites; unchanged.
+
+## Amendment 1 (orchestrator, 2026-12-16): generation through the Gemini API (owner)
+
+The owner (2026-12-16): "you may use the API instead of Flow in the browser (unless it gives different results); the browser was
+just to avoid API costs using the included credits from my Gemini plan." A Gemini key is already configured for `asset_baker`
+(`veo_client::resolve_credentials_from`: `.env` / `tmp/api-key.txt`), so WP-G need not wait for the owner's Flow session.
+
+Decision:
+- **WP-G runs through the API** with the same image model the media repository uses in Flow (Nano Banana 3), requesting a
+  transparent PNG output in whatever form the API documents for that model. Agents run it within the budget ledger's stated limit
+  and record each call (prompt, model, parameters, cost, output SHA-256) in the ledger and the import provenance.
+- **Comparison first (new step WP-G0).** Generate one candidate through the API and compare it with a Flow keyframe of the media
+  repository on alpha (a real channel with a clean edge, checked by WP-2's five transparency checks), style and resolution. If the
+  API output differs (no real alpha, or a different look), stop and fall back to the owner's Flow run as originally planned — never
+  key a backdrop to fake transparency (the plan's stop rule stands).
+- **Q0230's "who runs Flow" item** is answered by this amendment for the API route; its other items (colours, shadow, candidates)
+  keep their defaults.
