@@ -437,3 +437,61 @@ fn an_unmapped_row_fails_naming_the_file_and_row() -> TestResult {
     bundle.finish()?;
     Ok(())
 }
+
+/// P-7 (plan `2026-12-16-per-faction-creep` D-2): every shipped faction that spreads creep
+/// resolves a creep look; a derived faction that names none resolves its source's; and a
+/// derived faction that names its own, written into a temporary copy of `factions.ron`, resolves
+/// that one instead. No faction or look is named in Rust: both are read from the data.
+#[test]
+fn a_derived_faction_inherits_its_sources_creep_look_unless_it_names_its_own() -> TestResult {
+    let bundle = Bundle::new("creep-look")?;
+    let shipped = bundle.load()?;
+    let factions = shipped.units.factions();
+    let spreading: BTreeSet<FactionId> = shipped
+        .units
+        .archetypes()
+        .filter(|a| {
+            a.capabilities.creep_source.is_some() || a.capabilities.creep_generation.is_some()
+        })
+        .map(|a| a.faction)
+        .collect();
+    assert!(!spreading.is_empty(), "the shipped data spreads creep");
+    for &faction in &spreading {
+        assert!(
+            factions.creep_look(faction).is_some(),
+            "faction {faction:?} spreads creep and resolves no look"
+        );
+    }
+    let derived = factions
+        .factions()
+        .find(|f| f.derived_from.is_some() && f.creep_look.is_none())
+        .ok_or("a shipped derived faction names no look of its own")?;
+    let source = derived.derived_from.ok_or("derived")?;
+    assert_eq!(
+        factions.creep_look(derived.faction_id),
+        factions.creep_look(source),
+        "{} inherits its source's look",
+        derived.slug
+    );
+    let anchor = format!("slug: \"{}\",", derived.slug);
+    let text = bundle.read("factions.ron")?;
+    assert_eq!(text.matches(&anchor).count(), 1, "{anchor} once");
+    let own = format!("{TWIN}look");
+    bundle.write(
+        "factions.ron",
+        &text.replacen(&anchor, &format!("{anchor} creep_look: Some({own:?}),"), 1),
+    )?;
+    let loaded = bundle.load()?;
+    assert_eq!(
+        loaded.units.factions().creep_look(derived.faction_id),
+        Some(own.as_str()),
+        "its own look overrides the inherited one"
+    );
+    assert_eq!(
+        loaded.units.factions().creep_look(source),
+        factions.creep_look(source),
+        "the source keeps its look"
+    );
+    bundle.finish()?;
+    Ok(())
+}
