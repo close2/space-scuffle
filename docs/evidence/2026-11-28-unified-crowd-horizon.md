@@ -4437,3 +4437,59 @@ Design agent, 2026-12-16, branch `hz-plan52` on `origin/main` `a86c5f97`.
 **Verdict:** rule `D-H26` (§56.5) is registered with trial Q (§56.11–§56.12). Nothing is built.
 
 **The next evidence block** is the orchestrator's to assign.
+
+### 10.66 Amendment 50 (planning: `D-H9`'s landing misses traced; rule `D-H24` probed; trial S″ registered with predicted misses; plan §54)
+
+Planning agent, 2026-12-16, branch `hz-plan50` on `origin/main` `a86c5f97`. Development seeds only: the showcase
+skirmish (its own seed), battle 40's 24 seeds on the tree's fixture, harness development 1–1,000 of the 13 families
+and the mirror, and C-0's `showcase_canyon` 400 row (ticks 0 and 300, the C-0 tables of `~/scratch/kprime-land/c0/
+tables`). **No held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE,
+500,001–500,016). **XD was not played**: XD 7,000,331 and 7,009,660 were read from the kept traces of evidence §10.42
+only. Nothing was tuned: each arm was built once and measured once.
+
+- **Scratch** `~/scratch/hz-plan50/` (never committed): trees `wt/B` (`git archive a86c5f97`) and `wt/S` (`D-H9`'s
+  patch rebased, commit `eb3dd7e8` of a removed scratch worktree), built in `bt/` (target `cargo-target/hz-plan50-tools`).
+  Scripts (sha256 prefixes):
+  - `build.sh` `9c20eb5da8d7e666`; `measure.sh` `92ca99ca07a6f6c9`;
+  - the arm patches `mkV.py` `c8dffeefa03ab769` (item 5), `mkV2.py` `0244bef84b016732` (item 6) and `mkV3.py`
+    `70d74cb5efd1e36d` (the isolated-partner probe);
+  - the print patch `mkSt50.py` `e38d0ec31e5fca59` (a `WT` row per hand-off of the built form);
+  - `wall_probe.rs` `fb493117a767185e` (§10.42's, ported: `default_locomotion`, `TerrainClass::GROUND`);
+  - the trace readers `dl.py` `ac3f225e494aaaed`, `body.py` `de3ff6bfd90cf465`, `nearcls.py` `fcf2e1dcd9af9a83`;
+  - `wallattr.py`, `sbars.py`, `b40.sh`, `rows.py`, `mkdbg2.py`, copied from `~/scratch/hz-dh9-land/scripts`.
+
+  Outputs: `o/{B,S,V,V2,V3,V4}/` (`show.tr`, `attr*.txt`, `b40.tr`, `attr40.*`, `sbars.txt`, `harness/` for B, S, V,
+  V2), `o/rows-{S,V,V2}-vs-B.md`, `o/St/` (hand-off prints, showcase and battle 40), `c0/` (`.raw` and
+  `callgrind_annotate` summaries `*.ex` per arm; the callgrind files were removed), `logs/`.
+- **Base B** (`a86c5f97`): showcase wall figures equal trial S's B (98 / 61 / 48 face / 26 vertex), battle 40 449 /
+  311 / 204 / 185. The `WS`/`WC` rows differ from `~/scratch/hz-a25s/o/B/show.tr`, because `main` moved.
+- **Kept traces** (`dl.py`, `body.py`, `nearcls.py` on `~/scratch/hz-dh9-land/o/trace/` and `~/scratch/hz-a25s/o/trace/`):
+  - The deadlocked walkers are #20 (7,000,331, gives up at tick 330 at (22.17, 26.25)) and #15 (7,009,660, tick 405
+    at (21.48, 30.31)). Both are face bodies at a geyser's west face, within 1.07–1.2 of their first waypoint, the
+    jamb's corner.
+  - Share of hand-offs whose face body is within D-9 A2's reach of a corner waypoint: 94.7 % and 97.5 %. In the
+    development traces: `corner` 87–97 %, `gap` 74–100 %, `lanes` 35–59 %, `enemy-press` 0 %. On the showcase (S, read
+    at r 0.375) 11 % of 366.
+- **C-0** (M Ir per tick; projected ticks per second, Q 6.606): B 119.663 / 55.2; S 128.332 / 51.5; V 127.355 / 51.9;
+  V2 124.961 / 52.9; V3 121.489 / 54.4. Callgrind B → S: `solve_horizon` exclusive +0.83 G, `segments_within` +0.22 G,
+  `ta_star` +0.19 G, `segments_touch` +0.16 G, `atan2` +0.15 G, the rest spread below 0.1 G each. `D-H9`'s functions
+  are below the listing.
+- **Walls** (`sbars.txt`; showcase face presses by a friend, exact, eps 0.01; battle 40 contacts / exact / face
+  presses):
+  - S: 10, 27, 63; 214 / 160 / 5.
+  - V: 16, 36, 65; 212 / 156 / 3.
+  - V2: 17, 34, 68; 222 / 163 / 3.
+  - V3: 50, 65, 104; 440 / 310 / 199.
+  - V4 (V2 + V3's test): 48, 61, 98; 441 / 311 / 199.
+- **Harness** (`rows.py` against B):
+  - S fails `corner` M1 (926 → 1,103, [808, 1,056]) and `lanes` `fo_move_max` (0.0770 → 0.1015).
+  - V fails `lanes` `fo_move_max` (0.1114).
+  - V2 fails `lanes` `fo_move_max` (0.0793); `corner` M1 is 895 there.
+  - Deadlocks plus give-ups `gap` / `lanes` / `corner`: B 12 / 8 / 0, S 10 / 8 / 0, V 12 / 10 / 0, V2 12 / 10 / 0.
+    `lanes` scenes worse under V and V2: 267, 329, 818, 871 (better: 191, 595, 920), untraced.
+  - Scenes moved under V2: `gap` 534, `corner` 213, `lanes` 824, `enemy-press` 110, `hallway` 225. Every other family
+    is byte-identical.
+- **Verdict (plan §54.6):** cause A has a scope (item 5); cause B is the transfer itself (V3). `D-H24` = items 5 and 6
+  is registered as trial S″ with two predicted misses (C-0 52.9 < 54; `lanes` 8 → 10), so S-H142 sends it to the
+  owner before `WP100`.
+- **Not run:** the matrix, `Solver`/`Legacy`, `--permute 7`, XD, goldens, the bench, and C-0's other rows.

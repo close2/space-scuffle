@@ -14559,3 +14559,252 @@ HZ-H, HZ-B2, HZ-C2, HC, HF, HE, and seeds 500,001–500,016.
 - plain moves behind friends (friendly-blocking D-3, S8);
 - the `Solver` queue (Amendment 7 item 1);
 - the stall rule's constants.
+
+## 54. Amendment 50 (planning agent, 2026-12-16) — Q0187's Follow-up (c): `D-H9`'s Two Landing Misses Traced; Rule `D-H24` Designed and Probed in Planning; the Corner Deadlocks Separable, the Solver Work Not; Trial S″ Registered but Predicted to Fail, So It Goes to the Owner First (`WP100`–`WP101`)
+
+- **Author:** a planning agent for the orchestrator, from the owner's follow-up answer to Q0187 ((c), 2026-12-16):
+  "Withhold `D-H9` and plan a variant that keeps the straight-wall gains without the new corner deadlocks and extra
+  solver work (pre-registered trial; Trial SC re-based on it)". Charter §6, full plan: any variant moves showcase
+  positions, battle 40 and goldens. **Base:** `origin/main` `a86c5f97`. **Branch:** `hz-plan50`.
+- **Inputs:** Q0162 (no fitting), Q0187 and its follow-up, §29 (`D-H9` §29.5, trial S §29.13, the landing §29.15),
+  Amendment 26 (§30, trial SC), evidence §10.42, the landing's kept patches
+  (`~/scratch/hz-dh9-land/patches/0001-*.patch`, sha256 `a862cfe3335d6297…`) and kept traces
+  (`~/scratch/hz-dh9-land/o/trace/`, `~/scratch/hz-a25s/o/trace/`), callgrind files `~/scratch/hz-dh9-land/c0/keep/`.
+- **Evidence** (scratch, never committed; evidence §10.66): `~/scratch/hz-plan50/`. Development seeds only: the
+  showcase skirmish (its own seed), battle 40's 24 seeds on the tree's fixture, harness development 1–1,000 of the 13
+  families and the mirror, and the `showcase_canyon` C-0 row. **No held-out set was played, traced, replayed or read**
+  (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016). **XD was not played**: the two XD give-up scenes were read
+  only from the landing's kept traces, never re-run with any arm. Nothing was tuned: each arm was built once from a
+  rule written before it ran and measured once; no constant was introduced.
+- **Not reopened.** §29.5's scope items 1–4 and the transfer; §16.1's binding constraints; every kept rule; `D-H7x` and
+  the corner-scoped probe stay rejected; `D-H10` is unchanged (§29.6).
+
+### 54.1 The base re-measured on today's `main`
+
+`main` `a86c5f97` carries every movement package landed since the landing's base `88179b0d` (`D-H15`, cliff movers,
+Nydus, faction construction, B-360, B-348, the Swarm's creep hold, partial-knowledge navigation and others). Its
+showcase `WS`/`WC` rows differ from `~/scratch/hz-a25s/o/B/show.tr`, but every wall figure trial S barred is the
+same: showcase contacts at eps 0.01 98, exact touches 61, face presses by a friend 48 (site A 43), vertex presses 26;
+battle 40 contacts 449, exact 311, face presses 204, vertex presses 185. `D-H9`'s patch, rebased onto `a86c5f97` (one
+import, the terrain class of the wall query, `is_clear_within_in`; arm **S**), reproduces the landing on the
+battle-40 figures (214 / 160 / 5) and on C-0; the showcase moves with today's `main` (exact touches 27, not 32).
+
+### 54.2 The two causes, traced from the kept traces and re-measured
+
+**Cause A, the new corner deadlocks (XD `corner` 7,000,331 and 7,009,660).** In both scenes the walker that ends
+deadlocked is a `D-H9` **face body standing at the jamb of the single-file opening**. The jamb is the gas geyser's flat
+west face, and the walker's first waypoint is the corner its route rounds there:
+
+- 7,000,331, #20 (r 1): from tick 122 it rides the geyser's face at (22.4–22.9, 27.4–27.7) with its first waypoint
+  (22.2, 26.25) 1.15 away, and hands its into-face share to the queue behind it (#15, #10: 57 hand-offs on ticks
+  122–195). On the base the queue's push slides it along the face (to y 29.2 and back) until it turns the jamb at tick
+  ~330. On S it hovers at y 26.5–27.7, #5 takes the place ahead of it, and it gives up at tick 330 at (22.17, 26.25).
+- 7,009,660, #15 (r 1): at tick 162 it is at (22.46, 30.64), 1.07 from its first waypoint (22.21, 29.59), and hands 22
+  shares to #10. It is then carried back along its leg (y 30.6 → 33.0 by tick 240), is re-routed, and gives up at
+  tick 405. The base walks it down the face and through the waist by tick 240.
+
+Of all hand-offs in the two scenes, 94.7 % and 97.5 % are made by a face body within D-9 A2's hand-off reach
+(`max(speed, 2r + WAYPOINT_HANDOFF_MARGIN)`, 2.1 at r 1) of a first waypoint that is a corner. The same holds in the
+development scenes trial S traced: `corner` 126 87 %, 385 97 %; `gap` 175, 617, 720 83 %, 74 %, 100 %. In `lanes`
+it is 35–59 %, and in `enemy-press` 0 %. On the showcase only about 11 % of the hand-offs are made there (366 in all,
+read at r 0.375), because the column's presses are on long legs.
+
+So cause A is §29.2 item 4's case reached through a face rather than a vertex. A body that has reached the corner
+its route rounds is rounding it, even while it still touches the jamb's straight face. The crowd's push along that
+face is what slides it into the opening (§23.12). `D-H9` gives the push's wall component to the body behind it
+instead, the slide stops, the queue reorders, and a walker stalls past its give-up window.
+
+**Cause B, the canyon's extra solver work.** The callgrind diff of the `showcase_canyon` row (B → S, ticks 0–300:
+119.663 → 128.332 M instructions per tick) is spread across the whole step: the pair loop's own body
+(`solve_horizon` exclusive +0.83 G), the terrain steps and mesh predicates (`segments_within`, `segments_touch`,
+`nearest_blocking_point`, `contact_free_box`, +0.1–0.2 G each), and even path search (`ta_star` +0.19 G). `D-H9`'s own
+functions do not reach the listing. The work rises because the transferred share is pushed into the partner's own
+neighbours (trial S's `lanes` 852 trace, §29.13). This was shown directly by arm **V3** below. When a partner must
+touch no other friend, the row returns to 54.4 projected ticks per second, so the extra work is the transfer
+propagating through the crowd.
+
+### 54.3 Rule `D-H24` (Horizon only): `D-H9`, scoped away from the corner the route rounds, handing off only what would break the route's margin
+
+`D-H24` is `D-H9` (§29.5, items 1–4 and the transfer, unchanged) with two additions. Each answers one traced cause and
+borrows its quantity from an existing rule:
+
+5. **Not at the corner (cause A).** A body is out of scope when its route has a waypoint after the first, `w0`, and
+   it stands within D-9 A2's hand-off reach of `w0` (`|p − w0| ≤ max(speed, 2r + WAYPOINT_HANDOFF_MARGIN)`, the
+   reach in which `drop_passed_waypoints` already treats the unit as at its corner). There the slide along the jamb is
+   the corner's (§29.2 item 4), and it is left to the crowd as on `main`. When `w0` is the order's goal, nothing
+   follows it and the item does not apply.
+6. **Only what would break the margin (cause B, in part).** At the contact pass's start, the face gives the body's
+   slack `s = max(0, (p − c)·n − terrain_radius − CORNER_SAFETY_MARGIN)`. This is how far the body can still move
+   towards the face before it comes nearer than the route's own margin. Of a share's into-face component
+   `k = (c_a·n) n`, only the part beyond `s` is handed to the partner: `k′ = min(0, c_a·n + s) n`. The wall-side body
+   still takes the rest, as on `main`.
+
+- **Nothing tuned.** The reach is D-9 A2's; the margin is the route's (`CORNER_SAFETY_MARGIN`, `D-H8`'s floor); both
+  are read, not chosen. No constant is added.
+- **Mechanics.** Item 5 reads the body's route in `horizon_wall_faces`, one distance per body that has a face. Item 6
+  stores the slack beside the normal (`wall_faces: Vec<Option<(SimVec2, SimScalar)>>`) and offsets the dot in
+  `hand_off_into_face`. Typed errors are reported as `MovementInvariant`. `CHECKSUM_SCHEMA_VERSION` is unchanged.
+- **The prototype's two readings** (recorded for `PREREG.md`). The reach is read as `2r + WAYPOINT_HANDOFF_MARGIN`.
+  This equals D-9 A2's `max` whenever a unit's step per tick is at most that, which holds for every harness speed
+  (at most 0.1875 against at least 0.85). The build shares D-9 A2's own expression. The slack is per pair, not per
+  body: a body in two pairs can be given `s` twice in one iteration.
+
+### 54.4 StarCraft II basis
+
+As §29.4: nothing in the 5.0.14 data (`CMoverAvoid`, `PushPriority` 10 for every unit, `Radius` / `InnerRadius`)
+says which of two co-moving allies yields beside a cliff. Observed play (marked so, charter §8): a group walking
+along a cliff slides along it without grinding into it, and a queue at a narrow gap funnels along the jamb into the
+gap. Item 5 keeps the second, item 6 keeps a column's wall-side member off the face only as far as the route's margin
+asks. `D-H24` is a minor difference in detail of movement within the owner's rules (enemies, holders and engaged
+units are outside item 1).
+
+### 54.5 Planning measurement (information; one run per arm, nothing iterated or tuned)
+
+Arms, all on `a86c5f97`, release, `~/scratch/hz-plan50/scripts/build.sh`:
+- **B**: `main`.
+- **S**: `D-H9` rebased.
+- **V**: S + item 5 (`mkV.py`).
+- **V2**: S + items 5 and 6 (`mkV2.py`), i.e. `D-H24`.
+- **V3**: V + a partner that touches no other friend at the pass's start (`mkV3.py`). This is a probe of cause B, not
+  a candidate.
+
+| Measure | B | S (`D-H9`) | V | **V2 (`D-H24`)** | V3 |
+|---|---:|---:|---:|---:|---:|
+| Showcase face presses by a friend (eps 0.01); site A | 48; 43 | 10; 10 | 16; 15 | **17** | 50; 43 |
+| Showcase exact touches; eps-0.01 contacts | 61; 98 | 27; 63 | 36; 65 | **34; 68** | 65; 104 |
+| Showcase vertex presses by a friend | 26 | 26 | 23 | 25 | 27 |
+| Battle 40 contacts / exact / face presses by a friend / vertex presses | 449 / 311 / 204 / 185 | 214 / 160 / 5 / 165 | 212 / 156 / 3 / 164 | **222 / 163 / 3 / 169** | 440 / 310 / 199 / 184 |
+| C-0 `showcase_canyon` 400: M Ir per tick; projected ticks per second (floor 54) | 119.663; 55.2 | 128.332; **51.5** | 127.355; **51.9** | 124.961; **52.9** | 121.489; 54.4 |
+| Harness `corner`: deadlocks + give-ups; M1 [B's 95 %]; `fo_move_max` | 0; 926 [808, 1,056]; 0.1018 | 0; **1,103**; 0.0654 | 0; 1,012; 0.1018 | **0; 895; 0.1018** | — |
+| Harness `gap` / `lanes` deadlocks + give-ups | 12 / 8 | 10 / 8 | 12 / **10** | 12 / **10** | — |
+| Harness `lanes` `fo_move_max` | 0.0770 | **0.1015** | **0.1114** | **0.0793** | — |
+| Harness `enemy-press` `fo_move_max` | 0.9889 | 0.9212 | 0.9212 | 0.9211 | — |
+| `rows.py` not-worse failures against B (13 families + mirror) | — | `corner` M1; `lanes` `fo_move_max` | `lanes` `fo_move_max` | `lanes` `fo_move_max` | — |
+
+- **Cause A is separable.** Item 5 takes away most of `D-H9`'s effect at jambs. Development `corner` moves in 213
+  scenes under V2, against 978 under S. Its reversals fall back inside B's interval (1,103 → 895). `gap`'s new give-ups
+  drop from three scenes (175, 617, 720) to one (175). The straight-wall gain stays: showcase face presses 48 → 17
+  (S 10), battle 40's 204 → 3. The XD give-ups cannot be re-checked in planning (§54.2: the decisive hand-offs lie
+  inside item 5's reach). Only the built arm's XD bar can show it.
+- **Cause B is not separable.** V3 restores the canyon row (54.4) but gives the whole gain back (showcase face
+  presses 50, battle 40 199). The presses `D-H9` removes are made by partners inside a column, and those same
+  transfers are the extra contact work. Item 6, the most a margin-based reading gives, recovers 1.4 of the 3.7 projected
+  ticks per second the rule costs. V2 stays 1.1 below the floor.
+- **One more miss.** V and V2 raise `lanes`' deadlocks plus give-ups from 8 to 10: scenes 267, 329, 818 and 871
+  worse, 191, 595 and 920 better, untraced. `lanes`' largest moving overlap stays above B's (0.0793). This was
+  trial S's accepted miss, which item 6 reduces from 0.1015.
+
+### 54.6 Verdict for the owner
+
+**No sound variant was found that meets both halves of Q0187's follow-up.** The corner deadlocks have a
+mechanism-level scope (item 5), and planning shows it working where it can be measured. The extra solver work does
+not: it is the transfer itself. Removing it (V3) removes the gain, and the best reading that keeps the gain (V2)
+leaves the canyon row at 52.9 projected ticks per second, below the owner's floor of 54 (real time is 25; the release
+bench was 48 under the full `D-H9`, §29.15). `D-H24` is therefore registered below exactly as worded, with its
+predicted misses. Per S-H142, `WP100` does not start until the owner has decided, on this table, whether that row's
+floor may be read differently for this rule. The proposed question is below.
+
+### 54.7 Tests (`WP101`, only if built)
+
+§29.8's `D-H9` tests 1–7 (`wall_press_tests.rs` ported to today's catalog API: `default_locomotion`'s
+`mover_type`, `max_speed`, `terrain_radius`; `PathRequestWithVision::class`), plus:
+
+14. **Red (unit, `contact.rs` / `collision.rs`):** a face body within `2r + WAYPOINT_HANDOFF_MARGIN` of a first
+    waypoint followed by another has no face. The same body with the goal as its only waypoint, or just beyond the
+    reach, keeps its face.
+15. **Red (unit, `horizon_pass.rs`):** with slack `s`, a share whose into-face component is at most `s` is unchanged
+    bit for bit, and a larger one hands exactly the excess to the partner. The pair's relative correction is preserved
+    to 2⁻³² in both cases.
+16. **Green before and after (integration, `wall_press_tests.rs`):** the harness `corner` geometry (a one-cell wall
+    with two geysers at a waist of `w − ½`), a queue of eight units of the shipped catalog's largest ground radius
+    (chosen by properties, C5): every walker passes, as on `main`.
+17. `solve_horizon_with_wall_faces_is_bit_identical_across_body_permutations` with slacks.
+
+### 54.8 Bars of trial S″ (`D-H24` against B; registered now; development seeds, and XD on the built arm only)
+
+Arms: **B** = `main` at `WP100`'s base, re-measured (S-H142); **S″** = B + `D-H24` as §54.3 words it. Tools:
+`~/scratch/hz-plan50/scripts` (the exact face test, `sbars.py`, `rows.py` with `path` and `mean_done_tick`).
+
+- **S″1 (the straight-wall gain).**
+  - Showcase face presses by a friend at most half of B's in total and at site A.
+  - Battle 40's face presses at most half of B's.
+  - Showcase exact touches lower than B's.
+  - *Prediction:* 48 → 17, 43 → 16; 204 → 3; 61 → 34. Pass.
+- **S″2 (no new corner deadlock, the owner's first condition).**
+  - Harness development 1–1,000, `corner`: deadlocks plus give-ups not above B's, and M1 inside B's interval.
+  - The same on XD `corner` on the built arm.
+  - `gap` and `lanes`: deadlocks plus give-ups not above B's, per family, whatever the interval says (Amendment 26's
+    SC0 rule).
+  - *Prediction:* `corner` 0 → 0, M1 926 → 895, pass; `gap` 12 → 12, pass; **`lanes` 8 → 10, fail**; XD not
+    measured.
+- **S″3 (the canyon, the owner's second condition).** C-0 `showcase_canyon` 400 at or above 54 projected ticks per
+  second, every other row likewise, and the release bench every scenario at or above 25. *Prediction:* **52.9, fail.**
+- **S″4 (showcase wall touches, as Q0187 lists).** Showcase exact touches lower than B's and at site A′ not above
+  B's. Every face press by a friend left on S″ is traced to the scope condition that left it out (items 1–6). A press
+  inside the scope stops measurement (S-H78). *Prediction:* pass.
+- **S″5 (battle 40).**
+  - Contacts and exact touches not above B's.
+  - Matrix flags 0, verdicts equal, misses not above B's except restatements under §19.9 item 3.
+  - Every moved battle's first differing tick at or after its first hand-off.
+  - *Prediction:* 449 → 222, 311 → 163, pass; the matrix was not run in planning.
+- **Common bars:** §29.9's (i)–(vi), (ix) (every family not worse than B by `rows.py`; *predicted miss:* `lanes`
+  `fo_move_max` 0.0770 → 0.0793), (x) the lane fight's winner (S-H51), (xi), and goldens re-recorded once with their
+  first differing checkpoints traced to a hand-off.
+
+### 54.9 Stop rules (fixed in advance)
+
+- **S-H142 (owner first).** `WP100` starts only after the orchestrator has put §54.5's table to the owner and the
+  owner has decided how S″2's `lanes` count and S″3's canyon floor are read for this rule. An exception the owner
+  grants is written into `PREREG.md` by value (`lanes` deadlocks plus give-ups at most 10; the canyon row at least the
+  value the owner names), and any other miss still stops. Without such an answer `D-H24` stays unbuilt.
+- **S-H143 (premise).** B must reproduce §54.1's wall figures (showcase 98 / 61 / 48; battle 40 449 / 311 / 204). If
+  `main` has gained another movement package, B's figures are recorded as found before S″ is run, and every bar is
+  read against them.
+- **S-H144 (probe before build).** `PREREG.md` (this section's bars, the rule as §54.3, the prototype's readings) is
+  written and hashed before any trial tool is built. Every probe bar's verdict is logged before any production code is
+  written.
+- **S-H145 (result).** A miss not excepted under S-H142, predicted or not, stops the trial. An unpredicted miss stops
+  measurement at once. Nothing is tuned: no other reach, margin or scope, and no partner test (V3's is rejected in
+  §54.5).
+- **S-H146 (build).** The built rule must reproduce S″ byte for byte on the showcase and battle-40 traces and on
+  development `gap`, `lanes` and `corner` before XD, C-0 or the bench runs. A built `D-H24` that fails any bar is
+  reverted.
+- S-H51, S-H57, S-H78 and S-H79 carry. The held-out sets are forbidden throughout. XD is played on the built arm only.
+
+### 54.10 Trial SC re-based on `D-H24`
+
+Amendment 26 judges `D-H10` only beside a landed straight-wall rule. Re-based, its **B9** becomes `main` with
+`D-H24` landed, and every §30.4 bar reads against that, with S-H80's premise restated to `D-H24`'s landing record
+in place of `D-H9`'s. SC0's choke bar keeps its strict form. §30.3's figures stop being predictions, and the probe
+re-measures B9 first. If `D-H24` is not built (S-H142 or S-H145), trial SC does not run, as S-H80 already says, and
+B-300's cause 2 waits with it.
+
+### 54.11 Work packages
+
+| WP | Scope | Size | Depends on | Done when |
+|---|---|---|---|---|
+| `WP100` | Trial S″ probe: B re-measured (S-H143); `PREREG.md` (S-H144) with the owner's exceptions; arm S″ = `mkV2.py`'s rule; every bar of §54.8 except XD, C-0's other rows, the bench and goldens; the four `lanes` scenes traced | M | this amendment on `main`; the owner's answer (S-H142) | per-arm table recorded; passed, or S-H145 reported |
+| `WP101` | Only after `WP100` passed: build `D-H24` (§54.3), tests 1–7 and 14–17; reproduce S″ (S-H146); XD, C-0, the bench; goldens once; `DESIGN.md` B-300; the radv take with stills at site A | L | `WP100` passed | kept or reverted; a verifier's package gate green |
+
+### 54.12 Records, decisions and out of scope
+
+- **`DESIGN.md` B-300:** one sentence records this amendment's verdict. B-300 stays open.
+- **Decided (agent's call, charter §8):**
+  - Item 5 reads D-9 A2's reach rather than a new distance.
+  - Item 6 reads the route's margin rather than a share fraction.
+  - V3's isolated-partner test is a probe, not a candidate: it disables the rule where the rule is needed.
+  - The trial is registered, not withheld, so that the owner decides on registered bars (Amendment 26 §30.9's
+    practice).
+- **Out of scope:** a cheaper contact solver (the canyon row's headroom under `main` is 1.2 projected ticks per
+  second, so any rule that reshapes a crowd there risks the floor); Phase 5 steering away from a face (`D-H7x`'s
+  family, rejected); vertex presses at jambs (§29.12).
+- **For the owner (proposed question, the orchestrator files it; next free number):** "`D-H24` keeps the straight-wall
+  gains (showcase face presses 48 → 17, battle 40 204 → 3) and removes the corner reversals in development scenes. It
+  costs 2.3 projected ticks per second on the canyon row (55.2 → 52.9; real time 25, your floor 54) and two more
+  `lanes` give-ups in 1,000. The cost is the rule's own work in the crowd and cannot be removed without losing the
+  gain. (a) Run trial S″ with the canyon floor at 52 for this rule and `lanes` ≤ 10 accepted. (b) Keep straight-wall
+  presses as on `main` (default): `D-H9` and `D-H24` stay withheld, trial SC does not run, and B-300 stays open.
+  (c) Something else."
+  **Default (b).**
+- **Numbers.** Amendment 50 (§54), `WP100`–`WP101`, S-H142–S-H146, `D-H24`, evidence §10.66; trial name S″. No bug
+  or schema number is taken.
