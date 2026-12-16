@@ -1690,12 +1690,19 @@ fn a_strict_audit_fails_on_an_unverified_mode_atlas() {
 
 /// Committed provenance records written before letterboxing name no framing and no bar colour,
 /// and each loads as a centre crop without bars (plan `2026-11-04-veo-letterbox-bake.md`, D-5).
-/// Records baked since (batch 1 onwards) name their framing and are not checked here.
+/// Records baked since (batch 1 onwards) name their framing and are not checked here. The last
+/// such shipped record (`pulse_bot`'s slate atlas, replaced by its g3 bake in grey matting
+/// WP-H4b) is kept byte for byte under `tests/fixtures/provenance/`, so the claim keeps a
+/// subject once the bundle holds none.
 #[test]
 fn committed_records_without_framing_load_as_centre_crops() {
     let textures = shipped_assets().join("textures");
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/provenance");
     let mut records = 0;
-    for entry in std::fs::read_dir(&textures).unwrap() {
+    let entries = std::fs::read_dir(&textures)
+        .unwrap()
+        .chain(std::fs::read_dir(&fixtures).unwrap());
+    for entry in entries {
         let path = entry.unwrap().path();
         if !path.to_string_lossy().ends_with(".provenance.ron") {
             continue;

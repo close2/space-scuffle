@@ -140,9 +140,18 @@ impl Work {
         Self::with_seam(fixed, false)
     }
 
-    /// As [`Work::new`], with the Idle seam's scale lock as `scale_lock` says.
+    /// As [`Work::new`], with the Idle seam's scale lock as `scale_lock` says, for the first
+    /// armed mobile unit that has no `loops` override in the shipped style.
     fn with_seam(fixed: Option<PathBuf>, scale_lock: bool) -> Self {
-        let slug = common::cli::combat_unit(&common::cli::shipped_catalog());
+        // The bundle declares the Idle seam as an override of its own, so the unit must have
+        // none in the shipped style: a second entry for the same slug would decide the seam.
+        let style = MediaStyle::load(&common::cli::shipped_assets()).expect("the shipped style");
+        let slug = common::cli::identity_with_actions(
+            &common::cli::shipped_catalog(),
+            &[AnimState::Idle, AnimState::Walk, AnimState::Attack],
+            true,
+            |archetype| !style.loops.overrides.contains_key(&archetype.slug),
+        );
         Self::for_unit(fixed, scale_lock, slug)
     }
 
