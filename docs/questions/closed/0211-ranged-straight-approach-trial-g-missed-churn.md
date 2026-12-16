@@ -43,3 +43,14 @@ Options:
 ## Answer
 
 (c) Re-plan a variant of `D-H12` that keeps the straight-approach preference but holds its first pick so it does not flip-flop (new pre-registered trial) — agreed (2026-12-16).
+
+## Resolution
+
+Carried out by plan `2026-11-28-unified-crowd-horizon` Amendment 51 (§55, evidence §10.67, branch `hz-plan51`): rule
+`D-H25`, `D-H12` with a held pick (the enemy a detour switch picks is kept while it stays the chase's target; released
+only by another change of target or a new order; no new constant), and a new pre-registered trial, trial G′
+(`WP102`–`WP103`), whose bars are trial G's, the churn bar G2 included. Trial G′ started only if the planning
+prototype (§55.5) met that reading. **Read 2026-12-16: no sound variant within (c).** The held pick cured the churn
+(3 flip-flops, 3 two-cycles, no return out of a held pick) but missed G1′ on battle 31's summed walk-away (531.33
+against at most 505.73); trial G′ is withdrawn, `D-H25` is not built, and B-294's cause 1 stays open with a follow-up
+owner question drafted in §55.10.
