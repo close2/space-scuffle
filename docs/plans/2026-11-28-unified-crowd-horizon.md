@@ -13753,6 +13753,10 @@ kept case passes with an allowance of 0.084015 against a growth of 0.069817.
 - **Author:** a planning agent for the orchestrator. Charter §6, full plan: the rule moves battle outcomes, goldens,
   the showcase and the checksum. **Planning base:** `origin/main` `a86c5f97` (checksum schema 94; `D-H11′` kept).
   **Branch:** `hz-plan51`.
+- **Outcome (read 2026-12-16, §55.5): no sound variant within Q0211 (c).** The queued planning prototype met G2′ (3
+  flip-flops, 3 two-cycles, no return out of a held pick) and added no classifier flag, but missed G1′ on battle 31's
+  summed away-projection (531.33 against at most 505.73). Trial G′ is withdrawn (S-H147), `WP102` and `WP103` do not
+  run, `D-H25` is not built, and B-294's cause 1 stays open with a draft owner question (§55.10).
 - **Inputs:** Q0211 (closed, answer (c), 2026-12-16): "re-plan a variant of `D-H12` that keeps the straight-approach
   preference but holds its first pick so it does not flip-flop (new pre-registered trial)"; §31.4–§31.13 (`D-H12`,
   trial G), §32.10 (S-H88 restated), §41 (A37.1, A37.2), §42 (`WP76`'s verdict) and evidence §10.55; Q0162 (no
@@ -13820,7 +13824,8 @@ held target. `D-H25` adds one remembered fact and three clauses:
 
 - **State.** `MovementMemory::detour_pick: Option<EntityId>`, the enemy this chase was switched to by `D-H12`'s
   detour branch. Hashed in the checksum (one option tag then the id, after `chase_in_reach`): a provisional schema
-  step, the next free number when `WP103` lands (95 at this writing).
+  step, the next free number when `WP103` lands. Schema 95 is claimed provisionally by the heal-and-repair plan, so
+  `D-H25`'s schema step is not 95: it renumbers to the next free number at its build.
 - **Made.** When the detour branch switches the chase from its held target to a candidate (the switch of §31.8), the
   switch writes `detour_pick = Some(candidate)`, in the same place as it writes `left_target` (`D-H7e`). Every other
   frontier switch (a full ring's spill-over, `Standby`) writes `None`.
@@ -13857,7 +13862,7 @@ again while the pick is its target, so it cannot switch back.
 - **Constants.** None. **Mechanics.** One field compare in the commit test and one write on each frontier switch and
   each acquisition engage; integer comparisons, no allocation, `PermDiff == 0` (the field is the unit's own memory).
 
-### 55.5 The planning prototype (information only; not a bar) — run queued
+### 55.5 The planning prototype (information only; not a bar) — read: no sound variant within Q0211 (c)
 
 `~/scratch/hz-plan51/scripts/mkH25.py` implements §55.4 as a scratch patch over `mkGs.py Gs gdbg` (trial G's arm), on
 `a86c5f97`; arms B, G (= trial G's form on today's `main`) and H (= `D-H25`) are built (`bin/`). The probe of G and H
@@ -13872,11 +13877,42 @@ lock), with `STATE.md` for the agent that reads it. **Pre-stated reading** (fixe
   run, and B-294's cause 1 stays open with a draft owner question. No other hold is then tried (§55.3's list is
   closed), and nothing is tuned.
 
-| arm | ranged switches | flip-flops | two-cycles | away > diameter (30 / 31 / 34) | battle 31 away | flags |
-|---|---:|---:|---:|---|---:|---:|
-| B | 3 | 0 | 0 | 456 (76 / 262 / 83) | 758.60 | (queued) |
-| G | (queued) | | | | | — |
-| H | (queued) | | | | | (queued) |
+**Run.** `RUN.sh` ran once under the gate lock (2026-12-16 11:29–11:40 UTC; `RUN.done` = `done`, no `FAIL` in
+`logs/RUN.log`; `RUN.sha256` checked OK before reading). Arms as built in the planning round (`a86c5f97`); nothing
+was rebuilt, re-run or tuned between the run and this reading (Q0162).
+
+| arm | ranged switches | flip-flops | two-cycles | pursuit episodes | away > diameter (30 / 31 / 34) | battle 31 away | away > 0.75 | flags (new) |
+|---|---:|---:|---:|---:|---|---:|---:|---:|
+| B | 3 | 0 | 0 | 9,076 | 456 (76 / 262 / 83) | 758.60 | 708 | 24 (—) |
+| G | 2,422 | 165 | 116 | 11,464 | 150 (3 / 46 / 65) | 370.21 | 350 | — |
+| H | 1,094 | 3 | 3 | 10,059 | 258 (40 / 120 / 62) | **531.33** | 432 | 24 (0) |
+
+G reproduces trial G's recorded churn on today's `main` (165 flip-flops, §10.55), so the arms measure what §55.2
+says. The flags column is the registered classifier's flagged runs: B's 24 are all battle 50's (every seed,
+`T#1:97t@37-133`) and H's 24 are the same lines, byte for byte, so H adds no flag.
+
+**The three readings, in the order stated above:**
+
+1. **G1′ — missed.** H's episodes away over the diameter: 258 ≤ two thirds of B's 456 (304), met; battles 30, 31
+   and 34 each lower than B's (40 < 76, 120 < 262, 62 < 83), met; battle 31's summed away-projection 531.33 against
+   at most two thirds of B's 758.60 (505.73), **missed** (70.0 % of B's). The hold keeps pursuers walking to the gap
+   of a pick whose ring point has since filled, which `D-H12`'s re-decision avoided (G: 370.21), so the held form
+   gives back part of the gain in the battle where the cause is largest.
+2. **G2′ — met.** Flip-flops 3 ≤ 41 and two-cycles 3 ≤ 36. `h2.py` traced every H flip-flop (all three in battle
+   31, seeds 1 and 22, ticks 330–347): two by the detour branch making a new pick after a release, one by another
+   path (automatic targeting's acquisition or a full ring's spill-over); **no return out of a held pick** (0 lines
+   `RETURN FROM HELD PICK`). The hold does what §55.4 says.
+3. **Classifier — met.** Verdicts B decisive 1,469 / clock 27; H decisive 1,466 / clock 30. No new flag, no run
+   turned decisive → stall. The three extra clock ends are battle 33's: six seeds (8, 9, 11, 12, 14, 16) end on the
+   clock where B is decisive, each with units still fighting (last release at ticks 492–499, last death 463–490, no
+   flag), the same kind as trial G's six battle-33 clock ends (seeds 8, 9, 12, 14, 15, 16); three of B's clock ends
+   (battle 33's seeds 4, 20 and 3,203,386,110, guard 3's known time-outs) turn decisive. Moved battles (information): 26, 28, 29, 30, 31, 32, 33, 34, 36a, 36b, 39a, 40, 44, 45.
+
+**Verdict (pre-stated reading applied once): no sound variant within Q0211 (c).** G1′ is missed, so H does not meet
+the reading: trial G′ is withdrawn under S-H147, `WP102` and `WP103` do not run and `D-H25` is not built. §55.3's
+list is closed and nothing is tuned (Q0162): the miss is not answered by a different hold, release, window or scope,
+and the bar is not re-read. B-294's cause 1 stays open; the owner question drafted in §55.10 goes to the
+orchestrator.
 
 ### 55.6 Tests (written in `WP102` red where marked, kept in `WP103`; scenes chosen by properties, no identity, C5)
 
@@ -13941,7 +13977,9 @@ bench ≥ 25 (`WP103`); `Solver` and `Legacy` byte-identical (S-H57); goldens on
 ### 55.8 Stop rules (fixed in advance)
 
 - **S-H147 (premise, `WP102`).** `WP102` starts only once §55.5 records "trial G′ proceeds" from the queued
-  planning run; if §55.5 records "no sound variant", trial G′ is withdrawn. B is then re-measured with §55.7's tools before any arm. It must reproduce §55.2's G1
+  planning run; if §55.5 records "no sound variant", trial G′ is withdrawn. **Applied 2026-12-16: §55.5 records "no
+  sound variant within Q0211 (c)" (G1′'s battle-31 clause missed); trial G′ is withdrawn and none of S-H148–S-H151
+  is reached.** Had it proceeded, B is then re-measured with §55.7's tools before any arm. It must reproduce §55.2's G1
   reference (456; 76 / 262 / 83; 758.60) or report what moved; G1′ reads against the B measured then. If B's ranged
   pursuits no longer walk away (fewer than half of §55.2's episodes over the diameter), the trial stops: the cause it
   addresses is gone.
@@ -13963,8 +14001,8 @@ bench ≥ 25 (`WP103`); `Solver` and `Legacy` byte-identical (S-H57); goldens on
 
 | WP | Scope | Size | Depends on | Done when |
 |---|---|---|---|---|
-| `WP102` | Trial G′ probe. **Build phase (an agent):** `PREREG.md` (`BASE <sha>`, §55.4 verbatim, every bar of §55.7, the stop rules of §55.8) and `PREREG.sha256`; `mkGs.py` and `mkH25.py` (from `~/scratch/hz-plan51/scripts/`) ported and hashed before any arm runs; S-H147's premise; tests 15–16 written and red on B; arms B, BG′, BG′d built (release); `~/scratch/hz-wp76/scripts` ported with `h2.py`; a smoke on seeds 1–3 of every part; `RUN.sh` written and hashed; hand back. **Run phase (the orchestrator):** `bash ~/scratch/hz-wp102/RUN.sh`. **Reading phase (a fresh agent):** the bars once in PREREG's order, the traces, the verdict amendment and its evidence block | M | this amendment on `main`; §55.5 records "proceeds" (S-H147) | per-arm table recorded; trial G′ passed, or S-H147/S-H148 reported |
-| `WP103` | Only if `WP102` passed. Build `D-H25`: `MovementMemory::detour_pick` (rustdoc citing §55.4), its writes in `locomotion.rs` (the frontier switch) and `target_acquisition.rs` (`engage_remembering`), the detour branch and the hold in `frontier.rs` (`commits_to_current_target`'s caller and the spill loop; rustdoc citing §31.5 and §55.4), the checksum field and schema step (provisional, renumbered at merge). Tests 8–20. BG′ reproduced byte for byte (S-H149). Every bar with XD, C-0 and the bench. Goldens and pins once. `DESIGN.md` B-294 cause 1 fixed or narrowed; the storyboard take (S-H51) | M | `WP102` passed | kept or reverted; records; a verifier's package gate green |
+| `WP102` | **Withdrawn (S-H147, §55.5: no sound variant).** Trial G′ probe. **Build phase (an agent):** `PREREG.md` (`BASE <sha>`, §55.4 verbatim, every bar of §55.7, the stop rules of §55.8) and `PREREG.sha256`; `mkGs.py` and `mkH25.py` (from `~/scratch/hz-plan51/scripts/`) ported and hashed before any arm runs; S-H147's premise; tests 15–16 written and red on B; arms B, BG′, BG′d built (release); `~/scratch/hz-wp76/scripts` ported with `h2.py`; a smoke on seeds 1–3 of every part; `RUN.sh` written and hashed; hand back. **Run phase (the orchestrator):** `bash ~/scratch/hz-wp102/RUN.sh`. **Reading phase (a fresh agent):** the bars once in PREREG's order, the traces, the verdict amendment and its evidence block | M | this amendment on `main`; §55.5 records "proceeds" (S-H147) | per-arm table recorded; trial G′ passed, or S-H147/S-H148 reported |
+| `WP103` | **Withdrawn with `WP102`.** Only if `WP102` passed. Build `D-H25`: `MovementMemory::detour_pick` (rustdoc citing §55.4), its writes in `locomotion.rs` (the frontier switch) and `target_acquisition.rs` (`engage_remembering`), the detour branch and the hold in `frontier.rs` (`commits_to_current_target`'s caller and the spill loop; rustdoc citing §31.5 and §55.4), the checksum field and schema step (provisional, renumbered at merge). Tests 8–20. BG′ reproduced byte for byte (S-H149). Every bar with XD, C-0 and the bench. Goldens and pins once. `DESIGN.md` B-294 cause 1 fixed or narrowed; the storyboard take (S-H51) | M | `WP102` passed | kept or reverted; records; a verifier's package gate green |
 
 **File ownership (`WP103`).** `crates/sim_core/src/movement/frontier.rs`, `crates/sim_core/src/movement/locomotion.rs`,
 `crates/sim_core/src/target_acquisition.rs` (one write), `crates/sim_core/src/entity.rs` (one field),
@@ -13975,7 +14013,23 @@ need nothing: the rule reads the weapon's melee flag and an entity field.
 
 ### 55.10 Records, decisions and out of scope
 
-- **`DESIGN.md` B-294:** this amendment appended (cause 1: trial G′ planned, `D-H25`).
+- **`DESIGN.md` B-294:** this amendment appended (cause 1: `D-H25` planned, its prototype read, trial G′ withdrawn;
+  cause 1 stays open).
+- **Draft owner question (not filed; the orchestrator numbers and files it).** Title: "B-294 cause 1 after
+  trial G′'s withdrawal: what next for ranged pursuers that walk away from the fight?" Text: Trial G (`D-H12`, the
+  straight-approach switch) halved ranged pursuers' walks away from the fight but flip-flopped targets (165 against
+  41). Under your answer (c) to Q0211 we planned `D-H25`, the same switch holding its first pick until another
+  target change or a new order, with no new constant, and read its planning prototype once against trial G's bars.
+  The hold cured the churn (3 flip-flops, 3 two-cycles, none out of a held pick; no new stall flag), and cut the
+  walks away over a unit's diameter from 456 to 258 and in each of battles 30, 31 and 34, but battle 31's summed
+  walk-away fell only to 70 % of the base (531.33 of 758.60) against a bar of two thirds (505.73), so by the
+  pre-registered reading there is no sound variant within (c) and nothing was tuned. Options: **(a)** keep cause 1
+  open and deferred: today's `main` stays as it is, B-294 cause 1 stays in the register, no further Horizon trial on
+  it until a new idea is surveyed (**default meanwhile**); **(b)** accept `D-H25` as measured: register a new trial
+  G″ whose G1 bar for battle 31 is the one you set (for example "lower than the base", which H met), knowing the bar
+  is then set after seeing the figure (you would be waiving Q0162 for this bar); **(c)** re-plan cause 1 outside
+  the straight-approach preference (the frontier's receding slot itself, §31), as a new planning round with its
+  own trial; **(d)** build `D-H12` as trial G ran it and accept its churn as a recorded deviation.
 - **Q0211:** the owner's answer (c) is carried out by this amendment (its `## Resolution` names it).
 - **Decided (agent's call, charter §8).**
   1. The hold is per pick and ends on a target change or a new order (§55.4, §55.3 item 1); no window, margin or
@@ -13987,7 +14041,9 @@ need nothing: the rule reads the weapon's melee flag and an entity field.
   4. The planning prototype's run is queued rather than run unlocked (charter §7, the cost rule); §55.5 states its
      reading before any figure exists.
 - **Numbers.** Rule `D-H25`; trial G′; stop rules S-H147–S-H151; work packages `WP102`–`WP103`; evidence §10.67; a
-  provisional checksum schema step at `WP103` (95 if still free). No new bug and no owner question now.
+  provisional checksum schema step at `WP103` (renumbered to the next free number at its build; 95 is the
+  heal-and-repair plan's). No new bug. One draft owner question (above), numbered by the orchestrator; trial G′ is
+  withdrawn, so no number of this amendment is spent on a build.
 - **Out of scope:** melee chases (§31.13 item 2); the steering of a walk round a rank; slot reservation; the call for
   help's radius (B-13); the classifier; battle 45's three switches (§55.1: not returns; untraced, reported only; a
   move there on BG′ is attributed like any other moved battle).

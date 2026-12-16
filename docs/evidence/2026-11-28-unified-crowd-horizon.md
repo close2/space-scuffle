@@ -4319,8 +4319,26 @@ HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016); XD was not played; no harness fami
   G1 figure equals trial G's B′ (§10.55).
 - **Instrument check.** `stallcmp.py` on trial G's own outputs (`~/scratch/hz-wp76/o/{Bp,BpG}/`) reproduces §10.55's
   moved battles and battle 33's six new clock ends.
-- **Prototype run (plan §55.5): queued, not run.** The gate lock was held by another agent's multi-hour census with a
-  merge gate queued behind it; under the cost rule the run is `RUN.sh` (kprobe G and H, the classifier on B and H,
-  then `g12.py`, `h2.py`, `stallcmp.py`), to be read by the next round as `STATE.md` says, against §55.5's reading
-  stated before any figure existed.
+- **Prototype run (plan §55.5).** Queued in the planning round (the gate lock was held by another agent's census)
+  as `RUN.sh` (kprobe G and H, the classifier on B and H, then `g12.py`, `h2.py`, `stallcmp.py`); run once by the
+  orchestrator under the gate lock, 2026-12-16 11:29–11:40 UTC, `RUN.done` = `done`, no `FAIL` in `logs/RUN.log`,
+  `sha256sum -c RUN.sha256` OK (`RUN.sh` and every script) before reading. Read once by a fresh agent against §55.5's
+  reading stated before any figure existed; nothing rebuilt, re-run or tuned. Outputs `o/g12.md`, `o/h2.txt` (with
+  `o/h2/31_s{1,22}.{src,txt}`), `o/stallcmp.txt`, `o/{G,H}/matrix.txt`, `o/{B,H}/stall.txt`.
+  - `g12.py` (B / G / H): ranged switches 3 / 2,422 / 1,094; flip-flops 0 / 165 / 3; two-cycles 0 / 116 / 3;
+    pursuit episodes 9,076 / 11,464 / 10,059; away > diameter 456 / 150 / 258 (battle 30: 76 / 3 / 40; 31: 262 /
+    46 / 120; 34: 83 / 65 / 62); battle 31 summed away 758.60 / 370.21 / 531.33; away > 0.75 708 / 350 / 432. G
+    reproduces trial G's 165 flip-flops (§10.55).
+  - `h2.py` on H: three flip-flops, all battle 31 (seed 22 t330; seed 1 t339 and t347): two by the detour branch's new
+    pick after a release, one by another path (acquisition or a full ring's spill-over); `RETURN FROM HELD PICK` 0.
+  - `stallcmp.py` (B against H): verdicts decisive 1,469 / 1,466, clock 27 / 30; flagged 24 / 24, the same 24 lines
+    (battle 50, every seed, `T#1:97t@37-133`); clash flagged 0 / 0; no decisive → stall. New clock ends: battle 33
+    seeds 8, 9, 11, 12, 14, 16 (units still fighting: last release ticks 492–499, last death 463–490, no flag);
+    battle 33 seeds 4, 20 and 3,203,386,110 go clock → decisive. Moved battles: 26, 28, 29, 30, 31, 32, 33, 34, 36a,
+    36b, 39a, 40, 44, 45.
+  - **Reading:** G1′ missed on battle 31's summed away (531.33 > 505.73 = two thirds of 758.60; total 258 ≤ 304 and
+    battles 30, 31, 34 each lower: met); G2′ met (3 ≤ 41, 3 ≤ 36, no held-pick return); classifier met. **Verdict:
+    no sound variant within Q0211 (c)**; trial G′ withdrawn (S-H147), `WP102`–`WP103` not run, `D-H25` not built,
+    B-294 cause 1 open; a draft owner question is in plan §55.10 for the orchestrator to number and file.
+  - `wt/` (the detached worktree of `a86c5f97`) may now be removed.
 - **The next evidence block** is the orchestrator's (parallel rounds hold §10.65–§10.66 and §10.68+).
