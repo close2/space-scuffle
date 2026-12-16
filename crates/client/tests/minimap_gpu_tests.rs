@@ -851,8 +851,8 @@ struct MarksShot {
     /// `frustum_color`, sRGB.
     frustum_color: [f32; 3],
     /// GPU resources created before and after the steady window (M-S3).
-    created_before: [u64; 5],
-    created_after: [u64; 5],
+    created_before: [u64; 6],
+    created_after: [u64; 6],
     /// Frames the node drew in the steady window.
     steady_drawn: u64,
     /// The minimap pass's GPU time on each frame of the steady window that reported one, in
