@@ -2445,6 +2445,128 @@ mod tests {
         Ok(())
     }
 
+    /// A player-0 body of radius 0.75 (raw `3_221_225_472`) at `pos` with last-tick velocity
+    /// `velocity`, as test 17's dump shows each neighbour: priority 10, not idle, not settled.
+    fn corner_enemy(id: u32, pos: SimVec2, velocity: SimVec2, anchored: bool) -> SteeringObstacle {
+        SteeringObstacle {
+            velocity,
+            anchored,
+            ..friend_sized(id, pos, SimScalar::from_raw(3_221_225_472))
+        }
+    }
+
+    /// A vector from raw Q32.32 components.
+    fn raw(x: i64, y: i64) -> SimVec2 {
+        SimVec2::new(SimScalar::from_raw(x), SimScalar::from_raw(y))
+    }
+
+    /// Test 17's six neighbours, in the scan order of the dump: id, centre, last-tick velocity
+    /// and whether anchored, raw Q32.32.
+    fn corner_scene_neighbours() -> Vec<SteeringObstacle> {
+        vec![
+            corner_enemy(47, raw(190_446_396_068, 187_724_617_622), raw(0, 0), false),
+            corner_enemy(39, raw(201_489_606_690, 182_416_410_282), raw(0, 0), false),
+            corner_enemy(54, raw(184_500_082_077, 190_131_953_810), raw(0, 0), false),
+            corner_enemy(
+                45,
+                raw(194_789_428_602, 192_796_531_266),
+                raw(43_378_625, -30_164_904),
+                true,
+            ),
+            corner_enemy(38, raw(201_420_647_516, 191_370_324_732), raw(0, 0), false),
+            corner_enemy(
+                37,
+                raw(191_756_977_268, 198_466_472_518),
+                raw(634_346_939, 161_305_974),
+                true,
+            ),
+        ]
+    }
+
+    /// Test 17's attacking list as dumped: (attacker, target), each band 0 to 2 world units.
+    fn corner_scene_attacking() -> Vec<(EntityId, AttackBand)> {
+        [
+            (37, 7),
+            (45, 7),
+            (48, 4),
+            (51, 2),
+            (52, 3),
+            (53, 6),
+            (56, 4),
+            (57, 2),
+            (61, 2),
+            (62, 1),
+            (63, 6),
+            (65, 3),
+        ]
+        .iter()
+        .map(|&(id, target)| {
+            (
+                EntityId(id),
+                AttackBand {
+                    target: EntityId(target),
+                    min: SimScalar::ZERO,
+                    max: SimScalar::from_raw(8_589_934_592),
+                },
+            )
+        })
+        .collect()
+    }
+
+    /// Plan Amendment 49 §53.7 test 17 (`D-H23`; a map's corner is not a passage). The scene is
+    /// chosen by rule, not by hand: the `enemy-press` scene with the lowest seed, then the lowest
+    /// tick, at which `WP98`'s print arm `HBd` prints `A49S … 1 0 0` (`D-H20` fires, `D-H23` does
+    /// not): seed 1, tick 331, walker #7 (player 1, radius and terrain radius 0.75, top speed and
+    /// budget 0.15625, continuing its order), beside the north-east corner of the 48 × 48 open
+    /// map. Its whole `horizon_step` input was dumped from HB: the step goal, its six neighbours in
+    /// scan order (player 0, radius 0.75; #45 and #37 anchored), all admitted, and the attacking
+    /// list. The step equals HB's bit for bit: the corner toe is no passage wall, so the rule
+    /// leaves the step alone (`D-H20` replaced it: trial Z′'s corner firings, §53.1).
+    #[test]
+    fn a_map_corner_is_not_a_passage() -> Result<(), MovementMathError> {
+        let cells = vec![sim_map::MapCell::default_ground(sim_map::CliffLevel(0)); 48 * 48];
+        let map = sim_map::GameMap::from_cells(48, 48, cells, Vec::new(), Vec::new())
+            .map_err(|_| MovementMathError::Unrepresentable)?;
+        let mut pathfinder = Pathfinder::new(&map);
+        pathfinder.recompute_clearance(&map);
+        let neighbours = corner_scene_neighbours();
+        let attacking = corner_scene_attacking();
+        let r = SimScalar::from_raw(3_221_225_472);
+        let speed = SimScalar::from_raw(671_088_640);
+        let input = HorizonInput {
+            body: ContactBody {
+                id: EntityId(7),
+                owner: PlayerId(1),
+                push_priority: 10,
+                pos: raw(199_619_320_583, 199_788_427_605),
+                radius: r,
+            },
+            top_speed: speed,
+            step_budget: speed,
+            gap: SimScalar::from_raw(5_250_079_341),
+            attacking_at_start: &attacking,
+            prev_velocity: raw(-96_658_681, 72_448_341),
+            order_continuing: true,
+            ..walker_sized(
+                &map,
+                raw(199_619_320_583, 199_788_427_605),
+                raw(195_418_304_554, 202_937_204_736),
+                AttackWalkMode::None,
+                &neighbours,
+                &[],
+                r,
+            )?
+        };
+        let mut scratch = HorizonScratch::default();
+        let (step, side) = horizon_step(&input, &mut pathfinder, &mut scratch, |_| true)?;
+        assert_eq!(
+            (step.x.raw(), step.y.raw(), side),
+            (-96_658_681, 72_448_341, 0),
+            "the step equals HB's bit for bit"
+        );
+        Ok(())
+    }
+
     /// The north wall's edge of the narrow-passage scenes (§45.8 tests 1–4): cells with
     /// `y >= 11` are cliffs on a 32 × 32 map, so the wall's face is the line `y = 11`.
     const PASSAGE_WALL_Y: i32 = 11;
