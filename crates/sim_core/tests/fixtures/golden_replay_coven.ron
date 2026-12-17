@@ -30,6 +30,11 @@
 // Re-recorded for plan 2026-12-10-cliff-walkers-and-jumpers (checksum schema 88 -> 89, provisional): each entity's
 // cliff jump (`Entity::cliff_jump`, after `movement`) and the schema number are hashed. Behaviour: none. The latency
 // probe (the jump unhashed, at schema 88) reproduces the previous list at every checkpoint.
+// Re-recorded for plan 2026-11-28-unified-crowd-horizon WP99 (rule `D-H23`, §53.4, B-359; schema unchanged):
+// a walker whose way to its step goal crosses a single-file waist beside a standing body is walked along
+// the waist's middle circle. First difference: checkpoint 3 (ticks 101 to 150), tick 148, the rule's first
+// firing in this replay: walker #28 past standing body #38, whose step becomes a zero step (heading continuity refuses the reversal). With the rule
+// switched off the previous list is reproduced at every checkpoint (traces ~/scratch/hz-wp99/tr/golden/).
 (
     // Re-recorded for plan 2026-12-12-sc2-mechanic-gaps WP9 (checksum schema 89 -> 90: each
     // entity's salvage countdown is hashed): every checkpoint changed by the schema. The plan's
@@ -89,15 +94,15 @@
     checksums: [
         0xb7492e4581ac52d7,
         0x90629559c7e677cc,
-        0x1f43468f63cf3be0,
-        0x1c15019c131da1e6,
-        0xc0b4a842a925b81c,
-        0x1ec6c2b29e85a2cd,
-        0x77c6b9b0d5b0e893,
-        0xbde8897d9e444d22,
-        0x9070b168dcc7669a,
-        0x5fc7df47673f6e42,
-        0x4ffc019e3e7dbe7c,
-        0xcc880d9970210d54,
+        0xc6fd9f9383d25597,
+        0x1063dfc1d01670b6,
+        0xdbad2e4acf0e7142,
+        0x89f37bf29dbf4daf,
+        0x28da5ad02aa7a32b,
+        0x04a07342c1a3d107,
+        0x8c744128d8c31b5a,
+        0x67f6aa6253cbb941,
+        0x8d537f3c30a2c1a0,
+        0x6a3230003e8e5c78,
     ],
 )

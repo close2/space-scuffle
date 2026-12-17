@@ -733,6 +733,11 @@
 // Re-recorded for plan 2026-12-10-cliff-walkers-and-jumpers (checksum schema 88 -> 89, provisional): each entity's
 // cliff jump (`Entity::cliff_jump`, after `movement`) and the schema number are hashed. Behaviour: none. The latency
 // probe (the jump unhashed, at schema 88) reproduces the previous list at every checkpoint.
+// Re-recorded for plan 2026-11-28-unified-crowd-horizon WP99 (rule `D-H23`, §53.4, B-359; schema unchanged):
+// a walker whose way to its step goal crosses a single-file waist beside a standing body is walked along
+// the waist's middle circle. First difference: checkpoint 4 (ticks 151 to 200), tick 185, the rule's first
+// firing in this replay: walker #1 past standing body #11, whose step becomes a zero step (heading continuity refuses the reversal). With the rule
+// switched off the previous list is reproduced at every checkpoint (traces ~/scratch/hz-wp99/tr/golden/).
 (
     // Re-recorded for plan 2026-12-12-sc2-mechanic-gaps WP9 (checksum schema 89 -> 90: each
     // entity's salvage countdown is hashed): every checkpoint changed by the schema. The plan's
@@ -789,22 +794,22 @@
         0x445bf3599cc470da,
         0x0316b1e4372c15bc,
         0x9d3338646641317c,
-        0xad43b86625ab6762,
-        0x97c68782af4e6b11,
-        0x054cf55e976f2594,
-        0xf22c212a20f85452,
-        0x70624af48d73cb76,
-        0xfce98b455613c3e0,
-        0x0998fd9fc607496d,
-        0xe82f49fac29b9228,
-        0x7b9bc01be84cd943,
-        0x431516db65c91702,
-        0x7812f92d167751ad,
-        0x6c08c5f282f188f8,
-        0xa08df0106e11b8e7,
-        0xd54b69ef29720018,
-        0x9a8f512a271d00dd,
-        0x6d1fc4f04f4ff9a5,
-        0x890610d1d9c8b649,
+        0xecf0200338ca670c,
+        0x5bb6d619cb5c2325,
+        0xfd09531d1adb28a5,
+        0x562b236202eba71d,
+        0xf1651d2874de851e,
+        0x8ca9aa0a3eaa031c,
+        0x3e6cb8477c7782eb,
+        0xe07209e33f38ade9,
+        0x5d6db1e355561aa1,
+        0xf5f018cf36224841,
+        0x7e285535f13a04cf,
+        0xbdc7a35e3421b899,
+        0xe41ee43a5a762351,
+        0x713d3654222fafcf,
+        0xcd1c9b65b094f0be,
+        0x95f926cdda2f93be,
+        0x1c57c2b811308c62,
     ],
 )

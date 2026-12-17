@@ -580,7 +580,11 @@ fn the_extension_speed_up_is_bit_identical() {
 /// each entity's merge and cast holds, each effect context's cast point and the merge command's
 /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
 /// schema 93, reproduces the previous value).
-const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 2_385_883_568_490_542_347;
+/// Re-pinned for rule `D-H23` (plan `2026-11-28-unified-crowd-horizon` §53.4, `WP99`, B-359;
+/// schema unchanged): the scene first differs in tick 30, the step of the rule's first firing
+/// here (walker #13 stepped along the middle circle of the single-file waist beside #12); with
+/// the rule switched off the previous value is reproduced. The other three scenes are unchanged.
+const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 5_379_173_228_620_298_765;
 /// The same after `stutter` XD 7,003,623.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
