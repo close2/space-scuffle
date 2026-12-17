@@ -20,3 +20,5 @@ it arrives and the target is still out of reach:
 
 ## Answer
 
+
+(a) The order ends at the nearest reachable point and the unit stops there (matching S-4) — agreed (2026-12-16).

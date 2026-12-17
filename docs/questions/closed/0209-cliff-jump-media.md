@@ -18,3 +18,5 @@ The Colossus analogue needs nothing new: it walks over the cliff with its Walk c
 
 ## Answer
 
+
+(a) Reuse the existing Walk clip along the jump arc for now (no new Veo spend) — agreed (2026-12-16).

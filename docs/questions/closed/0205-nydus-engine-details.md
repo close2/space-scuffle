@@ -33,3 +33,5 @@ Networks at once.
 
 ## Answer
 
+
+U-15 (b) — only completed exits keep the hold alive (if only an emerging Worm remains, units die); U-16 (a), U-17 (a), U-18 (a), U-19 (a), U-20 (a) — agreed (2026-12-16).
