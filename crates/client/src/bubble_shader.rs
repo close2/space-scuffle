@@ -683,20 +683,51 @@ impl FlipbookRegistry {
     }
 }
 
-/// What an admitted atlas texture was made from: the PNG's digest and the texture's shape. The
-/// texture itself is uploaded to the GPU only (`RenderAssetUsages::RENDER_WORLD`), so the main
+/// What an admitted atlas texture was made from: the master it shows and the texture's shape.
+/// The texture itself is uploaded to the GPU only (`RenderAssetUsages::RENDER_WORLD`), so the main
 /// world keeps no copy of its pixels; code that must know which pixels a texture holds compares
-/// this digest with the baked file's.
+/// [`Self::origin`] with the baked files.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AtlasSource {
-    /// BLAKE3 digest (lowercase hex) of the PNG whose decoded RGBA8 pixels the texture holds.
-    pub png_digest: String,
+    /// The file the texture was made from and the digest naming its master.
+    pub origin: AtlasOrigin,
     /// Texture size in texels: frame width, frame height, and one array layer per frame.
     pub size: bevy::render::render_resource::Extent3d,
     /// Texture dimension (always `D2`; the frames are array layers).
     pub dimension: bevy::render::render_resource::TextureDimension,
-    /// Texel format (always `Rgba8UnormSrgb`).
+    /// Texel format: `Rgba8UnormSrgb` for an atlas decoded from its PNG or a GPU file that falls
+    /// back to RGBA8, `Bc7RgbaUnormSrgb` for a BC7 GPU file.
     pub format: bevy::render::render_resource::TextureFormat,
+}
+
+/// Which file an atlas texture was made from (plan `2026-12-16-flipbook-media-memory.md` WP2 and
+/// Amendment 2 §A2.4).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum AtlasOrigin {
+    /// Decoded from the identity's PNG master, which has no GPU file yet: the PNG's BLAKE3
+    /// digest (lowercase hex), one mip level of RGBA8.
+    Png {
+        /// BLAKE3 of the PNG bytes decoded.
+        blake3: String,
+    },
+    /// Uploaded from the identity's KTX2 GPU file with its mip chain: the SHA-256 (lowercase
+    /// hex) of the PNG master it was encoded from (`ss.source_png_sha256`, equal to the
+    /// provenance's `atlas_sha256`).
+    Ktx2 {
+        /// SHA-256 of the master.
+        master_sha256: String,
+    },
+}
+
+impl AtlasOrigin {
+    /// The digest naming the pixels: the PNG's BLAKE3 or the master's SHA-256.
+    #[must_use]
+    pub fn digest(&self) -> &str {
+        match self {
+            Self::Png { blake3 } => blake3,
+            Self::Ktx2 { master_sha256 } => master_sha256,
+        }
+    }
 }
 
 /// Shared mesh handles for unit spheres and building domes.
@@ -735,25 +766,24 @@ pub fn setup_bubble_assets_system(
     });
 
     let textures_dir = crate::assets::texture_assets_dir(assets_root.as_deref());
-    let limits = render_device.as_ref().map(|device| {
-        let limits = device.limits();
-        asset_baker::media::TextureLimits {
-            max_dimension_2d: limits.max_texture_dimension_2d,
-            max_array_layers: limits.max_texture_array_layers,
-        }
-    });
+    let device = render_device
+        .as_ref()
+        .map_or(crate::media::MediaDevice::CPU_ONLY, |device| {
+            crate::media::MediaDevice::of(device)
+        });
     let (registry, status) = crate::media::load_registry(
         &textures_dir,
         &catalog.0,
         &mut images,
-        limits,
+        device,
         failure_policy.map_or_else(crate::media::MediaFailurePolicy::default, |policy| {
             policy.clone()
         }),
     );
-    commands.insert_resource(crate::lab_portrait::LabPortrait::new(
+    commands.insert_resource(crate::lab_portrait::LabPortrait::with_formats(
         &mut images,
         registry.largest_frame(),
+        registry.atlas_sources.values().map(|source| source.format),
     ));
     commands.insert_resource(status);
     commands.insert_resource(registry);

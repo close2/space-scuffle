@@ -114,8 +114,13 @@ pub struct MediaAuditRecord {
     pub status: MediaAuditStatus,
     /// Exact-path failure, when structural admission failed.
     pub failure: Option<String>,
-    /// BLAKE3 digest of the encoded PNG bytes actually decoded, if admitted.
+    /// BLAKE3 digest of the encoded PNG bytes actually decoded, if admitted from the PNG.
     pub png_digest: Option<String>,
+    /// SHA-256 of the PNG master named by the GPU file, if admitted from its KTX2 (plan
+    /// `2026-12-16-flipbook-media-memory.md` WP2); absent from the JSON otherwise, so reports
+    /// of PNG admissions keep their exact text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub master_sha256: Option<String>,
     /// BLAKE3 digest of the actual parsed metadata buffer, if admitted.
     pub metadata_digest: Option<String>,
     /// Full decoded strip dimensions in pixels, if admitted.
@@ -203,6 +208,7 @@ impl MediaAuditRecord {
             },
             failure: None,
             png_digest: Some(media.png_digest.to_owned()),
+            master_sha256: None,
             metadata_digest: Some(media.metadata_digest.to_owned()),
             dimensions: Some([media.metadata.frame_width, media.strip_height]),
             alpha_range: Some(media.alpha_range),
@@ -215,6 +221,36 @@ impl MediaAuditRecord {
             required_tier: None,
             placeholder_donor: None,
         }
+    }
+
+    /// Builds evidence for an identity admitted from its GPU file
+    /// ([`crate::gpu_media::read_unit_gpu_media`]), without provenance checks: the master's
+    /// SHA-256 stands where a PNG admission records the PNG's BLAKE3 digest, and no alpha range
+    /// is reported, since no texel is decoded on the CPU. `concept_master` is the concept
+    /// atlas's master SHA-256 when it too was admitted from its GPU file; equal masters mark a
+    /// concept copy.
+    #[must_use]
+    pub fn loaded_gpu(
+        slug: &str,
+        files: &crate::gpu_media::UnitGpuMediaFiles,
+        concept_master: Option<&str>,
+    ) -> Self {
+        let manifest = &files.manifest;
+        let mut record = Self::admitted(
+            slug,
+            &AdmittedEvidence {
+                metadata: &manifest.metadata,
+                strip_height: manifest.strip_height,
+                png_digest: &files.master_sha256,
+                metadata_digest: &manifest.metadata_digest,
+                alpha_range: [0, 0],
+            },
+            concept_master,
+        );
+        record.png_digest = None;
+        record.master_sha256 = Some(files.master_sha256.clone());
+        record.alpha_range = None;
+        record
     }
 
     /// Preserves a typed loader failure as stable human-readable audit evidence.
@@ -230,6 +266,7 @@ impl MediaAuditRecord {
             },
             failure: Some(error.to_string()),
             png_digest: None,
+            master_sha256: None,
             metadata_digest: None,
             dimensions: None,
             alpha_range: None,

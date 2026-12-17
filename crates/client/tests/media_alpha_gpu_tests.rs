@@ -24,7 +24,21 @@
 //! The spherical lens warp is off for the shots, so a disc point maps to the atlas linearly and
 //! the parent can tell which screen pixels show transparent, opaque and edge texels.
 //!
+//! A second test (plan `docs/plans/2026-12-16-flipbook-media-memory.md`, WP2 and Amendment 2
+//! §A2.3) encodes a BC7 KTX2 GPU file with the baker's encoder and writer
+//! (`support/gpu_file_fixture.rs`), then runs an offscreen child that checks the adapter reports
+//! BC texture compression, uploads the file exactly as the client does
+//! (`client::media::gpu_texture_array`, Bevy's image upload, the atlas's trilinear sampler) and
+//! samples it with `textureSampleLevel` at fixed positions, layers and levels of detail. The parent
+//! compares each sample with the CPU decode of the same file sampled by the baker's CPU trilinear
+//! model (`asset_baker::gpu_texture::sampler`). The level of detail is chosen, not derived from a
+//! bubble's screen size, so every mip level is judged; the bubble shader's own `textureSample` of
+//! the atlas binding is unchanged by WP2.
+//!
 //! # Invariants verified
+//! - WP2: every GPU sample of the KTX2 equals the CPU decode within 2/255 per channel (composited
+//!   over sRGB 128; alpha in levels), on every layer and over the whole chain; an adapter without
+//!   BC fails the child loudly.
 //! - G-2: transparent texels show the ground through the glass; opaque texels show what the
 //!   opaque path shows; no edge pixel is darker than both the subject and the ground.
 //! - G-3: the shader composes and validates with the alpha path under every shipped variant, the
@@ -646,4 +660,443 @@ fn windowed_media_alpha_child() {
     })
     .add_systems(Update, (spawn_subject, run_shots).chain());
     assert!(client::render_compatibility::run_render_app(&mut app).is_success());
+}
+
+// ---------------------------------------------------------------------------------------------
+// WP2 of `docs/plans/2026-12-16-flipbook-media-memory.md`: a KTX2 GPU file on the GPU
+// ---------------------------------------------------------------------------------------------
+
+#[allow(
+    dead_code,
+    reason = "shared by several test binaries that each use a subset"
+)]
+#[path = "support/gpu_file_fixture.rs"]
+mod gpu_file_fixture;
+
+/// Environment variable carrying the KTX2 file the probe child uploads.
+const KTX2_FILE_VAR: &str = "SPACE_SCUFFLE_KTX2_PROBE_FILE";
+/// Environment variable carrying the probe child's output directory.
+const KTX2_OUT_VAR: &str = "SPACE_SCUFFLE_KTX2_PROBE_OUT";
+/// Name of the libtest entry the KTX2 test launches as its child.
+const KTX2_CHILD_TEST: &str = "ktx2_sampling_child";
+/// Frame side of the fixture, in texels: a chain of 64, 32, 16, 8 and 4.
+const KTX2_FRAME: u32 = 64;
+/// Layers (frames) of the fixture.
+const KTX2_LAYERS: u32 = 3;
+/// File the child writes its samples to.
+const KTX2_SAMPLES_FILE: &str = "samples.ron";
+/// Largest difference per channel, in levels of 255, between a GPU sample and the CPU model of
+/// the same file (Amendment 2 §A2.3: the filtering's rounding).
+const KTX2_TOLERANCE: f32 = 2.0;
+/// Frames the child waits for the upload before it gives up.
+const KTX2_FRAME_LIMIT: u32 = 600;
+/// The backdrop the samples are composited over for the comparison: sRGB 128 in linear light,
+/// as the bubble's media sits over the scene (straight colour under alpha 0 is not compared).
+const KTX2_BACKDROP_SRGB: u8 = 128;
+
+/// One sample the probe takes: normalised position, layer and level of detail. The layout is the
+/// probe shader's `Point` (16 bytes).
+#[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
+struct ProbePoint {
+    /// Horizontal position, `[0, 1]` across the frame.
+    u: f32,
+    /// Vertical position, `[0, 1]` down the frame.
+    v: f32,
+    /// Array layer.
+    layer: u32,
+    /// Level of detail (0: level 0).
+    lod: f32,
+}
+
+/// The probe's samples: on every layer, positions at texel centres, between texels, on the
+/// disc's rim and at the corners, at whole and fractional levels of detail over the whole
+/// chain, so the layer order, the level order and both filter stages all show.
+fn probe_points() -> Vec<ProbePoint> {
+    let positions = [
+        (0.5, 0.5),
+        (10.3, 20.7),
+        (31.5, 32.25),
+        (32.0, 32.0),
+        (45.8, 12.1),
+        (59.4, 33.0),
+        (63.5, 63.5),
+        (5.25, 58.75),
+        (50.0, 40.0),
+    ];
+    let lods = [0.0, 0.3, 1.0, 1.5, 2.25, 3.0, 3.7, 4.0];
+    let side = KTX2_FRAME as f32;
+    let mut points = Vec::new();
+    for layer in 0..KTX2_LAYERS {
+        for lod in lods {
+            for (x, y) in positions {
+                points.push(ProbePoint {
+                    u: x / side,
+                    v: y / side,
+                    layer,
+                    lod,
+                });
+            }
+        }
+    }
+    points
+}
+
+/// The probe: for each point, the production sampler's `textureSampleLevel` of the atlas.
+const KTX2_PROBE_WGSL: &str = r"
+struct Point { uv: vec2<f32>, layer: u32, lod: f32 }
+@group(0) @binding(0) var atlas: texture_2d_array<f32>;
+@group(0) @binding(1) var atlas_sampler: sampler;
+@group(0) @binding(2) var<storage, read> points: array<Point>;
+@group(0) @binding(3) var<storage, read_write> samples: array<vec4<f32>>;
+
+@compute @workgroup_size(1)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    let point = points[id.x];
+    samples[id.x] = textureSampleLevel(atlas, atlas_sampler, point.uv, point.layer, point.lod);
+}
+";
+
+/// A sample composited over [`KTX2_BACKDROP_SRGB`] and encoded to sRGB levels, with alpha in
+/// levels: what the comparison judges.
+fn composited_levels(sample: [f32; 4]) -> [f32; 4] {
+    use asset_baker::gpu_texture::sampler::{linear_to_srgb_unit, over, srgb_to_linear};
+    let [r, g, b] = over(sample, srgb_to_linear(KTX2_BACKDROP_SRGB));
+    [
+        linear_to_srgb_unit(r),
+        linear_to_srgb_unit(g),
+        linear_to_srgb_unit(b),
+        sample[3].clamp(0.0, 1.0) * 255.0,
+    ]
+}
+
+/// WP2 (Amendment 2 §A2.3): a BC7 KTX2 file uploaded by the production path
+/// (`client::media::gpu_texture_array`, Bevy's image upload, the atlas sampler) samples on the GPU
+/// as the CPU decode of the same file sampled by the baker's CPU trilinear model
+/// (`gpu_texture::sampler`), within 2/255 per channel, at every layer and over the whole mip chain;
+/// and the adapter reports BC texture compression (the child fails loudly if not). This is the
+/// check of risk R-4 (Bevy 0.15's upload of a BC7 array with mips).
+#[test]
+fn a_ktx2_atlas_samples_on_the_gpu_as_the_cpu_decode_of_the_same_file() -> TestResult {
+    use asset_baker::gpu_texture::{decode_layer, ktx2_file, sampler::LinearChain};
+
+    let fixture = tempfile::tempdir()?;
+    let file = fixture.path().join("probe.ktx2");
+    let texture = gpu_file_fixture::encode(
+        &gpu_file_fixture::frames(KTX2_FRAME, KTX2_LAYERS),
+        ktx2_file::TextureFormat::Bc7Srgb,
+        &"0".repeat(64),
+    )?;
+    gpu_file_fixture::write(&file, &texture)?;
+    // The CPU side reads the written file back, as the client does.
+    let texture = ktx2_file::read(&std::fs::read(&file)?)?;
+    let chains = (0..KTX2_LAYERS as usize)
+        .map(|layer| {
+            let levels = (0..texture.levels.len())
+                .map(|level| decode_layer(&texture, level, layer))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(LinearChain::from_srgb(&levels))
+        })
+        .collect::<Result<Vec<_>, ktx2_file::Ktx2Error>>()?;
+
+    let out = tempfile::tempdir()?;
+    let mut command = gpu_run::offscreen_gpu_command(&std::env::current_exe()?);
+    command.args(["--ignored", "--exact", "--nocapture", KTX2_CHILD_TEST]);
+    command.env(KTX2_FILE_VAR, &file);
+    command.env(KTX2_OUT_VAR, out.path());
+    let (run, report) = command.run_validated("KTX2 sampling child");
+    let violations = report.violations(&[]);
+    assert!(
+        violations.is_empty(),
+        "{}: {violations:#?}",
+        run.context("KTX2 sampling child")
+    );
+    let samples: Vec<[f32; 4]> = ron::from_str(&std::fs::read_to_string(
+        out.path().join(KTX2_SAMPLES_FILE),
+    )?)?;
+    let points = probe_points();
+    assert_eq!(samples.len(), points.len());
+    let side = KTX2_FRAME as f32;
+    let mut worst = (0.0_f32, None);
+    for (point, gpu) in points.iter().zip(&samples) {
+        let cpu = chains[point.layer as usize].trilinear(point.u * side, point.v * side, point.lod);
+        let (gpu_levels, cpu_levels) = (composited_levels(*gpu), composited_levels(cpu));
+        let difference = gpu_levels
+            .iter()
+            .zip(&cpu_levels)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f32::max);
+        if difference > worst.0 {
+            worst = (difference, Some((*point, gpu_levels, cpu_levels)));
+        }
+    }
+    assert!(
+        worst.0 <= KTX2_TOLERANCE,
+        "a GPU sample differs from the CPU decode by {:.2} levels: {:?}",
+        worst.0,
+        worst.1
+    );
+    // The fixture is not flat: the samples differ between layers and between levels.
+    let distinct = samples
+        .iter()
+        .map(|sample| sample.map(|c| (c * 255.0).round() as i32))
+        .collect::<std::collections::BTreeSet<_>>();
+    assert!(
+        distinct.len() > points.len() / 2,
+        "{} distinct samples",
+        distinct.len()
+    );
+    Ok(())
+}
+
+/// What the probe child shares between its main world and its render world.
+#[derive(Default)]
+struct ProbeShared {
+    /// The uploaded atlas, once added.
+    atlas: Option<AssetId<Image>>,
+    /// The samples, once taken, or why they could not be.
+    samples: Option<Result<Vec<[f32; 4]>, String>>,
+}
+
+/// The probe child's shared state, in both worlds.
+#[derive(Resource, Clone, Default)]
+struct Ktx2Probe(std::sync::Arc<std::sync::Mutex<ProbeShared>>);
+
+/// The atlas handle, kept alive for the run.
+#[derive(Resource)]
+struct ProbeAtlas(#[allow(dead_code, reason = "held only to keep the image alive")] Handle<Image>);
+
+/// Checks BC support, then reads the KTX2 file and adds its texture array, exactly as the
+/// client's loader does.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+fn start_ktx2_probe(
+    mut commands: Commands<'_, '_>,
+    device: Res<'_, bevy::render::renderer::RenderDevice>,
+    mut images: ResMut<'_, Assets<Image>>,
+    probe: Res<'_, Ktx2Probe>,
+) {
+    assert!(
+        device
+            .features()
+            .contains(bevy::render::render_resource::WgpuFeatures::TEXTURE_COMPRESSION_BC),
+        "the adapter reports no TEXTURE_COMPRESSION_BC: BC7 atlases cannot be sampled (plan \
+         2026-12-16-flipbook-media-memory.md S-2; the fix is the driver, never an RGBA fallback)"
+    );
+    let file = std::env::var_os(KTX2_FILE_VAR).expect("the parent names the KTX2 file");
+    let bytes = std::fs::read(file).expect("the fixture KTX2 is readable");
+    let texture = asset_baker::gpu_texture::ktx2_file::read(&bytes).expect("the fixture parses");
+    let handle = images.add(client::media::gpu_texture_array(&texture));
+    probe
+        .0
+        .lock()
+        .expect("invariant: no probe system panics while holding the lock")
+        .atlas = Some(handle.id());
+    commands.insert_resource(ProbeAtlas(handle));
+}
+
+/// Writes the samples once the render world has taken them, and ends the run.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+fn finish_ktx2_probe(
+    probe: Res<'_, Ktx2Probe>,
+    mut frames: Local<'_, u32>,
+    mut exit: EventWriter<'_, AppExit>,
+) {
+    *frames += 1;
+    let taken = probe
+        .0
+        .lock()
+        .expect("invariant: no probe system panics while holding the lock")
+        .samples
+        .take();
+    match taken {
+        Some(Ok(samples)) => {
+            let directory = std::env::var_os(KTX2_OUT_VAR).expect("the parent names the output");
+            std::fs::write(
+                Path::new(&directory).join(KTX2_SAMPLES_FILE),
+                ron::to_string(&samples).expect("samples serialise"),
+            )
+            .expect("the output directory is writable");
+            exit.send(AppExit::Success);
+        }
+        Some(Err(reason)) => panic!("the probe failed: {reason}"),
+        None if *frames > KTX2_FRAME_LIMIT => {
+            panic!("the atlas was not uploaded within {KTX2_FRAME_LIMIT} frames")
+        }
+        None => {}
+    }
+}
+
+/// In the render world, once the atlas is a `GpuImage`: samples it at [`probe_points`] with its
+/// own view and sampler (what the bubble material binds) and reads the results back.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+fn run_ktx2_probe(
+    probe: Res<'_, Ktx2Probe>,
+    gpu_images: Res<'_, bevy::render::render_asset::RenderAssets<bevy::render::texture::GpuImage>>,
+    device: Res<'_, bevy::render::renderer::RenderDevice>,
+    queue: Res<'_, bevy::render::renderer::RenderQueue>,
+    mut done: Local<'_, bool>,
+) {
+    if *done {
+        return;
+    }
+    let atlas_id = probe
+        .0
+        .lock()
+        .expect("invariant: no probe system panics while holding the lock")
+        .atlas;
+    let Some(atlas) = atlas_id.and_then(|id| gpu_images.get(id)) else {
+        return;
+    };
+    *done = true;
+    let samples = sample_atlas(&device, &queue, atlas);
+    probe
+        .0
+        .lock()
+        .expect("invariant: no probe system panics while holding the lock")
+        .samples = Some(samples);
+}
+
+/// Runs [`KTX2_PROBE_WGSL`] over [`probe_points`] on `atlas` and returns the samples.
+fn sample_atlas(
+    device: &bevy::render::renderer::RenderDevice,
+    queue: &bevy::render::renderer::RenderQueue,
+    atlas: &bevy::render::texture::GpuImage,
+) -> Result<Vec<[f32; 4]>, String> {
+    use bevy::render::render_resource::{
+        binding_types::{
+            sampler, storage_buffer_read_only_sized, storage_buffer_sized, texture_2d_array,
+        },
+        BindGroupEntries, BindGroupLayoutEntries, BufferDescriptor, BufferInitDescriptor,
+        BufferUsages, CommandEncoderDescriptor, ComputePassDescriptor, MapMode,
+        PipelineLayoutDescriptor, RawComputePipelineDescriptor, SamplerBindingType,
+        ShaderModuleDescriptor, ShaderSource, ShaderStages, TextureSampleType,
+    };
+    let points = probe_points();
+    let bytes = (points.len() * size_of::<[f32; 4]>()) as u64;
+    let layout = device.create_bind_group_layout(
+        "ktx2_probe",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::COMPUTE,
+            (
+                texture_2d_array(TextureSampleType::Float { filterable: true }),
+                sampler(SamplerBindingType::Filtering),
+                storage_buffer_read_only_sized(false, None),
+                storage_buffer_sized(false, None),
+            ),
+        ),
+    );
+    let module = device.create_shader_module(ShaderModuleDescriptor {
+        label: Some("ktx2_probe"),
+        source: ShaderSource::Wgsl(KTX2_PROBE_WGSL.into()),
+    });
+    let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+        label: Some("ktx2_probe"),
+        bind_group_layouts: &[&layout],
+        push_constant_ranges: &[],
+    });
+    let pipeline = device.create_compute_pipeline(&RawComputePipelineDescriptor {
+        label: Some("ktx2_probe"),
+        layout: Some(&pipeline_layout),
+        module: &module,
+        entry_point: Some("main"),
+        compilation_options: default(),
+        cache: None,
+    });
+    let points_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
+        label: Some("ktx2_probe_points"),
+        contents: bytemuck::cast_slice(&points),
+        usage: BufferUsages::STORAGE,
+    });
+    let output = device.create_buffer(&BufferDescriptor {
+        label: Some("ktx2_probe_samples"),
+        size: bytes,
+        usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let readback = device.create_buffer(&BufferDescriptor {
+        label: Some("ktx2_probe_readback"),
+        size: bytes,
+        usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let bind_group = device.create_bind_group(
+        "ktx2_probe",
+        &layout,
+        &BindGroupEntries::sequential((
+            &atlas.texture_view,
+            &atlas.sampler,
+            points_buffer.as_entire_binding(),
+            output.as_entire_binding(),
+        )),
+    );
+    let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
+        label: Some("ktx2_probe"),
+    });
+    {
+        let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+            label: Some("ktx2_probe"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &*bind_group, &[]);
+        pass.dispatch_workgroups(points.len() as u32, 1, 1);
+    }
+    encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, bytes);
+    queue.submit([encoder.finish()]);
+    let slice = readback.slice(..);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    device.map_buffer(&slice, MapMode::Read, move |result| {
+        // The receiver waits below; a closed channel only means the probe already failed.
+        let _ = sender.send(result);
+    });
+    device.poll(bevy::render::render_resource::Maintain::Wait);
+    receiver
+        .recv()
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
+    let samples = bytemuck::cast_slice::<u8, [f32; 4]>(&slice.get_mapped_range()).to_vec();
+    readback.unmap();
+    Ok(samples)
+}
+
+/// The child of [`a_ktx2_atlas_samples_on_the_gpu_as_the_cpu_decode_of_the_same_file`]: the real
+/// renderer with no window, the production upload of one KTX2 file, and the probe.
+#[test]
+#[ignore = "launched by the test above through gpu_run, offscreen"]
+fn ktx2_sampling_child() {
+    use client::offscreen::windowless_plugins;
+    use client::render_compatibility::{run_render_app, RenderCompatibilityPlugin};
+
+    let root = client::ResolvedAssetsRoot::resolve().expect("the shipped assets resolve");
+    let mut app = App::new();
+    app.add_plugins(windowless_plugins(
+        client::presentation::GamePresentationPlugins.set(AssetPlugin {
+            file_path: root
+                .bevy_file_path()
+                .expect("the assets path is UTF-8")
+                .to_owned(),
+            ..default()
+        }),
+    ));
+    let probe = Ktx2Probe::default();
+    app.add_plugins(RenderCompatibilityPlugin)
+        .insert_resource(probe.clone())
+        .add_systems(Startup, start_ktx2_probe)
+        .add_systems(Update, finish_ktx2_probe);
+    app.sub_app_mut(bevy::render::RenderApp)
+        .insert_resource(probe)
+        .add_systems(
+            bevy::render::Render,
+            run_ktx2_probe.in_set(bevy::render::RenderSet::Cleanup),
+        );
+    assert!(run_render_app(&mut app).is_success());
 }

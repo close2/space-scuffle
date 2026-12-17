@@ -81,6 +81,7 @@ pub mod error;
 pub mod ffmpeg_importer;
 pub mod frame_budget;
 pub mod framing;
+pub mod gpu_media;
 pub mod gpu_texture;
 pub mod handin;
 pub mod handin_media;

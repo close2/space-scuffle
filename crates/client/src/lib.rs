@@ -73,7 +73,7 @@ pub mod vfx;
 
 pub use assets::{try_resolve_assets_dir, AssetsDirError, ResolvedAssetsRoot};
 pub use bubble_shader::{
-    setup_bubble_assets_system, sync_bubbles_system, AtlasSource, BubbleDomeMaterial,
+    setup_bubble_assets_system, sync_bubbles_system, AtlasOrigin, AtlasSource, BubbleDomeMaterial,
     BubbleInstance, BubbleSharedMeshes, BubbleUniformGpu, FlipbookRegistry,
 };
 pub use camera::{

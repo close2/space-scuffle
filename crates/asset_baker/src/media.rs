@@ -81,6 +81,18 @@ pub enum MediaLoadError {
         /// The missing morph.
         morph: Morph,
     },
+    /// The identity's KTX2 GPU file (`<slug>.ktx2`) cannot be admitted (plan
+    /// `docs/plans/2026-12-16-flipbook-media-memory.md`, D-2 and Amendment 2 §A2.4); the PNG
+    /// master is never read instead.
+    #[error("cannot admit GPU media {path}: {cause}")]
+    GpuTexture {
+        /// Exact KTX2 (or provenance) path.
+        path: PathBuf,
+        /// What differs (boxed: the cause is large and rare, and every media result carries
+        /// this error type).
+        #[source]
+        cause: Box<crate::gpu_media::GpuMediaError>,
+    },
     /// An atlas lacks a damaged slice it is required to hold (plan
     /// `2026-12-16-damaged-media-state.md`, D-1).
     #[error("media {path} has no authored damaged {state:?} slice")]
@@ -225,18 +237,32 @@ impl UnitMediaFiles {
     }
 }
 
-/// Reads and checks one exact PNG/RON pair from `directory` without decoding its pixels
-/// (see [`UnitMediaFiles`]); `limits` as for [`load_unit_media`].
+/// One identity's manifest read and checked, before any pixel file is opened: what
+/// [`read_unit_media`] (the PNG master) and [`crate::gpu_media::read_unit_gpu_media`] (the KTX2
+/// GPU file) both check first.
+#[derive(Debug)]
+pub struct UnitManifest {
+    /// Validated identity, dimensions and authored action ranges.
+    pub metadata: FlipbookAtlasMeta,
+    /// Exact metadata path.
+    pub metadata_path: PathBuf,
+    /// Lowercase BLAKE3 digest of the RON bytes that were actually parsed.
+    pub metadata_digest: String,
+    /// Full strip height in pixels (`frame_height × total_frames`), checked against overflow.
+    pub strip_height: u32,
+    /// RGBA8 byte count of the whole strip, checked against addressable memory.
+    pub expected_bytes: usize,
+}
+
+/// Reads and checks `slug`'s `.flipbook.ron` in `directory`: it parses and validates, names
+/// `slug`, is a vertical strip with at least one action, and its ranges and strip size do not
+/// overflow. No pixel file is read and no device limit is checked.
 ///
 /// # Errors
-/// As [`load_unit_media`], except decoding failures, which [`UnitMediaFiles::decode`]
-/// reports.
-pub fn read_unit_media(
-    directory: &Path,
-    slug: &str,
-    limits: Option<TextureLimits>,
-) -> Result<UnitMediaFiles, MediaLoadError> {
-    let (png_path, metadata_path) = media_paths(directory, slug)?;
+/// [`MediaLoadError::InvalidSlug`], [`MediaLoadError::Io`], [`MediaLoadError::Metadata`] or
+/// [`MediaLoadError::Representation`] naming the metadata path.
+pub fn read_unit_manifest(directory: &Path, slug: &str) -> Result<UnitManifest, MediaLoadError> {
+    let (_, metadata_path) = media_paths(directory, slug)?;
     let metadata_bytes = read(&metadata_path)?;
     let metadata: FlipbookAtlasMeta =
         ron::de::from_bytes(&metadata_bytes).map_err(|source| MediaLoadError::Metadata {
@@ -278,14 +304,43 @@ pub fn read_unit_media(
         .and_then(|pixels| pixels.checked_mul(4))
         .and_then(|bytes| usize::try_from(bytes).ok())
         .ok_or_else(|| invalid_meta("decoded byte count exceeds addressable memory"))?;
+    Ok(UnitManifest {
+        metadata,
+        metadata_digest: blake3::hash(&metadata_bytes).to_hex().to_string(),
+        metadata_path,
+        strip_height,
+        expected_bytes,
+    })
+}
+
+/// Reads and checks one exact PNG/RON pair from `directory` without decoding its pixels
+/// (see [`UnitMediaFiles`]); `limits` as for [`load_unit_media`].
+///
+/// # Errors
+/// As [`load_unit_media`], except decoding failures, which [`UnitMediaFiles::decode`]
+/// reports.
+pub fn read_unit_media(
+    directory: &Path,
+    slug: &str,
+    limits: Option<TextureLimits>,
+) -> Result<UnitMediaFiles, MediaLoadError> {
+    let (png_path, _) = media_paths(directory, slug)?;
+    let UnitManifest {
+        metadata,
+        metadata_path,
+        metadata_digest,
+        strip_height,
+        expected_bytes,
+    } = read_unit_manifest(directory, slug)?;
     if let Some(limits) = limits {
         if metadata.frame_width > limits.max_dimension_2d
             || strip_height > limits.max_dimension_2d
             || metadata.total_frames > limits.max_array_layers
         {
-            return Err(invalid_meta(
-                "array or portrait dimensions exceed the actual device limits",
-            ));
+            return Err(MediaLoadError::Representation {
+                path: metadata_path,
+                reason: "array or portrait dimensions exceed the actual device limits".into(),
+            });
         }
     }
     let png_bytes = read(&png_path)?;
@@ -310,7 +365,7 @@ pub fn read_unit_media(
         metadata,
         strip_height,
         png_digest: blake3::hash(&png_bytes).to_hex().to_string(),
-        metadata_digest: blake3::hash(&metadata_bytes).to_hex().to_string(),
+        metadata_digest,
         png_path,
         png_bytes,
         expected_bytes,

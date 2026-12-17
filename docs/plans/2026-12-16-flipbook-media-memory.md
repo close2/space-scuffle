@@ -1164,3 +1164,50 @@ records; audited `InterimPlaceholder`, labelled in the client).
   at 48 frames, and masters in the media repository.
 - **§12.** Q0237 is answered as above. Q0240 is closed by it, and Q0241 is open.
 - **§13 O-5** (reading the device's memory) is reopened as Q0241 (c) and stays out of scope by default.
+
+## As built: WP2 (branch `media-memory-wp2`, 2026-12-17)
+
+WP2 as amended by Amendment 2 (§A2.3 GPU reference, §A2.4 admission by `ss.source_png_sha256`). No shipped KTX2
+exists yet, so every test encodes a temporary file with WP1's encoder and writer
+(`crates/client/tests/support/gpu_file_fixture.rs`); nothing is written under `assets/`. Per §A2.3 the branch does
+not merge to `main` before WP1b.
+
+- **Admission** (`asset_baker::gpu_media`, new): `read_unit_gpu_media` reads the manifest (`media::read_unit_manifest`,
+  split out of `read_unit_media`), the provenance record and the KTX2 header only, and `check_header` refuses, in
+  order: a missing key, `ss.format` ≠ 1, `ss.source_png_sha256` ≠ the record's `atlas_sha256` (string compare; the
+  PNG is neither read nor hashed), a layer count ≠ `total_frames`, the fallback rule (RGBA8 only with
+  `ss.fallback`), a content rectangle or level-0 size other than the whole frame, a chain other than the full one,
+  and device limits. Each is a `GpuMediaError` inside the new `MediaLoadError::GpuTexture` (boxed).
+- **Client** (`client::media`): an atlas (identity or mode atlas) with `<name>.ktx2` is admitted from it alone and
+  never from its PNG; one without keeps the PNG path until WP1b (the summary line counts both: "Atlases: N from GPU
+  files, M decoded from PNG masters"). `gpu_texture_array` builds a render-world-only `Bc7RgbaUnormSrgb` (or RGBA8
+  fallback) array with every level, interleaving the file's level-major data into the layer-major order Bevy 0.15
+  uploads, with a trilinear sampler (`atlas_sampler`). Copies of one master share one upload (`SharedAtlases` keyed
+  by master SHA-256 and frame split). `MediaDevice` carries limits and `TEXTURE_COMPRESSION_BC`; a BC7 file on an
+  adapter without BC uploads nothing and records `ClientMediaError::NoBlockCompression`. `load_registry` is public
+  so the device rule is tested. `AtlasSource.png_digest` became `origin: AtlasOrigin` (`Png { blake3 }` or
+  `Ktx2 { master_sha256 }`); the audit record gains `master_sha256` (omitted from JSON when absent).
+- **Lab portrait:** a copy needs equal formats, so the portrait holds one image per atlas format in use
+  (`LabPortrait::with_formats`; a BC7 portrait is whole zero blocks).
+- **CPU readers** (`client_diagnostics` runtime capture, shell-order audit) still read the PNG and accept a `Ktx2`
+  origin by the PNG's SHA-256 (WP-M2 moves them off the PNG).
+- **Tests:** `gpu_media` unit tests (each refusal; trimmed rectangle refused); `client::media` unit test of the
+  layer-major layout; `lab_portrait` per-format test; `runtime_media_tests.rs`: admission without a PNG as BC7 with
+  its chain, stale master / layer count / fallback rule as typed failures with the PNG present and unused, and no BC
+  ⇒ `NoBlockCompression` with nothing uploaded; `media_alpha_gpu_tests.rs`: an offscreen child uploads a 64-texel,
+  3-layer BC7 file through the production path and samples it with `textureSampleLevel` at 216 points over every
+  layer and level; every sample equals the CPU decode under `gpu_texture::sampler` within 2/255 (composited over
+  sRGB 128). Green on radv (RX 580) and lavapipe; a deliberate level-major upload fails it by 255 levels. R-4 is
+  thereby answered: Bevy 0.15 uploads BC7 arrays with mips.
+
+**Decisions (scope, recorded per charter §8):**
+- The shader's rectangle mapping moves to WP5, with the trim that needs it; until then admission refuses any
+  rectangle other than the whole frame (`GpuMediaError::ContentRect`), so nothing is drawn wrongly.
+- The RGBA upload path from PNG masters stays for atlases without a GPU file until WP1b commits the converted set
+  (removing it now would leave every shipped identity without media); a GPU file present always wins, with no
+  fallback to its PNG.
+- The client uses the baker's strict reader (`ktx2_file::read`, libzstd) rather than a second `ktx2` + `ruzstd`
+  reader: one implementation of the format, already cross-checked against the `ktx2` crate in the baker's tests.
+- The GPU check samples at chosen levels of detail instead of reading a drawn bubble, whose level is set by its
+  screen size; the bubble shader's `textureSample` of the atlas binding is unchanged.
+- Audit records of GPU files report no alpha range (no CPU decode at startup).

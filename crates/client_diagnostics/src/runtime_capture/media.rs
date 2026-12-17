@@ -3,8 +3,11 @@
 //! Capture independently validates the selected slug's real PNG/metadata against the
 //! registered atlas texture, detecting post-admission registry/material mutation. Atlas
 //! textures live only in the render world (B-388), so the texture's pixels are identified by
-//! the BLAKE3 digest of the PNG they were decoded from ([`client::AtlasSource`]), which must
-//! equal the digest of the file on disk, and its shape by the recorded size and format.
+//! their recorded origin ([`client::AtlasSource`]): the BLAKE3 digest of the PNG they were
+//! decoded from, or, for a texture uploaded from a KTX2 GPU file (plan
+//! `2026-12-16-flipbook-media-memory.md` WP2), the SHA-256 of the PNG master the file was encoded
+//! from. Either must equal the digest of the PNG on disk, and the shape the recorded size and
+//! format (RGBA8 for a decoded PNG; BC7, or RGBA8 for an owner fallback, for a GPU file).
 //! Successful immutable asset/metadata pairs are cached only for this capture run;
 //! live content authoring during a run is outside the fixed-bundle contract.
 
@@ -105,12 +108,24 @@ fn validate_source(
             "PNG dimensions differ from the authored vertical strip",
         ));
     }
+    let origin_matches = match &source.origin {
+        client::AtlasOrigin::Png { blake3: digest } => {
+            source.format == TextureFormat::Rgba8UnormSrgb
+                && *digest == blake3::hash(&png).to_hex().as_str()
+        }
+        client::AtlasOrigin::Ktx2 { master_sha256 } => {
+            use sha2::Digest as _;
+            matches!(
+                source.format,
+                TextureFormat::Bc7RgbaUnormSrgb | TextureFormat::Rgba8UnormSrgb
+            ) && *master_sha256 == format!("{:x}", sha2::Sha256::digest(&png))
+        }
+    };
     if source.size.width != meta.frame_width
         || source.size.height != meta.frame_height
         || source.size.depth_or_array_layers != meta.total_frames
         || source.dimension != TextureDimension::D2
-        || source.format != TextureFormat::Rgba8UnormSrgb
-        || source.png_digest != blake3::hash(&png).to_hex().as_str()
+        || !origin_matches
     {
         return Err(mismatch(
             "registered GPU array dimensions/format/source PNG differ from the actual PNG",
@@ -150,7 +165,9 @@ mod tests {
                 .join(format!("{}.png", archetype.slug)),
         )?;
         let source = client::AtlasSource {
-            png_digest: blake3::hash(&png).to_hex().to_string(),
+            origin: client::AtlasOrigin::Png {
+                blake3: blake3::hash(&png).to_hex().to_string(),
+            },
             size: Extent3d {
                 width: meta.frame_width,
                 height: meta.frame_height,
@@ -166,14 +183,34 @@ mod tests {
     fn real_pair_matches_actual_array_and_changed_bytes_or_dimensions_fail() -> TestResult {
         let (root, meta, mut image) = real_asset()?;
         validate_source(&root, &meta.name, &meta, &image)?;
-        let digest = image.png_digest.clone();
+        let origin = image.origin.clone();
         // A texture decoded from other bytes has another digest.
-        image.png_digest = blake3::hash(b"other bytes").to_hex().to_string();
+        image.origin = client::AtlasOrigin::Png {
+            blake3: blake3::hash(b"other bytes").to_hex().to_string(),
+        };
         assert!(matches!(
             validate_source(&root, &meta.name, &meta, &image),
             Err(CaptureError::MediaMismatch { .. })
         ));
-        image.png_digest = digest;
+        // A texture uploaded from a GPU file names the master's SHA-256, in BC7.
+        let png = std::fs::read(root.join("textures").join(format!("{}.png", meta.name)))?;
+        image.origin = client::AtlasOrigin::Ktx2 {
+            master_sha256: {
+                use sha2::Digest as _;
+                format!("{:x}", sha2::Sha256::digest(&png))
+            },
+        };
+        image.format = TextureFormat::Bc7RgbaUnormSrgb;
+        validate_source(&root, &meta.name, &meta, &image)?;
+        image.origin = client::AtlasOrigin::Ktx2 {
+            master_sha256: "0".repeat(64),
+        };
+        assert!(matches!(
+            validate_source(&root, &meta.name, &meta, &image),
+            Err(CaptureError::MediaMismatch { .. })
+        ));
+        image.format = TextureFormat::Rgba8UnormSrgb;
+        image.origin = origin;
         image.size.height += 1;
         assert!(matches!(
             validate_source(&root, &meta.name, &meta, &image),

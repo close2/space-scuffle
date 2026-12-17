@@ -196,7 +196,9 @@ fn setup_stage(mut commands: Commands<'_, '_>, mut images: ResMut<'_, Assets<Ima
         .expect("the shipped atlas loads");
     let array = client::media::texture_array(&media.metadata, media.rgba);
     let source = AtlasSource {
-        png_digest: media.png_digest,
+        origin: client::AtlasOrigin::Png {
+            blake3: media.png_digest,
+        },
         size: array.texture_descriptor.size,
         dimension: array.texture_descriptor.dimension,
         format: array.texture_descriptor.format,

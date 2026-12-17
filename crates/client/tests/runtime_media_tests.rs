@@ -81,7 +81,10 @@ fn b388_atlases_are_render_world_only_and_no_portrait_duplicates_a_strip() -> Te
             .ok_or_else(|| format!("{slug}: no recorded source"))?;
         let files = asset_baker::media::read_unit_media(&textures_dir, slug, None)?;
         assert_eq!(
-            source.png_digest, files.png_digest,
+            source.origin,
+            client::AtlasOrigin::Png {
+                blake3: files.png_digest
+            },
             "{slug}: the array is not made from its baked PNG"
         );
         assert_eq!(source.size, image.texture_descriptor.size, "{slug}");
@@ -1229,5 +1232,279 @@ fn c4_admitted_atlases_preserve_rgba8_srgb_and_alpha_bytes() -> TestResult {
     );
     assert!(checked_modes >= 2, "expected shipped mode atlases checked");
     println!("{matted_with_transparency} admitted unit atlases hold transparent pixels");
+    Ok(())
+}
+
+#[allow(
+    dead_code,
+    reason = "shared by several test binaries that each use a subset"
+)]
+#[path = "support/gpu_file_fixture.rs"]
+mod gpu_file_fixture;
+
+/// [`gpu_file_bundle`]'s bundle: its root, catalog, the hero's id and slug, and the master's
+/// SHA-256.
+type GpuFileBundle = (tempfile::TempDir, UnitCatalog, UnitTypeId, String, String);
+
+/// A temporary bundle in which the showcase hero ships only a GPU file (plan
+/// `2026-12-16-flipbook-media-memory.md` WP2): its shipped manifest shrunk to 16-texel frames, its
+/// shipped provenance record, and a KTX2 of `fixture`-built frames naming that record's master.
+/// No PNG is copied. Returns the root, the hero's id and slug, and the master's SHA-256.
+fn gpu_file_bundle(
+    format: asset_baker::gpu_texture::ktx2_file::TextureFormat,
+    edit: impl FnOnce(&mut asset_baker::gpu_texture::ktx2_file::TextureArray),
+) -> Result<GpuFileBundle, Box<dyn std::error::Error>> {
+    let catalog = bundle()?.catalogs.units;
+    let archetype = catalog
+        .archetypes()
+        .find(|arch| arch.showcase_hero)
+        .ok_or("showcase media")?;
+    let (id, slug) = (archetype.unit_type_id, archetype.slug.clone());
+    let directory = temporary_root()?;
+    let textures = directory.path().join("textures");
+    let mut meta = FlipbookAtlasMeta::load_from_ron(
+        &root().join("textures").join(format!("{slug}.flipbook.ron")),
+    )?;
+    meta.frame_width = 16;
+    meta.frame_height = 16;
+    meta.save_to_ron(&textures.join(format!("{slug}.flipbook.ron")))?;
+    let record = format!("{slug}.provenance.ron");
+    std::fs::copy(
+        root().join("textures").join(&record),
+        textures.join(&record),
+    )?;
+    let master =
+        asset_baker::provenance::MediaProvenance::load(&textures.join(&record))?.atlas_sha256;
+    let mut texture = gpu_file_fixture::encode(
+        &gpu_file_fixture::frames(16, meta.total_frames),
+        format,
+        &master,
+    )?;
+    edit(&mut texture);
+    gpu_file_fixture::write(&textures.join(format!("{slug}.ktx2")), &texture)?;
+    Ok((directory, catalog, id, slug, master))
+}
+
+/// WP2: an identity with a GPU file is admitted from it alone (no PNG exists here), uploaded as
+/// one BC7 sRGB texture array with its whole mip chain, render-world only, and its evidence
+/// names the master; the summary counts it as a GPU file.
+#[test]
+fn a_gpu_file_is_admitted_without_its_png_as_a_bc7_array_with_its_mip_chain() -> TestResult {
+    use asset_baker::gpu_texture::ktx2_file::TextureFormat as FileFormat;
+    use bevy::render::{render_asset::RenderAssetUsages, render_resource::TextureFormat};
+
+    let (directory, catalog, id, slug, master) = gpu_file_bundle(FileFormat::Bc7Srgb, |_| {})?;
+    assert!(!directory
+        .path()
+        .join(format!("textures/{slug}.png"))
+        .exists());
+    let mut app = app(
+        directory.path(),
+        catalog,
+        LabState::default(),
+        MediaFailurePolicy::default(),
+    )?;
+    app.update();
+    let status = app.world().resource::<ClientMediaStatus>();
+    let registry = app.world().resource::<FlipbookRegistry>();
+    status.require(registry, id, AnimState::Idle)?;
+    assert!(status.failure().is_none());
+    let audit = status.audit(id).ok_or("an audit record")?;
+    assert_eq!(audit.master_sha256.as_deref(), Some(master.as_str()));
+    assert_eq!(audit.png_digest, None, "the PNG is neither read nor hashed");
+    assert!(
+        status
+            .summary_text()
+            .contains("Atlases: 1 from GPU files, 0 decoded"),
+        "{}",
+        status.summary_text()
+    );
+    let handle = registry.get_texture(id).ok_or("a texture")?;
+    let source = registry.atlas_source(&handle).ok_or("a source")?;
+    assert_eq!(
+        source.origin,
+        client::AtlasOrigin::Ktx2 {
+            master_sha256: master
+        }
+    );
+    assert_eq!(source.format, TextureFormat::Bc7RgbaUnormSrgb);
+    let image = app
+        .world()
+        .resource::<Assets<Image>>()
+        .get(&handle)
+        .ok_or("the array is added")?;
+    assert_eq!(image.asset_usage, RenderAssetUsages::RENDER_WORLD);
+    assert_eq!(
+        image.texture_descriptor.format,
+        TextureFormat::Bc7RgbaUnormSrgb
+    );
+    assert_eq!(
+        image.texture_descriptor.mip_level_count, 3,
+        "16, 8 and 4 texels"
+    );
+    let meta = registry.get_meta(id).ok_or("metadata")?;
+    assert_eq!(
+        image.texture_descriptor.size.depth_or_array_layers,
+        meta.total_frames
+    );
+    // BC7 blocks of 16 bytes: (16 + 4 + 1) blocks a layer.
+    assert_eq!(image.data.len(), 21 * 16 * meta.total_frames as usize);
+    let portrait = app.world().resource::<client::lab_portrait::LabPortrait>();
+    assert!(
+        portrait.image_of(TextureFormat::Bc7RgbaUnormSrgb).is_some(),
+        "the Lab portrait can copy a BC7 frame"
+    );
+    Ok(())
+}
+
+/// WP2 (D-2, Amendment 2 §A2.4): a GPU file that names another master, has another layer count
+/// or another format than its manifest and record allow is the identity's typed failure; the
+/// PNG next to it is never decoded instead.
+#[test]
+fn a_gpu_file_that_differs_is_a_typed_failure_and_the_png_is_never_used_instead() -> TestResult {
+    use asset_baker::gpu_media::GpuMediaError;
+    use asset_baker::gpu_texture::{ktx2_file::TextureFormat as FileFormat, KEY_SOURCE_PNG};
+
+    type Edit = Box<dyn FnOnce(&mut asset_baker::gpu_texture::ktx2_file::TextureArray)>;
+    type Case = (&'static str, FileFormat, Edit, fn(&GpuMediaError) -> bool);
+    let cases: Vec<Case> = vec![
+        (
+            "stale master",
+            FileFormat::Bc7Srgb,
+            Box::new(|texture| {
+                texture
+                    .key_values
+                    .insert(KEY_SOURCE_PNG.into(), "0".repeat(64));
+            }),
+            |cause| matches!(cause, GpuMediaError::StaleMaster { .. }),
+        ),
+        (
+            "one layer short",
+            FileFormat::Bc7Srgb,
+            Box::new(|texture| {
+                let layers = texture.layers as usize;
+                for level in &mut texture.levels {
+                    level.truncate(level.len() / layers * (layers - 1));
+                }
+                texture.layers -= 1;
+            }),
+            |cause| matches!(cause, GpuMediaError::LayerCount { .. }),
+        ),
+        (
+            "RGBA8 without the owner's fallback",
+            FileFormat::Rgba8Srgb,
+            Box::new(|texture| {
+                texture
+                    .key_values
+                    .remove(asset_baker::gpu_texture::KEY_FALLBACK);
+            }),
+            |cause| matches!(cause, GpuMediaError::FallbackRule { .. }),
+        ),
+    ];
+    for (name, format, edit, expected) in cases {
+        let (directory, catalog, id, slug, _) = gpu_file_bundle(format, edit)?;
+        // A PNG master is present, and still not used.
+        std::fs::copy(
+            root().join("textures").join(format!("{slug}.png")),
+            directory.path().join(format!("textures/{slug}.png")),
+        )?;
+        let mut app = app(
+            directory.path(),
+            catalog,
+            LabState::default(),
+            MediaFailurePolicy::default(),
+        )?;
+        app.update();
+        let status = app.world().resource::<ClientMediaStatus>();
+        let registry = app.world().resource::<FlipbookRegistry>();
+        assert!(
+            registry.get_texture(id).is_none(),
+            "{name}: nothing uploaded"
+        );
+        assert_eq!(
+            status.audit(id).ok_or("an audit record")?.status,
+            MediaAuditStatus::MalformedAsset,
+            "{name}"
+        );
+        let refusal = status.require(registry, id, AnimState::Idle);
+        let cause = match &refusal {
+            Err(ClientMediaError::Unavailable { source, .. }) => match &**source {
+                MediaLoadError::GpuTexture { cause, .. } => Some(cause),
+                _ => None,
+            },
+            _ => None,
+        };
+        assert!(
+            cause.is_some_and(|cause| expected(cause)),
+            "{name}: {refusal:?}"
+        );
+    }
+    Ok(())
+}
+
+/// D-2: on an adapter without BC texture compression a BC7 GPU file is refused, nothing is
+/// uploaded or decoded in its place, and presentation stops with `NoBlockCompression`; the
+/// same bundle is admitted on an adapter with BC.
+#[test]
+fn a_bc7_file_without_block_compression_stops_presentation_and_uploads_nothing() -> TestResult {
+    let assets = root();
+    let catalog = bundle()?.catalogs.units;
+    let slug = catalog
+        .archetypes()
+        .find(|archetype| archetype.showcase_hero)
+        .ok_or("a showcase hero")?
+        .slug
+        .clone();
+    let directory = tempfile::tempdir()?;
+    let textures = directory.path().join("textures");
+    std::fs::create_dir(&textures)?;
+    let mut meta =
+        FlipbookAtlasMeta::load_from_ron(&assets.join(format!("textures/{slug}.flipbook.ron")))?;
+    meta.frame_width = 8;
+    meta.frame_height = 8;
+    meta.save_to_ron(&textures.join(format!("{slug}.flipbook.ron")))?;
+    let record = format!("{slug}.provenance.ron");
+    std::fs::copy(
+        assets.join("textures").join(&record),
+        textures.join(&record),
+    )?;
+    let master =
+        asset_baker::provenance::MediaProvenance::load(&textures.join(&record))?.atlas_sha256;
+    let texture = gpu_file_fixture::encode(
+        &gpu_file_fixture::frames(8, meta.total_frames),
+        asset_baker::gpu_texture::ktx2_file::TextureFormat::Bc7Srgb,
+        &master,
+    )?;
+    gpu_file_fixture::write(&textures.join(format!("{slug}.ktx2")), &texture)?;
+
+    let without_bc = client::media::MediaDevice {
+        limits: None,
+        block_compression: false,
+    };
+    let mut images = Assets::<Image>::default();
+    let (registry, status) = client::media::load_registry(
+        &textures,
+        &catalog,
+        &mut images,
+        without_bc,
+        MediaFailurePolicy::default(),
+    );
+    assert!(matches!(
+        status.failure(),
+        Some(ClientMediaError::NoBlockCompression { atlas }) if *atlas == slug
+    ));
+    assert_eq!(images.len(), 0, "nothing uploaded, nothing decoded instead");
+    assert!(registry.atlas_sources.is_empty());
+
+    let (registry, status) = client::media::load_registry(
+        &textures,
+        &catalog,
+        &mut images,
+        client::media::MediaDevice::CPU_ONLY,
+        MediaFailurePolicy::default(),
+    );
+    assert!(status.failure().is_none());
+    assert_eq!(registry.atlas_sources.len(), 1);
+    assert_eq!(images.len(), 1);
     Ok(())
 }
