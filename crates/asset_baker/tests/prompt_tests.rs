@@ -298,7 +298,7 @@ fn loops_invalid_policies_are_refused_at_load() {
         "{unknown:?}"
     );
 
-    // With 8 frames per slice (the shipped 24 edited down, plan
+    // With 8 frames per slice (the shipped 48 edited down, plan
     // 2026-12-16-flipbook-media-memory D-6), a quarter is 2.
     let catalog = catalog();
     let four = catalog
@@ -307,7 +307,7 @@ fn loops_invalid_policies_are_refused_at_load() {
         .expect("an identity publishing four states");
     let over_budget = load_edited(|text| {
         let text = text.replacen(
-            "frame_budget: (per_slice: 24,",
+            "frame_budget: (per_slice: 48,",
             "frame_budget: (per_slice: 8,",
             1,
         );

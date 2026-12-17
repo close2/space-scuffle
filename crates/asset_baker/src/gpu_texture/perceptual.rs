@@ -14,11 +14,17 @@
 //!   - **P3:** on every [`CRAWL_FRAME_STRIDE`]-th frame, the sub-pixel shimmer of both chains
 //!     drawn by [`super::sampler`] at [`CRAWL_SIZES`] over mid grey.
 //! - [`PerceptualBars`] holds the registered bars ([`D7_PRIME_BARS`]) and lists the misses of a
-//!   [`PerceptualReport`] in a fixed order; the first miss is what `ss.fallback` records.
+//!   [`PerceptualReport`] in a fixed order. Since Amendment 2 §A2.3 they are reported as
+//!   information only: nothing fails on them and nothing is tuned to them.
+//! - The **change of a frame** (§A2.3's most-changed ranking): the exact 99th percentile of
+//!   ΔE₀₀ over the frame's footprint at mip 0, composited over [`MID_GREY`], recorded per frame
+//!   by [`AtlasSums`] ([`PerceptualReport::changes`]); [`most_changed`] ranks the frames of many
+//!   atlases, at most one per atlas.
 //!
 //! # How it fits
 //! `gpu_texture` measures every atlas of an identity while it encodes (and `check_atlas` a
-//! shipped BC7 file); a miss makes the whole identity fall back to RGBA8 (§A1.4).
+//! shipped BC7 file); `encode-gpu --report` and `--owner-sheet` show the numbers to the owner,
+//! whose look at the sheet is the acceptance of BC7 (Q0241 (a)).
 //!
 //! # Invariants
 //! - Composites are formed in linear light, `C·α + (1 − α)·B`, and rounded to 8-bit sRGB
@@ -115,6 +121,106 @@ pub struct PerceptualReport {
     pub p2: Vec<LevelValue>,
     /// P3 per size, in [`CRAWL_SIZES`] order.
     pub p3: Vec<CrawlValue>,
+    /// The change of every frame added, by frame index (see the module docs).
+    pub changes: Vec<FrameChange>,
+}
+
+/// The change of one frame: the exact 99th percentile of ΔE₀₀ over its mip-0 footprint over
+/// [`MID_GREY`] (Amendment 2 §A2.3).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FrameChange {
+    /// The frame (array layer) index in its atlas.
+    pub frame: usize,
+    /// The 99th percentile of ΔE₀₀, in ΔE₀₀ units.
+    pub p99: f64,
+}
+
+/// A frame of the most-changed ranking: its atlas and change.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RankedFrame {
+    /// The atlas name.
+    pub atlas: String,
+    /// The frame and its change.
+    pub change: FrameChange,
+}
+
+/// The percentile of the most-changed ranking (§A2.3).
+pub const CHANGE_PERCENTILE: f64 = 0.99;
+
+/// The exact `fraction` percentile of `values`: the `⌈fraction · n⌉`-th smallest (at least the
+/// first); 0 for no values.
+#[must_use]
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "counts are far below 2^52; the rank is a non-negative count"
+)]
+pub fn exact_percentile(values: &[f32], fraction: f64) -> f64 {
+    if values.is_empty() {
+        return 0.0;
+    }
+    let mut sorted = values.to_vec();
+    sorted.sort_by(f32::total_cmp);
+    let rank = ((fraction * sorted.len() as f64).ceil() as usize).clamp(1, sorted.len());
+    f64::from(sorted[rank - 1])
+}
+
+/// The per-texel ΔE₀₀ of `test` against `reference` (straight sRGB RGBA8 of equal size), both
+/// composited over the 8-bit grey `backdrop`, and the footprint it is pooled over (texels where
+/// either alpha is above 0, dilated by one texel). ΔE₀₀ is 0 outside the undilated footprint.
+#[must_use]
+pub fn delta_e_over(
+    reference: &RgbaImage,
+    test: &RgbaImage,
+    backdrop: u8,
+) -> (Vec<f32>, Vec<bool>) {
+    let table: [f32; 256] =
+        std::array::from_fn(|i| srgb_to_linear(u8::try_from(i).unwrap_or(u8::MAX)));
+    let linear = table[usize::from(backdrop)];
+    let (raw, dilated) = footprint(reference, test);
+    let delta = delta_e_map(
+        &composite(reference, linear, &table),
+        &composite(test, linear, &table),
+        &raw,
+    );
+    (delta, dilated)
+}
+
+/// The `count` most-changed frames over `atlases` (each an atlas name and its frames' changes),
+/// at most one per atlas (its largest change, the lower frame on a tie), ordered by change
+/// descending, then atlas name, then frame index (§A2.3).
+#[must_use]
+pub fn most_changed<'a>(
+    atlases: impl IntoIterator<Item = (&'a str, &'a [FrameChange])>,
+    count: usize,
+) -> Vec<RankedFrame> {
+    let mut best: Vec<RankedFrame> = atlases
+        .into_iter()
+        .filter_map(|(atlas, changes)| {
+            changes
+                .iter()
+                .copied()
+                .reduce(|a, b| match b.p99.total_cmp(&a.p99) {
+                    std::cmp::Ordering::Greater => b,
+                    std::cmp::Ordering::Equal if b.frame < a.frame => b,
+                    _ => a,
+                })
+                .map(|change| RankedFrame {
+                    atlas: atlas.to_string(),
+                    change,
+                })
+        })
+        .collect();
+    best.sort_by(|a, b| {
+        b.change
+            .p99
+            .total_cmp(&a.change.p99)
+            .then_with(|| a.atlas.cmp(&b.atlas))
+            .then_with(|| a.change.frame.cmp(&b.change.frame))
+    });
+    best.truncate(count);
+    best
 }
 
 /// A missed bar of D-7′.
@@ -463,6 +569,8 @@ pub struct AtlasSums {
     box_maxima: BTreeMap<(usize, usize), (f64, usize)>,
     /// P3 shimmer by frame: per size, reference and test.
     crawl: BTreeMap<usize, Vec<(f64, f64)>>,
+    /// The change of each frame (mip 0 over mid grey).
+    changes: BTreeMap<usize, f64>,
 }
 
 impl AtlasSums {
@@ -485,6 +593,15 @@ impl AtlasSums {
                     if *inside {
                         histogram.add(f64::from(*value));
                     }
+                }
+                if level == 0 && *backdrop == MID_GREY {
+                    let pooled: Vec<f32> = delta
+                        .iter()
+                        .zip(&dilated)
+                        .filter_map(|(value, inside)| inside.then_some(*value))
+                        .collect();
+                    self.changes
+                        .insert(frame, exact_percentile(&pooled, CHANGE_PERCENTILE));
                 }
                 let boxed = max_box_mean(&delta, &dilated, r.width() as usize);
                 let entry = self.box_maxima.entry((level, b)).or_insert((0.0, frame));
@@ -520,6 +637,8 @@ impl AtlasSums {
         }
         self.crawl
             .extend(other.crawl.iter().map(|(k, v)| (*k, v.clone())));
+        self.changes
+            .extend(other.changes.iter().map(|(k, v)| (*k, *v)));
     }
 
     /// The report of every frame added, with P1 at `bars.p1_percentile`.
@@ -565,7 +684,20 @@ impl AtlasSums {
                 }
             })
             .collect();
-        PerceptualReport { p1, p2, p3 }
+        let changes = self
+            .changes
+            .iter()
+            .map(|(frame, p99)| FrameChange {
+                frame: *frame,
+                p99: *p99,
+            })
+            .collect();
+        PerceptualReport {
+            p1,
+            p2,
+            p3,
+            changes,
+        }
     }
 }
 
@@ -822,6 +954,7 @@ mod tests {
                     test: 11.6,
                 },
             ],
+            changes: Vec::new(),
         };
         let misses: Vec<String> = D7_PRIME_BARS
             .misses(&report)
@@ -834,5 +967,83 @@ mod tests {
         assert!((worst.p1.2 - 1.3).abs() < 1e-12);
         assert_eq!(worst.p3.0, "P3 D=19");
         assert!((worst.p3.2 + 0.1).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_exact_percentile_is_the_ceiling_rank() {
+        assert!(exact_percentile(&[], 0.99).abs() < f64::EPSILON);
+        let values: Vec<f32> = (1..=200_u16).map(f32::from).rev().collect();
+        // ⌈0.99 · 200⌉ = 198.
+        assert!((exact_percentile(&values, 0.99) - 198.0).abs() < f64::EPSILON);
+        assert!((exact_percentile(&[3.0], 0.99) - 3.0).abs() < f64::EPSILON);
+    }
+
+    fn changes(values: &[f64]) -> Vec<FrameChange> {
+        values
+            .iter()
+            .enumerate()
+            .map(|(frame, p99)| FrameChange { frame, p99: *p99 })
+            .collect()
+    }
+
+    #[test]
+    fn most_changed_takes_one_frame_per_atlas_and_breaks_ties_by_name_then_frame() {
+        let a = changes(&[1.0, 4.0, 4.0]);
+        let b = changes(&[4.0, 2.0]);
+        let c = changes(&[9.0, 0.5]);
+        let d = changes(&[0.1]);
+        let empty: Vec<FrameChange> = Vec::new();
+        let ranked = most_changed(
+            [
+                ("b", b.as_slice()),
+                ("a", a.as_slice()),
+                ("empty", empty.as_slice()),
+                ("c", c.as_slice()),
+                ("d", d.as_slice()),
+            ],
+            3,
+        );
+        let got: Vec<(&str, usize)> = ranked
+            .iter()
+            .map(|r| (r.atlas.as_str(), r.change.frame))
+            .collect();
+        // c's 9.0 first; a and b tie at 4.0, so a (by name) at its lower frame 1, then b.
+        assert_eq!(got, [("c", 0), ("a", 1), ("b", 0)]);
+    }
+
+    #[test]
+    fn a_frame_change_is_recorded_at_mip_zero_over_mid_grey() {
+        let frame = RgbaImage::from_fn(8, 8, |x, _| {
+            Rgba([200, 40, 40, if x < 4 { 255 } else { 0 }])
+        });
+        let shifted = RgbaImage::from_fn(8, 8, |x, y| {
+            let p = *frame.get_pixel(x, y);
+            Rgba([p[0].saturating_sub(30), p[1], p[2], p[3]])
+        });
+        let mut sums = AtlasSums::default();
+        sums.add_frame(
+            5,
+            std::slice::from_ref(&frame),
+            std::slice::from_ref(&shifted),
+        );
+        sums.add_frame(
+            6,
+            std::slice::from_ref(&frame),
+            std::slice::from_ref(&frame),
+        );
+        let report = sums.report(&D7_PRIME_BARS);
+        assert_eq!(report.changes.len(), 2);
+        assert_eq!(report.changes[0].frame, 5);
+        let (delta, mask) = delta_e_over(&frame, &shifted, MID_GREY);
+        let pooled: Vec<f32> = delta
+            .iter()
+            .zip(&mask)
+            .filter_map(|(v, m)| m.then_some(*v))
+            .collect();
+        assert!(report.changes[0].p99 > 1.0);
+        assert!(
+            (report.changes[0].p99 - exact_percentile(&pooled, CHANGE_PERCENTILE)).abs() < 1e-12
+        );
+        assert!(report.changes[1].p99.abs() < f64::EPSILON);
     }
 }

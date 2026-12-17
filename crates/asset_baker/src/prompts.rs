@@ -548,6 +548,9 @@ pub struct MediaStyle {
     /// How many frames a bake keeps per slice and per atlas, and the trim margin of the GPU
     /// files (plan `2026-12-16-flipbook-media-memory.md`, D-3 and D-6).
     pub frame_budget: AtlasFrameBudget,
+    /// The GPU file format of flipbook atlases: the identities the owner names for RGBA8 (plan
+    /// `2026-12-16-flipbook-media-memory.md` Amendment 2 §A2.3); every other atlas is BC7.
+    pub gpu_format: crate::gpu_texture::GpuFormatPolicy,
     /// The clips of units' catalog modes and their morphs (plan
     /// `2026-11-09-effect-visualization.md` WP13): per slug and mode, the text of each slice
     /// and the loop treatment of its states. Absent means no unit has mode media.

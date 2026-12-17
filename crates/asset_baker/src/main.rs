@@ -1682,7 +1682,7 @@ fn run_bake_unit_videos(
         }
         print_matte(state_slug(*state), entry.matte.as_ref());
     }
-    gpu_cli::write_gpu_texture(&target.output_dir, &record.name, &style.frame_budget)
+    gpu_cli::write_gpu_texture(&target.output_dir, &record.name, &style)
 }
 
 /// Prints what matte v2 did to one slice (plan `2026-11-30-unit-matte-v2-and-glass-landing.md`

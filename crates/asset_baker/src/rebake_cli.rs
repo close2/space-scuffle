@@ -153,7 +153,7 @@ pub(crate) fn run(assets: Option<&Path>, args: &RebakeArgs) -> RunResult {
         for (morph, entry) in &record.morphs {
             crate::print_matte(morph.stem(), entry.matte.as_ref());
         }
-        crate::gpu_cli::write_gpu_texture(&output_dir, &record.name, &style.frame_budget)?;
+        crate::gpu_cli::write_gpu_texture(&output_dir, &record.name, &style)?;
         baked += 1;
     }
     let missing: Vec<&&str> = wanted

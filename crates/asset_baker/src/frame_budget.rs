@@ -1,11 +1,15 @@
 //! The frame budget of a flipbook atlas: how many frames a bake keeps per slice (plan
-//! `docs/plans/2026-12-16-flipbook-media-memory.md`, D-1 and D-6).
+//! `docs/plans/2026-12-16-flipbook-media-memory.md`, D-1 and D-6, as amended by Amendment 2
+//! §A2.1: 48 frames per slice, and a layer cap that counts the damaged companion).
 //!
 //! # Responsibility
 //! Owns [`AtlasFrameBudget`], the `frame_budget` section of `assets/catalog/media_style.ron`,
 //! and [`MAX_ATLAS_FRAMES`], the most frames (texture-array layers) one atlas may hold. The
-//! per-slice frame count of a bake is `min(per_slice, max_per_atlas / slices)`, at least 1; a
-//! clip with fewer source frames keeps all of them (the bake samples at most the budget).
+//! per-slice frame count of a bake is `min(per_slice, max_per_atlas / (slices + companion
+//! slices))`, at least 1; a clip with fewer source frames keeps all of them (the bake samples at
+//! most the budget). The client composes an identity's atlas and its companions into one array
+//! (D-4), so [`AtlasFrameBudget::composed_layers`] refuses an identity whose files together hold
+//! more than `max_per_atlas` layers.
 //!
 //! # How it fits
 //! `ffmpeg_importer` bakes with the budget of its [`crate::ffmpeg_importer::FrameSpec`],
@@ -15,6 +19,8 @@
 //! rectangle (D-3).
 //!
 //! # Invariants
+//! - An identity the GPU encode accepts holds at most `max_per_atlas` layers over all of its
+//!   atlases (`gpu_texture::encode_identity`).
 //! - A valid budget has `per_slice >= 1`, `1 <= max_per_atlas <= MAX_ATLAS_FRAMES` and
 //!   `trim_margin_mip <= MAX_TRIM_MARGIN_MIP`.
 //! - The budget never depends on the frame size: since B-388 no strip is uploaded as one 2D
@@ -42,6 +48,15 @@ pub enum FrameBudgetError {
     /// `trim_margin_mip` is above [`MAX_TRIM_MARGIN_MIP`].
     #[error("frame_budget.trim_margin_mip {0} is above {MAX_TRIM_MARGIN_MIP}")]
     TrimMargin(u32),
+    /// An identity's atlas and its companions together hold more layers than one composed
+    /// texture array may (Amendment 2 §A2.1).
+    #[error("the identity's atlases hold {layers} layers together, more than max_per_atlas {max}")]
+    ComposedLayers {
+        /// Layers of every atlas of the identity together.
+        layers: u32,
+        /// The budget's `max_per_atlas`.
+        max: u32,
+    },
 }
 
 /// The `frame_budget` section of `media_style.ron`: frames per slice, frames per atlas and the
@@ -86,12 +101,38 @@ impl AtlasFrameBudget {
         Ok(())
     }
 
-    /// Frames each of `slices` slices keeps in one atlas: `min(per_slice, max_per_atlas /
-    /// slices)`, at least 1. A clip with fewer frames keeps all of its own.
+    /// Frames each of `slices` slices keeps in an atlas without companions: `min(per_slice,
+    /// max_per_atlas / slices)`, at least 1. A clip with fewer frames keeps all of its own.
     #[must_use]
     pub fn frames_per_state(&self, slices: usize) -> usize {
-        let per_atlas = self.max_per_atlas as usize / slices.max(1);
+        self.composed_frames_per_state(slices, 0)
+    }
+
+    /// Frames each slice keeps when the atlas's `slices` are composed with `companion_slices`
+    /// slices of its companions into one array (§A2.1): `min(per_slice, max_per_atlas /
+    /// (slices + companion_slices))`, at least 1.
+    #[must_use]
+    pub fn composed_frames_per_state(&self, slices: usize, companion_slices: usize) -> usize {
+        let per_atlas = self.max_per_atlas as usize / (slices + companion_slices).max(1);
         (self.per_slice as usize).min(per_atlas).max(1)
+    }
+
+    /// The layers of an identity's composed array: the sum of `member_layers` (the identity's
+    /// own atlas and each companion).
+    ///
+    /// # Errors
+    /// [`FrameBudgetError::ComposedLayers`] when the sum is above `max_per_atlas`.
+    pub fn composed_layers(&self, member_layers: &[u32]) -> Result<u32, FrameBudgetError> {
+        let layers = member_layers
+            .iter()
+            .fold(0_u32, |sum, layers| sum.saturating_add(*layers));
+        if layers > self.max_per_atlas {
+            return Err(FrameBudgetError::ComposedLayers {
+                layers,
+                max: self.max_per_atlas,
+            });
+        }
+        Ok(layers)
     }
 
     /// This budget with `per_slice` frames per slice: what `rebake` uses to reproduce an
@@ -131,6 +172,28 @@ mod tests {
     fn a_96_frame_slice_fits_the_layer_limit() {
         assert_eq!(budget(96, MAX_ATLAS_FRAMES).frames_per_state(2), 96);
         assert_eq!(budget(96, MAX_ATLAS_FRAMES).frames_per_state(3), 85);
+    }
+
+    #[test]
+    fn the_layer_cap_counts_the_companion() {
+        let budget = budget(48, MAX_ATLAS_FRAMES);
+        // 4 slices and a one-slice damaged companion: 5 × 48 = 240 layers, within 256.
+        assert_eq!(budget.composed_frames_per_state(4, 1), 48);
+        assert_eq!(budget.composed_layers(&[4 * 48, 48]), Ok(240));
+        // `concept_video`: 6 slices, no companion, floor(256 / 6) = 42.
+        assert_eq!(budget.frames_per_state(6), 42);
+        // 6 slices and a 6-slice companion share the cap: floor(256 / 12) = 21.
+        assert_eq!(budget.composed_frames_per_state(6, 6), 21);
+        // A companion baked separately at 48 frames beside a full 6-slice atlas is refused.
+        assert_eq!(
+            budget.composed_layers(&[6 * 42, 48]),
+            Err(FrameBudgetError::ComposedLayers {
+                layers: 300,
+                max: MAX_ATLAS_FRAMES
+            })
+        );
+        assert_eq!(budget.composed_layers(&[256]), Ok(256));
+        assert_eq!(budget.composed_layers(&[]), Ok(0));
     }
 
     #[test]

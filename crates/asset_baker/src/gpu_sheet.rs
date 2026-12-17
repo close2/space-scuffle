@@ -1,27 +1,41 @@
 //! The owner's comparison sheets of `encode-gpu` (plan
-//! `docs/plans/2026-12-16-flipbook-media-memory.md`, D-7 and Amendment 1 §A1.5, step 4).
+//! `docs/plans/2026-12-16-flipbook-media-memory.md`, D-7, Amendment 1 §A1.5 step 4, and
+//! Amendment 2 §A2.3: the owner's acceptance sheet).
 //!
 //! # Responsibility
-//! - [`sheet_atlases`] chooses the rows: per faction two identities by a seeded digest of their
-//!   slug, then the four lowest D-7 colour PSNRs not already chosen.
+//! - [`seeded_atlases`] draws per faction two identities by a seeded digest of their slug;
+//!   [`sheet_atlases`] adds the four lowest D-7 colour PSNRs not already drawn.
 //! - [`write_sheet`] writes the mip-0 sheet: per row the PNG frame and the frame decoded from
 //!   the shipped KTX2, both over a checkerboard.
 //! - [`write_play_sheet`] writes the play-scale sheet: per row the reference chain and the BC7
 //!   chain drawn by the CPU trilinear sampler at 262, 58 and 19 px over mid grey, natively and
 //!   magnified 4× nearest-neighbour, plus a 2-second animation of both chains side by side at
 //!   24 fps with frame blending (D-8), encoded by `ffmpeg`.
+//! - [`write_owner_sheet`] writes the owner's acceptance sheet (§A2.3): rows of the 8 seeded
+//!   identities (their middle frame) and of the [`MOST_CHANGED_ROWS`] most-changed frames (one
+//!   per atlas, ranked by `perceptual::most_changed`), each with (1) master and decode at
+//!   512 px over a checkerboard, (2) the same over the terrain's mid tone (mid grey, as the
+//!   play-scale sheet), (3) the play-scale pair at 262, 58 and 19 px, natively and 4×, and (4) a
+//!   ΔE₀₀ heat map on a fixed 0–10 scale; animations of the most-changed rows; and `sheet.md`,
+//!   which names each row's rank, atlas, slice and frame and lists its D-7 and D-7′ numbers.
 //!
 //! # How it fits
 //! A binary module of `asset_baker`; `gpu_cli` calls it after encoding or checking.
 //!
 //! # Invariants
 //! - The BC7 chain of the play-scale sheet is encoded in memory from the master, so the sheet
-//!   shows BC7 even for an identity whose shipped file fell back to RGBA8.
+//!   shows BC7 even for an identity whose shipped file is RGBA8; the owner's sheet instead
+//!   decodes the written KTX2, so it shows exactly the encode that would be committed.
 //! - A failure of `ffmpeg` is an error, never a skipped animation.
 
-use asset_baker::gpu_texture::perceptual::{draw, MID_GREY};
+use asset_baker::gpu_texture::perceptual::{
+    delta_e_over, draw, most_changed, RankedFrame, D7_PRIME_BARS, MID_GREY,
+};
 use asset_baker::gpu_texture::sampler::{linear_to_srgb_unit, over, srgb_to_linear, LinearChain};
-use asset_baker::gpu_texture::{frame_pair, reference_and_bc7_chains, CheckReport};
+use asset_baker::gpu_texture::{
+    frame_pair, reference_and_bc7_chains, reference_and_shipped_chains, CheckReport,
+    GpuFormatPolicy,
+};
 use asset_baker::manifest::FlipbookAtlasMeta;
 use image::{imageops, Rgba, RgbaImage};
 use std::collections::BTreeMap;
@@ -45,10 +59,35 @@ const ANIMATION_FPS: u32 = 24;
 const ANIMATION_FRAMES: u32 = 2 * ANIMATION_FPS;
 /// The size an animation shows magnified beside the 262-px pair.
 const ANIMATION_SMALL: u32 = 58;
+/// Rows of the owner's sheet chosen by the most-changed ranking (§A2.3).
+pub(crate) const MOST_CHANGED_ROWS: usize = 8;
+/// The top of the heat map's fixed scale, in ΔE₀₀ (§A2.3); larger values show as the top.
+const HEAT_SCALE_MAX: f32 = 10.0;
+/// Height of the heat map's legend strip, in pixels.
+const LEGEND_HEIGHT: u32 = 24;
+/// The colour of a heat-map texel outside the footprint (both alphas 0).
+const OUTSIDE_FOOTPRINT: Rgba<u8> = Rgba([40, 40, 40, 255]);
 
-/// The sheet's identities: per faction the two atlases first by the seeded digest of their
-/// slug, then the four lowest D-7 colour PSNRs not already drawn.
-pub(crate) fn sheet_atlases(
+/// What every sheet reads: the asset root (catalog), the atlas directory, the per-atlas
+/// measurements, the seed of the draw, the worker threads and the owner's format list.
+pub(crate) struct SheetInputs<'a> {
+    /// The asset root.
+    pub root: &'a Path,
+    /// The directory of the atlases and their KTX2 files.
+    pub dir: &'a Path,
+    /// The measurements by atlas.
+    pub reports: &'a BTreeMap<String, CheckReport>,
+    /// The seed of the draw of identities.
+    pub seed: u64,
+    /// Worker threads.
+    pub threads: NonZeroUsize,
+    /// `media_style.ron`'s `gpu_format`.
+    pub policy: &'a GpuFormatPolicy,
+}
+
+/// Per faction, the two atlases first by the seeded digest (BLAKE3 of `"<seed>:<slug>"`) of
+/// their slug, among the units the reports hold; factions in name order.
+pub(crate) fn seeded_atlases(
     root: &Path,
     reports: &BTreeMap<String, CheckReport>,
     seed: u64,
@@ -71,13 +110,25 @@ pub(crate) fn sheet_atlases(
         slugs.sort();
         chosen.extend(slugs.iter().take(2).map(|(_, slug)| slug.clone()));
     }
+    Ok(chosen)
+}
+
+/// The mip-0 and play-scale sheets' identities: [`seeded_atlases`], then the four lowest D-7
+/// colour PSNRs not already drawn.
+pub(crate) fn sheet_atlases(
+    root: &Path,
+    reports: &BTreeMap<String, CheckReport>,
+    seed: u64,
+) -> SheetResult<Vec<String>> {
+    let mut chosen = seeded_atlases(root, reports, seed)?;
+    let seeded = chosen.len();
     let mut worst: Vec<(&String, f64)> = reports
         .iter()
         .filter_map(|(atlas, r)| r.d7.map(|d7| (atlas, d7.colour_psnr_db)))
         .collect();
     worst.sort_by(|a, b| a.1.total_cmp(&b.1));
     for (atlas, _) in worst {
-        if chosen.len() >= 2 * by_faction.len() + 4 {
+        if chosen.len() >= seeded + 4 {
             break;
         }
         if !chosen.contains(atlas) {
@@ -107,20 +158,16 @@ fn cell(value: Option<f64>) -> String {
 
 /// Writes `sheet.png` (per row: PNG frame, decoded frame of the shipped KTX2, each over a
 /// checkerboard; the middle frame of the atlas) and `sheet.md` (what each row is) into `out`.
-pub(crate) fn write_sheet(
-    root: &Path,
-    dir: &Path,
-    out: &Path,
-    (reports, seed): (&BTreeMap<String, CheckReport>, u64),
-) -> SheetResult {
-    let atlases = sheet_atlases(root, reports, seed)?;
+pub(crate) fn write_sheet(inputs: &SheetInputs<'_>, out: &Path) -> SheetResult {
+    let (dir, reports) = (inputs.dir, inputs.reports);
+    let atlases = sheet_atlases(inputs.root, reports, inputs.seed)?;
     std::fs::create_dir_all(out)?;
     let mut rows = Vec::new();
     let mut index = String::from(
         "# Mip-0 comparison sheet\n\nLeft: the PNG master's frame; right: the same frame decoded from the shipped KTX2 (mip 0). Both over a checkerboard.\n\n| Row | Atlas | Format | Frame | Colour PSNR (dB) | Alpha PSNR (dB) |\n|---|---|---|---|---|---|\n",
     );
     for (row, atlas) in atlases.iter().enumerate() {
-        let (master, decoded, frame) = frame_pair(dir, atlas, None)?;
+        let (master, decoded, frame) = frame_pair(dir, atlas, None, inputs.policy)?;
         let r = reports.get(atlas);
         let d7 = r.and_then(|r| r.d7);
         let _ = writeln!(
@@ -205,13 +252,17 @@ fn stack(rows: &[RgbaImage]) -> RgbaImage {
 /// The slice of `meta` that holds `frame` (its first frame and length), or the whole atlas,
 /// and whether it loops.
 fn slice_of(meta: &FlipbookAtlasMeta, frame: u32) -> (u32, u32, bool) {
-    meta.actions
-        .values()
-        .chain(meta.damaged.values())
-        .chain(meta.morphs.values())
-        .find(|s| s.start_frame <= frame && frame < s.start_frame + s.frame_count)
-        .map_or((0, meta.total_frames, true), |s| {
-            (s.start_frame, s.frame_count, s.looping)
+    let (_, start, count, looping) = named_slice_of(meta, frame);
+    (start, count, looping)
+}
+
+/// As [`slice_of`], with the slice's file-name stem (`idle`, `damaged_attack`, `enter`;
+/// `atlas` when no slice holds the frame).
+fn named_slice_of(meta: &FlipbookAtlasMeta, frame: u32) -> (&'static str, u32, u32, bool) {
+    meta.slices()
+        .find(|(_, s)| s.start_frame <= frame && frame < s.start_frame + s.frame_count)
+        .map_or(("atlas", 0, meta.total_frames, true), |(key, s)| {
+            (key.stem(), s.start_frame, s.frame_count, s.looping)
         })
 }
 
@@ -332,13 +383,9 @@ fn row_image(reference: &LinearChain, test: &LinearChain) -> RgbaImage {
 
 /// Writes the play-scale sheet of §A1.5 into `out`: per row `row_NN_<atlas>.png` and
 /// `row_NN_<atlas>.mp4`, all rows' native tiles in `sheet.png`, and `sheet.md`.
-pub(crate) fn write_play_sheet(
-    root: &Path,
-    dir: &Path,
-    out: &Path,
-    (reports, seed, threads): (&BTreeMap<String, CheckReport>, u64, NonZeroUsize),
-) -> SheetResult {
-    let atlases = sheet_atlases(root, reports, seed)?;
+pub(crate) fn write_play_sheet(inputs: &SheetInputs<'_>, out: &Path) -> SheetResult {
+    let (dir, reports, threads) = (inputs.dir, inputs.reports, inputs.threads);
+    let atlases = sheet_atlases(inputs.root, reports, inputs.seed)?;
     std::fs::create_dir_all(out)?;
     let mut index = String::from(
         "# Play-scale comparison sheet (D-7′, plan Amendment 1 §A1.5)\n\nEach row: the master's chain and the BC7 chain (encoded in memory), drawn by the CPU trilinear sampler at 262, 58 and 19 px over mid grey (sRGB 128); the pairs are reference | BC7 at each size, natively (top) and magnified 4× nearest-neighbour (bottom). Each animation: 2 s at 24 fps with frame blending (D-8), reference | BC7 at 262 px, then at 58 px magnified 4×.\n\n| Row | Atlas | Shipped format | Fallback | Frame | Slice frames | Image | Animation |\n|---|---|---|---|---|---|---|---|\n",
@@ -380,6 +427,259 @@ pub(crate) fn write_play_sheet(
     Ok(())
 }
 
+/// One row of the owner's sheet: why it is there, its atlas and frame.
+struct OwnerRow {
+    /// "seeded" or "most-changed #k".
+    kind: String,
+    /// The atlas.
+    atlas: String,
+    /// The frame (array layer).
+    frame: u32,
+    /// The frame's change (p99 ΔE₀₀), when measured.
+    p99: Option<f64>,
+    /// Whether the row gets an animation (the most-changed rows).
+    animate: bool,
+}
+
+/// The owner sheet's rows: the seeded identities at their middle frame, then the
+/// [`MOST_CHANGED_ROWS`] most-changed frames.
+fn owner_rows(inputs: &SheetInputs<'_>) -> SheetResult<Vec<OwnerRow>> {
+    let change_of = |atlas: &str, frame: u32| {
+        inputs
+            .reports
+            .get(atlas)
+            .and_then(|r| r.perceptual.as_ref())
+            .and_then(|p| p.changes.iter().find(|c| c.frame == frame as usize))
+            .map(|c| c.p99)
+    };
+    let mut rows = Vec::new();
+    for atlas in seeded_atlases(inputs.root, inputs.reports, inputs.seed)? {
+        let meta =
+            FlipbookAtlasMeta::load_from_ron(&inputs.dir.join(format!("{atlas}.flipbook.ron")))?;
+        let frame = meta.total_frames / 2;
+        rows.push(OwnerRow {
+            kind: "seeded".into(),
+            p99: change_of(&atlas, frame),
+            atlas,
+            frame,
+            animate: false,
+        });
+    }
+    let changes = inputs.reports.iter().filter_map(|(atlas, r)| {
+        r.perceptual
+            .as_ref()
+            .map(|p| (atlas.as_str(), p.changes.as_slice()))
+    });
+    for (rank, RankedFrame { atlas, change }) in most_changed(changes, MOST_CHANGED_ROWS)
+        .into_iter()
+        .enumerate()
+    {
+        rows.push(OwnerRow {
+            kind: format!("most-changed #{}", rank + 1),
+            atlas,
+            frame: u32::try_from(change.frame)?,
+            p99: Some(change.p99),
+            animate: true,
+        });
+    }
+    Ok(rows)
+}
+
+/// A frame composited over the 8-bit grey `backdrop` in linear light, as an opaque image.
+fn over_grey(frame: &RgbaImage, backdrop: u8) -> RgbaImage {
+    let back = srgb_to_linear(backdrop);
+    let pixels: Vec<[f32; 3]> = frame
+        .pixels()
+        .map(|p| {
+            let a = f32::from(p[3]) / 255.0;
+            let sample: [f32; 4] = [
+                srgb_to_linear(p[0]) * a,
+                srgb_to_linear(p[1]) * a,
+                srgb_to_linear(p[2]) * a,
+                a,
+            ];
+            over(sample, back).map(linear_to_srgb_unit)
+        })
+        .collect();
+    to_image(&pixels, frame.width())
+}
+
+/// The heat map's colour of `value` ΔE₀₀ on the fixed scale 0 to [`HEAT_SCALE_MAX`]: black,
+/// blue, magenta, orange, yellow-white, linearly between the stops; above the scale, the top.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "the position is clamped to the stops' range and the channels to 0..=255"
+)]
+fn heat_colour(value: f32) -> Rgba<u8> {
+    const STOPS: [[f32; 3]; 5] = [
+        [0.0, 0.0, 0.0],
+        [40.0, 40.0, 220.0],
+        [200.0, 40.0, 200.0],
+        [250.0, 140.0, 30.0],
+        [255.0, 255.0, 200.0],
+    ];
+    let position = (value / HEAT_SCALE_MAX).clamp(0.0, 1.0) * (STOPS.len() - 1) as f32;
+    let low = (position.floor() as usize).min(STOPS.len() - 2);
+    let t = position - low as f32;
+    let channel = |c: usize| {
+        (STOPS[low][c] * (1.0 - t) + STOPS[low + 1][c] * t)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    Rgba([channel(0), channel(1), channel(2), 255])
+}
+
+/// The ΔE₀₀ heat map of `decoded` against `master` (mip 0, over mid grey) with its legend strip
+/// (0 at the left to [`HEAT_SCALE_MAX`] at the right) below.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "legend columns are far below 2^24"
+)]
+fn heat_map(master: &RgbaImage, decoded: &RgbaImage) -> RgbaImage {
+    let (delta, footprint) = delta_e_over(master, decoded, MID_GREY);
+    let (width, height) = (master.width(), master.height());
+    let mut out =
+        RgbaImage::from_pixel(width, height + GAP + LEGEND_HEIGHT, Rgba([24, 24, 24, 255]));
+    for (i, (value, inside)) in delta.iter().zip(&footprint).enumerate() {
+        let (x, y) = (
+            u32::try_from(i).unwrap_or(u32::MAX) % width,
+            u32::try_from(i).unwrap_or(u32::MAX) / width,
+        );
+        let colour = if *inside {
+            heat_colour(*value)
+        } else {
+            OUTSIDE_FOOTPRINT
+        };
+        out.put_pixel(x, y, colour);
+    }
+    let span = width.saturating_sub(1).max(1) as f32;
+    for x in 0..width {
+        let colour = heat_colour(x as f32 / span * HEAT_SCALE_MAX);
+        for y in height + GAP..height + GAP + LEGEND_HEIGHT {
+            out.put_pixel(x, y, colour);
+        }
+    }
+    out
+}
+
+/// D-7 and the worst D-7′ places of `atlas` (information) as Markdown cells.
+fn measure_cells(report: Option<&CheckReport>) -> String {
+    let d7 = report.and_then(|r| r.d7).map_or_else(
+        || "- / - / -".to_string(),
+        |d| {
+            format!(
+                "{:.2} / {:.2} / {}",
+                d.colour_psnr_db, d.alpha_psnr_db, d.max_alpha_error
+            )
+        },
+    );
+    let prime = report.and_then(|r| r.perceptual.as_ref()).map_or_else(
+        || "-".to_string(),
+        |p| {
+            let w = D7_PRIME_BARS.worst(p);
+            format!(
+                "{} {:.2} ({:+.2}); {} {:.2} ({:+.2}); {} {:.2} ({:+.2})",
+                w.p1.0, w.p1.1, w.p1.2, w.p2.0, w.p2.1, w.p2.2, w.p3.0, w.p3.1, w.p3.2
+            )
+        },
+    );
+    format!("{d7} | {prime}")
+}
+
+/// Writes one row of the owner's sheet: `row_NN_<atlas>.png` (columns 1 to 4), and for a
+/// most-changed row `row_NN_<atlas>.mp4`; returns the row's overview tile (columns 1, 2 and 4)
+/// and its index line.
+fn write_owner_row(
+    inputs: &SheetInputs<'_>,
+    out: &Path,
+    (number, row): (usize, &OwnerRow),
+) -> SheetResult<(RgbaImage, String)> {
+    let meta =
+        FlipbookAtlasMeta::load_from_ron(&inputs.dir.join(format!("{}.flipbook.ron", row.atlas)))?;
+    let (slice, start, count, looping) = named_slice_of(&meta, row.frame);
+    let frames: Vec<u32> = if row.animate {
+        (start..start + count).collect()
+    } else {
+        vec![row.frame]
+    };
+    let (meta, chains) =
+        reference_and_shipped_chains(inputs.dir, &row.atlas, &frames, inputs.policy)?;
+    let at = frames.iter().position(|f| *f == row.frame).unwrap_or(0);
+    let (master_chain, shipped_chain) = &chains[at];
+    let (master, decoded) = (&master_chain[0], &shipped_chain[0]);
+    let linear: Vec<(LinearChain, LinearChain)> = chains
+        .iter()
+        .map(|(r, t)| (LinearChain::from_srgb(r), LinearChain::from_srgb(t)))
+        .collect();
+    let checker = strip(&[over_checker(master), over_checker(decoded)]);
+    let grey = strip(&[over_grey(master, MID_GREY), over_grey(decoded, MID_GREY)]);
+    let heat = heat_map(master, decoded);
+    let play = row_image(&linear[at].0, &linear[at].1);
+    let name = format!("row_{number:02}_{}", row.atlas);
+    strip(&[checker.clone(), grey.clone(), play, heat.clone()])
+        .save(out.join(format!("{name}.png")))?;
+    let animation = if row.animate {
+        write_animation(out, &name, &meta, &linear, looping)?;
+        format!("[{name}.mp4]({name}.mp4)")
+    } else {
+        "-".into()
+    };
+    let report = inputs.reports.get(&row.atlas);
+    let line = format!(
+        "| {number} | {} | {} | {} | {slice} ({start}–{}) | {} | {} | {} | {} | [{name}.png]({name}.png) | {animation} |",
+        row.kind,
+        row.atlas,
+        report.map_or("-".into(), |r| r.format.to_string()),
+        start + count - 1,
+        row.frame,
+        row.p99.map_or_else(|| "-".into(), |v| format!("{v:.3}")),
+        measure_cells(report),
+        report
+            .and_then(|r| r.fallback.clone())
+            .unwrap_or_else(|| "-".into()),
+    );
+    Ok((strip(&[checker, grey, heat]), line))
+}
+
+/// Writes the owner's acceptance sheet of §A2.3 into `out`: `row_NN_<atlas>.png` per row
+/// (columns 1 to 4), `row_NN_<atlas>.mp4` for each most-changed row, `sheet.png` (every row's
+/// columns 1, 2 and 4) and `sheet.md`.
+pub(crate) fn write_owner_sheet(inputs: &SheetInputs<'_>, out: &Path) -> SheetResult {
+    let rows = owner_rows(inputs)?;
+    std::fs::create_dir_all(out)?;
+    let mut index = format!(
+        "# BC7 acceptance sheet (plan 2026-12-16-flipbook-media-memory.md Amendment 2 §A2.3; Q0241 (a))\n\n\
+         Rows 0–{}: identities drawn with seed {} (two per faction, the middle frame). The other rows: the {MOST_CHANGED_ROWS} most-changed frames, at most one per atlas, ranked by the 99th percentile of ΔE₀₀ over the frame's footprint at mip 0 over mid grey (sRGB 128); ties by atlas name, then frame. The full per-frame ranking is in the report.\n\n\
+         Each row image, left to right: (1) PNG master | KTX2 decode at 512 px over a checkerboard; (2) the same over the terrain's mid tone (mid grey); (3) master | KTX2 at 262, 58 and 19 px drawn by the CPU trilinear sampler, natively (top) and magnified 4× nearest-neighbour (bottom); (4) the ΔE₀₀ heat map at a fixed scale of 0 (black) to 10 (pale yellow) or more, with the legend strip below it (dark grey: outside the footprint). The animations (most-changed rows): 2 s at 24 fps with frame blending (D-8), master | KTX2 at 262 px, then at 58 px magnified 4×.\n\n\
+         D-7 and D-7′ are information, not bars (§A2.3); D-7′ cells give each measure's worst place, value and margin to the retired bar.\n\n\
+         | Row | Kind | Atlas | Format | Slice (frames) | Frame | p99 ΔE₀₀ | D-7 colour / alpha PSNR (dB) / max alpha error | D-7′ worst P1; P2; P3 (margin) | Fallback | Image | Animation |\n\
+         |---|---|---|---|---|---|---|---|---|---|---|---|\n",
+        rows.iter().filter(|r| !r.animate).count().saturating_sub(1),
+        inputs.seed,
+    );
+    let mut overview = Vec::new();
+    for (number, row) in rows.iter().enumerate() {
+        let (tile, line) = write_owner_row(inputs, out, (number, row))?;
+        overview.push(tile);
+        index.push_str(&line);
+        index.push('\n');
+        println!(
+            "==> Owner sheet row {number}: {} ({}) frame {}",
+            row.atlas, row.kind, row.frame
+        );
+    }
+    stack(&overview).save(out.join("sheet.png"))?;
+    std::fs::write(out.join("sheet.md"), index)?;
+    println!(
+        "==> Wrote the owner's sheet of {} rows to {}",
+        rows.len(),
+        out.display()
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -393,5 +693,26 @@ mod tests {
         // A once slice never blends past its last frame.
         assert_eq!(frame_at(8, 6, 3, false), (2, 2, 0.0));
         assert_eq!(frame_at(5, 6, 3, false), (1, 2, 0.25));
+    }
+
+    #[test]
+    fn the_heat_scale_is_fixed_from_black_to_pale_yellow() {
+        assert_eq!(heat_colour(0.0), Rgba([0, 0, 0, 255]));
+        assert_eq!(heat_colour(HEAT_SCALE_MAX), Rgba([255, 255, 200, 255]));
+        // Above the scale clamps to its top; a quarter of the scale is the second stop.
+        assert_eq!(heat_colour(50.0), heat_colour(HEAT_SCALE_MAX));
+        assert_eq!(heat_colour(HEAT_SCALE_MAX / 4.0), Rgba([40, 40, 220, 255]));
+    }
+
+    #[test]
+    fn a_heat_map_marks_the_outside_of_the_footprint() {
+        let master = RgbaImage::from_fn(8, 8, |x, _| {
+            Rgba([120, 60, 30, if x < 4 { 255 } else { 0 }])
+        });
+        let map = heat_map(&master, &master);
+        assert_eq!(map.dimensions(), (8, 8 + GAP + LEGEND_HEIGHT));
+        // Equal frames: black inside the (dilated) footprint, grey beyond it.
+        assert_eq!(*map.get_pixel(0, 0), Rgba([0, 0, 0, 255]));
+        assert_eq!(*map.get_pixel(7, 0), OUTSIDE_FOOTPRINT);
     }
 }
