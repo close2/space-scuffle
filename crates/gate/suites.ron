@@ -874,6 +874,9 @@ SuiteCatalog(
                 "asset_baker/ledger_tests",
                 "asset_baker/handin_tests",
                 "asset_baker/pin_tests",
+                // The `stills` block and the g3 still text (plan
+                // 2026-12-16-neutral-images-with-alpha, T-1 to T-3).
+                "asset_baker/sprite_bake_tests",
                 "client/player_presentation_tests",
                 "client/runtime_media_tests",
                 "client/mode_atlas_gpu_tests",
@@ -949,6 +952,9 @@ SuiteCatalog(
                 "asset_baker/plates_tests",
                 "asset_baker/effect_texture_tests",
                 "asset_baker/image_client_tests",
+                // `generate-still` reads the shipped budget (plan
+                // 2026-12-16-neutral-images-with-alpha, Amendment 1).
+                "asset_baker/sprite_bake_tests",
                 "asset_baker/effect_veo_tests",
                 "asset_baker/mode_media_tests",
                 "asset_baker/provenance_tests",

@@ -109,7 +109,13 @@ pub struct ImageClient {
     location: String,
     image_size: String,
     aspect_ratio: String,
+    /// The thinking level of a transparent-still request, which also asks for a transparent
+    /// PNG ([`ImageClient::with_transparent_png`]); `None` for every other request.
+    transparent_thinking: Option<String>,
 }
+
+/// Thinking levels a transparent-still request may name (`thinkingConfig.thinkingLevel`).
+pub const THINKING_LEVELS: [&str; 3] = ["LOW", "MEDIUM", "HIGH"];
 
 /// Whether `text` is a plain identifier: 1 to 128 characters of `a-z`, `0-9`, `.`, `-`, `_`.
 fn plain_identifier(text: &str) -> bool {
@@ -157,6 +163,7 @@ impl ImageClient {
             location: location.to_string(),
             image_size: image_size.to_string(),
             aspect_ratio: IMAGE_ASPECT_RATIO.to_string(),
+            transparent_thinking: None,
         })
     }
 
@@ -175,6 +182,28 @@ impl ImageClient {
             });
         }
         self.aspect_ratio = aspect_ratio.to_string();
+        Ok(self)
+    }
+
+    /// This client asking for a transparent PNG (`imageConfig.background: "TRANSPARENT"`,
+    /// `imageConfig.imageOutputOptions.mimeType: "image/png"`) with the thinking level
+    /// `thinking_level` (`generationConfig.thinkingConfig.thinkingLevel`), as Vertex AI
+    /// documents for Nano Banana 3 (`gemini-nano-banana-3`; plan
+    /// `2026-12-16-neutral-images-with-alpha` Amendment 1). Such a request sends no seed: the
+    /// service refuses one.
+    ///
+    /// # Errors
+    /// [`EffectError::InvalidRecipe`] for a level not in [`THINKING_LEVELS`].
+    pub fn with_transparent_png(mut self, thinking_level: &str) -> Result<Self, EffectError> {
+        if !THINKING_LEVELS.contains(&thinking_level) {
+            return Err(EffectError::InvalidRecipe {
+                path: PathBuf::from("--thinking-level"),
+                reason: format!(
+                    "thinking level '{thinking_level}' is not one of {THINKING_LEVELS:?}"
+                ),
+            });
+        }
+        self.transparent_thinking = Some(thinking_level.to_string());
         Ok(self)
     }
 
@@ -224,7 +253,9 @@ impl ImageClient {
     }
 
     /// The `generationConfig` of every image request, with `seed` when one is given.
-    fn generation_config(&self, seed: Option<u32>) -> Value {
+    /// A transparent-still request adds its background, output type and thinking level.
+    #[must_use]
+    pub fn generation_config(&self, seed: Option<u32>) -> Value {
         let mut config = json!({
             "responseModalities": ["IMAGE"],
             "imageConfig": {
@@ -232,6 +263,11 @@ impl ImageClient {
                 "imageSize": self.image_size,
             },
         });
+        if let Some(level) = &self.transparent_thinking {
+            config["imageConfig"]["background"] = json!("TRANSPARENT");
+            config["imageConfig"]["imageOutputOptions"] = json!({"mimeType": "image/png"});
+            config["thinkingConfig"] = json!({"thinkingLevel": level});
+        }
         if let (Some(seed), Some(object)) = (seed, config.as_object_mut()) {
             object.insert("seed".to_string(), json!(seed));
         }
@@ -347,6 +383,11 @@ pub fn parse_image_response(
         })
         .flatten();
     for part in parts {
+        // A thinking model may return interim pictures marked `thought`; only the final one
+        // is the answer.
+        if part.get("thought").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
         let Some(inline) = part.get("inlineData").or_else(|| part.get("inline_data")) else {
             continue;
         };
@@ -496,6 +537,7 @@ fn one_request(
         source_sha256: edit.map(|(_, bytes)| sha256_hex(bytes)),
         seed: None,
         style_version: None,
+        generation_config: None,
     })?;
     let result = match edit {
         Some((prompt, bytes)) => client.edit(&prompt.text, bytes),

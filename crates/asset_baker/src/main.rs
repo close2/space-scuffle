@@ -83,6 +83,7 @@ mod pin_cli;
 mod placeholders_cli;
 mod plates_cli;
 mod rebake_cli;
+mod still_cli;
 
 #[derive(Parser, Debug)]
 #[command(name = "asset_baker")]
@@ -455,6 +456,12 @@ enum Commands {
     #[command(flatten)]
     MapArt(map_art_cli::MapArtCommand),
 
+    /// Neutral map-object stills with real transparency (plan
+    /// `2026-12-16-neutral-images-with-alpha.md`): `check-still`, `import-still`,
+    /// `generate-still` and `bake-sprite`.
+    #[command(flatten)]
+    Stills(still_cli::StillCommand),
+
     /// Re-bakes atlases from their provenance records with the `media_style.ron` matte (plan
     /// `2026-11-30-unit-matte-v2-and-glass-landing.md` D-10); `--changed-only` skips atlases
     /// whose inputs are unchanged.
@@ -682,6 +689,8 @@ fn run(cli: Cli) -> RunResult {
         Commands::Handins(command) => handin_cli::run(assets, command),
         Commands::Pins(command) => pin_cli::run(assets, command),
         Commands::MapArt(command) => map_art_cli::run(assets, command),
+
+        Commands::Stills(command) => still_cli::run(assets, command),
         Commands::Rebake(args) => rebake_cli::run(assets, &args),
         Commands::VerifyMedia(args) => media_verify_cli::run(assets, &args),
         Commands::DecodeFrames(args) => plates_cli::run_decode_frames(&args),
