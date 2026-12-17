@@ -439,9 +439,10 @@ fn an_unmapped_row_fails_naming_the_file_and_row() -> TestResult {
 }
 
 /// P-7 (plan `2026-12-16-per-faction-creep` D-2): every shipped faction that spreads creep
-/// resolves a creep look; a derived faction that names none resolves its source's; and a
-/// derived faction that names its own, written into a temporary copy of `factions.ron`, resolves
-/// that one instead. No faction or look is named in Rust: both are read from the data.
+/// resolves a creep look; a derived faction that names its own look resolves it, not its
+/// source's; with that look removed from a temporary copy of `factions.ron` it resolves its
+/// source's; and with a look written back it resolves that one. No faction or look is named in
+/// Rust: all are read from the data.
 #[test]
 fn a_derived_faction_inherits_its_sources_creep_look_unless_it_names_its_own() -> TestResult {
     let bundle = Bundle::new("creep-look")?;
@@ -464,22 +465,48 @@ fn a_derived_faction_inherits_its_sources_creep_look_unless_it_names_its_own() -
     }
     let derived = factions
         .factions()
-        .find(|f| f.derived_from.is_some() && f.creep_look.is_none())
-        .ok_or("a shipped derived faction names no look of its own")?;
+        .find(|f| f.derived_from.is_some())
+        .ok_or("the shipped data has no derived faction")?;
     let source = derived.derived_from.ok_or("derived")?;
+    let source_look = factions.creep_look(source);
+    assert!(source_look.is_some(), "the source resolves a look");
+    let text = bundle.read("factions.ron")?;
+    // Half one: strip the faction's own look, if the shipped data names one, so it inherits.
+    let inheriting = match derived.creep_look.as_deref() {
+        Some(own) => {
+            assert_eq!(
+                factions.creep_look(derived.faction_id),
+                Some(own),
+                "{} resolves its own look, not its source's",
+                derived.slug
+            );
+            let written = format!("creep_look: Some({own:?}),");
+            assert_eq!(text.matches(&written).count(), 1, "{written} once");
+            text.replacen(&written, "", 1)
+        }
+        None => text.clone(),
+    };
+    bundle.write("factions.ron", &inheriting)?;
+    let stripped = bundle.load()?;
+    let stripped_factions = stripped.units.factions();
+    let stripped_def = stripped_factions
+        .factions()
+        .find(|f| f.faction_id == derived.faction_id)
+        .ok_or("the derived faction survives the edit")?;
+    assert!(stripped_def.creep_look.is_none(), "no look of its own");
     assert_eq!(
-        factions.creep_look(derived.faction_id),
-        factions.creep_look(source),
+        stripped_factions.creep_look(derived.faction_id),
+        source_look,
         "{} inherits its source's look",
         derived.slug
     );
+    // Half two: name a look of its own; it wins over the inherited one.
     let anchor = format!("slug: \"{}\",", derived.slug);
-    let text = bundle.read("factions.ron")?;
-    assert_eq!(text.matches(&anchor).count(), 1, "{anchor} once");
+    assert_eq!(inheriting.matches(&anchor).count(), 1, "{anchor} once");
     let own = format!("{TWIN}look");
     bundle.write(
         "factions.ron",
-        &text.replacen(&anchor, &format!("{anchor} creep_look: Some({own:?}),"), 1),
+        &inheriting.replacen(&anchor, &format!("{anchor} creep_look: Some({own:?}),"), 1),
     )?;
     let loaded = bundle.load()?;
     assert_eq!(
@@ -489,7 +516,7 @@ fn a_derived_faction_inherits_its_sources_creep_look_unless_it_names_its_own() -
     );
     assert_eq!(
         loaded.units.factions().creep_look(source),
-        factions.creep_look(source),
+        source_look,
         "the source keeps its look"
     );
     bundle.finish()?;
