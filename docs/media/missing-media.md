@@ -106,7 +106,7 @@ g3 mode clips replace them. Every other mode has no atlas at all today.
 
 | Slice | File stem (proposed, as the old clips were named) | Start picture | End picture | Loop |
 |---|---|---|---|---|
-| mode keyframe | `<slug>-<mode>.png` | made from the Idle keyframe (same design, size, view) | | |
+| mode keyframe | `<slug>-<mode>.png` | a transparent still made from the Idle keyframe (same design, size, view) | | |
 | enter | `<slug>-<mode>_enter` | Idle keyframe | mode keyframe | once, holds last frame |
 | idle | `<slug>-<mode>_idle` | mode keyframe | mode keyframe | seamless loop |
 | walk | `<slug>-<mode>_walk` | mode keyframe (or a mid-stride mode keyframe) | same | seamless loop |
@@ -120,11 +120,25 @@ Prompt texts exist in `assets/catalog/media_style.ron` (`modes`) only for `railg
 
 **Not built yet: the hand-in of g3 mode clips.** Today `import-handin --media` accepts only `<catalog slug>_<state>`
 stems, so `burrow_scorpion-burrowed_idle` is refused, and `bake-mode-videos` accepts only clips with a paid Veo
-`mode_clip_downloaded` ledger line. A small build package (hand-in v2 for mode slices, and plates and media
-references in `bake-mode-videos`, which already takes `--plates SLICE=DIR` and `--media-source`) must land before
-these clips can be baked. The names above are proposed for it: the media repository can make and matte the clips
-now, under those names, and they will be taken in once that package lands. If it chooses other names, this page is
-updated first.
+`mode_clip_downloaded` ledger line. Plan [`2026-12-17-mode-handin-v2`](../plans/2026-12-17-mode-handin-v2.md)
+(branch `plan-mode-handin`) builds it (WP1, WP2) and **keeps the names above**; its §4 and §8 are the full
+request. The media repository can make and matte the clips now, under those names; they are taken in once WP2 is on
+`main`. What the plan fixes beyond the table:
+
+- **The mode keyframe** `raw/keyframes_g3/<slug>-<mode>.png` is a transparent still made with Nano Banana from the
+  Idle keyframe (as ingredient), not the enter clip's last frame: the matting seed mask needs a transparent picture
+  (plan D-6, Q0239 (b)). An optional mid-stride mode keyframe for Walk is `<slug>-<mode>_walk.png`.
+- **Two pictures in one log line.** The enter and leave clips start and end on different pictures. Their log line's
+  picture column is `grey/<start>.png start, grey/<end>.png end` (comma, one space); enter is
+  `grey/<slug>_idle.png start, grey/<slug>-<mode>.png end`, leave the reverse. Every other mode clip uses
+  `grey/<slug>-<mode>.png start+end` (plan D-4, D-5).
+- **A reframed mode** (today only `railgun_crawler`/`siege_mode`) uses `raw/keyframes_g3/<slug>-<mode>_reframed_idle.png`
+  in place of the Idle keyframe. Make it with `asset_baker reframe-mode-picture --unit <slug> --mode <mode>
+  --keyframes-dir raw/keyframes_g3` (a transparent margin; plan D-7), log it in `raw/keyframes_g3/log.md`, and make
+  the mode keyframe from it, so both have the reframed scale.
+- **Matting seed mask:** the clip's start keyframe: the Idle (or reframed Idle) keyframe for enter, the mode keyframe
+  for every other slice.
+- **Prompts** go in `prompts/clips_g3.json` under the stem and end with the g3 sentence, as for every clip.
 
 ### 2.2 Every mode and the slices it needs
 
@@ -285,7 +299,7 @@ says the same: 149 of 150 identities ship g3 atlases, and the mode atlases are n
 |---|---|---|---|
 | 1 | `twin_soul_avatar_attack` (§4) | clip, log line, prompt, plate set | **yes** (`import-handin`, then bake the atlas, retire the placeholder) |
 | 2 | 15 damaged plate sets (§3.2) | plate set | stored now; baked once the damaged plan's WP1 and WP2 land |
-| 3 | Mode clips of `railgun_crawler`/`siege_mode` and `burrow_scorpion`/`burrowed` (§2, rows 1 and 2) | mode keyframe, 4 clips each, log lines, prompts, plate sets | **not built yet** (mode hand-in v2) |
+| 3 | Mode clips of `railgun_crawler`/`siege_mode` and `burrow_scorpion`/`burrowed` (§2, rows 1 and 2) | mode keyframe, 4 clips each, log lines, prompts, plate sets | **not built yet** (plan `2026-12-17-mode-handin-v2`, WP1–WP2) |
 | 4 | `repair_shuttle_attack` (§5) | clip, log line, prompt, plate set | once the heal follow-up publishes Attack |
 | 5 | Burrowed mode clips, rows 3 to 23 (§2) | as row 3 | **not built yet** (mode hand-in v2) |
 | 6 | Other modes, rows 24 to 27 (§2); cloaked rows 28 and 29 only on request | as row 3 | **not built yet** |
