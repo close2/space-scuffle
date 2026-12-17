@@ -2105,3 +2105,90 @@ mod t9 {
         }
     }
 }
+
+/// T-MH9 (plan `2026-12-17-mode-handin-v2.md`, D-7): a reframe record's `picture`, the
+/// reframed start picture's path in the media repository, round-trips through a saved record
+/// and is absent from a record without it (every shipped record keeps its bytes:
+/// `every_shipped_provenance_record_keeps_its_bytes`); `verify-media` lists it among the paths
+/// to check out at the slices' commit, passes with the recorded bytes there, and fails on other
+/// bytes or a missing picture.
+#[test]
+fn t_mh9_a_reframed_picture_in_the_media_repository_round_trips_and_is_verified_there() {
+    use asset_baker::media_verify::{referenced_paths, verify_media, MediaVerifyRequest};
+    use asset_baker::provenance::{MediaReference, ReframeRecord};
+    let fixture = Fixture::new(&combat_identity(&catalog()));
+    let path = provenance_path(&fixture.textures(), &fixture.slug).expect("valid slug");
+    let mut record = MediaProvenance::load(&path).expect("record");
+    let saved_text = |record: &MediaProvenance| {
+        record.save(&path).expect("save");
+        assert_eq!(&MediaProvenance::load(&path).expect("reload"), record);
+        std::fs::read_to_string(&path).expect("record text")
+    };
+    let commit = "2".repeat(40);
+    let picture = format!("raw/keyframes_g3/{}-mode_reframed_idle.png", fixture.slug);
+    let bytes = b"the reframed start picture".to_vec();
+    let reframe = ReframeRecord {
+        scale_permille: 700,
+        picture_feather_permille: 60,
+        picture_sha256: sha256_hex(&bytes),
+        picture: None,
+    };
+    record.bake.reframe = Some(reframe.clone());
+    assert!(
+        !saved_text(&record).contains("picture:"),
+        "absent, not None"
+    );
+    record.bake.reframe = Some(ReframeRecord {
+        picture: Some(picture.clone()),
+        ..reframe
+    });
+    assert!(saved_text(&record).contains(&format!("picture: Some(\"{picture}\")")));
+
+    // The picture is checked at the commit the atlas's slices name.
+    let idle = record.states.get_mut(&AnimState::Idle).expect("Idle");
+    idle.media = Some(MediaReference {
+        commit: commit.clone(),
+        clip: format!("raw/videos_g3/{}", idle.clip),
+        plates: None,
+        plates_record_sha256: None,
+    });
+    saved_text(&record);
+    let paths = referenced_paths(std::slice::from_ref(&record));
+    assert!(
+        paths.contains(&(commit.clone(), picture.clone())),
+        "{paths:?}"
+    );
+
+    let checkouts = tempfile::tempdir().expect("tempdir");
+    let at_commit = checkouts.path().join(&commit).join(&picture);
+    std::fs::create_dir_all(at_commit.parent().expect("a parent")).expect("dirs");
+    let textures = fixture.textures();
+    let reframe_failures = || {
+        let verdicts = verify_media(
+            std::slice::from_ref(&record),
+            &MediaVerifyRequest {
+                textures_dir: &textures,
+                checkouts: checkouts.path(),
+                ffmpeg: Path::new("/usr/bin/ffmpeg"),
+                rebake: None,
+            },
+        )
+        .expect("the verification runs");
+        verdicts[0]
+            .failures
+            .iter()
+            .filter(|failure| failure.starts_with("reframe: "))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    std::fs::write(&at_commit, &bytes).expect("picture");
+    assert_eq!(reframe_failures(), Vec::<String>::new());
+    std::fs::write(&at_commit, b"another picture").expect("picture");
+    let wrong = reframe_failures();
+    assert!(
+        wrong.len() == 1 && wrong[0].contains(&format!("'{picture}' hashes")),
+        "{wrong:?}"
+    );
+    std::fs::remove_file(&at_commit).expect("remove");
+    assert_eq!(reframe_failures().len(), 1, "a missing picture fails");
+}

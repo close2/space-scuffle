@@ -626,8 +626,57 @@ pub struct ReframedPicture {
     /// The colour of its margin as sRGB bytes: the bar colour a letterbox bake of the source
     /// would measure ([`measure_bar_rgb`] over its top and bottom bands), so the margin that a
     /// [`BakeFraming::ReframedLetterbox`] bake keeps above and below the subject looks like the
-    /// default atlas's bars.
-    pub margin_rgb: [u8; 3],
+    /// default atlas's bars. `None` for a transparent source ([`ReframeBorder::Transparent`]),
+    /// whose margin is transparent (α = 0) and has no colour.
+    pub margin_rgb: Option<[u8; 3]>,
+}
+
+/// What the border of a start picture is, which decides how [`reframe_picture`] fills the
+/// margin (plan `docs/plans/2026-12-17-mode-handin-v2.md`, D-7). The border is the band
+/// [`measure_bar_rgb`] measures (`max(1, short_side / BAND_DIVISOR)` pixels) on all four sides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReframeBorder {
+    /// Every border pixel is opaque (α = 255): a picture on a painted backdrop, such as a Veo
+    /// keyframe. The margin continues that backdrop.
+    Opaque,
+    /// Every border pixel is fully transparent (α = 0): a g3 keyframe, whose subject stands on
+    /// nothing. The margin is transparent too.
+    Transparent,
+}
+
+/// The [`ReframeBorder`] of `source`.
+///
+/// # Errors
+/// [`BakerError::ValidationFailed`] when the border mixes alpha values (some pixel neither
+/// fully opaque nor fully transparent, or both kinds present): a margin could neither continue
+/// a backdrop nor stay transparent without a visible seam.
+pub fn reframe_border(source: &RgbaImage) -> Result<ReframeBorder, BakerError> {
+    let (width, height) = source.dimensions();
+    let band = (width.min(height) / BAND_DIVISOR).max(1);
+    let (mut opaque, mut transparent, mut partial) = (0_u64, 0_u64, 0_u64);
+    for (x, y, pixel) in source.enumerate_pixels() {
+        let in_band = y < band
+            || y >= height.saturating_sub(band)
+            || x < band
+            || x >= width.saturating_sub(band);
+        if in_band {
+            match pixel[3] {
+                0 => transparent += 1,
+                255 => opaque += 1,
+                _ => partial += 1,
+            }
+        }
+    }
+    match (opaque, transparent, partial) {
+        (_, 0, 0) => Ok(ReframeBorder::Opaque),
+        (0, _, 0) => Ok(ReframeBorder::Transparent),
+        _ => Err(BakerError::ValidationFailed {
+            name: "reframed picture".into(),
+            reason: format!(
+                "the source's border is partly transparent ({opaque} opaque, {transparent} transparent and {partial} partly transparent pixels in its {band}-pixel band); a start picture's border must be all opaque or all transparent"
+            ),
+        }),
+    }
 }
 
 /// Side, in pixels of the shrunk picture, of the cells over which [`reframe_picture`] averages
@@ -648,12 +697,18 @@ pub const REFRAME_BACKDROP_CELL: u32 = 40;
 /// starts on the result and is baked with it starts on the source's default framing, with the
 /// margin above and below kept where the default bake draws its bars.
 ///
+/// A source whose border is transparent ([`ReframeBorder::Transparent`], a g3 keyframe; plan
+/// `docs/plans/2026-12-17-mode-handin-v2.md`, D-7) is shrunk the same way, with its colour
+/// weighted by its alpha so no colour of a transparent pixel bleeds into the subject's edge,
+/// onto a transparent canvas: the margin is α = 0 and no feather is applied
+/// (`feather_permille` is still range-checked, and has no effect).
+///
 /// Deterministic: the same source and parameters give the same bytes.
 ///
 /// # Errors
 /// [`BakerError::ValidationFailed`] for a scale outside [`MIN_REFRAME_PERMILLE`] to
-/// [`MAX_REFRAME_PERMILLE`], a feather wider than [`MAX_FEATHER_PERMILLE`], or a source too
-/// small to keep a pixel.
+/// [`MAX_REFRAME_PERMILLE`], a feather wider than [`MAX_FEATHER_PERMILLE`], a source too
+/// small to keep a pixel, or a partly transparent border ([`reframe_border`]).
 pub fn reframe_picture(
     source: &RgbaImage,
     scale_permille: u32,
@@ -682,6 +737,12 @@ pub fn reframe_picture(
         return Err(invalid(format!(
             "a {width}x{height} source keeps no pixel, or no margin, at {scale_permille} per mille"
         )));
+    }
+    if reframe_border(source)? == ReframeBorder::Transparent {
+        return Ok(ReframedPicture {
+            image: transparent_reframe(source, inner_size),
+            margin_rgb: None,
+        });
     }
     let Some(margin_rgb) = measure_bar_rgb(std::slice::from_ref(source), Bars::TopBottom)? else {
         return Err(invalid("the source has no border to measure".into()));
@@ -717,7 +778,50 @@ pub fn reframe_picture(
             None => layout.margin_pixel(x, y, &backdrop),
         };
     }
-    Ok(ReframedPicture { image, margin_rgb })
+    Ok(ReframedPicture {
+        image,
+        margin_rgb: Some(margin_rgb),
+    })
+}
+
+/// The transparent reframe of [`reframe_picture`]: `source` shrunk to `inner_size` (Lanczos
+/// filter on alpha-premultiplied colour, then un-premultiplied) and centred on a transparent
+/// canvas of `source`'s size.
+fn transparent_reframe(source: &RgbaImage, inner_size: (u32, u32)) -> RgbaImage {
+    let (width, height) = source.dimensions();
+    let mut premultiplied = source.clone();
+    for pixel in premultiplied.pixels_mut() {
+        let alpha = u32::from(pixel[3]);
+        for channel in 0..3 {
+            pixel[channel] = scale_channel(u32::from(pixel[channel]) * alpha, 255);
+        }
+    }
+    let filter = image::imageops::FilterType::Lanczos3;
+    let mut inner = image::imageops::resize(&premultiplied, inner_size.0, inner_size.1, filter);
+    for pixel in inner.pixels_mut() {
+        let alpha = u32::from(pixel[3]);
+        for channel in 0..3 {
+            pixel[channel] = if alpha == 0 {
+                0
+            } else {
+                scale_channel(u32::from(pixel[channel]) * 255, alpha)
+            };
+        }
+    }
+    let layout = ReframeLayout {
+        canvas: (width, height),
+        inner: inner_size,
+        margin_rgb: [0; 3],
+    };
+    let (left, top) = layout.offset();
+    let mut image = RgbaImage::new(width, height);
+    image::imageops::replace(&mut image, &inner, i64::from(left), i64::from(top));
+    image
+}
+
+/// `numerator / denominator` rounded to the nearest integer and clamped to a byte.
+fn scale_channel(numerator: u32, denominator: u32) -> u8 {
+    u8::try_from((numerator + denominator / 2) / denominator.max(1)).unwrap_or(u8::MAX)
 }
 
 /// `inner` averaged over cells of [`REFRAME_BACKDROP_CELL`] pixels and smoothly enlarged back to
@@ -945,6 +1049,25 @@ mod tests {
     }
 
     #[test]
+    fn the_reframe_border_is_opaque_transparent_or_refused() {
+        let opaque = RgbaImage::from_pixel(128, 72, Rgba([1, 2, 3, 255]));
+        assert_eq!(reframe_border(&opaque).unwrap(), ReframeBorder::Opaque);
+        let mut transparent = RgbaImage::new(128, 72);
+        // The interior does not count: only the border band (here 1 pixel) is read.
+        transparent.put_pixel(64, 36, Rgba([9, 9, 9, 255]));
+        assert_eq!(
+            reframe_border(&transparent).unwrap(),
+            ReframeBorder::Transparent
+        );
+        let mut corner = transparent.clone();
+        corner.put_pixel(127, 71, Rgba([0, 0, 0, 1]));
+        assert!(reframe_border(&corner).is_err());
+        let mut mixed = opaque;
+        mixed.put_pixel(0, 40, Rgba([0, 0, 0, 0]));
+        assert!(reframe_border(&mixed).is_err());
+    }
+
+    #[test]
     fn the_reframed_side_is_even_and_rounded_down() {
         assert_eq!(reframed_side(1280, 700), 896);
         assert_eq!(reframed_side(720, 700), 504);
@@ -978,7 +1101,7 @@ mod tests {
         let source = boxed();
         let reframed = reframe_picture(&source, 600, 50).unwrap();
         assert_eq!(reframed.image.dimensions(), (400, 200));
-        assert_eq!(reframed.margin_rgb, [44, 48, 74]);
+        assert_eq!(reframed.margin_rgb, Some([44, 48, 74]));
         // 600 per mille keeps 240×120 at (80, 40); the box becomes 24×12 at (188, 94).
         assert_eq!(reframed.image.get_pixel(200, 100).0, [220, 30, 30, 255]);
         let near_backdrop = |x: u32, y: u32| {
@@ -1019,9 +1142,9 @@ mod tests {
         assert!(below(80) > below(99), "{} then {}", below(80), below(99));
         assert_eq!(
             reframed.image.get_pixel(100, 99).0[..3],
-            reframed.margin_rgb
+            reframed.margin_rgb.unwrap()
         );
-        assert_eq!(reframed.margin_rgb, [44, 48, 74]);
+        assert_eq!(reframed.margin_rgb, Some([44, 48, 74]));
     }
 
     #[test]

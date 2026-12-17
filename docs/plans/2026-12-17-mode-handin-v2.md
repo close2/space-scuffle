@@ -26,6 +26,7 @@
 9. [Decisions for the owner](#9-decisions-for-the-owner)
 10. [Out of scope and recorded decisions](#10-out-of-scope-and-recorded-decisions)
 11. [Risks and stop rules](#11-risks-and-stop-rules)
+12. [As built](#12-as-built)
 
 ---
 
@@ -469,3 +470,39 @@ The whole mode ships at once: an atlas is baked only when every slice it needs h
   on the sheets, stop WP4 and register **B-396** (morph clips cannot be matted forward from their start keyframe)
   with the plate verdicts; the remedy is an amendment (O-4), not a looser P-check.
 - **S-4.** The owner rejects a sheet: the atlas is not committed; the slice goes back to the pipeline.
+
+## 12. As built
+
+### WP2 (branch `mode-handin-wp2`, 2026-12-17)
+
+- **Origin order (D-3).** `bake-mode-videos` looks a clip up as `veo_origin_of_mode_clip`, then
+  `external_origin_of_mode_clip`; a clip with neither line is refused naming both line kinds. The bake also refuses a
+  clip whose `mode_clip_rejected` stands (a hand-in clip has no install step that would refuse it earlier).
+- **Transparent reframe (D-7).** `framing::reframe_border` classifies the source's border (the
+  `measure_bar_rgb` band, `max(1, short_side / 64)` pixels, on all four sides): all α = 255 keeps the backdrop path
+  byte for byte; all α = 0 shrinks the picture with alpha-premultiplied Lanczos onto a transparent canvas, with no
+  feather (`picture_feather_permille` is range-checked and has no effect), `ReframedPicture.margin_rgb: None`; any
+  other border is refused (`BakerError::ValidationFailed`, "partly transparent"). `reframe-mode-picture` saves a
+  transparent result as RGBA and an opaque one as RGB, as before.
+- **`ReframeRecord.picture`.** Written by `bake-mode-videos --media-source` as the picture's path relative to the
+  checkout (`MediaSource::picture`; a picture outside it is `ProvenanceError::MediaPictureOutside`). The commit is
+  that of the atlas's slices' `media`. `verify-media --print paths` lists it at every commit the slices name, and
+  `verify-media` checks `picture_sha256` there (a failure is reported as `reframe: …`).
+  `every_shipped_reframed_picture_is_what_reframe_mode_picture_writes` skips a record with `picture`, and
+  `every_shipped_mode_atlas_records_its_reframe` takes the hash of such a picture from the record.
+- **Optional texts (D-8).** `ModeMediaSpec.enter`/`leave` are `Option<String>` read from a plain string (a custom
+  deserializer, so the shipped `media_style.ron` is unchanged), `texts` defaults to empty; `ModeMediaSpec::has_texts`
+  decides whether `check` requires every slice's text. `mode-veo` of a slice without a text fails in
+  `build_mode_prompt` (`BakerError::DataFile`) before the ledger, the budget or any credential is read.
+- **Re-bake.** `rebake_from_provenance` re-bakes a mode atlas with `ExternalClip` origins and plates from the record
+  alone (origins and the reframe record are copied, clips and plate sets read from the media checkout); T-MH7's
+  `verify-media --rebake` proves it byte for byte. No change was needed.
+- **T-MH7.** P-2 binds a plate set to its clip's bytes and canonical decode, not to its file name
+  (`plates::verify_plate_set`), so the positive test was built as planned: the committed fixture clip, copied under
+  each slice's mode stem with the fixture plate set, handed in, baked with `--plates` and verified with
+  `verify-media --rebake`.
+- **KTX2 (§5.2).** The memory plan's WP1 is not on `main` (paused on Q0240), so WP2 writes no KTX2. WP2 lands
+  first, so by §5.2's rule the memory plan's WP1 adds the `gpu_texture` call to `bake-mode-videos`; the orchestrator
+  copies the §5.2 bullet into the memory plan as its amendment when this branch lands.
+- **Tests.** T-MH6 and T-MH10 (`mode_media_tests.rs`), T-MH7 (`plates_tests.rs`), T-MH8 (`framing_tests.rs`), T-MH9
+  (`provenance_tests.rs`). No committed ledger line, manifest or provenance record changed (S-1).

@@ -118,12 +118,26 @@ Prompt texts exist in `assets/catalog/media_style.ron` (`modes`) only for `railg
 `burrow_scorpion`/`burrowed`; they are a good model for the others. The siege mode needs extra room above the hull
 (its prompt reframes the start picture to 70 %, `reframe`); a mode whose pose leaves the frame needs the same.
 
-**Not built yet: the hand-in of g3 mode clips.** Today `import-handin --media` accepts only `<catalog slug>_<state>`
-stems, so `burrow_scorpion-burrowed_idle` is refused, and `bake-mode-videos` accepts only clips with a paid Veo
-`mode_clip_downloaded` ledger line. Plan [`2026-12-17-mode-handin-v2`](../plans/2026-12-17-mode-handin-v2.md)
-(branch `plan-mode-handin`) builds it (WP1, WP2) and **keeps the names above**; its §4 and §8 are the full
-request. The media repository can make and matte the clips now, under those names; they are taken in once WP2 is on
-`main`. What the plan fixes beyond the table:
+**Built by plan [`2026-12-17-mode-handin-v2`](../plans/2026-12-17-mode-handin-v2.md) WP1–WP2: the hand-in and
+bake of g3 mode clips.** `import-handin --media` takes a `<slug>-<mode>_<slice>` stem and writes one
+`external_mode_clip_downloaded` ledger line; `bake-mode-videos` finds each clip's origin in that line, bakes from
+the checkout with its plate sets and records where the clips, plate sets and reframed start picture are in the
+media repository; `verify-media` checks them at the pinned commit. The names above are kept; the plan's §4 and §8
+are the full request. The commands, run from this repository against a checkout of the media repository at the
+delivered commit:
+
+```text
+asset_baker import-handin --media <checkout> --clip <slug>-<mode>_<slice> --agent "<who ran Flow>" \
+    --ledger docs/evidence/veo/ledger.jsonl
+asset_baker bake-mode-videos --unit <slug> --mode <mode> \
+    --videos-dir <checkout>/raw/videos_g3 --keyframes-dir <checkout>/raw/keyframes_g3 \
+    --plates idle=<checkout>/plates/g3/<slug>-<mode>_idle/<id> --plates enter=… --plates leave=… [--plates attack=…] \
+    --media-source <checkout>=<commit> --ledger docs/evidence/veo/ledger.jsonl
+asset_baker audit-media --strict --ledger docs/evidence/veo/ledger.jsonl --report <file>
+tools/media_verify/run --rebake all
+```
+
+What the plan fixes beyond the table:
 
 - **The mode keyframe** `raw/keyframes_g3/<slug>-<mode>.png` is a transparent still made with Nano Banana from the
   Idle keyframe (as ingredient), not the enter clip's last frame: the matting seed mask needs a transparent picture
@@ -299,10 +313,10 @@ says the same: 149 of 150 identities ship g3 atlases, and the mode atlases are n
 |---|---|---|---|
 | 1 | `twin_soul_avatar_attack` (§4) | clip, log line, prompt, plate set | **yes** (`import-handin`, then bake the atlas, retire the placeholder) |
 | 2 | 15 damaged plate sets (§3.2) | plate set | stored now; baked once the damaged plan's WP1 and WP2 land |
-| 3 | Mode clips of `railgun_crawler`/`siege_mode` and `burrow_scorpion`/`burrowed` (§2, rows 1 and 2) | mode keyframe, 4 clips each, log lines, prompts, plate sets | **not built yet** (plan `2026-12-17-mode-handin-v2`, WP1–WP2) |
+| 3 | Mode clips of `railgun_crawler`/`siege_mode` and `burrow_scorpion`/`burrowed` (§2, rows 1 and 2) | mode keyframe, 4 clips each, log lines, prompts, plate sets | **yes** (plan `2026-12-17-mode-handin-v2`, WP1–WP2: `import-handin`, `bake-mode-videos`, then retire the placeholder, WP4) |
 | 4 | `repair_shuttle_attack` (§5) | clip, log line, prompt, plate set | once the heal follow-up publishes Attack |
-| 5 | Burrowed mode clips, rows 3 to 23 (§2) | as row 3 | **not built yet** (mode hand-in v2) |
-| 6 | Other modes, rows 24 to 27 (§2); cloaked rows 28 and 29 only on request | as row 3 | **not built yet** |
+| 5 | Burrowed mode clips, rows 3 to 23 (§2) | as row 3 | **yes** (mode hand-in v2; each mode also needs a bake-only `modes` entry, WP5) |
+| 6 | Other modes, rows 24 to 27 (§2); cloaked rows 28 and 29 only on request | as row 3 | **yes** (as row 5) |
 
 When an item is delivered, send the media repository commit. This project's agents import, bake and audit it, and
 update this page.

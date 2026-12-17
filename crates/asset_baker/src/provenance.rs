@@ -212,6 +212,15 @@ pub enum ProvenanceError {
         /// The checkout's root.
         root: PathBuf,
     },
+    /// A reframed mode's start picture is not inside the `--media-source` checkout, so the
+    /// record could not name it (plan `2026-12-17-mode-handin-v2.md`, D-7).
+    #[error("the reframed start picture '{path}' is not inside the media checkout '{root}'")]
+    MediaPictureOutside {
+        /// The picture.
+        path: PathBuf,
+        /// The checkout's root.
+        root: PathBuf,
+    },
     /// `--media-source` is not `ROOT=COMMIT` with a full lowercase commit hash.
     #[error("--media-source '{value}' is invalid: {reason}")]
     MediaSourceInvalid {
@@ -459,6 +468,14 @@ pub struct ReframeRecord {
     pub picture_feather_permille: u32,
     /// SHA-256 of the reframed start picture, lowercase hex.
     pub picture_sha256: String,
+    /// The reframed start picture's path in the media repository, relative to its root and
+    /// `/`-separated (`raw/keyframes_g3/<slug>-<mode>_reframed_idle.png`), written when the
+    /// bake was given `--media-source` (plan `2026-12-17-mode-handin-v2.md`, D-7). The
+    /// repository commit is that of the atlas's slices' `media`, and `verify-media` checks
+    /// `picture_sha256` there. Absent, and then neither read nor written, for a picture that
+    /// is only in the bundle, so every record written before it keeps its bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
 }
 
 /// The provenance record of one atlas, `<slug>.provenance.ron`. See the module docs.

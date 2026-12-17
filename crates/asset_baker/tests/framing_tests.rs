@@ -600,3 +600,124 @@ fn a_reframed_clip_bakes_back_to_the_default_framing_and_keeps_the_room_above() 
         assert!(measured.abs_diff(wanted) <= 4, "{bar:?}");
     }
 }
+
+// --- T-MH8: the transparent reframe of a g3 keyframe (plan `2026-12-17-mode-handin-v2.md`, D-7)
+
+/// A 320×180 RGBA picture: a red 120×60 subject in the middle (with a half-transparent
+/// one-pixel rim, as a matted keyframe's edge) on a border of `border_alpha`; the backdrop's
+/// colour is kept in transparent pixels, as a g3 keyframe's often is.
+fn keyframe(border_alpha: u8) -> RgbaImage {
+    let [r, g, b] = BACKDROP;
+    RgbaImage::from_fn(320, 180, |x, y| {
+        let core = (100..220).contains(&x) && (60..120).contains(&y);
+        let rim = (99..221).contains(&x) && (59..121).contains(&y);
+        if core {
+            image::Rgba([220, 30, 30, 255])
+        } else if rim {
+            image::Rgba([220, 30, 30, 128])
+        } else {
+            image::Rgba([r, g, b, border_alpha])
+        }
+    })
+}
+
+/// The bounding box `(left, top, right, bottom)`, inclusive, of the pixels with α ≥ 128.
+fn opaque_box(image: &RgbaImage) -> (u32, u32, u32, u32) {
+    let mut found = (u32::MAX, u32::MAX, 0, 0);
+    for (x, y, pixel) in image.enumerate_pixels() {
+        if pixel[3] >= 128 {
+            found = (
+                found.0.min(x),
+                found.1.min(y),
+                found.2.max(x),
+                found.3.max(y),
+            );
+        }
+    }
+    found
+}
+
+#[test]
+fn t_mh8_a_transparent_keyframe_is_reframed_onto_a_transparent_margin() {
+    use asset_baker::framing::{reframe_border, reframe_picture, reframed_side, ReframeBorder};
+    let source = keyframe(0);
+    assert_eq!(reframe_border(&source).unwrap(), ReframeBorder::Transparent);
+    let reframed = reframe_picture(&source, 700, 60).unwrap();
+    assert_eq!(
+        reframed.margin_rgb, None,
+        "a transparent margin has no colour"
+    );
+    assert_eq!(reframed.image.dimensions(), (320, 180));
+    // The margin, everything outside the shrunk picture, is fully transparent.
+    let inner = (reframed_side(320, 700), reframed_side(180, 700));
+    let (left, top) = ((320 - inner.0) / 2, (180 - inner.1) / 2);
+    for (x, y, pixel) in reframed.image.enumerate_pixels() {
+        let inside = (left..left + inner.0).contains(&x) && (top..top + inner.1).contains(&y);
+        if !inside {
+            assert_eq!(pixel.0, [0, 0, 0, 0], "margin pixel ({x}, {y})");
+        }
+    }
+    // The subject is scaled by 700 per mille about the centre: 120×60 at (100, 60) becomes
+    // 84×42 at (left + 70, top + 42), give or take the filter's pixel at each edge.
+    let (l, t, r, b) = opaque_box(&reframed.image);
+    let expected = (left + 70, top + 42, left + 70 + 83, top + 42 + 41);
+    for (got, want) in [
+        (l, expected.0),
+        (t, expected.1),
+        (r, expected.2),
+        (b, expected.3),
+    ] {
+        assert!(
+            got.abs_diff(want) <= 1,
+            "box {:?}, expected {expected:?}",
+            (l, t, r, b)
+        );
+    }
+    // The subject keeps its colour: no backdrop colour of a transparent pixel bleeds in.
+    let centre = reframed.image.get_pixel(160, 90).0;
+    assert_eq!(centre, [220, 30, 30, 255]);
+    let edge = reframed.image.get_pixel(l, u32::midpoint(t, b)).0;
+    assert!(edge[0] >= 200 && edge[2] <= 60, "edge colour {edge:?}");
+    // Deterministic, and the feather has no effect on a transparent source.
+    assert_eq!(reframe_picture(&source, 700, 60).unwrap(), reframed);
+    assert_eq!(
+        reframe_picture(&source, 700, 0).unwrap().image,
+        reframed.image
+    );
+}
+
+#[test]
+fn t_mh8_a_partly_transparent_border_is_refused_and_an_opaque_source_keeps_todays_bytes() {
+    use asset_baker::framing::{reframe_border, reframe_picture, ReframeBorder};
+    // Half-transparent everywhere on the border, and a transparent border with one opaque
+    // pixel: both refused.
+    for source in [keyframe(128), {
+        let mut mixed = keyframe(0);
+        mixed.put_pixel(0, 0, image::Rgba([0, 0, 0, 255]));
+        mixed
+    }] {
+        let refused = reframe_picture(&source, 700, 60);
+        assert!(
+            matches!(&refused, Err(BakerError::ValidationFailed { reason, .. })
+                if reason.contains("partly transparent")),
+            "{refused:?}"
+        );
+    }
+    // An opaque source takes the backdrop path, whose bytes are pinned (the shipped reframed
+    // picture's own test, `every_shipped_reframed_picture_is_what_reframe_mode_picture_writes`,
+    // pins them against the shipped picture).
+    let opaque = keyframe(255);
+    assert_eq!(reframe_border(&opaque).unwrap(), ReframeBorder::Opaque);
+    let reframed = reframe_picture(&opaque, 700, 60).unwrap();
+    assert_eq!(reframed.margin_rgb, Some(BACKDROP));
+    assert!(reframed.image.pixels().all(|pixel| pixel[3] == 255));
+    assert_eq!(
+        asset_baker::ledger::sha256_hex(reframed.image.as_raw()),
+        OPAQUE_REFRAME_SHA256
+    );
+}
+
+/// SHA-256 of the raw RGBA bytes of the opaque [`keyframe`] reframed at 700 per mille with a
+/// 60 per mille feather, as `reframe_picture` wrote them before the transparent path existed.
+const OPAQUE_REFRAME_SHA256: &str =
+    "9695336e6738cff06e95c719963b3ceb65264c4644da2f435d67f3dc9d9c7aa3";
