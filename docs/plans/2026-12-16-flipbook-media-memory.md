@@ -756,3 +756,22 @@ header as before. `NoBlockCompression` still stops presentation when any admitte
    the verifier. If it fires, commit code and evidence only and hand back with the report.
 
 Q0237 (d) still stands: the owner looks at both sheets before WP2 merges.
+
+### A1.6 As built (branch `media-memory-wp1`, `b2d5558b`, 2026-12-17): S-1′ fired
+
+- **Code (§A1.5 step 2):** `gpu_texture::perceptual` (CIEDE2000, CIELAB, footprint, P1 histograms, P2 box maxima,
+  P3 shimmer, `D7_PRIME_BARS`, misses in a fixed order), `gpu_texture::sampler` (the CPU trilinear sampler),
+  `ktx2_file::TextureFormat` (BC7 sRGB or RGBA8 sRGB, with the RGBSDA descriptor), `gpu_texture::encode_identity`
+  (an identity is `<slug>` and its `<slug>.<kind>` companions; all BC7, or all RGBA8 with `ss.fallback` = the first
+  missed bar, prefixed `<atlas>: ` on the other members), `check_atlas` with the format rule, identity uniformity and
+  D-7′ (RGBA8 must equal the master's chain), `encode-gpu --report` in both modes and `--play-sheet`.
+- **Tests (step 3):** unit tests for the 34 Sharma pairs, the hand-computed 4×4 trilinear case, histogram
+  percentiles and order-independent merging, halos, and the RGBA8 container; `bake_integrity_tests.rs`: a hard alpha
+  edge over saturated stripes passes or falls back consistently, an identity whose companion misses falls back as a
+  whole (a mode atlas is untouched; `--exact` re-derives the decision), mixed identities and an RGBA8 file without
+  `ss.fallback` (or BC7 with it) are refused. The shipped-set test is not added (S-1′).
+- **Run (step 4):** all 153 atlases miss D-7′ (P1 and P2 everywhere, P3 nowhere), so all 153 would fall back,
+  including the three opaque atlases. S-1′ fired: nothing under `assets/` is committed. Evidence §5; the owner's
+  play-scale sheet and animations are in `~/scratch/media-memory-wp1/run3/play-sheet/`. With every atlas falling back,
+  option (c) is option (d), so the owner's choice (Q0240) is between (d) and a change of the bars or the format.
+

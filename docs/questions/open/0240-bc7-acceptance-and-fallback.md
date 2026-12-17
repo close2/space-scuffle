@@ -29,4 +29,12 @@ For the largest match at 24 frames with damaged clips, against the 2048 MiB budg
 
 Default: **(a) + (c)**. Alternatives: (d); (b); or accept compression everywhere without bars, judged only by your look.
 
+**Update (2026-12-17, the measurement):** the new bars were measured once on all 153 units and buildings. Every one
+misses them, including the three without transparency: compressed colour moves by up to about 20 of 255 in places, a
+change the bars count as visible. So (a) + (c) would leave every file uncompressed, which is (d). Nothing was committed.
+The play-size sheet and 2-second animations are at `~/scratch/media-memory-wp1/run3/play-sheet/` (start with
+`sheet.md`). At 262 px the planner could not tell the two apart. The choice is now between (d), and (e): compression
+everywhere, judged by your look at that sheet with bars changed by you. Default meanwhile: **(d)**, with nothing shipped
+until you answer.
+
 ## Answer

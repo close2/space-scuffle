@@ -297,3 +297,61 @@ Per-atlas measurements (`report.md`):
 | warp_strider | 39.39 | 36.08 | 106 | 10 | 38.82 | miss |
 | weapons_arsenal_dome | 39.79 | 39.90 | 94 | 19 | 39.42 | miss |
 | welder_drone | 36.82 | 35.92 | 115 | 21 | 34.23 | miss |
+
+## 5. WP1 under Amendment 1: D-7′ over the shipped atlases, stopped at S-1′
+
+Branch `media-memory-wp1`, code `b2d5558b` (D-7′, the per-identity RGBA8 fallback, `--play-sheet`), with
+`plan-media-memory-a1` (`8e104aa9`) and `origin/main` merged; 2026-12-17. Raw output:
+`~/scratch/media-memory-wp1/run3/` (`run.sh`, `encode.log`, `encode-report.md`, `check.log`, `check-report.md`,
+`play-sheet/`, `sheet/`).
+
+**Method, as registered in §A1.2 and run once; nothing was tuned afterwards.** `asset_baker encode-gpu --all --dir
+<copy of assets/textures> --jobs 12 --report encode-report.md --play-sheet play-sheet`, then `encode-gpu --all --check
+--report check-report.md --sheet sheet`, over a scratch copy of the shipped `assets/textures/` (153 atlases, no
+companion atlases yet; the two mode atlases are their own identities). Every atlas, every frame: the reference chain
+from the PNG master by D-2's filter, the test chain the decoded BC7 of each level; levels 0–5; backdrops sRGB 0, 128,
+255; composites in linear light rounded to 8-bit sRGB, then CIELAB (D65) and CIEDE2000 (checked against Sharma, Wu and
+Dalal's 34 pairs to 1e-4). P1: the 99th percentile over the footprint (either alpha > 0, dilated by 1 px), pooled over
+frames, per level and backdrop, from a histogram of 1/256-ΔE₀₀ bins (reported as the bin's upper edge). P2: per frame,
+the largest 3×3 box mean at a footprint texel. P3: every 4th frame, the CPU trilinear sampler at 262, 58, 37 and 19 px,
+five sub-pixel phases, over mid grey. **Interpretation fixed before the run:** P3 is judged per size on the mean
+shimmer over the sampled frames; the sampler filters straight linear colour and alpha, as the hardware filters an sRGB
+texture of straight alpha.
+
+**Result: all 153 atlases miss D-7′, so all 153 fall back to RGBA8 and S-1′ fires** (more than 16 fall back, and the
+three opaque atlases miss too). No KTX2 is committed under `assets/` and the shipped-set test is not added.
+
+| Bar (153 atlases) | Worst value per atlas: min / median / max | Atlases meeting the bar | Where the worst place is |
+|---|---|---|---|
+| P1, 99th pct ΔE₀₀ ≤ 2.3 | 6.05 / 13.80 / 19.61 | 0 | mips 3–5 (150), mostly over black (108) or white (44) |
+| P2, 3×3 box mean ΔE₀₀ ≤ 6.9 | 7.21 / 16.16 / 22.46 | 0 | mips 0–2 over black (122) |
+| P3, shimmer T ≤ 1.10 R + 0.5 (margin) | margin 0.78 / 1.01 / 1.42 | **153** | 262 px (146) |
+
+Every atlas's first missed bar, which `ss.fallback` records, is `P1 l=0 B=0`. The three opaque atlases
+(`concept_video`, `burrow_scorpion-burrowed`, `railgun_crawler-siege_mode`; D-7 colour 45.8–49.3 dB, alpha exact) miss
+P1 with worst values of 10.69, 6.05 and 6.83, so the miss is BC7's colour error, not the mattes. **A check of the
+metric, after the run, on `concept_video` frame 0** (one opaque frame, BC7 of each level): ΔE₀₀ median 0.65, 99th
+percentile 3.73 and largest channel error 20 at mip 0 (e.g. sRGB (0, 27, 49) → (0, 33, 33)); at mip 3 (64 px) median
+1.44, 99th percentile 9.20, largest channel error 23. The errors are real colour shifts in the decoded blocks, and the
+CIEDE2000 values follow them, so the metric measures what it claims. At small levels each 4×4 block holds more
+detail, so the error grows with the level.
+
+**Fallback list:** all 153 atlases (`encode-report.md`, column *Fallback*).
+
+**Sizes.** As written (all RGBA8): **6,397.2 MiB** of levels (GPU bytes), **1,046.0 MiB on disk** with Zstandard
+(83.7 % saved). As BC7, which no atlas may ship under D-7′: 1,600 MiB. With *p* = 1, option (c) is option (d): today
+6,397 MiB for all 153; the largest match at 24 frames with damaged clips is 9.14 GiB before trim, which needs the `half`
+tier and still exceeds the budget, so `half_without_damaged` at 1.62 GiB; after trim (WP5) it is 4.47 GiB, which needs
+`half` at 1.12 GiB (§A1.3, row (d)).
+
+**Look.** The play-scale sheet for the owner is `~/scratch/media-memory-wp1/run3/play-sheet/`: `sheet.md` (index),
+`sheet.png` (all 12 rows natively), and per row `row_NN_<atlas>.png` (reference | BC7 at 262, 58 and 19 px over mid
+grey, natively and magnified 4× nearest-neighbour) and `row_NN_<atlas>.mp4` (2 s, 24 fps, frame blending as D-8,
+reference | BC7 at 262 px and at 58 px magnified 4×; H.264 at CRF 10, 4:2:0). The rows are the same 12 identities as
+§4's sheet (seed 237 and the four lowest D-7 colour PSNRs). At 262 px `razor_mantis` (§A1.1's lowest alpha PSNR) shows no
+difference to the eye; the owner's look (Q0237 (d)) decides whether the bars or the format change. The mip-0 sheet of
+the check (`sheet/`, 8 seeded rows) now shows the RGBA8 files, identical by construction. ꟻLIP was not run:
+`flip-evaluator` is not installed here, and installing it would have needed PyPI.
+
+**Time:** the whole run took 2,084 s (encode and measurement of 153 atlases on 12 threads, the play-scale sheet, and
+the check on 16 threads) on the shared machine.
