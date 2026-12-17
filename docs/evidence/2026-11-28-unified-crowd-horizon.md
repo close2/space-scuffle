@@ -4535,3 +4535,25 @@ HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016); XD was not played; no harness fami
     B-294 cause 1 open; a draft owner question is in plan §55.10 for the orchestrator to number and file.
   - `wt/` (the detached worktree of `a86c5f97`) may now be removed.
 - **The next evidence block** is the orchestrator's (parallel rounds hold §10.65–§10.66 and §10.68+).
+
+### 10.69 Amendment 53 and `WP99` (trial Z″'s verdict; rule `D-H23` built; plan §57, §53.14)
+
+- **Trial Z″'s run (`WP98`).** `~/scratch/hz-wp98/`: `PREREG.md` (sha256 `d056f367f3bed532…` after addendum §7, first
+  `fd03ff977c1c3d51…`), `RUN.sh`, `logs/RUN.log`, `o/bars.txt` (every bar in PREREG §5's order), `o/rows.md`,
+  `o/premise.txt`, `o/attr-*.txt`, `o/census.txt`, `o/z4.txt`; traces `tr/scene/`, `tr/rock/` (Z″2's 39 short
+  windows), `tr/battle/` (battle 41 seed 3). The verdict and its numbers are plan §57.1–§57.2. (Amendment 53 named this
+  block; it is written here with `WP99`'s build.)
+- **`WP99`'s build.** Branch `hz-wp99`: the rule commit `9ef0a22c`, the goldens and pins `99a69890`, then the battle-41
+  restatement and these records. Scratch `~/scratch/hz-wp99/`:
+  - `scripts/build.sh` (release tools of the built rule from `git archive` of a revision, the arm W; `wt/.base`),
+    `scripts/measure.sh`, `scripts/post.sh`, `scripts/c0tables.py` (one table per row of today's 14-row
+    `throughput_scenarios.ron`, ticks 0 and 300), `scripts/c0sum.py`, `RUN.sh`, `STATE.md`;
+  - `logs/simcore-rel.log`: `cargo test -p sim_core -p sim_fixtures --release` on the rule commit, 188 targets, three
+    failing (the four goldens, `horizon_wp21`'s `deep-queue` pin, M-6), all others green, `horizon_guard_tests`
+    included;
+  - `tr/golden/*.{off,on}`, `tr/wp21/`, `tr/stuck/`: per-tick checksums and `A49Z` firings from a scratch print arm
+    (`trc/`, env `W99F` prints, env `W99OFF` switches the rule off), with the rule off and on;
+  - `smoke/`: seeds 1–5 of `corridor`, `deep-queue`, `gap` and `enemy-press` and the showcase probe on W, each equal
+    to HBZ″'s rows byte for byte.
+- **`WP99`'s `RUN.sh`** (queued for the orchestrator; plan §53.14): W against HBZ″ byte for byte (`o/repro.txt`), XD on
+  W and HB (`o/xd.md`), C-0 (`o/c0.md`) and the release bench (`o/W/bench.txt`); summary `o/summary.txt`.

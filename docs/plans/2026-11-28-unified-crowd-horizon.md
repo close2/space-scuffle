@@ -14088,6 +14088,56 @@ The verdict of `WP98` takes the next free `Horizon` amendment and evidence block
 none, because other `Horizon` rounds plan in parallel. Stop rules continue from **S-H142**, work packages from
 **`WP100`**, rule names from **`D-H24`**.
 
+### 53.14 As built (`WP99`, 2026-12-17)
+
+- **Base.** Branch `hz-wp99`, from `hz-wp98` `e8801a7a` (tests 1–7, 9–12 and 17, Amendment 53), which carries
+  `origin/main` `2c25b431`. `main`'s simulation (`crates/sim_*`, `Cargo.*`, `assets/catalog`, `assets/scenarios`) has
+  not moved since `WP98`'s `BASE`, so S-H139's re-measure of HB and HBZ″ is not triggered.
+- **The rule** (`crates/sim_core/src/movement/horizon.rs`, §53.12's ownership; nothing else in `src/` changes):
+  - `single_file_waist_step` beside `edge_passage_shut`, called in `horizon_step` on the boxed outcome (before
+    `boxed_step`) and, after `shut_passage_verdict`, on a back edge (|`desired` − chosen| > `HORIZON_BODY_MAX_HALF`).
+    Its rustdoc cites §45.4, §47.1, §47.5, §53.1 and §53.4.
+  - The firing test is split into `crossed_waist` (steps 1–2, with the `// PERFORMANCE RATIONALE:` block §47.5 asks
+    for the precheck), `nearest_contact_per_side`, `is_outer_hull` (§53.4's passage terrain, clauses (i) and (ii)),
+    `middle_circle_step` (steps 3–4) and `waist_step_is_clear` (step 5). The step then goes through
+    `apply_heading_continuity`, and the side preference is set to s at `HORIZON_SIDE_MAX / 2`.
+  - The retained index list is `HorizonScratch::shadow_casters`, filled by `cast_body_shadows`. No per-unit state,
+    no checksum field, no constant and no schema change.
+  - Arithmetic is the prototype's (`mkruleZpp.py`) on the same raw values and in the same order. The prototype's
+    print and its unused `z_adm` list are left out.
+- **Tests** (debug): tests 1–7, 9–12, 17 and 18 green (27 unit tests in `horizon.rs`, 5 in
+  `horizon_narrow_passage_tests.rs`). Test 18 is `mkt18.py`'s, calling `is_outer_hull`.
+- **Goldens and pins**, re-recorded once. With the rule switched off (a scratch print arm) every previous value is
+  reproduced, and with it on each first differs in the tick of the rule's first firing there
+  (`~/scratch/hz-wp99/tr/`):
+
+  | Golden or pin | First difference | First firing |
+  |---|---|---|
+  | `golden_replay` | checkpoint 4, tick 185 | walker #1 past #11 (step becomes zero under heading continuity) |
+  | `golden_replay_coven` | checkpoint 3, tick 148 | #28 past #38 (zero step) |
+  | `golden_replay_swarm` | checkpoint 18, tick 892 | #13 past #11 (middle-circle step) |
+  | `golden_replay_orders` | checkpoint 13, tick 127 | #9 past #40 (zero step) |
+  | `horizon_wp21_tests` `HORIZON_DEEP_QUEUE_CHECKSUM` (XD 7,002,909) | tick 30 | #13 past #12 |
+
+  The other three scenes of that test, `Solver`'s pins and `sim_fixtures`' fixture tests are unchanged. The goldens
+  are green on native debug and release and on `wasm32-wasip1` debug and release.
+- **M-6 (`movement_contact_tests::stuck_unit_reports_no_motion_and_abandons_its_order`), not foreseen by §53.8.**
+  A walker before a gap plugged by three Hold Position units must give up. The gap between the west plug and the
+  wall's corner is single-file for it, and its way to the goal crosses that waist. So `D-H23` walks it into the
+  corner pocket beside the plug, at ticks 255–267 and 372–373 (7 firings in all). Each firing brings it nearer its
+  goal than before, so B-377's stall count restarts. It gives up at tick 624 instead of 341, and its order still
+  ends `NoProgress`. The test's window is widened from 400 to 800 ticks with that trace in its rustdoc; its claim
+  ("eventually gives up") is kept. No Hold Position unit moves. **For the orchestrator:** this is a slower give-up
+  in a dead end, not a registered bar; the alternative is to revert under S-H139.
+- **Matrix.** Battle 41 restated under Q0190 (a) in `matchup_matrix.ron` from §57.2's trace (7 seeds moved, outcome,
+  verdicts and clock ends unchanged). No other battle moved on HBZ″.
+- **Measured in `WP99`'s `RUN.sh`** (`~/scratch/hz-wp99/`, one run, under the gate lock): the built arm W against
+  `WP98`'s HBZ″ byte for byte (harness, `--permute 7`, the three matrices and clashes, showcase probe, stall probes;
+  S-H139); XD 7,000,001–7,010,000 on W and HB, no family worse; C-0 (callgrind, the bench's 14 rows) every row at
+  least 54; the release bench every scenario at least 25. A smoke before the run: `corridor`, `deep-queue`, `gap`
+  and `enemy-press` seeds 1–5 and the showcase probe equal HBZ″'s byte for byte. The reading goes into
+  evidence §10.69 and this section; a failed bar reverts the rule (S-H139) and B-359 is deferred for good (S-H138).
+
 ## 56. Amendment 52 (design agent for the orchestrator, 2026-12-16) — Q0204 (b) and B-377: Rule `D-H26`, a Unit Is Not Given Up While It Closes on Its Goal, and a `Horizon` Attack-Mover Waiting Behind a Friend It May Not Push Is Queued; One Pre-registered Trial, Trial Q (`WP104`–`WP105`)
 
 **What this amendment answers.**
