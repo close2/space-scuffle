@@ -112,10 +112,10 @@ fn terrain_creep(harness: &Harness) -> (u32, Handle<bevy::render::storage::Shade
     (flags, material.extension.creep_looks.clone())
 }
 
-/// Every battle's terrain draws creep with the shipped look, in both profiles, and the coverage
-/// covers the map.
+/// Every battle's terrain draws creep with the shipped looks, in both profiles, and the coverage
+/// covers the map with one layer per look.
 #[test]
-fn every_battle_terrain_draws_creep_with_the_shipped_look() {
+fn every_battle_terrain_draws_creep_with_the_shipped_looks() {
     for mode in [ClientMode::Skirmish, ClientMode::LiveBattle] {
         let mut harness = Harness::boot_scenario(mode, SKIRMISH_SCENARIO);
         run_ticks(&mut harness, 2);
@@ -147,18 +147,26 @@ fn every_battle_terrain_draws_creep_with_the_shipped_look() {
             held, expected,
             "{mode:?}: the buffer holds the shipped looks"
         );
-        assert_eq!(
-            looks.layers().len(),
-            1,
-            "{mode:?}: the shipped looks share one layer"
+        let named: std::collections::BTreeSet<&str> = looks
+            .layers()
+            .iter()
+            .map(|layer| layer.name.as_str())
+            .collect();
+        assert!(
+            named.len() == looks.layers().len() && !named.is_empty(),
+            "{mode:?}: one layer per distinct shipped look"
         );
         let coverage = harness.app.world().resource::<CreepCoverage>();
-        assert_eq!(coverage.layers(), 1, "{mode:?}: one coverage layer");
+        assert_eq!(
+            coverage.layers(),
+            looks.layers().len(),
+            "{mode:?}: one coverage layer per look layer"
+        );
         let map = &harness.world().map;
         assert_eq!(
             coverage.levels().len(),
-            map.width() as usize * map.height() as usize,
-            "{mode:?}: the coverage covers the map"
+            map.width() as usize * map.height() as usize * coverage.layers(),
+            "{mode:?}: the coverage covers the map in every layer"
         );
         assert!(
             coverage.levels().iter().all(|level| *level == 0),

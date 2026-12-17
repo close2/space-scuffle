@@ -345,9 +345,9 @@ fn creep_root(root: &Path, map: Option<&str>) -> TestResult {
         "premise: a town hall with media takes the creep source"
     );
     std::fs::write(root.join("catalog/structures.ron"), edited)?;
-    // The hall's faction names no creep look, so it is given the shipped one, which every
-    // shipped creep faction shares (plan `2026-12-16-per-faction-creep` D-2): the frame is
-    // drawn with the shipped look, as before looks were per faction.
+    // The hall's faction names no creep look, so it is given the first shipped look a faction
+    // names (the Swarm's; plan `2026-12-16-per-faction-creep` D-2): the frame is drawn with that
+    // look, as before looks were per faction, and the purple shift `assert_creep` checks holds.
     let faction = faction.ok_or("the hall's row names its faction")?;
     let factions = std::fs::read_to_string(shipped.join("catalog/factions.ron"))?;
     let look = factions
@@ -1276,31 +1276,6 @@ fn creep_child() {
 // P-9 of plan `2026-12-16-per-faction-creep`: two factions' creep drawn in two looks in one scene.
 // ---------------------------------------------------------------------------------------------
 
-/// The fixture look's name. It exists only in the test's temporary copy of `creep_look.ron`,
-/// never under `assets/` (plan S-C3).
-const FIXTURE_LOOK: &str = "test_fixture_look";
-/// The fixture look: the shipped material's shape with green colours, so a region drawn in it
-/// is told from the shipped purple look by the direction its colour shifts.
-const FIXTURE_LOOK_TEXT: &str = r#"        "test_fixture_look": (
-            base_color: (0.07, 0.24, 0.05),
-            vein_color: (0.16, 0.56, 0.12),
-            rim_color: (0.05, 0.15, 0.04),
-            glow_color: (0.20, 0.62, 0.15),
-            glow_strength: 0.05,
-            subsurface_color: (0.06, 0.30, 0.05),
-            subsurface_strength: 0.06,
-            roughness: 0.74,
-            vein_gloss: 0.12,
-            pattern_scale: 1.7,
-            warp: 1.1,
-            relief: 0.28,
-            edge_noise: 0.28,
-            edge_softness: 0.06,
-            pulse_seconds: 3.5,
-            minimap_color: (0.10, 0.55, 0.08),
-            minimap_mix: 0.7,
-        ),
-"#;
 /// Environment variable that makes the child stage the two-look scene.
 const TWO_LOOKS_VAR: &str = "SPACE_SCUFFLE_CREEP_TWO_LOOKS";
 /// Name of the two-look child's libtest entry.
@@ -1314,6 +1289,13 @@ const HALL_SEPARATION: i64 = 26;
 const TWO_LOOKS_DISTANCE: f32 = 44.0;
 /// Smallest distance, in linear light, between the colour shifts creep makes in the two regions.
 const MIN_LOOK_SEPARATION: f64 = 0.02;
+/// The dead-earth region's luminance is below this share of the bare ground's (Q0231 (a): dark
+/// soil). Measured on radv 2026-12-17: about 0.23; the Swarm's look in that region about 0.56.
+const DEAD_EARTH_DARKENING: f64 = 0.4;
+/// The dead-earth region's channels lie within this share of its brightest channel (Q0231 (a):
+/// ash-brown to grey-black, no purple). Measured on radv 2026-12-17: about 0.09; the Swarm's look
+/// in that region about 0.63.
+const DEAD_EARTH_CHROMA: f64 = 0.25;
 
 /// What the two-look child saw: per region (0 the first faction's look, 1 the second's), its
 /// cell, window patch, minimap pixel and look tint.
@@ -1365,24 +1347,21 @@ type LookHall = (sim_types::UnitTypeId, (u32, u32), usize);
 const TWO_SHOTS: [&str; 2] = ["two_looks", "two_looks_nocreep"];
 
 /// P-9: a Swarm and a Coven town hall (found as the presentable creep town halls of two factions
-/// whose looks differ) spread creep on one map; the Coven is given the fixture look in the
-/// temporary root's `factions.ron`. Each region's pixels shift the way its own look does (the
-/// shipped look toward purple, the fixture toward green), the two regions differ, and the
-/// minimap tints each region toward its own look's tint.
+/// whose looks differ) spread creep on one map, from the shipped assets root: each faction draws
+/// its shipped look (the Coven its own dead earth since Q0231 (c)). Each region's pixels shift the
+/// way its own look does (the first look toward purple, the second darker), the two regions
+/// differ, and the minimap tints each region toward its own look's tint.
 #[test]
 fn two_factions_creep_draws_in_two_looks() -> TestResult {
     if gpu_run::gpu_tests_opted_out() {
         return Ok(());
     }
-    let root = tempfile::tempdir()?;
-    two_looks_root(root.path())?;
     let directory = tempfile::tempdir()?;
     let mut command = gpu_run::virtual_gpu_command(&std::env::current_exe()?);
     command.args(["--ignored", "--exact", "--nocapture", TWO_LOOKS_CHILD]);
     command.env(CHILD_OUT_VAR, directory.path());
     command.env(CHILD_SCENARIO_VAR, SWARM_SCENARIO);
     command.env(TWO_LOOKS_VAR, "1");
-    command.env("SPACE_SCUFFLE_ASSETS", root.path());
     command.allow_for_hex_tiling_driver_defect();
     command.assert_passes_validation("creep two looks");
     let report: TwoLooksReport = ron::from_str(&std::fs::read_to_string(
@@ -1397,57 +1376,6 @@ fn two_factions_creep_draws_in_two_looks() -> TestResult {
         }
     }
     assert_two_looks(&report, directory.path())
-}
-
-/// An assets root in `root`: every shipped entry linked, except `creep_look.ron`, which gains
-/// the fixture look, and `factions.ron`, in which the derived faction that names no look of its
-/// own (with the shipped data, the Coven) names the fixture look.
-fn two_looks_root(root: &Path) -> TestResult {
-    let shipped = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../assets")
-        .canonicalize()?;
-    for entry in std::fs::read_dir(&shipped)? {
-        let entry = entry?;
-        if entry.file_name() == "catalog" {
-            std::fs::create_dir(root.join("catalog"))?;
-            for inner in std::fs::read_dir(entry.path())? {
-                let inner = inner?;
-                let name = inner.file_name();
-                if name != "creep_look.ron" && name != "factions.ron" {
-                    std::os::unix::fs::symlink(inner.path(), root.join("catalog").join(name))?;
-                }
-            }
-        } else {
-            std::os::unix::fs::symlink(entry.path(), root.join(entry.file_name()))?;
-        }
-    }
-    let looks = std::fs::read_to_string(shipped.join("catalog/creep_look.ron"))?;
-    let end = looks
-        .find("    },\n    blend_seconds")
-        .ok_or("the looks map closes before blend_seconds")?;
-    let mut edited = looks.clone();
-    edited.insert_str(end, FIXTURE_LOOK_TEXT);
-    std::fs::write(root.join("catalog/creep_look.ron"), edited)?;
-    let catalogs =
-        sim_core::catalog::RuntimeCatalogs::load_from_directory(shipped.join("catalog"))?;
-    let derived = catalogs
-        .units
-        .factions()
-        .factions()
-        .find(|def| def.derived_from.is_some() && def.creep_look.is_none())
-        .ok_or("a derived faction that names no look")?
-        .slug
-        .clone();
-    let factions = std::fs::read_to_string(shipped.join("catalog/factions.ron"))?;
-    let anchor = format!("slug: \"{derived}\",");
-    let at = factions.find(&anchor).ok_or("the derived faction's row")?;
-    let mut edited = factions.clone();
-    edited.insert_str(
-        at + anchor.len(),
-        &format!("\n            creep_look: Some(\"{FIXTURE_LOOK}\"),"),
-    );
-    std::fs::write(root.join("catalog/factions.ron"), edited)?;
-    Ok(())
 }
 
 /// The mean linear colour of `image` over `patch`.
@@ -1470,6 +1398,7 @@ fn assert_two_looks(report: &TwoLooksReport, directory: &Path) -> TestResult {
     let creep = image::open(directory.join("two_looks.png"))?.to_rgb8();
     let bare = image::open(directory.join("two_looks_nocreep.png"))?.to_rgb8();
     let mut shifts = Vec::new();
+    let mut drawn = Vec::new();
     for (region, &patch) in report.patches.iter().enumerate() {
         let difference = mean_difference(&creep, &bare, patch);
         assert!(
@@ -1477,23 +1406,33 @@ fn assert_two_looks(report: &TwoLooksReport, directory: &Path) -> TestResult {
             "region {region}: creep is drawn ({difference:.2} levels)"
         );
         let (with, without) = (region_colour(&creep, patch), region_colour(&bare, patch));
+        drawn.push((with, without));
         shifts.push([
             with[0] - without[0],
             with[1] - without[1],
             with[2] - without[2],
         ]);
     }
-    let [shipped, fixture] = [shifts[0], shifts[1]];
+    let [first, second] = [shifts[0], shifts[1]];
     assert!(
-        shipped[0] + shipped[2] > 2.0 * shipped[1],
-        "the shipped look shifts toward purple: {shipped:?}"
+        first[0] + first[2] > 2.0 * first[1],
+        "the first look shifts toward purple: {first:?}"
+    );
+    let (with, without) = drawn[1];
+    assert!(
+        luminance(with) < DEAD_EARTH_DARKENING * luminance(without),
+        "the second look, dead earth, darkens the ground: {with:?} against {without:?}"
+    );
+    let (high, low) = (
+        with.iter().copied().fold(f64::MIN, f64::max),
+        with.iter().copied().fold(f64::MAX, f64::min),
     );
     assert!(
-        2.0 * fixture[1] > fixture[0] + fixture[2],
-        "the fixture look shifts toward green: {fixture:?}"
+        high - low < DEAD_EARTH_CHROMA * high,
+        "the second look, dead earth, is nearly colourless, not purple: {with:?} ({second:?})"
     );
     let separation = (0..3)
-        .map(|c| (shipped[c] - fixture[c]).powi(2))
+        .map(|c| (first[c] - second[c]).powi(2))
         .sum::<f64>()
         .sqrt();
     assert!(

@@ -12,8 +12,8 @@
 //! source's (`FactionCatalog::creep_look`). [`CreepLooks::resolve`] checks the factions against
 //! the file at start-up and lays the battle's **look layers** out: the distinct looks the
 //! factions resolve to, ordered by the first faction naming each, with a table from faction to
-//! layer. Factions that share a look share a layer, so the shipped data (the Swarm's look,
-//! inherited by the Coven) draws one layer, exactly as before looks were per faction.
+//! layer. Factions that share a look share a layer; a derived faction that names a look of its
+//! own (the shipped Coven, Q0231) draws in a layer of its own.
 //!
 //! # Units
 //! - Colours are authored as sRGB channels in `[0, 1]` and handed to the shader linear.
@@ -696,7 +696,7 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_file_loads_with_the_game_blend_time_and_one_shared_layer() {
+    fn the_shipped_file_loads_with_the_game_blend_time_and_a_layer_per_named_look() {
         let library = CreepLookLibrary::load(&assets()).expect("the shipped looks load");
         assert!(
             (library.blend_seconds - 1.0).abs() < 1e-6,
@@ -704,22 +704,99 @@ mod tests {
         );
         let catalog = shipped_catalog();
         let looks = CreepLooks::resolve(&library, &catalog).expect("the shipped factions resolve");
-        assert_eq!(
-            looks.layers().len(),
-            1,
-            "every creep faction shares one look"
-        );
-        let mapped: Vec<FactionId> = catalog
-            .factions()
+        let factions = catalog.factions();
+        let mapped: Vec<FactionId> = factions
             .factions()
             .map(|def| def.faction_id)
-            .filter(|&id| catalog.factions().creep_look(id).is_some())
+            .filter(|&id| factions.creep_look(id).is_some())
             .collect();
         assert!(mapped.len() >= 2, "a faction and the one derived from it");
+        let names: BTreeSet<&str> = mapped
+            .iter()
+            .filter_map(|&id| factions.creep_look(id))
+            .collect();
+        assert_eq!(
+            looks.layers().len(),
+            names.len(),
+            "one layer per look named"
+        );
         for faction in mapped {
-            assert_eq!(looks.layer_of(faction), Some(0));
+            let layer = looks
+                .layer_of(faction)
+                .expect("a creep faction has a layer");
+            assert_eq!(
+                Some(looks.layers()[layer].name.as_str()),
+                factions.creep_look(faction),
+                "each faction draws in the layer of the look it resolves to"
+            );
         }
         assert_eq!(looks.unused().len(), 0);
+    }
+
+    /// Relative luminance of a linear RGB colour (Rec. 709 weights).
+    fn luminance([r, g, b]: [f32; 3]) -> f32 {
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+
+    /// Q0231 (a) with (c): a derived creep faction that names its own look (the shipped Coven)
+    /// draws in a layer of its own, and that look is the owner's dark dead earth: a dark,
+    /// nearly colourless base, matte, and no glow or scattered light beyond a faint trace.
+    #[test]
+    fn a_derived_faction_naming_its_own_look_draws_dark_matte_dead_earth() {
+        let library = CreepLookLibrary::load(&assets()).expect("the shipped looks load");
+        let catalog = shipped_catalog();
+        let looks = CreepLooks::resolve(&library, &catalog).expect("the shipped factions resolve");
+        let factions = catalog.factions();
+        let own: Vec<_> = factions
+            .factions()
+            .filter(|def| def.derived_from.is_some() && def.creep_look.is_some())
+            .collect();
+        assert!(
+            !own.is_empty(),
+            "premise: a derived faction names its own look"
+        );
+        for def in own {
+            let source = def
+                .derived_from
+                .expect("invariant: filtered on derived_from");
+            let (mine, theirs) = (looks.layer_of(def.faction_id), looks.layer_of(source));
+            assert!(
+                mine.is_some() && mine != theirs,
+                "{}: a layer of its own",
+                def.slug
+            );
+            let look = &looks.layers()[mine.expect("invariant: checked is_some above")].look;
+            let base = look.base_linear;
+            // sRGB 0.15 grey is linear 0.0194: the base is darker than that.
+            assert!(
+                luminance(base) < 0.0194,
+                "{}: a dark base {base:?}",
+                def.slug
+            );
+            let spread = base.iter().copied().fold(f32::MIN, f32::max)
+                - base.iter().copied().fold(f32::MAX, f32::min);
+            assert!(
+                spread < 0.01,
+                "{}: an earthen, nearly grey base {base:?}",
+                def.slug
+            );
+            assert!(look.roughness >= 0.85, "{}: matte", def.slug);
+            assert!(
+                luminance(look.vein_linear) < 0.04,
+                "{}: dark cracks",
+                def.slug
+            );
+            assert!(
+                look.glow_strength <= 0.02,
+                "{}: at most a faint grave light",
+                def.slug
+            );
+            assert!(
+                look.subsurface_strength <= 0.02,
+                "{}: no scattered glow",
+                def.slug
+            );
+        }
     }
 
     #[test]

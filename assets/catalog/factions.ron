@@ -46,6 +46,7 @@
             display_name: "Nocturne Coven",
             accent_srgb: (190, 30, 60),
             lore: "Risen ghouls, gothic vampires, stitched abominations and gargoyles of black stone.",
+            creep_look: Some("grave_earth"),        // Q0231 (a), interim parameters (c)
         ),
     ],
     weapon_classes: [
