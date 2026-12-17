@@ -723,6 +723,7 @@ mod tests {
                     duration_ms: None,
                 },
             )]),
+            damaged: BTreeMap::new(),
             morphs: BTreeMap::new(),
             alpha: AtlasAlpha::Opaque,
         }

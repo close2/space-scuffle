@@ -384,6 +384,7 @@ pub fn extract_and_pack_video(
         total_frames,
         layout: FlipbookLayout::VerticalStrip,
         actions,
+        damaged: BTreeMap::new(),
         morphs: BTreeMap::new(),
         alpha: crate::manifest::AtlasAlpha::Opaque,
     };
@@ -585,12 +586,13 @@ pub fn bake_repaired_action_videos_with_matte<P: AsRef<Path>>(
     })
 }
 
-/// The entries of `map` keyed by an action, rekeyed by its state; morphs are left out.
+/// The entries of `map` keyed by an action, rekeyed by its state; damaged variants and morphs
+/// are left out.
 fn by_state<T>(map: BTreeMap<SliceKey, T>) -> BTreeMap<AnimState, T> {
     map.into_iter()
         .filter_map(|(slot, value)| match slot {
             SliceKey::Action(state) => Some((state, value)),
-            SliceKey::Morph(_) => None,
+            SliceKey::Damaged(_) | SliceKey::Morph(_) => None,
         })
         .collect()
 }
@@ -703,8 +705,7 @@ pub fn bake_slices_with_plates(
 
     let max_frames_per_clip = frames_per_state(spec.size, clips.len());
 
-    let mut actions = BTreeMap::new();
-    let mut morphs = BTreeMap::new();
+    let mut packed = Vec::with_capacity(clips.len());
     let mut bar_rgb = BTreeMap::new();
     let mut seam = BTreeMap::new();
     let mut decode = BTreeMap::new();
@@ -717,10 +718,11 @@ pub fn bake_slices_with_plates(
                 reason: format!("the {slot} slice is given twice"),
             });
         }
-        let repair = match slot {
-            SliceKey::Action(state) => seams.get(state).copied(),
-            SliceKey::Morph(_) => None,
-        };
+        // A damaged variant takes its base state's repair (plan
+        // `2026-12-16-damaged-media-state.md`, D-1); a morph has none.
+        let repair = slot
+            .base_state()
+            .and_then(|state| seams.get(&state).copied());
         // PERFORMANCE RATIONALE:
         // Why: WebGPU limits 2D texture dimensions to 16384 pixels.
         // What: We keep max_frames_per_clip = (16384 / frame_size) / K frames, sampled across each clip.
@@ -745,31 +747,25 @@ pub fn bake_slices_with_plates(
         matte.insert(*slot, prepared.matte);
         let start = all_frames.len() as u32;
         let count = prepared.frames.len() as u32;
-        match slot {
-            SliceKey::Action(state) => {
-                actions.insert(
-                    *state,
-                    pack_action(*state, start, count, prepared.duration_ms),
-                );
-            }
-            SliceKey::Morph(morph) => {
-                morphs.insert(*morph, pack_morph(start, count, prepared.duration_ms));
-            }
-        }
+        packed.push((*slot, pack_slot(*slot, start, count, prepared.duration_ms)));
         all_frames.extend(prepared.frames);
     }
 
-    let meta = FlipbookAtlasMeta {
+    let mut meta = FlipbookAtlasMeta {
         name: unit_name.to_string(),
         frame_width: spec.size,
         frame_height: spec.size,
         fps: spec.fps,
         total_frames: all_frames.len() as u32,
         layout: FlipbookLayout::VerticalStrip,
-        actions,
-        morphs,
+        actions: BTreeMap::new(),
+        damaged: BTreeMap::new(),
+        morphs: BTreeMap::new(),
         alpha: atlas_alpha(&matte),
     };
+    for (slot, slice) in packed {
+        meta.insert_slice(slot, slice);
+    }
     write_atlas(
         &meta,
         &all_frames,
@@ -1282,6 +1278,20 @@ fn pack_action(
         looping: atlas_loops(state),
         hold_last_frame: matches!(state, AnimState::Die | AnimState::Constructing),
         duration_ms,
+    }
+}
+
+/// The slice of `slot`: an action's, or a damaged variant's with its base state's loop and hold
+/// treatment (plan `2026-12-16-damaged-media-state.md`, D-1), or a morph's.
+fn pack_slot(
+    slot: SliceKey,
+    start_frame: u32,
+    frame_count: u32,
+    duration_ms: Option<u32>,
+) -> ActionSlice {
+    match slot.base_state() {
+        Some(state) => pack_action(state, start_frame, frame_count, duration_ms),
+        None => pack_morph(start_frame, frame_count, duration_ms),
     }
 }
 

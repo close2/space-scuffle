@@ -470,6 +470,7 @@ mod tests {
                     slice(CONSTRUCTING_START, false, true),
                 ),
             ]),
+            damaged: BTreeMap::new(),
             morphs: BTreeMap::new(),
             alpha: asset_baker::manifest::AtlasAlpha::Opaque,
         }

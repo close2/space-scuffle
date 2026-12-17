@@ -60,6 +60,13 @@
 //!   [`PlaceholderRecord`] naming the donor and its files. Its states are the donor's, so their
 //!   ledger lines are matched against the donor; the audit grades it `InterimPlaceholder`, never
 //!   `Verified`.
+//! - **Damaged slices** (plan `2026-12-16-damaged-media-state.md`, D-1): a record's `damaged`
+//!   map holds the [`StateProvenance`] of each damaged variant, keyed by its base state, beside
+//!   `states` and `morphs`. Like `morphs` it is neither read nor written while empty, so every
+//!   record written before it keeps its text and hash, and no format version is spent: an older
+//!   baker reading a newer record fails loudly (`deny_unknown_fields`). Verification checks a
+//!   damaged slice exactly as a state ([`MediaProvenance::slices`] walks all three maps) and
+//!   names it by [`SliceKey::label`] (`Damaged Idle`).
 
 use crate::canonical_decode::DecodeRecord;
 use crate::error::BakerError;
@@ -475,6 +482,11 @@ pub struct MediaProvenance {
     /// before mode atlases keeps its exact text.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub morphs: BTreeMap<Morph, StateProvenance>,
+    /// Every baked damaged variant (plan `2026-12-16-damaged-media-state.md`, D-1), keyed by its
+    /// base state. Empty, and then neither read nor written, for every record without one, so
+    /// those keep their exact text.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub damaged: BTreeMap<AnimState, StateProvenance>,
     /// Set only on an interim placeholder's record (plan `2026-12-15-swarm-playable.md`, D-3):
     /// the atlas is a byte copy of the donor's verified atlas, `bake`, `states` and `morphs` are
     /// the donor's record's, and the record is [`PLACEHOLDER_PROVENANCE_FORMAT_VERSION`].
@@ -504,6 +516,47 @@ pub struct PlaceholderRecord {
 }
 
 impl MediaProvenance {
+    /// Every slice's record with its key, in key order: the states, then the damaged variants,
+    /// then the morphs ([`SliceKey`]'s order).
+    pub fn slices(&self) -> impl Iterator<Item = (SliceKey, &StateProvenance)> {
+        let states = self
+            .states
+            .iter()
+            .map(|(state, record)| (SliceKey::Action(*state), record));
+        let damaged = self
+            .damaged
+            .iter()
+            .map(|(state, record)| (SliceKey::Damaged(*state), record));
+        let morphs = self
+            .morphs
+            .iter()
+            .map(|(morph, record)| (SliceKey::Morph(*morph), record));
+        states.chain(damaged).chain(morphs)
+    }
+
+    /// The record of the slice `key`, if the atlas has one.
+    #[must_use]
+    pub fn slice(&self, key: SliceKey) -> Option<&StateProvenance> {
+        match key {
+            SliceKey::Action(state) => self.states.get(&state),
+            SliceKey::Damaged(state) => self.damaged.get(&state),
+            SliceKey::Morph(morph) => self.morphs.get(&morph),
+        }
+    }
+
+    /// Stores `record` as the slice `key`'s, returning the record it replaces, if any.
+    pub fn insert_slice(
+        &mut self,
+        key: SliceKey,
+        record: StateProvenance,
+    ) -> Option<StateProvenance> {
+        match key {
+            SliceKey::Action(state) => self.states.insert(state, record),
+            SliceKey::Damaged(state) => self.damaged.insert(state, record),
+            SliceKey::Morph(morph) => self.morphs.insert(morph, record),
+        }
+    }
+
     /// Writes the record as pretty RON with `\n` line ends.
     ///
     /// # Errors
@@ -822,17 +875,14 @@ pub(crate) fn bake_named_slices(
         media_paths(output_dir, name).map_err(|_| ProvenanceError::InvalidSlug {
             slug: name.to_string(),
         })?;
-    let mut states = BTreeMap::new();
-    let mut morphs = BTreeMap::new();
+    let mut slices = Vec::with_capacity(clips.len());
     for (clip, clip_name) in clips.iter().zip(names) {
-        let slice = match clip.slot {
-            SliceKey::Action(state) => meta.actions.get(&state),
-            SliceKey::Morph(morph) => meta.morphs.get(&morph),
-        }
-        .ok_or_else(|| BakerError::ValidationFailed {
-            name: name.to_string(),
-            reason: format!("the baked manifest has no {} slice", clip.slot),
-        })?;
+        let slice = meta
+            .slice(clip.slot)
+            .ok_or_else(|| BakerError::ValidationFailed {
+                name: name.to_string(),
+                reason: format!("the baked manifest has no {} slice", clip.slot),
+            })?;
         let record = StateProvenance {
             clip: clip_name,
             clip_sha256: file_sha256(&clip.path)?,
@@ -845,21 +895,15 @@ pub(crate) fn bake_named_slices(
             matte: matte.get(&clip.slot).cloned().flatten(),
             media: clip.media.clone(),
         };
-        match clip.slot {
-            SliceKey::Action(state) => states.insert(state, record),
-            SliceKey::Morph(morph) => morphs.insert(morph, record),
-        };
+        slices.push((clip.slot, record));
     }
     let state_count = u32::try_from(clips.len()).unwrap_or(u32::MAX).max(1);
-    let plated = states
-        .values()
-        .chain(morphs.values())
-        .any(|record: &StateProvenance| {
-            matches!(record.matte, Some(StateMatte::Plates { .. }))
-                || matches!(record.origin, ClipOrigin::ExternalClip { .. })
-                || record.media.is_some()
-        });
-    let provenance = MediaProvenance {
+    let plated = slices.iter().any(|(_, record)| {
+        matches!(record.matte, Some(StateMatte::Plates { .. }))
+            || matches!(record.origin, ClipOrigin::ExternalClip { .. })
+            || record.media.is_some()
+    });
+    let mut provenance = MediaProvenance {
         format_version: if plated {
             PLATES_PROVENANCE_FORMAT_VERSION
         } else {
@@ -876,10 +920,14 @@ pub(crate) fn bake_named_slices(
             framing: spec.framing,
             reframe,
         },
-        states,
-        morphs,
+        states: BTreeMap::new(),
+        damaged: BTreeMap::new(),
+        morphs: BTreeMap::new(),
         placeholder: None,
     };
+    for (slot, record) in slices {
+        provenance.insert_slice(slot, record);
+    }
     provenance.save(&provenance_path(output_dir, name)?)?;
     Ok(provenance)
 }
@@ -1341,15 +1389,17 @@ pub enum UnverifiedReason {
     },
     /// A recorded clip name is not a plain file name.
     ClipNameInvalid {
-        /// The state.
-        state: AnimState,
+        /// The slice: a state, or a state's damaged variant.
+        #[serde(serialize_with = "crate::manifest::slice_label::serialize")]
+        slot: SliceKey,
         /// The recorded name.
         clip: String,
     },
     /// A recorded clip cannot be read.
     ClipUnreadable {
-        /// The state.
-        state: AnimState,
+        /// The slice: a state, or a state's damaged variant.
+        #[serde(serialize_with = "crate::manifest::slice_label::serialize")]
+        slot: SliceKey,
         /// The recorded name.
         clip: String,
         /// The error.
@@ -1357,8 +1407,9 @@ pub enum UnverifiedReason {
     },
     /// A clip's bytes differ from the recorded hash.
     ClipHashMismatch {
-        /// The state.
-        state: AnimState,
+        /// The slice: a state, or a state's damaged variant.
+        #[serde(serialize_with = "crate::manifest::slice_label::serialize")]
+        slot: SliceKey,
         /// The recorded name.
         clip: String,
         /// Recorded SHA-256.
@@ -1373,50 +1424,59 @@ pub enum UnverifiedReason {
     },
     /// The manifest lists a state the record does not account for.
     UnrecordedAction {
-        /// The state.
-        state: AnimState,
+        /// The slice: a state, or a state's damaged variant.
+        #[serde(serialize_with = "crate::manifest::slice_label::serialize")]
+        slot: SliceKey,
     },
     /// The record lists a state the manifest lacks.
     RecordedActionMissingFromAtlas {
-        /// The state.
-        state: AnimState,
+        /// The slice: a state, or a state's damaged variant.
+        #[serde(serialize_with = "crate::manifest::slice_label::serialize")]
+        slot: SliceKey,
     },
     /// A state's frame range in the manifest differs from the record.
     FrameRangeMismatch {
-        /// The state.
-        state: AnimState,
+        /// The slice: a state, or a state's damaged variant.
+        #[serde(serialize_with = "crate::manifest::slice_label::serialize")]
+        slot: SliceKey,
     },
     /// Two states' frame ranges overlap.
     SharedFrameRange {
-        /// The states.
-        states: [AnimState; 2],
+        /// The slices.
+        #[serde(serialize_with = "crate::manifest::slice_label::serialize_pair")]
+        slots: [SliceKey; 2],
     },
     /// Two states were baked from the same clip bytes.
     SharedClip {
-        /// The states.
-        states: [AnimState; 2],
+        /// The slices.
+        #[serde(serialize_with = "crate::manifest::slice_label::serialize_pair")]
+        slots: [SliceKey; 2],
     },
     /// A frame of the state's range is a frame of the concept atlas.
     ConceptFrames {
-        /// The state.
-        state: AnimState,
+        /// The slice: a state, or a state's damaged variant.
+        #[serde(serialize_with = "crate::manifest::slice_label::serialize")]
+        slot: SliceKey,
     },
     /// A `LegacyVeo` origin does not name a full commit hash.
     InvalidLegacyCommit {
-        /// The state.
-        state: AnimState,
+        /// The slice: a state, or a state's damaged variant.
+        #[serde(serialize_with = "crate::manifest::slice_label::serialize")]
+        slot: SliceKey,
         /// The recorded value.
         commit: String,
     },
     /// A `Veo` origin cannot be checked because no ledger was supplied.
     LedgerNotSupplied {
-        /// The state.
-        state: AnimState,
+        /// The slice: a state, or a state's damaged variant.
+        #[serde(serialize_with = "crate::manifest::slice_label::serialize")]
+        slot: SliceKey,
     },
     /// The cited ledger line is not the `downloaded` record of this clip.
     LedgerLineMismatch {
-        /// The state.
-        state: AnimState,
+        /// The slice: a state, or a state's damaged variant.
+        #[serde(serialize_with = "crate::manifest::slice_label::serialize")]
+        slot: SliceKey,
         /// The cited line.
         line: usize,
         /// What is wrong with it.
@@ -1424,8 +1484,9 @@ pub enum UnverifiedReason {
     },
     /// The ledger records a review rejection of these clip bytes, not withdrawn since.
     RejectedInReview {
-        /// The state.
-        state: AnimState,
+        /// The slice: a state, or a state's damaged variant.
+        #[serde(serialize_with = "crate::manifest::slice_label::serialize")]
+        slot: SliceKey,
     },
     /// A slice of a mode atlas does not match its record or the ledger: its clip is unreadable
     /// or differs from the record, or its cited ledger line is not that clip's
@@ -1447,8 +1508,9 @@ pub enum UnverifiedReason {
     /// A `Veo` origin's end frame (`last_frame_sha256`) differs from the one the request's
     /// `request_started` line recorded.
     LastFrameMismatch {
-        /// The state.
-        state: AnimState,
+        /// The slice: a state, or a state's damaged variant.
+        #[serde(serialize_with = "crate::manifest::slice_label::serialize")]
+        slot: SliceKey,
         /// The provenance record's value.
         recorded: Option<String>,
         /// The ledger's value, `None` also when the request's line was not found.
@@ -1470,16 +1532,18 @@ pub enum UnverifiedReason {
     /// (a scratch bake's `--external-origin`). A recorded one is checked against its
     /// `external_downloaded` line like an `ExternalVeo` origin ([`Self::LedgerLineMismatch`]).
     ExternalClipUnverified {
-        /// The state.
-        state: AnimState,
+        /// The slice: a state, or a state's damaged variant.
+        #[serde(serialize_with = "crate::manifest::slice_label::serialize")]
+        slot: SliceKey,
         /// Why.
         message: String,
     },
     /// A plated state's tool or alpha source is not accepted, or its parameters are not
     /// today's (P-8).
     PlatesNotAccepted {
-        /// The state.
-        state: AnimState,
+        /// The slice: a state, or a state's damaged variant.
+        #[serde(serialize_with = "crate::manifest::slice_label::serialize")]
+        slot: SliceKey,
         /// Why.
         message: String,
     },
@@ -1496,8 +1560,9 @@ pub enum UnverifiedReason {
     /// for example a grey clip baked opaque, or a plated state whose clip names no generation
     /// with the plates route.
     RouteMismatch {
-        /// The state.
-        state: AnimState,
+        /// The slice: a state, or a state's damaged variant.
+        #[serde(serialize_with = "crate::manifest::slice_label::serialize")]
+        slot: SliceKey,
         /// What differs.
         message: String,
     },
@@ -1539,80 +1604,80 @@ impl std::fmt::Display for UnverifiedReason {
             Self::ProvenanceMismatch { message } => write!(f, "provenance mismatch: {message}"),
             Self::AtlasHashMismatch { .. } => write!(f, "atlas bytes differ from the record"),
             Self::ManifestHashMismatch { .. } => write!(f, "manifest bytes differ from the record"),
-            Self::ClipNameInvalid { state, clip } => {
-                write!(f, "{state:?}: clip name '{clip}' is not a file name")
+            Self::ClipNameInvalid { slot, clip } => {
+                write!(f, "{}: clip name '{clip}' is not a file name", slot.label())
             }
             Self::ClipUnreadable {
-                state,
+                slot,
                 clip,
                 message,
-            } => write!(f, "{state:?}: clip '{clip}' unreadable: {message}"),
-            Self::ClipHashMismatch { state, clip, .. } => {
-                write!(f, "{state:?}: clip '{clip}' differs from the record")
+            } => write!(f, "{}: clip '{clip}' unreadable: {message}", slot.label()),
+            Self::ClipHashMismatch { slot, clip, .. } => {
+                write!(f, "{}: clip '{clip}' differs from the record", slot.label())
             }
             Self::PublishedActionMissing { state } => {
                 write!(f, "{state:?} is published but has no baked clip")
             }
-            Self::UnrecordedAction { state } => {
-                write!(f, "{state:?} is in the manifest but not in the record")
+            Self::UnrecordedAction { slot } => {
+                write!(f, "{} is in the manifest but not in the record", slot.label())
             }
-            Self::RecordedActionMissingFromAtlas { state } => {
-                write!(f, "{state:?} is in the record but not in the manifest")
+            Self::RecordedActionMissingFromAtlas { slot } => {
+                write!(f, "{} is in the record but not in the manifest", slot.label())
             }
-            Self::FrameRangeMismatch { state } => {
-                write!(f, "{state:?}: frame range differs from the record")
+            Self::FrameRangeMismatch { slot } => {
+                write!(f, "{}: frame range differs from the record", slot.label())
             }
-            Self::SharedFrameRange { states } => {
-                write!(f, "{:?} and {:?} share frames", states[0], states[1])
+            Self::SharedFrameRange { slots } => {
+                write!(f, "{} and {} share frames", slots[0].label(), slots[1].label())
             }
-            Self::SharedClip { states } => {
-                write!(f, "{:?} and {:?} come from one clip", states[0], states[1])
+            Self::SharedClip { slots } => {
+                write!(f, "{} and {} come from one clip", slots[0].label(), slots[1].label())
             }
-            Self::ConceptFrames { state } => {
-                write!(f, "{state:?} contains frames of the concept atlas")
+            Self::ConceptFrames { slot } => {
+                write!(f, "{} contains frames of the concept atlas", slot.label())
             }
-            Self::InvalidLegacyCommit { state, commit } => {
-                write!(f, "{state:?}: '{commit}' is not a full commit hash")
+            Self::InvalidLegacyCommit { slot, commit } => {
+                write!(f, "{}: '{commit}' is not a full commit hash", slot.label())
             }
-            Self::LedgerNotSupplied { state } => {
+            Self::LedgerNotSupplied { slot } => {
                 write!(
                     f,
-                    "{state:?}: Veo origin, but no ledger was supplied (--ledger)"
+                    "{}: Veo origin, but no ledger was supplied (--ledger)", slot.label()
                 )
             }
             Self::LedgerLineMismatch {
-                state,
+                slot,
                 line,
                 message,
-            } => write!(f, "{state:?}: ledger line {line}: {message}"),
-            Self::RejectedInReview { state } => {
-                write!(f, "{state:?}: the clip was rejected in review and not withdrawn")
+            } => write!(f, "{}: ledger line {line}: {message}", slot.label()),
+            Self::RejectedInReview { slot } => {
+                write!(f, "{}: the clip was rejected in review and not withdrawn", slot.label())
             }
             Self::ModeClipMismatch { slot, message } => write!(f, "{slot}: {message}"),
             Self::ModeClipRejected { slot } => {
                 write!(f, "{slot}: the clip was rejected in review and not withdrawn")
             }
             Self::LastFrameMismatch {
-                state,
+                slot,
                 recorded,
                 requested,
             } => write!(
                 f,
-                "{state:?}: the recorded end frame {recorded:?} differs from the request's {requested:?}"
+                "{}: the recorded end frame {recorded:?} differs from the request's {requested:?}", slot.label()
             ),
             Self::StyleGenerationMismatch {
                 slice,
                 style_version,
                 message,
             } => write!(f, "{slice}: style generation '{style_version}': {message}"),
-            Self::ExternalClipUnverified { state, message } => {
-                write!(f, "{state:?}: external clip unverified: {message}")
+            Self::ExternalClipUnverified { slot, message } => {
+                write!(f, "{}: external clip unverified: {message}", slot.label())
             }
-            Self::PlatesNotAccepted { state, message } => {
-                write!(f, "{state:?}: P-8: {message}")
+            Self::PlatesNotAccepted { slot, message } => {
+                write!(f, "{}: P-8: {message}", slot.label())
             }
-            Self::RouteMismatch { state, message } => {
-                write!(f, "{state:?}: alpha route: {message}")
+            Self::RouteMismatch { slot, message } => {
+                write!(f, "{}: alpha route: {message}", slot.label())
             }
             Self::MediaReferenceInvalid { state, message } => {
                 write!(f, "{state}: media reference: {message}")
@@ -1740,24 +1805,24 @@ pub fn verify_provenance_verdict(
     );
     check_sharing(&provenance, &mut reasons);
     check_concept_frames(&provenance, media, context.concept_frames, &mut reasons);
-    for (state, record) in &provenance.states {
+    for (slot, record) in provenance.slices() {
         check_clip(
-            *state,
+            slot,
             record,
             (context.videos_dir, context.media_repository.is_some()),
             &mut reasons,
         );
-        check_origin(origin_slug, *state, record, context.ledger, &mut reasons);
-        check_plates(*state, record, context.plates, &mut reasons);
+        check_origin(origin_slug, slot, record, context.ledger, &mut reasons);
+        check_plates(slot, record, context.plates, &mut reasons);
         if let Some(routes) = context.routes {
-            check_route(*state, record, routes, &mut reasons);
+            check_route(slot, record, routes, &mut reasons);
         }
         if let Some(ledger) = context.ledger {
             if let Some((style_version, message)) =
                 style_problem(ledger, &record.origin, context.styles)
             {
                 reasons.push(UnverifiedReason::StyleGenerationMismatch {
-                    slice: format!("{state:?}"),
+                    slice: slot.label(),
                     style_version,
                     message,
                 });
@@ -2000,48 +2065,47 @@ fn check_actions(
             reasons.push(UnverifiedReason::PublishedActionMissing { state: *state });
         }
     }
-    for state in meta.actions.keys() {
-        if !provenance.states.contains_key(state) {
-            reasons.push(UnverifiedReason::UnrecordedAction { state: *state });
+    for (slot, _) in meta.slices() {
+        if provenance.slice(slot).is_none() {
+            reasons.push(UnverifiedReason::UnrecordedAction { slot });
         }
     }
-    for (state, record) in &provenance.states {
-        match meta.actions.get(state) {
+    for (slot, record) in provenance.slices() {
+        match meta.slice(slot) {
             None => {
-                reasons.push(UnverifiedReason::RecordedActionMissingFromAtlas { state: *state });
+                reasons.push(UnverifiedReason::RecordedActionMissingFromAtlas { slot });
             }
             Some(slice)
                 if slice.start_frame != record.start_frame
                     || slice.frame_count != record.frame_count =>
             {
-                reasons.push(UnverifiedReason::FrameRangeMismatch { state: *state });
+                reasons.push(UnverifiedReason::FrameRangeMismatch { slot });
             }
             Some(_) => {}
         }
     }
-    let ranges: Vec<(AnimState, u32, u32)> = meta
-        .actions
-        .iter()
-        .map(|(state, slice)| {
+    let ranges: Vec<(SliceKey, u32, u32)> = meta
+        .slices()
+        .map(|(slot, slice)| {
             let end = slice.start_frame.saturating_add(slice.frame_count);
-            (*state, slice.start_frame, end)
+            (slot, slice.start_frame, end)
         })
         .collect();
     for (index, (a, a_start, a_end)) in ranges.iter().enumerate() {
         for (b, b_start, b_end) in ranges.iter().skip(index + 1) {
             if a_start < b_end && b_start < a_end {
-                reasons.push(UnverifiedReason::SharedFrameRange { states: [*a, *b] });
+                reasons.push(UnverifiedReason::SharedFrameRange { slots: [*a, *b] });
             }
         }
     }
 }
 
 fn check_sharing(provenance: &MediaProvenance, reasons: &mut Vec<UnverifiedReason>) {
-    let records: Vec<(&AnimState, &StateProvenance)> = provenance.states.iter().collect();
+    let records: Vec<(SliceKey, &StateProvenance)> = provenance.slices().collect();
     for (index, (a, first)) in records.iter().enumerate() {
         for (b, second) in records.iter().skip(index + 1) {
             if first.clip_sha256 == second.clip_sha256 || first.clip == second.clip {
-                reasons.push(UnverifiedReason::SharedClip { states: [**a, **b] });
+                reasons.push(UnverifiedReason::SharedClip { slots: [*a, *b] });
             }
         }
     }
@@ -2072,8 +2136,8 @@ fn check_concept_frames(
         return;
     }
     let frames = frame_hashes(media);
-    for (state, slice) in &media.metadata.actions {
-        if !provenance.states.contains_key(state) {
+    for (slot, slice) in media.metadata.slices() {
+        if provenance.slice(slot).is_none() {
             continue;
         }
         let start = usize::try_from(slice.start_frame).unwrap_or(usize::MAX);
@@ -2084,7 +2148,7 @@ fn check_concept_frames(
             .take(count)
             .any(|hash| concept_frames.contains(hash))
         {
-            reasons.push(UnverifiedReason::ConceptFrames { state: *state });
+            reasons.push(UnverifiedReason::ConceptFrames { slot });
         }
     }
 }
@@ -2093,7 +2157,7 @@ fn check_concept_frames(
 /// contents `verify-media` checks) or its bytes in `videos_dir`, which must hash as recorded.
 /// `repository_declared` says whether a media repository is declared.
 fn check_clip(
-    state: AnimState,
+    slot: SliceKey,
     record: &StateProvenance,
     (videos_dir, repository_declared): (&Path, bool),
     reasons: &mut Vec<UnverifiedReason>,
@@ -2105,7 +2169,7 @@ fn check_clip(
     );
     if !plain {
         reasons.push(UnverifiedReason::ClipNameInvalid {
-            state,
+            slot,
             clip: record.clip.clone(),
         });
         return;
@@ -2113,7 +2177,7 @@ fn check_clip(
     if record.media.is_some() {
         if let Some(message) = reference_problem(record, repository_declared) {
             reasons.push(UnverifiedReason::MediaReferenceInvalid {
-                state: format!("{state:?}"),
+                state: slot.label(),
                 message,
             });
         }
@@ -2121,13 +2185,13 @@ fn check_clip(
     }
     match file_sha256(&videos_dir.join(&record.clip)) {
         Err(error) => reasons.push(UnverifiedReason::ClipUnreadable {
-            state,
+            slot,
             clip: record.clip.clone(),
             message: error.to_string(),
         }),
         Ok(actual) if actual != record.clip_sha256 => {
             reasons.push(UnverifiedReason::ClipHashMismatch {
-                state,
+                slot,
                 clip: record.clip.clone(),
                 recorded: record.clip_sha256.clone(),
                 actual,
@@ -2143,7 +2207,7 @@ fn check_clip(
 /// must name a generation whose route is `Plates`. A clip that names no generation, or one
 /// without a route, is not checked otherwise: such records predate the routes.
 fn check_route(
-    state: AnimState,
+    slot: SliceKey,
     record: &StateProvenance,
     routes: &BTreeMap<String, crate::plates::AlphaRoute>,
     reasons: &mut Vec<UnverifiedReason>,
@@ -2181,7 +2245,7 @@ fn check_route(
         }
     };
     if let Some(message) = message {
-        reasons.push(UnverifiedReason::RouteMismatch { state, message });
+        reasons.push(UnverifiedReason::RouteMismatch { slot, message });
     }
 }
 
@@ -2199,7 +2263,7 @@ fn matte_kind(matte: Option<&StateMatte>) -> &'static str {
 /// P-8 (plan `2026-12-09-grey-backdrop-ml-matting.md`, D-4): a plated state's tool and alpha
 /// source must be accepted by the `plates` spec, and its parameters must be today's.
 fn check_plates(
-    state: AnimState,
+    slot: SliceKey,
     record: &StateProvenance,
     spec: Option<&crate::plates::PlatesSpec>,
     reasons: &mut Vec<UnverifiedReason>,
@@ -2215,14 +2279,14 @@ fn check_plates(
     };
     let Some(spec) = spec else {
         reasons.push(UnverifiedReason::PlatesNotAccepted {
-            state,
+            slot,
             message: "no plates spec was supplied to check the tool against".into(),
         });
         return;
     };
     if !spec.accepts(tool, alpha_source) {
         reasons.push(UnverifiedReason::PlatesNotAccepted {
-            state,
+            slot,
             message: format!(
                 "tool {} {} with alpha source {} is not in plates.accepted_tools",
                 tool.id, tool.version, alpha_source.id
@@ -2232,7 +2296,7 @@ fn check_plates(
     let now = spec.params_sha256();
     if *params_sha256 != now {
         reasons.push(UnverifiedReason::PlatesNotAccepted {
-            state,
+            slot,
             message: format!("baked with plates parameters {params_sha256}, today's are {now}"),
         });
     }
@@ -2240,7 +2304,7 @@ fn check_plates(
 
 fn check_origin(
     slug: &str,
-    state: AnimState,
+    slot: SliceKey,
     record: &StateProvenance,
     ledger: Option<&[NumberedRecord]>,
     reasons: &mut Vec<UnverifiedReason>,
@@ -2253,13 +2317,13 @@ fn check_origin(
                     .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
             if !full_hash {
                 reasons.push(UnverifiedReason::InvalidLegacyCommit {
-                    state,
+                    slot,
                     commit: commit.clone(),
                 });
             }
         }
         ClipOrigin::ExternalVeo { ledger_line, .. } => {
-            check_external_origin(slug, state, record, *ledger_line, ledger, reasons);
+            check_external_origin(slug, slot, record, *ledger_line, ledger, reasons);
         }
         ClipOrigin::ExternalClip {
             prompt_sha256,
@@ -2267,14 +2331,14 @@ fn check_origin(
             ..
         } => match (ledger_line, prompt_sha256) {
             (Some(line), Some(_)) => {
-                check_external_origin(slug, state, record, *line, ledger, reasons);
+                check_external_origin(slug, slot, record, *line, ledger, reasons);
             }
             (None, _) => reasons.push(UnverifiedReason::ExternalClipUnverified {
-                state,
+                slot,
                 message: "no ledger line records the hand-in".to_string(),
             }),
             (Some(_), None) => reasons.push(UnverifiedReason::ExternalClipUnverified {
-                state,
+                slot,
                 message: "the prompt was not recorded".to_string(),
             }),
         },
@@ -2285,20 +2349,28 @@ fn check_origin(
             ..
         } => {
             let Some(ledger) = ledger else {
-                reasons.push(UnverifiedReason::LedgerNotSupplied { state });
+                reasons.push(UnverifiedReason::LedgerNotSupplied { slot });
                 return;
             };
             let mismatch = |message: &str| UnverifiedReason::LedgerLineMismatch {
-                state,
+                slot,
                 line: *ledger_line,
                 message: message.to_string(),
             };
             match ledger.iter().find(|numbered| numbered.line == *ledger_line) {
                 None => reasons.push(mismatch("no such line")),
                 Some(numbered) => {
-                    if let Some(problem) =
-                        downloaded_problem(&numbered.record, slug, state, operation, record)
-                    {
+                    let problem = match slot {
+                        SliceKey::Action(state) => {
+                            downloaded_problem(&numbered.record, slug, state, operation, record)
+                        }
+                        // A `downloaded` line names a state, never a damaged variant or a
+                        // morph, so it cannot record this slice's clip.
+                        SliceKey::Damaged(_) | SliceKey::Morph(_) => {
+                            Some("it recorded another clip")
+                        }
+                    };
+                    if let Some(problem) = problem {
                         reasons.push(mismatch(problem));
                     }
                 }
@@ -2311,15 +2383,29 @@ fn check_origin(
             };
             if requested != *last_frame_sha256 {
                 reasons.push(UnverifiedReason::LastFrameMismatch {
-                    state,
+                    slot,
                     recorded: last_frame_sha256.clone(),
                     requested,
                 });
             }
-            if rejection_stands(ledger, slug, state, &record.clip_sha256) {
-                reasons.push(UnverifiedReason::RejectedInReview { state });
+            if slot_rejection_stands(ledger, slug, slot, &record.clip_sha256) {
+                reasons.push(UnverifiedReason::RejectedInReview { slot });
             }
         }
+    }
+}
+
+/// [`rejection_stands`] for a slice: the ledger's review lines name a state, so only an
+/// action's clip can have a standing rejection there; a damaged variant's cannot yet.
+fn slot_rejection_stands(
+    ledger: &[NumberedRecord],
+    slug: &str,
+    slot: SliceKey,
+    sha256: &str,
+) -> bool {
+    match slot {
+        SliceKey::Action(state) => rejection_stands(ledger, slug, state, sha256),
+        SliceKey::Damaged(_) | SliceKey::Morph(_) => false,
     }
 }
 
@@ -2361,18 +2447,18 @@ pub fn rejection_stands(
 /// have rejected the bytes.
 fn check_external_origin(
     slug: &str,
-    state: AnimState,
+    slot: SliceKey,
     record: &StateProvenance,
     ledger_line: usize,
     ledger: Option<&[NumberedRecord]>,
     reasons: &mut Vec<UnverifiedReason>,
 ) {
     let Some(ledger) = ledger else {
-        reasons.push(UnverifiedReason::LedgerNotSupplied { state });
+        reasons.push(UnverifiedReason::LedgerNotSupplied { slot });
         return;
     };
     let mismatch = |message: &str| UnverifiedReason::LedgerLineMismatch {
-        state,
+        slot,
         line: ledger_line,
         message: message.to_string(),
     };
@@ -2385,7 +2471,8 @@ fn check_external_origin(
                 sha256,
                 ..
             } => {
-                if s != slug || *st != state {
+                // The line names a state, so it records only an action's clip.
+                if s != slug || SliceKey::Action(*st) != slot {
                     Some("it recorded another clip")
                 } else if *sha256 != record.clip_sha256 {
                     Some("it recorded other bytes")
@@ -2403,8 +2490,8 @@ fn check_external_origin(
     if let Some(problem) = problem {
         reasons.push(mismatch(problem));
     }
-    if rejection_stands(ledger, slug, state, &record.clip_sha256) {
-        reasons.push(UnverifiedReason::RejectedInReview { state });
+    if slot_rejection_stands(ledger, slug, slot, &record.clip_sha256) {
+        reasons.push(UnverifiedReason::RejectedInReview { slot });
     }
 }
 
@@ -2468,15 +2555,7 @@ pub struct ModeVerifyContext<'a> {
 #[must_use]
 pub fn retained_clips(record: &MediaProvenance) -> Vec<String> {
     record
-        .states
-        .iter()
-        .map(|(state, slice)| (SliceKey::Action(*state), slice))
-        .chain(
-            record
-                .morphs
-                .iter()
-                .map(|(morph, slice)| (SliceKey::Morph(*morph), slice)),
-        )
+        .slices()
         .filter(|(_, slice)| slice.media.is_none())
         .map(|(slot, slice)| format!("{slot} '{}' (sha256 {})", slice.clip, slice.clip_sha256))
         .collect()
@@ -2506,17 +2585,7 @@ pub fn verify_mode_provenance(
     let mut reasons = Vec::new();
     check_identity(&atlas, &provenance, &mut reasons);
     check_files(&atlas, &provenance, context.textures_dir, &mut reasons);
-    let slices = provenance
-        .states
-        .iter()
-        .map(|(state, record)| (SliceKey::Action(*state), record))
-        .chain(
-            provenance
-                .morphs
-                .iter()
-                .map(|(morph, record)| (SliceKey::Morph(*morph), record)),
-        );
-    for (slot, record) in slices {
+    for (slot, record) in provenance.slices() {
         check_mode_slice(slug, stance, slot, record, context, &mut reasons);
     }
     reasons
@@ -2617,6 +2686,7 @@ mod tests {
     fn a_record_round_trips_through_ron() -> Result<(), Box<dyn std::error::Error>> {
         let record = MediaProvenance {
             format_version: PROVENANCE_FORMAT_VERSION,
+            damaged: BTreeMap::new(),
             morphs: BTreeMap::new(),
             placeholder: None,
             name: "probe".into(),
@@ -2803,14 +2873,14 @@ mod tests {
         let good = referenced_state();
         let mut reasons = Vec::new();
         check_clip(
-            AnimState::Idle,
+            SliceKey::Action(AnimState::Idle),
             &good,
             (Path::new("/nonexistent"), true),
             &mut reasons,
         );
         assert_eq!(reasons, Vec::new());
         check_clip(
-            AnimState::Idle,
+            SliceKey::Action(AnimState::Idle),
             &good,
             (Path::new("/nonexistent"), false),
             &mut reasons,
@@ -2869,7 +2939,12 @@ mod tests {
         };
         let reasons = |state: &StateProvenance| {
             let mut reasons = Vec::new();
-            check_route(AnimState::Idle, state, &routes, &mut reasons);
+            check_route(
+                SliceKey::Action(AnimState::Idle),
+                state,
+                &routes,
+                &mut reasons,
+            );
             reasons
         };
         for agreeing in [
@@ -2915,7 +2990,7 @@ mod tests {
         };
         let mut reasons = Vec::new();
         check_clip(
-            AnimState::Idle,
+            SliceKey::Action(AnimState::Idle),
             &record,
             (Path::new("."), true),
             &mut reasons,
@@ -2942,12 +3017,14 @@ mod tests {
             fps: 1,
             total_frames: 4,
             layout: crate::FlipbookLayout::VerticalStrip,
+            damaged: BTreeMap::new(),
             morphs: BTreeMap::new(),
             actions: BTreeMap::from([(AnimState::Idle, slice(0, 2)), (AnimState::Walk, walk)]),
             alpha: crate::manifest::AtlasAlpha::Opaque,
         };
         let provenance = MediaProvenance {
             format_version: PROVENANCE_FORMAT_VERSION,
+            damaged: BTreeMap::new(),
             morphs: BTreeMap::new(),
             placeholder: None,
             name: "probe".into(),

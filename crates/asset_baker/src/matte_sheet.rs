@@ -358,10 +358,7 @@ fn plated_state(
     record: &MediaProvenance,
     slot: SliceKey,
 ) -> Option<(&crate::provenance::StateProvenance, [u8; 3], String)> {
-    let state = match slot {
-        SliceKey::Action(state) => record.states.get(&state),
-        SliceKey::Morph(morph) => record.morphs.get(&morph),
-    }?;
+    let state = record.slice(slot)?;
     let Some(StateMatte::Plates {
         plate_set_id,
         tool,

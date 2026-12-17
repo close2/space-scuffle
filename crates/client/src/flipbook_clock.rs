@@ -1255,6 +1255,7 @@ mod tests {
                 (AnimState::Attack, slice(20, false, false)),
                 (AnimState::Constructing, slice(30, false, true)),
             ]),
+            damaged: BTreeMap::new(),
             morphs: BTreeMap::new(),
             alpha: asset_baker::manifest::AtlasAlpha::Opaque,
         }
@@ -1280,6 +1281,7 @@ mod tests {
                 (AnimState::Idle, slice(0, true, false)),
                 (AnimState::Attack, slice(10, false, false)),
             ]),
+            damaged: BTreeMap::new(),
             morphs: BTreeMap::from([
                 (Morph::Enter, slice(20, false, true)),
                 (Morph::Leave, slice(30, false, true)),

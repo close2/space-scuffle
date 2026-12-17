@@ -460,6 +460,19 @@ is `assets/catalog/damaged_look.ron`, editable without a rebuild.
 - **O-6. Several damage stages** (light smoke, heavy smoke, fire). One clip exists; the `damaged` map could grow a
   stage key in a later format.
 - **O-7. A blend or cross-fade between undamaged and damaged clips.** Hard cut, as between states.
+- **O-8. WP1 builder (2026-12-17): the ledger still names states.** The `external_downloaded`, `downloaded` and
+  review lines keep their `state` field in WP1. The audit checks a damaged slice exactly as a state, so a damaged
+  slice whose origin cites a ledger line is reported `LedgerLineMismatch` ("it recorded another clip") until WP2's
+  hand-in writes the slot `damaged` there (§5.3). Until then a rejection of a damaged clip cannot be recorded, and
+  none is looked up. WP2 moves these lines to a `SliceKey` slot. Existing lines keep their bytes because a state's
+  stem is its slot's stem.
+- **O-9. WP1 builder (2026-12-17): audit reasons name a slice.** The per-slice `UnverifiedReason` variants carry
+  `slot: SliceKey` instead of `state: AnimState`. They print and serialise a state exactly as before (`Idle`) and a
+  damaged variant as `Damaged Idle` (`SliceKey::label`). `PublishedActionMissing` keeps its state.
+- **O-10. WP1 builder (2026-12-17): the companion's file handling is WP2's.** WP1 defines the companion's name
+  (`damaged_companion_name`, `<slug>.damaged`) and its validation (`FlipbookAtlasMeta::validate_companion`). Baking,
+  auditing and verifying a companion's files (paths with a dot) are WP2's, as are the memory plan's WP3
+  composition and its call to `validate_companion`.
 
 ## 12. Risks and stop rules
 

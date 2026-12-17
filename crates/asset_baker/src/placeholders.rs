@@ -661,6 +661,7 @@ fn plan_entry(
         manifest_sha256: sha256_hex(manifest_text.as_bytes()),
         bake: donor_record.bake,
         states: donor_record.states,
+        damaged: donor_record.damaged,
         morphs: donor_record.morphs,
         placeholder: Some(PlaceholderRecord {
             donor: donor.clone(),
@@ -758,6 +759,7 @@ mod tests {
             fps: 12,
             total_frames: 2,
             layout: FlipbookLayout::VerticalStrip,
+            damaged: BTreeMap::new(),
             morphs: BTreeMap::new(),
             actions: BTreeMap::from([(
                 AnimState::Idle,

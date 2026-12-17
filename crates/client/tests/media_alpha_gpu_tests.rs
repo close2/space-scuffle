@@ -603,6 +603,7 @@ fn the_flag_follows_the_manifest() {
         total_frames: 1,
         layout: asset_baker::FlipbookLayout::VerticalStrip,
         actions: BTreeMap::new(),
+        damaged: BTreeMap::new(),
         morphs: BTreeMap::new(),
         alpha: AtlasAlpha::Straight,
     };

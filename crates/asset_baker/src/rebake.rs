@@ -24,6 +24,10 @@
 //!   repository checkout [`MediaCheckouts`] gives: its clip and plate set are read at their
 //!   recorded paths there, not from the videos directory or the plate store.
 //!
+//! - A damaged slice (plan `2026-12-16-damaged-media-state.md`, D-1) is one more slice of the
+//!   record: [`slices`] lists it, it is re-baked like a state, and its seam repair is its base
+//!   state's.
+//!
 //! # Invariants
 //! - A re-bake keeps what the record says about the clips and never invents an origin.
 //! - Nothing is written for an atlas whose re-bake fails (a refused clip keeps its old atlas).
@@ -31,7 +35,7 @@
 use crate::error::BakerError;
 use crate::ffmpeg_importer::{frames_per_state, FrameSpec, PlatesInputs};
 use crate::loop_metrics::SeamRepair;
-use crate::manifest::SliceKey;
+use crate::manifest::{SliceKey, DAMAGED_COMPANION_SUFFIX};
 use crate::matte::{ClipMatte, MatteSpec, StateMatte};
 use crate::mode_media::{ModeAtlasId, MODE_ATLAS_SEPARATOR};
 use crate::plates::PlatesSpec;
@@ -150,10 +154,11 @@ pub enum RebakeReason {
         /// The budget now.
         now: u32,
     },
-    /// A state's seam repair differs from the recorded one.
+    /// A slice's seam repair (its base state's, for a damaged variant) differs from the
+    /// recorded one.
     SeamChanged {
-        /// The state.
-        state: AnimState,
+        /// The slice.
+        slot: SliceKey,
     },
 }
 
@@ -165,20 +170,28 @@ impl std::fmt::Display for RebakeReason {
             Self::BudgetChanged { recorded, now } => {
                 write!(f, "frame budget {recorded} is now {now}")
             }
-            Self::SeamChanged { state } => write!(f, "{state:?}: seam repair changed"),
+            Self::SeamChanged { slot } => write!(f, "{slot}: seam repair changed"),
         }
     }
 }
 
 /// The seam repairs `media_style.ron` asks for each state of `prior`, as the bakes derive them:
 /// the mode's `loops` for a mode atlas (`<slug>-<mode>`), the identity's `loops` otherwise. The
-/// record alone cannot tell them (a scale lock under its threshold records 0 per mille).
+/// record alone cannot tell them (a scale lock under its threshold records 0 per mille). A
+/// damaged variant uses its base state's repair (plan `2026-12-16-damaged-media-state.md`,
+/// D-1), so the states of `damaged` are looked up too, and a damaged companion (`<slug>.damaged`)
+/// takes its identity's overrides.
 #[must_use]
 pub fn seams_for(style: &MediaStyle, prior: &MediaProvenance) -> BTreeMap<AnimState, SeamRepair> {
     let mode = prior
         .name
         .split_once(MODE_ATLAS_SEPARATOR)
         .and_then(|(slug, stance)| style.modes.spec(ModeAtlasId { slug, stance }));
+    // A damaged companion (`<slug>.damaged`) takes its identity's overrides.
+    let identity = prior
+        .name
+        .strip_suffix(DAMAGED_COMPANION_SUFFIX)
+        .unwrap_or(&prior.name);
     match mode {
         Some(spec) => spec
             .loops
@@ -188,8 +201,9 @@ pub fn seams_for(style: &MediaStyle, prior: &MediaProvenance) -> BTreeMap<AnimSt
         None => prior
             .states
             .keys()
+            .chain(prior.damaged.keys())
             .filter_map(|state| {
-                let seam = style.loops.spec_for(&prior.name, *state)?.seam?;
+                let seam = style.loops.spec_for(identity, *state)?.seam?;
                 Some((*state, seam))
             })
             .collect(),
@@ -199,17 +213,7 @@ pub fn seams_for(style: &MediaStyle, prior: &MediaProvenance) -> BTreeMap<AnimSt
 /// Every slice of `prior` with its record, in atlas order (by first frame).
 #[must_use]
 pub fn slices(prior: &MediaProvenance) -> Vec<(SliceKey, &StateProvenance)> {
-    let mut ordered: Vec<(SliceKey, &StateProvenance)> = prior
-        .states
-        .iter()
-        .map(|(state, record)| (SliceKey::Action(*state), record))
-        .chain(
-            prior
-                .morphs
-                .iter()
-                .map(|(morph, record)| (SliceKey::Morph(*morph), record)),
-        )
-        .collect();
+    let mut ordered: Vec<(SliceKey, &StateProvenance)> = prior.slices().collect();
     ordered.sort_by_key(|(slot, record)| (record.start_frame, *slot));
     ordered
 }
@@ -288,9 +292,9 @@ pub fn rebake_reasons(
         if !matte_matches(record.matte.as_ref(), &prior.name, &record.clip, alpha) {
             reasons.push(RebakeReason::MatteChanged { slot: *slot });
         }
-        if let SliceKey::Action(state) = slot {
-            if !seam_matches(record, seams.get(state)) {
-                reasons.push(RebakeReason::SeamChanged { state: *state });
+        if let Some(state) = slot.base_state() {
+            if !seam_matches(record, seams.get(&state)) {
+                reasons.push(RebakeReason::SeamChanged { slot: *slot });
             }
         }
     }

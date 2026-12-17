@@ -81,6 +81,15 @@ pub enum MediaLoadError {
         /// The missing morph.
         morph: Morph,
     },
+    /// An atlas lacks a damaged slice it is required to hold (plan
+    /// `2026-12-16-damaged-media-state.md`, D-1).
+    #[error("media {path} has no authored damaged {state:?} slice")]
+    MissingDamaged {
+        /// Exact metadata path.
+        path: PathBuf,
+        /// The base state of the missing damaged slice.
+        state: AnimState,
+    },
 }
 
 /// Structurally admitted own-file media, before any GPU allocation.
@@ -332,7 +341,8 @@ pub fn require_action(
 /// naming the first missing one in [`SliceKey`] order.
 ///
 /// # Errors
-/// [`MediaLoadError::MissingAction`] or [`MediaLoadError::MissingMorph`] naming the metadata.
+/// [`MediaLoadError::MissingAction`], [`MediaLoadError::MissingDamaged`] or
+/// [`MediaLoadError::MissingMorph`] naming the metadata.
 pub fn require_slices(
     metadata: &FlipbookAtlasMeta,
     path: &Path,
@@ -340,6 +350,11 @@ pub fn require_slices(
 ) -> Result<(), MediaLoadError> {
     required.iter().try_for_each(|slot| match slot {
         SliceKey::Action(action) => require_action(metadata, path, *action),
+        SliceKey::Damaged(state) if metadata.damaged.contains_key(state) => Ok(()),
+        SliceKey::Damaged(state) => Err(MediaLoadError::MissingDamaged {
+            path: path.to_owned(),
+            state: *state,
+        }),
         SliceKey::Morph(morph) if metadata.morphs.contains_key(morph) => Ok(()),
         SliceKey::Morph(morph) => Err(MediaLoadError::MissingMorph {
             path: path.to_owned(),
