@@ -574,10 +574,11 @@ pub fn load_keyed_state(source: StateSource<'_>) -> Result<KeyedState, CheckErro
         fps: record.bake.fps,
         framing: record.bake.framing,
     };
-    let seam = match slot {
-        SliceKey::Action(anim) => seams_for(style, record).get(&anim).copied(),
-        SliceKey::Morph(_) => None,
-    };
+    // A damaged variant takes its base state's repair (plan
+    // `2026-12-16-damaged-media-state.md`, D-1).
+    let seam = slot
+        .base_state()
+        .and_then(|anim| seams_for(style, record).get(&anim).copied());
     let label = format!("{} {slot}", record.name);
     let content = decode_repaired_source(
         Path::new(DEFAULT_FFMPEG_PATH),
@@ -1306,6 +1307,7 @@ mod tests {
                 reframe: None,
             },
             states: BTreeMap::from([(AnimState::Idle, state)]),
+            damaged: BTreeMap::new(),
             morphs: BTreeMap::new(),
             placeholder: None,
         }

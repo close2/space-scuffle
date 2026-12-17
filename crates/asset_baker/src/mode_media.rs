@@ -256,13 +256,15 @@ impl ModeMediaSpec {
             })
     }
 
-    /// The action text of `slot`, if the spec has one.
+    /// The action text of `slot`, if the spec has one. A damaged slice has none: a mode atlas
+    /// never holds one (plan `2026-12-16-damaged-media-state.md`, D-1).
     #[must_use]
     pub fn text(&self, slot: SliceKey) -> Option<&str> {
         match slot {
             SliceKey::Morph(Morph::Enter) => Some(&self.enter),
             SliceKey::Morph(Morph::Leave) => Some(&self.leave),
             SliceKey::Action(state) => self.texts.get(&state).map(String::as_str),
+            SliceKey::Damaged(_) => None,
         }
     }
 
@@ -283,7 +285,7 @@ impl ModeMediaSpec {
     pub fn pins_end(&self, slot: SliceKey) -> bool {
         match slot {
             SliceKey::Action(state) => self.loops.get(&state).is_some_and(|spec| spec.pin_end),
-            SliceKey::Morph(_) => false,
+            SliceKey::Damaged(_) | SliceKey::Morph(_) => false,
         }
     }
 }
@@ -492,6 +494,8 @@ pub struct ModePictures {
 /// same framing as the mode's clips.
 ///
 /// # Errors
+/// [`BakerError::ValidationFailed`] for a damaged slot, which a mode atlas never holds (plan
+/// `2026-12-16-damaged-media-state.md`, D-1).
 /// [`BakerError::DataFile`] naming the mode's picture when a slot needs it and it does not
 /// exist yet: the enter morph is generated first, and its last frame is extracted as the
 /// picture (`keyframe-from-clip`). For a reframed mode, likewise naming the reframed Idle
@@ -544,6 +548,12 @@ pub fn plan_mode_pictures(
             let start = need_picture()?;
             let end = spec.pins_end(slot).then(|| start.clone());
             ModePictures { start, end }
+        }
+        SliceKey::Damaged(_) => {
+            return Err(BakerError::ValidationFailed {
+                name: id.atlas_name(),
+                reason: format!("a mode atlas has no {slot} slice"),
+            })
         }
     })
 }

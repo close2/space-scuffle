@@ -25,6 +25,7 @@ use asset_baker::provenance::{
 };
 use asset_baker::style_generations::{StyleGenerations, StyleVersion};
 use asset_baker::BakerError;
+use asset_baker::SliceKey;
 use asset_baker::{ActionSlice, BakeFraming, FlipbookAtlasMeta, FlipbookLayout, FrameSpec};
 use common::cli::{baker, identity_with_actions, shipped_assets, text};
 use sim_types::AnimState;
@@ -94,6 +95,7 @@ impl Fixture {
                 fps: 15,
                 total_frames: 3,
                 layout: FlipbookLayout::VerticalStrip,
+                damaged: BTreeMap::new(),
                 morphs: BTreeMap::new(),
                 actions,
                 alpha: asset_baker::manifest::AtlasAlpha::Opaque,
@@ -165,6 +167,30 @@ impl Fixture {
             .expect("manifest");
     }
 
+    /// The stand-in clip of the damaged Idle slice ([`Self::with_damaged_idle`]).
+    fn damaged_clip_path(&self) -> PathBuf {
+        self.root
+            .path()
+            .join("videos")
+            .join(format!("{}_damaged.mp4", self.slug))
+    }
+
+    /// Adds a damaged Idle slice (plan `2026-12-16-damaged-media-state.md`, D-1) packed after
+    /// the states, with its own stand-in clip, and re-seals.
+    fn with_damaged_idle(mut self) -> Self {
+        self.frames.push(160);
+        self.meta.total_frames += 1;
+        self.meta.damaged = BTreeMap::from([(AnimState::Idle, slice(3, 1))]);
+        std::fs::write(
+            self.damaged_clip_path(),
+            "stand-in clip of the damaged Idle",
+        )
+        .expect("damaged clip");
+        self.write_atlas();
+        self.seal();
+        self
+    }
+
     /// Writes a provenance file that matches the files as they are now.
     fn seal(&self) {
         let states = self
@@ -172,27 +198,27 @@ impl Fixture {
             .actions
             .iter()
             .map(|(state, slice)| {
-                let clip = self.clip_name(*state);
-                let bytes = std::fs::read(self.clip_path(*state)).expect("clip bytes");
+                let origin = self.origins[state].clone();
+                (*state, slice_record(&self.clip_path(*state), slice, origin))
+            })
+            .collect();
+        let damaged = self
+            .meta
+            .damaged
+            .iter()
+            .map(|(state, slice)| {
+                let origin = ClipOrigin::LegacyVeo {
+                    commit: LEGACY_COMMIT.to_string(),
+                };
                 (
                     *state,
-                    StateProvenance {
-                        clip,
-                        clip_sha256: sha256_hex(&bytes),
-                        start_frame: slice.start_frame,
-                        frame_count: slice.frame_count,
-                        origin: self.origins[state].clone(),
-                        bar_rgb: None,
-                        seam: None,
-                        decode: None,
-                        matte: None,
-                        media: None,
-                    },
+                    slice_record(&self.damaged_clip_path(), slice, origin),
                 )
             })
             .collect();
         let provenance = MediaProvenance {
             format_version: PROVENANCE_FORMAT_VERSION,
+            damaged,
             morphs: BTreeMap::new(),
             name: self.slug.clone(),
             atlas_sha256: sha256_hex(&std::fs::read(self.atlas_path()).expect("atlas")),
@@ -256,6 +282,27 @@ impl Fixture {
     /// The fixture's audit entry with only its own identity required and no ledger.
     fn audited(&self) -> MediaAuditRecord {
         self.entry(&self.audit(&self.required(), None))
+    }
+}
+
+/// The record of one slice whose clip is at `path`, as the files are now.
+fn slice_record(path: &Path, slice: &ActionSlice, origin: ClipOrigin) -> StateProvenance {
+    let bytes = std::fs::read(path).expect("clip bytes");
+    StateProvenance {
+        clip: path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("clip name")
+            .to_string(),
+        clip_sha256: sha256_hex(&bytes),
+        start_frame: slice.start_frame,
+        frame_count: slice.frame_count,
+        origin,
+        bar_rgb: None,
+        seam: None,
+        decode: None,
+        matte: None,
+        media: None,
     }
 }
 
@@ -363,7 +410,7 @@ fn a_changed_clip_byte_is_named() {
         matches!(
             reason,
             UnverifiedReason::ClipHashMismatch {
-                state: AnimState::Walk,
+                slot: SliceKey::Action(AnimState::Walk),
                 ..
             }
         )
@@ -378,7 +425,7 @@ fn a_missing_clip_is_named() {
         matches!(
             reason,
             UnverifiedReason::ClipUnreadable {
-                state: AnimState::Attack,
+                slot: SliceKey::Action(AnimState::Attack),
                 ..
             }
         )
@@ -436,7 +483,7 @@ fn a_frame_range_that_copies_concept_frames_is_named() {
         matches!(
             reason,
             UnverifiedReason::ConceptFrames {
-                state: AnimState::Idle
+                slot: SliceKey::Action(AnimState::Idle)
             }
         )
     });
@@ -472,7 +519,7 @@ fn a_malformed_legacy_commit_is_named() {
         matches!(
             reason,
             UnverifiedReason::InvalidLegacyCommit {
-                state: AnimState::Idle,
+                slot: SliceKey::Action(AnimState::Idle),
                 ..
             }
         )
@@ -545,7 +592,7 @@ fn a_veo_origin_without_a_ledger_is_named() {
         matches!(
             reason,
             UnverifiedReason::LedgerNotSupplied {
-                state: AnimState::Walk
+                slot: SliceKey::Action(AnimState::Walk)
             }
         )
     });
@@ -563,7 +610,7 @@ fn a_missing_ledger_line_is_named() {
         matches!(
             reason,
             UnverifiedReason::LedgerLineMismatch {
-                state: AnimState::Walk,
+                slot: SliceKey::Action(AnimState::Walk),
                 line: 5,
                 ..
             }
@@ -583,7 +630,7 @@ fn a_ledger_line_for_another_clip_is_named() {
         matches!(
             reason,
             UnverifiedReason::LedgerLineMismatch {
-                state: AnimState::Walk,
+                slot: SliceKey::Action(AnimState::Walk),
                 line: 1,
                 ..
             }
@@ -615,7 +662,7 @@ fn a_clip_rejected_in_review_is_named() {
         matches!(
             reason,
             UnverifiedReason::RejectedInReview {
-                state: AnimState::Walk
+                slot: SliceKey::Action(AnimState::Walk)
             }
         )
     });
@@ -663,7 +710,7 @@ fn a_withdrawn_rejection_verifies_again_until_the_bytes_are_rejected_again() {
         matches!(
             reason,
             UnverifiedReason::RejectedInReview {
-                state: AnimState::Walk
+                slot: SliceKey::Action(AnimState::Walk)
             }
         )
     };
@@ -762,7 +809,7 @@ fn an_end_frame_that_differs_from_its_request_is_named() {
                 matches!(
                     reason,
                     UnverifiedReason::LastFrameMismatch {
-                        state: AnimState::Walk,
+                        slot: SliceKey::Action(AnimState::Walk),
                         ..
                     }
                 )
@@ -1473,7 +1520,7 @@ fn a_state_that_names_its_media_verifies_without_its_clip_in_the_bundle() {
             matches!(
                 reason,
                 UnverifiedReason::ClipUnreadable {
-                    state: AnimState::Idle,
+                    slot: SliceKey::Action(AnimState::Idle),
                     ..
                 }
             )
@@ -1564,6 +1611,191 @@ fn a_plated_reference_must_name_its_plate_set_under_its_generation() {
         ..well_formed
     });
     assert!(reasons.iter().any(is_media_invalid), "{reasons:?}");
+}
+
+// --- Damaged slices (plan 2026-12-16-damaged-media-state, D-1) ---------------------------------
+
+/// A record with a damaged slice writes it under `damaged`, reads back equal, and walks it
+/// between the states and the morphs; a record without one writes no `damaged` at all.
+#[test]
+fn a_record_with_a_damaged_slice_round_trips() {
+    let fixture = Fixture::new(&combat_identity(&catalog()));
+    let path = provenance_path(&fixture.textures(), &fixture.slug).expect("valid slug");
+    let plain = std::fs::read_to_string(&path).expect("record text");
+    assert!(!plain.contains("damaged"), "{plain}");
+
+    let fixture = fixture.with_damaged_idle();
+    let text = std::fs::read_to_string(&path).expect("record text");
+    assert!(text.contains("damaged: {"), "{text}");
+    let loaded = MediaProvenance::load(&path).expect("parses");
+    assert_eq!(loaded.damaged.len(), 1);
+    assert_eq!(
+        loaded.damaged[&AnimState::Idle].clip,
+        format!("{}_damaged.mp4", fixture.slug)
+    );
+    let directory = tempfile::tempdir().expect("tempdir");
+    let copy = directory.path().join("copy.provenance.ron");
+    loaded.save(&copy).expect("save");
+    assert_eq!(std::fs::read_to_string(&copy).expect("copy text"), text);
+    assert_eq!(MediaProvenance::load(&copy).expect("copy parses"), loaded);
+    let slots: Vec<SliceKey> = loaded.slices().map(|(slot, _)| slot).collect();
+    assert_eq!(
+        slots,
+        vec![
+            SliceKey::Action(AnimState::Idle),
+            SliceKey::Action(AnimState::Walk),
+            SliceKey::Action(AnimState::Attack),
+            SliceKey::Damaged(AnimState::Idle),
+        ]
+    );
+    assert_eq!(
+        loaded.slice(SliceKey::Damaged(AnimState::Idle)),
+        loaded.damaged.get(&AnimState::Idle)
+    );
+    assert_eq!(loaded.slice(SliceKey::Damaged(AnimState::Walk)), None);
+}
+
+/// Every committed provenance record re-serialises to its exact bytes, so the `damaged` map
+/// (empty in each) changes no record and no hash that pins one (plan R5, stop rule S-2).
+#[test]
+fn every_shipped_provenance_record_keeps_its_bytes() {
+    let textures = shipped_assets().join("textures");
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(&textures)
+        .expect("assets/textures is readable")
+        .map(|entry| entry.expect("directory entry").path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.ends_with(".provenance.ron"))
+        })
+        .collect();
+    paths.sort();
+    assert!(!paths.is_empty(), "no shipped provenance record was found");
+    let directory = tempfile::tempdir().expect("tempdir");
+    for path in paths {
+        let text = std::fs::read_to_string(&path).expect("record text");
+        let record = MediaProvenance::load(&path).expect("the shipped record loads");
+        assert!(record.damaged.is_empty(), "{}", path.display());
+        let copy = directory.path().join("copy.provenance.ron");
+        record.save(&copy).expect("save");
+        assert_eq!(
+            std::fs::read_to_string(&copy).expect("copy text"),
+            text,
+            "{} must keep its bytes",
+            path.display()
+        );
+    }
+}
+
+/// The audit checks a packed damaged slice like a state: it verifies as baked, and a changed
+/// damaged clip, a damaged slice missing from the record and one missing from the manifest are
+/// each named by the slot `Damaged Idle`.
+#[test]
+fn the_audit_checks_a_damaged_slice_like_a_state() {
+    let fixture = Fixture::new(&combat_identity(&catalog())).with_damaged_idle();
+    let entry = fixture.audited();
+    assert_eq!(entry.status, MediaAuditStatus::Verified, "{entry:?}");
+
+    std::fs::write(fixture.damaged_clip_path(), "another damaged clip").expect("clip");
+    let entry = fixture.audited();
+    assert_unverified(&entry, |reason| {
+        matches!(
+            reason,
+            UnverifiedReason::ClipHashMismatch {
+                slot: SliceKey::Damaged(AnimState::Idle),
+                ..
+            }
+        )
+    });
+    assert!(
+        entry
+            .unverified
+            .iter()
+            .any(|reason| reason.to_string().starts_with("Damaged Idle: clip")),
+        "{:?}",
+        entry.unverified
+    );
+    fixture.seal();
+
+    let path = provenance_path(&fixture.textures(), &fixture.slug).expect("valid slug");
+    let mut record = MediaProvenance::load(&path).expect("record");
+    let damaged = record
+        .damaged
+        .remove(&AnimState::Idle)
+        .expect("damaged Idle");
+    record.save(&path).expect("save");
+    assert_unverified(&fixture.audited(), |reason| {
+        *reason
+            == UnverifiedReason::UnrecordedAction {
+                slot: SliceKey::Damaged(AnimState::Idle),
+            }
+    });
+
+    record.damaged.insert(AnimState::Walk, damaged);
+    record.save(&path).expect("save");
+    assert_unverified(&fixture.audited(), |reason| {
+        *reason
+            == UnverifiedReason::RecordedActionMissingFromAtlas {
+                slot: SliceKey::Damaged(AnimState::Walk),
+            }
+    });
+}
+
+/// `verify-media`'s reference form covers a damaged slot: a damaged slice that names its clip
+/// in the media repository verifies without the clip in the bundle, its paths are among those
+/// `verify-media` checks out, and a malformed reference is named `Damaged Idle`.
+#[test]
+fn a_damaged_slice_that_names_its_media_is_checked_by_reference() {
+    let fixture = Fixture::new(&combat_identity(&catalog())).with_damaged_idle();
+    let repository = asset_baker::provenance::MediaRepository::load(&shipped_assets())
+        .expect("the shipped media repository loads");
+    let clip = format!("{}_damaged.mp4", fixture.slug);
+    std::fs::remove_file(fixture.damaged_clip_path()).expect("remove the clip");
+    let reference = asset_baker::provenance::MediaReference {
+        commit: "1".repeat(40),
+        clip: format!("raw/videos_g3/{clip}"),
+        plates: None,
+        plates_record_sha256: None,
+    };
+    let path = provenance_path(&fixture.textures(), &fixture.slug).expect("valid slug");
+    let mut record = MediaProvenance::load(&path).expect("record");
+    record
+        .damaged
+        .get_mut(&AnimState::Idle)
+        .expect("damaged Idle")
+        .media = Some(reference.clone());
+    record.save(&path).expect("save");
+    let entry = fixture.audited_with_repository(Some(&repository));
+    assert_eq!(entry.status, MediaAuditStatus::Verified, "{entry:?}");
+
+    let paths = asset_baker::media_verify::referenced_paths(std::slice::from_ref(&record));
+    assert!(
+        paths.contains(&(reference.commit.clone(), reference.clip.clone())),
+        "{paths:?}"
+    );
+    let records = asset_baker::media_verify::media_records(&fixture.textures(), &[])
+        .expect("the fixture's records load");
+    assert_eq!(records.len(), 1, "the atlas is found by its damaged slice");
+    assert!(asset_baker::rebake::slices(&record)
+        .iter()
+        .any(|(slot, _)| *slot == SliceKey::Damaged(AnimState::Idle)));
+
+    record
+        .damaged
+        .get_mut(&AnimState::Idle)
+        .expect("damaged Idle")
+        .media = Some(asset_baker::provenance::MediaReference {
+        commit: "not a commit".into(),
+        ..reference
+    });
+    record.save(&path).expect("save");
+    assert_unverified(
+        &fixture.audited_with_repository(Some(&repository)),
+        |reason| {
+            matches!(reason, UnverifiedReason::MediaReferenceInvalid { state, .. }
+                if state == "Damaged Idle")
+        },
+    );
 }
 
 // --- The shipped bundle -------------------------------------------------------------------
@@ -1697,7 +1929,7 @@ fn a_strict_audit_fails_on_an_unverified_mode_atlas() {
     };
     assert!(report(Vec::new()).require_verified().is_ok());
     let rejected = report(vec![UnverifiedReason::ModeClipRejected {
-        slot: asset_baker::SliceKey::Morph(asset_baker::Morph::Enter),
+        slot: SliceKey::Morph(asset_baker::Morph::Enter),
     }]);
     match rejected.require_verified() {
         Err(MediaAuditError::Unverified { identities }) => {

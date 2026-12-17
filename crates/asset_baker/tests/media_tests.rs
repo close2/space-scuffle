@@ -34,6 +34,7 @@ fn fixture() -> FlipbookAtlasMeta {
         fps: 12,
         total_frames: 2,
         layout: FlipbookLayout::VerticalStrip,
+        damaged: BTreeMap::new(),
         morphs: BTreeMap::new(),
         actions: BTreeMap::from([(
             AnimState::Idle,
