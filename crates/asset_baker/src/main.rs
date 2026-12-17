@@ -1299,7 +1299,7 @@ fn run_omni_preflight(client: &OmniClient) -> RunResult {
         ),
     ] {
         let Some(probe) = probe else {
-            println!("{what}: not applicable (OAuth requests always name the project)");
+            println!("{what}: not applicable (an API-key express-mode diagnosis)");
             continue;
         };
         println!("{what}: HTTP {}", probe.http_status);

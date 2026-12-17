@@ -401,8 +401,8 @@ impl OmniClient {
         let interactions = self
             .transport
             .get_status(&self.interaction_url(PREFLIGHT_MISSING_ID)?)?;
-        // Express mode's project-less paths are a property of API keys; an OAuth request
-        // always names its project, so they are not probed then.
+        // The express-mode probes diagnose how an API key is scoped; they say nothing about a
+        // bearer token, whose model GET above already uses the project-less `v1` path.
         let (express_model, express_interactions) = if self.transport.is_oauth() {
             (None, None)
         } else {
