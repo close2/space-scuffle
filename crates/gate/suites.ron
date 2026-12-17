@@ -952,6 +952,8 @@ SuiteCatalog(
                 "asset_baker/plates_tests",
                 "asset_baker/effect_texture_tests",
                 "asset_baker/image_client_tests",
+                // `map-art` reads the shipped budget (plan 2026-12-16-map-look, WP2).
+                "asset_baker/map_art_tests",
                 // `generate-still` reads the shipped budget (plan
                 // 2026-12-16-neutral-images-with-alpha, Amendment 1).
                 "asset_baker/sprite_bake_tests",

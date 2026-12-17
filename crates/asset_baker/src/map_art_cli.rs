@@ -5,6 +5,11 @@
 //! - `map-art-preflight --model <id>…` makes the free `:countTokens` call on each named image
 //!   model and prints whether the configured credential may call it. It generates nothing and
 //!   costs nothing; it is how WP2 lists the image models the credential reaches.
+//! - `map-art-texture-check --image <file>` measures a returned opaque texture the way the terrain
+//!   bake will: the seam score before and after the baker's tileable pass
+//!   ([`asset_baker::make_tileable`]), the lattice of a plating (`--cells`,
+//!   [`asset_baker::lattice_check`]), and writes the tileable result tiled 3×3 (`--tiled-out`).
+//!   Free; nothing is requested.
 //! - `map-art --prompts <json> --element <name>…` sends one paid text-to-image request per named
 //!   element, with the prompt the JSON file holds for it, at the chosen size and aspect ratio,
 //!   through [`asset_baker::effects::image_client::run_image_job`] (so the request is written to
@@ -34,7 +39,10 @@ use asset_baker::effects::image_client::{
 };
 use asset_baker::ledger::{new_run_id, Ledger, LedgerHistory};
 use asset_baker::prompts::ComposedPrompt;
-use asset_baker::BakerError;
+use asset_baker::{
+    lattice_check, linear_to_srgb_image, load_and_resize, make_tileable, seam_score, BakerError,
+    Rgba8Image,
+};
 use clap::{Args, Subcommand};
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -70,6 +78,23 @@ pub enum MapArtCommand {
         #[command(flatten)]
         connection: MapArtConnection,
     },
+    /// Measures a returned opaque texture as the terrain bake will: seam score before and after
+    /// the tileable pass, the panel lattice (with `--cells`) and a 3x3 tiled preview. Free.
+    #[command(name = "map-art-texture-check")]
+    TextureCheck {
+        /// The returned image (square).
+        #[arg(long)]
+        image: PathBuf,
+        /// Working size in pixels (the baker's texture size).
+        #[arg(long, default_value_t = 1024)]
+        size: u32,
+        /// Check the panel lattice of an `N`x`N` plating.
+        #[arg(long)]
+        cells: Option<u32>,
+        /// Write the tileable result tiled 3x3 to this PNG.
+        #[arg(long)]
+        tiled_out: Option<PathBuf>,
+    },
     /// Requests one image per named element from the image model, with the element's prompt from
     /// the prompts file. Paid: refused unless the model is priced and the run fits the budget.
     #[command(name = "map-art")]
@@ -92,6 +117,11 @@ pub enum MapArtCommand {
         /// Aspect ratio, such as `1:1` or `16:9`.
         #[arg(long, default_value = "1:1")]
         aspect_ratio: String,
+        /// Ask for a transparent PNG (`imageConfig.background: TRANSPARENT`) with this thinking
+        /// level (`LOW`, `MEDIUM` or `HIGH`), as Vertex AI documents for Nano Banana 3. Leave
+        /// it out for an opaque image.
+        #[arg(long)]
+        transparent_thinking: Option<String>,
         /// The most requests this run may start; the whole number is charged against the
         /// budget before the run starts.
         #[arg(long)]
@@ -111,6 +141,12 @@ pub enum MapArtCommand {
 pub fn run(assets: Option<&Path>, command: MapArtCommand) -> RunResult {
     match command {
         MapArtCommand::Preflight { models, connection } => run_preflight(&models, &connection),
+        MapArtCommand::TextureCheck {
+            image,
+            size,
+            cells,
+            tiled_out,
+        } => run_texture_check(&image, size, cells, tiled_out.as_deref()),
         MapArtCommand::Generate {
             model,
             set,
@@ -118,6 +154,7 @@ pub fn run(assets: Option<&Path>, command: MapArtCommand) -> RunResult {
             elements,
             image_size,
             aspect_ratio,
+            transparent_thinking,
             max_generations,
             ledger,
             out_dir,
@@ -128,6 +165,7 @@ pub fn run(assets: Option<&Path>, command: MapArtCommand) -> RunResult {
                 set: &set,
                 image_size: &image_size,
                 aspect_ratio: &aspect_ratio,
+                transparent_thinking: transparent_thinking.as_deref(),
                 max_generations,
                 ledger: &ledger,
                 out_dir: &out_dir,
@@ -144,6 +182,7 @@ struct GenerateRun<'a> {
     set: &'a str,
     image_size: &'a str,
     aspect_ratio: &'a str,
+    transparent_thinking: Option<&'a str>,
     max_generations: u32,
     ledger: &'a Path,
     out_dir: &'a Path,
@@ -207,12 +246,15 @@ fn run_generate(
         },
     )?;
     println!("Budget: {}", budget.spend_line(spent_cents));
-    let client = ImageClient::new(
+    let mut client = ImageClient::new(
         transport(run.model, connection)?,
         &connection.location,
         run.image_size,
     )?
     .with_aspect_ratio(run.aspect_ratio)?;
+    if let Some(level) = run.transparent_thinking {
+        client = client.with_transparent_png(level)?;
+    }
     let mut ledger = Ledger::open(run.ledger, new_run_id())?;
     for (element, prompt) in prompts {
         let job = ImageJob {
@@ -229,6 +271,53 @@ fn run_generate(
                 saved.sha256
             );
         }
+    }
+    Ok(())
+}
+
+/// `map-art-texture-check`: the free measures of one returned texture.
+fn run_texture_check(
+    image: &Path,
+    size: u32,
+    cells: Option<u32>,
+    tiled_out: Option<&Path>,
+) -> RunResult {
+    let source = load_and_resize(image, size)?;
+    let tileable = make_tileable(&source);
+    println!(
+        "seam score: {:.3} before, {:.3} after the tileable pass",
+        seam_score(&source),
+        seam_score(&tileable)
+    );
+    if let Some(cells) = cells {
+        let report = lattice_check(&source, cells);
+        for line in &report.lines {
+            println!(
+                "lattice {:?} {}: offset {} px, peak ratio {:.2}, coverage {:.2}: {}",
+                line.axis,
+                line.index,
+                line.offset_px,
+                line.peak_ratio,
+                line.coverage,
+                if line.passes() { "ok" } else { "FAIL" }
+            );
+        }
+        println!(
+            "lattice {cells}x{cells}: {}",
+            if report.passes() { "PASS" } else { "FAIL" }
+        );
+    }
+    if let Some(out) = tiled_out {
+        let tile = linear_to_srgb_image(&tileable);
+        let (w, h) = tile.dimensions();
+        let mut sheet = Rgba8Image::new(w * 3, h * 3);
+        for (x, y, pixel) in sheet.enumerate_pixels_mut() {
+            *pixel = *tile.get_pixel(x % w, y % h);
+        }
+        sheet
+            .save(out)
+            .map_err(|error| format!("{}: {error}", out.display()))?;
+        println!("tiled 3x3: {}", out.display());
     }
     Ok(())
 }
@@ -279,6 +368,7 @@ fn transport(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, reason = "tests unwrap fixtures")]
 mod tests {
     use super::*;
 

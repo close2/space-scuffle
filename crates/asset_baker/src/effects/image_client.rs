@@ -537,7 +537,7 @@ fn one_request(
         source_sha256: edit.map(|(_, bytes)| sha256_hex(bytes)),
         seed: None,
         style_version: None,
-        generation_config: None,
+        generation_config: Some(client.generation_config(None)),
     })?;
     let result = match edit {
         Some((prompt, bytes)) => client.edit(&prompt.text, bytes),
