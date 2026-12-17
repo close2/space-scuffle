@@ -15112,3 +15112,73 @@ need nothing: the rule reads the weapon's melee flag and an entity field.
 The next `Horizon` amendment number after this one is the orchestrator's (parallel rounds hold Amendments 49–50 and
 52+); this amendment takes Amendment 51 / §55, `WP102`–`WP103`, S-H147–S-H151, `D-H25` and evidence §10.67 as
 pre-assigned.
+
+## 61. Amendment 57 (diagnosis agent, 2026-12-17) — B-265 Decomposed: the Ultralisks' `LeastTurning` Far Picks Explain None of Battle 27's Engagement Gap; the Gap Is the Ultralisks' Mobility (Consistent With the Owner's Contact Rules) and Standing Fill; the Far Picks Are a Separate 5.0.14 Fidelity Defect of Phase 4, Rule `D-H29` Outlined, Not Built (`WP108`, S-H159)
+
+Evidence §10.73. Branch `b265-trace` from `main` `facc46ab`. Development seeds only; the method was pre-registered in
+`~/scratch/b265-trace/STATE.md` before any run.
+
+### 61.1 B-265 restated
+
+- **Today's gap.** Under `Horizon`, battle 27's zerglings reach 0.1800 engaged share and 17.81 strikes per 1,000
+  unit-ticks; under `Solver` they reach 0.2112 / 19.64. The gap is 0.0312 / 1.83. H14e's 0.177 / 17.6 against
+  0.223 / 20.8 is history, and the guard floors of §11.13 still hold.
+- **The ultralisks' target picks: 0 %.** Ultralisks chase a zergling out of reach while another stands in reach
+  on 18.1 % of their live ticks under `Horizon` and 19.7 % under `Solver`. Removing this by 5.0.14's reading
+  (§10.73 arms Ua and Uc) lowers both pipelines' zergling engagement, to 0.064–0.071 on H and 0.104–0.113 on S, and
+  widens the gap to about 0.040. The candidate the row named does not cause the shortfall.
+- **The decomposition** (exact Shapley over ρ · Σ p(m) f(m), H → S):
+
+  | Part | Share of the gap |
+  |---|---|
+  | The ultralisks' mobility: moving share +49 %, fill on moving ultralisks +55 % | ≈ +104 % |
+  | Standing fill (zergling slotting and surround) | +25 % |
+  | Kill dynamics: more ultralisks alive per zergling under H, which favours `Horizon` | −40 % |
+  | Trace residual (engaged by `Activity`, no ultralisk band at the sample) | +12 % |
+
+- **The contact rules.** The registered overlap test attributes 0 % to them: no pressed overlap and no ring
+  over-fill in either pipeline. An exploratory reading fits the rules, though it is association, not cause.
+  `Solver` pins its ultralisks (target out of reach, standing) on 13.9 % of their ticks against 6.5 %, and blocks
+  its zerglings on 11.8 % against 1.5 %. That is how `Solver` keeps zerglings on ultralisks that would otherwise move
+  off.
+- **The row** now names the gap as located (mobility and standing fill, above). The open part of B-265 is the Phase
+  4 fidelity defect of §61.2.
+
+### 61.2 The SC2-unfaithful mechanism and rule `D-H29` (outline only; not built)
+
+- **Defect.** Phase 4 handles an automatic chase whose target is out of reach (`decide_acquisition`, the B-9
+  re-sort; for melee weapons, §31.13 item 2) by taking the best of all its scan candidates by the whole key. It
+  never prefers a candidate already inside weapon reach. With `LeastTurning` (`KaiserBlades` `ByAngle`, which is
+  faithful) the moving hull keeps choosing an enemy ahead of it, out of reach. It walks past enemies it could strike.
+- **5.0.14** (§10.73 step 4): no unit weapon sets `ContinuousScan`. A chase switches when a candidate enters weapon
+  range, and the acquire sorts rank units outside weapon range.
+- **`D-H29` (all pipelines, since Phase 4 is shared):** when an automatic chase is not in reach and re-sorts, it
+  takes the best by the whole key among the candidates inside weapon reach from where it stands, if there are any.
+  Otherwise it re-sorts as today.
+  - No constant and no identity are added. `reaches_from_here` is the existing test, and the extra test runs only
+    for units whose held target is out of reach.
+  - §10.73's Uc (5.0.14's keep, extended to melee) is not proposed. It adds 0.006 to the effect, and it reopens
+    §31.13 item 2, the melee keep against the frontier's spill-over.
+  - `Closest` and `ClosestToPrevious` units move only where the nearest candidate by centre is not the one in
+    reach, which happens with mixed radii or zone admission.
+- **`WP108` (if the orchestrator schedules it).**
+  1. Red-first test: a `LeastTurning` melee chaser with its target out of reach ahead and an enemy in reach beside
+     it takes the one beside it.
+  2. Matrix and harness on the development seeds, then XD on the built arm.
+  3. **Predicted:** battle 27's floors fail (about 0.070 / 7.6 on `Horizon`; the zerglings still lose, about 136
+     ticks sooner). They are restated under Q0190 with §10.73's trace and a seed trace from the built arm. Battle 15
+     (one ultralisk against marines) and every battle with a `LeastTurning` unit may move. Any other moved battle
+     is traced.
+- **S-H159 (stop rule, fixed now).** `WP108` stops and reports, without restating anything, if any of these holds:
+  - a battle with no `LeastTurning` unit moves by more than its seed-to-seed spread and no trace shows the in-reach
+    switch on its first moved tick;
+  - a new time-out or stall flag appears;
+  - a golden moves while no unit with an out-of-reach automatic chase has an enemy in reach.
+
+### 61.3 Records
+
+- `DESIGN.md` §4 B-265 is restated: the gap is located, and the open part is `D-H29`'s defect.
+- No owner question and no new bug number. Amendment 57, `WP108`, S-H159 and `D-H29` are taken; the next free are
+  Amendment 58 / §62, `WP109`, S-H160 and `D-H30`, unless the orchestrator has assigned them elsewhere.
+- Out of scope (charter §8, the agent's call): the melee keep (Uc), and any change to the contact rules (owner
+  rules).
