@@ -13,8 +13,9 @@
 //! camera looking straight down at the map's centre, world `+x` to the right and world `+z` (the
 //! map's cell `y`) down, at `TOPDOWN_PX_PER_UNIT` pixels per world unit, with every overlay off
 //! (no grid) and the theme's own sun. The map is centred in the image, so pixel
-//! `(800 + (x - w/2) * 8, 450 + (z - h/2) * 8)` shows world point `(x, z)` of a `w`×`h` map; the
-//! tiling metric of `client_diagnostics::tiling_metric` reads it with that framing (plan
+//! `(800 + (x - w/2) * 8, 450 + (z - h/2) * 8)` shows world point `(x, z)` of a `w`×`h` map. This
+//! binary only captures; the tiling measurement lives one layer up, in the diagnostics crate's
+//! `tiling_report` binary, which reads the capture with that framing (plan
 //! `docs/plans/2026-12-16-map-look.md` §6, T-1 and T-2). The five poses:
 //! 1. `overview`: Full 64x64 battlefield overview (target (32, 32), distance 70).
 //! 2. `p0_base`: Player 0 high plateau base with 45° staircase edges and ramp D (target (12, 12), distance 28).
