@@ -1771,7 +1771,8 @@ fn with_flipped_byte(path: &Path, check: impl FnOnce()) {
 /// T-M2 (Amendment 7 §A7.5): `verify-media --rebake` on a temporary media checkout made of
 /// the committed fixture passes (clip hash, `plates.ron` hash, P-1, P-2, the decode, and a
 /// byte-identical re-bake), and fails on a changed clip byte, a changed `plates.ron` and a
-/// changed atlas byte. `--print paths` names the clip and the set at the commit, and
+/// changed atlas byte, with no videos directory in the bundle. `--print paths` names the clip
+/// and the set at the commit, and
 /// `rebake --media-source --changed-only` reads the clip from the checkout and finds the
 /// atlas unchanged. Offline, with the fixture's real clip and plates.
 #[test]
@@ -1790,6 +1791,12 @@ fn t_m2_verify_media_rebakes_the_fixture_from_a_media_checkout_and_finds_each_ch
         )
     );
 
+    // The bundle holds no clips (owner decision of 2026-12-16 removed `assets/videos/`): an
+    // atlas whose every slice names its media verifies and re-bakes without a videos directory.
+    let bundle_videos = work.path.join("videos");
+    if bundle_videos.exists() {
+        std::fs::remove_dir_all(&bundle_videos).expect("remove the bundle's videos directory");
+    }
     let passed = media.verify(&work, &["--rebake"]);
     assert!(passed.status.success(), "{}", common::cli::text(&passed));
     let text = common::cli::text(&passed);

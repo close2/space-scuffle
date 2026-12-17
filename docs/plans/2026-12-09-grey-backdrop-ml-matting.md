@@ -2791,6 +2791,128 @@ changed only in `ledger_line`. The 30 entries stay off the placeholder list, and
 them) are kept. Per Amendment 9 `placeholders install` re-ran and found every one of the 55 placeholders already a
 copy of its donor (main's merge of WP-H4b had re-copied the Coven placeholders of re-baked donors).
 
+### A7.17 As built: WP-H4d, the Sylvan Swarm (2026-12-15, implementation agent)
+
+Evidence §18 has the figures. The media pin is `118c18950ca4da54edf50d5d0dbf0cbca133fa41`.
+
+**What was built, as specified.**
+- 87 hand-in v2 ledger lines: every non-`damaged` g3 clip of the faction's 43 identities in the media repository,
+  none refused. The `--agent` text is WP-H4a's.
+- 36 identities baked from the checkout with `--media-source` and `--plates` and committed: 19 units and the 17
+  structures with clips, 78 states, 173.7 MB of atlas PNG. 33 were interim placeholders and ship their first real
+  atlas; `brood_mite` and `spore_matriarch` replace format-1 Veo atlases, and `rhino_beetle` its legacy slate atlas.
+- `audit-media --strict` passes, with 34 of 34 required identities; all 36 new atlases audit `Verified`.
+- **The owner's approval.** The owner said on 2026-12-15: "consider all sheets approved. as mentioned I can always
+  recreate them" (§A7.15). So this package had no review stop. The sheets are in `~/scratch/wp-h4d/review/`, one PNG
+  per identity under `states/`, with `items.json`.
+
+**Scale-lock overrides (owner's decision, 2026-12-15, extended by the orchestrator).** The Swarm's `loops.overrides`
+already free its ground Walks and air Idles and Walks (Swarm media plan §5.3). The default scale lock refused four
+more states: `rhino_beetle`'s Walk and the Idles of `mortar_stag`, `thorn_viper` and `grove_larva`. Under the owner's
+`pulse_bot` decision (§A7.15), which the orchestrator extended to every scale-lock seam refusal of the WP-H4 packages,
+each gets `scale_lock: false`, with a comment citing the decision and every figure. `rhino_beetle`'s ground Walk takes
+no cross-fade, as every Swarm ground Walk; the three Idles keep the default of 2, because their body stays single at
+the restart.
+
+**Framing overrides (a decision of this package, recorded).** `rhino_beetle`, `baneling_cocoon`, `ravager_cocoon`
+and `amber_ferry_dome` render as `UnitSphere`, so their g3 clips were centre-cropped, and the crop cut off the
+beetle's rear and horn, the cocoons' legs and the ferry's wings in every kept frame. They get
+`Letterbox(feather_permille: 30)` in `framing.overrides`, the treatment every Swarm creature before them has (Swarm
+media plan D-5) and the remedy of every earlier batch whose subject the crop cut. Re-baked, all four stay whole. No
+check changed.
+
+**Placeholder retirement and donors.** As the list's header and the Swarm plan's D-5 prescribe, the hand-in commit
+deletes the 33 shipped placeholders' entries from `interim_placeholders.ron`; the bake wrote each identity's real
+atlas, record and manifest over the placeholder's copy. Two re-baked identities are donors (`brood_mite`,
+`spore_matriarch`), so the same commit re-runs `placeholders install` (Amendment 9), which re-copied the 14
+placeholders that show them (five Swarm or Coven placeholders of `spore_matriarch`, nine Coven or Enclave
+placeholders of `brood_mite`). `placeholders check` passes with 77 placeholders. Four of the re-copied Coven
+placeholders (`crypt_stalker`, `blighted_bloater`, `blood_batling`, `dread_nosferatu`) ship real atlases on
+`t3/wp-h4c-handin`, which merges first: there the merge keeps WP-H4c's atlases and list, and `placeholders install`
+re-runs on the merged tree.
+
+**Not shipped (an identity ships whole).**
+- `nectar_worker` publishes Cast, `sky_leviathan` and `burrow_scorpion` publish Attack, and `amber_ferry_cocoon` and
+  `brood_lord_cocoon` publish Walk, with no g3 clip for that state in the media repository. The strict audit refuses
+  an atlas without it (`PublishedActionMissing`). `burrow_scorpion`'s Idle would also need an override: the scale
+  lock refuses it (growth −0.69 %, departure 0.83 %). `burrow_scorpion` keeps its format-1 Veo atlas, the others
+  their placeholders.
+- `moss_seedpod_dome` and `tunnel_maw_dome` have no g3 clip at all.
+- Their ledger lines stay as genuine hand-ins.
+
+**Tests the hand-in needed.** The four smog system goldens are re-recorded in their own commit: with `assets/` put
+back to `1429c811`, all nineteen tests passed on the previous values. The flipbook coverage list already named every
+Swarm identity.
+
+**Verification.** `audit-media --strict` 34 of 34; `placeholders check` 77; `tools/media_verify/run --rebake auto
+--diff-base 1429c811` 64 of 64 atlases re-baked byte for byte; the hand-in targets, `attack_snapshot_gpu_tests` and
+`cargo gate quick` green.
+
+**Merge of `e657c39f` (WP-H4b, WP-H4c on main).** Main's new ledger lines come first, so every Swarm line moved by
+153; the 36 identities were baked again on the merged tree with the same clips, plate sets and command, and their
+atlases and manifests came out byte for byte the same (the records changed only in `ledger_line`). The four Coven
+identities WP-H4c ships keep its atlases, and the Enclave's placeholders main's own state. `placeholders install`
+re-copied the seven remaining placeholders of `brood_mite` and `spore_matriarch`; `placeholders check` passes with 22,
+`audit-media --strict` with 34 of 34. The smog system goldens moved again and are re-recorded in the merge (evidence
+18.7).
+
+### A7.18 As built: WP-H4e, the final hand-in (2026-12-16, implementation agent)
+
+Evidence §19 has the figures. The media pin is `e88bdb60f90431d5db06463fd6a2888b78fb3588`.
+
+**What was built, as specified.**
+- 34 new hand-in v2 ledger lines: every non-`damaged` g3 clip of the 22 identities below that the ledger did not yet
+  hold. The 16 clips WP-H4c and WP-H4d recorded for these identities before holding them were refused as already
+  recorded. The `--agent` text is WP-H4a's.
+- 22 identities baked from the checkout with `--media-source` and `--plates` and committed: the Nocturne Coven's last
+  13, the Sylvan Swarm's last 7 and the Directorate's `star_dreadnought` and `napalm_brawler`, 50 states, 127.7 MB of
+  atlas PNG. 21 were interim placeholders and ship their first real atlas; `burrow_scorpion` replaces its format-1 Veo
+  atlas. Every catalog identity but `twin_soul_avatar` now ships a g3 plated atlas: 149 of 150.
+- `audit-media --strict` passes, with 34 of 34 required identities; all 22 new atlases audit `Verified`.
+- **The owner's approval.** The owner approved the sheets of the WP-H4 packages in advance (§A7.15), so this package had
+  no review stop. The sheets are in `~/scratch/wp-h4e/review/`.
+
+**Scale-lock overrides (owner's decision, 2026-12-15, extended by the orchestrator).** The default scale lock refused
+eight states: the Idles of `dread_gargoyle`, `blighted_bloater_shroud`, `grave_burrower_shroud`, `soul_ferry_shroud`
+and `burrow_scorpion`, and the Walks of `crypt_grub`, `dread_nosferatu_shroud` and `soul_ferry_shroud`. Under the
+owner's `pulse_bot` decision (§A7.15), which the orchestrator extended to every scale-lock seam refusal of the WP-H4
+packages, each gets `scale_lock: false`, with a comment citing the decision and every figure. `crypt_grub`'s ground
+Walk takes no cross-fade; the Idles and the air cocoons' Walks keep the default of 2, because their body stays single
+at the restart.
+
+**Cross-fade override (a decision of this package, recorded).** `napalm_brawler`'s Walk passes the scale lock, but the
+default cross-fade of 2 showed a double image of the whole walker at the restart. It takes `crossfade_frames: 0` with
+the lock kept, as the Directorate's other walkers and `pulse_bot`.
+
+**Framing overrides (a decision of this package, recorded).** `dread_gargoyle`, `grave_burrower`, `soul_ferry`,
+`dread_nosferatu_shroud`, `soul_ferry_shroud`, `amber_ferry_cocoon`, `brood_lord_cocoon` and `star_dreadnought` render
+as `UnitSphere`, so their g3 clips were centre-cropped, and the crop cut their wide bodies or wings in nearly every
+kept frame (§A7.17 foresaw it for the two cocoons). They get `Letterbox(feather_permille: 30)` in `framing.overrides`,
+as WP-H4d's four. Re-baked, they stay whole. No check changed.
+
+**Placeholder retirement and donors.** The hand-in commit deletes the 21 shipped placeholders' entries; the Swarm's,
+the Coven's and the Directorate's grants are empty and removed, as WP-H4b removed the Enclave's emptied entries. No
+re-baked identity is the donor of a remaining placeholder, so `placeholders install` changes nothing; `placeholders
+check` passes with one placeholder.
+
+**Not shipped (an identity ships whole).** `twin_soul_avatar` publishes Attack, and no close-range Attack clip passed
+in 5 generations. It stays the Enclave's interim placeholder; its Idle and Walk clips and plate sets wait in the media
+repository, unimported, for the Attack clip. The two catalog modes keep their Veo mode atlases.
+
+**Tests the hand-in needed.** `placeholder_tests` took their two factions from the shipped list's first two grants and
+wanted candidates that ship no atlas; with one grant left and every other identity shipping, they found none. A
+test-only commit makes them choose by property from the catalog (a candidate is outside the required set; the
+temporary bundle holds only the donors' files), with every assertion unchanged. The smog system goldens did not move,
+and the flipbook coverage list already named every identity.
+
+**Verification.** `audit-media --strict` 34 of 34 and 149 `Verified`; `placeholders check` 1; `tools/media_verify/run
+--rebake auto --diff-base ac0b6e21` 149 of 149 atlases re-baked byte for byte; the hand-in targets, the client GPU targets of the WP-H4d package round
+(`swarm_card_live_tests`, `stance_gpu_tests`, `lab_scene_tests`, `cliff_contact_gpu_tests`) and
+`attack_snapshot_gpu_tests`, each run alone with one test thread, and `cargo gate quick` green.
+
+**Merge of `4c95473f` (media-docs on main).** Main gained only documentation; the merge is clean. The `DESIGN.md`
+Media coverage row is recounted from this package's tree, and B-378 names the one remaining placeholder.
+
 ## Amendment 8 (planning, 2026-12-14): triage of the production refusals
 
 The g3 production run refused nine clips that Amendment 6's rule does not clear: six by P-5 (cut subject, one of them
@@ -3089,3 +3211,21 @@ packages here keep the Swarm's interim placeholders exact. It changes no rule of
 - **WP-H4d deletes the list entry of each Swarm identity it bakes**, with that identity's placeholder files, in the
   commit that adds its own atlas; the loader refuses an entry whose slug has a real atlas. B-378 closes when the list is
   empty.
+
+## Amendment 10 (owner decision, 2026-12-16): unit keyframes on the API path use Nano Banana 3
+
+The owner decided on 2026-12-16, on the media pipeline guide's comparison of Flow and the API: "then it should be
+stated, that the Api should also use banana 3". It is a documented requirement and a known gap, not work of any
+package here; it changes no rule of this plan for the Flow path.
+
+- **The requirement.** An API path that makes unit keyframes (idle and state keyframes) uses the same image model as
+  Flow: Nano Banana 3, which the media repository's `flow/kf_g3.py` and `flow/kf_states.py` use.
+- **Until it exists, keyframes come from Flow only.** `asset_baker generate-pin` makes idle start pictures with
+  `gemini-nano-banana-2.1` by default, and the image models priced in `assets/media/veo_budget.ron` are
+  `gemini-nano-banana-2.1` and `gemini-3.1-flash-image`, used for effects. Neither is acceptable for unit
+  keyframes. No `asset_baker` command makes state keyframes.
+- **The model id.** This amendment names the model, not a Vertex AI model id. Whoever builds the API keyframe path
+  checks the exact id of Nano Banana 3 against Google's model list at that time.
+- Plan [`2026-12-16-neutral-images-with-alpha`](2026-12-16-neutral-images-with-alpha.md) Amendment 1 plans an API
+  call of Nano Banana 3 for neutral map objects (WP-G0 compares it with Flow first); it makes no unit keyframes.
+- The guide [`docs/guides/media-pipeline.md`](../guides/media-pipeline.md) §5.3 states the gap.

@@ -5,7 +5,8 @@
 //! Boots the production client on the shipped `swarm_skirmish` scenario from the shipped assets
 //! root, as a player gets it, and plays the Swarm's larva economy through real input:
 //! - the town hall's card shows its larva line and, once a Queen analogue injects it, the inject
-//!   timer, and the focus shows the interim placeholder line naming its donor (D-6);
+//!   timer, and the focus shows the interim placeholder line naming its donor exactly when the
+//!   hall is listed as an interim placeholder (D-6);
 //! - clicking one larva selects its town hall's standing larva and no other unit (D-10, B-281);
 //! - a train press from that selection orders `Produce` on the town hall, and the simulation turns
 //!   a larva into an egg, whose card offers only its cancel;
@@ -26,8 +27,8 @@
 //! - Setup may fund the player, spawn larva, units and structures and set a unit's energy
 //!   through `world_mut`, as the harness allows. Every order under test arrives through an input
 //!   event.
-//! - The Swarm's identities show interim placeholder media (Q0223 (b)); nothing here is their
-//!   own art.
+//! - The Swarm's identities without their own g3 atlas show interim placeholder media (Q0223
+//!   (b)); the placeholder list says which.
 
 #![allow(
     clippy::expect_used,
@@ -43,7 +44,7 @@
 #[path = "support/battle_harness.rs"]
 mod battle_harness;
 
-use battle_harness::{Harness, LOCAL_PLAYER};
+use battle_harness::{assets, Harness, LOCAL_PLAYER};
 use bevy::prelude::*;
 use client::battle_hud::card::{CardAction, CardLabel, CommandCard};
 use client::battle_hud::model::HudModel;
@@ -300,16 +301,43 @@ fn the_swarm_town_hall_larva_and_eggs_play_live() {
         line.starts_with(&format!("Larva {LARVA} · inject +")),
         "the larva line: {line}"
     );
+    // The placeholder line follows the shipped list (D-6): a listed hall names its donor, and a
+    // hall with its own atlas (the Swarm's g3 hand-in, grey matting WP-H4d) shows none.
     let focus = model(&harness).focus.expect("the hall is focused");
-    let placeholder = model(&harness)
+    let archetype = model(&harness)
         .catalog
         .archetype(focus.unit_type)
-        .and_then(|archetype| archetype.placeholder.clone())
-        .expect("the hall shows interim placeholder media");
-    assert!(
-        placeholder.starts_with("Interim placeholder media: shows "),
-        "{placeholder}"
-    );
+        .expect("the hall's archetype is in the HUD catalog");
+    let list: asset_baker::placeholders::PlaceholderList = ron::from_str(
+        &std::fs::read_to_string(assets().join(asset_baker::placeholders::PLACEHOLDER_LIST_FILE))
+            .expect("the shipped placeholder list"),
+    )
+    .expect("the list parses");
+    let slug = &harness
+        .world()
+        .catalog
+        .get(focus.unit_type)
+        .expect("the hall's row")
+        .slug;
+    let donor = list
+        .entries()
+        .find(|(_, entry)| &entry.slug == slug)
+        .map(|(_, entry)| {
+            harness
+                .world()
+                .catalog
+                .get_by_slug(&entry.donor)
+                .expect("the donor is in the catalog")
+                .display_name
+                .clone()
+        });
+    match donor {
+        Some(donor) => assert_eq!(
+            archetype.placeholder.as_deref(),
+            Some(format!("Interim placeholder media: shows {donor}").as_str())
+        ),
+        None => assert_eq!(archetype.placeholder, None, "the hall ships its own media"),
+    }
 
     // One click on a larva selects the hall's standing larva and nothing else (D-10).
     let larva = standing_larva(&harness, hall);

@@ -15,7 +15,9 @@
 //! (`support/cliff_contact_stage.rs`). The ground unit with the smallest drawn radius among
 //! those drawn at their terrain radius, wider than the band and with an opaque atlas (so its
 //! whole silhouette shows the unit), is written tangent to the wall on the low side, not
-//! selected. The RTS camera has no yaw, so with its target on the wall at
+//! selected. No shipped unit atlas is opaque since the grey matting hand-ins, so the parent
+//! boots the child from a temporary root (`support/fixture_root.rs`) in which that unit's
+//! real atlas is flattened onto an opaque slate. The RTS camera has no yaw, so with its target on the wall at
 //! `MIN_CAMERA_DISTANCE` the whole wall projects onto the canvas's centre column `x_c`. The child
 //! captures `B` (unit at the wall) and then `A` (unit written [`AWAY_CELLS`] cells away), each
 //! after the same settle frames with the clock stopped, and writes the drawn sphere and the
@@ -56,6 +58,12 @@ mod battle_harness;
 )]
 #[path = "support/cliff_contact_stage.rs"]
 mod cliff_contact_stage;
+#[allow(
+    dead_code,
+    reason = "shared by several test binaries that each use a subset"
+)]
+#[path = "support/fixture_root.rs"]
+mod fixture_root;
 #[allow(
     dead_code,
     reason = "shared by several test binaries that each use a subset"
@@ -201,7 +209,7 @@ fn silhouette(harness: &mut Harness, centre: Vec3, radius: f32) -> image::GrayIm
 /// The review poses (plan §6.2): the unit at the wall from the side, and the ground unit with
 /// the smallest terrain radius at the high side's brink (D-4).
 fn review_poses(harness: &mut Harness, wall: Wall, directory: &Path) {
-    let assets = battle_harness::assets();
+    let assets = client::resolve_assets_dir();
     let brink_type = cliff_contact_stage::brink_unit(harness.world(), &assets);
     let radius = harness
         .world()
@@ -234,15 +242,20 @@ fn run_child() {
         println!("{OUT_VAR} is not set: this child runs only under its parent");
         return;
     };
-    let mut harness =
-        gpu_battle::boot_on_gpu(client::runtime_battle::DEFAULT_BATTLE_SCENARIO, SIZE);
+    // The parent's root, in which the contact unit's atlas is an opaque fixture.
+    let assets = client::resolve_assets_dir();
+    let mut harness = gpu_battle::boot_on_gpu_from(
+        &assets,
+        client::runtime_battle::DEFAULT_BATTLE_SCENARIO,
+        SIZE,
+        client::ClientMode::LiveBattle,
+    );
     gpu_battle::ready(&mut harness);
     unit_cycling::kill_mobile_units(harness.world_mut());
     gpu_battle::run_ticks(&mut harness, 2);
 
     let wall = Wall::find(&harness.world().map);
     println!("staged wall: {wall:?}");
-    let assets = battle_harness::assets();
     let unit_type = cliff_contact_stage::contact_unit(
         harness.world(),
         &assets,
@@ -373,9 +386,24 @@ fn a_body_drawn_tangent_to_a_wall_is_not_cut_by_the_cliff() -> TestResult {
         return Ok(());
     }
     let directory = tempfile::tempdir()?;
+    // The contact unit's whole silhouette shows the unit only with an opaque atlas, and no
+    // shipped unit atlas is opaque any more: the child boots from a root where its atlas is.
+    let stand_in = {
+        let harness = Harness::boot_scenario(
+            client::ClientMode::LiveBattle,
+            client::runtime_battle::DEFAULT_BATTLE_SCENARIO,
+        );
+        cliff_contact_stage::contact_stand_in(
+            harness.world(),
+            &battle_harness::assets(),
+            SimScalar::from_f32_lossy(BAND_WIDTH),
+        )
+    };
+    let root = fixture_root::root_with_opaque_atlas(&battle_harness::assets(), &stand_in);
     let mut command = gpu_run::offscreen_gpu_command(&std::env::current_exe()?);
     command.args(["--ignored", "--exact", "--nocapture", CHILD]);
     command.env(OUT_VAR, directory.path());
+    command.env("SPACE_SCUFFLE_ASSETS", root.path());
     let driver = command.driver().map_or("unknown", gpu_run::GpuDriver::name);
     command.assert_passes_validation(CHILD);
 

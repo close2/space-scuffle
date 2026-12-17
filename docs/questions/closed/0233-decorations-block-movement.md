@@ -28,3 +28,5 @@ in all, and every other non-abyss cell is walkable. So trees will be few until m
 Everything in the plan is built under (a). (b) can be added later without redoing anything.
 
 ## Answer
+
+(a) Decorations never block movement or sight (presentation-only; tall decorations only on unwalkable or line-of-sight blocker cells) — agreed (2026-12-16).

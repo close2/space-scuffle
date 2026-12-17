@@ -20,3 +20,5 @@ setup until its media exists (Q0182), and Q0173's answer schedules Swarm media u
 
 ## Answer
 
+
+(a) No media from this plan; fold into the Swarm media pipeline — agreed (2026-12-16).

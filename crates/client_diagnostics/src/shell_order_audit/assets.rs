@@ -126,7 +126,8 @@ impl Inventory {
         Ok(index)
     }
 
-    /// Records one actual CPU image revision once per extraction epoch.
+    /// Records one actual CPU image revision once per extraction epoch; a render-world-only
+    /// flipbook atlas is recorded by its source (PNG digest and texture shape).
     pub(super) fn image(
         &mut self,
         world: &World,
@@ -137,12 +138,29 @@ impl Inventory {
         if let Some(index) = self.epoch.get(&key) {
             return Ok(*index);
         }
+        // A flipbook atlas lives only in the render world (B-388): it leaves `Assets<Image>`
+        // once uploaded, so it is always recorded by its immutable source, the PNG digest and
+        // texture shape the client recorded, which stands for its pixels.
+        if let Some(source) = world
+            .get_resource::<client::FlipbookRegistry>()
+            .and_then(|registry| registry.atlas_source(handle))
+        {
+            return self.admit(
+                key,
+                format!(
+                    "render-world flipbook atlas; size={:?}; dimension={:?}; format={:?}",
+                    source.size, source.dimension, source.format
+                ),
+                source.png_digest.as_bytes(),
+                limit,
+            );
+        }
         let image = world
             .resource::<Assets<Image>>()
             .get(handle)
             .ok_or_else(|| AuditError::NotReady(format!("image {:?}", handle.id())))?;
         self.admit(
-            format!("image:{:?}", handle.id()),
+            key,
             format!(
                 "{:?}; sampler={:?}; view={:?}",
                 image.texture_descriptor, image.sampler, image.texture_view_descriptor
