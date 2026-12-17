@@ -201,7 +201,10 @@ fn older_source_holds_the_overlap() -> TestResult {
         step(&mut world);
         check_attribution(&world);
     }
-    assert!(world.creep().source_of(older).is_none(), "the older source stopped");
+    assert!(
+        world.creep().source_of(older).is_none(),
+        "the older source stopped"
+    );
     let attribution = world.creep().attribution();
     for &cell in &overlap {
         assert_eq!(

@@ -598,7 +598,7 @@ fn golden_orders_at_tolerance_zero_equal_single_unit_commands() -> Result<(), Bo
 /// faction's ID and words, little-endian) equals the recorded one.
 #[test]
 fn creep_attribution_is_identical_on_every_target() -> Result<(), Box<dyn Error>> {
-const CHECKPOINTS: [(u32, u64); 4] = [
+    const CHECKPOINTS: [(u32, u64); 4] = [
         (1, 0x4bc4_4d15_a7bd_2df5),
         (8, 0x2b64_ab39_d6b5_40de),
         (60, 0x8eb3_4f85_925c_f3cb),
