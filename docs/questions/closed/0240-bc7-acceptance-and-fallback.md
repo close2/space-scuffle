@@ -49,3 +49,23 @@ in §6 of the plan's evidence file). One more option follows.
 Default meanwhile is unchanged: **(d)**, no compression, with nothing shipped until you answer.
 
 ## Answer
+
+Answered through [Q0237](0237-flipbook-memory-budget-and-frames.md) (owner, 2026-12-17; the owner had not seen this
+question): 48 frames per clip "combining BC7 + mips + transparent-border trim + per-match working set" (Q0237 (b)), and
+"agents convert today's approved atlases to BC7/KTX2 and provide a side-by-side comparison sheet (including the 8
+most-changed frames) before switching" (Q0237 (d)). That is option **(e)**: compression everywhere, judged by the
+owner's look at the sheet.
+
+## Resolution
+
+Plan [`2026-12-16-flipbook-media-memory`](../../plans/2026-12-16-flipbook-media-memory.md), Amendment 2 §A2.3
+(branch `plan-media-memory-a2`, 2026-12-17):
+
+- D-7 and D-7′ are still computed and reported, but they are no longer acceptance bars. S-1 and S-1′ are retired.
+- The acceptance step before the game switches is the owner's look at a new side-by-side sheet: 8 seeded identities
+  plus the 8 most-changed frames by a ranking fixed in advance. That look is asked as
+  [Q0241](../open/0241-bc7-sheet-history-and-small-gpus.md) (a).
+- The per-identity RGBA8 fallback stays, but only for identities the owner names (`media_style.ron`
+  `gpu_format.rgba8`, empty by default).
+- Option (d), no compression, cannot hold 48 frames: the largest match would need 9.0 GiB, so it is not taken.
+  Option (f) is not needed.

@@ -523,3 +523,38 @@ plan's WP1 → the memory plan's WP1–WP3 → this plan's WP2, WP3 → WP-O →
 untouched. Step 4: `placeholders install` copies the donor's companion too.
 
 **A1.5 R-1 is retired** (no frame loss). Q0236 (c)'s default text is updated to (b′).
+
+## Amendment 2 (orchestrator, 2026-12-17): 48 frames, the 4096/2048 MiB budget, masters in the media repository
+
+**Why.** The owner answered Q0236 (all defaults) and Q0237 (2026-12-17). Plan
+[`2026-12-16-flipbook-media-memory`](2026-12-16-flipbook-media-memory.md) Amendment 2 carries Q0237's answers.
+
+**A2.1 Frames.**
+
+- A companion `<slug>.damaged` is baked with the memory plan's `frame_budget`, now 48 per slice. That plan's §A2.1
+  caps the composed array: `floor(256 / (slices + companion slices))` per slice.
+  - Every identity today has at most 4 slices, so with its companion it is at most 5 × 48 = 240 layers.
+  - A bake that would compose more than 256 is refused with a typed error.
+- A1.3's "24 by default" reads "48 by default".
+- The packed form (D-2 (a), still accepted) follows the same cap.
+
+**A2.2 Memory.** All 150 companions at 48 frames take 2.34 GiB of BC7 + mips untrimmed, and about 1.15 GiB trimmed. In
+the largest match they add 0.66 GiB to the trimmed working set (2.26 against 1.60 GiB; memory plan §A2.2).
+
+| Budget | Largest match, after the memory plan's WP5 (trim) | Before WP5 |
+|---|---|---|
+| default 4096 MiB | damaged clips at full resolution | damaged clips left out |
+| 2048 MiB (`2gib`) | damaged clips left out; D-3's fallback shows the undamaged clip | everything at half resolution, damaged clips included (`half`) |
+
+Smaller matches may keep them under both budgets. WP4 here reports the tier per preset for the largest match.
+
+**A2.3 Masters.**
+
+- The companion's PNG master goes to the media repository's `masters/textures/<slug>.damaged.png` and is cited by the
+  provenance's `master` field (memory plan §A2.6).
+- §9 step 3 bakes with `--media-checkout`, then pins with `masters pin` before the game repository's commit (memory
+  plan §A2.10).
+- A1.4's `placeholders install` copies the donor companion's KTX2 and records, not a PNG.
+
+**A2.4 Order.** This plan's WP1 → the memory plan's WP1, WP-M1, WP2, WP1b, WP3 → this plan's WP2, WP3 → the memory
+plan's WP5 and WP-M3 → WP-O → WP4. The memory plan's §A2.8 has the full table.

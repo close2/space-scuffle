@@ -18,9 +18,9 @@ golden replay, checksum schema or gameplay value changes (§9).
 - Claims not confirmed while planning are marked **verify**; each is checked by the work package that names it.
 - Later decisions are appended as `## Amendment N (orchestrator, YYYY-MM-DD): <decision>`, numbered from 1.
 - An `## As built` section follows each merge.
-- Owner decisions: §12 and [Q0237](../questions/open/0237-flipbook-memory-budget-and-frames.md), each with the
+- Owner decisions: §12 and [Q0237](../questions/closed/0237-flipbook-memory-budget-and-frames.md), each with the
   default agents build meanwhile.
-- Numbers (pre-assigned): Q0237, Q0240 (Amendment 1); **B-392** reserved for WP0's aliasing measurement (registered only if WP0 shows it);
+- Numbers (pre-assigned): Q0237, Q0240 (Amendment 1), Q0241 (Amendment 2); **B-392** reserved for WP0's aliasing measurement (registered only if WP0 shows it);
   **B-393** released. No schema number.
 
 ---
@@ -544,7 +544,7 @@ default text (c) updated. Summary:
 
 ## 12. Decisions for the owner
 
-[Q0237](../questions/open/0237-flipbook-memory-budget-and-frames.md), defaults in bold:
+[Q0237](../questions/closed/0237-flipbook-memory-budget-and-frames.md), defaults in bold:
 
 - (a) Budget: **2048 MiB of flipbook texture memory (a 4 GiB GPU)**, stepping down by dropping damaged clips first,
   then resolution / another figure / a different order (resolution before damaged clips).
@@ -782,3 +782,384 @@ forward, for the owner via Q0240: RGBA8 (S-1′ as fired); new bars registered b
 on frames outside the shipped set; BC7 for mips 0–1 with RGBA8 below (about 94 % of the texels compressed). One doc
 error found and fixed: `gpu_texture::ENCODER` claimed every texel's colour is scored, but transparent texels are not
 (`IgnoreTransparentColour`) and decode black; no behaviour changed.
+---
+
+## Amendment 2 (orchestrator, 2026-12-17): the owner's answers to Q0237: 48 frames, a 4096/2048 MiB budget ladder, the owner's look as the BC7 acceptance, PNG masters in the media repository
+
+**Trigger.** The owner answered [Q0237](../questions/closed/0237-flipbook-memory-budget-and-frames.md) on `main`
+(`79dce325`):
+
+- (a) the budget targets **4096 MiB**, so that 48 frames and the separate damaged clips (about 2.25 GiB for the
+  largest match) load at full quality, while a **2048 MiB** budget still works through the automatic step-down
+  (damaged clips first, then half resolution);
+- (b) **48 frames per clip**, made affordable by BC7, mips, trim and the per-match working set;
+- (c) keep **only the compressed KTX2 files** in the game repository and the **PNG masters in the media repository**
+  (`close2/space-scuffle-media-pipeline`, local clone `~/scratch/media-pipeline`);
+- (d) agents convert today's approved atlases to BC7/KTX2 and give the owner a side-by-side comparison sheet,
+  including the 8 most-changed frames, **before the game switches**.
+
+The owner had not seen [Q0240](../questions/closed/0240-bc7-acceptance-and-fallback.md) (on branch
+`media-memory-wp1`, `c77a3377`). There, WP1's pre-registered bars both stopped the work. D-7 stopped it at S-1, and
+D-7′ (Amendment 1) stopped it at S-1′: all 153 atlases miss. The diagnosis (evidence §6 on that branch;
+`~/scratch/bc7-diag/REPORT.md`) found BC7 at normal quality for its kind: `texture-compressor` matches `bc7enc_rdo`
+and `bc7e` at their best settings. The bars are simply stricter than any BC7 encoder reaches. Answers (b) and (d)
+settle what Q0240 asked. Uncompressed files (Q0240's default (d)) cannot hold 48 frames: the largest match would need
+9.0 GiB even trimmed (§A2.2). The owner asked for BC7 and named their own look at the sheet as the step before the
+switch. That is Q0240's option **(e)**: compression everywhere, judged by the owner's look. This amendment adopts it
+and closes Q0240 with that resolution.
+
+Where the sections Amendment 2 builds on live: Amendment 1 (§A1.1–§A1.5) is on this branch
+(`plan-media-memory-a2`, merged from `plan-media-memory-a1` `8e104aa9`). WP1's as-built sections (§As built: WP1,
+§A1.6) and evidence §4–§6 stay on branch `media-memory-wp1` (`c77a3377`), whose commits mix code and documents. They
+reach `main` when that branch merges. That branch merges this one first (§A2.8), so the two sets of sections meet
+there.
+
+Numbers: **Q0241** (the owner's look at the sheet, the history rewrite, the budget on 2 GiB cards; §A2.7). No new bug
+and no schema number.
+
+### A2.1 48 frames per slice (D-6 amended)
+
+- `media_style.ron`'s `frame_budget` default becomes `(per_slice: 48, max_per_atlas: 256, trim_margin_mip: 3)`.
+- 48 of the 96 source frames is every second frame: 12 distinct frames a second, still cross-faded by D-8. The
+  source clips already hold every frame, so nothing new is generated or matted.
+- **The layer cap counts the companion.** The client composes an identity's atlas and its damaged companion into one
+  array (D-4), so the cap applies to the composed array, not to either file:
+  `frames_per_state = min(per_slice, source frames, floor(max_per_atlas / (slices + companion slices)))`.
+  - An identity with 4 slices and a damaged companion has 5 × 48 = 240 layers, which is within 256.
+  - `concept_video` (6 slices, no companion) gets floor(256 / 6) = 42.
+  - The bake refuses a composed count above `max_per_atlas` with a typed error. WP3's composition checks the same
+    bound against the device's `max_texture_array_layers`.
+- As before, agents re-bake nothing (§10). Today's atlases keep their 8 to 32 frames per slice until the owner
+  re-bakes them (`rebake --frames 48`, or the default once it is 48).
+
+### A2.2 Memory at 48 frames (supersedes §3.3's working figures and §A1.3's columns)
+
+The method is §3.3's: 150 default identities with *F* frames per slice, plus a damaged companion of *F* frames each.
+Bytes scale linearly with frames, so each figure is §3.3's 24-frame figure × 2. The untrimmed working-set figures are
+§A1.3's 24-frame figures × 2. Values in GiB of GPU memory:
+
+| Frames | Damaged | RGBA8 | BC7 | BC7 + mips | + trim | Working set, untrimmed (before WP5) | Working set, trimmed |
+|---|---|---|---|---|---|---|---|
+| 24 | yes | 12.02 | 3.01 | 4.01 | 1.96 | 2.29 | 1.13 |
+| 48 | no | 17.02 | 4.25 | 5.67 | 2.77 | 3.24 | **1.60** |
+| **48** | **yes** | **24.04** | 6.01 | 8.01 | 3.92 | 4.58 | **2.26** |
+
+Each budget tier of the largest match at 48 frames, against the two budgets. The tier the ladder picks is in bold.
+
+| Tier (`first_mip`, damaged) | Trimmed | Untrimmed | Budget 4096 MiB (4.00 GiB) | Budget 2048 MiB (2.00 GiB) |
+|---|---|---|---|---|
+| `full` (0, yes) | 2.26 | 4.58 | trimmed: **picked**; untrimmed: too much | too much |
+| `full_without_damaged` (0, no) | 1.60 | 3.24 | untrimmed: **picked** | trimmed: **picked**; untrimmed: too much |
+| `half` (1, yes) | 0.56 | 1.15 | – | untrimmed: **picked** |
+| `half_without_damaged` (1, no) | 0.40 | 0.81 | – | – |
+| `quarter_without_damaged` (2, no) | 0.10 | 0.20 | – | – |
+
+Reading:
+
+- With trim (WP5), the 4096 MiB budget shows 48 frames and damaged clips at full resolution, as the owner asked.
+- A 2048 MiB budget steps down to full resolution without damaged clips.
+- Before WP5 the ladder still works, one tier lower in each column. So WP5 is ordered before the owner's 48-frame
+  re-bakes (§A2.8).
+- Uncompressed (Q0240 (d), RGBA8 + mips, trimmed working set) would need 9.0 GiB at `full`. Under 4096 it falls
+  to `half` (2.26 GiB): half resolution everywhere. BC7 is therefore a precondition of answer (b), not an option beside it.
+- **Today's atlases** (8 to 32 frames, no companions) take 1,599 MiB of BC7 + mips for all 153 (evidence §4). That
+  fits `full` under either budget before and after WP5.
+
+**Disk.** Measured in evidence §4: Zstandard-supercompressed BC7 + mips takes about 72 KiB a frame untrimmed
+(335.9 MiB for 4,778 frames). Trim lowers this a little, since transparent blocks already compress to almost nothing.
+A full re-bake at 48 frames with damaged companions has about 24,600 frames:
+
+| Store | Size |
+|---|---|
+| KTX2, game repository | ≈ 1.7 GiB (upper bound, untrimmed) |
+| PNG masters, media repository | ≈ 4.2 GiB (180 KiB a frame, §3.3) |
+
+GitHub refuses a single push over 2 GiB, so the owner pushes a full re-bake of KTX2 files in batches (§10 step 3).
+
+**CI's 13 GiB per target (B-388).** On lavapipe, texture bytes are host memory.
+
+- Today `main` uploads 4.01 GiB of RGBA8 at startup. B-388 measured a peak of 7.0 GiB with it, so non-texture memory
+  is about 3 GiB.
+- After WP3, a test session uploads only its working set at its tier:
+  - at most 3.24 GiB at 48 frames under 4096 before WP5;
+  - 2.26 GiB after WP5;
+  - 1.56 GiB with today's frames.
+- So per-session tests fall below today's peak even after the owner's 48-frame re-bakes. **CI tests do not need to
+  load fewer atlases per session.**
+
+**Tests that cycle the whole catalog must not upload it all at once.** These are the attack snapshots, the Lab cycle,
+`unit_cycling` and any test that spawns every identity. At 48 frames with companions the whole catalog is:
+
+| Catalog form | GPU memory | Peak with the ~3 GiB rest |
+|---|---|---|
+| untrimmed | 8.01 GiB | 11 GiB: inside 13, but no margin |
+| trimmed | 3.92 GiB | inside 13, with margin |
+
+Rule (WP3): such a test walks the catalog **faction by faction**, each faction one working set released before the
+next. The test harness asserts that uploaded atlas bytes never exceed the session budget (§A2.5). WP6's bar for peak
+memory in CI is **≤ 10 GiB per test process** (3 GiB under the limit), measured after WP3, after WP5 and after the
+owner's first 48-frame re-bake.
+
+### A2.3 D-7 and D-7′ are reported, no longer acceptance bars; the owner's sheet is the acceptance (D-7 amended)
+
+- **Retired as bars:**
+  - D-7's BC7 bar (colour PSNR 40 dB, alpha PSNR 44 dB, max alpha error 24 at mip 0);
+  - D-7′'s P1, P2 and P3 (§A1.2);
+  - stop rules S-1 and S-1′.
+- **Still computed:** `encode-gpu --report` computes both every run and writes them to the evidence and the sheet's
+  index as **information**: per atlas the worst level and backdrop, and the margin to the old bar. Nothing fails on
+  them, and nothing is tuned to them.
+- **D-7's other checks stay as bars**, because they test our pipeline rather than BC7's quality:
+  - KTX2 structure, digest, layers and mip chain (`encode-gpu --check`);
+  - byte reproduction (`--check --exact`);
+  - the trimmed-against-untrimmed GPU draw within 1/255 (WP5).
+- **The GPU check (WP2) changes its reference.** A bubble drawn from the KTX2 is compared with the **CPU decode of
+  the same KTX2**, sampled by the CPU trilinear sampler of §A1.6 (`gpu_texture::sampler`). The tolerance is 2/255 per
+  channel, the filtering rounding. It is no longer compared with the PNG within BC7 bars: the GPU path must be exact,
+  and the owner judges how BC7 looks.
+- **The per-identity RGBA8 fallback stays as a mechanism.** Its trigger changes from "misses D-7′" to "**the owner
+  names the identity**":
+  - `media_style.ron` gains `gpu_format: (rgba8: [])`, a list of atlas names, empty by default. Data, not code
+    (C5, C6).
+  - `encode-gpu` writes a listed identity and its companions as RGBA8, with `ss.fallback = "owner"`.
+  - The client rule of §A1.4 is unchanged: BC7, or RGBA8 with `ss.fallback`.
+  - Each listed identity costs about 3× its BC7 bytes more, and WP3's tier arithmetic counts it.
+
+**The sheet (acceptance step, before the switch).** WP1's continuation renders it once from the encode it would commit,
+into `~/scratch/media-memory-wp1/run4/owner-sheet/`, with `sheet.md` as the index. Rows:
+
+1. **8 seeded identities**, D-7's seeded draw from the catalog, 2 per faction.
+2. **The 8 most-changed frames.** The ranking is fixed before the run:
+   - every frame of every shipped atlas is ranked by the 99th percentile of ΔE₀₀ over its footprint (§A1.2), at
+     mip 0, composited over mid grey (sRGB 128);
+   - at most one frame per atlas, so that the 8 rows show 8 atlases; the full per-frame ranking is in the report;
+   - ties go to the atlas name, then the frame index.
+
+   The sheet names the rank, atlas, slice and frame of each row.
+
+Columns of each row:
+
+| Column | Contents |
+|---|---|
+| (1) | PNG master and BC7 decode side by side at 512 px, over a checkerboard |
+| (2) | the same over the terrain's mid tone |
+| (3) | the play-scale pair at 262, 58 and 19 px (the CPU trilinear sampler, as run3), each also 4× nearest-neighbour |
+| (4) | a ΔE₀₀ heat map at a fixed scale of 0 to 10 |
+
+The sheet also carries 2-second side-by-side animations (24 fps, D-8 blending) of the 8 most-changed rows. Its index
+lists the reported D-7 and D-7′ numbers of each row.
+
+**Acceptance.** The owner answers [Q0241](../questions/open/0241-bc7-sheet-history-and-small-gpus.md) (a). Until then
+the game does not switch: no KTX2 is committed under `assets/`, and WP2 does not merge to `main`. The code of WP2,
+WP3, WP-M1 and WP4 may be built and merged meanwhile, on fixtures, as long as it does not make the client read
+shipped KTX2s.
+
+Possible answers:
+
+| Answer | What happens |
+|---|---|
+| "accept" | WP1b commits the files |
+| "accept except X, Y" | X and Y go to `gpu_format.rgba8`, with the memory cost reported |
+| "reject" | a new amendment |
+
+### A2.4 Digest of the master in the KTX2 (D-2 amended)
+
+`ss.source_png_blake3` becomes **`ss.source_png_sha256`**, the PNG master's SHA-256. This is the digest the provenance
+already records as `atlas_sha256` (`provenance.rs`), so one digest links master, provenance and GPU file.
+
+Client admission (WP2) compares that key with the identity's provenance `atlas_sha256` as a string. It no longer reads
+or hashes the PNG.
+
+- `SharedAtlases` is keyed by `(ss.source_png_sha256, frame split)` from the KTX2 header, replacing the PNG's blake3.
+- `AtlasSource.png_digest` becomes `master_sha256`.
+
+This is needed for answer (c) (§A2.6), and WP1 changes it before any KTX2 is committed, so no committed file changes.
+
+### A2.5 Budget ladder (D-5 and §6.2 amended)
+
+`assets/catalog/media_budget.ron` becomes:
+
+```ron
+(
+    format_version: 1,
+    // GPU bytes of the session's flipbook atlases (KTX2 level sizes), in MiB. The owner's target (Q0237 (a)):
+    // 48 frames with damaged clips at full resolution on a 4 GiB card. The client never queries the device.
+    budget_mib: 4096,
+    // Named budgets a player (or a test) selects with `--media-budget <name>`; the default is `budget_mib`.
+    presets: [(name: "4gib", budget_mib: 4096), (name: "2gib", budget_mib: 2048)],
+    tiers: [
+        (name: "full", first_mip: 0, damaged: true),
+        (name: "full_without_damaged", first_mip: 0, damaged: false),
+        (name: "half", first_mip: 1, damaged: true),
+        (name: "half_without_damaged", first_mip: 1, damaged: false),
+        (name: "quarter_without_damaged", first_mip: 2, damaged: false),
+    ],
+)
+```
+
+- **Command line:**
+  - `--media-budget <preset>` and `--media-budget-mib <n>` select the budget;
+  - `--media-tier` still forces a tier;
+  - an unknown name is a typed error.
+- **Step-down:** within the chosen budget it is automatic and deterministic, exactly as D-5 says.
+- **What the game cannot do:** pick `2gib` by itself on a 2 GiB card. It cannot know the card's memory without O-5's
+  device query.
+- **On a 2 GiB card under the default `4gib`:** the largest match asks for 2.26 GiB, and the driver pages; it runs
+  slower and does not fail.
+- **The media summary line** names the budget and the tier, for example "Media: full detail with damaged clips,
+  2.26 of 4.00 GiB (4gib)".
+- **The owner's choice:** whether the game should read the driver's memory hint to pick the preset (O-5, reopened as
+  a question) is Q0241 (c). The default is no: the player's setting.
+- **WP3 tests:** the shipped file loads; and the tier choice is checked for the largest match's 48-frame working set
+  under both presets, trimmed and untrimmed, on synthetic headers, against the table of §A2.2.
+
+### A2.6 PNG masters move to the media repository (answer (c)); new work packages WP-M1 to WP-M4
+
+**What reads the masters today** (survey of `main` `79dce325`, 2026-12-17). There is no Git LFS: the 153 atlas PNGs
+are 908 MiB of plain blobs under `assets/textures/`.
+
+| Reader | Needs | Becomes |
+|---|---|---|
+| `client::media` `SharedAtlases::admit` (`read_unit_media` blake3, `decode`, upload) | digest, pixels | KTX2 header and upload (WP2, §A2.4) |
+| `client_diagnostics` `runtime_capture/media.rs` | decode, frame size, digest | KTX2 header: layers, size, `ss.source_png_sha256` (WP-M2) |
+| `client_diagnostics` `showcase/mod.rs`, `storyboard.rs` (`load_unit_media` as "has media") | decode | manifest and KTX2 header (WP-M2) |
+| `client_diagnostics` `frame_budget/fixture.rs` (hard-links `textures/`) | files exist | unchanged; links KTX2s |
+| `asset_baker` `media_audit` (`load_unit_media`, digest, mode atlas `png.is_file()`) | pixels, digest, existence | split: the **repository part** (manifests, provenance, KTX2 header, digest equality, placeholders) stays offline; the **master part** (SHA-256 and pixel checks of the master) runs in the media verification (WP-M1) |
+| `asset_baker` `provenance::check_files`, placeholder `donor_atlas_sha256` | SHA-256 of the PNG | the master's file in the media checkout (WP-M1); in the repository, the KTX2's `ss.source_png_sha256` equals `atlas_sha256` |
+| `asset_baker` `media_verify` (`check_files`, `check_rebake`) | SHA-256; re-bake byte equality | also fetches the master at its pinned commit; adds `encode-gpu --check --exact` from it (WP-M1) |
+| `asset_baker` `matte_check`, `matte_sheet`, `encode-gpu` | pixels | read masters from `--media-checkout <dir>` (WP-M1) |
+| `asset_baker` `placeholders install` | copies the donor PNG | copies the donor KTX2 and records (WP-M3) |
+| `asset_baker` bake, `rebake`, `bake-mode-videos` | write the PNG | write the PNG into the media checkout (`<dir>/masters/textures/`) and the KTX2 and records into `assets/textures/` (WP-M1) |
+| client tests: `runtime_media_tests` (digest, copies, `exists`, pixel-exact c4), `lab_portrait_gpu_tests`, `round2_visual_tests`, `battle_card_tests`/`support/fixture_root.rs` | digest, pixels, copies | KTX2 digest; pixels from a CPU BC7 decode of the KTX2 (`bcdec_rs`, a dev-dependency of `client`); copy KTX2s (WP-M2) |
+| asset_baker tests: `media_tests`, `provenance_tests::every_shipped_provenance_file_verifies`, `placeholder_tests`, `matte_v2_tests`, `plates_tests` (shipped atlases) | pixels, SHA-256 | the repository part offline; master parts on committed fixtures, as `plates_tests` T-M1/T-M2 already do for clips (WP-M1, WP-M3) |
+| `crates/gate/suites.ron` "shipped atlases", "media" (`assets/textures/**`) | paths | unchanged: KTX2 changes still match |
+
+**Where the masters live.** In the media repository at `masters/textures/<atlas>.png`. This covers default atlases,
+`<slug>.damaged`, `<slug>-<mode>` and `concept_video`. Masters are content-addressed by the provenance's existing
+`atlas_sha256`.
+
+- **The citation.** Each provenance record gains an optional `master: (commit: "<40 hex>", path:
+  "masters/textures/<atlas>.png")`. It names the repository of `assets/media/media_repository.ron`, the same pattern as
+  the clips' and plate sets' `media` citation of plan `2026-12-09-grey-backdrop-ml-matting` Amendment 7.
+  - Absent means the master is still in this repository. Records keep their bytes until WP-M3 writes it.
+  - After WP-M3 it is required.
+  - The commit must be an ancestor of the media repository's `main`, as for clips.
+- **How tools find masters locally.** `asset_baker --media-checkout <dir>` (default `$SPACE_SCUFFLE_MEDIA`) points at a
+  clone such as `~/scratch/media-pipeline`. A tool that needs a master's pixels reads `<dir>/<path>` and checks its
+  SHA-256 against `atlas_sha256`. A missing file, or a different digest because the checkout is at another commit,
+  is a typed error that names the commit and path. Nothing falls back (charter §1.2).
+- **Pinning.** `asset_baker masters pin --commit <sha>`:
+  - fills `master` for each record whose master file at that media commit has the recorded `atlas_sha256`;
+  - refuses a record whose master is missing there.
+  - The owner runs it after pushing the media repository and before committing the game repository (§10). The audit
+    on `main` refuses an unpinned record once WP-M3 has landed.
+
+**CI without the media repository.** Every game-repository job needs no masters after WP-M2: gate, tests, GPU tests,
+determinism and the throughput job. Shipped KTX2s are the runtime assets (charter §1.2, real files from runtime
+paths). `cargo gate` stays offline.
+
+The existing **`media-verify` job** already makes a blobless clone of the public media repository and sparse
+checkouts of pinned paths. Its key gains `masters/`, and it adds `masters/textures/<atlas>.png` at each record's
+`master.commit`. Over them it runs:
+
+- the master's SHA-256;
+- `encode-gpu --check --exact`, which re-derives the KTX2 byte for byte (`texture-compressor` is deterministic,
+  evidence §4);
+- the existing re-bake.
+
+So every committed KTX2 is proven to come from a cited master, and every master from its cited clips and plates.
+
+**History size.** Measured 2026-12-17, after the history rewrite of that day:
+
+- The game repository's pack is 2.45 GiB.
+- Its history holds 191 atlas PNG blobs (152 paths), **1.02 GiB packed**.
+
+Removing the PNGs from the tree (WP-M3) shrinks a checkout by 908 MiB. It does **not** shrink a clone: the old blobs
+stay in history until a rewrite. The real gain is future growth:
+
+| Per full 48-frame re-bake with companions | Size |
+|---|---|
+| Game repository grows by (KTX2 only) | ≈ 1.7 GiB |
+| Media repository grows by (masters) | ≈ 4.2 GiB |
+| Game repository would grow by, if masters stayed | ≈ 5.9 GiB |
+
+A rewrite that drops the PNG blobs from the game repository's history saves about 1.0 GiB, 42 % of the pack. It is the
+owner's decision (Q0241 (b); force push needs ruleset 26393726 disabled for a moment, as on 2026-12-17). It is WP-M4,
+and is not done by default.
+
+**The move does not touch:** manifests, provenance clip and plate citations, interim-placeholder sanction
+(`assets/media/interim_placeholders.ron`: a placeholder is still a byte-identical copy of its donor, now its KTX2 plus
+records; audited `InterimPlaceholder`, labelled in the client).
+
+### A2.7 Q0241 (new) and Q0240 (closed)
+
+- **Q0240** moves to `closed/`. Its resolution: answered by the owner's Q0237 (b) and (d) (2026-12-17). The answer is
+  option (e): BC7 everywhere; D-7 and D-7′ are reported only; the owner's look at the sheet is the acceptance; the
+  RGBA8 fallback applies only to identities the owner names. This is Amendment 2 §A2.3.
+- **[Q0241](../questions/open/0241-bc7-sheet-history-and-small-gpus.md)** asks three things:
+  - (a) the owner's look at the sheet (accept, accept except named identities, or reject). Default: nothing switches
+    until answered.
+  - (b) rewrite the game repository's history to drop the old PNG blobs. Default: no.
+  - (c) whether the game picks the `2gib` budget by itself from the driver's memory hint. Default: no; the player's
+    `--media-budget` setting.
+
+### A2.8 Work packages, in order (supersedes §8's order)
+
+| # | WP | Size, crates | Depends on | Notes |
+|---|---|---|---|---|
+| 1 | **WP1 (continued)**: §A2.9 | M; `asset_baker` | – | code and evidence only; the sheet for Q0241 (a); no KTX2 under `assets/` |
+| 2 | **WP-M1**: masters in the media repository, tool side | M; `asset_baker`, `tools/media_verify/run`, `.github/workflows/ci.yml` | WP1 merged | the `master` citation (optional), `--media-checkout`, `masters pin`, bake and re-bake writing masters to the checkout, master part of `media_audit` and `media_verify`, `encode-gpu --check --exact` in `media-verify`; tests on a committed fixture media repository (the T-M1/T-M2 pattern) |
+| 3 | **WP2**: the client reads KTX2 | M; `client` | WP1 merged | §A2.3's GPU reference (KTX2 CPU decode); §A2.4's admission by `ss.source_png_sha256`; built and merged in parallel with WP-M1 (one `asset_baker` builder, one `client` builder); **does not merge until WP1b** |
+| 4 | **WP1b**: commit the converted set | S; `assets/textures/` | Q0241 (a) accepted | `encode-gpu --all` with the accepted code, byte-identical to the sheet's encode (`--check --exact`); the `media_tests` shipped-set check; `gpu_format.rgba8` from the answer |
+| 5 | **WP3**: working set, the 4096/2048 ladder, companions | L; `client`, `assets/catalog/media_budget.ron` | WP2 | §A2.5; the faction-by-faction rule and the upload-bytes assertion for catalog-cycling tests (§A2.2) |
+| 6 | **WP-M2**: game-side readers off the PNG | M; `client`, `client_diagnostics`, their tests | WP2 | §A2.6 table rows for `client`/`client_diagnostics`; `bcdec_rs` dev-dependency; re-records only shots that read atlas pixels, listed |
+| 7 | **WP5**: trim | M; `asset_baker`, `client` shader | WP2 | before the owner's 48-frame re-bakes (§A2.2) |
+| 8 | **WP4**: cross-fade every slice | S; `client`, shader | – | any time |
+| 9 | **WP-M3**: the move | M; `assets/textures/`, media repository, `placeholders`, tests | WP1b, WP-M1, WP-M2 | the orchestrator commits and pushes the 153 masters (and mode atlases, `concept_video`) to the media repository's `masters/textures/`; `masters pin`; `git rm` of the PNGs; `placeholders install` copies KTX2s; `cargo gate full`; **before** any 48-frame re-bake reaches `main`, so no new master enters the game repository |
+| 10 | **WP-O**: the owner's re-bakes at 48 frames and damaged companions | owner | WP3, WP5, WP-M3; damaged-media WP2, WP3 | §10 as amended in §A2.10 |
+| 11 | **WP6**: acceptance | S; verifier | WP3; again after WP5 and after WP-O's first batch | peaks ≤ 10 GiB per CI test process; the tier per preset; a capture for the owner |
+| 12 | **WP-M4**: history rewrite | S; orchestrator | Q0241 (b) = yes, after WP-M3 | `git filter-repo` of `assets/textures/*.png`, backups and `refs/prereg` as on 2026-12-17 |
+
+### A2.9 What the `media-memory-wp1` builder does next
+
+1. **Merge.** Merge `plan-media-memory-a2` into `media-memory-wp1`. Three conflicts are expected:
+   - the plan's tail: keep §A1.6 before Amendment 2;
+   - `docs/plans/README.md`'s row: take this branch's row and append WP1's as-built words;
+   - `docs/questions/open/0240-…`, deleted here and edited there: take the deletion, since the closed file here
+     carries that branch's full text.
+2. **Retarget the code** (no new module):
+   - `encode_identity` falls back to RGBA8 only for atlases listed in `media_style.ron`'s new `gpu_format.rgba8`,
+     with `ss.fallback = "owner"`;
+   - D-7 and D-7′ stay in `--report`, marked as information, and nothing fails on them;
+   - `ss.source_png_blake3` becomes `ss.source_png_sha256` (§A2.4);
+   - `frame_budget.per_slice` becomes 48, with the composed-layer cap of §A2.1 and its typed error;
+   - `--owner-sheet` renders §A2.3's sheet, including the fixed most-changed ranking and the heat map.
+3. **Tests:**
+   - the fallback by list (an unlisted identity never falls back, whatever D-7′ says);
+   - the sha256 key round trip and a stale digest refused;
+   - the 48-frame default and the cap with a companion (4 slices + companion = 240 accepted; a composed count over 256
+     refused);
+   - the most-changed ranking on a fixture: one per atlas, the tie order;
+   - remove the tests of S-1′ behaviour.
+4. **Run once:** `encode-gpu --all --check --exact --report --owner-sheet` over a scratch copy of `assets/textures/`
+   into `~/scratch/media-memory-wp1/run4/`. Write evidence §7 with the sizes, the reported D-7 and D-7′ table, the
+   most-changed list and the sheet path.
+5. **Commit code and evidence, no KTX2.** Then `git merge origin/main`, clippy, fmt, `cargo gate quick`, and hand
+   back. The orchestrator relays the sheet to the owner through Q0241 (a).
+
+### A2.10 §10, §11, §12 and the damaged-media plan
+
+- **§10 (owner hand-off) becomes:**
+  1. Bake into a media checkout: `--media-checkout ~/scratch/media-pipeline`, so the master PNG goes to
+     `masters/textures/`, and the KTX2 and records go to `assets/textures/`.
+  2. `matte-sheet` review.
+  3. Commit and push the media repository.
+  4. `asset_baker masters pin --commit <media sha>`.
+  5. `audit-media --strict`, `encode-gpu --all --check` and `tools/media_verify/run`.
+  6. Commit the game repository, in pushes under 2 GiB.
+
+  The default frames are 48. `rebake --frames 48 <slug>` raises an existing identity.
+- **§11.** The damaged-media plan gains its Amendment 2: companions at 48 frames, the composed-layer cap, the memory
+  at 48 frames, and masters in the media repository.
+- **§12.** Q0237 is answered as above. Q0240 is closed by it, and Q0241 is open.
+- **§13 O-5** (reading the device's memory) is reopened as Q0241 (c) and stays out of scope by default.

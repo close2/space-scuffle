@@ -44,3 +44,23 @@ side-by-side sheet (original and compressed frames, including the eight that dif
 Alternative: you convert them yourself.
 
 ## Answer
+
+Agreed (2026-12-17):
+- **(a) Budget:** Target 4096 MiB (4 GiB) so 48 frames + separate damaged clips (~2.25 GiB working set) load at full quality, while ensuring 2048 MiB (2 GiB) VRAM still works via the automatic step-down (dropping damaged clips first, then half-resolution).
+- **(b) Frames per clip:** 48 frames per clip (combining BC7 + mips + transparent-border trim + per-match working set).
+- **(c) Repository layout:** Alternative — keep only the compressed KTX2 files in the main game repository (`space-scuffle`), and store the PNG masters in the media repository (`space-scuffle-media-pipeline`).
+- **(d) Converting existing approved atlases:** Default — agents convert today's approved atlases to BC7/KTX2 and provide a side-by-side comparison sheet (including the 8 most-changed frames) before switching.
+
+## Resolution
+
+Plan [`2026-12-16-flipbook-media-memory`](../../plans/2026-12-16-flipbook-media-memory.md), Amendment 2 (branch
+`plan-media-memory-a2`, 2026-12-17):
+
+- (a) `media_budget.ron`'s budget is 4096 MiB, with presets `4gib` and `2gib` (§A2.5). The largest match at 48 frames
+  with damaged clips, trimmed, uses `full` (2.26 GiB) under 4096 and `full_without_damaged` (1.60 GiB) under 2048
+  (§A2.2).
+- (b) `frame_budget.per_slice` is 48, and the layer cap counts the damaged companion (§A2.1).
+- (c) PNG masters move to the media repository's `masters/textures/`, cited per atlas by commit. Only KTX2 files and
+  records stay here. These are WP-M1 to WP-M3 (§A2.6). A history rewrite is asked as Q0241 (b).
+- (d) The sheet with the 8 most-changed frames is the acceptance before the switch (§A2.3). The owner's look is
+  asked as Q0241 (a). This also closes Q0240.
