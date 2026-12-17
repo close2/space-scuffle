@@ -6,7 +6,9 @@
 //! (`mode_clip_*` events, keyed by unit, catalog mode and slice; plan
 //! `2026-11-09-effect-visualization.md` WP13). It also records the clips and start pictures an
 //! outside generator made with its own tokens and handed in (`external_downloaded` and
-//! `external_pin_downloaded`, written by `import-handin`, module `handin`); those cost this
+//! `external_pin_downloaded`, written by `import-handin`, module `handin`; and
+//! `external_downloaded` or `external_mode_clip_downloaded` for clips read from the media
+//! repository, module `handin_media`); those cost this
 //! project nothing and are never counted against the budget. Reviewers' verdicts are free
 //! lines too: a rejection (`rejected_in_review`, `mode_clip_rejected`) and its withdrawal
 //! (`rejection_withdrawn`, `mode_clip_rejection_withdrawn`), the later line for the same clip
@@ -699,6 +701,61 @@ pub enum LedgerEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         media: Option<MediaHandin>,
     },
+    /// A mode or morph clip generated outside this pipeline (another generator than Veo's API,
+    /// for example Google Flow) and handed in from a checkout of the media repository, where it
+    /// stays (plan `2026-12-17-mode-handin-v2.md`, D-2): the mode counterpart of a hand-in v2
+    /// [`Self::ExternalDownloaded`] line, keyed like the paid `mode_clip_*` family by unit,
+    /// catalog mode and slice, so that `mode-reject` and `mode-withdraw-rejection` apply to it.
+    /// A bake cites it as a `ClipOrigin::ExternalClip`. It is not a start request:
+    /// `cost_usd_cents` is always 0.
+    ExternalModeClipDownloaded {
+        /// Catalog slug.
+        slug: String,
+        /// Catalog mode.
+        stance: String,
+        /// Slice of the mode atlas.
+        #[serde(with = "slice_name")]
+        slot: SliceKey,
+        /// Model identifier the outside generator used.
+        model: String,
+        /// The outside generator and its settings (the generation log's parenthesis).
+        generator_environment: String,
+        /// Who ran the outside generator.
+        generator_agent: String,
+        /// When the clip was generated; the generation log keeps no time, so always
+        /// `unrecorded` (`handin_media::GENERATED_UNRECORDED`).
+        generated_utc: String,
+        /// The exact prompt text sent, as the media repository's request list holds it.
+        prompt: String,
+        /// SHA-256 of `prompt`, lowercase hex.
+        prompt_sha256: String,
+        /// The style generation the clip was asked on (for example `g3`).
+        style_version: String,
+        /// SHA-256 of the keyframe file the start picture was made from.
+        keyframe_sha256: String,
+        /// SHA-256 of the keyframe file the end picture was made from, when the clip was sent
+        /// one (the start keyframe's for a pinned loop, the other picture's for a morph).
+        last_frame_sha256: Option<String>,
+        /// Cost charged to this project's budget, in US cents: always 0.
+        cost_usd_cents: u64,
+        /// File size in bytes.
+        bytes: u64,
+        /// SHA-256 of the file, lowercase hex.
+        sha256: String,
+        /// Container duration measured by ffprobe, in seconds.
+        duration_seconds: f64,
+        /// Video packets read by ffprobe.
+        frames: u64,
+        /// Frame width in pixels.
+        width: u32,
+        /// Frame height in pixels.
+        height: u32,
+        /// The clip's path relative to the media checkout (`raw/videos_<g>/<stem>.mp4`).
+        path: String,
+        /// Where the clip, its keyframes, its prompt and its generation-log entry are in the
+        /// media checkout.
+        media: MediaHandin,
+    },
     /// A start picture (pin) generated outside this pipeline and handed in under
     /// `docs/media/veo-handin/<slug>/pin/`, after `import-handin` checked its bytes, its format,
     /// its prompt and its derivation from the generator's original. `install-pin` installs only
@@ -869,6 +926,12 @@ pub struct MediaHandin {
     pub prompts_sha256: String,
     /// The clip's entry in the generation log (`raw/videos_<generation>/log.md`), verbatim.
     pub log_entry: String,
+    /// The keyframe file the end picture was made from, when it is another file than
+    /// [`Self::keyframe`] (a mode's morph, which starts and ends on different pictures; plan
+    /// `2026-12-17-mode-handin-v2.md`, D-4). `None` otherwise, and then not written, so every
+    /// line written before the field existed keeps its bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_keyframe: Option<String>,
 }
 
 /// How an outside generator made a start picture (batch 2 of the Veo requests, §4.2).
@@ -933,6 +996,7 @@ impl LedgerEvent {
             | Self::ModeClipStartFailed { .. }
             | Self::ModeClipRejected { .. }
             | Self::ModeClipRejectionWithdrawn { .. }
+            | Self::ExternalModeClipDownloaded { .. }
             | Self::ExternalPinDownloaded { .. }
             | Self::PinInstalled { .. } => None,
         }
@@ -980,6 +1044,9 @@ impl LedgerEvent {
                 slug, stance, slot, ..
             }
             | Self::ModeClipRejectionWithdrawn {
+                slug, stance, slot, ..
+            }
+            | Self::ExternalModeClipDownloaded {
                 slug, stance, slot, ..
             } => Some((slug, stance, *slot)),
             _ => None,
@@ -1043,6 +1110,12 @@ impl LedgerEvent {
                 sha256,
                 path,
                 operation: operation.as_deref().unwrap_or(attempt_id),
+            },
+            // A mode hand-in has no operation; its clip's path in the checkout names it.
+            Self::ExternalModeClipDownloaded { sha256, path, .. } => ClipStep::Downloaded {
+                sha256,
+                path,
+                operation: path,
             },
             Self::QuotaRefused { request_id, .. }
             | Self::EffectClipQuotaRefused { request_id, .. }

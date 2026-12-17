@@ -330,6 +330,31 @@ pub enum HandinError {
     /// Hand-in v2: no one is named as the agent who ran the generator.
     #[error("hand-in v2 needs a non-blank --agent: who ran the generator")]
     MediaAgentBlank,
+    /// Hand-in v2 of a mode clip (`<slug>-<mode>_<slice>`, plan `2026-12-17-mode-handin-v2.md`
+    /// D-1): the slug has no such catalog mode, the mode never shows the slice, the slice is a
+    /// damaged variant (a mode atlas has none), or `media_style.ron` has no `modes` entry for
+    /// the mode.
+    #[error("mode clip '{clip}': {reason}")]
+    MediaModeClip {
+        /// The clip's file stem.
+        clip: String,
+        /// What is wrong.
+        reason: String,
+    },
+    /// Hand-in v2 of a mode clip: a picture the generation log names breaks the slice's picture
+    /// rule (plan `2026-12-17-mode-handin-v2.md` D-5), or a keyframe the rule needs is missing
+    /// from the checkout.
+    #[error("mode clip '{clip}' ({slot}), picture '{file}': {reason}")]
+    MediaPicture {
+        /// The clip's file stem.
+        clip: String,
+        /// The slice, as its stem (`enter`, `idle`, ...).
+        slot: String,
+        /// The keyframe file concerned, relative to the checkout, or the log's picture column.
+        file: String,
+        /// What is wrong.
+        reason: String,
+    },
 }
 
 impl From<BakerError> for HandinError {
@@ -964,6 +989,9 @@ pub enum HandinKind {
     Clip(AnimState),
     /// The identity's start picture.
     Pin,
+    /// A clip of this slice of one of the unit's mode atlases (hand-in v2 of a mode clip; the
+    /// import's `attempt_id` is the clip's stem, which names the mode).
+    ModeClip(crate::manifest::SliceKey),
 }
 
 /// What [`import_handin`] recorded.

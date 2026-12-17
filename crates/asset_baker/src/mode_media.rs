@@ -15,7 +15,11 @@
 //!
 //! # How it fits
 //! `asset_baker mode-veo` generates one clip at a time through [`crate::paid_clip`];
-//! `install-mode-clip` copies a reviewed download into the bundle's `videos` directory; and
+//! `install-mode-clip` copies a reviewed download into the bundle's `videos` directory; a mode
+//! clip made by another generator in the media repository (`<slug>-<mode>_<slice>.mp4`) is
+//! instead recorded where it lies by `import-handin --media` ([`crate::handin_media`], plan
+//! `2026-12-17-mode-handin-v2.md`), with the picture rules of
+//! [`crate::handin_media::allowed_mode_pictures`] in place of [`plan_mode_pictures`]; and
 //! `bake-mode-videos` packs a mode's clips into its atlas with a provenance record. The client
 //! admits a mode atlas next to the unit's default atlas (`client::media`) and shows it from the
 //! published stance (`client::flipbook_clock`).
@@ -89,7 +93,13 @@ impl ModeAtlasId<'_> {
     /// starts and its leave morph ends.
     #[must_use]
     pub fn reframed_idle_picture(&self, keyframes_dir: &Path) -> PathBuf {
-        keyframes_dir.join(format!("{}_reframed_idle.png", self.atlas_name()))
+        keyframes_dir.join(format!("{}.png", self.reframed_idle_stem()))
+    }
+
+    /// The file stem of [`Self::reframed_idle_picture`], `<slug>-<mode>_reframed_idle`.
+    #[must_use]
+    pub fn reframed_idle_stem(&self) -> String {
+        format!("{}_reframed_idle", self.atlas_name())
     }
 }
 

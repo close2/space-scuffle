@@ -950,6 +950,7 @@ fn a_shipped_mode_clip_with_a_standing_rejection_fails_the_audit_until_withdrawn
                 ledger: Some(&ledger),
                 styles: None,
                 media_repository: None,
+                routes: None,
                 clips_retained: false,
             },
         )
@@ -986,6 +987,7 @@ fn a_shipped_mode_clip_with_a_standing_rejection_fails_the_audit_until_withdrawn
             ledger: None,
             styles: None,
             media_repository: None,
+            routes: None,
             clips_retained: false,
         },
     );
@@ -1018,6 +1020,7 @@ fn a_retained_mode_atlas_verifies_without_its_clips_but_keeps_every_other_check(
                 ledger,
                 styles: None,
                 media_repository: None,
+                routes: None,
                 clips_retained,
             },
         )

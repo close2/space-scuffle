@@ -51,7 +51,9 @@ pub enum HandinCommand {
         /// `~/scratch/media-pipeline`; the clip is read from `raw/videos_<generation>/`.
         #[arg(long, requires_all = ["clip", "agent"])]
         media: Option<PathBuf>,
-        /// Hand-in v2: the clip's file stem, e.g. `abomination_vault_construct`.
+        /// Hand-in v2: the clip's file stem, e.g. `abomination_vault_construct`, or a mode
+        /// clip's `<slug>-<mode>_<slice>` (slice `enter`, `idle`, `walk`, `attack`, `cast` or
+        /// `leave`).
         #[arg(long, requires = "media")]
         clip: Option<String>,
         /// Hand-in v2: who ran the generator, as the ledger records it.
@@ -250,13 +252,13 @@ fn run_import_media(
     let records = read_ledger(ledger_path)?;
     let mut ledger = Ledger::open(ledger_path, new_run_id())?;
     let imported = import_media_clip(&context, &records, &mut ledger, request)?;
+    let what = match imported.kind {
+        HandinKind::Clip(state) => format!("{} {}", imported.slug, state_slug(state)),
+        HandinKind::ModeClip(slot) => format!("{} mode {slot}", imported.attempt_id),
+        HandinKind::Pin => format!("{} pin", imported.slug),
+    };
     println!(
-        "Recorded {} {} clip {} (SHA-256 {}) from the media checkout as an external generation at no cost to the budget.",
-        imported.slug,
-        match imported.kind {
-            HandinKind::Clip(state) => state_slug(state),
-            HandinKind::Pin => "pin",
-        },
+        "Recorded {what} clip {} (SHA-256 {}) from the media checkout as an external generation at no cost to the budget.",
         imported.path.display(),
         imported.sha256
     );
@@ -268,6 +270,7 @@ fn run_import_media(
 fn report_import(imported: &HandinImport) {
     let what = match imported.kind {
         HandinKind::Clip(state) => format!("{} {} clip", imported.slug, state_slug(state)),
+        HandinKind::ModeClip(slot) => format!("{} {slot} clip", imported.attempt_id),
         HandinKind::Pin => format!("{} start picture", imported.slug),
     };
     println!(
@@ -280,7 +283,9 @@ fn report_import(imported: &HandinImport) {
         println!("PROMPT VARIANT: {reason}");
     }
     match imported.kind {
-        HandinKind::Clip(_) => println!("Review it (asset_baker review) before installing it."),
+        HandinKind::Clip(_) | HandinKind::ModeClip(_) => {
+            println!("Review it (asset_baker review) before installing it.");
+        }
         HandinKind::Pin => println!("Review it before installing it (asset_baker install-pin)."),
     }
 }

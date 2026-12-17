@@ -1215,6 +1215,65 @@ pub fn veo_origin_of_mode_clip(
     }
 }
 
+/// The origin of a mode clip with SHA-256 `clip_sha256` handed in for `slug`'s `slot` in mode
+/// `stance` (plan `2026-12-17-mode-handin-v2.md`, D-3): the last
+/// `external_mode_clip_downloaded` line of these bytes for that slot, as the
+/// [`ClipOrigin::ExternalClip`] that [`external_mode_origin`] makes of it. `None` if the ledger
+/// never recorded these bytes for that slot by hand-in.
+#[must_use]
+pub fn external_origin_of_mode_clip(
+    ledger: &[NumberedRecord],
+    slug: &str,
+    stance: &str,
+    slot: SliceKey,
+    clip_sha256: &str,
+) -> Option<ClipOrigin> {
+    ledger
+        .iter()
+        .rev()
+        .find_map(|numbered| match &numbered.record.event {
+            LedgerEvent::ExternalModeClipDownloaded {
+                slug: s,
+                stance: m,
+                slot: k,
+                sha256,
+                ..
+            } if s == slug && m == stance && *k == slot && sha256 == clip_sha256 => {
+                external_mode_origin(&numbered.record.event, numbered.line)
+            }
+            _ => None,
+        })
+}
+
+/// The origin that an `external_mode_clip_downloaded` event on ledger line `line` gives its
+/// clip: a [`ClipOrigin::ExternalClip`] citing the line, with the line's generator, model,
+/// prompt hash, pictures and style generation. `None` for any other event.
+#[must_use]
+pub fn external_mode_origin(event: &LedgerEvent, line: usize) -> Option<ClipOrigin> {
+    match event {
+        LedgerEvent::ExternalModeClipDownloaded {
+            model,
+            generator_environment,
+            generator_agent,
+            prompt_sha256,
+            style_version,
+            keyframe_sha256,
+            last_frame_sha256,
+            ..
+        } => Some(ClipOrigin::ExternalClip {
+            generator: format!("{generator_environment}: {generator_agent}"),
+            model: model.clone(),
+            prompt_sha256: Some(prompt_sha256.clone()),
+            prompt_variant: None,
+            keyframe_sha256: Some(keyframe_sha256.clone()),
+            last_frame_sha256: last_frame_sha256.clone(),
+            style_version: Some(style_version.clone()),
+            ledger_line: Some(line),
+        }),
+        _ => None,
+    }
+}
+
 /// The `request_started` (or `effect_clip_request_started`, `mode_clip_request_started`) event
 /// of the request whose operation the ledger named `operation`.
 fn started_request<'a>(ledger: &'a [NumberedRecord], operation: &str) -> Option<&'a LedgerEvent> {
@@ -1967,6 +2026,11 @@ fn sent_texts<'a>(
                     prompt.as_str(),
                     negative_prompt.as_deref(),
                 )),
+                LedgerEvent::ExternalModeClipDownloaded {
+                    style_version,
+                    prompt,
+                    ..
+                } => Some((Some(style_version.as_str()), prompt.as_str(), None)),
                 _ => None,
             }),
         ClipOrigin::LegacyVeo { .. } | ClipOrigin::ExternalClip { .. } => None,
@@ -2542,6 +2606,11 @@ pub struct ModeVerifyContext<'a> {
     pub styles: Option<&'a StyleGenerations>,
     /// The declared media repository, as [`VerifyContext::media_repository`].
     pub media_repository: Option<&'a MediaRepository>,
+    /// The `routes` of `media_style.ron`, as [`VerifyContext::routes`]: each slice's matte must
+    /// agree with the route of the generation its clip was asked on (a g3 mode slice is
+    /// plated; plan `2026-12-17-mode-handin-v2.md`, D-3). Without them no slice is checked for
+    /// its route.
+    pub routes: Option<&'a BTreeMap<String, crate::plates::AlphaRoute>>,
     /// Whether the atlas is a retained interim placeholder (`mode_atlases` of
     /// `media/interim_placeholders.ron`; owner decision of 2026-12-16): its clips left the
     /// bundle with `assets/videos/`, so a slice without a `media` reference is not hashed
@@ -2565,9 +2634,11 @@ pub fn retained_clips(record: &MediaProvenance) -> Vec<String> {
 /// `2026-11-09-effect-visualization.md` WP13) is not verified; empty when it is. The record
 /// must be the atlas's own and match its atlas and manifest bytes. Every slice, state or morph,
 /// must match its installed clip (unless [`ModeVerifyContext::clips_retained`]) or name a
-/// well-formed media reference, and cite the clip's `mode_clip_downloaded` line in the ledger,
-/// and the ledger must not hold a standing rejection of the clip
-/// ([`mode_clip_rejection_stands`]).
+/// well-formed media reference, and cite the clip's ledger line: a `Veo` origin its
+/// `mode_clip_downloaded` line, an `ExternalClip` origin its `external_mode_clip_downloaded`
+/// line ([`external_mode_origin`]); the ledger must not hold a standing rejection of the clip
+/// ([`mode_clip_rejection_stands`]), and with [`ModeVerifyContext::routes`] each slice's matte
+/// must agree with its generation's alpha route.
 #[must_use]
 pub fn verify_mode_provenance(
     slug: &str,
@@ -2622,20 +2693,21 @@ fn check_mode_slice(
         reasons.push(mismatch("no ledger was supplied (--ledger)".into()));
         return;
     };
-    let ClipOrigin::Veo { ledger_line, .. } = &record.origin else {
-        reasons.push(mismatch("a mode clip must have a Veo origin".into()));
-        return;
-    };
-    let downloaded = ledger.iter().any(|numbered| {
-        numbered.line == *ledger_line
-            && matches!(&numbered.record.event, LedgerEvent::ModeClipDownloaded {
-                slug: s, stance: m, slot: k, sha256, ..
-            } if s == slug && m == stance && *k == slot && *sha256 == record.clip_sha256)
-    });
-    if !downloaded {
-        reasons.push(mismatch(format!(
-            "ledger line {ledger_line} is not this clip's mode_clip_downloaded line"
-        )));
+    if let Some(message) = mode_origin_problem(ledger, (slug, stance, slot), record) {
+        reasons.push(mismatch(message));
+        if !matches!(
+            record.origin,
+            ClipOrigin::Veo { .. }
+                | ClipOrigin::ExternalClip {
+                    ledger_line: Some(_),
+                    ..
+                }
+        ) {
+            return;
+        }
+    }
+    if let Some(routes) = context.routes {
+        check_route(slot, record, routes, reasons);
     }
     if mode_clip_rejection_stands(ledger, slug, stance, slot, &record.clip_sha256) {
         reasons.push(UnverifiedReason::ModeClipRejected { slot });
@@ -2646,6 +2718,63 @@ fn check_mode_slice(
             style_version,
             message,
         });
+    }
+}
+
+/// Why a mode slice's origin does not cite its clip's ledger line, or `None` when it does: a
+/// [`ClipOrigin::Veo`] origin must cite the slot's `mode_clip_downloaded` line of the clip's
+/// bytes; an [`ClipOrigin::ExternalClip`] origin must cite the slot's
+/// `external_mode_clip_downloaded` line of those bytes and say what that line says
+/// ([`external_mode_origin`]). Any other origin, and an `ExternalClip` that cites no line (a
+/// scratch bake), cannot ship.
+fn mode_origin_problem(
+    ledger: &[NumberedRecord],
+    (slug, stance, slot): (&str, &str, SliceKey),
+    record: &StateProvenance,
+) -> Option<String> {
+    let line_of = |wanted: usize| ledger.iter().find(|numbered| numbered.line == wanted);
+    let same_clip = |s: &String, m: &String, k: SliceKey, sha256: &String| {
+        s == slug && m == stance && k == slot && *sha256 == record.clip_sha256
+    };
+    match &record.origin {
+        ClipOrigin::Veo { ledger_line, .. } => {
+            let downloaded = line_of(*ledger_line).is_some_and(|numbered| {
+                matches!(&numbered.record.event, LedgerEvent::ModeClipDownloaded {
+                    slug: s, stance: m, slot: k, sha256, ..
+                } if same_clip(s, m, *k, sha256))
+            });
+            (!downloaded).then(|| {
+                format!("ledger line {ledger_line} is not this clip's mode_clip_downloaded line")
+            })
+        }
+        ClipOrigin::ExternalClip {
+            ledger_line: Some(ledger_line),
+            ..
+        } => {
+            let Some(numbered) = line_of(*ledger_line).filter(|numbered| {
+                matches!(&numbered.record.event, LedgerEvent::ExternalModeClipDownloaded {
+                    slug: s, stance: m, slot: k, sha256, ..
+                } if same_clip(s, m, *k, sha256))
+            }) else {
+                return Some(format!(
+                    "ledger line {ledger_line} is not this clip's external_mode_clip_downloaded line"
+                ));
+            };
+            (external_mode_origin(&numbered.record.event, *ledger_line).as_ref()
+                != Some(&record.origin))
+            .then(|| {
+                format!(
+                    "the origin differs from ledger line {ledger_line}'s model, prompt, pictures or generator"
+                )
+            })
+        }
+        ClipOrigin::ExternalClip {
+            ledger_line: None, ..
+        } => Some("a handed-in mode clip must cite its external_mode_clip_downloaded line".into()),
+        ClipOrigin::ExternalVeo { .. } | ClipOrigin::LegacyVeo { .. } => Some(
+            "a mode clip must have a Veo origin or cite its external_mode_clip_downloaded line"
+                .into(),
+        ),
     }
 }
 
@@ -3049,5 +3178,144 @@ mod tests {
         };
         assert!(!shared(slice(2, 2)));
         assert!(shared(slice(1, 2)));
+    }
+
+    /// A ledger whose line 1 hands in the enter morph of `u-m` with clip bytes `"c" * 64`, and
+    /// line 2 downloads the same slot by a paid request.
+    fn mode_handin_ledger() -> Vec<NumberedRecord> {
+        let record = |event| LedgerRecord {
+            time_utc: "2026-12-17T00:00:00Z".into(),
+            unix_seconds: 0,
+            run_id: "r".into(),
+            event,
+        };
+        let handin = LedgerEvent::ExternalModeClipDownloaded {
+            slug: "u".into(),
+            stance: "m".into(),
+            slot: SliceKey::Morph(Morph::Enter),
+            model: "Omni".into(),
+            generator_environment: "Flow".into(),
+            generator_agent: "pipeline".into(),
+            generated_utc: "unrecorded".into(),
+            prompt: "p".into(),
+            prompt_sha256: "d".repeat(64),
+            style_version: "g3".into(),
+            keyframe_sha256: "e".repeat(64),
+            last_frame_sha256: Some("f".repeat(64)),
+            cost_usd_cents: 0,
+            bytes: 1,
+            sha256: "c".repeat(64),
+            duration_seconds: 4.0,
+            frames: 96,
+            width: 1280,
+            height: 720,
+            path: "raw/videos_g3/u-m_enter.mp4".into(),
+            media: crate::ledger::MediaHandin {
+                clip: "raw/videos_g3/u-m_enter.mp4".into(),
+                keyframe: Some("raw/keyframes_g3/u_idle.png".into()),
+                keyframe_size: Some((2720, 1530)),
+                prompts: "prompts/clips_g3.json".into(),
+                prompts_sha256: "a".repeat(64),
+                log_entry: "u-m_enter.mp4 | Omni (Flow) | u_idle.png start, u-m.png end".into(),
+                end_keyframe: Some("raw/keyframes_g3/u-m.png".into()),
+            },
+        };
+        vec![NumberedRecord {
+            line: 1,
+            record: record(handin),
+        }]
+    }
+
+    fn enter_slice(origin: ClipOrigin, clip_sha256: &str) -> StateProvenance {
+        StateProvenance {
+            clip: "u-m_enter.mp4".into(),
+            clip_sha256: clip_sha256.into(),
+            start_frame: 0,
+            frame_count: 1,
+            origin,
+            bar_rgb: None,
+            seam: None,
+            decode: None,
+            matte: None,
+            media: None,
+        }
+    }
+
+    #[test]
+    #[allow(clippy::expect_used)]
+    fn a_handed_in_mode_clip_is_found_by_slot_and_bytes_and_its_line_verifies_it() {
+        let ledger = mode_handin_ledger();
+        let enter = SliceKey::Morph(Morph::Enter);
+        let sha = "c".repeat(64);
+        let origin =
+            external_origin_of_mode_clip(&ledger, "u", "m", enter, &sha).expect("found by bytes");
+        assert!(matches!(
+            &origin,
+            ClipOrigin::ExternalClip {
+                ledger_line: Some(1),
+                style_version: Some(generation),
+                ..
+            } if generation == "g3"
+        ));
+        assert_eq!(origin.style_version(), Some("g3"));
+        for (slug, stance, slot, bytes) in [
+            ("v", "m", enter, sha.as_str()),
+            ("u", "n", enter, sha.as_str()),
+            ("u", "m", SliceKey::Morph(Morph::Leave), sha.as_str()),
+            ("u", "m", enter, "0"),
+        ] {
+            assert_eq!(
+                external_origin_of_mode_clip(&ledger, slug, stance, slot, bytes),
+                None
+            );
+        }
+        let at = ("u", "m", enter);
+        assert_eq!(
+            mode_origin_problem(&ledger, at, &enter_slice(origin.clone(), &sha)),
+            None
+        );
+        // Other bytes, another slot, an edited origin, a line it does not cite, no line at all,
+        // and a hand-in origin of a unit clip are refused.
+        assert!(mode_origin_problem(&ledger, at, &enter_slice(origin.clone(), "0")).is_some());
+        assert!(mode_origin_problem(
+            &ledger,
+            ("u", "m", SliceKey::Morph(Morph::Leave)),
+            &enter_slice(origin.clone(), &sha)
+        )
+        .is_some());
+        let edited = |edit: &dyn Fn(&mut ClipOrigin)| {
+            let mut changed = origin.clone();
+            edit(&mut changed);
+            mode_origin_problem(&ledger, at, &enter_slice(changed, &sha))
+        };
+        let set_model = |o: &mut ClipOrigin| {
+            if let ClipOrigin::ExternalClip { model, .. } = o {
+                *model = "another".into();
+            }
+        };
+        let set_line = |line: Option<usize>| {
+            move |o: &mut ClipOrigin| {
+                if let ClipOrigin::ExternalClip { ledger_line, .. } = o {
+                    *ledger_line = line;
+                }
+            }
+        };
+        assert!(edited(&set_model).is_some());
+        assert!(edited(&set_line(Some(2))).is_some());
+        assert!(edited(&set_line(None)).is_some());
+        let unit = ClipOrigin::ExternalVeo {
+            model: "m".into(),
+            operation: None,
+            prompt_sha256: "d".repeat(64),
+            prompt_variant: None,
+            keyframe_sha256: None,
+            last_frame_sha256: None,
+            generator: "g".into(),
+            ledger_line: 1,
+            style_version: None,
+        };
+        assert!(mode_origin_problem(&ledger, at, &enter_slice(unit, &sha)).is_some());
+        // The texts the style check reads are the hand-in line's own.
+        assert_eq!(sent_texts(&ledger, &origin), Some((Some("g3"), "p", None)));
     }
 }
