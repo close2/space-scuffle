@@ -21,7 +21,6 @@ use asset_baker::provenance::{MediaProvenance, MediaSource};
 use asset_baker::rebake::{
     rebake_budget, rebake_from_provenance, rebake_reasons, seams_for, MediaCheckouts, RebakeAlpha,
 };
-use asset_baker::veo_plan::state_slug;
 use clap::Args;
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -151,11 +150,8 @@ pub(crate) fn run(
         println!("==> Re-baking '{}' ({})...", prior.name, prior.bake.framing);
         let record =
             rebake_from_provenance(&prior, &videos_dir, &output_dir, (&seams, budget), alpha)?;
-        for (state, entry) in &record.states {
-            crate::print_matte(state_slug(*state), entry.matte.as_ref());
-        }
-        for (morph, entry) in &record.morphs {
-            crate::print_matte(morph.stem(), entry.matte.as_ref());
+        for (slot, entry) in record.slices() {
+            crate::print_matte(slot.stem(), entry.matte.as_ref());
         }
         keep_citation(&output_dir, &prior, record)?;
         crate::gpu_cli::write_gpu_texture(&output_dir, &prior.name, &style, media_checkout)?;

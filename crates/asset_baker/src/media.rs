@@ -121,6 +121,27 @@ pub struct LoadedUnitMedia {
     pub alpha_range: [u8; 2],
 }
 
+/// [`media_paths`] of an atlas name: an identity's slug, or the name of its damaged companion
+/// `<slug>.damaged` ([`crate::manifest::damaged_companion_name`]; plan
+/// `2026-12-16-damaged-media-state.md`, Amendment 1), whose slug part follows the same rules.
+/// The bake, its provenance record and the placeholder installer write companions through it;
+/// a catalog identity's media is still resolved by [`media_paths`], which a dot never passes.
+///
+/// # Errors
+/// [`MediaLoadError::InvalidSlug`] for a name whose slug part [`media_paths`] refuses.
+pub fn atlas_paths(directory: &Path, atlas: &str) -> Result<(PathBuf, PathBuf), MediaLoadError> {
+    let slug = atlas
+        .strip_suffix(crate::manifest::DAMAGED_COMPANION_SUFFIX)
+        .unwrap_or(atlas);
+    media_paths(directory, slug).map_err(|_| MediaLoadError::InvalidSlug {
+        slug: atlas.to_owned(),
+    })?;
+    Ok((
+        directory.join(format!("{atlas}.png")),
+        directory.join(format!("{atlas}.flipbook.ron")),
+    ))
+}
+
 /// Resolves one portable own-file identity without interpreting it as a path.
 /// Accepts ASCII letters, digits, underscores and hyphens, excluding Windows
 /// device basenames. This deliberately narrower policy is identical on all hosts.

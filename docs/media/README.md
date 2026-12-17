@@ -148,7 +148,7 @@ plates/<g>/<stem>/<plate-set id>/      the accepted alpha plate sets (WP-H3)
 ```
 
 The media repository writes `construct` for the Constructing state; any state word that only one state's stem
-begins with is read as that state. `damaged` clips name no state and are not baked (D-11).
+begins with is read as that state. `damaged` clips are the damaged variants of states (§7).
 
 **1. Record each clip** (free and offline; no `install-clip`, nothing is copied into `assets/`):
 
@@ -231,3 +231,64 @@ clips; every clip now lives in the media repository (§5). What changed:
 - **Tests** that decoded real clips from `assets/videos/` now make temporary H.264 fixtures with the real FFmpeg (a
   Veo-shaped `testsrc2` clip for the decoder tests, dark-backdrop clips for matte v2's T-1); none is written under
   `assets/`.
+
+## 7. Damaged clips
+
+Plan `docs/plans/2026-12-16-damaged-media-state.md` (WP2; Amendments 1 and 2). A damaged clip shows an identity
+damaged; the client shows it in place of the state it varies once the identity is below the life threshold of
+`assets/catalog/damaged_look.ron` (WP3). Only Idle, Walk, Attack and Cast have a damaged variant.
+
+| Thing | Name |
+|---|---|
+| clip | `raw/videos_<g>/<slug>_damaged.mp4` (Idle); later variants `<slug>_damaged_<state>.mp4` |
+| keyframe | `raw/keyframes_<g>/<slug>_damaged.png` (the clip's own word), or the identity's Idle keyframe |
+| plate set | `plates/<g>/<slug>_damaged/<plate-set id>/` |
+| slot (ledger, `--plates`, `--external-origin`) | `damaged`, `damaged_walk`, `damaged_attack`, `damaged_cast` |
+| companion atlas | `<slug>.damaged` (`.png` master, `.flipbook.ron`, `.provenance.ron`, `.ktx2`) |
+
+The steps, in order, for each identity (all free and offline; the bake needs the identity's own atlas already in
+`assets/textures/`):
+
+1. **Matte.** A plate set for `<slug>_damaged` in `plates/g3/<slug>_damaged/<id>/` of the media repository
+   (`tools/matting/run matte`, as for every g3 clip); commit and push the media repository.
+2. **Hand in.** `asset_baker import-handin --media <checkout> --clip <slug>_damaged --agent "<who>" --ledger
+   docs/evidence/veo/ledger.jsonl` writes one `external_downloaded` line whose `state` is the slot `damaged`
+   (`damaged_walk` for `<slug>_damaged_walk`). The stem is split at the last `_`: the word `damaged` is the Idle
+   variant; `<slug>_damaged_<word>` is the variant of the state `<word>` names when `<slug>_damaged` is not itself a
+   catalog slug. `damaged` is never shortened, the identity must publish the base state, and a state without a
+   damaged variant (Constructing, Die) is refused.
+3. **Bake the companion.** The identity's own atlas, its frames and the owner's approval stay as they are:
+
+   ```text
+   asset_baker --media-checkout <checkout> bake-unit-videos --unit <slug> --companion damaged \
+       --damaged <checkout>/raw/videos_g3/<slug>_damaged.mp4 \
+       --plates damaged=<checkout>/plates/g3/<slug>_damaged/<id> \
+       --videos-dir <checkout>/raw/videos_g3 --ledger docs/evidence/veo/ledger.jsonl \
+       --media-source <checkout>=<commit>
+   ```
+
+   It writes `<slug>.damaged.{flipbook.ron,provenance.ron,ktx2}` (with `damaged: { Idle: ... }`) and moves the PNG
+   master to the checkout's `masters/textures/`; it re-encodes the identity's `.ktx2` too, since both share one content
+   rectangle. The companion keeps `min(48, 256 / (identity slices + companion slices))` frames per slice, so the
+   array the client composes holds at most 256 layers. It refuses state clips, a missing identity atlas, a base state
+   the identity lacks, another frame size, and an identity that already packs damaged slices. Other variants are
+   given with `--damaged-variant walk=<clip>` (repeatable) and `--plates damaged_walk=<set>`;
+   `--external-origin damaged=<file>` replaces the ledger lookup for a clip made outside the hand-in.
+4. **Pin and review.** `asset_baker masters pin --commit <media sha>`, then `matte-sheet --atlas <slug>.damaged`.
+5. **Placeholders.** `asset_baker placeholders install` again for every interim placeholder whose donor gained a
+   companion: it copies the donor's `<donor>.damaged` files as `<slug>.damaged` (PNG and GPU texture byte for byte,
+   the manifest but for its name, a placeholder record) and removes a placeholder companion whose donor has none.
+   `placeholders check` reports a companion that is not such a copy.
+6. **Check.** `asset_baker audit-media --strict`, `encode-gpu --all --check` and `tools/media_verify/run`; commit the
+   game repository.
+
+**The packed form** (D-2 (a)) stays available for an identity re-baked as a whole: `bake-unit-videos --unit <slug>
+--idle ... --damaged <clip> --plates damaged=<set> ...` without `--companion` packs the damaged slice after the
+states in the identity's own atlas, every slice sharing the frame budget (`frames_per_state` counts the damaged
+slices). A damaged slice needs its state's clip in the same bake. A mode atlas (`bake-mode-videos`, `--slice`,
+`--plates`) never holds a damaged slice.
+
+**Not yet:** `audit-media` and `verify-media` check the identity's atlas and, for the packed form, its damaged slices
+like any other slice, but they do not yet read a companion's files; and the client does not yet compose a companion
+into its identity's array (the media-memory plan's companion composition). Both follow before companions ship
+(the damaged-media plan's As built: WP2).

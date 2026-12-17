@@ -16,6 +16,7 @@ use asset_baker::ledger::{
     format_utc, new_run_id, read_ledger, ApiMode, ClipGenerator, ImageRequestKind, Ledger,
     LedgerError, LedgerEvent, LedgerHistory, MediaHandin, OperationOutcome,
 };
+use asset_baker::manifest::SliceKey;
 use asset_baker::VeoParameters;
 use sim_types::enums::AnimState;
 
@@ -670,7 +671,7 @@ fn a_style_version_and_a_seed_are_written_only_when_present() {
 fn external(generator: ClipGenerator, media: Option<MediaHandin>) -> LedgerEvent {
     LedgerEvent::ExternalDownloaded {
         slug: SLUG.to_string(),
-        state: AnimState::Idle,
+        slot: SliceKey::Action(AnimState::Idle),
         model: "fixture-model".to_string(),
         prompt: "a prompt".to_string(),
         prompt_sha256: "0".repeat(64),

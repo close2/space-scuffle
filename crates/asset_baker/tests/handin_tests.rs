@@ -24,9 +24,10 @@
 mod common;
 
 use asset_baker::budget::BudgetConfig;
-use asset_baker::handin::{import_handin, HandinContext, HandinError, HandinImport};
+use asset_baker::handin::{import_handin, HandinContext, HandinError, HandinImport, HandinKind};
 use asset_baker::handin_pin::PinRequests;
 use asset_baker::ledger::{read_ledger, sha256_hex, Ledger, LedgerEvent, LedgerHistory};
+use asset_baker::manifest::SliceKey;
 use asset_baker::veo_client::{VeoRequestSettings, VEO_REQUEST_FILE};
 use asset_baker::MediaStyle;
 use common::cli::{baker_with_assets, combat_unit, shipped_assets, text, write_picture};
@@ -1330,9 +1331,11 @@ fn a_media_clip_of_no_published_state_or_with_a_foreign_picture_is_refused() {
     let bundle = Bundle::new(false);
     let mut checkout = Checkout::new(&bundle);
     let idle = stem(&bundle, "idle");
-    let damaged = stem(&bundle, "damaged");
-    checkout.add(&bundle, &damaged, &idle, (0, false, false));
-    let refused = checkout.import(&bundle, &damaged, "agent");
+    // `dam` is no state's word and never a shortening of `damaged` (plan
+    // `2026-12-16-damaged-media-state.md` §5.4).
+    let dam = stem(&bundle, "dam");
+    checkout.add(&bundle, &dam, &idle, (0, false, false));
+    let refused = checkout.import(&bundle, &dam, "agent");
     assert!(
         matches!(refused, Err(HandinError::MediaClipName { .. })),
         "{refused:?}"
@@ -1365,6 +1368,71 @@ fn a_media_clip_of_no_published_state_or_with_a_foreign_picture_is_refused() {
         "{refused:?}"
     );
     assert_eq!(bundle.ledger_lines().len(), 1, "only the Walk was recorded");
+}
+
+/// The slot an `external_downloaded` line names, as written in the ledger file.
+fn ledger_slot(imported: &HandinImport) -> String {
+    let line = serde_json::to_value(&imported.record).expect("the record encodes");
+    line["state"].as_str().expect("a state field").to_string()
+}
+
+/// WP2 (plan `2026-12-16-damaged-media-state.md` §5.4, §6): `<slug>_damaged` is the damaged
+/// variant of Idle and is recorded with the slot `damaged`, on its own keyframe;
+/// `<slug>_damaged_walk` resolves to the damaged Walk; a damaged clip of an unknown slug, of a
+/// state without a damaged variant, and a shortening of `damaged` are refused.
+#[test]
+fn a_damaged_media_clip_is_recorded_under_its_damaged_slot() {
+    let bundle = Bundle::new(false);
+    let mut checkout = Checkout::new(&bundle);
+    let idle = stem(&bundle, "idle");
+    let damaged = stem(&bundle, "damaged");
+    let damaged_walk = stem(&bundle, "damaged_walk");
+    checkout.add(&bundle, &damaged, &damaged, (10, false, false));
+    checkout.add(&bundle, &damaged_walk, &idle, (30, false, true));
+    let imported = checkout
+        .import(&bundle, &damaged, "the owner's Flow pipeline")
+        .expect("the damaged clip imports");
+    assert_eq!(imported.kind, HandinKind::Damaged(AnimState::Idle));
+    assert_eq!(ledger_slot(&imported), "damaged");
+    assert_eq!(
+        imported.record.event.damaged_clip(),
+        Some((bundle.slug.as_str(), AnimState::Idle))
+    );
+    assert_eq!(imported.record.event.clip(), None, "not the Idle clip");
+    let walk = checkout
+        .import(&bundle, &damaged_walk, "agent")
+        .expect("the damaged Walk imports");
+    assert_eq!(walk.kind, HandinKind::Damaged(AnimState::Walk));
+    assert_eq!(ledger_slot(&walk), "damaged_walk");
+    let history = LedgerHistory::load(&bundle.ledger()).expect("history");
+    assert!(history
+        .slice_clip(&bundle.slug, SliceKey::Damaged(AnimState::Idle))
+        .is_some_and(|clip| clip.downloaded_sha256.contains(&imported.sha256)));
+    assert!(history.clip(&bundle.slug, AnimState::Idle).is_none());
+    let again = checkout.import(&bundle, &damaged, "agent");
+    assert!(
+        matches!(again, Err(HandinError::AlreadyRecorded { .. })),
+        "{again:?}"
+    );
+
+    // A unit has no damaged Constructing; an unknown slug and a shortening name nothing.
+    let refusals = [
+        stem(&bundle, "damaged_construct"),
+        "no_such_identity_damaged".to_string(),
+        stem(&bundle, "damage"),
+    ];
+    for clip in &refusals {
+        checkout.add(&bundle, clip, &idle, (50, false, true));
+        let refused = checkout.import(&bundle, clip, "agent");
+        assert!(
+            matches!(
+                refused,
+                Err(HandinError::MediaClipName { .. } | HandinError::Baker(_))
+            ),
+            "{clip}: {refused:?}"
+        );
+    }
+    assert_eq!(bundle.ledger_lines().len(), 2, "only the two damaged clips");
 }
 
 #[test]

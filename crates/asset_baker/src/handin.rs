@@ -37,6 +37,7 @@ use crate::ffmpeg_importer::{probe_video, VideoProbe};
 use crate::ledger::{
     sha256_hex, ClipGenerator, Ledger, LedgerError, LedgerEvent, LedgerHistory, LedgerRecord,
 };
+use crate::manifest::SliceKey;
 use crate::prompts::{build_action_prompt_on, KeyframeSource, MediaStyle};
 use crate::style_generations::StyleRef;
 use crate::veo_client::VeoRequestSettings;
@@ -962,6 +963,9 @@ pub fn choose_attempt(
 pub enum HandinKind {
     /// A clip of this state.
     Clip(AnimState),
+    /// A clip of this state's damaged variant (hand-in v2 only; plan
+    /// `2026-12-16-damaged-media-state.md` §5.4).
+    Damaged(AnimState),
     /// The identity's start picture.
     Pin,
 }
@@ -1061,7 +1065,7 @@ fn import_clip(
     }
     let record = ledger.append(LedgerEvent::ExternalDownloaded {
         slug: slug.to_string(),
-        state,
+        slot: SliceKey::Action(state),
         model: chosen.model.clone(),
         prompt: chosen.prompt.clone(),
         prompt_sha256: chosen.prompt_sha256.clone(),
@@ -1150,7 +1154,7 @@ pub fn external_note(
     records.iter().rev().find_map(|record| match &record.event {
         LedgerEvent::ExternalDownloaded {
             slug: s,
-            state: st,
+            slot: st,
             sha256: h,
             model,
             attempt_id,
@@ -1159,7 +1163,7 @@ pub fn external_note(
             prompt_variant,
             prompt,
             ..
-        } if s == slug && *st == state && h == sha256 => {
+        } if s == slug && *st == SliceKey::Action(state) && h == sha256 => {
             let variant = prompt_variant.as_ref().map_or_else(String::new, |reason| {
                 format!("\n  PROMPT VARIANT: {reason}\n  prompt sent: {prompt}")
             });

@@ -1170,3 +1170,131 @@ fn install_copies_the_donors_gpu_texture_when_it_has_one() -> TestResult {
     assert_eq!(report.placeholder_problems, Vec::<String>::new());
     Ok(())
 }
+
+/// Writes a damaged companion `<donor>.damaged` for the real atlas `donor` of `bundle`: the
+/// donor's own PNG and frames, with its Idle slice as the companion's damaged Idle slice and
+/// its Idle record as the damaged record. It is a temporary test fixture of real bytes, never
+/// shipped (charter §1.2); a companion is not audited, so only `install` and `check` read it.
+fn write_donor_companion(bundle: &Bundle, donor: &str) -> TestResult {
+    let textures = bundle.textures();
+    let name = asset_baker::manifest::damaged_companion_name(donor);
+    let mut meta =
+        FlipbookAtlasMeta::load_from_ron(&textures.join(format!("{donor}.flipbook.ron")))?;
+    let idle = *meta
+        .actions
+        .get(&AnimState::Idle)
+        .ok_or("the donor has Idle")?;
+    meta.name.clone_from(&name);
+    meta.actions.clear();
+    meta.damaged.insert(AnimState::Idle, idle);
+    meta.save_to_ron(&textures.join(format!("{name}.flipbook.ron")))?;
+    std::fs::copy(
+        textures.join(format!("{donor}.png")),
+        textures.join(format!("{name}.png")),
+    )?;
+    let mut record = MediaProvenance::load(&provenance_path(&textures, donor)?)?;
+    let idle_record = record
+        .states
+        .remove(&AnimState::Idle)
+        .ok_or("the donor records Idle")?;
+    record.name.clone_from(&name);
+    record.states.clear();
+    record.damaged.insert(AnimState::Idle, idle_record);
+    record.save(&provenance_path(&textures, &name)?)?;
+    Ok(())
+}
+
+/// WP2 (plan `2026-12-16-damaged-media-state.md` §6, Amendment 1 A1.4): `install` copies a
+/// donor's damaged companion as the placeholder's companion (PNG byte for byte, the manifest
+/// but for its name, a placeholder record); `check`'s companion problems are empty and the
+/// placeholder's label is unchanged; a changed copy is reported, and a donor that loses its
+/// companion takes the placeholder's with it.
+#[test]
+fn install_carries_the_donors_damaged_companion() -> TestResult {
+    use asset_baker::manifest::damaged_companion_name;
+    use asset_baker::placeholders::companion_problems;
+    let catalog = catalog()?;
+    let pair = pair(&catalog)?;
+    let bundle = Bundle::new(&[&pair.structure_donor, &pair.worker_donor])?;
+    bundle.write_list(&[
+        (&pair.structure, &pair.structure_donor),
+        (&pair.worker, &pair.worker_donor),
+    ])?;
+    let (slug, donor) = (&pair.worker, &pair.worker_donor);
+    write_donor_companion(&bundle, donor)?;
+    let required = donors_required(&pair);
+    let list = bundle.list(&catalog, &required)?;
+    bundle.install(&catalog, &required, &list, &[])?;
+    let (companion, donor_companion) =
+        (damaged_companion_name(slug), damaged_companion_name(donor));
+    assert_eq!(
+        bundle.file(&format!("{companion}.png"))?,
+        bundle.file(&format!("{donor_companion}.png"))?
+    );
+    let own = FlipbookAtlasMeta::load_from_ron(
+        &bundle.textures().join(format!("{companion}.flipbook.ron")),
+    )?;
+    let identity =
+        FlipbookAtlasMeta::load_from_ron(&bundle.textures().join(format!("{slug}.flipbook.ron")))?;
+    own.validate_companion(&identity)?;
+    let record = MediaProvenance::load(&provenance_path(&bundle.textures(), &companion)?)?;
+    assert_eq!(record.name, companion);
+    assert!(record.damaged.contains_key(&AnimState::Idle));
+    assert_eq!(
+        record.placeholder.ok_or("a placeholder record")?.donor,
+        donor_companion
+    );
+    assert!(
+        !bundle
+            .textures()
+            .join(format!("{}.damaged.png", pair.structure))
+            .exists(),
+        "a donor without a companion gives none"
+    );
+    assert_eq!(
+        companion_problems(bundle.root(), &list),
+        Vec::<String>::new()
+    );
+    let report = bundle.audit(&catalog, &required, Some(&list))?;
+    assert_eq!(
+        status_of(&report, slug),
+        Some(&MediaAuditStatus::InterimPlaceholder),
+        "the label is unchanged"
+    );
+    assert_eq!(report.placeholder_problems, Vec::<String>::new());
+    let again = bundle.install(&catalog, &required, &list, &[])?;
+    assert!(again.iter().all(|entry| !entry.changed), "{again:?}");
+
+    std::fs::write(
+        bundle.textures().join(format!("{companion}.png")),
+        b"edited",
+    )?;
+    let problems = companion_problems(bundle.root(), &list);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(
+        problems[0].contains("its PNG is not a copy of"),
+        "{problems:?}"
+    );
+
+    for suffix in ["png", "flipbook.ron", "provenance.ron"] {
+        std::fs::remove_file(
+            bundle
+                .textures()
+                .join(format!("{donor_companion}.{suffix}")),
+        )?;
+    }
+    let problems = companion_problems(bundle.root(), &list);
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.contains("has no damaged companion")),
+        "{problems:?}"
+    );
+    bundle.install(&catalog, &required, &list, &[])?;
+    assert!(!bundle.textures().join(format!("{companion}.png")).exists());
+    assert_eq!(
+        companion_problems(bundle.root(), &list),
+        Vec::<String>::new()
+    );
+    Ok(())
+}

@@ -558,3 +558,71 @@ Smaller matches may keep them under both budgets. WP4 here reports the tier per 
 
 **A2.4 Order.** This plan's WP1 → the memory plan's WP1, WP-M1, WP2, WP1b, WP3 → this plan's WP2, WP3 → the memory
 plan's WP5 and WP-M3 → WP-O → WP4. The memory plan's §A2.8 has the full table.
+
+## As built: WP2 (branch `damaged-media-wp2`, 2026-12-17)
+
+Built on `damaged-media-wp1` (`7f71beaf`) with `media-memory-wp5` (`ac25a99b`; memory WP1, WP-M1, WP2, WP3, WP5)
+merged; the merge was a fast-forward (memory WP5 already held this plan's WP1). No sim file, catalog or shipped media
+changes; no paid call.
+
+- **Ledger (§5.3).** `LedgerEvent::ExternalDownloaded` carries `slot: SliceKey`, written under the key `state` as its
+  stem, so every existing line keeps its bytes and a damaged hand-in writes `"state":"damaged"` (`damaged_walk`, ...).
+  `LedgerEvent::damaged_clip`, `LedgerHistory::slice_clip` (damaged hand-ins folded per slug and base state);
+  `clip()` stays the state's clip only. `provenance::slice_origin_from_ledger` finds a slice's origin
+  (`veo_origin_from_ledger` is its state form); the strict audit compares the line's slot with the slice, so O-8's
+  interim `LedgerLineMismatch` for a handed-in damaged slice is gone. Review lines still name a state (O-8 stands for
+  rejections of damaged clips).
+- **Hand-in (§5.4).** `handin_media::clip_identity` returns `(slug, word, SliceKey)`: `<slug>_damaged` → `Damaged(Idle)`,
+  `<slug>_damaged_<word>` → `Damaged(state)` when `<slug>_damaged` is no catalog slug, else the old rule; a state
+  without a damaged variant, an unknown slug and an unpublished base state are refused; `damaged` is never
+  shortened. The keyframe rule accepts the clip's own word (`<slug>_damaged.png`) or Idle. `HandinKind::Damaged`.
+- **Bake.** `bake-unit-videos --damaged <clip>`, `--damaged-variant STATE=CLIP`, `--companion damaged`;
+  `--plates` and `--external-origin` take `SLICE=` keys (`damaged`, `damaged_<state>`; a morph is refused). The
+  new library module `damaged_bake` plans a bake with typed errors (`DamagedBakeError`): packed (every damaged base
+  state baked in the same run; the budget is `media_style.ron`'s, so `frames_per_state` counts every slice) or
+  companion (no state clips; the identity's manifest in the output directory with each base state, no packed
+  damaged slices and the same frame size; `per_slice` lowered to `composed_frames_per_state(identity slices,
+  companion slices)`, which the record keeps as `max_frames_per_state`, so `rebake` reproduces it). Slices are packed
+  states first in the command's old order (Idle, Constructing, Walk, Attack, Cast), then damaged variants.
+  `provenance::bake_slices_with_provenance` is the shared slice bake (the mode bake now calls it). `media::atlas_paths`
+  resolves `<slug>.damaged` for the bake, `provenance_path` and the placeholder installer; `media_paths` (catalog
+  identities, the client's loader) still refuses a dot. A slug's `per_clip` matte entry also covers its companion.
+- **Mode bakes** refuse a damaged slice: `mode_media::parse_mode_slice` (`ModeSliceError::Damaged`) parses `--slice`
+  and `--plates` of every mode command.
+- **Placeholders.** A packed damaged slice was already copied (manifest and record verbatim). `install` now also
+  copies a donor's companion `<donor>.damaged` as `<slug>.damaged` (PNG and KTX2 byte for byte, the manifest but for
+  its name, a placeholder record naming `<donor>.damaged`), checked with `validate_companion` against the donor's
+  manifest, never over a real companion, and removes a placeholder companion whose donor has none.
+  `placeholders::companion_problems` (run by `placeholders check`) reports a companion that is not such a copy.
+- **Re-bake** prints every slice (`MediaProvenance::slices`); WP1 had made its seams and frames companion-aware.
+- **Docs.** `docs/media/README.md` §7 "Damaged clips": names, the six steps of §9 as amended (companion bake), the
+  packed form, and what is not yet checked.
+- **Tests.** Unit: `damaged_bake` (packed budget, base and state rules, morph and Constructing/Die refused, the
+  companion's composed share, every companion refusal), `mode_media` (`parse_mode_slice`), `matte::spec` (companion
+  takes its identity's `per_clip`). `bake_integrity_tests`: a packed `--damaged` bake (layout, budget, provenance,
+  `rebake` byte-identical), a companion bake (identity untouched, `validate_companion`, composed frames, both KTX2s
+  with one content rectangle), refusals writing nothing. `handin_tests`: `<slug>_damaged` recorded with slot
+  `damaged` on its own keyframe, `<slug>_damaged_walk`, refusals (`damaged_construct`, unknown slug, `damage`,
+  `dam`), and the slot's own history. `placeholder_tests`: install carries a donor's companion, `check` clean, label
+  unchanged, idempotent, an edited copy reported, a removed donor companion removes the copy. `plates_tests` T-D1:
+  the fixture handed in as Idle and its time-reversed copy (a distinct clip with its own re-hashed plate set; the
+  strict audit rightly refuses two slices from one clip) as `<slug>_damaged`, baked packed with `--plates damaged=`,
+  the damaged origin citing its own line, `audit-media --strict` passing, and failing on a wrong damaged clip hash
+  (§6's media-audit subject, placed beside T-V1, whose bundle and hand-in it reuses).
+
+**Decisions (scope, recorded per charter §8):**
+- **The companion is the bake's default form for the owner (Amendment 1); the packed form stays.** Both are built;
+  `docs/media/README.md` §7 leads with the companion.
+- **Deferred to a follow-up package (WP2b, before the owner ships a companion):** `audit-media` and `verify-media`
+  do not yet read a companion's files (they audit catalog identities by `media_paths`; a companion needs its own
+  audit entry, the `validate_companion` check against its identity and its media references verified). `masters pin`
+  does not yet
+  refresh a placeholder companion's `donor_provenance_sha256` (re-run `placeholders install` after a pin).
+- **Companion composition (memory plan D-4) is not built here.** The baker side is ready: `encode-gpu`'s
+  `identity_members` takes `<slug>` and `<slug>.damaged` together, refuses different frame sizes, writes one
+  content rectangle for both (WP5) and enforces the composed-layer cap; `UploadFootprint::companion` and the tiers'
+  `damaged` flag exist in the client. What the client still needs: admission of `<slug>.damaged.*` (its own
+  manifest, provenance digest and KTX2 header, `validate_companion` against the identity), the composed array
+  (levels concatenated per mip, layers `N..N+M`), the composed manifest with the companion's slices shifted by `N`
+  into `damaged`, and the residency's per-tier choice of whether to read it. That is the memory plan's companion
+  follow-up and this plan's WP3 reads its result.

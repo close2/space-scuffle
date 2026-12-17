@@ -26,6 +26,7 @@ use asset_baker::handin::{import_handin, HandinContext, HandinImport, HandinKind
 use asset_baker::handin_media::{import_media_clip, MediaClipRequest, MediaHandinContext};
 use asset_baker::handin_pin::{install_pin, PinRequests};
 use asset_baker::ledger::{new_run_id, read_ledger, Ledger};
+use asset_baker::manifest::SliceKey;
 use asset_baker::unit_pin::{install_pin_from_ledger, PinInstall};
 use asset_baker::veo_client::{VeoRequestSettings, VEO_REQUEST_FILE};
 use asset_baker::veo_plan::state_slug;
@@ -255,6 +256,7 @@ fn run_import_media(
         imported.slug,
         match imported.kind {
             HandinKind::Clip(state) => state_slug(state),
+            HandinKind::Damaged(state) => SliceKey::Damaged(state).stem(),
             HandinKind::Pin => "pin",
         },
         imported.path.display(),
@@ -268,6 +270,9 @@ fn run_import_media(
 fn report_import(imported: &HandinImport) {
     let what = match imported.kind {
         HandinKind::Clip(state) => format!("{} {} clip", imported.slug, state_slug(state)),
+        HandinKind::Damaged(state) => {
+            format!("{} {} clip", imported.slug, SliceKey::Damaged(state).stem())
+        }
         HandinKind::Pin => format!("{} start picture", imported.slug),
     };
     println!(
@@ -280,7 +285,9 @@ fn report_import(imported: &HandinImport) {
         println!("PROMPT VARIANT: {reason}");
     }
     match imported.kind {
-        HandinKind::Clip(_) => println!("Review it (asset_baker review) before installing it."),
+        HandinKind::Clip(_) | HandinKind::Damaged(_) => {
+            println!("Review it (asset_baker review) before installing it.");
+        }
         HandinKind::Pin => println!("Review it before installing it (asset_baker install-pin)."),
     }
 }

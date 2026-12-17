@@ -637,9 +637,11 @@ pub enum LedgerEvent {
     ExternalDownloaded {
         /// Catalog slug.
         slug: String,
-        /// Animation state.
-        #[serde(with = "state_name")]
-        state: AnimState,
+        /// The slice the clip shows: a state (`idle`, ...) or a state's damaged variant
+        /// (`damaged`, `damaged_walk`, ...; plan `2026-12-16-damaged-media-state.md` §5.3),
+        /// written under the key `state` as its stem, so a state's line keeps its bytes.
+        #[serde(rename = "state", with = "slice_name")]
+        slot: SliceKey,
         /// Model identifier the outside generator used.
         model: String,
         /// The exact prompt text sent.
@@ -917,9 +919,12 @@ impl LedgerEvent {
             | Self::Downloaded { slug, state, .. }
             | Self::QuotaRefused { slug, state, .. }
             | Self::StartFailed { slug, state, .. }
-            | Self::ExternalDownloaded { slug, state, .. }
             | Self::RejectedInReview { slug, state, .. }
             | Self::RejectionWithdrawn { slug, state, .. } => Some((slug, *state)),
+            Self::ExternalDownloaded { slug, slot, .. } => match slot {
+                SliceKey::Action(state) => Some((slug, *state)),
+                SliceKey::Damaged(_) | SliceKey::Morph(_) => None,
+            },
             Self::ImageRequestStarted { .. }
             | Self::ImageDownloaded { .. }
             | Self::ImageQuotaRefused { .. }
@@ -954,6 +959,22 @@ impl LedgerEvent {
             | Self::EffectClipDownloaded { set, element, .. }
             | Self::EffectClipQuotaRefused { set, element, .. }
             | Self::EffectClipStartFailed { set, element, .. } => Some((set, element)),
+            _ => None,
+        }
+    }
+
+    /// The damaged clip (`slug`, base state) of a handed-in damaged variant's
+    /// `external_downloaded` line (plan `2026-12-16-damaged-media-state.md` §5.3), or `None` for
+    /// any other event. Such a line is not a [`Self::clip`]: it records another clip than the
+    /// state's.
+    #[must_use]
+    pub fn damaged_clip(&self) -> Option<(&str, AnimState)> {
+        match self {
+            Self::ExternalDownloaded {
+                slug,
+                slot: SliceKey::Damaged(state),
+                ..
+            } => Some((slug, *state)),
             _ => None,
         }
     }
@@ -1293,6 +1314,8 @@ pub struct LedgerHistory {
     effect_clips: BTreeMap<(String, String), ClipHistory>,
     /// Mode clips by (`slug`, `stance`, `slot`).
     mode_clips: BTreeMap<(String, String, SliceKey), ClipHistory>,
+    /// Handed-in damaged clips by (`slug`, base state).
+    damaged_clips: BTreeMap<(String, AnimState), ClipHistory>,
     failure_kinds: BTreeSet<String>,
     /// `(request id, model)` of every start request, in ledger order.
     starts: Vec<(String, String)>,
@@ -1334,6 +1357,10 @@ impl LedgerHistory {
                 .or_default()
         } else if let Some((slug, state)) = event.clip() {
             self.clips.entry((slug.to_string(), state)).or_default()
+        } else if let Some((slug, state)) = event.damaged_clip() {
+            self.damaged_clips
+                .entry((slug.to_string(), state))
+                .or_default()
         } else {
             return;
         };
@@ -1414,6 +1441,18 @@ impl LedgerHistory {
     #[must_use]
     pub fn clip(&self, slug: &str, state: AnimState) -> Option<&ClipHistory> {
         self.clips.get(&(slug.to_string(), state))
+    }
+
+    /// The history of one slice's clips of `slug`'s default atlas, if the ledger mentions it: a
+    /// state's ([`Self::clip`]) or a damaged variant's (its hand-ins); `None` for a morph, whose
+    /// clips belong to a mode atlas ([`Self::mode_clip`]).
+    #[must_use]
+    pub fn slice_clip(&self, slug: &str, slot: SliceKey) -> Option<&ClipHistory> {
+        match slot {
+            SliceKey::Action(state) => self.clip(slug, state),
+            SliceKey::Damaged(state) => self.damaged_clips.get(&(slug.to_string(), state)),
+            SliceKey::Morph(_) => None,
+        }
     }
 
     /// The history of one effect element's clips, if the ledger mentions it.

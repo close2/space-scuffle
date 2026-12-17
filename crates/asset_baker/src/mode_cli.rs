@@ -65,8 +65,9 @@ pub struct SliceArgs {
     /// The catalog mode (`mode_name`).
     #[arg(long)]
     mode: String,
-    /// The slice: a state in the mode (`idle`, `attack`, ...) or a morph (`enter`, `leave`).
-    #[arg(long, value_parser = SliceKey::parse)]
+    /// The slice: a state in the mode (`idle`, `attack`, ...) or a morph (`enter`, `leave`);
+    /// never a damaged variant.
+    #[arg(long, value_parser = asset_baker::mode_media::parse_mode_slice)]
     slice: SliceKey,
 }
 
@@ -757,7 +758,10 @@ fn slice_plates(values: &[String]) -> Result<BTreeMap<SliceKey, PathBuf>, Box<dy
             .split_once('=')
             .ok_or_else(|| format!("--plates '{value}' is not SLICE=DIR"))?;
         if sets
-            .insert(SliceKey::parse(slice)?, PathBuf::from(dir))
+            .insert(
+                asset_baker::mode_media::parse_mode_slice(slice)?,
+                PathBuf::from(dir),
+            )
             .is_some()
         {
             return Err(format!("--plates names {slice} twice").into());

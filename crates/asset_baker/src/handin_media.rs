@@ -19,16 +19,21 @@
 //! The checks, before anything is written:
 //! - the stem is `<catalog slug>_<state word>`, where the word is the state's stem or a
 //!   shortening only that state's stem begins with (the media repository writes `construct`
-//!   for Constructing), and the identity publishes the state; `damaged` clips name no state
-//!   and are refused;
+//!   for Constructing), and the identity publishes the state;
+//! - or the stem names a **damaged clip** (plan `2026-12-16-damaged-media-state.md` §5.4;
+//!   [`clip_identity`]): `<slug>_damaged` is the damaged variant of Idle, and
+//!   `<slug>_damaged_<state word>` that of another state when `<slug>_damaged` is not itself a
+//!   catalog slug. The word `damaged` is never shortened, the state must be one with a damaged
+//!   variant ([`DAMAGED_STATES`]), and the identity must publish it. The line records the slot
+//!   (`damaged`, `damaged_walk`, ...) in place of a state;
 //! - the clip has the request's format ([`check_clip_format`]) and its bytes were never
-//!   recorded for the identity and state;
+//!   recorded for the identity and slot;
 //! - the log has an entry for the clip (the last one counts: the log is append-only, and a
 //!   regenerated clip appends one), naming its model and generator, and its start picture
 //!   (`<dir>/<frame>.png start` or `start+end`, or `text` for none);
 //! - the picture's keyframe is a PNG in `raw/keyframes_<g>/` of the same identity, for the
-//!   clip's own state word or Idle (a Walk may start on its own mid-stride keyframe; an Attack
-//!   starts on Idle);
+//!   clip's own word or Idle (a Walk may start on its own mid-stride keyframe; an Attack
+//!   starts on Idle; a damaged clip on its own `<slug>_damaged` keyframe);
 //! - the request list holds the clip's prompt, and it carries generation `<g>`'s sentence and
 //!   terms ([`crate::style_generations::StyleGenerations::check_sent`]); Flow takes no negative
 //!   prompt, so none is recorded.
@@ -55,6 +60,7 @@ use crate::handin::{
 use crate::ledger::{
     sha256_hex, ClipGenerator, Ledger, LedgerEvent, LedgerHistory, LedgerRecord, MediaHandin,
 };
+use crate::manifest::{SliceKey, DAMAGED_STATES};
 use crate::prompts::MediaStyle;
 use crate::veo_client::VeoRequestSettings;
 use crate::veo_plan::{published_states, state_slug};
@@ -152,30 +158,60 @@ pub fn state_for_word(word: &str) -> Option<AnimState> {
     }
 }
 
-/// Splits a clip stem into its catalog slug and state word at the last `_`, and finds the
-/// state; the identity must publish it.
+/// The word of a damaged clip's stem: `<slug>_damaged` (Idle) or `<slug>_damaged_<state>`.
+const DAMAGED_WORD: &str = "damaged";
+
+/// Splits a clip stem into its catalog slug and the word after it, and finds the slice it
+/// shows; the identity must publish the slice's state. Returns `(slug, word, slot)`.
+///
+/// The stem is split at the last `_` (plan `2026-12-16-damaged-media-state.md` §5.4):
+/// - the word `damaged` is the damaged variant of Idle of the slug before it;
+/// - else, when the part before the word ends in `_damaged` and that part is not a catalog
+///   slug, the word names the state of the damaged variant of the slug before `_damaged`, and
+///   the returned word is `damaged_<word>`;
+/// - else the word names a state ([`state_for_word`]).
 ///
 /// # Errors
-/// [`HandinError::MediaClipName`], or a catalog error for an unknown slug or an unpublished
-/// state.
+/// [`HandinError::MediaClipName`] for a stem that names no slice or a state without a damaged
+/// variant, or a catalog error for an unknown slug or an unpublished state.
 pub fn clip_identity<'a>(
     catalog: &UnitCatalog,
     clip: &'a str,
-) -> Result<(&'a str, &'a str, AnimState), HandinError> {
+) -> Result<(&'a str, &'a str, SliceKey), HandinError> {
     let name_error = |reason: String| HandinError::MediaClipName {
         clip: clip.to_string(),
         reason,
     };
-    let (slug, word) = clip
+    let (head, word) = clip
         .rsplit_once('_')
         .ok_or_else(|| name_error("it is not <slug>_<state>".to_string()))?;
-    let state = state_for_word(word).ok_or_else(|| {
-        name_error(format!(
-            "'{word}' names no animation state (only states are baked)"
-        ))
-    })?;
+    let damaged_slug = head
+        .strip_suffix(DAMAGED_WORD)
+        .and_then(|slug| slug.strip_suffix('_'))
+        .filter(|_| catalog.get_by_slug(head).is_none());
+    let (slug, word, slot) = if word == DAMAGED_WORD {
+        (head, word, SliceKey::Damaged(AnimState::Idle))
+    } else if let Some(slug) = damaged_slug {
+        let state = state_for_word(word)
+            .ok_or_else(|| name_error(format!("'{word}' names no animation state")))?;
+        let damaged_word = &clip[slug.len() + 1..];
+        (slug, damaged_word, SliceKey::Damaged(state))
+    } else {
+        let state = state_for_word(word).ok_or_else(|| {
+            name_error(format!(
+                "'{word}' names no animation state (only states and their damaged variants are baked)"
+            ))
+        })?;
+        (head, word, SliceKey::Action(state))
+    };
+    let state = slot
+        .base_state()
+        .ok_or_else(|| name_error(format!("{slot} is not a slice of a default atlas")))?;
+    if matches!(slot, SliceKey::Damaged(_)) && !DAMAGED_STATES.contains(&state) {
+        return Err(name_error(format!("{state:?} has no damaged variant")));
+    }
     published_states(catalog, slug, Some(&[state]))?;
-    Ok((slug, word, state))
+    Ok((slug, word, slot))
 }
 
 /// One clip's entry of the generation log.
@@ -352,15 +388,15 @@ fn chosen_generation<'a>(
     Ok(generation)
 }
 
-/// Refuses clip bytes `sha256` the ledger already records for `slug`'s `state`.
+/// Refuses clip bytes `sha256` the ledger already records for `slug`'s `slot`.
 fn refuse_recorded(
     records: &[LedgerRecord],
-    (slug, state): (&str, AnimState),
+    (slug, slot): (&str, SliceKey),
     clip_path: &Path,
     sha256: &str,
 ) -> Result<(), HandinError> {
     let recorded = LedgerHistory::from_records(records)
-        .clip(slug, state)
+        .slice_clip(slug, slot)
         .is_some_and(|clip| clip.downloaded_sha256.contains(sha256));
     if recorded {
         return Err(HandinError::AlreadyRecorded {
@@ -369,6 +405,22 @@ fn refuse_recorded(
         });
     }
     Ok(())
+}
+
+/// What a hand-in of the clip `clip` showing `slot` records: a state's clip or a damaged
+/// variant's.
+///
+/// # Errors
+/// [`HandinError::MediaClipName`] for a morph, which [`clip_identity`] never returns.
+fn handin_kind(clip: &str, slot: SliceKey) -> Result<HandinKind, HandinError> {
+    match slot {
+        SliceKey::Action(state) => Ok(HandinKind::Clip(state)),
+        SliceKey::Damaged(state) => Ok(HandinKind::Damaged(state)),
+        SliceKey::Morph(_) => Err(HandinError::MediaClipName {
+            clip: clip.to_string(),
+            reason: format!("{slot} is not a slice of a default atlas"),
+        }),
+    }
 }
 
 /// Checks the clip `request` names in its media checkout and records it in `ledger` as one
@@ -388,7 +440,8 @@ pub fn import_media_clip(
     }
     check_id(request.clip)?;
     let generation = chosen_generation(context.style, request)?;
-    let (slug, word, state) = clip_identity(context.catalog, request.clip)?;
+    let (slug, word, slot) = clip_identity(context.catalog, request.clip)?;
+    let kind = handin_kind(request.clip, slot)?;
     let layout = MediaLayout::of(generation);
     let clip_file = format!("{}.mp4", request.clip);
     let clip_relative = format!("{}/{clip_file}", layout.videos);
@@ -428,11 +481,11 @@ pub fn import_media_clip(
         request.clip,
         generation,
     )?;
-    refuse_recorded(records, (slug, state), &clip_path, &sha256)?;
+    refuse_recorded(records, (slug, slot), &clip_path, &sha256)?;
     let keyframe_sha256 = keyframe.as_ref().map(|(_, hash, _)| hash.clone());
     let record = ledger.append(LedgerEvent::ExternalDownloaded {
         slug: slug.to_string(),
-        state,
+        slot,
         model: entry.model.clone(),
         prompt_sha256: sha256_hex(prompt.as_bytes()),
         prompt,
@@ -470,7 +523,7 @@ pub fn import_media_clip(
     })?;
     Ok(HandinImport {
         slug: slug.to_string(),
-        kind: HandinKind::Clip(state),
+        kind,
         attempt_id: request.clip.to_string(),
         path: clip_path,
         sha256,

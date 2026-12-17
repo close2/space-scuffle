@@ -259,7 +259,7 @@ pub fn atlas_output_paths(
     output_dir: &Path,
     atlas_name: &str,
 ) -> Result<(PathBuf, PathBuf), BakerError> {
-    crate::media::media_paths(output_dir, atlas_name).map_err(|error| {
+    crate::media::atlas_paths(output_dir, atlas_name).map_err(|error| {
         BakerError::ValidationFailed {
             name: atlas_name.to_string(),
             reason: error.to_string(),

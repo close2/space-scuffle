@@ -54,6 +54,8 @@
 //!   review, installation, the bake and the strict audit treat them like the pipeline's own.
 //! - [`handin_media`]: Hand-in v2: records clips of another generator (Google Flow) read from
 //!   a checkout of the media repository, which the bake cites as `ExternalClip` origins.
+//! - [`damaged_bake`]: Where `bake-unit-videos` puts damaged clips (packed after the states, or
+//!   the companion atlas `<slug>.damaged`) and with how many frames.
 //! - [`provenance`]: Provenance records written with each bake, the data-defined required set,
 //!   and the checks behind the audit's `Verified` status.
 //! - [`rebake`]: Re-bakes an atlas from its provenance record with the current matte spec,
@@ -76,6 +78,7 @@ pub mod assets_root;
 pub mod budget;
 pub mod canonical_decode;
 pub mod clip_review;
+pub mod damaged_bake;
 pub mod effects;
 pub mod error;
 pub mod ffmpeg_importer;

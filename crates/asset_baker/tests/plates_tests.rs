@@ -35,7 +35,9 @@
 //! `verify-media --rebake`, then changes a copy's clip, `plates.ron` and atlas one byte at a
 //! time. T-M3 (plan `2026-12-16-flipbook-media-memory.md` Amendment 2 §A2.6) bakes into that
 //! checkout with `--media-checkout`, pins the master with `masters pin` and verifies it with
-//! `verify-media --rebake --gpu-exact`. The committed fixture is never changed.
+//! `verify-media --rebake --gpu-exact`. T-D1 (plan `2026-12-16-damaged-media-state.md` WP2) hands in
+//! the fixture and its time-reversed copy (re-hashed plates) as Idle and damaged clips, bakes them
+//! packed and runs the strict audit. The committed fixture is never changed.
 
 #![allow(
     clippy::expect_used,
@@ -61,6 +63,7 @@ use asset_baker::provenance::{
 use asset_baker::{BakerError, FlipbookAtlasMeta, MediaStyle, StateMatte};
 use sim_types::enums::AnimState;
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::sync::OnceLock;
@@ -2009,4 +2012,215 @@ fn t_m3_a_master_moves_to_the_media_checkout_is_pinned_and_verified() {
     assert!(work.record().master.is_some(), "{text}");
     assert!(!work.png().exists(), "the re-baked master moved too");
     assert_eq!(sha256_file(&master), work.record().atlas_sha256);
+}
+
+/// A clip distinct from the fixture with a valid plate set of its own, for T-D1: the fixture's
+/// frames and plates in reverse order, the frames re-encoded losslessly with a silent sound
+/// track (the hand-in's format), and the set re-hashed as a tool writes one ([`rehashed_set`]).
+/// Returns the clip and the set's directory, both under `dir`.
+fn reversed_fixture(dir: &Path) -> (PathBuf, PathBuf) {
+    let fixture = load_plate_set(&fixture_set()).expect("the fixture loads");
+    let frames_dir = dir.join("reversed_frames");
+    std::fs::create_dir_all(&frames_dir).expect("frames dir");
+    let last = fixture.planes.len() - 1;
+    let (width, height) = (fixture.record.source.width, fixture.record.source.height);
+    decode_native(&ffmpeg(), &fixture_clip(), &mut |index, rgb| {
+        image::RgbImage::from_raw(width, height, rgb.to_vec())
+            .expect("frame size")
+            .save(frames_dir.join(format!("f_{:04}.png", last - index)))
+            .expect("frame png");
+    })
+    .expect("the fixture decodes");
+    let clip = dir.join("reversed.mp4");
+    let status = std::process::Command::new(ffmpeg())
+        .args(["-y", "-loglevel", "error", "-framerate", "24", "-i"])
+        .arg(frames_dir.join("f_%04d.png"))
+        .args(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"])
+        .args([
+            "-map",
+            "0:v",
+            "-map",
+            "1:a",
+            "-c:v",
+            "libx264",
+            "-qp",
+            "0",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+        ])
+        .arg(&clip)
+        .status()
+        .expect("ffmpeg runs");
+    assert!(
+        status.success(),
+        "ffmpeg could not encode the reversed clip"
+    );
+    let planes: Vec<Vec<u8>> = fixture.planes.iter().rev().cloned().collect();
+    let set = rehashed_set(&dir.join("plates"), &fixture, &planes, Some(&clip));
+    (clip, set)
+}
+
+/// T-D1 (plan `2026-12-16-damaged-media-state.md` WP2, §6): the fixture handed in through hand-in
+/// v2 as an identity's Idle clip and as its damaged clip `<slug>_damaged` (slot `damaged`, on its
+/// own keyframe), baked packed with both plate sets (`--plates damaged=`), records the damaged
+/// slice's `ExternalClip` origin citing its own line, passes `audit-media --strict`, and fails
+/// it once the damaged slice's recorded clip hash is wrong.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn t_d1_a_handed_in_damaged_clip_bakes_with_its_plates_and_passes_the_strict_audit() {
+    let catalog = common::cli::shipped_catalog();
+    let slug = common::cli::identity_with_actions(&catalog, &[AnimState::Idle], false, |_| true);
+    let work = Work::for_unit(None, false, slug.clone());
+    let style = MediaStyle::load(&work.path).expect("the bundle's style loads");
+    let generation = style.style.current();
+    let layout = asset_baker::handin_media::MediaLayout::of(generation.id);
+    let checkout = work.path.join("media-checkout");
+    for dir in [&layout.videos, &layout.keyframes, "prompts"] {
+        std::fs::create_dir_all(checkout.join(dir)).expect("checkout dir");
+    }
+    let mut log = String::new();
+    let mut prompts = serde_json::Map::new();
+    let (reversed, reversed_set) = reversed_fixture(&work.path.join("reversed"));
+    for (word, source) in [("idle", fixture_clip()), ("damaged", reversed)] {
+        let stem = format!("{slug}_{word}");
+        std::fs::copy(
+            &source,
+            checkout.join(&layout.videos).join(format!("{stem}.mp4")),
+        )
+        .expect("clip");
+        // The audit reads the bundle's copy of each clip (as in T-V1).
+        std::fs::copy(
+            &source,
+            work.path.join("videos").join(format!("{stem}.mp4")),
+        )
+        .expect("bundle clip");
+        std::fs::copy(
+            fixture_dir().join("aether_automaton_idle_seed.png"),
+            checkout.join(&layout.keyframes).join(format!("{stem}.png")),
+        )
+        .expect("keyframe");
+        writeln!(
+            log,
+            "{stem}.mp4 | Omni 1.2 Flash (Flow, Frames, 720p, 4s, x1) | grey/{stem}.png start+end | 61s | the pilot clip"
+        )
+        .expect("writing to a String cannot fail");
+        prompts.insert(
+            stem,
+            serde_json::json!({ "prompt": format!("The automaton idles. {}", generation.text()) }),
+        );
+    }
+    std::fs::write(checkout.join(&layout.log), log).expect("log");
+    std::fs::write(
+        checkout.join(&layout.prompts),
+        serde_json::Value::Object(prompts).to_string(),
+    )
+    .expect("prompts");
+    let ledger = work.path.join("ledger.jsonl");
+    for word in ["idle", "damaged"] {
+        let imported = common::cli::baker_with_assets(&work.path)
+            .args(["import-handin", "--media"])
+            .arg(&checkout)
+            .args([
+                "--clip",
+                &format!("{slug}_{word}"),
+                "--agent",
+                "a test",
+                "--ledger",
+            ])
+            .arg(&ledger)
+            .output()
+            .expect("run baker");
+        assert!(
+            imported.status.success(),
+            "{}",
+            common::cli::text(&imported)
+        );
+    }
+    let lines = std::fs::read_to_string(&ledger).expect("ledger");
+    assert!(lines
+        .lines()
+        .nth(1)
+        .is_some_and(|line| line.contains("\"state\":\"damaged\"")));
+
+    let videos = checkout.join(&layout.videos);
+    let baked = common::cli::baker_with_assets(&work.path)
+        .args(["bake-unit-videos", "--unit", &slug, "--idle"])
+        .arg(videos.join(format!("{slug}_idle.mp4")))
+        .arg("--damaged")
+        .arg(videos.join(format!("{slug}_damaged.mp4")))
+        .arg("--videos-dir")
+        .arg(&videos)
+        .arg("--output-dir")
+        .arg(work.textures())
+        .arg("--ledger")
+        .arg(&ledger)
+        .arg("--plates")
+        .arg(format!("idle={}", work.set_dir().display()))
+        .arg("--plates")
+        .arg(format!("damaged={}", reversed_set.display()))
+        .args(["--size", &FRAME_SIZE.to_string(), "--fps", &FPS.to_string()])
+        .output()
+        .expect("run baker");
+    assert!(baked.status.success(), "{}", common::cli::text(&baked));
+    let record = work.record();
+    let damaged = &record.damaged[&AnimState::Idle];
+    assert!(matches!(
+        damaged.origin,
+        ClipOrigin::ExternalClip {
+            ledger_line: Some(2),
+            ..
+        }
+    ));
+    assert!(matches!(damaged.matte, Some(StateMatte::Plates { .. })));
+    assert_eq!(
+        damaged.start_frame,
+        record.states[&AnimState::Idle].frame_count,
+        "packed after the state"
+    );
+
+    let required = work.path.join("required.ron");
+    std::fs::write(
+        &required,
+        format!("(format_version: 1, identities: [(slug: \"{slug}\", tier: Required)])"),
+    )
+    .expect("required set");
+    let audit = |report: &str| {
+        common::cli::baker_with_assets(&work.path)
+            .args(["audit-media", "--strict", "--required-set"])
+            .arg(&required)
+            .arg("--report")
+            .arg(work.path.join(report))
+            .arg("--ledger")
+            .arg(&ledger)
+            .output()
+            .expect("run baker")
+    };
+    let verified = audit("report.json");
+    assert!(
+        verified.status.success(),
+        "{}",
+        common::cli::text(&verified)
+    );
+
+    let mut wrong = record.clone();
+    wrong
+        .damaged
+        .get_mut(&AnimState::Idle)
+        .expect("damaged record")
+        .clip_sha256 = "0".repeat(64);
+    wrong
+        .save(&work.textures().join(format!("{slug}.provenance.ron")))
+        .expect("save the wrong record");
+    let refused = audit("report-wrong.json");
+    assert!(!refused.status.success(), "{}", common::cli::text(&refused));
+    assert!(
+        common::cli::text(&refused).contains("Damaged Idle"),
+        "{}",
+        common::cli::text(&refused)
+    );
 }

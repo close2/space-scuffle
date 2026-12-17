@@ -593,12 +593,13 @@ impl MediaProvenance {
     }
 }
 
-/// The provenance file of `slug` in `textures_dir`.
+/// The provenance file of the atlas `slug` in `textures_dir`: an identity's, or its damaged
+/// companion's (`<slug>.damaged`, [`crate::media::atlas_paths`]).
 ///
 /// # Errors
-/// [`ProvenanceError::InvalidSlug`] for a slug that cannot name a portable file.
+/// [`ProvenanceError::InvalidSlug`] for a name that cannot name a portable file.
 pub fn provenance_path(textures_dir: &Path, slug: &str) -> Result<PathBuf, ProvenanceError> {
-    media_paths(textures_dir, slug).map_err(|_| ProvenanceError::InvalidSlug {
+    crate::media::atlas_paths(textures_dir, slug).map_err(|_| ProvenanceError::InvalidSlug {
         slug: slug.to_string(),
     })?;
     Ok(textures_dir.join(format!("{slug}.provenance.ron")))
@@ -822,6 +823,38 @@ pub fn bake_mode_with_provenance_with_matte(
     (matte, plates): (Option<&MatteSpec>, Option<PlatesInputs<'_>>),
     media: Option<&MediaSource>,
 ) -> Result<MediaProvenance, ProvenanceError> {
+    bake_slices_with_provenance(
+        atlas,
+        clips,
+        (videos_dir, output_dir),
+        spec,
+        (seams, reframe),
+        (matte, plates),
+        media,
+    )
+}
+
+/// Bakes `clips`, one per slice and packed in the order given, into
+/// `<output_dir>/<name>.{png,flipbook.ron}` and writes `<name>.provenance.ron` beside them: the
+/// shared form of [`bake_mode_with_provenance_with_matte`] (a mode atlas's states and morphs)
+/// and of `bake-unit-videos` with damaged clips (plan `2026-12-16-damaged-media-state.md` WP2):
+/// an identity's states then their damaged variants (the packed layout), or a damaged
+/// companion `<slug>.damaged` of damaged variants only (Amendment 1). Each slice keeps
+/// `spec.budget.frames_per_state(clips.len())` frames, so every slice counts, damaged ones
+/// included; a damaged variant takes its base state's seam repair from `seams`.
+///
+/// # Errors
+/// As [`bake_mode_with_provenance_with_matte`]. Nothing is written if a clip is refused.
+pub fn bake_slices_with_provenance(
+    name: &str,
+    clips: &[SliceClip],
+    (videos_dir, output_dir): (&Path, &Path),
+    spec: FrameSpec,
+    (seams, reframe): (&BTreeMap<AnimState, SeamRepair>, Option<ReframeRecord>),
+    (matte, plates): (Option<&MatteSpec>, Option<PlatesInputs<'_>>),
+    media: Option<&MediaSource>,
+) -> Result<MediaProvenance, ProvenanceError> {
+    let atlas = name;
     let videos = canonical(videos_dir)?;
     let names = clips
         .iter()
@@ -875,7 +908,7 @@ pub(crate) fn bake_named_slices(
     } = bake_slices_with_plates(name, &pairs, output_dir, spec, seams, (matte_spec, plates))?;
     let frame_size = spec.size;
     let (png, manifest) =
-        media_paths(output_dir, name).map_err(|_| ProvenanceError::InvalidSlug {
+        crate::media::atlas_paths(output_dir, name).map_err(|_| ProvenanceError::InvalidSlug {
             slug: name.to_string(),
         })?;
     let mut slices = Vec::with_capacity(clips.len());
@@ -1022,6 +1055,21 @@ pub fn veo_origin_from_ledger(
     state: AnimState,
     clip_sha256: &str,
 ) -> Option<ClipOrigin> {
+    slice_origin_from_ledger(ledger, slug, SliceKey::Action(state), clip_sha256)
+}
+
+/// [`veo_origin_from_ledger`] for any slice of `slug`'s default atlas: a state's clip as
+/// there, a damaged variant's from the last `external_downloaded` line of its slot and bytes
+/// (plan `2026-12-16-damaged-media-state.md` §5.3; a `downloaded` line names a state, never a
+/// damaged variant). `None` for a morph, or if the ledger never recorded these bytes for the
+/// slice.
+#[must_use]
+pub fn slice_origin_from_ledger(
+    ledger: &[NumberedRecord],
+    slug: &str,
+    slot: SliceKey,
+    clip_sha256: &str,
+) -> Option<ClipOrigin> {
     let (line, operation) =
         ledger
             .iter()
@@ -1033,15 +1081,15 @@ pub fn veo_origin_from_ledger(
                     sha256,
                     operation,
                     ..
-                } if s == slug && *st == state && sha256 == clip_sha256 => {
+                } if s == slug && SliceKey::Action(*st) == slot && sha256 == clip_sha256 => {
                     Some((numbered.line, Some(operation.clone())))
                 }
                 LedgerEvent::ExternalDownloaded {
                     slug: s,
-                    state: st,
+                    slot: st,
                     sha256,
                     ..
-                } if s == slug && *st == state && sha256 == clip_sha256 => {
+                } if s == slug && *st == slot && sha256 == clip_sha256 => {
                     Some((numbered.line, None))
                 }
                 _ => None,
@@ -2482,12 +2530,12 @@ fn check_external_origin(
         Some(numbered) => match &numbered.record.event {
             LedgerEvent::ExternalDownloaded {
                 slug: s,
-                state: st,
+                slot: st,
                 sha256,
                 ..
             } => {
-                // The line names a state, so it records only an action's clip.
-                if s != slug || SliceKey::Action(*st) != slot {
+                // The line names a slice: a state's or a damaged variant's clip.
+                if s != slug || *st != slot {
                     Some("it recorded another clip")
                 } else if *sha256 != record.clip_sha256 {
                     Some("it recorded other bytes")

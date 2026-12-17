@@ -129,12 +129,15 @@ struct HashedSpec<'a> {
 
 impl MatteSpec {
     /// How the clip with file stem `clip_stem` in the atlas `atlas` is treated: its own
-    /// `per_clip` entry, else its atlas's, else the house key.
+    /// `per_clip` entry, else its atlas's, else (for a damaged companion `<slug>.damaged`, plan
+    /// `2026-12-16-damaged-media-state.md` Amendment 1) its identity's, else the house key.
     #[must_use]
     pub fn treatment(&self, atlas: &str, clip_stem: &str) -> ClipMatte {
+        let identity = atlas.strip_suffix(crate::manifest::DAMAGED_COMPANION_SUFFIX);
         self.per_clip
             .get(clip_stem)
             .or_else(|| self.per_clip.get(atlas))
+            .or_else(|| identity.and_then(|slug| self.per_clip.get(slug)))
             .copied()
             .unwrap_or(ClipMatte::Key(self.key))
     }
@@ -444,6 +447,15 @@ mod tests {
         assert_eq!(spec.treatment("atlas", "atlas_walk"), ClipMatte::Opaque);
         assert_eq!(
             spec.treatment("other", "other_idle"),
+            ClipMatte::Key(spec.key)
+        );
+        // A damaged companion takes its identity's entry, unless its clip has its own.
+        assert_eq!(
+            spec.treatment("atlas.damaged", "atlas_damaged"),
+            ClipMatte::Opaque
+        );
+        assert_eq!(
+            spec.treatment("other.damaged", "other_damaged"),
             ClipMatte::Key(spec.key)
         );
     }

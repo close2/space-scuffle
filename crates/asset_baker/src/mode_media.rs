@@ -38,7 +38,7 @@
 
 use crate::error::BakerError;
 use crate::frame_budget::AtlasFrameBudget;
-use crate::manifest::{Morph, SliceKey};
+use crate::manifest::{Morph, SliceKey, UnknownSlice};
 use crate::prompts::{
     atlas_loops, check_keyframe, check_pin, check_prompt, ComposedPrompt, KeyframeSource, LoopSpec,
     MediaStyle, PromptIssue, MAX_CROSSFADE_FRAMES,
@@ -562,6 +562,35 @@ pub fn plan_mode_pictures(
     })
 }
 
+/// Why a text names no slice of a mode atlas ([`parse_mode_slice`]).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ModeSliceError {
+    /// The text names no slice at all.
+    #[error(transparent)]
+    Unknown(#[from] UnknownSlice),
+    /// The text names a damaged variant, which a mode atlas never holds (plan
+    /// `2026-12-16-damaged-media-state.md`, O-2).
+    #[error("a mode atlas holds no damaged slice, so '{slot}' cannot be one of its slices")]
+    Damaged {
+        /// The damaged slice named.
+        slot: SliceKey,
+    },
+}
+
+/// Parses a slice of a mode atlas: a state in the mode (`idle`, ...) or a morph (`enter`,
+/// `leave`). A damaged variant is refused, so no mode command (`--slice`, `--plates`) can
+/// name one.
+///
+/// # Errors
+/// [`ModeSliceError`].
+pub fn parse_mode_slice(text: &str) -> Result<SliceKey, ModeSliceError> {
+    let slot = SliceKey::parse(text)?;
+    if matches!(slot, SliceKey::Damaged(_)) {
+        return Err(ModeSliceError::Damaged { slot });
+    }
+    Ok(slot)
+}
+
 /// Every issue of a mode clip's prompt and pictures under `style`'s rules: those of a unit
 /// clip's prompt ([`check_prompt`]), a readable start picture, and an end picture that passes
 /// the pin rules ([`check_pin`]).
@@ -617,6 +646,21 @@ mod tests {
             assert_eq!(SliceKey::parse(slot.stem()), Ok(slot));
         }
         assert!(SliceKey::parse("sieged").is_err());
+        assert_eq!(parse_mode_slice("enter"), Ok(SliceKey::Morph(Morph::Enter)));
+        assert_eq!(
+            parse_mode_slice("idle"),
+            Ok(SliceKey::Action(AnimState::Idle))
+        );
+        for stem in ["damaged", "damaged_walk"] {
+            assert!(matches!(
+                parse_mode_slice(stem),
+                Err(ModeSliceError::Damaged { .. })
+            ));
+        }
+        assert!(matches!(
+            parse_mode_slice("sieged"),
+            Err(ModeSliceError::Unknown(_))
+        ));
         assert!(
             SliceKey::Action(AnimState::Die) < SliceKey::Morph(Morph::Enter),
             "actions order before morphs"

@@ -1351,3 +1351,273 @@ fn a_96_frame_strip_bakes_within_the_layer_limit() {
     let strip = image::open(dir.path().join("ninety_six.png")).expect("decode the tall strip");
     assert_eq!((strip.width(), strip.height()), (512, 512 * 96));
 }
+
+/// A bake bundle for the damaged-clip tests (plan `2026-12-16-damaged-media-state.md` WP2): the
+/// shipped data with `slug` declared opaque (the fixture is not shot on the matte key), a
+/// `videos` directory holding the fixture as `slug`'s Idle and damaged clips, and an
+/// `ExternalClip` origin file for the damaged clip.
+struct DamagedBake {
+    bundle: tempfile::TempDir,
+    slug: String,
+}
+
+impl DamagedBake {
+    fn new() -> Self {
+        let catalog = catalog();
+        let slug =
+            common::cli::identity_with_actions(&catalog, &[AnimState::Idle], false, |_| true);
+        let bundle = common::cli::bundle_with_opaque_clips(&[&slug]);
+        let videos = bundle.path().join("videos");
+        std::fs::create_dir_all(&videos).expect("videos dir");
+        for stem in ["idle", "damaged"] {
+            std::fs::copy(
+                common::fixture_clip(),
+                videos.join(format!("{slug}_{stem}.mp4")),
+            )
+            .expect("copy fixture clip");
+        }
+        std::fs::write(
+            bundle.path().join("origin.ron"),
+            ron::to_string(&asset_baker::provenance::ClipOrigin::ExternalClip {
+                generator: "Google Flow".into(),
+                model: "Omni 1.2 Flash".into(),
+                prompt_sha256: None,
+                prompt_variant: Some("damaged-clip fixture".into()),
+                keyframe_sha256: None,
+                last_frame_sha256: None,
+                style_version: None,
+                ledger_line: None,
+            })
+            .expect("origin encodes"),
+        )
+        .expect("write origin");
+        Self { bundle, slug }
+    }
+
+    fn path(&self, sub: &str) -> std::path::PathBuf {
+        self.bundle.path().join(sub)
+    }
+
+    fn clip(&self, stem: &str) -> std::path::PathBuf {
+        self.path("videos")
+            .join(format!("{}_{stem}.mp4", self.slug))
+    }
+
+    /// Runs `bake-unit-videos` into `textures` with `args` after the common ones.
+    fn bake(&self, textures: &Path, args: &[&std::ffi::OsStr]) -> std::process::Output {
+        std::fs::create_dir_all(textures).expect("textures dir");
+        let mut command = common::cli::baker_with_assets(self.bundle.path());
+        command
+            .args(["bake-unit-videos", "--unit", &self.slug])
+            .arg("--videos-dir")
+            .arg(self.path("videos"))
+            .arg("--output-dir")
+            .arg(textures)
+            .args(["--size", "64", "--fps", "8"])
+            .args(args);
+        // An Idle clip gets a `--legacy-veo` origin; an origin for a clip not given is refused.
+        if args.contains(&std::ffi::OsStr::new("--idle")) {
+            command.args([
+                "--legacy-veo",
+                "idle=0123456789abcdef0123456789abcdef01234567",
+            ]);
+        }
+        command.output().expect("run baker")
+    }
+
+    fn damaged_args(&self) -> Vec<std::ffi::OsString> {
+        vec![
+            "--damaged".into(),
+            self.clip("damaged").into_os_string(),
+            "--external-origin".into(),
+            format!("damaged={}", self.path("origin.ron").display()).into(),
+        ]
+    }
+}
+
+fn os(args: &[std::ffi::OsString]) -> Vec<&std::ffi::OsStr> {
+    args.iter().map(std::ffi::OsString::as_os_str).collect()
+}
+
+/// WP2 (§6): `bake-unit-videos --damaged` packs the actions, then the damaged slice, divides
+/// the frame budget over every slice, records the damaged slice's provenance, and `rebake`
+/// reproduces the atlas byte for byte.
+#[test]
+fn a_damaged_bake_packs_the_damaged_slice_after_the_states_and_rebakes_identically() {
+    let work = DamagedBake::new();
+    let textures = work.path("textures");
+    let mut args = vec!["--idle".into(), work.clip("idle").into_os_string()];
+    args.extend(work.damaged_args());
+    let output = work.bake(&textures, &os(&args));
+    assert!(output.status.success(), "{}", common::cli::text(&output));
+    let slug = &work.slug;
+    let meta = FlipbookAtlasMeta::load_from_ron(&textures.join(format!("{slug}.flipbook.ron")))
+        .expect("manifest loads");
+    let idle = meta.actions[&AnimState::Idle];
+    let damaged = meta.damaged[&AnimState::Idle];
+    assert_eq!(idle.start_frame, 0);
+    assert_eq!(
+        damaged.start_frame, idle.frame_count,
+        "damaged after the states"
+    );
+    assert_eq!(meta.total_frames, idle.frame_count + damaged.frame_count);
+    assert_eq!(damaged.looping, idle.looping, "Idle's loop treatment");
+    let per_slice = common::shipped_budget().frames_per_state(2);
+    assert!(idle.frame_count as usize <= per_slice && damaged.frame_count as usize <= per_slice);
+    let record = asset_baker::provenance::MediaProvenance::load(
+        &textures.join(format!("{slug}.provenance.ron")),
+    )
+    .expect("record loads");
+    assert_eq!(record.bake.max_frames_per_state as usize, per_slice);
+    let entry = &record.damaged[&AnimState::Idle];
+    assert_eq!(entry.clip, format!("{slug}_damaged.mp4"));
+    assert_eq!(
+        (entry.start_frame, entry.frame_count),
+        (damaged.start_frame, damaged.frame_count)
+    );
+    assert!(matches!(
+        entry.origin,
+        asset_baker::provenance::ClipOrigin::ExternalClip { .. }
+    ));
+    let png = std::fs::read(textures.join(format!("{slug}.png"))).expect("atlas");
+
+    let rebaked = work.path("rebaked");
+    std::fs::create_dir_all(&rebaked).expect("rebake dir");
+    let output = common::cli::baker_with_assets(work.bundle.path())
+        .arg("rebake")
+        .arg("--provenance-dir")
+        .arg(&textures)
+        .arg("--videos-dir")
+        .arg(work.path("videos"))
+        .arg("--output-dir")
+        .arg(&rebaked)
+        .args(["--atlas", slug])
+        .output()
+        .expect("run baker");
+    assert!(output.status.success(), "{}", common::cli::text(&output));
+    assert_eq!(
+        std::fs::read(rebaked.join(format!("{slug}.png"))).expect("re-baked atlas"),
+        png,
+        "the re-bake reproduces the atlas byte for byte"
+    );
+    assert_eq!(
+        std::fs::read(rebaked.join(format!("{slug}.flipbook.ron"))).expect("re-baked manifest"),
+        std::fs::read(textures.join(format!("{slug}.flipbook.ron"))).expect("manifest"),
+    );
+}
+
+/// WP2 (Amendment 1): `--companion damaged` bakes the damaged clip alone into `<slug>.damaged`
+/// beside the identity's untouched atlas, valid as its companion, and the GPU encode writes
+/// both members of the identity with one content rectangle.
+#[test]
+fn a_companion_bake_writes_the_damaged_companion_beside_an_untouched_atlas() {
+    let work = DamagedBake::new();
+    let textures = work.path("textures");
+    let slug = &work.slug;
+    let companion = asset_baker::manifest::damaged_companion_name(slug);
+    let mut args: Vec<std::ffi::OsString> = vec!["--companion".into(), "damaged".into()];
+    args.extend(work.damaged_args());
+
+    let refused = work.bake(&textures, &os(&args));
+    assert!(!refused.status.success(), "no identity atlas yet");
+    assert!(
+        common::cli::text(&refused).contains("bake its states first"),
+        "{}",
+        common::cli::text(&refused)
+    );
+
+    let idle = work.bake(&textures, &os(&["--idle".into(), work.clip("idle").into()]));
+    assert!(idle.status.success(), "{}", common::cli::text(&idle));
+    let atlas = std::fs::read(textures.join(format!("{slug}.png"))).expect("atlas");
+    let output = work.bake(&textures, &os(&args));
+    assert!(output.status.success(), "{}", common::cli::text(&output));
+    assert_eq!(
+        std::fs::read(textures.join(format!("{slug}.png"))).expect("atlas"),
+        atlas,
+        "the identity's atlas is not re-baked"
+    );
+    let identity = FlipbookAtlasMeta::load_from_ron(&textures.join(format!("{slug}.flipbook.ron")))
+        .expect("identity manifest");
+    let meta =
+        FlipbookAtlasMeta::load_from_ron(&textures.join(format!("{companion}.flipbook.ron")))
+            .expect("companion manifest");
+    meta.validate_companion(&identity)
+        .expect("a valid companion");
+    assert!(meta.actions.is_empty());
+    assert_eq!(meta.damaged[&AnimState::Idle].start_frame, 0);
+    let record = asset_baker::provenance::MediaProvenance::load(
+        &textures.join(format!("{companion}.provenance.ron")),
+    )
+    .expect("companion record");
+    assert_eq!(record.name, companion);
+    assert_eq!(
+        record.bake.max_frames_per_state as usize,
+        common::shipped_budget().composed_frames_per_state(1, 1)
+    );
+    for member in [slug.as_str(), companion.as_str()] {
+        let ktx2 = textures.join(format!("{member}.ktx2"));
+        assert!(ktx2.is_file(), "{member} has a GPU texture");
+    }
+    let rect = |member: &str| {
+        ktx2_keys(&textures.join(format!("{member}.ktx2")))
+            .get("ss.content_rect")
+            .cloned()
+    };
+    assert_eq!(rect(slug), rect(&companion), "one rectangle per identity");
+}
+
+/// WP2: a packed damaged clip needs its state in the same bake; a state with no damaged
+/// variant and a morph are refused, and a mode bake refuses a damaged slice.
+#[test]
+fn damaged_slices_a_bake_cannot_show_are_refused() {
+    let work = DamagedBake::new();
+    let textures = work.path("textures");
+    let alone = work.bake(&textures, &os(&work.damaged_args()));
+    assert!(!alone.status.success());
+    assert!(
+        common::cli::text(&alone).contains("needs at least one state clip"),
+        "{}",
+        common::cli::text(&alone)
+    );
+    let constructing = work.bake(
+        &textures,
+        &os(&[
+            "--idle".into(),
+            work.clip("idle").into(),
+            "--damaged-variant".into(),
+            format!("constructing={}", work.clip("damaged").display()).into(),
+        ]),
+    );
+    assert!(!constructing.status.success());
+    assert!(
+        common::cli::text(&constructing).contains("has no damaged variant"),
+        "{}",
+        common::cli::text(&constructing)
+    );
+    let morph = work.bake(
+        &textures,
+        &os(&[
+            "--idle".into(),
+            work.clip("idle").into(),
+            "--plates".into(),
+            "enter=/nonexistent".into(),
+        ]),
+    );
+    assert!(!morph.status.success());
+    assert!(
+        common::cli::text(&morph).contains("a slice of a mode atlas"),
+        "{}",
+        common::cli::text(&morph)
+    );
+    assert!(
+        std::fs::read_dir(&textures)
+            .expect("textures")
+            .next()
+            .is_none(),
+        "a refused bake writes nothing"
+    );
+    assert!(matches!(
+        asset_baker::mode_media::parse_mode_slice("damaged"),
+        Err(asset_baker::mode_media::ModeSliceError::Damaged { .. })
+    ));
+}

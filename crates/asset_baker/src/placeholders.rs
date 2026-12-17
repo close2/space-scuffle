@@ -48,8 +48,8 @@
 
 use crate::gpu_texture::gpu_texture_path;
 use crate::ledger::sha256_hex;
-use crate::manifest::FlipbookAtlasMeta;
-use crate::media::media_paths;
+use crate::manifest::{damaged_companion_name, FlipbookAtlasMeta};
+use crate::media::atlas_paths;
 use crate::media_audit::{audit_media, AuditInputs, MediaAuditStatus};
 use crate::provenance::{
     provenance_path, MediaProvenance, PlaceholderRecord, ProvenanceError, RequiredSet,
@@ -557,10 +557,9 @@ pub struct InstalledPlaceholder {
     pub changed: bool,
 }
 
-/// One entry checked and ready to write: the manifest and record texts, and the PNG to copy.
-struct PlannedPlaceholder {
-    slug: String,
-    donor: String,
+/// One atlas copied from a donor's atlas under the placeholder's name: the PNG and GPU
+/// texture to copy, and the manifest and record texts to write.
+struct PlannedCopy {
     donor_png: PathBuf,
     png: PathBuf,
     donor_gpu: PathBuf,
@@ -569,6 +568,30 @@ struct PlannedPlaceholder {
     manifest_text: String,
     record_path: PathBuf,
     record: MediaProvenance,
+}
+
+impl PlannedCopy {
+    /// The files the copy writes.
+    fn files(&self) -> [&Path; 4] {
+        [&self.png, &self.manifest, &self.record_path, &self.gpu]
+    }
+}
+
+/// What happens to the placeholder's damaged companion (`<slug>.damaged`, plan
+/// `2026-12-16-damaged-media-state.md` Amendment 1).
+enum CompanionCopy {
+    /// The donor has a companion: copy it.
+    Copy(Box<PlannedCopy>),
+    /// The donor has none: remove these files of an earlier placeholder companion.
+    Remove(Vec<PathBuf>),
+}
+
+/// One entry checked and ready to write: its atlas and its damaged companion.
+struct PlannedPlaceholder {
+    slug: String,
+    donor: String,
+    atlas: PlannedCopy,
+    companion: CompanionCopy,
 }
 
 /// Installs the placeholders of `list` into `assets_root/textures` (every entry, or only those
@@ -614,7 +637,7 @@ pub fn install(
 }
 
 /// Checks one entry of `grant` against its donor's files and the catalog, and prepares its
-/// files.
+/// files: the donor's atlas, and its damaged companion when it has one.
 fn plan_entry(
     textures: &Path,
     catalog: &UnitCatalog,
@@ -622,32 +645,7 @@ fn plan_entry(
     entry: &PlaceholderEntry,
 ) -> Result<PlannedPlaceholder, PlaceholderError> {
     let (slug, donor) = (entry.slug.clone(), entry.donor.clone());
-    let slug_paths = |name: &str| -> Result<(PathBuf, PathBuf, PathBuf), PlaceholderError> {
-        let (png, manifest) =
-            media_paths(textures, name).map_err(|_| PlaceholderError::UnknownSlug {
-                slug: name.to_string(),
-            })?;
-        Ok((png, manifest, provenance_path(textures, name)?))
-    };
-    let (png, manifest, record_path) = slug_paths(&slug)?;
-    let (donor_png, donor_manifest, donor_record_path) = slug_paths(&donor)?;
-    if (png.exists() || manifest.exists()) && !is_placeholder_record(&record_path) {
-        return Err(PlaceholderError::RealAtlasPresent { slug });
-    }
-    let read = |path: &Path| {
-        std::fs::read(path).map_err(|source| PlaceholderError::Io {
-            path: path.to_path_buf(),
-            source,
-        })
-    };
-    let donor_manifest_bytes = read(&donor_manifest)?;
-    let donor_meta = FlipbookAtlasMeta::load_from_ron(&donor_manifest).map_err(|error| {
-        PlaceholderError::ManifestNotRenamable {
-            slug: slug.clone(),
-            donor: donor.clone(),
-            reason: error.to_string(),
-        }
-    })?;
+    let (atlas, donor_meta) = plan_copy(textures, grant, (&donor, &slug))?;
     let archetype = catalog
         .get_by_slug(&slug)
         .ok_or_else(|| PlaceholderError::UnknownSlug { slug: slug.clone() })?;
@@ -658,11 +656,105 @@ fn plan_entry(
     {
         return Err(PlaceholderError::StateMissing { slug, donor, state });
     }
-    let manifest_text = renamed_manifest(&donor_manifest_bytes, &donor_meta, entry)?;
+    let companion = plan_companion(textures, grant, entry, &donor_meta)?;
+    Ok(PlannedPlaceholder {
+        slug,
+        donor,
+        atlas,
+        companion,
+    })
+}
+
+/// The donor's damaged companion copied under the placeholder's companion name, checked
+/// against the donor's atlas ([`FlipbookAtlasMeta::validate_companion`]); or, when the donor
+/// has none, the placeholder companion files to remove. A real companion of the placeholder
+/// is never overwritten.
+fn plan_companion(
+    textures: &Path,
+    grant: &PlaceholderGrant,
+    entry: &PlaceholderEntry,
+    donor_meta: &FlipbookAtlasMeta,
+) -> Result<CompanionCopy, PlaceholderError> {
+    let donor = damaged_companion_name(&entry.donor);
+    let name = damaged_companion_name(&entry.slug);
+    let (png, manifest, record_path) = copy_paths(textures, &name)?;
+    if (png.exists() || manifest.exists()) && !is_placeholder_record(&record_path) {
+        return Err(PlaceholderError::RealAtlasPresent { slug: name });
+    }
+    if !copy_paths(textures, &donor)?.1.is_file() {
+        let stale = [
+            png,
+            manifest,
+            record_path,
+            gpu_texture_path(textures, &name),
+        ];
+        return Ok(CompanionCopy::Remove(
+            stale.into_iter().filter(|path| path.exists()).collect(),
+        ));
+    }
+    let (copy, companion_meta) = plan_copy(textures, grant, (&donor, &name))?;
+    let mut identity = donor_meta.clone();
+    identity.name.clone_from(&entry.donor);
+    companion_meta
+        .validate_companion(&identity)
+        .map_err(|error| PlaceholderError::ManifestNotRenamable {
+            slug: name.clone(),
+            donor: donor.clone(),
+            reason: error.to_string(),
+        })?;
+    Ok(CompanionCopy::Copy(Box::new(copy)))
+}
+
+/// The PNG, manifest and provenance paths of the atlas `name` (an identity or a companion).
+fn copy_paths(
+    textures: &Path,
+    name: &str,
+) -> Result<(PathBuf, PathBuf, PathBuf), PlaceholderError> {
+    let (png, manifest) =
+        atlas_paths(textures, name).map_err(|_| PlaceholderError::UnknownSlug {
+            slug: name.to_string(),
+        })?;
+    Ok((png, manifest, provenance_path(textures, name)?))
+}
+
+/// Prepares the copy of the donor atlas `donor` as the atlas `name` under `grant`: the donor's
+/// PNG and GPU texture, its manifest with only `name` changed, and a placeholder record. Returns
+/// it with the donor's manifest.
+///
+/// # Errors
+/// [`PlaceholderError::RealAtlasPresent`] when `name` is a real atlas, a manifest that cannot
+/// be renamed, or an unreadable donor file.
+fn plan_copy(
+    textures: &Path,
+    grant: &PlaceholderGrant,
+    (donor, name): (&str, &str),
+) -> Result<(PlannedCopy, FlipbookAtlasMeta), PlaceholderError> {
+    let (png, manifest, record_path) = copy_paths(textures, name)?;
+    let (donor_png, donor_manifest, donor_record_path) = copy_paths(textures, donor)?;
+    if (png.exists() || manifest.exists()) && !is_placeholder_record(&record_path) {
+        return Err(PlaceholderError::RealAtlasPresent {
+            slug: name.to_string(),
+        });
+    }
+    let read = |path: &Path| {
+        std::fs::read(path).map_err(|source| PlaceholderError::Io {
+            path: path.to_path_buf(),
+            source,
+        })
+    };
+    let donor_manifest_bytes = read(&donor_manifest)?;
+    let donor_meta = FlipbookAtlasMeta::load_from_ron(&donor_manifest).map_err(|error| {
+        PlaceholderError::ManifestNotRenamable {
+            slug: name.to_string(),
+            donor: donor.to_string(),
+            reason: error.to_string(),
+        }
+    })?;
+    let manifest_text = renamed_manifest(&donor_manifest_bytes, &donor_meta, (donor, name))?;
     let donor_record = MediaProvenance::load(&donor_record_path)?;
     let record = MediaProvenance {
         format_version: PLACEHOLDER_PROVENANCE_FORMAT_VERSION,
-        name: slug.clone(),
+        name: name.to_string(),
         atlas_sha256: donor_record.atlas_sha256.clone(),
         manifest_sha256: sha256_hex(manifest_text.as_bytes()),
         master: None,
@@ -671,25 +763,24 @@ fn plan_entry(
         damaged: donor_record.damaged,
         morphs: donor_record.morphs,
         placeholder: Some(PlaceholderRecord {
-            donor: donor.clone(),
+            donor: donor.to_string(),
             donor_atlas_sha256: sha256_hex(&read(&donor_png)?),
             donor_manifest_sha256: sha256_hex(&donor_manifest_bytes),
             donor_provenance_sha256: sha256_hex(&read(&donor_record_path)?),
             authority: grant.authority.clone(),
         }),
     };
-    Ok(PlannedPlaceholder {
-        donor_gpu: gpu_texture_path(textures, &donor),
-        gpu: gpu_texture_path(textures, &slug),
-        slug,
-        donor,
+    let copy = PlannedCopy {
+        donor_gpu: gpu_texture_path(textures, donor),
+        gpu: gpu_texture_path(textures, name),
         donor_png,
         png,
         manifest,
         manifest_text,
         record_path,
         record,
-    })
+    };
+    Ok((copy, donor_meta))
 }
 
 /// The donor's manifest text with only its `name` changed to the placeholder's, checked by
@@ -697,21 +788,21 @@ fn plan_entry(
 fn renamed_manifest(
     donor_bytes: &[u8],
     donor_meta: &FlipbookAtlasMeta,
-    entry: &PlaceholderEntry,
+    (donor, name): (&str, &str),
 ) -> Result<String, PlaceholderError> {
     let refuse = |reason: &str| PlaceholderError::ManifestNotRenamable {
-        slug: entry.slug.clone(),
-        donor: entry.donor.clone(),
+        slug: name.to_string(),
+        donor: donor.to_string(),
         reason: reason.to_string(),
     };
     let text = std::str::from_utf8(donor_bytes).map_err(|_| refuse("it is not UTF-8"))?;
-    let field = format!("name: \"{}\",", entry.donor);
+    let field = format!("name: \"{donor}\",");
     if text.matches(&field).count() != 1 {
         return Err(refuse("its `name` field does not appear exactly once"));
     }
-    let renamed = text.replacen(&field, &format!("name: \"{}\",", entry.slug), 1);
+    let renamed = text.replacen(&field, &format!("name: \"{name}\","), 1);
     let mut expected = donor_meta.clone();
-    expected.name.clone_from(&entry.slug);
+    expected.name = name.to_string();
     let parsed: FlipbookAtlasMeta =
         ron::from_str(&renamed).map_err(|_| refuse("the renamed text does not parse"))?;
     if parsed != expected {
@@ -727,29 +818,94 @@ fn is_placeholder_record(path: &Path) -> bool {
     MediaProvenance::load(path).is_ok_and(|record| record.placeholder.is_some())
 }
 
-/// Writes one planned placeholder's files (PNG, manifest, record, and the donor's GPU texture
-/// when it has one), reporting whether any byte changed.
-fn write_planned(planned: PlannedPlaceholder) -> Result<InstalledPlaceholder, PlaceholderError> {
-    let io = |path: &Path| {
-        let path = path.to_path_buf();
-        move |source| PlaceholderError::Io { path, source }
-    };
-    let files = [
-        planned.png.as_path(),
-        &planned.manifest,
-        &planned.record_path,
-        &planned.gpu,
-    ];
-    let before = snapshot(&files);
-    std::fs::copy(&planned.donor_png, &planned.png).map_err(io(&planned.png))?;
-    if planned.donor_gpu.is_file() {
-        std::fs::copy(&planned.donor_gpu, &planned.gpu).map_err(io(&planned.gpu))?;
-    } else if planned.gpu.exists() {
-        // A GPU texture is derived from its PNG; without the donor's, an old one could be stale.
-        std::fs::remove_file(&planned.gpu).map_err(io(&planned.gpu))?;
+/// The problems of the listed placeholders' damaged companions (plan
+/// `2026-12-16-damaged-media-state.md`, Amendment 1 A1.4) in `assets_root/textures`, sorted: a
+/// donor's companion that its placeholder does not carry byte for byte (PNG, GPU texture,
+/// renamed manifest, placeholder record), and a placeholder companion left behind by a donor
+/// that has none. `placeholders check` reports them with the audit's; `placeholders install`
+/// fixes each one.
+#[must_use]
+pub fn companion_problems(assets_root: &Path, list: &PlaceholderList) -> Vec<String> {
+    let textures = assets_root.join("textures");
+    let mut problems = Vec::new();
+    for (grant, entry) in list.entries() {
+        let name = damaged_companion_name(&entry.slug);
+        let donor_meta = copy_paths(&textures, &entry.donor).and_then(|(_, manifest, _)| {
+            FlipbookAtlasMeta::load_from_ron(&manifest).map_err(|error| {
+                PlaceholderError::ManifestNotRenamable {
+                    slug: entry.slug.clone(),
+                    donor: entry.donor.clone(),
+                    reason: error.to_string(),
+                }
+            })
+        });
+        let planned = donor_meta.and_then(|meta| plan_companion(&textures, grant, entry, &meta));
+        match planned {
+            Err(error) => problems.push(format!("{name}: {error}")),
+            Ok(CompanionCopy::Remove(stale)) if !stale.is_empty() => problems.push(format!(
+                "{name}: its donor '{}' has no damaged companion, but a placeholder companion is installed; re-run `placeholders install`",
+                entry.donor
+            )),
+            Ok(CompanionCopy::Remove(_)) => {}
+            Ok(CompanionCopy::Copy(copy)) => {
+                if let Some(problem) = copy_problem(&copy) {
+                    problems.push(format!(
+                        "{name}: {problem} its donor's damaged companion '{}'; re-run `placeholders install`",
+                        damaged_companion_name(&entry.donor)
+                    ));
+                }
+            }
+        }
     }
-    std::fs::write(&planned.manifest, &planned.manifest_text).map_err(io(&planned.manifest))?;
-    planned.record.save(&planned.record_path)?;
+    problems.sort();
+    problems
+}
+
+/// What an installed copy lacks against its plan, or `None` when every file is as planned.
+fn copy_problem(copy: &PlannedCopy) -> Option<&'static str> {
+    let bytes = |path: &Path| std::fs::read(path).ok();
+    if bytes(&copy.png).is_none() || bytes(&copy.png) != bytes(&copy.donor_png) {
+        return Some("its PNG is not a copy of");
+    }
+    if bytes(&copy.gpu) != bytes(&copy.donor_gpu) {
+        return Some("its GPU texture is not a copy of");
+    }
+    if bytes(&copy.manifest).as_deref() != Some(copy.manifest_text.as_bytes()) {
+        return Some("its manifest is not the renamed manifest of");
+    }
+    if MediaProvenance::load(&copy.record_path).ok().as_ref() != Some(&copy.record) {
+        return Some("its provenance record is not the placeholder record of");
+    }
+    None
+}
+
+/// Writes one planned placeholder's files (its atlas's PNG, manifest, record, and the donor's
+/// GPU texture when it has one; then its damaged companion's, or removes a stale one),
+/// reporting whether any byte changed.
+fn write_planned(planned: PlannedPlaceholder) -> Result<InstalledPlaceholder, PlaceholderError> {
+    let mut files: Vec<PathBuf> = planned
+        .atlas
+        .files()
+        .into_iter()
+        .map(Path::to_path_buf)
+        .collect();
+    match &planned.companion {
+        CompanionCopy::Copy(copy) => files.extend(copy.files().into_iter().map(Path::to_path_buf)),
+        CompanionCopy::Remove(stale) => files.extend(stale.iter().cloned()),
+    }
+    let before = snapshot(&files);
+    write_copy(&planned.atlas)?;
+    match &planned.companion {
+        CompanionCopy::Copy(copy) => write_copy(copy)?,
+        CompanionCopy::Remove(stale) => {
+            for path in stale {
+                std::fs::remove_file(path).map_err(|source| PlaceholderError::Io {
+                    path: path.clone(),
+                    source,
+                })?;
+            }
+        }
+    }
     let after = snapshot(&files);
     Ok(InstalledPlaceholder {
         slug: planned.slug,
@@ -758,8 +914,27 @@ fn write_planned(planned: PlannedPlaceholder) -> Result<InstalledPlaceholder, Pl
     })
 }
 
+/// Writes one planned copy: the PNG, the GPU texture (or removes a stale one when the donor
+/// has none), the manifest and the record.
+fn write_copy(copy: &PlannedCopy) -> Result<(), PlaceholderError> {
+    let io = |path: &Path| {
+        let path = path.to_path_buf();
+        move |source| PlaceholderError::Io { path, source }
+    };
+    std::fs::copy(&copy.donor_png, &copy.png).map_err(io(&copy.png))?;
+    if copy.donor_gpu.is_file() {
+        std::fs::copy(&copy.donor_gpu, &copy.gpu).map_err(io(&copy.gpu))?;
+    } else if copy.gpu.exists() {
+        // A GPU texture is derived from its PNG; without the donor's, an old one could be stale.
+        std::fs::remove_file(&copy.gpu).map_err(io(&copy.gpu))?;
+    }
+    std::fs::write(&copy.manifest, &copy.manifest_text).map_err(io(&copy.manifest))?;
+    copy.record.save(&copy.record_path)?;
+    Ok(())
+}
+
 /// The SHA-256 of each file, or `None` for one that cannot be read.
-fn snapshot(paths: &[&Path]) -> Vec<Option<String>> {
+fn snapshot(paths: &[PathBuf]) -> Vec<Option<String>> {
     paths
         .iter()
         .map(|path| std::fs::read(path).ok().map(|bytes| sha256_hex(&bytes)))
@@ -768,7 +943,7 @@ fn snapshot(paths: &[&Path]) -> Vec<Option<String>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{renamed_manifest, PlaceholderEntry, PlaceholderError};
+    use super::{renamed_manifest, PlaceholderError};
     use crate::manifest::{ActionSlice, AtlasAlpha, FlipbookAtlasMeta, FlipbookLayout};
     use sim_types::AnimState;
     use std::collections::BTreeMap;
@@ -797,20 +972,13 @@ mod tests {
         }
     }
 
-    fn entry() -> PlaceholderEntry {
-        PlaceholderEntry {
-            slug: "copy".into(),
-            donor: "donor".into(),
-        }
-    }
-
     /// The renamed manifest differs from the donor's text in the name alone and parses back to
     /// the donor's manifest with that name.
     #[test]
     fn renaming_changes_the_name_alone() -> Result<(), Box<dyn std::error::Error>> {
         let donor = meta("donor");
         let text = ron::ser::to_string_pretty(&donor, ron::ser::PrettyConfig::default())?;
-        let renamed = renamed_manifest(text.as_bytes(), &donor, &entry())?;
+        let renamed = renamed_manifest(text.as_bytes(), &donor, ("donor", "copy"))?;
         assert_eq!(renamed, text.replacen("\"donor\"", "\"copy\"", 1));
         let parsed: FlipbookAtlasMeta = ron::from_str(&renamed)?;
         assert_eq!(parsed, meta("copy"));
@@ -823,7 +991,7 @@ mod tests {
         let donor = meta("donor");
         let compact = ron::to_string(&donor)?;
         assert!(matches!(
-            renamed_manifest(compact.as_bytes(), &donor, &entry()),
+            renamed_manifest(compact.as_bytes(), &donor, ("donor", "copy")),
             Err(PlaceholderError::ManifestNotRenamable { .. })
         ));
         Ok(())
