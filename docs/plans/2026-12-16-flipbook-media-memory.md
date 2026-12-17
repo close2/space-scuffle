@@ -1482,3 +1482,13 @@ before WP1b (§A2.3); no KTX2 is written under `assets/` (Q0241 (a)).
   over §A2.2's 4-texel estimate; measured in the evidence of the encode run below.
 - Levels coarser than m differ from the untrimmed file's (different block alignment, the shader's transparent
   outside); a bubble is drawn there only when smaller than 1/8 of the frame on screen.
+- **Run (`encode-gpu --all`, then `--check --exact`), once, into `~/scratch/media-memory-wp5/encode/` only** (a
+  scratch copy of `assets/textures/`; no KTX2 under `assets/` before WP1b, Q0241 (a)): 153 atlases BC7, 0 RGBA8;
+  334.7 MiB on disk (WP1: 335.9), **920.3 MiB of levels on the GPU (WP1 untrimmed: 1,599.3 MiB, −42.5 %)**; content
+  area per atlas min 23.4 %, median 50.7 %, mean 57.8 %, 27 atlases whole (opaque or full-frame content);
+  `--check --exact` passes 153 (byte-reproducible). Encode 734 s, check 621 s on 14 jobs. Report:
+  `encode-report.md` there.
+- **GPU check (radv, RX 580):** the trimmed-against-untrimmed draw differs by at most 1 level of 255 (fixture
+  rectangle `64 32 160 160` in 256 px frames, 3,577 judged pixels, 1,394 showing media). An earlier run of both
+  windowed tests timed out at the child's 120 s limit while the encode ran at load average ~280; unrelated to WP5
+  (the pre-existing G-2 test timed out alike), green when re-run.
