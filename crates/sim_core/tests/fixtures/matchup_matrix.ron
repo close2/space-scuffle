@@ -1607,12 +1607,6 @@
             ],
             order: HoldPosition,
         ),
-        // Restated for plan 2026-11-28-unified-crowd-horizon Amendment 49 WP99 (rule D-H23, B-359; Q0190 (a), AGENTS.md
-        // section 8): a Hydra walking along the cliff's foot behind a standing Hydra is walked along the middle circle
-        // of the single-file waist between that Hydra and the cliff. 7 of the 20 development seeds move; on the first,
-        // seed 3, the battle parts in tick 82, the rule's only firing there (Hydra #3 past Hydra #5). The Hydras win
-        // every seed with all 6 left, as before; no stall verdict, expectation or clock end changes (plan section
-        // 57.1, traces ~/scratch/hz-wp98/tr/battle/). The claim and the range are unchanged.
         expect: (blue: (6, 6), red: (0, 0)),
     ),
     // Battle 42 (plan 2026-11-24-weapon-validation §7.4): a sieged Siege Tank analogue (range 13,

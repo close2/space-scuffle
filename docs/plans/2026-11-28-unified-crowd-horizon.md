@@ -14088,7 +14088,11 @@ The verdict of `WP98` takes the next free `Horizon` amendment and evidence block
 none, because other `Horizon` rounds plan in parallel. Stop rules continue from **S-H142**, work packages from
 **`WP100`**, rule names from **`D-H24`**.
 
-### 53.14 As built (`WP99`, 2026-12-17)
+### 53.14 As built (`WP99`, 2026-12-17) — reverted under S-H139: the XD `answers` bar failed (`gap` 9,328 → 9,327)
+
+- **Outcome (reading round, 2026-12-17).** The rule was built and measured once, and **failed Z″3's strict `answers` bar
+  on XD**; it is reverted (commits `cb613d3f`, `622bd57e`, and battle 41's restatement removed) and B-359 is deferred
+  for good (S-H138, Q0215). The bullets below record what was built; the reading is the last bullet.
 
 - **Base.** Branch `hz-wp99`, from `hz-wp98` `e8801a7a` (tests 1–7, 9–12 and 17, Amendment 53), which carries
   `origin/main` `2c25b431`. `main`'s simulation (`crates/sim_*`, `Cargo.*`, `assets/catalog`, `assets/scenarios`) has
@@ -14137,6 +14141,26 @@ none, because other `Horizon` rounds plan in parallel. Stop rules continue from 
   least 54; the release bench every scenario at least 25. A smoke before the run: `corridor`, `deep-queue`, `gap`
   and `enemy-press` seeds 1–5 and the showcase probe equal HBZ″'s byte for byte. The reading goes into
   evidence §10.69 and this section; a failed bar reverts the rule (S-H139) and B-359 is deferred for good (S-H138).
+- **Reading (one run, nothing tuned; `~/scratch/hz-wp99/o/`).**
+  1. **S-H139 byte for byte: the literal check failed, for a measurement-script defect.** `o/repro.txt` compared 44
+     files and reports 3 differing: `hmatrix`, `smatrix` and `lmatrix` `matrix.md`. In each, the only differing line
+     is line 3, the report's own header (`Catalog: …/hz-wp98/… Fixture: …/hz-wp98/…` against `…/hz-wp99/…`: the
+     report prints its input paths, and the run is in another directory). With line 3 excluded all three files are
+     identical, and the other 41 files (harness, `--permute 7`, the clashes, probe, lane and stall probes) are
+     byte-identical. So W reproduces HBZ″ on the development sets; the pass line the script awaited could not be
+     produced, and `logs/FAILS.txt`'s one line records that. It is not a result difference, and it is not the cause
+     of the revert.
+  2. **XD 7,000,001–7,010,000, W against HB: `answers.py` FAIL.** `rows.py` and `yrows.py`: not-worse failures none;
+     `arc`, `cross`, `hold-line`, `enemy-press`, `wedge`, `stutter`, `surround-moving` and the mirror byte-identical.
+     `answers.py` (Z″3: no family with fewer `answer`s than HB, strict count): `gap` **9,328 → 9,327, FAIL**;
+     `corridor` 7,106 → 7,180 and `deep-queue` 6,223 → 7,045 more; the rest equal. The net −1 in `gap` is two scenes
+     lost (7004763, 7006986: each gains one deadlock and one give-up) and one gained (7003908); `gap` done 141,637 →
+     141,635 and give-ups 121 → 124 are inside HB's 95 % intervals. Reading the bar as written, it fails.
+  3. **C-0** (callgrind, 14 rows): rows below 54: 0 (lowest `P` 55.3, `showcase_canyon, 400`). Pass.
+  4. **Release bench:** every scenario at least 25 ticks/s (lowest 42). Pass.
+  5. **`logs/FAILS.txt`:** one line, S-H139's repro (item 1).
+  Verdict: step 2 fails a pre-registered bar; S-H139 reverts the rule and S-H138 defers B-359 for good. The reading
+  adds no clause, constant or second arm, and the two lost `gap` scenes are not traced further (S-H138).
 
 ## 56. Amendment 52 (design agent for the orchestrator, 2026-12-16) — Q0204 (b) and B-377: Rule `D-H26`, a Unit Is Not Given Up While It Closes on Its Goal, and a `Horizon` Attack-Mover Waiting Behind a Friend It May Not Push Is Queued; One Pre-registered Trial, Trial Q (`WP104`–`WP105`)
 

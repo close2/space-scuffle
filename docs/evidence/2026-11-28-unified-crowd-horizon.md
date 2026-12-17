@@ -4536,15 +4536,15 @@ HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016); XD was not played; no harness fami
   - `wt/` (the detached worktree of `a86c5f97`) may now be removed.
 - **The next evidence block** is the orchestrator's (parallel rounds hold §10.65–§10.66 and §10.68+).
 
-### 10.69 Amendment 53 and `WP99` (trial Z″'s verdict; rule `D-H23` built; plan §57, §53.14)
+### 10.69 Amendment 53 and `WP99` (trial Z″'s verdict; rule `D-H23` built, measured on XD and reverted; plan §57, §53.14)
 
 - **Trial Z″'s run (`WP98`).** `~/scratch/hz-wp98/`: `PREREG.md` (sha256 `d056f367f3bed532…` after addendum §7, first
   `fd03ff977c1c3d51…`), `RUN.sh`, `logs/RUN.log`, `o/bars.txt` (every bar in PREREG §5's order), `o/rows.md`,
   `o/premise.txt`, `o/attr-*.txt`, `o/census.txt`, `o/z4.txt`; traces `tr/scene/`, `tr/rock/` (Z″2's 39 short
   windows), `tr/battle/` (battle 41 seed 3). The verdict and its numbers are plan §57.1–§57.2. (Amendment 53 named this
   block; it is written here with `WP99`'s build.)
-- **`WP99`'s build.** Branch `hz-wp99`: the rule commit `9ef0a22c`, the goldens and pins `99a69890`, then the battle-41
-  restatement and these records. Scratch `~/scratch/hz-wp99/`:
+- **`WP99`'s build.** Branch `hz-wp99`: the rule commit `9ef0a22c`, the goldens and pins `99a69890` (both reverted by
+  `622bd57e` and `cb613d3f`), then these records; battle 41's restatement is removed. Scratch `~/scratch/hz-wp99/`:
   - `scripts/build.sh` (release tools of the built rule from `git archive` of a revision, the arm W; `wt/.base`),
     `scripts/measure.sh`, `scripts/post.sh`, `scripts/c0tables.py` (one table per row of today's 14-row
     `throughput_scenarios.ron`, ticks 0 and 300), `scripts/c0sum.py`, `RUN.sh`, `STATE.md`;
@@ -4557,3 +4557,16 @@ HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016); XD was not played; no harness fami
     to HBZ″'s rows byte for byte.
 - **`WP99`'s `RUN.sh`** (queued for the orchestrator; plan §53.14): W against HBZ″ byte for byte (`o/repro.txt`), XD on
   W and HB (`o/xd.md`), C-0 (`o/c0.md`) and the release bench (`o/W/bench.txt`); summary `o/summary.txt`.
+- **`WP99`'s reading (2026-12-17; plan §53.14).**
+
+  | Step | Bar | Result |
+  |---|---|---|
+  | 1. `o/repro.txt` (S-H139) | 44 files byte for byte against HBZ″ | **literal check FAILED**: 3 of 44 differ (`hmatrix`, `smatrix`, `lmatrix` `matrix.md`), each in line 3 only, the report's own `Catalog:`/`Fixture:` header printing `hz-wp98/…` against `hz-wp99/…`. With line 3 excluded all three are identical and the other 41 files are byte-identical. A measurement-script defect (`post.sh` compares a report that prints its input paths), not a result difference. |
+  | 2. `o/xd.md` (XD, W against HB) | no family worse; `answers.py` no family with fewer | **FAIL**: `rows.py`/`yrows.py` none; `answers.py` `gap` 9,328 → 9,327 (lost 7004763 and 7006986, gained 7003908), `corridor` 7,106 → 7,180, `deep-queue` 6,223 → 7,045 |
+  | 3. `o/c0.md` (14 rows) | every row at least 54 | pass: 0 below (lowest 55.3) |
+  | 4. `o/W/bench.txt` | every scenario at least 25 | pass (lowest 42) |
+  | 5. `logs/FAILS.txt` | empty | only S-H139's repro line (step 1's header path) |
+
+  Step 2 is a failed pre-registered bar, so the rule is reverted (S-H139) and B-359 is deferred for good (S-H138,
+  Q0215). Nothing was tuned and no second arm was run. The literal S-H139 check also failed, for step 1's reason, and
+  the run outputs were not edited.
