@@ -741,6 +741,12 @@ deviations from the note, all recorded here:
   even if the key and project are; an unreadable `.env` is then an I/O error instead of being skipped.
 - `OmniPreflightReport::express_model` and `express_interactions` become `Option` (`None` in OAuth mode), and the
   preflight's verdict line reads "reachable with these credentials" instead of "with this key".
+- D-A5 follow-up (owner-approved, 2026-12-17): in OAuth mode the preflight's model GET uses the project-less
+  publisher path `https://aiplatform.googleapis.com/v1/publishers/google/models/<model>`. The owner's manual probe
+  with a bearer token got 200 there; the project-scoped `v1beta1/projects/{p}/locations/global/publishers/...` route
+  does not exist and returns Google's HTML 404 page (seen in the first live preflight). API-key mode keeps its URLs,
+  and the Interactions URLs are unchanged in both modes. Tested by `omni_client` unit tests and
+  `vertex_oauth_tests.rs`.
 - The integration-test helper `baker()` also removes `GOOGLE_AUTH_MODE` and `GCLOUD` from the child's environment, so
   a developer's OAuth setting can never make a test run their real gcloud.
 

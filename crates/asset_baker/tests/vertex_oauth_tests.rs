@@ -130,8 +130,9 @@ fn an_omni_client_from_oauth_credentials_sends_the_token_and_never_the_key() {
     assert_eq!(
         client.model_url().expect("project"),
         format!(
-            "https://aiplatform.googleapis.com/v1beta1/projects/{PROJECT}/locations/global/publishers/google/models/{DEFAULT_OMNI_MODEL}"
-        )
+            "https://aiplatform.googleapis.com/v1/publishers/google/models/{DEFAULT_OMNI_MODEL}"
+        ),
+        "OAuth reads the project-less publisher model"
     );
     assert_eq!(
         transport.curl_auth_config().expect("config"),
@@ -159,7 +160,10 @@ fn an_omni_client_from_oauth_credentials_sends_the_token_and_never_the_key() {
         [
             (
                 "GET",
-                format!("{root}/publishers/google/models/{DEFAULT_OMNI_MODEL}").as_str()
+                format!(
+                    "/aiplatform.googleapis.com/v1/publishers/google/models/{DEFAULT_OMNI_MODEL}"
+                )
+                .as_str()
             ),
             (
                 "GET",

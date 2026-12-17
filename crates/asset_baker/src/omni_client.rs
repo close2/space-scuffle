@@ -59,6 +59,9 @@ pub const OMNI_LOCATION: &str = "global";
 /// API version of the Interactions API on Vertex AI.
 const OMNI_API_VERSION: &str = "v1beta1";
 
+/// API version of the publisher model resource the OAuth preflight reads.
+const OMNI_MODEL_API_VERSION: &str = "v1";
+
 /// Resolutions Google documents for Gemini Omni output.
 pub const OMNI_RESOLUTIONS: [&str; 4] = ["360p", "720p", "1080p", "4k"];
 
@@ -221,11 +224,21 @@ impl OmniClient {
         }
     }
 
-    /// The URL of the model resource the preflight reads.
+    /// The URL of the model resource the preflight reads. With an API key it is the
+    /// project-scoped `v1beta1` path. In OAuth mode it is the project-less publisher path
+    /// `v1/publishers/google/models/{model}`, the only one that answers a bearer token (Veo plan
+    /// Amendment 3, D-A5; the project-scoped `v1beta1` route does not exist and returns Google's
+    /// HTML 404 page).
     ///
     /// # Errors
-    /// [`BakerError::ProjectIdMissing`].
+    /// [`BakerError::ProjectIdMissing`] for an API key without a project.
     pub fn model_url(&self) -> Result<String, BakerError> {
+        if self.transport.is_oauth() {
+            return Ok(format!(
+                "https://{OMNI_HOST}/{OMNI_MODEL_API_VERSION}/publishers/google/models/{}",
+                self.model
+            ));
+        }
         Ok(format!(
             "https://{OMNI_HOST}/{OMNI_API_VERSION}/projects/{}/locations/{OMNI_LOCATION}/publishers/google/models/{}",
             self.project()?,
@@ -731,6 +744,41 @@ mod tests {
             OmniClient::new(no_project, DEFAULT_OMNI_MODEL),
             Err(BakerError::ProjectIdMissing)
         ));
+    }
+
+    /// A token source that must never be asked: building URLs fetches no token.
+    struct NoToken;
+
+    impl crate::vertex_auth::TokenSource for NoToken {
+        fn describe(&self) -> String {
+            "no token".into()
+        }
+        fn fetch(&self) -> Result<String, BakerError> {
+            Err(BakerError::TokenCommandEmpty {
+                command: self.describe(),
+            })
+        }
+    }
+
+    #[test]
+    fn oauth_reads_the_project_less_v1_model_and_keeps_the_interactions_urls() {
+        let provider = crate::vertex_auth::AccessTokenProvider::new(
+            std::sync::Arc::new(NoToken),
+            std::sync::Arc::new(crate::vertex_auth::SystemClock),
+        );
+        let transport =
+            VeoClient::with_credentials(VeoCredentials::oauth(provider, "demo-project"));
+        let oauth = OmniClient::new(transport, DEFAULT_OMNI_MODEL).expect("OAuth is Vertex");
+        assert_eq!(
+            oauth.model_url().expect("no project needed"),
+            "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-omni-1.2-flash"
+        );
+        assert_eq!(
+            oauth.interactions_url().expect("project set"),
+            client().interactions_url().expect("project set"),
+            "only the model URL differs from key mode"
+        );
+        assert_eq!(oauth.mode(), ApiMode::VertexOAuth);
     }
 
     #[test]
