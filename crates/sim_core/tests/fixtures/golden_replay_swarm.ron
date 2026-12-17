@@ -10,11 +10,6 @@
 // updates this list in the commit that explains why.
 //
 // Recorded for plan 2026-12-15-swarm-playable WP7 at checksum schema 93.
-// Re-recorded for plan 2026-11-28-unified-crowd-horizon WP99 (rule `D-H23`, §53.4, B-359; schema unchanged):
-// a walker whose way to its step goal crosses a single-file waist beside a standing body is walked along
-// the waist's middle circle. First difference: checkpoint 18 (ticks 851 to 900), tick 892, the rule's first
-// firing in this replay: walker #13 past standing body #11, whose step becomes the middle-circle step. With the rule
-// switched off the previous list is reproduced at every checkpoint (traces ~/scratch/hz-wp99/tr/golden/).
 (
     // Re-recorded for plan 2026-12-15-hellbat-archon-battlecruiser WP8 (checksum schema 93 -> 94:
     // each entity's merge and cast holds, each effect context's cast point and the merge
@@ -56,8 +51,8 @@
         0xb5cafb6a197e4975,
         0x90bc9b9106b83cb1,
         0x9a357870ac2acf75,
-        0x51ef349b145587b0,
-        0xfbd196c0539405c9,
-        0xaca3df2af92d9358,
+        0x5db6e74026823209,
+        0xc1217aa3d3f04273,
+        0x42ee9831239611b9,
     ],
 )

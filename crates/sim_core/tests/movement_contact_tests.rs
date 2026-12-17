@@ -854,13 +854,6 @@ fn proposed(world: &SimWorld, id: EntityId) -> Result<(f64, f64), Box<dyn std::e
 }
 
 /// M-6: a walled-in mover reports zero achieved velocity and eventually gives up.
-///
-/// The give-up is looked for within 800 ticks after the first 121 (it was 400 before plan
-/// `2026-11-28-unified-crowd-horizon` §53's rule `D-H23`, `WP99`). The gap is plugged by Hold
-/// Position units, and the gap between the west plug and the wall's corner is single-file for the
-/// walker, so `D-H23` walks it into the corner pocket beside the plug a few times (ticks 255–267
-/// and 372–373). Each firing brings it nearer its goal than before, so the stall count restarts
-/// and the walker gives up at tick 624 instead of tick 341.
 #[test]
 fn stuck_unit_reports_no_motion_and_abandons_its_order() -> TestResult {
     let mut world = sim_fixtures::world(wall_with_gap(32, 16, 15..17)?, SEED);
@@ -889,7 +882,7 @@ fn stuck_unit_reports_no_motion_and_abandons_its_order() -> TestResult {
         "velocity must be the displacement achieved, not the one intended"
     );
     let mut reported = false;
-    for _ in 0..800 {
+    for _ in 0..400 {
         tick(&mut world, Vec::new());
         reported |= world
             .route_outcomes()
