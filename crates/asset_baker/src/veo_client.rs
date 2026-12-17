@@ -22,12 +22,17 @@
 //!   Polls via the `fetchPredictOperation` RPC with `{"operationName": "{operation_name}"}`.
 //! - **Gemini Developer API (`AIza` prefix):** Uses `generativelanguage.googleapis.com/v1beta`
 //!   and polls GET `v1beta/{operation_name}`.
+//! - **Vertex AI with OAuth (`GOOGLE_AUTH_MODE=oauth`):** the same Vertex AI endpoints, with an
+//!   access token from `gcloud auth print-access-token` instead of a key ([`crate::vertex_auth`];
+//!   plan `2026-11-04-phase-8-5-veo-media.md`, Amendment 3). Vertex's Interactions API, which
+//!   serves Gemini Omni, accepts nothing else.
 //!
 //! # Credential Handling Invariants
-//! The API key is a paid credential, so this module maintains the following:
+//! The API key or access token is a paid credential, so this module maintains the following:
 //! - It never appears in a process argument list or a URL. Process arguments are visible to
-//!   other local users. The key travels only as an `x-goog-api-key` header, inside a curl
-//!   configuration written to curl's standard input (`curl --config -`).
+//!   other local users. The key travels only as an `x-goog-api-key` header, a token only as
+//!   `Authorization: Bearer` with `x-goog-user-project` (never together with the key header),
+//!   inside a curl configuration written to curl's standard input (`curl --config -`).
 //! - It is sent only over HTTPS and only to [`TRUSTED_API_HOSTS`].
 //! - curl never follows redirects itself. Each redirect hop is validated here and fetched
 //!   without the key, even if a hop returns to a trusted host.
@@ -52,6 +57,10 @@
 use crate::error::BakerError;
 use crate::ffmpeg_importer::{probe_video, DEFAULT_FFPROBE_PATH};
 use crate::ledger::{ApiMode, OperationOutcome};
+use crate::vertex_auth::{
+    parse_env_var, render_auth_config, AccessTokenProvider, AuthMode, VeoAuth, AUTH_MODE_VARIABLE,
+    DEFAULT_GCLOUD, GCLOUD_VARIABLE,
+};
 use base64::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -109,9 +118,6 @@ const ERROR_BODY_LIMIT: usize = 2048;
 
 /// Characters of a quota refusal's message kept in the ledger.
 const QUOTA_REASON_LIMIT: usize = 200;
-
-/// Replacement text for the API key in diagnostics.
-const REDACTED: &str = "[REDACTED]";
 
 /// curl `--write-out` format: the HTTP status, then the redirect target if there is one.
 const CURL_WRITE_OUT: &str = "%{http_code}\n%{redirect_url}\n";
@@ -428,21 +434,50 @@ pub struct VeoApiErrorDetail {
 
 /// Resolved API credentials and configuration for Google Veo video generation.
 ///
-/// `Debug` is implemented by hand so that the key cannot reach logs.
-#[derive(Clone)]
+/// `Debug` redacts the key or token: [`VeoAuth`]'s `Debug` never prints either.
+#[derive(Debug, Clone)]
 pub struct VeoCredentials {
-    /// Secret API key token.
-    pub api_key: String,
-    /// Google Cloud project ID or project number. Vertex AI requires it, the Gemini API does not.
+    /// How requests authenticate: an API key, or an OAuth access token (Vertex AI only).
+    pub auth: VeoAuth,
+    /// Google Cloud project ID or project number. Vertex AI requires it, the Gemini API does
+    /// not. In OAuth mode it is also the project billed (`x-goog-user-project`).
     pub project_id: Option<String>,
 }
 
-impl std::fmt::Debug for VeoCredentials {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("VeoCredentials")
-            .field("api_key", &REDACTED)
-            .field("project_id", &self.project_id)
-            .finish()
+impl VeoCredentials {
+    /// Credentials that send `api_key` as `x-goog-api-key`: an `AQ.` key selects Vertex AI
+    /// express mode, any other the Gemini API.
+    #[must_use]
+    pub fn from_api_key(api_key: &str, project_id: Option<&str>) -> Self {
+        Self {
+            auth: VeoAuth::ApiKey(api_key.to_string()),
+            project_id: project_id.map(str::to_string),
+        }
+    }
+
+    /// Credentials that send an OAuth access token from `provider` to Vertex AI, billed to
+    /// `project_id`.
+    #[must_use]
+    pub fn oauth(provider: AccessTokenProvider, project_id: &str) -> Self {
+        Self {
+            auth: VeoAuth::OAuth(provider),
+            project_id: Some(project_id.to_string()),
+        }
+    }
+
+    /// The API key, or `None` in OAuth mode.
+    #[must_use]
+    pub fn api_key(&self) -> Option<&str> {
+        match &self.auth {
+            VeoAuth::ApiKey(key) => Some(key),
+            VeoAuth::OAuth(_) => None,
+        }
+    }
+
+    /// Whether requests authenticate with an OAuth access token.
+    #[must_use]
+    pub fn is_oauth(&self) -> bool {
+        matches!(self.auth, VeoAuth::OAuth(_))
     }
 }
 
@@ -619,19 +654,29 @@ impl VeoClient {
         &self.model
     }
 
-    /// Checks if the API key corresponds to a Vertex AI Express Mode key (`AQ.` prefix).
+    /// Whether requests go to Vertex AI: in OAuth mode always, with a key when it is a Vertex AI
+    /// express-mode key (`AQ.` prefix).
     #[must_use]
     pub fn is_vertex_ai(&self) -> bool {
-        self.credentials.api_key.starts_with(VERTEX_KEY_PREFIX)
+        match &self.credentials.auth {
+            VeoAuth::ApiKey(key) => key.starts_with(VERTEX_KEY_PREFIX),
+            VeoAuth::OAuth(_) => true,
+        }
     }
 
-    /// The API the key selects.
+    /// Whether requests authenticate with an OAuth access token.
+    #[must_use]
+    pub fn is_oauth(&self) -> bool {
+        self.credentials.is_oauth()
+    }
+
+    /// The API and authentication the credentials select.
     #[must_use]
     pub fn mode(&self) -> ApiMode {
-        if self.is_vertex_ai() {
-            ApiMode::VertexExpress
-        } else {
-            ApiMode::GeminiApi
+        match &self.credentials.auth {
+            VeoAuth::OAuth(_) => ApiMode::VertexOAuth,
+            VeoAuth::ApiKey(key) if key.starts_with(VERTEX_KEY_PREFIX) => ApiMode::VertexExpress,
+            VeoAuth::ApiKey(_) => ApiMode::GeminiApi,
         }
     }
 
@@ -647,26 +692,21 @@ impl VeoClient {
         &self.ffprobe_path
     }
 
-    /// Replaces every occurrence of the API key in `text`. Every text that came from the
-    /// network or from curl passes through here before it reaches an error, a log or the ledger.
+    /// Replaces every occurrence of the API key, or of every OAuth token handed out, in
+    /// `text`. Every text that came from the network or from curl passes through here before
+    /// it reaches an error, a log or the ledger.
     #[must_use]
     pub fn redact(&self, text: &str) -> String {
-        if self.credentials.api_key.is_empty() {
-            text.to_string()
-        } else {
-            text.replace(&self.credentials.api_key, REDACTED)
-        }
+        self.credentials.auth.redact(text)
     }
 
-    /// Renders the curl configuration that carries the key, which is written to curl's stdin.
-    fn curl_auth_config(&self) -> Result<String, BakerError> {
-        let key = &self.credentials.api_key;
-        // A newline would end the quoted value and start a new curl option.
-        if key.is_empty() || key.chars().any(char::is_control) {
-            return Err(BakerError::InvalidApiKey);
-        }
-        let escaped = key.replace('\\', "\\\\").replace('"', "\\\"");
-        Ok(format!("header = \"x-goog-api-key: {escaped}\"\n"))
+    /// Renders the curl configuration that carries the key or token (see
+    /// [`render_auth_config`]), which is written to curl's stdin.
+    ///
+    /// # Errors
+    /// As [`render_auth_config`]; in OAuth mode this may run the token command.
+    pub fn curl_auth_config(&self) -> Result<String, BakerError> {
+        render_auth_config(&self.credentials.auth, self.project_id())
     }
 
     /// Runs curl once and reports the HTTP status.
@@ -1382,7 +1422,8 @@ pub struct ProbeStatus {
 
 impl VeoClient {
     /// The Google Cloud project of the credentials, if any (Vertex AI needs one).
-    pub(crate) fn project_id(&self) -> Option<&str> {
+    #[must_use]
+    pub fn project_id(&self) -> Option<&str> {
         self.credentials.project_id.as_deref()
     }
 
@@ -1651,34 +1692,108 @@ pub fn resolve_credentials() -> Result<VeoCredentials, BakerError> {
 
 /// Resolves credentials from explicit sources, so that nothing depends on process state.
 ///
-/// Priority:
+/// The authentication kind is [`AUTH_MODE_VARIABLE`] (`GOOGLE_AUTH_MODE`) from `lookup`, else
+/// from `.env` in `search_root`, then in its parent; unset means an API key. Nothing is guessed
+/// from a key's prefix.
+///
+/// **API key** (the default), in priority order:
 /// 1. `GEMINI_API_KEY` or `GOOGLE_API_KEY`, and `GOOGLE_CLOUD_PROJECT`, from `lookup`.
 /// 2. `.env` in `search_root`, then in its parent.
 /// 3. `tmp/api-key.txt` in `search_root`, then in its parent.
 ///
+/// **OAuth** (`GOOGLE_AUTH_MODE=oauth`): Vertex AI with an access token from
+/// `<gcloud> auth print-access-token`, where `<gcloud>` is [`GCLOUD_VARIABLE`] (`GCLOUD`, from
+/// `lookup` or `.env`) or `gcloud` on `PATH`. `GOOGLE_CLOUD_PROJECT` is found as above and is
+/// required; no key is needed or read. The command runs only when the first request needs a
+/// token.
+///
 /// # Errors
-/// Returns [`BakerError::ApiKeyMissing`] if no key can be found,
-/// [`BakerError::ProjectIdMissing`] for a Vertex AI key without a project, or
-/// [`BakerError::Io`] if a candidate file exists but cannot be read.
+/// Returns [`BakerError::UnknownAuthMode`] for another `GOOGLE_AUTH_MODE`,
+/// [`BakerError::ApiKeyMissing`] if no key can be found in key mode,
+/// [`BakerError::ProjectIdMissing`] for a Vertex AI key without a project,
+/// [`BakerError::OAuthProjectMissing`] for OAuth without a project, or [`BakerError::Io`] if a
+/// candidate file exists but cannot be read.
 pub fn resolve_credentials_from(
     lookup: impl Fn(&str) -> Option<String>,
     search_root: &Path,
 ) -> Result<VeoCredentials, BakerError> {
     let present = |name: &str| lookup(name).filter(|value| !value.trim().is_empty());
-    let mut api_key = present("GEMINI_API_KEY").or_else(|| present("GOOGLE_API_KEY"));
-    let mut project_id = present("GOOGLE_CLOUD_PROJECT");
+    let parent_root = search_root.join("..");
+    let roots = [search_root, parent_root.as_path()];
+    let mode = if let Some(value) = present(AUTH_MODE_VARIABLE) {
+        AuthMode::parse(Some(&value))?
+    } else {
+        let mut from_file = None;
+        for root in roots {
+            if let Some(content) = read_if_present(&root.join(".env"))? {
+                from_file = parse_env_var(&content, AUTH_MODE_VARIABLE);
+                if from_file.is_some() {
+                    break;
+                }
+            }
+        }
+        AuthMode::parse(from_file.as_deref())?
+    };
+    match mode {
+        AuthMode::ApiKey => resolve_api_key_credentials(&present, &roots),
+        AuthMode::OAuth => resolve_oauth_credentials(&present, &roots),
+    }
+}
 
-    let read_if_present = |path: &Path| match std::fs::read_to_string(path) {
+/// Reads `path`, or `None` if it does not exist.
+fn read_if_present(path: &Path) -> Result<Option<String>, BakerError> {
+    match std::fs::read_to_string(path) {
         Ok(content) => Ok(Some(content)),
         Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(source) => Err(BakerError::Io {
             path: path.to_path_buf(),
             source,
         }),
-    };
+    }
+}
 
-    let parent_root = search_root.join("..");
-    for root in [search_root, parent_root.as_path()] {
+/// OAuth credentials: the project and the gcloud program from `present` or `.env` in `roots`,
+/// then the project from `tmp/api-key.txt`. No key is read.
+fn resolve_oauth_credentials(
+    present: &dyn Fn(&str) -> Option<String>,
+    roots: &[&Path; 2],
+) -> Result<VeoCredentials, BakerError> {
+    let mut project_id = present("GOOGLE_CLOUD_PROJECT");
+    let mut gcloud = present(GCLOUD_VARIABLE);
+    for root in roots {
+        if project_id.is_some() && gcloud.is_some() {
+            break;
+        }
+        if let Some(content) = read_if_present(&root.join(".env"))? {
+            project_id = project_id.or_else(|| parse_project_from_env_content(&content));
+            gcloud = gcloud.or_else(|| parse_env_var(&content, GCLOUD_VARIABLE));
+        }
+    }
+    for root in roots {
+        if project_id.is_some() {
+            break;
+        }
+        if let Some(content) = read_if_present(&root.join("tmp/api-key.txt"))? {
+            project_id = parse_project_from_api_txt(&content);
+        }
+    }
+    let project = project_id.ok_or(BakerError::OAuthProjectMissing)?;
+    let program = PathBuf::from(gcloud.as_deref().unwrap_or(DEFAULT_GCLOUD));
+    Ok(VeoCredentials::oauth(
+        AccessTokenProvider::gcloud(&program),
+        &project,
+    ))
+}
+
+/// API-key credentials, in the priority order of [`resolve_credentials_from`].
+fn resolve_api_key_credentials(
+    present: &dyn Fn(&str) -> Option<String>,
+    roots: &[&Path; 2],
+) -> Result<VeoCredentials, BakerError> {
+    let mut api_key = present("GEMINI_API_KEY").or_else(|| present("GOOGLE_API_KEY"));
+    let mut project_id = present("GOOGLE_CLOUD_PROJECT");
+
+    for root in roots {
         if api_key.is_some() && project_id.is_some() {
             break;
         }
@@ -1688,7 +1803,7 @@ pub fn resolve_credentials_from(
         }
     }
 
-    for root in [search_root, parent_root.as_path()] {
+    for root in roots {
         if api_key.is_some() && project_id.is_some() {
             break;
         }
@@ -1703,48 +1818,21 @@ pub fn resolve_credentials_from(
         return Err(BakerError::ProjectIdMissing);
     }
 
-    Ok(VeoCredentials {
-        api_key: key,
-        project_id,
-    })
+    Ok(VeoCredentials::from_api_key(&key, project_id.as_deref()))
 }
 
 /// Parses an API key from `.env` format lines (e.g. `GEMINI_API_KEY=...` or `GOOGLE_API_KEY=...`).
 #[must_use]
 pub fn parse_key_from_env_content(content: &str) -> Option<String> {
-    for line in content.lines() {
-        let trimmed = line.trim();
-        let stripped = trimmed.strip_prefix("export ").unwrap_or(trimmed);
-        if let Some(val) = stripped.strip_prefix("GEMINI_API_KEY=") {
-            let clean = val.trim().trim_matches('"').trim_matches('\'').trim();
-            if !clean.is_empty() {
-                return Some(clean.to_string());
-            }
-        }
-        if let Some(val) = stripped.strip_prefix("GOOGLE_API_KEY=") {
-            let clean = val.trim().trim_matches('"').trim_matches('\'').trim();
-            if !clean.is_empty() {
-                return Some(clean.to_string());
-            }
-        }
-    }
-    None
+    content.lines().find_map(|line| {
+        parse_env_var(line, "GEMINI_API_KEY").or_else(|| parse_env_var(line, "GOOGLE_API_KEY"))
+    })
 }
 
 /// Parses project ID from `.env` format lines (e.g. `GOOGLE_CLOUD_PROJECT=...`).
 #[must_use]
 pub fn parse_project_from_env_content(content: &str) -> Option<String> {
-    for line in content.lines() {
-        let trimmed = line.trim();
-        let stripped = trimmed.strip_prefix("export ").unwrap_or(trimmed);
-        if let Some(val) = stripped.strip_prefix("GOOGLE_CLOUD_PROJECT=") {
-            let clean = val.trim().trim_matches('"').trim_matches('\'').trim();
-            if !clean.is_empty() {
-                return Some(clean.to_string());
-            }
-        }
-    }
-    None
+    parse_env_var(content, "GOOGLE_CLOUD_PROJECT")
 }
 
 /// Parses API key from `tmp/api-key.txt` style content (`Gemini API Key: ...`).
