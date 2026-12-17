@@ -626,3 +626,40 @@ changes; no paid call.
   (levels concatenated per mip, layers `N..N+M`), the composed manifest with the companion's slices shifted by `N`
   into `damaged`, and the residency's per-tier choice of whether to read it. That is the memory plan's companion
   follow-up and this plan's WP3 reads its result.
+
+## As built: WP2b (branch `damaged-companion`, 2026-12-17)
+
+Built on `damaged-media-wp2` (`188b488e`) together with the memory plan's companion composition (that plan's "As
+built: companion composition"). No sim file, catalog or shipped media changes; no KTX2 or companion under `assets/`
+(Q0241 (a) pending); no paid call.
+
+- **`audit-media` reads a companion's own files.** `media::read_companion_manifest` / `read_companion_media` /
+  `load_companion_media` read `<slug>.damaged` (named by `atlas_paths`; the manifest must name the companion and hold
+  damaged slices only, at least one); `media::has_companion` says whether any of its files exists.
+  `provenance::verify_companion_verdict` checks a companion as an identity is checked (record identity and format,
+  master citation, PNG and manifest hashes, slices against the manifest, no shared clips, no concept frames, and each
+  damaged slice's clip or media reference, ledger line under the identity's slug, plates, route and style generation)
+  plus `validate_companion` against the identity's manifest (`UnverifiedReason::CompanionInvalid`). A placeholder's
+  companion is checked against its donor's companion and listed by its identity's entry (`check_placeholder` now
+  resolves atlases with `atlas_paths`). The report (format 5) has `companion_entries`; `--strict` fails on a
+  companion with any reason, a placeholder companion is `InterimPlaceholder` only while its donor's companion is
+  `Verified`, and `placeholder_problems` (so `placeholders check`) reports a placeholder companion that is not. The
+  CLI prints one line per companion.
+- **`verify-media`** already selected every record in the textures directory, the companion's included, and its
+  re-bake reproduces a companion from its record; T-D2 now proves it (two atlases with media, both re-baked byte for
+  byte).
+- **`masters pin`** already refreshed every placeholder whose donor record it rewrote, by name, and a placeholder
+  companion's donor is `<donor>.damaged`: pinning the donor's companion refreshes the placeholder's companion and
+  leaves the placeholder's own record as it was (unit test `pinning_a_donor_companion_refreshes_the_placeholder_companion`).
+  The deferral note of WP2 was too cautious; no code change was needed.
+- **Tests.** `plates_tests` **T-D2**: the hand-in of T-D1 (now the shared helper `hand_in_idle_and_damaged`) baked as
+  the identity and `--companion damaged`, both with `--media-source`; the strict audit passes with the companion
+  `Verified`, the report lists it; `verify-media --rebake` passes for both atlases; a wrong companion clip hash and an
+  identity manifest without the base state each fail the strict audit naming the companion. `media` unit test (the
+  companion manifest rules), `masters` unit test above. `placeholder_tests::install_carries_the_donors_damaged_companion`:
+  its donor-companion fixture cites the Idle clip's ledger line for a damaged slice, which the audit now rightly
+  reports unverified, so the test asserts that the placeholder companion is reported (and the identity's label stays).
+- **Docs.** `docs/media/README.md` §7 "What checks a companion" replaces the "Not yet" paragraph.
+
+The client switch (WP3: `damaged_look.ron`, the latch, the lanes) is not built; it reads the composed manifest's
+`damaged` map that the memory plan's companion composition now binds.

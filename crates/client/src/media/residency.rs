@@ -27,6 +27,11 @@
 //! - The tier never changes while a working set stays the same; a new tier re-uploads every
 //!   resident GPU atlas from its new first level.
 //! - The per-frame system allocates nothing while the requested factions do not change.
+//! - An identity with a damaged companion ([`super::companion`]) has two GPU uploads, its plain
+//!   array and the array composed with the companion; a tier with `damaged` makes the composed
+//!   one resident, any other tier the plain one, never both for one working set. While the
+//!   composed array is bound, the registry's manifest for the identity is the composed manifest
+//!   (the companion's slices in `damaged`); otherwise it is the identity's own.
 //! - A resident upload of a trimmed GPU file (plan WP5) has its [`ContentWindow`] in
 //!   [`FlipbookRegistry::content_windows`] under its handle's id, for exactly as long as it is
 //!   resident.
@@ -60,6 +65,20 @@ pub(super) enum Slot {
         /// The atlas's name (the identity's slug, or `concept_video`).
         name: String,
     },
+    /// An identity's atlas composed with its damaged companion ([`super::companion`]):
+    /// `textures[name]` and `textures_by_id` as [`Slot::Atlas`], and the composed manifest in
+    /// `manifests[name]` and `manifests_by_id` while bound; unbinding puts the plain manifest
+    /// back.
+    Composed {
+        /// The catalog identity.
+        unit_type: Option<UnitTypeId>,
+        /// The identity's slug.
+        name: String,
+        /// Its admitted manifest.
+        plain: FlipbookAtlasMeta,
+        /// Its manifest with the companion's slices in `damaged`.
+        composed: FlipbookAtlasMeta,
+    },
     /// A mode atlas: `modes_by_id[(unit_type, index)]`.
     Mode {
         /// The unit whose mode it is.
@@ -80,6 +99,19 @@ impl Slot {
                     registry.textures_by_id.insert(*id, texture.clone());
                 }
                 registry.textures.insert(name.clone(), texture.clone());
+            }
+            Self::Composed {
+                unit_type,
+                name,
+                composed,
+                ..
+            } => {
+                Self::Atlas {
+                    unit_type: *unit_type,
+                    name: name.clone(),
+                }
+                .bind(registry, texture);
+                set_manifest(registry, *unit_type, name, composed);
             }
             Self::Mode {
                 unit_type,
@@ -106,6 +138,18 @@ impl Slot {
                 }
                 registry.textures.remove(name);
             }
+            Self::Composed {
+                unit_type,
+                name,
+                plain,
+                ..
+            } => {
+                if let Some(id) = unit_type {
+                    registry.textures_by_id.remove(id);
+                }
+                registry.textures.remove(name);
+                set_manifest(registry, *unit_type, name, plain);
+            }
             Self::Mode {
                 unit_type, index, ..
             } => {
@@ -115,10 +159,24 @@ impl Slot {
     }
 }
 
-/// One GPU upload: the file it is read from (the first atlas admitted with its key) and every
-/// slot that shares it.
+/// Puts `meta` in the registry's manifest maps for the atlas `name` (and `unit_type`).
+fn set_manifest(
+    registry: &mut FlipbookRegistry,
+    unit_type: Option<UnitTypeId>,
+    name: &str,
+    meta: &FlipbookAtlasMeta,
+) {
+    if let Some(id) = unit_type {
+        registry.manifests_by_id.insert(id, meta.clone());
+    }
+    registry.manifests.insert(name.to_owned(), meta.clone());
+}
+
+/// One GPU upload: the file it is read from (the first atlas admitted with its key), whether
+/// it is that file composed with its damaged companion, and every slot that shares it.
 pub(super) struct GpuAtlas {
     file: String,
+    composed: bool,
     slots: Vec<Slot>,
 }
 
@@ -152,10 +210,22 @@ impl Residency {
     /// Records that `slot` binds the GPU upload `key`, read from the atlas `file` if no atlas
     /// admitted earlier shares the key.
     pub(super) fn add_gpu_slot(&mut self, key: &UploadKey, file: &str, slot: Slot) {
+        self.add_slot(key, file, false, slot);
+    }
+
+    /// Records that `slot` binds the upload `key` of the atlas `file` composed with its damaged
+    /// companion, read from `file` and `<file>.damaged` if no identity admitted earlier shares
+    /// the key.
+    pub(super) fn add_composed_slot(&mut self, key: &UploadKey, file: &str, slot: Slot) {
+        self.add_slot(key, file, true, slot);
+    }
+
+    fn add_slot(&mut self, key: &UploadKey, file: &str, composed: bool, slot: Slot) {
         self.gpu
             .entry(key.clone())
             .or_insert_with(|| GpuAtlas {
                 file: file.to_owned(),
+                composed,
                 slots: Vec::new(),
             })
             .slots
@@ -186,7 +256,7 @@ impl Residency {
         };
         let files =
             read_gpu_files(&self.directory, &atlas.file, self.device).map_err(unavailable)?;
-        if files.master_sha256 != key.1 {
+        if !atlas.composed && files.master_sha256 != key.1 {
             return Err(ClientMediaError::BindingChanged {
                 slug: atlas.file.clone(),
             });
@@ -212,7 +282,18 @@ impl Residency {
                 }),
             })
         })?;
-        let mut texture = files.read_levels().map_err(unavailable)?;
+        let mut texture = if atlas.composed {
+            super::companion::read_composed(
+                &self.directory,
+                &atlas.file,
+                files,
+                key,
+                self.device.limits,
+            )
+            .map_err(unavailable)?
+        } else {
+            files.read_levels().map_err(unavailable)?
+        };
         let first = usize::try_from(first_mip).unwrap_or(usize::MAX);
         if first >= texture.levels.len() {
             return Err(MediaBudgetError::FirstMipBeyondChain {
@@ -348,13 +429,27 @@ impl ClientMediaStatus {
         images: &mut Assets<Image>,
     ) -> Result<TierChoice, ClientMediaError> {
         let choice = self.working_set_tier(set, budget)?;
-        let (tier_name, first_mip) = budget.tiers.get(choice.index).map_or_else(
-            || (String::new(), 0),
-            |tier| (tier.name.clone(), tier.first_mip),
+        let (tier_name, first_mip, damaged) = budget.tiers.get(choice.index).map_or_else(
+            || (String::new(), 0, false),
+            |tier| (tier.name.clone(), tier.first_mip, tier.damaged),
         );
+        // Under a tier with damaged clips an identity's own atlas is uploaded composed with its
+        // companion (its first upload), under any other tier plain.
         let wanted: BTreeSet<UploadKey> = std::iter::once(&self.concept)
             .chain(set.identities().filter_map(|id| self.entries.get(&id)))
-            .flat_map(|entry| entry.uploads.iter().map(|(key, _)| key))
+            .flat_map(|entry| {
+                let composed = entry.companion.as_ref().filter(|_| damaged);
+                entry
+                    .uploads
+                    .iter()
+                    .enumerate()
+                    .map(
+                        move |(index, (key, _))| match composed.filter(|_| index == 0) {
+                            Some(companion) => &companion.key,
+                            None => key,
+                        },
+                    )
+            })
             .filter(|key| key.0 == AtlasKind::Ktx2 && self.residency.gpu.contains_key(*key))
             .cloned()
             .collect();

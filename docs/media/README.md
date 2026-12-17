@@ -288,7 +288,11 @@ states in the identity's own atlas, every slice sharing the frame budget (`frame
 slices). A damaged slice needs its state's clip in the same bake. A mode atlas (`bake-mode-videos`, `--slice`,
 `--plates`) never holds a damaged slice.
 
-**Not yet:** `audit-media` and `verify-media` check the identity's atlas and, for the packed form, its damaged slices
-like any other slice, but they do not yet read a companion's files; and the client does not yet compose a companion
-into its identity's array (the media-memory plan's companion composition). Both follow before companions ship
-(the damaged-media plan's As built: WP2).
+**What checks a companion.** `audit-media` gives every shipped companion its own entry (`companion_entries` in the
+report, format 5): its record, manifest and PNG bytes, `validate_companion` against its identity's manifest, and each
+damaged slice's clip, plates, ledger line and style generation; a placeholder's companion must copy its donor's, which
+must be `Verified`. `--strict` fails on any companion that is not. `verify-media` reads a companion's record like any
+other (its clips and plate sets at their commit, `--rebake`, its master and KTX2). `masters pin` of a donor's companion
+refreshes the placeholder companions that copy it. The client composes a companion into its identity's array from the
+GPU files when the budget tier includes damaged clips (an identity still decoded from its PNG master that ships a
+companion is refused); it does not yet switch a bubble to its damaged clip (the damaged-media plan's WP3).

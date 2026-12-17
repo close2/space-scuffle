@@ -1919,7 +1919,7 @@ fn every_shipped_provenance_file_verifies() {
 #[test]
 fn a_strict_audit_fails_on_an_unverified_mode_atlas() {
     let report = |unverified: Vec<UnverifiedReason>| MediaAuditReport {
-        format_version: 4,
+        format_version: 5,
         digest_algorithm: "BLAKE3-256 lowercase hex",
         strict_accepted: true,
         ledger_supplied: true,
@@ -1931,6 +1931,7 @@ fn a_strict_audit_fails_on_an_unverified_mode_atlas() {
             unverified,
             None,
         )],
+        companion_entries: Vec::new(),
         placeholder_problems: Vec::new(),
         not_checked_here: Vec::new(),
     };

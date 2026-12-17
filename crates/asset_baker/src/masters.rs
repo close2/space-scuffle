@@ -811,4 +811,59 @@ mod tests {
             }]
         );
     }
+    /// WP2b (damaged-media plan): pinning a donor's damaged companion `a.damaged` refreshes the
+    /// `donor_provenance_sha256` of a placeholder's companion `p.damaged` that copies it, and
+    /// leaves the placeholder companion unpinned; the donor identity's own pin refreshes only
+    /// the placeholder identity.
+    #[test]
+    fn pinning_a_donor_companion_refreshes_the_placeholder_companion() {
+        let d = dirs();
+        let placeholder = |name: &str, donor: &str| {
+            let mut p = record(name, b"aa");
+            p.placeholder = Some(PlaceholderRecord {
+                donor: donor.into(),
+                donor_atlas_sha256: sha(b"aa"),
+                donor_manifest_sha256: String::new(),
+                donor_provenance_sha256: "stale".into(),
+                authority: "Q".into(),
+            });
+            p
+        };
+        save(&d, &record("a", b"aa"));
+        save(&d, &record("a.damaged", b"dd"));
+        save(&d, &placeholder("p", "a"));
+        save(&d, &placeholder("p.damaged", "a.damaged"));
+        let masters = d.checkout.join(MASTERS_DIR);
+        std::fs::write(masters.join("a.damaged.png"), b"dd").expect("png");
+        let outcomes =
+            pin_masters(&d.textures, &d.checkout, COMMIT, &["a.damaged".into()]).expect("pin");
+        assert_eq!(
+            outcomes,
+            vec![
+                PinOutcome::Pinned {
+                    atlas: "a.damaged".into(),
+                    master: MasterReference {
+                        commit: COMMIT.into(),
+                        path: "masters/textures/a.damaged.png".into(),
+                    },
+                },
+                PinOutcome::PlaceholderRefreshed {
+                    atlas: "p.damaged".into(),
+                    donor: "a.damaged".into(),
+                },
+            ]
+        );
+        let donor_sha = file_sha256(&d.textures.join("a.damaged.provenance.ron")).expect("sha");
+        let refreshed = load(&d, "p.damaged");
+        assert_eq!(
+            refreshed
+                .placeholder
+                .expect("placeholder")
+                .donor_provenance_sha256,
+            donor_sha
+        );
+        assert_eq!(refreshed.master, None);
+        let identity = load(&d, "p").placeholder.expect("placeholder");
+        assert_eq!(identity.donor_provenance_sha256, "stale", "untouched");
+    }
 }

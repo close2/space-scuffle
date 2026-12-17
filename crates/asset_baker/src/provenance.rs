@@ -77,7 +77,7 @@ use crate::loop_metrics::SeamRepair;
 use crate::manifest::{FlipbookAtlasMeta, Morph, SliceKey};
 use crate::masters::{master_problem, MasterReference};
 pub use crate::matte::{MatteSpec, OpaqueReason, StateMatte};
-use crate::media::{media_paths, LoadedUnitMedia};
+use crate::media::{atlas_paths, LoadedUnitMedia};
 use crate::style_generations::StyleGenerations;
 use ron::ser::PrettyConfig;
 use serde::{Deserialize, Serialize};
@@ -599,7 +599,7 @@ impl MediaProvenance {
 /// # Errors
 /// [`ProvenanceError::InvalidSlug`] for a name that cannot name a portable file.
 pub fn provenance_path(textures_dir: &Path, slug: &str) -> Result<PathBuf, ProvenanceError> {
-    crate::media::atlas_paths(textures_dir, slug).map_err(|_| ProvenanceError::InvalidSlug {
+    atlas_paths(textures_dir, slug).map_err(|_| ProvenanceError::InvalidSlug {
         slug: slug.to_string(),
     })?;
     Ok(textures_dir.join(format!("{slug}.provenance.ron")))
@@ -908,7 +908,7 @@ pub(crate) fn bake_named_slices(
     } = bake_slices_with_plates(name, &pairs, output_dir, spec, seams, (matte_spec, plates))?;
     let frame_size = spec.size;
     let (png, manifest) =
-        crate::media::atlas_paths(output_dir, name).map_err(|_| ProvenanceError::InvalidSlug {
+        atlas_paths(output_dir, name).map_err(|_| ProvenanceError::InvalidSlug {
             slug: name.to_string(),
         })?;
     let mut slices = Vec::with_capacity(clips.len());
@@ -1653,6 +1653,13 @@ pub enum UnverifiedReason {
         /// What differs.
         message: String,
     },
+    /// A damaged companion (`<slug>.damaged`, plan `2026-12-16-damaged-media-state.md`
+    /// Amendment 1) does not load, or does not fit its identity's atlas
+    /// ([`FlipbookAtlasMeta::validate_companion`]).
+    CompanionInvalid {
+        /// Why.
+        message: String,
+    },
 }
 
 impl std::fmt::Display for UnverifiedReason {
@@ -1662,6 +1669,7 @@ impl std::fmt::Display for UnverifiedReason {
             Self::ProvenanceUnreadable { message } => write!(f, "provenance unreadable: {message}"),
             Self::ProvenanceMismatch { message } => write!(f, "provenance mismatch: {message}"),
             Self::MasterCitationInvalid { message } => write!(f, "master citation: {message}"),
+            Self::CompanionInvalid { message } => write!(f, "damaged companion: {message}"),
             Self::AtlasHashMismatch { .. } => write!(f, "atlas bytes differ from the record"),
             Self::ManifestHashMismatch { .. } => write!(f, "manifest bytes differ from the record"),
             Self::ClipNameInvalid { slot, clip } => {
@@ -1865,17 +1873,106 @@ pub fn verify_provenance_verdict(
     );
     check_sharing(&provenance, &mut reasons);
     check_concept_frames(&provenance, media, context.concept_frames, &mut reasons);
+    check_slices(origin_slug, &provenance, context, &mut reasons);
+    ProvenanceVerdict {
+        reasons,
+        placeholder: provenance.placeholder,
+    }
+}
+
+/// The identity part of an atlas name and whether it names a damaged companion:
+/// `("marine", true)` for `marine.damaged`, `("marine", false)` for `marine`.
+fn split_companion(atlas: &str) -> (&str, bool) {
+    atlas
+        .strip_suffix(crate::manifest::DAMAGED_COMPANION_SUFFIX)
+        .map_or((atlas, false), |identity| (identity, true))
+}
+
+/// Every reason why the damaged companion `<slug>.damaged` of the catalog identity `slug`
+/// (plan `2026-12-16-damaged-media-state.md`, Amendment 1) is not verified, and whether its
+/// record is an interim placeholder's. A companion is checked as [`verify_provenance_verdict`]
+/// checks an identity, with three differences: it publishes no state of its own (each of its
+/// damaged slices is checked against the identity's atlas by
+/// [`FlipbookAtlasMeta::validate_companion`], reported as
+/// [`UnverifiedReason::CompanionInvalid`]); its clips' ledger lines name the identity's slug
+/// (a hand-in records `<slug>_damaged` against `slug`); and a placeholder companion is listed
+/// by its identity's entry and copies its donor's companion. `context.published` is not read.
+#[must_use]
+pub fn verify_companion_verdict(slug: &str, context: &VerifyContext<'_>) -> ProvenanceVerdict {
+    let atlas = crate::manifest::damaged_companion_name(slug);
+    let failed = |reason| ProvenanceVerdict {
+        reasons: vec![reason],
+        placeholder: None,
+    };
+    let unreadable = |message: String| failed(UnverifiedReason::ProvenanceUnreadable { message });
+    let path = match provenance_path(context.textures_dir, &atlas) {
+        Ok(path) if path.is_file() => path,
+        Ok(_) => return failed(UnverifiedReason::ProvenanceMissing),
+        Err(error) => return unreadable(error.to_string()),
+    };
+    let provenance = match MediaProvenance::load(&path) {
+        Ok(provenance) => provenance,
+        Err(error) => return unreadable(error.to_string()),
+    };
+    let media = match crate::media::load_companion_media(context.textures_dir, slug, None) {
+        Ok(media) => media,
+        Err(error) => {
+            return failed(UnverifiedReason::CompanionInvalid {
+                message: error.to_string(),
+            })
+        }
+    };
+    let mut reasons = Vec::new();
+    match crate::media::read_unit_manifest(context.textures_dir, slug) {
+        Ok(identity) => {
+            if let Err(error) = media.metadata.validate_companion(&identity.metadata) {
+                reasons.push(UnverifiedReason::CompanionInvalid {
+                    message: error.to_string(),
+                });
+            }
+        }
+        Err(error) => reasons.push(UnverifiedReason::CompanionInvalid {
+            message: format!("its identity's manifest: {error}"),
+        }),
+    }
+    check_identity(&atlas, &provenance, &mut reasons);
+    let origin_slug = provenance
+        .placeholder
+        .as_ref()
+        .map_or(slug, |placeholder| split_companion(&placeholder.donor).0);
+    if let Some(placeholder) = &provenance.placeholder {
+        check_placeholder(&atlas, &provenance, placeholder, context, &mut reasons);
+    }
+    check_files(&atlas, &provenance, context.textures_dir, &mut reasons);
+    check_actions(&provenance, &media.metadata, &[], &mut reasons);
+    check_sharing(&provenance, &mut reasons);
+    check_concept_frames(&provenance, &media, context.concept_frames, &mut reasons);
+    check_slices(origin_slug, &provenance, context, &mut reasons);
+    ProvenanceVerdict {
+        reasons,
+        placeholder: provenance.placeholder,
+    }
+}
+
+/// The per-slice checks of a record whose clips' ledger lines name `origin_slug`: the clip
+/// (or its media reference), its origin, its plates, its route and its style generation.
+fn check_slices(
+    origin_slug: &str,
+    provenance: &MediaProvenance,
+    context: &VerifyContext<'_>,
+    reasons: &mut Vec<UnverifiedReason>,
+) {
     for (slot, record) in provenance.slices() {
         check_clip(
             slot,
             record,
             (context.videos_dir, context.media_repository.is_some()),
-            &mut reasons,
+            reasons,
         );
-        check_origin(origin_slug, slot, record, context.ledger, &mut reasons);
-        check_plates(slot, record, context.plates, &mut reasons);
+        check_origin(origin_slug, slot, record, context.ledger, reasons);
+        check_plates(slot, record, context.plates, reasons);
         if let Some(routes) = context.routes {
-            check_route(slot, record, routes, &mut reasons);
+            check_route(slot, record, routes, reasons);
         }
         if let Some(ledger) = context.ledger {
             if let Some((style_version, message)) =
@@ -1888,10 +1985,6 @@ pub fn verify_provenance_verdict(
                 });
             }
         }
-    }
-    ProvenanceVerdict {
-        reasons,
-        placeholder: provenance.placeholder,
     }
 }
 
@@ -1909,12 +2002,17 @@ fn check_placeholder(
     reasons: &mut Vec<UnverifiedReason>,
 ) {
     let donor = placeholder.donor.clone();
-    let listed = context.placeholders.is_some_and(|list| {
-        list.donor_of(slug) == Some(donor.as_str())
-            && list
-                .grant_of(slug)
-                .is_some_and(|grant| grant.authority == placeholder.authority)
-    });
+    // A placeholder's damaged companion `<slug>.damaged` copies its donor's `<donor>.damaged`
+    // and is listed by its identity's entry (damaged-media plan Amendment 1 A1.4).
+    let (own_identity, own_companion) = split_companion(slug);
+    let (donor_identity, donor_companion) = split_companion(&donor);
+    let listed = own_companion == donor_companion
+        && context.placeholders.is_some_and(|list| {
+            list.donor_of(own_identity) == Some(donor_identity)
+                && list
+                    .grant_of(own_identity)
+                    .is_some_and(|grant| grant.authority == placeholder.authority)
+        });
     if !listed {
         reasons.push(UnverifiedReason::PlaceholderNotListed {
             donor: donor.clone(),
@@ -1928,7 +2026,7 @@ fn check_placeholder(
         reasons.push(changed("the recorded atlas is not the donor's".to_string()));
     }
     let (Ok((donor_png, donor_manifest)), Ok(donor_record)) = (
-        media_paths(context.textures_dir, &donor),
+        atlas_paths(context.textures_dir, &donor),
         provenance_path(context.textures_dir, &donor),
     ) else {
         reasons.push(changed("the donor cannot name a file".to_string()));
@@ -1955,7 +2053,7 @@ fn check_placeholder(
         }
     }
     let (Ok((_, own_manifest)), true) = (
-        media_paths(context.textures_dir, slug),
+        atlas_paths(context.textures_dir, slug),
         donor_manifest.is_file(),
     ) else {
         return;
@@ -2097,7 +2195,7 @@ fn check_files(
     textures_dir: &Path,
     reasons: &mut Vec<UnverifiedReason>,
 ) {
-    let Ok((png, manifest)) = media_paths(textures_dir, slug) else {
+    let Ok((png, manifest)) = atlas_paths(textures_dir, slug) else {
         return;
     };
     let actual = |path: &Path| file_sha256(path).unwrap_or_else(|error| error.to_string());

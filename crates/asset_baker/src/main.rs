@@ -850,6 +850,15 @@ fn run_audit_media(assets: Option<&Path>, args: AuditArgs) -> RunResult {
             _ => println!("{} (mode atlas, unverified)", entry.summary()),
         }
     }
+    for entry in &audit.companion_entries {
+        match entry.status {
+            MediaAuditStatus::Verified => println!("{} (damaged companion, Verified)", entry.atlas),
+            MediaAuditStatus::InterimPlaceholder => {
+                println!("{} (damaged companion, InterimPlaceholder)", entry.atlas);
+            }
+            _ => println!("{} (damaged companion, unverified)", entry.summary()),
+        }
+    }
     let verified = audit
         .entries
         .iter()

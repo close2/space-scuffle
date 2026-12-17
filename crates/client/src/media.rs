@@ -38,7 +38,12 @@
 //! tier, and released when no working set needs it ([`residency`]). An atlas decoded from its
 //! PNG master is uploaded at admission and stays resident, as before WP3, until work package 1b
 //! removes that path.
+//!
+//! **Damaged companions** (D-4; damaged-media plan Amendment 1): an identity's damaged clip
+//! ships as `<slug>.damaged`, admitted with its identity's GPU file and composed into the
+//! identity's array under a budget tier with damaged clips ([`companion`]).
 
+mod companion;
 mod residency;
 
 pub use residency::{apply_media_residency_system, ResidencyRequests};
@@ -198,6 +203,9 @@ struct Entry {
     /// What each atlas of the identity (its own, then its mode atlases) costs on the GPU, keyed
     /// by what its upload is shared by ([`UploadKey`]); empty for an identity not admitted.
     uploads: Vec<(UploadKey, AtlasFootprint)>,
+    /// Its damaged companion, composed into its own atlas's array under a tier with damaged
+    /// clips ([`companion`]); `None` when it ships none.
+    companion: Option<companion::AdmittedCompanion>,
 }
 
 /// What identities sharing one texture array share: the atlas's origin (PNG BLAKE3 or master
@@ -367,12 +375,25 @@ impl ClientMediaStatus {
                     slug: entry.audit.slug.clone(),
                     source: source.clone(),
                 })?;
-        let resident = self.residency.resident.get(&admitted.key).ok_or_else(|| {
-            ClientMediaError::NotResident {
+        // Under a tier with damaged clips the identity is resident composed with its companion
+        // and bound with the composed manifest ([`companion`]); otherwise plain.
+        let composed = entry.companion.as_ref().and_then(|companion| {
+            self.residency
+                .resident
+                .get(&companion.key)
+                .map(|handle| (handle, &companion.composed))
+        });
+        let (resident, bound) = composed
+            .or_else(|| {
+                self.residency
+                    .resident
+                    .get(&admitted.key)
+                    .map(|handle| (handle, &admitted.metadata))
+            })
+            .ok_or_else(|| ClientMediaError::NotResident {
                 slug: entry.audit.slug.clone(),
-            }
-        })?;
-        if metadata != Some(&admitted.metadata) || texture != Some(resident) {
+            })?;
+        if metadata != Some(bound) || texture != Some(resident) {
             return Err(ClientMediaError::BindingChanged {
                 slug: entry.audit.slug.clone(),
             });
@@ -386,27 +407,30 @@ impl ClientMediaStatus {
 
     /// The distinct uploads of the working set `set` with the concept control (plan
     /// `2026-12-16-flipbook-media-memory.md` D-4): each admitted identity's atlas and mode atlases,
-    /// counted once however many identities share them. Damaged companions are not admitted yet
-    /// (they need the damaged-media plan's WP1 format), so no upload carries one.
+    /// counted once however many identities share them. An identity's own atlas carries its
+    /// damaged companion's footprint ([`UploadFootprint::companion`]), which a tier with damaged
+    /// clips adds.
     #[must_use]
     pub fn working_set_uploads(
         &self,
         set: &crate::media_working_set::WorkingSet,
     ) -> Vec<UploadFootprint> {
-        let mut distinct: BTreeMap<&UploadKey, &AtlasFootprint> = BTreeMap::new();
+        type Distinct<'a> = BTreeMap<(&'a UploadKey, Option<&'a UploadKey>), UploadFootprint>;
+        let mut distinct: Distinct<'_> = BTreeMap::new();
         let entries = set.identities().filter_map(|id| self.entries.get(&id));
         for entry in std::iter::once(&self.concept).chain(entries) {
-            for (key, footprint) in &entry.uploads {
-                distinct.entry(key).or_insert(footprint);
+            for (index, (key, footprint)) in entry.uploads.iter().enumerate() {
+                // The first upload is the identity's own atlas, the one a companion joins.
+                let companion = entry.companion.as_ref().filter(|_| index == 0);
+                distinct
+                    .entry((key, companion.map(|companion| &companion.key)))
+                    .or_insert_with(|| UploadFootprint {
+                        atlas: footprint.clone(),
+                        companion: companion.map(|companion| companion.footprint.clone()),
+                    });
             }
         }
-        distinct
-            .into_values()
-            .map(|atlas| UploadFootprint {
-                atlas: atlas.clone(),
-                companion: None,
-            })
-            .collect()
+        distinct.into_values().collect()
     }
 
     /// The tier `budget` picks for the working set `set` ([`Self::working_set_uploads`],
@@ -669,6 +693,7 @@ struct AdmittedMedia {
     metadata: FlipbookAtlasMeta,
     uploaded: Option<(Handle<Image>, AtlasSource)>,
     upload: (UploadKey, AtlasFootprint),
+    companion: Option<companion::AdmittedCompanion>,
 }
 
 /// The GPU texture array of one decoded PNG, what it was made from, and the alpha range its
@@ -720,6 +745,7 @@ impl SharedAtlases {
         if has_gpu_media(directory, slug)? {
             return admit_gpu(directory, slug, device, concept_digest);
         }
+        companion::refuse_png_companion(directory, slug)?;
         let files = read_unit_media(directory, slug, device.limits)?;
         let key = (
             files.png_digest.clone(),
@@ -738,6 +764,7 @@ impl SharedAtlases {
                 metadata: files.metadata,
                 uploaded: Some((shared.texture.clone(), shared.source.clone())),
                 upload,
+                companion: None,
             });
         }
         let media = files.decode()?;
@@ -757,6 +784,7 @@ impl SharedAtlases {
             metadata: media.metadata,
             uploaded: Some((texture, source)),
             upload,
+            companion: None,
         })
     }
 }
@@ -775,11 +803,13 @@ fn admit_gpu(
     concept_digest: Option<&str>,
 ) -> Result<AdmittedMedia, MediaLoadError> {
     let files = read_gpu_files(directory, slug, device)?;
+    let companion = companion::admit_companion(directory, slug, &files, device.limits)?;
     Ok(AdmittedMedia {
         audit: MediaAuditRecord::loaded_gpu(slug, &files, concept_digest),
         upload: gpu_upload(slug, &files),
         metadata: files.manifest.metadata,
         uploaded: None,
+        companion,
     })
 }
 
@@ -866,6 +896,7 @@ fn register(
                 creates: Vec::new(),
                 placeholder: None,
                 uploads: Vec::new(),
+                companion: None,
             }
         }
     };
@@ -874,6 +905,7 @@ fn register(
         metadata,
         uploaded,
         upload,
+        companion,
     } = media;
     if let Some(id) = unit_type {
         registry.manifests_by_id.insert(id, metadata.clone());
@@ -894,6 +926,18 @@ fn register(
         }
         None => residency.add_gpu_slot(&upload.0, slug, slot),
     }
+    if let Some(companion) = &companion {
+        residency.add_composed_slot(
+            &companion.key,
+            slug,
+            Slot::Composed {
+                unit_type,
+                name: slug.to_owned(),
+                plain: metadata.clone(),
+                composed: companion.composed.clone(),
+            },
+        );
+    }
     Entry {
         audit,
         admission: Ok(Admitted {
@@ -905,6 +949,7 @@ fn register(
         creates: Vec::new(),
         placeholder: None,
         uploads: vec![upload],
+        companion,
     }
 }
 

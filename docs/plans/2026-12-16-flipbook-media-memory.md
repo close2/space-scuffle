@@ -1492,3 +1492,43 @@ before WP1b (§A2.3); no KTX2 is written under `assets/` (Q0241 (a)).
   rectangle `64 32 160 160` in 256 px frames, 3,577 judged pixels, 1,394 showing media). An earlier run of both
   windowed tests timed out at the child's 120 s limit while the encode ran at load average ~280; unrelated to WP5
   (the pre-existing G-2 test timed out alike), green when re-run.
+
+## As built: companion composition (branch `damaged-companion`, 2026-12-17)
+
+The D-4 companion piece deferred by WP3 part 2, built on `damaged-media-wp2` (the damaged-media plan's WP1 format and
+WP2 bake; this plan's WP1–WP3, WP-M1, WP5). Like WP2/WP3 it does not merge to `main` before WP1b; every test uses
+fixtures, and on `main` (no GPU file, no companion) nothing changes.
+
+- **Baker side (`asset_baker`).** `gpu_media::read_companion_gpu_media` reads `<slug>.damaged`'s manifest, record
+  digest and KTX2 header as `read_unit_gpu_media` reads an identity. `gpu_media::check_companion` checks that it
+  composes: `validate_companion` of the manifests, equal format, level-0 size, content rectangle and level count, and
+  the composed layers at most the cap (typed `GpuMediaError::Companion`, `GpuMediaError::ComposedLayers`).
+  `gpu_media::compose_companion` concatenates each level (identity's layers, then the companion's; both files are
+  level-major). `FlipbookAtlasMeta::composed_with_companion` is the identity's manifest with `total_frames` summed and
+  the companion's slices shifted by N into `damaged`; it also refuses an identity that already packs damaged slices
+  and a companion of another alpha meaning or frame rate (one array is sampled and played as one atlas).
+- **Client (`client::media::companion`, new).** Admission of a GPU-file identity reads its companion when any of its
+  files exists (`admit_companion`), CPU-only; a companion that does not compose makes the identity unavailable with
+  the reason. The layer cap is `min(device max_texture_array_layers, MAX_ATLAS_FRAMES = 256)`. The composed array is
+  its own upload (`UploadKey` with both masters joined by `+` and the composed frame count), registered in the
+  residency as `Slot::Composed`, which binds the texture and the composed manifest and, when released, puts the
+  plain manifest back. `working_set_uploads` gives the identity's own upload its companion's footprint, so
+  `MediaBudget::choose` counts it only under a `damaged` tier; `apply_working_set` asks for the composed key under a
+  `damaged` tier and the plain key otherwise, so a tier change swaps one for the other and frees the old array. The
+  upload reads both files again, re-checks both masters against the key and the composition, and composes before the
+  tier's levels are dropped. `ClientMediaStatus::presentable` accepts an identity resident either way and requires the
+  registry to bind the matching manifest (composed or plain) with the resident texture.
+- **Decision (scope, charter §8): no composition on the PNG path.** An identity still decoded from its PNG master that
+  ships a companion is refused at admission (`GpuMediaError::Companion`, "composes only with a GPU file"), never shown
+  without it. Companions are made with `encode-gpu`'s identity members, so a shipped companion comes with its
+  identity's GPU file; none ships today.
+- **Decision: residency stays per identity's own atlas only.** Mode atlases have no companion (the bake refuses one).
+- **Tests.** `gpu_media` unit tests (a companion composes only when it matches; composing appends the companion's
+  layers at every level; the composed manifest shifts the companion into `damaged` and refuses alpha, fps, base state
+  and an already packed identity); `client::media::companion` unit tests (layer cap, key);
+  `runtime_media_tests::a_damaged_companion_is_composed_into_its_identitys_array_only_under_a_damaged_tier` (fixture
+  BC7 identity and 2-frame companion: the working set's upload carries the companion footprint; tier `full` makes an
+  N+2-layer array resident with damaged Idle at frames N..N+2 in the registry's manifest; `full_without_damaged` binds
+  the plain N-layer array and manifest with no `damaged` map and frees the composed array; a companion of 8-texel
+  frames makes its identity unavailable).
+- **Not built here:** the damaged-media plan's WP3 (the switch a bubble makes to its damaged clip).

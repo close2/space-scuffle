@@ -37,7 +37,9 @@
 //! checkout with `--media-checkout`, pins the master with `masters pin` and verifies it with
 //! `verify-media --rebake --gpu-exact`. T-D1 (plan `2026-12-16-damaged-media-state.md` WP2) hands in
 //! the fixture and its time-reversed copy (re-hashed plates) as Idle and damaged clips, bakes them
-//! packed and runs the strict audit. The committed fixture is never changed.
+//! packed and runs the strict audit; T-D2 bakes them as the identity and its damaged companion and
+//! runs the strict audit and `verify-media --rebake` over the companion's own files. The committed
+//! fixture is never changed.
 
 #![allow(
     clippy::expect_used,
@@ -2065,17 +2067,11 @@ fn reversed_fixture(dir: &Path) -> (PathBuf, PathBuf) {
     (clip, set)
 }
 
-/// T-D1 (plan `2026-12-16-damaged-media-state.md` WP2, §6): the fixture handed in through hand-in
-/// v2 as an identity's Idle clip and as its damaged clip `<slug>_damaged` (slot `damaged`, on its
-/// own keyframe), baked packed with both plate sets (`--plates damaged=`), records the damaged
-/// slice's `ExternalClip` origin citing its own line, passes `audit-media --strict`, and fails
-/// it once the damaged slice's recorded clip hash is wrong.
-#[test]
-#[allow(clippy::too_many_lines)]
-fn t_d1_a_handed_in_damaged_clip_bakes_with_its_plates_and_passes_the_strict_audit() {
-    let catalog = common::cli::shipped_catalog();
-    let slug = common::cli::identity_with_actions(&catalog, &[AnimState::Idle], false, |_| true);
-    let work = Work::for_unit(None, false, slug.clone());
+/// The hand-in of T-D1 and T-D2: the fixture as `slug`'s Idle clip and its time-reversed copy
+/// as its damaged clip `<slug>_damaged`, each imported through hand-in v2 from a media checkout
+/// in `work` and copied into the bundle's videos (the audit reads them there). Returns the
+/// ledger, the checkout's videos directory and the reversed clip's plate set.
+fn hand_in_idle_and_damaged(work: &Work, slug: &str) -> (PathBuf, PathBuf, PathBuf) {
     let style = MediaStyle::load(&work.path).expect("the bundle's style loads");
     let generation = style.style.current();
     let layout = asset_baker::handin_media::MediaLayout::of(generation.id);
@@ -2146,8 +2142,22 @@ fn t_d1_a_handed_in_damaged_clip_bakes_with_its_plates_and_passes_the_strict_aud
         .lines()
         .nth(1)
         .is_some_and(|line| line.contains("\"state\":\"damaged\"")));
+    (ledger, checkout.join(&layout.videos), reversed_set)
+}
 
-    let videos = checkout.join(&layout.videos);
+/// T-D1 (plan `2026-12-16-damaged-media-state.md` WP2, §6): the fixture handed in through hand-in
+/// v2 as an identity's Idle clip and as its damaged clip `<slug>_damaged` (slot `damaged`, on its
+/// own keyframe), baked packed with both plate sets (`--plates damaged=`), records the damaged
+/// slice's `ExternalClip` origin citing its own line, passes `audit-media --strict`, and fails
+/// it once the damaged slice's recorded clip hash is wrong.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn t_d1_a_handed_in_damaged_clip_bakes_with_its_plates_and_passes_the_strict_audit() {
+    let catalog = common::cli::shipped_catalog();
+    let slug = common::cli::identity_with_actions(&catalog, &[AnimState::Idle], false, |_| true);
+    let work = Work::for_unit(None, false, slug.clone());
+    let (ledger, videos, reversed_set) = hand_in_idle_and_damaged(&work, &slug);
+
     let baked = common::cli::baker_with_assets(&work.path)
         .args(["bake-unit-videos", "--unit", &slug, "--idle"])
         .arg(videos.join(format!("{slug}_idle.mp4")))
@@ -2223,4 +2233,149 @@ fn t_d1_a_handed_in_damaged_clip_bakes_with_its_plates_and_passes_the_strict_aud
         "{}",
         common::cli::text(&refused)
     );
+}
+
+/// T-D2 (plan `2026-12-16-damaged-media-state.md` WP2b, §6): the hand-in of T-D1 baked as an
+/// identity (Idle) and its damaged companion `<slug>.damaged` (`--companion damaged`, both
+/// plated). `audit-media --strict` reads the companion's own files: its entry is `Verified`
+/// (its record and manifest, `validate_companion` against the identity, its damaged slice's
+/// clip, plates and ledger line); the strict audit fails, naming the companion, once the
+/// companion's recorded clip hash is wrong or its base state leaves the identity's atlas.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn t_d2_a_damaged_companion_is_audited_from_its_own_files() {
+    let catalog = common::cli::shipped_catalog();
+    let slug = common::cli::identity_with_actions(&catalog, &[AnimState::Idle], false, |_| true);
+    let work = Work::for_unit(None, false, slug.clone());
+    let (ledger, videos, reversed_set) = hand_in_idle_and_damaged(&work, &slug);
+    let companion = asset_baker::manifest::damaged_companion_name(&slug);
+    // The media repository's layout for plate sets (`plates/g3/<clip stem>/<set id>`), which a
+    // media reference must name.
+    let canonical = |stem: &str, set: &Path| {
+        let id = set.file_name().expect("a set directory");
+        let to = work.path.join("plates/g3").join(stem).join(id);
+        copy_tree(set, &to);
+        to
+    };
+    let idle_set = canonical(&format!("{slug}_idle"), &work.set_dir());
+    let damaged_set = canonical(&format!("{slug}_damaged"), &reversed_set);
+    let bake = |args: &[std::ffi::OsString]| {
+        let output = common::cli::baker_with_assets(&work.path)
+            .args(["bake-unit-videos", "--unit", &slug])
+            .args(args)
+            .arg("--videos-dir")
+            .arg(&videos)
+            .arg("--output-dir")
+            .arg(work.textures())
+            .arg("--ledger")
+            .arg(&ledger)
+            .arg("--media-source")
+            .arg(format!("{}={MEDIA_COMMIT}", work.path.display()))
+            .args(["--size", &FRAME_SIZE.to_string(), "--fps", &FPS.to_string()])
+            .output()
+            .expect("run baker");
+        assert!(output.status.success(), "{}", common::cli::text(&output));
+    };
+    bake(&[
+        "--idle".into(),
+        videos.join(format!("{slug}_idle.mp4")).into(),
+        "--plates".into(),
+        format!("idle={}", idle_set.display()).into(),
+    ]);
+    bake(&[
+        "--companion".into(),
+        "damaged".into(),
+        "--damaged".into(),
+        videos.join(format!("{slug}_damaged.mp4")).into(),
+        "--plates".into(),
+        format!("damaged={}", damaged_set.display()).into(),
+    ]);
+    let record_path = work.textures().join(format!("{companion}.provenance.ron"));
+    let record = MediaProvenance::load(&record_path).expect("the companion's record");
+    assert!(record.states.is_empty());
+    assert!(matches!(
+        record.damaged[&AnimState::Idle].origin,
+        ClipOrigin::ExternalClip {
+            ledger_line: Some(2),
+            ..
+        }
+    ));
+
+    let required = work.path.join("required.ron");
+    std::fs::write(
+        &required,
+        format!("(format_version: 1, identities: [(slug: \"{slug}\", tier: Required)])"),
+    )
+    .expect("required set");
+    let audit = |report: &str| {
+        common::cli::baker_with_assets(&work.path)
+            .args(["audit-media", "--strict", "--required-set"])
+            .arg(&required)
+            .arg("--report")
+            .arg(work.path.join(report))
+            .arg("--ledger")
+            .arg(&ledger)
+            .output()
+            .expect("run baker")
+    };
+    let verified = audit("report.json");
+    let text = common::cli::text(&verified);
+    assert!(verified.status.success(), "{text}");
+    assert!(
+        text.contains(&format!("{companion} (damaged companion, Verified)")),
+        "{text}"
+    );
+    let report: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(work.path.join("report.json")).expect("report"))
+            .expect("json");
+    assert_eq!(report["format_version"], 5);
+    assert_eq!(report["companion_entries"][0]["atlas"], companion.as_str());
+
+    // `verify-media` reads the companion's record like any other: its clip and plates at the
+    // commit, and a re-bake byte for byte (the work directory serves as the commit's checkout).
+    let checkouts = tempfile::tempdir().expect("checkouts");
+    std::os::unix::fs::symlink(&work.path, checkouts.path().join(MEDIA_COMMIT))
+        .expect("checkout link");
+    let verified = common::cli::baker_with_assets(&work.path)
+        .arg("verify-media")
+        .arg("--media-checkouts")
+        .arg(checkouts.path())
+        .arg("--textures-dir")
+        .arg(work.textures())
+        .arg("--rebake")
+        .output()
+        .expect("run baker");
+    let text = common::cli::text(&verified);
+    assert!(verified.status.success(), "{text}");
+    assert!(
+        text.contains("2 atlas(es) with media, 2 passed, 0 failed"),
+        "{text}"
+    );
+    assert!(text.contains(&companion), "{text}");
+
+    let mut wrong = record.clone();
+    wrong
+        .damaged
+        .get_mut(&AnimState::Idle)
+        .expect("damaged record")
+        .clip_sha256 = "0".repeat(64);
+    wrong.save(&record_path).expect("save the wrong record");
+    let refused = audit("report-wrong.json");
+    let text = common::cli::text(&refused);
+    assert!(!refused.status.success(), "{text}");
+    assert!(text.contains(&format!("{companion}: ")), "{text}");
+    record.save(&record_path).expect("restore the record");
+
+    // The identity's manifest without Idle: the companion's base state is gone.
+    let manifest = work.textures().join(format!("{slug}.flipbook.ron"));
+    let original = std::fs::read(&manifest).expect("manifest");
+    let mut meta = FlipbookAtlasMeta::load_from_ron(&manifest).expect("identity manifest");
+    let idle = meta.actions.remove(&AnimState::Idle).expect("Idle");
+    meta.actions.insert(AnimState::Walk, idle);
+    meta.save_to_ron(&manifest).expect("save");
+    let refused = audit("report-base.json");
+    let text = common::cli::text(&refused);
+    assert!(!refused.status.success(), "{text}");
+    assert!(text.contains("damaged companion: "), "{text}");
+    std::fs::write(&manifest, original).expect("restore the manifest");
 }

@@ -36,14 +36,15 @@
 //!   audit did not verify and what verifies it instead.
 
 use crate::ledger::NumberedRecord;
-use crate::media::media_paths;
+use crate::manifest::damaged_companion_name;
+use crate::media::{has_companion, media_paths};
 use crate::media::{load_unit_media, LoadedUnitMedia, MediaLoadError, UnitMediaFiles};
 use crate::mode_media::ModeAtlasId;
 use crate::placeholders::PlaceholderList;
 use crate::provenance::{
-    frame_hashes, provenance_path, retained_clips, verify_mode_provenance,
-    verify_provenance_verdict, MediaProvenance, ModeVerifyContext, ProvenanceVerdict, RequiredSet,
-    Tier, UnverifiedReason, VerifyContext,
+    frame_hashes, provenance_path, retained_clips, verify_companion_verdict,
+    verify_mode_provenance, verify_provenance_verdict, MediaProvenance, ModeVerifyContext,
+    ProvenanceVerdict, RequiredSet, Tier, UnverifiedReason, VerifyContext,
 };
 use crate::FlipbookAtlasMeta;
 use serde::Serialize;
@@ -339,6 +340,11 @@ pub struct MediaAuditReport {
     /// Every shipped mode atlas (`<slug>-<mode>`) in slug then mode order, with every reason
     /// it is not verified ([`verify_mode_provenance`]).
     pub mode_entries: Vec<ModeAuditRecord>,
+    /// Every shipped damaged companion (`<slug>.damaged`, plan
+    /// `2026-12-16-damaged-media-state.md` Amendment 1) in slug order, with every reason it is
+    /// not verified ([`verify_companion_verdict`]); `InterimPlaceholder` for a placeholder's
+    /// copy of its donor's companion, which needs the donor's companion `Verified`.
+    pub companion_entries: Vec<ModeAuditRecord>,
     /// Why the installed interim placeholders and the list disagree; empty when every
     /// installed placeholder and every listed one is `InterimPlaceholder`
     /// ([`Self::placeholder_problems`]).
@@ -431,7 +437,8 @@ impl MediaAuditReport {
 
     /// Why the bundle's interim placeholders and `list` disagree (plan
     /// `2026-12-15-swarm-playable.md`, D-3 and D-4), one line each, in slug order: an installed
-    /// placeholder that is not `InterimPlaceholder` (with its reasons), and a listed identity
+    /// placeholder (or placeholder damaged companion) that is not `InterimPlaceholder` (with its
+    /// reasons), and a listed identity
     /// that is not installed as one. Empty when they agree.
     #[must_use]
     pub fn placeholder_problems(&self, list: Option<&PlaceholderList>) -> Vec<String> {
@@ -444,6 +451,15 @@ impl MediaAuditReport {
             })
             .map(MediaAuditRecord::summary)
             .collect();
+        problems.extend(
+            self.companion_entries
+                .iter()
+                .filter(|entry| {
+                    entry.placeholder_authority.is_some()
+                        && entry.status != MediaAuditStatus::InterimPlaceholder
+                })
+                .map(ModeAuditRecord::summary),
+        );
         for (_, entry) in list.into_iter().flat_map(PlaceholderList::entries) {
             let installed = self.entries.iter().any(|e| {
                 e.slug == entry.slug
@@ -497,6 +513,7 @@ impl MediaAuditReport {
             .chain(
                 self.mode_entries
                     .iter()
+                    .chain(&self.companion_entries)
                     .filter(|entry| !entry.unverified.is_empty())
                     .map(ModeAuditRecord::summary),
             )
@@ -609,15 +626,19 @@ pub fn audit_media(
         .collect();
     duplicate_groups.sort();
     let mode_entries = audit_mode_atlases(catalog, &textures, &videos, inputs);
+    let companion_entries = audit_companions(catalog, &textures, &videos, &concept_frames, inputs);
     let strict_accepted = !inputs.required.identities.is_empty()
         && mode_entries.iter().all(|entry| entry.unverified.is_empty())
+        && companion_entries
+            .iter()
+            .all(|entry| entry.unverified.is_empty())
         && inputs.required.identities.iter().all(|identity| {
             entries
                 .iter()
                 .any(|e| e.slug == identity.slug && e.status == MediaAuditStatus::Verified)
         });
     let mut report = MediaAuditReport {
-        format_version: 4,
+        format_version: 5,
         digest_algorithm: "BLAKE3-256 lowercase hex",
         strict_accepted,
         ledger_supplied: inputs.ledger.is_some(),
@@ -625,6 +646,7 @@ pub fn audit_media(
         entries,
         duplicate_groups,
         mode_entries,
+        companion_entries,
         placeholder_problems: Vec::new(),
         not_checked_here: Vec::new(),
     };
@@ -678,7 +700,13 @@ fn not_checked_here(
         .entries
         .iter()
         .map(|entry| entry.slug.as_str())
-        .chain(report.mode_entries.iter().map(|entry| entry.atlas.as_str()));
+        .chain(report.mode_entries.iter().map(|entry| entry.atlas.as_str()))
+        .chain(
+            report
+                .companion_entries
+                .iter()
+                .map(|entry| entry.atlas.as_str()),
+        );
     let (mut atlases, mut slices) = (0_usize, 0_usize);
     for name in names {
         let Some(record) = provenance_path(textures, name)
@@ -780,4 +808,62 @@ fn audit_mode_atlases(
         .collect();
     records.sort_by(|left, right| left.atlas.cmp(&right.atlas));
     records
+}
+
+/// The audit of every damaged companion the bundle ships (any of its files exists,
+/// [`has_companion`]), one record per catalog identity that has one, in slug order. A
+/// placeholder companion with no reasons is `InterimPlaceholder` only while its donor's
+/// companion is `Verified`; otherwise it is reported with
+/// [`UnverifiedReason::PlaceholderDonorUnverified`].
+fn audit_companions(
+    catalog: &UnitCatalog,
+    textures: &Path,
+    videos: &Path,
+    concept_frames: &BTreeSet<[u8; 32]>,
+    inputs: &AuditInputs<'_>,
+) -> Vec<ModeAuditRecord> {
+    let mut graded: Vec<(ModeAuditRecord, Option<String>)> = catalog
+        .archetypes()
+        .filter(|archetype| has_companion(textures, &archetype.slug).is_ok_and(|shipped| shipped))
+        .map(|archetype| {
+            let slug = archetype.slug.as_str();
+            let context = VerifyContext {
+                textures_dir: textures,
+                videos_dir: videos,
+                published: &[],
+                ledger: inputs.ledger,
+                concept_frames,
+                styles: inputs.styles,
+                plates: inputs.plates,
+                routes: inputs.routes,
+                media_repository: inputs.media_repository,
+                placeholders: inputs.placeholders,
+            };
+            let verdict = verify_companion_verdict(slug, &context);
+            let donor = verdict.placeholder.as_ref().map(|p| p.donor.clone());
+            let placeholder = verdict.placeholder.map(|p| (p.authority, Vec::new()));
+            (
+                ModeAuditRecord::graded(damaged_companion_name(slug), verdict.reasons, placeholder),
+                donor,
+            )
+        })
+        .collect();
+    graded.sort_by(|left, right| left.0.atlas.cmp(&right.0.atlas));
+    let verified: BTreeSet<String> = graded
+        .iter()
+        .filter(|(entry, _)| entry.status == MediaAuditStatus::Verified)
+        .map(|(entry, _)| entry.atlas.clone())
+        .collect();
+    graded
+        .into_iter()
+        .map(|(mut entry, donor)| {
+            if let Some(donor) = donor.filter(|donor| !verified.contains(donor)) {
+                entry
+                    .unverified
+                    .push(UnverifiedReason::PlaceholderDonorUnverified { donor });
+                entry.status = MediaAuditStatus::LegacyUnverified;
+            }
+            entry
+        })
+        .collect()
 }

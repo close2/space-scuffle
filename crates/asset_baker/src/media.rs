@@ -284,6 +284,57 @@ pub struct UnitManifest {
 /// [`MediaLoadError::Representation`] naming the metadata path.
 pub fn read_unit_manifest(directory: &Path, slug: &str) -> Result<UnitManifest, MediaLoadError> {
     let (_, metadata_path) = media_paths(directory, slug)?;
+    read_manifest(metadata_path, slug, ManifestRole::Identity)
+}
+
+/// Reads and checks the manifest of `slug`'s damaged companion `<slug>.damaged` in `directory`
+/// (plan `2026-12-16-damaged-media-state.md`, Amendment 1 A1.2): as [`read_unit_manifest`], but
+/// it names the companion and holds damaged slices only (no action, no morph, at least one
+/// damaged slice). Whether it fits its identity is [`FlipbookAtlasMeta::validate_companion`]'s
+/// check, which needs the identity's manifest.
+///
+/// # Errors
+/// As [`read_unit_manifest`].
+pub fn read_companion_manifest(
+    directory: &Path,
+    slug: &str,
+) -> Result<UnitManifest, MediaLoadError> {
+    let atlas = crate::manifest::damaged_companion_name(slug);
+    let (_, metadata_path) = atlas_paths(directory, &atlas)?;
+    read_manifest(metadata_path, &atlas, ManifestRole::DamagedCompanion)
+}
+
+/// Whether `slug` ships a damaged companion in `directory`: any of `<slug>.damaged`'s PNG,
+/// manifest, provenance record or GPU file exists. A companion that exists in part is still
+/// one, so that its readers report the missing file rather than skip it.
+///
+/// # Errors
+/// [`MediaLoadError::InvalidSlug`] for a slug that cannot name a portable file.
+pub fn has_companion(directory: &Path, slug: &str) -> Result<bool, MediaLoadError> {
+    let atlas = crate::manifest::damaged_companion_name(slug);
+    let (png, manifest) = atlas_paths(directory, &atlas)?;
+    Ok(png.exists()
+        || manifest.exists()
+        || directory.join(format!("{atlas}.provenance.ron")).exists()
+        || crate::gpu_texture::gpu_texture_path(directory, &atlas).exists())
+}
+
+/// Which atlas of an identity a manifest is read as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ManifestRole {
+    /// The identity's own atlas (or a mode atlas): at least one action.
+    Identity,
+    /// Its damaged companion: damaged slices only.
+    DamagedCompanion,
+}
+
+/// The checks of [`read_unit_manifest`] and [`read_companion_manifest`] on the manifest at
+/// `metadata_path`, which must name `name`.
+fn read_manifest(
+    metadata_path: PathBuf,
+    name: &str,
+    role: ManifestRole,
+) -> Result<UnitManifest, MediaLoadError> {
     let metadata_bytes = read(&metadata_path)?;
     let metadata: FlipbookAtlasMeta =
         ron::de::from_bytes(&metadata_bytes).map_err(|source| MediaLoadError::Metadata {
@@ -300,7 +351,7 @@ pub fn read_unit_manifest(directory: &Path, slug: &str) -> Result<UnitManifest, 
         path: metadata_path.clone(),
         reason: reason.into(),
     };
-    if metadata.name != slug {
+    if metadata.name != name {
         return Err(invalid_meta(
             "metadata identity differs from requested slug",
         ));
@@ -308,10 +359,22 @@ pub fn read_unit_manifest(directory: &Path, slug: &str) -> Result<UnitManifest, 
     if metadata.layout != FlipbookLayout::VerticalStrip {
         return Err(invalid_meta("runtime supports vertical strips only"));
     }
-    if metadata.actions.is_empty() {
-        return Err(invalid_meta("at least one explicit action is required"));
+    match role {
+        ManifestRole::Identity if metadata.actions.is_empty() => {
+            return Err(invalid_meta("at least one explicit action is required"));
+        }
+        ManifestRole::DamagedCompanion
+            if !metadata.actions.is_empty()
+                || !metadata.morphs.is_empty()
+                || metadata.damaged.is_empty() =>
+        {
+            return Err(invalid_meta(
+                "a damaged companion holds damaged slices only, at least one",
+            ));
+        }
+        _ => {}
     }
-    for action in metadata.actions.values() {
+    for action in metadata.actions.values().chain(metadata.damaged.values()) {
         if action.start_frame.checked_add(action.frame_count).is_none() {
             return Err(invalid_meta("action frame range overflows u32"));
         }
@@ -346,13 +409,50 @@ pub fn read_unit_media(
     limits: Option<TextureLimits>,
 ) -> Result<UnitMediaFiles, MediaLoadError> {
     let (png_path, _) = media_paths(directory, slug)?;
+    read_media_files(png_path, read_unit_manifest(directory, slug)?, limits)
+}
+
+/// Reads and checks the PNG and manifest of `slug`'s damaged companion `<slug>.damaged` in
+/// `directory` without decoding its pixels: [`read_companion_manifest`], then the checks of
+/// [`read_unit_media`] on its PNG.
+///
+/// # Errors
+/// As [`read_unit_media`].
+pub fn read_companion_media(
+    directory: &Path,
+    slug: &str,
+    limits: Option<TextureLimits>,
+) -> Result<UnitMediaFiles, MediaLoadError> {
+    let atlas = crate::manifest::damaged_companion_name(slug);
+    let (png_path, _) = atlas_paths(directory, &atlas)?;
+    read_media_files(png_path, read_companion_manifest(directory, slug)?, limits)
+}
+
+/// [`read_companion_media`] followed by [`UnitMediaFiles::decode`].
+///
+/// # Errors
+/// As [`load_unit_media`].
+pub fn load_companion_media(
+    directory: &Path,
+    slug: &str,
+    limits: Option<TextureLimits>,
+) -> Result<LoadedUnitMedia, MediaLoadError> {
+    read_companion_media(directory, slug, limits)?.decode()
+}
+
+/// The checks of [`read_unit_media`] on the PNG at `png_path` against its checked `manifest`.
+fn read_media_files(
+    png_path: PathBuf,
+    manifest: UnitManifest,
+    limits: Option<TextureLimits>,
+) -> Result<UnitMediaFiles, MediaLoadError> {
     let UnitManifest {
         metadata,
         metadata_path,
         metadata_digest,
         strip_height,
         expected_bytes,
-    } = read_unit_manifest(directory, slug)?;
+    } = manifest;
     if let Some(limits) = limits {
         if metadata.frame_width > limits.max_dimension_2d
             || strip_height > limits.max_dimension_2d
@@ -444,4 +544,76 @@ fn read(path: &Path) -> Result<Vec<u8>, MediaLoadError> {
         path: path.to_owned(),
         source,
     })
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::*;
+    use crate::{manifest::AtlasAlpha, ActionSlice};
+    use std::collections::BTreeMap;
+
+    fn companion(name: &str) -> FlipbookAtlasMeta {
+        FlipbookAtlasMeta {
+            name: name.into(),
+            frame_width: 4,
+            frame_height: 4,
+            fps: 12,
+            total_frames: 2,
+            layout: FlipbookLayout::VerticalStrip,
+            actions: BTreeMap::new(),
+            damaged: BTreeMap::from([(
+                AnimState::Idle,
+                ActionSlice {
+                    start_frame: 0,
+                    frame_count: 2,
+                    looping: true,
+                    hold_last_frame: false,
+                    duration_ms: None,
+                },
+            )]),
+            morphs: BTreeMap::new(),
+            alpha: AtlasAlpha::Opaque,
+        }
+    }
+
+    /// A companion's manifest is read under its own name with damaged slices only; the
+    /// identity reader refuses it (no action), and a companion manifest with an action or of
+    /// another name is refused. `has_companion` sees any one of its files.
+    #[test]
+    fn a_companion_manifest_is_read_by_its_own_rules() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        assert!(!has_companion(dir.path(), "unit").expect("slug"));
+        let path = dir.path().join("unit.damaged.flipbook.ron");
+        companion("unit.damaged").save_to_ron(&path).expect("save");
+        assert!(has_companion(dir.path(), "unit").expect("slug"));
+        let read = read_companion_manifest(dir.path(), "unit").expect("a companion");
+        assert_eq!(read.strip_height, 8);
+        assert_eq!(read.metadata.name, "unit.damaged");
+        assert!(matches!(
+            read_unit_manifest(dir.path(), "unit"),
+            Err(MediaLoadError::Io { .. })
+        ));
+        let mut with_action = companion("unit.damaged");
+        with_action.total_frames = 4;
+        let base = ActionSlice {
+            start_frame: 2,
+            ..with_action.damaged[&AnimState::Idle]
+        };
+        with_action.actions.insert(AnimState::Idle, base);
+        with_action.save_to_ron(&path).expect("save");
+        assert!(matches!(
+            read_companion_manifest(dir.path(), "unit"),
+            Err(MediaLoadError::Representation { .. })
+        ));
+        companion("other.damaged").save_to_ron(&path).expect("save");
+        assert!(matches!(
+            read_companion_manifest(dir.path(), "unit"),
+            Err(MediaLoadError::Representation { .. })
+        ));
+        assert!(matches!(
+            read_companion_manifest(dir.path(), "../unit"),
+            Err(MediaLoadError::InvalidSlug { .. })
+        ));
+    }
 }

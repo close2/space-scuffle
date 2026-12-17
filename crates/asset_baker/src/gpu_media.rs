@@ -39,7 +39,11 @@ use crate::gpu_texture::{
     mips::{self, ContentRect},
     GPU_FORMAT_VERSION, KEY_CONTENT_RECT, KEY_FALLBACK, KEY_FORMAT, KEY_SOURCE_PNG,
 };
-use crate::media::{media_paths, read_unit_manifest, MediaLoadError, TextureLimits, UnitManifest};
+use crate::manifest::damaged_companion_name;
+use crate::media::{
+    media_paths, read_companion_manifest, read_unit_manifest, MediaLoadError, TextureLimits,
+    UnitManifest,
+};
 use crate::provenance::{provenance_path, MediaProvenance, ProvenanceError};
 use crate::FlipbookAtlasMeta;
 use std::path::{Path, PathBuf};
@@ -130,6 +134,23 @@ pub enum GpuMediaError {
         /// `max_texture_array_layers`.
         max_array_layers: u32,
     },
+    /// A damaged companion does not fit its identity (plan
+    /// `2026-12-16-flipbook-media-memory.md` D-4): its manifest fails
+    /// [`FlipbookAtlasMeta::validate_companion`], or its GPU file differs from the identity's in
+    /// format, level-0 size, content rectangle or level count, so the two cannot be one array.
+    #[error("the damaged companion does not compose with its identity: {reason}")]
+    Companion {
+        /// The first difference found.
+        reason: String,
+    },
+    /// The identity's layers and its companion's together exceed the array-layer limit.
+    #[error("{layers} composed layers exceed the {max}-layer limit")]
+    ComposedLayers {
+        /// The identity's layers plus the companion's.
+        layers: u32,
+        /// The limit: the device's, else [`crate::frame_budget::MAX_ATLAS_FRAMES`].
+        max: u32,
+    },
     /// The file is BC7 and the adapter cannot sample BC formats; nothing is decoded to RGBA in
     /// its place (D-2, charter §1.2).
     #[error("the file is BC7 and the adapter has no BC texture compression")]
@@ -190,8 +211,44 @@ pub fn read_unit_gpu_media(
     slug: &str,
     limits: Option<TextureLimits>,
 ) -> Result<UnitGpuMediaFiles, MediaLoadError> {
-    let manifest = read_unit_manifest(directory, slug)?;
-    let path = gpu_texture_path(directory, slug);
+    read_gpu_files(
+        directory,
+        slug,
+        read_unit_manifest(directory, slug)?,
+        limits,
+    )
+}
+
+/// Reads and checks the damaged companion `<slug>.damaged` of `slug` in `directory` as
+/// [`read_unit_gpu_media`] reads an identity: its manifest ([`read_companion_manifest`]), its
+/// provenance record and `<slug>.damaged.ktx2`. Whether it composes with its identity is
+/// [`check_companion`]'s check.
+///
+/// # Errors
+/// As [`read_unit_gpu_media`].
+pub fn read_companion_gpu_media(
+    directory: &Path,
+    slug: &str,
+    limits: Option<TextureLimits>,
+) -> Result<UnitGpuMediaFiles, MediaLoadError> {
+    let atlas = damaged_companion_name(slug);
+    read_gpu_files(
+        directory,
+        &atlas,
+        read_companion_manifest(directory, slug)?,
+        limits,
+    )
+}
+
+/// The GPU file, record and header checks of [`read_unit_gpu_media`] for the atlas `atlas`
+/// whose checked manifest is `manifest`.
+fn read_gpu_files(
+    directory: &Path,
+    atlas: &str,
+    manifest: UnitManifest,
+    limits: Option<TextureLimits>,
+) -> Result<UnitGpuMediaFiles, MediaLoadError> {
+    let path = gpu_texture_path(directory, atlas);
     let bytes = std::fs::read(&path).map_err(|source| MediaLoadError::Io {
         path: path.clone(),
         source,
@@ -201,7 +258,7 @@ pub fn read_unit_gpu_media(
         cause: Box::new(cause),
     };
     let header = ktx2_file::read_header(&bytes).map_err(|error| refuse(&path, error.into()))?;
-    let record_path = provenance_path(directory, slug)
+    let record_path = provenance_path(directory, atlas)
         .map_err(|error| refuse(&path, GpuMediaError::Provenance(error)))?;
     let record = MediaProvenance::load(&record_path)
         .map_err(|error| refuse(&record_path, GpuMediaError::Provenance(error)))?;
@@ -291,6 +348,103 @@ pub fn check_header(
     Ok(rect)
 }
 
+/// Checks that `companion` (read by [`read_companion_gpu_media`]) composes with its identity
+/// `identity` (read by [`read_unit_gpu_media`]) into one texture array of at most `max_layers`
+/// layers (plan `2026-12-16-flipbook-media-memory.md` D-4): the manifests pass
+/// [`FlipbookAtlasMeta::validate_companion`], and the files share format, level-0 size, content
+/// rectangle and level count. The encoder writes one content rectangle for an identity and its
+/// companions, so a difference means the files were not encoded together. Returns the composed
+/// layer count.
+///
+/// # Errors
+/// [`GpuMediaError::Companion`] for the first difference; [`GpuMediaError::ComposedLayers`]
+/// above `max_layers`.
+pub fn check_companion(
+    identity: &UnitGpuMediaFiles,
+    companion: &UnitGpuMediaFiles,
+    max_layers: u32,
+) -> Result<u32, GpuMediaError> {
+    let refuse = |reason: String| Err(GpuMediaError::Companion { reason });
+    if let Err(error) = companion
+        .manifest
+        .metadata
+        .validate_companion(&identity.manifest.metadata)
+    {
+        return refuse(error.to_string());
+    }
+    let (own, other) = (&identity.header, &companion.header);
+    if own.format != other.format {
+        return refuse(format!(
+            "{} against the identity's {}",
+            other.format, own.format
+        ));
+    }
+    if (own.width, own.height) != (other.width, other.height) {
+        return refuse(format!(
+            "level 0 is {}x{}, the identity's {}x{}",
+            other.width, other.height, own.width, own.height
+        ));
+    }
+    if identity.content_rect != companion.content_rect {
+        return refuse(format!(
+            "content rectangle {} against the identity's {}",
+            companion.content_rect, identity.content_rect
+        ));
+    }
+    if own.level_count != other.level_count {
+        return refuse(format!(
+            "{} mip levels against the identity's {}",
+            other.level_count, own.level_count
+        ));
+    }
+    let layers = own.layers.saturating_add(other.layers);
+    if layers > max_layers {
+        return Err(GpuMediaError::ComposedLayers {
+            layers,
+            max: max_layers,
+        });
+    }
+    Ok(layers)
+}
+
+/// The texture array of an identity composed with its damaged companion (plan
+/// `2026-12-16-flipbook-media-memory.md` D-4): layers `0..N` are `identity`'s, `N..N+M` the
+/// companion's, at every level. Both are stored level-major (each level holds its layers one
+/// after another), so each composed level is the identity's level followed by the companion's.
+///
+/// # Errors
+/// [`GpuMediaError::Companion`] when the two differ in format, size or level count (checked by
+/// [`check_companion`] at admission; checked again here because the files are read again at
+/// upload).
+pub fn compose_companion(
+    identity: TextureArray,
+    companion: TextureArray,
+) -> Result<TextureArray, GpuMediaError> {
+    if identity.format != companion.format
+        || (identity.width, identity.height) != (companion.width, companion.height)
+        || identity.levels.len() != companion.levels.len()
+    {
+        return Err(GpuMediaError::Companion {
+            reason: "the files read at upload differ in format, size or level count".into(),
+        });
+    }
+    let layers = identity.layers.saturating_add(companion.layers);
+    let levels = identity
+        .levels
+        .into_iter()
+        .zip(companion.levels)
+        .map(|(mut own, other)| {
+            own.extend_from_slice(&other);
+            own
+        })
+        .collect();
+    Ok(TextureArray {
+        layers,
+        levels,
+        ..identity
+    })
+}
+
 /// Whether the frames and layers of `metadata` fit the device's `limits`.
 fn check_limits(metadata: &FlipbookAtlasMeta, limits: TextureLimits) -> Result<(), GpuMediaError> {
     if metadata.frame_width > limits.max_dimension_2d
@@ -308,6 +462,7 @@ fn check_limits(metadata: &FlipbookAtlasMeta, limits: TextureLimits) -> Result<(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
     use crate::gpu_texture::ktx2_file::Supercompression;
@@ -495,5 +650,158 @@ mod tests {
             check_limits(&metadata(), limits(16, 2)),
             Err(GpuMediaError::DeviceLimits { .. })
         ));
+    }
+    /// A [`UnitGpuMediaFiles`] of `metadata` with `header`, for [`check_companion`].
+    fn files(metadata: FlipbookAtlasMeta, header: Ktx2Header) -> UnitGpuMediaFiles {
+        UnitGpuMediaFiles {
+            manifest: UnitManifest {
+                metadata,
+                metadata_path: PathBuf::from("unit.flipbook.ron"),
+                metadata_digest: String::new(),
+                strip_height: 0,
+                expected_bytes: 0,
+            },
+            master_sha256: MASTER.into(),
+            content_rect: ContentRect::full(header.width),
+            header,
+            path: PathBuf::from("unit.ktx2"),
+            bytes: Vec::new(),
+        }
+    }
+
+    /// The damaged companion of [`metadata`]: two frames of damaged Idle.
+    fn companion_metadata() -> FlipbookAtlasMeta {
+        let mut meta = metadata();
+        meta.name = "unit.damaged".into();
+        meta.total_frames = 2;
+        let mut slice = meta.actions[&AnimState::Idle];
+        slice.frame_count = 2;
+        meta.actions.clear();
+        meta.damaged.insert(AnimState::Idle, slice);
+        meta
+    }
+
+    fn companion_header() -> Ktx2Header {
+        Ktx2Header {
+            layers: 2,
+            ..header()
+        }
+    }
+
+    /// A companion encoded with its identity composes (3 + 2 layers); a manifest that does not
+    /// fit, a different format, size, rectangle or chain, and a cap below the sum are each
+    /// refused.
+    #[test]
+    fn a_companion_composes_only_when_it_matches_its_identity() {
+        let identity = files(metadata(), header());
+        let companion = |meta, header| files(meta, header);
+        assert_eq!(
+            check_companion(
+                &identity,
+                &companion(companion_metadata(), companion_header()),
+                256
+            )
+            .ok(),
+            Some(5)
+        );
+        assert!(matches!(
+            check_companion(
+                &identity,
+                &companion(companion_metadata(), companion_header()),
+                4
+            ),
+            Err(GpuMediaError::ComposedLayers { layers: 5, max: 4 })
+        ));
+        let mut renamed = companion_metadata();
+        renamed.name = "other.damaged".into();
+        let mut rgba = companion_header();
+        rgba.format = TextureFormat::Rgba8Srgb;
+        let mut smaller = companion_header();
+        [smaller.width, smaller.height] = [8, 8];
+        let mut shorter = companion_header();
+        shorter.level_count = 2;
+        let mut trimmed = companion(companion_metadata(), companion_header());
+        trimmed.content_rect = ContentRect {
+            x: 0,
+            y: 0,
+            width: 8,
+            height: 16,
+        };
+        for (what, refused) in [
+            ("name", companion(renamed, companion_header())),
+            ("format", companion(companion_metadata(), rgba)),
+            ("size", companion(companion_metadata(), smaller)),
+            ("chain", companion(companion_metadata(), shorter)),
+            ("rectangle", trimmed),
+        ] {
+            assert!(
+                matches!(
+                    check_companion(&identity, &refused, 256),
+                    Err(GpuMediaError::Companion { .. })
+                ),
+                "{what}"
+            );
+        }
+    }
+
+    /// Each composed level is the identity's layers then the companion's.
+    #[test]
+    fn composing_appends_the_companions_layers_at_every_level() {
+        let array = |layers, fill: u8| TextureArray {
+            format: TextureFormat::Rgba8Srgb,
+            width: 2,
+            height: 2,
+            layers,
+            levels: vec![
+                vec![fill; 16 * layers as usize],
+                vec![fill; 4 * layers as usize],
+            ],
+            key_values: BTreeMap::new(),
+        };
+        let composed = compose_companion(array(3, 1), array(2, 2)).expect("composes");
+        assert_eq!(composed.layers, 5);
+        assert_eq!(composed.levels[0].len(), 80);
+        assert_eq!(&composed.levels[0][..48], &[1; 48][..]);
+        assert_eq!(&composed.levels[0][48..], &[2; 32][..]);
+        assert_eq!(&composed.levels[1][12..], &[2; 8][..]);
+        let mut short = array(2, 2);
+        short.levels.pop();
+        assert!(matches!(
+            compose_companion(array(3, 1), short),
+            Err(GpuMediaError::Companion { .. })
+        ));
+    }
+
+    /// The composed manifest shifts the companion's slices behind the identity's frames into
+    /// `damaged` and refuses a companion that cannot share one array.
+    #[test]
+    fn the_composed_manifest_shifts_the_companion_into_damaged() {
+        let composed = metadata()
+            .composed_with_companion(&companion_metadata())
+            .expect("composes");
+        assert_eq!(composed.total_frames, 5);
+        assert_eq!(composed.name, "unit");
+        assert_eq!(composed.damaged[&AnimState::Idle].start_frame, 3);
+        assert_eq!(composed.damaged[&AnimState::Idle].frame_count, 2);
+        assert_eq!(composed.actions, metadata().actions);
+        let mut opaque = companion_metadata();
+        opaque.alpha = AtlasAlpha::Opaque;
+        let mut faster = companion_metadata();
+        faster.fps = 24;
+        let mut walk = companion_metadata();
+        let slice = walk.damaged.remove(&AnimState::Idle).expect("idle");
+        walk.damaged.insert(AnimState::Walk, slice);
+        for (what, companion) in [("alpha", opaque), ("fps", faster), ("base state", walk)] {
+            assert!(
+                metadata().composed_with_companion(&companion).is_err(),
+                "{what}"
+            );
+        }
+        assert!(
+            composed
+                .composed_with_companion(&companion_metadata())
+                .is_err(),
+            "an identity that already packs damaged slices"
+        );
     }
 }

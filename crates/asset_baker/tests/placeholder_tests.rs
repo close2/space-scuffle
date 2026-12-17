@@ -1174,7 +1174,8 @@ fn install_copies_the_donors_gpu_texture_when_it_has_one() -> TestResult {
 /// Writes a damaged companion `<donor>.damaged` for the real atlas `donor` of `bundle`: the
 /// donor's own PNG and frames, with its Idle slice as the companion's damaged Idle slice and
 /// its Idle record as the damaged record. It is a temporary test fixture of real bytes, never
-/// shipped (charter §1.2); a companion is not audited, so only `install` and `check` read it.
+/// shipped (charter §1.2). Its damaged slice cites the Idle clip's ledger line, which records
+/// the state and not its damaged variant, so the audit reports it unverified.
 fn write_donor_companion(bundle: &Bundle, donor: &str) -> TestResult {
     let textures = bundle.textures();
     let name = asset_baker::manifest::damaged_companion_name(donor);
@@ -1200,6 +1201,9 @@ fn write_donor_companion(bundle: &Bundle, donor: &str) -> TestResult {
     record.name.clone_from(&name);
     record.states.clear();
     record.damaged.insert(AnimState::Idle, idle_record);
+    record.manifest_sha256 = sha256_hex(&std::fs::read(
+        textures.join(format!("{name}.flipbook.ron")),
+    )?);
     record.save(&provenance_path(&textures, &name)?)?;
     Ok(())
 }
@@ -1210,6 +1214,7 @@ fn write_donor_companion(bundle: &Bundle, donor: &str) -> TestResult {
 /// placeholder's label is unchanged; a changed copy is reported, and a donor that loses its
 /// companion takes the placeholder's with it.
 #[test]
+#[allow(clippy::too_many_lines)]
 fn install_carries_the_donors_damaged_companion() -> TestResult {
     use asset_baker::manifest::damaged_companion_name;
     use asset_baker::placeholders::companion_problems;
@@ -1261,7 +1266,26 @@ fn install_carries_the_donors_damaged_companion() -> TestResult {
         Some(&MediaAuditStatus::InterimPlaceholder),
         "the label is unchanged"
     );
-    assert_eq!(report.placeholder_problems, Vec::<String>::new());
+    // WP2b: the audit reads both companions. The fixture's damaged slice cites the Idle clip's
+    // ledger line, so the donor's companion is unverified and the copy is reported, not hidden.
+    let donor_entry = report
+        .companion_entries
+        .iter()
+        .find(|entry| entry.atlas == donor_companion)
+        .ok_or("the donor's companion is audited")?;
+    assert_eq!(donor_entry.status, MediaAuditStatus::LegacyUnverified);
+    assert_eq!(
+        report.placeholder_problems.len(),
+        1,
+        "{:?}",
+        report.placeholder_problems
+    );
+    assert!(
+        report.placeholder_problems[0].starts_with(&format!("{companion}: "))
+            && report.placeholder_problems[0].contains("the donor is not verified"),
+        "{:?}",
+        report.placeholder_problems
+    );
     let again = bundle.install(&catalog, &required, &list, &[])?;
     assert!(again.iter().all(|entry| !entry.changed), "{again:?}");
 

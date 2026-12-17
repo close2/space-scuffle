@@ -1870,6 +1870,168 @@ fn a_tier_from_mip_one_uploads_from_the_second_level_and_a_tier_change_re_upload
     Ok(())
 }
 
+/// Writes a damaged companion `<slug>.damaged` beside the GPU-file identity of `bundle` (a
+/// temporary test fixture, never shipped): its manifest (the identity's with `frames` frames of
+/// damaged Idle and no action), its record (the identity's, renamed, naming `master`) and a
+/// KTX2 of `side`-texel fixture frames naming `master`.
+fn write_companion(bundle: &GpuFileBundle, frames: u32, side: u32, master: &str) -> TestResult {
+    use asset_baker::manifest::{damaged_companion_name, ActionSlice};
+    let (directory, _, _, slug, _) = bundle;
+    let textures = directory.path().join("textures");
+    let name = damaged_companion_name(slug);
+    let mut meta =
+        FlipbookAtlasMeta::load_from_ron(&textures.join(format!("{slug}.flipbook.ron")))?;
+    meta.name.clone_from(&name);
+    meta.frame_width = side;
+    meta.frame_height = side;
+    meta.total_frames = frames;
+    meta.actions.clear();
+    meta.morphs.clear();
+    meta.damaged.insert(
+        AnimState::Idle,
+        ActionSlice {
+            start_frame: 0,
+            frame_count: frames,
+            looping: true,
+            hold_last_frame: false,
+            duration_ms: None,
+        },
+    );
+    meta.save_to_ron(&textures.join(format!("{name}.flipbook.ron")))?;
+    let mut record = asset_baker::provenance::MediaProvenance::load(
+        &textures.join(format!("{slug}.provenance.ron")),
+    )?;
+    record.name.clone_from(&name);
+    master.clone_into(&mut record.atlas_sha256);
+    record.save(&textures.join(format!("{name}.provenance.ron")))?;
+    let texture = gpu_file_fixture::encode(
+        &gpu_file_fixture::frames(side, frames),
+        asset_baker::gpu_texture::ktx2_file::TextureFormat::Bc7Srgb,
+        master,
+    )?;
+    gpu_file_fixture::write(&textures.join(format!("{name}.ktx2")), &texture)?;
+    Ok(())
+}
+
+/// Memory plan D-4 (companion composition): an identity's damaged companion is admitted with it
+/// (its footprint joins the identity's own upload); under a tier with damaged clips the resident
+/// array is the identity's layers followed by the companion's and the registry's manifest has the
+/// companion's slice shifted into `damaged`; under a tier without them the plain array and
+/// manifest are resident and the composed array is freed. A companion of another frame size
+/// makes its identity unavailable with a typed reason.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn a_damaged_companion_is_composed_into_its_identitys_array_only_under_a_damaged_tier() -> TestResult
+{
+    use asset_baker::gpu_texture::ktx2_file::TextureFormat;
+    let bundle = gpu_file_bundle(TextureFormat::Bc7Srgb, |_| {})?;
+    write_companion(&bundle, 2, 16, &"c".repeat(64))?;
+    let (directory, catalog, id, _, _) = bundle;
+    let mut game = app(
+        directory.path(),
+        catalog,
+        LabState::default(),
+        MediaFailurePolicy::default(),
+    )?;
+    track_images(&mut game);
+    game.update();
+    let faction = catalog_faction(&game, id)?;
+    let set = client::media_working_set::WorkingSet::of_factions(
+        &game.world().resource::<client::CatalogResource>().0,
+        &[faction].into_iter().collect(),
+    );
+    let uploads = game
+        .world()
+        .resource::<ClientMediaStatus>()
+        .working_set_uploads(&set);
+    let companion = uploads
+        .iter()
+        .find_map(|upload| upload.companion.as_ref())
+        .ok_or("the identity's upload carries its companion")?;
+    assert_eq!((companion.layers, companion.width), (2, 16));
+    let plain_frames = game
+        .world()
+        .resource::<FlipbookRegistry>()
+        .manifests_by_id
+        .get(&id)
+        .ok_or("admitted")?
+        .total_frames;
+    let tier = |name: &str| {
+        client::media_budget::MediaBudget::load(
+            &root(),
+            &client::media_budget::BudgetSelection {
+                tier: Some(name.into()),
+                ..Default::default()
+            },
+        )
+    };
+    let resident = |game: &App| -> Result<
+        (AssetId<Image>, u32, FlipbookAtlasMeta),
+        Box<dyn std::error::Error>,
+    > {
+        let registry = game.world().resource::<FlipbookRegistry>();
+        let handle = registry.get_texture(id).ok_or("resident")?;
+        let image = game
+            .world()
+            .resource::<Assets<Image>>()
+            .get(&handle)
+            .ok_or("uploaded")?;
+        let manifest = registry.manifests_by_id.get(&id).ok_or("manifest")?.clone();
+        Ok((
+            handle.id(),
+            image.texture_descriptor.size.depth_or_array_layers,
+            manifest,
+        ))
+    };
+    apply_set(&mut game, &[faction], &tier("full")?)?;
+    let (composed, layers, manifest) = resident(&game)?;
+    assert_eq!(layers, plain_frames + 2);
+    assert_eq!(manifest.total_frames, plain_frames + 2);
+    let damaged = manifest
+        .damaged
+        .get(&AnimState::Idle)
+        .ok_or("damaged Idle")?;
+    assert_eq!(
+        (damaged.start_frame, damaged.frame_count),
+        (plain_frames, 2)
+    );
+    presentable(&game, id)?;
+
+    apply_set(&mut game, &[faction], &tier("full_without_damaged")?)?;
+    let (plain, layers, manifest) = resident(&game)?;
+    assert_ne!(plain, composed);
+    assert_eq!(layers, plain_frames);
+    assert_eq!(manifest.total_frames, plain_frames);
+    assert!(
+        manifest.damaged.is_empty(),
+        "D-3's fallback: no damaged map"
+    );
+    game.update();
+    assert!(
+        game.world()
+            .resource::<Assets<Image>>()
+            .get(composed)
+            .is_none(),
+        "the composed array is freed"
+    );
+
+    let bundle = gpu_file_bundle(TextureFormat::Bc7Srgb, |_| {})?;
+    write_companion(&bundle, 2, 8, &"c".repeat(64))?;
+    let (directory, catalog, id, _, _) = bundle;
+    let mut app = app(
+        directory.path(),
+        catalog,
+        LabState::default(),
+        MediaFailurePolicy::default(),
+    )?;
+    app.update();
+    let Err(refused) = presentable(&app, id) else {
+        return Err("a companion of another frame size is refused".into());
+    };
+    assert!(format!("{refused:?}").contains("Companion"), "{refused:?}");
+    Ok(())
+}
+
 /// WP5 (D-3): a trimmed GPU file (level 0 is its content rectangle) is admitted; while it is
 /// resident the registry holds its content window, which the bubble uniform carries in its three
 /// content lanes; releasing the upload drops the window; and a tier whose first level would not

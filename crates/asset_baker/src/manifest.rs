@@ -595,6 +595,61 @@ impl FlipbookAtlasMeta {
         }
     }
 
+    /// The manifest of this identity's atlas composed with its damaged companion `companion`
+    /// into one texture array (plan `2026-12-16-flipbook-media-memory.md` D-4): this manifest
+    /// with the companion's frames appended (`total_frames` is the sum) and each companion slice
+    /// shifted by this atlas's `total_frames` into the `damaged` map. The result is the packed
+    /// form of the damaged-media plan's D-2 (a), so the client reads it as it reads a packed
+    /// atlas.
+    ///
+    /// # Errors
+    /// [`BakerError::ValidationFailed`] when `companion` fails [`Self::validate_companion`]
+    /// against this manifest, when this atlas already packs damaged slices (a damaged variant
+    /// would be shown twice), when the two differ in alpha meaning or frame rate (one array is
+    /// sampled and played as one atlas), or when the sum overflows; the composed manifest is
+    /// validated too.
+    pub fn composed_with_companion(&self, companion: &Self) -> Result<Self, BakerError> {
+        companion.validate_companion(self)?;
+        let refuse = |reason: &str| {
+            Err(BakerError::ValidationFailed {
+                name: companion.name.clone(),
+                reason: reason.into(),
+            })
+        };
+        if !self.damaged.is_empty() {
+            return refuse("its identity already packs damaged slices");
+        }
+        if self.alpha != companion.alpha {
+            return refuse("its alpha meaning differs from its identity's");
+        }
+        if self.fps != companion.fps {
+            return refuse("its frame rate differs from its identity's");
+        }
+        let Some(total_frames) = self.total_frames.checked_add(companion.total_frames) else {
+            return refuse("the composed frame count overflows");
+        };
+        let mut damaged = BTreeMap::new();
+        for (state, slice) in &companion.damaged {
+            let Some(start_frame) = slice.start_frame.checked_add(self.total_frames) else {
+                return refuse("a shifted slice overflows");
+            };
+            damaged.insert(
+                *state,
+                ActionSlice {
+                    start_frame,
+                    ..*slice
+                },
+            );
+        }
+        let composed = Self {
+            total_frames,
+            damaged,
+            ..self.clone()
+        };
+        composed.validate()?;
+        Ok(composed)
+    }
+
     /// Every slice of the atlas with its key, in key order: the actions, then the damaged
     /// variants, then the morphs ([`SliceKey`]'s order).
     pub fn slices(&self) -> impl Iterator<Item = (SliceKey, &ActionSlice)> {
