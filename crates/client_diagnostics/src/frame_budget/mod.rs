@@ -993,6 +993,14 @@ mod tests {
             guardrail_emissive: Vec4::ZERO,
             lattice_cells: UVec4::ZERO,
             height_blend_depth: 0.2,
+            macro_strength: 0.0,
+            macro_period: 1.0,
+            detail_period: 1.0,
+            macro_offset: Vec2::ZERO,
+            variant_count: 0,
+            detail_strength: Vec4::ZERO,
+            variant_layers: [UVec4::ZERO; 8],
+            variant_rules: [Vec4::ZERO; 8],
         };
         let mut app = App::new();
         app.add_systems(Update, clear_fog_of_war_flag);

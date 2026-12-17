@@ -19,8 +19,12 @@
 //! - Re-baking the shipped theme from its committed sources reproduces every committed baked
 //!   byte (plan `2026-12-16-map-look` D-5, T-11), and every baked albedo carries a height field,
 //!   not a constant, in its alpha channel.
-//! - The shipped `deck_plating` is not a uniform 4×4 panel lattice (D-1's premise, recorded by
-//!   WP0): mixed panel sizes leave grid lines that are seams along only part of their length.
+//! - Every layer of a kind that declares a lattice, its variants included, passes that lattice
+//!   check on its committed source (D-1; WP0 found the old mixed-panel `deck_plating` fails
+//!   it, so WP3 replaced it with the generated `deck_plating_grid`).
+//! - Every material variant (D-2), the macro map (D-3) and the detail map (D-4) are baked, and
+//!   the theme's provenance record names each generated source's ledger request and media
+//!   commit and matches the committed bytes (T-11).
 
 #![allow(
     clippy::doc_markdown,
@@ -30,9 +34,11 @@
     clippy::too_many_lines
 )]
 
+use asset_baker::ledger::read_ledger;
+use asset_baker::terrain_provenance::verify_terrain_provenance;
 use asset_baker::{
-    bake_theme, lattice_check, load_and_resize, seam_score, TerrainThemeCatalog, ThemeBackdrop,
-    ThemeLayer, TilingMode,
+    bake_theme, lattice_check, load_and_resize, seam_score, TerrainTheme, TerrainThemeCatalog,
+    ThemeBackdrop, ThemeLayer, TilingMode,
 };
 use image::GenericImageView;
 use std::path::{Path, PathBuf};
@@ -62,6 +68,16 @@ fn find_assets_dir() -> PathBuf {
         "CRITICAL: assets directory not found. Searched candidates: {:?}",
         candidates
     );
+}
+
+/// Every bakeable texture-array layer of `theme`: the four base layers, then each variant as a
+/// layer of its kind.
+fn bakeable_layers(theme: &TerrainTheme) -> Vec<ThemeLayer> {
+    let mut layers: Vec<ThemeLayer> = theme.ordered_layers().into_iter().cloned().collect();
+    for base in theme.ordered_layers() {
+        layers.extend(base.variants.iter().map(|v| v.as_layer(base)));
+    }
+    layers
 }
 
 /// Verifies presence, dimensions, and aspect ratio of backdrop source and baked textures.
@@ -300,9 +316,9 @@ fn baked_real_assets_exist_and_are_tileable() {
         expected_size,
     );
 
-    // 2. Verify all four layers
-    for layer in theme.ordered_layers() {
-        verify_layer(&assets_dir, layer, &theme.baked_dir, expected_size);
+    // 2. Verify every layer, variants included
+    for layer in bakeable_layers(theme) {
+        verify_layer(&assets_dir, &layer, &theme.baked_dir, expected_size);
     }
 }
 
@@ -326,18 +342,31 @@ fn rebaking_the_shipped_theme_reproduces_every_committed_byte() {
 
     let scratch = tempfile::tempdir().expect("a temporary directory");
     let root = scratch.path();
-    for layer in theme.ordered_layers() {
+    for layer in bakeable_layers(theme) {
         copy_relative(&assets_dir, root, &layer.source);
     }
     copy_relative(&assets_dir, root, &theme.backdrop.source);
+    let macro_map = theme
+        .macro_map
+        .as_ref()
+        .expect("the shipped theme has a macro map");
+    let detail = theme
+        .detail
+        .as_ref()
+        .expect("the shipped theme has a detail map");
+    copy_relative(&assets_dir, root, &macro_map.source);
+    copy_relative(&assets_dir, root, &detail.source);
     bake_theme(&catalog_path, &theme.slug, root).expect("the shipped theme bakes");
 
     let mut baked = Vec::new();
-    for layer in theme.ordered_layers() {
-        let paths = theme.baked_paths(layer);
+    for layer in bakeable_layers(theme) {
+        let paths = theme.baked_paths(&layer);
         baked.extend([paths.albedo, paths.normal, paths.orm, paths.tiled_preview]);
     }
     baked.push(PathBuf::from(&theme.baked_dir).join("void_nebula.png"));
+    baked.push(theme.baked_macro_path(macro_map));
+    baked.push(theme.baked_detail_path(detail));
+    baked.push(theme.provenance_path());
     for relative in baked {
         let committed = std::fs::read(assets_dir.join(&relative))
             .unwrap_or_else(|e| panic!("reading the committed {}: {e}", relative.display()));
@@ -361,8 +390,8 @@ fn every_shipped_albedo_carries_a_height_field_in_its_alpha() {
     let theme = catalog
         .get("orbital_foundry")
         .expect("the shipped catalog has orbital_foundry");
-    for layer in theme.ordered_layers() {
-        let path = assets_dir.join(theme.baked_paths(layer).albedo);
+    for layer in bakeable_layers(theme) {
+        let path = assets_dir.join(theme.baked_paths(&layer).albedo);
         let albedo = image::open(&path)
             .unwrap_or_else(|e| panic!("decoding {}: {e}", path.display()))
             .to_rgba8();
@@ -380,32 +409,71 @@ fn every_shipped_albedo_carries_a_height_field_in_its_alpha() {
 }
 
 #[test]
-fn the_shipped_deck_plating_is_not_a_four_cell_lattice() {
+fn every_lattice_layer_passes_its_declared_lattice() {
     let assets_dir = find_assets_dir();
     let catalog = TerrainThemeCatalog::load(&assets_dir.join("catalog/terrain_themes.ron"))
         .expect("the shipped catalog parses");
     let theme = catalog
         .get("orbital_foundry")
         .expect("the shipped catalog has orbital_foundry");
-    let plating = &theme.layers.metal_plate;
-    let image = load_and_resize(&assets_dir.join(&plating.source), theme.texture_size)
-        .expect("the plating source decodes");
-    let report = lattice_check(&image, 4);
-    for line in &report.lines {
-        println!(
-            "deck_plating 4x4 lattice: {:?} line {}: offset {:+} px, energy peak {:.2}x median, \
-             seam along {:.0} %, {}",
-            line.axis,
-            line.index,
-            line.offset_px,
-            line.peak_ratio,
-            line.coverage * 100.0,
-            if line.passes() { "pass" } else { "FAIL" }
+    let mut checked = 0;
+    for layer in bakeable_layers(theme) {
+        let Some(lattice) = layer.lattice else {
+            continue;
+        };
+        let image = load_and_resize(&assets_dir.join(&layer.source), theme.texture_size)
+            .expect("the source decodes");
+        let report = lattice_check(&image, lattice.cells);
+        for line in &report.lines {
+            println!(
+                "{} {}x{} lattice: {:?} line {}: offset {:+} px, energy peak {:.2}x median, \
+                 seam along {:.0} %",
+                layer.name,
+                lattice.cells,
+                lattice.cells,
+                line.axis,
+                line.index,
+                line.offset_px,
+                line.peak_ratio,
+                line.coverage * 100.0,
+            );
+        }
+        assert!(
+            report.passes(),
+            "{} declares a lattice its source does not have",
+            layer.name
         );
+        checked += 1;
     }
-    assert!(
-        !report.passes(),
-        "the shipped deck_plating passes the 4x4 lattice check; D-1's premise (mixed panel \
-         sizes) no longer holds, so the layer could declare `lattice: (cells: 4)`"
+    // The plating grid and its worn variant (D-1, D-2).
+    assert_eq!(
+        checked, 2,
+        "the metal plate kind and its variant declare the lattice"
     );
+}
+
+#[test]
+fn the_theme_provenance_names_its_ledger_requests_and_matches_the_files() {
+    let assets_dir = find_assets_dir();
+    let catalog = TerrainThemeCatalog::load(&assets_dir.join("catalog/terrain_themes.ron"))
+        .expect("the shipped catalog parses");
+    let theme = catalog
+        .get("orbital_foundry")
+        .expect("the shipped catalog has orbital_foundry");
+    let ledger = assets_dir.join("../docs/evidence/veo/ledger.jsonl");
+    let records = read_ledger(&ledger).expect("the ledger parses");
+    assert!(
+        !records.is_empty(),
+        "the ledger at {} is empty",
+        ledger.display()
+    );
+    let problems = verify_terrain_provenance(theme, &assets_dir, &records);
+    assert!(
+        problems.is_empty(),
+        "terrain provenance problems: {problems:#?}"
+    );
+    // The eight generated sources of WP2: five variants, the plating grid, macro and detail.
+    let record =
+        asset_baker::terrain_provenance::read_record(theme, &assets_dir).expect("the record reads");
+    assert_eq!(record.sources.len(), 8, "{:#?}", record.sources);
 }

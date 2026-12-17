@@ -5,9 +5,10 @@
 //!   validation under each shader-def variant the mesh pipeline can request.
 //! - Module IR of shipped shaders matches the Rust uniform layouts, bindings and feature flags.
 //! - `BubbleUniformGpu` memory layout is strictly 192 bytes and 16-byte aligned.
-//! - `terrain.wgsl`'s `TerrainParams` uniform has the size of the Rust `TerrainParams` (96 bytes
-//!   with the map-look plan's lattice and height-blend fields), and the shader holds the plan's
-//!   anti-tiling functions (T-10 of `docs/plans/2026-12-16-map-look.md`).
+//! - `terrain.wgsl`'s `TerrainParams` uniform has the size of the Rust `TerrainParams` (384
+//!   bytes with the map-look plan's lattice, height-blend, macro, detail and variant-rule
+//!   fields), and the shader holds the plan's anti-tiling, variant, macro and detail functions
+//!   (T-10 of `docs/plans/2026-12-16-map-look.md`).
 //! - The catalog units with flipbooks are exactly the audited set, each 512 wide and within the
 //!   WebGPU 16384 height limit.
 //! - Ray-sphere selection math passes direct hit, tangent, and miss scenarios.
@@ -181,10 +182,14 @@ fn the_terrain_shader_matches_its_uniform_and_holds_the_map_look_functions() {
             "[{}]",
             variant.name
         );
-        assert_eq!(span, 96, "[{}]", variant.name);
+        assert_eq!(span, 384, "[{}]", variant.name);
         for function in [
             "lattice_uv",
-            "two_layer_cap",
+            "ground_layers",
+            "variant_weight",
+            "fbm3",
+            "rim_band",
+            "reoriented_normal",
             "height_blend",
             "far_mix",
             "biplanar_axes",

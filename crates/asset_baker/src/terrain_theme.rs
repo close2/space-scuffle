@@ -17,6 +17,15 @@
 //!   [`LATTICE_CELLS_RANGE`]; the bake then refuses an albedo that is not such a lattice
 //!   (plan `2026-12-16-map-look` D-1, [`crate::terrain_lattice`]).
 //! - The height-blend depth lies in `(0, 1]` (D-5).
+//! - A theme holds at most [`MAX_THEME_VARIANTS`] material variants (D-2). A ground layer's
+//!   variants take a ground rule ([`VariantRule::Field`], [`VariantRule::RimBand`],
+//!   [`VariantRule::PanelField`]), the cliff's take [`VariantRule::Ledge`] (D-6); a
+//!   `PanelField` variant belongs to a lattice layer and shares its lattice. Every variant, the
+//!   macro map (D-3) and the detail map (D-4) name the generated image they come from
+//!   ([`SourceOrigin`]); every layer and variant name is unique.
+//! - Texture-array layer order is fixed: the four base layers at [`LAYER_INDEX_GRASS`] to
+//!   [`LAYER_INDEX_CLIFF`], then every variant in catalog order (grass, metal plate, dirt,
+//!   cliff), as [`TerrainTheme::array_layers`] returns them.
 
 use crate::terrain_lattice::{LatticeAxis, LATTICE_CELLS_RANGE};
 use serde::{Deserialize, Serialize};
@@ -41,6 +50,10 @@ pub const LAYER_INDEX_DIRT: usize = 2;
 
 /// Texture array layer index 3: vertical cliff wall (e.g. `basalt_wall`).
 pub const LAYER_INDEX_CLIFF: usize = 3;
+
+/// Most material variants a theme may declare: the shader's packed rule uniform holds this many
+/// (plan `2026-12-16-map-look` D-2).
+pub const MAX_THEME_VARIANTS: usize = 8;
 
 /// Errors encountered during theme catalog loading, validation, and path resolution.
 #[derive(Debug, thiserror::Error)]
@@ -179,6 +192,14 @@ pub struct TerrainTheme {
     /// (`[0, 1]`): a layer contributes where its height plus splat weight lies within this depth
     /// of the highest layer's (plan `2026-12-16-map-look` D-5; 0.2 in the plan).
     pub height_blend_depth: f32,
+    /// The macro colour map (D-3): one tileable image of low-contrast mottling at a period
+    /// larger than any map, overlaid on the albedo. Absent: no macro modulation.
+    #[serde(default)]
+    pub macro_map: Option<ThemeMacro>,
+    /// The detail normal map (D-4): fine relief at a short period, combined with the ground
+    /// normal. Absent: no detail relief.
+    #[serde(default)]
+    pub detail: Option<ThemeDetail>,
     /// Directional and ambient lighting settings associated with this theme.
     pub lighting: ThemeLighting,
 }
@@ -196,6 +217,50 @@ impl TerrainTheme {
         ]
     }
 
+    /// Every texture-array layer in array order: the four base layers of
+    /// [`Self::ordered_layers`], then each variant in catalog order (grass, metal plate, dirt,
+    /// cliff). The second element is the kind (base layer index, [`LAYER_INDEX_GRASS`] to
+    /// [`LAYER_INDEX_CLIFF`]) the layer belongs to.
+    #[must_use]
+    pub fn array_layers(&self) -> Vec<(ArrayLayer<'_>, usize)> {
+        let bases = self.ordered_layers();
+        let mut layers: Vec<(ArrayLayer<'_>, usize)> = bases
+            .iter()
+            .enumerate()
+            .map(|(kind, layer)| (ArrayLayer::Base(layer), kind))
+            .collect();
+        for (kind, layer) in bases.iter().enumerate() {
+            layers.extend(
+                layer
+                    .variants
+                    .iter()
+                    .map(|v| (ArrayLayer::Variant(v), kind)),
+            );
+        }
+        layers
+    }
+
+    /// The baked output paths of the macro map (D-3), relative to `assets/`:
+    /// `<baked_dir>/<name>.png`, where the name is the macro source's file stem.
+    #[must_use]
+    pub fn baked_macro_path(&self, macro_map: &ThemeMacro) -> PathBuf {
+        PathBuf::from(&self.baked_dir).join(format!("{}.png", stem(&macro_map.source)))
+    }
+
+    /// The baked output path of the detail normal map (D-4), relative to `assets/`:
+    /// `<baked_dir>/<name>_normal.png`, where the name is the detail source's file stem.
+    #[must_use]
+    pub fn baked_detail_path(&self, detail: &ThemeDetail) -> PathBuf {
+        PathBuf::from(&self.baked_dir).join(format!("{}_normal.png", stem(&detail.source)))
+    }
+
+    /// The provenance record of the theme's generated sources, relative to `assets/`:
+    /// `<baked_dir>/<slug>.provenance.ron` (T-11).
+    #[must_use]
+    pub fn provenance_path(&self) -> PathBuf {
+        PathBuf::from(&self.baked_dir).join(format!("{}.provenance.ron", self.slug))
+    }
+
     /// Resolves the standard baked output filenames for a given layer.
     ///
     /// Produces relative paths rooted at [`self.baked_dir`]:
@@ -205,12 +270,19 @@ impl TerrainTheme {
     /// - `<baked_dir>/<name>_tiled_preview.png`
     #[must_use]
     pub fn baked_paths(&self, layer: &ThemeLayer) -> BakedLayerPaths {
+        self.baked_paths_named(&layer.name)
+    }
+
+    /// [`Self::baked_paths`] for the texture-array layer named `name` (a base layer or a
+    /// variant).
+    #[must_use]
+    pub fn baked_paths_named(&self, name: &str) -> BakedLayerPaths {
         let dir = PathBuf::from(&self.baked_dir);
         BakedLayerPaths {
-            albedo: dir.join(format!("{}_albedo.png", layer.name)),
-            normal: dir.join(format!("{}_normal.png", layer.name)),
-            orm: dir.join(format!("{}_orm.png", layer.name)),
-            tiled_preview: dir.join(format!("{}_tiled_preview.png", layer.name)),
+            albedo: dir.join(format!("{name}_albedo.png")),
+            normal: dir.join(format!("{name}_normal.png")),
+            orm: dir.join(format!("{name}_orm.png")),
+            tiled_preview: dir.join(format!("{name}_tiled_preview.png")),
         }
     }
 
@@ -292,6 +364,8 @@ impl TerrainTheme {
             }
             validate_layer(&self.slug, layer)?;
         }
+        self.validate_variants(&mut seen_names)?;
+        self.validate_macro_and_detail()?;
 
         // Backdrop source & prompt
         if self.backdrop.source.trim().is_empty() {
@@ -303,6 +377,127 @@ impl TerrainTheme {
 
         Ok(())
     }
+
+    /// Validates the variants of every layer (D-2, D-6): their count, unique names, material
+    /// ranges, a rule that fits their layer, and a named origin.
+    fn validate_variants<'a>(
+        &'a self,
+        seen_names: &mut BTreeSet<&'a String>,
+    ) -> Result<(), TerrainThemeError> {
+        let invalid = |reason: String| TerrainThemeError::Invalid {
+            theme: self.slug.clone(),
+            reason,
+        };
+        let count: usize = self.ordered_layers().iter().map(|l| l.variants.len()).sum();
+        if count > MAX_THEME_VARIANTS {
+            return Err(invalid(format!(
+                "the theme declares {count} variants, more than the {MAX_THEME_VARIANTS} the \
+                 shader's rule uniform holds"
+            )));
+        }
+        for (kind, layer) in self.ordered_layers().into_iter().enumerate() {
+            for variant in &layer.variants {
+                if variant.name.trim().is_empty() {
+                    return Err(invalid("Variant name must not be empty".to_string()));
+                }
+                if !seen_names.insert(&variant.name) {
+                    return Err(invalid(format!(
+                        "Duplicate layer name '{}' found in theme",
+                        variant.name
+                    )));
+                }
+                validate_layer(&self.slug, &variant.as_layer(layer))?;
+                variant
+                    .rule
+                    .validate(kind == LAYER_INDEX_CLIFF, layer.lattice.is_some())
+                    .map_err(|reason| invalid(format!("Variant '{}': {reason}", variant.name)))?;
+                require_origin(&variant.name, variant.origin.as_ref()).map_err(&invalid)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Validates the macro map (D-3) and the detail map (D-4), and each layer's detail strength.
+    fn validate_macro_and_detail(&self) -> Result<(), TerrainThemeError> {
+        let invalid = |reason: String| TerrainThemeError::Invalid {
+            theme: self.slug.clone(),
+            reason,
+        };
+        if let Some(macro_map) = &self.macro_map {
+            if macro_map.source.trim().is_empty() || macro_map.prompt.trim().is_empty() {
+                return Err(invalid(
+                    "The macro map needs a source and a prompt".to_string(),
+                ));
+            }
+            if !(macro_map.period_units.is_finite() && macro_map.period_units > 0.0) {
+                return Err(invalid(format!(
+                    "macro_map period_units must be positive, found {}",
+                    macro_map.period_units
+                )));
+            }
+            if !(macro_map.strength >= 0.0 && macro_map.strength <= 1.0) {
+                return Err(invalid(format!(
+                    "macro_map strength must lie in [0, 1], found {}",
+                    macro_map.strength
+                )));
+            }
+            require_origin("macro_map", macro_map.origin.as_ref()).map_err(&invalid)?;
+        }
+        if let Some(detail) = &self.detail {
+            if detail.source.trim().is_empty() || detail.prompt.trim().is_empty() {
+                return Err(invalid(
+                    "The detail map needs a source and a prompt".to_string(),
+                ));
+            }
+            if !(detail.period_units.is_finite() && detail.period_units > 0.0) {
+                return Err(invalid(format!(
+                    "detail period_units must be positive, found {}",
+                    detail.period_units
+                )));
+            }
+            if !(detail.normal_strength.is_finite() && detail.normal_strength > 0.0) {
+                return Err(invalid(format!(
+                    "detail normal_strength must be positive, found {}",
+                    detail.normal_strength
+                )));
+            }
+            require_origin("detail", detail.origin.as_ref()).map_err(&invalid)?;
+        }
+        for layer in self.ordered_layers() {
+            if !(layer.detail_strength >= 0.0 && layer.detail_strength <= 1.0) {
+                return Err(invalid(format!(
+                    "Layer '{}' detail_strength must lie in [0, 1], found {}",
+                    layer.name, layer.detail_strength
+                )));
+            }
+        }
+        if self.layers.cliff.detail_strength > 0.0 {
+            return Err(invalid(
+                "the cliff layer takes no detail map (D-4 is ground relief)".to_string(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// The file stem of a catalog source path (`a/b/name.jpg` → `name`).
+fn stem(source: &str) -> String {
+    Path::new(source)
+        .file_stem()
+        .map_or_else(String::new, |s| s.to_string_lossy().into_owned())
+}
+
+/// Requires a generated source's [`SourceOrigin`], checking its form.
+fn require_origin(what: &str, origin: Option<&SourceOrigin>) -> Result<(), String> {
+    let Some(origin) = origin else {
+        return Err(format!(
+            "'{what}' names no origin: every map-look source records its ledger request and \
+             media-repository commit (T-11)"
+        ));
+    };
+    origin
+        .check()
+        .map_err(|reason| format!("'{what}' origin: {reason}"))
 }
 
 /// Helper function to validate semantic invariants for an individual texture layer.
@@ -439,6 +634,283 @@ pub struct ThemeLayer {
     pub normal_strength: f32,
     /// Text prompt used for generative source art synthesis.
     pub prompt: String,
+    /// Strength in `[0, 1]` of the detail normal map (D-4) on this ground layer and its
+    /// variants; 0 (the default) for none, as for a smooth plating and for the cliff.
+    #[serde(default)]
+    pub detail_strength: f32,
+    /// The generated image the source is, for a source made by the map-look pipeline; absent
+    /// for the sources that predate it.
+    #[serde(default)]
+    pub origin: Option<SourceOrigin>,
+    /// Material variants of this layer's terrain kind (D-2), extra texture-array layers each
+    /// shown where its [`VariantRule`] says.
+    #[serde(default)]
+    pub variants: Vec<ThemeVariant>,
+}
+
+/// A material variant of a terrain kind (plan `2026-12-16-map-look` D-2): an extra
+/// texture-array layer with its own source and material ranges, blended over its kind where its
+/// rule's weight is high. It shares the kind's lattice, tiling scale and detail strength.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThemeVariant {
+    /// Unique layer name (e.g. `"regolith_cracked"`); names the baked files.
+    pub name: String,
+    /// Relative path under `assets/` to the source image.
+    pub source: String,
+    /// Tiling strategy of the bake (defaults to [`TilingMode::MinCutBlend`]).
+    #[serde(default)]
+    pub tiling: TilingMode,
+    /// Uniform metallic reflectance in `[0.0, 1.0]`.
+    pub metallic: f32,
+    /// Target roughness interval `(min, max)` within `[0.0, 1.0]`.
+    pub roughness_range: (f32, f32),
+    /// Sobel gradient multiplier for the derived normal map.
+    pub normal_strength: f32,
+    /// The prompt the source was generated from.
+    pub prompt: String,
+    /// Where the variant shows.
+    pub rule: VariantRule,
+    /// The generated image the source is (required, T-11).
+    pub origin: Option<SourceOrigin>,
+}
+
+impl ThemeVariant {
+    /// The variant as a bakeable [`ThemeLayer`] of `base`'s kind: its own source and material
+    /// ranges, the base's lattice (a `PanelField` variant shares it, D-1), and no variants.
+    #[must_use]
+    pub fn as_layer(&self, base: &ThemeLayer) -> ThemeLayer {
+        ThemeLayer {
+            name: self.name.clone(),
+            source: self.source.clone(),
+            tiling: self.tiling,
+            lattice: base.lattice,
+            metallic: self.metallic,
+            roughness_range: self.roughness_range,
+            normal_strength: self.normal_strength,
+            prompt: self.prompt.clone(),
+            detail_strength: base.detail_strength,
+            origin: self.origin.clone(),
+            variants: Vec::new(),
+        }
+    }
+}
+
+/// Where a variant shows (plan `2026-12-16-map-look` D-2, D-6). The shader evaluates the rule
+/// from the packed rule uniform; `coverage` is the share of the area (of the band, for
+/// `RimBand`; of up-facing ledges, for `Ledge`) the variant takes.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum VariantRule {
+    /// A world-space fBm (three octaves of the shader's value noise, base period
+    /// `scale_units` world units) thresholded at the `coverage` quantile, with a soft edge.
+    Field {
+        /// Base period of the noise, in world units.
+        scale_units: f32,
+        /// Share of the area that takes the variant, in `(0, 1)`.
+        coverage: f32,
+    },
+    /// The variant within `width_units` of a wall foot, read from the vertex ambient occlusion,
+    /// broken by a field of `coverage`.
+    RimBand {
+        /// Width of the band from the wall, in world units, at most the mesher's AO radius.
+        width_units: f32,
+        /// Share of the band that takes the variant, in `(0, 1]`.
+        coverage: f32,
+    },
+    /// As `Field`, evaluated once per lattice module (at its centre), so the variant switches
+    /// only on the layer's lattice seams. Only on a lattice layer.
+    PanelField {
+        /// Base period of the noise, in world units.
+        scale_units: f32,
+        /// Share of the modules that take the variant, in `(0, 1)`.
+        coverage: f32,
+    },
+    /// A cliff variant on up-facing ledges and bevels: `smoothstep(0.25, 0.6, n.y)` times a
+    /// field of `coverage` (D-6). Only on the cliff layer.
+    Ledge {
+        /// Base period of the noise, in world units.
+        scale_units: f32,
+        /// Share of the ledges that take the variant, in `(0, 1]`.
+        coverage: f32,
+    },
+}
+
+impl VariantRule {
+    /// The rule's code in the shader's packed rule uniform: 1 `Field`, 2 `RimBand`,
+    /// 3 `PanelField`, 4 `Ledge`.
+    #[must_use]
+    pub const fn code(&self) -> u32 {
+        match self {
+            Self::Field { .. } => 1,
+            Self::RimBand { .. } => 2,
+            Self::PanelField { .. } => 3,
+            Self::Ledge { .. } => 4,
+        }
+    }
+
+    /// The rule's length (`scale_units` or `width_units`, world units) and coverage.
+    #[must_use]
+    pub const fn length_and_coverage(&self) -> (f32, f32) {
+        match *self {
+            Self::Field {
+                scale_units,
+                coverage,
+            }
+            | Self::PanelField {
+                scale_units,
+                coverage,
+            }
+            | Self::Ledge {
+                scale_units,
+                coverage,
+            } => (scale_units, coverage),
+            Self::RimBand {
+                width_units,
+                coverage,
+            } => (width_units, coverage),
+        }
+    }
+
+    /// Checks the rule's numbers and that it fits its layer: `Ledge` only on the cliff, the
+    /// ground rules only on a ground layer, `PanelField` only on a lattice layer.
+    ///
+    /// # Errors
+    /// The reason, for [`TerrainThemeError::Invalid`].
+    pub fn validate(&self, on_cliff: bool, on_lattice: bool) -> Result<(), String> {
+        let (length, coverage) = self.length_and_coverage();
+        if !(length.is_finite() && length > 0.0) {
+            return Err(format!(
+                "the rule's length must be positive, found {length}"
+            ));
+        }
+        let full_allowed = matches!(self, Self::RimBand { .. } | Self::Ledge { .. });
+        if !(coverage > 0.0 && (coverage < 1.0 || (full_allowed && coverage <= 1.0))) {
+            return Err(format!(
+                "the rule's coverage is out of range, found {coverage}"
+            ));
+        }
+        match self {
+            Self::Ledge { .. } if !on_cliff => {
+                Err("a Ledge rule belongs to a cliff variant".to_string())
+            }
+            Self::Field { .. } | Self::RimBand { .. } | Self::PanelField { .. } if on_cliff => {
+                Err("a cliff variant takes a Ledge rule".to_string())
+            }
+            Self::PanelField { .. } if !on_lattice => {
+                Err("a PanelField rule needs a lattice layer".to_string())
+            }
+            Self::RimBand { width_units, .. } if *width_units > RIM_BAND_MAX_WIDTH_UNITS => {
+                Err(format!(
+                    "a RimBand is read from the vertex AO, whose reach is \
+                     {RIM_BAND_MAX_WIDTH_UNITS} units; found {width_units}"
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// The widest `RimBand` the vertex ambient occlusion can express: the client mesher's
+/// `AO_RADIUS_CELLS` (a cell is one world unit). The client's tests check the two agree.
+pub const RIM_BAND_MAX_WIDTH_UNITS: f32 = 1.5;
+
+/// Where a generated source came from (T-11): the ledger request that downloaded it and its
+/// place in the media repository.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceOrigin {
+    /// The ledger's `request_id` of the `image_downloaded` line (e.g.
+    /// `"20261217T190127Z-2471291/1"`).
+    pub ledger_request: String,
+    /// The file's path in the media repository (e.g. `"raw/map_look_v1/regolith_cracked/1.jpg"`).
+    pub media_path: String,
+    /// The media repository commit holding the file: 40 lowercase hex digits.
+    pub media_commit: String,
+}
+
+impl SourceOrigin {
+    /// Checks the origin's form: a request id, a relative media path inside the repository,
+    /// and a full commit hash.
+    ///
+    /// # Errors
+    /// The reason.
+    pub fn check(&self) -> Result<(), String> {
+        if self.ledger_request.trim().is_empty() {
+            return Err("ledger_request is empty".to_string());
+        }
+        let path = Path::new(&self.media_path);
+        if self.media_path.is_empty()
+            || path.is_absolute()
+            || path
+                .components()
+                .any(|c| !matches!(c, std::path::Component::Normal(_)))
+        {
+            return Err(format!(
+                "media_path '{}' is not a plain relative path",
+                self.media_path
+            ));
+        }
+        if self.media_commit.len() != 40
+            || !self
+                .media_commit
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return Err(format!(
+                "media_commit '{}' is not a full lowercase commit hash",
+                self.media_commit
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// The macro colour map of a theme (plan `2026-12-16-map-look` D-3).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThemeMacro {
+    /// Relative path under `assets/` to the source image.
+    pub source: String,
+    /// The prompt the source was generated from.
+    pub prompt: String,
+    /// The map's period in world units (96 in the plan: larger than any shipped map).
+    pub period_units: f32,
+    /// Overlay strength in `[0, 1]`: `albedo · (1 + strength · (macro · 2 − 1))`.
+    pub strength: f32,
+    /// The generated image the source is (required, T-11).
+    pub origin: Option<SourceOrigin>,
+}
+
+/// The detail normal map of a theme (plan `2026-12-16-map-look` D-4).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThemeDetail {
+    /// Relative path under `assets/` to the greyscale grit source image.
+    pub source: String,
+    /// The prompt the source was generated from.
+    pub prompt: String,
+    /// The map's period in world units (1 in the plan).
+    pub period_units: f32,
+    /// Sobel gradient multiplier for the derived normal map.
+    pub normal_strength: f32,
+    /// The generated image the source is (required, T-11).
+    pub origin: Option<SourceOrigin>,
+}
+
+/// One texture-array layer: a base layer or a variant.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ArrayLayer<'a> {
+    /// One of the four base layers.
+    Base(&'a ThemeLayer),
+    /// A variant of a base layer.
+    Variant(&'a ThemeVariant),
+}
+
+impl ArrayLayer<'_> {
+    /// The layer's name (names its baked files).
+    #[must_use]
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Base(layer) => &layer.name,
+            Self::Variant(variant) => &variant.name,
+        }
+    }
 }
 
 /// A uniform `cells`×`cells` grid of panel seams in a layer's texture: every grid line is a seam

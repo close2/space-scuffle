@@ -103,6 +103,9 @@ fn sample_theme() -> TerrainTheme {
                 roughness_range: (0.70, 0.95),
                 normal_strength: 2.0,
                 prompt: "moss prompt".to_string(),
+                detail_strength: 0.0,
+                origin: None,
+                variants: Vec::new(),
             },
             metal_plate: ThemeLayer {
                 name: "metal".to_string(),
@@ -113,6 +116,9 @@ fn sample_theme() -> TerrainTheme {
                 roughness_range: (0.30, 0.60),
                 normal_strength: 3.0,
                 prompt: "metal prompt".to_string(),
+                detail_strength: 0.0,
+                origin: None,
+                variants: Vec::new(),
             },
             dirt: ThemeLayer {
                 name: "dirt".to_string(),
@@ -123,6 +129,9 @@ fn sample_theme() -> TerrainTheme {
                 roughness_range: (0.80, 1.00),
                 normal_strength: 2.5,
                 prompt: "dirt prompt".to_string(),
+                detail_strength: 0.0,
+                origin: None,
+                variants: Vec::new(),
             },
             cliff: ThemeLayer {
                 name: "cliff".to_string(),
@@ -133,6 +142,9 @@ fn sample_theme() -> TerrainTheme {
                 roughness_range: (0.55, 0.90),
                 normal_strength: 4.0,
                 prompt: "cliff prompt".to_string(),
+                detail_strength: 0.0,
+                origin: None,
+                variants: Vec::new(),
             },
         },
         backdrop: ThemeBackdrop {
@@ -143,6 +155,8 @@ fn sample_theme() -> TerrainTheme {
         ground_tiles_per_unit: 0.25,
         cliff_tiles_per_unit: 0.20,
         height_blend_depth: 0.2,
+        macro_map: None,
+        detail: None,
         lighting: ThemeLighting {
             sun_illuminance_lux: 14000.0,
             sun_elevation_deg: 48.0,
@@ -437,6 +451,9 @@ fn orm_ranges_respected() {
         roughness_range: (0.30, 0.70),
         normal_strength: 3.0,
         prompt: "test".to_string(),
+        detail_strength: 0.0,
+        origin: None,
+        variants: Vec::new(),
     };
 
     let orm = derive_orm(&height, &layer);
@@ -501,7 +518,7 @@ fn theme_catalog_real_file_validates() {
         .expect("orbital_foundry must pass semantic validation");
     assert_eq!(foundry.texture_size, 1024);
     assert_eq!(foundry.layers.grass.name, "lumen_moss");
-    assert_eq!(foundry.layers.metal_plate.name, "deck_plating");
+    assert_eq!(foundry.layers.metal_plate.name, "deck_plating_grid");
     assert_eq!(foundry.layers.dirt.name, "regolith");
     assert_eq!(foundry.layers.cliff.name, "basalt_wall");
 }

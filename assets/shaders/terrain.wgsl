@@ -27,6 +27,23 @@ struct TerrainParams {
     lattice_cells: vec4<u32>,
     // Height-blend depth between ground layers, in albedo-alpha height units (D-5).
     height_blend_depth: f32,
+    // D-3: overlay strength of the macro map (0 without one), its period in world units, and
+    // this map's offset into it (world units, a presentation hash of the map).
+    macro_strength: f32,
+    macro_period: f32,
+    // D-4: the detail normal map's period in world units.
+    detail_period: f32,
+    macro_offset: vec2<f32>,
+    // D-2: how many slots of `variant_layers` and `variant_rules` are in use.
+    variant_count: u32,
+    // D-4: the detail map's strength per kind (grass, metal plate, dirt, cliff).
+    detail_strength: vec4<f32>,
+    // D-2: per variant slot: x the kind (base layer 0..3), y the rule code (1 Field, 2 RimBand,
+    // 3 PanelField, 4 Ledge), z its texture-array layer.
+    variant_layers: array<vec4<u32>, 8>,
+    // D-2: per variant slot: x the rule's length (scale or band width, world units), y its
+    // coverage, z the field threshold that leaves `coverage` of the area above it.
+    variant_rules: array<vec4<f32>, 8>,
 };
 
 @group(2) @binding(100) var<uniform> params: TerrainParams;
@@ -45,6 +62,10 @@ struct TerrainParams {
 @group(2) @binding(113) var<uniform> creep_look: CreepLook;
 @group(2) @binding(114) var creep_coverage: texture_2d<f32>;
 @group(2) @binding(115) var creep_coverage_sampler: sampler;
+// D-3: the macro colour map (linear Rgba8Unorm, channels centred on 0.5), sampled with the
+// albedo sampler. D-4: the detail normal map, sampled with the normal sampler.
+@group(2) @binding(116) var macro_texture: texture_2d<f32>;
+@group(2) @binding(117) var detail_texture: texture_2d<f32>;
 
 // -----------------------------------------------------------------------------
 // Map-look constants (plan docs/plans/2026-12-16-map-look.md). `client::terrain::look` mirrors
@@ -72,6 +93,23 @@ const CLIFF_SEGMENT_BAND_UNITS: f32 = 0.5;
 // D-6: biplanar weights are remapped from |n| = 1/sqrt(3) (all axes equal) and sharpened.
 const BIPLANAR_DROPOUT: f32 = 0.57735027;
 const BIPLANAR_SHARPNESS: f32 = 4.0;
+// D-2: a Field rule's soft edge, in fBm value units, centred on its threshold.
+const FIELD_SOFT_EDGE: f32 = 0.15;
+// D-2: the variant field's domain offset per slot, in field units, so variants decorrelate.
+const FIELD_SLOT_OFFSET_X: f32 = 101.7;
+const FIELD_SLOT_OFFSET_Y: f32 = 53.3;
+// D-2: RimBand reads the wall-foot occlusion from the vertex AO: the mesher darkens by at most
+// RIM_AO_STRENGTH (`AO_STRENGTH`), over a reach of RIM_REACH_UNITS (`AO_RADIUS_CELLS`), and
+// the band's edge softens over RIM_BAND_SOFTNESS of occlusion.
+const RIM_AO_STRENGTH: f32 = 0.45;
+const RIM_REACH_UNITS: f32 = 1.5;
+const RIM_BAND_SOFTNESS: f32 = 0.1;
+// D-6: a cliff variant shows on surfaces whose normal's y rises over this band.
+const LEDGE_START: f32 = 0.25;
+const LEDGE_END: f32 = 0.6;
+// D-4: the detail normal fades out over this footprint band, so it never aliases.
+const DETAIL_FADE_START: f32 = 0.5;
+const DETAIL_FADE_END: f32 = 1.5;
 // Slope band over which a surface turns from ground to cliff, in 1 - |n.y|.
 const CLIFF_SLOPE_START: f32 = 0.55;
 const CLIFF_SLOPE_END: f32 = 0.85;
@@ -107,8 +145,64 @@ fn value_noise(p: vec2<f32>) -> f32 {
     return mix(mix(v00, v10, u.x), mix(v01, v11, u.x), u.y);
 }
 
-fn macro_variation(xz: vec2<f32>) -> f32 {
-    return 0.6 * value_noise(xz / 23.0) + 0.4 * value_noise(xz / 7.3);
+// D-2: three octaves of value noise, normalised to [0, 1]. Mirrored by
+// `client::terrain::look::fbm3`.
+fn fbm3(p: vec2<f32>) -> f32 {
+    let a = value_noise(p);
+    let b = value_noise(p * 2.0 + vec2<f32>(37.1, 11.3));
+    let c = value_noise(p * 4.0 + vec2<f32>(5.7, 71.9));
+    return (0.5 * a + 0.25 * b + 0.125 * c) / 0.875;
+}
+
+// D-2: the field point of world position `xz` for variant slot `slot` at period `scale`.
+fn field_point(xz: vec2<f32>, scale: f32, slot: u32) -> vec2<f32> {
+    return xz / scale + f32(slot) * vec2<f32>(FIELD_SLOT_OFFSET_X, FIELD_SLOT_OFFSET_Y);
+}
+
+// D-2: a field value's share of the variant: a soft step of width FIELD_SOFT_EDGE at the
+// threshold that leaves the rule's coverage above it. Mirrored by `look::field_mask`.
+fn field_mask(value: f32, threshold: f32) -> f32 {
+    return smoothstep(threshold - 0.5 * FIELD_SOFT_EDGE, threshold + 0.5 * FIELD_SOFT_EDGE, value);
+}
+
+// D-2: how much of a wall foot's band a vertex AO of `ao` is in, for a band `width` units wide.
+// A straight wall foot occludes about half the AO disc at the wall and none at the AO's reach,
+// so an occlusion of 0.5 · (1 - width / reach) lies about `width` from the wall. Mirrored by
+// `look::rim_band`.
+fn rim_band(ao: f32, width: f32) -> f32 {
+    let occlusion = clamp((1.0 - ao) / RIM_AO_STRENGTH, 0.0, 1.0);
+    let edge = 0.5 * (1.0 - min(width / RIM_REACH_UNITS, 1.0));
+    return smoothstep(edge, edge + RIM_BAND_SOFTNESS, occlusion);
+}
+
+// D-2, D-6: the weight in [0, 1] of the variant in `slot` at world position `xz`, ground
+// coordinate `uv_ground`, vertex AO `ao` and geometric normal height `n_y`.
+fn variant_weight(slot: u32, xz: vec2<f32>, uv_ground: vec2<f32>, ao: f32, n_y: f32) -> f32 {
+    let info = params.variant_layers[slot];
+    let rule = params.variant_rules[slot];
+    switch info.y {
+        case 1u: {
+            return field_mask(fbm3(field_point(xz, rule.x, slot)), rule.z);
+        }
+        case 2u: {
+            // The band is broken by the coverage field (at the default scale of 4 units).
+            let field = field_mask(fbm3(field_point(xz, 4.0, slot)), rule.z);
+            return rim_band(ao, rule.x) * field;
+        }
+        case 3u: {
+            // Once per lattice module, at its centre, so the switch falls on a seam.
+            let n = f32(max(params.lattice_cells[info.x], 1u));
+            let centre = (floor(uv_ground * n) + 0.5) / (n * params.ground_tiles_per_unit);
+            return select(0.0, 1.0, fbm3(field_point(centre, rule.x, slot)) >= rule.z);
+        }
+        case 4u: {
+            let field = field_mask(fbm3(field_point(xz, rule.x, slot)), rule.z);
+            return smoothstep(LEDGE_START, LEDGE_END, n_y) * field;
+        }
+        default: {
+            return 0.0;
+        }
+    }
 }
 
 // -----------------------------------------------------------------------------
@@ -270,16 +364,16 @@ fn far_mix(footprint: f32) -> f32 {
     return FAR_MIX_MAX * smoothstep(FAR_MIX_START, FAR_MIX_END, footprint);
 }
 
-// One ground layer: lattice selection, an authored regular surface, or hex-tiling with the far
-// tap mixed in.
+// One ground array layer `layer` of kind `kind`: lattice selection, an authored regular surface,
+// or hex-tiling with the far tap mixed in. A variant is treated as its kind is.
 fn ground_sample(
-    layer: i32, uv: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>, far_weight: f32,
+    layer: i32, kind: i32, uv: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>, far_weight: f32,
 ) -> HexSample {
-    let cells = params.lattice_cells[layer];
+    let cells = params.lattice_cells[kind];
     if (cells > 0u) {
         return plain_sample(layer, lattice_uv(uv, cells), ddx, ddy);
     }
-    if ((params.regular_tiling_mask & (1u << u32(layer))) != 0u) {
+    if ((params.regular_tiling_mask & (1u << u32(kind))) != 0u) {
         // Authored seamless panel seams must remain aligned: no rotation, no far tap.
         return plain_sample(layer, uv, ddx, ddy);
     }
@@ -293,28 +387,65 @@ fn ground_sample(
     return result;
 }
 
-// D-2: the two ground layers a fragment samples: the two largest splat weights, renormalised.
-// The smallest weight is dropped (on a tie, the lowest index). Mirrored by
-// `client::terrain::look::two_layer_cap`.
+// D-2: the two ground array layers a fragment samples, with their kinds and renormalised
+// weights. Mirrored by `client::terrain::look::ground_layers`.
 struct TwoLayers {
     layers: vec2<i32>,
+    kinds: vec2<i32>,
     weights: vec2<f32>,
 };
 
-fn two_layer_cap(w: vec3<f32>) -> TwoLayers {
-    var result: TwoLayers;
-    if (w.x <= w.y && w.x <= w.z) {
-        result.layers = vec2<i32>(1, 2);
-        result.weights = w.yz;
-    } else if (w.y <= w.z) {
-        result.layers = vec2<i32>(0, 2);
-        result.weights = w.xz;
-    } else {
-        result.layers = vec2<i32>(0, 1);
-        result.weights = w.xy;
+// Offers array layer `layer` of kind `kind` at weight `w`: kept if among the two heaviest so
+// far (on a tie, the earlier offer stays ahead).
+fn offer(t: TwoLayers, layer: i32, kind: i32, w: f32) -> TwoLayers {
+    var r = t;
+    if (w > r.weights.x) {
+        r.layers = vec2<i32>(layer, r.layers.x);
+        r.kinds = vec2<i32>(kind, r.kinds.x);
+        r.weights = vec2<f32>(w, r.weights.x);
+    } else if (w > r.weights.y) {
+        r.layers.y = layer;
+        r.kinds.y = kind;
+        r.weights.y = w;
     }
-    result.weights = result.weights / max(result.weights.x + result.weights.y, 1e-5);
-    return result;
+    return r;
+}
+
+// D-2: each kind's splat weight is shared between its base layer and its variants. Variants
+// compose in catalog order, each over the ones before it: variant j takes its rule weight v_j
+// of whatever the later variants left, so evaluating from the last variant down, the base keeps
+// what remains. Of all those layers, the two heaviest are sampled (the cap) and renormalised.
+fn ground_layers(
+    splat: vec3<f32>, xz: vec2<f32>, uv_ground: vec2<f32>, ao: f32,
+) -> TwoLayers {
+    var t: TwoLayers;
+    t.layers = vec2<i32>(-1, -1);
+    t.kinds = vec2<i32>(0, 0);
+    t.weights = vec2<f32>(0.0);
+    var remaining = vec3<f32>(1.0);
+    for (var k = 0u; k < params.variant_count; k = k + 1u) {
+        let slot = params.variant_count - 1u - k;
+        let info = params.variant_layers[slot];
+        if (info.x > 2u || splat[info.x] <= GROUND_WEIGHT_EPSILON) {
+            continue;
+        }
+        let v = variant_weight(slot, xz, uv_ground, ao, 1.0) * remaining[info.x];
+        remaining[info.x] = remaining[info.x] - v;
+        t = offer(t, i32(info.z), i32(info.x), splat[info.x] * v);
+    }
+    for (var kind = 0; kind < 3; kind = kind + 1) {
+        t = offer(t, kind, kind, splat[kind] * remaining[kind]);
+    }
+    t.weights = t.weights / max(t.weights.x + t.weights.y, 1e-5);
+    return t;
+}
+
+// D-4: reoriented normal mapping (Barre-Brisebois & Hill 2012) of tangent-space `detail` onto
+// `base`. Mirrored by `look::reoriented_normal`.
+fn reoriented_normal(base: vec3<f32>, detail: vec3<f32>) -> vec3<f32> {
+    let t = base + vec3<f32>(0.0, 0.0, 1.0);
+    let u = detail * vec3<f32>(-1.0, -1.0, 1.0);
+    return normalize(t * dot(t, u) / t.z - u);
 }
 
 // D-5: height blending (Mishkinis). A layer contributes where its height plus weight lies within
@@ -367,7 +498,7 @@ fn segment_offset(segment: f32, axis: i32) -> vec2<f32> {
 // wall, blending two offsets across the band at a segment boundary; the top projection (y) is
 // not offset. Mirrored by `client::terrain::look::segment_taps`.
 fn cliff_projection_sample(
-    axis: i32, wp: vec3<f32>, n_geo: vec3<f32>, grads: WorldGrads,
+    layer: i32, axis: i32, wp: vec3<f32>, n_geo: vec3<f32>, grads: WorldGrads,
 ) -> TriplanarSample {
     let scale = params.cliff_tiles_per_unit;
     let uv = project(wp, axis) * scale;
@@ -375,7 +506,7 @@ fn cliff_projection_sample(
     let ddy = project(grads.ddy, axis) * scale;
     var tap: HexSample;
     if (axis == 1) {
-        tap = plain_sample(3i, uv, ddx, ddy);
+        tap = plain_sample(layer, uv, ddx, ddy);
     } else {
         // The coordinate along the wall: z for the x projection, x for the z projection.
         let along = select(wp.x, wp.z, axis == 0);
@@ -384,14 +515,14 @@ fn cliff_projection_sample(
         let half_band = 0.5 * CLIFF_SEGMENT_BAND_UNITS;
         if (abs(d) < half_band) {
             let t = smoothstep(-half_band, half_band, d);
-            let before = plain_sample(3i, uv + segment_offset(boundary - 1.0, axis), ddx, ddy);
-            let after = plain_sample(3i, uv + segment_offset(boundary, axis), ddx, ddy);
+            let before = plain_sample(layer, uv + segment_offset(boundary - 1.0, axis), ddx, ddy);
+            let after = plain_sample(layer, uv + segment_offset(boundary, axis), ddx, ddy);
             tap.albedo = mix(before.albedo, after.albedo, t);
             tap.normal_ts = normalize(mix(before.normal_ts, after.normal_ts, t));
             tap.orm = mix(before.orm, after.orm, t);
         } else {
             let own = floor(along / CLIFF_SEGMENT_UNITS);
-            tap = plain_sample(3i, uv + segment_offset(own, axis), ddx, ddy);
+            tap = plain_sample(layer, uv + segment_offset(own, axis), ddx, ddy);
         }
     }
     // World normal from the projection's tangent-space normal, with sign correction.
@@ -440,12 +571,14 @@ fn biplanar_axes(n: vec3<f32>) -> BiplanarAxes {
     return result;
 }
 
-fn biplanar_cliff_sample(wp: vec3<f32>, n_geo: vec3<f32>, grads: WorldGrads) -> TriplanarSample {
+fn biplanar_cliff_sample(
+    layer: i32, wp: vec3<f32>, n_geo: vec3<f32>, grads: WorldGrads,
+) -> TriplanarSample {
     let axes = biplanar_axes(n_geo);
-    let a = cliff_projection_sample(axes.major, wp, n_geo, grads);
+    let a = cliff_projection_sample(layer, axes.major, wp, n_geo, grads);
     var result = a;
     if (axes.weights.y > 0.0) {
-        let b = cliff_projection_sample(axes.median, wp, n_geo, grads);
+        let b = cliff_projection_sample(layer, axes.median, wp, n_geo, grads);
         result.albedo = a.albedo * axes.weights.x + b.albedo * axes.weights.y;
         result.world_normal = normalize(a.world_normal * axes.weights.x + b.world_normal * axes.weights.y);
         result.orm = a.orm * axes.weights.x + b.orm * axes.weights.y;
@@ -486,20 +619,31 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // D-3: base texture periods per pixel, scaled so 1 means one period spans FAR_PERIOD_PIXELS.
     let footprint = max(length(ddx_ground), length(ddy_ground)) * FAR_PERIOD_PIXELS;
     let far_weight = far_mix(footprint);
+    let uv_macro = (wp.xz + params.macro_offset) / params.macro_period;
+    let ddx_macro = dpdx(uv_macro);
+    let ddy_macro = dpdy(uv_macro);
+    let uv_detail = wp.xz / params.detail_period;
+    let ddx_detail = dpdx(uv_detail);
+    let ddy_detail = dpdy(uv_detail);
 
-    // 2. Ground layers (0 = grass, 1 = metal plate, 2 = dirt): the two largest splat weights
-    //    (D-2), each sampled once, then blended by height (D-5).
-    let two = two_layer_cap(splat_raw.rgb);
+    // 2. Ground layers (0 = grass, 1 = metal plate, 2 = dirt, and their variants): the two
+    //    heaviest after the splat and variant rules (D-2), each sampled once, then blended by
+    //    height (D-5).
+    let two = ground_layers(splat_raw.rgb, wp.xz, uv_ground, ao_vertex);
     let live = two.weights > vec2<f32>(GROUND_WEIGHT_EPSILON);
     var samp_a = HexSample(vec4<f32>(0.0), vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0));
     var samp_b = HexSample(vec4<f32>(0.0), vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0));
     if (live.x) {
-        let far_a = select(0.0, far_weight, is_natural_layer(two.layers.x));
-        samp_a = ground_sample(two.layers.x, uv_ground, ddx_ground, ddy_ground, far_a);
+        let far_a = select(0.0, far_weight, is_natural_layer(two.kinds.x));
+        samp_a = ground_sample(
+            two.layers.x, two.kinds.x, uv_ground, ddx_ground, ddy_ground, far_a,
+        );
     }
     if (live.y) {
-        let far_b = select(0.0, far_weight, is_natural_layer(two.layers.y));
-        samp_b = ground_sample(two.layers.y, uv_ground, ddx_ground, ddy_ground, far_b);
+        let far_b = select(0.0, far_weight, is_natural_layer(two.kinds.y));
+        samp_b = ground_sample(
+            two.layers.y, two.kinds.y, uv_ground, ddx_ground, ddy_ground, far_b,
+        );
     }
     let w_ground = height_blend(
         vec2<f32>(samp_a.albedo.a, samp_b.albedo.a), two.weights, live, params.height_blend_depth,
@@ -507,8 +651,19 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     // 3. Ground aggregate
     let ground_albedo = samp_a.albedo * w_ground.x + samp_b.albedo * w_ground.y;
-    let ground_normal_ts = normalize(samp_a.normal_ts * w_ground.x + samp_b.normal_ts * w_ground.y);
+    var ground_normal_ts = normalize(samp_a.normal_ts * w_ground.x + samp_b.normal_ts * w_ground.y);
     let ground_orm = samp_a.orm * w_ground.x + samp_b.orm * w_ground.y;
+
+    // D-4: the detail normal at its short period, faded out with distance, at the strength of
+    // the two sampled layers' kinds.
+    let detail_share = w_ground.x * select(0.0, params.detail_strength[two.kinds.x], live.x)
+        + w_ground.y * select(0.0, params.detail_strength[two.kinds.y], live.y);
+    let detail_amount = detail_share * (1.0 - smoothstep(DETAIL_FADE_START, DETAIL_FADE_END, footprint));
+    if (detail_amount > 0.0) {
+        let raw = textureSampleGrad(detail_texture, normal_sampler, uv_detail, ddx_detail, ddy_detail).rgb;
+        let detail = normalize(mix(vec3<f32>(0.0, 0.0, 1.0), raw * 2.0 - 1.0, detail_amount));
+        ground_normal_ts = reoriented_normal(ground_normal_ts, detail);
+    }
 
     // Ground top projection tangent frame: T = +X, B = +Z, N = +Y
     let ground_world_normal = normalize(vec3<f32>(ground_normal_ts.x, ground_normal_ts.z, ground_normal_ts.y));
@@ -517,15 +672,30 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let cliff_w = smoothstep(CLIFF_SLOPE_START, CLIFF_SLOPE_END, 1.0 - abs(n_geo.y));
     var cliff = TriplanarSample(vec4<f32>(0.0), n_geo, vec3<f32>(0.0));
     if (cliff_w > 0.0) {
-        cliff = biplanar_cliff_sample(wp, n_geo, grads);
+        cliff = biplanar_cliff_sample(3i, wp, n_geo, grads);
+        // D-6: cliff variants (moss on ledges), each over the ones before it.
+        for (var slot = 0u; slot < params.variant_count; slot = slot + 1u) {
+            let info = params.variant_layers[slot];
+            if (info.x != 3u) {
+                continue;
+            }
+            let m = variant_weight(slot, wp.xz, uv_ground, ao_vertex, n_geo.y);
+            if (m > 0.0) {
+                let v = biplanar_cliff_sample(i32(info.z), wp, n_geo, grads);
+                cliff.albedo = mix(cliff.albedo, v.albedo, m);
+                cliff.world_normal = normalize(mix(cliff.world_normal, v.world_normal, m));
+                cliff.orm = mix(cliff.orm, v.orm, m);
+            }
+        }
     }
 
     let blended_albedo = mix(ground_albedo.rgb, cliff.albedo.rgb, cliff_w);
     var blended_normal = normalize(mix(ground_world_normal, cliff.world_normal, cliff_w));
     var blended_orm = mix(ground_orm, cliff.orm, cliff_w);
 
-    // 6. Macro variation
-    var final_albedo = blended_albedo * mix(0.85, 1.15, macro_variation(wp.xz));
+    // 6. D-3: the macro colour map as an overlay, centred so the average albedo is kept.
+    let macro_rgb = textureSampleGrad(macro_texture, albedo_sampler, uv_macro, ddx_macro, ddy_macro).rgb;
+    var final_albedo = blended_albedo * (1.0 + params.macro_strength * (macro_rgb * 2.0 - 1.0));
 
     // 7. Abyss void fade
     let abyss_depth = smoothstep(-6.0, 0.0, wp.y);

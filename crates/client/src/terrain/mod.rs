@@ -375,9 +375,15 @@ pub fn spawn_terrain_owned(
     let albedo_handle = images.add(gpu_textures.albedo);
     let normal_handle = images.add(gpu_textures.normal);
     let orm_handle = images.add(gpu_textures.orm);
+    let macro_handle = images.add(gpu_textures.macro_map);
+    let detail_handle = images.add(gpu_textures.detail);
 
     // 2. Generate splat and overlay field images
     let splat_image = create_splat_image(&map);
+    let macro_offset = material::macro_offset(
+        &splat_image.data,
+        theme.macro_map.as_ref().map_or(1.0, |m| m.period_units),
+    );
     let overlay_image = create_overlay_image(&map);
     let splat_handle = images.add(splat_image);
     let overlay_handle = images.add(overlay_image);
@@ -386,6 +392,7 @@ pub fn spawn_terrain_owned(
 
     // 3. Construct TerrainParams uniform
     let mut params = TerrainParams::from_theme(theme, width, height);
+    params.macro_offset = macro_offset;
     if let Some(flags) = overlay_flags {
         params.overlay_flags = flags;
     }
@@ -404,6 +411,8 @@ pub fn spawn_terrain_owned(
         fog_field: fog_field_handle.clone(),
         creep: layers.creep.unwrap_or(CreepLookParams::NONE),
         creep_coverage: creep_coverage_handle.clone(),
+        macro_map: macro_handle,
+        detail: detail_handle,
     };
     let mat_handle = materials.add(ExtendedMaterial {
         base: base_material,

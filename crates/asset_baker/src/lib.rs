@@ -112,6 +112,7 @@ pub mod still;
 pub mod still_handin;
 pub mod style_generations;
 pub mod terrain_lattice;
+pub mod terrain_provenance;
 pub mod terrain_texture;
 pub mod terrain_theme;
 pub mod unit_pin;
@@ -150,9 +151,11 @@ pub use terrain_texture::{
     SEAM_SCORE_DISCONTINUITY_SENTINEL, STDDEV_5X5_RADIUS,
 };
 pub use terrain_theme::{
-    BakedLayerPaths, Lattice, TerrainTheme, TerrainThemeCatalog, TerrainThemeError, ThemeBackdrop,
-    ThemeLayer, ThemeLayers, ThemeLighting, TilingMode, LAYER_INDEX_CLIFF, LAYER_INDEX_DIRT,
-    LAYER_INDEX_GRASS, LAYER_INDEX_METAL_PLATE, MAX_THEME_TEXTURE_SIZE, MIN_THEME_TEXTURE_SIZE,
+    ArrayLayer, BakedLayerPaths, Lattice, SourceOrigin, TerrainTheme, TerrainThemeCatalog,
+    TerrainThemeError, ThemeBackdrop, ThemeDetail, ThemeLayer, ThemeLayers, ThemeLighting,
+    ThemeMacro, ThemeVariant, TilingMode, VariantRule, LAYER_INDEX_CLIFF, LAYER_INDEX_DIRT,
+    LAYER_INDEX_GRASS, LAYER_INDEX_METAL_PLATE, MAX_THEME_TEXTURE_SIZE, MAX_THEME_VARIANTS,
+    MIN_THEME_TEXTURE_SIZE, RIM_BAND_MAX_WIDTH_UNITS,
 };
 pub use veo_client::{
     resolve_credentials, resolve_credentials_from, validate_catalog_slug, VeoClient,

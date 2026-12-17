@@ -53,6 +53,13 @@
 //! [`crate::terrain_lattice::lattice_check`] after tiling, and the bake refuses it unless every
 //! grid line is a full-length seam.
 //!
+//! ## Variants, Macro and Detail Maps (plan `2026-12-16-map-look` D-2 to D-4)
+//! Each material variant bakes exactly like a base layer (its own albedo, normal, ORM and tiled
+//! preview, sharing its kind's lattice). The macro map is made tileable and its channels are
+//! centred on mid-grey ([`centre_channels`]), so its overlay keeps the average albedo. The
+//! detail map is made tileable and becomes a tangent-space normal map. After a bake the theme's
+//! provenance record (`crate::terrain_provenance`) is written from the files on disk.
+//!
 //! ## Resampling in Linear Space (`load_and_resize`)
 //! Gamma-space downsampling darkens high-frequency specular highlights and misrepresents physical
 //! radiant flux. Source images are decoded and converted to linear `f32` buffers *prior* to Lanczos3
@@ -77,8 +84,9 @@
 )]
 
 use crate::terrain_lattice::{lattice_check, LatticeReport};
+use crate::terrain_provenance;
 use crate::terrain_theme::{
-    BakedLayerPaths, TerrainThemeCatalog, TerrainThemeError, ThemeLayer, TilingMode,
+    BakedLayerPaths, TerrainThemeCatalog, TerrainThemeError, ThemeDetail, ThemeLayer, TilingMode,
 };
 use image::{ImageBuffer, Luma, Rgba};
 use std::fmt;
@@ -941,6 +949,12 @@ pub struct BakeReport {
     pub layers: Vec<LayerBakeReport>,
     /// Destination path of the backdrop texture.
     pub backdrop_path: PathBuf,
+    /// Destination path of the macro map (D-3), when the theme has one.
+    pub macro_path: Option<PathBuf>,
+    /// Destination path of the detail normal map (D-4), when the theme has one.
+    pub detail_path: Option<PathBuf>,
+    /// Destination path of the provenance record of the generated sources (T-11).
+    pub provenance_path: PathBuf,
 }
 
 impl fmt::Display for BakeReport {
@@ -959,6 +973,13 @@ impl fmt::Display for BakeReport {
             )?;
         }
         writeln!(f, "Backdrop: {}", self.backdrop_path.display())?;
+        if let Some(path) = &self.macro_path {
+            writeln!(f, "Macro map: {}", path.display())?;
+        }
+        if let Some(path) = &self.detail_path {
+            writeln!(f, "Detail normal map: {}", path.display())?;
+        }
+        writeln!(f, "Provenance: {}", self.provenance_path.display())?;
         writeln!(f, "{:-<92}", "")?;
         Ok(())
     }
@@ -1146,6 +1167,31 @@ pub fn bake_theme(
         let report = bake_single_layer(layer, theme.texture_size, assets_dir, &paths)?;
         layer_reports.push(report);
     }
+    // Variants follow the base layers, in texture-array order (D-2).
+    for layer in theme.ordered_layers() {
+        for variant in &layer.variants {
+            let as_layer = variant.as_layer(layer);
+            let paths = theme.baked_paths(&as_layer);
+            let report = bake_single_layer(&as_layer, theme.texture_size, assets_dir, &paths)?;
+            layer_reports.push(report);
+        }
+    }
+    let macro_path = match &theme.macro_map {
+        Some(macro_map) => {
+            let rel = theme.baked_macro_path(macro_map);
+            bake_macro(&macro_map.source, theme.texture_size, assets_dir, &rel)?;
+            Some(rel)
+        }
+        None => None,
+    };
+    let detail_path = match &theme.detail {
+        Some(detail) => {
+            let rel = theme.baked_detail_path(detail);
+            bake_detail(detail, theme.texture_size, assets_dir, &rel)?;
+            Some(rel)
+        }
+        None => None,
+    };
 
     let backdrop_dst = baked_out_dir.join("void_nebula.png");
     bake_backdrop(
@@ -1155,11 +1201,84 @@ pub fn bake_theme(
         &backdrop_dst,
     )?;
 
+    let record = terrain_provenance::record_for_theme(theme, assets_dir)?;
+    terrain_provenance::write_record(theme, assets_dir, &record)?;
+
     Ok(BakeReport {
         theme_slug: theme_slug.to_string(),
         layers: layer_reports,
         backdrop_path: PathBuf::from(&theme.baked_dir).join("void_nebula.png"),
+        macro_path,
+        detail_path,
+        provenance_path: theme.provenance_path(),
     })
+}
+
+/// Bakes the macro colour map (D-3): the source made tileable, encoded to sRGB, then each
+/// channel shifted so its mean is mid-grey (128), so the overlay
+/// `albedo · (1 + strength · (macro · 2 − 1))` darkens and brightens equally and leaves the
+/// average albedo unchanged. The client uploads it as linear `Rgba8Unorm`.
+fn bake_macro(
+    source_rel: &str,
+    texture_size: u32,
+    assets_dir: &Path,
+    dst_rel: &Path,
+) -> Result<(), TerrainThemeError> {
+    let src = assets_dir.join(source_rel);
+    if !src.exists() {
+        return Err(TerrainThemeError::MissingSource(src));
+    }
+    let tiled = make_tileable(&load_and_resize(&src, texture_size)?);
+    let encoded = centre_channels(&linear_to_srgb_image(&tiled));
+    let dst = assets_dir.join(dst_rel);
+    encoded
+        .save(&dst)
+        .map_err(|e| TerrainThemeError::Image(format!("Failed to save {}: {e}", dst.display())))
+}
+
+/// Shifts each colour channel of `img` so its mean is 128, clamping to `[0, 255]`; alpha 255.
+#[must_use]
+pub fn centre_channels(img: &Rgba8Image) -> Rgba8Image {
+    let count = u64::from(img.width()) * u64::from(img.height());
+    let mut sums = [0u64; 3];
+    for pixel in img.pixels() {
+        for (sum, value) in sums.iter_mut().zip(pixel.0) {
+            *sum += u64::from(value);
+        }
+    }
+    let shift = sums.map(|sum| {
+        let mean = (sum + count / 2) / count.max(1);
+        128 - i32::try_from(mean).unwrap_or(128)
+    });
+    let mut out = img.clone();
+    for pixel in out.pixels_mut() {
+        for (value, delta) in pixel.0.iter_mut().zip(shift) {
+            *value = u8::try_from((i32::from(*value) + delta).clamp(0, 255)).unwrap_or(u8::MAX);
+        }
+        pixel.0[3] = u8::MAX;
+    }
+    out
+}
+
+/// Bakes the detail normal map (D-4): the greyscale grit source made tileable, its height
+/// derived by [`derive_height`] and its tangent-space normal by [`derive_normal`] at the
+/// detail's strength.
+fn bake_detail(
+    detail: &ThemeDetail,
+    texture_size: u32,
+    assets_dir: &Path,
+    dst_rel: &Path,
+) -> Result<(), TerrainThemeError> {
+    let src = assets_dir.join(&detail.source);
+    if !src.exists() {
+        return Err(TerrainThemeError::MissingSource(src));
+    }
+    let tiled = make_tileable(&load_and_resize(&src, texture_size)?);
+    let normal = derive_normal(&derive_height(&tiled), detail.normal_strength);
+    let dst = assets_dir.join(dst_rel);
+    normal
+        .save(&dst)
+        .map_err(|e| TerrainThemeError::Image(format!("Failed to save {}: {e}", dst.display())))
 }
 
 // ---------------------------------------------------------------------------
