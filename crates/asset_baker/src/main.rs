@@ -76,6 +76,7 @@ use std::process::ExitCode;
 
 mod effect_cli;
 mod handin_cli;
+mod map_art_cli;
 mod media_verify_cli;
 mod mode_cli;
 mod pin_cli;
@@ -449,6 +450,11 @@ enum Commands {
     #[command(flatten)]
     Pins(pin_cli::PinCommand),
 
+    /// Map-look art from the image model (plan `2026-12-16-map-look.md` D-13, WP2): the free
+    /// `map-art-preflight` and the paid `map-art`.
+    #[command(flatten)]
+    MapArt(map_art_cli::MapArtCommand),
+
     /// Re-bakes atlases from their provenance records with the `media_style.ron` matte (plan
     /// `2026-11-30-unit-matte-v2-and-glass-landing.md` D-10); `--changed-only` skips atlases
     /// whose inputs are unchanged.
@@ -675,6 +681,7 @@ fn run(cli: Cli) -> RunResult {
         Commands::Modes(command) => mode_cli::run(assets, command),
         Commands::Handins(command) => handin_cli::run(assets, command),
         Commands::Pins(command) => pin_cli::run(assets, command),
+        Commands::MapArt(command) => map_art_cli::run(assets, command),
         Commands::Rebake(args) => rebake_cli::run(assets, &args),
         Commands::VerifyMedia(args) => media_verify_cli::run(assets, &args),
         Commands::DecodeFrames(args) => plates_cli::run_decode_frames(&args),
