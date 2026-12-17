@@ -332,6 +332,28 @@ pub fn spawn_terrain(
     )
 }
 
+/// The terrain uniform of a spawned map: the theme's parameters, this map's macro-map offset
+/// (a presentation hash of its splat, plan `2026-12-16-map-look` D-3), the overlay flags (the
+/// given ones, or the theme's default) and the flags of the presentation `layers`.
+fn spawn_params(
+    theme: &TerrainTheme,
+    splat_image: &Image,
+    overlay_flags: Option<u32>,
+    layers: TerrainLayers,
+) -> TerrainParams {
+    let size = splat_image.texture_descriptor.size;
+    let mut params = TerrainParams::from_theme(theme, size.width, size.height);
+    params.macro_offset = material::macro_offset(
+        &splat_image.data,
+        theme.macro_map.as_ref().map_or(1.0, |m| m.period_units),
+    );
+    if let Some(flags) = overlay_flags {
+        params.overlay_flags = flags;
+    }
+    params.overlay_flags |= layers.overlay_flags();
+    params
+}
+
 /// Spawns terrain with optional explicit ownership for runtime reset and tab visibility.
 ///
 /// All chunks, the directional light and the backdrop become children of `owner`. The cliffs are
@@ -380,23 +402,13 @@ pub fn spawn_terrain_owned(
 
     // 2. Generate splat and overlay field images
     let splat_image = create_splat_image(&map);
-    let macro_offset = material::macro_offset(
-        &splat_image.data,
-        theme.macro_map.as_ref().map_or(1.0, |m| m.period_units),
-    );
+    // 3. Construct TerrainParams uniform
+    let params = spawn_params(theme, &splat_image, overlay_flags, layers);
     let overlay_image = create_overlay_image(&map);
     let splat_handle = images.add(splat_image);
     let overlay_handle = images.add(overlay_image);
     let fog_field_handle = images.add(create_fog_field_image(width, height));
     let creep_coverage_handle = images.add(create_creep_coverage_image(width, height));
-
-    // 3. Construct TerrainParams uniform
-    let mut params = TerrainParams::from_theme(theme, width, height);
-    params.macro_offset = macro_offset;
-    if let Some(flags) = overlay_flags {
-        params.overlay_flags = flags;
-    }
-    params.overlay_flags |= layers.overlay_flags();
 
     // 4. Construct extended material
     let base_material = create_default_terrain_base_material();
