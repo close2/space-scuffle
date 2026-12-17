@@ -20,7 +20,7 @@ golden replay, checksum schema or gameplay value changes (§9).
 - An `## As built` section follows each merge.
 - Owner decisions: §12 and [Q0237](../questions/open/0237-flipbook-memory-budget-and-frames.md), each with the
   default agents build meanwhile.
-- Numbers (pre-assigned): Q0237; **B-392** reserved for WP0's aliasing measurement (registered only if WP0 shows it);
+- Numbers (pre-assigned): Q0237, Q0240 (Amendment 1); **B-392** reserved for WP0's aliasing measurement (registered only if WP0 shows it);
   **B-393** released. No schema number.
 
 ---
@@ -580,3 +580,147 @@ default text (c) updated. Summary:
   loading indicator exists for the session's loading step (**verify**), else WP3 adds the media step to it.
 - **R-4. Bevy 0.15's compressed-array support** (data order, mip upload of BC arrays): WP2's GPU test is the check; if
   Bevy cannot upload a BC7 array with mips, stop and report with the error.
+
+---
+
+## Amendment 1 (orchestrator, 2026-12-17): S-1 answered: play-scale perceptual bars for BC7, a per-identity RGBA8 fallback, run once
+
+**Trigger.** WP1 (branch `media-memory-wp1`, `a1124bf0`; evidence `docs/evidence/2026-12-16-flipbook-media-memory.md`
+§4) ran D-7 once over all 153 shipped atlases: 150 miss (median colour PSNR 39.0 dB against 40, alpha PSNR 37.3 dB
+against 44, max alpha error 86 against 24; only the three opaque atlases pass). `intel_tex_2` scores the same as the
+`texture-compressor` encoder that was used, and BC4 on alpha alone reaches only 43.4 dB / 26 (`abomination_behemoth`).
+So no 4×4 block format meets D-7's alpha bars on these mattes, and no encoder setting would change that.
+
+### A1.1 What the owner sheet shows (planner's look, 2026-12-17)
+
+`~/scratch/media-memory-wp1/run2/sheet/sheet.png` (12 rows; the four worst colour PSNRs among them) was viewed whole,
+then the worst rows (`mechanics_lab_dome`, max alpha error 133; `shadow_visitor`; `razor_mantis`, alpha 32.0 dB, the
+lowest) at 3×, and the pixel of largest composited difference in each row at 8×:
+
+- **Whole sheet (≈ ½ scale) and 3×:** no visible difference. No halo, dark fringe, banding or block pattern, not even on
+  translucent cloth, smoke wisps or the antennae.
+- **8× at the worst pixels:** slight softening of one-pixel sparkles and faint 4×4 block noise on a translucent edge.
+  These are visible only when the two crops are compared side by side.
+- **Composited over the checkerboard,** the largest per-channel difference in any row is 33 to 51 of 255. It occurs
+  on at most 16 pixels of a 512² frame, and fewer than 0.2 % of pixels differ by more than 16. A max alpha error of
+  86 to 133 does not become a visible error: it falls where colour and backdrop are close, or where alpha is low.
+- **Not shown by the sheet:** mip levels (WP0 measured units at 19 to 58 px, so the battle samples mips 3 to 5, never
+  mip 0), and motion (edge crawl).
+
+**Reading.** D-7 measured the wrong quantity. It measured mip 0 (drawn only above 256 px: the Lab and structures at
+hi-DPI), the channels before compositing (an alpha error on a texel whose colour matches the backdrop is invisible but
+scored in full), and a whole-frame maximum that a single texel decides. Lowering D-7's numbers until the set passes
+would be fitting to the test set (Q0162). Instead the quantity is replaced by what the player sees, and its bars are set
+from perceptual thresholds before the new metric has been computed on any shipped atlas. Nobody has computed it yet.
+
+### A1.2 Metric: CIEDE2000 on the composited bubble at the mip level the screen samples
+
+Metrics considered:
+
+| Metric | Fit for premultiplied sprite edges | Verdict |
+|---|---|---|
+| PSNR of channels (D-7) | scores alpha and colour separately; blind to backdrop and to where the error lies | replaced |
+| SSIM / MS-SSIM | structure and luminance only; ignores colour shifts; also needs compositing first | not chosen |
+| **CIEDE2000 ΔE₀₀ per pixel of the composite** | the standard colour-difference formula; a just-noticeable difference (JND) of about 2.3 (Sharma, *Digital Color Imaging Handbook*; Mahy et al. 1994); deterministic and about 60 lines of Rust; Sharma–Wu–Dalal's 34 published pairs give exact unit tests | **chosen** |
+| NVIDIA ꟻLIP | made for "flip between two images" at a viewing distance, so the best fit; the reference code is C++/CUDA/Python, and the Rust `nv-flip` wraps C++, the same `libstdc++` link problem that ruled out `intel_tex_2` | reported once offline if `flip-evaluator` installs; never a bar |
+| Butteraugli, SSIMULACRA2 | built for still-image codecs at mip 0; heavy | not chosen |
+
+**Why composite against black and white:** in linear light the composite error is `ΔC_premul − Δα·B`, which is affine
+in the backdrop `B`. Black and white therefore bound every channel's error for **any** terrain. Mid grey (sRGB 128)
+adds the typical case.
+
+**D-7′ (replaces D-7's BC7 bar; D-7's trim and GPU checks stand, with D-7′ in place of D-7).** For each atlas and
+frame, the reference chain `R_l` comes from the PNG master by D-2's premultiplied-linear box filter, and the test chain
+`T_l` is the decoded KTX2. For each level `l` ∈ {0,…,5} (512 to 16 px: Lab and structures at 0–1, the default zoom at
+3–4, the farthest zoom at 4–5), each backdrop `B` ∈ {sRGB 0, 128, 255}, and each frame, both chains are composited in
+linear light (`C_premul + (1−α)·B`) and converted to 8-bit sRGB and then CIELAB. A trilinear draw at LOD `l` shows about
+one texel of level `l` per pixel, so the composited level is the picture. ΔE₀₀ is taken per pixel over the
+**footprint**: pixels where `max(α_R, α_T) > 0`, dilated by 1 px so that a halo outside the matte counts.
+
+| Bar | Quantity | Bar | Basis |
+|---|---|---|---|
+| **P1 fidelity** | 99th percentile of ΔE₀₀ over the footprint, pooled over the atlas's frames, per level and backdrop | **≤ 2.3** | 99 % of visible pixels within one JND |
+| **P2 blotch / halo** | per frame, the maximum over the footprint of the 3×3 box mean of ΔE₀₀, per level and backdrop | **≤ 6.9** | no 3×3 patch beyond 3 JND, the size at which a block artefact or fringe reads as a shape and not as noise |
+| **P3 crawl** | WP0's sub-pixel shimmer measure (`~/scratch/media-memory-wp0/alias.py`, ported to Rust), a trilinear CPU sample of each chain at 262, 58, 37 and 19 px, five sub-pixel phases, over mid grey, every 4th frame: RMS change between phases | **T ≤ 1.10 × R + 0.5** (0–255 scale) | compression may add at most 10 % to the shimmer the filtered master already has; 0.5 absorbs rounding on near-static frames |
+
+An atlas passes D-7′ when every bar holds at every level and backdrop. D-7's three numbers are still computed and
+reported for continuity, but they are not a bar. The bars, levels, backdrops, sizes and percentile above are fixed now
+and are not changed after the run.
+
+### A1.3 Options compared
+
+Memory, in GPU bytes (`lavapipe` counts them as host memory against CI's 13 GiB per target), against the 2048 MiB
+budget. "Today" is the measured 153 shipped atlases, full square with mips: BC7 is **1,599 MiB** (evidence §4) and the
+other formats scale by bytes per texel. "24 + dmg" is §3.3's largest match working set (57 %) at 24 frames per slice
+with damaged companions. "Tier" is D-5's first tier that fits 2048 MiB.
+
+| Option | B/texel | Today, all 153 | 24 + dmg, before trim (WP5): bytes → tier | 24 + dmg, trimmed: bytes → tier | Other costs |
+|---|---|---|---|---|---|
+| (a) BC7 as built, D-7′ bars | 1 | 1,599 MiB | 2.29 GiB → `full_without_damaged`, 1.62 GiB | **1.13 GiB → `full`** | none beyond the plan |
+| (b) BC7 colour + BC4 alpha | 1.5 | 2,399 MiB | 3.43 GiB → `full_without_damaged`, 2.43 GiB, too much → `half`, 0.86 GiB | 1.70 GiB → `full` | a second texture array per material and per companion; the shader samples twice; BC4 alone still misses D-7 (43.4 dB / 26), so it fixes no bar it was meant to fix |
+| (c) RGBA8 only for atlases that miss D-7′ (share *p*) | 1 + 3*p* | 1,599 × (1 + 3*p*) MiB | 2.29 × (1 + 3*p*) GiB | 1.13 × (1 + 3*p*) GiB; `full` while *p* ≤ 0.26 | two KTX2 formats in the client; with *p* = 1 it is (d) |
+| (d) no compression: RGBA8 + mips, working set + trim | 4 | 6,397 MiB | 9.14 GiB → `half`, 2.29 GiB, too much → `half_without_damaged`, 1.62 GiB | 4.47 GiB → `full_without_damaged` 3.16 GiB, too much → **`half`, 1.12 GiB** | no encoder and no BC requirement (S-2 and O-2 vanish); the largest match draws 256-px frames, which is lossless in a 1080p battle (units sample mip ≥ 3, the 262-px structure mip 1) but blurrier in the Lab and at hi-DPI or 4K; KTX2 on disk ≈ 4× BC7's |
+
+**Effect on 24 frames per slice.** Bytes scale linearly with frames. At 24 frames with damaged clips, (a) and (b) keep
+full resolution after trim, and (a) has 45 % of the budget to spare. (c) keeps full resolution while at most about a
+quarter of the atlases fall back. (d) can show 24 frames and damaged clips only at half resolution in the largest
+match. With an owner budget of 4 GiB it would reach `full_without_damaged` (3.16 GiB) but still not `full`. Under every
+option, CI's per-target memory falls compared with `main` (4.01 GiB of RGBA8 uploaded at start), because a session
+uploads only its working set at the tier chosen.
+
+### A1.4 Decision (default; Q0240)
+
+**(a) with (c) as a pre-registered per-identity fallback.**
+
+`encode-gpu` encodes each identity in BC7. If the identity's default atlas or any of its companions misses D-7′, the
+identity and all its companions are written as **KTX2 `R8G8B8A8_SRGB` with the same mip chain and `kvData`** instead.
+They fall back together so that D-4 can concatenate their layers into one array. The new key `ss.fallback` records
+the failed bar, for example `P2 l=3 B=255`.
+
+The decision is deterministic: `texture-compressor` is byte-reproducible (evidence §4), so `encode-gpu --check`
+re-derives it. A mode atlas (`<slug>-<mode>`) is its own material and is decided on its own.
+
+Why not the others:
+
+- **(b)** costs 50 % more memory and a second binding for a fix that its own probe shows does not reach the old alpha
+  bar.
+- **(d)** gives up 3/4 of the memory saving, and with it full resolution in the largest match. It stays the named
+  answer if the fallback share is large (S-1′).
+
+**S-1′ (replaces S-1 for WP1).** If more than **16 of the 153** shipped atlases (10 %) fall back, or any of the three
+opaque atlases misses D-7′, stop before committing any KTX2. Report the D-7′ table, the fallback list and (d)'s
+numbers. The owner then chooses between (c) at that share and (d).
+
+**Client consequences (WP2, WP3).** Admission accepts `vkFormat` `BC7_SRGB_BLOCK` or `R8G8B8A8_SRGB`, and nothing else.
+`ss.fallback` must be present exactly when the format is RGBA8; any other combination is a typed `MediaLoadError`. Both
+build a `Texture2DArray` with the same sampler and shader, and D-5's byte arithmetic reads the level sizes from the
+header as before. `NoBlockCompression` still stops presentation when any admitted file is BC7 (charter §1.2). The §7
+`media_alpha_gpu_tests` rows compare against D-7′ (levels 0 and 3, the three backdrops) instead of D-7.
+
+### A1.5 What the WP1 builder does next (branch `media-memory-wp1`)
+
+1. Merge `plan-media-memory-a1`, the branch carrying this amendment (docs only).
+2. `gpu_texture`:
+   - the reference chain from the PNG master;
+   - linear compositing and CIEDE2000 (unit-tested on Sharma–Wu–Dalal's 34 pairs to 1e-4);
+   - the footprint, P1, P2 and P3 (the trilinear CPU sampler for P3, unit-tested against a hand-computed 4×4 case);
+   - the per-identity fallback writer (RGBA8 KTX2 with `ss.fallback`);
+   - `encode-gpu --report` gains the D-7′ table (worst level and backdrop per bar, and the margin).
+3. Tests (§7 rows marked 1, with D-7′):
+   - `bake_integrity_tests.rs`: a fixture atlas with a hard alpha edge over saturated colour (a test fixture,
+     generated in the test) still passes P1–P3 or falls back; an identity whose companion misses falls back as a
+     whole; `--check` refuses an RGBA8 file without `ss.fallback`.
+   - `media_tests.rs`: the shipped-set check applies D-7′ and the format rule.
+4. **Run once:** `encode-gpu --all` then `--check --report --sheet` over a scratch copy of `assets/textures/`, as in
+   evidence §4, with nothing tuned afterwards. Also produce a **play-scale sheet** for the owner: the same 12 rows
+   drawn by the CPU trilinear sampler at 262, 58 and 19 px over the terrain's mid tone, each also magnified 4×
+   nearest-neighbour, plus a 2-second animation per row (both chains side by side, 24 fps, frame blending as in
+   D-8) under `~/scratch/media-memory-wp1/run3/`. Add ꟻLIP means per row if `flip-evaluator` installs offline-free;
+   otherwise say it was not run.
+5. Write evidence §5 with the D-7′ table, the fallback list, the shipped and 24 + dmg bytes under the result, and the
+   sheet paths.
+6. Then apply **S-1′**. If it holds, commit the KTX2 files (Zstandard, as measured) under `assets/textures/` with the
+   `media_tests` shipped-set check, run `git merge origin/main`, clippy, fmt and `cargo gate quick`, and hand back for
+   the verifier. If it fires, commit code and evidence only and hand back with the report.
+
+Q0237 (d) still stands: the owner looks at both sheets before WP2 merges.
