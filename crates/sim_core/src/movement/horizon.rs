@@ -79,6 +79,9 @@ pub(crate) struct HorizonScratch {
     pub interval_sources: Vec<usize>,
     /// Blocking wall segments near the edge body `D-B304′` tests for a shut passage.
     pub passage_segments: Vec<WallSegment>,
+    /// The index into `HorizonInput::neighbours` of each body that cast a body shadow in this
+    /// scan, in scan order: the candidates of `D-H23` ([`single_file_waist_step`]).
+    pub shadow_casters: Vec<usize>,
 }
 
 impl HorizonScratch {
@@ -88,6 +91,7 @@ impl HorizonScratch {
         self.wall_segments.clear();
         self.hard_intervals.clear();
         self.interval_sources.clear();
+        self.shadow_casters.clear();
     }
 }
 
@@ -901,9 +905,10 @@ fn hard_shadows_leave_a_line_bearing(
 }
 
 /// Casts every neighbour's body shadow onto `scratch.intervals` ([`cast_single_body_shadow`])
-/// and returns the scan's modifiers. For a walker the line cap may limit (`D-H7s`), it also
-/// gathers the hard shadows into `scratch.hard_intervals` and tags each body shadow with its
-/// neighbour index in `scratch.interval_sources` (`D-B304′`).
+/// and returns the scan's modifiers. It lists each neighbour that cast a shadow in
+/// `scratch.shadow_casters` (`D-H23`'s candidates). For a walker the line cap may limit
+/// (`D-H7s`), it also gathers the hard shadows into `scratch.hard_intervals` and tags each body
+/// shadow with its neighbour index in `scratch.interval_sources` (`D-B304′`).
 fn cast_body_shadows(
     input: &HorizonInput<'_>,
     pathfinder: &Pathfinder,
@@ -932,6 +937,9 @@ fn cast_body_shadows(
                 &mut modifiers,
                 &mut scratch.intervals,
             )?;
+            if scratch.intervals.len() > start {
+                scratch.shadow_casters.push(index);
+            }
             // PERFORMANCE RATIONALE:
             // Why: The attribution test (`D-H7s`) needs the hard shadows alone, but only for a
             //      walker under the half-plane limit; tagging every scan would copy enemy shadows
@@ -1007,6 +1015,11 @@ pub(crate) fn horizon_step(
         budget *= SimScalar::HALF;
     }
     let prev_heading = active_prev_heading(input)?;
+    let heading = HeadingContext {
+        free_arcs: &free_arcs,
+        desired: desired_angle,
+        prev_heading,
+    };
     let firing_line_wrap = line_cap
         && modifiers.shadows.allied
         && (!modifiers.shadows.hard
@@ -1026,6 +1039,11 @@ pub(crate) fn horizon_step(
     ) else {
         let waits =
             prev_heading.is_some() || (firing_line_wrap && modifiers.touching_allied_front_ahead);
+        if let Some(out) =
+            single_file_waist_step(input, pathfinder, scratch, &mut admits, &heading, budget)?
+        {
+            return Ok(out);
+        }
         return boxed_step(input, budget, desired_dir, waits);
     };
     let verdict = if firing_line_wrap {
@@ -1045,6 +1063,13 @@ pub(crate) fn horizon_step(
         PassageVerdict::OtherSide(angle, side_pref) => (angle, side_pref),
         PassageVerdict::Wait => return Ok((SimVec2::ZERO, input.side_pref)),
     };
+    if desired_angle.diff(raw_angle).unsigned_abs() > HORIZON_BODY_MAX_HALF {
+        if let Some(out) =
+            single_file_waist_step(input, pathfinder, scratch, &mut admits, &heading, budget)?
+        {
+            return Ok(out);
+        }
+    }
     let Some(chosen_angle) = apply_heading_continuity(
         input,
         &free_arcs,
@@ -1223,6 +1248,398 @@ fn edge_passage_shut(
         segment.contact.distance_sq < reach_sq && cross.signum() == i128::from(side.signum())
     });
     Ok(shut)
+}
+
+/// A single-file waist that the walker's way to its step goal crosses (rules `D-H20`/`D-H23`,
+/// firing test steps 1–2, §47.5): the standing body B and the side of the line from the walker
+/// through B on which the passage terrain's nearest contact `Q_s` lies.
+#[derive(Debug, Clone, Copy)]
+struct CrossedWaist {
+    /// Index of B in `HorizonInput::neighbours`.
+    body: usize,
+    /// The side s: `+1` counter-clockwise, `-1` clockwise of the line from the walker through B.
+    side: i32,
+    /// |`Q_s` − b|² in raw Q32.32 units squared (exact).
+    contact_sq: i128,
+}
+
+/// The heading state a replacing step is passed through ([`apply_heading_continuity`]), exactly
+/// as the free-arc search's choice would be.
+struct HeadingContext<'a> {
+    /// This scan's free arcs.
+    free_arcs: &'a FreeArcList,
+    /// Bearing from the walker to its step goal (binary angle).
+    desired: SimAngle,
+    /// The walker's previous heading, when it continues a move ([`active_prev_heading`]).
+    prev_heading: Option<SimAngle>,
+}
+
+/// Rule `D-H23` (plan `2026-11-28-unified-crowd-horizon` §53.4, trial Z″, B-359): a walker whose
+/// way to its goal crosses a single-file waist beside a standing body is walked along the
+/// waist's middle circle; the map's whole outer hull is left out of passage terrain.
+///
+/// It is `D-H20` (§47.5) with one change to passage terrain (§53.1, §53.4). Called in
+/// [`horizon_step`] for a ground walker with a navigation mesh, after the free-arc search and
+/// [`shut_passage_verdict`], on two outcomes only: **boxed** (no admissible bearing) and a
+/// **back edge** (the chosen bearing more than [`HORIZON_BODY_MAX_HALF`] off `desired`). It never
+/// replaces `D-B304′`'s wait, a free `desired` or a forward edge. The geometry is §45.4's: the
+/// walker has centre p, radius r and terrain radius t; a standing body B has centre b and radius
+/// `r_B`; its fit is f = `r_B` + r + t; a passage whose nearest terrain contact `Q_s` on side s lies at
+/// f ≤ |`Q_s` − b| < f + 2r is single-file; its middle circle is the circle round b of radius
+/// `R_m` = ((`r_B` + r) + (|`Q_s` − b| − t)) / 2 (world units).
+///
+/// The firing test ([`crossed_waist`], [`middle_circle_step`], [`waist_step_is_clear`]):
+/// 1. the candidates are the standing neighbours that cast a body shadow in this scan;
+/// 2. B is the nearest candidate (lowest id on a tie) with exactly one waist [b, `Q_s`] that the
+///    segment [p, goal] crosses properly, and s is that side;
+/// 3. the passage on s is single-file (a contact nearer than f is `D-B304′`'s shut passage);
+/// 4. the step is towards the middle circle's point at the walker's bearing from b turned by
+///    budget / `R_m` radians round b on side s, at most `budget` long;
+/// 5. every admitted neighbour stays no nearer the step's segment than the lesser of its radius
+///    sum and its distance from p, and `probe_permits` holds on the full mesh.
+///
+/// When it fires (`Some`), the step goes through [`apply_heading_continuity`] as any chosen
+/// bearing (a reversal past the settle limit gives a zero step), and the side preference is set
+/// to s at the committed midpoint `HORIZON_SIDE_MAX / 2`. `None` leaves the outcome as it was.
+/// Once the walker passes the waist, [p, goal] no longer crosses it and the rule stops (§47.1).
+/// It adds no per-unit state, no checksum field and no constant.
+fn single_file_waist_step(
+    input: &HorizonInput<'_>,
+    pathfinder: &mut Pathfinder,
+    scratch: &mut HorizonScratch,
+    admits: &mut impl FnMut(&SteeringObstacle) -> bool,
+    heading: &HeadingContext<'_>,
+    budget: SimScalar,
+) -> Result<Option<(SimVec2, i16)>, MovementMathError> {
+    if input.policy.layer != MovementLayer::Ground || pathfinder.navmesh().is_none() {
+        return Ok(None);
+    }
+    let Some(waist) = crossed_waist(input, pathfinder, scratch)? else {
+        return Ok(None);
+    };
+    let Some(step) = middle_circle_step(input, waist, budget)? else {
+        return Ok(None);
+    };
+    if !waist_step_is_clear(input, pathfinder, admits, step)? {
+        return Ok(None);
+    }
+    let step_angle = angle_from(SimVec2::ZERO, step);
+    let out = match apply_heading_continuity(
+        input,
+        heading.free_arcs,
+        !scratch.wall_segments.is_empty(),
+        heading.desired,
+        heading.prev_heading,
+        step_angle,
+    ) {
+        None => SimVec2::ZERO,
+        Some(angle) if angle == step_angle => step,
+        Some(angle) => checked_vec_scale(
+            SimVec2::new(angle.cos(), angle.sin()),
+            distance(step, SimVec2::ZERO)?,
+        )?,
+    };
+    let committed = HORIZON_SIDE_MAX / 2;
+    let side_pref = if waist.side > 0 {
+        committed
+    } else {
+        -committed
+    };
+    Ok(Some((out, side_pref)))
+}
+
+/// Exact orientation of `c` against the directed line `a` → `b`: the sign of
+/// (b − a) × (c − a) on raw Q32.32 values (`+1` counter-clockwise, `0` collinear).
+fn orientation(a: SimVec2, b: SimVec2, c: SimVec2) -> i128 {
+    let (ux, uy) = (
+        i128::from(b.x.raw()) - i128::from(a.x.raw()),
+        i128::from(b.y.raw()) - i128::from(a.y.raw()),
+    );
+    let (wx, wy) = (
+        i128::from(c.x.raw()) - i128::from(a.x.raw()),
+        i128::from(c.y.raw()) - i128::from(a.y.raw()),
+    );
+    (ux * wy - uy * wx).signum()
+}
+
+/// Whether the segments [p, g] and [c, q] cross properly: each pair of orientations is strictly
+/// of opposite sign (exact; a touching or collinear end does not cross).
+fn segments_cross(p: SimVec2, g: SimVec2, c: SimVec2, q: SimVec2) -> bool {
+    orientation(p, g, c) * orientation(p, g, q) < 0
+        && orientation(c, q, p) * orientation(c, q, g) < 0
+}
+
+/// Exact squared distance between `a` and `b` in raw Q32.32 units squared.
+fn raw_distance_sq(a: SimVec2, b: SimVec2) -> i128 {
+    let (dx, dy) = (
+        i128::from(a.x.raw()) - i128::from(b.x.raw()),
+        i128::from(a.y.raw()) - i128::from(b.y.raw()),
+    );
+    dx * dx + dy * dy
+}
+
+/// The fit f = `r_B` + r + t of `body` for the walker, and f + 2r (world units; §45.4).
+fn waist_fit(
+    input: &HorizonInput<'_>,
+    body: &SteeringObstacle,
+) -> Result<(SimScalar, SimScalar), MovementMathError> {
+    let r = input.body.radius;
+    let fit = body
+        .radius
+        .checked_add(r)
+        .and_then(|x| x.checked_add(input.policy.terrain_radius()))
+        .ok_or(MovementMathError::Unrepresentable)?;
+    let reach = fit
+        .checked_add(r)
+        .and_then(|x| x.checked_add(r))
+        .ok_or(MovementMathError::Unrepresentable)?;
+    Ok((fit, reach))
+}
+
+/// Firing test steps 1–2 of `D-H23` (§47.5, §53.4): B, the nearest standing shadow-casting
+/// neighbour (lowest id on a tie) with exactly one crossed waist, its side s and |`Q_s` − b|².
+///
+/// A candidate C's passage terrain is the blocking segments within f + 2r of c, queried as
+/// [`edge_passage_shut`] queries them, less the map's outer hull ([`is_outer_hull`]); `Q_s` is the
+/// nearest remaining contact on side s (exact squared distance; the first on a tie), the side
+/// being the sign of (c − p) × (Q − c). C's waist on s, [c, `Q_s`], is crossed when [p, goal]
+/// crosses it properly ([`segments_cross`]).
+// PERFORMANCE RATIONALE:
+// Why: Each candidate costs a navigation-mesh query, and the candidates are every standing body
+//      that shadows the walker; a body farther from p than its query reach plus the gap to the
+//      goal has every waist point beyond the segment [p, goal], so no crossing is possible.
+// What: Skip such a candidate, and one no nearer than the best so far, before the query; the
+//       query fills the retained `HorizonScratch::passage_segments`.
+// Trade-off: One exact distance test per candidate; identical outcomes.
+fn crossed_waist(
+    input: &HorizonInput<'_>,
+    pathfinder: &mut Pathfinder,
+    scratch: &mut HorizonScratch,
+) -> Result<Option<CrossedWaist>, MovementMathError> {
+    let p = input.body.pos;
+    // (squared distance from p, id, waist) of the best candidate so far.
+    let mut best: Option<(i128, u32, CrossedWaist)> = None;
+    for &index in &scratch.shadow_casters {
+        let Some(other) = input.neighbours.get(index) else {
+            continue;
+        };
+        if other.id == input.body.id || !other.is_standing() {
+            continue;
+        }
+        let d = raw_distance_sq(other.pos, p);
+        if best.is_some_and(|(bd, bid, _)| (d, other.id.0) >= (bd, bid)) {
+            continue;
+        }
+        let (_, reach) = waist_fit(input, other)?;
+        let precheck = i128::from(reach.raw()) + i128::from(input.gap.raw()) + 1;
+        if !within_distance(other.pos, p, precheck) {
+            continue;
+        }
+        pathfinder.blocking_segments_within(
+            input.map,
+            &contact_request(input.policy.step_class, other.pos, reach),
+            other.pos,
+            &mut scratch.passage_segments,
+        );
+        let contacts = nearest_contact_per_side(input, other.pos, &scratch.passage_segments)?;
+        let mut crossed = contacts
+            .iter()
+            .zip([1_i32, -1])
+            .filter_map(|(contact, side)| contact.map(|(sq, q)| (side, sq, q)))
+            .filter(|&(_, _, q)| segments_cross(p, input.goal, other.pos, q));
+        if let (Some((side, contact_sq, _)), None) = (crossed.next(), crossed.next()) {
+            let waist = CrossedWaist {
+                body: index,
+                side,
+                contact_sq,
+            };
+            best = Some((d, other.id.0, waist));
+        }
+    }
+    Ok(best.map(|(_, _, waist)| waist))
+}
+
+/// The nearest passage-terrain contact to `centre` on each side of the line from the walker
+/// through `centre` (`[0]` counter-clockwise, `[1]` clockwise): (|Q − centre|², Q), exact, the
+/// first on a tie. Segments of the map's outer hull and contacts on the line are left out.
+fn nearest_contact_per_side(
+    input: &HorizonInput<'_>,
+    centre: SimVec2,
+    segments: &[WallSegment],
+) -> Result<[Option<(i128, SimVec2)>; 2], MovementMathError> {
+    let to_centre = checked_vec_sub(centre, input.body.pos)?;
+    let mut nearest: [Option<(i128, SimVec2)>; 2] = [None, None];
+    for segment in segments {
+        if is_outer_hull(input.map, segment) {
+            continue;
+        }
+        let contact = segment.contact.point;
+        let (dx, dy) = (
+            i128::from(contact.x.raw()) - i128::from(centre.x.raw()),
+            i128::from(contact.y.raw()) - i128::from(centre.y.raw()),
+        );
+        let cross = i128::from(to_centre.x.raw()) * dy - i128::from(to_centre.y.raw()) * dx;
+        let slot = match cross.signum() {
+            1 => 0,
+            -1 => 1,
+            _ => continue,
+        };
+        let sq = segment.contact.distance_sq;
+        if nearest[slot].is_none_or(|(best, _)| sq < best) {
+            nearest[slot] = Some((sq, contact));
+        }
+    }
+    Ok(nearest)
+}
+
+/// Whether `segment` is of the map's outer hull and so left out of passage terrain (`D-H23`,
+/// §53.4; §53.1 traces trial Z′'s corner firings to the toes):
+/// - (i) **a straight side**: its two ends lie on the same side of the map rectangle, x = 0,
+///   x = width, y = 0 or y = height (`D-H20`); or
+/// - (ii) **a corner toe**: its two ends both lie in the closed half-cell square at one corner C
+///   of the map rectangle, `|x − C_x| ≤ ½` and `|y − C_y| ≤ ½`. The half cell is `ConvexBevel`'s
+///   toe offset (the toe passes through the edge midpoints beside C), so the square holds the
+///   whole toe; no interior wall can lie in it, because a blocked cell's edges lie on whole-cell
+///   lines.
+///
+/// Width and height are `GameMap::width`/`height` in world units (one per cell); both tests
+/// compare raw Q32.32 values exactly.
+fn is_outer_hull(map: &SimMap, segment: &WallSegment) -> bool {
+    let width = i64::from(map.width()) << 32;
+    let height = i64::from(map.height()) << 32;
+    let (a, b) = (segment.start, segment.end);
+    let straight_side = (a.x.raw() == b.x.raw() && (a.x.raw() == 0 || a.x.raw() == width))
+        || (a.y.raw() == b.y.raw() && (a.y.raw() == 0 || a.y.raw() == height));
+    let half = SimScalar::HALF.raw();
+    let in_square = |v: SimVec2, cx: i64, cy: i64| {
+        (i128::from(v.x.raw()) - i128::from(cx)).abs() <= i128::from(half)
+            && (i128::from(v.y.raw()) - i128::from(cy)).abs() <= i128::from(half)
+    };
+    straight_side
+        || [(0, 0), (width, 0), (0, height), (width, height)]
+            .iter()
+            .any(|&(cx, cy)| in_square(a, cx, cy) && in_square(b, cx, cy))
+}
+
+/// Firing test steps 3–4 of `D-H23` (§45.4, §47.5): the step along the middle circle round B on
+/// side s, or `None` when the passage is shut (|`Q_s` − b| < f, `D-B304′`'s domain), not
+/// single-file (|`Q_s` − b| ≥ f + 2r) or degenerate. The target T is the middle circle's point at
+/// the walker's bearing β from b turned by Δ = `budget` / `R_m` radians (as a binary angle, at most
+/// a quarter turn) towards side s; the step is T − p, scaled down to `budget` (world units per
+/// tick) if longer.
+fn middle_circle_step(
+    input: &HorizonInput<'_>,
+    waist: CrossedWaist,
+    budget: SimScalar,
+) -> Result<Option<SimVec2>, MovementMathError> {
+    let p = input.body.pos;
+    let body = input
+        .neighbours
+        .get(waist.body)
+        .ok_or(MovementMathError::Unrepresentable)?;
+    let (fit, reach) = waist_fit(input, body)?;
+    let fit_sq = i128::from(fit.raw()) * i128::from(fit.raw());
+    let reach_sq = i128::from(reach.raw()) * i128::from(reach.raw());
+    if waist.contact_sq < fit_sq || waist.contact_sq >= reach_sq {
+        return Ok(None);
+    }
+    let q_raw = i64::try_from(waist.contact_sq.cast_unsigned().isqrt())
+        .map_err(|_| MovementMathError::Unrepresentable)?;
+    // `R_m` = ((`r_B` + r) + (|Q - b| - t)) / 2, truncated toward zero on raw values.
+    let r_m_raw = body
+        .radius
+        .raw()
+        .checked_add(input.body.radius.raw())
+        .and_then(|x| x.checked_add(q_raw))
+        .and_then(|x| x.checked_sub(input.policy.terrain_radius().raw()))
+        .ok_or(MovementMathError::Unrepresentable)?
+        / 2;
+    if r_m_raw <= 0 {
+        return Ok(None);
+    }
+    let r_m = SimScalar::from_raw(r_m_raw);
+    // Δ in binary angle units: (budget / `R_m`) radians × 32,768 / π.
+    let delta = i128::from(budget.raw()) * 32_768 * (1_i128 << 32)
+        / (i128::from(r_m_raw) * i128::from(SimScalar::PI.raw()));
+    let delta = u16::try_from(delta.min(16_384)).map_err(|_| MovementMathError::Unrepresentable)?;
+    let beta = angle_from(body.pos, p);
+    let turned = if waist.side > 0 {
+        SimAngle::from_raw(beta.raw().wrapping_sub(delta))
+    } else {
+        SimAngle::from_raw(beta.raw().wrapping_add(delta))
+    };
+    let target = checked_vec_add(
+        body.pos,
+        checked_vec_scale(SimVec2::new(turned.cos(), turned.sin()), r_m)?,
+    )?;
+    let mut step = checked_vec_sub(target, p)?;
+    let length = distance(step, SimVec2::ZERO)?;
+    if length <= SimScalar::ZERO {
+        return Ok(None);
+    }
+    if length > budget {
+        step = checked_vec_scale(direction(target, p)?, budget)?;
+    }
+    Ok((step != SimVec2::ZERO).then_some(step))
+}
+
+/// Firing test step 5 of `D-H23` (§45.5, §47.5), exact: every admitted neighbour within its
+/// radius sum plus the step's length of p stays no nearer the segment p → p + `step` than the
+/// lesser of its radius sum and its distance from p (a body already nearer may not be
+/// approached), and `probe_permits(p, p + step)` holds on the full mesh, the map's edge included.
+fn waist_step_is_clear(
+    input: &HorizonInput<'_>,
+    pathfinder: &mut Pathfinder,
+    admits: &mut impl FnMut(&SteeringObstacle) -> bool,
+    step: SimVec2,
+) -> Result<bool, MovementMathError> {
+    let p = input.body.pos;
+    let (vx, vy) = (i128::from(step.x.raw()), i128::from(step.y.raw()));
+    let vv = vx * vx + vy * vy;
+    let step_len = distance(step, SimVec2::ZERO)?;
+    for other in input.neighbours {
+        if other.id == input.body.id {
+            continue;
+        }
+        let sum = other.radius.saturating_add(input.body.radius);
+        if !within_distance(
+            other.pos,
+            p,
+            i128::from(sum.saturating_add(step_len).raw()) + 1,
+        ) || !admits(other)
+        {
+            continue;
+        }
+        let (wx, wy) = (
+            i128::from(other.pos.x.raw()) - i128::from(p.x.raw()),
+            i128::from(other.pos.y.raw()) - i128::from(p.y.raw()),
+        );
+        let ww = wx * wx + wy * wy;
+        let limit_sq = (i128::from(sum.raw()) * i128::from(sum.raw())).min(ww);
+        let wv = wx * vx + wy * vy;
+        let clear = if wv <= 0 {
+            ww >= limit_sq
+        } else if wv >= vv {
+            let (ex, ey) = (wx - vx, wy - vy);
+            ex * ex + ey * ey >= limit_sq
+        } else {
+            // The perpendicular foot lies inside the segment: |w|² vv − (w·v)² ≥ limit² vv.
+            // An overflow refuses the step.
+            match (
+                ww.checked_mul(vv),
+                wv.checked_mul(wv),
+                limit_sq.checked_mul(vv),
+            ) {
+                (Some(a), Some(c), Some(l)) => a - c >= l,
+                _ => false,
+            }
+        };
+        if !clear {
+            return Ok(false);
+        }
+    }
+    let to = checked_vec_add(p, step)?;
+    Ok(probe_permits(input.map, pathfinder, input.policy, p, to))
 }
 
 #[cfg(test)]
@@ -2564,6 +2981,141 @@ mod tests {
             (-96_658_681, 72_448_341, 0),
             "the step equals HB's bit for bit"
         );
+        Ok(())
+    }
+
+    /// A `width` × `height` map built as the movement harness builds it (level-0 open ground,
+    /// `blocked` cells without flags, no resources), and every distinct blocking segment of its
+    /// ground navigation mesh: each cell centre's segments within 2 world units, as
+    /// `(start x, start y, end x, end y)` raw Q32.32.
+    fn harness_map_segments(
+        width: u32,
+        height: u32,
+        blocked: impl Fn(u32, u32) -> bool,
+    ) -> Result<(sim_map::GameMap, Vec<WallSegment>), MovementMathError> {
+        let mut cells = vec![
+            sim_map::MapCell::default_ground(sim_map::CliffLevel(0));
+            (width * height) as usize
+        ];
+        for y in 0..height {
+            for x in 0..width {
+                if blocked(x, y) {
+                    cells[(y * width + x) as usize].flags = sim_map::CellFlags::empty();
+                }
+            }
+        }
+        let map = sim_map::GameMap::from_cells(width, height, cells, Vec::new(), Vec::new())
+            .map_err(|_| MovementMathError::Unrepresentable)?;
+        let mut pathfinder = Pathfinder::new(&map);
+        pathfinder.recompute_clearance(&map);
+        let mut all: Vec<WallSegment> = Vec::new();
+        let mut found = Vec::new();
+        for y in 0..height {
+            for x in 0..width {
+                let at = SimVec2::new(
+                    SimScalar::from_num(x) + SimScalar::HALF,
+                    SimScalar::from_num(y) + SimScalar::HALF,
+                );
+                pathfinder.blocking_segments_within(
+                    &map,
+                    &contact_request(sim_map::TerrainClass::GROUND, at, s(2, 1)),
+                    at,
+                    &mut found,
+                );
+                for seg in &found {
+                    let key = |w: &WallSegment| {
+                        (
+                            w.start.x.raw(),
+                            w.start.y.raw(),
+                            w.end.x.raw(),
+                            w.end.y.raw(),
+                        )
+                    };
+                    if !all.iter().any(|w| key(w) == key(seg)) {
+                        all.push(*seg);
+                    }
+                }
+            }
+        }
+        all.sort_by_key(|w| {
+            (
+                w.start.x.raw(),
+                w.start.y.raw(),
+                w.end.x.raw(),
+                w.end.y.raw(),
+            )
+        });
+        Ok((map, all))
+    }
+
+    /// Whether `seg` joins `a` and `b` (either way round), world units as (x, y) halves.
+    fn joins(seg: &WallSegment, a: (i64, i64), b: (i64, i64)) -> bool {
+        let half = |v: i64| v << 31;
+        let at = |w: SimVec2, p: (i64, i64)| w.x.raw() == half(p.0) && w.y.raw() == half(p.1);
+        (at(seg.start, a) && at(seg.end, b)) || (at(seg.start, b) && at(seg.end, a))
+    }
+
+    /// The four corner toes of a `w` × `h` map (`ConvexBevel`, plan §53.1), in half units.
+    fn toes(w: i64, h: i64) -> [((i64, i64), (i64, i64)); 4] {
+        let (w2, h2) = (2 * w, 2 * h);
+        [
+            ((0, 1), (1, 0)),
+            ((w2 - 1, 0), (w2, 1)),
+            ((0, h2 - 1), (1, h2)),
+            ((w2 - 1, h2), (w2, h2 - 1)),
+        ]
+    }
+
+    /// Plan Amendment 49 §53.7 test 18 (`D-H23`'s hull classifier, `is_outer_hull`): every
+    /// blocking segment of three maps built as the harness builds them. A 48 × 48 open map: all
+    /// eight segments are of the outer hull (four straight sides, four corner toes). A 64 × 16
+    /// `corridor` map with faces y = 6 and y = 10: the two walls (0, 6)–(64, 6) and
+    /// (0, 10)–(64, 10) are not hull, although both ends of each lie on the map's boundary. A
+    /// 48 × 48 `gap` map (column x = 24 blocked but rows 22 and 23): the wall (24, 0)–(24, 22) is
+    /// not hull, and the four toes are.
+    #[test]
+    fn the_map_hull_is_its_sides_and_corner_toes_only() -> Result<(), MovementMathError> {
+        let (open, segs) = harness_map_segments(48, 48, |_, _| false)?;
+        assert_eq!(segs.len(), 8, "four sides and four toes: {segs:?}");
+        assert!(
+            segs.iter().all(|seg| is_outer_hull(&open, seg)),
+            "all hull: {segs:?}"
+        );
+        for (a, b) in toes(48, 48) {
+            assert!(
+                segs.iter().any(|seg| joins(seg, a, b)),
+                "toe {a:?}-{b:?} present"
+            );
+        }
+
+        let (corridor, segs) = harness_map_segments(64, 16, |_, y| !(6..10).contains(&y))?;
+        for y in [6, 10] {
+            let wall = segs
+                .iter()
+                .find(|seg| joins(seg, (0, 2 * y), (128, 2 * y)))
+                .ok_or(MovementMathError::Unrepresentable)?;
+            assert!(
+                !is_outer_hull(&corridor, wall),
+                "the corridor wall y = {y} is passage terrain"
+            );
+        }
+
+        let (gap, segs) = harness_map_segments(48, 48, |x, y| x == 24 && !(22..24).contains(&y))?;
+        let wall = segs
+            .iter()
+            .find(|seg| joins(seg, (48, 0), (48, 44)))
+            .ok_or(MovementMathError::Unrepresentable)?;
+        assert!(
+            !is_outer_hull(&gap, wall),
+            "the gap wall (24, 0)-(24, 22) is passage terrain"
+        );
+        for (a, b) in toes(48, 48) {
+            let toe = segs
+                .iter()
+                .find(|seg| joins(seg, a, b))
+                .ok_or(MovementMathError::Unrepresentable)?;
+            assert!(is_outer_hull(&gap, toe), "toe {a:?}-{b:?} is hull");
+        }
         Ok(())
     }
 
