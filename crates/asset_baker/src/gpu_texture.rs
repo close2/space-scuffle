@@ -67,7 +67,9 @@ pub const KEY_FALLBACK: &str = "ss.fallback";
 /// The KTX2 writer key the specification recommends.
 pub const KEY_WRITER: &str = "KTXwriter";
 /// The encoder this module runs: `texture-compressor`'s BC7 at its `Quality` preset with
-/// straight alpha (the colour of every texel is scored, as filtering reads it). The crate is
+/// straight alpha and [`AlphaPolicy::IgnoreTransparentColour`](texture_compressor::AlphaPolicy):
+/// the colour of a texel with alpha 0 is not scored and decodes black, so a sampler must
+/// premultiply before it filters (the mip chain already does, [`MIP_FILTER`]). The crate is
 /// pure Rust and gives the same bytes on every SIMD level and machine, so a file is
 /// reproducible from its PNG like the PNG from its clips.
 pub const ENCODER: &str = "texture-compressor 0.2.4 bc7 quality straight";

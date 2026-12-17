@@ -775,3 +775,10 @@ Q0237 (d) still stands: the owner looks at both sheets before WP2 merges.
   play-scale sheet and animations are in `~/scratch/media-memory-wp1/run3/play-sheet/`. With every atlas falling back,
   option (c) is option (d), so the owner's choice (Q0240) is between (d) and a change of the bars or the format.
 
+**Diagnosis after S-1′ (2026-12-17; evidence §6).** The BC7 pipeline has no bug: `texture-compressor` 0.2.4 at Quality
+matches `bc7enc_rdo` and `bc7e` at their highest levels (opaque 45 dB, alpha about 38 dB), and all three miss P1 and P2
+by the same margins. The D-7′ bars are stricter than any BC7 encoder reaches, particularly at mips 1–5. Three ways
+forward, for the owner via Q0240: RGBA8 (S-1′ as fired); new bars registered before any new measurement and calibrated
+on frames outside the shipped set; BC7 for mips 0–1 with RGBA8 below (about 94 % of the texels compressed). One doc
+error found and fixed: `gpu_texture::ENCODER` claimed every texel's colour is scored, but transparent texels are not
+(`IgnoreTransparentColour`) and decode black; no behaviour changed.

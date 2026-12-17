@@ -355,3 +355,95 @@ the check (`sheet/`, 8 seeded rows) now shows the RGBA8 files, identical by cons
 
 **Time:** the whole run took 2,084 s (encode and measurement of 153 atlases on 12 threads, the play-scale sheet, and
 the check on 16 threads) on the shared machine.
+
+## 6. BC7 diagnosis after S-1′: no pipeline bug, the D-7′ bars are stricter than any BC7 encoder reaches
+
+Diagnosis agent, 2026-12-17, on the three branch inputs of §5 (nothing was run on the shipped set again, nothing
+paid, nothing tuned). Raw output and tools: `~/scratch/bc7-diag/` (`REPORT.md`, `d7_chain.txt`, `d7_bc7e.txt`,
+`harness/`, `py/`, `frames/`).
+
+**Verdict.** The BC7 files are as good as BC7 gets on this content. §5's result (all 153 atlases miss P1 and P2) comes
+from the bars, not from the pipeline.
+
+**Tools (all built from source, no root).**
+
+| Tool | Version | Used for |
+|---|---|---|
+| `texture-compressor` (the branch's encoder) | =0.2.4, Effort Quality / Balanced / Fast, both alpha policies | the pipeline under test |
+| `bcdec_rs` (the branch's decoder) | =0.2.1 | decoding |
+| `bc7enc_rdo` | git `b9438627`, `bc7enc.cpp` at `-u4` (its highest level) | independent encoder 1 |
+| `bc7e.ispc` (same repository) | `-U -u6` (its highest level), ISPC v1.25.3, linear metrics and `-s` (perceptual) | independent encoder 2 |
+| `py/d7.py` | numpy | an independent P1 and P2: composite in linear light over B ∈ {0, 128, 255}, round to sRGB8, CIEDE2000 (Sharma), footprint where either alpha > 0, dilated by 1 |
+| `py/mips.py` | numpy | a 2×2 box mip chain on premultiplied linear colour |
+
+Inputs: three frames cut from run3's masters, never used to tune anything: `concept_video` f0 (opaque),
+`abomination_behemoth` f0 (alpha) and `astral_vagrant` f5 (alpha, sparse).
+
+**Mip 0, PSNR over visible texels (alpha > 0), and the largest absolute error in sRGB bytes (r, g, b, a).**
+
+| Frame | Encoder | RGB dB | Max abs error |
+|---|---|---|---|
+| `concept_video` (opaque) | texture-compressor Quality | 45.23 | 16, 14, 20, 0 |
+| | texture-compressor Fast / Balanced | 43.86 / 45.17 | |
+| | `bc7enc.cpp -u4` | 45.08 | 17, 21, 23 |
+| | `bc7e.ispc -u6` | 45.49 | 13, 15, 15 |
+| | `bc7e.ispc -u6 -s` | 44.17 | 16, 10, 28 |
+| `abomination_behemoth` (alpha) | texture-compressor Quality, `IgnoreTransparentColour` | 38.86 | 84, 71, 90, 113 |
+| | texture-compressor Quality, `Opaque` | 38.54 | 103, 76, 89, 66 |
+| | `bc7enc.cpp -u4` | 37.40 | 102, 75, 101, 106 |
+| | `bc7e.ispc -u6` | 38.65 | 107, 89, 94, 79 |
+
+The decoder is correct: `bcdec_rs` reads `bc7enc`'s own DDS at exactly the PSNR `bc7enc` reports (45.08 and 38.90 dB).
+
+**P1 (99th percentile ΔE₀₀, over black), independent metric; bar 2.3.** texture-compressor / `bc7enc.cpp` / `bc7e` /
+`bc7e -s`:
+
+| Frame | Mip 0 | Mip 3 | Mip 5 |
+|---|---|---|---|
+| `concept_video` | 3.73 / 3.73 / 3.69 / 4.33 | 9.14 / 9.33 / 8.38 / 9.09 | 9.82 / 12.07 / 9.35 / 9.65 |
+| `abomination_behemoth` | 5.83 / 7.02 / 7.09 / 6.92 | 7.96 / 9.06 / 8.48 / 9.12 | 8.89 / 9.89 / 8.00 / 8.88 |
+| `astral_vagrant` | 10.21 / 16.18 / 15.00 / 12.36 | 14.52 / 17.91 / 15.71 / 15.04 | 10.84 / 14.69 / 19.04 / 14.90 |
+
+P2 (bar 6.9) is the same picture: 5 to 19. Every encoder, at its best setting, misses both bars on all three frames,
+even on the opaque frame at mip 0 (3.7 against 2.3). The values match run3's `encode-report.md` (worst P1 9 to 17, at
+mips 3–5). The branch's encoder is within about ±0.5 dB of the two references on the opaque frame and ahead of them on
+the alpha frames.
+
+**Candidate causes ruled out.**
+
+- *sRGB against linear:* the encoder receives sRGB bytes for a BC7_SRGB file, which is correct; the metric decodes to
+  sRGB bytes and compares against sRGB masters; no transfer is applied twice.
+- *Premultiplied against straight:* the encoder input, the decode and the metric are all straight alpha, and
+  compositing happens only in the metric. The `Opaque` and `IgnoreTransparentColour` policies differ by 0.3 dB on
+  visible texels.
+- *Quality mode:* the pipeline already uses Quality. Fast costs about 1.4 dB, Balanced about 0.05 dB.
+- *Channel order or mip mix-up:* either would open a large PSNR gap to the reference encoders; there is none.
+- *Mode subset:* `bc7e` (all modes, exhaustive at `-u6`) is no better.
+- *The "errors of a few levels" premise:* on this content every encoder has maximum errors of 13 to 28 levels on the
+  opaque frame and about 100 at alpha edges. The example `(0,27,49)` → `(0,33,33)` is a 16-level error in a dark
+  saturated blue, which is typical for BC7; ΔE₀₀ weighs such chroma shifts heavily.
+
+Why the bars cannot be met: they apply at mips 1–5, where every texel of a 4×4 block is detail (one endpoint pair and
+one index per texel cannot reproduce it), and at the 99th percentile over the footprint, which collects exactly the
+worst blocks. A bar of ΔE₀₀ 2.3 at the 99th percentile is below what BC7 reaches even on the opaque frame at mip 0.
+
+**Side finding (a documentation error, fixed in this branch; not a cause of S-1′).** The doc comment of
+`gpu_texture::ENCODER` said the colour of every texel is scored, while `encode_bc7` passes
+`AlphaPolicy::IgnoreTransparentColour`: the colour of a texel with alpha 0 is not scored and decodes black. Mip levels
+come from a premultiplied chain (D-2), so no dark fringe arises at the box filter; a sampler that filters straight-alpha
+texels of different alpha without premultiplying would still pull the black in. The comment now says this. The policy
+itself is unchanged (`Opaque` would cost 0.3 dB on visible texels and score the invisible ones).
+
+**Options (owner decision, Q0240; nothing was measured on the shipped set for any of them).**
+
+1. **RGBA8 under the current bars** (S-1′ as fired): 153 of 153 fall back, so option (c) is option (d).
+2. **New bars, registered before any new measurement, and calibrated on frames outside the shipped set** (never on the
+   shipped results; Q0162): for example P1 at mip 0 only, or a bar relative to an RGBA8-to-BC7 baseline measured on
+   those frames.
+3. **BC7 for mips 0–1, RGBA8 below.** Mips 0 and 1 hold 1 + ¼ = 1.25 of the chain's 1.333 texels per base texel, 94 % of
+   them, so about 94 % of the texels are compressed; the levels below are small enough to keep exact. It needs the
+   mips 0–1 bars of option 2 (the failing places of §5 are mips 3–5 for P1, but mip 0 still misses P1 on the three frames, by 1.6 to 4.4 times).
+4. ASTC is not available on desktop and BC7 is already the best desktop block format, so a better format path does not
+   exist; any further gain would have to come from the content, not the encoder.
+
+No encoder, effort or policy change brings BC7 under the registered bars, so no re-run was made.

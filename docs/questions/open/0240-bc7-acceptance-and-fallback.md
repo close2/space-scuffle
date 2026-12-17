@@ -37,4 +37,15 @@ The play-size sheet and 2-second animations are at `~/scratch/media-memory-wp1/r
 everywhere, judged by your look at that sheet with bars changed by you. Default meanwhile: **(d)**, with nothing shipped
 until you answer.
 
+**Update (2026-12-17, the diagnosis):** A check found no fault in our compression: two independent BC7 encoders reach
+the same quality (about 45 dB on opaque frames, about 38 dB with transparency) and miss the bars by the same margins.
+The bars are stricter than any BC7 encoder can meet, so the choice is about the bars or the format, not a fix (numbers
+in §6 of the plan's evidence file). One more option follows.
+
+- **(f) BC7 for the two largest mip levels, uncompressed below.** Those two levels hold about 94 % of a file's texels,
+  so it saves about 94 % of what (a) saves, and the small levels stay exact. It needs bars for mips 0–1 that you
+  register before anything is measured, calibrated on frames outside the shipped set; its memory is not measured yet.
+
+Default meanwhile is unchanged: **(d)**, no compression, with nothing shipped until you answer.
+
 ## Answer
