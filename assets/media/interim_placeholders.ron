@@ -14,78 +14,21 @@
 // donor, or its twin's own atlas where that is verified. A legacy atlas (`rhino_beetle`) is
 // neither a donor nor replaced: a real atlas always wins (D-4). The 28 Enclave identities that
 // grey matting WP-H4b baked (`psi_grey` among them) left this list in the commit that installed
-// them; the Enclave's grant keeps only the Archon analogue, which has no clips yet.
+// them; the Enclave's grant keeps only the Archon analogue, which has no Attack clip yet. Grey
+// matting WP-H4e baked the last Sylvan Swarm and Nocturne Coven identities and the Directorate's
+// Hellbat and Battlecruiser analogues, so the Swarm's, the Coven's and the Directorate's grants
+// left this list.
+//
+// Retained mode atlases (`mode_atlases`, owner decision of 2026-12-16 removing assets/videos/ from
+// main; charter §1.2, Q0223 (b)): the burrowed and siege-mode atlases were baked from clips that
+// lived only in assets/videos/, which the owner removed and will re-create. Each keeps its own
+// committed bake, PNG and manifest byte for byte, as its placeholder image; it has no donor. The
+// audit checks everything but the absent clips' bytes, names those clips as unchecked and grades
+// the atlas InterimPlaceholder; the client labels the unit. Remove an entry in the commit that
+// installs the mode atlas re-baked from the re-created clips.
 (
     format_version: 2,
     grants: [
-        (
-            authority: "Q0223 (b)",
-            faction: "sylvan_swarm",
-            placeholders: [
-                // Units. The worker publishes Cast, which only this donor has.
-                (slug: "nectar_worker", donor: "welder_drone"),
-                (slug: "amber_pollen_dome", donor: "mothership_carrier"),
-                (slug: "amber_ferry_dome", donor: "mothership_carrier"),
-                (slug: "amber_ferry_cocoon", donor: "mothership_carrier"),
-                (slug: "hive_matron", donor: "burrow_scorpion"),
-                (slug: "razor_mantis", donor: "brood_mite"),
-                (slug: "volatile_tick", donor: "brood_mite"),
-                (slug: "baneling_cocoon", donor: "brood_mite"),
-                (slug: "grove_larva", donor: "brood_mite"),
-                (slug: "grove_larva_egg", donor: "brood_mite"),
-                (slug: "mortar_stag", donor: "burrow_scorpion"),
-                (slug: "ravager_cocoon", donor: "burrow_scorpion"),
-                (slug: "thorn_viper", donor: "burrow_scorpion"),
-                (slug: "lurker_egg", donor: "burrow_scorpion"),
-                (slug: "mycelium_shaman", donor: "burrow_scorpion"),
-                (slug: "stag_behemoth", donor: "burrow_scorpion"),
-                (slug: "sonic_bat", donor: "saucer_interceptor"),
-                (slug: "tongue_chameleon", donor: "saucer_interceptor"),
-                (slug: "sky_leviathan", donor: "spore_matriarch"),
-                (slug: "brood_lord_cocoon", donor: "spore_matriarch"),
-                // Structures. Never the opponent's town hall for the Swarm's.
-                (slug: "ancient_tree_dome", donor: "orbital_relay_dome"),
-                (slug: "canopy_grove_dome", donor: "planetary_bulwark_dome"),
-                (slug: "primal_world_tree_dome", donor: "planetary_bulwark_dome"),
-                (slug: "spore_vent_dome", donor: "plasma_siphon_dome"),
-                (slug: "spawning_hollow_dome", donor: "assembly_bay_dome"),
-                (slug: "metamorphic_chamber_dome", donor: "mechanics_lab_dome"),
-                (slug: "carapace_mound_dome", donor: "fortress_bunker_dome"),
-                (slug: "caustic_nursery_dome", donor: "machining_plant_dome"),
-                (slug: "spine_den_dome", donor: "covert_ops_nexus_dome"),
-                (slug: "burrow_spire_dome", donor: "aerospace_hangar_dome"),
-                (slug: "infestation_nursery_dome", donor: "weapons_arsenal_dome"),
-                (slug: "subterranean_network_dome", donor: "fusion_reactor_dome"),
-                (slug: "tunnel_maw_dome", donor: "fusion_reactor_dome"),
-                (slug: "behemoth_den_dome", donor: "mechanics_lab_dome"),
-                (slug: "thorn_lasher_dome", donor: "flak_array_dome"),
-                (slug: "spore_spire_dome", donor: "flak_array_dome"),
-                (slug: "chitin_spire_dome", donor: "tech_module_pod"),
-                (slug: "apex_spire_dome", donor: "tech_module_pod"),
-                (slug: "moss_seedpod_dome", donor: "radar_beacon_dome"),
-            ],
-        ),
-        (
-            authority: "Q0227 (b)",
-            faction: "nocturne_coven",
-            placeholders: [
-                // Units.
-                (slug: "ghoul_thrall", donor: "welder_drone"),
-                (slug: "grave_burrower", donor: "burrow_scorpion"), // its twin's own atlas
-                (slug: "dread_gargoyle", donor: "spore_matriarch"),
-                (slug: "soul_ferry", donor: "mothership_carrier"),
-                (slug: "crypt_grub", donor: "brood_mite"),
-                (slug: "burial_shroud", donor: "brood_mite"),
-                (slug: "blighted_bloater_shroud", donor: "brood_mite"),
-                (slug: "necro_mortar_shroud", donor: "burrow_scorpion"),
-                (slug: "grave_burrower_shroud", donor: "burrow_scorpion"),
-                (slug: "dread_nosferatu_shroud", donor: "spore_matriarch"),
-                (slug: "soul_ferry_shroud", donor: "mothership_carrier"),
-                // Structures.
-                (slug: "grave_cairn", donor: "radar_beacon_dome"),
-                (slug: "shadow_maw", donor: "fusion_reactor_dome"),
-            ],
-        ),
         (
             authority: "Q0227 (b)",
             faction: "cosmic_enclave",
@@ -97,18 +40,19 @@
             ],
         ),
         (
-            // Plan 2026-12-15-hellbat-archon-battlecruiser D-11: Q0224 (b) asked for these units
-            // with media under charter §1.2; Q0228 asks the owner to confirm the grant (default
-            // (a)). Directorate donors other than the unit a morph or the opponent shows.
-            authority: "Q0224 (b)",
+            authority: "owner 2026-12-16 (assets/videos removed), Q0223 (b)",
             faction: "automaton_directorate",
-            placeholders: [
-                // The Hellbat analogue: a ground donor other than the Hellion analogue it morphs
-                // from, so a morph is seen to change the unit.
-                (slug: "napalm_brawler", donor: "shock_golem"),
-                // The Battlecruiser analogue: an air donor of the Directorate's largest footprint
-                // (radius 0.75), never the Enclave's capital ship.
-                (slug: "star_dreadnought", donor: "sky_bastion"),
+            placeholders: [],
+            mode_atlases: [
+                (slug: "railgun_crawler", mode: "siege_mode"),
+            ],
+        ),
+        (
+            authority: "owner 2026-12-16 (assets/videos removed), Q0223 (b)",
+            faction: "sylvan_swarm",
+            placeholders: [],
+            mode_atlases: [
+                (slug: "burrow_scorpion", mode: "burrowed"),
             ],
         ),
     ],

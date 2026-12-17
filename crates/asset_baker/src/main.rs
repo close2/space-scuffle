@@ -920,10 +920,14 @@ fn run_audit_media(assets: Option<&Path>, args: AuditArgs) -> RunResult {
         println!("{}{tier}", entry.summary());
     }
     for entry in &audit.mode_entries {
-        if entry.unverified.is_empty() {
-            println!("{} (mode atlas, Verified)", entry.atlas);
-        } else {
-            println!("{} (mode atlas, unverified)", entry.summary());
+        match entry.status {
+            MediaAuditStatus::Verified => println!("{} (mode atlas, Verified)", entry.atlas),
+            MediaAuditStatus::InterimPlaceholder => println!(
+                "{} (mode atlas, InterimPlaceholder: retained, {} clip(s) not in the bundle)",
+                entry.atlas,
+                entry.unchecked.len()
+            ),
+            _ => println!("{} (mode atlas, unverified)", entry.summary()),
         }
     }
     let verified = audit
@@ -944,6 +948,9 @@ fn run_audit_media(assets: Option<&Path>, args: AuditArgs) -> RunResult {
             asset_baker::placeholders::PlaceholderList::authorities,
         );
         println!("{interim} interim placeholder(s) ({authority}); not final media.");
+    }
+    for statement in &audit.not_checked_here {
+        println!("not checked here: {statement}");
     }
     for problem in &audit.placeholder_problems {
         println!("placeholder problem: {problem}");
@@ -1268,25 +1275,33 @@ fn run_veo_preflight(
     }
 }
 
-/// `veo-preflight --model gemini-omni-*`: the two free GETs of [`OmniClient::preflight`],
-/// printed with each refusal's status and redacted message.
+/// `veo-preflight --model gemini-omni-*`: the free probes of [`OmniClient::preflight`],
+/// printed with each refusal's status and redacted message. The project-less express probes
+/// are reported as not applicable in OAuth mode.
 fn run_omni_preflight(client: &OmniClient) -> RunResult {
     let report = client.preflight()?;
     println!("Mode: {} (global endpoint)", client.mode().label());
     println!("Model: {}", report.model_id);
     for (what, probe) in [
-        ("Model resource", &report.model),
-        ("Interactions API", &report.interactions),
-        ("Model resource, project-less path", &report.express_model),
+        ("Model resource", Some(&report.model)),
+        ("Interactions API", Some(&report.interactions)),
+        (
+            "Model resource, project-less path",
+            report.express_model.as_ref(),
+        ),
         (
             "Interactions API, project-less path",
-            &report.express_interactions,
+            report.express_interactions.as_ref(),
         ),
         (
             "Interactions API, empty create (POST {})",
-            &report.empty_create,
+            Some(&report.empty_create),
         ),
     ] {
+        let Some(probe) = probe else {
+            println!("{what}: not applicable (an API-key express-mode diagnosis)");
+            continue;
+        };
         println!("{what}: HTTP {}", probe.http_status);
         if let Some(status) = &probe.error_status {
             println!("  error status: {status}");
@@ -1297,14 +1312,14 @@ fn run_omni_preflight(client: &OmniClient) -> RunResult {
     }
     let reachable = report.interactions_reachable();
     println!(
-        "Interactions API reachable with this key: {}",
+        "Interactions API reachable with these credentials: {}",
         if reachable { "yes" } else { "no" }
     );
     if reachable {
         Ok(())
     } else {
         Err(format!(
-            "the key cannot call the Interactions API for '{}' (HTTP {})",
+            "these credentials cannot call the Interactions API for '{}' (HTTP {})",
             report.model_id, report.interactions.http_status
         )
         .into())

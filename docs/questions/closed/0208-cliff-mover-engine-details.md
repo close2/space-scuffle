@@ -27,3 +27,5 @@ cliff top; a Colossus ordered across a ramp's side.
 
 ## Answer
 
+
+Defaults — U-29 (a), U-30 (a), U-31 (a), U-32 (a), U-33 (a) — agreed (2026-12-16).

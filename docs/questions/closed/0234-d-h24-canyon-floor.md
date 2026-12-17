@@ -25,3 +25,5 @@ Whether `D-H24` removes the two corner deadlocks can only be shown by the trial'
 - **(c)** Something else.
 
 ## Answer
+
+(a) Run trial S″ with the canyon floor at 52 for this rule and `lanes` ≤ 10 accepted — agreed (2026-12-16).

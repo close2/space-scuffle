@@ -283,8 +283,10 @@ impl Default for LabState {
 /// preview actors' materials, whose lanes the portrait plays.
 #[derive(SystemParam)]
 pub struct PortraitSources<'w, 's> {
-    /// Loaded flipbooks and portrait strips.
+    /// Loaded flipbooks and what each atlas was made from.
     pub registry: Res<'w, FlipbookRegistry>,
+    /// The portrait image and the frame it shows; absent before media is loaded.
+    pub image: Option<ResMut<'w, crate::lab_portrait::LabPortrait>>,
     /// Bevy's time; the Lab's flipbook clock is [`elapsed_clock`] of it.
     pub time: Res<'w, Time>,
     /// The preview actors' materials.
@@ -313,35 +315,24 @@ impl PortraitSources<'_, '_> {
     }
 }
 
-/// The frame the inspector portrait draws: an atlas layer and its rows of the portrait strip.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// The frame the inspector portrait draws: an atlas layer, which the render world copies into the
+/// portrait image ([`crate::lab_portrait`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PortraitFrame {
     /// Atlas layer shown, the layer the bubble with the same lanes shows at the same clock time.
     pub layer: u32,
-    /// Top and bottom of the layer in the vertical portrait strip, as `v` texture coordinates in
-    /// `[0, 1]`.
-    pub rows: [f32; 2],
 }
 
-/// The portrait frame of a bubble with `lanes` at clock time `now` (clock units), in the portrait
-/// strip of `meta`, which holds `meta.total_frames` layers top to bottom.
+/// The portrait frame of a bubble with `lanes` at clock time `now` (clock units), in the atlas of
+/// `meta`, which holds `meta.total_frames` layers.
 ///
 /// The layer is [`flipbook_layer`], so the portrait and the bubble always agree; a layer past the
-/// strip (a corrupt manifest) is clamped to its last row.
+/// atlas (a corrupt manifest) is clamped to its last layer.
 #[must_use]
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "atlas layer counts are far below 2^24, exact in f32"
-)]
 pub fn portrait_frame(now: u32, lanes: &FlipbookLanes, meta: &FlipbookAtlasMeta) -> PortraitFrame {
     let total = meta.total_frames.max(1);
-    let layer = flipbook_layer(now, lanes).min(total - 1);
     PortraitFrame {
-        layer,
-        rows: [
-            layer as f32 / total as f32,
-            (layer + 1) as f32 / total as f32,
-        ],
+        layer: flipbook_layer(now, lanes).min(total - 1),
     }
 }
 
@@ -364,7 +355,7 @@ pub fn lab_ui_system(
     mut contexts: EguiContexts<'_, '_>,
     mut lab_state: ResMut<'_, LabState>,
     mut selection_state: ResMut<'_, SelectionState>,
-    portrait: PortraitSources<'_, '_>,
+    mut portrait: PortraitSources<'_, '_>,
     catalog: Res<'_, CatalogResource>,
     mut lineup: Local<'_, crate::scene_controller::ShowcaseLineup>,
     mut combat_events: EventWriter<'_, CombatVisualEvent>,
@@ -412,7 +403,7 @@ pub fn lab_ui_system(
             &mut contexts,
             &mut lab_state,
             &mut selection_state,
-            &portrait,
+            &mut portrait,
             &catalog,
             &lineup,
         );
@@ -992,7 +983,7 @@ fn render_selected_unit_hud(
     contexts: &mut EguiContexts<'_, '_>,
     lab_state: &mut LabState,
     selection_state: &mut SelectionState,
-    portrait: &PortraitSources<'_, '_>,
+    portrait: &mut PortraitSources<'_, '_>,
     catalog: &UnitCatalog,
     lineup: &crate::scene_controller::ShowcaseLineup,
 ) {
@@ -1038,8 +1029,9 @@ fn render_selected_unit_hud(
 }
 
 /// Draws the 200×200 animated video portrait: the concept video when forced, otherwise the
-/// selected archetype's portrait flipbook, showing the frame the preview actor in lineup slot
-/// `slot` shows ([`portrait_frame`]).
+/// selected archetype's flipbook, showing the frame the preview actor in lineup slot `slot`
+/// shows ([`portrait_frame`]), which the render world copies from the atlas into the portrait
+/// image ([`crate::lab_portrait`]).
 ///
 /// The inspector draws before the preview is synchronised, so on the frame the Lab's state
 /// changes the portrait still plays the previous state's lanes; from the next frame on it matches.
@@ -1047,53 +1039,69 @@ fn render_unit_portrait(
     ui: &mut egui::Ui,
     contexts: &mut EguiContexts<'_, '_>,
     lab_state: &LabState,
-    portrait: &PortraitSources<'_, '_>,
+    portrait: &mut PortraitSources<'_, '_>,
     arch: Option<&UnitArchetype>,
     slot: usize,
 ) {
+    // The lanes and clock are read before the portrait image is borrowed mutably.
+    let lanes = portrait.lanes_of(slot);
+    let now = elapsed_clock(portrait.time.elapsed());
     let registry = &portrait.registry;
-    let (portrait_handle, meta) = if lab_state.use_concept_video {
+    let (atlas, meta) = if lab_state.use_concept_video {
         (
-            registry.get_portrait_by_name("concept_video"),
+            registry.get_texture_by_name("concept_video"),
             registry.get_meta_by_name("concept_video"),
         )
     } else if let Some(arch) = arch {
         (
-            registry.get_portrait_by_id(arch.unit_type_id),
+            registry.get_texture(arch.unit_type_id),
             registry.get_meta(arch.unit_type_id),
         )
     } else {
         (None, None)
     };
+    let source = atlas
+        .as_ref()
+        .and_then(|atlas| registry.atlas_source(atlas));
+    let image = portrait.image.as_deref_mut();
 
     ui.allocate_ui_with_layout(
         egui::vec2(200.0, 200.0),
         egui::Layout::top_down(egui::Align::Center),
         |ui| {
-            if let (Some(handle), Some(meta)) = (portrait_handle, meta) {
-                let tex_id = contexts.add_image(handle.clone());
-                // The lineup spawns on the frame after the first one; nothing to draw before it.
-                let Some(lanes) = portrait.lanes_of(slot) else {
-                    return;
-                };
-                let frame = portrait_frame(elapsed_clock(portrait.time.elapsed()), &lanes, meta);
-                let [v0, v1] = frame.rows;
-
-                ui.add(
-                    egui::Image::new(egui::load::SizedTexture::new(
-                        tex_id,
-                        egui::vec2(200.0, 200.0),
-                    ))
-                    .uv(egui::Rect::from_min_max(
-                        egui::pos2(0.0, v0),
-                        egui::pos2(1.0, v1),
-                    )),
-                );
-            } else {
+            let (Some(atlas), Some(source), Some(meta), Some(image)) = (atlas, source, meta, image)
+            else {
                 ui.colored_label(
                     egui::Color32::LIGHT_RED,
                     "Portrait unavailable. See the media diagnostic.",
                 );
+                return;
+            };
+            // The lineup spawns on the frame after the first one; nothing to draw before it.
+            let Some(lanes) = lanes else {
+                return;
+            };
+            let frame = portrait_frame(now, &lanes, meta);
+            match image.show(&atlas, source, frame.layer) {
+                Ok((handle, uv)) => {
+                    let tex_id = contexts.add_image(handle);
+                    ui.add(
+                        egui::Image::new(egui::load::SizedTexture::new(
+                            tex_id,
+                            egui::vec2(200.0, 200.0),
+                        ))
+                        .uv(egui::Rect::from_min_max(
+                            egui::pos2(0.0, 0.0),
+                            egui::pos2(uv.x, uv.y),
+                        )),
+                    );
+                }
+                Err(error) => {
+                    ui.colored_label(
+                        egui::Color32::LIGHT_RED,
+                        format!("Portrait unavailable: {error}"),
+                    );
+                }
             }
         },
     );

@@ -28,4 +28,5 @@
             duration_ms: Some(4000),
         ),
     },
+    alpha: Straight,
 )

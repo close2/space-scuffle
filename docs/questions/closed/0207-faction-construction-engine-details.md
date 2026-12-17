@@ -31,3 +31,5 @@ Drone inside and read the attacker's kill count; place two Probe warp-ins with S
 
 ## Answer
 
+
+Defaults — U-24 (a), U-25 (a), U-26 (a), U-27 (a), U-28 (a) — agreed (2026-12-16).

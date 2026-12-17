@@ -270,6 +270,7 @@ SuiteCatalog(
         // Selected like the identity scene: `effects/**`, `assets/shaders/**`, `effects.ron`.
         "client/decal_age_gpu_tests": (class: Gpu, test_threads: Some(1), shard: Some(2)),
         "client/flipbook_clock_gpu_tests": (class: Gpu),
+        "client/lab_portrait_gpu_tests": (class: Gpu),
         // On lavapipe (CI) a GPU child keeps its textures in host memory and no GPU lock
         // serializes the children, so each test thread runs a whole client at once: four threads
         // reached 10.6 GiB of private memory (20 GiB of RSS) and lost the 16 GB CI runner; one
@@ -940,8 +941,8 @@ SuiteCatalog(
             targets: [
                 "asset_baker/media_tests",
                 "asset_baker/bake_integrity_tests",
-                // T-1 reads today's clips of the review's hard units and their records; T-2 to
-                // T-8 read every atlas and record, and the contact sheet the dirt albedo.
+                // T-2 to T-8 read every atlas and record, and the contact sheet the dirt albedo
+                // (T-1 bakes temporary dark-backdrop clips since assets/videos left main).
                 "asset_baker/matte_v2_tests",
                 // The plates tests copy `assets/media` into their bundle and read the dirt
                 // albedo for the contact sheet.
