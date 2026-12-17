@@ -920,10 +920,14 @@ fn run_audit_media(assets: Option<&Path>, args: AuditArgs) -> RunResult {
         println!("{}{tier}", entry.summary());
     }
     for entry in &audit.mode_entries {
-        if entry.unverified.is_empty() {
-            println!("{} (mode atlas, Verified)", entry.atlas);
-        } else {
-            println!("{} (mode atlas, unverified)", entry.summary());
+        match entry.status {
+            MediaAuditStatus::Verified => println!("{} (mode atlas, Verified)", entry.atlas),
+            MediaAuditStatus::InterimPlaceholder => println!(
+                "{} (mode atlas, InterimPlaceholder: retained, {} clip(s) not in the bundle)",
+                entry.atlas,
+                entry.unchecked.len()
+            ),
+            _ => println!("{} (mode atlas, unverified)", entry.summary()),
         }
     }
     let verified = audit
@@ -944,6 +948,9 @@ fn run_audit_media(assets: Option<&Path>, args: AuditArgs) -> RunResult {
             asset_baker::placeholders::PlaceholderList::authorities,
         );
         println!("{interim} interim placeholder(s) ({authority}); not final media.");
+    }
+    for statement in &audit.not_checked_here {
+        println!("not checked here: {statement}");
     }
     for problem in &audit.placeholder_problems {
         println!("placeholder problem: {problem}");

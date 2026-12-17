@@ -609,14 +609,15 @@ pub struct FlipbookRegistry {
     pub manifests_by_id: BTreeMap<UnitTypeId, FlipbookAtlasMeta>,
     /// GPU texture array handles keyed by `UnitTypeId`.
     pub textures_by_id: BTreeMap<UnitTypeId, Handle<Image>>,
-    /// 2D strip images for UI portraits in egui keyed by `UnitTypeId`.
-    pub portrait_images_by_id: BTreeMap<UnitTypeId, Handle<Image>>,
     /// Atlas metadata keyed by archetype name (e.g. for demo assets like "`concept_video`").
     pub manifests: BTreeMap<String, FlipbookAtlasMeta>,
     /// GPU texture array handles keyed by archetype name.
     pub textures: BTreeMap<String, Handle<Image>>,
-    /// 2D strip images for UI portraits in egui.
-    pub portrait_images: BTreeMap<String, Handle<Image>>,
+    /// What each admitted atlas texture (unit, named and mode atlases alike) was made from,
+    /// keyed by its image's asset id. Atlas textures live only in the render world
+    /// ([`crate::media::texture_array`]), so this is the main world's record of their shape and
+    /// pixels; identities sharing one texture share one entry.
+    pub atlas_sources: BTreeMap<AssetId<Image>, AtlasSource>,
     /// Mode atlases (plan `2026-11-09-effect-visualization.md` WP13) keyed by `UnitTypeId` and
     /// the mode's index in the archetype's `modes`: what a unit shows in that mode and while it
     /// morphs into or out of it. A mode without an entry shows the default atlas.
@@ -652,12 +653,6 @@ impl FlipbookRegistry {
         self.textures_by_id.get(&unit_type).cloned()
     }
 
-    /// Looks up portrait image handle for the given unit type ID.
-    #[must_use]
-    pub fn get_portrait_by_id(&self, unit_type: UnitTypeId) -> Option<Handle<Image>> {
-        self.portrait_images_by_id.get(&unit_type).cloned()
-    }
-
     /// Looks up metadata by string name/slug (e.g. "`concept_video`").
     #[must_use]
     pub fn get_meta_by_name(&self, name: &str) -> Option<&FlipbookAtlasMeta> {
@@ -670,11 +665,38 @@ impl FlipbookRegistry {
         self.textures.get(name).cloned()
     }
 
-    /// Looks up portrait image by string name/slug (e.g. "`concept_video`").
+    /// Looks up what the atlas texture `texture` was made from, if it is an admitted atlas.
     #[must_use]
-    pub fn get_portrait_by_name(&self, name: &str) -> Option<Handle<Image>> {
-        self.portrait_images.get(name).cloned()
+    pub fn atlas_source(&self, texture: &Handle<Image>) -> Option<&AtlasSource> {
+        self.atlas_sources.get(&texture.id())
     }
+
+    /// The largest frame, in texels (width, height), of any admitted atlas; `(1, 1)` when none
+    /// is admitted. The Lab portrait ([`crate::lab_portrait::LabPortrait`]) is this large.
+    #[must_use]
+    pub fn largest_frame(&self) -> UVec2 {
+        self.atlas_sources
+            .values()
+            .fold(UVec2::ONE, |largest, source| {
+                largest.max(UVec2::new(source.size.width, source.size.height))
+            })
+    }
+}
+
+/// What an admitted atlas texture was made from: the PNG's digest and the texture's shape. The
+/// texture itself is uploaded to the GPU only (`RenderAssetUsages::RENDER_WORLD`), so the main
+/// world keeps no copy of its pixels; code that must know which pixels a texture holds compares
+/// this digest with the baked file's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AtlasSource {
+    /// BLAKE3 digest (lowercase hex) of the PNG whose decoded RGBA8 pixels the texture holds.
+    pub png_digest: String,
+    /// Texture size in texels: frame width, frame height, and one array layer per frame.
+    pub size: bevy::render::render_resource::Extent3d,
+    /// Texture dimension (always `D2`; the frames are array layers).
+    pub dimension: bevy::render::render_resource::TextureDimension,
+    /// Texel format (always `Rgba8UnormSrgb`).
+    pub format: bevy::render::render_resource::TextureFormat,
 }
 
 /// Shared mesh handles for unit spheres and building domes.
@@ -729,6 +751,10 @@ pub fn setup_bubble_assets_system(
             policy.clone()
         }),
     );
+    commands.insert_resource(crate::lab_portrait::LabPortrait::new(
+        &mut images,
+        registry.largest_frame(),
+    ));
     commands.insert_resource(status);
     commands.insert_resource(registry);
 }

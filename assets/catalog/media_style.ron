@@ -548,7 +548,32 @@
         // The twelve Sylvan Swarm units without media (Swarm media plan 2026-12-03-swarm-media,
         // D-5): wide claws, horns, wings and tails, letterboxed from their first clip as every
         // Swarm creature before them.
+        //
+        // rhino_beetle, baneling_cocoon, ravager_cocoon, amber_ferry_dome (grey matting plan
+        // Amendment 7, WP-H4d, 2026-12-15): their g3 clips show a wide creature at 3/4, and the
+        // centre crop cut off the beetle's rear and horn, the cocoons' legs and the ferry's
+        // wings (the subject touched the crop's left edge in every kept frame). Letterboxed as
+        // every Swarm creature before them, they stay whole.
+        //
+        // dread_gargoyle, grave_burrower, soul_ferry, dread_nosferatu_shroud, soul_ferry_shroud,
+        // amber_ferry_cocoon, brood_lord_cocoon, star_dreadnought (grey matting plan Amendment 7,
+        // WP-H4e, 2026-12-16): their g3 clips show a wide body or wide wings, and the centre crop
+        // cut them off (the subject touched both side edges of the crop in nearly every kept
+        // frame, and the gargoyle's attack flash was cut). Letterboxed as WP-H4d's, they stay
+        // whole.
         overrides: {
+            "dread_gargoyle": Letterbox(feather_permille: 30),
+            "grave_burrower": Letterbox(feather_permille: 30),
+            "soul_ferry": Letterbox(feather_permille: 30),
+            "dread_nosferatu_shroud": Letterbox(feather_permille: 30),
+            "soul_ferry_shroud": Letterbox(feather_permille: 30),
+            "amber_ferry_cocoon": Letterbox(feather_permille: 30),
+            "brood_lord_cocoon": Letterbox(feather_permille: 30),
+            "star_dreadnought": Letterbox(feather_permille: 30),
+            "rhino_beetle": Letterbox(feather_permille: 30),
+            "baneling_cocoon": Letterbox(feather_permille: 30),
+            "ravager_cocoon": Letterbox(feather_permille: 30),
+            "amber_ferry_dome": Letterbox(feather_permille: 30),
             "nectar_worker": Letterbox(feather_permille: 30),
             "amber_pollen_dome": Letterbox(feather_permille: 30),
             "hive_matron": Letterbox(feather_permille: 30),
@@ -700,6 +725,16 @@
         // is refused by the default lock (fitted growth -1.62 %, largest departure 1.78 %). The
         // orchestrator extended the owner's pulse_bot decision to it on 2026-12-15 (the owner: such
         // clips are remade if they look bad in the game). It keeps the default cross-fade.
+        // The Sylvan Swarm's g3 states (grey matting plan Amendment 7, WP-H4d, 2026-12-15): no
+        // scale lock for four more. The default lock refuses the seam repair of these plated
+        // clips, whose subject changes size in a way that is no steady zoom (fitted growth,
+        // largest departure, against 0.5 %): rhino_beetle Walk -0.68 %, 1.40 %; mortar_stag
+        // Idle -0.54 %, 0.92 %; thorn_viper Idle -0.79 %, 1.43 %; grove_larva Idle -0.67 %,
+        // 1.86 %. The owner decided on 2026-12-15 to "ignore the size-inconsistency" of
+        // pulse_bot, and the orchestrator extended that decision to every scale-lock seam
+        // refusal of the WP-H4 packages. rhino_beetle's ground Walk takes no cross-fade, as
+        // every Swarm ground Walk; the three Idles keep the default cross-fade of 2, because on
+        // their review sheets the body stays single at the restart.
         overrides: {
             "nectar_worker": {
                 Attack: (pin_end: true, seam: None),
@@ -771,10 +806,12 @@
             },
             "mortar_stag": {
                 Attack: (pin_end: true, seam: None),
+                Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
                 Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
             },
             "thorn_viper": {
                 Attack: (pin_end: true, seam: None),
+                Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
                 Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
             },
             "sonic_bat": {
@@ -786,6 +823,12 @@
                 Attack: (pin_end: true, seam: None),
                 Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
                 Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
+            },
+            "rhino_beetle": {
+                Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
+            },
+            "grove_larva": {
+                Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
             },
             "mycelium_shaman": {
                 Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
@@ -815,6 +858,7 @@
                 Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
             },
             "burrow_scorpion": {
+                Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
                 Attack: (pin_end: true, seam: None),
                 Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
             },
@@ -865,6 +909,44 @@
             },
             "psi_grey": {
                 Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
+            },
+            // The final g3 hand-in (grey matting plan Amendment 7, WP-H4e, 2026-12-16): no scale
+            // lock for eight more states. The default lock refuses the seam repair of these
+            // plated clips, whose subject changes size in a way that is no steady zoom (fitted
+            // growth, largest departure, against 0.5 %): dread_gargoyle Idle 4.72 %, 9.25 %;
+            // crypt_grub Walk -1.50 %, 2.88 %; blighted_bloater_shroud Idle -0.64 %, 2.06 %;
+            // grave_burrower_shroud Idle 0.59 %, 1.36 %; dread_nosferatu_shroud Walk -3.22 %,
+            // 10.82 %; soul_ferry_shroud Idle -0.84 %, 5.72 % and Walk -6.02 %, 13.33 %; and
+            // burrow_scorpion Idle (above) -0.57 %, 0.75 %. The owner decided on 2026-12-15 to
+            // "ignore the size-inconsistency" of pulse_bot, and the orchestrator extended that
+            // decision to every scale-lock seam refusal of the WP-H4 packages. crypt_grub's
+            // ground Walk takes no cross-fade, as every ground Walk; the Idles and the air
+            // cocoons' Walks keep the default of 2, as the air Idles and Walks, because on their
+            // review sheets the body stays single at the restart.
+            "dread_gargoyle": {
+                Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
+            },
+            "crypt_grub": {
+                Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))),
+            },
+            "blighted_bloater_shroud": {
+                Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
+            },
+            "grave_burrower_shroud": {
+                Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
+            },
+            "dread_nosferatu_shroud": {
+                Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
+            },
+            "soul_ferry_shroud": {
+                Idle: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
+                Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))),
+            },
+            // napalm_brawler Walk (WP-H4e, 2026-12-16): the scale lock passes, but the default
+            // cross-fade of 2 showed a double image of the whole walker at the restart on the
+            // review sheet, so it takes none, as the Directorate's other walkers and pulse_bot.
+            "napalm_brawler": {
+                Walk: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 0))),
             },
         },
     ),

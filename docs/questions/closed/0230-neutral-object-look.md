@@ -30,3 +30,5 @@ Recommendation: the defaults. Answering "default is fine" is enough.
 
 ## Answer
 
+
+Defaults on all four choices (sapphire minerals + gold-amber gas, no engine shadow / painted footing only, 4 candidates per object, owner runs `flow/kf_neutral.py`) — agreed (2026-12-16).

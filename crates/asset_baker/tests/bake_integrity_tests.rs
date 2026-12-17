@@ -653,7 +653,9 @@ fn procedural_output_is_refused_under_an_effects_directory() {
 /// `main` until WP-M4's re-bake) hold no decode: they are listed, never passed silently. An
 /// atlas whose every state names its media in the media repository (plan
 /// `2026-12-09-grey-backdrop-ml-matting.md` Amendment 7) is decoded by `verify-media` instead,
-/// and listed as such.
+/// and listed as such. Since the owner removed `assets/videos/` (2026-12-16) no shipped state
+/// both holds a decode and names no media; one that did would fail here on its missing clip,
+/// never pass.
 #[test]
 fn one_clip_per_atlas_decodes_to_its_recorded_hash() {
     let textures = shipped_assets().join("textures");
@@ -671,7 +673,7 @@ fn one_clip_per_atlas_decodes_to_its_recorded_hash() {
     for path in &records {
         let record = asset_baker::provenance::MediaProvenance::load(path).expect("record loads");
         let mut states = record.states.values().chain(record.morphs.values());
-        // A state whose record names its media has no clip in `assets/videos/`: its decode is
+        // A state whose record names its media has no clip in the bundle: its decode is
         // checked by `verify-media` against the pinned media commit (Amendment 7 §A7.5).
         if states.clone().all(|state| state.media.is_some()) {
             by_media_verify.push(record.name.clone());
@@ -700,7 +702,7 @@ fn one_clip_per_atlas_decodes_to_its_recorded_hash() {
     println!(
         "S-1: {} atlas(es) re-decoded to their recorded hash; {} decoded by media-verify (every \
          state names its media), listed: {by_media_verify:?}; {} record(s) hold no canonical \
-         decode of a clip in assets/videos (baked before WP-M1), listed: {listed:?}",
+         decode of a clip outside the media repository (baked before WP-M1), listed: {listed:?}",
         verified.len(),
         by_media_verify.len(),
         listed.len()

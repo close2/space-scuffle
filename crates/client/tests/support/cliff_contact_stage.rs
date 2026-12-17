@@ -195,7 +195,9 @@ fn ground_units<'w>(
     })
 }
 
-/// Whether the shipped atlas of `slug` is opaque: its manifest declares no straight alpha. An
+/// Whether the atlas of `slug` under `assets` is opaque: its manifest declares no straight
+/// alpha. Since the grey matting hand-ins no shipped unit atlas is opaque, so the test boots its
+/// child from a root where the contact unit's is (`support/fixture_root.rs`). An
 /// opaque atlas fills the unit's whole bubble, so every pixel of the drawn disc changes when the
 /// unit arrives; a see-through (plated) atlas changes only the pixels its subject draws, and the
 /// bubble's clear glass between them is indistinguishable from a cut (grey matting plan A7.15:
@@ -213,13 +215,33 @@ fn opaque_atlas(assets: &Path, slug: &str) -> bool {
 /// beside the wall and the test's control has pixels to judge (a Larva's 0.25 does not), and
 /// whose atlas is opaque ([`opaque_atlas`]), so every pixel of its silhouette shows the unit.
 pub fn contact_unit(world: &SimWorld, assets: &Path, band: SimScalar) -> UnitTypeId {
-    ground_units(world, assets)
-        .filter(|a| a.drawn_radius() == a.default_locomotion.terrain_radius)
-        .filter(|a| a.drawn_radius() + a.drawn_radius() > band)
+    contact_candidates(world, assets, band)
         .filter(|a| opaque_atlas(assets, &a.slug))
         .min_by_key(|a| (a.drawn_radius(), a.unit_type_id))
         .expect("the catalog ships a ground unit drawn at its terrain radius, with an opaque atlas")
         .unit_type_id
+}
+
+/// The slug [`contact_unit`] picks once its atlas is opaque: the smallest ground unit drawn at
+/// its terrain radius and wider than `band`, whatever its atlas. The test makes this unit's atlas
+/// opaque in the root its child boots from, where [`contact_unit`] then picks it.
+pub fn contact_stand_in(world: &SimWorld, assets: &Path, band: SimScalar) -> String {
+    contact_candidates(world, assets, band)
+        .min_by_key(|a| (a.drawn_radius(), a.unit_type_id))
+        .expect("the catalog ships a ground unit drawn at its terrain radius")
+        .slug
+        .clone()
+}
+
+/// The ground units drawn at their terrain radius whose drawn diameter exceeds `band`.
+fn contact_candidates<'w>(
+    world: &'w SimWorld,
+    assets: &'w Path,
+    band: SimScalar,
+) -> impl Iterator<Item = &'w sim_core::catalog::UnitArchetype> + 'w {
+    ground_units(world, assets)
+        .filter(|a| a.drawn_radius() == a.default_locomotion.terrain_radius)
+        .filter(move |a| a.drawn_radius() + a.drawn_radius() > band)
 }
 
 /// The ground unit with the smallest terrain radius: the one that stands closest to a cliff's

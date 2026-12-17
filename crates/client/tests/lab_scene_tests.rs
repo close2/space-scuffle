@@ -20,6 +20,12 @@
     dead_code,
     reason = "shared by several test binaries that each use a subset"
 )]
+#[path = "support/fixture_root.rs"]
+mod fixture_root;
+#[allow(
+    dead_code,
+    reason = "shared by several test binaries that each use a subset"
+)]
 #[path = "support/gpu_run.rs"]
 mod gpu_run;
 
@@ -40,9 +46,18 @@ const STAGE_FLOOR: (f32, f32) = (-16.0, 48.0);
 const WORLD_VIEWPORT_ASPECT: f32 = 920.0 / 720.0;
 
 fn scene_app(lab: client::LabState) -> TestResult<App> {
-    let root = client::ResolvedAssetsRoot::from_directory(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"),
-    )?;
+    scene_app_from(&shipped_assets(), lab)
+}
+
+/// The shipped assets root.
+fn shipped_assets() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets")
+}
+
+/// [`scene_app`] booted from the assets root `assets`, a test's temporary root that links the
+/// shipped files but for a fixture (`support/fixture_root.rs`).
+fn scene_app_from(assets: &std::path::Path, lab: client::LabState) -> TestResult<App> {
+    let root = client::ResolvedAssetsRoot::from_directory(assets)?;
     let definition = BattleDefinition::load(root.as_path(), DEFAULT_BATTLE_SCENARIO.as_ref())?;
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)
@@ -233,24 +248,49 @@ fn construction_slider_reaches_the_selected_dome_or_sphere() -> TestResult {
     let mut lineup = client::scene_controller::ShowcaseLineup::default();
     lineup.refresh(catalog, true);
     // The Lab truthfully refuses an actor whose media has no Constructing slice (plan
-    // 2026-11-04-phase-8-5-veo-media.md, D-6: no fallback ranges), so only actors whose shipped
-    // manifest holds one are staged; at least one dome and one sphere must remain.
-    let textures = client::resolve_assets_dir().join("textures");
+    // 2026-11-04-phase-8-5-veo-media.md, D-6: no fallback ranges), so only actors whose manifest
+    // holds one are staged; at least one dome and one sphere must remain. Units publish no
+    // Constructing state, and since the grey matting hand-ins no showcase sphere ships the
+    // legacy slate manifest that aliased one to its Idle frames, so when no shipped sphere has
+    // one, the first showcase sphere gets that alias in a temporary root
+    // (`fixture_root::root_with_constructing_alias`).
+    let constructing = |textures: &std::path::Path, slug: &str| {
+        asset_baker::FlipbookAtlasMeta::load_from_ron(
+            &textures.join(format!("{slug}.flipbook.ron")),
+        )
+        .is_ok_and(|meta| meta.actions.contains_key(&AnimState::Constructing))
+    };
+    let is_dome = |shape: &ShapeKind| matches!(shape, ShapeKind::BuildingDome { .. });
+    let shipped = shipped_assets();
+    let fixture = if lineup.archetypes(catalog).any(|archetype| {
+        !is_dome(&archetype.shape) && constructing(&shipped.join("textures"), &archetype.slug)
+    }) {
+        None
+    } else {
+        let sphere = lineup
+            .archetypes(catalog)
+            .find(|archetype| {
+                !is_dome(&archetype.shape)
+                    && shipped
+                        .join("textures")
+                        .join(format!("{}.flipbook.ron", archetype.slug))
+                        .is_file()
+            })
+            .ok_or("the showcase lineup has a sphere with media")?;
+        Some(fixture_root::root_with_constructing_alias(
+            &shipped,
+            &sphere.slug,
+        ))
+    };
+    let assets = fixture
+        .as_ref()
+        .map_or(shipped.clone(), |root| root.path().to_path_buf());
+    let textures = assets.join("textures");
     let shapes: Vec<(usize, bool)> = lineup
         .archetypes(catalog)
         .enumerate()
-        .filter(|(_, archetype)| {
-            asset_baker::FlipbookAtlasMeta::load_from_ron(
-                &textures.join(format!("{}.flipbook.ron", archetype.slug)),
-            )
-            .is_ok_and(|meta| meta.actions.contains_key(&AnimState::Constructing))
-        })
-        .map(|(index, archetype)| {
-            (
-                index,
-                matches!(archetype.shape, ShapeKind::BuildingDome { .. }),
-            )
-        })
+        .filter(|(_, archetype)| constructing(&textures, &archetype.slug))
+        .map(|(index, archetype)| (index, is_dome(&archetype.shape)))
         .collect();
     assert!(
         shapes.iter().any(|(_, dome)| *dome) && shapes.iter().any(|(_, dome)| !*dome),
@@ -258,12 +298,15 @@ fn construction_slider_reaches_the_selected_dome_or_sphere() -> TestResult {
     );
 
     for (selected, is_dome) in shapes {
-        let mut app = scene_app(client::LabState {
-            anim_state: AnimState::Constructing,
-            build_progress: PROGRESS,
-            selected_hero_index: selected,
-            ..default()
-        })?;
+        let mut app = scene_app_from(
+            &assets,
+            client::LabState {
+                anim_state: AnimState::Constructing,
+                build_progress: PROGRESS,
+                selected_hero_index: selected,
+                ..default()
+            },
+        )?;
         app.add_systems(Update, client::sync_lab_preview_system);
         app.update();
         app.update();
@@ -512,7 +555,7 @@ fn lab_preview_plays_the_selected_slice_on_the_shared_clock() -> TestResult {
 }
 
 /// D-9: the inspector portrait shows the frame the selected bubble shows, from the selected
-/// state's slice only, as rows of the portrait strip.
+/// state's slice only (the render world copies that atlas layer into the portrait, B-388).
 #[test]
 fn lab_portrait_shows_the_selected_bubbles_frame() -> TestResult {
     let (selected, meta) = lineup_slot_with(AnimState::Idle)?;
@@ -535,14 +578,6 @@ fn lab_portrait_shows_the_selected_bubbles_frame() -> TestResult {
             (slice.start_frame..slice.start_frame + slice.frame_count).contains(&portrait.layer),
             "layer {} is outside the Idle slice",
             portrait.layer
-        );
-        let total = meta.total_frames as f32;
-        assert_eq!(
-            portrait.rows,
-            [
-                portrait.layer as f32 / total,
-                (portrait.layer + 1) as f32 / total
-            ]
         );
         seen.insert(portrait.layer);
     }
