@@ -15182,3 +15182,239 @@ Evidence §10.73. Branch `b265-trace` from `main` `facc46ab`. Development seeds 
   Amendment 58 / §62, `WP109`, S-H160 and `D-H30`, unless the orchestrator has assigned them elsewhere.
 - Out of scope (charter §8, the agent's call): the melee keep (Uc), and any change to the contact rules (owner
   rules).
+
+## 62. Amendment 58 (design agent for the orchestrator, 2026-12-17) — Rule `D-H29` Made Build-Ready: an Automatic Choice Takes a Top-Rank Candidate Inside Weapon Reach Before One Outside It, for Every Weapon and Every Pipeline (Phase 4 Is Shared); B-265's Open Part and Its Ranged Twin B-398; One Pre-registered Trial, Trial U (`WP108`–`WP109`)
+
+- **Author:** a design agent for the orchestrator. Charter §6, full plan: the rule moves battle outcomes, goldens and
+  a guard's floors. **Planning base:** branch `b265-trace` `6fe3e123` (Amendment 57 on `main` `facc46ab`, checksum
+  schema 94). **Branch:** `plan-dh29`. Docs only; nothing was built or measured, so evidence §10.74 is not used.
+- **Inputs:** §61 (B-265 decomposed, `D-H29` outlined), evidence §10.73 (arms H, S, Ua, Uc), §31.5 (5.0.14's
+  acquisition rules and their basis), §32 (`D-H11′`, the melee flag), §11.13 (guards 1–3), Amendment 7's `D-H7e`;
+  `crates/sim_core/src/target_acquisition.rs` (`decide_acquisition`, `scan_candidates`, `reaches_from_here`,
+  `keeps_non_melee_chase`), `combat.rs` (`TargetPriorityKey`); owner rules Q0162 and Q0190 (a).
+- **Supersedes** §61.2's outline where they differ: the scope (§62.2, every weapon and every automatic choice, not
+  `LeastTurning` alone), the rank condition (§62.2 item 2, which the outline and the probe arm Ua did not state),
+  and S-H159's wording (§62.8), which assumed a `LeastTurning`-only rule. §61.2's `WP108` steps are replaced by §62.9.
+- **Not reopened:** the melee keep (§10.73's Uc; §31.13 item 2), `D-H11′`'s keep when no candidate is in reach,
+  `D-H7e`, the frontier's spill-over, the contact rules, battle 27's mobility and fill gap (§61.1).
+
+### 62.1 The defect, and its two instances
+
+Phase 4 ranks scan candidates by `TargetPriorityKey` (rank = threat, attack target priority, primary weapon; then the
+archetype's tie-break; then the entity id) and, whenever it chooses anew, takes the smallest key. Weapon reach plays
+no part in the key. So whenever the best key lies outside weapon reach while another candidate of the same rank lies
+inside it, the unit chooses (or keeps) a target it cannot strike and walks past one it can:
+
+1. **B-265 (open part; `LeastTurning`, every pipeline).** A re-sort of an out-of-reach automatic chase prefers the
+   enemy needing the least turn, typically ahead of a moving hull: battle 27's ultralisks do this on 18.1 % (H) and
+   19.7 % (S) of their live ticks (§10.73).
+2. **B-398 (new; every tie-break, every weapon).** The same choice under `Closest` and `ClosestToPrevious`, where the
+   nearest centre is not the nearest edge (mixed collision radii) or the previous target's neighbour lies out of reach;
+   and, under `Horizon`, `D-H11′`'s keep (`keeps_non_melee_chase`), which keeps an out-of-reach ranged chase unless
+   the scan's **best** is in reach, so it ignores a same-rank candidate in reach whenever the best key lies outside.
+   Initial acquisition (`Engagement::Seek`) has the same blind spot: an idle unit can take an out-of-reach target
+   while one of equal rank is in reach. Not measured; registered so that `WP108`'s attribution has a name for it.
+
+### 62.2 Rule `D-H29` (every movement pipeline; Phase 4 is shared)
+
+**Statement.** Whenever `decide_acquisition` chooses a target from its scan for an automatic engagement
+(`Engagement::Seek`, or `Engagement::Acquired` whose decision reaches the scan), let `best` be the smallest key of
+the scan (today's choice) and `best_in_reach` the smallest key among the scan's candidates that the unit's weapon
+reaches from where it stands. If `best_in_reach` exists **and has the same rank as `best`** (`rank()` equal), the
+decision continues with `best_in_reach` in place of `best`; otherwise with `best`, as today. Everything after the
+substitution (`D-H11′`'s keep, the in-reach keep against an equal, `D-H7e`, the engage) is unchanged code reading the
+substituted key.
+
+1. **Who.** Every unit and weapon, melee or ranged, under every pipeline (`Horizon`, `Solver`, `Legacy`), because
+   the defect is in Phase 4, which they share. No identity, archetype flag or constant is read: the rule reads the
+   key's rank and the reach test, which are capability data (`WeaponSpec` range, `min_range`, the stance's weapon,
+   the zone; charter §3.3). The derived Nocturne Coven and Sylvan Swarm rows need nothing.
+2. **Why the rank condition.** Rank decides before reach, as it already does for a kept target (invariant 3: an
+   in-reach target is kept unless a candidate of higher rank is in scan range). Without the condition a unit would
+   take a lower-rank target in reach, and on the next tick the in-reach keep would trade it for the higher-rank one
+   out of reach: a two-tick oscillation. With it, reach orders candidates only within the top rank, which is where
+   the tie-break orders them today. In battle 27 (one enemy type) the condition never binds, so §10.73's arm Ua is
+   the rule there.
+3. **Why ranged too (the SC2 reason).** 5.0.14 sets `ContinuousScan` on no unit weapon the catalog models (§31.5);
+   the switch "when a candidate enters weapon range" and the sorts ranking "units outside weapon range" (§10.73 step 4)
+   are properties of the acquisition search, not of melee weapons. Liquipedia *Automatic Targeting* states them for
+   every unit. A melee-only rule would leave B-398's ranged instance, which `D-H11′` makes stickier under `Horizon`.
+   **Basis flagged** as in §31.5: the switch rule is the wikis' account of the editor, consistent with the data
+   (`ContinuousScan` unset; `KaiserBlades` `AcquirePrioritization ByAngle`, `Options Melee`, `liberty`
+   WeaponData.xml:430–439). The SC2 wiki mirror was read as secondary and is not quoted.
+4. **Why initial acquisition too.** Without it a seeking unit takes the out-of-reach best and switches to the in-reach
+   one a tick later (its chase is then out of reach and re-sorts): one extra switch per acquisition, counted by guard 2.
+5. **The reach test.** Exactly `reaches_from_here`'s predicate (the stance's weapon against the candidate's plane,
+   usable; edge-to-edge distance at most the effective range, `entity_weapon_range_of` plus both radii; outside the
+   minimum range; zone admitted). In the scan loop it is evaluated from the loop's own figures: the loop already has
+   the weapon, `dist`, `radii`, the min-range and zone filters, and `acquisition_reach`'s range. `WP108` factors the
+   comparison into one helper used by both `reaches_from_here` and the loop, and proves by test 6 (§62.6) that
+   `acquisition_reach(..).0 == entity_weapon_range_of(..)` for every catalog archetype, weapon and range research.
+
+**What does not change.**
+
+- **Hold Position, tracking and stand-fast units** (`Engagement::Hold`, `Engagement::Track`, `stands_fast`): their
+  scan is already `stationary` and admits only candidates in reach, so `best_in_reach == best`. Hold never moves.
+- **Explicit attack orders** (`Engagement::Explicit`): returned before the scan (invariant 1); a player's target is
+  never replaced, in reach or not.
+- **Attack-move:** a unit on attack-move acquires through `Seek` and chases through `Acquired`, so `D-H29` applies to
+  its choices; the attack-move order itself and its resumption after the automatic attack are unchanged.
+- **A held target in reach** is kept against an equal-rank candidate (unchanged); against a higher rank it is replaced
+  by the higher rank's in-reach member if there is one.
+- **The weapon's own target, tracked turrets, calls for help:** other scans, unchanged (`ScanScope::own_target`,
+  `tracked`; `D-H7s′`).
+- **Movement:** no movement code changes. The frontier's spill-over (§31.13 item 2) may still move a melee chase
+  to an out-of-reach target; whether Phase 4 then hands it back is measured (bar U5).
+
+**Interaction with kept rules.** `D-H11′` keeps a non-melee out-of-reach chase unless `best` is in reach; after the
+substitution, `best` is in reach exactly when a top-rank candidate is, so `D-H11′` now releases in that case and keeps
+otherwise, as 5.0.14 says. `D-H7e` fires only when `best` is not in reach, so it is untouched when a top-rank candidate
+is in reach. `is_top_threat`'s skip is unchanged (it skips only when the held target is in reach).
+
+### 62.3 Determinism, checksum and goldens
+
+- **Determinism.** Integer comparisons of `TargetPriorityKey` (fixed-point `SimScalar` tie-break, `EntityId`) and of
+  `SimScalar` distances; no float, no `HashMap`/`HashSet`, no allocation (two `Option<TargetPriorityKey>` in the
+  existing `ScanResult`). Ties end on the entity id as today, so the choice is independent of scan order
+  (`PermDiff == 0`).
+- **Checksum: no schema bump.** The rule adds no state; it changes which existing value (`current_target`, the
+  acquired order) is written. `CHECKSUM_SCHEMA_VERSION` stays what `main` has at `WP108`; no provisional number is
+  taken.
+- **Goldens.** The checkpoint checksums of the four fixtures (`golden_replay.ron`, `golden_replay_orders.ron`,
+  `golden_replay_coven.ron`, `golden_replay_swarm.ron`) and the `Horizon`/`Solver` pins move wherever a unit chose
+  differently. `WP108` re-records them **once**, on its final tree, at the unchanged schema, with the recorder the
+  fixtures' tests document, and traces each fixture's first differing checkpoint to a `D29` print (§62.7) of a unit at
+  or before it. The phase-order fixture's observed situations must still occur (its own test).
+
+### 62.4 Throughput
+
+Per candidate, one comparison and one key comparison under `Option`; per decision, one rank comparison. No catalog
+lookup is added (the helper reads the loop's figures). **Bar:** every C-0 callgrind row at most **+2 %** M instructions
+per tick against B's same row, and at least 54 projected ticks per second; every release bench scenario at least 25
+ticks per second (charter §3.1). A miss stops (S-H160); no optimisation is tried inside `WP108`.
+
+### 62.5 Predicted moves (information; the bars are §62.7)
+
+- **Battle 27** (`27_100_lings_vs_8_ultralisks`): §10.73's Ua. `Horizon` about **0.070 / 7.6** (Ua 0.0705 / 7.55),
+  `Solver` about 0.113 / 11.2; the zerglings still lose every run, about 136 ticks sooner on `Horizon`. Guard 1's
+  floors (0.1768 / 17.54) fail and are restated under Q0190 (a) (§62.8). The zerglings (`Closest`, one enemy radius)
+  choose as before: the nearest centre is the nearest edge, so their in-reach candidate, if any, is already `best`.
+- **Likely to move:** every battle with a `LeastTurning` or `ClosestToPrevious` row (the hellion, hellbat and
+  ultralisk analogues and their derived rows; battles 9a, 9b, 10, 14, 15, 27, 44, 45 by name, and any other a
+  `WP108` census of the fixture finds), and battles where candidates of one rank have mixed radii or a zone.
+- **May move:** any battle with an out-of-reach automatic chase (B-398's ranged instance), the showcase, harness
+  families with automatic chases. Every move must be attributed (U3).
+- **Predicted byte-identical:** battles of one unit against one unit (a single candidate), clashes and harness scenes
+  with no automatic attack.
+
+### 62.6 Tests (`WP108`; red where marked; no identity, scenes chosen by properties, C5)
+
+New file `crates/sim_core/tests/acquisition_in_reach_tests.rs`, unit tests in `target_acquisition.rs`. Each red test
+runs under `Horizon` and `Solver`.
+
+1. **Red (B-265):** a `LeastTurning` melee chaser moving, its acquired target out of reach ahead, an equal-rank enemy
+   in reach beside it: it takes the one beside it on the next Phase 4 and strikes it.
+2. **Red (B-398, mixed radii):** a `Closest` ranged chaser; the nearest-by-centre candidate is out of reach, a larger
+   one of equal rank is in reach: it takes the larger. Under `Horizon` the base keeps its held target (`D-H11′`), under
+   `Solver` it takes the smaller: red on both.
+3. **Red (seek):** an idle unit with the scene of test 2 takes the in-reach candidate at its first acquisition and
+   makes no switch on the following 25 ticks.
+4. **Green before and after (rank):** an in-reach candidate that is not a threat and an out-of-reach threat: the unit
+   takes the threat, and over 50 ticks it never takes the non-threat (no oscillation).
+5. **Green before and after (orders):** a Hold Position unit with test 1's scene never moves; an explicit attack on the
+   out-of-reach enemy is kept while the other stands in reach; an attack-moving unit takes the in-reach enemy and, once
+   no enemy remains, resumes its attack-move to the same point.
+6. **Reach equivalence (unit):** for every catalog archetype and stance weapon, with and without each range research,
+   in a zone mode where one exists, and across `min_range`: the loop's reach test equals `reaches_from_here` on a
+   grid of distances around the boundary, and `acquisition_reach(..).0 == entity_weapon_range_of(..)`.
+7. **Permutation:** test 1's and test 2's scenes with entity ids permuted choose the same enemy (by position);
+   `solve_horizon_is_bit_identical_across_body_permutations` green.
+8. Guard tests: `horizon_guard_tests` battle 27 floors restated (§62.8); switch caps unrestated.
+
+### 62.7 Trial U: bars (registered now, before any build; development seeds and XD only)
+
+- **Arms.** **B** = `main` at `WP108`'s start, re-measured first. **BU** = B + `D-H29` as built from §62.2 (the real
+  code, not a scratch patch). **BUd** = BU + a print `D29 <tick> <unit> <whole-key best> -> <in-reach best>` on every
+  decision where the substitution changed the key (env-gated in a scratch print diff, never committed). Hashed in
+  `~/scratch/<NAME>/PREREG.md` with this section verbatim before any BU run. One run each; nothing tuned (Q0162).
+- **Seed sets.** The matrix's 24 development seeds as `horizon_guard_tests` plays them (seeds of record plus the first
+  positive integers not of record), both pipelines; the 13 harness families and the mirror at their development
+  seeds; the showcase skirmish; the clashes. **XD 7,000,001–7,010,000** only on BU and B in `WP109` (bar U7).
+  Forbidden: HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, seeds 500,001–500,016.
+- **U0 (premise).** B reproduces §10.73's H and S rows (engaged share, strikes, ultralisk far-pick share) if no
+  simulation crate moved since `facc46ab`; otherwise the figures are reported. If B's ultralisk far-pick share on
+  `Horizon` is below 0.09 (half of 0.181), the trial stops: the cause is gone (S-H159).
+- **U1 (the cause).** On BUd, at the end of Phase 4: no automatic chase (`Acquired`) holds a target out of reach
+  while a candidate of its target's rank is in reach and admitted (exactly 0 unit-ticks, both pipelines, all
+  development runs of the matrix). Battle 27's ultralisk far-pick share (§10.73 footnote 1, measured after
+  movement) at most 0.02 on each pipeline.
+- **U2 (battle 27).** BU `Horizon`: engaged share in [0.050, 0.095] and strikes in [5.5, 10.0] per 1,000; `Solver`:
+  [0.085, 0.140] and [8.5, 14.0]; the zerglings lose 24 of 24 on both.
+- **U3 (attribution).** Every moved battle (either pipeline), harness family, showcase run and clash: on its first moved
+  seed, a `D29` line of some unit at or before the first differing tick.
+- **U4 (no new failure).** The registered classifier adds no flag and turns no decisive run into a stall or clock end;
+  guard 3's list is not extended; expectation misses not above B's except restatements under Q0190 (a), each with a
+  trace (§62.8); `--permute 7` H-3 0 of 14,000; `hold_moved_clean_ticks` and enemy pushes in the harness equal to
+  B's; a lane-fight winner change is reported (S-H51).
+- **U5 (no churn).** Guard 2's switch caps (§11.13 (2), as `horizon_guard_tests` holds them) hold **unrestated** for
+  battles 26–29. Automatic two-cycles (A → B → A within 25 ticks, any path) summed over the matrix's development runs
+  at most B's; every two-cycle with a `D29` leg is listed with the path of its other leg (spill-over, `D-H7e`,
+  acquisition).
+- **U6 (throughput).** §62.4.
+- **U7 (XD, `WP109`).** On XD, BU has no family worse than B under the registered classifier, and no new flag.
+
+### 62.8 Stop rules and the restatement procedure
+
+- **S-H159 (restated; premise and attribution).** `WP108` stops and reports, restating nothing, if U0's premise
+  fails; if any moved battle, family, showcase run or clash lacks U3's `D29` line; if a golden moves with no `D29`
+  line at or before its first difference; or if U1, U2, U4 or U5 fails. The failure is traced and recorded; no other
+  scope, rank condition, keep or constant is tried, and B-265 / B-398 stay open.
+- **S-H160 (build and throughput).** U6 or U7 missed: the build is reverted (the branch is not landed) and the miss
+  recorded; no optimisation or scope change follows inside this trial. A change of `main` after `WP108`'s
+  measurement re-measures B and BU on that `main` before landing. One heavy measurement at a time, queued under the
+  gate lock.
+- **Q0190 (a) restatement (only if U0–U5 pass).** Each moved battle whose fixture expectation, guard floor or claim
+  no longer holds is restated, in the same commit as the rule: the new figure is BU's measured value (ratio of sums
+  over the 24 development runs, rounded down at the guard's precision: four decimals for share, two for strikes), and
+  the evidence carries for it (i) §10.73's decomposition (battle 27), (ii) the first moved seed's trace: tick, unit,
+  the whole-key best and the in-reach best from `D29`, and the fight's outcome on B and BU, and (iii) one sentence of
+  the 5.0.14 reason (§62.2 item 3). Battle 27's floors are expected to be restated this way (guard 1). A winner that
+  flips is restated the same way and reported in the hand-back.
+
+### 62.9 Work packages
+
+| WP | Scope | Size | Depends on | Done when |
+|---|---|---|---|---|
+| `WP108` | **Build and trial (an Opus build agent, one at a time).** Merge `main`; `PREREG.md` hashed (§62.7 and §62.8 verbatim, B's sha); B re-measured (U0); tests 1–5 written red/green as marked, then the rule: `ScanResult::best_in_reach`, the shared reach helper, the substitution in `decide_acquisition` (rustdoc on invariant 3 of the module doc and on `decide_acquisition` citing §62.2 and §31.5; no constant), tests 6–7; BU and BUd on the development sets (matrix both pipelines, families, showcase, clashes; queued under the gate lock); bars U0–U5 read once; if met: §62.8's restatements, goldens and pins re-recorded once, `DESIGN.md` rows (§62.10), clippy, fmt, `cargo gate quick`; then `RUN.sh` for U6–U7 (C-0, bench, XD on B and BU) written and handed to the orchestrator. | M (about 150 lines of code and 250 of tests; the matrix and family runs ≈ 1 h under the lock) | §62 | Bars U0–U5 recorded in evidence §10.74 with a verdict line; tree committed with the rule, or reverted with the stop recorded. |
+| `WP109` | **Read (a Sonnet reader).** Only if `WP108` passed. Read `RUN.sh`'s outputs once against U6 and U7; record §10.74's second half and the verdict in this section's "as built" note; on a miss, S-H160 (revert). The package gate is then run by the verifier as usual. | S | `WP108`, `RUN.sh` done | Verdict recorded; branch ready for the orchestrator's merge or reverted. |
+
+**File ownership (`WP108`).** `crates/sim_core/src/target_acquisition.rs`; the new test file; `horizon_guard_tests.rs`
+(battle 27 floors only, and any restated floor); `crates/sim_core/tests/fixtures/` (goldens; `matchup_matrix.ron`
+expectations only by §62.8); the pins; `DESIGN.md`; this plan's "as built" note; the evidence. **Untouched:**
+`movement/` (no movement change), `combat.rs` (the key's definition), `checksum*`, the catalog, `sim_map`,
+`sim_types`, `client`.
+
+### 62.10 Records, decisions and out of scope
+
+- **`DESIGN.md`.** §4 B-265: points to §62 (fix `D-H29` planned, trial U). §4 **B-398** registered now (open; §62.1
+  item 2). When `WP108` lands: both rows marked fixed with the commit and the restated battles; the "Movement and
+  pathfinding" or acquisition status row in §4 gains one sentence (an automatic choice prefers a top-rank candidate
+  in reach); §5's throughput table is updated only if the bench figures move. (The brief's "DESIGN §8" does not exist:
+  `DESIGN.md` has sections 1–6; §4 holds the bug register and §5 the throughput.)
+- **Owner question Q0247 (filed, `docs/questions/open/0247-dh29-scope.md`, not blocking).** Whether `D-H29` covers
+  every weapon and initial acquisition (default, §62.2), melee chases only, or `LeastTurning` chases only, and whether
+  battle 27's floors may be restated downward under Q0190 (a). Default meanwhile: every weapon, every automatic choice,
+  restated under Q0190 (a) with traces.
+- **Decided (agent's call, charter §8).**
+  1. Scope: every weapon, every pipeline, `Seek` and `Acquired` (§62.2 items 1, 3, 4).
+  2. The rank condition (§62.2 item 2), not stated by the outline: it prevents an oscillation the outline's form
+     would create when ranks differ, and is identical to arm Ua in battle 27.
+  3. No schema bump (§62.3); no constant; no new state.
+  4. Not measured in planning: the prediction rests on §10.73's arm Ua (battle 27); the scope beyond it is
+     attributed by U3 rather than predicted per battle. Evidence §10.74 is left to `WP108`.
+- **Numbers.** Amendment 58 / §62, rule `D-H29`, trial U, stop rules S-H159 (restated) and S-H160, `WP108`–`WP109`,
+  evidence §10.74 (reserved for `WP108`), Q0247, B-398. No schema number.
+- **Out of scope:** the melee keep (§10.73 Uc; §31.13 item 2); `D-H11′`'s keep when nothing is in reach; the frontier's
+  spill-over; battle 27's mobility and standing fill (§61.1, owner contact rules); scan range and the call for help
+  (B-13); the weapon's own target and tracked-turret scans (their scope already requires reach or is a separate
+  5.0.14 rule).
