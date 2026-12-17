@@ -263,7 +263,10 @@ impl ScatterRules {
         for (name, value) in [
             ("tall_per_100_cells", self.tall_per_100_cells),
             ("small_per_100_cells", self.small_per_100_cells),
-            ("ground_cover_per_100_cells", self.ground_cover_per_100_cells),
+            (
+                "ground_cover_per_100_cells",
+                self.ground_cover_per_100_cells,
+            ),
             ("decals_per_100_cells", self.decals_per_100_cells),
         ] {
             if !(0.0..=100.0).contains(&value) {
@@ -530,7 +533,12 @@ impl DoodadLook {
     }
 
     /// The first rule of a decal look it breaks.
-    fn validate_decal(&self, opacity: f32, roughness: f32, normal_strength: f32) -> Result<(), String> {
+    fn validate_decal(
+        &self,
+        opacity: f32,
+        roughness: f32,
+        normal_strength: f32,
+    ) -> Result<(), String> {
         if !(self.footprint_units > 0.0 && self.footprint_units <= DECAL_MAX_SIDE_UNITS) {
             return Err(format!(
                 "footprint_units {} is not in (0, {DECAL_MAX_SIDE_UNITS}]",

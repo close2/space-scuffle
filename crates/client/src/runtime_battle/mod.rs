@@ -74,6 +74,9 @@ pub struct BattleDefinition {
     /// The map's terrain decals from its decoration sidecar, validated at load; `None` when it
     /// has none (plan `2026-12-16-map-look` D-7, D-9).
     pub decals: Option<crate::terrain::TerrainDecals>,
+    /// The map's doodad sprites from the same sidecar, validated at load; `None` when it has
+    /// none (plan `2026-12-16-map-look` D-9, D-10).
+    pub doodads: Option<crate::doodads::MapDoodads>,
     /// Authored map-object sprite definitions used by the game scene.
     pub visuals: MapVisualCatalog,
     /// Validated ownership palette prepared from the same external visual catalog.
@@ -190,11 +193,18 @@ impl BattleDefinition {
             .get(&document.metadata.theme)
             .ok_or_else(|| BattleLoadError::Theme(document.metadata.theme.clone()))?
             .clone();
+        let site = asset_baker::doodads::site::DecorSite::from_document(&document);
         let decals = crate::terrain::load_map_decals(
             assets_root,
             &scenario.map,
             &document.metadata.theme,
-            &document.to_game_map()?,
+            &site,
+        )?;
+        let doodads = crate::doodads::load_map_doodads(
+            assets_root,
+            &scenario.map,
+            &document.metadata.theme,
+            &site,
         )?;
         let visuals: MapVisualCatalog =
             read_ron(&assets_root.join("catalog/map_entity_visuals.ron"))?;
@@ -227,6 +237,7 @@ impl BattleDefinition {
             loadouts,
             theme,
             decals,
+            doodads,
             visuals,
             palette,
         };

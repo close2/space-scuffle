@@ -238,7 +238,10 @@ impl DecorSite {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, reason = "a failed invariant should fail the test")]
+#[allow(
+    clippy::expect_used,
+    reason = "a failed invariant should fail the test"
+)]
 mod tests {
     use super::*;
 
@@ -295,11 +298,7 @@ mod tests {
     #[test]
     fn listed_keep_outs_come_before_ramps_and_outside_points_have_no_cell() {
         let mut site = site_with_ramp_at(1, 1);
-        site.add_keep_out(KeepOut::around_cells(
-            KeepOutKind::Resource,
-            (1, 1),
-            (1, 1),
-        ));
+        site.add_keep_out(KeepOut::around_cells(KeepOutKind::Resource, (1, 1), (1, 1)));
         assert_eq!(
             site.keep_out_at(90, 90).map(|k| k.kind),
             Some(KeepOutKind::Resource)

@@ -35,6 +35,7 @@ use asset_baker::doodads::decal_bake::DECAL_TEXTURE_SIZE;
 use asset_baker::doodads::decor::{
     load_sidecar, resolve_decals, DecalLayout, DecorError, DECAL_SLOTS_PER_CELL,
 };
+use asset_baker::doodads::site::DecorSite;
 use asset_baker::doodads::{DoodadCatalog, DoodadError, DoodadTheme};
 use asset_baker::{linear_to_srgb, srgb_to_linear, TerrainThemeError};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
@@ -42,7 +43,6 @@ use bevy::prelude::*;
 use bevy::render::render_asset::RenderAssetUsages;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use image::RgbaImage;
-use sim_map::GameMap;
 use std::path::Path;
 
 /// A map's validated decals and the doodad theme whose layers they name.
@@ -87,7 +87,7 @@ pub fn load_map_decals(
     assets_dir: &Path,
     map_path: &Path,
     theme_slug: &str,
-    map: &GameMap,
+    map: &DecorSite,
 ) -> Result<Option<TerrainDecals>, DecalLoadError> {
     let Some(file) = load_sidecar(&assets_dir.join(map_path))? else {
         info!(

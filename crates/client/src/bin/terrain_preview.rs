@@ -42,6 +42,7 @@
 //! - Exit `3`: The terrain hierarchy could not be spawned; the typed error is printed.
 
 use asset_baker::doodads::decor::{resolve_decals, DecorFile};
+use asset_baker::doodads::site::DecorSite;
 use asset_baker::doodads::DoodadCatalog;
 use asset_baker::{TerrainTheme, TerrainThemeCatalog, TerrainThemeError};
 use bevy::app::AppExit;
@@ -203,6 +204,8 @@ struct PreviewScene {
     cliff_shape: CliffShape,
     /// The decals drawn, if any.
     decals: Option<TerrainDecals>,
+    /// The doodad sprites of the same sidecar (plan `2026-12-16-map-look` D-10).
+    doodads: Option<client::doodads::MapDoodads>,
     /// The fog look and the field level every cell is shaded at, with `--fog-level`.
     fog: Option<(FogOfWarParams, u8)>,
 }
@@ -213,13 +216,17 @@ impl PreviewScene {
     fn load(assets_dir: PathBuf, args: &CliArgs) -> Result<Self, PreviewError> {
         let (map, slug) = (args.map.as_path(), args.theme.as_deref());
         let map_path = assets_dir.join(map);
-        let map = MapFile::load(&map_path)
+        let doc = MapFile::load(&map_path)
             .and_then(|file| file.decode())
-            .and_then(|doc| doc.to_game_map())
             .map_err(|source| PreviewError::Map {
-                path: map_path,
+                path: map_path.clone(),
                 source,
             })?;
+        let site = DecorSite::from_document(&doc);
+        let map = doc.to_game_map().map_err(|source| PreviewError::Map {
+            path: map_path,
+            source,
+        })?;
         let themes_path = assets_dir.join("catalog/terrain_themes.ron");
         let catalog = TerrainThemeCatalog::load(&themes_path)?;
         let theme = match slug {
@@ -237,7 +244,8 @@ impl PreviewScene {
         .clone();
         // The same runtime loader the battle uses, so the preview draws the battle's cliffs.
         let catalogs = RuntimeCatalogs::load_from_directory(assets_dir.join("catalog"))?;
-        let decals = load_decals(&assets_dir, args, &theme.slug, &map)?;
+        let decals = load_decals(&assets_dir, args, &theme.slug, &site)?;
+        let doodads = load_doodads(&assets_dir, args, &theme.slug, &site)?;
         let fog = match args.fog_level {
             Some(level) => {
                 let mut params = FogOfWarLook::load(&assets_dir)?.params();
@@ -253,6 +261,7 @@ impl PreviewScene {
             map,
             theme,
             decals,
+            doodads,
             fog,
         })
     }
@@ -263,7 +272,7 @@ fn load_decals(
     assets_dir: &Path,
     args: &CliArgs,
     theme: &str,
-    map: &GameMap,
+    map: &DecorSite,
 ) -> Result<Option<TerrainDecals>, PreviewError> {
     if args.no_decor {
         return Ok(None);
@@ -279,6 +288,34 @@ fn load_decals(
         theme: doodads,
         layout,
     }))
+}
+
+/// The doodad sprites `args` ask for: none, another sidecar's, or the map's own.
+fn load_doodads(
+    assets_dir: &Path,
+    args: &CliArgs,
+    theme: &str,
+    map: &DecorSite,
+) -> Result<Option<client::doodads::MapDoodads>, PreviewError> {
+    if args.no_decor {
+        return Ok(None);
+    }
+    let Some(decor) = &args.decor else {
+        return Ok(client::doodads::load_map_doodads(
+            assets_dir, &args.map, theme, map,
+        )?);
+    };
+    let file = DecorFile::load(&assets_dir.join(decor)).map_err(DecalLoadError::from)?;
+    let catalog = DoodadCatalog::load_from_assets(assets_dir).map_err(DecalLoadError::from)?;
+    let doodads = catalog.theme(theme).map_err(DecalLoadError::from)?.clone();
+    let layout = asset_baker::doodads::decor::resolve_sprites(&file, theme, &doodads, map)
+        .map_err(DecalLoadError::from)?;
+    Ok(
+        (!layout.sprites.is_empty()).then_some(client::doodads::MapDoodads {
+            theme: doodads,
+            layout,
+        }),
+    )
 }
 
 /// Creates `path` and its parents.
@@ -479,6 +516,7 @@ fn main() -> Result<AppExit, PreviewError> {
     )
     .add_plugins((
         TerrainPlugin,
+        client::doodads::DoodadPlugin,
         client::render_compatibility::RenderCompatibilityPlugin,
     ))
     .insert_resource(pipeline_sync.clone())
@@ -516,6 +554,7 @@ fn setup_preview_scene(
     mut commands: Commands<'_, '_>,
     mut meshes: ResMut<'_, Assets<Mesh>>,
     mut terrain_materials: ResMut<'_, Assets<client::terrain::TerrainMaterial>>,
+    mut doodad_materials: ResMut<'_, Assets<client::doodads::DoodadMaterial>>,
     mut std_materials: ResMut<'_, Assets<StandardMaterial>>,
     mut images: ResMut<'_, Assets<Image>>,
     scene: Res<'_, PreviewScene>,
@@ -526,7 +565,7 @@ fn setup_preview_scene(
     // terrain's default overlays (the editor grid).
     let overlay_flags = (state.pose_set == PoseSet::Topdown).then_some(0);
     // Spawn terrain hierarchy, lighting, and void backdrop
-    if let Err(error) = spawn_terrain_owned(
+    let fog_field = match spawn_terrain_owned(
         &mut commands,
         &mut meshes,
         &mut terrain_materials,
@@ -544,9 +583,33 @@ fn setup_preview_scene(
         },
         scene.decals.as_ref(),
     ) {
-        eprintln!("CRITICAL: cannot spawn the terrain hierarchy: {error}; exiting code 3");
-        exit_events.send(AppExit::Error(EXIT_CODE_SPAWN_FAILED));
-        return;
+        Ok(fog_field) => fog_field,
+        Err(error) => {
+            eprintln!("CRITICAL: cannot spawn the terrain hierarchy: {error}; exiting code 3");
+            exit_events.send(AppExit::Error(EXIT_CODE_SPAWN_FAILED));
+            return;
+        }
+    };
+    if let Some(doodads) = &scene.doodads {
+        let spawn = client::doodads::DoodadSpawn {
+            map: &scene.map,
+            assets_dir: &scene.assets_dir,
+            fog_field,
+            fog_of_war: scene.fog.map(|(params, _)| params),
+            owner: None,
+        };
+        if let Err(error) = client::doodads::spawn_doodads(
+            &mut commands,
+            &mut meshes,
+            &mut doodad_materials,
+            &mut images,
+            doodads,
+            spawn,
+        ) {
+            eprintln!("CRITICAL: cannot spawn the doodads: {error}; exiting code 3");
+            exit_events.send(AppExit::Error(EXIT_CODE_SPAWN_FAILED));
+            return;
+        }
     }
 
     // Spawn the 3D camera at the first shot
@@ -573,6 +636,7 @@ fn apply_preview_fog(
     scene: Res<'_, PreviewScene>,
     handle: Option<Res<'_, TerrainMaterialHandle>>,
     mut materials: ResMut<'_, Assets<client::terrain::TerrainMaterial>>,
+    mut doodad_materials: ResMut<'_, Assets<client::doodads::DoodadMaterial>>,
     mut images: ResMut<'_, Assets<Image>>,
 ) {
     let (Some((_, level)), Some(handle)) = (scene.fog, handle) else {
@@ -580,8 +644,13 @@ fn apply_preview_fog(
     };
     let mut field = create_fog_field_image(scene.map.width(), scene.map.height());
     field.data.fill(level);
+    let field = images.add(field);
     if let Some(material) = materials.get_mut(&handle.0) {
-        material.extension.fog_field = images.add(field);
+        material.extension.fog_field = field.clone();
+    }
+    // The doodads share the terrain's field (D-10).
+    for (_, material) in doodad_materials.iter_mut() {
+        material.fog_field = field.clone();
     }
 }
 

@@ -26,8 +26,7 @@ use workspace_checks::{
     no_discarded_results_in_simulation, no_embedded_assets, no_mutable_statics, no_work_markers,
     notebook_references, performance_rationale_format, plan_index, readme, render, repo_root,
     seeded_draws_name_a_fixed_width, simulation_clippy_config, simulation_never_names_decorations,
-    test_subjects, tracked_files,
-    typed_library_errors, Finding, FloatAllowance, SIMULATION_CRATES,
+    test_subjects, tracked_files, typed_library_errors, Finding, FloatAllowance, SIMULATION_CRATES,
 };
 
 /// Fails with every finding of `check`, or passes when there are none.

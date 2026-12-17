@@ -334,6 +334,7 @@ pub fn spawn_terrain(
         TerrainLayers::default(),
         None,
     )
+    .map(|_| ())
 }
 
 /// The terrain uniform of a spawned map: the theme's parameters, this map's macro-map offset
@@ -397,7 +398,8 @@ fn add_theme_textures(
 /// composes creep from the creep coverage; a layer without a look (the editor, the sandbox's
 /// fog) never reads its texture. `decals`, the map's validated terrain decals (plan
 /// `2026-12-16-map-look` D-7), sets [`OVERLAY_FLAG_DECALS`] and binds their textures; without
-/// them the decal bindings hold neutral texels the shader never reads.
+/// them the decal bindings hold neutral texels the shader never reads. Returns the handle of
+/// the terrain's fog field, which the map's doodads ([`crate::doodads`]) share.
 ///
 /// # Errors
 /// Returns [`TerrainThemeError`] if a required real texture cannot be loaded.
@@ -423,7 +425,7 @@ pub fn spawn_terrain_owned(
     overlay_flags: Option<u32>,
     layers: TerrainLayers,
     decals: Option<&TerrainDecals>,
-) -> Result<(), TerrainThemeError> {
+) -> Result<Handle<Image>, TerrainThemeError> {
     let width = map.width();
     let height = map.height();
 
@@ -542,10 +544,10 @@ pub fn spawn_terrain_owned(
     commands.insert_resource(TerrainFieldImages {
         splat: splat_handle,
         overlay: overlay_handle,
-        fog_field: fog_field_handle,
+        fog_field: fog_field_handle.clone(),
         creep_coverage: creep_coverage_handle,
     });
     commands.insert_resource(TerrainParamsState(params));
 
-    Ok(())
+    Ok(fog_field_handle)
 }

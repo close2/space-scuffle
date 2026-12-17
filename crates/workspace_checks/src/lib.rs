@@ -55,9 +55,7 @@ pub use conventions::{
     function_length_limit, performance_rationale_format, LENGTH_THRESHOLD_SETTING,
     RATIONALE_LABELS, RATIONALE_MARKER, RATIONALE_WINDOW,
 };
-pub use decor_boundary::{
-    simulation_never_names_decorations, DECOR_FREE_CRATES, DECOR_WORDS,
-};
+pub use decor_boundary::{simulation_never_names_decorations, DECOR_FREE_CRATES, DECOR_WORDS};
 pub use design_doc::{design_doc, DESIGN_DOC, SUBSYSTEM_STATUSES};
 pub use docs::{
     notebook_references, plan_id, plan_index, tracked_files, EVIDENCE_RETENTION_LINE,

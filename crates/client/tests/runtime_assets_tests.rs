@@ -358,8 +358,55 @@ fn every_decal_layer_loads_into_the_client_arrays_from_the_runtime_root() -> Tes
             continue;
         }
         let doc = sim_map::map_format::MapFile::load(&path)?.decode()?;
-        let map = doc.to_game_map()?;
-        load_map_decals(&root, &path, &doc.metadata.theme, &map)?;
+        let site = asset_baker::doodads::site::DecorSite::from_document(&doc);
+        load_map_decals(&root, &path, &doc.metadata.theme, &site)?;
+    }
+    Ok(())
+}
+
+/// T-3 of plan `2026-12-16-map-look` (WP5): the client loads every baked sprite layer from the
+/// runtime assets root, as a battle does, into one array with a full coverage-preserving mip
+/// chain and a covered rectangle per layer; and every shipped map's sprites (its sidecar, if
+/// any) load and validate.
+#[test]
+fn every_sprite_layer_loads_into_the_client_array_from_the_runtime_root() -> TestResult {
+    use asset_baker::doodads::sprite_bake::SPRITE_TEXTURE_SIZE;
+    use asset_baker::doodads::DoodadCatalog;
+    use client::doodads::{load_map_doodads, load_sprite_array};
+
+    let root = client::resolve_assets_dir();
+    let catalog = DoodadCatalog::load_from_assets(&root)?;
+    for theme in catalog.themes.values() {
+        let layers = u32::try_from(theme.sprite_layers().len())?;
+        assert!(layers > 0, "a shipped theme has no sprite look");
+        let (array, bounds) = load_sprite_array(theme, &root)?;
+        let size = array.texture_descriptor.size;
+        assert_eq!(
+            (size.width, size.height, size.depth_or_array_layers),
+            (SPRITE_TEXTURE_SIZE, SPRITE_TEXTURE_SIZE, layers)
+        );
+        assert_eq!(
+            array.texture_descriptor.mip_level_count,
+            SPRITE_TEXTURE_SIZE.ilog2() + 1
+        );
+        // Every mip of every layer is packed: 4 bytes a texel, sides halving to 1.
+        let per_layer: usize = (0..array.texture_descriptor.mip_level_count)
+            .map(|k| ((SPRITE_TEXTURE_SIZE >> k).max(1) as usize).pow(2) * 4)
+            .sum();
+        assert_eq!(array.data.len(), per_layer * layers as usize);
+        assert_eq!(bounds.len(), layers as usize);
+        for b in &bounds {
+            assert!(b.u0 < b.u1 && b.v0 < b.v1, "{b:?}");
+        }
+    }
+    for entry in std::fs::read_dir(root.join("maps"))? {
+        let path = entry?.path();
+        if !path.to_string_lossy().ends_with(".scmap.ron") {
+            continue;
+        }
+        let doc = sim_map::map_format::MapFile::load(&path)?.decode()?;
+        let site = asset_baker::doodads::site::DecorSite::from_document(&doc);
+        load_map_doodads(&root, &path, &doc.metadata.theme, &site)?;
     }
     Ok(())
 }

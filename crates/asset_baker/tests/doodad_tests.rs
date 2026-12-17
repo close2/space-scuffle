@@ -26,7 +26,12 @@
 //!   every committed sidecar with a scatter record equals the scatter of its seed plus its
 //!   locked entries; on both shipped maps and three fixture maps.
 
-#![allow(clippy::expect_used, clippy::panic, clippy::doc_markdown)]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::doc_markdown,
+    clippy::cast_precision_loss
+)]
 
 use asset_baker::doodads::decal_bake::{coverage, verify_decal_provenance, DECAL_TEXTURE_SIZE};
 use asset_baker::doodads::decor::{
@@ -39,10 +44,10 @@ use asset_baker::doodads::sprite_bake::{
     alpha_bounds, verify_sprite_provenance, SPRITE_TEXTURE_SIZE,
 };
 use asset_baker::doodads::{DoodadCatalog, DoodadTheme, LookKind, DOODAD_CATALOG_FILE};
-use sim_map::TerrainKind;
 use asset_baker::ledger::read_ledger;
 use asset_baker::TerrainThemeCatalog;
 use sim_map::map_format::MapFile;
+use sim_map::TerrainKind;
 use std::path::{Path, PathBuf};
 
 /// The workspace's `assets/` directory, the bundle the binaries resolve.
@@ -63,8 +68,10 @@ fn shipped_catalog() -> DoodadCatalog {
 fn load_map(path: &Path) -> DecorSite {
     MapFile::load(path)
         .and_then(|file| file.decode())
-        .map(|doc| DecorSite::from_document(&doc))
-        .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+        .map_or_else(
+            |e| panic!("{}: {e}", path.display()),
+            |doc| DecorSite::from_document(&doc),
+        )
 }
 
 /// Every shipped map file, sorted.
@@ -309,7 +316,10 @@ fn every_sprite_layer_is_baked_with_a_real_matte() {
                 (0.02..=0.85).contains(&share),
                 "{look}: coverage {share} outside [0.02, 0.85]"
             );
-            let first = img.pixels().find(|p| p[3] > 128).map(|p| [p[0], p[1], p[2]]);
+            let first = img
+                .pixels()
+                .find(|p| p[3] > 128)
+                .map(|p| [p[0], p[1], p[2]]);
             assert!(
                 img.pixels()
                     .filter(|p| p[3] > 128)
@@ -351,7 +361,9 @@ fn a_sprite_look_injected_at_run_time_gets_a_layer_and_is_scattered() {
         .clone();
     injected.slug = "injected_test_sprite".to_string();
     // The only look of its kind with a density, so the scatter must place it.
-    theme.looks.retain(|l| matches!(l.kind, LookKind::Decal { .. }));
+    theme
+        .looks
+        .retain(|l| matches!(l.kind, LookKind::Decal { .. }));
     theme.looks.push(injected);
     let dir = tempfile::tempdir().expect("temp dir");
     let path = dir.path().join("doodads.ron");
@@ -368,7 +380,12 @@ fn a_sprite_look_injected_at_run_time_gets_a_layer_and_is_scattered() {
     assert_eq!(layers[0].layer, 0);
     // The banded fixture has unwalkable and sight-blocking cells, where any class may stand.
     let site = fixture_sites().remove(1).1;
-    let rules = theme.scatter_rules.keys().next().expect("a rule set").clone();
+    let rules = theme
+        .scatter_rules
+        .keys()
+        .next()
+        .expect("a rule set")
+        .clone();
     let file = scatter(
         None,
         &ScatterRequest {
@@ -525,8 +542,16 @@ fn the_scatter_is_deterministic_valid_and_spaced_on_every_map() {
                     validate(&a, slug, theme, &site)
                         .unwrap_or_else(|e| panic!("{name} seed {seed}: {e}"));
                     assert_spaced(&name, theme, &a);
-                    let other = scatter(None, &ScatterRequest { seed: seed + 1, ..request }, theme, &site)
-                        .expect("scatters");
+                    let other = scatter(
+                        None,
+                        &ScatterRequest {
+                            seed: seed + 1,
+                            ..request
+                        },
+                        theme,
+                        &site,
+                    )
+                    .expect("scatters");
                     assert_ne!(a, other, "{name}: seeds {seed} and {} agree", seed + 1);
                 }
             }
@@ -556,8 +581,16 @@ fn a_rescatter_keeps_every_locked_entry() {
             .filter(|p| p.locked)
             .cloned()
             .collect();
-        let again = scatter(Some(&first), &ScatterRequest { seed: 11, ..request }, theme, &site)
-            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let again = scatter(
+            Some(&first),
+            &ScatterRequest {
+                seed: 11,
+                ..request
+            },
+            theme,
+            &site,
+        )
+        .unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(&again.placements[..locked.len()], &locked[..], "{name}");
         assert!(again.placements[locked.len()..].iter().all(|p| !p.locked));
         validate(&again, slug, theme, &site).unwrap_or_else(|e| panic!("{name}: {e}"));

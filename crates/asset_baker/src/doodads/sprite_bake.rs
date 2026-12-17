@@ -269,7 +269,7 @@ fn preserve_coverage(img: &mut Rgba8Image, target: f32) {
         (alphas[above - 1], boundary)
     };
     let threshold = COVERAGE_ALPHA * 255.0;
-    let scale = threshold / (0.5 * (f32::from(inside) + f32::from(outside)));
+    let scale = threshold / f32::midpoint(f32::from(inside), f32::from(outside));
     for p in img.pixels_mut() {
         p[3] = (f32::from(p[3]) * scale).round().clamp(0.0, 255.0) as u8;
     }
@@ -320,7 +320,12 @@ pub fn verify_sprite_provenance(
         .iter()
         .map(|layer| (layer.look, vec![theme.sprite_path(&layer.look.slug)]))
         .collect();
-    problems.extend(verify_records(&expected, &record.sprites, assets_dir, records));
+    problems.extend(verify_records(
+        &expected,
+        &record.sprites,
+        assets_dir,
+        records,
+    ));
     problems
 }
 
@@ -385,9 +390,9 @@ mod tests {
             let c = super::super::decal_bake::coverage(level);
             assert!((c - c0).abs() < 0.06, "coverage {c} vs level 0's {c0}");
         }
-        let plain = downsample_premultiplied(&downsample_premultiplied(
-            &downsample_premultiplied(&chain[0]),
-        ));
+        let plain = downsample_premultiplied(&downsample_premultiplied(&downsample_premultiplied(
+            &chain[0],
+        )));
         assert!(
             super::super::decal_bake::coverage(&plain) < c0 - 0.05,
             "the fixture must thin without the correction"

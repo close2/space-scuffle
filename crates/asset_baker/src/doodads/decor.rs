@@ -459,7 +459,10 @@ pub fn resolve_decals(
             });
         }
         // A sprite placement is [`resolve_sprites`]'s.
-        let Some(layer) = layers.iter().find(|layer| layer.look.slug == placement.look) else {
+        let Some(layer) = layers
+            .iter()
+            .find(|layer| layer.look.slug == placement.look)
+        else {
             continue;
         };
         let (x, y) = anchor_cell(index, placement, map)?;
@@ -539,7 +542,10 @@ pub fn resolve_sprites(
             });
         }
         // A decal placement is [`resolve_decals`]'s.
-        let Some(layer) = layers.iter().find(|layer| layer.look.slug == placement.look) else {
+        let Some(layer) = layers
+            .iter()
+            .find(|layer| layer.look.slug == placement.look)
+        else {
             continue;
         };
         let sprite = check_sprite(index, placement, layer, site)?;
@@ -777,9 +783,9 @@ fn add_to_cells(
     reason = "test fixtures are small and a failed invariant should fail the test"
 )]
 mod tests {
+    use super::super::site::SiteCell;
     use super::super::{DoodadLook, DoodadTheme, LookKind};
     use super::*;
-    use super::super::site::SiteCell;
     use crate::terrain_theme::SourceOrigin;
 
     fn look(slug: &str, side: f32, surfaces: &str) -> DoodadLook {
@@ -1100,10 +1106,16 @@ mod tests {
         assert!((0.9..=1.1).contains(&tree.tint));
         assert_eq!(layout.sprites[1].layer, 1);
         let again = sprites(vec![place("tree", 2.5, 2.5, 20, 100)]).expect("invariant: valid");
-        assert!((again.sprites[0].tint - tree.tint).abs() < 1e-6, "tint is a hash of the anchor");
+        assert!(
+            (again.sprites[0].tint - tree.tint).abs() < 1e-6,
+            "tint is a hash of the anchor"
+        );
         // The decal resolver skips the sprites.
         let decals = resolve_decals(
-            &file(vec![place("tree", 2.5, 2.5, 0, 100), place("small", 4.5, 4.5, 0, 100)]),
+            &file(vec![
+                place("tree", 2.5, 2.5, 0, 100),
+                place("small", 4.5, 4.5, 0, 100),
+            ]),
             "t",
             &sprite_theme(),
             &sprite_site(),
@@ -1121,11 +1133,17 @@ mod tests {
         sprites(vec![place("tree", 4.5, 2.5, 0, 100)]).expect("a sight-blocking cell takes a tree");
         assert!(matches!(
             sprites(vec![place("rock", 2.5, 5.2, 0, 100)]),
-            Err(DecorError::KeepOut { what: KeepOutKind::Ramp, .. })
+            Err(DecorError::KeepOut {
+                what: KeepOutKind::Ramp,
+                ..
+            })
         ));
         assert!(matches!(
             sprites(vec![place("pebble", 5.5, 5.5, 0, 100)]),
-            Err(DecorError::KeepOut { what: KeepOutKind::Watchtower, .. })
+            Err(DecorError::KeepOut {
+                what: KeepOutKind::Watchtower,
+                ..
+            })
         ));
         assert!(matches!(
             sprites(vec![place("rock", 7.5, 1.5, 0, 100)]),
@@ -1153,7 +1171,15 @@ mod tests {
     fn more_sprites_than_the_limit_are_refused() {
         let site = grass_site(64);
         let placements: Vec<Placement> = (0..=MAX_SPRITES_PER_MAP)
-            .map(|i| place("pebble", (i % 60) as f32 + 0.5, (i / 60) as f32 + 0.5, 0, 100))
+            .map(|i| {
+                place(
+                    "pebble",
+                    (i % 60) as f32 + 0.5,
+                    (i / 60) as f32 + 0.5,
+                    0,
+                    100,
+                )
+            })
             .collect();
         let result = resolve_sprites(&file(placements), "t", &sprite_theme(), &site);
         assert!(

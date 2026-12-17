@@ -10,6 +10,8 @@
 //!   fields), and the shader holds the plan's anti-tiling, variant, macro, detail and decal (D-7)
 //!   functions
 //!   (T-10 of `docs/plans/2026-12-16-map-look.md`).
+//! - `doodad.wgsl` (map-look D-10) composes and validates in every variant, its `DoodadParams`
+//!   uniform has the size of the Rust `DoodadParams`, and it has a vertex and a fragment entry.
 //! - The catalog units with flipbooks are exactly the audited set, each 512 wide and within the
 //!   WebGPU 16384 height limit.
 //! - Ray-sphere selection math passes direct hit, tangent, and miss scenarios.
@@ -207,6 +209,26 @@ fn the_terrain_shader_matches_its_uniform_and_holds_the_map_look_functions() {
                 variant.name
             );
         }
+    }
+}
+
+#[test]
+fn the_doodad_shader_matches_its_uniform_and_has_both_stages() {
+    use bevy::render::render_resource::ShaderType;
+    let source = shipped_source("doodad.wgsl");
+    for variant in SHADER_VARIANTS {
+        let shader = compose_and_validate("doodad.wgsl", &source, variant)
+            .unwrap_or_else(|error| panic!("{error}"));
+        let (name, span) = shader.uniform_struct_at(2, 0);
+        assert_eq!(name, "DoodadParams", "[{}]", variant.name);
+        assert_eq!(
+            u64::try_from(span).expect("a small struct"),
+            client::doodads::DoodadParams::min_size().get(),
+            "[{}]",
+            variant.name
+        );
+        shader.entry_point(ShaderStage::Vertex, "vertex");
+        shader.entry_point(ShaderStage::Fragment, "fragment");
     }
 }
 

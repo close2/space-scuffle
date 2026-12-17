@@ -27,9 +27,8 @@
 //!   so the spacing test only ever refuses a sample because of another class or a locked entry.
 
 use super::decor::{
-    check_sprite, validate, DecorError, DecorFile, Placement, ScatterRecord,
-    DECAL_SLOTS_PER_CELL, DECOR_FORMAT_VERSION, MAX_DECALS_PER_MAP, MAX_SPRITES_PER_MAP,
-    POSITION_STEPS_PER_UNIT,
+    check_sprite, validate, DecorError, DecorFile, Placement, ScatterRecord, DECAL_SLOTS_PER_CELL,
+    DECOR_FORMAT_VERSION, MAX_DECALS_PER_MAP, MAX_SPRITES_PER_MAP, POSITION_STEPS_PER_UNIT,
 };
 use super::site::DecorSite;
 use super::{
@@ -71,15 +70,13 @@ pub fn scatter(
         .ok_or_else(|| DecorError::UnknownRules {
             name: request.rules.to_string(),
         })?;
-    let locked: Vec<Placement> = existing
-        .map(|file| {
-            file.placements
-                .iter()
-                .filter(|p| p.locked)
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default();
+    let locked: Vec<Placement> = existing.map_or_else(Vec::new, |file| {
+        file.placements
+            .iter()
+            .filter(|p| p.locked)
+            .cloned()
+            .collect()
+    });
     let mut file = DecorFile {
         format_version: DECOR_FORMAT_VERSION,
         theme: request.theme_slug.to_string(),
@@ -100,7 +97,13 @@ pub fn scatter(
             .collect();
         scatter_sprites(&mut state, &mut rng, rules, class, &layers, &mut file);
     }
-    scatter_decals(&mut state, &mut rng, rules, &theme.decal_layers(), &mut file);
+    scatter_decals(
+        &mut state,
+        &mut rng,
+        rules,
+        &theme.decal_layers(),
+        &mut file,
+    );
     validate(&file, request.theme_slug, theme, site)?;
     Ok(file)
 }
@@ -138,7 +141,11 @@ impl<'a> ScatterState<'a> {
                 continue;
             };
             let spacing = spacing_64ths(look, placement.scale_pct);
-            if theme.sprite_layers().iter().any(|l| l.look.slug == look.slug) {
+            if theme
+                .sprite_layers()
+                .iter()
+                .any(|l| l.look.slug == look.slug)
+            {
                 state.sprites.insert(placement, spacing);
                 state.sprite_count += 1;
             } else {
@@ -291,17 +298,20 @@ fn spacing_64ths(look: &DoodadLook, scale_pct: u16) -> i32 {
 /// Bridson's Poisson-disc sampling of the map `site` at spacing `r` (1/64 unit): every two
 /// samples are at least `r` apart, and no point of the map is farther than `2r` from a sample.
 /// Integer arithmetic throughout; samples in generation order.
-fn bridson(site: &DecorSite, r: i64, rng: &mut ChaCha8Rng) -> Vec<(i32, i32)> {
+fn bridson(site: &DecorSite, spacing: i64, rng: &mut ChaCha8Rng) -> Vec<(i32, i32)> {
     let step = i64::from(POSITION_STEPS_PER_UNIT);
-    let (w, h) = (i64::from(site.width()) * step, i64::from(site.height()) * step);
+    let (w, h) = (
+        i64::from(site.width()) * step,
+        i64::from(site.height()) * step,
+    );
     if w == 0 || h == 0 {
         return Vec::new();
     }
-    let r = r.max(1);
+    let r = spacing.max(1);
     // A grid cell's diagonal is at most r (707/1000 < 1/sqrt 2), so it holds at most one sample,
     // and a conflicting sample lies within two cells (r / s <= 2 for every r >= 1).
-    let s = (r * 707 / 1000).max(1);
-    let (gw, gh) = ((w + s - 1) / s, (h + s - 1) / s);
+    let cell = (r * 707 / 1000).max(1);
+    let (gw, gh) = ((w + cell - 1) / cell, (h + cell - 1) / cell);
     let mut grid: Vec<Option<usize>> = vec![None; usize::try_from(gw * gh).unwrap_or(0)];
     let mut samples: Vec<(i64, i64)> = Vec::new();
     let mut active: Vec<usize> = Vec::new();
@@ -309,8 +319,8 @@ fn bridson(site: &DecorSite, r: i64, rng: &mut ChaCha8Rng) -> Vec<(i32, i32)> {
                grid: &mut Vec<Option<usize>>,
                samples: &mut Vec<(i64, i64)>,
                active: &mut Vec<usize>| {
-        let cell = usize::try_from((p.1 / s) * gw + p.0 / s).unwrap_or(usize::MAX);
-        if let Some(slot) = grid.get_mut(cell) {
+        let index = usize::try_from((p.1 / cell) * gw + p.0 / cell).unwrap_or(usize::MAX);
+        if let Some(slot) = grid.get_mut(index) {
             *slot = Some(samples.len());
         }
         active.push(samples.len());
@@ -323,17 +333,17 @@ fn bridson(site: &DecorSite, r: i64, rng: &mut ChaCha8Rng) -> Vec<(i32, i32)> {
         let origin = samples[active[which]];
         let mut found = None;
         for _ in 0..BRIDSON_ATTEMPTS {
-            let q = annulus_point(origin, r, rng);
-            if !(0..w).contains(&q.0) || !(0..h).contains(&q.1) {
+            let candidate = annulus_point(origin, r, rng);
+            if !(0..w).contains(&candidate.0) || !(0..h).contains(&candidate.1) {
                 continue;
             }
-            if far_enough(&grid, &samples, (gw, gh), s, q, r) {
-                found = Some(q);
+            if far_enough(&grid, &samples, (gw, gh), cell, candidate, r) {
+                found = Some(candidate);
                 break;
             }
         }
         match found {
-            Some(q) => add(q, &mut grid, &mut samples, &mut active),
+            Some(point) => add(point, &mut grid, &mut samples, &mut active),
             None => {
                 active.swap_remove(which);
             }
@@ -367,18 +377,19 @@ fn far_enough(
     grid: &[Option<usize>],
     samples: &[(i64, i64)],
     (gw, gh): (i64, i64),
-    s: i64,
-    q: (i64, i64),
-    r: i64,
+    cell: i64,
+    point: (i64, i64),
+    spacing: i64,
 ) -> bool {
-    let (cx, cz) = (q.0 / s, q.1 / s);
+    let (cx, cz) = (point.0 / cell, point.1 / cell);
     for z in (cz - 2).max(0)..=(cz + 2).min(gh - 1) {
         for x in (cx - 2).max(0)..=(cx + 2).min(gw - 1) {
-            let Some(Some(i)) = usize::try_from(z * gw + x).ok().and_then(|c| grid.get(c)) else {
+            let Some(Some(index)) = usize::try_from(z * gw + x).ok().and_then(|c| grid.get(c))
+            else {
                 continue;
             };
-            let p = samples[*i];
-            if (p.0 - q.0).pow(2) + (p.1 - q.1).pow(2) < r * r {
+            let other = samples[*index];
+            if (other.0 - point.0).pow(2) + (other.1 - point.1).pow(2) < spacing * spacing {
                 return false;
             }
         }
@@ -500,7 +511,10 @@ fn scatter_decals(
     let surface_ok = |look: &DoodadLook, at: (i32, i32)| {
         site.cell_of(at.0, at.1)
             .and_then(|(x, y)| site.cell(x, y))
-            .is_some_and(|cell| look.surfaces.contains(super::decor::surface_letter(cell.kind)))
+            .is_some_and(|cell| {
+                look.surfaces
+                    .contains(super::decor::surface_letter(cell.kind))
+            })
     };
     let eligible = count_cells(site, |at| layers.iter().any(|l| surface_ok(l.look, at)));
     let goal = target(rules.decals_per_100_cells, eligible);
@@ -522,7 +536,9 @@ fn scatter_decals(
             .filter(|l| {
                 let side = l.look.footprint_units * f32::from(scale) / 100.0;
                 let p = candidate(l.look, at, scale, yaw);
-                side <= DECAL_MAX_SIDE_UNITS && surface_ok(l.look, at) && state.decal_fits(&p, l.look)
+                side <= DECAL_MAX_SIDE_UNITS
+                    && surface_ok(l.look, at)
+                    && state.decal_fits(&p, l.look)
             })
             .collect();
         if options.is_empty() {
@@ -610,9 +626,9 @@ mod tests {
         // Maximality: every point of a coarse lattice is within 2r of a sample.
         for z in (0..1024).step_by(16) {
             for x in (0..1024).step_by(16) {
-                let near = samples.iter().any(|s| {
-                    i64::from(s.0 - x).pow(2) + i64::from(s.1 - z).pow(2) <= 4 * r * r
-                });
+                let near = samples
+                    .iter()
+                    .any(|s| i64::from(s.0 - x).pow(2) + i64::from(s.1 - z).pow(2) <= 4 * r * r);
                 assert!(near, "({x}, {z}) is farther than 2r from every sample");
             }
         }

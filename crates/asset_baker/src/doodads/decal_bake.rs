@@ -382,7 +382,12 @@ pub fn verify_decal_provenance(
             (layer.look, vec![paths.albedo, paths.normal])
         })
         .collect();
-    problems.extend(verify_records(&expected, &record.decals, assets_dir, records));
+    problems.extend(verify_records(
+        &expected,
+        &record.decals,
+        assets_dir,
+        records,
+    ));
     problems
 }
 

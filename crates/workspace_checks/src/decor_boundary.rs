@@ -90,12 +90,18 @@ mod tests {
         plant(
             dir.path(),
             &[
-                ("crates/sim_map/src/lib.rs", "//! The map.\nuse x::DecorFile;\n"),
+                (
+                    "crates/sim_map/src/lib.rs",
+                    "//! The map.\nuse x::DecorFile;\n",
+                ),
                 (
                     "crates/sim_core/tests/t.rs",
                     "// reads the doodads catalog\nfn f() {}\n",
                 ),
-                ("crates/sim_types/src/lib.rs", "//! Types.\nfn decorum() {}\n"),
+                (
+                    "crates/sim_types/src/lib.rs",
+                    "//! Types.\nfn decorum() {}\n",
+                ),
             ],
         )?;
         let findings = simulation_never_names_decorations(dir.path())?;
@@ -112,11 +118,15 @@ mod tests {
         plant(
             dir.path(),
             &[
-                ("crates/client/src/doodads.rs", "//! Doodads.\nstruct DecorFile;\n"),
+                (
+                    "crates/client/src/doodads.rs",
+                    "//! Doodads.\nstruct DecorFile;\n",
+                ),
                 ("crates/sim_map/src/lib.rs", "//! The map, with cliffs.\n"),
             ],
         )?;
-        assert!(simulation_never_names_decorations(dir.path())?.is_empty());
+        let findings = simulation_never_names_decorations(dir.path())?;
+        assert_eq!(findings.len(), 0, "{findings:?}");
         Ok(())
     }
 }
