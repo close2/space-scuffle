@@ -37,3 +37,8 @@ Either way you bake the media (plan §9 lists the exact steps and file names); t
 
 ## Answer
 
+
+Agreed (2026-12-17):
+- **(a) Threshold:** Default — damaged below 1/3 of life, undamaged again at ≥ 0.40 (in `assets/catalog/damaged_look.ron`).
+- **(b) Faction rule:** Default — same life rule for all four factions, units and structures.
+- **(c) Layout:** Default — separate companion damaged atlas per identity, loaded per match only when the memory budget allows (paired with Q0237's 48-frame BC7/KTX2 pipeline).
