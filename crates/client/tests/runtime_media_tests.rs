@@ -2186,3 +2186,96 @@ fn the_residency_system_follows_the_lab_tab_and_is_idle_in_steady_state() -> Tes
     assert!(app.world().resource::<Assets<Image>>().get(first).is_none());
     Ok(())
 }
+
+/// A temporary bundle in which `slug`'s shipped manifest is changed by `edit`, booted.
+fn media_edited(
+    catalog: &UnitCatalog,
+    slug: &str,
+    edit: impl Fn(&mut FlipbookAtlasMeta),
+) -> Result<(tempfile::TempDir, App), Box<dyn std::error::Error>> {
+    let directory = temporary_root()?;
+    copy_media(directory.path(), slug, true)?;
+    let metadata_path = directory
+        .path()
+        .join("textures")
+        .join(format!("{slug}.flipbook.ron"));
+    let mut metadata: FlipbookAtlasMeta = ron::from_str(&std::fs::read_to_string(&metadata_path)?)?;
+    edit(&mut metadata);
+    std::fs::write(&metadata_path, ron::to_string(&metadata)?)?;
+    let mut app = app(
+        directory.path(),
+        catalog.clone(),
+        LabState::default(),
+        MediaFailurePolicy::default(),
+    )?;
+    app.update();
+    Ok((directory, app))
+}
+
+/// Damaged media WP3 (plan `2026-12-16-damaged-media-state.md` §6): a temporary bundle whose
+/// identity packs a damaged Idle slice (D-2 (a), still accepted) is admitted with the slice in
+/// its registered manifest, and the shipped bundle, which holds no damaged slice yet, loads
+/// unchanged.
+#[test]
+fn an_atlas_with_a_damaged_slice_is_admitted_and_the_shipped_bundle_has_none() -> TestResult {
+    let (app, catalog) = shipped_media()?;
+    let registry = app.world().resource::<FlipbookRegistry>();
+    for archetype in catalog.archetypes().filter(|arch| ships_media(&arch.slug)) {
+        presentable(&app, archetype.unit_type_id)?;
+        let meta = registry
+            .get_meta(archetype.unit_type_id)
+            .ok_or_else(|| format!("{} has no registered manifest", archetype.slug))?;
+        assert!(
+            meta.damaged.is_empty(),
+            "{} ships a damaged slice",
+            archetype.slug
+        );
+    }
+
+    let archetype = catalog
+        .archetypes()
+        .find(|arch| ships_media(&arch.slug))
+        .ok_or("an identity with shipped media")?;
+    let (_directory, app) = media_edited(&catalog, &archetype.slug, |meta| {
+        let idle = meta.actions[&AnimState::Idle];
+        meta.damaged.insert(AnimState::Idle, idle);
+    })?;
+    presentable(&app, archetype.unit_type_id)?;
+    let registry = app.world().resource::<FlipbookRegistry>();
+    let meta = registry
+        .get_meta(archetype.unit_type_id)
+        .ok_or("the edited identity has no registered manifest")?;
+    assert_eq!(
+        meta.damaged.get(&AnimState::Idle),
+        meta.actions.get(&AnimState::Idle),
+        "the damaged Idle slice is registered"
+    );
+    Ok(())
+}
+
+/// Damaged media WP3 (plan `2026-12-16-damaged-media-state.md` O-2): a mode atlas holding a
+/// damaged slice refuses its identity with a typed error at admission; no mode atlas shows a
+/// damaged clip. Every mode atlas holds its morphs, and the manifest's validation refuses a
+/// damaged slice beside them.
+#[test]
+fn a_mode_atlas_with_a_damaged_slice_refuses_its_identity() -> TestResult {
+    let catalog = bundle()?.catalogs.units;
+    let (slug, unit_type, _, name) = shipped_mode_atlases(&catalog)
+        .into_iter()
+        .next()
+        .ok_or("a shipped mode atlas")?;
+    let (_directory, app) = mode_media_with(&catalog, &slug, &name, |meta| {
+        let idle = meta.actions[&AnimState::Idle];
+        meta.damaged.insert(AnimState::Idle, idle);
+    })?;
+    let Err(error) = presentable(&app, unit_type) else {
+        return Err("a mode atlas with a damaged slice was admitted".into());
+    };
+    assert!(
+        matches!(error, ClientMediaError::Unavailable { ref source, .. }
+            if matches!(source.as_ref(), MediaLoadError::Metadata { source, .. }
+                if source.to_string().contains("damaged"))),
+        "{error}"
+    );
+    Ok(())
+}

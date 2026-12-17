@@ -44,6 +44,7 @@ pub mod bubble_shader;
 pub mod camera;
 pub mod camera_drag;
 pub mod creep;
+pub mod damaged_look;
 pub mod editor;
 pub mod effects;
 pub mod flipbook_clock;
@@ -505,6 +506,7 @@ fn add_material_and_feature_plugins(app: &mut App) {
         .add_plugins(lab_portrait::LabPortraitPlugin)
         .add_plugins(MaterialPlugin::<SelectionRingMaterial>::default())
         .add_plugins(bubble_optics::BubbleOpticsPlugin)
+        .add_plugins(damaged_look::DamagedLookPlugin)
         .add_plugins(glass_shadow::GlassShadowPlugin)
         .add_plugins(CombatFxPlugin)
         .add_plugins(effects::EffectsPlugin)

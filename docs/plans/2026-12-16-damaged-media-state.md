@@ -663,3 +663,46 @@ built: companion composition"). No sim file, catalog or shipped media changes; n
 
 The client switch (WP3: `damaged_look.ron`, the latch, the lanes) is not built; it reads the composed manifest's
 `damaged` map that the memory plan's companion composition now binds.
+
+## As built: WP3 (branch `damaged-media-wp3`, 2026-12-17)
+
+Built on `damaged-companion` (`f72fa3b4`: this plan's WP1, WP2, WP2b and the memory plan's WP1–WP5 with companion
+composition). Presentation only: no sim crate, snapshot, checksum or golden changes; no media, KTX2 or companion
+under `assets/` (no shipped identity has a damaged clip yet, so the shipped game looks unchanged until WP-O).
+
+- **Data (D-5).** `assets/catalog/damaged_look.ron` as §D-5 (`enter_below: 0.333`, `leave_at: 0.40`, format 1).
+  `client::damaged_look` holds `DamagedLook` (a `Resource`), its typed `DamagedLookError` (read, parse, version,
+  non-finite, order) and `DamagedLookPlugin`, a startup loader on the `bubble_optics.ron` pattern (a failure is logged
+  and ends the app with an error; no default). `ClientAppPlugin` installs it.
+- **Latch and shown slice (D-3, D-4).** `flipbook_clock::damaged_look(previous, ratio, rule)` is the latch
+  (`None`/`false`: `ratio < enter_below`; `true`: stays until `ratio >= leave_at`; NaN never changes it);
+  `shows_damaged`, `shown_slice` and `ShownDamage` (latch + shown) pick the damaged variant only when the atlas has
+  it. `FlipbookPhase` gains `damaged` and `shows_damaged`; `observed_shown` keeps `since` while action, stance and
+  shown slice last, so a latch change on a state without a damaged clip restarts nothing. `battle_lanes` plays
+  `shown_slice` (the Attack-without-swing loop now plays the shown slice too, `attack_loop_lanes`);
+  `scene_lanes_shown` is `scene_lanes` with the choice (the portrait, swarm and attack snapshots keep `scene_lanes`,
+  O-3).
+- **Where.** `LiveBubbleFrame::new` latches every live record from `damage_look_ratio()`, so remembered structures
+  (records of the presented snapshot) follow their record's ratio; a new, reused or rebound bubble starts from no
+  previous latch. The Lab preview's `PreviewPhase` gains the same two fields; `PreviewFrame::actor` latches each
+  actor from its preview record (the `hp_ratio` slider acts on the selected actor). Both systems read
+  `Option<Res<DamagedLook>>`: an app without the plugin (test harnesses that do not install it) has no rule and never
+  latches; the client app always has it or has exited.
+- **Mode atlases (O-2).** No client code was needed: every mode atlas must hold both morphs
+  (`required_mode_slices`), and `FlipbookAtlasMeta::validate` (WP1) refuses a damaged slice beside morphs, so
+  admission refuses such an identity with `MediaLoadError::Metadata`; a test proves it.
+- **DESIGN.md.** §4 "Bubble and dome rendering" row names the damaged clip (DESIGN.md §3 has no presentation row;
+  the §4 presentation row is meant); bug register row B-391, status "Deviation, recorded", lists D-6's five minor
+  deviations.
+- **Tests.** Unit: `flipbook_clock` (latch at, below and above both edges from new and existing phases, NaN;
+  `shows_damaged` only with a damaged slice; `since` restarts on a shown-slice change only; `battle_lanes` and
+  `scene_lanes_shown` play the damaged slice), `damaged_look` (shipped file from the runtime path; missing file, bad
+  syntax and unknown field, version, order and range, non-finite). `runtime_media_tests`: a temp bundle with a packed
+  damaged Idle is admitted with the slice registered, and no shipped manifest has one; a mode atlas with a damaged
+  slice refuses its identity. `battle_flipbook_tests::a_hit_unit_shows_its_damaged_idle_and_turns_back_when_healed`
+  (skirmish from a fixture root whose harvesters' manifests carry a damaged Idle copied from their Walk slice,
+  `support/fixture_root.rs::root_with_damaged_idle`; life set through `world_mut`): damaged Idle below the threshold,
+  kept in the band, undamaged Walk while walking damaged, undamaged at `leave_at`; a structure without a damaged
+  slice latches but keeps its slice. `lab_scene_tests::the_life_slider_below_the_threshold_shows_the_damaged_slice`.
+  `sync_steady_state_tests` and `sync_allocation_count_tests` are unchanged (the latch adds two `bool`s written with
+  `set_if_neq`; no allocation).

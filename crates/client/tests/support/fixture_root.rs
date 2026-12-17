@@ -12,7 +12,11 @@
 //!   that measure the pixels a filled bubble changes (`stance_gpu_tests.rs`,
 //!   `cliff_contact_gpu_tests.rs`);
 //! - [`root_with_constructing_alias`]: the real manifest with a Constructing slice over the Idle
-//!   frames, for `lab_scene_tests.rs`' construction slider on a sphere.
+//!   frames, for `lab_scene_tests.rs`' construction slider on a sphere;
+//! - [`root_with_damaged_idle`]: the real manifests of several units with a damaged Idle slice
+//!   over the frames of another of their slices (plan `2026-12-16-damaged-media-state.md`, WP3),
+//!   for the damaged-look switch of `battle_flipbook_tests.rs` and `lab_scene_tests.rs`; no
+//!   shipped identity has a damaged clip yet.
 //!
 //! # Invariants
 //! - A fixture is a temporary test fixture (charter §1.2): it lives only in the returned
@@ -154,5 +158,55 @@ pub fn root_with_constructing_alias(shipped: &Path, slug: &str) -> tempfile::Tem
     constructing.hold_last_frame = true;
     meta.actions.insert(AnimState::Constructing, constructing);
     write_manifest(directory.path(), slug, &meta);
+    directory
+}
+
+/// A temporary assets root mirroring `shipped`, in which the manifest of each unit of `slugs`
+/// also has a damaged Idle slice (plan `2026-12-16-damaged-media-state.md`, D-1): a copy of its
+/// `from` slice, so the damaged clip shows layers the undamaged Idle never shows. The atlases
+/// are the shipped ones; the edited units' provenance records are left out. The directory must
+/// outlive every app booted from it.
+///
+/// # Panics
+/// If the shipped root or a manifest cannot be read, a unit's manifest has no `from` slice, or
+/// the temporary root cannot be written.
+#[cfg(unix)]
+pub fn root_with_damaged_idle(
+    shipped: &Path,
+    slugs: &[&str],
+    from: AnimState,
+) -> tempfile::TempDir {
+    let directory = tempfile::tempdir().expect("temporary root");
+    for entry in std::fs::read_dir(shipped).expect("shipped root") {
+        let entry = entry.expect("shipped root entry");
+        if entry.file_name() != "textures" {
+            std::os::unix::fs::symlink(entry.path(), directory.path().join(entry.file_name()))
+                .expect("link to a shipped entry");
+        }
+    }
+    let textures = directory.path().join("textures");
+    std::fs::create_dir(&textures).expect("temporary textures directory");
+    let edited: Vec<[String; 3]> = slugs.iter().map(|slug| media_files(slug)).collect();
+    for entry in std::fs::read_dir(shipped.join("textures")).expect("shipped textures") {
+        let entry = entry.expect("shipped texture");
+        let name = entry.file_name();
+        let skipped = edited
+            .iter()
+            .any(|files| files[1..].iter().any(|file| name == file.as_str()));
+        if !skipped {
+            std::os::unix::fs::symlink(entry.path(), textures.join(&name))
+                .expect("link to a shipped texture");
+        }
+    }
+    for slug in slugs {
+        let mut meta = shipped_manifest(shipped, slug);
+        let slice = meta
+            .actions
+            .get(&from)
+            .copied()
+            .expect("the unit's manifest has the slice its damaged Idle copies");
+        meta.damaged.insert(AnimState::Idle, slice);
+        write_manifest(directory.path(), slug, &meta);
+    }
     directory
 }

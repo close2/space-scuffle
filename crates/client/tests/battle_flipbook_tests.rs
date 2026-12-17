@@ -42,7 +42,9 @@ use client::flipbook_clock::{
 use client::runtime_battle::{DEFAULT_BATTLE_SCENARIO, SKIRMISH_SCENARIO};
 use client::scene_controller::RenderEntityMap;
 use client::ClientMode;
-use sim_types::{AnimState, AttackSwing, BubbleRenderInstance, EntityId, PlayerId, Tick};
+use sim_types::{
+    AnimState, AttackSwing, BubbleRenderInstance, EntityId, PlayerId, SimScalar, Tick,
+};
 
 #[allow(
     dead_code,
@@ -50,6 +52,13 @@ use sim_types::{AnimState, AttackSwing, BubbleRenderInstance, EntityId, PlayerId
 )]
 #[path = "support/battle_harness.rs"]
 mod battle_harness;
+
+#[allow(
+    dead_code,
+    reason = "shared by several test binaries that each use a subset"
+)]
+#[path = "support/fixture_root.rs"]
+mod fixture_root;
 
 use battle_harness::{Harness, LOCAL_PLAYER};
 
@@ -91,7 +100,12 @@ fn count_modified(
 /// Boots `scenario` paused, installs the modification counter and waits until every live bubble
 /// is drawn with its media.
 fn boot(mode: ClientMode, scenario: &str) -> Harness {
-    let mut harness = Harness::boot_scenario(mode, scenario);
+    boot_from(&battle_harness::assets(), mode, scenario)
+}
+
+/// [`boot`] from the assets root `directory`.
+fn boot_from(directory: &std::path::Path, mode: ClientMode, scenario: &str) -> Harness {
+    let mut harness = Harness::boot_root(directory, mode, scenario);
     harness
         .app
         .init_resource::<Modified>()
@@ -835,4 +849,127 @@ fn capture_frames_are_reproducible() {
     for (frame, (a, b)) in first.iter().zip(&second).enumerate() {
         assert_eq!(a, b, "frame {frame}");
     }
+}
+
+// --- Damaged clips (plan `docs/plans/2026-12-16-damaged-media-state.md`, WP3) -------------------
+
+/// Sets unit `id`'s life to `fraction` of its maximum in the simulation (setup through
+/// `world_mut`, as the harness allows).
+fn set_life(harness: &mut Harness, id: EntityId, fraction: f32) {
+    let unit = harness
+        .world_mut()
+        .entities
+        .get_mut(&id)
+        .expect("the unit lives");
+    unit.hp = unit
+        .max_hp
+        .saturating_mul(SimScalar::from_f32_lossy(fraction));
+}
+
+/// The shipped damaged-look rule the client loaded.
+fn damaged_rule(harness: &Harness) -> client::damaged_look::DamagedLook {
+    *harness
+        .app
+        .world()
+        .resource::<client::damaged_look::DamagedLook>()
+}
+
+/// D-3, D-4 and §6: a worker whose atlas has a damaged Idle (a fixture: a copy of its Walk
+/// slice, so its layers differ from the undamaged Idle's) switches to it when its life drops
+/// below `enter_below`, keeps its undamaged Walk while it walks damaged, stays damaged when
+/// healed into the hysteresis band and turns back at `leave_at`; a structure whose atlas has no
+/// damaged slice latches but never switches its slice.
+#[test]
+fn a_hit_unit_shows_its_damaged_idle_and_turns_back_when_healed() {
+    let shipped = battle_harness::assets();
+    let definition =
+        client::runtime_battle::BattleDefinition::load(&shipped, SKIRMISH_SCENARIO.as_ref())
+            .expect("the skirmish loads");
+    let harvesters: Vec<String> = definition
+        .catalogs
+        .units
+        .archetypes()
+        .filter(|archetype| {
+            archetype.capabilities.harvester.is_some()
+                && shipped
+                    .join("textures")
+                    .join(format!("{}.flipbook.ron", archetype.slug))
+                    .exists()
+        })
+        .map(|archetype| archetype.slug.clone())
+        .collect();
+    let slugs: Vec<&str> = harvesters.iter().map(String::as_str).collect();
+    let root = fixture_root::root_with_damaged_idle(&shipped, &slugs, AnimState::Walk);
+    let mut harness = boot_from(root.path(), ClientMode::Skirmish, SKIRMISH_SCENARIO);
+    let rule = damaged_rule(&harness);
+    let worker = local_workers(&harness)[0];
+    let structure = harness.local_structure();
+    let (idle_start, _) = slice(&harness, worker, AnimState::Idle);
+    let (walk_start, _) = slice(&harness, worker, AnimState::Walk);
+    let (structure_idle, _) = slice(&harness, structure, AnimState::Idle);
+    assert_ne!(idle_start, walk_start);
+    harness.look_at_unit(worker);
+    harness.resume();
+    harness.step(3);
+    let healthy = phase(&harness, worker);
+    assert!(!healthy.damaged && !healthy.shows_damaged, "{healthy:?}");
+    assert_eq!(uniform(&harness, worker).flipbook_lanes().base, idle_start);
+
+    // Hit below the threshold: the Idle bubble shows its damaged slice from that tick.
+    set_life(&mut harness, worker, rule.enter_below * 0.9);
+    set_life(&mut harness, structure, rule.enter_below * 0.5);
+    harness.step(2);
+    assert!(record(&harness, worker).damage_look_ratio() < rule.enter_below);
+    let hurt = phase(&harness, worker);
+    assert_eq!(hurt.action, AnimState::Idle);
+    assert!(hurt.damaged && hurt.shows_damaged, "{hurt:?}");
+    let lanes = uniform(&harness, worker).flipbook_lanes();
+    assert_eq!(lanes.base, walk_start, "the damaged Idle's layers");
+    assert_eq!(
+        flipbook_layer(hurt.since.0 * CLOCK_UNITS_PER_TICK, &lanes),
+        walk_start,
+        "the damaged clip starts at its first layer"
+    );
+    // An atlas without a damaged slice latches but keeps its undamaged slice.
+    let structure_phase = phase(&harness, structure);
+    assert!(
+        structure_phase.damaged && !structure_phase.shows_damaged,
+        "{structure_phase:?}"
+    );
+    assert_eq!(
+        uniform(&harness, structure).flipbook_lanes().base,
+        structure_idle
+    );
+
+    // Healed into the band between the edges: still damaged, the clip keeps its start.
+    let band = f32::midpoint(rule.enter_below, rule.leave_at);
+    set_life(&mut harness, worker, band);
+    harness.step(2);
+    assert_eq!(
+        phase(&harness, worker),
+        hurt,
+        "the band keeps the damaged look"
+    );
+
+    // Walking damaged shows the undamaged Walk (no damaged Walk exists).
+    harness.select(worker);
+    let destination = harness.open_ground(harness.simulated_position(worker), 6.0);
+    let on_screen = harness.ground_on_screen(destination);
+    harness.click(MouseButton::Right, on_screen);
+    let mut frames = 0;
+    while record(&harness, worker).anim_state != AnimState::Walk {
+        harness.step(1);
+        frames += 1;
+        assert!(frames < 100, "the worker never walked");
+    }
+    let walking = phase(&harness, worker);
+    assert_eq!(walking.action, AnimState::Walk);
+    assert!(walking.damaged && !walking.shows_damaged, "{walking:?}");
+    assert_eq!(uniform(&harness, worker).flipbook_lanes().base, walk_start);
+
+    // Healed to `leave_at` and above: undamaged again.
+    set_life(&mut harness, worker, rule.leave_at + 0.05);
+    harness.step(2);
+    let healed = phase(&harness, worker);
+    assert!(!healed.damaged && !healed.shows_damaged, "{healed:?}");
 }

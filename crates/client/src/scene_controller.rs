@@ -31,8 +31,10 @@ use crate::bubble_shader::{
     FLAG_FACING_STRIPE, FLAG_FRAME_BLEND, FLAG_FRESNEL, FLAG_GLARE, FLAG_INNER_WARP, FLAG_SELECTED,
     FLAG_SPEED_BOOSTED,
 };
+use crate::damaged_look::DamagedLook;
 use crate::flipbook_clock::{
-    battle_uniform, displayed_action, elapsed_clock, scene_lanes, shown_stance, FlipbookPhase,
+    battle_uniform, damaged_look, displayed_action, elapsed_clock, scene_lanes, scene_lanes_shown,
+    shown_stance, FlipbookPhase, ShownDamage,
 };
 use crate::indicators::{
     attach_bubble_indicators_with_looks, IndicatorAssets, IndicatorPose, IndicatorWriter,
@@ -108,30 +110,58 @@ impl SwarmHeadingMaterials {
 // again on every frame; but a state's clip must start where the state starts.
 // What: The start is remembered on the actor and written with `set_if_neq`, so a frame on which the
 // Lab's controls do not change writes nothing.
-// Trade-off: Eight bytes of presentation state per preview actor.
+// The damaged-look latch needs the previous frame's state for its hysteresis, so it lives here too.
+// Trade-off: Ten bytes (padded to twelve) of presentation state per preview actor.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PreviewPhase {
     /// State the actor shows.
     pub action: AnimState,
-    /// Flipbook clock time at which `action` began to show, in clock units.
+    /// Flipbook clock time at which `action` (damaged or not) began to show, in clock units.
     pub since: u32,
+    /// The damaged-look latch of the actor's life fraction (the Lab's `hp_ratio` slider; plan
+    /// `2026-12-16-damaged-media-state.md`, D-4).
+    pub damaged: bool,
+    /// Whether the shown slice is the damaged variant of `action`.
+    pub shows_damaged: bool,
 }
 
 impl PreviewPhase {
-    /// A phase that begins `action` at clock time `now`.
+    /// An undamaged phase that begins `action` at clock time `now`.
     #[must_use]
     pub const fn new(action: AnimState, now: u32) -> Self {
-        Self { action, since: now }
+        Self::shown(action, ShownDamage::UNDAMAGED, now)
     }
 
-    /// The phase after the actor shows `action` at clock time `now`: unchanged while the action
-    /// lasts, restarted at `now` when it changes.
+    /// A phase that begins `action` with the damaged look `damage` at clock time `now`.
+    #[must_use]
+    pub const fn shown(action: AnimState, damage: ShownDamage, now: u32) -> Self {
+        Self {
+            action,
+            since: now,
+            damaged: damage.latched,
+            shows_damaged: damage.shown,
+        }
+    }
+
+    /// The undamaged phase after the actor shows `action` at clock time `now`: unchanged while
+    /// the action lasts, restarted at `now` when it changes.
     #[must_use]
     pub fn observed(self, action: AnimState, now: u32) -> Self {
-        if self.action == action {
-            self
+        self.observed_shown(action, ShownDamage::UNDAMAGED, now)
+    }
+
+    /// The phase after the actor shows `action` with the damaged look `damage` at clock time
+    /// `now`: `since` is kept while the action and the shown slice last and restarts at `now`
+    /// when either changes; the latch is always `damage.latched`.
+    #[must_use]
+    pub fn observed_shown(self, action: AnimState, damage: ShownDamage, now: u32) -> Self {
+        if self.action == action && self.shows_damaged == damage.shown {
+            Self {
+                damaged: damage.latched,
+                ..self
+            }
         } else {
-            Self::new(action, now)
+            Self::shown(action, damage, now)
         }
     }
 }
@@ -373,6 +403,8 @@ struct PreviewFrame<'a> {
     registry: &'a FlipbookRegistry,
     /// Flipbook clock time of the frame, in clock units ([`elapsed_clock`] of Bevy's time).
     now: u32,
+    /// The damaged-look rule, if loaded ([`crate::damaged_look`]).
+    damaged_look: Option<&'a DamagedLook>,
 }
 
 /// One preview actor's snapshot and the GPU state derived from it.
@@ -387,14 +419,19 @@ struct PreviewActor {
     style: crate::player_presentation::PlayerStyle,
     /// Actor centre in Bevy world space.
     translation: Vec3,
+    /// The actor's shown state, its start and its damaged look after this frame.
+    phase: PreviewPhase,
 }
 
 impl PreviewFrame<'_> {
     /// Builds lineup actor `index` of `archetype`.
     ///
     /// With `allow_concept_video`, the selected actor samples the concept video when the Lab
-    /// asks for it; without, every actor samples its own flipbook. `phase` is the actor's shown
-    /// state and its start, from which its flipbook lanes are packed ([`scene_lanes`]).
+    /// asks for it; without, every actor samples its own flipbook. `previous` is the actor's
+    /// [`PreviewPhase`] before this frame (`None` for a new actor); the actor carries it advanced
+    /// to its shown state and to the damaged look of its life fraction (plan
+    /// `2026-12-16-damaged-media-state.md`, D-4), from which its flipbook lanes are packed
+    /// ([`scene_lanes_shown`]).
     ///
     /// # Errors
     /// [`PresentationError`](crate::player_presentation::PresentationError) if the actor's
@@ -404,7 +441,7 @@ impl PreviewFrame<'_> {
         archetype: &UnitArchetype,
         index: usize,
         allow_concept_video: bool,
-        phase: PreviewPhase,
+        previous: Option<PreviewPhase>,
     ) -> Result<PreviewActor, crate::player_presentation::PresentationError> {
         let is_selected = index == self.lab.selected_hero_index;
         let is_dome = matches!(archetype.shape, ShapeKind::BuildingDome { .. });
@@ -431,9 +468,23 @@ impl PreviewFrame<'_> {
             is_selected,
         );
         let style = self.palette.preview_style(instance.owner)?;
-        let lanes = scene_lanes(
+        let action = preview_action(self.lab, is_selected);
+        let latched = self.damaged_look.is_some_and(|rule| {
+            damaged_look(
+                previous.map(|phase| phase.damaged),
+                instance.damage_look_ratio(),
+                rule,
+            )
+        });
+        let damage = ShownDamage::of(meta, action, latched);
+        let phase = previous.map_or_else(
+            || PreviewPhase::shown(action, damage, self.now),
+            |phase| phase.observed_shown(action, damage, self.now),
+        );
+        let lanes = scene_lanes_shown(
             meta,
             phase.action,
+            phase.shows_damaged,
             instance.build_or_queue_progress,
             phase.since,
         )
@@ -455,6 +506,7 @@ impl PreviewFrame<'_> {
             texture,
             style,
             translation,
+            phase,
         })
     }
 }
@@ -510,17 +562,13 @@ fn spawn_preview_actor(
     archetype: &UnitArchetype,
     index: usize,
 ) -> Result<(), crate::player_presentation::PresentationError> {
-    let phase = PreviewPhase::new(
-        preview_action(frame.lab, index == frame.lab.selected_hero_index),
-        frame.now,
-    );
-    let actor = frame.actor(archetype, index, false, phase)?;
+    let actor = frame.actor(archetype, index, false, None)?;
     let material = BubbleDomeMaterial::new(actor.uniform, actor.texture);
     let components = (
         preview_visibility(frame.lab),
         LabPreviewBubble,
         HeroLineupIndex(index),
-        phase,
+        actor.phase,
     );
     let entity = assets.spawn_bubble(
         commands,
@@ -550,10 +598,11 @@ struct PreviewActorComponents<'a, 'w> {
 
 /// Brings spawned lineup actor `index` up to `frame` in place, without issuing any command.
 ///
-/// The actor's phase restarts when its shown state changes ([`PreviewPhase::observed`]).
+/// The actor's phase restarts when its shown state or shown slice changes
+/// ([`PreviewPhase::observed_shown`]).
 ///
 /// # Errors
-/// As [`PreviewFrame::actor`]; the actor is left unchanged then, except for its phase.
+/// As [`PreviewFrame::actor`]; the actor is left unchanged then.
 fn update_preview_actor(
     frame: &PreviewFrame<'_>,
     archetype: &UnitArchetype,
@@ -567,10 +616,8 @@ fn update_preview_actor(
         transform,
         phase,
     } = components;
-    let action = preview_action(frame.lab, index == frame.lab.selected_hero_index);
-    let observed = phase.observed(action, frame.now);
-    phase.set_if_neq(observed);
-    let actor = frame.actor(archetype, index, true, observed)?;
+    let actor = frame.actor(archetype, index, true, Some(**phase))?;
+    phase.set_if_neq(actor.phase);
     sync_bubble_material(bubble_materials, &material.0, &actor.uniform, actor.texture);
     // Writing through `Mut` flags change detection even for an equal value.
     transform.set_if_neq(
@@ -613,6 +660,7 @@ pub fn sync_lab_preview_system(
     catalog: Res<'_, CatalogResource>,
     mut lineup: Local<'_, ShowcaseLineup>,
     registry: Res<'_, FlipbookRegistry>,
+    damaged_look: Option<Res<'_, DamagedLook>>,
     mut media_status: ResMut<'_, crate::media::ClientMediaStatus>,
     mut assets: BubbleSceneAssets<'_>,
     mut query: Query<
@@ -675,6 +723,7 @@ pub fn sync_lab_preview_system(
             palette: &owners.palette,
             registry: &registry,
             now: elapsed_clock(time.elapsed()),
+            damaged_look: damaged_look.as_deref(),
         };
         for (index, archetype) in lineup
             .archetypes(&catalog.0)
@@ -705,6 +754,7 @@ pub fn sync_lab_preview_system(
         palette: &owners.palette,
         registry: &registry,
         now: elapsed_clock(time.elapsed()),
+        damaged_look: damaged_look.as_deref(),
     };
     for (_, material, hero_idx, mut bubble, mut transform, mut vis, mut phase) in &mut query {
         if *vis != target_vis {
@@ -865,7 +915,9 @@ impl<'a> LiveBubbleFrame<'a> {
     /// Resolves the record's flipbook, uniform and pose. Pure: touches no ECS state.
     ///
     /// `phase` is the bubble's [`FlipbookPhase`] before this frame (`None` for a new bubble);
-    /// the frame carries it advanced to the record's displayed action at `presented`.
+    /// the frame carries it advanced to the record's displayed action at `presented`, with its
+    /// damaged-look latch advanced by `look` from the record's `damage_look_ratio` (plan
+    /// `2026-12-16-damaged-media-state.md`, D-4; no latch without a rule).
     ///
     /// # Errors
     /// [`PresentationError::Flipbook`](crate::player_presentation::PresentationError::Flipbook)
@@ -877,6 +929,7 @@ impl<'a> LiveBubbleFrame<'a> {
         selected: bool,
         presented: Tick,
         phase: Option<FlipbookPhase>,
+        look: Option<&DamagedLook>,
     ) -> Result<Self, crate::player_presentation::PresentationError> {
         let stance = shown_stance(instance, |mode| {
             registry.get_mode(instance.unit_type, mode).is_some()
@@ -892,9 +945,17 @@ impl<'a> LiveBubbleFrame<'a> {
             ),
         };
         let action = displayed_action(meta, instance);
+        let latched = look.is_some_and(|rule| {
+            damaged_look(
+                phase.map(|phase| phase.damaged),
+                instance.damage_look_ratio(),
+                rule,
+            )
+        });
+        let damage = ShownDamage::of(meta, action, latched);
         let phase = phase.map_or_else(
-            || FlipbookPhase::in_stance(action, stance, presented),
-            |phase| phase.observed_in(action, stance, presented),
+            || FlipbookPhase::shown(action, stance, damage, presented),
+            |phase| phase.observed_shown(action, stance, damage, presented),
         );
         let uniform = battle_uniform(meta, instance, style, presented, phase)
             .map_err(
@@ -1143,6 +1204,8 @@ struct LiveSyncFrame<'a> {
     registry: &'a FlipbookRegistry,
     /// Tick of the presented snapshot.
     presented: Tick,
+    /// The damaged-look rule, if loaded ([`crate::damaged_look`]).
+    damaged_look: Option<&'a DamagedLook>,
 }
 
 /// Brings every record of `records` (the presented snapshot, sorted by id) to its render entity:
@@ -1183,8 +1246,15 @@ fn present_records(
             // atlas and its indicators are restyled, on the entity that already draws it.
             let rebind = render_entities.rebinds(&item.2 .0, instance);
             let phase = (!rebind).then_some(*item.5);
-            let live =
-                LiveBubbleFrame::new(instance, frame.registry, style, selected, presented, phase)?;
+            let live = LiveBubbleFrame::new(
+                instance,
+                frame.registry,
+                style,
+                selected,
+                presented,
+                phase,
+                frame.damaged_look,
+            )?;
             if rebind {
                 let ReuseAccess {
                     children,
@@ -1198,8 +1268,15 @@ fn present_records(
             continue;
         }
         // An arrival starts its own clock: the frame is built with no previous phase.
-        let fresh =
-            LiveBubbleFrame::new(instance, frame.registry, style, selected, presented, None)?;
+        let fresh = LiveBubbleFrame::new(
+            instance,
+            frame.registry,
+            style,
+            selected,
+            presented,
+            None,
+            frame.damaged_look,
+        )?;
         let parked = render_entities.take_parked();
         // A parked entity is reached as parked, or as live when its unit left on this frame
         // (its park is queued, not yet applied).
@@ -1253,6 +1330,7 @@ pub fn sync_live_battle_system(
     mut selection: ResMut<'_, BattleSelection>,
     mut render_entities: ResMut<'_, RenderEntityMap>,
     registry: Res<'_, FlipbookRegistry>,
+    damaged_look: Option<Res<'_, DamagedLook>>,
     mut assets: BubbleSceneAssets<'_>,
     mut query: LiveBattleQuery<'_, '_>,
     mut reuse: ReuseAccess<'_, '_>,
@@ -1289,6 +1367,7 @@ pub fn sync_live_battle_system(
         selection: &selection,
         registry: &registry,
         presented: snapshot.tick,
+        damaged_look: damaged_look.as_deref(),
     };
     let presented = present_records(
         &mut commands,

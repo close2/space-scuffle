@@ -588,3 +588,93 @@ fn lab_portrait_shows_the_selected_bubbles_frame() -> TestResult {
     );
     Ok(())
 }
+
+/// Damaged media WP3 (plan `2026-12-16-damaged-media-state.md` D-4 and §6): with the Lab's
+/// life slider below the damaged-look threshold, the selected actor plays the damaged variant of
+/// its Idle slice (a fixture: a copy of another of its slices, so its layers differ), and moving
+/// the slider back to full life restores the undamaged Idle. Actors the slider does not act on
+/// stay undamaged.
+#[test]
+fn the_life_slider_below_the_threshold_shows_the_damaged_slice() -> TestResult {
+    let probe = scene_app(client::LabState::default())?;
+    let catalog = &probe.world().resource::<client::CatalogResource>().0;
+    let mut lineup = client::scene_controller::ShowcaseLineup::default();
+    lineup.refresh(catalog, true);
+    let shipped = shipped_assets();
+    let (selected, archetype, meta) = lineup
+        .archetypes(catalog)
+        .enumerate()
+        .find_map(|(index, archetype)| {
+            asset_baker::FlipbookAtlasMeta::load_from_ron(
+                &shipped
+                    .join("textures")
+                    .join(format!("{}.flipbook.ron", archetype.slug)),
+            )
+            .ok()
+            .map(|meta| (index, archetype, meta))
+        })
+        .ok_or("the showcase lineup has an actor with media")?;
+    let idle = *meta.actions.get(&AnimState::Idle).ok_or("an Idle slice")?;
+    let (&from, &damaged) = meta
+        .actions
+        .iter()
+        .find(|(action, slice)| {
+            **action != AnimState::Idle && slice.start_frame != idle.start_frame
+        })
+        .ok_or("a slice other than Idle")?;
+    let root = fixture_root::root_with_damaged_idle(&shipped, &[archetype.slug.as_str()], from);
+    let mut app = scene_app_from(
+        root.path(),
+        client::LabState {
+            anim_state: AnimState::Idle,
+            hp_ratio: 0.1,
+            selected_hero_index: selected,
+            ..default()
+        },
+    )?;
+    app.add_plugins(client::damaged_look::DamagedLookPlugin)
+        .add_systems(Update, client::sync_lab_preview_system);
+    app.update();
+    app.update();
+
+    let actors =
+        |app: &mut App| -> TestResult<Vec<(usize, client::scene_controller::PreviewPhase, u32)>> {
+            let mut heroes = app.world_mut().query::<(
+                &client::HeroLineupIndex,
+                &client::scene_controller::PreviewPhase,
+                &MeshMaterial3d<client::BubbleDomeMaterial>,
+            )>();
+            let materials = app.world().resource::<Assets<client::BubbleDomeMaterial>>();
+            heroes
+                .iter(app.world())
+                .map(|(index, phase, material)| {
+                    let uniform = materials.get(&material.0).ok_or("material lost")?.uniform;
+                    Ok((index.0, *phase, uniform.flipbook_lanes().base))
+                })
+                .collect()
+        };
+    let seen = actors(&mut app)?;
+    assert!(
+        seen.iter().any(|(index, _, _)| *index == selected),
+        "{seen:?}"
+    );
+    for (index, phase, base) in &seen {
+        if *index == selected {
+            assert!(phase.damaged && phase.shows_damaged, "{phase:?}");
+            assert_eq!(*base, damaged.start_frame, "the damaged Idle's layers");
+        } else {
+            assert!(!phase.damaged && !phase.shows_damaged, "{index}: {phase:?}");
+        }
+    }
+
+    app.world_mut().resource_mut::<client::LabState>().hp_ratio = 1.0;
+    app.update();
+    let healed = actors(&mut app)?;
+    let (_, phase, base) = healed
+        .iter()
+        .find(|(index, _, _)| *index == selected)
+        .ok_or("the selected actor")?;
+    assert!(!phase.damaged && !phase.shows_damaged, "{phase:?}");
+    assert_eq!(*base, idle.start_frame);
+    Ok(())
+}
