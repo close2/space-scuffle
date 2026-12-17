@@ -1,0 +1,97 @@
+// The decoration looks of every terrain theme (plan docs/plans/2026-12-16-map-look.md D-8).
+// Read at run time by asset_baker::doodads and the client; no Rust code names a look.
+// WP4: the seven terrain decals (D-7). Their sources live only in the media repository
+// (Q0245 default (a)); `origin` pins the request, the path and the commit the bake reads.
+(
+    themes: {
+        "orbital_foundry": (
+            atlas_dir: "textures/doodads/orbital_foundry",
+            looks: [
+                (
+                    slug: "crack_web",
+                    kind: Decal(opacity: 0.85, roughness: 0.9, normal_strength: 2.0),
+                    surfaces: "DM",
+                    footprint_units: 1.6,
+                    prompt: "A web of dark fractures in rocky ground, only the cracks and their dark edges. Art style: stylized hand-painted 3D game art, painterly, bold chunky proportions and a clear readable silhouette, clean dark outlines; not photorealistic, not a photo. Seen straight from above, flat, no perspective, no cast shadow, on a transparent background (PNG with alpha channel): only the subject, no backdrop, no ground, no text, no watermark, nothing touching the image border, with a clear empty margin on all sides. Square.",
+                    origin: (
+                        ledger_request: "20261217T190619Z-2529474/1",
+                        media_path: "raw/map_look_v1/crack_web/1.png",
+                        media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+                    ),
+                ),
+                (
+                    slug: "crack_line",
+                    kind: Decal(opacity: 0.85, roughness: 0.9, normal_strength: 2.0),
+                    surfaces: "DM",
+                    footprint_units: 1.8,
+                    prompt: "A single long jagged fissure in rocky ground. Art style: stylized hand-painted 3D game art, painterly, bold chunky proportions and a clear readable silhouette, clean dark outlines; not photorealistic, not a photo. Seen straight from above, flat, no perspective, no cast shadow, on a transparent background (PNG with alpha channel): only the subject, no backdrop, no ground, no text, no watermark, nothing touching the image border, with a clear empty margin on all sides. Square.",
+                    origin: (
+                        ledger_request: "20261217T190738Z-2566013/1",
+                        media_path: "raw/map_look_v1/crack_line/1.png",
+                        media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+                    ),
+                ),
+                (
+                    slug: "scorch_mark",
+                    kind: Decal(opacity: 0.8, roughness: 0.95, normal_strength: 1.0),
+                    surfaces: "GMD",
+                    footprint_units: 1.8,
+                    prompt: "A sooty black blast scorch mark with a faint burnt-orange rim. Art style: stylized hand-painted 3D game art, painterly, bold chunky proportions and a clear readable silhouette, clean dark outlines; not photorealistic, not a photo. Seen straight from above, flat, no perspective, no cast shadow, on a transparent background (PNG with alpha channel): only the subject, no backdrop, no ground, no text, no watermark, nothing touching the image border, with a clear empty margin on all sides. Square.",
+                    origin: (
+                        ledger_request: "20261217T190800Z-2572948/1",
+                        media_path: "raw/map_look_v1/scorch_mark/1.png",
+                        media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+                    ),
+                ),
+                (
+                    slug: "oil_stain",
+                    kind: Decal(opacity: 0.8, roughness: 0.25, normal_strength: 0.5),
+                    surfaces: "MD",
+                    footprint_units: 1.4,
+                    prompt: "A dark iridescent oil and coolant stain with drips. Art style: stylized hand-painted 3D game art, painterly, bold chunky proportions and a clear readable silhouette, clean dark outlines; not photorealistic, not a photo. Seen straight from above, flat, no perspective, no cast shadow, on a transparent background (PNG with alpha channel): only the subject, no backdrop, no ground, no text, no watermark, nothing touching the image border, with a clear empty margin on all sides. Square.",
+                    origin: (
+                        ledger_request: "20261217T190918Z-2614995/1",
+                        media_path: "raw/map_look_v1/oil_stain/1.png",
+                        media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+                    ),
+                ),
+                (
+                    slug: "moss_patch",
+                    kind: Decal(opacity: 0.9, roughness: 0.85, normal_strength: 1.5),
+                    surfaces: "GD",
+                    footprint_units: 1.6,
+                    prompt: "An irregular patch of short teal glowing alien moss. Art style: stylized hand-painted 3D game art, painterly, bold chunky proportions and a clear readable silhouette, clean dark outlines; not photorealistic, not a photo. Seen straight from above, flat, no perspective, no cast shadow, on a transparent background (PNG with alpha channel): only the subject, no backdrop, no ground, no text, no watermark, nothing touching the image border, with a clear empty margin on all sides. Square.",
+                    origin: (
+                        ledger_request: "20261217T190932Z-2625163/1",
+                        media_path: "raw/map_look_v1/moss_patch/1.png",
+                        media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+                    ),
+                ),
+                (
+                    slug: "rubble_scatter",
+                    kind: Decal(opacity: 0.95, roughness: 0.9, normal_strength: 3.0),
+                    surfaces: "GMD",
+                    footprint_units: 1.6,
+                    prompt: "A loose scatter of small grey rock chips and metal scraps. Art style: stylized hand-painted 3D game art, painterly, bold chunky proportions and a clear readable silhouette, clean dark outlines; not photorealistic, not a photo. Seen straight from above, flat, no perspective, no cast shadow, on a transparent background (PNG with alpha channel): only the subject, no backdrop, no ground, no text, no watermark, nothing touching the image border, with a clear empty margin on all sides. Square.",
+                    origin: (
+                        ledger_request: "20261217T190946Z-2632223/1",
+                        media_path: "raw/map_look_v1/rubble_scatter/1.png",
+                        media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+                    ),
+                ),
+                (
+                    slug: "tread_tracks",
+                    kind: Decal(opacity: 0.7, roughness: 0.85, normal_strength: 1.5),
+                    surfaces: "GMD",
+                    footprint_units: 1.8,
+                    prompt: "Two parallel worn vehicle tread tracks pressed into dust, a short straight stretch. Art style: stylized hand-painted 3D game art, painterly, bold chunky proportions and a clear readable silhouette, clean dark outlines; not photorealistic, not a photo. Seen straight from above, flat, no perspective, no cast shadow, on a transparent background (PNG with alpha channel): only the subject, no backdrop, no ground, no text, no watermark, nothing touching the image border, with a clear empty margin on all sides. Square.",
+                    origin: (
+                        ledger_request: "20261217T191103Z-2644309/1",
+                        media_path: "raw/map_look_v1/tread_tracks/1.png",
+                        media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+                    ),
+                ),
+            ],
+        ),
+    },
+)

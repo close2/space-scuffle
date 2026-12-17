@@ -95,7 +95,7 @@ impl StillSpec {
     ///
     /// # Errors
     /// A description of the first value out of range.
-    pub fn validate(&self) -> Result<(), String> {
+    pub(crate) fn validate(&self) -> Result<(), String> {
         let limits = &self.limits;
         let shares = [
             ("min_clear_ppm", limits.min_clear_ppm),

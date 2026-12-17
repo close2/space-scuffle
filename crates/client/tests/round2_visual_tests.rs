@@ -7,7 +7,8 @@
 //! - `BubbleUniformGpu` memory layout is strictly 192 bytes and 16-byte aligned.
 //! - `terrain.wgsl`'s `TerrainParams` uniform has the size of the Rust `TerrainParams` (384
 //!   bytes with the map-look plan's lattice, height-blend, macro, detail and variant-rule
-//!   fields), and the shader holds the plan's anti-tiling, variant, macro and detail functions
+//!   fields), and the shader holds the plan's anti-tiling, variant, macro, detail and decal (D-7)
+//!   functions
 //!   (T-10 of `docs/plans/2026-12-16-map-look.md`).
 //! - The catalog units with flipbooks are exactly the audited set, each 512 wide and within the
 //!   WebGPU 16384 height limit.
@@ -194,6 +195,7 @@ fn the_terrain_shader_matches_its_uniform_and_holds_the_map_look_functions() {
             "far_mix",
             "biplanar_axes",
             "cliff_projection_sample",
+            "decal_blend",
         ] {
             assert!(
                 shader

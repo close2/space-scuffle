@@ -10,6 +10,8 @@
 //!   ([`asset_baker::make_tileable`]), the lattice of a plating (`--cells`,
 //!   [`asset_baker::lattice_check`]), and writes the tileable result tiled 3×3 (`--tiled-out`).
 //!   Free; nothing is requested.
+//! - `bake-decals --theme <slug> --media-source ROOT=COMMIT` bakes the theme's terrain decals
+//!   (D-7) from the media repository checkout ([`asset_baker::doodads::decal_bake`]). Free.
 //! - `map-art --prompts <json> --element <name>…` sends one paid text-to-image request per named
 //!   element, with the prompt the JSON file holds for it, at the chosen size and aspect ratio,
 //!   through [`asset_baker::effects::image_client::run_image_job`] (so the request is written to
@@ -33,12 +35,15 @@
 
 use crate::effect_cli::image_transport;
 use asset_baker::budget::{check_spend, BudgetConfig, SpendRequest, BUDGET_FILE};
+use asset_baker::doodads::decal_bake::bake_decals;
+use asset_baker::doodads::DOODAD_CATALOG_FILE;
 use asset_baker::effects::image_client::{
     run_image_job, ImageClient, ImageJob, DEFAULT_IMAGE_LOCATION, DEFAULT_IMAGE_SIZE,
     GLOBAL_LOCATION,
 };
 use asset_baker::ledger::{new_run_id, Ledger, LedgerHistory};
 use asset_baker::prompts::ComposedPrompt;
+use asset_baker::provenance::MediaSource;
 use asset_baker::{
     lattice_check, linear_to_srgb_image, load_and_resize, make_tileable, seam_score, BakerError,
     Rgba8Image,
@@ -135,12 +140,32 @@ pub enum MapArtCommand {
         #[command(flatten)]
         connection: MapArtConnection,
     },
+    /// Bakes a theme's terrain decals (D-7) from their sources in a media-repository checkout
+    /// into `<atlas_dir>/decals/` and writes their provenance record. Free.
+    #[command(name = "bake-decals")]
+    BakeDecals {
+        /// Terrain theme slug (e.g. the first theme of `catalog/doodads.ron`).
+        #[arg(long)]
+        theme: String,
+        /// A checkout of the media repository and the commit it holds, `ROOT=COMMIT`; it must
+        /// be the commit every decal's `origin` pins (Q0245 default (a)).
+        #[arg(long = "media-source", value_name = "ROOT=COMMIT")]
+        media_source: String,
+        /// The doodad catalog (default: `<assets>/catalog/doodads.ron`).
+        #[arg(long)]
+        catalog: Option<PathBuf>,
+    },
 }
 
 /// Runs one map-art subcommand.
 pub fn run(assets: Option<&Path>, command: MapArtCommand) -> RunResult {
     match command {
         MapArtCommand::Preflight { models, connection } => run_preflight(&models, &connection),
+        MapArtCommand::BakeDecals {
+            theme,
+            media_source,
+            catalog,
+        } => run_bake_decals(assets, &theme, &media_source, catalog),
         MapArtCommand::TextureCheck {
             image,
             size,
@@ -272,6 +297,21 @@ fn run_generate(
             );
         }
     }
+    Ok(())
+}
+
+/// `bake-decals`: bakes one theme's decal layers from the media checkout.
+fn run_bake_decals(
+    assets: Option<&Path>,
+    theme: &str,
+    media_source: &str,
+    catalog: Option<PathBuf>,
+) -> RunResult {
+    let assets = asset_baker::resolve_assets_root(assets)?;
+    let catalog = catalog.unwrap_or_else(|| assets.join(DOODAD_CATALOG_FILE));
+    let media = MediaSource::parse(media_source)?;
+    let report = bake_decals(&catalog, theme, &assets, &media)?;
+    println!("==> Decals of theme '{theme}' baked:\n{report}");
     Ok(())
 }
 

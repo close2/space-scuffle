@@ -8,7 +8,7 @@
 #import "shaders/creep.wgsl"::{CreepLook, creep_coverage_uv, creep_surface}
 
 // -----------------------------------------------------------------------------
-// Bindings @group(2) @binding(100..115) exactly matching TerrainExtension
+// Bindings @group(2) @binding(100..122) exactly matching TerrainExtension
 // -----------------------------------------------------------------------------
 
 struct TerrainParams {
@@ -66,6 +66,14 @@ struct TerrainParams {
 // albedo sampler. D-4: the detail normal map, sampled with the normal sampler.
 @group(2) @binding(116) var macro_texture: texture_2d<f32>;
 @group(2) @binding(117) var detail_texture: texture_2d<f32>;
+// D-7: terrain decals. Per map cell, the decals that reach it (decal index + 1, 0 = none, in
+// blend order); per decal, two texels of its transform and look; the baked decal layers
+// (sRGB albedo with straight alpha, tangent-space normal) with their clamped sampler.
+@group(2) @binding(118) var decal_cells: texture_2d<u32>;
+@group(2) @binding(119) var decal_table: texture_2d<f32>;
+@group(2) @binding(120) var decal_albedo_array: texture_2d_array<f32>;
+@group(2) @binding(121) var decal_sampler: sampler;
+@group(2) @binding(122) var decal_normal_array: texture_2d_array<f32>;
 
 // -----------------------------------------------------------------------------
 // Map-look constants (plan docs/plans/2026-12-16-map-look.md). `client::terrain::look` mirrors
@@ -110,6 +118,8 @@ const LEDGE_END: f32 = 0.6;
 // D-4: the detail normal fades out over this footprint band, so it never aliases.
 const DETAIL_FADE_START: f32 = 0.5;
 const DETAIL_FADE_END: f32 = 1.5;
+// D-7: `overlay_flags` bit of a terrain whose map has decals (`OVERLAY_FLAG_DECALS`).
+const DECAL_FLAG: u32 = 256u;
 // Slope band over which a surface turns from ground to cliff, in 1 - |n.y|.
 const CLIFF_SLOPE_START: f32 = 0.55;
 const CLIFF_SLOPE_END: f32 = 0.85;
@@ -448,6 +458,61 @@ fn reoriented_normal(base: vec3<f32>, detail: vec3<f32>) -> vec3<f32> {
     return normalize(t * dot(t, u) / t.z - u);
 }
 
+// D-7: the decals of the fragment's cell, composed in blend order. `premult` is the decals'
+// albedo premultiplied by their weight and its alpha the combined weight (Porter-Duff over),
+// `roughness` likewise; `normal_ts` is `base_ts` with each decal's normal reoriented onto it
+// by its weight. Decals are projected straight down on world xz, so on a ramp they keep the
+// shape they have seen from above.
+struct DecalBlend {
+    premult: vec4<f32>,
+    roughness: f32,
+    normal_ts: vec3<f32>,
+}
+
+fn decal_blend(
+    xz: vec2<f32>, ddx_xz: vec2<f32>, ddy_xz: vec2<f32>, base_ts: vec3<f32>,
+) -> DecalBlend {
+    var out = DecalBlend(vec4<f32>(0.0), 0.0, base_ts);
+    let cell = vec2<i32>(floor(xz));
+    if (cell.x < 0 || cell.y < 0 || cell.x >= i32(params.map_size.x) || cell.y >= i32(params.map_size.y)) {
+        return out;
+    }
+    let slots = textureLoad(decal_cells, cell, 0);
+    for (var k = 0; k < 4; k = k + 1) {
+        let slot = slots[k];
+        if (slot == 0u) {
+            break;
+        }
+        let index = i32(slot - 1u);
+        let frame = textureLoad(decal_table, vec2<i32>(index, 0), 0);
+        let axis_u = frame.zw;
+        let axis_v = vec2<f32>(-axis_u.y, axis_u.x);
+        let d = xz - frame.xy;
+        let uv = vec2<f32>(dot(d, axis_u), dot(d, axis_v)) + 0.5;
+        if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0))) {
+            continue;
+        }
+        let look = textureLoad(decal_table, vec2<i32>(index, 1), 0);
+        let layer = i32(look.x);
+        let ddx_uv = vec2<f32>(dot(ddx_xz, axis_u), dot(ddx_xz, axis_v));
+        let ddy_uv = vec2<f32>(dot(ddy_xz, axis_u), dot(ddy_xz, axis_v));
+        let albedo = textureSampleGrad(decal_albedo_array, decal_sampler, uv, layer, ddx_uv, ddy_uv);
+        let w = albedo.a * look.y;
+        if (w <= 0.0) {
+            continue;
+        }
+        out.premult = vec4<f32>(albedo.rgb * w + out.premult.rgb * (1.0 - w), w + out.premult.a * (1.0 - w));
+        out.roughness = look.z * w + out.roughness * (1.0 - w);
+        // The decal's normal in its own (u, v) frame, turned into the ground frame (x, z).
+        let n = textureSampleGrad(decal_normal_array, decal_sampler, uv, layer, ddx_uv, ddy_uv).rgb * 2.0 - 1.0;
+        let t = n.x * axis_u + n.y * axis_v;
+        let len_u = length(axis_u);
+        let turned = normalize(vec3<f32>(t / len_u, n.z));
+        out.normal_ts = reoriented_normal(out.normal_ts, normalize(mix(vec3<f32>(0.0, 0.0, 1.0), turned, w)));
+    }
+    return out;
+}
+
 // D-5: height blending (Mishkinis). A layer contributes where its height plus weight lies within
 // `depth` of the highest; an inactive layer (`live` false) contributes nothing. Mirrored by
 // `client::terrain::look::height_blend`.
@@ -665,6 +730,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         ground_normal_ts = reoriented_normal(ground_normal_ts, detail);
     }
 
+    // D-7: terrain decals, before lighting, so they are lit, shadowed, covered by creep and
+    // fogged exactly like the ground under them.
+    var decals = DecalBlend(vec4<f32>(0.0), 0.0, ground_normal_ts);
+    if ((params.overlay_flags & DECAL_FLAG) != 0u) {
+        decals = decal_blend(wp.xz, grads.ddx.xz, grads.ddy.xz, ground_normal_ts);
+        ground_normal_ts = decals.normal_ts;
+    }
+
     // Ground top projection tangent frame: T = +X, B = +Z, N = +Y
     let ground_world_normal = normalize(vec3<f32>(ground_normal_ts.x, ground_normal_ts.z, ground_normal_ts.y));
 
@@ -696,6 +769,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // 6. D-3: the macro colour map as an overlay, centred so the average albedo is kept.
     let macro_rgb = textureSampleGrad(macro_texture, albedo_sampler, uv_macro, ddx_macro, ddy_macro).rgb;
     var final_albedo = blended_albedo * (1.0 + params.macro_strength * (macro_rgb * 2.0 - 1.0));
+
+    // 6b. D-7: the decals' albedo and roughness over the ground (never on cliff faces).
+    let decal_w = decals.premult.a * (1.0 - cliff_w);
+    if (decal_w > 0.0) {
+        let share = 1.0 - cliff_w;
+        final_albedo = final_albedo * (1.0 - decal_w) + decals.premult.rgb * share;
+        blended_orm = vec3<f32>(
+            blended_orm.r,
+            blended_orm.g * (1.0 - decal_w) + decals.roughness * share,
+            blended_orm.b * (1.0 - decal_w),
+        );
+    }
 
     // 7. Abyss void fade
     let abyss_depth = smoothstep(-6.0, 0.0, wp.y);

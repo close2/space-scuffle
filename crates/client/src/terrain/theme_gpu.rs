@@ -356,7 +356,7 @@ pub fn load_theme_texture_arrays(
 
 /// Decodes the required file at `path`, refusing a missing one with
 /// [`TerrainThemeError::MissingSource`].
-fn decode_required(path: &Path) -> Result<RgbaImage, TerrainThemeError> {
+pub(crate) fn decode_required(path: &Path) -> Result<RgbaImage, TerrainThemeError> {
     if !path.exists() {
         return Err(TerrainThemeError::MissingSource(path.to_path_buf()));
     }
@@ -428,19 +428,19 @@ fn decode_rgba(path: &Path) -> Result<RgbaImage, TerrainThemeError> {
 }
 
 /// Shape and sampling shared by the three terrain texture arrays.
-struct ArrayShape {
+pub(crate) struct ArrayShape {
     /// Edge length of mip 0 in texels.
-    size: u32,
+    pub(crate) size: u32,
     /// Mip levels per layer, down to 1x1.
-    mip_levels: u32,
+    pub(crate) mip_levels: u32,
     /// Anisotropic filtering clamp of the sampler.
-    anisotropy_clamp: u16,
+    pub(crate) anisotropy_clamp: u16,
 }
 
 /// Builds one 2D array [`Image`] from its layer base images (one layer each): a CPU mip chain per layer
 /// made with `downsample`, packed layer-major (`[layer 0 mips, layer 1 mips, ...]`), with a
 /// repeating trilinear sampler.
-fn build_texture_array(
+pub(crate) fn build_texture_array(
     bases: Vec<RgbaImage>,
     downsample: fn(&RgbaImage) -> RgbaImage,
     format: TextureFormat,

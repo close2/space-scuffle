@@ -385,6 +385,7 @@ pub fn manage_battle_scene(
             fog_of_war: fog_look.as_deref().map(FogOfWarLook::params),
             creep: creep_look.as_deref().map(CreepLook::params),
         },
+        definition.decals.as_ref(),
     ) {
         commands.entity(new_root).despawn_recursive();
         record_battle_failure(&mut lab, "Battle terrain initialization", &error);

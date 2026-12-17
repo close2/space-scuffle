@@ -15,6 +15,9 @@
 //! - Binds the map-look plan's macro colour map (116) and detail normal map (117), sampled with
 //!   the albedo and normal samplers (plan `2026-12-16-map-look` D-3, D-4), and packs the theme's
 //!   material variants and their rules into [`TerrainParams`] (D-2).
+//! - Binds the map's terrain decals (D-7): the per-cell decal slots (`Rgba16Uint`, 118), the
+//!   per-decal table (`Rgba32Float`, 119) and the decal albedo and normal arrays with their
+//!   clamped sampler (120–122), read only under [`OVERLAY_FLAG_DECALS`] (see `decals`).
 //! - Declares the fragment shader extension pointing to `shaders/terrain.wgsl`.
 use super::look::{field_threshold, MAX_VARIANT_SLOTS};
 use asset_baker::{TerrainTheme, LAYER_INDEX_CLIFF};
@@ -50,6 +53,13 @@ pub const OVERLAY_FLAG_FOG_OF_WAR: u32 = 1 << 6;
 /// Set for a battle's terrain (both profiles) when the creep look is loaded; the editor's
 /// terrain never sets it, so it never reads the coverage.
 pub const OVERLAY_FLAG_CREEP: u32 = 1 << 7;
+/// Overlay bitflag: the map has terrain decals, composed into the ground before lighting from
+/// the per-cell decal slots (binding 118) and the decal table (119) (plan `2026-12-16-map-look`
+/// D-7).
+///
+/// Set when a map's decoration sidecar holds at least one decal; a terrain without one never
+/// reads the decal bindings.
+pub const OVERLAY_FLAG_DECALS: u32 = 1 << 8;
 
 mod gpu_layout {
     //! Holds one `ShaderType` struct, so the lint expectation below covers nothing else.
@@ -310,6 +320,21 @@ pub struct TerrainExtension {
     /// sampler.
     #[texture(117)]
     pub detail: Handle<Image>,
+    /// Per map cell, the decals that reach it: four `u16` slots (decal index + 1, 0 = none);
+    /// read with `textureLoad` under [`OVERLAY_FLAG_DECALS`] (D-7).
+    #[texture(118, sample_type = "u_int")]
+    pub decal_cells: Handle<Image>,
+    /// Per decal, two `Rgba32Float` texels: its centre and scaled axis, then its layer,
+    /// opacity and roughness (D-7).
+    #[texture(119, sample_type = "float", filterable = false)]
+    pub decal_table: Handle<Image>,
+    /// The decal albedo layers (sRGB, straight alpha, mips), clamped at their edges.
+    #[texture(120, dimension = "2d_array")]
+    #[sampler(121)]
+    pub decal_albedo: Handle<Image>,
+    /// The decal normal layers (linear, mips), sampled with the decal sampler.
+    #[texture(122, dimension = "2d_array")]
+    pub decal_normal: Handle<Image>,
 }
 
 impl CreepLookParams {

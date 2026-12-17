@@ -79,6 +79,7 @@ pub mod assets_root;
 pub mod budget;
 pub mod canonical_decode;
 pub mod clip_review;
+pub mod doodads;
 pub mod effects;
 pub mod error;
 pub mod ffmpeg_importer;

@@ -205,6 +205,13 @@ SuiteCatalog(
             "assets/{scenarios/swarm_skirmish.ron,media/interim_placeholders.ron}",
             "crates/sim_core/src/creep/**",
         ]),
+        // Terrain decals (plan 2026-12-16-map-look WP4, D-7): four `terrain_preview` children,
+        // top-down captures of one decal on flat ground and on a ramp, with and without fog.
+        "client/terrain_decal_gpu_tests": (class: Gpu, test_threads: Some(1), triggers: [
+            "crates/client/src/{terrain/**,bin/terrain_preview.rs,fog_of_war/look.rs}",
+            "crates/asset_baker/src/{doodads.rs,doodads/**}",
+            "assets/{shaders/terrain.wgsl,shaders/fog_of_war.wgsl,catalog/doodads.ron,catalog/fog_of_war.ron,textures/doodads/**}",
+        ]),
         // A selected structure's rally (plan 2026-11-23-production-queue WP5): one child, three
         // shots.
         "client/rally_gpu_tests": (class: Gpu),
@@ -909,6 +916,20 @@ SuiteCatalog(
             ],
         ),
         (
+            // The doodad catalog (plan 2026-12-16-map-look D-8): the baker's tests validate it
+            // against the maps and the baked decal layers, the client loads it from the runtime
+            // root, and a battle loads it with its map's decoration sidecar (D-9; the sidecars,
+            // `assets/maps/*.decor.ron`, are WP7's and fall under "maps and scenarios").
+            name: "doodads and decorations",
+            paths: ["assets/catalog/doodads.ron"],
+            targets: [
+                "asset_baker/doodad_tests",
+                "client/runtime_assets_tests",
+                "client/runtime_battle_tests",
+                "client/terrain_decal_gpu_tests",
+            ],
+        ),
+        (
             name: "maps and scenarios",
             paths: ["assets/maps/**", "assets/scenarios/**"],
             crates: ["sim_map", "sim_core", "sim_fixtures"],
@@ -920,6 +941,10 @@ SuiteCatalog(
                 "client_diagnostics/showcase_storyboard_tests",
                 // Plays the shipped Swarm start (plan 2026-12-15-swarm-playable WP6).
                 "client/swarm_card_live_tests",
+                // Validates every map's decoration sidecar and places decals on every map; the
+                // decal GPU test draws `showcase_canyon` (plan 2026-12-16-map-look WP4).
+                "asset_baker/doodad_tests",
+                "client/terrain_decal_gpu_tests",
             ],
         ),
         (
@@ -963,6 +988,8 @@ SuiteCatalog(
                 // Real donors' atlases, records and clips are copied into its bundles.
                 "asset_baker/placeholder_tests",
                 "asset_baker/terrain_assets_tests",
+                // The baked decal layers and their provenance (plan 2026-12-16-map-look WP4).
+                "asset_baker/doodad_tests",
                 "client/runtime_media_tests",
                 "client/round2_visual_tests",
                 "client/mode_atlas_gpu_tests",
@@ -981,6 +1008,8 @@ SuiteCatalog(
                 "asset_baker/provenance_tests",
                 "asset_baker/bake_integrity_tests",
                 "asset_baker/placeholder_tests",
+                // The decal provenance cites its ledger requests (plan 2026-12-16-map-look WP4).
+                "asset_baker/doodad_tests",
             ],
         ),
         (

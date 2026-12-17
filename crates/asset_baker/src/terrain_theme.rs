@@ -775,7 +775,7 @@ impl VariantRule {
     ///
     /// # Errors
     /// The reason, for [`TerrainThemeError::Invalid`].
-    pub fn validate(&self, on_cliff: bool, on_lattice: bool) -> Result<(), String> {
+    pub(crate) fn validate(&self, on_cliff: bool, on_lattice: bool) -> Result<(), String> {
         let (length, coverage) = self.length_and_coverage();
         if !(length.is_finite() && length > 0.0) {
             return Err(format!(
@@ -832,7 +832,7 @@ impl SourceOrigin {
     ///
     /// # Errors
     /// The reason.
-    pub fn check(&self) -> Result<(), String> {
+    pub(crate) fn check(&self) -> Result<(), String> {
         if self.ledger_request.trim().is_empty() {
             return Err("ledger_request is empty".to_string());
         }

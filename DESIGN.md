@@ -46,7 +46,7 @@ flowchart TD
     ST["crates/sim_types<br/>(fixed-point math, IDs, commands, RenderSnapshot, PlayerView)"]
     SM["crates/sim_map<br/>(cliffs, ramps, vision, clearance field, navigation mesh, triangle A* + radius funnel, map format)"]
     SC["crates/sim_core<br/>(deterministic tick, combat, movement, economy, catalogs)"]
-    AB["crates/asset_baker<br/>(Veo and ffmpeg flipbook baking, terrain textures)"]
+    AB["crates/asset_baker<br/>(Veo and ffmpeg flipbook baking, terrain textures, doodad catalog and decals)"]
     CL["crates/client<br/>(Bevy renderer, HUD, input, map editor)"]
     CD["crates/client_diagnostics<br/>(capture, audit and probe tools)"]
     FX["crates/sim_fixtures<br/>(test-only shipped-data fixtures)"]
@@ -57,6 +57,7 @@ flowchart TD
     ST --> SC
     SM --> SC
     ST --> AB
+    SM --> AB
     SC --> AB
     ST --> CL
     SM --> CL

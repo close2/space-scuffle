@@ -304,3 +304,62 @@ fn i1_raised_looks_follow_catalog_files_and_shipped_catalog_raises_nothing() -> 
     assert!(reloaded_look.hover_height > look.hover_height);
     Ok(())
 }
+
+/// T-3 of plan `2026-12-16-map-look` (WP4): the client loads the doodad catalog and every
+/// baked decal layer from the runtime assets root, as a battle does, into its decal arrays;
+/// and every shipped map's decals (its sidecar, if any) load and validate.
+#[test]
+fn every_decal_layer_loads_into_the_client_arrays_from_the_runtime_root() -> TestResult {
+    use asset_baker::doodads::decor::{DecalInstance, DecalLayout, DECAL_SLOTS_PER_CELL};
+    use asset_baker::doodads::DoodadCatalog;
+    use client::terrain::decals::load_decal_textures;
+    use client::terrain::{load_map_decals, TerrainDecals};
+
+    let root = client::resolve_assets_dir();
+    let catalog = DoodadCatalog::load_from_assets(&root)?;
+    for theme in catalog.themes.values() {
+        let layers = theme.decal_layers();
+        let decals = layers
+            .iter()
+            .map(|layer| DecalInstance {
+                layer: layer.layer,
+                centre: [0.5, 0.5],
+                yaw_rad: 0.0,
+                side: 1.0,
+                opacity: layer.opacity,
+                roughness: layer.roughness,
+            })
+            .collect();
+        let input = TerrainDecals {
+            theme: theme.clone(),
+            layout: DecalLayout {
+                width: 1,
+                height: 1,
+                decals,
+                cells: vec![[0; DECAL_SLOTS_PER_CELL]],
+            },
+        };
+        let gpu = load_decal_textures(Some(&input), &root)?;
+        let depth = u32::try_from(layers.len())?;
+        assert_eq!(
+            gpu.albedo.texture_descriptor.size.depth_or_array_layers,
+            depth
+        );
+        assert_eq!(
+            gpu.normal.texture_descriptor.size.depth_or_array_layers,
+            depth
+        );
+        assert!(gpu.albedo.texture_descriptor.mip_level_count > 1);
+        assert_eq!(gpu.table.texture_descriptor.size.width, depth);
+    }
+    for entry in std::fs::read_dir(root.join("maps"))? {
+        let path = entry?.path();
+        if !path.to_string_lossy().ends_with(".scmap.ron") {
+            continue;
+        }
+        let doc = sim_map::map_format::MapFile::load(&path)?.decode()?;
+        let map = doc.to_game_map()?;
+        load_map_decals(&root, &path, &doc.metadata.theme, &map)?;
+    }
+    Ok(())
+}

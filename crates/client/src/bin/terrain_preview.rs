@@ -14,6 +14,14 @@
 //! map's cell `y`) down, at `TOPDOWN_PX_PER_UNIT` pixels per world unit, with every overlay off
 //! (no grid) and the theme's own sun. The map is centred in the image, so pixel
 //! `(800 + (x - w/2) * 8, 450 + (z - h/2) * 8)` shows world point `(x, z)` of a `w`×`h` map. This
+//! `--topdown-at X,Z` (repeatable) instead captures `topdown_<i>.png` centred on each world
+//! point, at `--topdown-px-per-unit` pixels per unit, with the same axes.
+//!
+//! Decals (plan `docs/plans/2026-12-16-map-look.md` D-7): the map's decoration sidecar is drawn
+//! as a battle draws it; `--decor <file>` draws another sidecar's decals and `--no-decor` none.
+//! `--fog-level <byte>` shades the whole map as fogged ground at that fog-field level with the
+//! shipped fog-of-war look, its haze off so the fog's brightness can be measured. The decal GPU
+//! test (`terrain_decal_gpu_tests`) uses these. This
 //! binary only captures; the tiling measurement lives one layer up, in the diagnostics crate's
 //! `tiling_report` binary, which reads the capture with that framing (plan
 //! `docs/plans/2026-12-16-map-look.md` §6, T-1 and T-2). The five poses:
@@ -33,6 +41,8 @@
 //! - Exit `2`: Timeout exceeding 600 rendered frames before completing all captures.
 //! - Exit `3`: The terrain hierarchy could not be spawned; the typed error is printed.
 
+use asset_baker::doodads::decor::{resolve_decals, DecorFile};
+use asset_baker::doodads::DoodadCatalog;
 use asset_baker::{TerrainTheme, TerrainThemeCatalog, TerrainThemeError};
 use bevy::app::AppExit;
 use bevy::prelude::*;
@@ -42,9 +52,12 @@ use bevy::render::view::screenshot::{save_to_disk, Screenshot};
 use bevy::render::{Render, RenderApp};
 use bevy::window::PresentMode;
 use clap::Parser;
+use client::fog_of_war::look::{FogLookError, FogOfWarLook};
 use client::resolve_assets_dir;
 use client::terrain::{
-    spawn_terrain_owned, CliffShape, TerrainChunks, TerrainLayers, TerrainPlugin,
+    create_fog_field_image, load_map_decals, spawn_terrain_owned, CliffShape, DecalLoadError,
+    FogOfWarParams, TerrainChunks, TerrainDecals, TerrainLayers, TerrainMaterialHandle,
+    TerrainPlugin,
 };
 use sim_core::catalog::{CatalogLoadError, RuntimeCatalogs};
 use sim_map::map_format::{MapFile, MapFormatError};
@@ -106,6 +119,12 @@ enum PreviewError {
         WINDOW_SIZE.0, WINDOW_SIZE.1
     )]
     TopDownDoesNotFit { width: u32, height: u32 },
+    /// The decoration sidecar or the doodad catalog could not be loaded or validated.
+    #[error(transparent)]
+    Decals(#[from] DecalLoadError),
+    /// The shipped fog-of-war look could not be loaded.
+    #[error(transparent)]
+    Fog(#[from] FogLookError),
 }
 
 /// Which captures a run takes.
@@ -136,6 +155,42 @@ struct CliArgs {
     /// The captures to take.
     #[arg(long, value_enum, default_value_t = PoseSet::All)]
     pose: PoseSet,
+
+    /// Top-down pose only: capture `topdown_<i>.png` centred on each world point `X,Z`
+    /// (repeatable) instead of the whole map.
+    #[arg(long = "topdown-at", value_parser = parse_point)]
+    topdown_at: Vec<Vec2>,
+
+    /// Top-down scale in pixels per world unit.
+    #[arg(long, default_value_t = TOPDOWN_PX_PER_UNIT)]
+    topdown_px_per_unit: f32,
+
+    /// A decoration sidecar whose decals are drawn (absolute, or relative to the assets root)
+    /// instead of the map's own.
+    #[arg(long, conflicts_with = "no_decor")]
+    decor: Option<PathBuf>,
+
+    /// Draw no decals, even where the map has a sidecar.
+    #[arg(long)]
+    no_decor: bool,
+
+    /// Shade every cell as fogged ground at this fog-field level (0 to 255) with the shipped
+    /// fog-of-war look, its haze off.
+    #[arg(long)]
+    fog_level: Option<u8>,
+}
+
+/// Parses `X,Z` into a world point.
+fn parse_point(text: &str) -> Result<Vec2, String> {
+    let (x, z) = text
+        .split_once(',')
+        .ok_or_else(|| format!("'{text}' is not X,Z"))?;
+    let parse = |v: &str| {
+        v.trim()
+            .parse::<f32>()
+            .map_err(|e| format!("'{v}' in '{text}': {e}"))
+    };
+    Ok(Vec2::new(parse(x)?, parse(z)?))
 }
 
 /// The map and theme the preview renders, loaded before the app starts.
@@ -146,12 +201,17 @@ struct PreviewScene {
     theme: TerrainTheme,
     /// The cliff shape of the shipped unit catalog's ground bodies, as a battle draws it.
     cliff_shape: CliffShape,
+    /// The decals drawn, if any.
+    decals: Option<TerrainDecals>,
+    /// The fog look and the field level every cell is shaded at, with `--fog-level`.
+    fog: Option<(FogOfWarParams, u8)>,
 }
 
 impl PreviewScene {
     /// Loads the map `map` (absolute, or relative to `assets_dir`) and the theme `slug` (or the
     /// catalog's first) from `assets_dir`.
-    fn load(assets_dir: PathBuf, map: &Path, slug: Option<&str>) -> Result<Self, PreviewError> {
+    fn load(assets_dir: PathBuf, args: &CliArgs) -> Result<Self, PreviewError> {
+        let (map, slug) = (args.map.as_path(), args.theme.as_deref());
         let map_path = assets_dir.join(map);
         let map = MapFile::load(&map_path)
             .and_then(|file| file.decode())
@@ -177,13 +237,48 @@ impl PreviewScene {
         .clone();
         // The same runtime loader the battle uses, so the preview draws the battle's cliffs.
         let catalogs = RuntimeCatalogs::load_from_directory(assets_dir.join("catalog"))?;
+        let decals = load_decals(&assets_dir, args, &theme.slug, &map)?;
+        let fog = match args.fog_level {
+            Some(level) => {
+                let mut params = FogOfWarLook::load(&assets_dir)?.params();
+                params.fogged.z = 0.0;
+                params.unexplored.z = 0.0;
+                Some((params, level))
+            }
+            None => None,
+        };
         Ok(Self {
             cliff_shape: CliffShape::for_units(&catalogs.units),
             assets_dir,
             map,
             theme,
+            decals,
+            fog,
         })
     }
+}
+
+/// The decals `args` ask for: none, another sidecar's, or the map's own.
+fn load_decals(
+    assets_dir: &Path,
+    args: &CliArgs,
+    theme: &str,
+    map: &GameMap,
+) -> Result<Option<TerrainDecals>, PreviewError> {
+    if args.no_decor {
+        return Ok(None);
+    }
+    let Some(decor) = &args.decor else {
+        return Ok(load_map_decals(assets_dir, &args.map, theme, map)?);
+    };
+    let file = DecorFile::load(&assets_dir.join(decor)).map_err(DecalLoadError::from)?;
+    let catalog = DoodadCatalog::load_from_assets(assets_dir).map_err(DecalLoadError::from)?;
+    let doodads = catalog.theme(theme).map_err(DecalLoadError::from)?.clone();
+    let layout = resolve_decals(&file, theme, &doodads, map).map_err(DecalLoadError::from)?;
+    Ok((!layout.is_empty()).then_some(TerrainDecals {
+        theme: doodads,
+        layout,
+    }))
 }
 
 /// Creates `path` and its parents.
@@ -237,10 +332,16 @@ const POSES: [CameraPose; 5] = [
 ];
 
 /// One capture: its file stem and its camera transform.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Shot {
-    name: &'static str,
+    name: String,
     transform: Transform,
+}
+
+/// The top-down framing asked for: the scale and the points to centre on (none: the whole map).
+struct TopDownFraming<'a> {
+    px_per_unit: f32,
+    at: &'a [Vec2],
 }
 
 /// The shots of `set` for a `width`×`height` map.
@@ -251,40 +352,57 @@ struct Shot {
     clippy::cast_precision_loss,
     reason = "map sides are at most a few hundred cells"
 )]
-fn shots(set: PoseSet, width: u32, height: u32) -> Result<Vec<Shot>, PreviewError> {
+fn shots(
+    set: PoseSet,
+    width: u32,
+    height: u32,
+    framing: &TopDownFraming<'_>,
+) -> Result<Vec<Shot>, PreviewError> {
+    // Looking down -Y with screen-up along world -Z puts world +X right and +Z down.
+    let above = |x: f32, z: f32| {
+        let centre = Vec3::new(x, 0.0, z);
+        Transform::from_translation(centre + Vec3::Y * TOPDOWN_CAMERA_HEIGHT)
+            .looking_at(centre, Vec3::NEG_Z)
+    };
     match set {
         PoseSet::All => Ok(POSES
             .iter()
             .map(|pose| Shot {
-                name: pose.name,
+                name: pose.name.to_string(),
                 transform: compute_pose_transform(pose),
+            })
+            .collect()),
+        PoseSet::Topdown if !framing.at.is_empty() => Ok(framing
+            .at
+            .iter()
+            .enumerate()
+            .map(|(i, point)| Shot {
+                name: format!("topdown_{i}"),
+                transform: above(point.x, point.y),
             })
             .collect()),
         PoseSet::Topdown => {
             let (w, h) = (width as f32, height as f32);
-            if w * TOPDOWN_PX_PER_UNIT > WINDOW_SIZE.0 || h * TOPDOWN_PX_PER_UNIT > WINDOW_SIZE.1 {
+            let scale = framing.px_per_unit;
+            if w * scale > WINDOW_SIZE.0 || h * scale > WINDOW_SIZE.1 {
                 return Err(PreviewError::TopDownDoesNotFit { width, height });
             }
-            let centre = Vec3::new(w / 2.0, 0.0, h / 2.0);
-            // Looking down -Y with screen-up along world -Z puts world +X right and +Z down.
-            let transform = Transform::from_translation(centre + Vec3::Y * TOPDOWN_CAMERA_HEIGHT)
-                .looking_at(centre, Vec3::NEG_Z);
             Ok(vec![Shot {
-                name: "topdown",
-                transform,
+                name: "topdown".to_string(),
+                transform: above(w / 2.0, h / 2.0),
             }])
         }
     }
 }
 
 /// The camera projection of `set`: Bevy's default perspective, or an orthographic projection at
-/// `TOPDOWN_PX_PER_UNIT` pixels per world unit.
-fn projection(set: PoseSet) -> Projection {
+/// `px_per_unit` pixels per world unit.
+fn projection(set: PoseSet, px_per_unit: f32) -> Projection {
     match set {
         PoseSet::All => Projection::default(),
         PoseSet::Topdown => Projection::Orthographic(OrthographicProjection {
             scaling_mode: ScalingMode::WindowSize,
-            scale: 1.0 / TOPDOWN_PX_PER_UNIT,
+            scale: 1.0 / px_per_unit,
             far: 2.0 * TOPDOWN_CAMERA_HEIGHT,
             ..OrthographicProjection::default_3d()
         }),
@@ -321,6 +439,7 @@ enum StepState {
 struct PreviewState {
     out_dir: PathBuf,
     pose_set: PoseSet,
+    px_per_unit: f32,
     shots: Vec<Shot>,
     current_pose_idx: usize,
     step_state: StepState,
@@ -333,8 +452,12 @@ struct PreviewCamera;
 fn main() -> Result<AppExit, PreviewError> {
     let args = CliArgs::parse();
     create_output_directory(&args.out)?;
-    let scene = PreviewScene::load(resolve_assets_dir(), &args.map, args.theme.as_deref())?;
-    let shots = shots(args.pose, scene.map.width(), scene.map.height())?;
+    let scene = PreviewScene::load(resolve_assets_dir(), &args)?;
+    let framing = TopDownFraming {
+        px_per_unit: args.topdown_px_per_unit,
+        at: &args.topdown_at,
+    };
+    let shots = shots(args.pose, scene.map.width(), scene.map.height(), &framing)?;
 
     let pipeline_sync = PipelineSync {
         has_pending: Arc::new(AtomicBool::new(true)),
@@ -363,12 +486,14 @@ fn main() -> Result<AppExit, PreviewError> {
     .insert_resource(PreviewState {
         out_dir: args.out,
         pose_set: args.pose,
+        px_per_unit: args.topdown_px_per_unit,
         shots,
         current_pose_idx: 0,
         step_state: StepState::WaitingForReadiness,
         total_frames: 0,
     })
     .add_systems(Startup, setup_preview_scene)
+    .add_systems(PostStartup, apply_preview_fog)
     .add_systems(Update, update_preview_poses);
 
     // Register RenderApp system monitoring shader pipeline cache errors
@@ -413,7 +538,11 @@ fn setup_preview_scene(
         &scene.assets_dir,
         None,
         overlay_flags,
-        TerrainLayers::default(),
+        TerrainLayers {
+            fog_of_war: scene.fog.map(|(params, _)| params),
+            creep: None,
+        },
+        scene.decals.as_ref(),
     ) {
         eprintln!("CRITICAL: cannot spawn the terrain hierarchy: {error}; exiting code 3");
         exit_events.send(AppExit::Error(EXIT_CODE_SPAWN_FAILED));
@@ -427,10 +556,33 @@ fn setup_preview_scene(
         .map_or_else(Transform::default, |shot| shot.transform);
     commands.spawn((
         Camera3d::default(),
-        projection(state.pose_set),
+        projection(state.pose_set, state.px_per_unit),
         initial_transform,
         PreviewCamera,
     ));
+}
+
+/// With `--fog-level`, replaces the terrain's fog field by one whose every cell is at that
+/// level. The battle writes its field in the render world; the preview has no fog field
+/// writer, so it binds a new, filled one once.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+fn apply_preview_fog(
+    scene: Res<'_, PreviewScene>,
+    handle: Option<Res<'_, TerrainMaterialHandle>>,
+    mut materials: ResMut<'_, Assets<client::terrain::TerrainMaterial>>,
+    mut images: ResMut<'_, Assets<Image>>,
+) {
+    let (Some((_, level)), Some(handle)) = (scene.fog, handle) else {
+        return;
+    };
+    let mut field = create_fog_field_image(scene.map.width(), scene.map.height());
+    field.data.fill(level);
+    if let Some(material) = materials.get_mut(&handle.0) {
+        material.extension.fog_field = images.add(field);
+    }
 }
 
 #[expect(
@@ -491,7 +643,7 @@ fn update_preview_poses(
         return;
     }
 
-    let pose = state.shots[state.current_pose_idx];
+    let pose = state.shots[state.current_pose_idx].clone();
 
     // Ensure camera transform matches current pose
     if let Ok(mut transform) = cam_query.get_single_mut() {
