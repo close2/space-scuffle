@@ -803,8 +803,8 @@ Reading:
 - A 2048 MiB budget steps down to full resolution without damaged clips.
 - Before WP5 the ladder still works, one tier lower in each column. So WP5 is ordered before the owner's 48-frame
   re-bakes (§A2.8).
-- Uncompressed (Q0240 (d), RGBA8 + mips, trimmed working set) would need 9.0 GiB at `full`. Its best fit under 4096
-  is `half_without_damaged` at 1.60 GiB. BC7 is therefore a precondition of answer (b), not an option beside it.
+- Uncompressed (Q0240 (d), RGBA8 + mips, trimmed working set) would need 9.0 GiB at `full`. Under 4096 it falls
+  to `half` (2.26 GiB): half resolution everywhere. BC7 is therefore a precondition of answer (b), not an option beside it.
 - **Today's atlases** (8 to 32 frames, no companions) take 1,599 MiB of BC7 + mips for all 153 (evidence §4). That
   fits `full` under either budget before and after WP5.
 
