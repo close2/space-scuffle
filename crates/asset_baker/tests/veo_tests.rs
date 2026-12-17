@@ -120,7 +120,7 @@ fn b5_gemini_key_does_not_need_a_project() {
 
     let credentials = resolve_in(&root).expect("Gemini credentials");
 
-    assert_eq!(credentials.api_key, FAKE_GEMINI_KEY);
+    assert_eq!(credentials.api_key(), Some(FAKE_GEMINI_KEY));
     assert_eq!(credentials.project_id, None);
 }
 
@@ -141,7 +141,7 @@ fn b5_environment_lookup_takes_priority_over_files() {
     )
     .expect("credentials");
 
-    assert_eq!(credentials.api_key, FAKE_VERTEX_KEY);
+    assert_eq!(credentials.api_key(), Some(FAKE_VERTEX_KEY));
     assert_eq!(credentials.project_id.as_deref(), Some("from-environment"));
 }
 
@@ -159,7 +159,7 @@ fn b5_key_and_project_are_found_in_api_key_txt_and_in_the_parent_directory() {
 
     let credentials = resolve_in(&root.join("crate")).expect("credentials");
 
-    assert_eq!(credentials.api_key, FAKE_VERTEX_KEY);
+    assert_eq!(credentials.api_key(), Some(FAKE_VERTEX_KEY));
     assert_eq!(credentials.project_id.as_deref(), Some("123"));
 }
 
@@ -296,10 +296,10 @@ fn loops_an_end_frame_is_sent_as_last_frame_beside_the_start_frame() {
 /// A client whose curl does not exist: any request it tried to send would fail with an I/O
 /// error, so a typed refusal proves that nothing was sent.
 fn offline_client(api_key: &str) -> VeoClient {
-    VeoClient::with_credentials(VeoCredentials {
-        api_key: api_key.to_string(),
-        project_id: Some("fixture-project".to_string()),
-    })
+    VeoClient::with_credentials(VeoCredentials::from_api_key(
+        api_key,
+        Some("fixture-project"),
+    ))
     .with_curl_path(Path::new("/nonexistent/curl-must-not-run"))
 }
 
@@ -376,10 +376,10 @@ fn loops_the_mime_type_is_read_from_the_bytes_and_other_formats_are_refused() {
 #[test]
 fn test_veo_client_endpoint_routing() {
     // 1. Vertex AI mode with AQ. key
-    let vertex_client = VeoClient::with_credentials(VeoCredentials {
-        api_key: "AQ.SecretVertexKey".to_string(),
-        project_id: Some("000000000000".to_string()),
-    });
+    let vertex_client = VeoClient::with_credentials(VeoCredentials::from_api_key(
+        "AQ.SecretVertexKey",
+        Some("000000000000"),
+    ));
     assert!(vertex_client.is_vertex_ai());
     let vertex_init_url = vertex_client.build_initiate_url().expect("URL");
     assert!(vertex_init_url.contains("us-central1-aiplatform.googleapis.com"));
@@ -392,10 +392,10 @@ fn test_veo_client_endpoint_routing() {
     assert!(vertex_poll_url.contains("fetchPredictOperation"));
 
     // 2. Gemini Developer API mode with AIza key
-    let gemini_client = VeoClient::with_credentials(VeoCredentials {
-        api_key: "AIzaSyGeminiKey".to_string(),
-        project_id: Some("000000000000".to_string()),
-    });
+    let gemini_client = VeoClient::with_credentials(VeoCredentials::from_api_key(
+        "AIzaSyGeminiKey",
+        Some("000000000000"),
+    ));
     assert!(!gemini_client.is_vertex_ai());
     let gemini_init_url = gemini_client.build_initiate_url().expect("URL");
     assert!(gemini_init_url.contains("generativelanguage.googleapis.com"));
@@ -622,10 +622,7 @@ fn b9_traversal_in_an_atlas_name_cannot_escape_the_output_directory() {
 
 #[test]
 fn b5_vertex_endpoints_refuse_a_missing_project_instead_of_substituting_one() {
-    let client = VeoClient::with_credentials(VeoCredentials {
-        api_key: FAKE_VERTEX_KEY.to_string(),
-        project_id: None,
-    });
+    let client = VeoClient::with_credentials(VeoCredentials::from_api_key(FAKE_VERTEX_KEY, None));
 
     assert!(matches!(
         client.build_initiate_url(),
