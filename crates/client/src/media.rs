@@ -34,6 +34,9 @@
 //! summary line says how many atlases came from each.
 
 use crate::bubble_shader::{AtlasOrigin, AtlasSource, FlipbookRegistry, ModeAtlas};
+use crate::media_budget::{
+    AtlasFootprint, MediaBudget, MediaBudgetError, TierChoice, UploadFootprint,
+};
 use asset_baker::{
     gpu_media::{has_gpu_media, read_unit_gpu_media, GpuMediaError, UnitGpuMediaFiles},
     gpu_texture::ktx2_file::{self, TextureArray},
@@ -168,6 +171,22 @@ struct Entry {
     /// the retained-mode line for the unit of a listed mode atlas, built at load (plan
     /// `2026-12-15-swarm-playable.md` D-6); `None` for every other.
     placeholder: Option<String>,
+    /// What each atlas of the identity (its own, then its mode atlases) costs on the GPU, keyed
+    /// by what its upload is shared by ([`UploadKey`]); empty for an identity not admitted.
+    uploads: Vec<(UploadKey, AtlasFootprint)>,
+}
+
+/// What identities sharing one texture array share: the atlas's origin (PNG BLAKE3 or master
+/// SHA-256) and its frame split (`frame_height`, `total_frames`), as [`SharedAtlases`] keys it.
+type UploadKey = (AtlasKind, String, u32, u32);
+
+/// Where an atlas's texture array comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum AtlasKind {
+    /// Decoded from its PNG master.
+    Png,
+    /// Its GPU file.
+    Ktx2,
 }
 
 /// Persistent availability, provenance evidence and first fatal presentation error.
@@ -331,6 +350,44 @@ impl ClientMediaStatus {
             })
     }
 
+    /// The distinct uploads of the working set `set` with the concept control (plan
+    /// `2026-12-16-flipbook-media-memory.md` D-4): each admitted identity's atlas and mode atlases,
+    /// counted once however many identities share them. Damaged companions are not admitted yet
+    /// (they need the damaged-media plan's WP1 format), so no upload carries one.
+    #[must_use]
+    pub fn working_set_uploads(
+        &self,
+        set: &crate::media_working_set::WorkingSet,
+    ) -> Vec<UploadFootprint> {
+        let mut distinct: BTreeMap<&UploadKey, &AtlasFootprint> = BTreeMap::new();
+        let entries = set.identities().filter_map(|id| self.entries.get(&id));
+        for entry in std::iter::once(&self.concept).chain(entries) {
+            for (key, footprint) in &entry.uploads {
+                distinct.entry(key).or_insert(footprint);
+            }
+        }
+        distinct
+            .into_values()
+            .map(|atlas| UploadFootprint {
+                atlas: atlas.clone(),
+                companion: None,
+            })
+            .collect()
+    }
+
+    /// The tier `budget` picks for the working set `set` ([`Self::working_set_uploads`],
+    /// [`MediaBudget::choose`]).
+    ///
+    /// # Errors
+    /// [`MediaBudgetError::FirstMipBeyondChain`] for a tier beyond an atlas's chain.
+    pub fn working_set_tier(
+        &self,
+        set: &crate::media_working_set::WorkingSet,
+        budget: &MediaBudget,
+    ) -> Result<TierChoice, MediaBudgetError> {
+        budget.choose(&self.working_set_uploads(set))
+    }
+
     /// Records the first failure; later systems must not hide or replace its cause.
     pub fn record_failure(&mut self, error: ClientMediaError) {
         self.policy.failed.store(true, Ordering::Release);
@@ -423,9 +480,9 @@ pub fn load_registry(
         entry.publishable = catalog.publishable_actions(archetype);
         entry.creates = archetype.created_units();
         if entry.admission.is_ok() {
-            if let Err(error) = register_modes(directory, archetype, device, images, &mut registry)
-            {
-                entry.admission = Err(Arc::new(error));
+            match register_modes(directory, archetype, device, images, &mut registry) {
+                Ok(modes) => entry.uploads.extend(modes),
+                Err(error) => entry.admission = Err(Arc::new(error)),
             }
         }
         entries.insert(archetype.unit_type_id, entry);
@@ -551,6 +608,7 @@ struct AdmittedMedia {
     metadata: FlipbookAtlasMeta,
     texture: Handle<Image>,
     source: AtlasSource,
+    upload: (UploadKey, AtlasFootprint),
 }
 
 /// The GPU texture array of one decoded PNG, what it was made from, and the alpha range its
@@ -615,6 +673,7 @@ impl SharedAtlases {
             files.metadata.frame_height,
             files.metadata.total_frames,
         );
+        let upload = png_upload(slug, &files.png_digest, &files.metadata);
         if let Some(shared) = self.by_png.get(&key) {
             return Ok(AdmittedMedia {
                 audit: MediaAuditRecord::loaded_shared(
@@ -626,6 +685,7 @@ impl SharedAtlases {
                 metadata: files.metadata,
                 texture: shared.texture.clone(),
                 source: shared.source.clone(),
+                upload,
             });
         }
         let media = files.decode()?;
@@ -645,6 +705,7 @@ impl SharedAtlases {
             metadata: media.metadata,
             texture,
             source,
+            upload,
         })
     }
 
@@ -664,6 +725,7 @@ impl SharedAtlases {
     ) -> Result<AdmittedMedia, MediaLoadError> {
         let files = read_gpu_files(directory, slug, device)?;
         let audit = MediaAuditRecord::loaded_gpu(slug, &files, concept_digest);
+        let upload = gpu_upload(slug, &files);
         let metadata = files.manifest.metadata.clone();
         let key = (
             files.master_sha256.clone(),
@@ -676,6 +738,7 @@ impl SharedAtlases {
                 metadata,
                 texture: shared.texture.clone(),
                 source: shared.source.clone(),
+                upload,
             });
         }
         let (texture, source) = upload_gpu_file(images, files)?;
@@ -691,8 +754,57 @@ impl SharedAtlases {
             metadata,
             texture,
             source,
+            upload,
         })
     }
+}
+
+/// The upload key and GPU footprint of `atlas`, decoded from a PNG with BLAKE3 digest `digest`:
+/// one RGBA8 level, no chain.
+fn png_upload(
+    atlas: &str,
+    digest: &str,
+    metadata: &FlipbookAtlasMeta,
+) -> (UploadKey, AtlasFootprint) {
+    (
+        (
+            AtlasKind::Png,
+            digest.to_owned(),
+            metadata.frame_height,
+            metadata.total_frames,
+        ),
+        AtlasFootprint {
+            atlas: atlas.to_owned(),
+            format: ktx2_file::TextureFormat::Rgba8Srgb,
+            width: metadata.frame_width,
+            height: metadata.frame_height,
+            layers: metadata.total_frames,
+            levels: 1,
+            has_chain: false,
+        },
+    )
+}
+
+/// The upload key and GPU footprint of `atlas`'s GPU file `files`, from its header.
+fn gpu_upload(atlas: &str, files: &UnitGpuMediaFiles) -> (UploadKey, AtlasFootprint) {
+    let metadata = &files.manifest.metadata;
+    (
+        (
+            AtlasKind::Ktx2,
+            files.master_sha256.clone(),
+            metadata.frame_height,
+            metadata.total_frames,
+        ),
+        AtlasFootprint {
+            atlas: atlas.to_owned(),
+            format: files.header.format,
+            width: files.header.width,
+            height: files.header.height,
+            layers: files.header.layers,
+            levels: files.header.level_count,
+            has_chain: true,
+        },
+    )
 }
 
 /// Reads and checks `slug`'s GPU file for `device`: [`read_unit_gpu_media`], then refuses a BC7
@@ -747,6 +859,7 @@ fn register(
                 publishable: ActionSet::EMPTY,
                 creates: Vec::new(),
                 placeholder: None,
+                uploads: Vec::new(),
             }
         }
     };
@@ -755,6 +868,7 @@ fn register(
         metadata,
         texture,
         source,
+        upload,
     } = media;
     if let Some(id) = unit_type {
         registry.textures_by_id.insert(id, texture.clone());
@@ -773,6 +887,7 @@ fn register(
         publishable: ActionSet::EMPTY,
         creates: Vec::new(),
         placeholder: None,
+        uploads: vec![upload],
     }
 }
 
@@ -882,7 +997,8 @@ pub fn atlas_sampler() -> ImageSamplerDescriptor {
 }
 
 /// Admits the mode atlas of each of `archetype`'s modes that ships one (see the module docs)
-/// into `registry.modes_by_id`, keyed by the mode's index.
+/// into `registry.modes_by_id`, keyed by the mode's index, and returns their upload keys and
+/// footprints.
 ///
 /// # Errors
 /// The first mode atlas that cannot be loaded, lacks a slice its mode needs, or belongs to a
@@ -894,7 +1010,8 @@ fn register_modes(
     device: MediaDevice,
     images: &mut Assets<Image>,
     registry: &mut FlipbookRegistry,
-) -> Result<(), MediaLoadError> {
+) -> Result<Vec<(UploadKey, AtlasFootprint)>, MediaLoadError> {
+    let mut uploads = Vec::new();
     for (index, mode) in archetype.modes.iter().enumerate() {
         let name = ModeAtlasId {
             slug: &archetype.slug,
@@ -908,9 +1025,11 @@ fn register_modes(
         }
         let (metadata, upload) = if gpu {
             let files = read_gpu_files(directory, &name, device)?;
+            uploads.push(gpu_upload(&name, &files));
             (files.manifest.metadata.clone(), ModeUpload::Gpu(files))
         } else {
             let media = load_unit_media(directory, &name, device.limits)?;
+            uploads.push(png_upload(&name, &media.png_digest, &media.metadata));
             (media.metadata.clone(), ModeUpload::Png(media))
         };
         require_slices(
@@ -937,7 +1056,7 @@ fn register_modes(
             },
         );
     }
-    Ok(())
+    Ok(uploads)
 }
 
 /// A mode atlas's files, read and checked, before upload.

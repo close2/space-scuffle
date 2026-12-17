@@ -1247,3 +1247,57 @@ not merge to `main` before WP1b.
 - The GPU check samples at chosen levels of detail instead of reading a drawn bubble, whose level is set by its
   screen size; the bubble shader's `textureSample` of the atlas binding is unchanged.
 - Audit records of GPU files report no alpha range (no CPU decode at startup).
+
+## As built: WP3 part 1 (branch `media-memory-wp3`, 2026-12-17): budget, tiers, working-set rule
+
+WP3 as amended by Amendment 2 (§A2.5 ladder, §A2.2 table), built on `media-memory-wp2`. Like WP2 it does not merge to
+`main` before WP1b (§A2.3); nothing reads a shipped KTX2 (none exists), and every test uses fixtures.
+
+- **`assets/catalog/media_budget.ron`** exactly as §A2.5 (4096 MiB default, presets `4gib` and `2gib`, the five
+  tiers). **`client::media_budget`**: the strict loader (`MediaBudgetFile::load`/`parse`: unreadable file, parse
+  error, unknown field, `format_version` ≠ 1, a zero budget or preset, an empty ladder, a duplicate tier or preset
+  name are each a `MediaBudgetError`); `MediaBudget::resolve` against the command line (`BudgetSelection`: an unknown
+  preset or tier, both `--media-budget` and `--media-budget-mib`, or `--media-budget-mib 0` are typed errors);
+  `MediaBudget::choose` sums each tier's bytes from `AtlasFootprint`s (KTX2 level sizes from `first_mip` down,
+  `ktx2_file::level_bytes`; a companion only under a `damaged` tier) and takes the forced tier, else the first that
+  fits, else the last (`TierChoice::fits == false`); a tier starting beyond a GPU file's chain is
+  `FirstMipBeyondChain`; `MediaBudget::summary` is the media summary line ("Media tier full_without_damaged (from mip
+  0, no damaged clips): 3.24 of 4.00 GiB (4gib).", with "; no tier fits, the driver pages" or "(forced by
+  --media-tier)").
+- **Command line:** `client --media-budget <preset> | --media-budget-mib <n> [--media-tier <name>]`
+  (`run_app_with_media_budget`); the graphical app loads and resolves the file at startup, so a bad file or name stops
+  startup with `ClientStartupError::MediaBudget`, and inserts `MediaBudget` as a resource.
+- **`client::media_working_set`**: `WorkingSet::of_factions` (every archetype of the factions, closed under
+  `created_units`), `loadout_factions` (a loadout's town hall and units resolved through the catalog; an unknown slug
+  is `UnknownLoadoutIdentity`), `WorkingSet::catalog_by_faction` (§A2.2's faction-by-faction walk).
+  `CommittedBattleMetadata::factions` holds a session's factions (`from_definition`, and `playtest_metadata`, which
+  now takes the unit catalog).
+- **Footprints at admission:** each admitted atlas (identity, mode atlas, concept) records its upload key (origin
+  digest and frame split, as `SharedAtlases` shares uploads) and footprint, from the KTX2 header or, for an atlas still
+  decoded from its PNG master, one RGBA8 level with no chain (it costs that level in every tier).
+  `ClientMediaStatus::working_set_uploads(set)` counts each shared upload once, with the concept control;
+  `working_set_tier(set, budget)` is the tier.
+- **Tests:** `media_budget` unit tests (the shipped file; each bad file; the command line; §A2.2's table on synthetic
+  headers: the largest match at 48 frames, 9,952 default layers and 86 companions of 48, untrimmed 512 px and
+  trimmed 360 px, picks `full`/`full_without_damaged` under `4gib` and `full_without_damaged`/`half` under `2gib`,
+  each within 0.02 GiB of the table; at, one byte below and far below the budget; forcing; repeatability; a chain too
+  short; a PNG atlas); `media_working_set` unit tests on the shipped catalog; `main.rs`'s flag test;
+  `runtime_media_tests::a_working_set_tier_is_chosen_from_the_gpu_file_headers` (a 16-texel BC7 fixture: 21, 5 and 1
+  blocks a layer at mips 0, 1 and 2).
+
+**Not built yet (WP3 part 2; scope decisions recorded per charter §8):**
+- **Residency** (startup uploads nothing; the session's working set is uploaded at its tier when it starts and
+  released when it ends; the Lab's working set). Design and the Bevy constraint it must respect are in the finisher's
+  notes (`~/scratch/media-memory-wp3/STATE.md`): an atlas image is `RENDER_WORLD`-only, so it leaves the main world's
+  `Assets<Image>` once uploaded and `Assets::remove` cannot free it; the GPU texture is freed only when every strong
+  handle is dropped. Until part 2, every admitted atlas is still uploaded at startup, and the tier is computed but
+  not applied, so no summary line claims one.
+- **Companion composition** (D-4): needs the damaged-media plan's WP1 format (`SliceKey::Damaged`, the `damaged`
+  maps), which is on branch `damaged-media-wp1` and not on `main` or this branch. `UploadFootprint::companion` and
+  the `damaged` tier flag are in place; admission of `<slug>.damaged` files, the composed array and the shifted
+  manifest follow once that format is merged.
+- **Catalog-cycling tests** walking faction by faction with an upload-bytes assertion (§A2.2), and `DESIGN.md`'s
+  presentation row: with residency, since only then does a test hold one working set at a time.
+- **Neutrals:** every archetype has a faction (`UnitArchetype::faction` is not optional), so "identities without a
+  faction" is the empty set today; `derived_from` needs no rule of its own, since a derived faction's identities are
+  its own archetypes and copies of one master already share one upload.

@@ -106,6 +106,9 @@ pub enum PlaytestEntryError {
     /// A selected loadout is absent from the catalog.
     #[error("start loadout {0} is absent from the catalog")]
     UnknownLoadout(String),
+    /// A selected loadout names an identity outside the unit catalog.
+    #[error(transparent)]
+    LoadoutIdentity(#[from] crate::media_working_set::UnknownLoadoutIdentity),
     /// Deterministic world construction failed.
     #[error(transparent)]
     Scenario(#[from] ScenarioError),
@@ -175,21 +178,29 @@ pub fn initialize_playtest_world(
     )
 }
 
-/// Builds the participant labels and colors a live session validates ownership against.
+/// Builds the participant labels and colors a live session validates ownership against, and the
+/// players' factions (its media working set, [`crate::media_working_set`]) from `catalog`.
 ///
 /// # Errors
-/// Returns an error if a loadout or ownership color is absent.
+/// Returns an error if a loadout or ownership color is absent, or a loadout names an identity
+/// outside `catalog`.
 pub fn playtest_metadata(
     doc: &MapDocument,
+    catalog: &sim_core::UnitCatalog,
     loadouts: &StartLoadoutCatalog,
     palette: &PlayerPalette,
     players: &[PlayerSetup],
 ) -> Result<CommittedBattleMetadata, PlaytestEntryError> {
     let mut participants = Vec::with_capacity(players.len());
+    let mut factions = std::collections::BTreeSet::new();
     for player in players {
         let loadout = loadouts
             .get(&player.loadout_slug)
             .ok_or_else(|| PlaytestEntryError::UnknownLoadout(player.loadout_slug.clone()))?;
+        factions.extend(crate::media_working_set::loadout_factions(
+            catalog,
+            [loadout],
+        )?);
         let owner = PlayerId(player.player_slot);
         participants.push(ParticipantMetadata {
             owner,
@@ -201,6 +212,7 @@ pub fn playtest_metadata(
     Ok(CommittedBattleMetadata {
         map_title: doc.metadata.title.clone(),
         players: participants,
+        factions,
     })
 }
 
@@ -266,7 +278,13 @@ impl PlaytestEntry<'_> {
         }
 
         let players = playtest_players(&doc.doc, player_loadouts)?;
-        let metadata = playtest_metadata(&doc.doc, &self.loadouts.0, &self.palette, &players)?;
+        let metadata = playtest_metadata(
+            &doc.doc,
+            &self.rules.0.units,
+            &self.loadouts.0,
+            &self.palette,
+            &players,
+        )?;
         let mut world = initialize_playtest_world(doc, &self.loadouts.0, &self.rules.0, &players)?;
         let generation = self.session.next_generation()?;
         let session = BattleSession::prepare(generation, &mut world, metadata)?;

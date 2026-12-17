@@ -1508,3 +1508,61 @@ fn a_bc7_file_without_block_compression_stops_presentation_and_uploads_nothing()
     assert_eq!(images.len(), 1);
     Ok(())
 }
+
+/// WP3 (D-5, Amendment 2 §A2.5): the tier of a session's working set is chosen from the GPU
+/// files' headers alone. The fixture identity's 16-texel BC7 file holds levels of 16, 8 and 4
+/// texels; its faction's working set counts it once, the tiers' first mips drop its finer
+/// levels, and a budget below the finest tier's bytes steps down the ladder.
+#[test]
+fn a_working_set_tier_is_chosen_from_the_gpu_file_headers() -> TestResult {
+    use client::media_budget::{BudgetSelection, MediaBudget};
+    use client::media_working_set::WorkingSet;
+
+    let (directory, catalog, id, _slug, _) = gpu_file_bundle(
+        asset_baker::gpu_texture::ktx2_file::TextureFormat::Bc7Srgb,
+        |_| {},
+    )?;
+    let mut images = Assets::<Image>::default();
+    let (_registry, status) = client::media::load_registry(
+        &directory.path().join("textures"),
+        &catalog,
+        &mut images,
+        client::media::MediaDevice::CPU_ONLY,
+        MediaFailurePolicy::default(),
+    );
+    let faction = catalog.get(id)?.faction;
+    let set = WorkingSet::of_factions(&catalog, &std::collections::BTreeSet::from([faction]));
+    let uploads = status.working_set_uploads(&set);
+    let gpu: Vec<_> = uploads
+        .iter()
+        .filter(|upload| upload.atlas.has_chain)
+        .collect();
+    assert_eq!(gpu.len(), 1, "only the fixture identity ships a GPU file");
+    let layers = u64::from(gpu[0].atlas.layers);
+    let budget = MediaBudget::load(&root(), &BudgetSelection::default())?;
+    let only_gpu = [gpu[0].clone()];
+    let full = budget.choose(&only_gpu)?;
+    assert_eq!((full.index, full.bytes), (0, 21 * 16 * layers));
+    let mut tight = budget.clone();
+    tight.budget_bytes = 21 * 16 * layers - 1;
+    let half = tight.choose(&only_gpu)?;
+    assert_eq!(
+        (tight.tiers[half.index].first_mip, half.bytes),
+        (1, 5 * 16 * layers),
+        "8 and 4 texels: 4 + 1 blocks a layer"
+    );
+    let forced = MediaBudget::load(
+        &root(),
+        &BudgetSelection {
+            tier: Some("quarter_without_damaged".into()),
+            ..BudgetSelection::default()
+        },
+    )?;
+    assert_eq!(forced.choose(&only_gpu)?.bytes, 16 * layers);
+    assert_eq!(
+        status.working_set_tier(&set, &budget)?,
+        status.working_set_tier(&set, &budget)?,
+        "same inputs, same tier"
+    );
+    Ok(())
+}
