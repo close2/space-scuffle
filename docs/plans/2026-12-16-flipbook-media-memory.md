@@ -1201,3 +1201,68 @@ records; audited `InterimPlaceholder`, labelled in the client).
   48 frames per slice.
 - **Run (step 4) and evidence (step 5):** evidence §7. Run once on `72aeaf82`, nothing tuned: all 153 atlases BC7
   (335.9 MiB on disk, 1599.3 MiB of levels), `check --exact` passes 153, owner sheet for Q0241 (a) written.
+
+## As built: WP-M1 (branch `media-memory-wpm1`, 2026-12-17): masters in the media repository, tool side
+
+Built from `media-memory-wp1` (`72aeaf82`) as §A2.8 row 2 says. No PNG left `assets/`, nothing was pushed to the
+media repository and no paid call was made.
+
+- **Citation.** `MediaProvenance::master: Option<MasterReference { commit, path }>` (module `asset_baker::masters`),
+  absent and then not written, so every record keeps its bytes. `masters::master_problem` is the form check: 40
+  lowercase hex digits, the path exactly `masters/textures/<atlas>.png`, and none on an interim placeholder's record.
+  The offline audit runs it in `check_identity` (default and mode atlases alike) as
+  `UnverifiedReason::MasterCitationInvalid`.
+- **Finding masters (`masters::AtlasStore`).** One resolver serves `encode-gpu`, the bakes' GPU encode, `matte-sheet`
+  (`matte_check::load_atlas`) and `verify-media`. `<textures>/<atlas>.png` when present; else a cited master at
+  `<checkout>/<path>`, or an uncited one at `<checkout>/masters/textures/<atlas>.png` (baked, not yet pinned). A master
+  read from a checkout must hash as `atlas_sha256`. Without a checkout, a cited master is
+  `MasterError::CheckoutRequired`, which names the commit and path; a missing file or another digest is also typed.
+  `verify-media` uses `MasterCheckout::PerCommit`, which always reads a cited master at `<checkouts>/<commit>/`, even
+  when a PNG is still in `assets/`.
+- **`--media-checkout <dir>`** is a global option (clap `env` feature: default `$SPACE_SCUFFLE_MEDIA`). After the
+  GPU encode, `bake-unit-videos`, `modes bake-mode-videos` and `rebake` move the new PNG into
+  `<dir>/masters/textures/`: copied beside, renamed, then removed from `assets/textures/`, after a digest check
+  against the new record. Without the option, bakes write the PNG into `assets/textures/` as before.
+  - **Decision:** making the option required belongs to WP-M3, once no master is left in this repository.
+  - **Decision:** a re-bake that reproduces the cited master byte for byte keeps its citation. One that changes it
+    leaves the record unpinned, for `masters pin` after the push.
+  - The test harness (`tests/common/cli.rs`) removes `SPACE_SCUFFLE_MEDIA`, so a developer's variable can never make
+    a test bake write into their media checkout.
+- **`masters pin --commit <sha> [--atlas …] [--textures-dir …]`** pins every record that has no citation, or exactly
+  the `--atlas` names, and cites `<checkout>/masters/textures/<atlas>.png` with the recorded digest. It is all or
+  nothing: one missing or different master refuses the command and nothing is written.
+  - **Decision:** the baker never runs git, so the checkout is taken to hold `--commit`. `verify-media` checks out
+    each cited commit itself and proves it, including that the commit is an ancestor of `main`.
+  - **Decision:** interim placeholders are never pinned, since their master is their donor's. Pinning a donor
+    rewrites its record, so pin refreshes each such placeholder's `donor_provenance_sha256`; otherwise D-3's donor
+    check would fail.
+  - `concept_video` has no provenance record and so cannot be pinned. WP-M3 decides how its master moves.
+- **`verify-media` (the master part of the audit, §A2.6 table).** It selects records with media slices **or** a
+  citation. `--print paths` adds each selected record's master, and the masters of its identity's companions (the
+  GPU encode reads the whole identity, and a shard boundary may split an identity). For a cited record:
+  - the master's SHA-256 at its commit (`check_files`; a PNG still in `assets/` must hash the same);
+  - `encode-gpu --check` against it: decode, strip size against the manifest, and the KTX2 header with
+    `ss.source_png_sha256`;
+  - with the new `--gpu-exact`, the KTX2 re-encoded byte for byte (`encode-gpu --check --exact`);
+  - the re-bake, as before, but only for a record that has media slices (one without has nothing to re-bake from).
+- **`tools/media_verify/run`:** runs `--rebake --gpu-exact` over the atlases it re-bakes (the same diff rule). A
+  touched `.ktx2` counts as a touched atlas. The checkouts include the masters through `--print paths`. In
+  `.github/workflows/ci.yml` the `media-verify` job is unchanged apart from its comments: the cache key already
+  hashes the records, which now name the master paths.
+- **Out of scope, recorded:** the PNG-free offline audit is WP-M3's. Reading a pinned record's KTX2 header in place
+  of a PNG that is no longer in `assets/` needs WP-M2's readers, and before WP-M3 every PNG is still in `assets/`.
+  `placeholders install` copying KTX2s is WP-M3's.
+- **Tests:**
+  - `masters` unit tests: the path, the citation form, the resolver's order and per-commit rule, the
+    checkout-required, missing and digest errors, the move and its refusal, and all-or-nothing pinning with the
+    placeholder refresh.
+  - `provenance` round trip: a record without a citation writes no `master`; a pinned one round-trips; a wrong path
+    is refused.
+  - `plates_tests` **T-M3** on the committed fixture laid out as a media checkout (the T-M1/T-M2 pattern):
+    1. bake with `--media-checkout`; the master moves, and the KTX2 and records stay;
+    2. `encode-gpu --check --exact` fails without the checkout and passes with it;
+    3. pin refuses a bad commit, then pins, and a second pin pins nothing;
+    4. `--print paths` lists the master;
+    5. `verify-media --rebake --gpu-exact` passes;
+    6. a flipped master byte fails, naming the commit and path; a flipped KTX2 byte fails `encode-gpu --check`;
+    7. `rebake --media-checkout` keeps the citation and moves the reproduced master.
