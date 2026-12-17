@@ -376,8 +376,9 @@ impl OmniClient {
         }
     }
 
-    /// Two free GETs: the model resource and an interaction that does not exist. The second
-    /// reaches the Interactions API with the key; `NOT_FOUND` there (or `INVALID_ARGUMENT`)
+    /// Free probes: the model resource, an interaction that does not exist, an empty create,
+    /// and (with an API key only) the project-less express paths. The missing interaction
+    /// reaches the Interactions API with the credentials; `NOT_FOUND` there (or `INVALID_ARGUMENT`)
     /// means the key is accepted, `UNAUTHENTICATED` or `PERMISSION_DENIED` that it is not.
     ///
     /// # Errors
@@ -387,14 +388,21 @@ impl OmniClient {
         let interactions = self
             .transport
             .get_status(&self.interaction_url(PREFLIGHT_MISSING_ID)?)?;
-        let express_root = format!("https://{OMNI_HOST}/{OMNI_API_VERSION}");
-        let express_model = self.transport.get_status(&format!(
-            "{express_root}/publishers/google/models/{}",
-            self.model
-        ))?;
-        let express_interactions = self.transport.get_status(&format!(
-            "{express_root}/interactions/{PREFLIGHT_MISSING_ID}"
-        ))?;
+        // Express mode's project-less paths are a property of API keys; an OAuth request
+        // always names its project, so they are not probed then.
+        let (express_model, express_interactions) = if self.transport.is_oauth() {
+            (None, None)
+        } else {
+            let express_root = format!("https://{OMNI_HOST}/{OMNI_API_VERSION}");
+            let model = self.transport.get_status(&format!(
+                "{express_root}/publishers/google/models/{}",
+                self.model
+            ))?;
+            let interactions = self.transport.get_status(&format!(
+                "{express_root}/interactions/{PREFLIGHT_MISSING_ID}"
+            ))?;
+            (Some(model), Some(interactions))
+        };
         // An empty object names no model and no input, so it cannot start paid work: the
         // service either refuses the key or refuses the body.
         let (http_status, error_status) = self
@@ -425,11 +433,12 @@ pub struct OmniPreflightReport {
     /// The GET of an interaction that does not exist.
     pub interactions: ProbeStatus,
     /// The GET of the model on express mode's project-less path
-    /// (`v1beta1/publishers/google/models/{model}`), for diagnosis.
-    pub express_model: ProbeStatus,
+    /// (`v1beta1/publishers/google/models/{model}`), for diagnosis; `None` in OAuth mode,
+    /// where it does not apply.
+    pub express_model: Option<ProbeStatus>,
     /// The GET of a missing interaction on the project-less path (`v1beta1/interactions/{id}`),
-    /// for diagnosis.
-    pub express_interactions: ProbeStatus,
+    /// for diagnosis; `None` in OAuth mode, where it does not apply.
+    pub express_interactions: Option<ProbeStatus>,
     /// A POST of an empty object to the create URL, which cannot start work: whether the
     /// create method accepts the key.
     pub empty_create: ProbeStatus,
@@ -535,7 +544,7 @@ impl VideoService for OmniClient {
     }
 
     fn mode(&self) -> ApiMode {
-        ApiMode::VertexExpress
+        self.transport.mode()
     }
 
     fn accepts_end_frame_and_seed(&self) -> bool {
@@ -679,10 +688,7 @@ mod tests {
     const KEY: &str = "AQ.secret-test-key";
 
     fn transport() -> VeoClient {
-        VeoClient::with_credentials(VeoCredentials {
-            api_key: KEY.to_string(),
-            project_id: Some("demo-project".to_string()),
-        })
+        VeoClient::with_credentials(VeoCredentials::from_api_key(KEY, Some("demo-project")))
     }
 
     fn client() -> OmniClient {
@@ -714,18 +720,13 @@ mod tests {
             OmniClient::new(transport(), "gemini-omni-1.2-flash/../x"),
             Err(BakerError::NotAnOmniModel { .. })
         ));
-        let gemini_api = VeoClient::with_credentials(VeoCredentials {
-            api_key: "AIza-key".into(),
-            project_id: None,
-        });
+        let gemini_api =
+            VeoClient::with_credentials(VeoCredentials::from_api_key("AIza-key", None));
         assert!(matches!(
             OmniClient::new(gemini_api, DEFAULT_OMNI_MODEL),
             Err(BakerError::OmniNeedsVertex)
         ));
-        let no_project = VeoClient::with_credentials(VeoCredentials {
-            api_key: KEY.into(),
-            project_id: None,
-        });
+        let no_project = VeoClient::with_credentials(VeoCredentials::from_api_key(KEY, None));
         assert!(matches!(
             OmniClient::new(no_project, DEFAULT_OMNI_MODEL),
             Err(BakerError::ProjectIdMissing)
@@ -1029,8 +1030,8 @@ mod tests {
             model_id: DEFAULT_OMNI_MODEL.into(),
             model: probe(200),
             interactions: probe(status),
-            express_model: probe(404),
-            express_interactions: probe(404),
+            express_model: Some(probe(404)),
+            express_interactions: None,
             empty_create: probe(400),
         };
         let create_refused = OmniPreflightReport {

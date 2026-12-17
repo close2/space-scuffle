@@ -695,3 +695,62 @@ short note charter §6.1 asks for; the client is a second transport behind the e
 for reading an interaction ([evidence](../evidence/veo/2026-11-10-omni-trial.md)). Owner question
 [Q0081](../questions/closed/0081-gemini-omni-credential.md) asks for an OAuth2 credential or another path; the default
 is to stay on Veo. The client stays in the baker, so the trial can resume at Gate 0 once a credential exists.
+
+## 10. Amendment 3 (orchestrator, 2026-12-17): OAuth access tokens for Vertex AI
+
+**Why.** Veo on Vertex AI is no longer served to this project (every Veo id returns 404 on the model GET). Its
+successor, `gemini-omni-1.2-flash`, runs on Vertex's Interactions API, which refuses API keys:
+`POST .../v1beta1/projects/{p}/locations/global/interactions` answers 401 "API keys are not supported by this API.
+Expected OAuth2 access token or other authentication credentials that assert a principal", also with a key bound to a
+service account. With an OAuth access token from `gcloud auth print-access-token` the same calls succeed (checked
+2026-12-17, free probes: publisher model GET 200, GET of a missing interaction 404 `not_found`, empty create 400
+"Provide a 'agent', or 'model' parameter."). The owner's free-trial credits pay for Vertex AI, not for the Gemini
+Developer API, so Vertex with OAuth is the route kept.
+
+**What changes.**
+- D-A1. `VeoCredentials` gains an authentication kind (`VeoAuth`): an API key (today) or an OAuth access token
+  obtained from a token command. The owner selects OAuth explicitly with `GOOGLE_AUTH_MODE=oauth` (environment, or the
+  same `.env` the key is read from); there is no guessing from key prefixes. In OAuth mode `GOOGLE_CLOUD_PROJECT` is
+  required (typed error `OAuthProjectMissing` otherwise), the mode is Vertex AI, and no API key is needed or sent.
+- D-A2. The token comes from running `gcloud auth print-access-token` (program from `GCLOUD` if set, else `gcloud` on
+  PATH; the owner's install is /home/cl/scratch/google-cloud-sdk/bin/gcloud). The token is fetched lazily, cached, and
+  fetched again when older than 45 minutes, so long polls and batches keep working. A failed or empty command is a
+  typed error naming the command (`TokenCommandSpawn`, `TokenCommandFailed`, `TokenCommandEmpty`, and
+  `InvalidAccessToken` for output with blanks or control characters), never a silent fallback to the key.
+- D-A3. Every authenticated request in OAuth mode sends `Authorization: Bearer <token>` and
+  `x-goog-user-project: <project>`, through the same curl-config-on-stdin path as the key today, and never also
+  `x-goog-api-key` (Vertex refuses requests that carry both). The token is redacted wherever the key is redacted today
+  (errors, logs, ledger): the provider redacts every token it has handed out, and the hand-written `Debug` redacts it.
+- D-A4. `ApiMode` gains `VertexOAuth` (label "Vertex AI (OAuth)", recorded as `vertex_oauth`); the ledger records it
+  for runs in this mode. Existing ledger lines keep parsing.
+- D-A5. `OmniClient::new` accepts OAuth credentials (it requires Vertex, and OAuth is Vertex). `veo-preflight --model
+  gemini-omni-1.2-flash` in OAuth mode prints the mode and runs its free GETs/POST with the bearer token; its
+  project-less "express" probes are skipped and reported as not applicable in OAuth mode. The other Vertex paths (Veo
+  client, image client, mode-veo, effect-*) use the same transport, so they work in OAuth mode too; no behaviour
+  changes for API-key mode.
+- Trusted hosts, URLs, request bodies, budget and price rules are unchanged.
+
+**As built (implementation, 2026-12-17).** The new module `crates/asset_baker/src/vertex_auth.rs` owns `VeoAuth`,
+`AccessTokenProvider` (injectable `TokenSource` and `Clock`), `GcloudTokenCommand` and the curl auth rendering. Minor
+deviations from the note, all recorded here:
+- `GOOGLE_AUTH_MODE` also accepts `api_key` (the default when unset); any other value is the typed error
+  `UnknownAuthMode`, so a typo cannot fall back to the key silently.
+- `GCLOUD` is read from the environment or, like the other settings, from `.env`. In OAuth mode the project may also
+  come from `tmp/api-key.txt`, as in key mode.
+- Because the mode may be set in `.env`, `.env` is now read whenever `GOOGLE_AUTH_MODE` is not in the environment,
+  even if the key and project are; an unreadable `.env` is then an I/O error instead of being skipped.
+- `OmniPreflightReport::express_model` and `express_interactions` become `Option` (`None` in OAuth mode), and the
+  preflight's verdict line reads "reachable with these credentials" instead of "with this key".
+- The integration-test helper `baker()` also removes `GOOGLE_AUTH_MODE` and `GCLOUD` from the child's environment, so
+  a developer's OAuth setting can never make a test run their real gcloud.
+
+**Tests.** Unit (`vertex_auth.rs`, `ledger.rs`): mode parsing and `.env` reading; curl auth config rendering (bearer +
+user-project, no api-key header; control characters in key, token or project refused); token cache refresh after
+45 min with an injectable clock and token source; token command failure, empty output and missing program → typed
+errors; redaction of every issued token in text and `Debug`; `ApiMode::VertexOAuth` ledger round trip with the old
+names still parsing. Integration (`crates/asset_baker/tests/vertex_oauth_tests.rs`): credentials resolved from a
+temporary `.env` with a fake token command (a script written to a temp dir) build an `OmniClient` whose URLs, curl
+config and preflight requests carry the bearer token and user project and never the key, with one token command call
+for all requests; the `veo-preflight` binary prints the OAuth mode, "not applicable" for the express probes and a
+reachable Interactions API; a failing token command stops the preflight before any request; OAuth without a project
+and an unknown mode are typed errors, and key mode is unchanged. No test calls Google.
