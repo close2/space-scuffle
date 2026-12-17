@@ -2060,9 +2060,30 @@ fn a_placeholder_identity_is_labelled_on_its_focus_card_and_a_real_one_is_not() 
     assert!(
         summary.contains(&format!(
             "{} interim placeholders ({})",
-            list.len(),
+            list.len() + list.mode_entries().count(),
             list.authorities()
         )),
         "{summary}"
     );
+    // A retained mode atlas (owner decision of 2026-12-16: its clips left the bundle with
+    // `assets/videos/`) labels its unit, naming the mode.
+    assert!(
+        list.mode_entries().next().is_some(),
+        "the shipped list retains a mode atlas"
+    );
+    for (_, retained) in list.mode_entries() {
+        let unit = harness
+            .world()
+            .catalog
+            .get_by_slug(&retained.slug)
+            .expect("the list's slug is a catalog identity")
+            .unit_type_id;
+        let model = harness.app.world().resource::<HudModel>();
+        let line = model.catalog.placeholder(unit).unwrap_or_default();
+        assert!(
+            line.contains(&format!("{} mode keeps its earlier atlas", retained.mode)),
+            "{}: {line:?}",
+            retained.slug
+        );
+    }
 }

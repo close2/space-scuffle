@@ -1,10 +1,10 @@
 //! Matte v2 end to end (plan `docs/plans/2026-11-30-unit-matte-v2-and-glass-landing.md`, §6).
 //!
-//! T-1 runs the production bake with the shipped `media_style.ron` spec on today's real clips
-//! of the review's hard units (`assets/videos/`, the runtime path the baker reads), which are
-//! shot on dark backdrops, and shows that matte v2 refuses every one of them: no hollow atlas
-//! can come out of these clips. A state whose record names a clip in the media repository (a g3
-//! hand-in, grey matting plan Amendment 7) is out of its scope; at least one must remain in it. The other tests bake synthetic clips on the declared key,
+//! T-1 runs the production bake with the shipped `media_style.ron` spec on dark-backdrop clips of
+//! the three kinds the review's hard units were shot as (plan §1), and shows that matte v2
+//! refuses each: no hollow atlas can come out of such a clip. The real clips left the bundle
+//! with `assets/videos/` (owner decision of 2026-12-16), so T-1's clips are temporary H.264
+//! fixtures made by the test. The other tests bake synthetic clips on the declared key,
 //! written to temporary directories, through the `bake-unit-videos` command and the library.
 //! Nothing under `assets/` is written.
 //!
@@ -54,7 +54,8 @@ fn shipped_style() -> MediaStyle {
 }
 
 /// The units the review found hollow, skeletal or unmatted on the branch's atlases (review
-/// `2026-11-29-raised-bubble-mist-pillar-review.md`; plan §6 T-1 and T-2).
+/// `2026-11-29-raised-bubble-mist-pillar-review.md`; plan §6 T-2): a keyed state of one of them
+/// prints its per-frame interior coverage.
 const REVIEW_HARD_UNITS: [&str; 8] = [
     "cloak_gunship",
     "shock_golem",
@@ -66,49 +67,92 @@ const REVIEW_HARD_UNITS: [&str; 8] = [
     "fusion_reactor_dome",
 ];
 
-/// The clips of plan §1's uniformity table whose border p99 is 0.072 to 0.280: with their own
-/// measured dark key declared, each must be refused by R-2.
-const NON_UNIFORM_CLIPS: [&str; 6] = [
-    "cloak_gunship_idle",
-    "shock_golem_idle",
-    "pulse_bot_idle",
-    "sky_bastion_idle",
-    "napalm_wheeler_walk",
-    "fusion_reactor_dome_idle",
-];
+/// T-1's backdrop: a dark, neutral grey like the review's dark-backdrop clips (plan §1), far from
+/// the house key.
+const DARK_BACKDROP: [u8; 3] = [20, 20, 20];
 
-/// Bakes one clip of `record` into a temporary directory through the production bake
-/// (`bake_slices_with_matte`) with the record's frame size, rate, framing and seam repair, as
-/// the atlas was baked (a scale lock where the record shows one).
-fn bake_one(
-    record: &MediaProvenance,
-    state: AnimState,
-    matte: &MatteSpec,
-) -> Result<(), BakerError> {
-    let clip = shipped_assets()
-        .join("videos")
-        .join(&record.states[&state].clip);
-    let spec = FrameSpec {
-        size: record.bake.frame_size,
-        fps: record.bake.fps,
-        framing: record.bake.framing,
-    };
-    let seams: BTreeMap<AnimState, SeamRepair> = record.states[&state]
-        .seam
-        .map(|seam| SeamRepair {
-            scale_lock: seam.scale_permille > 0,
-            crossfade_frames: seam.crossfade_frames,
+/// The unit's body colour in T-1's fixtures.
+const BODY: [u8; 3] = [128, 128, 128];
+
+/// The three kinds of dark-backdrop clip of plan §1's review, made as temporary fixtures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DarkCase {
+    /// A grey unit on a uniform dark backdrop.
+    Uniform,
+    /// The same on a backdrop that darkens to the left and lightens to the right (the border
+    /// p99 of 0.072 to 0.280 that plan §1's uniformity table measured).
+    NonUniform,
+    /// Dark chitin on a clean dark backdrop (`brood_mite`, R-4 in WP-M2): a patch inside the
+    /// unit sits 0.075 (OKLab) from the backdrop.
+    DarkSubject,
+}
+
+/// The sRGB colour on the line from `key` to `toward` first at least `target` (OKLab) from
+/// `key`.
+fn colour_at(key: [u8; 3], toward: [u8; 3], target: f32) -> [u8; 3] {
+    use asset_baker::canonical_decode::colour::{oklab_distance, oklab_from_srgb};
+    let key_lab = oklab_from_srgb(key);
+    (1..=1000)
+        .map(|step| {
+            let t = f64::from(step) / 1000.0;
+            let mix = |c: usize| {
+                (f64::from(key[c]) + t * (f64::from(toward[c]) - f64::from(key[c]))).round() as u8
+            };
+            [mix(0), mix(1), mix(2)]
         })
-        .map(|seam| (state, seam))
-        .into_iter()
-        .collect();
+        .find(|colour| oklab_distance(oklab_from_srgb(*colour), key_lab) >= target)
+        .expect("the mix reaches the target distance")
+}
+
+/// One 640×360 frame of `case`: the unit is a square in the middle, inside the centre crop with
+/// R-3's margin, moving one pixel right per frame.
+fn dark_frame(case: DarkCase, frame: u32) -> image::RgbaImage {
+    let (width, height) = (640_u32, 360_u32);
+    let side = if case == DarkCase::DarkSubject {
+        180
+    } else {
+        120
+    };
+    let (left, top) = ((width - side) / 2 + frame, (height - side) / 2);
+    let patch = colour_at(DARK_BACKDROP, BODY, 0.075);
+    image::RgbaImage::from_fn(width, height, |x, y| {
+        let (ux, uy) = (x.wrapping_sub(left), y.wrapping_sub(top));
+        let rgb = if ux < side && uy < side {
+            let inner =
+                (side / 3..2 * side / 3).contains(&ux) && (side / 3..2 * side / 3).contains(&uy);
+            if case == DarkCase::DarkSubject && inner {
+                patch
+            } else {
+                BODY
+            }
+        } else if case == DarkCase::NonUniform {
+            let level = 8 + (64 * x / width) as u8;
+            [level, level, level]
+        } else {
+            DARK_BACKDROP
+        };
+        image::Rgba([rgb[0], rgb[1], rgb[2], 255])
+    })
+}
+
+/// Bakes `case`'s temporary clip as an Idle slice through the production bake
+/// (`bake_slices_with_matte`) at 128 px, centre crop, under `matte`.
+fn bake_dark_case(case: DarkCase, matte: &MatteSpec) -> Result<(), BakerError> {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let frames: Vec<image::RgbaImage> = (0..8).map(|frame| dark_frame(case, frame)).collect();
+    let clip = common::loop_clip::encode_clip(dir.path(), "dark_idle.mp4", &frames);
+    let spec = FrameSpec {
+        size: 128,
+        fps: common::loop_clip::CLIP_FPS,
+        framing: asset_baker::BakeFraming::CenterCrop,
+    };
     let out = tempfile::tempdir().expect("tempdir");
     bake_slices_with_matte(
-        &record.name,
-        &[(SliceKey::Action(state), clip.as_path())],
+        "dark",
+        &[(SliceKey::Action(AnimState::Idle), clip.as_path())],
         out.path(),
         spec,
-        &seams,
+        &BTreeMap::<AnimState, SeamRepair>::new(),
         Some(matte),
     )
     .map(|_| ())
@@ -119,103 +163,71 @@ fn matte_error(result: Result<(), BakerError>, clip: &str) -> MatteError {
     match result {
         Err(BakerError::Matte(error)) => *error,
         Err(other) => panic!("{clip}: refused for another reason: {other}"),
-        Ok(()) => panic!("{clip}: was keyed, but today's clips must be refused"),
+        Ok(()) => panic!("{clip}: was keyed, but it must be refused"),
     }
 }
 
-/// The record T-1 reads for `unit`: its shipped record, unless every state of it names a g3 clip
-/// in the media repository and the unit's last record before its g3 hand-in is kept under
-/// `tests/fixtures/provenance/` (`pulse_bot`, grey matting WP-H4b; `brood_mite`, WP-H4d). The
-/// kept record names the unit's dark-backdrop clips, which stay in `assets/videos`.
-fn hard_unit_record(unit: &str) -> MediaProvenance {
-    let shipped = MediaProvenance::load(
-        &shipped_assets()
-            .join("textures")
-            .join(format!("{unit}.provenance.ron")),
-    )
-    .expect("the hard unit has a record");
-    let kept = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/provenance")
-        .join(format!("{unit}_format1.provenance.ron"));
-    if shipped.states.values().all(|entry| entry.media.is_some()) && kept.is_file() {
-        MediaProvenance::load(&kept).expect("the kept record loads")
-    } else {
-        shipped
-    }
-}
-
-/// T-1: every clip of every review hard unit is refused with R-1 under the house key. With
-/// each clip's own measured dark key declared instead, the clips of plan §1's table are
-/// refused with R-2, and every other clip is refused too (its rule is printed); no clip of
-/// these units yields an atlas.
+/// T-1: matte v2 refuses dark-backdrop clips through the production bake with the shipped
+/// house key: each is refused with R-1 under the house key; with its own measured dark key
+/// declared instead, it passes R-1, a non-uniform border is refused with R-2 and dark chitin on
+/// the dark backdrop with R-4. No hollow atlas comes out of such a clip.
+///
+/// The review's real dark-backdrop clips left the bundle when the owner removed
+/// `assets/videos/` (2026-12-16), so the three kinds of clip they were (plan §1) are made here as
+/// temporary H.264 fixtures, decoded by the real FFmpeg; none is written under `assets/`.
 #[test]
-fn t1_matte_v2_refuses_every_review_hard_unit_on_todays_clips() {
+fn t1_matte_v2_refuses_dark_backdrop_clips() {
     let style = shipped_style();
     let house = &style.matte;
-    let mut report = Vec::new();
-    let mut in_scope = 0_usize;
-    for unit in REVIEW_HARD_UNITS {
-        let record = hard_unit_record(unit);
-        for (state, entry) in &record.states {
-            if entry.media.is_some() {
-                // A g3 clip in the media repository (grey matting plan, Amendment 7): not
-                // today's dark-backdrop clip, and checked by `verify-media` and T-M1, T-M2.
-                report.push(format!(
-                    "{unit} {state:?}: media reference, out of T-1's scope"
-                ));
-                continue;
-            }
-            in_scope += 1;
-            let stem = entry.clip.trim_end_matches(".mp4").to_string();
-            let refused = matte_error(bake_one(&record, *state, house), &stem);
-            let MatteError::KeyMismatch {
-                measured_srgb,
-                distance,
-                ..
-            } = refused
-            else {
-                panic!("{stem}: under the house key, R-1 must refuse first: {refused}");
-            };
-            let mut own = house.clone();
-            own.per_clip.insert(
-                stem.clone(),
-                ClipMatte::Key(KeySpec {
-                    srgb: measured_srgb,
-                    declared_tolerance: house.key.declared_tolerance,
-                }),
-            );
-            let second = matte_error(bake_one(&record, *state, &own), &stem);
-            assert!(
-                !matches!(second, MatteError::KeyMismatch { .. }),
-                "{stem}: its own measured key must pass R-1: {second}"
-            );
-            if unit == "brood_mite" {
-                // Plan §6 T-1 expected R-4 for its dark chitin on a clean dark backdrop
-                // (border p99 0.027), marked verify; WP-M2 measured it on all three clips.
+    for case in [
+        DarkCase::Uniform,
+        DarkCase::NonUniform,
+        DarkCase::DarkSubject,
+    ] {
+        let label = format!("{case:?}");
+        let refused = matte_error(bake_dark_case(case, house), &label);
+        let MatteError::KeyMismatch {
+            measured_srgb,
+            distance,
+            ..
+        } = refused
+        else {
+            panic!("{label}: under the house key, R-1 must refuse first: {refused}");
+        };
+        let mut own = house.clone();
+        own.per_clip.insert(
+            "dark_idle".to_string(),
+            ClipMatte::Key(KeySpec {
+                srgb: measured_srgb,
+                declared_tolerance: house.key.declared_tolerance,
+            }),
+        );
+        let second = bake_dark_case(case, &own);
+        println!(
+            "T-1 {label}: house key R-1 (backdrop #{:02x}{:02x}{:02x}, {distance:.3} from the key); own key: {second:?}",
+            measured_srgb[0], measured_srgb[1], measured_srgb[2]
+        );
+        match case {
+            DarkCase::Uniform => assert!(
+                !matches!(&second, Err(BakerError::Matte(error)) if matches!(**error, MatteError::KeyMismatch { .. })),
+                "{label}: its own measured key must pass R-1: {second:?}"
+            ),
+            DarkCase::NonUniform => {
+                let error = matte_error(second, &label);
                 assert!(
-                    matches!(second, MatteError::KeyInUnit { .. }),
-                    "{stem}: dark chitin on a dark backdrop must be refused by R-4: {second}"
+                    matches!(error, MatteError::BackdropNotUniform { .. }),
+                    "{label}: a non-uniform border must be refused by R-2: {error}"
                 );
             }
-            if NON_UNIFORM_CLIPS.contains(&stem.as_str()) {
+            DarkCase::DarkSubject => {
+                let error = matte_error(second, &label);
                 assert!(
-                    matches!(second, MatteError::BackdropNotUniform { .. }),
-                    "{stem}: plan §1 measured a non-uniform border; R-2 must refuse: {second}"
+                    matches!(error, MatteError::KeyInUnit { .. }),
+                    "{label}: dark chitin on a dark backdrop must be refused by R-4: {error}"
                 );
             }
-            report.push(format!(
-                "{stem}: house key R-1 (backdrop #{:02x}{:02x}{:02x}, {distance:.3} from the key); own key: {second}",
-                measured_srgb[0], measured_srgb[1], measured_srgb[2]
-            ));
         }
     }
-    for line in &report {
-        println!("T-1 {line}");
-    }
-    assert!(
-        in_scope > 0,
-        "T-1 must bake at least one hard unit's clip from assets/videos"
-    );
 }
 
 // --- Synthetic clips on the declared key, through the production commands ---------------------

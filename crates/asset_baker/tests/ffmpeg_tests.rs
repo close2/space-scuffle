@@ -274,7 +274,10 @@ mod canonical {
 
     #[test]
     fn a_veo_clip_decodes_to_the_framings_geometry_at_the_target_rate() {
-        let clip = super::common::cli::shipped_assets().join("videos/pulse_bot_idle.mp4");
+        // A temporary clip of a Veo clip's shape: the real clip once read here left the bundle
+        // with `assets/videos/` (owner decision of 2026-12-16).
+        let dir = tempfile::tempdir().unwrap();
+        let clip = super::common::loop_clip::veo_shaped_clip(dir.path(), "veo_idle.mp4");
         let letterbox = BakeFraming::Letterbox {
             feather_permille: 30,
         };

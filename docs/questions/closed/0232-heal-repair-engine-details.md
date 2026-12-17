@@ -32,3 +32,5 @@ another answer changes one rule.
 
 ## Answer
 
+
+Defaults — U-69 (a), U-70 (a), U-71 (a), U-72 (a) — agreed (2026-12-16).

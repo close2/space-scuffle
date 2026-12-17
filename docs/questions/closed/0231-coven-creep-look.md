@@ -57,3 +57,5 @@ You asked for creep to be a faction's own look, because the Swarm's creep does n
 
 ## Answer
 
+
+(a) Dark dead earth + weathered tomb tumor as the target look, plus (c) interim: apply (a)'s dark dead-earth colours and matte parameters on the existing procedural shader immediately until the tileable texture and tumor clips arrive — agreed (2026-12-16).

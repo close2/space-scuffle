@@ -16,16 +16,22 @@
 //!   reason.
 //! - P-4 (bundle part): a listed entry that is not installed, and a placeholder put in the
 //!   required set, fail the strict audit.
+//! - Retained mode atlases (owner decision of 2026-12-16, `assets/videos/` removed): the list
+//!   checks each `mode_atlases` entry, and the audit grades a listed mode atlas without its
+//!   clips `InterimPlaceholder` and an unlisted one unverified.
 //! - P-6: every shipped record (formats 1 to 4) and an installed format-5 record round-trip
 //!   byte for byte (but for a format-1 record without the later defaulted fields, which the
 //!   writer spells out; it reads back equal).
 //!
 //! # How it fits
-//! Each temporary bundle is a copy of the shipped `catalog/` and `media/` and of the real atlases,
-//! records and clips of the identities a test needs, audited against the committed ledger, so a
+//! Each temporary bundle is a copy of the shipped `catalog/` and `media/` and of the real atlases
+//! and records of the identities a test needs (the bundle holds no clips since `assets/videos/`
+//! left main; every donor's states name their media), audited against the committed ledger, so a
 //! donor is `Verified` exactly as in the shipped bundle (charter §1.2: no fixture media). The
-//! placeholder slugs and donors are chosen from the data (the shipped list's grants, the
-//! catalog's published states and the required set), never named here.
+//! placeholder factions, slugs and donors are chosen from the data (the catalog's factions and
+//! published states and the shipped required set), never named here. A placeholder slug is an
+//! identity outside the required set; a temporary bundle holds only the files of the identities
+//! it copies, so the slug has no atlas there even when the shipped bundle ships one.
 //!
 //! # Invariants
 //! - Nothing under the repository's `assets/` is written.
@@ -72,13 +78,25 @@ fn shipped_grants() -> Result<Vec<(String, String)>, Box<dyn std::error::Error>>
         .collect())
 }
 
-/// The faction of the shipped list's first grant.
+/// The faction of the tests' list: the first faction, in catalog order, with a structure and a
+/// worker placeholder candidate whose donors are both of other factions (so a donor listed as a
+/// slug is outside the faction).
 fn listed_faction() -> Result<String, Box<dyn std::error::Error>> {
-    shipped_grants()?
-        .into_iter()
-        .next()
-        .map(|(_, faction)| faction)
-        .ok_or_else(|| "the shipped list has a grant".into())
+    let catalog = catalog()?;
+    let faction_of = |slug: &str| catalog.get_by_slug(slug).map(|arch| arch.faction);
+    let listed = catalog
+        .factions()
+        .factions()
+        .find(|faction| {
+            pair_in(&catalog, &faction.slug).is_ok_and(|pair| {
+                [&pair.structure_donor, &pair.worker_donor]
+                    .iter()
+                    .all(|donor| faction_of(donor) != Some(faction.faction_id))
+            })
+        })
+        .map(|faction| faction.slug.clone())
+        .ok_or("a faction with placeholder candidates and donors of other factions")?;
+    Ok(listed)
 }
 
 /// One grant of a list written by a test: `(authority, faction, [(slug, donor)])`.
@@ -118,8 +136,8 @@ fn has_real_record(slug: &str) -> bool {
         .is_some_and(|record| record.placeholder.is_none())
 }
 
-/// The first identity of `faction`, in slug order, that ships no atlas and publishes
-/// `wanted` (with `cast` also publishing Cast); the slug of a placeholder under test.
+/// The first identity of `faction`, in slug order, outside the shipped required set that
+/// publishes Cast (`cast`) or, without Cast, Constructing; the slug of a placeholder under test.
 fn placeholder_candidate(
     catalog: &UnitCatalog,
     faction: &str,
@@ -130,10 +148,16 @@ fn placeholder_candidate(
         .faction_by_slug(faction)
         .ok_or("the listed faction")?
         .faction_id;
+    let required = shipped_required(catalog)?;
     let mut slugs: Vec<&str> = catalog
         .archetypes()
         .filter(|arch| arch.faction == faction)
-        .filter(|arch| !has_real_record(&arch.slug))
+        .filter(|arch| {
+            !required
+                .identities
+                .iter()
+                .any(|identity| identity.slug == arch.slug)
+        })
         .filter(|arch| {
             let published = catalog.publishable_actions(arch);
             published.iter().any(|state| state == AnimState::Cast) == cast
@@ -250,13 +274,13 @@ impl Bundle {
     }
 
     /// Writes the list with `entries` in one grant of the shipped first grant's authority and
-    /// faction.
+    /// the tests' faction ([`listed_faction`]).
     fn write_list(&self, entries: &[(&str, &str)]) -> TestResult {
-        let (authority, faction) = shipped_grants()?
+        let (authority, _) = shipped_grants()?
             .into_iter()
             .next()
             .ok_or("the shipped list has a grant")?;
-        self.write_grants(&[(&authority, &faction, entries)])
+        self.write_grants(&[(&authority, &listed_faction()?, entries)])
     }
 
     /// Writes the list with one grant per `(authority, faction, entries)`.
@@ -351,9 +375,13 @@ struct Pair {
 }
 
 fn pair(catalog: &UnitCatalog) -> Result<Pair, Box<dyn std::error::Error>> {
-    let faction = listed_faction()?;
-    let structure = placeholder_candidate(catalog, &faction, false)?;
-    let worker = placeholder_candidate(catalog, &faction, true)?;
+    pair_in(catalog, &listed_faction()?)
+}
+
+/// The [`Pair`] of `faction`'s placeholder candidates and their donors.
+fn pair_in(catalog: &UnitCatalog, faction: &str) -> Result<Pair, Box<dyn std::error::Error>> {
+    let structure = placeholder_candidate(catalog, faction, false)?;
+    let worker = placeholder_candidate(catalog, faction, true)?;
     let structure_donor = donor_for(catalog, &structure, &[])?;
     let worker_donor = donor_for(catalog, &worker, &[&structure_donor])?;
     Ok(Pair {
@@ -613,17 +641,23 @@ fn the_list_refuses_each_invalid_entry() -> TestResult {
     Ok(())
 }
 
-/// The first two grants' factions of the shipped list and a structure placeholder candidate of
-/// the second, read from the data.
+/// The tests' faction ([`listed_faction`]), the next faction in catalog order with a structure
+/// placeholder candidate, and that candidate, read from the data.
 fn second_grant(
     catalog: &UnitCatalog,
 ) -> Result<(String, String, String), Box<dyn std::error::Error>> {
-    let grants = shipped_grants()?;
-    let [(_, first), (_, second), ..] = grants.as_slice() else {
-        return Err("the shipped list grants at least two factions".into());
-    };
-    let structure = placeholder_candidate(catalog, second, false)?;
-    Ok((first.clone(), second.clone(), structure))
+    let first = listed_faction()?;
+    let (second, structure) = catalog
+        .factions()
+        .factions()
+        .filter(|faction| faction.slug != first)
+        .find_map(|faction| {
+            placeholder_candidate(catalog, &faction.slug, false)
+                .ok()
+                .map(|structure| (faction.slug.clone(), structure))
+        })
+        .ok_or("a second faction with a structure placeholder candidate")?;
+    Ok((first, second, structure))
 }
 
 /// P-2 (grants, Amendment 2): the loader refuses an unknown faction, a faction granted twice,
@@ -916,4 +950,178 @@ fn every_record_round_trips_byte_for_byte() -> TestResult {
     bundle.write_list(&[(&pair.structure, &pair.structure_donor)])?;
     bundle.install(&catalog, &required, &bundle.list(&catalog, &required)?, &[])?;
     check(&provenance_path(&bundle.textures(), &pair.structure)?)
+}
+
+/// One retained mode atlas of the shipped list: `(slug, mode, faction)`.
+type RetainedMode = (String, String, String);
+
+/// The shipped list's retained mode atlases, read from the list.
+fn shipped_mode_atlases() -> Result<Vec<RetainedMode>, Box<dyn std::error::Error>> {
+    let text = std::fs::read_to_string(shipped().join(PLACEHOLDER_LIST_FILE))?;
+    let list: PlaceholderList = ron::from_str(&text)?;
+    Ok(list
+        .mode_entries()
+        .map(|(grant, entry)| {
+            (
+                entry.slug.clone(),
+                entry.mode.clone(),
+                grant.faction.clone(),
+            )
+        })
+        .collect())
+}
+
+/// A list text with one grant of `faction` that retains `modes` (`(slug, mode)`) and lists no
+/// identity.
+fn mode_list_text(faction: &str, modes: &[(&str, &str)]) -> String {
+    let body: Vec<String> = modes
+        .iter()
+        .map(|(slug, mode)| format!("(slug: \"{slug}\", mode: \"{mode}\")"))
+        .collect();
+    format!(
+        "(format_version: 2, grants: [(authority: \"R (b)\", faction: \"{faction}\", \
+         placeholders: [], mode_atlases: [{}])])",
+        body.join(", ")
+    )
+}
+
+/// Retained mode atlases (owner decision of 2026-12-16, `assets/videos/` removed): the list
+/// accepts a catalog mode of an identity of the grant's faction and refuses an unknown slug, an
+/// unknown mode, an identity of another faction and a mode atlas listed twice. The shipped list
+/// retains at least one. The identities are read from the shipped list, never named here.
+#[test]
+fn the_list_checks_each_retained_mode_atlas() -> TestResult {
+    let catalog = catalog()?;
+    let required = shipped_required(&catalog)?;
+    let retained = shipped_mode_atlases()?;
+    let (slug, mode, faction) = retained
+        .first()
+        .ok_or("the shipped list retains a mode atlas")?;
+    let other = catalog
+        .factions()
+        .factions()
+        .find(|candidate| candidate.slug != *faction)
+        .ok_or("a second faction")?
+        .slug
+        .clone();
+    let parse = |faction: &str, modes: &[(&str, &str)]| {
+        PlaceholderList::from_ron_str(&mode_list_text(faction, modes), &catalog, &required)
+    };
+    let list = parse(faction, &[(slug, mode)])?;
+    assert_eq!(
+        list.len(),
+        0,
+        "a retained mode atlas is not an identity entry"
+    );
+    assert!(!list.is_empty());
+    let atlas = format!("{slug}-{mode}");
+    assert_eq!(
+        list.mode_grant_of(&atlas)
+            .map(|grant| grant.authority.as_str()),
+        Some("R (b)")
+    );
+    assert!(matches!(
+        parse(faction, &[("no_such_identity", mode)]),
+        Err(PlaceholderError::UnknownSlug { .. })
+    ));
+    assert!(matches!(
+        parse(faction, &[(slug, "no_such_mode")]),
+        Err(PlaceholderError::UnknownMode { .. })
+    ));
+    assert!(matches!(
+        parse(&other, &[(slug, mode)]),
+        Err(PlaceholderError::OutsideFaction { .. })
+    ));
+    assert!(matches!(
+        parse(faction, &[(slug, mode), (slug, mode)]),
+        Err(PlaceholderError::DuplicateModeAtlas { .. })
+    ));
+    Ok(())
+}
+
+/// Retained mode atlases in the audit: a shipped mode atlas whose clips are not in the bundle
+/// is `InterimPlaceholder` when listed (no reason stands, its absent clips are named as
+/// unchecked, and the report says what it did not check), and fails, never passes, when not
+/// listed; a listed mode atlas the bundle does not ship is a placeholder problem. The atlases
+/// are the real shipped ones, copied byte for byte.
+#[test]
+fn a_retained_mode_atlas_audits_as_interim_only_while_listed() -> TestResult {
+    let catalog = catalog()?;
+    let required = RequiredSet::new(Vec::new());
+    let retained = shipped_mode_atlases()?;
+    let (slug, mode, faction) = retained
+        .first()
+        .ok_or("the shipped list retains a mode atlas")?;
+    let atlas = format!("{slug}-{mode}");
+    let bundle = Bundle::new(&[slug.as_str(), atlas.as_str()])?;
+    std::fs::write(
+        bundle.root().join(PLACEHOLDER_LIST_FILE),
+        mode_list_text(faction, &[(slug, mode)]),
+    )?;
+    let list = bundle.list(&catalog, &required)?;
+
+    let listed = bundle.audit(&catalog, &required, Some(&list))?;
+    let entry = listed
+        .mode_entries
+        .iter()
+        .find(|entry| entry.atlas == atlas)
+        .ok_or("the mode atlas is audited")?;
+    assert_eq!(
+        entry.status,
+        MediaAuditStatus::InterimPlaceholder,
+        "{entry:?}"
+    );
+    assert!(entry.unverified.is_empty(), "{entry:?}");
+    assert_eq!(entry.placeholder_authority.as_deref(), Some("R (b)"));
+    assert!(!entry.unchecked.is_empty(), "{entry:?}");
+    assert!(
+        listed
+            .not_checked_here
+            .iter()
+            .any(|line| line.starts_with(&format!("{atlas}: retained interim placeholder"))),
+        "{:?}",
+        listed.not_checked_here
+    );
+    assert!(
+        listed.placeholder_problems.is_empty(),
+        "{:?}",
+        listed.placeholder_problems
+    );
+
+    let unlisted = bundle.audit(&catalog, &required, None)?;
+    let entry = unlisted
+        .mode_entries
+        .iter()
+        .find(|entry| entry.atlas == atlas)
+        .ok_or("the mode atlas is audited")?;
+    assert_eq!(
+        entry.status,
+        MediaAuditStatus::LegacyUnverified,
+        "{entry:?}"
+    );
+    assert!(
+        entry
+            .unverified
+            .iter()
+            .any(|reason| matches!(reason, UnverifiedReason::ModeClipMismatch { .. })),
+        "an absent clip of an unlisted atlas fails: {entry:?}"
+    );
+    assert!(unlisted.require_verified().is_err());
+
+    let empty = Bundle::new(&[slug.as_str()])?;
+    std::fs::write(
+        empty.root().join(PLACEHOLDER_LIST_FILE),
+        mode_list_text(faction, &[(slug, mode)]),
+    )?;
+    let list = empty.list(&catalog, &required)?;
+    let report = empty.audit(&catalog, &required, Some(&list))?;
+    assert!(
+        report
+            .placeholder_problems
+            .iter()
+            .any(|problem| problem.contains(&atlas) && problem.contains("not shipped")),
+        "{:?}",
+        report.placeholder_problems
+    );
+    Ok(())
 }

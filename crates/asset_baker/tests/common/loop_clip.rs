@@ -126,3 +126,47 @@ pub fn zoom_clip(dir: &Path, name: &str, side: u32, magnifications: &[f64]) -> P
         .collect();
     encode_clip(dir, name, &frames)
 }
+
+/// A temporary clip of a Veo clip's shape (1280×720, 24 fps, 4 s, 96 frames, 8-bit 4:2:0 H.264
+/// tagged BT.601 limited range, as the canonical decode reads Veo's clips): FFmpeg's `testsrc2`
+/// pattern, made by the real FFmpeg into `dir`. A test fixture only (charter §1.2): the real
+/// clips the tests once read left the bundle with `assets/videos/` (owner decision of
+/// 2026-12-16), and this stands in for them only where a test checks the decoder's handling of
+/// that shape, never for any media.
+///
+/// # Panics
+/// Panics if FFmpeg is missing or fails.
+#[must_use]
+pub fn veo_shaped_clip(dir: &Path, name: &str) -> PathBuf {
+    assert!(
+        Path::new(FFMPEG).is_file(),
+        "{FFMPEG} is missing: video tests cannot run and must not be skipped. Install ffmpeg."
+    );
+    let output = dir.join(name);
+    let status = Command::new(FFMPEG)
+        .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
+        .arg("testsrc2=size=1280x720:rate=24:duration=4")
+        .args([
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-crf",
+            "18",
+            "-pix_fmt",
+            "yuv420p",
+            "-colorspace",
+            "smpte170m",
+            "-color_primaries",
+            "smpte170m",
+            "-color_trc",
+            "smpte170m",
+            "-color_range",
+            "tv",
+        ])
+        .arg(&output)
+        .status()
+        .expect("ffmpeg runs");
+    assert!(status.success(), "ffmpeg could not encode {name}");
+    output
+}

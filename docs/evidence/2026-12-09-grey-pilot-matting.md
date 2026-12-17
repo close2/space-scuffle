@@ -1530,3 +1530,151 @@ when they ship they will likely need the same framing override.
 - **Smog goldens.** With main's values the four system goldens fail on the merged tree; with `assets` put back to
   `e657c39f` all 19 tests pass on main's values. Re-recorded: startup `0xccc7_e96e_a35b_fffb`, Visual Lab
   `0xd29d_428d_888c_9652`, swarm `0x4300_2d6c_dbb7_b5fd`, live battle `0x2989_3e82_552d_10a7`; 19 of 19 pass.
+
+## 19. WP-H4e: the final production hand-in (plan §A7.18)
+
+Not scratch: the atlases of this section are committed under `assets/textures/` on `t3/wp-h4e-handin`. The clips and
+plate sets stay in the media repository (A7.2, A7.3).
+
+- **Inputs.** Media repository at `e88bdb60f90431d5db06463fd6a2888b78fb3588`, checked out at
+  `~/scratch/media-pipeline`. It is the newest pushed commit and holds every clip and plate set this package uses
+  (`napalm_brawler`'s Attack plate set landed in it). Release baker of `ac0b6e21`.
+- **Hand-in v2.** `import-handin --media … --clip <stem> --agent "owner (Flow pipeline of the media repository,
+  flow/chain_g3.sh)"` for every non-`damaged` clip of the 22 identities: **34 new `external_downloaded` lines**. The
+  other 16 clips (the states WP-H4c and WP-H4d baked for these identities before holding them) were already recorded;
+  `import-handin` refused them as such.
+- **Bake.** As §14, with `--media-source ~/scratch/media-pipeline=e88bdb60…` (script `~/scratch/wp-h4e/bake.sh`,
+  logs `~/scratch/wp-h4e/bake-logs/`). A first pass at `0f4bfe21` found the overrides of 19.2 and 19.3; when
+  `napalm_brawler`'s Attack plate set landed, all 22 identities were baked again at `e88bdb60` with the same clips and
+  plate sets, so every record names one pin.
+- **Review.** The owner approved the sheets of the WP-H4 packages in advance (2026-12-15, §A7.15). The sheets are in
+  `~/scratch/wp-h4e/review/states/`, every frame of every state over `#141414` and `#ebebeb`;
+  `review/restart-overrides.png` and `review/restart-napalm.png` show the restarts judged in 19.2.
+
+### 19.1 What ships: 22 identities, 50 states, 127.7 MB of atlas PNG
+
+The Nocturne Coven's last 13 (`ghoul_thrall`, `dread_gargoyle`, `grave_burrower`, `soul_ferry`, `crypt_grub`,
+`burial_shroud`, `blighted_bloater_shroud`, `necro_mortar_shroud`, `grave_burrower_shroud`, `dread_nosferatu_shroud`,
+`soul_ferry_shroud`, `grave_cairn`, `shadow_maw`), the Sylvan Swarm's last 7 (`nectar_worker`, `sky_leviathan`,
+`burrow_scorpion`, `amber_ferry_cocoon`, `brood_lord_cocoon`, `moss_seedpod_dome`, `tunnel_maw_dome`) and the
+Directorate's `star_dreadnought` and `napalm_brawler`. 21 had been interim placeholders and ship their first real
+atlas; `burrow_scorpion` replaces its format-1 Veo atlas. Atlases 3.21 MB (`moss_seedpod_dome`) to 11.38 MB
+(`grave_burrower_shroud`), 5.80 MB mean (127 702 166 bytes), in one commit under the 300 MB line (S-5).
+
+| Identity | State | Plate set | P-3 | P-5 | P-6 | P-7 | P-9 |
+|---|---|---|---:|---:|---:|---|---|
+| `amber_ferry_cocoon` | idle | `ed44bae4d99b6255` | 0 | 0 | 0 | 277–295 | none |
+| `amber_ferry_cocoon` | walk | `da378f9ea75a30b3` | 0 | 0 | 0 | 278–295 | none |
+| `blighted_bloater_shroud` | idle | `c1b30d5060d2ca35` | 0 | 0 | 0 | 208–216 | none |
+| `brood_lord_cocoon` | idle | `5ac2bea04cf37f40` | 0 | 0 | 0 | 237–240 | none |
+| `brood_lord_cocoon` | walk | `d8afb4a8034fc27d` | 0 | 3 | 0 | 220–224 | none |
+| `burial_shroud` | idle | `edb6390d8e17e606` | 0 | 0 | 0 | 124–124 | none |
+| `burrow_scorpion` | idle | `a55e8b0ed6425a6b` | 0 | 0 | 0 | 180–183 | none |
+| `burrow_scorpion` | walk | `0630fe29d8a44cd0` | 0 | 0 | 0 | 176–183 | none |
+| `burrow_scorpion` | attack | `f2dd11b0acc393d2` | 0 | 0 | 0 | 174–229 | 2 frames (22..=23, 212..440 px) |
+| `crypt_grub` | idle | `dfdfc7df8c08bbe0` | 0 | 0 | 0 | 136–139 | none |
+| `crypt_grub` | walk | `a31e02bd30361b7e` | 0 | 0 | 0 | 134–147 | none |
+| `dread_gargoyle` | idle | `4e983e7d02bd1911` | 0 | 0 | 0 | 199–225 | none |
+| `dread_gargoyle` | walk | `643ebbdad9496453` | 0 | 0 | 0 | 192–254 | none |
+| `dread_gargoyle` | attack | `d110976d91da9e87` | 0 | 0 | 0 | 176–221 | none |
+| `dread_nosferatu_shroud` | idle | `00f066536b242e13` | 0 | 0 | 0 | 204–221 | none |
+| `dread_nosferatu_shroud` | walk | `330f8fd0e37903db` | 0 | 0 | 0 | 202–218 | none |
+| `ghoul_thrall` | idle | `afc12152c790eff3` | 0 | 0 | 0 | 106–108 | none |
+| `ghoul_thrall` | walk | `1a0a6b3ed11ee9f3` | 0 | 0 | 0 | 90–100 | 2 frames (22..=23, 280..333 px) |
+| `ghoul_thrall` | attack | `bc24453e7633f930` | 1 | 8 | 0 | 88–110 | none |
+| `ghoul_thrall` | cast | `1ace7b0d02fa65b1` | 0 | 0 | 0 | 82–109 | 2 frames (63..=64, 338..586 px) |
+| `grave_burrower` | idle | `6eafb1b3c5a2eca4` | 0 | 0 | 0 | 231–236 | none |
+| `grave_burrower` | walk | `2cd01a14b20d4753` | 0 | 0 | 0 | 260–267 | 1 frames (46..=46, 236..236 px) |
+| `grave_burrower` | attack | `f6d2a8ef22ce847f` | 0 | 0 | 0 | 230–267 | 3 frames (15..=17, 224..494 px) |
+| `grave_burrower_shroud` | idle | `f3608002c063e29f` | 1 | 0 | 0 | 223–224 | none |
+| `grave_cairn` | idle | `2a4e40f36102f119` | 0 | 0 | 0 | 186–187 | none |
+| `grave_cairn` | constructing | `503fb9110a2a5c33` | 1 | 13 | 0 | 181–191 | none |
+| `moss_seedpod_dome` | idle | `aee7518348ec3907` | 1 | 5 | 0 | 148–149 | none |
+| `moss_seedpod_dome` | constructing | `0b2ffe1ab2aca7dc` | 0 | 0 | 0 | 150–153 | none |
+| `napalm_brawler` | idle | `92491e0039d4d818` | 0 | 0 | 0 | 198–201 | none |
+| `napalm_brawler` | walk | `8a03670db60039c7` | 0 | 9 | 0 | 184–201 | none |
+| `napalm_brawler` | attack | `f0203b33ec0b0138` | 0 | 0 | 0 | 198–201 | none |
+| `necro_mortar_shroud` | idle | `816e520b83735ad1` | 1 | 0 | 0 | 219–221 | none |
+| `nectar_worker` | idle | `afac0af001a28dd5` | 0 | 0 | 0 | 167–173 | none |
+| `nectar_worker` | walk | `bbeb484bac71d812` | 0 | 5 | 0 | 163–171 | none |
+| `nectar_worker` | attack | `09c144150073f91a` | 0 | 0 | 0 | 151–176 | 3 frames (51..=53, 438..615 px) |
+| `nectar_worker` | cast | `bf37c1f0de596025` | 0 | 0 | 0 | 171–174 | none |
+| `shadow_maw` | idle | `402cba536ead03e5` | 1 | 0 | 0 | 235–236 | none |
+| `shadow_maw` | constructing | `bcc5f11da0c09f62` | 0 | 4 | 0 | 176–182 | none |
+| `sky_leviathan` | idle | `8a00441f517264e0` | 0 | 0 | 0 | 208–258 | none |
+| `sky_leviathan` | walk | `2571a40ef6dfce87` | 0 | 11 | 0 | 191–260 | none |
+| `sky_leviathan` | attack | `32366fc4ed059674` | 0 | 0 | 0 | 205–281 | none |
+| `soul_ferry` | idle | `71c171147c848f06` | 0 | 0 | 0 | 168–181 | none |
+| `soul_ferry` | walk | `93db37a6213d5400` | 0 | 0 | 0 | 175–183 | none |
+| `soul_ferry_shroud` | idle | `97d65dfcd6385216` | 0 | 0 | 0 | 181–191 | none |
+| `soul_ferry_shroud` | walk | `9bf24990247fd986` | 0 | 0 | 0 | 177–199 | none |
+| `star_dreadnought` | idle | `4de75cfadcb0b1b5` | 0 | 2 | 0 | 352–352 | none |
+| `star_dreadnought` | walk | `896a59eab1e7553d` | 0 | 0 | 0 | 352–353 | none |
+| `star_dreadnought` | attack | `78839f154a0e4fd5` | 1 | 4 | 0 | 351–359 | none |
+| `tunnel_maw_dome` | idle | `9da97ebf40eb3532` | 0 | 74 | 0 | 209–218 | none |
+| `tunnel_maw_dome` | constructing | `7875559d2ca8431c` | 1 | 0 | 0 | 202–203 | none |
+
+
+### 19.2 Seam overrides
+
+The default scale lock refused eight states' seam repair (fitted growth, largest departure from the fitted line,
+against 0.5 %). Each now has `scale_lock: false` under the owner's `pulse_bot` decision as the orchestrator extended it
+(§A7.15). The cross-fade was judged on the restart frames (the last three frames and frame 0).
+
+| Identity | State | Growth | Departure | Cross-fade | Why |
+|---|---|---:|---:|---:|---|
+| `dread_gargoyle` | Idle | 4.72 % | 9.25 % | 2 | body single, only the wings blend |
+| `crypt_grub` | Walk | −1.50 % | 2.88 % | 0 | ground Walk |
+| `blighted_bloater_shroud` | Idle | −0.64 % | 2.06 % | 2 | body single |
+| `grave_burrower_shroud` | Idle | 0.59 % | 1.36 % | 2 | body single |
+| `dread_nosferatu_shroud` | Walk | −3.22 % | 10.82 % | 2 | air cocoon, body single |
+| `soul_ferry_shroud` | Idle | −0.84 % | 5.72 % | 2 | air cocoon, body single |
+| `soul_ferry_shroud` | Walk | −6.02 % | 13.33 % | 2 | air cocoon, only the wings blend |
+| `burrow_scorpion` | Idle | −0.57 % | 0.75 % | 2 | body single |
+
+`napalm_brawler`'s Walk passes the scale lock, but with the default cross-fade of 2 its restart showed a double image of
+the whole walker; it takes `crossfade_frames: 0` with the lock kept, as the Directorate's other walkers and
+`pulse_bot`. Re-baked, its restart shows one body.
+
+### 19.3 Framing overrides
+
+`dread_gargoyle`, `grave_burrower`, `soul_ferry`, `dread_nosferatu_shroud`, `soul_ferry_shroud`, `amber_ferry_cocoon`,
+`brood_lord_cocoon` and `star_dreadnought` render as `UnitSphere`, whose default framing is `CenterCrop`. Their g3 clips
+show a wide body or wide wings, and the crop cut them: the subject (alpha above 20) touched the frame's left and right
+edges in nearly every kept frame (left, right: 27 and 29 of 30, 30 and 30 of 30, 29 and 28 of 32, 13 and 13 of 32, 32
+and 31 of 32, 32 and 32 of 32, 32 and 32 of 32, 30 and 30 of 30); the gargoyle's sheet showed its wings and attack
+flash cut off. They get `Letterbox(feather_permille: 30)` in `framing.overrides`, as WP-H4d's four. Re-baked, five
+touch no edge, and `dread_gargoyle`, `grave_burrower` and `star_dreadnought` touch the right edge in 3, 4 and 5 frames,
+their Attacks' effects toward the lower right, as the letterboxed `nectar_worker`, `sky_leviathan` and
+`burrow_scorpion` (2, 3 and 3). The other centre-cropped identities touch no edge, or only with an attack effect
+(`ghoul_thrall`, `napalm_brawler`), and keep the default.
+
+### 19.4 Placeholder retirement
+
+The hand-in commit deletes the 21 shipped placeholders' entries from `interim_placeholders.ron`; the bake wrote their
+real files over the placeholder copies. The Sylvan Swarm's grant (Q0223 (b)), the Nocturne Coven's (Q0227 (b)) and the
+Directorate's (Q0224 (b)) are empty and removed, as WP-H4b removed the Enclave's emptied entries. No re-baked identity
+is the donor of a remaining placeholder (`burrow_scorpion`'s three recipients all ship), so `placeholders install`
+changes no file. `placeholders check`: 1 placeholder (`twin_soul_avatar`, Q0227 (b)), installed.
+
+### 19.5 What does not ship
+
+`twin_soul_avatar` (the Archon analogue) publishes Attack, and no close-range Attack clip passed in 5 generations
+(media repository `0f4bfe21`). An identity ships whole, so it stays the Enclave's interim placeholder
+(`colossus_mech`); its Idle and Walk clips and plate sets (`fbf0bbbe`) are not imported until the Attack clip exists.
+The burrowed mode atlas of `burrow_scorpion` and the sieged one of `railgun_crawler` have no g3 clips and keep their
+Veo mode atlases.
+
+### 19.6 Verification
+
+- `audit-media --strict --ledger docs/evidence/veo/ledger.jsonl`: 34 of 34 required identities verified; 149
+  `Verified` (all 22 new atlases among them, every one a g3 plated atlas) and 1 `InterimPlaceholder`.
+  `placeholders check`: 1 placeholder, installed.
+- **`tools/media_verify/run --rebake auto --diff-base ac0b6e21`** (a full re-bake, since `media_style.ron` changed)
+  against a blobless clone of the public repository at its pins: **149 atlases with media, 149 passed, 0 failed**,
+  every one re-baked byte for byte (`~/scratch/wp-h4e/media-verify.log`).
+- **Tests** (lavapipe; every client target alone in its own memory-capped unit with `--test-threads=1`):
+  `asset_baker` `matte_v2_tests`, `media_tests`, `handin_tests`, `plates_tests`, `provenance_tests` green;
+  `placeholder_tests` 8 of 8 after its test-only fix (A7.18); the client's `runtime_media_tests` 18, `battle_card_tests`
+  39, `smog_golden_tests` 19 (goldens unchanged), `swarm_card_live_tests` 2, `stance_gpu_tests` 2, `lab_scene_tests` 10,
+  `cliff_contact_gpu_tests` 1 and `attack_snapshot_gpu_tests` 3, all passed. `cargo gate quick`: green.

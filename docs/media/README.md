@@ -11,6 +11,9 @@ agent owns:
   Swarm, the pin specification (§4) and the pin hand-in format (§7), with its machine-readable twin
   `docs/media/veo-video-requests-batch-2.json`.
 
+**What is still missing** (mode clips, damaged clips, interim placeholders and other known gaps), with names, formats and
+the hand-in for each, is listed in [`missing-media.md`](missing-media.md), the request list for the owner's media pipeline.
+
 Charter §1.2 applies unchanged: every clip is the untouched file the service returned, and every pin is the untouched
 output of an image model, its uniform scale and centre crop to 1280×720, or frame 0 of a real Veo clip.
 
@@ -193,7 +196,7 @@ keyed is refused).
 paths in the media repository, and the SHA-256 of the set's `plates.ron` (plan Amendment 7 §A7.4); a clip or set
 outside the checkout is refused. The commit must be the checkout's `HEAD`, pushed to the media repository's `main`:
 the baker records it as given and never runs git. The audit then checks the reference's form instead of looking for
-the clip in `assets/videos/`, where no g3 clip is ever added; a plated state with neither is refused, so a bake that
+a clip in the bake's videos directory, which the bundle no longer has (§6); a plated state with neither is refused, so a bake that
 forgot `--media-source` cannot ship.
 
 **3. Verify the media.** `asset_baker verify-media --media-checkouts <dir> [--rebake] [--atlas <name>]`, where
@@ -202,3 +205,29 @@ plate set (P-1, P-2) and the canonical decode, and with `--rebake` re-bakes each
 compares it byte for byte. `tools/media_verify/run` makes those checkouts from the repository's URL
 (`assets/media/media_repository.ron`) and runs it, exactly as CI's job `media-verify` does; `rebake --media-source
 <checkout>=<commit>` re-bakes such an atlas from a checkout.
+
+## 6. No clips in main (owner decision of 2026-12-16)
+
+The owner removed `assets/videos/` (102 clips, 134 MiB) from main to shrink the repository, and will re-create those
+clips; every clip now lives in the media repository (§5). What changed:
+
+- **Bakes** read their clips from a checkout of the media repository (`--videos-dir <checkout>/raw/videos_<g>`,
+  `--media-source <checkout>=<commit>`). The `--videos-dir`/`--videos` defaults (`assets/videos`) remain an input
+  default; no command needs the directory to exist unless it is asked to read a clip from it. `install-clip` still
+  creates it for the old Veo pipeline, but nothing installed there is committed.
+- **`audit-media`** checks each media reference's form and says so in the report (`not_checked_here`): the
+  referenced clips' bytes, plate sets and canonical decodes are verified by `verify-media` against the pinned commit
+  (§5, step 3), not by the audit. `verify-media --rebake` needs no `assets/videos/` for an atlas whose every slice
+  names its media.
+- **Retained mode atlases.** `burrow_scorpion-burrowed` and `railgun_crawler-siege_mode` were baked from clips that
+  lived only in `assets/videos/`. They are sanctioned interim placeholders (charter §1.2, Q0223 (b)): listed under
+  `mode_atlases` in `assets/media/interim_placeholders.ron`, they keep their committed atlas PNG and manifest byte for
+  byte as the placeholder image. The audit checks their atlas and manifest bytes, their record's identity, the ledger
+  download lines, rejections and style generations, names their clips as unchecked (the mode entry's `unchecked` and
+  a `not_checked_here` line) and grades them `InterimPlaceholder`; the client labels the unit ("Interim placeholder
+  media: <mode> mode keeps its earlier atlas until its clips are re-created"). An unlisted mode atlas whose clip is
+  missing still fails `audit-media --strict`. Remove an entry in the commit that installs the atlas re-baked from the
+  re-created clips.
+- **Tests** that decoded real clips from `assets/videos/` now make temporary H.264 fixtures with the real FFmpeg (a
+  Veo-shaped `testsrc2` clip for the decoder tests, dark-backdrop clips for matte v2's T-1); none is written under
+  `assets/`.
