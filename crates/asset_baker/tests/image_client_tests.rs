@@ -55,10 +55,10 @@ fn image_reply(bytes: &[u8]) -> String {
 }
 
 fn client(shim: &CurlShim, location: &str) -> ImageClient {
-    let transport = VeoClient::with_credentials(VeoCredentials {
-        api_key: VERTEX_KEY.to_string(),
-        project_id: Some("test-project".to_string()),
-    })
+    let transport = VeoClient::with_credentials(VeoCredentials::from_api_key(
+        VERTEX_KEY,
+        Some("test-project"),
+    ))
     .with_model(MODEL)
     .with_curl_path(shim.path());
     ImageClient::new(transport, location, "1K").expect("client")
@@ -188,11 +188,9 @@ fn responses_in_snake_case_parse_and_untrusted_locations_are_refused() {
         .expect_err("untrusted host");
     assert!(error.to_string().contains("untrusted"), "{error}");
     assert!(server.requests().is_empty());
-    let transport = VeoClient::with_credentials(VeoCredentials {
-        api_key: VERTEX_KEY.to_string(),
-        project_id: Some("p".to_string()),
-    })
-    .with_model("bad/model");
+    let transport =
+        VeoClient::with_credentials(VeoCredentials::from_api_key(VERTEX_KEY, Some("p")))
+            .with_model("bad/model");
     assert!(matches!(
         ImageClient::new(transport, "us-central1", "1K"),
         Err(EffectError::InvalidRecipe { .. })
