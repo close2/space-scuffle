@@ -83,6 +83,10 @@ pub enum ApiMode {
     GeminiApi,
     /// Vertex AI in express mode (`us-central1-aiplatform.googleapis.com`).
     VertexExpress,
+    /// Vertex AI with an OAuth access token (plan `2026-11-04-phase-8-5-veo-media.md`,
+    /// Amendment 3, D-A4). Recorded as `vertex_oauth`.
+    #[serde(rename = "vertex_oauth")]
+    VertexOAuth,
 }
 
 impl ApiMode {
@@ -92,6 +96,7 @@ impl ApiMode {
         match self {
             Self::GeminiApi => "Gemini API",
             Self::VertexExpress => "Vertex AI Express",
+            Self::VertexOAuth => "Vertex AI (OAuth)",
         }
     }
 }
@@ -1611,5 +1616,20 @@ mod tests {
         assert_eq!(failed(None).failure_kind().as_deref(), Some("failed:none"));
         assert_eq!(OperationOutcome::VideoInline.failure_kind(), None);
         assert!(!OperationOutcome::GcsUri { uri: String::new() }.has_video());
+    }
+
+    #[test]
+    fn api_modes_round_trip_and_existing_names_keep_parsing() {
+        for (mode, name) in [
+            (ApiMode::GeminiApi, "\"gemini_api\""),
+            (ApiMode::VertexExpress, "\"vertex_express\""),
+            (ApiMode::VertexOAuth, "\"vertex_oauth\""),
+        ] {
+            let encoded = serde_json::to_string(&mode).expect("encode");
+            assert_eq!(encoded, name);
+            let decoded: ApiMode = serde_json::from_str(name).expect("decode");
+            assert_eq!(decoded, mode);
+        }
+        assert_eq!(ApiMode::VertexOAuth.label(), "Vertex AI (OAuth)");
     }
 }

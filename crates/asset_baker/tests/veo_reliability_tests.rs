@@ -50,13 +50,10 @@ const DOWNLOAD_URL: &str =
 const HTML_ERROR: &str = "<html><body>Error 403 Forbidden, this is not a video</body></html>";
 
 fn client(shim: &CurlShim) -> VeoClient {
-    VeoClient::with_credentials(VeoCredentials {
-        api_key: KEY.to_string(),
-        project_id: Some("test-project".to_string()),
-    })
-    .with_curl_path(shim.path())
-    .with_poll_interval(Duration::from_millis(1))
-    .with_retry_policy(3, Duration::from_millis(1))
+    VeoClient::with_credentials(VeoCredentials::from_api_key(KEY, Some("test-project")))
+        .with_curl_path(shim.path())
+        .with_poll_interval(Duration::from_millis(1))
+        .with_retry_policy(3, Duration::from_millis(1))
 }
 
 /// The keyframe, video and clip directories of a run under `root`.

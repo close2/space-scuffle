@@ -114,6 +114,60 @@ pub enum BakerError {
     #[error("the configured API key contains control characters and was not used")]
     InvalidApiKey,
 
+    /// `GOOGLE_AUTH_MODE` has a value other than `oauth` or `api_key`
+    /// (plan `docs/plans/2026-11-04-phase-8-5-veo-media.md`, Amendment 3, D-A1).
+    #[error("GOOGLE_AUTH_MODE='{value}' is neither 'oauth' nor 'api_key'")]
+    UnknownAuthMode {
+        /// The value found.
+        value: String,
+    },
+
+    /// OAuth mode bills a Google Cloud project, and none was configured.
+    #[error("GOOGLE_AUTH_MODE=oauth requires GOOGLE_CLOUD_PROJECT to be set, in the environment or in .env")]
+    OAuthProjectMissing,
+
+    /// The Google Cloud project id contains control characters and cannot be sent as an HTTP
+    /// header value.
+    #[error("the configured GOOGLE_CLOUD_PROJECT contains control characters and was not used")]
+    InvalidProjectId,
+
+    /// The OAuth token command could not be started (gcloud not installed, or `GCLOUD` names
+    /// no program).
+    #[error("cannot run the OAuth token command '{command}': {source}. Install gcloud or set GCLOUD to its path")]
+    TokenCommandSpawn {
+        /// The command line.
+        command: String,
+        /// The error from starting it.
+        #[source]
+        source: std::io::Error,
+    },
+
+    /// The OAuth token command failed, for example because gcloud is not logged in.
+    #[error("the OAuth token command '{command}' failed (exit code {code:?}): {stderr}")]
+    TokenCommandFailed {
+        /// The command line.
+        command: String,
+        /// Its exit code, `None` if a signal ended it.
+        code: Option<i32>,
+        /// The start of its standard error.
+        stderr: String,
+    },
+
+    /// The OAuth token command succeeded but printed nothing.
+    #[error("the OAuth token command '{command}' printed no access token")]
+    TokenCommandEmpty {
+        /// The command line.
+        command: String,
+    },
+
+    /// The OAuth token command printed text with blanks or control characters, which cannot
+    /// be an access token and is not sent.
+    #[error("the OAuth token command '{command}' printed text that is not an access token; it was not used")]
+    InvalidAccessToken {
+        /// The command line.
+        command: String,
+    },
+
     /// A URL named a host that may not receive requests from this client.
     #[error("refusing to contact untrusted URL '{url}': {reason}")]
     UntrustedHost {

@@ -119,6 +119,7 @@ pub mod unit_pin;
 pub mod veo_client;
 pub mod veo_plan;
 pub mod veo_run;
+pub mod vertex_auth;
 pub mod video_service;
 
 pub use assets_root::{load_catalogs, resolve_assets_root};
@@ -165,6 +166,9 @@ pub use veo_client::{
 };
 pub use veo_plan::{plan_run, RunPlan, VeoDirs};
 pub use veo_run::{execute_plan, RunContext, RunSummary};
+pub use vertex_auth::{
+    AccessTokenProvider, AuthMode, Clock, GcloudTokenCommand, SystemClock, TokenSource, VeoAuth,
+};
 pub use video_service::VideoService;
 
 use std::collections::BTreeMap;
