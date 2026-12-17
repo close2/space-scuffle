@@ -1199,4 +1199,5 @@ records; audited `InterimPlaceholder`, labelled in the client).
   ranking's one-per-atlas and tie order, the per-frame change, the heat map's scale and footprint. The S-1′ tests
   (fallback on a missed bar) are removed. `plates_tests`' fixture atlas pin is re-recorded: the fixture bake now keeps
   48 frames per slice.
-- **Run (step 4) and evidence (step 5):** evidence §7.
+- **Run (step 4) and evidence (step 5):** evidence §7. Run once on `72aeaf82`, nothing tuned: all 153 atlases BC7
+  (335.9 MiB on disk, 1599.3 MiB of levels), `check --exact` passes 153, owner sheet for Q0241 (a) written.
