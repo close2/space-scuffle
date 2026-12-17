@@ -782,6 +782,7 @@ forward, for the owner via Q0240: RGBA8 (S-1′ as fired); new bars registered b
 on frames outside the shipped set; BC7 for mips 0–1 with RGBA8 below (about 94 % of the texels compressed). One doc
 error found and fixed: `gpu_texture::ENCODER` claimed every texel's colour is scored, but transparent texels are not
 (`IgnoreTransparentColour`) and decode black; no behaviour changed.
+
 ---
 
 ## Amendment 2 (orchestrator, 2026-12-17): the owner's answers to Q0237: 48 frames, a 4096/2048 MiB budget ladder, the owner's look as the BC7 acceptance, PNG masters in the media repository
