@@ -73,10 +73,12 @@ fn b6_default_bake_settings_keep_the_whole_of_every_clip() {
         (AnimState::Attack, clip.as_path()),
     ];
 
-    let meta = bake_multi_action_videos_with_states("subject", &clips, dir.path(), 512, 15)
-        .expect("bake at CLI defaults");
+    let budget = common::shipped_budget();
+    let meta =
+        bake_multi_action_videos_with_states("subject", &clips, dir.path(), 512, (15, budget))
+            .expect("bake at CLI defaults");
 
-    assert!(meta.total_frames * 512 <= 16384);
+    assert!(meta.total_frames as usize <= 3 * budget.frames_per_state(3));
     let strip = image::open(dir.path().join("subject.png"))
         .expect("strip")
         .to_rgba8();
@@ -92,7 +94,9 @@ fn b6_single_clip_bake_keeps_the_whole_clip() {
 
     let meta = bake_custom_video(&clip, dir.path(), "subject", 512, 15).expect("bake");
 
-    assert_eq!(meta.total_frames, 32, "16384 / 512");
+    // The layer limit (256, plan 2026-12-16-flipbook-media-memory D-1) no longer binds: the
+    // 4 s fixture at 15 fps keeps all 60 frames.
+    assert_eq!(meta.total_frames, 60, "4 seconds at 15 fps");
     let strip = image::open(dir.path().join("subject.png"))
         .expect("strip")
         .to_rgba8();
@@ -109,7 +113,7 @@ fn b6_a_clip_within_budget_keeps_every_frame() {
         &[(AnimState::Idle, clip.as_path())],
         dir.path(),
         64,
-        5,
+        (5, common::shipped_budget()),
     )
     .expect("bake");
 
@@ -125,8 +129,14 @@ fn b7_only_supplied_clips_become_actions() {
         (AnimState::Attack, clip.as_path()),
     ];
 
-    let meta =
-        bake_multi_action_videos_with_states("subject", &clips, dir.path(), 64, 5).expect("bake");
+    let meta = bake_multi_action_videos_with_states(
+        "subject",
+        &clips,
+        dir.path(),
+        64,
+        (5, common::shipped_budget()),
+    )
+    .expect("bake");
 
     assert_eq!(
         action_keys(&meta),
@@ -147,7 +157,7 @@ fn b7_require_action_detects_an_action_that_was_never_supplied() {
         &[(AnimState::Idle, clip.as_path())],
         dir.path(),
         64,
-        5,
+        (5, common::shipped_budget()),
     )
     .expect("bake");
 
@@ -185,7 +195,13 @@ fn b7_surplus_clips_are_refused_rather_than_overwriting_idle() {
     let dir = tempfile::tempdir().expect("tempdir");
     let paths = [clip.as_path(); 5];
 
-    let result = bake_multi_action_videos("subject", &paths, dir.path(), 64, 5);
+    let result = bake_multi_action_videos(
+        "subject",
+        &paths,
+        dir.path(),
+        64,
+        (5, common::shipped_budget()),
+    );
 
     assert!(
         matches!(result, Err(BakerError::ValidationFailed { .. })),
@@ -392,6 +408,7 @@ fn frames_as_baked_without_a_seam(clip: &Path, budget: usize) -> Vec<image::Rgba
         size: 256,
         fps: 15,
         framing: asset_baker::BakeFraming::CenterCrop,
+        budget: asset_baker::frame_budget::AtlasFrameBudget::LAYER_LIMIT_ONLY,
     };
     let framed = asset_baker::ffmpeg_importer::decode_framed_clip(
         Path::new("/usr/bin/ffmpeg"),
@@ -429,9 +446,11 @@ fn states_without_a_seam_bake_byte_for_byte_as_before() {
         size: 256,
         fps: 15,
         framing: BakeFraming::CenterCrop,
+        budget: common::shipped_budget(),
     };
-    // 16384 px / 256 px / 4 states: 16 frames each, sampled from the fixture's 60.
-    let before = frames_as_baked_without_a_seam(&clip, 16);
+    // The shipped budget for 4 states (plan 2026-12-16-flipbook-media-memory D-6), sampled
+    // from the fixture's 60 frames.
+    let before = frames_as_baked_without_a_seam(&clip, spec.budget.frames_per_state(4));
     let seams = std::collections::BTreeMap::from([(
         AnimState::Idle,
         SeamRepair {
@@ -490,12 +509,13 @@ fn held_and_loop_sampled_slices_record_the_clip_length() {
             crossfade_frames: 0,
         },
     )]);
-    // 512 px frames: 16384 / 512 / 3 = 10 frames of the 60 the fixture decodes to, the
-    // sampling of today's Veo clips, so frame_count / fps would claim 0.67 s.
+    // The shipped budget for 3 states (24 of the 60 frames the fixture decodes to, as a bake
+    // keeps 24 of a Veo clip's 96), so frame_count / fps would claim 1.6 s.
     let spec = FrameSpec {
         size: 512,
         fps: 15,
         framing: BakeFraming::CenterCrop,
+        budget: common::shipped_budget(),
     };
     let out = tempfile::tempdir().expect("tempdir");
     let bake =
@@ -509,7 +529,11 @@ fn held_and_loop_sampled_slices_record_the_clip_length() {
         "Walk is held-sampled"
     );
     for (state, slice) in &bake.meta.actions {
-        assert_eq!(slice.frame_count, 10, "{state:?}");
+        assert_eq!(
+            slice.frame_count as usize,
+            spec.budget.frames_per_state(3),
+            "{state:?}"
+        );
         assert_fixture_length(*state, slice.duration_ms);
     }
     let written = FlipbookAtlasMeta::load_from_ron(&out.path().join("timed.flipbook.ron"))
@@ -526,7 +550,7 @@ fn a_clip_within_budget_records_its_length_at_any_decode_rate() {
         &[(AnimState::Constructing, clip.as_path())],
         dir.path(),
         64,
-        5,
+        (5, common::shipped_budget()),
     )
     .expect("bake");
     let slice = &meta.actions[&AnimState::Constructing];
@@ -555,7 +579,7 @@ fn a_still_image_bake_records_no_duration() {
         &[(AnimState::Idle, still.as_path())],
         &out,
         64,
-        15,
+        (15, common::shipped_budget()),
     )
     .expect("bake");
     let slice = &meta.actions[&AnimState::Idle];
@@ -711,4 +735,188 @@ fn one_clip_per_atlas_decodes_to_its_recorded_hash() {
         verified.len() + by_media_verify.len() + listed.len(),
         records.len()
     );
+}
+
+// --- GPU texture files (plan `2026-12-16-flipbook-media-memory.md`, D-1, D-2, D-7, WP1) -----
+
+/// Writes a straight-alpha atlas of `frames` square frames of `size` pixels into `dir` as
+/// `<name>.png` and `<name>.flipbook.ron`: a soft disc (Gaussian alpha) whose colour and place
+/// change with the frame, generated here (a temporary test fixture, never under `assets/`).
+fn write_disc_atlas(dir: &Path, name: &str, size: u32, frames: u32) {
+    use asset_baker::manifest::{ActionSlice, AtlasAlpha, FlipbookLayout};
+    let strip = image::RgbaImage::from_fn(size, size * frames, |x, y| {
+        let (frame, y) = (y / size, y % size);
+        let centre = f64::from(size) * (0.4 + 0.2 * f64::from(frame) / f64::from(frames));
+        let (dx, dy) = (f64::from(x) - centre, f64::from(y) - f64::from(size) / 2.0);
+        let sigma = f64::from(size) / 12.0;
+        let byte = |v: f64| {
+            let clamped = v.round().clamp(0.0, 255.0);
+            (0..=u8::MAX)
+                .find(|b| f64::from(*b) >= clamped)
+                .unwrap_or(u8::MAX)
+        };
+        let a = byte(255.0 * (-(dx * dx + dy * dy) / (2.0 * sigma * sigma)).exp());
+        let shade = byte(f64::from(x) / f64::from(size) * 200.0);
+        let blue = u8::try_from(frame * 40 % 256).unwrap_or(0);
+        if a == 0 {
+            image::Rgba([0, 0, 0, 0])
+        } else {
+            image::Rgba([shade, 255 - shade, blue, a])
+        }
+    });
+    strip
+        .save(dir.join(format!("{name}.png")))
+        .expect("fixture strip");
+    let meta = FlipbookAtlasMeta {
+        name: name.into(),
+        frame_width: size,
+        frame_height: size,
+        fps: 6,
+        total_frames: frames,
+        layout: FlipbookLayout::VerticalStrip,
+        actions: std::collections::BTreeMap::from([(
+            AnimState::Idle,
+            ActionSlice {
+                start_frame: 0,
+                frame_count: frames,
+                looping: true,
+                hold_last_frame: false,
+                duration_ms: None,
+            },
+        )]),
+        damaged: std::collections::BTreeMap::new(),
+        morphs: std::collections::BTreeMap::new(),
+        alpha: AtlasAlpha::Straight,
+    };
+    meta.save_to_ron(&dir.join(format!("{name}.flipbook.ron")))
+        .expect("fixture manifest");
+}
+
+/// Encode options for the tests: two threads, the shipped supercompression and trim margin.
+fn gpu_options() -> asset_baker::gpu_texture::EncodeOptions {
+    asset_baker::gpu_texture::EncodeOptions {
+        threads: std::num::NonZeroUsize::new(2).expect("invariant: 2 is not zero"),
+        supercompression: asset_baker::gpu_texture::SUPERCOMPRESSION,
+        trim_margin_mip: common::shipped_budget().trim_margin_mip,
+    }
+}
+
+#[test]
+fn encode_gpu_writes_a_ktx2_whose_decode_meets_the_visual_bars() {
+    use asset_baker::gpu_texture::{self, bars::D7_BARS, ktx2_file};
+    let dir = tempfile::tempdir().expect("tempdir");
+    write_disc_atlas(dir.path(), "disc", 64, 3);
+    let outcome = gpu_texture::encode_atlas(dir.path(), "disc", gpu_options()).expect("encode");
+    assert_eq!(outcome.layers, 3);
+    // Levels 64, 32, 16, 8, 4: 256 + 64 + 16 + 4 + 1 blocks of 16 bytes, 3 layers.
+    assert_eq!(outcome.level_bytes, 341 * 16 * 3);
+    // The disc's union rectangle, grown by 8 px and rounded out to blocks, is a part of the frame.
+    assert!(
+        outcome.trim.width < 64 || outcome.trim.height < 64,
+        "{:?}",
+        outcome.trim
+    );
+    let checked = gpu_texture::check_atlas(dir.path(), "disc", Some(&D7_BARS)).expect("check");
+    let report = checked.report.expect("measured");
+    assert!(D7_BARS.misses(&report).is_empty(), "{report:?}");
+
+    // The parser and Zstandard decoder Bevy's loader uses read the same file.
+    let bytes = std::fs::read(&outcome.path).expect("ktx2");
+    let reader = ktx2::Reader::new(&bytes[..]).expect("ktx2 crate parses the file");
+    let header = reader.header();
+    assert_eq!(header.format, Some(ktx2::Format::BC7_SRGB_BLOCK));
+    assert_eq!((header.pixel_width, header.pixel_height), (64, 64));
+    assert_eq!((header.layer_count, header.level_count), (3, 5));
+    assert_eq!(
+        header.supercompression_scheme,
+        Some(ktx2::SupercompressionScheme::Zstandard)
+    );
+    let ours = ktx2_file::read(&bytes).expect("our reader");
+    for (level, stored) in reader.levels().enumerate() {
+        let mut decoder = ruzstd::StreamingDecoder::new(stored).expect("zstd frame");
+        let mut data = Vec::new();
+        std::io::Read::read_to_end(&mut decoder, &mut data).expect("zstd data");
+        assert_eq!(data, ours.levels[level], "level {level}");
+    }
+    let descriptor = reader
+        .data_format_descriptors()
+        .next()
+        .expect("one descriptor");
+    let basic = ktx2::BasicDataFormatDescriptor::parse(descriptor.data).expect("basic descriptor");
+    assert_eq!(basic.color_model, Some(ktx2::ColorModel::BC7));
+    assert_eq!(basic.transfer_function, Some(ktx2::TransferFunction::SRGB));
+    let keys = ktx2_file::read_header(&bytes).expect("header").key_values;
+    assert_eq!(keys["ss.format"], "1");
+    assert_eq!(
+        keys["ss.content_rect"], "0 0 64 64",
+        "the whole frame until WP5 trims"
+    );
+    assert_eq!(keys["ss.mip_filter"], "box-premultiplied-linear");
+    let digest = blake3::hash(&std::fs::read(dir.path().join("disc.png")).expect("png"));
+    assert_eq!(keys["ss.source_png_blake3"], digest.to_hex().as_str());
+
+    // The encoder is deterministic: a second encode gives the same bytes.
+    assert!(
+        gpu_texture::encode_atlas_bytes_match(dir.path(), "disc", gpu_options())
+            .expect("re-encode")
+    );
+}
+
+#[test]
+fn encode_gpu_check_refuses_a_stale_digest_and_a_wrong_layer_count() {
+    use asset_baker::gpu_texture::{self, GpuTextureError};
+    let dir = tempfile::tempdir().expect("tempdir");
+    write_disc_atlas(dir.path(), "disc", 32, 2);
+    gpu_texture::encode_atlas(dir.path(), "disc", gpu_options()).expect("encode");
+    let ktx2 = std::fs::read(dir.path().join("disc.ktx2")).expect("ktx2");
+
+    // The PNG changes after encoding: the recorded digest is stale.
+    let png = dir.path().join("disc.png");
+    let mut strip = image::open(&png).expect("png").to_rgba8();
+    strip.put_pixel(0, 0, image::Rgba([1, 2, 3, 4]));
+    strip.save(&png).expect("edited png");
+    let stale = gpu_texture::check_atlas(dir.path(), "disc", None);
+    assert!(
+        matches!(&stale, Err(GpuTextureError::Mismatch { reason, .. }) if reason.contains("ss.source_png_blake3")),
+        "{stale:?}"
+    );
+
+    // A file of another atlas with a different frame count is refused by its layer count.
+    write_disc_atlas(dir.path(), "disc", 32, 3);
+    gpu_texture::encode_atlas(dir.path(), "disc", gpu_options()).expect("encode");
+    write_disc_atlas(dir.path(), "disc", 32, 2);
+    let digest_ok = std::fs::read(dir.path().join("disc.ktx2")).expect("ktx2");
+    assert_ne!(digest_ok, ktx2);
+    let layers = gpu_texture::check_atlas(dir.path(), "disc", None);
+    assert!(
+        matches!(layers, Err(GpuTextureError::Mismatch { .. })),
+        "{layers:?}"
+    );
+
+    // A missing file is an error, never a pass.
+    std::fs::remove_file(dir.path().join("disc.ktx2")).expect("remove");
+    assert!(gpu_texture::check_atlas(dir.path(), "disc", None).is_err());
+}
+
+#[test]
+fn a_96_frame_strip_bakes_within_the_layer_limit() {
+    use asset_baker::frame_budget::MAX_ATLAS_FRAMES;
+    let clip = common::fixture_clip();
+    let dir = tempfile::tempdir().expect("tempdir");
+    // The 4 s fixture decoded at 24 fps gives 96 frames, as a Veo clip has; a budget of 96 per
+    // slice keeps every one (D-1: the strip height no longer bounds an atlas).
+    let budget = common::shipped_budget().with_per_slice(96);
+    let meta = bake_multi_action_videos_with_states(
+        "ninety_six",
+        &[(AnimState::Idle, clip.as_path())],
+        dir.path(),
+        512,
+        (24, budget),
+    )
+    .expect("bake 96 frames");
+    assert_eq!(meta.total_frames, 96);
+    assert!(meta.total_frames <= MAX_ATLAS_FRAMES);
+    // A 512 x 49,152 px PNG decodes within the image crate's default limits.
+    let strip = image::open(dir.path().join("ninety_six.png")).expect("decode the tall strip");
+    assert_eq!((strip.width(), strip.height()), (512, 512 * 96));
 }

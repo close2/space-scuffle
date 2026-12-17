@@ -580,3 +580,35 @@ default text (c) updated. Summary:
   loading indicator exists for the session's loading step (**verify**), else WP3 adds the media step to it.
 - **R-4. Bevy 0.15's compressed-array support** (data order, mip upload of BC arrays): WP2's GPU test is the check; if
   Bevy cannot upload a BC7 array with mips, stop and report with the error.
+
+## As built: WP1 (branch `media-memory-wp1`, 2026-12-17), stopped at S-1
+
+WP1's code is built; its conversion of the shipped atlases is **stopped by S-1**: 150 of 153 atlases miss D-7's
+bars (evidence `docs/evidence/2026-12-16-flipbook-media-memory.md` §4). No KTX2 is committed under `assets/`, and the
+shipped-set test of §7 (`media_tests.rs`) is not added; both wait for the amendment that answers the stop. Composes
+with the damaged-media format (`damaged-media-wp1`, `7f71beaf`, merged here): a companion `<slug>.damaged` is an atlas
+like any other to `encode-gpu`, and its layer count is its manifest's `total_frames`.
+
+- **D-1, D-6:** `asset_baker::frame_budget` (`AtlasFrameBudget`, `MAX_ATLAS_FRAMES` = 256): `media_style.ron` gains
+  `frame_budget: (per_slice: 24, max_per_atlas: 256, trim_margin_mip: 3)`, validated on load; `FrameSpec` carries the
+  budget; `frames_per_state` is `min(per_slice, max_per_atlas / slices)`; the strip-height check became a layer check;
+  provenance records the budget used. `MAX_ATLAS_STRIP_HEIGHT` now bounds only effect textures. The loop and mode
+  cross-fade checks use the budget. **verify** (D-1): a 512 × 49,152 px strip of 96 frames bakes and `image` 0.25
+  decodes it within its default limits (`a_96_frame_strip_bakes_within_the_layer_limit`).
+- **§10 verify:** `rebake` could not take a frame override; WP1 adds `rebake --frames N`. Without it a re-bake keeps
+  the record's own `max_frames_per_state` (`rebake::rebake_budget`), so approved atlases keep their frames and
+  `--changed-only` does not see a budget change.
+- **D-2:** `asset_baker::gpu_texture` (`ktx2_file` writer and strict reader, `mips` premultiplied-linear box chain
+  to 4×4 and the D-3 rectangle, `bars` BC7 decode and D-7 measures); `encode-gpu --unit <atlas> | --all [--check
+  [--exact] [--report] [--sheet]]`; `bake-unit-videos`, `rebake` and `bake-mode-videos` write the KTX2;
+  `placeholders install` copies the donor's (or removes a stale one). `ss.content_rect` holds the whole frame until WP5.
+  **Encoder:** `texture-compressor` 0.2.4 (MIT OR Apache-2.0), BC7 `Quality`, colour under alpha 0 not scored;
+  `intel_tex_2` was dropped because its prebuilt kernels need the C++ runtime at link time (evidence §4). The crate is
+  deterministic across machines, so `--check --exact` compares bytes anywhere (**verify** of D-2: two full encodes on
+  one machine gave identical level data). **Zstandard:** 79.0 % saved, so on (libzstd level 19); the `ktx2` crate and
+  `ruzstd`, which Bevy's loader uses, read the files in a test. Data format descriptor: `KHR_DF_MODEL_BC7` (134), sRGB.
+- **D-7 measurement:** run once over all 153 atlases, bars judged per atlas over all frames pooled. 150 miss; the
+  median atlas has colour 39.0 dB, alpha 37.3 dB and a largest alpha error of 86. BC7 from a second encoder
+  (`intel_tex_2 alpha_slow`) is no better, and even BC4 alpha alone misses the alpha bars on the probe atlas
+  (43.4 dB, 26), so the bars, not the encoder, decide: the amendment must change the bars or the format (open
+  question in the hand-back of this WP).

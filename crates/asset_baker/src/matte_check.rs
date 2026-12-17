@@ -33,9 +33,7 @@
 use crate::canonical_decode::colour::{oklab_distance, oklab_from_srgb};
 use crate::clip_review::DEFAULT_FFMPEG_PATH;
 use crate::error::BakerError;
-use crate::ffmpeg_importer::{
-    decode_repaired_source, frames_per_state, keyed_crossfade, FrameSpec,
-};
+use crate::ffmpeg_importer::{decode_repaired_source, keyed_crossfade, FrameSpec};
 use crate::manifest::SliceKey;
 use crate::matte::measure::KeyMeasurement;
 use crate::matte::{key_clip, ClipMatte, MatteError, MatteSpec, RimCounts, StateMatte, PER_MILLE};
@@ -573,6 +571,7 @@ pub fn load_keyed_state(source: StateSource<'_>) -> Result<KeyedState, CheckErro
         size: record.bake.frame_size,
         fps: record.bake.fps,
         framing: record.bake.framing,
+        budget: crate::rebake::rebake_budget(&style.frame_budget, record, None),
     };
     // A damaged variant takes its base state's repair (plan
     // `2026-12-16-damaged-media-state.md`, D-1).
@@ -584,7 +583,7 @@ pub fn load_keyed_state(source: StateSource<'_>) -> Result<KeyedState, CheckErro
         Path::new(DEFAULT_FFMPEG_PATH),
         &videos_dir.join(&state.clip),
         spec,
-        frames_per_state(spec.size, ordered.len()),
+        spec.budget.frames_per_state(ordered.len()),
         &label,
         seam,
     )?;

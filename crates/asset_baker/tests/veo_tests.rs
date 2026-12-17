@@ -442,8 +442,14 @@ fn test_bake_multi_action_videos_with_concept_video() {
     // Stitch two clips (representing Idle and Walk) using the real fixture clip
     let clips = [(AnimState::Idle, test_mp4), (AnimState::Walk, test_mp4)];
 
-    let meta = bake_multi_action_videos_with_states("test_unit", &clips, output_dir, 128, 5)
-        .expect("bake_multi_action_videos_with_states failed");
+    let meta = bake_multi_action_videos_with_states(
+        "test_unit",
+        &clips,
+        output_dir,
+        128,
+        (5, common::shipped_budget()),
+    )
+    .expect("bake_multi_action_videos_with_states failed");
 
     assert_eq!(meta.name, "test_unit");
     assert_eq!(meta.frame_width, 128);
@@ -495,8 +501,14 @@ fn test_bake_multi_action_videos_sequential_api() {
     let output_dir = temp_dir.path();
 
     // Call the exact signature: bake_multi_action_videos(unit_name, &[idle, walk, attack], output_dir, frame_size, fps)
-    let meta = bake_multi_action_videos("marine", &[test_mp4, test_mp4], output_dir, 128, 5)
-        .expect("bake_multi_action_videos failed");
+    let meta = bake_multi_action_videos(
+        "marine",
+        &[test_mp4, test_mp4],
+        output_dir,
+        128,
+        (5, common::shipped_budget()),
+    )
+    .expect("bake_multi_action_videos failed");
 
     assert_eq!(meta.name, "marine");
     assert!(meta.actions.contains_key(&AnimState::Idle));
@@ -517,8 +529,14 @@ fn test_multi_action_distinct_frame_offsets() {
         (AnimState::Attack, test_mp4),
     ];
 
-    let meta = bake_multi_action_videos_with_states("pulse_bot", &clips, output_dir, 256, 10)
-        .expect("bake_multi_action_videos_with_states failed");
+    let meta = bake_multi_action_videos_with_states(
+        "pulse_bot",
+        &clips,
+        output_dir,
+        256,
+        (10, common::shipped_budget()),
+    )
+    .expect("bake_multi_action_videos_with_states failed");
 
     let idle = meta.actions.get(&AnimState::Idle).expect("Idle slice");
     let walk = meta.actions.get(&AnimState::Walk).expect("Walk slice");
@@ -542,7 +560,7 @@ fn test_multi_action_distinct_frame_offsets() {
 }
 
 #[test]
-fn test_multi_action_webgpu_height_bound() {
+fn test_multi_action_frame_budget_bound() {
     let clip = common::fixture_clip();
     let test_mp4 = clip.as_path();
 
@@ -556,28 +574,30 @@ fn test_multi_action_webgpu_height_bound() {
         (AnimState::Attack, test_mp4),
     ];
 
-    let meta = bake_multi_action_videos_with_states("psi_grey", &clips, output_dir, 512, 15)
-        .expect("bake_multi_action_videos_with_states at 512px failed");
+    let meta = bake_multi_action_videos_with_states(
+        "psi_grey",
+        &clips,
+        output_dir,
+        512,
+        (15, common::shipped_budget()),
+    )
+    .expect("bake_multi_action_videos_with_states at 512px failed");
 
-    // Budget math: max_total = 16384 / 512 = 32. 32 / 3 = 10 frames per clip.
-    // Total frames must be <= 30 frames.
+    // Budget math (plan 2026-12-16-flipbook-media-memory D-1, D-6): each clip keeps
+    // min(per_slice, max_per_atlas / 3) frames, and the atlas stays within the layer limit.
+    let per_clip = u32::try_from(common::shipped_budget().frames_per_state(3)).expect("small");
     assert!(
-        meta.total_frames <= 30,
-        "Total frames {} exceeds 30-frame budget for 3 clips at 512px",
+        meta.total_frames <= 3 * per_clip,
+        "Total frames {} exceed the budget of {per_clip} frames for each of 3 clips",
         meta.total_frames
     );
+    assert!(meta.total_frames <= asset_baker::frame_budget::MAX_ATLAS_FRAMES);
 
     let strip_height = meta.total_frames * 512;
-    assert!(
-        strip_height <= 16384,
-        "Strip height {strip_height} exceeds WebGPU hardware limit of 16384 px"
-    );
-
     let png_path = output_dir.join("psi_grey.png");
     let img = image::open(&png_path).expect("Failed to open baked PNG");
     assert_eq!(img.width(), 512);
     assert_eq!(img.height(), strip_height);
-    assert!(img.height() <= 16384);
 }
 
 #[test]
@@ -591,7 +611,7 @@ fn b9_traversal_in_an_atlas_name_cannot_escape_the_output_directory() {
         &[(AnimState::Idle, clip.as_path())],
         &output,
         32,
-        5,
+        (5, common::shipped_budget()),
     );
     let single = bake_custom_video(&clip, &output, "../../escaped", 32, 5);
 

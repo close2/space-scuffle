@@ -118,10 +118,6 @@ pub const REQUIRED_SET_FILE: &str = "media/required_set.ron";
 /// The FFmpeg executable the baker runs (the same one `ffmpeg_importer` uses).
 const FFMPEG_PATH: &str = "/usr/bin/ffmpeg";
 
-/// Largest strip height in pixels, the limit `ffmpeg_importer` bakes to; used to record the
-/// frame budget.
-const MAX_STRIP_HEIGHT: u32 = crate::prompts::MAX_ATLAS_STRIP_HEIGHT;
-
 /// Failures to read, write or produce provenance records and the required set.
 #[derive(Debug, thiserror::Error)]
 pub enum ProvenanceError {
@@ -897,7 +893,6 @@ pub(crate) fn bake_named_slices(
         };
         slices.push((clip.slot, record));
     }
-    let state_count = u32::try_from(clips.len()).unwrap_or(u32::MAX).max(1);
     let plated = slices.iter().any(|(_, record)| {
         matches!(record.matte, Some(StateMatte::Plates { .. }))
             || matches!(record.origin, ClipOrigin::ExternalClip { .. })
@@ -915,7 +910,8 @@ pub(crate) fn bake_named_slices(
         bake: BakeParameters {
             frame_size,
             fps: spec.fps,
-            max_frames_per_state: (MAX_STRIP_HEIGHT / frame_size.max(1) / state_count).max(1),
+            max_frames_per_state: u32::try_from(spec.budget.frames_per_state(clips.len()))
+                .unwrap_or(u32::MAX),
             ffmpeg_version,
             framing: spec.framing,
             reframe,

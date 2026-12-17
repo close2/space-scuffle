@@ -1125,3 +1125,42 @@ fn a_retained_mode_atlas_audits_as_interim_only_while_listed() -> TestResult {
     );
     Ok(())
 }
+
+/// A placeholder gets its donor's GPU texture byte for byte when the donor has one (plan
+/// `2026-12-16-flipbook-media-memory.md` WP1), which then checks against the placeholder's own
+/// PNG; a placeholder whose donor has none keeps none.
+#[test]
+fn install_copies_the_donors_gpu_texture_when_it_has_one() -> TestResult {
+    use asset_baker::gpu_texture::{self, gpu_texture_path, EncodeOptions, SUPERCOMPRESSION};
+    let catalog = catalog()?;
+    let pair = pair(&catalog)?;
+    let bundle = Bundle::new(&[&pair.structure_donor, &pair.worker_donor])?;
+    bundle.write_list(&[
+        (&pair.structure, &pair.structure_donor),
+        (&pair.worker, &pair.worker_donor),
+    ])?;
+    let options = EncodeOptions {
+        threads: std::thread::available_parallelism()?,
+        supercompression: SUPERCOMPRESSION,
+        trim_margin_mip: MediaStyle::load(bundle.root())?
+            .frame_budget
+            .trim_margin_mip,
+    };
+    gpu_texture::encode_atlas(&bundle.textures(), &pair.structure_donor, options)?;
+    let required = donors_required(&pair);
+    let list = bundle.list(&catalog, &required)?;
+    bundle.install(&catalog, &required, &list, &[])?;
+    assert_eq!(
+        bundle.file(&format!("{}.ktx2", pair.structure))?,
+        bundle.file(&format!("{}.ktx2", pair.structure_donor))?,
+        "a byte copy of the donor's GPU texture"
+    );
+    gpu_texture::check_atlas(&bundle.textures(), &pair.structure, None)?;
+    assert!(
+        !gpu_texture_path(&bundle.textures(), &pair.worker).exists(),
+        "no GPU texture without the donor's"
+    );
+    let report = bundle.audit(&catalog, &required, Some(&list))?;
+    assert_eq!(report.placeholder_problems, Vec::<String>::new());
+    Ok(())
+}

@@ -76,3 +76,224 @@ WP2's `media_alpha_gpu_tests` and WP6's capture comparison read the real result.
 |---|---|
 | The capture manifest records each checkpoint's on-screen bubble diameters | `crates/client_diagnostics/src/runtime_capture/` (`artifacts.rs` `DiameterStats`, `driver/verify.rs` `projected_diameter_px`); unit test `diameter_stats_summarize_odd_even_empty_and_nonfinite_inputs` |
 | B-392 registered | `DESIGN.md` §4 |
+
+## 4. WP1: BC7 against the PNG masters (D-7), stopped at S-1
+
+Branch `media-memory-wp1` (from `main` `2c25b431`, with `damaged-media-wp1` `7f71beaf` and `media-memory-wp0`
+`50d45651` merged), 2026-12-17. Raw output: `~/scratch/media-memory-wp1/run2/` (`encode.log`, `check.log`,
+`report.md`, `sheet/sheet.png` and `sheet/sheet.md`); the encoder comparison in `~/scratch/media-memory-wp1/enc-cmp/`.
+
+**Method.** `asset_baker encode-gpu --all --dir <copy of assets/textures> --jobs 8`, then `encode-gpu --all --check
+--report report.md --sheet sheet` over a scratch copy of the shipped `assets/textures/`, so nothing under `assets/`
+was written. Every shipped atlas (153: 150 default, 2 mode atlases, `concept_video`), every frame, mip 0, decoded
+with `bcdec_rs` and compared with the PNG master's frame. The bars are D-7's, as registered: colour PSNR of
+premultiplied sRGB bytes ≥ 40 dB and alpha PSNR ≥ 44 dB over texels with master alpha > 0, max alpha error ≤ 24 over
+the whole frame. **Interpretation, fixed before the run:** each bar is judged per atlas over all its frames pooled
+(the sums of squared errors of every frame); the worst single frame's colour PSNR is reported beside it. Run once;
+nothing was tuned afterwards.
+
+**Encoder** (D-2 lets WP1 pick): `texture-compressor` 0.2.4 (MIT OR Apache-2.0), BC7 `Quality` preset,
+`AlphaPolicy::IgnoreTransparentColour`. Why not `intel_tex_2` 0.5.0, the plan's first candidate: its prebuilt
+kernels link a C++ object (`ispc_texcomp_astc.o`) that needs the C++ runtime (`mold: undefined symbol:
+__gxx_personality_v0`), so every binary linking `asset_baker`, the client included, would need a build script that
+links `libstdc++`/`libc++` per target. `texture-compressor` is pure Rust, ten times faster here, and gives the same
+bytes on every SIMD level and machine (crate's claim; on this machine two full encodes gave identical level data for
+all 153 atlases), so a KTX2 is reproducible from its PNG and `encode-gpu --check --exact` holds anywhere. The alpha
+policy: the masters store about 92 % of transparent texels as black (`abomination_behemoth`: 3,692,205 of 4,034,601)
+and the mip chain stores them as black, so colour under alpha 0 is treated as undefined rather than scored.
+
+**Encoder comparison, before the run** (`abomination_behemoth`, every 5th frame, mip 0; development probe, not the
+measurement):
+
+| Encoder | Colour PSNR (dB) | Alpha PSNR (dB) | Max alpha error | Time |
+|---|---|---|---|---|
+| `intel_tex_2` BC7 `alpha_slow` (linked with `libstdc++` in a scratch crate) | 41.19 | 37.80 | 114 | 21.9 s |
+| `texture-compressor` BC7 `Quality`, straight | 41.27 | 37.89 | 108 | 2.2 s |
+| `texture-compressor` BC7 `Quality`, `IgnoreTransparentColour` | 41.48 | 38.62 | 113 | 2.1 s |
+| `texture-compressor` BC4 on alpha alone (best 4×4 block alpha) | – | 43.43 | 26 | – |
+| `texture-compressor` BC3 alpha | – | 43.31 | 26 | – |
+
+Both BC7 encoders land at the same alpha quality, so the miss below is BC7's, not the encoder's; even BC4 (8 alpha
+levels per 4×4 block with 8-bit endpoints) misses the alpha bars on this atlas, so no 4×4 block-compressed alpha meets
+44 dB / 24 on these mattes.
+
+**Result: 150 of 153 atlases miss at least one bar; S-1 applies.** Only the three opaque atlases pass
+(`concept_video`, `burrow_scorpion-burrowed`, `railgun_crawler-siege_mode`: alpha exact, colour 45.8–49.3 dB).
+
+| Measure (153 atlases) | Min | Median | Max | Atlases missing the bar |
+|---|---|---|---|---|
+| Colour PSNR (dB), bar ≥ 40 | 34.64 | 39.04 | 49.30 | 108 |
+| Alpha PSNR (dB), bar ≥ 44 (opaque atlases: exact) | 32.01 | 37.27 | 41.60 (straight-alpha atlases) | 150 |
+| Max alpha error, bar ≤ 24 | 0 | 86 | 133 | 150 |
+
+42 atlases miss only the alpha bars. The largest alpha errors sit on edge blocks where a sharp matte edge and varied
+colour share a 4×4 block (probe: master alpha 0, 9, 63, 170, 209 in one block). The owner's comparison sheet (12 rows:
+two identities per faction by a seeded draw, seed 237, then the four lowest colour PSNRs; PNG frame left, decoded BC7
+right, over a checkerboard) is `~/scratch/media-memory-wp1/run2/sheet/sheet.png`, indexed in `sheet.md`.
+
+**Sizes** (all 153, full square, no trim): 1,599.3 MiB of BC7 levels with mips (the GPU bytes), **335.9 MiB on disk**
+with Zstandard (libzstd level 19 per level): **79.0 % saved**, far above D-2's 10 % threshold, so shipped files are
+Zstandard-supercompressed. The trim rectangle D-3 computes ranges from 24 % to 100 % of the frame (`encode.log`).
+Encoding all 153 atlases took about 10 minutes on 8 threads.
+
+**What was not done, by S-1:** no KTX2 file is committed under `assets/`, and the shipped-set test of §7
+(`media_tests.rs`: every shipped KTX2 names its PNG's digest, matches `total_frames` and meets the bars) is not added,
+since it could only fail. Both land with the amendment that answers the stop.
+
+Per-atlas measurements (`report.md`):
+
+| Atlas | Colour PSNR (dB) | Alpha PSNR (dB) | Max alpha error | Worst frame | Its colour PSNR (dB) | D-7 |
+|---|---|---|---|---|---|---|
+| abomination_behemoth | 41.72 | 38.51 | 113 | 25 | 40.55 | miss |
+| abomination_vault | 40.97 | 38.88 | 71 | 20 | 39.76 | miss |
+| aerospace_hangar_dome | 40.32 | 40.54 | 87 | 26 | 39.65 | miss |
+| alchemical_ossuary | 39.04 | 36.69 | 71 | 31 | 38.40 | miss |
+| amber_ferry_cocoon | 38.56 | 36.17 | 78 | 28 | 38.21 | miss |
+| amber_ferry_dome | 37.61 | 35.93 | 79 | 16 | 37.19 | miss |
+| amber_pollen_dome | 38.51 | 35.53 | 84 | 26 | 37.49 | miss |
+| ancient_tree_dome | 40.29 | 39.34 | 79 | 20 | 39.98 | miss |
+| apex_spire_dome | 37.93 | 35.24 | 111 | 25 | 37.45 | miss |
+| assembly_bay_dome | 39.47 | 39.74 | 72 | 29 | 38.92 | miss |
+| astral_vagrant | 36.88 | 34.21 | 112 | 0 | 35.67 | miss |
+| baneling_cocoon | 38.98 | 36.61 | 64 | 16 | 38.81 | miss |
+| behemoth_den_dome | 39.56 | 38.70 | 80 | 25 | 38.85 | miss |
+| belfry_spire | 38.42 | 34.43 | 73 | 21 | 37.44 | miss |
+| blighted_bloater | 41.42 | 37.49 | 77 | 21 | 40.28 | miss |
+| blighted_bloater_shroud | 41.24 | 37.65 | 79 | 19 | 41.00 | miss |
+| blood_batling | 41.24 | 37.42 | 117 | 23 | 40.51 | miss |
+| blood_belfry | 38.71 | 35.76 | 79 | 21 | 38.14 | miss |
+| blood_spitter | 40.86 | 36.37 | 83 | 24 | 40.19 | miss |
+| blood_well | 40.55 | 38.50 | 85 | 27 | 39.25 | miss |
+| bone_juggernaut | 41.29 | 37.49 | 93 | 24 | 40.12 | miss |
+| bone_turret | 37.40 | 34.98 | 87 | 9 | 37.01 | miss |
+| brood_lord_cocoon | 38.26 | 35.78 | 91 | 8 | 37.81 | miss |
+| brood_mite | 37.72 | 35.33 | 88 | 26 | 34.04 | miss |
+| burial_shroud | 42.98 | 39.68 | 59 | 16 | 42.60 | miss |
+| burrow_scorpion | 37.79 | 34.94 | 81 | 26 | 36.84 | miss |
+| burrow_scorpion-burrowed | 47.56 | inf | 0 | 16 | 45.88 | pass |
+| burrow_spire_dome | 39.47 | 38.17 | 83 | 21 | 39.26 | miss |
+| canopy_grove_dome | 38.92 | 36.59 | 83 | 25 | 38.12 | miss |
+| capacitor_dome | 39.11 | 40.20 | 124 | 11 | 38.84 | miss |
+| carapace_mound_dome | 40.52 | 40.04 | 70 | 25 | 40.15 | miss |
+| catacomb_shaft | 41.08 | 38.39 | 72 | 29 | 40.07 | miss |
+| cathedral_of_night | 39.68 | 37.26 | 70 | 19 | 39.04 | miss |
+| caustic_nursery_dome | 38.83 | 39.10 | 96 | 7 | 38.49 | miss |
+| celestial_beacon_dome | 35.47 | 35.36 | 71 | 28 | 34.67 | miss |
+| cerebral_elder | 38.69 | 36.52 | 128 | 2 | 38.00 | miss |
+| chitin_spire_dome | 38.76 | 36.35 | 67 | 23 | 38.22 | miss |
+| citadel_nexus_dome | 36.70 | 36.71 | 81 | 24 | 36.08 | miss |
+| cloak_gunship | 39.02 | 37.47 | 105 | 23 | 37.50 | miss |
+| colossus_mech | 37.65 | 36.11 | 86 | 22 | 36.54 | miss |
+| concept_video | 45.82 | inf | 0 | 0 | 45.23 | pass |
+| covert_ops_nexus_dome | 41.77 | 40.84 | 83 | 26 | 40.67 | miss |
+| crypt_citadel | 41.17 | 38.76 | 68 | 8 | 40.24 | miss |
+| crypt_grub | 42.38 | 38.34 | 97 | 21 | 42.07 | miss |
+| crypt_stalker | 39.10 | 34.65 | 94 | 29 | 38.39 | miss |
+| crystalline_forge_dome | 38.15 | 39.67 | 79 | 16 | 37.61 | miss |
+| cybernetics_conduit_dome | 35.76 | 35.64 | 87 | 25 | 34.87 | miss |
+| dread_gargoyle | 40.29 | 35.60 | 84 | 27 | 39.12 | miss |
+| dread_nosferatu | 42.78 | 38.48 | 89 | 21 | 41.55 | miss |
+| dread_nosferatu_shroud | 40.51 | 35.87 | 74 | 19 | 40.19 | miss |
+| duplicator_module_pod | 38.86 | 38.55 | 79 | 26 | 38.26 | miss |
+| flak_array_dome | 39.72 | 38.83 | 92 | 26 | 39.21 | miss |
+| flesh_forge | 40.50 | 37.90 | 57 | 29 | 39.87 | miss |
+| flying_saucer | 41.90 | 41.12 | 97 | 26 | 41.05 | miss |
+| fortress_bunker_dome | 39.86 | 40.10 | 70 | 26 | 39.44 | miss |
+| foundry_core_dome | 38.21 | 39.45 | 82 | 0 | 38.07 | miss |
+| fusion_reactor_dome | 39.64 | 41.25 | 74 | 21 | 39.06 | miss |
+| gargoyle_perch | 38.96 | 36.07 | 83 | 7 | 38.63 | miss |
+| gargoyle_rookery | 40.03 | 37.22 | 85 | 25 | 39.24 | miss |
+| ghoul_thrall | 40.23 | 35.54 | 99 | 20 | 38.94 | miss |
+| grav_harvester | 40.41 | 37.84 | 98 | 18 | 39.18 | miss |
+| grave_burrower | 38.32 | 35.16 | 74 | 22 | 37.15 | miss |
+| grave_burrower_shroud | 42.16 | 37.99 | 76 | 28 | 41.89 | miss |
+| grave_cairn | 39.17 | 35.99 | 81 | 29 | 37.85 | miss |
+| graveyard_pit | 41.44 | 38.25 | 63 | 8 | 40.86 | miss |
+| grove_larva | 41.07 | 37.33 | 95 | 16 | 40.46 | miss |
+| grove_larva_egg | 40.80 | 37.42 | 89 | 17 | 40.32 | miss |
+| harmonic_recharge_dome | 38.36 | 40.22 | 75 | 26 | 37.58 | miss |
+| hive_matron | 36.32 | 34.10 | 68 | 25 | 35.31 | miss |
+| infestation_nursery_dome | 39.63 | 39.19 | 68 | 26 | 38.73 | miss |
+| jet_jumper | 36.04 | 34.30 | 87 | 25 | 35.39 | miss |
+| lurker_egg | 42.00 | 39.00 | 88 | 19 | 41.51 | miss |
+| machining_plant_dome | 39.67 | 38.83 | 87 | 28 | 39.17 | miss |
+| mechanics_lab_dome | 38.75 | 38.45 | 133 | 25 | 38.01 | miss |
+| metamorphic_chamber_dome | 40.61 | 39.68 | 75 | 26 | 40.01 | miss |
+| mortar_stag | 37.39 | 34.06 | 80 | 21 | 35.95 | miss |
+| moss_seedpod_dome | 38.61 | 36.10 | 71 | 25 | 38.18 | miss |
+| mothership_carrier | 38.15 | 41.60 | 77 | 6 | 37.79 | miss |
+| mycelium_shaman | 38.31 | 35.74 | 76 | 11 | 38.01 | miss |
+| napalm_brawler | 40.01 | 38.16 | 128 | 10 | 39.55 | miss |
+| napalm_wheeler | 38.99 | 38.57 | 109 | 22 | 38.38 | miss |
+| necro_acolyte | 41.25 | 36.27 | 99 | 26 | 40.54 | miss |
+| necro_mortar | 40.79 | 37.00 | 106 | 10 | 40.09 | miss |
+| necro_mortar_shroud | 42.00 | 39.61 | 96 | 14 | 41.53 | miss |
+| necromancy_sanctum | 40.27 | 37.16 | 89 | 9 | 40.12 | miss |
+| nectar_worker | 37.52 | 34.57 | 80 | 20 | 35.49 | miss |
+| omni_probe_drone | 38.18 | 37.18 | 90 | 6 | 37.62 | miss |
+| orbital_relay_dome | 39.03 | 39.33 | 85 | 19 | 38.63 | miss |
+| phase_gate_dome | 37.04 | 36.95 | 89 | 16 | 36.01 | miss |
+| phase_prism_saucer | 39.58 | 37.33 | 106 | 16 | 39.23 | miss |
+| plague_vat | 42.39 | 40.49 | 84 | 20 | 41.65 | miss |
+| planetary_bulwark_dome | 39.26 | 39.45 | 71 | 27 | 38.62 | miss |
+| plasma_siphon_dome | 38.65 | 38.25 | 90 | 27 | 37.75 | miss |
+| primal_world_tree_dome | 39.05 | 37.72 | 76 | 6 | 38.71 | miss |
+| prism_weaver | 39.02 | 37.20 | 113 | 22 | 38.51 | miss |
+| prismatic_saucer | 40.90 | 38.96 | 102 | 27 | 40.52 | miss |
+| psi_grey | 38.60 | 35.52 | 100 | 4 | 37.80 | miss |
+| psi_pylon_dome | 35.01 | 34.13 | 113 | 27 | 34.38 | miss |
+| psionic_archives_dome | 34.64 | 34.03 | 106 | 9 | 34.34 | miss |
+| pulse_bot | 39.90 | 37.11 | 117 | 22 | 38.64 | miss |
+| radar_beacon_dome | 39.31 | 38.95 | 95 | 20 | 38.72 | miss |
+| railgun_crawler | 39.77 | 40.44 | 70 | 21 | 39.20 | miss |
+| railgun_crawler-siege_mode | 49.30 | inf | 0 | 13 | 48.71 | pass |
+| ravager_cocoon | 39.15 | 36.42 | 78 | 16 | 38.82 | miss |
+| razor_mantis | 34.89 | 32.01 | 98 | 26 | 33.64 | miss |
+| repair_shuttle | 38.18 | 37.57 | 100 | 9 | 37.51 | miss |
+| rhino_beetle | 37.96 | 36.25 | 92 | 25 | 36.82 | miss |
+| rift_siphon_dome | 38.38 | 38.53 | 71 | 30 | 37.50 | miss |
+| robotic_assembly_bay_dome | 37.23 | 36.78 | 74 | 19 | 36.03 | miss |
+| robotic_foundry_dome | 37.63 | 37.22 | 70 | 26 | 36.07 | miss |
+| saucer_interceptor | 38.89 | 39.59 | 89 | 25 | 37.64 | miss |
+| shadow_maw | 38.46 | 35.49 | 83 | 27 | 37.15 | miss |
+| shadow_tunnel | 40.70 | 37.88 | 72 | 28 | 39.65 | miss |
+| shadow_visitor | 37.50 | 35.89 | 127 | 22 | 36.44 | miss |
+| shock_golem | 38.79 | 37.42 | 88 | 26 | 37.48 | miss |
+| sky_bastion | 38.51 | 39.05 | 96 | 25 | 37.69 | miss |
+| sky_leviathan | 39.58 | 36.52 | 81 | 27 | 38.18 | miss |
+| sonic_bat | 37.50 | 34.47 | 79 | 21 | 36.67 | miss |
+| soul_ferry | 37.13 | 33.72 | 88 | 7 | 36.69 | miss |
+| soul_ferry_shroud | 38.78 | 34.18 | 64 | 27 | 38.18 | miss |
+| soul_lantern | 40.97 | 37.28 | 92 | 28 | 40.49 | miss |
+| spawning_hollow_dome | 39.90 | 39.21 | 64 | 26 | 39.66 | miss |
+| specter_android | 37.10 | 35.51 | 91 | 25 | 36.58 | miss |
+| spectral_lasher | 39.60 | 34.86 | 104 | 10 | 38.48 | miss |
+| spine_den_dome | 38.41 | 37.15 | 70 | 7 | 38.00 | miss |
+| spore_matriarch | 38.43 | 36.17 | 91 | 25 | 36.77 | miss |
+| spore_spire_dome | 39.04 | 37.27 | 106 | 22 | 38.74 | miss |
+| spore_vent_dome | 39.98 | 38.64 | 66 | 26 | 39.58 | miss |
+| stag_behemoth | 38.39 | 36.23 | 117 | 22 | 36.02 | miss |
+| star_dreadnought | 38.31 | 38.64 | 98 | 26 | 36.73 | miss |
+| stealth_eye_orb | 40.56 | 39.61 | 111 | 16 | 40.22 | miss |
+| stellar_portal_dome | 36.31 | 35.39 | 87 | 26 | 35.37 | miss |
+| subterranean_network_dome | 39.35 | 37.97 | 70 | 24 | 39.07 | miss |
+| tech_module_pod | 39.35 | 38.95 | 96 | 23 | 38.59 | miss |
+| templar_conclave_dome | 36.53 | 36.15 | 82 | 30 | 35.75 | miss |
+| tesla_sentinel_dome | 35.31 | 35.34 | 91 | 29 | 34.66 | miss |
+| thorn_lasher_dome | 39.50 | 37.61 | 68 | 26 | 39.11 | miss |
+| thorn_viper | 38.03 | 35.81 | 98 | 26 | 35.99 | miss |
+| tongue_chameleon | 38.02 | 35.85 | 94 | 9 | 37.30 | miss |
+| tripod_annihilator | 37.36 | 33.92 | 113 | 24 | 36.83 | miss |
+| tunnel_maw_dome | 39.02 | 37.36 | 95 | 25 | 38.69 | miss |
+| twin_soul_avatar | 37.65 | 36.11 | 86 | 22 | 36.54 | miss |
+| vampire_bat_fiend | 40.54 | 35.60 | 96 | 2 | 40.09 | miss |
+| vampire_keep | 40.87 | 38.31 | 67 | 19 | 40.39 | miss |
+| vampire_matriarch | 39.46 | 35.16 | 92 | 10 | 39.02 | miss |
+| vector_interceptor | 38.13 | 37.57 | 115 | 25 | 37.17 | miss |
+| void_goliath | 39.70 | 37.32 | 103 | 24 | 39.15 | miss |
+| void_sanctuary_dome | 37.34 | 36.70 | 89 | 22 | 36.27 | miss |
+| volatile_tick | 37.96 | 35.34 | 76 | 26 | 33.90 | miss |
+| warp_gate_dome | 36.49 | 36.05 | 65 | 16 | 35.26 | miss |
+| warp_strider | 39.39 | 36.08 | 106 | 10 | 38.82 | miss |
+| weapons_arsenal_dome | 39.79 | 39.90 | 94 | 19 | 39.42 | miss |
+| welder_drone | 36.82 | 35.92 | 115 | 21 | 34.23 | miss |

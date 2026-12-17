@@ -40,7 +40,9 @@ use crate::prompts::MediaStyle;
 use crate::provenance::{
     file_sha256, resolve, MediaProvenance, MediaReference, ProvenanceError, StateProvenance,
 };
-use crate::rebake::{rebake_from_provenance, seams_for, slices, MediaCheckouts, RebakeAlpha};
+use crate::rebake::{
+    rebake_budget, rebake_from_provenance, seams_for, slices, MediaCheckouts, RebakeAlpha,
+};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -319,11 +321,17 @@ fn check_rebake(
         media: Some(MediaCheckouts::PerCommit(checkouts)),
     };
     let seams = seams_for(check.style, record);
-    let rebaked =
-        match rebake_from_provenance(record, check.videos_dir, scratch.path(), &seams, alpha) {
-            Ok(rebaked) => rebaked,
-            Err(error) => return Ok(Err(format!("the re-bake failed: {error}"))),
-        };
+    let budget = rebake_budget(&check.style.frame_budget, record, None);
+    let rebaked = match rebake_from_provenance(
+        record,
+        check.videos_dir,
+        scratch.path(),
+        (&seams, budget),
+        alpha,
+    ) {
+        Ok(rebaked) => rebaked,
+        Err(error) => return Ok(Err(format!("the re-bake failed: {error}"))),
+    };
     let mut differs = Vec::new();
     if rebaked.atlas_sha256 != record.atlas_sha256 {
         differs.push(format!(

@@ -19,7 +19,10 @@
 //!   slug or mode, a slug outside the grant's faction and a mode atlas listed twice.
 //! - **Install.** [`install`] writes, for each entry, the donor's PNG byte for byte, the donor's
 //!   manifest with only `name` changed, and a format-5 provenance record
-//!   ([`crate::provenance::PlaceholderRecord`]) under the placeholder's slug. It refuses, before
+//!   ([`crate::provenance::PlaceholderRecord`]) under the placeholder's slug, and the donor's GPU
+//!   texture (`<donor>.ktx2`, plan `2026-12-16-flipbook-media-memory.md` WP1) byte for byte when
+//!   the donor has one (its `ss.source_png_blake3` names the same PNG bytes); a placeholder
+//!   whose donor has none keeps none. It refuses, before
 //!   writing anything, when a donor does not audit `Verified`, lacks a state the placeholder
 //!   publishes, or when the slug already has a real atlas.
 //!
@@ -43,6 +46,7 @@
 //! - A real atlas always wins: an identity whose atlas is not itself a placeholder is never
 //!   overwritten.
 
+use crate::gpu_texture::gpu_texture_path;
 use crate::ledger::sha256_hex;
 use crate::manifest::FlipbookAtlasMeta;
 use crate::media::media_paths;
@@ -559,6 +563,8 @@ struct PlannedPlaceholder {
     donor: String,
     donor_png: PathBuf,
     png: PathBuf,
+    donor_gpu: PathBuf,
+    gpu: PathBuf,
     manifest: PathBuf,
     manifest_text: String,
     record_path: PathBuf,
@@ -672,6 +678,8 @@ fn plan_entry(
         }),
     };
     Ok(PlannedPlaceholder {
+        donor_gpu: gpu_texture_path(textures, &donor),
+        gpu: gpu_texture_path(textures, &slug),
         slug,
         donor,
         donor_png,
@@ -718,17 +726,30 @@ fn is_placeholder_record(path: &Path) -> bool {
     MediaProvenance::load(path).is_ok_and(|record| record.placeholder.is_some())
 }
 
-/// Writes one planned placeholder's three files, reporting whether any byte changed.
+/// Writes one planned placeholder's files (PNG, manifest, record, and the donor's GPU texture
+/// when it has one), reporting whether any byte changed.
 fn write_planned(planned: PlannedPlaceholder) -> Result<InstalledPlaceholder, PlaceholderError> {
     let io = |path: &Path| {
         let path = path.to_path_buf();
         move |source| PlaceholderError::Io { path, source }
     };
-    let before = snapshot(&[&planned.png, &planned.manifest, &planned.record_path]);
+    let files = [
+        planned.png.as_path(),
+        &planned.manifest,
+        &planned.record_path,
+        &planned.gpu,
+    ];
+    let before = snapshot(&files);
     std::fs::copy(&planned.donor_png, &planned.png).map_err(io(&planned.png))?;
+    if planned.donor_gpu.is_file() {
+        std::fs::copy(&planned.donor_gpu, &planned.gpu).map_err(io(&planned.gpu))?;
+    } else if planned.gpu.exists() {
+        // A GPU texture is derived from its PNG; without the donor's, an old one could be stale.
+        std::fs::remove_file(&planned.gpu).map_err(io(&planned.gpu))?;
+    }
     std::fs::write(&planned.manifest, &planned.manifest_text).map_err(io(&planned.manifest))?;
     planned.record.save(&planned.record_path)?;
-    let after = snapshot(&[&planned.png, &planned.manifest, &planned.record_path]);
+    let after = snapshot(&files);
     Ok(InstalledPlaceholder {
         slug: planned.slug,
         donor: planned.donor,

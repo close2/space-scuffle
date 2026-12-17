@@ -768,6 +768,8 @@ fn key_clip(
         size,
         fps: decode_fps,
         framing,
+        // The element's span chooses its frames below; the decode keeps every one.
+        budget: crate::frame_budget::AtlasFrameBudget::LAYER_LIMIT_ONLY,
     };
     let mut decoded = decode_framed_clip(inputs.ffmpeg, &path, spec, usize::MAX, &element.name)?;
     let frame_at = |ms: u32| {

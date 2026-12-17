@@ -856,7 +856,12 @@ fn run_bake(
         &id.atlas_name(),
         &clips,
         (&dirs.videos_dir, &dirs.output_dir),
-        FrameSpec { size, fps, framing },
+        FrameSpec {
+            size,
+            fps,
+            framing,
+            budget: style.frame_budget,
+        },
         (&seams, reframe_record(spec, id, &dirs.keyframes_dir)?),
         (
             Some(&style.matte),
@@ -885,5 +890,5 @@ fn run_bake(
     for (morph, entry) in &record.morphs {
         crate::print_matte(morph.stem(), entry.matte.as_ref());
     }
-    Ok(())
+    crate::gpu_cli::write_gpu_texture(&dirs.output_dir, &record.name, &style.frame_budget)
 }

@@ -212,7 +212,13 @@ fn a_cross_fade_beyond_a_quarter_of_the_mode_budget_is_refused() {
             idle..end,
             "Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 4))),",
         );
-        text
+        // 12 frames per slice: a quarter is 3, below the 4-frame cross-fade (the shipped 24
+        // would allow it, plan 2026-12-16-flipbook-media-memory D-6).
+        text.replacen(
+            "frame_budget: (per_slice: 24,",
+            "frame_budget: (per_slice: 12,",
+            1,
+        )
     });
     assert!(error.contains("cross-fades 4 frames"), "{error}");
 }
@@ -869,6 +875,7 @@ fn bake_fixture_atlas(dir: &Path) -> FixtureAtlas {
         size: 32,
         fps: 5,
         framing: BakeFraming::CenterCrop,
+        budget: asset_baker::frame_budget::AtlasFrameBudget::LAYER_LIMIT_ONLY,
     };
     let record = bake_mode_with_provenance(
         &id.atlas_name(),
@@ -1145,6 +1152,7 @@ fn a_mode_clip_outside_the_videos_directory_is_refused() {
             size: 32,
             fps: 5,
             framing: BakeFraming::CenterCrop,
+            budget: asset_baker::frame_budget::AtlasFrameBudget::LAYER_LIMIT_ONLY,
         },
         &BTreeMap::new(),
         None,

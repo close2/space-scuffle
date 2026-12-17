@@ -200,6 +200,7 @@ fn library_bake(slug: &str, clip: &Path, out: &Path, framing: BakeFraming) -> Fr
         size: SIZE,
         fps: 8,
         framing,
+        budget: asset_baker::frame_budget::AtlasFrameBudget::LAYER_LIMIT_ONLY,
     };
     bake_framed_action_videos(slug, &[(AnimState::Idle, clip)], out, spec).expect("bake")
 }

@@ -298,13 +298,19 @@ fn loops_invalid_policies_are_refused_at_load() {
         "{unknown:?}"
     );
 
-    // An identity publishing four states keeps 8 frames per state: a quarter is 2.
+    // With 8 frames per slice (the shipped 24 edited down, plan
+    // 2026-12-16-flipbook-media-memory D-6), a quarter is 2.
     let catalog = catalog();
     let four = catalog
         .archetypes()
         .find(|a| catalog.publishable_actions(a).iter().count() == 4)
         .expect("an identity publishing four states");
     let over_budget = load_edited(|text| {
+        let text = text.replacen(
+            "frame_budget: (per_slice: 24,",
+            "frame_budget: (per_slice: 8,",
+            1,
+        );
         with_loop_overrides(
             &text,
             &format!(
@@ -342,9 +348,14 @@ fn loops_atlas_loops_is_what_the_bake_writes() {
         .map(|state| (state, clip.clone()))
         .collect();
 
-    let meta =
-        asset_baker::bake_multi_action_videos_with_states("loop_probe", &clips, dir.path(), 32, 15)
-            .expect("bake every state");
+    let meta = asset_baker::bake_multi_action_videos_with_states(
+        "loop_probe",
+        &clips,
+        dir.path(),
+        32,
+        (15, common::shipped_budget()),
+    )
+    .expect("bake every state");
 
     for state in AnimState::ALL {
         let slice = meta.actions.get(&state).expect("baked state");

@@ -46,6 +46,7 @@ const CROP_32_AT_5: FrameSpec = FrameSpec {
     size: 32,
     fps: 5,
     framing: BakeFraming::CenterCrop,
+    budget: asset_baker::frame_budget::AtlasFrameBudget::LAYER_LIMIT_ONLY,
 };
 
 fn catalog() -> sim_core::UnitCatalog {
@@ -1199,6 +1200,7 @@ fn bake_with_a_repaired_idle(
         size: 64,
         fps: 15,
         framing: BakeFraming::CenterCrop,
+        budget: asset_baker::frame_budget::AtlasFrameBudget::LAYER_LIMIT_ONLY,
     };
     bake_with_provenance_and_seams(slug, &clips, &videos, &root.join("textures"), spec, seams)
 }
@@ -2047,6 +2049,7 @@ mod t9 {
             framing: BakeFraming::Letterbox {
                 feather_permille: 30,
             },
+            budget: asset_baker::frame_budget::AtlasFrameBudget::LAYER_LIMIT_ONLY,
         };
         let clips = [
             (AnimState::Idle, clip.as_path()),

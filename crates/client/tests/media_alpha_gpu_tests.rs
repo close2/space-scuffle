@@ -175,6 +175,8 @@ fn bake_fixture(dir: &Path) -> TestResult {
             size: FRAME_SIZE,
             fps: 12,
             framing: BakeFraming::CenterCrop,
+            // Every frame of the fixture clip, as before the frame budget became data.
+            budget: asset_baker::frame_budget::AtlasFrameBudget::LAYER_LIMIT_ONLY,
         },
         &BTreeMap::new(),
         (

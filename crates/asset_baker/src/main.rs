@@ -55,7 +55,7 @@
 
 use asset_baker::budget::{check_spend, format_usd, BudgetConfig, SpendRequest, BUDGET_FILE};
 use asset_baker::clip_review::{self, DEFAULT_FFMPEG_PATH};
-use asset_baker::ffmpeg_importer::{frames_per_state, FrameSpec, DEFAULT_FFPROBE_PATH};
+use asset_baker::ffmpeg_importer::{FrameSpec, DEFAULT_FFPROBE_PATH};
 use asset_baker::framing::{BakeFraming, DEFAULT_UNIT_FPS, DEFAULT_UNIT_FRAME_SIZE};
 use asset_baker::ledger::{self, Ledger, LedgerHistory};
 use asset_baker::matte_sheet;
@@ -75,6 +75,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod effect_cli;
+mod gpu_cli;
 mod handin_cli;
 mod media_verify_cli;
 mod mode_cli;
@@ -453,6 +454,10 @@ enum Commands {
     /// `2026-11-30-unit-matte-v2-and-glass-landing.md` D-10); `--changed-only` skips atlases
     /// whose inputs are unchanged.
     Rebake(rebake_cli::RebakeArgs),
+    /// Writes or checks the KTX2 GPU textures (BC7 sRGB, mips) of atlases (plan
+    /// `2026-12-16-flipbook-media-memory.md` D-2, D-7); `--check` measures them against the
+    /// PNG masters.
+    EncodeGpu(gpu_cli::EncodeGpuArgs),
 
     /// Checks the clips and plate sets that atlas records name in the media repository against
     /// checkouts of the pinned commits, and with `--rebake` re-bakes those atlases from them
@@ -676,6 +681,7 @@ fn run(cli: Cli) -> RunResult {
         Commands::Handins(command) => handin_cli::run(assets, command),
         Commands::Pins(command) => pin_cli::run(assets, command),
         Commands::Rebake(args) => rebake_cli::run(assets, &args),
+        Commands::EncodeGpu(args) => gpu_cli::run(assets, &args),
         Commands::VerifyMedia(args) => media_verify_cli::run(assets, &args),
         Commands::DecodeFrames(args) => plates_cli::run_decode_frames(&args),
         Commands::Plates(command) => plates_cli::run(assets, command),
@@ -781,7 +787,7 @@ fn run_one_loop_check(
     let request = clip_review::LoopCheckRequest {
         clip: target.clip,
         spec: target.spec,
-        budget: frames_per_state(target.spec.size, states.len()),
+        budget: target.spec.budget.frames_per_state(states.len()),
         seam: target
             .style
             .loops
@@ -827,6 +833,7 @@ fn run_loop_check(assets: Option<&Path>, args: &LoopCheckArgs) -> RunResult {
             size: args.size,
             fps: args.fps,
             framing,
+            budget: style.frame_budget,
         },
     };
     let check = run_one_loop_check(&target, &pin)?;
@@ -1365,6 +1372,7 @@ fn run_review(
         size: DEFAULT_UNIT_FRAME_SIZE,
         fps: DEFAULT_UNIT_FPS,
         framing,
+        budget: style.frame_budget,
     };
     let keyframes = asset_baker::resolve_assets_root(assets)?.join("ai_keyframes");
     let records = ledger::read_ledger(target.ledger)?;
@@ -1612,6 +1620,7 @@ fn run_bake_unit_videos(
         size: target.size,
         fps: target.fps,
         framing,
+        budget: style.frame_budget,
     };
     let plate_sets: BTreeMap<asset_baker::manifest::SliceKey, PathBuf> =
         state_values(&target.plates, "--plates")?
@@ -1664,7 +1673,7 @@ fn run_bake_unit_videos(
         }
         print_matte(state_slug(*state), entry.matte.as_ref());
     }
-    Ok(())
+    gpu_cli::write_gpu_texture(&target.output_dir, &record.name, &style.frame_budget)
 }
 
 /// Prints what matte v2 did to one slice (plan `2026-11-30-unit-matte-v2-and-glass-landing.md`

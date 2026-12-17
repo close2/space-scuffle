@@ -37,8 +37,7 @@
 //!   unambiguously, and an atlas name is a valid media identity (`media::media_paths`).
 
 use crate::error::BakerError;
-use crate::ffmpeg_importer::frames_per_state;
-use crate::framing::DEFAULT_UNIT_FRAME_SIZE;
+use crate::frame_budget::AtlasFrameBudget;
 use crate::manifest::{Morph, SliceKey};
 use crate::prompts::{
     atlas_loops, check_keyframe, check_pin, check_prompt, ComposedPrompt, KeyframeSource, LoopSpec,
@@ -326,7 +325,12 @@ impl ModeStyle {
     /// for a state the mode never shows, an empty text, a loop treatment for a state the mode
     /// does not show, a seam on a state that does not loop, a cross-fade longer than
     /// [`MAX_CROSSFADE_FRAMES`] or a quarter of the slice's frame budget, or a reframe out of range.
-    pub fn check(&self, catalog: &UnitCatalog, path: &Path) -> Result<(), BakerError> {
+    pub fn check(
+        &self,
+        catalog: &UnitCatalog,
+        budget: &AtlasFrameBudget,
+        path: &Path,
+    ) -> Result<(), BakerError> {
         let invalid = |reason: String| BakerError::DataFile {
             path: path.to_path_buf(),
             reason,
@@ -373,7 +377,7 @@ impl ModeStyle {
                     "modes: {label} has a text for {state:?}, which the mode never shows"
                 )));
             }
-            let budget = frames_per_state(DEFAULT_UNIT_FRAME_SIZE, required.len());
+            let budget = budget.frames_per_state(required.len());
             for (state, loop_spec) in &spec.loops {
                 if !required.contains(&SliceKey::Action(*state)) {
                     return Err(invalid(format!(
