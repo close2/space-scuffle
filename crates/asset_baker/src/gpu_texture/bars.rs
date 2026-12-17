@@ -1,9 +1,11 @@
 //! Decoding BC7 levels and measuring them against the PNG master: the visual bars of plan
-//! `docs/plans/2026-12-16-flipbook-media-memory.md`, D-7.
+//! `docs/plans/2026-12-16-flipbook-media-memory.md`, D-7. Amendment 1 replaced D-7 as the
+//! acceptance bar by D-7′ ([`super::perceptual`]); D-7's three numbers are still computed and
+//! reported for continuity.
 //!
 //! # Responsibility
 //! - [`decode_level`] turns one layer's BC7 blocks back into RGBA8 texels.
-//! - [`ErrorSums`] accumulates, frame by frame at mip 0, the three measures of D-7: colour
+//! - [`ErrorSums`] accumulates, frame by frame at mip 0 ([`FrameTerms`]), the three measures of D-7: colour
 //!   PSNR of premultiplied sRGB bytes and alpha PSNR, both over the texels the master shows
 //!   (alpha > 0), and the largest alpha error over the whole frame.
 //! - [`VisualBars`] holds the registered bars ([`D7_BARS`]) and judges a [`VisualReport`].
@@ -131,34 +133,58 @@ fn psnr(mean_squared: f64) -> f64 {
     }
 }
 
-impl ErrorSums {
-    /// Adds one frame: `decoded` against its `master` (same size).
-    pub fn add_frame(&mut self, master: &RgbaImage, decoded: &RgbaImage) {
-        let (mut colour, mut alpha, mut visible) = (0.0_f64, 0.0_f64, 0.0_f64);
+/// One frame's contribution to [`ErrorSums`], computed apart so that frames can be measured on
+/// several threads and added in frame order.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct FrameTerms {
+    colour_squared: f64,
+    alpha_squared: f64,
+    visible_texels: f64,
+    max_alpha_error: u8,
+}
+
+impl FrameTerms {
+    /// The terms of `decoded` against its `master` (same size).
+    #[must_use]
+    pub fn of(master: &RgbaImage, decoded: &RgbaImage) -> Self {
+        let mut terms = Self::default();
         for (m, d) in master.pixels().zip(decoded.pixels()) {
             let alpha_error = m[3].abs_diff(d[3]);
-            self.max_alpha_error = self.max_alpha_error.max(alpha_error);
+            terms.max_alpha_error = terms.max_alpha_error.max(alpha_error);
             if m[3] == 0 {
                 continue;
             }
-            visible += 1.0;
-            alpha += f64::from(alpha_error).powi(2);
+            terms.visible_texels += 1.0;
+            terms.alpha_squared += f64::from(alpha_error).powi(2);
             let (ma, da) = (f64::from(m[3]) / 255.0, f64::from(d[3]) / 255.0);
             for channel in 0..3 {
                 let error = f64::from(m[channel]) * ma - f64::from(d[channel]) * da;
-                colour += error * error;
+                terms.colour_squared += error * error;
             }
         }
-        let frame_psnr = psnr(colour / (visible.max(1.0) * 3.0));
+        terms
+    }
+}
+
+impl ErrorSums {
+    /// Adds one frame: `decoded` against its `master` (same size).
+    pub fn add_frame(&mut self, master: &RgbaImage, decoded: &RgbaImage) {
+        self.add_terms(FrameTerms::of(master, decoded));
+    }
+
+    /// Adds the next frame's terms (frames are numbered in the order they are added).
+    pub fn add_terms(&mut self, terms: FrameTerms) {
+        self.max_alpha_error = self.max_alpha_error.max(terms.max_alpha_error);
+        let frame_psnr = psnr(terms.colour_squared / (terms.visible_texels.max(1.0) * 3.0));
         if self
             .worst_frame_colour
             .is_none_or(|(worst, _)| frame_psnr < worst)
         {
             self.worst_frame_colour = Some((frame_psnr, self.frames));
         }
-        self.colour_squared += colour;
-        self.alpha_squared += alpha;
-        self.visible_texels += visible;
+        self.colour_squared += terms.colour_squared;
+        self.alpha_squared += terms.alpha_squared;
+        self.visible_texels += terms.visible_texels;
         self.frames += 1;
     }
 

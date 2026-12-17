@@ -76,6 +76,7 @@ use std::process::ExitCode;
 
 mod effect_cli;
 mod gpu_cli;
+mod gpu_sheet;
 mod handin_cli;
 mod media_verify_cli;
 mod mode_cli;

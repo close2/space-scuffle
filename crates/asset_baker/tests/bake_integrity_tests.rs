@@ -743,9 +743,7 @@ fn one_clip_per_atlas_decodes_to_its_recorded_hash() {
 /// `<name>.png` and `<name>.flipbook.ron`: a soft disc (Gaussian alpha) whose colour and place
 /// change with the frame, generated here (a temporary test fixture, never under `assets/`).
 fn write_disc_atlas(dir: &Path, name: &str, size: u32, frames: u32) {
-    use asset_baker::manifest::{ActionSlice, AtlasAlpha, FlipbookLayout};
-    let strip = image::RgbaImage::from_fn(size, size * frames, |x, y| {
-        let (frame, y) = (y / size, y % size);
+    write_fixture_atlas(dir, name, size, frames, |x, y, frame| {
         let centre = f64::from(size) * (0.4 + 0.2 * f64::from(frame) / f64::from(frames));
         let (dx, dy) = (f64::from(x) - centre, f64::from(y) - f64::from(size) / 2.0);
         let sigma = f64::from(size) / 12.0;
@@ -764,6 +762,38 @@ fn write_disc_atlas(dir: &Path, name: &str, size: u32, frames: u32) {
             image::Rgba([shade, 255 - shade, blue, a])
         }
     });
+}
+
+/// Writes an atlas of `frames` square frames of `size` pixels into `dir`: opaque, smooth colour
+/// ramps. BC7 keeps it within D-7′; a transparent field would not, since the smallest levels
+/// measured hold blocks that mix alpha 0 and 255, which BC7 stores with less colour precision
+/// (a temporary test fixture, never under `assets/`).
+fn write_slab_atlas(dir: &Path, name: &str, size: u32, frames: u32) {
+    write_fixture_atlas(dir, name, size, frames, |x, y, frame| {
+        let ramp = |v: u32, scale: u32, base: u32| {
+            u8::try_from(base + v * scale / size).unwrap_or(u8::MAX)
+        };
+        image::Rgba([
+            ramp(x, 120, 60),
+            ramp(y, 100, 90),
+            ramp(frame * size / 8, 40, 80),
+            255,
+        ])
+    });
+}
+
+/// Writes an atlas of `frames` square frames of `size` pixels into `dir` as `<name>.png` and
+/// `<name>.flipbook.ron`, one looping Idle slice, texel `(x, y)` of frame `f` from
+/// `texel(x, y, f)` (a temporary test fixture, never under `assets/`).
+fn write_fixture_atlas(
+    dir: &Path,
+    name: &str,
+    size: u32,
+    frames: u32,
+    texel: impl Fn(u32, u32, u32) -> image::Rgba<u8>,
+) {
+    use asset_baker::manifest::{ActionSlice, AtlasAlpha, FlipbookLayout};
+    let strip = image::RgbaImage::from_fn(size, size * frames, |x, y| texel(x, y % size, y / size));
     strip
         .save(dir.join(format!("{name}.png")))
         .expect("fixture strip");
@@ -803,22 +833,43 @@ fn gpu_options() -> asset_baker::gpu_texture::EncodeOptions {
 
 #[test]
 fn encode_gpu_writes_a_ktx2_whose_decode_meets_the_visual_bars() {
-    use asset_baker::gpu_texture::{self, bars::D7_BARS, ktx2_file};
+    use asset_baker::gpu_texture::{self, ktx2_file, perceptual::D7_PRIME_BARS};
     let dir = tempfile::tempdir().expect("tempdir");
-    write_disc_atlas(dir.path(), "disc", 64, 3);
+    write_slab_atlas(dir.path(), "disc", 64, 3);
     let outcome = gpu_texture::encode_atlas(dir.path(), "disc", gpu_options()).expect("encode");
     assert_eq!(outcome.layers, 3);
+    assert_eq!(
+        outcome.format,
+        ktx2_file::TextureFormat::Bc7Srgb,
+        "{outcome:?}"
+    );
+    assert_eq!(outcome.fallback, None);
     // Levels 64, 32, 16, 8, 4: 256 + 64 + 16 + 4 + 1 blocks of 16 bytes, 3 layers.
     assert_eq!(outcome.level_bytes, 341 * 16 * 3);
-    // The disc's union rectangle, grown by 8 px and rounded out to blocks, is a part of the frame.
+    // An opaque atlas has nothing to trim; a soft disc's union rectangle, grown by 8 px and
+    // rounded out to blocks, is a part of the frame (whatever its format).
+    assert_eq!(outcome.trim.width * outcome.trim.height, 64 * 64);
+    write_disc_atlas(dir.path(), "soft", 64, 3);
+    let soft = gpu_texture::encode_atlas(dir.path(), "soft", gpu_options()).expect("encode");
     assert!(
-        outcome.trim.width < 64 || outcome.trim.height < 64,
+        soft.trim.width < 64 || soft.trim.height < 64,
         "{:?}",
-        outcome.trim
+        soft.trim
     );
-    let checked = gpu_texture::check_atlas(dir.path(), "disc", Some(&D7_BARS)).expect("check");
-    let report = checked.report.expect("measured");
-    assert!(D7_BARS.misses(&report).is_empty(), "{report:?}");
+    let checked =
+        gpu_texture::check_atlas(dir.path(), "disc", Some(&D7_PRIME_BARS)).expect("check");
+    let report = checked
+        .report
+        .expect("measured")
+        .perceptual
+        .expect("BC7 is measured");
+    assert!(D7_PRIME_BARS.misses(&report).is_empty(), "{report:?}");
+    // Levels 0 to 4 of a 64-px frame, three backdrops each; P3 at its four sizes.
+    assert_eq!(
+        (report.p1.len(), report.p2.len(), report.p3.len()),
+        (15, 15, 4)
+    );
+    assert_eq!(report, outcome.perceptual, "encode and check measure alike");
 
     // The parser and Zstandard decoder Bevy's loader uses read the same file.
     let bytes = std::fs::read(&outcome.path).expect("ktx2");
@@ -852,6 +903,10 @@ fn encode_gpu_writes_a_ktx2_whose_decode_meets_the_visual_bars() {
         "the whole frame until WP5 trims"
     );
     assert_eq!(keys["ss.mip_filter"], "box-premultiplied-linear");
+    assert!(
+        !keys.contains_key("ss.fallback"),
+        "a BC7 file has no fallback key"
+    );
     let digest = blake3::hash(&std::fs::read(dir.path().join("disc.png")).expect("png"));
     assert_eq!(keys["ss.source_png_blake3"], digest.to_hex().as_str());
 
@@ -896,6 +951,186 @@ fn encode_gpu_check_refuses_a_stale_digest_and_a_wrong_layer_count() {
     // A missing file is an error, never a pass.
     std::fs::remove_file(dir.path().join("disc.ktx2")).expect("remove");
     assert!(gpu_texture::check_atlas(dir.path(), "disc", None).is_err());
+}
+
+/// Reads a KTX2 file's key/value data.
+fn ktx2_keys(path: &Path) -> std::collections::BTreeMap<String, String> {
+    let bytes = std::fs::read(path).expect("ktx2");
+    asset_baker::gpu_texture::ktx2_file::read_header(&bytes)
+        .expect("header")
+        .key_values
+}
+
+#[test]
+fn a_hard_alpha_edge_over_saturated_colour_passes_d7_prime_or_falls_back() {
+    use asset_baker::gpu_texture::{self, ktx2_file::TextureFormat, perceptual::D7_PRIME_BARS};
+    let dir = tempfile::tempdir().expect("tempdir");
+    // A hard-edged square of saturated red and blue stripes moving one texel a frame.
+    write_fixture_atlas(dir.path(), "edge", 64, 4, |x, y, frame| {
+        let inside = (12 + frame..44 + frame).contains(&x) && (16..48).contains(&y);
+        match (inside, (x + y) / 3 % 2) {
+            (false, _) => image::Rgba([0, 0, 0, 0]),
+            (true, 0) => image::Rgba([255, 0, 0, 255]),
+            (true, _) => image::Rgba([0, 0, 255, 255]),
+        }
+    });
+    let outcome = gpu_texture::encode_atlas(dir.path(), "edge", gpu_options()).expect("encode");
+    let misses = D7_PRIME_BARS.misses(&outcome.perceptual);
+    let keys = ktx2_keys(&outcome.path);
+    match &outcome.fallback {
+        None => {
+            assert!(misses.is_empty(), "{misses:?}");
+            assert_eq!(outcome.format, TextureFormat::Bc7Srgb);
+            assert!(!keys.contains_key("ss.fallback"));
+        }
+        Some(reason) => {
+            assert_eq!(*reason, misses[0].label, "the first missed bar is recorded");
+            assert_eq!(outcome.format, TextureFormat::Rgba8Srgb);
+            assert_eq!(keys.get("ss.fallback"), Some(reason));
+        }
+    }
+    // Either way the file passes the check: BC7 within D-7′, RGBA8 the master's chain exactly.
+    let checked =
+        gpu_texture::check_atlas(dir.path(), "edge", Some(&D7_PRIME_BARS)).expect("check");
+    assert_eq!(checked.report.expect("measured").format, outcome.format);
+}
+
+/// A seeded pseudo-random byte stream (a 64-bit LCG's high byte), for a noise fixture.
+fn noise_byte(x: u32, y: u32, frame: u32, channel: u32) -> u8 {
+    let mut state =
+        u64::from(x) << 40 | u64::from(y) << 20 | u64::from(frame) << 4 | u64::from(channel);
+    for _ in 0..3 {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+    }
+    state.to_be_bytes()[0]
+}
+
+#[test]
+fn an_identity_whose_companion_misses_falls_back_as_a_whole() {
+    use asset_baker::gpu_texture::{self, ktx2_file, perceptual::D7_PRIME_BARS, GpuTextureError};
+    let dir = tempfile::tempdir().expect("tempdir");
+    write_slab_atlas(dir.path(), "disc", 32, 2);
+    // The companion is texel noise of random colour and alpha, which no 4×4 block format keeps.
+    write_fixture_atlas(dir.path(), "disc.damaged", 32, 2, |x, y, f| {
+        image::Rgba(std::array::from_fn(|c| {
+            noise_byte(x, y, f, u32::try_from(c).unwrap_or(0))
+        }))
+    });
+    // A mode atlas is its own identity and is not touched.
+    write_slab_atlas(dir.path(), "disc-siege", 32, 2);
+    let outcomes = gpu_texture::encode_identity(dir.path(), "disc", gpu_options()).expect("encode");
+    let names: Vec<&str> = outcomes.iter().map(|o| o.atlas.as_str()).collect();
+    assert_eq!(names, ["disc", "disc.damaged"]);
+    assert!(!dir.path().join("disc-siege.ktx2").exists());
+    assert!(
+        D7_PRIME_BARS.misses(&outcomes[0].perceptual).is_empty(),
+        "the disc alone passes"
+    );
+    let missed = D7_PRIME_BARS.misses(&outcomes[1].perceptual);
+    assert_ne!(missed, Vec::new());
+    for outcome in &outcomes {
+        assert_eq!(
+            outcome.format,
+            ktx2_file::TextureFormat::Rgba8Srgb,
+            "{}",
+            outcome.atlas
+        );
+    }
+    assert_eq!(
+        outcomes[1].fallback.as_deref(),
+        Some(missed[0].label.as_str())
+    );
+    let own = format!("disc.damaged: {}", missed[0].label);
+    assert_eq!(ktx2_keys(&outcomes[0].path).get("ss.fallback"), Some(&own));
+    for atlas in ["disc", "disc.damaged"] {
+        gpu_texture::check_atlas(dir.path(), atlas, Some(&D7_PRIME_BARS)).expect("RGBA8 checks");
+    }
+    // The parser Bevy's loader uses reads the RGBA8 file as R8G8B8A8_SRGB with an RGBSDA
+    // descriptor.
+    let bytes = std::fs::read(&outcomes[0].path).expect("ktx2");
+    let reader = ktx2::Reader::new(&bytes[..]).expect("ktx2 crate parses the file");
+    assert_eq!(reader.header().format, Some(ktx2::Format::R8G8B8A8_SRGB));
+    let descriptor = reader
+        .data_format_descriptors()
+        .next()
+        .expect("one descriptor");
+    let basic = ktx2::BasicDataFormatDescriptor::parse(descriptor.data).expect("basic descriptor");
+    assert_eq!(basic.color_model, Some(ktx2::ColorModel::RGBSDA));
+    assert_eq!(basic.transfer_function, Some(ktx2::TransferFunction::SRGB));
+    assert!(
+        gpu_texture::encode_atlas_bytes_match(dir.path(), "disc", gpu_options())
+            .expect("re-encode"),
+        "the fallback decision is re-derived"
+    );
+
+    // Without the companion the disc is BC7 again; putting the companion's RGBA8 file back makes
+    // the identity mixed, which the check refuses.
+    let keep: Vec<(std::path::PathBuf, Vec<u8>)> = ["png", "flipbook.ron", "ktx2"]
+        .iter()
+        .map(|ext| {
+            let path = dir.path().join(format!("disc.damaged.{ext}"));
+            let bytes = std::fs::read(&path).expect("companion file");
+            std::fs::remove_file(&path).expect("remove");
+            (path, bytes)
+        })
+        .collect();
+    let alone = gpu_texture::encode_atlas(dir.path(), "disc", gpu_options()).expect("encode");
+    assert_eq!(alone.format, ktx2_file::TextureFormat::Bc7Srgb);
+    for (path, bytes) in keep {
+        std::fs::write(path, bytes).expect("restore");
+    }
+    let mixed = gpu_texture::check_atlas(dir.path(), "disc", None);
+    assert!(
+        matches!(&mixed, Err(GpuTextureError::Mismatch { reason, .. }) if reason.contains("mixes formats")),
+        "{mixed:?}"
+    );
+}
+
+#[test]
+fn encode_gpu_check_refuses_an_rgba8_file_without_fallback_and_a_bc7_file_with_it() {
+    use asset_baker::gpu_texture::{self, ktx2_file, GpuTextureError, SUPERCOMPRESSION};
+    let dir = tempfile::tempdir().expect("tempdir");
+    write_fixture_atlas(dir.path(), "noise", 16, 1, |x, y, f| {
+        image::Rgba(std::array::from_fn(|c| {
+            noise_byte(x, y, f, u32::try_from(c).unwrap_or(0))
+        }))
+    });
+    let outcome = gpu_texture::encode_atlas(dir.path(), "noise", gpu_options()).expect("encode");
+    assert_eq!(outcome.format, ktx2_file::TextureFormat::Rgba8Srgb);
+    let rewrite = |edit: &dyn Fn(&mut ktx2_file::TextureArray)| {
+        let bytes = std::fs::read(&outcome.path).expect("ktx2");
+        let mut texture = ktx2_file::read(&bytes).expect("read");
+        edit(&mut texture);
+        let path = dir.path().join("noise.ktx2");
+        std::fs::write(
+            &path,
+            ktx2_file::write(&texture, SUPERCOMPRESSION).expect("write"),
+        )
+        .expect("store");
+        gpu_texture::check_atlas(dir.path(), "noise", None)
+    };
+    let bare = rewrite(&|t| {
+        t.key_values.remove("ss.fallback");
+    });
+    assert!(
+        matches!(&bare, Err(GpuTextureError::Mismatch { reason, .. }) if reason.contains("without ss.fallback")),
+        "{bare:?}"
+    );
+    // A BC7 file that claims a fallback is refused as well.
+    gpu_texture::encode_atlas(dir.path(), "noise", gpu_options()).expect("encode");
+    write_slab_atlas(dir.path(), "noise", 16, 1);
+    let bc7 = gpu_texture::encode_atlas(dir.path(), "noise", gpu_options()).expect("encode");
+    assert_eq!(bc7.format, ktx2_file::TextureFormat::Bc7Srgb);
+    let claimed = rewrite(&|t| {
+        t.key_values
+            .insert("ss.fallback".into(), "P1 l=0 B=0".into());
+    });
+    assert!(
+        matches!(&claimed, Err(GpuTextureError::Mismatch { reason, .. }) if reason.contains("BC7 file with")),
+        "{claimed:?}"
+    );
 }
 
 #[test]

@@ -1,29 +1,35 @@
-//! The KTX 2.0 container of a BC7 sRGB texture array (plan
-//! `docs/plans/2026-12-16-flipbook-media-memory.md`, D-2 and §6.1).
+//! The KTX 2.0 container of a flipbook texture array: BC7 sRGB, or uncompressed RGBA8 sRGB for
+//! an identity that falls back (plan `docs/plans/2026-12-16-flipbook-media-memory.md`, D-2,
+//! §6.1 and Amendment 1 §A1.4).
 //!
 //! # Responsibility
-//! [`write`] lays a [`Bc7Array`] out as a KTX 2.0 file (Khronos KTX File Format Specification
-//! 2.0): the 80-byte header, the level index, a basic data format descriptor for
-//! `VK_FORMAT_BC7_SRGB_BLOCK`, the key/value data, and the levels from the smallest up, each
-//! optionally Zstandard-supercompressed. [`read`] parses such a file back strictly, and
+//! [`write`] lays a [`TextureArray`] out as a KTX 2.0 file (Khronos KTX File Format
+//! Specification 2.0): the 80-byte header, the level index, a basic data format descriptor for
+//! `VK_FORMAT_BC7_SRGB_BLOCK` or `VK_FORMAT_R8G8B8A8_SRGB`, the key/value data, and the levels
+//! from the smallest up, each optionally Zstandard-supercompressed. [`read`] parses such a file back strictly, and
 //! [`read_header`] reads only what admission needs (header and key/value data) without
 //! decompressing a level.
 //!
 //! # How it fits
-//! `gpu_texture` encodes atlases into [`Bc7Array`]s and checks shipped files with [`read`]; the
+//! `gpu_texture` encodes atlases into [`TextureArray`]s and checks shipped files with [`read`]; the
 //! client reads the same files (WP2), with the `ktx2` crate Bevy uses, which the round-trip
 //! tests also run.
 //!
 //! # Invariants
-//! - Only the one format this project writes is accepted: BC7 sRGB, 2D, one face, `typeSize`
-//!   1, every level's uncompressed size exactly `blocks × 16 × layers`.
+//! - Only the two formats this project writes are accepted ([`TextureFormat`]): 2D, one face,
+//!   `typeSize` 1, every level's uncompressed size exactly what [`level_bytes`] gives (BC7:
+//!   `blocks × 16 × layers`; RGBA8: `texels × 4 × layers`).
 //! - Key/value entries are written sorted by key with a NUL-terminated value, as the
 //!   specification requires; reading refuses unsorted, duplicate or malformed entries.
 
 use std::collections::BTreeMap;
 
-/// `VK_FORMAT_BC7_SRGB_BLOCK`, the only `vkFormat` written or accepted.
+/// `VK_FORMAT_BC7_SRGB_BLOCK`, the format of every identity that meets D-7′.
 pub const VK_FORMAT_BC7_SRGB_BLOCK: u32 = 146;
+/// `VK_FORMAT_R8G8B8A8_SRGB`, the format of an identity that falls back (Amendment 1 §A1.4).
+pub const VK_FORMAT_R8G8B8A8_SRGB: u32 = 43;
+/// Bytes of one RGBA8 texel.
+pub const RGBA8_TEXEL_BYTES: usize = 4;
 /// Bytes of one 4×4 BC7 block.
 pub const BC7_BLOCK_BYTES: usize = 16;
 /// Texels along each side of a BC7 block.
@@ -37,22 +43,32 @@ const MAGIC: [u8; 12] = [
 const HEADER_BYTES: usize = 80;
 /// Bytes of one level index entry (offset, length, uncompressed length).
 const LEVEL_INDEX_BYTES: usize = 24;
-/// Bytes of the data format descriptor: its total size, a 24-byte basic block, one sample.
-const DFD_BYTES: usize = 44;
+/// Bytes of the BC7 data format descriptor: its total size, a 24-byte basic block, one sample.
+const DFD_BYTES_BC7: usize = 44;
+/// Bytes of the RGBA8 data format descriptor: its total size, a 24-byte basic block, four
+/// 16-byte samples.
+const DFD_BYTES_RGBA8: usize = 92;
 /// `KHR_DF_MODEL_BC7`.
 const DF_MODEL_BC7: u32 = 134;
+/// `KHR_DF_MODEL_RGBSDA`.
+const DF_MODEL_RGBSDA: u32 = 1;
+/// `KHR_DF_CHANNEL_RGBSDA_ALPHA`.
+const DF_CHANNEL_ALPHA: u32 = 15;
+/// `KHR_DF_SAMPLE_DATATYPE_LINEAR` in the channel byte: alpha is linear in an sRGB format.
+const DF_QUALIFIER_LINEAR: u32 = 0x10;
 /// `KHR_DF_PRIMARIES_BT709`.
 const DF_PRIMARIES_BT709: u32 = 1;
 /// `KHR_DF_TRANSFER_SRGB`.
 const DF_TRANSFER_SRGB: u32 = 2;
 /// `KHR_DF_VERSIONNUMBER_1_3`, the descriptor version KTX 2.0 requires.
 const DF_VERSION: u32 = 2;
-/// Bytes of the basic descriptor block with one sample.
-const DF_BLOCK_BYTES: u32 = 40;
+/// Bytes of the basic descriptor block without samples.
+const DF_BLOCK_BASE_BYTES: u32 = 24;
+/// Bytes of one sample of a basic descriptor block.
+const DF_SAMPLE_BYTES: u32 = 16;
 /// Bit length minus one of the single BC7 sample (128 bits).
 const DF_SAMPLE_BITS_MINUS_ONE: u32 = 127;
-/// Level data alignment without supercompression: lcm(16-byte block, 4).
-const LEVEL_ALIGNMENT: usize = 16;
+
 /// The libzstd level of the supercompressed files: the strongest standard level, since a file
 /// is encoded once and read at every session start.
 const ZSTD_LEVEL: i32 = 19;
@@ -60,8 +76,8 @@ const ZSTD_LEVEL: i32 = 19;
 /// Errors of writing or reading a KTX 2.0 file.
 #[derive(Debug, thiserror::Error)]
 pub enum Ktx2Error {
-    /// The file is not a KTX 2.0 file of the one format this project uses.
-    #[error("not a BC7 sRGB KTX2 texture array: {0}")]
+    /// The file is not a KTX 2.0 file of a format this project uses.
+    #[error("not a BC7 or RGBA8 sRGB KTX2 texture array: {0}")]
     Format(String),
     /// A level could not be supercompressed or decompressed.
     #[error("Zstandard {action} of level {level} failed: {source}")]
@@ -105,17 +121,76 @@ impl Supercompression {
     }
 }
 
-/// A BC7 sRGB texture array: texel size of level 0, layer count, every level's BC7 blocks
-/// (level 0 first; within a level, layer after layer, blocks row-major) and the key/value data.
+/// The texel format of a file: one of the two this project writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum TextureFormat {
+    /// `VK_FORMAT_BC7_SRGB_BLOCK`: 4×4 blocks of 16 bytes.
+    Bc7Srgb,
+    /// `VK_FORMAT_R8G8B8A8_SRGB`: 4 bytes a texel, straight alpha (the fallback, §A1.4).
+    Rgba8Srgb,
+}
+
+impl TextureFormat {
+    /// The `vkFormat` number.
+    #[must_use]
+    pub const fn vk_format(self) -> u32 {
+        match self {
+            Self::Bc7Srgb => VK_FORMAT_BC7_SRGB_BLOCK,
+            Self::Rgba8Srgb => VK_FORMAT_R8G8B8A8_SRGB,
+        }
+    }
+
+    /// The format of `vkFormat` number `vk_format`, if this project writes it.
+    #[must_use]
+    pub const fn from_vk_format(vk_format: u32) -> Option<Self> {
+        match vk_format {
+            VK_FORMAT_BC7_SRGB_BLOCK => Some(Self::Bc7Srgb),
+            VK_FORMAT_R8G8B8A8_SRGB => Some(Self::Rgba8Srgb),
+            _ => None,
+        }
+    }
+
+    /// Level data alignment without supercompression: lcm(texel block bytes, 4) (KTX2 §3.9.7).
+    const fn alignment(self) -> usize {
+        match self {
+            Self::Bc7Srgb => BC7_BLOCK_BYTES,
+            Self::Rgba8Srgb => RGBA8_TEXEL_BYTES,
+        }
+    }
+
+    /// Bytes of the data format descriptor.
+    const fn dfd_len(self) -> usize {
+        match self {
+            Self::Bc7Srgb => DFD_BYTES_BC7,
+            Self::Rgba8Srgb => DFD_BYTES_RGBA8,
+        }
+    }
+}
+
+impl std::fmt::Display for TextureFormat {
+    /// `BC7_SRGB` or `RGBA8_SRGB`, for reports.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Bc7Srgb => "BC7_SRGB",
+            Self::Rgba8Srgb => "RGBA8_SRGB",
+        })
+    }
+}
+
+/// An sRGB texture array: format, texel size of level 0, layer count, every level's data
+/// (level 0 first; within a level, layer after layer; BC7 blocks or RGBA8 texels row-major) and
+/// the key/value data.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Bc7Array {
+pub struct TextureArray {
+    /// The texel format.
+    pub format: TextureFormat,
     /// Width of level 0 in texels.
     pub width: u32,
     /// Height of level 0 in texels.
     pub height: u32,
     /// Array layers (frames).
     pub layers: u32,
-    /// Uncompressed BC7 data of each level, level 0 first.
+    /// Uncompressed data of each level, level 0 first.
     pub levels: Vec<Vec<u8>>,
     /// Key/value data (KTX2 `kvData`), written sorted by key.
     pub key_values: BTreeMap<String, String>,
@@ -124,6 +199,8 @@ pub struct Bc7Array {
 /// What [`read_header`] reads: the header fields and key/value data, no level data.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ktx2Header {
+    /// The texel format.
+    pub format: TextureFormat,
     /// Width of level 0 in texels.
     pub width: u32,
     /// Height of level 0 in texels.
@@ -145,13 +222,26 @@ pub fn level_size(width: u32, height: u32, level: usize) -> (u32, u32) {
     ((width >> shift).max(1), (height >> shift).max(1))
 }
 
-/// Uncompressed bytes of `level` of a `layers`-layer BC7 array of level-0 size `width` ×
-/// `height`: whole 4×4 blocks, 16 bytes each, per layer.
+/// Uncompressed bytes of `level` of a `layers`-layer array of `format` and level-0 size
+/// `width` × `height`: BC7 in whole 4×4 blocks of 16 bytes, RGBA8 in 4-byte texels, per layer.
 #[must_use]
-pub fn level_bytes(width: u32, height: u32, layers: u32, level: usize) -> usize {
+pub fn level_bytes(
+    format: TextureFormat,
+    width: u32,
+    height: u32,
+    layers: u32,
+    level: usize,
+) -> usize {
     let (w, h) = level_size(width, height, level);
-    let blocks = w.div_ceil(BC7_BLOCK_SIDE) as usize * h.div_ceil(BC7_BLOCK_SIDE) as usize;
-    blocks * BC7_BLOCK_BYTES * layers as usize
+    let per_layer = match format {
+        TextureFormat::Bc7Srgb => {
+            w.div_ceil(BC7_BLOCK_SIDE) as usize
+                * h.div_ceil(BC7_BLOCK_SIDE) as usize
+                * BC7_BLOCK_BYTES
+        }
+        TextureFormat::Rgba8Srgb => w as usize * h as usize * RGBA8_TEXEL_BYTES,
+    };
+    per_layer * layers as usize
 }
 
 /// Lays `texture` out as a KTX 2.0 file with `supercompression`.
@@ -159,7 +249,10 @@ pub fn level_bytes(width: u32, height: u32, layers: u32, level: usize) -> usize 
 /// # Errors
 /// [`Ktx2Error::Format`] when a level's size does not match the texture's geometry;
 /// [`Ktx2Error::Zstandard`] when a level cannot be compressed.
-pub fn write(texture: &Bc7Array, supercompression: Supercompression) -> Result<Vec<u8>, Ktx2Error> {
+pub fn write(
+    texture: &TextureArray,
+    supercompression: Supercompression,
+) -> Result<Vec<u8>, Ktx2Error> {
     check_geometry(
         texture.width,
         texture.height,
@@ -167,7 +260,13 @@ pub fn write(texture: &Bc7Array, supercompression: Supercompression) -> Result<V
         texture.levels.len(),
     )?;
     for (level, data) in texture.levels.iter().enumerate() {
-        let expected = level_bytes(texture.width, texture.height, texture.layers, level);
+        let expected = level_bytes(
+            texture.format,
+            texture.width,
+            texture.height,
+            texture.layers,
+            level,
+        );
         if data.len() != expected {
             return Err(Ktx2Error::Format(format!(
                 "level {level} holds {} bytes, expected {expected}",
@@ -193,14 +292,15 @@ pub fn write(texture: &Bc7Array, supercompression: Supercompression) -> Result<V
     let key_values = key_value_bytes(&texture.key_values);
     let level_count = texture.levels.len();
     let dfd_offset = HEADER_BYTES + level_count * LEVEL_INDEX_BYTES;
-    let kvd_offset = dfd_offset + DFD_BYTES;
+    let dfd = dfd_bytes(texture.format, supercompression);
+    let kvd_offset = dfd_offset + dfd.len();
     let mut out = Vec::with_capacity(
         kvd_offset + key_values.len() + stored.iter().map(Vec::len).sum::<usize>(),
     );
     out.extend_from_slice(&MAGIC);
     let header = [
-        VK_FORMAT_BC7_SRGB_BLOCK,
-        1, // typeSize of a block-compressed format
+        texture.format.vk_format(),
+        1, // typeSize: 1 for a block-compressed format and for 8-bit channels
         texture.width,
         texture.height,
         0, // pixelDepth: 2D
@@ -209,7 +309,7 @@ pub fn write(texture: &Bc7Array, supercompression: Supercompression) -> Result<V
         u32_of(level_count),
         supercompression.scheme(),
         u32_of(dfd_offset),
-        u32_of(DFD_BYTES),
+        u32_of(dfd.len()),
         u32_of(kvd_offset),
         u32_of(key_values.len()),
     ];
@@ -220,12 +320,12 @@ pub fn write(texture: &Bc7Array, supercompression: Supercompression) -> Result<V
     out.extend_from_slice(&0_u64.to_le_bytes()); // sgdByteLength
     let index_at = out.len();
     out.resize(index_at + level_count * LEVEL_INDEX_BYTES, 0);
-    out.extend_from_slice(&dfd_bytes(supercompression));
+    out.extend_from_slice(&dfd);
     out.extend_from_slice(&key_values);
     // Levels are stored from the smallest to the largest (KTX2 §3.9).
     for level in (0..level_count).rev() {
         if supercompression == Supercompression::None {
-            out.resize(out.len().next_multiple_of(LEVEL_ALIGNMENT), 0);
+            out.resize(out.len().next_multiple_of(texture.format.alignment()), 0);
         }
         let offset = out.len();
         out.extend_from_slice(&stored[level]);
@@ -244,31 +344,45 @@ fn u32_of(value: usize) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
 
-/// The basic data format descriptor of BC7 sRGB: one 128-bit sample, 4×4 blocks of 16 bytes
-/// (`bytesPlane0` is 0, "unsized", for a supercompressed file, as KTX2 §3.10.2 requires).
-fn dfd_bytes(supercompression: Supercompression) -> [u8; DFD_BYTES] {
+/// The basic data format descriptor of `format` (`bytesPlane0` is 0, "unsized", for a
+/// supercompressed file, as KTX2 §3.10.2 requires): BC7 sRGB as one 128-bit sample of 4×4
+/// blocks of 16 bytes; RGBA8 sRGB as four 8-bit samples, alpha linear.
+fn dfd_bytes(format: TextureFormat, supercompression: Supercompression) -> Vec<u8> {
+    let (model, block_side, plane_bytes, samples): (u32, u32, usize, Vec<[u32; 4]>) = match format {
+        TextureFormat::Bc7Srgb => (
+            DF_MODEL_BC7,
+            BC7_BLOCK_SIDE,
+            BC7_BLOCK_BYTES,
+            // Bit offset 0, 128 bits, channel 0 (BC7 colour); position 0; full range.
+            vec![[DF_SAMPLE_BITS_MINUS_ONE << 16, 0, 0, u32::MAX]],
+        ),
+        TextureFormat::Rgba8Srgb => (
+            DF_MODEL_RGBSDA,
+            1,
+            RGBA8_TEXEL_BYTES,
+            [0, 1, 2, DF_CHANNEL_ALPHA | DF_QUALIFIER_LINEAR]
+                .into_iter()
+                .zip(0_u32..)
+                .map(|(channel, i)| [(i * 8) | (7 << 16) | (channel << 24), 0, 0, 255])
+                .collect(),
+        ),
+    };
     let bytes_plane0 = match supercompression {
-        Supercompression::None => u32_of(BC7_BLOCK_BYTES),
+        Supercompression::None => u32_of(plane_bytes),
         Supercompression::Zstandard => 0,
     };
-    let words: [u32; 11] = [
-        u32_of(DFD_BYTES),
+    let sample_count = u32_of(samples.len());
+    let mut words: Vec<u32> = vec![
+        u32_of(format.dfd_len()),
         0, // vendorId 0 (Khronos), descriptorType 0 (basic)
-        DF_VERSION | (DF_BLOCK_BYTES << 16),
-        DF_MODEL_BC7 | (DF_PRIMARIES_BT709 << 8) | (DF_TRANSFER_SRGB << 16), // flags 0: straight alpha
-        (BC7_BLOCK_SIDE - 1) | ((BC7_BLOCK_SIDE - 1) << 8),
+        DF_VERSION | ((DF_BLOCK_BASE_BYTES + DF_SAMPLE_BYTES * sample_count) << 16),
+        model | (DF_PRIMARIES_BT709 << 8) | (DF_TRANSFER_SRGB << 16), // flags 0: straight alpha
+        (block_side - 1) | ((block_side - 1) << 8),
         bytes_plane0,
         0,
-        DF_SAMPLE_BITS_MINUS_ONE << 16, // bit offset 0, channel 0 (BC7 colour)
-        0,                              // sample position
-        0,                              // sampleLower
-        u32::MAX,                       // sampleUpper
     ];
-    let mut out = [0_u8; DFD_BYTES];
-    for (i, word) in words.iter().enumerate() {
-        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_le_bytes());
-    }
-    out
+    words.extend(samples.into_iter().flatten());
+    words.iter().flat_map(|word| word.to_le_bytes()).collect()
 }
 
 /// The key/value data: per entry its length, `key\0value\0`, padded to 4 bytes.
@@ -333,8 +447,8 @@ fn span(bytes: &[u8], at: usize, length: usize) -> Result<&[u8], Ktx2Error> {
         .ok_or_else(|| Ktx2Error::Format(format!("span {at}+{length} is outside the file")))
 }
 
-/// Reads the header and key/value data of a KTX 2.0 file and checks that it is a BC7 sRGB
-/// array this project could have written; no level is read.
+/// Reads the header and key/value data of a KTX 2.0 file and checks that it is a BC7 or RGBA8
+/// sRGB array this project could have written; no level is read.
 ///
 /// # Errors
 /// [`Ktx2Error::Format`] naming the first field that differs.
@@ -346,11 +460,14 @@ pub fn read_header(bytes: &[u8]) -> Result<Ktx2Header, Ktx2Error> {
     let (format, type_size) = (field(0)?, field(1)?);
     let (width, height, depth) = (field(2)?, field(3)?, field(4)?);
     let (layers, faces, level_count) = (field(5)?, field(6)?, field(7)?);
-    if format != VK_FORMAT_BC7_SRGB_BLOCK || type_size != 1 {
-        return Err(Ktx2Error::Format(format!(
-            "vkFormat {format} (typeSize {type_size}), expected {VK_FORMAT_BC7_SRGB_BLOCK}"
-        )));
-    }
+    let texture_format = TextureFormat::from_vk_format(format)
+        .filter(|_| type_size == 1)
+        .ok_or_else(|| {
+            Ktx2Error::Format(format!(
+                "vkFormat {format} (typeSize {type_size}), expected \
+                 {VK_FORMAT_BC7_SRGB_BLOCK} or {VK_FORMAT_R8G8B8A8_SRGB}"
+            ))
+        })?;
     if depth != 0 || faces != 1 {
         return Err(Ktx2Error::Format(format!("depth {depth}, {faces} faces")));
     }
@@ -359,13 +476,14 @@ pub fn read_header(bytes: &[u8]) -> Result<Ktx2Header, Ktx2Error> {
     let supercompression = Supercompression::from_scheme(scheme)
         .ok_or_else(|| Ktx2Error::Format(format!("supercompression scheme {scheme}")))?;
     let dfd = span(bytes, field(9)? as usize, field(10)? as usize)?;
-    if dfd != dfd_bytes(supercompression) {
-        return Err(Ktx2Error::Format(
-            "the data format descriptor is not BC7 sRGB".into(),
-        ));
+    if dfd != dfd_bytes(texture_format, supercompression) {
+        return Err(Ktx2Error::Format(format!(
+            "the data format descriptor is not that of {texture_format}"
+        )));
     }
     let kvd = span(bytes, field(11)? as usize, field(12)? as usize)?;
     Ok(Ktx2Header {
+        format: texture_format,
         width,
         height,
         layers,
@@ -403,14 +521,20 @@ fn parse_key_values(mut kvd: &[u8]) -> Result<BTreeMap<String, String>, Ktx2Erro
 /// # Errors
 /// As [`read_header`]; [`Ktx2Error::Format`] for a level outside the file or of the wrong size;
 /// [`Ktx2Error::Zstandard`] for a level that does not decompress.
-pub fn read(bytes: &[u8]) -> Result<Bc7Array, Ktx2Error> {
+pub fn read(bytes: &[u8]) -> Result<TextureArray, Ktx2Error> {
     let header = read_header(bytes)?;
     let mut levels = Vec::with_capacity(header.level_count as usize);
     for level in 0..header.level_count as usize {
         let entry = HEADER_BYTES + level * LEVEL_INDEX_BYTES;
         let stored = span(bytes, offset(bytes, entry)?, offset(bytes, entry + 8)?)?;
         let uncompressed = offset(bytes, entry + 16)?;
-        let expected = level_bytes(header.width, header.height, header.layers, level);
+        let expected = level_bytes(
+            header.format,
+            header.width,
+            header.height,
+            header.layers,
+            level,
+        );
         if uncompressed != expected {
             return Err(Ktx2Error::Format(format!(
                 "level {level} declares {uncompressed} bytes, expected {expected}"
@@ -434,7 +558,8 @@ pub fn read(bytes: &[u8]) -> Result<Bc7Array, Ktx2Error> {
         }
         levels.push(data);
     }
-    Ok(Bc7Array {
+    Ok(TextureArray {
+        format: header.format,
         width: header.width,
         height: header.height,
         layers: header.layers,
@@ -447,11 +572,15 @@ pub fn read(bytes: &[u8]) -> Result<Bc7Array, Ktx2Error> {
 mod tests {
     use super::*;
 
-    fn sample(levels: usize) -> Bc7Array {
+    fn sample(levels: usize) -> TextureArray {
+        sample_of(TextureFormat::Bc7Srgb, levels)
+    }
+
+    fn sample_of(format: TextureFormat, levels: usize) -> TextureArray {
         let (width, height, layers) = (16, 8, 3);
         let levels = (0..levels)
             .map(|level| {
-                let bytes = level_bytes(width, height, layers, level);
+                let bytes = level_bytes(format, width, height, layers, level);
                 (0..bytes)
                     .map(|i| u8::try_from((i * 7 + level) % 256).unwrap_or(0))
                     .collect()
@@ -461,7 +590,8 @@ mod tests {
             .into_iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
-        Bc7Array {
+        TextureArray {
+            format,
             width,
             height,
             layers,
@@ -474,19 +604,27 @@ mod tests {
     fn level_sizes_halve_and_round_up_to_blocks() {
         assert_eq!(level_size(512, 512, 7), (4, 4));
         assert_eq!(level_size(16, 8, 3), (2, 1));
-        assert_eq!(level_bytes(512, 512, 1, 0), 128 * 128 * 16);
+        let bc7 = TextureFormat::Bc7Srgb;
+        assert_eq!(level_bytes(bc7, 512, 512, 1, 0), 128 * 128 * 16);
         // A 2x1 level still takes one whole block per layer.
-        assert_eq!(level_bytes(16, 8, 3, 3), 3 * 16);
+        assert_eq!(level_bytes(bc7, 16, 8, 3, 3), 3 * 16);
+        // RGBA8 has no blocks: a 2x1 level is 8 bytes a layer.
+        let rgba8 = TextureFormat::Rgba8Srgb;
+        assert_eq!(level_bytes(rgba8, 512, 512, 1, 0), 512 * 512 * 4);
+        assert_eq!(level_bytes(rgba8, 16, 8, 3, 3), 3 * 8);
         assert_eq!(full_chain(512, 512), 10);
     }
 
     #[test]
     fn both_schemes_round_trip_with_sorted_key_values() -> Result<(), Ktx2Error> {
-        for scheme in [Supercompression::None, Supercompression::Zstandard] {
-            let texture = sample(4);
+        let formats = [TextureFormat::Bc7Srgb, TextureFormat::Rgba8Srgb];
+        let schemes = [Supercompression::None, Supercompression::Zstandard];
+        for (format, scheme) in formats.into_iter().flat_map(|f| schemes.map(|s| (f, s))) {
+            let texture = sample_of(format, 4);
             let bytes = write(&texture, scheme)?;
             assert_eq!(read(&bytes)?, texture);
             let header = read_header(&bytes)?;
+            assert_eq!(header.format, format);
             assert_eq!(header.supercompression, scheme);
             assert_eq!(header.level_count, 4);
             let keys: Vec<&String> = header.key_values.keys().collect();
@@ -497,10 +635,12 @@ mod tests {
 
     #[test]
     fn unaligned_levels_are_aligned_without_supercompression() -> Result<(), Ktx2Error> {
-        let bytes = write(&sample(4), Supercompression::None)?;
-        for level in 0..4 {
-            let at = offset(&bytes, HEADER_BYTES + level * LEVEL_INDEX_BYTES)?;
-            assert_eq!(at % LEVEL_ALIGNMENT, 0, "level {level} at {at}");
+        for format in [TextureFormat::Bc7Srgb, TextureFormat::Rgba8Srgb] {
+            let bytes = write(&sample_of(format, 4), Supercompression::None)?;
+            for level in 0..4 {
+                let at = offset(&bytes, HEADER_BYTES + level * LEVEL_INDEX_BYTES)?;
+                assert_eq!(at % format.alignment(), 0, "level {level} at {at}");
+            }
         }
         Ok(())
     }
@@ -517,6 +657,10 @@ mod tests {
         let mut other_format = bytes.clone();
         other_format[12..16].copy_from_slice(&145_u32.to_le_bytes());
         assert!(read_header(&other_format).is_err());
+        // RGBA8 in the header with BC7's descriptor is refused too.
+        let mut mixed = bytes.clone();
+        mixed[12..16].copy_from_slice(&VK_FORMAT_R8G8B8A8_SRGB.to_le_bytes());
+        assert!(read_header(&mixed).is_err());
         assert!(read(&bytes[..bytes.len() - 3]).is_err());
         assert!(read_header(&bytes[..40]).is_err());
         let mut no_magic = bytes;
