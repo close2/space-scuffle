@@ -1,6 +1,7 @@
 //! Actual startup registry and production scene admission without replacement media.
 //!
-//! These CPU/ECS tests load real own-file PNGs and deliberately damaged copies of
+//! These CPU/ECS tests load the real shipped atlases (from their GPU files when they ship,
+//! else their PNG masters; `support/shipped_atlas.rs`) and deliberately damaged copies of
 //! metadata in temporary bundles. They verify typed failure propagation, not shader
 //! compilation or artistic quality; native capture separately covers those boundaries.
 
@@ -85,13 +86,10 @@ fn b388_atlases_are_render_world_only_and_no_portrait_duplicates_a_strip() -> Te
         let source = registry
             .atlas_source(handle)
             .ok_or_else(|| format!("{slug}: no recorded source"))?;
-        let files = asset_baker::media::read_unit_media(&textures_dir, slug, None)?;
         assert_eq!(
             source.origin,
-            client::AtlasOrigin::Png {
-                blake3: files.png_digest
-            },
-            "{slug}: the array is not made from its baked PNG"
+            shipped_atlas::origin(&textures_dir, slug)?,
+            "{slug}: the array is not made from its shipped GPU file or PNG master"
         );
         assert_eq!(source.size, image.texture_descriptor.size, "{slug}");
         atlases.insert(handle.id());
@@ -110,32 +108,41 @@ fn b388_atlases_are_render_world_only_and_no_portrait_duplicates_a_strip() -> Te
     let portrait = app.world().resource::<client::lab_portrait::LabPortrait>();
     let largest = registry.largest_frame();
     assert_eq!(portrait.size(), largest);
-    let portrait_image = images
-        .get(portrait.image())
-        .ok_or("the Lab portrait image")?;
-    assert_eq!(
-        portrait_image.data.len(),
-        4 * largest.x as usize * largest.y as usize,
-        "the Lab portrait is one frame"
-    );
+    // One portrait image per atlas format in use (WP2), each exactly one frame of its format.
+    for (format, handle) in portrait.images() {
+        let portrait_image = images.get(handle).ok_or("the Lab portrait image")?;
+        let (block_width, block_height) = format.block_dimensions();
+        let block_bytes = format
+            .block_copy_size(None)
+            .ok_or("a portrait format has a block size")?;
+        assert_eq!(
+            portrait_image.data.len(),
+            (largest.x / block_width) as usize
+                * (largest.y / block_height) as usize
+                * block_bytes as usize,
+            "the Lab portrait is one {format:?} frame"
+        );
+    }
     assert_eq!(
         images.len(),
-        atlases.len() + 1,
+        atlases.len() + portrait.images().len(),
         "the client holds the atlases and the Lab portrait only; no portrait strips"
     );
     Ok(())
 }
 
+/// Copies `slug`'s shipped files admission reads into the bundle at `directory`: with `image`,
+/// its manifest and its atlas (its GPU file and provenance record when one ships, else its PNG
+/// master, `support/shipped_atlas.rs`); without, its manifest only.
 fn copy_media(directory: &Path, slug: &str, image: bool) -> TestResult {
-    for suffix in if image {
-        vec![".png", ".flipbook.ron"]
+    let textures = root().join("textures");
+    let files = if image {
+        shipped_atlas::files(&textures, slug)?
     } else {
-        vec![".flipbook.ron"]
-    } {
-        std::fs::copy(
-            root().join("textures").join(format!("{slug}{suffix}")),
-            directory.join("textures").join(format!("{slug}{suffix}")),
-        )?;
+        vec![format!("{slug}.flipbook.ron")]
+    };
+    for file in files {
+        std::fs::copy(textures.join(&file), directory.join("textures").join(&file))?;
     }
     Ok(())
 }
@@ -245,7 +252,40 @@ fn shipped_media() -> Result<(App, UnitCatalog), Box<dyn std::error::Error>> {
         MediaFailurePolicy::default(),
     )?;
     app.update();
+    if ships_gpu_files()? {
+        // WP3 part 2 (D-4): startup uploads no GPU file. Make every shipped atlas resident at
+        // full size (the first tier, from mip 0), as a session showing all of them would, so the
+        // checks below see every upload.
+        let default = client::media_budget::MediaBudget::load(
+            &root(),
+            &client::media_budget::BudgetSelection::default(),
+        )?;
+        let full = client::media_budget::MediaBudget::load(
+            &root(),
+            &client::media_budget::BudgetSelection {
+                tier: Some(default.tiers.first().ok_or("a budget tier")?.name.clone()),
+                ..client::media_budget::BudgetSelection::default()
+            },
+        )?;
+        let factions: Vec<_> = catalog
+            .archetypes()
+            .map(|arch| arch.faction)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        apply_set(&mut app, &factions, &full)?;
+    }
     Ok((app, catalog))
+}
+
+/// Whether the shipped bundle has any GPU file (`*.ktx2`); none does before work package 1b.
+fn ships_gpu_files() -> Result<bool, Box<dyn std::error::Error>> {
+    for entry in std::fs::read_dir(root().join("textures"))? {
+        if entry?.path().extension().is_some_and(|ext| ext == "ktx2") {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn presentable(app: &App, unit_type: UnitTypeId) -> Result<(), ClientMediaError> {
@@ -275,12 +315,7 @@ fn presentable_refuses_an_identity_without_media() -> TestResult {
     // Since Amendment 2 of plan 2026-12-15-swarm-playable every shipped identity may have media,
     // so the identity is withheld from a temporary bundle that ships one other identity's files.
     let catalog = bundle()?.catalogs.units;
-    let ships = |slug: &str| {
-        root()
-            .join("textures")
-            .join(format!("{slug}.png"))
-            .is_file()
-    };
+    let ships = |slug: &str| ships_media(slug);
     // The kept identity has no mode, so its own two files admit it.
     let kept = catalog
         .archetypes()
@@ -397,12 +432,7 @@ fn every_identity_a_shipped_loadout_fields_is_presentable() -> TestResult {
         })
         .collect::<Result<std::collections::BTreeSet<_>, _>>()?;
     assert!(!granted.is_empty(), "the list grants a faction");
-    let ships_atlas = |slug: &str| {
-        root()
-            .join("textures")
-            .join(format!("{slug}.png"))
-            .is_file()
-    };
+    let ships_atlas = |slug: &str| ships_media(slug);
     let mut fielded_starts = std::collections::BTreeSet::new();
     for loadout in &loadouts.loadouts {
         let start: Vec<&str> = std::iter::once(loadout.town_hall.as_str())
@@ -835,10 +865,15 @@ fn burrowed_stances_without_an_atlas_are_drawn_from_their_units_clips() -> TestR
             }
             .atlas_name();
             assert!(!ships_media(&name), "{name}: no atlas metadata");
-            assert!(
-                !root().join("textures").join(format!("{name}.png")).exists(),
-                "{name}: no atlas texture"
-            );
+            for suffix in ["png", "ktx2"] {
+                assert!(
+                    !root()
+                        .join("textures")
+                        .join(format!("{name}.{suffix}"))
+                        .exists(),
+                    "{name}: no atlas texture ({suffix})"
+                );
+            }
             assert!(
                 !root()
                     .join("textures")
@@ -1151,9 +1186,12 @@ fn a_hangar_unit_is_presentable_only_with_its_members_media() -> TestResult {
 
 /// C-4 (plan `2026-11-28-natural-soap-film-glass.md` §6.2, taken by plan
 /// `2026-11-30-unit-matte-v2-and-glass-landing.md` §7 step (b)): every admitted unit atlas and
-/// mode atlas loads as `TextureFormat::Rgba8UnormSrgb` with the alpha bytes
-/// of its PNG on disk, never stripped or forced opaque, so a keyed atlas reaches the shader
-/// with its matte. The branch's count of matted atlases waits for the re-bake (WP-M4): today
+/// mode atlas loads with the alpha of its shipped file, never stripped or forced opaque, so a
+/// keyed atlas reaches the shader with its matte. An atlas decoded from its PNG master is
+/// `TextureFormat::Rgba8UnormSrgb` with the PNG's alpha bytes; one uploaded from its GPU file
+/// (plan `2026-12-16-flipbook-media-memory.md`, WP-M2) holds exactly the bytes of the file's
+/// levels (BC7 blocks carry their alpha), and its alpha is counted on the CPU decode of the
+/// file. The branch's count of matted atlases waits for the re-bake (WP-M4): today
 /// every shipped atlas is opaque.
 #[test]
 fn c4_admitted_atlases_preserve_rgba8_srgb_and_alpha_bytes() -> TestResult {
@@ -1166,38 +1204,57 @@ fn c4_admitted_atlases_preserve_rgba8_srgb_and_alpha_bytes() -> TestResult {
     let images = app.world().resource::<Assets<Image>>();
     let textures_dir = root().join("textures");
 
-    let verify_image = |name: &str, handle: &Handle<Image>| -> TestResult {
-        let image = images
-            .get(handle)
-            .ok_or_else(|| format!("{name}: missing Image asset"))?;
-        assert_eq!(
-            image.texture_descriptor.format,
-            TextureFormat::Rgba8UnormSrgb,
-            "{name}: texture format must be Rgba8UnormSrgb"
-        );
-        let data = &image.data;
-        let png = image::open(textures_dir.join(format!("{name}.png")))?.to_rgba8();
-        let expected = png.as_raw();
-        assert_eq!(
-            data.len(),
-            expected.len(),
-            "{name}: GPU image byte length differs from PNG"
-        );
-        for (px_idx, (gpu_px, png_px)) in data
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .zip(expected.as_chunks::<4>().0.iter())
-            .enumerate()
-        {
+    // Returns whether the shipped atlas holds a fully transparent texel at full size.
+    let verify_image =
+        |name: &str, handle: &Handle<Image>| -> Result<bool, Box<dyn std::error::Error>> {
+            let image = images
+                .get(handle)
+                .ok_or_else(|| format!("{name}: missing Image asset"))?;
+            let shipped = shipped_atlas::ShippedAtlas::load(&textures_dir, name)?;
+            let expected = shipped.image();
             assert_eq!(
-                gpu_px[3], png_px[3],
-                "{name}: alpha mismatch at pixel {px_idx} (gpu={}, png={})",
-                gpu_px[3], png_px[3]
+                image.texture_descriptor.format, expected.texture_descriptor.format,
+                "{name}: texture format must be the shipped file's"
             );
-        }
-        Ok(())
-    };
+            if let shipped_atlas::ShippedAtlas::Gpu { .. } = shipped {
+                assert!(
+                    image.data == expected.data,
+                    "{name}: the uploaded array is not the GPU file's levels"
+                );
+                for layer in 0..shipped.metadata().total_frames {
+                    if shipped.frame(layer)?.pixels().any(|px| px[3] == 0) {
+                        return Ok(true);
+                    }
+                }
+                return Ok(false);
+            }
+            assert_eq!(
+                image.texture_descriptor.format,
+                TextureFormat::Rgba8UnormSrgb,
+                "{name}: texture format must be Rgba8UnormSrgb"
+            );
+            let data = &image.data;
+            let expected = &expected.data;
+            assert_eq!(
+                data.len(),
+                expected.len(),
+                "{name}: GPU image byte length differs from PNG"
+            );
+            for (px_idx, (gpu_px, png_px)) in data
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(expected.as_chunks::<4>().0.iter())
+                .enumerate()
+            {
+                assert_eq!(
+                    gpu_px[3], png_px[3],
+                    "{name}: alpha mismatch at pixel {px_idx} (gpu={}, png={})",
+                    gpu_px[3], png_px[3]
+                );
+            }
+            Ok(data.as_chunks::<4>().0.iter().any(|px| px[3] == 0))
+        };
 
     let mut checked_units = 0_usize;
     let mut matted_with_transparency = 0_usize;
@@ -1205,12 +1262,7 @@ fn c4_admitted_atlases_preserve_rgba8_srgb_and_alpha_bytes() -> TestResult {
         let Some(handle) = registry.get_texture(arch.unit_type_id) else {
             continue;
         };
-        verify_image(&arch.slug, &handle)?;
-        let gpu_data = &images
-            .get(&handle)
-            .ok_or("admitted unit texture data")?
-            .data;
-        if gpu_data.as_chunks::<4>().0.iter().any(|px| px[3] == 0) {
+        if verify_image(&arch.slug, &handle)? {
             matted_with_transparency += 1;
         }
         checked_units += 1;
@@ -1247,6 +1299,13 @@ fn c4_admitted_atlases_preserve_rgba8_srgb_and_alpha_bytes() -> TestResult {
 )]
 #[path = "support/gpu_file_fixture.rs"]
 mod gpu_file_fixture;
+
+#[allow(
+    dead_code,
+    reason = "shared by several test binaries that each use a subset"
+)]
+#[path = "support/shipped_atlas.rs"]
+mod shipped_atlas;
 
 /// [`gpu_file_bundle`]'s bundle: its root, catalog, the hero's id and slug, and the master's
 /// SHA-256.
@@ -1429,11 +1488,19 @@ fn a_gpu_file_that_differs_is_a_typed_failure_and_the_png_is_never_used_instead(
     ];
     for (name, format, edit, expected) in cases {
         let (directory, catalog, id, slug, _) = gpu_file_bundle(format, edit)?;
-        // A PNG master is present, and still not used.
-        std::fs::copy(
-            root().join("textures").join(format!("{slug}.png")),
-            directory.path().join(format!("textures/{slug}.png")),
+        // A decodable PNG of the manifest's strip is present, and still not used (WP-M2: the
+        // shipped master is not read; after work package M3 it is not in this repository).
+        let meta = FlipbookAtlasMeta::load_from_ron(
+            &directory
+                .path()
+                .join(format!("textures/{slug}.flipbook.ron")),
         )?;
+        image::RgbaImage::from_pixel(
+            meta.frame_width,
+            meta.frame_height * meta.total_frames,
+            image::Rgba([90, 120, 150, 255]),
+        )
+        .save(directory.path().join(format!("textures/{slug}.png")))?;
         let mut app = app(
             directory.path(),
             catalog,
