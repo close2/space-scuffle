@@ -335,6 +335,10 @@ fn add_playtest_systems(app: &mut App) {
             )
                 .in_set(BattleSet::CollectIntent),
             advance_battle_ticks.in_set(BattleSet::AdvanceTicks),
+            // The playtest's working set is resident before its first tick.
+            crate::media::apply_media_residency_system
+                .after(BattleSet::CollectIntent)
+                .before(BattleSet::AdvanceTicks),
             // `apply_battle_fog` runs without fog here, as under the game's `Sandbox` profile: it
             // hides a housed unit and drops it from the selection (plan
             // `2026-11-24-hidden-harvesters` D-10, Amendment 3, B-358).

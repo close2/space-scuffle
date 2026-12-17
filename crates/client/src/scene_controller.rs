@@ -136,6 +136,18 @@ impl PreviewPhase {
     }
 }
 
+/// How many lineup identities the Visual Lab shows at once (its preview slots).
+pub const LAB_LINEUP_SLOTS: usize = 4;
+
+/// The identity the swarm stress test fills the map with: the catalog's first archetype that is
+/// not a building dome.
+#[must_use]
+pub fn swarm_archetype(catalog: &UnitCatalog) -> Option<&UnitArchetype> {
+    catalog
+        .archetypes()
+        .find(|archetype| !matches!(archetype.shape, ShapeKind::BuildingDome { .. }))
+}
+
 /// Catalog identities flagged `showcase_hero`, sorted by `showcase_order`.
 ///
 // PERFORMANCE RATIONALE:
@@ -636,7 +648,7 @@ pub fn sync_lab_preview_system(
     lab_state.hull_hit_flash = (lab_state.hull_hit_flash - dt * 3.0).max(0.0);
 
     let hero_count = query.iter().count();
-    let expected_heroes = lineup.len().min(4);
+    let expected_heroes = lineup.len().min(LAB_LINEUP_SLOTS);
 
     if media_status.retain_failure(&mut lab_state) {
         return;
@@ -662,7 +674,11 @@ pub fn sync_lab_preview_system(
             registry: &registry,
             now: elapsed_clock(time.elapsed()),
         };
-        for (index, archetype) in lineup.archetypes(&catalog.0).take(4).enumerate() {
+        for (index, archetype) in lineup
+            .archetypes(&catalog.0)
+            .take(LAB_LINEUP_SLOTS)
+            .enumerate()
+        {
             let spawned = spawn_preview_actor(
                 &mut commands,
                 &mut assets,
@@ -1522,11 +1538,7 @@ pub fn sync_swarm_stress_system(
     if media_status.retain_failure(&mut lab_state) {
         return;
     }
-    let Some(mobile_arch) = catalog
-        .0
-        .archetypes()
-        .find(|a| !matches!(a.shape, ShapeKind::BuildingDome { .. }))
-    else {
+    let Some(mobile_arch) = swarm_archetype(&catalog.0) else {
         return;
     };
     if let Err(error) = media_status.require(&registry, mobile_arch.unit_type_id, AnimState::Walk) {

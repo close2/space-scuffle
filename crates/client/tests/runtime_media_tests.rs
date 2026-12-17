@@ -31,9 +31,15 @@ fn temporary_root() -> Result<tempfile::TempDir, Box<dyn std::error::Error>> {
     let directory = tempfile::tempdir()?;
     std::fs::create_dir(directory.path().join("shaders"))?;
     std::fs::create_dir(directory.path().join("textures"))?;
+    std::fs::create_dir(directory.path().join("catalog"))?;
     std::fs::copy(
         root().join("shaders/bubble_dome.wgsl"),
         directory.path().join("shaders/bubble_dome.wgsl"),
+    )?;
+    // The budget a bundle with GPU files is made resident under (WP3 part 2).
+    std::fs::copy(
+        root().join("catalog/media_budget.ron"),
+        directory.path().join("catalog/media_budget.ron"),
     )?;
     Ok(directory)
 }
@@ -1287,7 +1293,8 @@ fn gpu_file_bundle(
 
 /// WP2: an identity with a GPU file is admitted from it alone (no PNG exists here), uploaded as
 /// one BC7 sRGB texture array with its whole mip chain, render-world only, and its evidence
-/// names the master; the summary counts it as a GPU file.
+/// names the master; the summary counts it as a GPU file. WP3 part 2 (D-4): startup uploads
+/// nothing; the upload happens when a working set with the identity's faction is applied.
 #[test]
 fn a_gpu_file_is_admitted_without_its_png_as_a_bc7_array_with_its_mip_chain() -> TestResult {
     use asset_baker::gpu_texture::ktx2_file::TextureFormat as FileFormat;
@@ -1305,10 +1312,29 @@ fn a_gpu_file_is_admitted_without_its_png_as_a_bc7_array_with_its_mip_chain() ->
         MediaFailurePolicy::default(),
     )?;
     app.update();
+    {
+        let status = app.world().resource::<ClientMediaStatus>();
+        let registry = app.world().resource::<FlipbookRegistry>();
+        assert!(
+            registry.atlas_sources.is_empty(),
+            "startup uploads no atlas"
+        );
+        assert!(matches!(
+            status.require(registry, id, AnimState::Idle),
+            Err(ClientMediaError::NotResident { slug: ref not_resident }) if *not_resident == slug
+        ));
+    }
+    let faction = catalog_faction(&app, id)?;
+    apply_factions(&mut app, &[faction])?;
     let status = app.world().resource::<ClientMediaStatus>();
     let registry = app.world().resource::<FlipbookRegistry>();
     status.require(registry, id, AnimState::Idle)?;
     assert!(status.failure().is_none());
+    assert!(
+        status.summary_text().contains("Media tier full "),
+        "{}",
+        status.summary_text()
+    );
     let audit = status.audit(id).ok_or("an audit record")?;
     assert_eq!(audit.master_sha256.as_deref(), Some(master.as_str()));
     assert_eq!(audit.png_digest, None, "the PNG is neither read nor hashed");
@@ -1504,8 +1530,12 @@ fn a_bc7_file_without_block_compression_stops_presentation_and_uploads_nothing()
         MediaFailurePolicy::default(),
     );
     assert!(status.failure().is_none());
-    assert_eq!(registry.atlas_sources.len(), 1);
-    assert_eq!(images.len(), 1);
+    assert!(status.has_gpu_atlases());
+    assert!(
+        registry.atlas_sources.is_empty(),
+        "admission uploads nothing"
+    );
+    assert_eq!(images.len(), 0);
     Ok(())
 }
 
@@ -1564,5 +1594,330 @@ fn a_working_set_tier_is_chosen_from_the_gpu_file_headers() -> TestResult {
         status.working_set_tier(&set, &budget)?,
         "same inputs, same tier"
     );
+    Ok(())
+}
+
+/// Adds Bevy's asset tracking for images to `app`, so that an image whose last strong handle
+/// is dropped leaves `Assets<Image>` on the next update, as in the client.
+fn track_images(app: &mut App) {
+    app.add_plugins(AssetPlugin::default())
+        .init_asset::<Image>();
+}
+
+/// The faction of `id` in `app`'s catalog.
+fn catalog_faction(
+    app: &App,
+    id: UnitTypeId,
+) -> Result<sim_types::FactionId, Box<dyn std::error::Error>> {
+    Ok(app
+        .world()
+        .resource::<client::CatalogResource>()
+        .0
+        .get(id)?
+        .faction)
+}
+
+/// Applies the working set of `factions` to `app`'s media under the shipped default budget, as
+/// a session of those factions does.
+fn apply_factions(
+    app: &mut App,
+    factions: &[sim_types::FactionId],
+) -> Result<client::media_budget::TierChoice, Box<dyn std::error::Error>> {
+    let budget = client::media_budget::MediaBudget::load(
+        &root(),
+        &client::media_budget::BudgetSelection::default(),
+    )?;
+    apply_set(app, factions, &budget)
+}
+
+/// Applies the working set of `factions` to `app`'s media under `budget`.
+fn apply_set(
+    app: &mut App,
+    factions: &[sim_types::FactionId],
+    budget: &client::media_budget::MediaBudget,
+) -> Result<client::media_budget::TierChoice, Box<dyn std::error::Error>> {
+    let world = app.world_mut();
+    let set = client::media_working_set::WorkingSet::of_factions(
+        &world.resource::<client::CatalogResource>().0,
+        &factions.iter().copied().collect(),
+    );
+    let mut status = world
+        .remove_resource::<ClientMediaStatus>()
+        .ok_or("media status")?;
+    let mut registry = world
+        .remove_resource::<FlipbookRegistry>()
+        .ok_or("registry")?;
+    let applied = status.apply_working_set(
+        &set,
+        budget,
+        &mut registry,
+        &mut world.resource_mut::<Assets<Image>>(),
+    );
+    world.insert_resource(status);
+    world.insert_resource(registry);
+    Ok(applied?)
+}
+
+/// A temporary bundle in which every catalog identity ships only a GPU file of 16-texel frames
+/// (no PNG, no mode atlas, no concept control), each naming its shipped provenance record's
+/// master, so identities whose shipped atlases are copies of one master share one upload.
+fn catalog_gpu_bundle() -> Result<(tempfile::TempDir, UnitCatalog), Box<dyn std::error::Error>> {
+    use asset_baker::gpu_texture::{ktx2_file::TextureFormat, KEY_SOURCE_PNG};
+
+    let catalog = bundle()?.catalogs.units;
+    let directory = temporary_root()?;
+    let textures = directory.path().join("textures");
+    // PERFORMANCE RATIONALE:
+    // Why: BC7 encoding dominates the fixture; ~150 identities share a few frame counts.
+    // What: encode one array per frame count and only change the master key per identity.
+    // Trade-off: every identity of one frame count has the same pixels, which no test compares.
+    let mut encoded: std::collections::BTreeMap<
+        u32,
+        asset_baker::gpu_texture::ktx2_file::TextureArray,
+    > = std::collections::BTreeMap::new();
+    for archetype in catalog.archetypes() {
+        let slug = &archetype.slug;
+        let mut meta = FlipbookAtlasMeta::load_from_ron(
+            &root().join("textures").join(format!("{slug}.flipbook.ron")),
+        )?;
+        meta.frame_width = 16;
+        meta.frame_height = 16;
+        meta.save_to_ron(&textures.join(format!("{slug}.flipbook.ron")))?;
+        let record = format!("{slug}.provenance.ron");
+        std::fs::copy(
+            root().join("textures").join(&record),
+            textures.join(&record),
+        )?;
+        let master =
+            asset_baker::provenance::MediaProvenance::load(&textures.join(&record))?.atlas_sha256;
+        let mut texture = match encoded.entry(meta.total_frames) {
+            std::collections::btree_map::Entry::Occupied(entry) => entry.get().clone(),
+            std::collections::btree_map::Entry::Vacant(entry) => entry
+                .insert(gpu_file_fixture::encode(
+                    &gpu_file_fixture::frames(16, meta.total_frames),
+                    TextureFormat::Bc7Srgb,
+                    &master,
+                )?)
+                .clone(),
+        };
+        texture.key_values.insert(KEY_SOURCE_PNG.into(), master);
+        gpu_file_fixture::write(&textures.join(format!("{slug}.ktx2")), &texture)?;
+    }
+    Ok((directory, catalog))
+}
+
+/// WP3 part 2 (D-4, §A2.2, plan §7): startup uploads no atlas, and cycling the whole catalog
+/// faction by faction holds one working set at a time: each faction's identities (with the
+/// units they create) are presentable, exactly the set's distinct uploads are resident, their
+/// bytes are the tier's count and within the budget, and the previous faction's uploads it does
+/// not share are dropped from `Assets<Image>` once Bevy processes the dropped handles.
+#[test]
+fn cycling_the_catalog_faction_by_faction_keeps_one_working_set_resident() -> TestResult {
+    let (directory, catalog) = catalog_gpu_bundle()?;
+    let mut app = app(
+        directory.path(),
+        catalog.clone(),
+        LabState::default(),
+        MediaFailurePolicy::default(),
+    )?;
+    track_images(&mut app);
+    app.update();
+    {
+        let status = app.world().resource::<ClientMediaStatus>();
+        assert!(status.failure().is_none(), "{:?}", status.failure());
+        assert!(status.has_gpu_atlases());
+        assert_eq!(
+            status.resident_gpu_textures().count(),
+            0,
+            "startup uploads none"
+        );
+        assert!(app
+            .world()
+            .resource::<FlipbookRegistry>()
+            .atlas_sources
+            .is_empty());
+    }
+    let budget = client::media_budget::MediaBudget::load(
+        &root(),
+        &client::media_budget::BudgetSelection::default(),
+    )?;
+    let walk = client::media_working_set::WorkingSet::catalog_by_faction(&catalog);
+    assert!(walk.len() > 1, "the walk crosses factions");
+    let mut previous: Vec<AssetId<Image>> = Vec::new();
+    for (faction, set) in &walk {
+        let choice = apply_set(&mut app, &[*faction], &budget)?;
+        app.update();
+        let status = app.world().resource::<ClientMediaStatus>();
+        let registry = app.world().resource::<FlipbookRegistry>();
+        let images = app.world().resource::<Assets<Image>>();
+        for id in set.identities() {
+            status.presentable(registry, id)?;
+        }
+        let resident: Vec<AssetId<Image>> =
+            status.resident_gpu_textures().map(Handle::id).collect();
+        assert_eq!(
+            resident.len(),
+            status.working_set_uploads(set).len(),
+            "{faction:?}: one upload per distinct atlas of the set"
+        );
+        let bytes: u64 = resident
+            .iter()
+            .map(|id| images.get(*id).map_or(0, |image| image.data.len() as u64))
+            .sum();
+        assert_eq!(
+            bytes, choice.bytes,
+            "{faction:?}: the tier's count is what is uploaded"
+        );
+        assert!(
+            bytes <= budget.budget_bytes,
+            "{faction:?}: within the budget"
+        );
+        for id in previous.iter().filter(|id| !resident.contains(id)) {
+            assert!(
+                images.get(*id).is_none(),
+                "{faction:?}: a released atlas is freed"
+            );
+        }
+        for archetype in catalog
+            .archetypes()
+            .filter(|arch| !set.contains(arch.unit_type_id))
+        {
+            let shares = registry
+                .get_texture(archetype.unit_type_id)
+                .is_some_and(|handle| resident.contains(&handle.id()));
+            if !shares {
+                assert!(
+                    matches!(
+                        status.require(registry, archetype.unit_type_id, AnimState::Idle),
+                        Err(ClientMediaError::NotResident { .. })
+                    ),
+                    "{faction:?}: {} lies outside the working set",
+                    archetype.slug
+                );
+            }
+        }
+        previous = resident;
+    }
+    Ok(())
+}
+
+/// WP3 part 2 (D-5, §A2.5): a tier from mip 1 uploads the file without its finest level (half
+/// the side, one level fewer); a tier change re-uploads, and the same set and tier again upload
+/// nothing new.
+#[test]
+fn a_tier_from_mip_one_uploads_from_the_second_level_and_a_tier_change_re_uploads() -> TestResult {
+    let (directory, catalog, id, _slug, _) = gpu_file_bundle(
+        asset_baker::gpu_texture::ktx2_file::TextureFormat::Bc7Srgb,
+        |_| {},
+    )?;
+    let mut app = app(
+        directory.path(),
+        catalog,
+        LabState::default(),
+        MediaFailurePolicy::default(),
+    )?;
+    track_images(&mut app);
+    app.update();
+    let faction = catalog_faction(&app, id)?;
+    let mut budget = client::media_budget::MediaBudget::load(
+        &root(),
+        &client::media_budget::BudgetSelection {
+            tier: Some("half".into()),
+            ..Default::default()
+        },
+    )?;
+    let choice = apply_set(&mut app, &[faction], &budget)?;
+    assert!(choice.forced);
+    let texture_of = |app: &App| -> Result<(AssetId<Image>, u32, u32), Box<dyn std::error::Error>> {
+        let handle = app
+            .world()
+            .resource::<FlipbookRegistry>()
+            .get_texture(id)
+            .ok_or("resident")?;
+        let image = app
+            .world()
+            .resource::<Assets<Image>>()
+            .get(&handle)
+            .ok_or("uploaded")?;
+        Ok((
+            handle.id(),
+            image.texture_descriptor.size.width,
+            image.texture_descriptor.mip_level_count,
+        ))
+    };
+    let (half, width, mips) = texture_of(&app)?;
+    assert_eq!((width, mips), (8, 2), "8 and 4 texels");
+    let summary = app
+        .world()
+        .resource::<ClientMediaStatus>()
+        .summary_text()
+        .to_owned();
+    assert!(summary.contains("Media tier half (from mip 1"), "{summary}");
+    assert!(summary.contains("(forced by --media-tier)"), "{summary}");
+    apply_set(&mut app, &[faction], &budget)?;
+    assert_eq!(
+        texture_of(&app)?.0,
+        half,
+        "the same set and tier upload nothing"
+    );
+    budget.forced = Some(0);
+    apply_set(&mut app, &[faction], &budget)?;
+    let (full, width, mips) = texture_of(&app)?;
+    assert_ne!(full, half, "a tier change re-uploads");
+    assert_eq!((width, mips), (16, 3));
+    app.update();
+    assert!(app.world().resource::<Assets<Image>>().get(half).is_none());
+    Ok(())
+}
+
+/// WP3 part 2 (D-4): the production residency system makes the Visual Lab's lineup factions
+/// resident while the Lab tab is open, uploads nothing more on later frames, and releases them
+/// when no tab shows them.
+#[test]
+fn the_residency_system_follows_the_lab_tab_and_is_idle_in_steady_state() -> TestResult {
+    let (directory, catalog, id, _slug, _) = gpu_file_bundle(
+        asset_baker::gpu_texture::ktx2_file::TextureFormat::Bc7Srgb,
+        |_| {},
+    )?;
+    let mut app = app(
+        directory.path(),
+        catalog,
+        LabState {
+            current_tab: LabTab::VisualLab,
+            ..LabState::default()
+        },
+        MediaFailurePolicy::default(),
+    )?;
+    track_images(&mut app);
+    app.add_systems(Update, client::media::apply_media_residency_system);
+    app.update();
+    let resident = |app: &App| {
+        app.world()
+            .resource::<FlipbookRegistry>()
+            .get_texture(id)
+            .map(|handle| handle.id())
+    };
+    let first = resident(&app).ok_or("the Lab's hero is resident")?;
+    {
+        let status = app.world().resource::<ClientMediaStatus>();
+        assert!(status.failure().is_none(), "{:?}", status.failure());
+        status.require(
+            app.world().resource::<FlipbookRegistry>(),
+            id,
+            AnimState::Idle,
+        )?;
+    }
+    app.update();
+    app.update();
+    assert_eq!(
+        resident(&app),
+        Some(first),
+        "no re-upload while nothing changes"
+    );
+    app.world_mut().resource_mut::<LabState>().current_tab = LabTab::LiveBattle;
+    app.update();
+    app.update();
+    assert_eq!(resident(&app), None, "no tab shows the hero's faction");
+    assert!(app.world().resource::<Assets<Image>>().get(first).is_none());
     Ok(())
 }

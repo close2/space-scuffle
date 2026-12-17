@@ -545,6 +545,13 @@ fn add_battle_pipeline_systems(app: &mut App) {
     )
     .add_systems(
         Update,
+        // The working set of a session committed this frame is resident before its first tick.
+        media::apply_media_residency_system
+            .after(battle_pipeline::BattleSet::CommitSession)
+            .before(battle_pipeline::BattleSet::AdvanceTicks),
+    )
+    .add_systems(
+        Update,
         battle_pipeline::driver::advance_battle_ticks
             .in_set(battle_pipeline::BattleSet::AdvanceTicks),
     )
@@ -1020,6 +1027,13 @@ fn insert_headless_battle(app: &mut App, root: ResolvedAssetsRoot) -> Result<(),
 
 /// The production Startup and Update systems the headless check exercises.
 fn add_headless_systems(app: &mut App) {
+    app.add_systems(
+        Update,
+        media::apply_media_residency_system
+            .before(battle_pipeline::driver::advance_battle_ticks)
+            .before(sync_lab_preview_system)
+            .before(sync_swarm_stress_system),
+    );
     // Add all production Startup systems
     app.add_systems(
         Startup,

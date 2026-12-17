@@ -32,6 +32,16 @@
 //! [`ClientMediaError::NoBlockCompression`] (charter §1.2). An atlas without a GPU file is still
 //! decoded from its PNG master, as before WP2, until the converted set is committed (work package 1b); the
 //! summary line says how many atlases came from each.
+//!
+//! **Residency** (WP3, D-4): admission uploads no GPU file. A GPU atlas is uploaded only while
+//! the working set of a session that shows it includes its identity, at the session's budget
+//! tier, and released when no working set needs it ([`residency`]). An atlas decoded from its
+//! PNG master is uploaded at admission and stays resident, as before WP3, until work package 1b
+//! removes that path.
+
+mod residency;
+
+pub use residency::{apply_media_residency_system, ResidencyRequests};
 
 use crate::bubble_shader::{AtlasOrigin, AtlasSource, FlipbookRegistry, ModeAtlas};
 use crate::media_budget::{
@@ -60,6 +70,7 @@ use bevy::{
         renderer::RenderDevice,
     },
 };
+use residency::{Residency, Slot};
 use sim_core::{ActionSet, UnitArchetype, UnitCatalog};
 use sim_types::{AnimState, UnitTypeId};
 use std::{
@@ -145,6 +156,18 @@ pub enum ClientMediaError {
         /// The first atlas (in catalog order) refused for it.
         atlas: String,
     },
+    /// An admitted identity whose atlas is not resident was requested: no working set applied
+    /// so far includes it (plan `2026-12-16-flipbook-media-memory.md` D-4). A context that shows
+    /// an identity outside its session's working set fails here rather than drawing nothing.
+    #[error("the atlas of {slug} is not resident: no session's media working set includes it")]
+    NotResident {
+        /// The identity's slug (`concept_video` for the concept control).
+        slug: String,
+    },
+    /// The media budget could not be loaded, or a tier of the working set starts beyond an
+    /// atlas's mip chain.
+    #[error("the media working set cannot be made resident: {0}")]
+    Budget(#[from] MediaBudgetError),
     /// The smog presentation could not start or continue.
     #[error(transparent)]
     Smog(#[from] crate::smog::SmogError),
@@ -153,7 +176,8 @@ pub enum ClientMediaError {
 struct Admitted {
     metadata: FlipbookAtlasMeta,
     metadata_path: PathBuf,
-    texture: Handle<Image>,
+    /// The upload its atlas shares; its handle is in [`Residency::resident`] while resident.
+    key: UploadKey,
 }
 
 struct Entry {
@@ -200,7 +224,11 @@ pub struct ClientMediaStatus {
     failure: Option<ClientMediaError>,
     failure_text: Option<String>,
     summary: String,
+    /// The admission summary, to which a working set's tier line is appended.
+    base_summary: String,
     policy: MediaFailurePolicy,
+    /// Which uploads are resident and how to upload the others.
+    residency: Residency,
 }
 
 impl ClientMediaStatus {
@@ -265,7 +293,7 @@ impl ClientMediaStatus {
             .entries
             .get(&unit_type)
             .ok_or(ClientMediaError::UnknownIdentity { unit_type })?;
-        Self::require_entry(
+        self.require_entry(
             entry,
             registry.manifests_by_id.get(&unit_type),
             registry.textures_by_id.get(&unit_type),
@@ -316,7 +344,7 @@ impl ClientMediaStatus {
         registry: &FlipbookRegistry,
         action: AnimState,
     ) -> Result<(), ClientMediaError> {
-        Self::require_entry(
+        self.require_entry(
             &self.concept,
             registry.manifests.get("concept_video"),
             registry.textures.get("concept_video"),
@@ -325,6 +353,7 @@ impl ClientMediaStatus {
     }
 
     fn require_entry(
+        &self,
         entry: &Entry,
         metadata: Option<&FlipbookAtlasMeta>,
         texture: Option<&Handle<Image>>,
@@ -338,7 +367,12 @@ impl ClientMediaStatus {
                     slug: entry.audit.slug.clone(),
                     source: source.clone(),
                 })?;
-        if metadata != Some(&admitted.metadata) || texture != Some(&admitted.texture) {
+        let resident = self.residency.resident.get(&admitted.key).ok_or_else(|| {
+            ClientMediaError::NotResident {
+                slug: entry.audit.slug.clone(),
+            }
+        })?;
+        if metadata != Some(&admitted.metadata) || texture != Some(resident) {
             return Err(ClientMediaError::BindingChanged {
                 slug: entry.audit.slug.clone(),
             });
@@ -445,6 +479,7 @@ pub fn load_registry(
     policy: MediaFailurePolicy,
 ) -> (FlipbookRegistry, ClientMediaStatus) {
     let mut registry = FlipbookRegistry::default();
+    let mut residency = Residency::new(directory, device);
     let mut atlases = SharedAtlases::default();
     let concept_media = atlases.admit(directory, "concept_video", device, None, images);
     let concept_digest = concept_media.as_ref().ok().and_then(|media| {
@@ -460,6 +495,7 @@ pub fn load_registry(
         None,
         concept_media,
         &mut registry,
+        &mut residency,
     );
     let mut entries = BTreeMap::new();
     for archetype in catalog.archetypes() {
@@ -476,29 +512,25 @@ pub fn load_registry(
             Some(archetype.unit_type_id),
             media,
             &mut registry,
+            &mut residency,
         );
         entry.publishable = catalog.publishable_actions(archetype);
         entry.creates = archetype.created_units();
         if entry.admission.is_ok() {
-            match register_modes(directory, archetype, device, images, &mut registry) {
+            match register_modes(
+                directory,
+                archetype,
+                device,
+                images,
+                &mut registry,
+                &mut residency,
+            ) {
                 Ok(modes) => entry.uploads.extend(modes),
                 Err(error) => entry.admission = Err(Arc::new(error)),
             }
         }
         entries.insert(archetype.unit_type_id, entry);
     }
-    let loaded = entries
-        .values()
-        .filter(|entry| entry.admission.is_ok())
-        .count();
-    let concept_copies = entries
-        .values()
-        .filter(|entry| entry.audit.status == MediaAuditStatus::KnownConceptDuplicate)
-        .count();
-    let from_gpu_files = entries
-        .values()
-        .filter(|entry| entry.admission.is_ok() && entry.audit.master_sha256.is_some())
-        .count();
     let no_block_compression =
         std::iter::once(&concept)
             .chain(entries.values())
@@ -515,25 +547,20 @@ pub fn load_registry(
                 _ => None,
             });
     let placeholders = label_placeholders(directory, catalog, &mut entries);
-    let mut summary = format!("Media unapproved: {loaded} exact legacy pairs ({concept_copies} concept copies); {} catalog entries unavailable. No verified build provenance.", entries.len() - loaded);
-    // Writing to a `String` cannot fail.
-    let _ = write!(
-        summary,
-        " Atlases: {from_gpu_files} from GPU files, {} decoded from PNG masters.",
-        loaded - from_gpu_files
+    let summary = admission_summary(
+        &entries,
+        placeholders.as_ref().ok().and_then(Option::as_ref),
     );
-    if let Ok(Some((count, authority))) = &placeholders {
-        // Writing to a `String` cannot fail.
-        let _ = write!(summary, " {count} interim placeholders ({authority}).");
-    }
     info!("{summary}");
     let mut status = ClientMediaStatus {
         entries,
         concept,
         failure: None,
         failure_text: None,
+        base_summary: summary.clone(),
         summary,
         policy,
+        residency,
     };
     if let Some(atlas) = no_block_compression {
         status.record_failure(ClientMediaError::NoBlockCompression { atlas });
@@ -542,6 +569,38 @@ pub fn load_registry(
         status.record_failure(error);
     }
     (registry, status)
+}
+
+/// The admission summary line: admitted and unavailable identities, concept copies, atlases
+/// from GPU files and from PNG masters, and the interim placeholders with their authorities.
+fn admission_summary(
+    entries: &BTreeMap<UnitTypeId, Entry>,
+    placeholders: Option<&(usize, String)>,
+) -> String {
+    let loaded = entries
+        .values()
+        .filter(|entry| entry.admission.is_ok())
+        .count();
+    let concept_copies = entries
+        .values()
+        .filter(|entry| entry.audit.status == MediaAuditStatus::KnownConceptDuplicate)
+        .count();
+    let from_gpu_files = entries
+        .values()
+        .filter(|entry| entry.admission.is_ok() && entry.audit.master_sha256.is_some())
+        .count();
+    let mut summary = format!("Media unapproved: {loaded} exact legacy pairs ({concept_copies} concept copies); {} catalog entries unavailable. No verified build provenance.", entries.len() - loaded);
+    // Writing to a `String` cannot fail.
+    let _ = write!(
+        summary,
+        " Atlases: {from_gpu_files} from GPU files, {} decoded from PNG masters.",
+        loaded - from_gpu_files
+    );
+    if let Some((count, authority)) = placeholders {
+        // Writing to a `String` cannot fail.
+        let _ = write!(summary, " {count} interim placeholders ({authority}).");
+    }
+    summary
 }
 
 /// Labels the identities of the bundle's placeholder list (the list beside `directory`, the
@@ -601,13 +660,14 @@ fn label_placeholders(
     Ok(Some((admitted, list.authorities())))
 }
 
-/// One identity's admitted media: its own audit and metadata, and the (possibly shared)
-/// texture array of its pixels with what it was made from.
+/// One identity's admitted media: its own audit and metadata, the (possibly shared) texture
+/// array of its pixels with what it was made from if admission uploaded it (an atlas decoded
+/// from its PNG master; a GPU file is uploaded by [`residency`]), and its upload key and
+/// footprint.
 struct AdmittedMedia {
     audit: MediaAuditRecord,
     metadata: FlipbookAtlasMeta,
-    texture: Handle<Image>,
-    source: AtlasSource,
+    uploaded: Option<(Handle<Image>, AtlasSource)>,
     upload: (UploadKey, AtlasFootprint),
 }
 
@@ -619,20 +679,13 @@ struct SharedAtlas {
     alpha_range: [u8; 2],
 }
 
-/// The GPU texture array of one GPU file and what it was made from.
-struct SharedGpuAtlas {
-    texture: Handle<Image>,
-    source: AtlasSource,
-}
-
-/// The atlases uploaded so far at startup. PNG atlases are keyed by the PNG's BLAKE3 digest and
-/// GPU files by their master's SHA-256, each with the frame split its texture array's layers
-/// follow (`frame_height`, `total_frames`; the width and strip height are the file's own, so
-/// equal masters give equal values).
+/// The atlases decoded from PNG masters and uploaded so far at startup, keyed by the PNG's
+/// BLAKE3 digest with the frame split its texture array's layers follow (`frame_height`,
+/// `total_frames`; the width and strip height are the file's own, so equal PNGs give equal
+/// values). GPU files are shared by their [`UploadKey`] in [`Residency`] instead.
 #[derive(Default)]
 struct SharedAtlases {
     by_png: BTreeMap<(String, u32, u32), SharedAtlas>,
-    by_master: BTreeMap<(String, u32, u32), SharedGpuAtlas>,
 }
 
 impl SharedAtlases {
@@ -665,7 +718,7 @@ impl SharedAtlases {
         images: &mut Assets<Image>,
     ) -> Result<AdmittedMedia, MediaLoadError> {
         if has_gpu_media(directory, slug)? {
-            return self.admit_gpu(directory, slug, device, concept_digest, images);
+            return admit_gpu(directory, slug, device, concept_digest);
         }
         let files = read_unit_media(directory, slug, device.limits)?;
         let key = (
@@ -683,8 +736,7 @@ impl SharedAtlases {
                     concept_digest,
                 ),
                 metadata: files.metadata,
-                texture: shared.texture.clone(),
-                source: shared.source.clone(),
+                uploaded: Some((shared.texture.clone(), shared.source.clone())),
                 upload,
             });
         }
@@ -703,60 +755,32 @@ impl SharedAtlases {
         Ok(AdmittedMedia {
             audit,
             metadata: media.metadata,
-            texture,
-            source,
+            uploaded: Some((texture, source)),
             upload,
         })
     }
+}
 
-    /// Admits `slug` from its GPU file alone (see the module docs), sharing the texture array
-    /// of an identity admitted earlier from a file of the same master and frame split.
-    ///
-    /// # Errors
-    /// The read and check failures of [`read_unit_gpu_media`]; [`GpuMediaError::NoBlockCompression`]
-    /// for a BC7 file on a device without BC; a level that does not decompress.
-    fn admit_gpu(
-        &mut self,
-        directory: &Path,
-        slug: &str,
-        device: MediaDevice,
-        concept_digest: Option<&str>,
-        images: &mut Assets<Image>,
-    ) -> Result<AdmittedMedia, MediaLoadError> {
-        let files = read_gpu_files(directory, slug, device)?;
-        let audit = MediaAuditRecord::loaded_gpu(slug, &files, concept_digest);
-        let upload = gpu_upload(slug, &files);
-        let metadata = files.manifest.metadata.clone();
-        let key = (
-            files.master_sha256.clone(),
-            metadata.frame_height,
-            metadata.total_frames,
-        );
-        if let Some(shared) = self.by_master.get(&key) {
-            return Ok(AdmittedMedia {
-                audit,
-                metadata,
-                texture: shared.texture.clone(),
-                source: shared.source.clone(),
-                upload,
-            });
-        }
-        let (texture, source) = upload_gpu_file(images, files)?;
-        self.by_master.insert(
-            key,
-            SharedGpuAtlas {
-                texture: texture.clone(),
-                source: source.clone(),
-            },
-        );
-        Ok(AdmittedMedia {
-            audit,
-            metadata,
-            texture,
-            source,
-            upload,
-        })
-    }
+/// Admits `slug` from its GPU file alone (see the module docs): the manifest, provenance record
+/// and KTX2 header are read and checked, and nothing is uploaded ([`residency`] uploads it when
+/// a working set needs it).
+///
+/// # Errors
+/// The read and check failures of [`read_unit_gpu_media`]; [`GpuMediaError::NoBlockCompression`]
+/// for a BC7 file on a device without BC.
+fn admit_gpu(
+    directory: &Path,
+    slug: &str,
+    device: MediaDevice,
+    concept_digest: Option<&str>,
+) -> Result<AdmittedMedia, MediaLoadError> {
+    let files = read_gpu_files(directory, slug, device)?;
+    Ok(AdmittedMedia {
+        audit: MediaAuditRecord::loaded_gpu(slug, &files, concept_digest),
+        upload: gpu_upload(slug, &files),
+        metadata: files.manifest.metadata,
+        uploaded: None,
+    })
 }
 
 /// The upload key and GPU footprint of `atlas`, decoded from a PNG with BLAKE3 digest `digest`:
@@ -824,31 +848,13 @@ fn read_gpu_files(
     Ok(files)
 }
 
-/// Decompresses `files`' levels, adds their texture array ([`gpu_texture_array`]) and returns its
-/// handle with what it was made from.
-fn upload_gpu_file(
-    images: &mut Assets<Image>,
-    files: UnitGpuMediaFiles,
-) -> Result<(Handle<Image>, AtlasSource), MediaLoadError> {
-    let origin = AtlasOrigin::Ktx2 {
-        master_sha256: files.master_sha256.clone(),
-    };
-    let array = gpu_texture_array(&files.read_levels()?);
-    let source = AtlasSource {
-        origin,
-        size: array.texture_descriptor.size,
-        dimension: array.texture_descriptor.dimension,
-        format: array.texture_descriptor.format,
-    };
-    Ok((images.add(array), source))
-}
-
 fn register(
     directory: &Path,
     slug: &str,
     unit_type: Option<UnitTypeId>,
     media: Result<AdmittedMedia, MediaLoadError>,
     registry: &mut FlipbookRegistry,
+    residency: &mut Residency,
 ) -> Entry {
     let media = match media {
         Ok(media) => media,
@@ -866,23 +872,34 @@ fn register(
     let AdmittedMedia {
         audit,
         metadata,
-        texture,
-        source,
+        uploaded,
         upload,
     } = media;
     if let Some(id) = unit_type {
-        registry.textures_by_id.insert(id, texture.clone());
         registry.manifests_by_id.insert(id, metadata.clone());
     }
-    registry.textures.insert(slug.into(), texture.clone());
     registry.manifests.insert(slug.into(), metadata.clone());
-    registry.atlas_sources.insert(texture.id(), source);
+    let slot = Slot::Atlas {
+        unit_type,
+        name: slug.to_owned(),
+    };
+    match uploaded {
+        Some((texture, source)) => {
+            slot.bind(registry, &texture);
+            registry.atlas_sources.insert(texture.id(), source);
+            residency
+                .resident
+                .entry(upload.0.clone())
+                .or_insert(texture);
+        }
+        None => residency.add_gpu_slot(&upload.0, slug, slot),
+    }
     Entry {
         audit,
         admission: Ok(Admitted {
             metadata,
             metadata_path: directory.join(format!("{slug}.flipbook.ron")),
-            texture,
+            key: upload.0.clone(),
         }),
         publishable: ActionSet::EMPTY,
         creates: Vec::new(),
@@ -997,8 +1014,8 @@ pub fn atlas_sampler() -> ImageSamplerDescriptor {
 }
 
 /// Admits the mode atlas of each of `archetype`'s modes that ships one (see the module docs)
-/// into `registry.modes_by_id`, keyed by the mode's index, and returns their upload keys and
-/// footprints.
+/// into `registry.modes_by_id`, keyed by the mode's index (a GPU file into `residency`, which
+/// binds it there while it is resident), and returns their upload keys and footprints.
 ///
 /// # Errors
 /// The first mode atlas that cannot be loaded, lacks a slice its mode needs, or belongs to a
@@ -1010,8 +1027,11 @@ fn register_modes(
     device: MediaDevice,
     images: &mut Assets<Image>,
     registry: &mut FlipbookRegistry,
+    residency: &mut Residency,
 ) -> Result<Vec<(UploadKey, AtlasFootprint)>, MediaLoadError> {
     let mut uploads = Vec::new();
+    // GPU slots join the residency only once every mode is admitted.
+    let mut gpu_slots = Vec::new();
     for (index, mode) in archetype.modes.iter().enumerate() {
         let name = ModeAtlasId {
             slug: &archetype.slug,
@@ -1025,8 +1045,8 @@ fn register_modes(
         }
         let (metadata, upload) = if gpu {
             let files = read_gpu_files(directory, &name, device)?;
-            uploads.push(gpu_upload(&name, &files));
-            (files.manifest.metadata.clone(), ModeUpload::Gpu(files))
+            let upload = gpu_upload(&name, &files);
+            (files.manifest.metadata, ModeUpload::Gpu(upload))
         } else {
             let media = load_unit_media(directory, &name, device.limits)?;
             uploads.push(png_upload(&name, &media.png_digest, &media.metadata));
@@ -1041,28 +1061,43 @@ fn register_modes(
             path: metadata_path.clone(),
             reason: "a mode index beyond 255 cannot be published by the snapshot".into(),
         })?;
-        let (texture, source) = match upload {
-            ModeUpload::Gpu(files) => upload_gpu_file(images, files)?,
-            ModeUpload::Png(media) => {
-                upload_atlas(images, &media.metadata, media.rgba, &media.png_digest)
+        match upload {
+            ModeUpload::Gpu((key, footprint)) => {
+                gpu_slots.push((
+                    key.clone(),
+                    name,
+                    Slot::Mode {
+                        unit_type: archetype.unit_type_id,
+                        index,
+                        meta: metadata,
+                    },
+                ));
+                uploads.push((key, footprint));
             }
-        };
-        registry.atlas_sources.insert(texture.id(), source);
-        registry.modes_by_id.insert(
-            (archetype.unit_type_id, index),
-            ModeAtlas {
-                meta: metadata,
-                texture,
-            },
-        );
+            ModeUpload::Png(media) => {
+                let (texture, source) =
+                    upload_atlas(images, &media.metadata, media.rgba, &media.png_digest);
+                registry.atlas_sources.insert(texture.id(), source);
+                registry.modes_by_id.insert(
+                    (archetype.unit_type_id, index),
+                    ModeAtlas {
+                        meta: metadata,
+                        texture,
+                    },
+                );
+            }
+        }
+    }
+    for (key, name, slot) in gpu_slots {
+        residency.add_gpu_slot(&key, &name, slot);
     }
     Ok(uploads)
 }
 
 /// A mode atlas's files, read and checked, before upload.
 enum ModeUpload {
-    /// Its GPU file.
-    Gpu(UnitGpuMediaFiles),
+    /// Its GPU file's upload key and footprint (uploaded by [`residency`]).
+    Gpu((UploadKey, AtlasFootprint)),
     /// Its decoded PNG master.
     Png(asset_baker::media::LoadedUnitMedia),
 }
@@ -1144,14 +1179,19 @@ mod tests {
         let copy = admit("copy")?;
         let other = admit("other")?;
         let resplit = admit("resplit")?;
+        let uploaded = |media: &AdmittedMedia| media.uploaded.clone().ok_or("a PNG is uploaded");
+        let (donor_texture, donor_source) = uploaded(&donor)?;
+        let (copy_texture, copy_source) = uploaded(&copy)?;
+        let (other_texture, other_source) = uploaded(&other)?;
+        let (resplit_texture, resplit_source) = uploaded(&resplit)?;
 
-        assert_eq!(copy.texture, donor.texture);
-        assert_eq!(copy.source, donor.source);
-        assert_ne!(other.texture, donor.texture);
-        assert_ne!(other.source.origin, donor.source.origin);
-        assert_ne!(resplit.texture, donor.texture);
-        assert_eq!(resplit.source.origin, donor.source.origin);
-        assert_ne!(resplit.source.size, donor.source.size);
+        assert_eq!(copy_texture, donor_texture);
+        assert_eq!(copy_source, donor_source);
+        assert_ne!(other_texture, donor_texture);
+        assert_ne!(other_source.origin, donor_source.origin);
+        assert_ne!(resplit_texture, donor_texture);
+        assert_eq!(resplit_source.origin, donor_source.origin);
+        assert_ne!(resplit_source.size, donor_source.size);
         // donor, other and resplit each upload one array and nothing else; the copy none.
         assert_eq!(images.len(), 3);
 
@@ -1218,7 +1258,8 @@ mod tests {
             &mut images,
         )?;
         assert_eq!(images.len(), 1, "one image per atlas, no portrait strip");
-        let image = images.get(&donor.texture).ok_or("the array is added")?;
+        let (donor_texture, donor_source) = donor.uploaded.clone().ok_or("a PNG is uploaded")?;
+        let image = images.get(&donor_texture).ok_or("the array is added")?;
         assert_eq!(image.asset_usage, RenderAssetUsages::RENDER_WORLD);
         assert!(image
             .texture_descriptor
@@ -1232,7 +1273,7 @@ mod tests {
             Some(TextureViewDimension::D2Array)
         );
         assert_eq!(
-            donor.source,
+            donor_source,
             AtlasSource {
                 origin: AtlasOrigin::Png {
                     blake3: donor.audit.png_digest.clone().ok_or("digest")?,

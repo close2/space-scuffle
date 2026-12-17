@@ -1301,3 +1301,70 @@ WP3 as amended by Amendment 2 (§A2.5 ladder, §A2.2 table), built on `media-mem
 - **Neutrals:** every archetype has a faction (`UnitArchetype::faction` is not optional), so "identities without a
   faction" is the empty set today; `derived_from` needs no rule of its own, since a derived faction's identities are
   its own archetypes and copies of one master already share one upload.
+
+## As built: WP3 part 2 (branch `media-memory-wp3`, 2026-12-17): residency
+
+Built on part 1 to the finisher's design (`~/scratch/media-memory-wp3/STATE.md`). Like WP2 and part 1 it does not
+merge to `main` before WP1b (§A2.3); every test uses fixtures, and on a bundle without GPU files (today's `main`)
+nothing changes: PNG atlases are uploaded at startup as before and residency has nothing to do.
+
+- **Admission uploads no GPU file** (D-4). `load_registry` reads and checks each GPU file's manifest, provenance
+  record and header and records its upload key and footprint; the registry holds its manifest but no texture.
+  `Admitted` keeps the upload key instead of a handle; `ClientMediaStatus::require` answers an admitted identity
+  whose upload is not resident with the new `ClientMediaError::NotResident { slug }`, so a context that shows an
+  identity outside its working set fails loudly. PNG atlases are uploaded at admission and are resident for the
+  app's lifetime (the interim path until WP1b).
+- **`client::media::residency`** (new child module of `media`). `ClientMediaStatus::apply_working_set(set, budget,
+  registry, images)` chooses the tier (`working_set_tier`), releases every resident GPU upload the set does not
+  need (all of them when the tier changed), and uploads the missing ones: the file is read and checked again, its
+  master compared with the admitted one (`BindingChanged` otherwise), the levels finer than the tier's `first_mip`
+  dropped (width and height halved per level), and the array bound in every registry slot that shares the upload
+  (identity, concept and mode-atlas slots; `atlas_sources`). Releasing drops every handle the status and the
+  registry hold. The tier's line (`MediaBudget::summary`) is appended to the admission summary. A failure is
+  `ClientMediaError::Budget` (new, `FirstMipBeyondChain`) or the file's `Unavailable`.
+- **`apply_media_residency_system`** derives the requested factions each frame: the `BattleSession`'s
+  `metadata.factions`, the factions of the Lab lineup's shown identities (`LAB_LINEUP_SLOTS`, new constant) while
+  the Visual Lab tab is open, and the swarm stress test's identity (`swarm_archetype`, now shared with
+  `sync_swarm_stress_system`) while it runs. They are gathered into a retained vector, sorted and compared with the
+  applied ones, so steady state allocates nothing; a working set is built and applied only when they or the budget
+  change. It runs after `BattleSet::CommitSession` and before `BattleSet::AdvanceTicks` in the game, before the
+  tick driver and the Lab and swarm systems in the headless check, and before `AdvanceTicks` in the editor's
+  playtest. Reading the session resource instead of hooking `commit_battle`, the playtest start and the Lab keeps
+  every start path covered without touching them, and test harnesses without the system are unaffected on PNG
+  bundles.
+- **Budget in every app:** `setup_bubble_assets_system` loads the shipped `media_budget.ron` (default selection)
+  when the bundle has GPU files and no `MediaBudget` was inserted (headless check, editor, tests); a bad file is
+  the status's failure.
+- **Lab portrait:** sized and formatted from the admitted footprints (`largest_admitted_frame`,
+  `admitted_formats`), since GPU atlases are not resident at startup; a tier from mip 1 copies a smaller frame
+  into the same portrait.
+- **Bevy constraint verified:** `a_tier_from_mip_one_…` and the catalog walk run Bevy's asset tracking
+  (`AssetPlugin`, `init_asset::<Image>`) and assert that a released atlas leaves `Assets<Image>` on the next update;
+  in the client the render world then drops its `GpuImage`. A material that still binds a released atlas keeps it
+  until its bubble is despawned.
+- **Tests** (`runtime_media_tests.rs`): `cycling_the_catalog_faction_by_faction_keeps_one_working_set_resident`
+  (every shipped identity as a 16-texel BC7 fixture naming its own master; startup uploads none; for each faction
+  of `WorkingSet::catalog_by_faction` every identity is presentable, one upload per distinct atlas is resident,
+  the uploaded bytes equal the tier's count and are within the budget, the previous faction's unshared uploads are
+  freed, and identities outside the set that share no upload are `NotResident`);
+  `a_tier_from_mip_one_uploads_from_the_second_level_and_a_tier_change_re_uploads` (8 texels, 2 levels, summary
+  "Media tier half (from mip 1 …) (forced by --media-tier)"; the same set and tier upload nothing; a tier change
+  re-uploads and frees the old array); `the_residency_system_follows_the_lab_tab_and_is_idle_in_steady_state`; the
+  WP2 admission test now checks that startup uploads nothing and the upload follows the working set.
+  `sync_steady_state_tests`, `system_ownership_tests` and the client's library tests are unchanged and green.
+
+**Decisions (scope, recorded per charter §8):**
+- **Companion composition (D-4) is deferred.** It needs the damaged-media plan's WP1 format (`SliceKey::Damaged`
+  and the `damaged` maps, branch `damaged-media-wp1`), which is on neither `main` nor this branch.
+  `UploadFootprint::companion`, the tiers' `damaged` flag and the residency's per-key upload are in place; admission
+  of `<slug>.damaged` files, the composed array (levels concatenated layer-major as `gpu_texture_array` lays them
+  out, companion slices shifted by N into the manifest's `damaged` map, composed layers checked against
+  `max_texture_array_layers`) follow in a later package once that format is merged.
+- **The catalog-cycling tests run on the CPU** over the whole shipped catalog with fixture GPU files, not inside
+  the GPU cycling captures (`attack_snapshot_gpu_tests`, the Lab cycle, `unit_cycling`): on `main` those use PNG
+  atlases, which residency never releases, so a byte assertion there would check nothing until WP1b. The GPU side
+  of an upload (BC7 with its chain) is covered by `media_alpha_gpu_tests.rs`.
+- **The concept control is in every working set** (D-4), so with GPU files it becomes resident on the first frame
+  the residency system runs, not at admission.
+- **Releasing on a tab change:** leaving the Visual Lab or the swarm stress test releases their factions' atlases
+  unless the battle session's working set holds them; returning uploads them again (an event, not steady state).

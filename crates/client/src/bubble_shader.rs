@@ -744,6 +744,10 @@ pub struct BubbleSharedMeshes {
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
 )]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each Bevy system parameter is a separate declared data dependency"
+)]
 pub fn setup_bubble_assets_system(
     mut commands: Commands<'_, '_>,
     mut meshes: ResMut<'_, Assets<Mesh>>,
@@ -752,6 +756,7 @@ pub fn setup_bubble_assets_system(
     assets_root: Option<Res<'_, crate::ResolvedAssetsRoot>>,
     render_device: Option<Res<'_, bevy::render::renderer::RenderDevice>>,
     failure_policy: Option<Res<'_, crate::media::MediaFailurePolicy>>,
+    media_budget: Option<Res<'_, crate::media_budget::MediaBudget>>,
 ) {
     // 1. Mobile Unit Sphere Mesh (radius 1.0, high-tessellation UV sphere for smooth silhouette)
     let sphere = meshes.add(Sphere::new(1.0).mesh().uv(80, 52));
@@ -771,7 +776,7 @@ pub fn setup_bubble_assets_system(
         .map_or(crate::media::MediaDevice::CPU_ONLY, |device| {
             crate::media::MediaDevice::of(device)
         });
-    let (registry, status) = crate::media::load_registry(
+    let (registry, mut status) = crate::media::load_registry(
         &textures_dir,
         &catalog.0,
         &mut images,
@@ -780,11 +785,27 @@ pub fn setup_bubble_assets_system(
             policy.clone()
         }),
     );
+    // GPU atlases are not resident yet, so the portrait is sized and formatted from what was
+    // admitted, not from what was uploaded.
     commands.insert_resource(crate::lab_portrait::LabPortrait::with_formats(
         &mut images,
-        registry.largest_frame(),
-        registry.atlas_sources.values().map(|source| source.format),
+        status.largest_admitted_frame(),
+        status.admitted_formats(),
     ));
+    if status.has_gpu_atlases() && media_budget.is_none() {
+        // An app started without `--media-budget` (headless check, editor, tests) uses the
+        // shipped file's default budget.
+        let root = assets_root
+            .as_deref()
+            .map_or_else(crate::resolve_assets_dir, |root| root.as_path().to_owned());
+        match crate::media_budget::MediaBudget::load(
+            &root,
+            &crate::media_budget::BudgetSelection::default(),
+        ) {
+            Ok(budget) => commands.insert_resource(budget),
+            Err(error) => status.record_failure(error.into()),
+        }
+    }
     commands.insert_resource(status);
     commands.insert_resource(registry);
 }
