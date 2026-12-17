@@ -173,7 +173,7 @@ fn still_lanes(
         return Ok(FlipbookLanes::fixed(0));
     };
     let span = FlipbookSpan::new(slice.start_frame, 1, 1)?;
-    Ok(FlipbookLanes::once(span, 0, true))
+    Ok(FlipbookLanes::once(span, 0, true, false))
 }
 
 /// What one snapshot entry looks like on its pooled entity.
