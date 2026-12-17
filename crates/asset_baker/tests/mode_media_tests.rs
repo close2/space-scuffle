@@ -950,6 +950,7 @@ fn a_shipped_mode_clip_with_a_standing_rejection_fails_the_audit_until_withdrawn
                 ledger: Some(&ledger),
                 styles: None,
                 media_repository: None,
+                clips_retained: false,
             },
         )
     };
@@ -985,6 +986,7 @@ fn a_shipped_mode_clip_with_a_standing_rejection_fails_the_audit_until_withdrawn
             ledger: None,
             styles: None,
             media_repository: None,
+            clips_retained: false,
         },
     );
     assert_eq!(unsupplied.len(), 4, "{unsupplied:?}");
@@ -993,6 +995,64 @@ fn a_shipped_mode_clip_with_a_standing_rejection_fails_the_audit_until_withdrawn
         reason,
         UnverifiedReason::ModeClipMismatch { slot, .. } if *slot == enter
     )));
+}
+
+/// A retained mode atlas (owner decision of 2026-12-16: `assets/videos/` removed; listed in
+/// `mode_atlases` of the placeholder list) verifies without its clips, while every other check
+/// still runs: the same atlas with its clips deleted fails unless retained, a retained atlas
+/// whose PNG changed or whose ledger misses a download line still fails, and
+/// `retained_clips` names every clip the audit could not check.
+#[test]
+fn a_retained_mode_atlas_verifies_without_its_clips_but_keeps_every_other_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = bake_fixture_atlas(dir.path());
+    std::fs::remove_dir_all(&fixture.videos).unwrap();
+    let ledger = read_ledger_numbered(&fixture.ledger_path).unwrap();
+    let verify = |clips_retained: bool, ledger: Option<&[asset_baker::ledger::NumberedRecord]>| {
+        verify_mode_provenance(
+            FIXTURE_ID.slug,
+            FIXTURE_ID.stance,
+            &ModeVerifyContext {
+                textures_dir: &fixture.textures,
+                videos_dir: &fixture.videos,
+                ledger,
+                styles: None,
+                media_repository: None,
+                clips_retained,
+            },
+        )
+    };
+    let missing = verify(false, Some(&ledger));
+    assert_eq!(missing.len(), 4, "every absent clip fails: {missing:?}");
+    assert!(missing
+        .iter()
+        .all(|reason| matches!(reason, UnverifiedReason::ModeClipMismatch { .. })));
+    assert_eq!(
+        verify(true, Some(&ledger)),
+        Vec::new(),
+        "retained, it verifies"
+    );
+    assert!(
+        !verify(true, Some(&ledger[..ledger.len() - 1])).is_empty(),
+        "a missing download line still fails"
+    );
+    let unchecked = asset_baker::provenance::retained_clips(&fixture.record);
+    assert_eq!(unchecked.len(), 4, "{unchecked:?}");
+    let leave = FIXTURE_ID.clip_file(SliceKey::Morph(Morph::Leave));
+    assert!(
+        unchecked.iter().any(|line| line.contains(&leave)),
+        "{unchecked:?}"
+    );
+    let png = fixture
+        .textures
+        .join(format!("{}.png", FIXTURE_ID.atlas_name()));
+    let mut bytes = std::fs::read(&png).unwrap();
+    bytes.push(0);
+    std::fs::write(&png, bytes).unwrap();
+    assert!(
+        !verify(true, Some(&ledger)).is_empty(),
+        "a changed atlas still fails"
+    );
 }
 
 #[test]

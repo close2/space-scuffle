@@ -18,6 +18,14 @@
 // matting WP-H4e baked the last Sylvan Swarm and Nocturne Coven identities and the Directorate's
 // Hellbat and Battlecruiser analogues, so the Swarm's, the Coven's and the Directorate's grants
 // left this list.
+//
+// Retained mode atlases (`mode_atlases`, owner decision of 2026-12-16 removing assets/videos/ from
+// main; charter §1.2, Q0223 (b)): the burrowed and siege-mode atlases were baked from clips that
+// lived only in assets/videos/, which the owner removed and will re-create. Each keeps its own
+// committed bake, PNG and manifest byte for byte, as its placeholder image; it has no donor. The
+// audit checks everything but the absent clips' bytes, names those clips as unchecked and grades
+// the atlas InterimPlaceholder; the client labels the unit. Remove an entry in the commit that
+// installs the mode atlas re-baked from the re-created clips.
 (
     format_version: 2,
     grants: [
@@ -29,6 +37,22 @@
                 // Enclave's verified ground donors are the templars' it merges from, so the
                 // Directorate's ground unit of its footprint (radius 1).
                 (slug: "twin_soul_avatar", donor: "colossus_mech"),
+            ],
+        ),
+        (
+            authority: "owner 2026-12-16 (assets/videos removed), Q0223 (b)",
+            faction: "automaton_directorate",
+            placeholders: [],
+            mode_atlases: [
+                (slug: "railgun_crawler", mode: "siege_mode"),
+            ],
+        ),
+        (
+            authority: "owner 2026-12-16 (assets/videos removed), Q0223 (b)",
+            faction: "sylvan_swarm",
+            placeholders: [],
+            mode_atlases: [
+                (slug: "burrow_scorpion", mode: "burrowed"),
             ],
         ),
     ],

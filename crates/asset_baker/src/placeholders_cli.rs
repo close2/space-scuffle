@@ -113,9 +113,15 @@ pub fn run(assets: Option<&Path>, command: PlaceholdersCommand) -> RunResult {
             let report = audit_media(&root, catalog, &inputs);
             let problems = report.placeholder_problems(Some(&list));
             let count = report.interim_placeholders().count();
+            let retained = report
+                .mode_entries
+                .iter()
+                .filter(|entry| entry.placeholder_authority.is_some())
+                .count();
             if problems.is_empty() {
                 println!(
-                    "==> {count} interim placeholder(s) ({}), every listed one installed.",
+                    "==> {count} interim placeholder(s) and {retained} retained mode atlas(es) \
+                     ({}), every listed one installed.",
                     list.authorities()
                 );
                 Ok(())
