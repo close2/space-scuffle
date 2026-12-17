@@ -4535,3 +4535,75 @@ HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016); XD was not played; no harness fami
     B-294 cause 1 open; a draft owner question is in plan §55.10 for the orchestrator to number and file.
   - `wt/` (the detached worktree of `a86c5f97`) may now be removed.
 - **The next evidence block** is the orchestrator's (parallel rounds hold §10.65–§10.66 and §10.68+).
+
+### 10.71 Amendment 55 (diagnosis: B-273 traced; plan §59)
+
+Diagnosis agent, 2026-12-17, branch `b273-trace` (`origin/main` `79dce325`). **No held-out set was played, traced,
+replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016), and XD 7,000,001–7,010,000 (the range
+§14.6 measured) was not used. The seeds are **XD 7,010,001–7,012,000, `enemy-press` only**: development by §14.2's
+registration, and no `enemy-press` figure of that range existed before this round. Nothing was tuned or built.
+
+- **Scratch** `~/scratch/b273-trace/` (never committed): `mh-b273` (the harness example `movement_harness`, release,
+  `79dce325`); `b273_trace.rs` (the trace tool, a throw-away `sim_core` example removed before the commit) with its
+  binaries `b273-tr` and `b273-tr2`; `ep-{solver,horizon}.csv` (the sweep); `params.txt`, `sample.txt`,
+  `deficit-sample.txt`; `h/`, `s/`, `h2/` (per-scene traces); `classify2.py` (the pre-registered classifier),
+  `classify3.py` (with the refinement), `class-prereg.txt`, `class-refined.txt`, `class-def-prereg.txt`,
+  `class-def-refined.txt`, `iiw*.txt` (the class (ii) walkers); `STATE.md` (the rules as written before each step).
+- **Sweep** (`mh-b273 --family enemy-press --from 7010001 --count 2000 --pipeline solver|horizon`):
+
+| Scenes | `Solver` completions | `Horizon` completions | Scenes with a completion (S / H) | H < S (deficit) / H > S |
+|---|---:|---:|---|---|
+| all 2,000 | 314 | 251 | 57 / 49 | 44 / 39 |
+| idle stance, 693 | 287 | 190 (−34 %) | 43 / 23 | 38 / 18 |
+
+  The 38 idle deficit scenes hold 229 of the lost completions; enemy-moved unit-ticks per deficit scene S 575.3,
+  H 313.8. This reproduces §14.6's direction and size on a fresh range (idle −34 % here; §14.6 −39 % idle).
+- **Trace tool.** Plays a scene through `ScenePlay` exactly as the harness does and records, per attack-mover:
+  shots (the weapon cooldown restarting), route outcomes (`PursuitAbandoned`, `NoProgress`), ticks standing still,
+  its order and target, its `MovementMemory` (slot claim, leash origin), and at ticks T−101 and T−1 (T = the scene's
+  bound) two breadth-first searches on a 0.125-unit grid of the walker's free centre positions: **strict** (every
+  other unit an obstacle) and **relaxed** (only enemies and friends inside an enemy's weapon band; a waiting friend
+  may be nudged), each asking whether a free position inside the weapon band of its own target, or of any enemy, is
+  reachable. `h2/` adds the nearest such position (enemy, path length, edge distance) and the free and reachable
+  angles of the engagement ring at `r + R + range − 0.02` (720 samples), at contact tolerance 0.
+- **What the idle scenes are.** The idle enemies are unarmed. Hit, a helpless idle unit flees 5 world units from its
+  attacker (`target_acquisition.rs`, `HELPLESS_FLEE_DISTANCE`, StarCraft II's flight of a unit that cannot answer).
+  The attackers come from the west, so the line breaks up eastward, toward the walkers' goal (44, 24). A walker
+  "completes" only if it reaches the goal and never holds an enemy then; one that acquires an enemy attacks it
+  (1,000,000 life) for the rest of the scene, as a StarCraft II attack-mover does.
+- **The gap's mechanism (38 deficit scenes, traced under both arms).** Of `Solver`'s 171 walkers complete at the
+  bound, 163 hold an attack order at the bound under `Horizon`. `Horizon`'s nearest enemy ends within 6 of the goal
+  in 29 of 38 scenes (`Solver` 4 of 38) and nearer the goal than `Solver`'s in 35 of 38. Under `Horizon` the fled
+  enemies stop near the goal and the walkers arriving there acquire them inside scan range 5.5; under `Solver` the
+  walkers' contact carries the enemies on, away from the goal (the enemy-moved figure above). The trace's
+  completion proxy (no order and no give-up at the bound) differs from the harness's (a walker counted once it
+  first arrives) in 10 scenes, where `Solver`'s walkers arrived and later took an enemy.
+- **Classification** (rules in plan §59.2, written to `STATE.md` before the traces they apply to):
+
+| Set | Pre-registered (i) / (ii) / (iii) | Refined (i) / (ii) / (iii) |
+|---|---|---|
+| first 200 idle seeds (7,010,003 … 7,010,598) | 56 / 68 / 76 | 59 / 9 / 132 |
+| the 38 idle deficit scenes (7 of them in the 200) | 11 / 12 / 15 | 14 / 3 / 21 |
+
+  Walkers of the 200 not complete at the bound: engaged 2,689; waiting at a full ring 2,025; pursuing 1,243; given up
+  (`PursuitAbandoned`) 1,092; pre-registered path-open 721, of which the free position is on an enemy beyond scan
+  range 606, only inside the band off the engagement ring 71, a sliver of ring touching the map edge 23 (the walker's
+  disc 0.000–0.015 from the boundary: 7,010,494's enemy 1 at (47.08, 1.30), 7,010,552's enemy 3 at (47.44, 23.15),
+  free arc 266.5°–269.5°), and **the frozen leashed chase 21**; other 23.
+- **(ii): the frozen leashed chase.** 21 walkers in 9 of the 200 (7,010,144: 12, 13, 20, 28; 7,010,146: 22, 30, 31,
+  38, 46, 53, 61; 7,010,165: 18; 7,010,184: 7; 7,010,199: 13, 14, 20; 7,010,242: 7; 7,010,486: 33; 7,010,552: 30, 50;
+  7,010,570: 52) and 9 in 3 of the deficit scenes (7,011,262: 40; 7,011,654: 9, 15, 23; 7,011,894: 20, 21, 25, 26, 27).
+  Each chased a fleeing enemy toward the map's edge and stands 0.7–24 units (edge to edge) from it for 55–460 ticks, its target's ring
+  open (e.g. 7,010,144 walker 12 at (36.26, 0.56), target at (16.66, 0.39), ring 242 angles free, 238 reachable),
+  its slot claim the point it stands on (`FrontierAim::Stand`), and its target's ring wholly beyond the
+  21-unit `AcquireLeashRadius` from where the chase began (target 21.2–38.3 from the leash origin, less the ring's
+  radius), or the walker itself beyond it (21.08–22.40). The frontier offers no ring angle outside the leash
+  (`frontier.rs` `prefilter_candidate_angle`), so the evaluation falls to standby and the walker stands; and a
+  `Horizon` stand returns from `prepare_pursuit` (`locomotion.rs`) before `chase_target`, whose step stage holds the
+  leash give-up (`beyond_leash`, `abandon_pursuit`). The chase is therefore neither continued to the leash nor given
+  up: the walker holds an attack order on an enemy it never approaches.
+- **(iii)** is in every scene a walker that gave its chase up (`PursuitAbandoned` after it passed the leash, 1,092
+  walkers in the 200): a fleeing helpless enemy chased past 21 units, StarCraft II's leash, correct. Besides that,
+  3 scenes of the 200 and 4 of the 38 have walkers still walking their attack-move or unclassified at the bound.
+- **Process.** The sweep and traces ran unlocked at 3–4 threads per arm (load average 60–100 from other agents;
+  the gate lock was held by another agent's quick gate); about 75 minutes of wall time in all. No process remains.

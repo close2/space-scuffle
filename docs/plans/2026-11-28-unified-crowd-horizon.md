@@ -15112,3 +15112,85 @@ need nothing: the rule reads the weapon's melee flag and an entity field.
 The next `Horizon` amendment number after this one is the orchestrator's (parallel rounds hold Amendments 49–50 and
 52+); this amendment takes Amendment 51 / §55, `WP102`–`WP103`, S-H147–S-H151, `D-H25` and evidence §10.67 as
 pre-assigned.
+
+## 59. Amendment 55 (diagnosis agent for the orchestrator, 2026-12-17) — B-273 Traced: `Horizon`'s Missing `enemy-press` Completions Are Walkers That Acquire the Fled Enemies `Solver` Shoves Away (Class (i)); One StarCraft II Deviation Found Beside It, the Frozen Leashed Chase; Rule `D-H27` Outlined, Not Built
+
+Evidence: `docs/evidence/2026-11-28-unified-crowd-horizon.md` §10.71. Pre-assigned numbers: Amendment 55, §59,
+evidence §10.71; `WP106`, S-H157 and `D-H27` are reserved for the next step of §59.5 and nothing is built here.
+
+### 59.1 The question and the seeds
+
+§14.6 registered B-273: on XD, `Horizon` completes about 31 % fewer `enemy-press` walkers than `Solver`, almost all
+in idle-stance scenes, where `Solver`'s completing scenes move the enemy line by contact (forbidden: enemies never
+push). Open: do `Horizon`'s walkers also stall where a StarCraft II 5.0.14 unit would path round (a bug), or only
+where the only way through is moving enemies (correct)?
+
+Seeds: **XD 7,010,001–7,012,000, `enemy-press`** (development by §14.2; XD 7,000,001–7,010,000, which §14.6 used,
+was left alone at the orchestrator's instruction; no held-out set). The sweep reproduces the gap on this fresh
+range: idle scenes `Solver` 287, `Horizon` 190 completions (−34 %), in 38 deficit scenes (§10.71).
+
+### 59.2 Classification rules (written before the traces they apply to)
+
+A walker not complete at the scene's bound T is read at T−101 and T−1 (§10.71's trace tool):
+- **engaged:** in an enemy's weapon band and fired within 30 ticks; **pursuing:** an attack order, moved within 50
+  ticks; **ring full:** still ≥ 50 ticks, no free band position on any enemy reachable even with waiting friends
+  passable; **path open:** still ≥ 50 ticks, such a position reachable at both reads; **other:** gave up, still on
+  its attack-move, anything else.
+- Scene: **(ii)** if any walker is path-open, else **(i)** if all are engaged, pursuing or ring-full, else **(iii)**.
+- **Refinement** (recorded in `STATE.md` after the first 60 scenes showed most path-open walkers' position on
+  another enemy, before the re-trace): a path-open walker is (ii) only if the free position is on the engagement
+  ring of its own target (reachable at both reads), or on another enemy within acquisition (scan range 5.5, edge to
+  edge); one whose only free position is on an enemy beyond scan range, or inside the band off the ring, counts
+  with (i). Read afterwards, by hand: a ring "free" only in a sliver whose walker disc touches the map's edge
+  (0.000–0.015 from it) is not a position the terrain offers, and counts with (i).
+
+### 59.3 Findings
+
+1. **The gap is class (i): the walkers that `Solver` completes acquire enemies under `Horizon`.** The idle enemies
+   are unarmed; hit, each flees 5 units from its attacker (StarCraft II's flight of a unit that cannot answer), so
+   the broken line drifts east toward the walkers' goal. Under `Horizon` the fled enemies stop there: the nearest
+   ends within 6 units of the goal in 29 of 38 deficit scenes (`Solver` 4) and nearer than under `Solver` in 35.
+   The walkers that reach the goal acquire them inside scan range and attack, as a StarCraft II attack-mover does;
+   163 of `Solver`'s 171 walkers complete at the bound hold an attack order under `Horizon`. Under `Solver` the
+   walkers' contact carries the enemies on (enemy-moved unit-ticks 575 against 314 per deficit scene), out of
+   the goal's scan range. The completions `Horizon` lacks are the ones the forbidden shove bought.
+2. **Of 200 idle scenes** (the first 200 idle seeds of the range) the refined classes are (i) 59, (ii) 9, (iii) 132;
+   of the 38 deficit scenes (i) 14, (ii) 3, (iii) 21 (pre-registered, before the refinement: 56 / 68 / 76 and
+   11 / 12 / 15). Every (iii) scene holds a chase given up at the leash (`PursuitAbandoned` after the walker passed
+   5.0.14's `AcquireLeashRadius` 21 chasing a fleeing enemy: correct); 3 of the 200 and 4 of the 38 also hold a
+   walker still on its attack-move or unclassified at the bound.
+3. **No walker stalls where a StarCraft II unit would path round to a free position at its target or at an enemy in
+   acquisition range**, once the frozen chases of item 4 are set apart: the 721 pre-registered path-open walkers of
+   the 200 are 606 whose free positions lie on enemies beyond scan range (a StarCraft II unit would not see them),
+   71 whose only free positions lie inside the band off the ring, 23 at map-edge slivers, and 21 frozen chases.
+4. **Class (ii), one mechanism: the frozen leashed chase.** 21 walkers in 9 of the 200 scenes and 9 in 3 of the
+   deficit scenes chased a fleeing enemy toward the map's edge and stand, for 55–460 ticks, short of it with an
+   attack order and an open ring, because the target's whole ring lies beyond the 21-unit leash from where the chase
+   began (or the walker already stands beyond it). The `Horizon` frontier offers no ring angle outside the leash, so
+   its evaluation is a standby and the walker stands (`FrontierAim::Stand`); a `Horizon` stand returns from
+   `prepare_pursuit` before `chase_target`, whose step stage holds the leash give-up, so the chase is neither
+   continued to the leash nor given up. StarCraft II's unit walks on until the leash ends the chase, then resumes its
+   attack-move. **Effect on B-273:** none on the harness's count (a given-up walker is never counted complete); it
+   is a behaviour deviation of its own, not the gap's cause.
+
+### 59.4 B-273 restated
+
+`DESIGN.md` §4 B-273 is restated as traced: the completion gap is correct behaviour under "enemies never push"
+(class (i)); its remaining open part is the frozen leashed chase of §59.3 item 4, with `D-H27` outlined (§59.5).
+`enemy-press` completions stay judged against `Horizon`'s own figure (§14.11), not `Solver`'s.
+
+### 59.5 Next step (outline only; numbers reserved, nothing built)
+
+- **Rule `D-H27`, a stand the leash alone makes is a chase.** For an `Acquired` chase, a frontier evaluation that
+  stands only because the leash removed every free angle of the ring (with the leash ignored, the ring has an
+  admissible angle) is a straight chase, like `D-H7f` rule 3 for terrain: the step stage then runs, and its leash
+  give-up (`beyond_leash`) ends the chase once the walker passes 21 units, after which the unit resumes its
+  attack-move. A walker already beyond the leash gives the chase up on its next tick.
+- **`WP106` (S):** the rule in `movement/frontier.rs` and `movement/locomotion.rs`; unit tests of the predicate;
+  an integration test on a development scene of §10.71's list (7,010,144 walker 12: it gives the chase up and
+  resumes its attack-move within the leash's walk); `Solver` byte-identical (a `Horizon` rule).
+- **Stop rule S-H157 (to be fixed with the trial's bars in the planning round, before any build):** stop if the
+  development matrix or any harness family's development figures move beyond `Horizon`'s own ranges, or a new
+  give-up or deadlock appears outside `enemy-press`.
+- **Priority:** low. It changes no harness completion figure and occurs where a helpless enemy is chased to the map's
+  edge; it belongs with the next `Horizon` fix round rather than its own trial.
