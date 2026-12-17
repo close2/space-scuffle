@@ -1647,29 +1647,53 @@ fn every_shipped_provenance_file_verifies() {
         .entries
         .iter()
         .any(|entry| entry.status == MediaAuditStatus::Verified));
-    // Every shipped mode atlas verifies too: its clips match, cite their download lines, and
-    // none has a standing review rejection in the ledger.
+    // Every shipped mode atlas verifies too: its clips match (or, for a retained interim
+    // placeholder whose clips left the bundle, are named as unchecked), cite their download
+    // lines, and none has a standing review rejection in the ledger.
     assert!(!report.mode_entries.is_empty(), "WP13 ships mode atlases");
     for entry in &report.mode_entries {
         assert!(entry.unverified.is_empty(), "{}", entry.summary());
+        match entry.status {
+            MediaAuditStatus::Verified => assert!(entry.unchecked.is_empty(), "{entry:?}"),
+            MediaAuditStatus::InterimPlaceholder => {
+                assert!(entry.placeholder_authority.is_some(), "{entry:?}");
+                assert!(!entry.unchecked.is_empty(), "{entry:?}");
+                assert!(
+                    report
+                        .not_checked_here
+                        .iter()
+                        .any(|line| line.starts_with(&format!("{}:", entry.atlas))),
+                    "the report says what it did not check: {:?}",
+                    report.not_checked_here
+                );
+            }
+            other => panic!("{}: {other:?}", entry.atlas),
+        }
     }
+    assert!(
+        report.not_checked_here[0].contains("verify-media"),
+        "{:?}",
+        report.not_checked_here
+    );
 }
 
 #[test]
 fn a_strict_audit_fails_on_an_unverified_mode_atlas() {
     let report = |unverified: Vec<UnverifiedReason>| MediaAuditReport {
-        format_version: 2,
+        format_version: 4,
         digest_algorithm: "BLAKE3-256 lowercase hex",
         strict_accepted: true,
         ledger_supplied: true,
         concept_failure: None,
         entries: Vec::new(),
         duplicate_groups: Vec::new(),
-        mode_entries: vec![asset_baker::media_audit::ModeAuditRecord {
-            atlas: "unit-mode".into(),
+        mode_entries: vec![asset_baker::media_audit::ModeAuditRecord::graded(
+            "unit-mode".into(),
             unverified,
-        }],
+            None,
+        )],
         placeholder_problems: Vec::new(),
+        not_checked_here: Vec::new(),
     };
     assert!(report(Vec::new()).require_verified().is_ok());
     let rejected = report(vec![UnverifiedReason::ModeClipRejected {
@@ -1766,10 +1790,19 @@ mod t9 {
 
     const FFMPEG: &str = "/usr/bin/ffmpeg";
 
-    /// A review hard unit's real clip (`shock_golem` Idle, its torso hollowed on the bubble
-    /// branch), whose scale lock finds no zoom to remove.
+    /// A temporary clip of a Veo clip's shape (`common::loop_clip::veo_shaped_clip`), made once
+    /// per test process: the review hard unit's real clip this test once read left the bundle
+    /// with `assets/videos/` (owner decision of 2026-12-16). T-9 checks the decoder's byte
+    /// identity, which depends on the clip's shape and tags, not on its picture.
     fn hard_unit_clip() -> PathBuf {
-        shipped_assets().join("videos/shock_golem_idle.mp4")
+        static CLIP: std::sync::OnceLock<(tempfile::TempDir, PathBuf)> = std::sync::OnceLock::new();
+        CLIP.get_or_init(|| {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let clip = common::loop_clip::veo_shaped_clip(dir.path(), "t9_idle.mp4");
+            (dir, clip)
+        })
+        .1
+        .clone()
     }
 
     /// Bakes the clip as Idle with a scale-locked seam repair (the supersampled decode) and as

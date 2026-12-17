@@ -52,6 +52,7 @@ pub mod glass_shadow;
 pub mod indicators;
 pub mod input_bindings;
 pub mod input_policy;
+pub mod lab_portrait;
 pub mod lab_stage;
 pub mod lab_ui;
 pub mod media;
@@ -72,8 +73,8 @@ pub mod vfx;
 
 pub use assets::{try_resolve_assets_dir, AssetsDirError, ResolvedAssetsRoot};
 pub use bubble_shader::{
-    setup_bubble_assets_system, sync_bubbles_system, BubbleDomeMaterial, BubbleInstance,
-    BubbleSharedMeshes, BubbleUniformGpu, FlipbookRegistry,
+    setup_bubble_assets_system, sync_bubbles_system, AtlasSource, BubbleDomeMaterial,
+    BubbleInstance, BubbleSharedMeshes, BubbleUniformGpu, FlipbookRegistry,
 };
 pub use camera::{
     camera_control_system, update_camera_system, RtsCamera, DEFAULT_CAMERA_PITCH_RAD,
@@ -498,6 +499,7 @@ fn add_scene_plugins(app: &mut App) {
 fn add_material_and_feature_plugins(app: &mut App) {
     app.add_plugins(transparent_order::TransparentOrderPlugin)
         .add_plugins(bubble_shader::BubbleDomeMaterialPlugin)
+        .add_plugins(lab_portrait::LabPortraitPlugin)
         .add_plugins(MaterialPlugin::<SelectionRingMaterial>::default())
         .add_plugins(bubble_optics::BubbleOpticsPlugin)
         .add_plugins(glass_shadow::GlassShadowPlugin)

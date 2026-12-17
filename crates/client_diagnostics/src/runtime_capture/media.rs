@@ -1,7 +1,10 @@
 //! Exact on-disk unit media and material-binding evidence for fixed-bundle captures.
 //!
-//! Capture independently validates the selected slug's real PNG/metadata against
-//! actual GPU image data, detecting post-admission registry/material mutation.
+//! Capture independently validates the selected slug's real PNG/metadata against the
+//! registered atlas texture, detecting post-admission registry/material mutation. Atlas
+//! textures live only in the render world (B-388), so the texture's pixels are identified by
+//! the BLAKE3 digest of the PNG they were decoded from ([`client::AtlasSource`]), which must
+//! equal the digest of the file on disk, and its shape by the recorded size and format.
 //! Successful immutable asset/metadata pairs are cached only for this capture run;
 //! live content authoring during a run is outside the fixed-bundle contract.
 
@@ -18,7 +21,7 @@ pub(super) struct MediaBinding<'a> {
     pub registered_texture: &'a Handle<Image>,
     pub material_texture: &'a Handle<Image>,
     pub metadata: &'a FlipbookAtlasMeta,
-    pub image: &'a Image,
+    pub source: &'a client::AtlasSource,
 }
 
 #[derive(Default)]
@@ -52,7 +55,7 @@ impl ValidatedMedia {
         {
             return Ok(());
         }
-        validate_source(root, binding.slug, binding.metadata, binding.image)?;
+        validate_source(root, binding.slug, binding.metadata, binding.source)?;
         self.verified.insert(
             binding.unit_type,
             (binding.registered_texture.id(), binding.metadata.clone()),
@@ -65,7 +68,7 @@ fn validate_source(
     root: &Path,
     slug: &str,
     registered_meta: &FlipbookAtlasMeta,
-    image: &Image,
+    source: &client::AtlasSource,
 ) -> Result<(), CaptureError> {
     let meta_path = root.join("textures").join(format!("{slug}.flipbook.ron"));
     let image_path = root.join("textures").join(format!("{slug}.png"));
@@ -90,27 +93,27 @@ fn validate_source(
         .frame_height
         .checked_mul(meta.total_frames)
         .ok_or_else(|| mismatch("authored strip height overflows"))?;
-    let decoded = image::open(&image_path)
-        .map_err(|source| CaptureError::MediaImage {
-            path: image_path.clone(),
-            source,
-        })?
-        .to_rgba8();
-    if decoded.dimensions() != (meta.frame_width, height) {
+    let image_error = |source| CaptureError::MediaImage {
+        path: image_path.clone(),
+        source,
+    };
+    let png = std::fs::read(&image_path)
+        .map_err(|error| image_error(image::ImageError::IoError(error)))?;
+    let decoded = image::load_from_memory(&png).map_err(image_error)?;
+    if (decoded.width(), decoded.height()) != (meta.frame_width, height) {
         return Err(mismatch(
             "PNG dimensions differ from the authored vertical strip",
         ));
     }
-    let descriptor = &image.texture_descriptor;
-    if descriptor.size.width != meta.frame_width
-        || descriptor.size.height != meta.frame_height
-        || descriptor.size.depth_or_array_layers != meta.total_frames
-        || descriptor.dimension != TextureDimension::D2
-        || descriptor.format != TextureFormat::Rgba8UnormSrgb
-        || image.data != *decoded.as_raw()
+    if source.size.width != meta.frame_width
+        || source.size.height != meta.frame_height
+        || source.size.depth_or_array_layers != meta.total_frames
+        || source.dimension != TextureDimension::D2
+        || source.format != TextureFormat::Rgba8UnormSrgb
+        || source.png_digest != blake3::hash(&png).to_hex().as_str()
     {
         return Err(mismatch(
-            "registered GPU array dimensions/format/bytes differ from the actual PNG",
+            "registered GPU array dimensions/format/source PNG differ from the actual PNG",
         ));
     }
     Ok(())
@@ -119,12 +122,16 @@ fn validate_source(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::render::{render_asset::RenderAssetUsages, render_resource::Extent3d};
+    use bevy::render::render_resource::Extent3d;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-    fn real_asset(
-    ) -> Result<(std::path::PathBuf, FlipbookAtlasMeta, Image), Box<dyn std::error::Error>> {
+    /// The shipped showcase hero's root, metadata, and the atlas source the client records for
+    /// it.
+    fn real_asset() -> Result<
+        (std::path::PathBuf, FlipbookAtlasMeta, client::AtlasSource),
+        Box<dyn std::error::Error>,
+    > {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
         let catalog =
             sim_core::catalog::RuntimeCatalogs::load_from_directory(root.join("catalog"))?;
@@ -138,37 +145,36 @@ mod tests {
                 .join("textures")
                 .join(format!("{}.flipbook.ron", archetype.slug)),
         )?;
-        let data = image::open(
+        let png = std::fs::read(
             root.join("textures")
                 .join(format!("{}.png", archetype.slug)),
-        )?
-        .to_rgba8()
-        .into_raw();
-        let image = Image::new(
-            Extent3d {
+        )?;
+        let source = client::AtlasSource {
+            png_digest: blake3::hash(&png).to_hex().to_string(),
+            size: Extent3d {
                 width: meta.frame_width,
                 height: meta.frame_height,
                 depth_or_array_layers: meta.total_frames,
             },
-            TextureDimension::D2,
-            data,
-            TextureFormat::Rgba8UnormSrgb,
-            RenderAssetUsages::default(),
-        );
-        Ok((root, meta, image))
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8UnormSrgb,
+        };
+        Ok((root, meta, source))
     }
 
     #[test]
     fn real_pair_matches_actual_array_and_changed_bytes_or_dimensions_fail() -> TestResult {
         let (root, meta, mut image) = real_asset()?;
         validate_source(&root, &meta.name, &meta, &image)?;
-        image.data[0] ^= 1;
+        let digest = image.png_digest.clone();
+        // A texture decoded from other bytes has another digest.
+        image.png_digest = blake3::hash(b"other bytes").to_hex().to_string();
         assert!(matches!(
             validate_source(&root, &meta.name, &meta, &image),
             Err(CaptureError::MediaMismatch { .. })
         ));
-        image.data[0] ^= 1;
-        image.texture_descriptor.size.height += 1;
+        image.png_digest = digest;
+        image.size.height += 1;
         assert!(matches!(
             validate_source(&root, &meta.name, &meta, &image),
             Err(CaptureError::MediaMismatch { .. })
@@ -209,8 +215,8 @@ mod tests {
     fn actual_material_handle_is_checked_even_after_successful_cache_entry() -> TestResult {
         let (root, meta, image) = real_asset()?;
         let mut images = Assets::<Image>::default();
-        let expected = images.add(image.clone());
-        let wrong = images.add(image.clone());
+        let expected = images.add(Image::default());
+        let wrong = images.add(Image::default());
         let mut cache = ValidatedMedia::default();
         for material in [&expected, &wrong] {
             let result = cache.validate(
@@ -221,7 +227,7 @@ mod tests {
                     registered_texture: &expected,
                     material_texture: material,
                     metadata: &meta,
-                    image: &image,
+                    source: &image,
                 },
             );
             if material == &expected {

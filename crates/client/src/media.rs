@@ -16,10 +16,13 @@
 //! `2026-12-15-swarm-playable.md`, D-6 and Amendment 2; owner answers Q0223 (b) and
 //! Q0227 (b)) is admitted exactly like any other, from its own files; this module only reads the
 //! list once to label it: its line, "Interim placeholder media: shows <donor>", is built at
-//! load, and the summary counts the placeholders and names the grants' authorities. Nothing is
+//! load, and the summary counts the placeholders and names the grants' authorities. A retained
+//! mode atlas the list names (`mode_atlases`, owner decision of 2026-12-16: its clips left the
+//! bundle with `assets/videos/`) labels its unit "Interim placeholder media: <mode> mode keeps
+//! its earlier atlas until its clips are re-created", and the summary counts it too. Nothing is
 //! resolved from the list at run time.
 
-use crate::bubble_shader::{FlipbookRegistry, ModeAtlas};
+use crate::bubble_shader::{AtlasSource, FlipbookRegistry, ModeAtlas};
 use asset_baker::{
     media::{
         load_unit_media, media_paths, read_unit_media, require_slices, MediaLoadError,
@@ -34,7 +37,8 @@ use bevy::{
     render::{
         render_asset::RenderAssetUsages,
         render_resource::{
-            Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
+            Extent3d, TextureDimension, TextureFormat, TextureUsages, TextureViewDescriptor,
+            TextureViewDimension,
         },
     },
 };
@@ -135,8 +139,9 @@ struct Entry {
     /// its missiles create (plan `2026-11-28-broodlings` D-12 item 1). Their media are required
     /// too.
     creates: Vec<UnitTypeId>,
-    /// "Interim placeholder media: shows <donor>" for an identity of the placeholder list,
-    /// built at load (plan `2026-12-15-swarm-playable.md` D-6); `None` for every other.
+    /// "Interim placeholder media: shows <donor>" for an identity of the placeholder list, or
+    /// the retained-mode line for the unit of a listed mode atlas, built at load (plan
+    /// `2026-12-15-swarm-playable.md` D-6); `None` for every other.
     placeholder: Option<String>,
 }
 
@@ -186,7 +191,8 @@ impl ClientMediaStatus {
     }
 
     /// The interim placeholder line of `unit_type` ("Interim placeholder media: shows
-    /// <donor>"), if the placeholder list names it (plan `2026-12-15-swarm-playable.md` D-6).
+    /// <donor>", or the retained-mode line of a listed mode atlas, module docs), if the
+    /// placeholder list names it (plan `2026-12-15-swarm-playable.md` D-6).
     #[must_use]
     pub fn placeholder_line(&self, unit_type: UnitTypeId) -> Option<&str> {
         self.entries
@@ -387,8 +393,9 @@ pub(crate) fn load_registry(
 }
 
 /// Labels the identities of the bundle's placeholder list (the list beside `directory`, the
-/// bundle's `textures`), returning how many of them are admitted and the grants' authorities
-/// (e.g. `Q0223 (b), Q0227 (b)`); `None` for a bundle without a list (a temporary test bundle).
+/// bundle's `textures`) and the units of its retained mode atlases, returning how many of them
+/// are admitted (identities and mode atlases together) and the grants' authorities (e.g.
+/// `Q0223 (b), Q0227 (b)`); `None` for a bundle without a list (a temporary test bundle).
 fn label_placeholders(
     directory: &Path,
     catalog: &UnitCatalog,
@@ -421,22 +428,41 @@ fn label_placeholders(
             ));
         }
     }
+    for (_, retained) in list.mode_entries() {
+        // The loader checked the slug and its mode against this catalog.
+        let Some(unit) = catalog.get_by_slug(&retained.slug) else {
+            continue;
+        };
+        if let Some(entry) = entries.get_mut(&unit.unit_type_id) {
+            admitted += usize::from(entry.admission.is_ok());
+            let line = format!(
+                "Interim placeholder media: {} mode keeps its earlier atlas until its clips are \
+                 re-created",
+                retained.mode
+            );
+            entry.placeholder = Some(match entry.placeholder.take() {
+                Some(earlier) => format!("{earlier}; {line}"),
+                None => line,
+            });
+        }
+    }
     Ok(Some((admitted, list.authorities())))
 }
 
 /// One identity's admitted media: its own audit and metadata, and the (possibly shared)
-/// texture array and portrait of its PNG's pixels.
+/// texture array of its PNG's pixels with what it was made from.
 struct AdmittedMedia {
     audit: MediaAuditRecord,
     metadata: FlipbookAtlasMeta,
     texture: Handle<Image>,
-    portrait: Handle<Image>,
+    source: AtlasSource,
 }
 
-/// The GPU images of one decoded PNG and the alpha range its decode measured.
+/// The GPU texture array of one decoded PNG, what it was made from, and the alpha range its
+/// decode measured.
 struct SharedAtlas {
     texture: Handle<Image>,
-    portrait: Handle<Image>,
+    source: AtlasSource,
     alpha_range: [u8; 2],
 }
 
@@ -460,10 +486,10 @@ impl SharedAtlases {
     // Why: startup admits every catalog identity, and interim placeholders (plan
     //   `2026-12-15-swarm-playable.md`, D-1 and Amendment 2) are byte copies of a few donor PNGs:
     //   110 of the 150 shipped atlases share 40 distinct PNGs. Decoding and uploading each copy
-    //   took 4.55 GiB of RGBA (twice, as array and portrait) and doubled GPU-test startup
-    //   (status_gpu_tests: 22-30 s without the 71 Coven and Enclave copies, 55-68 s with them).
-    // What: decode and upload one texture array and one portrait per distinct (PNG digest,
-    //   frame split); later identities with those bytes reuse the handles.
+    //   took 4.55 GiB of RGBA and doubled GPU-test startup (status_gpu_tests: 22-30 s without
+    //   the 71 Coven and Enclave copies, 55-68 s with them).
+    // What: decode and upload one texture array per distinct (PNG digest, frame split); later
+    //   identities with those bytes reuse the handle.
     // Trade-off: identities may share an `Image` handle, so no code may mutate a unit's atlas
     //   image in place (none does: atlases are immutable once admitted); the PNG bytes are still
     //   read and hashed per identity, so admission and the digest evidence stay per identity.
@@ -491,28 +517,18 @@ impl SharedAtlases {
                 ),
                 metadata: files.metadata,
                 texture: shared.texture.clone(),
-                portrait: shared.portrait.clone(),
+                source: shared.source.clone(),
             });
         }
         let media = files.decode()?;
         let audit = MediaAuditRecord::loaded(slug, &media, concept_digest);
-        let texture = images.add(texture_array(&media.metadata, media.rgba.clone()));
-        let portrait = images.add(Image::new(
-            Extent3d {
-                width: media.metadata.frame_width,
-                height: media.strip_height,
-                depth_or_array_layers: 1,
-            },
-            TextureDimension::D2,
-            media.rgba,
-            TextureFormat::Rgba8UnormSrgb,
-            RenderAssetUsages::default(),
-        ));
+        let (texture, source) =
+            upload_atlas(images, &media.metadata, media.rgba, &media.png_digest);
         self.by_png.insert(
             key,
             SharedAtlas {
                 texture: texture.clone(),
-                portrait: portrait.clone(),
+                source: source.clone(),
                 alpha_range: media.alpha_range,
             },
         );
@@ -520,7 +536,7 @@ impl SharedAtlases {
             audit,
             metadata: media.metadata,
             texture,
-            portrait,
+            source,
         })
     }
 }
@@ -548,16 +564,15 @@ fn register(
         audit,
         metadata,
         texture,
-        portrait,
+        source,
     } = media;
     if let Some(id) = unit_type {
         registry.textures_by_id.insert(id, texture.clone());
         registry.manifests_by_id.insert(id, metadata.clone());
-        registry.portrait_images_by_id.insert(id, portrait.clone());
     }
     registry.textures.insert(slug.into(), texture.clone());
     registry.manifests.insert(slug.into(), metadata.clone());
-    registry.portrait_images.insert(slug.into(), portrait);
+    registry.atlas_sources.insert(texture.id(), source);
     Entry {
         audit,
         admission: Ok(Admitted {
@@ -571,8 +586,31 @@ fn register(
     }
 }
 
+/// Adds the texture array of an atlas (see [`texture_array`]) decoded from the PNG with BLAKE3
+/// digest `png_digest`, and returns its handle with what it was made from.
+fn upload_atlas(
+    images: &mut Assets<Image>,
+    metadata: &FlipbookAtlasMeta,
+    rgba: Vec<u8>,
+    png_digest: &str,
+) -> (Handle<Image>, AtlasSource) {
+    let array = texture_array(metadata, rgba);
+    let source = AtlasSource {
+        png_digest: png_digest.to_owned(),
+        size: array.texture_descriptor.size,
+        dimension: array.texture_descriptor.dimension,
+        format: array.texture_descriptor.format,
+    };
+    (images.add(array), source)
+}
+
 /// The texture array of an atlas: one layer per frame of the vertical strip `rgba`, sRGB
 /// colour with the atlas's own alpha (straight for a matted atlas, 255 for an opaque one).
+///
+/// The image lives only in the render world ([`RenderAssetUsages::RENDER_WORLD`]): once Bevy
+/// has uploaded it, it leaves the main world's `Assets<Image>`, so no client process keeps a
+/// CPU copy of any atlas (B-388). It may be the source of a copy (`COPY_SRC`), from which the
+/// Lab portrait ([`crate::lab_portrait`]) takes the frame it shows.
 #[must_use]
 pub fn texture_array(metadata: &FlipbookAtlasMeta, rgba: Vec<u8>) -> Image {
     let mut array = Image::new(
@@ -584,8 +622,9 @@ pub fn texture_array(metadata: &FlipbookAtlasMeta, rgba: Vec<u8>) -> Image {
         TextureDimension::D2,
         rgba,
         TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::default(),
+        RenderAssetUsages::RENDER_WORLD,
     );
+    array.texture_descriptor.usage |= TextureUsages::COPY_SRC;
     array.texture_view_descriptor = Some(TextureViewDescriptor {
         dimension: Some(TextureViewDimension::D2Array),
         ..default()
@@ -627,7 +666,9 @@ fn register_modes(
             path: metadata_path.clone(),
             reason: "a mode index beyond 255 cannot be published by the snapshot".into(),
         })?;
-        let texture = images.add(texture_array(&media.metadata, media.rgba));
+        let (texture, source) =
+            upload_atlas(images, &media.metadata, media.rgba, &media.png_digest);
+        registry.atlas_sources.insert(texture.id(), source);
         registry.modes_by_id.insert(
             (archetype.unit_type_id, index),
             ModeAtlas {
@@ -716,12 +757,14 @@ mod tests {
         let resplit = admit("resplit")?;
 
         assert_eq!(copy.texture, donor.texture);
-        assert_eq!(copy.portrait, donor.portrait);
+        assert_eq!(copy.source, donor.source);
         assert_ne!(other.texture, donor.texture);
-        assert_ne!(other.portrait, donor.portrait);
+        assert_ne!(other.source.png_digest, donor.source.png_digest);
         assert_ne!(resplit.texture, donor.texture);
-        // donor, other and resplit each upload one array and one portrait; the copy none.
-        assert_eq!(images.len(), 6);
+        assert_eq!(resplit.source.png_digest, donor.source.png_digest);
+        assert_ne!(resplit.source.size, donor.source.size);
+        // donor, other and resplit each upload one array and nothing else; the copy none.
+        assert_eq!(images.len(), 3);
 
         assert_eq!(copy.metadata.name, "copy");
         assert_eq!(copy.audit.slug, "copy");
@@ -753,7 +796,47 @@ mod tests {
             atlases.admit(dir.path(), "absent", None, None, &mut images),
             Err(MediaLoadError::Io { .. })
         ));
-        assert_eq!(images.len(), 2);
+        assert_eq!(images.len(), 1);
+        Ok(())
+    }
+
+    /// B-388: an admitted atlas is uploaded once, to the render world only, as a copyable
+    /// texture array, and its source records the PNG's digest and the array's shape; nothing
+    /// else (no whole-strip portrait) is added for it.
+    #[test]
+    fn an_atlas_lives_only_in_the_render_world_as_one_texture_array() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        write(dir.path(), &meta("donor", 2, 2), 10)?;
+        let mut images = Assets::<Image>::default();
+        let mut atlases = SharedAtlases::default();
+        let donor = atlases.admit(dir.path(), "donor", None, None, &mut images)?;
+        assert_eq!(images.len(), 1, "one image per atlas, no portrait strip");
+        let image = images.get(&donor.texture).ok_or("the array is added")?;
+        assert_eq!(image.asset_usage, RenderAssetUsages::RENDER_WORLD);
+        assert!(image
+            .texture_descriptor
+            .usage
+            .contains(TextureUsages::COPY_SRC));
+        assert_eq!(
+            image
+                .texture_view_descriptor
+                .as_ref()
+                .and_then(|view| view.dimension),
+            Some(TextureViewDimension::D2Array)
+        );
+        assert_eq!(
+            donor.source,
+            AtlasSource {
+                png_digest: donor.audit.png_digest.clone().ok_or("digest")?,
+                size: Extent3d {
+                    width: 2,
+                    height: 2,
+                    depth_or_array_layers: 2,
+                },
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Rgba8UnormSrgb,
+            }
+        );
         Ok(())
     }
 }

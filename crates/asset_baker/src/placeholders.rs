@@ -11,6 +11,12 @@
 //!   repeated slug, a slug that is also a donor (or a donor that is itself listed) anywhere in
 //!   the list, a slug outside its grant's faction, a slug of the required set and a blank
 //!   authority ([`PlaceholderError`]).
+//! - **Retained mode atlases.** A grant may also list, in `mode_atlases`, mode atlases
+//!   (`<slug>-<mode>`, [`ModePlaceholderEntry`]) whose clips left the bundle when the owner removed
+//!   `assets/videos/` (owner decision of 2026-12-16; charter §1.2, Q0223 (b)). Such an atlas keeps
+//!   its own committed bake, PNG and manifest byte for byte, as the placeholder image until the
+//!   owner's media pipeline re-creates its clips; it has no donor. The list refuses an unknown
+//!   slug or mode, a slug outside the grant's faction and a mode atlas listed twice.
 //! - **Install.** [`install`] writes, for each entry, the donor's PNG byte for byte, the donor's
 //!   manifest with only `name` changed, and a format-5 provenance record
 //!   ([`crate::provenance::PlaceholderRecord`]) under the placeholder's slug. It refuses, before
@@ -20,14 +26,18 @@
 //! # How it fits
 //! `asset_baker placeholders install | check` calls [`install`] and
 //! [`crate::media_audit::MediaAuditReport::placeholder_problems`]; the audit grades an installed
-//! placeholder `InterimPlaceholder` against this list; the client reads the list to label the
-//! identities that show a placeholder. The list is data (charter §3.3, C6): adding, removing or
+//! placeholder `InterimPlaceholder` against this list, and a listed mode atlas
+//! `InterimPlaceholder` when every check but its absent clips' bytes passes; the client reads
+//! the list to label the identities that show a placeholder (in a mode, for a mode atlas). The
+//! list is data (charter §3.3, C6): adding, removing or
 //! re-pointing an entry needs no rebuild.
 //!
 //! # Invariants
 //! - A placeholder is a byte copy of a strict-verified real atlas, never procedural, never a
 //!   concept copy and never another placeholder (charter §1.2, D-1). Nothing here edits a frame,
-//!   runs FFmpeg or reads `assets/videos/`.
+//!   runs FFmpeg or reads `assets/videos/`. A retained mode atlas is the one exception to
+//!   "byte copy of a donor": it is the atlas's own earlier bake, never edited, and [`install`]
+//!   never writes it.
 //! - Install is all or nothing: every selected entry is checked before the first file is
 //!   written, and a re-run with unchanged donors writes identical bytes.
 //! - A real atlas always wins: an identity whose atlas is not itself a placeholder is never
@@ -151,6 +161,20 @@ pub enum PlaceholderError {
         /// The slug.
         slug: String,
     },
+    /// A listed mode atlas's mode is not one of its identity's catalog modes.
+    #[error("retained mode atlas '{slug}-{mode}': '{mode}' is not a mode of '{slug}'")]
+    UnknownMode {
+        /// The identity.
+        slug: String,
+        /// The mode name.
+        mode: String,
+    },
+    /// A mode atlas is listed twice.
+    #[error("retained mode atlas '{atlas}' is listed twice")]
+    DuplicateModeAtlas {
+        /// The atlas name, `<slug>-<mode>`.
+        atlas: String,
+    },
     /// The donor does not audit `Verified` (D-1 rule 1).
     #[error("placeholder '{slug}': donor '{donor}' is {status}, not Verified{}", if reasons.is_empty() { String::new() } else { format!(": {}", reasons.join(", ")) })]
     DonorNotVerified {
@@ -204,6 +228,30 @@ pub struct PlaceholderEntry {
     pub donor: String,
 }
 
+/// One retained mode atlas: `<slug>-<mode>` keeps its own committed bake as its placeholder
+/// image although its clips are no longer in the bundle (owner decision of 2026-12-16, removal
+/// of `assets/videos/`). It has no donor and [`install`] never writes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModePlaceholderEntry {
+    /// The identity whose mode atlas it is; exact catalog slug of the grant's faction.
+    pub slug: String,
+    /// The mode's exact catalog `mode_name`.
+    pub mode: String,
+}
+
+impl ModePlaceholderEntry {
+    /// The atlas name, `<slug>-<mode>` ([`crate::mode_media::ModeAtlasId::atlas_name`]).
+    #[must_use]
+    pub fn atlas(&self) -> String {
+        crate::mode_media::ModeAtlasId {
+            slug: &self.slug,
+            stance: &self.mode,
+        }
+        .atlas_name()
+    }
+}
+
 /// One faction's placeholders and the owner answer that authorises them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -215,6 +263,10 @@ pub struct PlaceholderGrant {
     pub faction: String,
     /// The entries, each slug once in the whole list.
     pub placeholders: Vec<PlaceholderEntry>,
+    /// The retained mode atlases ([`ModePlaceholderEntry`]), each once in the whole list;
+    /// may be omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mode_atlases: Vec<ModePlaceholderEntry>,
 }
 
 /// `assets/media/interim_placeholders.ron`, checked against the catalog and the required set.
@@ -309,6 +361,7 @@ impl PlaceholderList {
         let donors: BTreeSet<&str> = self.entries().map(|(_, e)| e.donor.as_str()).collect();
         let mut factions = BTreeSet::new();
         let mut seen = BTreeSet::new();
+        let mut seen_modes = BTreeSet::new();
         for grant in &self.grants {
             if grant.authority.trim().is_empty() {
                 return Err(PlaceholderError::BlankAuthority {
@@ -335,6 +388,14 @@ impl PlaceholderList {
                 }
                 validate_entry(entry, grant, faction, (&slugs, &donors), catalog, required)?;
             }
+            for entry in &grant.mode_atlases {
+                if !seen_modes.insert(entry.atlas()) {
+                    return Err(PlaceholderError::DuplicateModeAtlas {
+                        atlas: entry.atlas(),
+                    });
+                }
+                validate_mode_entry(entry, grant, faction, catalog)?;
+            }
         }
         Ok(())
     }
@@ -344,6 +405,21 @@ impl PlaceholderList {
         self.grants
             .iter()
             .flat_map(|grant| grant.placeholders.iter().map(move |entry| (grant, entry)))
+    }
+
+    /// Every retained mode atlas with its grant, in list order.
+    pub fn mode_entries(&self) -> impl Iterator<Item = (&PlaceholderGrant, &ModePlaceholderEntry)> {
+        self.grants
+            .iter()
+            .flat_map(|grant| grant.mode_atlases.iter().map(move |entry| (grant, entry)))
+    }
+
+    /// The grant that lists the mode atlas `atlas` (`<slug>-<mode>`), if any.
+    #[must_use]
+    pub fn mode_grant_of(&self, atlas: &str) -> Option<&PlaceholderGrant> {
+        self.mode_entries()
+            .find(|(_, entry)| entry.atlas() == atlas)
+            .map(|(grant, _)| grant)
     }
 
     /// The grant that lists `slug`, if any.
@@ -367,7 +443,8 @@ impl PlaceholderList {
         names.join(", ")
     }
 
-    /// The number of entries in all grants.
+    /// The number of identity entries in all grants (retained mode atlases are not counted;
+    /// see [`Self::mode_entries`]).
     #[must_use]
     pub fn len(&self) -> usize {
         self.grants
@@ -384,10 +461,11 @@ impl PlaceholderList {
             .map(|(_, entry)| entry.donor.as_str())
     }
 
-    /// Whether the list has no entry (it may still have grants).
+    /// Whether the list has no entry, of an identity or a mode atlas (it may still have
+    /// grants).
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.len() == 0
+        self.len() == 0 && self.mode_entries().next().is_none()
     }
 }
 
@@ -428,6 +506,38 @@ fn validate_entry(
     }
     if required.tier_of(&entry.slug).is_some() {
         return Err(PlaceholderError::InRequiredSet { slug });
+    }
+    Ok(())
+}
+
+/// Checks one retained mode atlas of `grant` (whose faction is `faction`) against the catalog:
+/// its slug is an identity of the grant's faction and its mode one of that identity's modes.
+fn validate_mode_entry(
+    entry: &ModePlaceholderEntry,
+    grant: &PlaceholderGrant,
+    faction: sim_types::FactionId,
+    catalog: &UnitCatalog,
+) -> Result<(), PlaceholderError> {
+    let Some(archetype) = catalog.get_by_slug(&entry.slug) else {
+        return Err(PlaceholderError::UnknownSlug {
+            slug: entry.slug.clone(),
+        });
+    };
+    if archetype.faction != faction {
+        return Err(PlaceholderError::OutsideFaction {
+            slug: entry.slug.clone(),
+            faction: grant.faction.clone(),
+        });
+    }
+    if !archetype
+        .modes
+        .iter()
+        .any(|mode| mode.mode_name == entry.mode)
+    {
+        return Err(PlaceholderError::UnknownMode {
+            slug: entry.slug.clone(),
+            mode: entry.mode.clone(),
+        });
     }
     Ok(())
 }

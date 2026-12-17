@@ -27,6 +27,13 @@
 //!   [`MediaAuditStatus::InterimPlaceholder`] when its record passes every check and its donor
 //!   is `Verified`, and never `Verified`. `--strict` also requires every installed placeholder
 //!   and every listed one to be so ([`MediaAuditReport::placeholder_problems`]).
+//! - The bundle holds no clips (owner decision of 2026-12-16: `assets/videos/` was removed; the
+//!   clips live in the media repository). A state that names its clip in the media repository is
+//!   checked here only for the form of its reference; a mode atlas listed in `mode_atlases` of
+//!   the placeholder list (a retained interim placeholder) is checked in everything but its
+//!   absent clips' bytes and graded `InterimPlaceholder`. Neither is skipped silently: the report
+//!   says, in [`MediaAuditReport::not_checked_here`] and each mode entry's `unchecked`, what this
+//!   audit did not verify and what verifies it instead.
 
 use crate::ledger::NumberedRecord;
 use crate::media::media_paths;
@@ -34,8 +41,9 @@ use crate::media::{load_unit_media, LoadedUnitMedia, MediaLoadError, UnitMediaFi
 use crate::mode_media::ModeAtlasId;
 use crate::placeholders::PlaceholderList;
 use crate::provenance::{
-    frame_hashes, provenance_path, verify_mode_provenance, verify_provenance_verdict,
-    ModeVerifyContext, ProvenanceVerdict, RequiredSet, Tier, UnverifiedReason, VerifyContext,
+    frame_hashes, provenance_path, retained_clips, verify_mode_provenance,
+    verify_provenance_verdict, MediaProvenance, ModeVerifyContext, ProvenanceVerdict, RequiredSet,
+    Tier, UnverifiedReason, VerifyContext,
 };
 use crate::FlipbookAtlasMeta;
 use serde::Serialize;
@@ -298,6 +306,9 @@ pub struct MediaAuditReport {
     /// installed placeholder and every listed one is `InterimPlaceholder`
     /// ([`Self::placeholder_problems`]).
     pub placeholder_problems: Vec<String>,
+    /// What this audit did not verify itself, one statement each, and what verifies it instead
+    /// (the bundle holds no clips; see the module docs). Evidence, never a failure.
+    pub not_checked_here: Vec<String>,
 }
 
 /// The audit of one shipped mode atlas (plan `2026-11-09-effect-visualization.md` WP13).
@@ -305,11 +316,42 @@ pub struct MediaAuditReport {
 pub struct ModeAuditRecord {
     /// The atlas name, `<slug>-<mode>`.
     pub atlas: String,
-    /// Every reason it is not verified; empty when it is.
+    /// `Verified` when no reason stands and the atlas is not listed; `InterimPlaceholder` when
+    /// no reason stands and it is a listed retained mode atlas; `LegacyUnverified` otherwise.
+    pub status: MediaAuditStatus,
+    /// Every reason it is not verified; empty when it is (or when it is a passing placeholder).
     pub unverified: Vec<UnverifiedReason>,
+    /// The authority of the grant that lists it as a retained mode atlas, if one does.
+    pub placeholder_authority: Option<String>,
+    /// The clips the audit could not check because they are not in the bundle (a retained
+    /// mode atlas's slices without a media reference, [`retained_clips`]); empty otherwise.
+    pub unchecked: Vec<String>,
 }
 
 impl ModeAuditRecord {
+    /// Grades a mode atlas from its reasons and its listing (see [`Self::status`]).
+    #[must_use]
+    pub fn graded(
+        atlas: String,
+        unverified: Vec<UnverifiedReason>,
+        placeholder: Option<(String, Vec<String>)>,
+    ) -> Self {
+        let status = match (&placeholder, unverified.is_empty()) {
+            (_, false) => MediaAuditStatus::LegacyUnverified,
+            (None, true) => MediaAuditStatus::Verified,
+            (Some(_), true) => MediaAuditStatus::InterimPlaceholder,
+        };
+        let (placeholder_authority, unchecked) =
+            placeholder.map_or((None, Vec::new()), |(a, u)| (Some(a), u));
+        Self {
+            atlas,
+            status,
+            unverified,
+            placeholder_authority,
+            unchecked,
+        }
+    }
+
     /// `<atlas>: <reasons>`.
     #[must_use]
     pub fn summary(&self) -> String {
@@ -382,6 +424,19 @@ impl MediaAuditReport {
                 ));
             }
         }
+        for (_, entry) in list.into_iter().flat_map(PlaceholderList::mode_entries) {
+            let atlas = entry.atlas();
+            match self.mode_entries.iter().find(|mode| mode.atlas == atlas) {
+                None => problems.push(format!(
+                    "{atlas}: listed as a retained mode atlas but not shipped"
+                )),
+                Some(mode) if mode.unchecked.is_empty() => problems.push(format!(
+                    "{atlas}: listed as a retained mode atlas, but every slice names its media; \
+                     remove its entry"
+                )),
+                Some(_) => {}
+            }
+        }
         problems.sort();
         problems
     }
@@ -446,7 +501,9 @@ pub struct AuditInputs<'a> {
     pub placeholders: Option<&'a PlaceholderList>,
 }
 
-/// Audits `assets_root/textures` (and the clips in `assets_root/videos`) against the catalog.
+/// Audits `assets_root/textures` against the catalog, reading a clip from `assets_root/videos`
+/// only for a state that names no media reference (none ships today; the directory need not
+/// exist).
 ///
 /// Reads actual bytes, retains per-entry errors, and never rewrites assets or invokes FFmpeg.
 /// The optional concept pair is inspected explicitly; its failure is evidence, not permission
@@ -523,7 +580,7 @@ pub fn audit_media(
                 .any(|e| e.slug == identity.slug && e.status == MediaAuditStatus::Verified)
         });
     let mut report = MediaAuditReport {
-        format_version: 3,
+        format_version: 4,
         digest_algorithm: "BLAKE3-256 lowercase hex",
         strict_accepted,
         ledger_supplied: inputs.ledger.is_some(),
@@ -532,10 +589,100 @@ pub fn audit_media(
         duplicate_groups,
         mode_entries,
         placeholder_problems: Vec::new(),
+        not_checked_here: Vec::new(),
     };
+    report.not_checked_here = not_checked_here(&textures, &report, inputs);
     report.placeholder_problems = report.placeholder_problems(inputs.placeholders);
     report.strict_accepted &= report.placeholder_problems.is_empty();
     report
+}
+
+/// One shipped mode atlas's record: a listed retained mode atlas is verified without its absent
+/// clips' bytes and keeps them as `unchecked` (module docs).
+fn audit_mode_atlas(
+    slug: &str,
+    stance: &str,
+    atlas: String,
+    context: &ModeVerifyContext<'_>,
+    inputs: &AuditInputs<'_>,
+) -> ModeAuditRecord {
+    let grant = inputs
+        .placeholders
+        .and_then(|list| list.mode_grant_of(&atlas));
+    let Some(grant) = grant else {
+        let unverified = verify_mode_provenance(slug, stance, context);
+        return ModeAuditRecord::graded(atlas, unverified, None);
+    };
+    let retained = ModeVerifyContext {
+        clips_retained: true,
+        ..*context
+    };
+    let unverified = verify_mode_provenance(slug, stance, &retained);
+    let unchecked = provenance_path(context.textures_dir, &atlas)
+        .ok()
+        .and_then(|path| MediaProvenance::load(&path).ok())
+        .map_or_else(Vec::new, |record| retained_clips(&record));
+    ModeAuditRecord::graded(
+        atlas,
+        unverified,
+        Some((grant.authority.clone(), unchecked)),
+    )
+}
+
+/// What the audit of `report` did not verify itself (module docs): the media references of
+/// every shipped record, whose clips, plate sets and decodes `verify-media` checks against the
+/// pinned media commit, and each retained mode atlas's absent clips.
+fn not_checked_here(
+    textures: &Path,
+    report: &MediaAuditReport,
+    inputs: &AuditInputs<'_>,
+) -> Vec<String> {
+    let names = report
+        .entries
+        .iter()
+        .map(|entry| entry.slug.as_str())
+        .chain(report.mode_entries.iter().map(|entry| entry.atlas.as_str()));
+    let (mut atlases, mut slices) = (0_usize, 0_usize);
+    for name in names {
+        let Some(record) = provenance_path(textures, name)
+            .ok()
+            .filter(|path| path.is_file())
+            .and_then(|path| MediaProvenance::load(&path).ok())
+        else {
+            continue;
+        };
+        let referenced = record
+            .states
+            .values()
+            .chain(record.morphs.values())
+            .filter(|slice| slice.media.is_some())
+            .count();
+        atlases += usize::from(referenced > 0);
+        slices += referenced;
+    }
+    let repository = inputs.media_repository.map_or_else(
+        || "no declared media repository".to_string(),
+        |r| r.url.clone(),
+    );
+    let mut lines = vec![format!(
+        "{slices} slice(s) of {atlases} atlas(es) name their clip in the media repository \
+         ({repository}): this audit checks each reference's form; the clip's bytes, its plate \
+         set and its canonical decode are verified by `asset_baker verify-media` against the \
+         pinned commit, not here"
+    )];
+    for mode in &report.mode_entries {
+        if let Some(authority) = &mode.placeholder_authority {
+            lines.push(format!(
+                "{}: retained interim placeholder ({authority}): its atlas and manifest bytes, \
+                 its record's identity, ledger download lines, rejections and style generations \
+                 are checked; the bytes of its {} clip(s) not in the bundle are not: {}",
+                mode.atlas,
+                mode.unchecked.len(),
+                mode.unchecked.join(", ")
+            ));
+        }
+    }
+    lines
 }
 
 /// D-1 rule 1: a placeholder whose donor is not `Verified` is not `InterimPlaceholder`; it is
@@ -577,6 +724,7 @@ fn audit_mode_atlases(
         ledger: inputs.ledger,
         styles: inputs.styles,
         media_repository: inputs.media_repository,
+        clips_retained: false,
     };
     let mut records: Vec<ModeAuditRecord> = catalog
         .archetypes()
@@ -590,10 +738,7 @@ fn audit_mode_atlases(
             let atlas = ModeAtlasId { slug, stance }.atlas_name();
             let shipped = media_paths(textures, &atlas).is_ok_and(|(png, _)| png.is_file())
                 || provenance_path(textures, &atlas).is_ok_and(|path| path.is_file());
-            shipped.then(|| ModeAuditRecord {
-                unverified: verify_mode_provenance(slug, stance, &context),
-                atlas,
-            })
+            shipped.then(|| audit_mode_atlas(slug, stance, atlas, &context, inputs))
         })
         .collect();
     records.sort_by(|left, right| left.atlas.cmp(&right.atlas));
