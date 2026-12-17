@@ -15112,3 +15112,45 @@ need nothing: the rule reads the weapon's melee flag and an entity field.
 The next `Horizon` amendment number after this one is the orchestrator's (parallel rounds hold Amendments 49–50 and
 52+); this amendment takes Amendment 51 / §55, `WP102`–`WP103`, S-H147–S-H151, `D-H25` and evidence §10.67 as
 pre-assigned.
+
+## 60. Amendment 56 (measurement agent for the orchestrator, 2026-12-17) — B-242 Re-measured Under `Horizon`: Wall Riding Is Gone (Ride Unit-Ticks 2,266 → 7 on the Nine Development Seeds); B-242 Is Closed as Fixed Under `Horizon`, `WP-W3` Is Withdrawn and No Rule Is Registered
+
+### 60.1 Why
+
+§11.5 held plan `2026-12-03-movement-work-on-solver` `WP-W3` (B-242, walking units ride walls at zero clearance)
+until the pipeline question was answered. `Horizon` is now `main`'s pipeline, so B-242 was re-measured on `main`
+with the original evidence's own instrument and seeds before any fix was planned.
+
+### 60.2 What was measured (evidence §10.72)
+
+The wall-grazing probe on the showcase, the default seed and seeds 1–8, 2,300 ticks, `Horizon` (as shipped) against
+`Solver` (one line changed in a copy of the catalog), touching moving unit-ticks classed aim / push / ride:
+
+- **Ramps and block (B-242's sum):** `Horizon` 646, `Solver` 3,529 (the original, schema 61: 3,026); **ride** 7 against 2,266.
+- **Central block (the owner's 2026-11-29 observation, case C):** 77 against 2,697; longest run 4 ticks against 41.
+- **Ramp E channel (case B):** 19 against 391; longest run 1 tick against 14.
+- **Ramp W channel (case B):** 550 against 441; longest run 18 against 24; 540 of the 550 are **push**: two rhino
+  beetles held on the side wall by the pulse-bot column beside them while their own proposal points away from it.
+- On touching unit-ticks the proposal points away from the wall 89 % of the time under `Horizon` (30 % under
+  `Solver`): `Horizon`'s wall shadows supply the lateral restoring term whose absence was cause (iv).
+
+### 60.3 Verdict
+
+**B-242 is fixed under `Horizon`.** The defect the row records is *staying* on the wall (riding) and long runs on the
+block's face; both are gone on the nine seeds. What remains is crowd contact on ramp W's side wall in the opening
+march, pushed not ridden, of the kind StarCraft II's tangent routes also produce (wall-grazing evidence case B). The
+row is closed in `DESIGN.md` §4 with this evidence. It stays open in substance under `Solver`, which is no longer
+`main`'s pipeline.
+
+- **`WP-W3` is withdrawn** (not built). Its route-line aim and whole-arc hand-off are not needed under `Horizon`.
+- **Causes (iii) and (v) stay in the code** (the 0.05 margin in passages `D-H8` cannot widen; the zero-clearance
+  hand-off). They are recorded, not bugs of their own: on these seeds neither produces riding. If a later scene shows
+  riding again, the row reopens with that scene.
+
+### 60.4 Decided (agent's call, charter §8) and numbers
+
+1. The original classification and regions are reused unchanged, so the figures compare with the 2026-11-29 evidence;
+   no bar is registered because nothing is built (Q0162 does not arise).
+2. Seed set HE stays reserved and unspent; whether to release it is the orchestrator's call.
+3. Pre-assigned and **not spent**: `WP107`, S-H158, `D-H28`, Q0247, B-398. This amendment takes Amendment 56 / §60 and
+   evidence §10.72 only.
