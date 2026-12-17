@@ -108,13 +108,12 @@ fn boot(mode: ClientMode, scenario: &str) -> Harness {
 
 fn ready(harness: &Harness) -> bool {
     let world = harness.app.world();
-    let images = world.resource::<Assets<Image>>();
     let registry = world.resource::<FlipbookRegistry>();
     !registry.textures_by_id.is_empty()
         && registry
             .textures_by_id
             .values()
-            .all(|image| images.contains(image))
+            .all(|image| registry.atlas_source(image).is_some())
         && world.resource::<BattleSession>().is_ready()
         && !world.resource::<RenderEntityMap>().is_empty()
 }

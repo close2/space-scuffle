@@ -35,7 +35,9 @@ root of a checkout of it, wherever it is.
 10. **Placeholder retirement.** The commit that installs an identity's real atlas deletes its entry from
     `assets/media/interim_placeholders.ron`. A package that re-bakes a donor (an identity named as `donor` there)
     runs `asset_baker placeholders install --ledger docs/evidence/veo/ledger.jsonl` in the same commit
-    ([Amendment 9](../plans/2026-12-09-grey-backdrop-ml-matting.md)).
+    ([Amendment 9](../plans/2026-12-09-grey-backdrop-ml-matting.md)). The commit that installs a mode atlas re-baked
+    from re-created clips deletes its `mode_atlases` entry there too (retained mode atlases, owner decision of
+    2026-12-16; [`docs/media/README.md`](../media/README.md) §6).
 
 The checks the plates must pass (P-1 to P-9) are Amendments 3 to 6 and 8 of the grey matting plan. The per-faction
 hand-in packages and the per-commit size limit are its §A7.7, and what each package did is in §A7.11 onward.

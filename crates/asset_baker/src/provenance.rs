@@ -3,7 +3,9 @@
 //!
 //! # Responsibility
 //! - **Format.** [`MediaProvenance`] is `assets/textures/<slug>.provenance.ron`: for each baked
-//!   state, the clip under `assets/videos`, its SHA-256, its frame range in the atlas and its
+//!   state, the clip's file name in the bake's videos directory (and, for a state baked with
+//!   `--media-source`, its place in the media repository; the bundle itself holds no clips
+//!   since the owner removed `assets/videos/` on 2026-12-16), its SHA-256, its frame range in the atlas and its
 //!   [`ClipOrigin`], the bar colour of a letterboxed clip and the [`SeamRecord`] of a repaired
 //!   looping state; the bake parameters, including the framing; and the SHA-256 of the atlas
 //!   PNG and its manifest.
@@ -2453,12 +2455,38 @@ pub struct ModeVerifyContext<'a> {
     pub styles: Option<&'a StyleGenerations>,
     /// The declared media repository, as [`VerifyContext::media_repository`].
     pub media_repository: Option<&'a MediaRepository>,
+    /// Whether the atlas is a retained interim placeholder (`mode_atlases` of
+    /// `media/interim_placeholders.ron`; owner decision of 2026-12-16): its clips left the
+    /// bundle with `assets/videos/`, so a slice without a `media` reference is not hashed
+    /// against `videos_dir`. Its caller reports those clips as unchecked
+    /// ([`retained_clips`]); every other check still runs.
+    pub clips_retained: bool,
+}
+
+/// The clips of `record` that a retained mode atlas's audit cannot check: every slice without a
+/// `media` reference, as `<slot> '<clip>' (sha256 <hash>)`, in slice order.
+#[must_use]
+pub fn retained_clips(record: &MediaProvenance) -> Vec<String> {
+    record
+        .states
+        .iter()
+        .map(|(state, slice)| (SliceKey::Action(*state), slice))
+        .chain(
+            record
+                .morphs
+                .iter()
+                .map(|(morph, slice)| (SliceKey::Morph(*morph), slice)),
+        )
+        .filter(|(_, slice)| slice.media.is_none())
+        .map(|(slot, slice)| format!("{slot} '{}' (sha256 {})", slice.clip, slice.clip_sha256))
+        .collect()
 }
 
 /// Every reason why the mode atlas of `slug` in mode `stance` (`<slug>-<mode>`, plan
 /// `2026-11-09-effect-visualization.md` WP13) is not verified; empty when it is. The record
 /// must be the atlas's own and match its atlas and manifest bytes. Every slice, state or morph,
-/// must match its installed clip and cite the clip's `mode_clip_downloaded` line in the ledger,
+/// must match its installed clip (unless [`ModeVerifyContext::clips_retained`]) or name a
+/// well-formed media reference, and cite the clip's `mode_clip_downloaded` line in the ledger,
 /// and the ledger must not hold a standing rejection of the clip
 /// ([`mode_clip_rejection_stands`]).
 #[must_use]
@@ -2511,7 +2539,7 @@ fn check_mode_slice(
                 message,
             });
         }
-    } else {
+    } else if !context.clips_retained {
         match file_sha256(&context.videos_dir.join(&record.clip)) {
             Ok(actual) if actual == record.clip_sha256 => {}
             Ok(_) => reasons.push(mismatch(format!(

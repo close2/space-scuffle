@@ -50,6 +50,11 @@
 //! - Each measured shot pictures the looks at a fixed age: `Time<Virtual>` runs
 //!   [`SETTLE_SECONDS`] after the battle pauses (or the shot's layers change), then stops while
 //!   the GPU goes idle and the picture is written (B-329).
+//! - The staging starts only once the scene can be drawn whole: no pipeline compiling and every
+//!   map sprite loaded (`support/shot_ready.rs`, B-262). The Fungal Growth sequence compares
+//!   every frame with its first, so a first frame drawn without a layer whose pipeline was
+//!   still compiling changed every ground sample against the later ones (CI 2026-12-09 to
+//!   2026-12-15, evidence `2026-12-16-b262-ci-failures.md`).
 
 #![allow(
     clippy::single_match_else,
@@ -77,6 +82,8 @@ mod battle_harness;
 )]
 #[path = "support/gpu_run.rs"]
 mod gpu_run;
+#[path = "support/shot_ready.rs"]
+mod shot_ready;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -85,10 +92,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use battle_harness::{assets, presentable, sim_position};
+use shot_ready::{ShotReadiness, IDLE_FRAMES};
 
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
-use bevy::render::RenderApp;
 use bevy::time::TimeUpdateStrategy;
 use client::battle_pipeline::fog::BattleFog;
 use client::battle_pipeline::session::BattleSession;
@@ -96,7 +103,6 @@ use client::battle_pipeline::BattleSet;
 use client::effects::areas::AreaLooks;
 use client::effects::catalog::schema::Priority;
 use client::effects::catalog::{EffectCatalog, UnitEffectTables};
-use client::effects::lab::driver::track_render_idle;
 use client::effects::lab::LabRenderIdle;
 use client::effects::runtime::EffectRuntime;
 use client::runtime_battle::SKIRMISH_SCENARIO;
@@ -132,8 +138,6 @@ const SETTLE_FRAMES: u32 = 3;
 const SETTLE_SECONDS: f64 = 0.6;
 /// Presentation time each frame advances: one simulation tick.
 const FRAME_STEP: Duration = Duration::from_millis(40);
-/// Frames in a row with no pipeline waiting before a capture.
-const IDLE_FRAMES: u32 = 8;
 /// Ticks a staged cast may take to publish what it opens.
 const CAST_TIMEOUT_TICKS: u32 = 200;
 /// Distances from the camera's target, in world units, at which spots are sought.
@@ -1500,6 +1504,7 @@ fn stage(
     looks: Res<'_, AreaLooks>,
     cameras: Query<'_, '_, (&Camera, &GlobalTransform, &RtsCamera)>,
     idle: Res<'_, LabRenderIdle>,
+    readiness: Res<'_, ShotReadiness>,
     effects: (
         Option<Res<'_, EffectRuntime>>,
         Option<Res<'_, EffectCatalog>>,
@@ -1544,6 +1549,17 @@ fn stage(
                 height: rts.look_at_y,
             }
         }
+        // B-262: the staging, and the Fungal sequence's reference frame with it, waits until the
+        // scene can be drawn whole.
+        // A camera that moves meanwhile starts the still count again.
+        Phase::Booting { still, height } if !shot_ready::ready(&readiness) => Phase::Booting {
+            still: if (rts.look_at_y - height).abs() < 1e-4 {
+                still
+            } else {
+                0
+            },
+            height: rts.look_at_y,
+        },
         Phase::Booting { .. } => {
             if staging.fungal {
                 set_up_fungal(
@@ -1903,14 +1919,8 @@ fn run_child(staging: Staging) {
         SKIRMISH_SCENARIO.as_ref(),
     )
     .expect("the shipped assets must start the client");
-    let idle = LabRenderIdle::default();
-    if let Some(render) = app.get_sub_app_mut(RenderApp) {
-        render
-            .insert_resource(idle.clone())
-            .add_systems(bevy::render::Render, track_render_idle);
-    }
+    shot_ready::install(&mut app);
     app.insert_resource(TimeUpdateStrategy::ManualDuration(FRAME_STEP))
-        .insert_resource(idle)
         .insert_resource(staging)
         .init_resource::<EffectView>()
         .add_systems(Update, stage.in_set(BattleSet::Present))

@@ -2856,6 +2856,63 @@ re-copied the seven remaining placeholders of `brood_mite` and `spore_matriarch`
 `audit-media --strict` with 34 of 34. The smog system goldens moved again and are re-recorded in the merge (evidence
 18.7).
 
+### A7.18 As built: WP-H4e, the final hand-in (2026-12-16, implementation agent)
+
+Evidence §19 has the figures. The media pin is `e88bdb60f90431d5db06463fd6a2888b78fb3588`.
+
+**What was built, as specified.**
+- 34 new hand-in v2 ledger lines: every non-`damaged` g3 clip of the 22 identities below that the ledger did not yet
+  hold. The 16 clips WP-H4c and WP-H4d recorded for these identities before holding them were refused as already
+  recorded. The `--agent` text is WP-H4a's.
+- 22 identities baked from the checkout with `--media-source` and `--plates` and committed: the Nocturne Coven's last
+  13, the Sylvan Swarm's last 7 and the Directorate's `star_dreadnought` and `napalm_brawler`, 50 states, 127.7 MB of
+  atlas PNG. 21 were interim placeholders and ship their first real atlas; `burrow_scorpion` replaces its format-1 Veo
+  atlas. Every catalog identity but `twin_soul_avatar` now ships a g3 plated atlas: 149 of 150.
+- `audit-media --strict` passes, with 34 of 34 required identities; all 22 new atlases audit `Verified`.
+- **The owner's approval.** The owner approved the sheets of the WP-H4 packages in advance (§A7.15), so this package had
+  no review stop. The sheets are in `~/scratch/wp-h4e/review/`.
+
+**Scale-lock overrides (owner's decision, 2026-12-15, extended by the orchestrator).** The default scale lock refused
+eight states: the Idles of `dread_gargoyle`, `blighted_bloater_shroud`, `grave_burrower_shroud`, `soul_ferry_shroud`
+and `burrow_scorpion`, and the Walks of `crypt_grub`, `dread_nosferatu_shroud` and `soul_ferry_shroud`. Under the
+owner's `pulse_bot` decision (§A7.15), which the orchestrator extended to every scale-lock seam refusal of the WP-H4
+packages, each gets `scale_lock: false`, with a comment citing the decision and every figure. `crypt_grub`'s ground
+Walk takes no cross-fade; the Idles and the air cocoons' Walks keep the default of 2, because their body stays single
+at the restart.
+
+**Cross-fade override (a decision of this package, recorded).** `napalm_brawler`'s Walk passes the scale lock, but the
+default cross-fade of 2 showed a double image of the whole walker at the restart. It takes `crossfade_frames: 0` with
+the lock kept, as the Directorate's other walkers and `pulse_bot`.
+
+**Framing overrides (a decision of this package, recorded).** `dread_gargoyle`, `grave_burrower`, `soul_ferry`,
+`dread_nosferatu_shroud`, `soul_ferry_shroud`, `amber_ferry_cocoon`, `brood_lord_cocoon` and `star_dreadnought` render
+as `UnitSphere`, so their g3 clips were centre-cropped, and the crop cut their wide bodies or wings in nearly every
+kept frame (§A7.17 foresaw it for the two cocoons). They get `Letterbox(feather_permille: 30)` in `framing.overrides`,
+as WP-H4d's four. Re-baked, they stay whole. No check changed.
+
+**Placeholder retirement and donors.** The hand-in commit deletes the 21 shipped placeholders' entries; the Swarm's,
+the Coven's and the Directorate's grants are empty and removed, as WP-H4b removed the Enclave's emptied entries. No
+re-baked identity is the donor of a remaining placeholder, so `placeholders install` changes nothing; `placeholders
+check` passes with one placeholder.
+
+**Not shipped (an identity ships whole).** `twin_soul_avatar` publishes Attack, and no close-range Attack clip passed
+in 5 generations. It stays the Enclave's interim placeholder; its Idle and Walk clips and plate sets wait in the media
+repository, unimported, for the Attack clip. The two catalog modes keep their Veo mode atlases.
+
+**Tests the hand-in needed.** `placeholder_tests` took their two factions from the shipped list's first two grants and
+wanted candidates that ship no atlas; with one grant left and every other identity shipping, they found none. A
+test-only commit makes them choose by property from the catalog (a candidate is outside the required set; the
+temporary bundle holds only the donors' files), with every assertion unchanged. The smog system goldens did not move,
+and the flipbook coverage list already named every identity.
+
+**Verification.** `audit-media --strict` 34 of 34 and 149 `Verified`; `placeholders check` 1; `tools/media_verify/run
+--rebake auto --diff-base ac0b6e21` 149 of 149 atlases re-baked byte for byte; the hand-in targets, the client GPU targets of the WP-H4d package round
+(`swarm_card_live_tests`, `stance_gpu_tests`, `lab_scene_tests`, `cliff_contact_gpu_tests`) and
+`attack_snapshot_gpu_tests`, each run alone with one test thread, and `cargo gate quick` green.
+
+**Merge of `4c95473f` (media-docs on main).** Main gained only documentation; the merge is clean. The `DESIGN.md`
+Media coverage row is recounted from this package's tree, and B-378 names the one remaining placeholder.
+
 ## Amendment 8 (planning, 2026-12-14): triage of the production refusals
 
 The g3 production run refused nine clips that Amendment 6's rule does not clear: six by P-5 (cut subject, one of them

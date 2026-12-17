@@ -26,3 +26,5 @@ line at 8.5 and at 9.4 from its centre; the same with Seismic Spines at 10.5 and
 
 ## Answer
 
+
+Defaults — U-34 (a), U-35 (a), U-36 (a) — agreed (2026-12-16).

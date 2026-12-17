@@ -475,9 +475,10 @@ fn validate_bubble_media(
             bubble.0.unit_type
         )));
     };
-    if !world.resource::<Assets<Image>>().contains(texture)
-        || !registry.manifests_by_id.contains_key(&bubble.0.unit_type)
-    {
+    let Some(source) = registry.atlas_source(texture) else {
+        return Err(failure("visible flipbook image/metadata missing"));
+    };
+    if !registry.manifests_by_id.contains_key(&bubble.0.unit_type) {
         return Err(failure("visible flipbook image/metadata missing"));
     }
     let archetype = world
@@ -489,10 +490,6 @@ fn validate_bubble_media(
         .manifests_by_id
         .get(&bubble.0.unit_type)
         .ok_or_else(|| failure("visible media metadata disappeared"))?;
-    let image = world
-        .resource::<Assets<Image>>()
-        .get(texture)
-        .ok_or_else(|| failure("visible media image disappeared"))?;
     let material = world
         .resource::<Assets<client::BubbleDomeMaterial>>()
         .get(&material_handle.0)
@@ -508,7 +505,7 @@ fn validate_bubble_media(
                 .as_ref()
                 .ok_or_else(|| failure("visible bubble material has no image binding"))?,
             metadata,
-            image,
+            source,
         },
     )
 }
