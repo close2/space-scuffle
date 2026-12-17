@@ -224,6 +224,7 @@ impl Fixture {
             name: self.slug.clone(),
             atlas_sha256: sha256_hex(&std::fs::read(self.atlas_path()).expect("atlas")),
             manifest_sha256: sha256_hex(&std::fs::read(self.manifest_path()).expect("manifest")),
+            master: None,
             bake: BakeParameters {
                 frame_size: FRAME,
                 fps: 15,
@@ -1770,7 +1771,11 @@ fn a_damaged_slice_that_names_its_media_is_checked_by_reference() {
     let entry = fixture.audited_with_repository(Some(&repository));
     assert_eq!(entry.status, MediaAuditStatus::Verified, "{entry:?}");
 
-    let paths = asset_baker::media_verify::referenced_paths(std::slice::from_ref(&record));
+    let paths = asset_baker::media_verify::referenced_paths(
+        std::slice::from_ref(&record),
+        &fixture.textures(),
+    )
+    .expect("the paths are listed");
     assert!(
         paths.contains(&(reference.commit.clone(), reference.clip.clone())),
         "{paths:?}"

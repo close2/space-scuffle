@@ -29,6 +29,7 @@ use asset_baker::gpu_texture::{
     atlas_names, check_atlas, encode_atlas_bytes_match, encode_identity, identity_of, CheckReport,
     EncodeOptions, EncodeOutcome, GpuFormatPolicy,
 };
+use asset_baker::masters::{store_master, AtlasStore};
 use asset_baker::prompts::MediaStyle;
 use clap::Args;
 use std::collections::BTreeMap;
@@ -125,14 +126,30 @@ pub(crate) fn bake_options(budget: &AtlasFrameBudget) -> EncodeOptions {
 }
 
 /// Writes the KTX2 of `atlas`'s identity after a bake wrote `<dir>/<atlas>.png`, in the format
-/// `style`'s `gpu_format` asks for, and says so.
+/// `style`'s `gpu_format` asks for, and says so. Given a media checkout (`--media-checkout`,
+/// plan Amendment 2 §A2.6), the identity's other masters are read from it where they are no
+/// longer in `dir`, and the new PNG then moves into its `masters/textures/`; `masters pin`
+/// cites it once the media repository is pushed.
 ///
 /// # Errors
-/// The encoder's error.
-pub(crate) fn write_gpu_texture(dir: &Path, atlas: &str, style: &MediaStyle) -> RunResult {
+/// The encoder's error, or a master that cannot be moved.
+pub(crate) fn write_gpu_texture(
+    dir: &Path,
+    atlas: &str,
+    style: &MediaStyle,
+    media: Option<&Path>,
+) -> RunResult {
     let options = bake_options(&style.frame_budget);
-    for outcome in encode_identity(dir, atlas, options, &style.gpu_format)? {
+    let store = AtlasStore::with_checkout(dir, media);
+    for outcome in encode_identity(store, atlas, options, &style.gpu_format)? {
         println!("    GPU texture: {}", outcome_line(&outcome));
+    }
+    if let Some(checkout) = media {
+        let master = store_master(dir, checkout, atlas)?;
+        println!(
+            "    PNG master: moved to {} (commit and push the media repository, then `masters pin --commit <sha>`)",
+            master.display()
+        );
     }
     Ok(())
 }
@@ -219,10 +236,11 @@ fn check_policy_names(policy: &GpuFormatPolicy, atlases: &[String]) -> RunResult
 }
 
 /// `encode-gpu`: see the module docs.
-pub(crate) fn run(assets: Option<&Path>, args: &EncodeGpuArgs) -> RunResult {
+pub(crate) fn run(assets: Option<&Path>, media: Option<&Path>, args: &EncodeGpuArgs) -> RunResult {
     let root = asset_baker::resolve_assets_root(assets)?;
     let style = MediaStyle::load(&root)?;
     let dir = args.dir.clone().unwrap_or_else(|| root.join("textures"));
+    let store = AtlasStore::with_checkout(&dir, media);
     let atlases = if args.all {
         let all = atlas_names(&dir)?;
         check_policy_names(&style.gpu_format, &all)?;
@@ -231,13 +249,13 @@ pub(crate) fn run(assets: Option<&Path>, args: &EncodeGpuArgs) -> RunResult {
         args.units.clone()
     };
     if args.check {
-        return run_check(&root, &dir, &atlases, (args, &style));
+        return run_check(&root, store, &atlases, (args, &style));
     }
     let options = options(args, &style.frame_budget);
     let (mut file_bytes, mut level_bytes) = (0_u64, 0_u64);
     let mut rows = BTreeMap::new();
     for atlas in identities(&atlases) {
-        for outcome in encode_identity(&dir, &atlas, options, &style.gpu_format)? {
+        for outcome in encode_identity(store, &atlas, options, &style.gpu_format)? {
             println!("==> {}: {}", outcome.atlas, outcome_line(&outcome));
             file_bytes += outcome.file_bytes;
             level_bytes += outcome.level_bytes;
@@ -252,13 +270,13 @@ pub(crate) fn run(assets: Option<&Path>, args: &EncodeGpuArgs) -> RunResult {
         mib(level_bytes),
         saved_percent(file_bytes, level_bytes)
     );
-    write_outputs(&root, &dir, &rows, (args, &style.gpu_format))
+    write_outputs(&root, store, &rows, (args, &style.gpu_format))
 }
 
 /// Writes what `--report`, `--sheet`, `--play-sheet` and `--owner-sheet` ask for.
 fn write_outputs(
     root: &Path,
-    dir: &Path,
+    store: AtlasStore<'_>,
     rows: &BTreeMap<String, CheckReport>,
     (args, policy): (&EncodeGpuArgs, &GpuFormatPolicy),
 ) -> RunResult {
@@ -268,7 +286,7 @@ fn write_outputs(
     }
     let inputs = SheetInputs {
         root,
-        dir,
+        store,
         reports: rows,
         seed: args.seed,
         threads: threads(args),
@@ -297,7 +315,7 @@ fn wants_measurements(args: &EncodeGpuArgs) -> bool {
 /// `encode-gpu --check`: checks every atlas, then writes the report and the sheets.
 fn run_check(
     root: &Path,
-    dir: &Path,
+    store: AtlasStore<'_>,
     atlases: &[String],
     (args, style): (&EncodeGpuArgs, &MediaStyle),
 ) -> RunResult {
@@ -306,7 +324,7 @@ fn run_check(
     let mut rows = BTreeMap::new();
     let mut failures = Vec::new();
     for atlas in atlases {
-        match check_atlas(dir, atlas, policy, measure) {
+        match check_atlas(store, atlas, policy, measure) {
             Ok(outcome) => {
                 if let Some(report) = outcome.report {
                     println!("==> {atlas}: {}", report_text(&report));
@@ -319,13 +337,13 @@ fn run_check(
             }
         }
         if args.exact
-            && !encode_atlas_bytes_match(dir, atlas, options(args, &style.frame_budget), policy)?
+            && !encode_atlas_bytes_match(store, atlas, options(args, &style.frame_budget), policy)?
         {
             println!("==> {atlas}: FAILED: a fresh encode differs from the file");
             failures.push(format!("{atlas}: a fresh encode differs from the file"));
         }
     }
-    write_outputs(root, dir, &rows, (args, policy))?;
+    write_outputs(root, store, &rows, (args, policy))?;
     if failures.is_empty() {
         println!("==> {} atlas(es) pass.", atlases.len());
         Ok(())

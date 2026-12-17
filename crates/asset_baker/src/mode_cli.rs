@@ -222,7 +222,7 @@ pub enum ModeCommand {
 ///
 /// # Errors
 /// Any failure of the command; see each `run_*` function.
-pub fn run(assets: Option<&Path>, command: ModeCommand) -> RunResult {
+pub fn run(assets: Option<&Path>, media: Option<&Path>, command: ModeCommand) -> RunResult {
     match command {
         ModeCommand::Veo {
             slice,
@@ -295,7 +295,7 @@ pub fn run(assets: Option<&Path>, command: ModeCommand) -> RunResult {
             plates,
             media_source,
         } => run_bake(
-            assets,
+            (assets, media),
             ModeAtlasId {
                 slug: &unit,
                 stance: &mode,
@@ -794,7 +794,7 @@ fn reframe_record(
 
 /// `bake-mode-videos`: packs every slice the mode needs from its installed clip.
 fn run_bake(
-    assets: Option<&Path>,
+    (assets, media_checkout): (Option<&Path>, Option<&Path>),
     id: ModeAtlasId<'_>,
     dirs: &BakeDirs,
     (size, fps): (u32, u32),
@@ -890,5 +890,5 @@ fn run_bake(
     for (morph, entry) in &record.morphs {
         crate::print_matte(morph.stem(), entry.matte.as_ref());
     }
-    crate::gpu_cli::write_gpu_texture(&dirs.output_dir, &record.name, &style)
+    crate::gpu_cli::write_gpu_texture(&dirs.output_dir, &record.name, &style, media_checkout)
 }

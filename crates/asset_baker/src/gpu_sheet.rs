@@ -37,6 +37,7 @@ use asset_baker::gpu_texture::{
     GpuFormatPolicy,
 };
 use asset_baker::manifest::FlipbookAtlasMeta;
+use asset_baker::masters::AtlasStore;
 use image::{imageops, Rgba, RgbaImage};
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -73,8 +74,8 @@ const OUTSIDE_FOOTPRINT: Rgba<u8> = Rgba([40, 40, 40, 255]);
 pub(crate) struct SheetInputs<'a> {
     /// The asset root.
     pub root: &'a Path,
-    /// The directory of the atlases and their KTX2 files.
-    pub dir: &'a Path,
+    /// The directory of the atlases and their KTX2 files, and where their masters are.
+    pub store: AtlasStore<'a>,
     /// The measurements by atlas.
     pub reports: &'a BTreeMap<String, CheckReport>,
     /// The seed of the draw of identities.
@@ -159,7 +160,7 @@ fn cell(value: Option<f64>) -> String {
 /// Writes `sheet.png` (per row: PNG frame, decoded frame of the shipped KTX2, each over a
 /// checkerboard; the middle frame of the atlas) and `sheet.md` (what each row is) into `out`.
 pub(crate) fn write_sheet(inputs: &SheetInputs<'_>, out: &Path) -> SheetResult {
-    let (dir, reports) = (inputs.dir, inputs.reports);
+    let (store, reports) = (inputs.store, inputs.reports);
     let atlases = sheet_atlases(inputs.root, reports, inputs.seed)?;
     std::fs::create_dir_all(out)?;
     let mut rows = Vec::new();
@@ -167,7 +168,7 @@ pub(crate) fn write_sheet(inputs: &SheetInputs<'_>, out: &Path) -> SheetResult {
         "# Mip-0 comparison sheet\n\nLeft: the PNG master's frame; right: the same frame decoded from the shipped KTX2 (mip 0). Both over a checkerboard.\n\n| Row | Atlas | Format | Frame | Colour PSNR (dB) | Alpha PSNR (dB) |\n|---|---|---|---|---|---|\n",
     );
     for (row, atlas) in atlases.iter().enumerate() {
-        let (master, decoded, frame) = frame_pair(dir, atlas, None, inputs.policy)?;
+        let (master, decoded, frame) = frame_pair(store, atlas, None, inputs.policy)?;
         let r = reports.get(atlas);
         let d7 = r.and_then(|r| r.d7);
         let _ = writeln!(
@@ -384,7 +385,7 @@ fn row_image(reference: &LinearChain, test: &LinearChain) -> RgbaImage {
 /// Writes the play-scale sheet of §A1.5 into `out`: per row `row_NN_<atlas>.png` and
 /// `row_NN_<atlas>.mp4`, all rows' native tiles in `sheet.png`, and `sheet.md`.
 pub(crate) fn write_play_sheet(inputs: &SheetInputs<'_>, out: &Path) -> SheetResult {
-    let (dir, reports, threads) = (inputs.dir, inputs.reports, inputs.threads);
+    let (store, reports, threads) = (inputs.store, inputs.reports, inputs.threads);
     let atlases = sheet_atlases(inputs.root, reports, inputs.seed)?;
     std::fs::create_dir_all(out)?;
     let mut index = String::from(
@@ -393,11 +394,11 @@ pub(crate) fn write_play_sheet(inputs: &SheetInputs<'_>, out: &Path) -> SheetRes
     let mut natives = Vec::new();
     for (row, atlas) in atlases.iter().enumerate() {
         let report = reports.get(atlas);
-        let meta = FlipbookAtlasMeta::load_from_ron(&dir.join(format!("{atlas}.flipbook.ron")))?;
+        let meta = FlipbookAtlasMeta::load_from_ron(&store.manifest(atlas))?;
         let frame = meta.total_frames / 2;
         let (start, count, looping) = slice_of(&meta, frame);
         let frames: Vec<u32> = (start..start + count).collect();
-        let (meta, chains) = reference_and_bc7_chains(dir, atlas, &frames, threads)?;
+        let (meta, chains) = reference_and_bc7_chains(store, atlas, &frames, threads)?;
         let linear: Vec<(LinearChain, LinearChain)> = chains
             .iter()
             .map(|(r, t)| (LinearChain::from_srgb(r), LinearChain::from_srgb(t)))
@@ -454,8 +455,7 @@ fn owner_rows(inputs: &SheetInputs<'_>) -> SheetResult<Vec<OwnerRow>> {
     };
     let mut rows = Vec::new();
     for atlas in seeded_atlases(inputs.root, inputs.reports, inputs.seed)? {
-        let meta =
-            FlipbookAtlasMeta::load_from_ron(&inputs.dir.join(format!("{atlas}.flipbook.ron")))?;
+        let meta = FlipbookAtlasMeta::load_from_ron(&inputs.store.manifest(&atlas))?;
         let frame = meta.total_frames / 2;
         rows.push(OwnerRow {
             kind: "seeded".into(),
@@ -596,8 +596,7 @@ fn write_owner_row(
     out: &Path,
     (number, row): (usize, &OwnerRow),
 ) -> SheetResult<(RgbaImage, String)> {
-    let meta =
-        FlipbookAtlasMeta::load_from_ron(&inputs.dir.join(format!("{}.flipbook.ron", row.atlas)))?;
+    let meta = FlipbookAtlasMeta::load_from_ron(&inputs.store.manifest(&row.atlas))?;
     let (slice, start, count, looping) = named_slice_of(&meta, row.frame);
     let frames: Vec<u32> = if row.animate {
         (start..start + count).collect()
@@ -605,7 +604,7 @@ fn write_owner_row(
         vec![row.frame]
     };
     let (meta, chains) =
-        reference_and_shipped_chains(inputs.dir, &row.atlas, &frames, inputs.policy)?;
+        reference_and_shipped_chains(inputs.store, &row.atlas, &frames, inputs.policy)?;
     let at = frames.iter().position(|f| *f == row.frame).unwrap_or(0);
     let (master_chain, shipped_chain) = &chains[at];
     let (master, decoded) = (&master_chain[0], &shipped_chain[0]);

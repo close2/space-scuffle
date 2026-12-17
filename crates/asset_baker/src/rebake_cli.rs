@@ -93,7 +93,11 @@ fn records_in(dir: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
 }
 
 /// `rebake`: see the module docs.
-pub(crate) fn run(assets: Option<&Path>, args: &RebakeArgs) -> RunResult {
+pub(crate) fn run(
+    assets: Option<&Path>,
+    media_checkout: Option<&Path>,
+    args: &RebakeArgs,
+) -> RunResult {
     let root = asset_baker::resolve_assets_root(assets)?;
     let catalog = asset_baker::load_catalogs(&root)?.units;
     let style = MediaStyle::load_for_catalog(&root, &catalog)?;
@@ -153,7 +157,8 @@ pub(crate) fn run(assets: Option<&Path>, args: &RebakeArgs) -> RunResult {
         for (morph, entry) in &record.morphs {
             crate::print_matte(morph.stem(), entry.matte.as_ref());
         }
-        crate::gpu_cli::write_gpu_texture(&output_dir, &record.name, &style)?;
+        keep_citation(&output_dir, &prior, record)?;
+        crate::gpu_cli::write_gpu_texture(&output_dir, &prior.name, &style, media_checkout)?;
         baked += 1;
     }
     let missing: Vec<&&str> = wanted
@@ -171,5 +176,33 @@ pub(crate) fn run(assets: Option<&Path>, args: &RebakeArgs) -> RunResult {
         "==> Re-baked {baked} atlas(es) into '{}'; {unchanged} unchanged.",
         output_dir.display()
     );
+    Ok(())
+}
+
+/// Keeps `prior`'s `master` citation on the re-baked `record` (saved in `output_dir`) when the
+/// re-bake reproduced the cited master byte for byte (plan `2026-12-16-flipbook-media-memory.md`
+/// Amendment 2 §A2.6); a re-bake that changed the PNG leaves the record unpinned, for
+/// `masters pin` after the new master is pushed.
+///
+/// # Errors
+/// The record cannot be written.
+fn keep_citation(output_dir: &Path, prior: &MediaProvenance, record: MediaProvenance) -> RunResult {
+    let Some(master) = prior.master.clone() else {
+        return Ok(());
+    };
+    if record.atlas_sha256 == prior.atlas_sha256 {
+        let mut pinned = record;
+        pinned.master = Some(master);
+        pinned.save(&output_dir.join(format!("{}.provenance.ron", prior.name)))?;
+        println!(
+            "    '{}': the master is unchanged; its citation stays.",
+            prior.name
+        );
+    } else {
+        println!(
+            "    '{}': the master changed; `masters pin` cites the new one once it is pushed.",
+            prior.name
+        );
+    }
     Ok(())
 }

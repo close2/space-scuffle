@@ -48,8 +48,9 @@ pub fn baker() -> Command {
 }
 
 /// The baker binary with the key and authentication variables removed (so that a developer's
-/// `GOOGLE_AUTH_MODE` cannot make a test run their real gcloud) and `--assets` set to
-/// `bundle`.
+/// `GOOGLE_AUTH_MODE` cannot make a test run their real gcloud, and their
+/// `SPACE_SCUFFLE_MEDIA` cannot make a test bake move a master into their media checkout) and
+/// `--assets` set to `bundle`.
 #[must_use]
 pub fn baker_with_assets(bundle: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_asset_baker"));
@@ -59,6 +60,7 @@ pub fn baker_with_assets(bundle: &Path) -> Command {
         .env_remove("GOOGLE_CLOUD_PROJECT")
         .env_remove("GOOGLE_AUTH_MODE")
         .env_remove("GCLOUD")
+        .env_remove(asset_baker::masters::MEDIA_CHECKOUT_ENV)
         .arg("--assets")
         .arg(bundle);
     command
