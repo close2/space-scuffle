@@ -16,7 +16,11 @@ You chose 48 frames per clip and compressed (BC7) files, with your look at a com
 (Q0237). Q0240, which you had not seen, is closed by that answer.
 
 **(a) The comparison sheet.** It is at `~/scratch/media-memory-wp1/run4/owner-sheet/`; start with `sheet.md`. The
-sheet is not made yet; the orchestrator adds the date when it is ready. It shows:
+sheet is ready (2026-12-17, branch `media-memory-wp1` `a0d9d61e`, evidence §7: all 153 atlases encoded as BC7, none
+kept as RGBA8, `--check --exact` byte-equal). Look first at its rows 8–15, the 8 most-changed frames (99th-percentile
+ΔE₀₀ 7.6–8.4, against 4.2–6.3 for the random rows): at 262 and 58 px, do you see any loss against the original? The
+old colour bars are shown for information only; under them every atlas would miss two of three, so the decision is
+your look. It shows:
 
 - 8 units and buildings drawn at random (2 per faction);
 - the **8 most-changed frames** of all 153 videos, one per video.
