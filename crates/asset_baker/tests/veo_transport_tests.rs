@@ -20,11 +20,8 @@ const DOWNLOAD_URL: &str =
     "https://generativelanguage.googleapis.com/v1beta/files/abc:download?alt=media";
 
 fn client(key: &str, shim: &CurlShim) -> VeoClient {
-    VeoClient::with_credentials(VeoCredentials {
-        api_key: key.to_string(),
-        project_id: Some("test-project".to_string()),
-    })
-    .with_curl_path(shim.path())
+    VeoClient::with_credentials(VeoCredentials::from_api_key(key, Some("test-project")))
+        .with_curl_path(shim.path())
 }
 
 fn finished_operation(uri: &str) -> VeoOperation {
@@ -317,10 +314,7 @@ fn b2_a_key_with_config_syntax_cannot_inject_curl_options() {
 
 #[test]
 fn b2_debug_output_redacts_the_key() {
-    let credentials = VeoCredentials {
-        api_key: GEMINI_KEY.to_string(),
-        project_id: Some("test-project".to_string()),
-    };
+    let credentials = VeoCredentials::from_api_key(GEMINI_KEY, Some("test-project"));
     let client = VeoClient::with_credentials(credentials.clone());
 
     for debug in [format!("{credentials:?}"), format!("{client:?}")] {
@@ -333,10 +327,8 @@ fn b2_debug_output_redacts_the_key() {
 #[test]
 fn b2_endpoint_urls_carry_no_key() {
     for key in [GEMINI_KEY, VERTEX_KEY] {
-        let client = VeoClient::with_credentials(VeoCredentials {
-            api_key: key.to_string(),
-            project_id: Some("test-project".to_string()),
-        });
+        let client =
+            VeoClient::with_credentials(VeoCredentials::from_api_key(key, Some("test-project")));
         assert!(!client.build_initiate_url().expect("URL").contains(key));
         assert!(!client
             .build_poll_url("operations/op1")
@@ -364,10 +356,10 @@ fn b2_api_error_text_never_contains_the_key() {
 
 #[test]
 fn b2_missing_curl_is_a_typed_error() {
-    let client = VeoClient::with_credentials(VeoCredentials {
-        api_key: GEMINI_KEY.to_string(),
-        project_id: Some("test-project".to_string()),
-    })
+    let client = VeoClient::with_credentials(VeoCredentials::from_api_key(
+        GEMINI_KEY,
+        Some("test-project"),
+    ))
     .with_curl_path(Path::new("/nonexistent/curl"));
 
     let result = client.initiate_generation("prompt", GenerationImages::none());
