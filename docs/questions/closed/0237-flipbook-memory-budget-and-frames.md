@@ -44,3 +44,9 @@ side-by-side sheet (original and compressed frames, including the eight that dif
 Alternative: you convert them yourself.
 
 ## Answer
+
+Agreed (2026-12-17):
+- **(a) Budget:** Target 4096 MiB (4 GiB) so 48 frames + separate damaged clips (~2.25 GiB working set) load at full quality, while ensuring 2048 MiB (2 GiB) VRAM still works via the automatic step-down (dropping damaged clips first, then half-resolution).
+- **(b) Frames per clip:** 48 frames per clip (combining BC7 + mips + transparent-border trim + per-match working set).
+- **(c) Repository layout:** Alternative — keep only the compressed KTX2 files in the main game repository (`space-scuffle`), and store the PNG masters in the media repository (`space-scuffle-media-pipeline`).
+- **(d) Converting existing approved atlases:** Default — agents convert today's approved atlases to BC7/KTX2 and provide a side-by-side comparison sheet (including the 8 most-changed frames) before switching.
