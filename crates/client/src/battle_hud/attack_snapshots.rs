@@ -224,7 +224,9 @@ impl SnapshotFrame {
         let is_dome = matches!(bubble.shape, ShapeKind::BuildingDome { .. });
         let lift = if is_dome { 0.0 } else { bubble.radius };
         Ok(Self {
-            uniform: BubbleUniformGpu::from_instance(bubble, style, lanes).with_media_alpha(meta),
+            uniform: BubbleUniformGpu::from_instance(bubble, style, lanes)
+                .with_media_alpha(meta)
+                .with_content_window(registry.content_window(texture.as_ref())),
             texture,
             shell: pool.shell(bubble.radius, bubble.ground_z, level),
             translation: Vec3::new(

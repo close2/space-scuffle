@@ -1870,6 +1870,109 @@ fn a_tier_from_mip_one_uploads_from_the_second_level_and_a_tier_change_re_upload
     Ok(())
 }
 
+/// WP5 (D-3): a trimmed GPU file (level 0 is its content rectangle) is admitted; while it is
+/// resident the registry holds its content window, which the bubble uniform carries in its three
+/// content lanes; releasing the upload drops the window; and a tier whose first level would not
+/// be whole BC7 blocks is a typed failure, never an upload the device refuses.
+#[test]
+fn a_trimmed_gpu_file_is_resident_with_its_content_window() -> TestResult {
+    use asset_baker::gpu_texture::{
+        ktx2_file::TextureFormat, mips::ContentRect, KEY_CONTENT_RECT, KEY_SOURCE_PNG,
+    };
+    let rect = ContentRect {
+        x: 4,
+        y: 8,
+        width: 12,
+        height: 8,
+    };
+    let (directory, catalog, id, _slug, _) = gpu_file_bundle(TextureFormat::Bc7Srgb, |texture| {
+        let master = texture.key_values[KEY_SOURCE_PNG].clone();
+        let frames: Vec<_> = gpu_file_fixture::frames(16, texture.layers)
+            .iter()
+            .map(|frame| rect.crop(frame))
+            .collect();
+        // A refused encode leaves the untrimmed file, which the size check below rejects.
+        if let Ok(mut trimmed) = gpu_file_fixture::encode(&frames, TextureFormat::Bc7Srgb, &master)
+        {
+            trimmed
+                .key_values
+                .insert(KEY_CONTENT_RECT.into(), rect.to_string());
+            *texture = trimmed;
+        }
+    })?;
+    let mut app = app(
+        directory.path(),
+        catalog,
+        LabState::default(),
+        MediaFailurePolicy::default(),
+    )?;
+    track_images(&mut app);
+    app.update();
+    {
+        let status = app.world().resource::<ClientMediaStatus>();
+        assert!(status.failure().is_none(), "{:?}", status.failure());
+    }
+    let faction = catalog_faction(&app, id)?;
+    apply_factions(&mut app, &[faction])?;
+    let registry = app.world().resource::<FlipbookRegistry>();
+    let texture = registry.get_texture(id).ok_or("resident")?;
+    let window = registry
+        .content_window(Some(&texture))
+        .ok_or("a trimmed upload has a content window")?;
+    assert_eq!(
+        window,
+        client::ContentWindow::new(rect, [16, 16])?.ok_or("trimmed")?
+    );
+    let image = app
+        .world()
+        .resource::<Assets<Image>>()
+        .get(&texture)
+        .ok_or("uploaded")?;
+    assert_eq!(
+        (
+            image.texture_descriptor.size.width,
+            image.texture_descriptor.size.height
+        ),
+        (12, 8),
+        "the upload holds the rectangle"
+    );
+    let uniform = client::BubbleUniformGpu::default().with_content_window(Some(window));
+    assert_eq!(
+        [
+            uniform.content_origin,
+            uniform.content_size,
+            uniform.content_frame
+        ],
+        [0x0008_0004, 0x0008_000c, 0x0010_0010],
+        "x | y << 16, width | height << 16, frame"
+    );
+    let texture_id = texture.id();
+    drop(texture);
+
+    // Leaving the faction releases the upload and its window.
+    apply_factions(&mut app, &[])?;
+    assert!(!app
+        .world()
+        .resource::<FlipbookRegistry>()
+        .content_windows
+        .contains_key(&texture_id));
+
+    // From mip 1 the rectangle's level is 6x4: not whole blocks, a typed failure.
+    let budget = client::media_budget::MediaBudget::load(
+        &root(),
+        &client::media_budget::BudgetSelection {
+            tier: Some("half".into()),
+            ..Default::default()
+        },
+    )?;
+    let refused = apply_set(&mut app, &[faction], &budget);
+    let message = refused
+        .err()
+        .map_or_else(String::new, |error| error.to_string());
+    assert!(message.contains("not whole 4x4 blocks"), "{message}");
+    Ok(())
+}
+
 /// WP3 part 2 (D-4): the production residency system makes the Visual Lab's lineup factions
 /// resident while the Lab tab is open, uploads nothing more on later frames, and releases them
 /// when no tab shows them.

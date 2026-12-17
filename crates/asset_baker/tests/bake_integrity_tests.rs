@@ -874,17 +874,8 @@ fn encode_gpu_writes_a_bc7_ktx2_keyed_by_the_masters_sha256() {
     assert_eq!(outcome.fallback, None);
     // Levels 64, 32, 16, 8, 4: 256 + 64 + 16 + 4 + 1 blocks of 16 bytes, 3 layers.
     assert_eq!(outcome.level_bytes, 341 * 16 * 3);
-    // An opaque atlas has nothing to trim; a soft disc's union rectangle, grown by 8 px and
-    // rounded out to blocks, is a part of the frame.
+    // An opaque atlas has nothing to trim (WP5's trim: `encode_gpu_trims_an_identity_…`).
     assert_eq!(outcome.trim.width * outcome.trim.height, 64 * 64);
-    write_disc_atlas(dir.path(), "soft", 64, 3);
-    let soft =
-        gpu_texture::encode_atlas(dir.path(), "soft", gpu_options(), &policy).expect("encode");
-    assert!(
-        soft.trim.width < 64 || soft.trim.height < 64,
-        "{:?}",
-        soft.trim
-    );
     let checked = gpu_texture::check_atlas(dir.path(), "disc", &policy, true).expect("check");
     let report = checked
         .report
@@ -933,7 +924,7 @@ fn encode_gpu_writes_a_bc7_ktx2_keyed_by_the_masters_sha256() {
     assert_eq!(keys["ss.format"], "1");
     assert_eq!(
         keys["ss.content_rect"], "0 0 64 64",
-        "the whole frame until WP5 trims"
+        "an opaque atlas keeps the whole frame"
     );
     assert_eq!(keys["ss.mip_filter"], "box-premultiplied-linear");
     assert!(
@@ -991,6 +982,99 @@ fn encode_gpu_check_refuses_a_stale_digest_and_a_wrong_layer_count() {
     // A missing file is an error, never a pass.
     std::fs::remove_file(dir.path().join("disc.ktx2")).expect("remove");
     assert!(gpu_texture::check_atlas(dir.path(), "disc", &policy, false).is_err());
+}
+
+/// Writes a sharp-edged blob atlas: an opaque disc of radius 10 px centred at `(cx, cy)`,
+/// moving 4 px right per frame, transparent elsewhere (a temporary test fixture, never under
+/// `assets/`).
+fn write_blob_atlas(dir: &Path, name: &str, size: u32, frames: u32, (cx, cy): (u32, u32)) {
+    write_fixture_atlas(dir, name, size, frames, |x, y, frame| {
+        let dx = f64::from(x) - f64::from(cx + 4 * frame);
+        let dy = f64::from(y) - f64::from(cy);
+        if dx * dx + dy * dy < 100.0 {
+            let shade = u8::try_from(x * 2 % 256).unwrap_or(0);
+            image::Rgba([shade, 255 - shade, u8::try_from(y % 256).unwrap_or(0), 255])
+        } else {
+            image::Rgba([0, 0, 0, 0])
+        }
+    });
+}
+
+/// Plan WP5 (D-3): an identity's files hold only the union rectangle of all its atlases' visible
+/// texels (grown by the margin and rounded to blocks of the margin's level), every level of it;
+/// down to the margin's level they decode to exactly the texels an untrimmed encode would hold;
+/// the check refuses a rectangle that would drop a visible texel or is not whole blocks.
+#[test]
+fn encode_gpu_trims_an_identity_to_its_content_rectangle() {
+    use asset_baker::gpu_texture::{self, ktx2_file, mips::ContentRect, GpuTextureError};
+    let dir = tempfile::tempdir().expect("tempdir");
+    let policy = bc7_everywhere();
+    write_blob_atlas(dir.path(), "blob", 128, 2, (70, 50));
+    write_blob_atlas(dir.path(), "blob.damaged", 128, 2, (40, 60));
+    let outcomes =
+        gpu_texture::encode_identity(dir.path(), "blob", gpu_options(), &policy).expect("encode");
+    // Union 31..=83 x 41..=69; margin 8: 23..=91 x 33..=77; granule 32: 0..96 x 32..96.
+    let rect = ContentRect {
+        x: 0,
+        y: 32,
+        width: 96,
+        height: 64,
+    };
+    for outcome in &outcomes {
+        assert_eq!(outcome.trim, rect, "{}", outcome.atlas);
+        assert_eq!(ktx2_keys(&outcome.path)["ss.content_rect"], "0 32 96 64");
+        let bytes = std::fs::read(&outcome.path).expect("ktx2");
+        let header = ktx2_file::read_header(&bytes).expect("header");
+        // Level 0 is the rectangle; the chain runs to 4 texels on its longer side.
+        assert_eq!(
+            (header.width, header.height, header.level_count),
+            (96, 64, 6)
+        );
+        gpu_texture::check_atlas(dir.path(), &outcome.atlas, &policy, true).expect("check");
+    }
+    // Levels 96x64 … 3x2: (24·16 + 12·8 + 6·4 + 3·2 + 2·1 + 1) blocks of 16 bytes, 2 layers.
+    assert_eq!(
+        outcomes[0].level_bytes,
+        (384 + 96 + 24 + 6 + 2 + 1) * 16 * 2
+    );
+
+    // Placed back into the frame, every level down to the margin's (3) is exactly the BC7 of
+    // the untrimmed chain, texel for texel: the same blocks were encoded.
+    let frames = [0, 1];
+    let (_, shipped) =
+        gpu_texture::reference_and_shipped_chains(dir.path(), "blob", &frames, &policy)
+            .expect("shipped chains");
+    let threads = std::num::NonZeroUsize::new(2).expect("invariant: 2 is not zero");
+    let (_, untrimmed) =
+        gpu_texture::reference_and_bc7_chains(dir.path(), "blob", &frames, threads)
+            .expect("untrimmed chains");
+    for ((_, trimmed), (_, whole)) in shipped.iter().zip(&untrimmed) {
+        for level in 0..=3 {
+            assert_eq!(trimmed[level], whole[level], "level {level}");
+        }
+    }
+
+    // A file whose rectangle drops a visible texel, or is not whole blocks, is refused.
+    let path = dir.path().join("blob.ktx2");
+    let bytes = std::fs::read(&path).expect("ktx2");
+    let texture = ktx2_file::read(&bytes).expect("texture");
+    for (value, needle) in [
+        ("64 32 32 64", "drops the visible texel"),
+        ("2 32 96 64", "whole blocks"),
+    ] {
+        let mut edited = texture.clone();
+        edited
+            .key_values
+            .insert("ss.content_rect".into(), value.into());
+        let written =
+            ktx2_file::write(&edited, gpu_texture::SUPERCOMPRESSION).expect("edited file");
+        std::fs::write(&path, written).expect("write");
+        let refused = gpu_texture::check_atlas(dir.path(), "blob", &policy, false);
+        assert!(
+            matches!(&refused, Err(GpuTextureError::Mismatch { reason, .. }) if reason.contains(needle)),
+            "{value}: {refused:?}"
+        );
+    }
 }
 
 /// Reads a KTX2 file's key/value data.

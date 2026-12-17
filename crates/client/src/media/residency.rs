@@ -27,16 +27,23 @@
 //! - The tier never changes while a working set stays the same; a new tier re-uploads every
 //!   resident GPU atlas from its new first level.
 //! - The per-frame system allocates nothing while the requested factions do not change.
+//! - A resident upload of a trimmed GPU file (plan WP5) has its [`ContentWindow`] in
+//!   [`FlipbookRegistry::content_windows`] under its handle's id, for exactly as long as it is
+//!   resident.
 
 use super::{
     gpu_texture_array, read_gpu_files, AtlasKind, AtlasOrigin, AtlasSource, ClientMediaError,
     ClientMediaStatus, FlipbookRegistry, MediaDevice, ModeAtlas, UploadKey,
 };
 use crate::battle_pipeline::session::BattleSession;
+use crate::bubble_shader::ContentWindow;
 use crate::media_budget::{MediaBudget, MediaBudgetError, TierChoice};
 use crate::media_working_set::WorkingSet;
 use crate::scene_controller::{swarm_archetype, ShowcaseLineup, LAB_LINEUP_SLOTS};
 use crate::{CatalogResource, LabState, LabTab};
+use asset_baker::gpu_media::GpuMediaError;
+use asset_baker::gpu_texture::ktx2_file;
+use asset_baker::media::MediaLoadError;
 use asset_baker::FlipbookAtlasMeta;
 use bevy::prelude::*;
 use sim_types::{FactionId, UnitTypeId};
@@ -185,6 +192,26 @@ impl Residency {
             });
         }
         let master_sha256 = files.master_sha256.clone();
+        let content = ContentWindow::new(
+            files.content_rect,
+            [
+                files.manifest.metadata.frame_width,
+                files.manifest.metadata.frame_height,
+            ],
+        )
+        .map_err(|_| {
+            unavailable(MediaLoadError::GpuTexture {
+                path: files.path.clone(),
+                cause: Box::new(GpuMediaError::ContentRect {
+                    rect: files.content_rect.to_string(),
+                    size: [files.header.width, files.header.height],
+                    frame: [
+                        files.manifest.metadata.frame_width,
+                        files.manifest.metadata.frame_height,
+                    ],
+                }),
+            })
+        })?;
         let mut texture = files.read_levels().map_err(unavailable)?;
         let first = usize::try_from(first_mip).unwrap_or(usize::MAX);
         if first >= texture.levels.len() {
@@ -199,6 +226,18 @@ impl Residency {
         texture.levels.drain(..first);
         texture.width = (texture.width >> first_mip).max(1);
         texture.height = (texture.height >> first_mip).max(1);
+        let block = ktx2_file::BC7_BLOCK_SIDE;
+        if texture.format == ktx2_file::TextureFormat::Bc7Srgb
+            && (texture.width % block != 0 || texture.height % block != 0)
+        {
+            return Err(MediaBudgetError::PartialBlocks {
+                tier: tier_name.to_owned(),
+                first_mip,
+                size: [texture.width, texture.height],
+                atlas: atlas.file.clone(),
+            }
+            .into());
+        }
         let array = gpu_texture_array(&texture);
         let source = AtlasSource {
             origin: AtlasOrigin::Ktx2 { master_sha256 },
@@ -208,6 +247,9 @@ impl Residency {
         };
         let handle = images.add(array);
         registry.atlas_sources.insert(handle.id(), source);
+        if let Some(content) = content {
+            registry.content_windows.insert(handle.id(), content);
+        }
         for slot in &atlas.slots {
             slot.bind(registry, &handle);
         }
@@ -221,6 +263,7 @@ impl Residency {
             return;
         };
         registry.atlas_sources.remove(&handle.id());
+        registry.content_windows.remove(&handle.id());
         if let Some(atlas) = self.gpu.get(key) {
             for slot in &atlas.slots {
                 slot.unbind(registry);
@@ -262,10 +305,10 @@ impl ClientMediaStatus {
     ) -> impl Iterator<Item = bevy::render::render_resource::TextureFormat> + '_ {
         self.admitted_footprints()
             .map(|footprint| match footprint.format {
-                asset_baker::gpu_texture::ktx2_file::TextureFormat::Bc7Srgb => {
+                ktx2_file::TextureFormat::Bc7Srgb => {
                     bevy::render::render_resource::TextureFormat::Bc7RgbaUnormSrgb
                 }
-                asset_baker::gpu_texture::ktx2_file::TextureFormat::Rgba8Srgb => {
+                ktx2_file::TextureFormat::Rgba8Srgb => {
                     bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb
                 }
             })

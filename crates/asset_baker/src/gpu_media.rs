@@ -13,8 +13,9 @@
 //! - one array layer per manifest frame, and a full mip chain ([`mips::chain_length`]);
 //! - BC7 sRGB, or RGBA8 sRGB only with `ss.fallback` (the owner's per-identity fallback,
 //!   Amendment 2 §A2.3), never the other combinations;
-//! - the content rectangle is the whole frame and level 0 is the frame's size: the client draws
-//!   whole frames until the trim of WP5 maps a smaller rectangle in the shader;
+//! - the content rectangle (`ss.content_rect`, D-3) is whole 4-texel blocks inside the frame
+//!   and level 0 is its size; the client's bubble shader maps the frame's UV into it (WP5), and
+//!   packs frame pixels in 16-bit lanes, so a frame side is at most 65,535 pixels;
 //! - the frame and layer count fit the device's limits, when the caller has a device.
 //!
 //! The level data is read only when the caller asks for it ([`UnitGpuMediaFiles::read_levels`]),
@@ -35,7 +36,8 @@
 use crate::gpu_texture::{
     gpu_texture_path,
     ktx2_file::{self, Ktx2Error, Ktx2Header, TextureArray, TextureFormat},
-    mips, GPU_FORMAT_VERSION, KEY_CONTENT_RECT, KEY_FALLBACK, KEY_FORMAT, KEY_SOURCE_PNG,
+    mips::{self, ContentRect},
+    GPU_FORMAT_VERSION, KEY_CONTENT_RECT, KEY_FALLBACK, KEY_FORMAT, KEY_SOURCE_PNG,
 };
 use crate::media::{media_paths, read_unit_manifest, MediaLoadError, TextureLimits, UnitManifest};
 use crate::provenance::{provenance_path, MediaProvenance, ProvenanceError};
@@ -91,10 +93,11 @@ pub enum GpuMediaError {
         /// Whether it carries `ss.fallback`.
         fallback: bool,
     },
-    /// The content rectangle is not the whole frame, or level 0 is not its size.
+    /// The content rectangle is not whole 4-texel blocks inside the frame, or level 0 is not
+    /// its size.
     #[error(
-        "content rectangle {rect:?} with a {size:?} level 0, but the client draws whole \
-         {frame:?} frames until the trim (WP5)"
+        "content rectangle {rect:?} with a {size:?} level 0 is not whole blocks inside the \
+         {frame:?} frame, of level 0's size"
     )]
     ContentRect {
         /// The `ss.content_rect` value.
@@ -143,6 +146,9 @@ pub struct UnitGpuMediaFiles {
     pub master_sha256: String,
     /// The file's header and key/value data.
     pub header: Ktx2Header,
+    /// The part of each frame the file holds (`ss.content_rect`), in frame pixels; level 0 is
+    /// its size.
+    pub content_rect: ContentRect,
     /// Exact KTX2 path.
     pub path: PathBuf,
     /// The file's bytes, which the header describes.
@@ -199,7 +205,7 @@ pub fn read_unit_gpu_media(
         .map_err(|error| refuse(&path, GpuMediaError::Provenance(error)))?;
     let record = MediaProvenance::load(&record_path)
         .map_err(|error| refuse(&record_path, GpuMediaError::Provenance(error)))?;
-    check_header(&header, &manifest.metadata, &record.atlas_sha256)
+    let content_rect = check_header(&header, &manifest.metadata, &record.atlas_sha256)
         .map_err(|cause| refuse(&path, cause))?;
     if let Some(limits) = limits {
         check_limits(&manifest.metadata, limits).map_err(|cause| refuse(&path, cause))?;
@@ -208,13 +214,14 @@ pub fn read_unit_gpu_media(
         manifest,
         master_sha256: record.atlas_sha256,
         header,
+        content_rect,
         path,
         bytes,
     })
 }
 
 /// Checks a GPU file's header against its manifest and the master SHA-256 its provenance
-/// records (see the module docs for the order).
+/// records (see the module docs for the order), and returns its content rectangle.
 ///
 /// # Errors
 /// The first [`GpuMediaError`] that applies.
@@ -222,7 +229,7 @@ pub fn check_header(
     header: &Ktx2Header,
     metadata: &FlipbookAtlasMeta,
     master_sha256: &str,
-) -> Result<(), GpuMediaError> {
+) -> Result<ContentRect, GpuMediaError> {
     let key = |key: &'static str| {
         header
             .key_values
@@ -256,16 +263,24 @@ pub fn check_header(
             fallback,
         });
     }
-    let rect = key(KEY_CONTENT_RECT)?;
+    let value = key(KEY_CONTENT_RECT)?;
     let frame = [metadata.frame_width, metadata.frame_height];
     let size = [header.width, header.height];
-    if parse_rect(rect) != Some([0, 0, frame[0], frame[1]]) || size != frame {
+    let block = ktx2_file::BC7_BLOCK_SIDE;
+    let Some(rect) = ContentRect::parse(value).filter(|rect| {
+        frame.iter().all(|side| u16::try_from(*side).is_ok())
+            && rect.fits(frame[0], frame[1])
+            && [rect.x, rect.y, rect.width, rect.height]
+                .iter()
+                .all(|v| v % block == 0)
+            && [rect.width, rect.height] == size
+    }) else {
         return Err(GpuMediaError::ContentRect {
-            rect: rect.clone(),
+            rect: value.clone(),
             size,
             frame,
         });
-    }
+    };
     let expected = mips::chain_length(header.width, header.height);
     if header.level_count as usize != expected {
         return Err(GpuMediaError::LevelCount {
@@ -273,19 +288,7 @@ pub fn check_header(
             expected,
         });
     }
-    Ok(())
-}
-
-/// `x y width height` of an `ss.content_rect` value, if it is four unsigned integers.
-fn parse_rect(value: &str) -> Option<[u32; 4]> {
-    let mut fields = value.split(' ').map(str::parse::<u32>);
-    let rect = [
-        fields.next()?.ok()?,
-        fields.next()?.ok()?,
-        fields.next()?.ok()?,
-        fields.next()?.ok()?,
-    ];
-    fields.next().is_none().then_some(rect)
+    Ok(rect)
 }
 
 /// Whether the frames and layers of `metadata` fit the device's `limits`.
@@ -355,7 +358,7 @@ mod tests {
         }
     }
 
-    fn check(header: &Ktx2Header) -> Result<(), GpuMediaError> {
+    fn check(header: &Ktx2Header) -> Result<ContentRect, GpuMediaError> {
         check_header(header, &metadata(), MASTER)
     }
 
@@ -434,12 +437,33 @@ mod tests {
         ));
     }
 
-    /// Until WP5 maps a trimmed rectangle in the shader, only the whole frame is drawable.
+    /// A trimmed file (WP5) is admitted with its rectangle; one whose rectangle is malformed,
+    /// outside the frame, not whole blocks or not level 0's size is refused.
     #[test]
-    fn a_trimmed_or_resized_file_is_refused_until_the_shader_maps_it() {
+    fn a_trimmed_file_is_admitted_and_a_bad_rectangle_refused() {
+        let mut trimmed = header();
+        trimmed
+            .key_values
+            .insert(KEY_CONTENT_RECT.into(), "4 8 8 8".into());
+        [trimmed.width, trimmed.height] = [8, 8];
+        trimmed.level_count = 2;
+        assert_eq!(
+            check(&trimmed).ok(),
+            Some(ContentRect {
+                x: 4,
+                y: 8,
+                width: 8,
+                height: 8
+            })
+        );
+        assert_eq!(check(&header()).ok(), Some(ContentRect::full(16)));
         for (rect, size) in [
             ("4 4 8 8", [16, 16]),
             ("0 0 16 16", [8, 8]),
+            ("12 0 8 8", [8, 8]),
+            ("2 0 8 8", [8, 8]),
+            ("0 0 6 8", [6, 8]),
+            ("0 0 0 8", [0, 8]),
             ("0 0 16", [16, 16]),
             ("0 0 16 16 0", [16, 16]),
             ("0 0 sixteen 16", [16, 16]),

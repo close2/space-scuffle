@@ -96,6 +96,23 @@ pub enum MediaBudgetError {
         /// The atlas whose file is too short.
         atlas: String,
     },
+    /// A tier's first level of a block-compressed GPU file is not whole 4×4 blocks, which a
+    /// block-compressed texture's first level must be (a trimmed rectangle is aligned for the
+    /// levels down to the trim margin's, plan `2026-12-16-flipbook-media-memory.md` WP5).
+    #[error(
+        "media tier {tier} starts at mip {first_mip}, whose {size:?} texels of {atlas} are not \
+         whole 4x4 blocks"
+    )]
+    PartialBlocks {
+        /// The tier's name.
+        tier: String,
+        /// The tier's finest level.
+        first_mip: u32,
+        /// That level's size (width, height).
+        size: [u32; 2],
+        /// The atlas.
+        atlas: String,
+    },
 }
 
 /// One rung of the ladder.

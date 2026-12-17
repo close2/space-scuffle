@@ -7,11 +7,24 @@
 //!   sRGB again. Filtering straight colour would pull the colour of transparent texels (the
 //!   backdrop's, or black) into the edge texels of lower levels.
 //! - [`content_rect`] is the union of every frame's texels with alpha > 0, grown by a margin
-//!   of `2^m` texels, rounded out to 4-texel blocks and clamped to the frame.
+//!   of `2^m` texels, rounded out to the trim granule [`trim_granule`] (`4 · 2^m` texels: one
+//!   BC7 block of level `m`) and clamped to the frame (plan WP5).
+//! - [`ContentRect::crop`] cuts a frame to the rectangle, [`ContentRect::untrim`] places a
+//!   level of a trimmed chain back into a transparent frame of that level, and
+//!   [`ContentRect::visible_outside`] finds a visible texel the rectangle would drop.
 //!
 //! # How it fits
-//! `gpu_texture` calls both for each atlas before BC7 encoding; the rectangle is recorded in
-//! `ss.content_rect` (WP1 stores the whole frame until WP5 trims).
+//! `gpu_texture` calls these for each identity before BC7 encoding: every level of a GPU file
+//! holds only the rectangle, which `ss.content_rect` records in frame pixels; the client's
+//! bubble shader maps the frame's UV into it.
+//!
+//! # Why the granule is a block of level `m`
+//! A rectangle whose edges lie on multiples of `4 · 2^m` frame texels starts every level
+//! `j <= m` on a whole texel and a whole BC7 block of that level. Level `j` of the trimmed
+//! chain is then exactly the rectangle's part of level `j` of the untrimmed chain (the box
+//! filter is local), encoded into the same blocks, so a bubble sampled at any level down to
+//! `m` draws the same texels trimmed or not; and a budget tier that uploads from level
+//! `j <= m` starts on whole blocks, as block-compressed textures require.
 //!
 //! # Invariants
 //! - A texel whose 2×2 footprint is fully transparent is stored as `[0, 0, 0, 0]`, which is
@@ -37,6 +50,74 @@ pub struct ContentRect {
 }
 
 impl ContentRect {
+    /// Parses an `ss.content_rect` value: `x y width height`, four unsigned integers separated
+    /// by single spaces; `None` for anything else.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        let mut fields = value.split(' ').map(str::parse::<u32>);
+        let mut next = || fields.next()?.ok();
+        let rect = Self {
+            x: next()?,
+            y: next()?,
+            width: next()?,
+            height: next()?,
+        };
+        fields.next().is_none().then_some(rect)
+    }
+
+    /// Whether the rectangle is non-empty and lies inside a `width` × `height` frame.
+    #[must_use]
+    pub fn fits(&self, width: u32, height: u32) -> bool {
+        self.width > 0
+            && self.height > 0
+            && self
+                .x
+                .checked_add(self.width)
+                .is_some_and(|right| right <= width)
+            && self
+                .y
+                .checked_add(self.height)
+                .is_some_and(|bottom| bottom <= height)
+    }
+
+    /// The rectangle's part of `frame` (which it must fit, [`Self::fits`]).
+    #[must_use]
+    pub fn crop(&self, frame: &RgbaImage) -> RgbaImage {
+        image::imageops::crop_imm(frame, self.x, self.y, self.width, self.height).to_image()
+    }
+
+    /// The first texel of `frame` with alpha > 0 outside the rectangle, as `(x, y)`: content a
+    /// trimmed file would drop.
+    #[must_use]
+    pub fn visible_outside(&self, frame: &RgbaImage) -> Option<(u32, u32)> {
+        frame
+            .enumerate_pixels()
+            .find(|(x, y, pixel)| {
+                let inside = (self.x..self.x.saturating_add(self.width)).contains(x)
+                    && (self.y..self.y.saturating_add(self.height)).contains(y);
+                pixel[3] != 0 && !inside
+            })
+            .map(|(x, y, _)| (x, y))
+    }
+
+    /// Level `level` of a trimmed chain (`trimmed`) placed back into a transparent frame of
+    /// that level (`frame_size >> level` texels a side) at the rectangle's position, for
+    /// drawing beside an untrimmed chain. Exact down to the trim margin's level (see the module
+    /// docs); below it the position rounds down.
+    #[must_use]
+    pub fn untrim(&self, trimmed: &RgbaImage, frame_size: u32, level: usize) -> RgbaImage {
+        let shift = u32::try_from(level).unwrap_or(u32::MAX).min(31);
+        let side = (frame_size >> shift).max(1);
+        let mut frame = RgbaImage::new(side, side);
+        image::imageops::replace(
+            &mut frame,
+            trimmed,
+            i64::from(self.x >> shift),
+            i64::from(self.y >> shift),
+        );
+        frame
+    }
+
     /// The whole `frame_size`-pixel square.
     #[must_use]
     pub const fn full(frame_size: u32) -> Self {
@@ -65,10 +146,17 @@ impl std::fmt::Display for ContentRect {
     }
 }
 
+/// The trim granule of a margin exponent `margin_mip`: `4 · 2^margin_mip` texels, one BC7
+/// block of level `margin_mip` (see the module docs).
+#[must_use]
+pub fn trim_granule(margin_mip: u32) -> u32 {
+    MIN_LEVEL_SIDE.checked_shl(margin_mip).unwrap_or(u32::MAX)
+}
+
 /// The content rectangle of frames of `frame_size` pixels: the union of their alpha > 0
-/// texels, grown by `2^margin_mip` texels on each side, rounded out to 4-texel blocks and
-/// clamped to the frame. Frames with no visible texel give the whole frame (nothing is
-/// trimmed rather than everything).
+/// texels, grown by `2^margin_mip` texels on each side, rounded out to the trim granule
+/// ([`trim_granule`]) and clamped to the frame. Frames with no visible texel give the whole
+/// frame (nothing is trimmed rather than everything).
 #[must_use]
 pub fn content_rect<'a>(
     frames: impl IntoIterator<Item = &'a RgbaImage>,
@@ -91,7 +179,7 @@ pub fn content_rect<'a>(
         return ContentRect::full(frame_size);
     };
     let margin = 1_u32.checked_shl(margin_mip).unwrap_or(u32::MAX);
-    let side = MIN_LEVEL_SIDE;
+    let side = trim_granule(margin_mip);
     let min = |v: u32| (v.saturating_sub(margin) / side) * side;
     let max =
         |v: u32| (v.saturating_add(1).saturating_add(margin).div_ceil(side) * side).min(frame_size);
@@ -250,22 +338,39 @@ mod tests {
         first.put_pixel(20, 30, Rgba([1, 2, 3, 255]));
         let mut second = RgbaImage::new(64, 64);
         second.put_pixel(41, 33, Rgba([1, 2, 3, 1]));
-        // Union 20..=41 x 30..=33; margin 8: 12..=49 x 22..=41; blocks: 12..52 x 20..44.
-        let rect = content_rect([&first, &second], 64, 3);
+        // Union 20..=41 x 30..=33; margin 8: 12..=49 x 22..=41; granule 32: 0..64 x 0..64.
+        assert_eq!(
+            content_rect([&first, &second], 64, 3),
+            ContentRect::full(64)
+        );
+        // In a larger frame the granule is visible: 128 px, margin 8, granule 32.
+        let mut wide = RgbaImage::new(128, 128);
+        wide.put_pixel(60, 70, Rgba([1, 2, 3, 255]));
+        wide.put_pixel(90, 75, Rgba([1, 2, 3, 255]));
+        // 52..=98 x 62..=83 with the margin; rounded out: 32..128 x 32..96.
+        let rect = content_rect([&wide], 128, 3);
         assert_eq!(
             rect,
             ContentRect {
-                x: 12,
-                y: 20,
-                width: 40,
-                height: 24
+                x: 32,
+                y: 32,
+                width: 96,
+                height: 64
             }
         );
-        assert_eq!(rect.to_string(), "12 20 40 24");
+        assert_eq!(rect.to_string(), "32 32 96 64");
+        assert_eq!(ContentRect::parse("32 32 96 64"), Some(rect));
+        // Margin exponent 0: a 1-texel margin (19..=42 x 29..=34) and 4-texel blocks.
         assert_eq!(
-            rect.x % 4 + rect.y % 4 + rect.width % 4 + rect.height % 4,
-            0
+            content_rect([&first, &second], 64, 0),
+            ContentRect {
+                x: 16,
+                y: 28,
+                width: 28,
+                height: 8
+            }
         );
+        assert_eq!(trim_granule(3), 32);
     }
 
     #[test]
@@ -273,12 +378,12 @@ mod tests {
         let mut corner = RgbaImage::new(64, 64);
         corner.put_pixel(1, 62, Rgba([0, 0, 0, 9]));
         assert_eq!(
-            content_rect([&corner], 64, 3),
+            content_rect([&corner], 64, 1),
             ContentRect {
                 x: 0,
-                y: 52,
-                width: 12,
-                height: 12
+                y: 56,
+                width: 8,
+                height: 8
             }
         );
         let opaque = RgbaImage::from_pixel(64, 64, Rgba([5, 5, 5, 255]));
@@ -288,5 +393,85 @@ mod tests {
             ContentRect::full(64)
         );
         assert_eq!(ContentRect::full(64).area_permille(64), 1000);
+    }
+
+    #[test]
+    fn a_rect_parses_fits_crops_and_untrims() {
+        assert_eq!(ContentRect::parse("1 2 3"), None);
+        assert_eq!(ContentRect::parse("1 2 3 4 5"), None);
+        assert_eq!(ContentRect::parse("1  2 3 4"), None);
+        assert_eq!(ContentRect::parse("-1 2 3 4"), None);
+        let rect = ContentRect {
+            x: 8,
+            y: 4,
+            width: 8,
+            height: 4,
+        };
+        assert!(rect.fits(16, 8));
+        assert!(!rect.fits(15, 8));
+        assert!(!ContentRect { width: 0, ..rect }.fits(16, 8));
+        assert!(!ContentRect {
+            x: u32::MAX,
+            ..rect
+        }
+        .fits(16, 8));
+        let frame = RgbaImage::from_fn(16, 16, |x, y| {
+            if (8..16).contains(&x) && (4..8).contains(&y) {
+                Rgba([
+                    u8::try_from(x).unwrap_or(0),
+                    u8::try_from(y).unwrap_or(0),
+                    0,
+                    255,
+                ])
+            } else {
+                Rgba([0, 0, 0, 0])
+            }
+        });
+        let cropped = rect.crop(&frame);
+        assert_eq!(cropped.dimensions(), (8, 4));
+        assert_eq!(cropped.get_pixel(0, 0).0, [8, 4, 0, 255]);
+        assert_eq!(rect.visible_outside(&frame), None);
+        let mut stray = frame.clone();
+        stray.put_pixel(3, 5, Rgba([0, 0, 0, 1]));
+        assert_eq!(rect.visible_outside(&stray), Some((3, 5)));
+        stray.put_pixel(3, 5, Rgba([0, 0, 0, 0]));
+        stray.put_pixel(9, 12, Rgba([0, 0, 0, 1]));
+        assert_eq!(rect.visible_outside(&stray), Some((9, 12)));
+        // Level 0 back in place, every texel; level 1 at half the position.
+        assert_eq!(rect.untrim(&cropped, 16, 0), frame);
+        let level1 = rect.untrim(&RgbaImage::from_pixel(4, 2, Rgba([9, 9, 9, 9])), 16, 1);
+        assert_eq!(level1.dimensions(), (8, 8));
+        assert_eq!(level1.get_pixel(4, 2).0, [9, 9, 9, 9]);
+        assert_eq!(level1.get_pixel(3, 2).0, [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn a_trimmed_chain_is_the_untrimmed_chain_cropped_down_to_the_margin_level() {
+        // A blob in a 128 px frame; margin 2 (granule 16): every level down to 2 is exact.
+        let frame = RgbaImage::from_fn(128, 128, |x, y| {
+            let dx = f64::from(x) - 70.0;
+            let dy = f64::from(y) - 50.0;
+            if dx * dx + dy * dy < 300.0 {
+                Rgba([
+                    u8::try_from(x * 2).unwrap_or(0),
+                    u8::try_from(y * 2).unwrap_or(0),
+                    77,
+                    200,
+                ])
+            } else {
+                Rgba([0, 0, 0, 0])
+            }
+        });
+        let rect = content_rect([&frame], 128, 2);
+        assert_ne!(rect, ContentRect::full(128));
+        let full = mip_chain(&frame);
+        let trimmed = mip_chain(&rect.crop(&frame));
+        for level in 0..=2 {
+            assert_eq!(
+                rect.untrim(&trimmed[level], 128, level),
+                full[level],
+                "level {level}"
+            );
+        }
     }
 }

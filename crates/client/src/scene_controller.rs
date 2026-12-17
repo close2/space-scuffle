@@ -446,7 +446,9 @@ impl PreviewFrame<'_> {
         )?;
         let mut uniform = BubbleUniformGpu::from_instance(&instance, style, lanes);
         uniform.feature_flags = preview_feature_flags(self.lab, &instance, is_selected);
-        let uniform = uniform.with_media_alpha(meta);
+        let uniform = uniform
+            .with_media_alpha(meta)
+            .with_content_window(self.registry.content_window(texture.as_ref()));
         Ok(PreviewActor {
             instance,
             uniform,
@@ -902,7 +904,8 @@ impl<'a> LiveBubbleFrame<'a> {
                     source,
                 },
             )?
-            .with_selection(selected);
+            .with_selection(selected)
+            .with_content_window(registry.content_window(texture.as_ref()));
         let is_dome = matches!(instance.shape, ShapeKind::BuildingDome { .. });
         let altitude_offset = if is_dome { 0.0 } else { instance.radius };
         let translation = Vec3::new(
@@ -1372,8 +1375,9 @@ fn swarm_group_materials(
     })?;
     let mut material = |speed_x: f32| {
         let instance = instance_at(speed_x);
-        let uniform =
-            BubbleUniformGpu::from_instance(&instance, style, lanes).with_media_alpha(meta);
+        let uniform = BubbleUniformGpu::from_instance(&instance, style, lanes)
+            .with_media_alpha(meta)
+            .with_content_window(registry.content_window(texture.as_ref()));
         bubble_materials.add(BubbleDomeMaterial::new(uniform, texture.clone()))
     };
     Ok(SwarmHeadingMaterials {

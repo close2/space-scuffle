@@ -1370,6 +1370,7 @@ nothing changes: PNG atlases are uploaded at startup as before and residency has
   the residency system runs, not at admission.
 - **Releasing on a tab change:** leaving the Visual Lab or the swarm stress test releases their factions' atlases
   unless the battle session's working set holds them; returning uploads them again (an event, not steady state).
+
 ## As built: WP-M1 (branch `media-memory-wpm1`, 2026-12-17): masters in the media repository, tool side
 
 Built from `media-memory-wp1` (`72aeaf82`) as §A2.8 row 2 says. No PNG left `assets/`, nothing was pushed to the
@@ -1434,3 +1435,50 @@ media repository and no paid call was made.
     5. `verify-media --rebake --gpu-exact` passes;
     6. a flipped master byte fails, naming the commit and path; a flipped KTX2 byte fails `encode-gpu --check`;
     7. `rebake --media-checkout` keeps the citation and moves the reproduced master.
+
+## As built: WP5 (branch `media-memory-wp5`, 2026-12-17): trim
+
+Built on `media-memory-wp3` (WP1–WP3) with `media-memory-wpm1` merged. Like WP2 and WP3 it does not merge to `main`
+before WP1b (§A2.3); no KTX2 is written under `assets/` (Q0241 (a)).
+
+- **Encoder (`gpu_texture`, `mips`).** `encode-gpu` trims each identity to D-3's rectangle: the union of every
+  member's visible texels (`<slug>` and its companions, so a composed companion has the same size; members of
+  different frame sizes are refused), grown by `2^trim_margin_mip` texels and rounded out to the **trim granule
+  `4 · 2^m`** (32 px at the shipped m = 3; `mips::trim_granule`), clamped to the frame. Every level of the file holds
+  only the rectangle, level 0 is its size, the chain runs to 4 texels on its longer side, and `ss.content_rect`
+  records it in frame pixels. RGBA8 (owner-named) files are trimmed alike.
+- **Checks.** `check_atlas` accepts a rectangle of whole 4-texel blocks inside the frame that drops no visible texel
+  of the master ("drops the visible texel (x, y) of frame n" otherwise), with level 0 its size; the D-7/D-7′
+  measures compare against the master's trimmed chain; the owner sheet and `frame_pair` place trimmed levels back
+  into the frame (`ContentRect::untrim`).
+- **Admission (`gpu_media::check_header`)** accepts any such rectangle (the WP2 refusal is lifted) and returns it
+  (`UnitGpuMediaFiles::content_rect`); a frame side above 65,535 px is refused (16-bit shader lanes).
+- **Client.** `ContentWindow` (`bubble_shader`): the rectangle and frame as 16-bit pairs, `None` for a whole frame.
+  The uniform's three padding lanes became `content_origin`, `content_size`, `content_frame` (still 192 bytes; all 0
+  = whole frame, sampled exactly as before). Residency records each resident trimmed upload's window in
+  `FlipbookRegistry::content_windows` and drops it on release; every bubble uniform built from a texture
+  (battle, Lab preview, swarm, showcase, attack snapshots) takes `.with_content_window(registry.content_window(..))`.
+  `bubble_dome.wgsl`'s `sample_media` maps `(uv · frame − origin) / size` and returns transparency where the
+  frame-clamped UV is outside the rectangle (in frame pixels, so a rectangle touching an edge keeps clamp-to-edge
+  behaviour). The Lab portrait draws a trimmed frame at its place in the 200 px square (`ContentWindow::frame_share`).
+  A tier whose first level of a BC7 file is not whole 4×4 blocks is the typed `MediaBudgetError::PartialBlocks`.
+- **Tests.** `mips` unit tests (granule, parse/fits/crop/untrim/visible_outside, a trimmed chain equals the cropped
+  untrimmed chain down to the margin level); `gpu_media` (a trimmed header admitted with its rectangle; malformed,
+  outside, unaligned or wrong-size rectangles refused); `bake_integrity_tests::encode_gpu_trims_an_identity_to_its_content_rectangle`
+  (union over a companion, `0 32 96 64` in a 128 px frame, 6 levels, check passes, levels 0–3 decode **identically**
+  to the in-memory BC7 of the untrimmed chain, a rectangle dropping a visible texel or not whole blocks refused);
+  `bubble_shader` unit tests (packing, whole frame, refusals, registry lookup);
+  `runtime_media_tests::a_trimmed_gpu_file_is_resident_with_its_content_window` (12×8 upload, window and uniform
+  lanes, released with the upload, `half` tier → `PartialBlocks`);
+  `media_alpha_gpu_tests::a_trimmed_gpu_file_draws_as_the_untrimmed_one_on_the_real_renderer` (D-7's trim check:
+  the real bubble shader draws the baker's trimmed BC7 file and an untrimmed file of the same frames within 1/255
+  per channel over the judged disc, with the media visible).
+
+**Decisions (scope, recorded per charter §8):**
+- **The granule is `4 · 2^m`, not 4 texels** (D-3 said "4-texel blocks"). Only with edges on blocks of level m does
+  each level j ≤ m start on a whole texel and BC7 block, so the trimmed file holds exactly the untrimmed file's
+  blocks at those levels (the 1/255 bar holds by construction, and the owner's sheet for Q0241 (a) is unchanged at
+  levels 0–3) and a tier from mip ≤ m uploads whole blocks. Cost: rectangles grow by up to 31 px a side at 512 px
+  over §A2.2's 4-texel estimate; measured in the evidence of the encode run below.
+- Levels coarser than m differ from the untrimmed file's (different block alignment, the shader's transparent
+  outside); a bubble is drawn there only when smaller than 1/8 of the frame on screen.

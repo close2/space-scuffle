@@ -7,8 +7,10 @@
 //! - [`encode_identity`] encodes every atlas of an identity (`<slug>` and its companions
 //!   `<slug>.<kind>`; [`identity_of`]): for each it reads `<atlas>.flipbook.ron` and the PNG
 //!   master where an [`AtlasStore`] says (`<atlas>.png` beside it, or in a media checkout,
-//!   Amendment 2 §A2.6), cuts the strip into frames, derives each frame's mip chain
-//!   ([`mips::mip_chain`]), encodes every level with BC7 ([`ENCODER`]), decodes it again and
+//!   Amendment 2 §A2.6), cuts the strip into frames, trims every frame to the identity's
+//!   content rectangle (D-3: [`mips::content_rect`] over the frames of all its atlases, so a
+//!   companion composed into its array has the same size), derives each trimmed frame's mip
+//!   chain ([`mips::mip_chain`]), encodes every level with BC7 ([`ENCODER`]), decodes it again and
 //!   measures it against the chain ([`perceptual`], D-7′; [`bars`], D-7), as information. The
 //!   files are BC7, unless the owner names the identity in `media_style.ron`'s
 //!   `gpu_format.rgba8` ([`GpuFormatPolicy`]): then all of them are RGBA8 with the same chain
@@ -33,8 +35,9 @@
 //! - `ss.source_png_sha256` is the SHA-256 of the master's bytes, the digest the provenance
 //!   records as `atlas_sha256`, so one digest links master, provenance and GPU file.
 //! - Nothing fails on D-7 or D-7′ (§A2.3): the owner's look at the sheet is the acceptance.
-//! - Until plan WP5 trims, `ss.content_rect` holds the whole frame; the rectangle D-3 computes
-//!   is reported ([`EncodeOutcome::trim`]) but not applied.
+//! - Every level holds only the content rectangle that `ss.content_rect` records, in frame
+//!   pixels (plan WP5); level 0 is its size. The master has no visible texel outside it, which
+//!   [`check_atlas`] verifies, so trimming changes no visible pixel.
 
 pub mod bars;
 pub mod ktx2_file;
@@ -183,8 +186,8 @@ pub struct EncodeOptions {
     pub threads: NonZeroUsize,
     /// The supercompression of the levels.
     pub supercompression: Supercompression,
-    /// The trim margin exponent of the reported content rectangle (`media_style.ron`
-    /// `frame_budget.trim_margin_mip`).
+    /// The trim margin exponent of the content rectangle (`media_style.ron`
+    /// `frame_budget.trim_margin_mip`, D-3).
     pub trim_margin_mip: u32,
     /// Most layers an identity's atlases may hold together (`frame_budget.max_per_atlas`,
     /// §A2.1).
@@ -224,7 +227,7 @@ pub struct EncodeOutcome {
     pub layers: u32,
     /// Side of a frame in pixels.
     pub frame_size: u32,
-    /// The content rectangle D-3 computes (not yet applied, see the module docs).
+    /// The content rectangle the file holds (D-3), in frame pixels.
     pub trim: ContentRect,
     /// The format written.
     pub format: TextureFormat,
@@ -434,6 +437,7 @@ struct AtlasEncoding {
     master: Master,
     /// BC7 data of every level, layer after layer.
     bc7_levels: Vec<Vec<u8>>,
+    /// The identity's content rectangle the levels hold.
     trim: ContentRect,
     d7: VisualReport,
     perceptual: PerceptualReport,
@@ -475,20 +479,22 @@ fn encode_and_measure_frame(
     Ok((blocks, FrameTerms::of(&chain[0], &decoded[0])))
 }
 
-/// Encodes the atlas `atlas` in `dir` in BC7 and measures it (D-7 and D-7′).
+/// Encodes `master` (of the atlas `atlas`), trimmed to `trim`, in BC7 and measures it (D-7
+/// and D-7′) against its trimmed chain.
 fn encode_and_measure(
-    store: AtlasStore<'_>,
+    master: Master,
     atlas: &str,
+    trim: ContentRect,
     options: EncodeOptions,
 ) -> Result<AtlasEncoding, GpuTextureError> {
-    let master = load_master(store, atlas)?;
-    let size = master.meta.frame_width;
-    let trim = mips::content_rect(&master.frames, size, options.trim_margin_mip);
     let (states, frames) = par_fold(
         master.frames.len(),
         options.threads,
         AtlasSums::default,
-        |sums, i| encode_and_measure_frame(atlas, &master.frames[i], (i, options.measure), sums),
+        |sums, i| {
+            let frame = trim.crop(&master.frames[i]);
+            encode_and_measure_frame(atlas, &frame, (i, options.measure), sums)
+        },
     );
     let mut sums = AtlasSums::default();
     for state in &states {
@@ -501,7 +507,7 @@ fn encode_and_measure(
         d7.add_terms(terms);
         per_frame.push(blocks);
     }
-    let bc7_levels = (0..mips::chain_length(size, size))
+    let bc7_levels = (0..mips::chain_length(trim.width, trim.height))
         .map(|level| {
             per_frame
                 .iter()
@@ -541,13 +547,14 @@ fn key_values(digest: &str, rect: ContentRect, fallback: Option<&str>) -> BTreeM
     out
 }
 
-/// The RGBA8 levels of `frames`: each frame's mip chain, layer after layer.
-fn rgba8_levels(frames: &[RgbaImage], threads: NonZeroUsize) -> Vec<Vec<u8>> {
+/// The RGBA8 levels of `frames` trimmed to `trim`: each trimmed frame's mip chain, layer after
+/// layer.
+fn rgba8_levels(frames: &[RgbaImage], trim: ContentRect, threads: NonZeroUsize) -> Vec<Vec<u8>> {
     let (_, chains) = par_fold(
         frames.len(),
         threads,
         || (),
-        |(), i| mips::mip_chain(&frames[i]),
+        |(), i| mips::mip_chain(&trim.crop(&frames[i])),
     );
     let levels = chains.first().map_or(0, Vec::len);
     (0..levels)
@@ -597,6 +604,39 @@ fn check_composed_layers(
         })
 }
 
+/// The content rectangle of an identity (D-3): the union over the frames of every member
+/// (`members`, with their `masters` in the same order), so a companion composed into the
+/// identity's array has its size.
+///
+/// # Errors
+/// [`GpuTextureError::Atlas`] when the members' frames differ in size.
+fn identity_content_rect(
+    atlas: &str,
+    members: &[String],
+    masters: &[Master],
+    margin_mip: u32,
+) -> Result<ContentRect, GpuTextureError> {
+    let size = masters.first().map_or(0, |master| master.meta.frame_width);
+    if let Some((member, other)) = members
+        .iter()
+        .zip(masters)
+        .find(|(_, master)| master.meta.frame_width != size)
+    {
+        return Err(GpuTextureError::Atlas {
+            atlas: atlas.to_string(),
+            reason: format!(
+                "its identity's atlas '{member}' has {}-pixel frames, not {size}",
+                other.meta.frame_width
+            ),
+        });
+    }
+    Ok(mips::content_rect(
+        masters.iter().flat_map(|master| &master.frames),
+        size,
+        margin_mip,
+    ))
+}
+
 /// Encodes every atlas of `atlas`'s identity in `dir`: BC7, or all of them RGBA8 with
 /// `ss.fallback = "owner"` when `policy` names the identity (§A2.3).
 fn encode_identity_files(
@@ -608,9 +648,15 @@ fn encode_identity_files(
     let dir = store.textures;
     let members = identity_members(dir, atlas)?;
     check_composed_layers(dir, atlas, &members, options.max_composed_layers)?;
+    let masters = members
+        .iter()
+        .map(|member| load_master(store, member))
+        .collect::<Result<Vec<_>, _>>()?;
+    let trim = identity_content_rect(atlas, &members, &masters, options.trim_margin_mip)?;
     let encodings = members
         .iter()
-        .map(|member| encode_and_measure(store, member, options))
+        .zip(masters)
+        .map(|(member, master)| encode_and_measure(master, member, trim, options))
         .collect::<Result<Vec<_>, _>>()?;
     let owner_rgba8 = policy.is_rgba8(atlas);
     encodings
@@ -619,22 +665,18 @@ fn encode_identity_files(
             let fallback = owner_rgba8.then(|| FALLBACK_OWNER.to_string());
             let size = e.master.meta.frame_width;
             let (format, levels) = if fallback.is_some() {
-                let levels = rgba8_levels(&e.master.frames, options.threads);
+                let levels = rgba8_levels(&e.master.frames, e.trim, options.threads);
                 (TextureFormat::Rgba8Srgb, levels)
             } else {
                 (TextureFormat::Bc7Srgb, e.bc7_levels)
             };
             let texture = TextureArray {
                 format,
-                width: size,
-                height: size,
+                width: e.trim.width,
+                height: e.trim.height,
                 layers: e.master.meta.total_frames,
                 levels,
-                key_values: key_values(
-                    &e.master.digest,
-                    ContentRect::full(size),
-                    fallback.as_deref(),
-                ),
+                key_values: key_values(&e.master.digest, e.trim, fallback.as_deref()),
             };
             let path = gpu_texture_path(dir, &e.atlas);
             let bytes = ktx2_file::write(&texture, options.supercompression).map_err(|source| {
@@ -743,17 +785,48 @@ pub fn encode_atlas_bytes_match<'a>(
         .any(|file| file.outcome.atlas == atlas && file.bytes == shipped))
 }
 
+/// The content rectangle a file records, if it is one this project writes for `master`:
+/// whole 4-texel blocks inside the frame, with no visible texel of the master outside it (so
+/// trimming dropped nothing). The reason as a sentence otherwise.
+fn file_content_rect(
+    header: &ktx2_file::Ktx2Header,
+    master: &Master,
+) -> Result<ContentRect, String> {
+    let value = header
+        .key_values
+        .get(KEY_CONTENT_RECT)
+        .ok_or_else(|| format!("{KEY_CONTENT_RECT} is missing"))?;
+    let size = master.meta.frame_width;
+    let rect = ContentRect::parse(value)
+        .filter(|rect| rect.fits(size, size))
+        .filter(|rect| {
+            [rect.x, rect.y, rect.width, rect.height]
+                .iter()
+                .all(|v| v % ktx2_file::BC7_BLOCK_SIDE == 0)
+        })
+        .ok_or_else(|| {
+            format!("{KEY_CONTENT_RECT} {value:?} is not whole blocks inside a {size}-pixel frame")
+        })?;
+    for (index, frame) in master.frames.iter().enumerate() {
+        if let Some((x, y)) = rect.visible_outside(frame) {
+            return Err(format!(
+                "{KEY_CONTENT_RECT} {value:?} drops the visible texel ({x}, {y}) of frame {index}"
+            ));
+        }
+    }
+    Ok(rect)
+}
+
 /// The first difference between a file's header and key/value data and its master, if any;
 /// also the format rule of §A2.3 (RGBA8 with `ss.fallback = "owner"` exactly when `rgba8`, the
-/// owner naming the identity; else BC7 without it).
+/// owner naming the identity; else BC7 without it) and the content rectangle's
+/// ([`file_content_rect`]: level 0 is its size).
 fn header_mismatch(header: &ktx2_file::Ktx2Header, master: &Master, rgba8: bool) -> Option<String> {
-    let size = master.meta.frame_width;
     let expected = [
         (KEY_FORMAT, GPU_FORMAT_VERSION.to_string()),
         (KEY_SOURCE_PNG, master.digest.clone()),
         (KEY_ENCODER, ENCODER.to_string()),
         (KEY_MIP_FILTER, MIP_FILTER.to_string()),
-        (KEY_CONTENT_RECT, ContentRect::full(size).to_string()),
     ];
     if let Some((key, value)) = expected
         .iter()
@@ -790,14 +863,18 @@ fn header_mismatch(header: &ktx2_file::Ktx2Header, master: &Master, rgba8: bool)
         }
         _ => {}
     }
-    let chain = u32::try_from(mips::chain_length(size, size)).unwrap_or(u32::MAX);
+    let rect = match file_content_rect(header, master) {
+        Ok(rect) => rect,
+        Err(reason) => return Some(reason),
+    };
+    let chain = u32::try_from(mips::chain_length(rect.width, rect.height)).unwrap_or(u32::MAX);
     let geometry = (
         header.width,
         header.height,
         header.layers,
         header.level_count,
     );
-    let wanted = (size, size, master.meta.total_frames, chain);
+    let wanted = (rect.width, rect.height, master.meta.total_frames, chain);
     (geometry != wanted)
         .then(|| format!("width, height, layers and levels are {geometry:?}, expected {wanted:?}"))
 }
@@ -859,10 +936,11 @@ pub fn decode_layer(
     }
 }
 
-/// Measures a BC7 `texture` against `master` (D-7 and D-7′).
+/// Measures a BC7 `texture` holding `trim` against `master`'s trimmed chain (D-7 and D-7′).
 fn measure_bc7(
     texture: &TextureArray,
     master: &Master,
+    trim: ContentRect,
 ) -> Result<(VisualReport, PerceptualReport), Ktx2Error> {
     let levels = texture.levels.len();
     let (states, frames) = par_fold(
@@ -870,7 +948,7 @@ fn measure_bc7(
         check_threads(),
         AtlasSums::default,
         |sums, i| -> Result<FrameTerms, Ktx2Error> {
-            let chain = mips::mip_chain(&master.frames[i]);
+            let chain = mips::mip_chain(&trim.crop(&master.frames[i]));
             let decoded = (0..levels)
                 .map(|level| decode_layer(texture, level, i))
                 .collect::<Result<Vec<_>, _>>()?;
@@ -931,8 +1009,12 @@ pub fn check_atlas<'a>(
         return Ok(CheckOutcome { path, report: None });
     }
     let texture = ktx2_file::read(&bytes).map_err(container)?;
+    let trim = file_content_rect(&header, &master).map_err(|reason| GpuTextureError::Mismatch {
+        path: path.clone(),
+        reason,
+    })?;
     if texture.format == TextureFormat::Rgba8Srgb {
-        if rgba8_levels(&master.frames, check_threads()) != texture.levels {
+        if rgba8_levels(&master.frames, trim, check_threads()) != texture.levels {
             return Err(GpuTextureError::Mismatch {
                 path,
                 reason: "the RGBA8 levels are not the master's mip chain".into(),
@@ -949,7 +1031,7 @@ pub fn check_atlas<'a>(
             report: Some(report),
         });
     }
-    let (d7, perceptual) = measure_bc7(&texture, &master).map_err(container)?;
+    let (d7, perceptual) = measure_bc7(&texture, &master, trim).map_err(container)?;
     let report = CheckReport {
         format: texture.format,
         fallback,
@@ -962,9 +1044,9 @@ pub fn check_atlas<'a>(
     })
 }
 
-/// One frame of `atlas` from its PNG master and decoded from its KTX2 (level 0), for the
-/// comparison sheet: `frame`, or the middle frame of the atlas. Returns the two frames and the
-/// frame's index.
+/// One frame of `atlas` from its PNG master and decoded from its KTX2 (level 0, placed back
+/// into the whole frame from its content rectangle), for the comparison sheet: `frame`, or the
+/// middle frame of the atlas. Returns the two frames and the frame's index.
 ///
 /// # Errors
 /// As [`check_atlas`] without bars, and [`GpuTextureError::Mismatch`] for a frame the atlas
@@ -995,9 +1077,29 @@ pub fn frame_pair<'a>(
             reason: format!("no frame {index} in {} layers", texture.layers),
         });
     }
+    let trim = shipped_content_rect(&texture, &path)?;
     let decoded = decode_layer(&texture, 0, index as usize)
         .map_err(|source| GpuTextureError::Container { path, source })?;
+    let decoded = trim.untrim(&decoded, master.meta.frame_width, 0);
     Ok((master.frames.swap_remove(index as usize), decoded, index))
+}
+
+/// The content rectangle of a file `check_atlas` has passed.
+///
+/// # Errors
+/// [`GpuTextureError::Mismatch`] when its value does not parse (a file changed since).
+fn shipped_content_rect(
+    texture: &TextureArray,
+    path: &Path,
+) -> Result<ContentRect, GpuTextureError> {
+    texture
+        .key_values
+        .get(KEY_CONTENT_RECT)
+        .and_then(|value| ContentRect::parse(value))
+        .ok_or_else(|| GpuTextureError::Mismatch {
+            path: path.to_path_buf(),
+            reason: format!("{KEY_CONTENT_RECT} is missing or malformed"),
+        })
 }
 
 /// One frame's reference chain and BC7 chain, level 0 first.
@@ -1052,7 +1154,8 @@ pub fn reference_and_bc7_chains<'a>(
 }
 
 /// The reference chain (from the PNG master) and the shipped chain (every level of the given
-/// layers decoded from `<dir>/<atlas>.ktx2`, checked against `policy` first) of the given frames
+/// layers decoded from `<dir>/<atlas>.ktx2`, checked against `policy` first, and placed back
+/// into the whole frame of its level from the content rectangle) of the given frames
 /// of `atlas`, with the atlas's manifest: what the owner's sheet draws (Amendment 2 §A2.3), so
 /// the sheet shows exactly the encode that would be committed.
 ///
@@ -1078,6 +1181,7 @@ pub fn reference_and_shipped_chains<'a>(
         source,
     })?;
     let texture = ktx2_file::read(&bytes).map_err(container)?;
+    let trim = shipped_content_rect(&texture, &path)?;
     let master = load_master(store, atlas)?;
     if let Some(bad) = frames.iter().find(|f| **f >= master.meta.total_frames) {
         return Err(GpuTextureError::Atlas {
@@ -1085,11 +1189,15 @@ pub fn reference_and_shipped_chains<'a>(
             reason: format!("no frame {bad}"),
         });
     }
+    let size = master.meta.frame_width;
     let chains = frames
         .iter()
         .map(|frame| {
             let shipped = (0..texture.levels.len())
-                .map(|level| decode_layer(&texture, level, *frame as usize))
+                .map(|level| {
+                    decode_layer(&texture, level, *frame as usize)
+                        .map(|decoded| trim.untrim(&decoded, size, level))
+                })
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(container)?;
             Ok((mips::mip_chain(&master.frames[*frame as usize]), shipped))
