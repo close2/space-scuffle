@@ -665,6 +665,7 @@ fn plan_entry(
         name: slug.clone(),
         atlas_sha256: donor_record.atlas_sha256.clone(),
         manifest_sha256: sha256_hex(manifest_text.as_bytes()),
+        master: None,
         bake: donor_record.bake,
         states: donor_record.states,
         damaged: donor_record.damaged,

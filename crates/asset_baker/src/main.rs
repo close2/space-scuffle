@@ -78,6 +78,7 @@ mod effect_cli;
 mod gpu_cli;
 mod gpu_sheet;
 mod handin_cli;
+mod masters_cli;
 mod media_verify_cli;
 mod mode_cli;
 mod pin_cli;
@@ -95,6 +96,14 @@ struct Cli {
     /// the nearest `assets` directory above the crate or the current directory).
     #[arg(long, global = true)]
     assets: Option<PathBuf>,
+
+    /// A checkout of the media repository (plan `2026-12-16-flipbook-media-memory.md` Amendment
+    /// 2 §A2.6), such as `~/scratch/media-pipeline`. The bakes and `rebake` move each new PNG
+    /// master into its `masters/textures/`; `encode-gpu`, `matte-sheet` and the bakes' GPU
+    /// encode read a master cited in a provenance record (or no longer beside it) from here,
+    /// checked against the record's `atlas_sha256`; `masters pin` cites the masters it holds.
+    #[arg(long, global = true, env = asset_baker::masters::MEDIA_CHECKOUT_ENV)]
+    media_checkout: Option<PathBuf>,
 
     #[command(subcommand)]
     command: Commands,
@@ -485,6 +494,10 @@ enum Commands {
     /// bundle, with the numbers of tests T-2 to T-7 and the list of states that are not keyed
     /// (plan `2026-11-30-unit-matte-v2-and-glass-landing.md` §6, stop rule S-4).
     MatteSheet(MatteSheetArgs),
+    /// PNG masters in the media repository (plan `2026-12-16-flipbook-media-memory.md`
+    /// Amendment 2 §A2.6): `masters pin --commit <sha>` cites them in the provenance records.
+    #[command(subcommand)]
+    Masters(masters_cli::MastersCommand),
 }
 
 /// Arguments of `review`.
@@ -596,6 +609,7 @@ fn of_effect(effect: &asset_baker::effects::EffectError) -> Option<&BakerError> 
 
 fn run(cli: Cli) -> RunResult {
     let assets = cli.assets.as_deref();
+    let media = cli.media_checkout.as_deref();
     match cli.command {
         Commands::AuditMedia(args) => run_audit_media(assets, args),
         Commands::GenerateDefaults { .. } => Err(BakerError::ExplicitSourcesRequired.into()),
@@ -659,7 +673,7 @@ fn run(cli: Cli) -> RunResult {
                 size,
                 fps,
             };
-            run_bake_unit_videos(assets, &unit, clips, &target)
+            run_bake_unit_videos(assets, &unit, clips, (&target, media))
         }
         Commands::BakeVideo {
             input,
@@ -678,16 +692,17 @@ fn run(cli: Cli) -> RunResult {
             run_bake_terrain_theme(assets, &theme, catalog)
         }
         Commands::Effects(command) => effect_cli::run(assets, command),
-        Commands::Modes(command) => mode_cli::run(assets, command),
+        Commands::Modes(command) => mode_cli::run(assets, media, command),
         Commands::Handins(command) => handin_cli::run(assets, command),
         Commands::Pins(command) => pin_cli::run(assets, command),
-        Commands::Rebake(args) => rebake_cli::run(assets, &args),
-        Commands::EncodeGpu(args) => gpu_cli::run(assets, &args),
+        Commands::Rebake(args) => rebake_cli::run(assets, media, &args),
+        Commands::EncodeGpu(args) => gpu_cli::run(assets, media, &args),
         Commands::VerifyMedia(args) => media_verify_cli::run(assets, &args),
         Commands::DecodeFrames(args) => plates_cli::run_decode_frames(&args),
         Commands::Plates(command) => plates_cli::run(assets, command),
         Commands::Placeholders(command) => placeholders_cli::run(assets, command),
-        Commands::MatteSheet(args) => run_matte_sheet(assets, &args),
+        Commands::MatteSheet(args) => run_matte_sheet(assets, media, &args),
+        Commands::Masters(command) => masters_cli::run(assets, media, &command),
     }
 }
 
@@ -1592,7 +1607,7 @@ fn run_bake_unit_videos(
     assets: Option<&Path>,
     unit: &str,
     clips: [(AnimState, Option<PathBuf>); 5],
-    target: &BakeTarget,
+    (target, media_checkout): (&BakeTarget, Option<&Path>),
 ) -> RunResult {
     let clips: Vec<(AnimState, PathBuf)> = clips
         .into_iter()
@@ -1682,7 +1697,7 @@ fn run_bake_unit_videos(
         }
         print_matte(state_slug(*state), entry.matte.as_ref());
     }
-    gpu_cli::write_gpu_texture(&target.output_dir, &record.name, &style)
+    gpu_cli::write_gpu_texture(&target.output_dir, &record.name, &style, media_checkout)
 }
 
 /// Prints what matte v2 did to one slice (plan `2026-11-30-unit-matte-v2-and-glass-landing.md`
@@ -1720,7 +1735,11 @@ fn print_matte(label: &str, matte: Option<&provenance::StateMatte>) {
 }
 
 /// `matte-sheet`: writes the contact sheet and prints its summary.
-fn run_matte_sheet(assets: Option<&Path>, args: &MatteSheetArgs) -> RunResult {
+fn run_matte_sheet(
+    assets: Option<&Path>,
+    media: Option<&Path>,
+    args: &MatteSheetArgs,
+) -> RunResult {
     let root = asset_baker::resolve_assets_root(assets)?;
     let catalog = asset_baker::load_catalogs(&root)?.units;
     let style = MediaStyle::load_for_catalog(&root, &catalog)?;
@@ -1731,6 +1750,7 @@ fn run_matte_sheet(assets: Option<&Path>, args: &MatteSheetArgs) -> RunResult {
     let summary = matte_sheet::write_contact_sheet(matte_sheet::SheetRequest {
         assets_root: &root,
         textures_dir: &textures_dir,
+        media_checkout: media,
         videos_dir: &videos_dir,
         out_dir: &args.out,
         atlases: &args.atlases,

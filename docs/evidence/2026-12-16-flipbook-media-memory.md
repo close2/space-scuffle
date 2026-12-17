@@ -447,3 +447,60 @@ itself is unchanged (`Opaque` would cost 0.3 dB on visible texels and score the 
    exist; any further gain would have to come from the content, not the encoder.
 
 No encoder, effort or policy change brings BC7 under the registered bars, so no re-run was made.
+
+## 7. WP1 under Amendment 2: all 153 atlases as BC7, the owner's sheet for Q0241 (a)
+
+Branch `media-memory-wp1`, code `72aeaf82` (Amendment 2 §A2.9: RGBA8 only for owner-named identities,
+`ss.source_png_sha256`, 48 frames per slice with the composed-layer cap, `--owner-sheet`, D-7 and D-7′ reported only),
+`origin/main` merged; 2026-12-17. Raw output: `~/scratch/media-memory-wp1/run4/` (`run.sh`, `encode.log`,
+`encode-report.md`, `check.log`, `owner-sheet/`).
+
+**Method, as `run.sh` and run once; nothing was tuned.** `asset_baker encode-gpu --all --dir textures --jobs 14
+--report encode-report.md --owner-sheet owner-sheet`, then `encode-gpu --all --dir textures --jobs 14 --check --exact`,
+over a scratch copy of the shipped `assets/textures/` (153 atlases, no companions, `gpu_format: (rgba8: [])` so no
+identity is named). The measurements are those of §5 (D-7, D-7′ P1–P3); they are information only, no bar.
+
+**Result: encode exit 0 and check exit 0; all 153 atlases are BC7_SRGB, 0 RGBA8, fallback column `-` throughout.**
+`check --exact`: 153 atlases pass (each re-encode is byte-equal to the file written). No KTX2 is committed under
+`assets/` (the shipped files come with the owner's go, Q0241 (a)).
+
+**Sizes** (`encode.log`): "Encoded 153 atlas(es), 0 as RGBA8 (named by the owner): 335.9 MiB on disk, 1599.3 MiB of
+levels (79.0 % saved by supercompression)." Against §5's RGBA8 6,397.2 MiB of levels and 1,046.0 MiB on disk.
+
+**D-7 and D-7′ as information** (153 atlases; margin is to the retired bar, negative = the old bar would have missed):
+
+| Measure | Worst value per atlas: min / median / max | Margin: min / median / max | Atlases that would have met the bar |
+|---|---|---|---|
+| P1, 99th pct ΔE₀₀ (bar 2.3) | 6.05 / 13.80 / 19.61 | −17.31 / −11.50 / −3.75 | 0 |
+| P2, 3×3 box mean ΔE₀₀ (bar 6.9) | 7.21 / 16.16 / 22.46 | −15.56 / −9.26 / −0.31 | 0 |
+| P3, shimmer (test value) | 0.78 / 1.01 / 1.42 (margin) | 0.78 / 1.01 / 1.42 | 153 |
+| D-7 colour PSNR (dB) | 34.64 / 39.04 / 49.30 | | |
+| D-7 alpha PSNR (dB) | 32.01 / 37.27 / ∞ | | |
+| D-7 max alpha error | 0 / 86 / 133 | | |
+
+**The 8 most-changed frames** (rank over every frame of the 153 atlases by 99th-percentile ΔE₀₀ at mip 0 over mid grey,
+one per atlas; rows marked "sheet" in `encode-report.md`):
+
+| Sheet row | Rank | Atlas | Frame | p99 ΔE₀₀ |
+|---|---|---|---|---|
+| 8 | 1 | razor_mantis | 11 | 8.370 |
+| 9 | 6 | tesla_sentinel_dome | 2 | 8.164 |
+| 10 | 9 | hive_matron | 0 | 8.103 |
+| 11 | 22 | psi_pylon_dome | 0 | 7.884 |
+| 12 | 32 | jet_jumper | 13 | 7.785 |
+| 13 | 46 | psionic_archives_dome | 4 | 7.700 |
+| 14 | 51 | burrow_scorpion | 10 | 7.670 |
+| 15 | 60 | mortar_stag | 10 | 7.621 |
+
+**The 8 seeded rows** (seed 237, two per faction, the middle frame): railgun_crawler (15, 5.620), mechanics_lab_dome
+(16, 6.273), rift_siphon_dome (16, 5.517), shadow_visitor (15, 5.537), spine_den_dome (16, 6.096), moss_seedpod_dome
+(16, 6.059), dread_nosferatu (15, 4.223), bone_juggernaut (15, 4.429); frame and p99 ΔE₀₀ in brackets. The p99 of every
+seeded row is below that of every most-changed row (4.2–6.3 against 7.6–8.4).
+
+**Owner sheet: `~/scratch/media-memory-wp1/run4/owner-sheet/sheet.md`** (index with the table of rows), one
+`row_NN_<atlas>.png` per row (PNG master | KTX2 over a checkerboard and over mid grey at 512 px; the play-scale pair at
+262, 58 and 19 px natively and magnified 4×; the ΔE₀₀ heat map on a fixed 0–10 scale) and, for rows 8–15,
+`row_NN_<atlas>.mp4` (2 s, 24 fps, frame blending, master | KTX2 at 262 px and at 58 px magnified 4×).
+
+**Time:** `encode-gpu --all` with the sheet 889 s (14 threads); `--check --exact` 436 s; the unit in all 1,325 s on the
+shared machine.

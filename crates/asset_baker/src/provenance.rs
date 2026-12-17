@@ -75,6 +75,7 @@ use crate::framing::BakeFraming;
 use crate::ledger::{sha256_hex, ClipGenerator, LedgerEvent, LedgerRecord, NumberedRecord};
 use crate::loop_metrics::SeamRepair;
 use crate::manifest::{FlipbookAtlasMeta, Morph, SliceKey};
+use crate::masters::{master_problem, MasterReference};
 pub use crate::matte::{MatteSpec, OpaqueReason, StateMatte};
 use crate::media::{media_paths, LoadedUnitMedia};
 use crate::style_generations::StyleGenerations;
@@ -469,6 +470,12 @@ pub struct MediaProvenance {
     pub atlas_sha256: String,
     /// SHA-256 of the `.flipbook.ron` manifest, lowercase hex.
     pub manifest_sha256: String,
+    /// Where the atlas's PNG master is in the media repository (plan
+    /// `2026-12-16-flipbook-media-memory.md` Amendment 2 §A2.6; written by `masters pin`).
+    /// Absent, and then neither read nor written, while the master is still `<atlas>.png`
+    /// beside the record, so every record written before keeps its bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub master: Option<MasterReference>,
     /// How the atlas was baked.
     pub bake: BakeParameters,
     /// Every baked state.
@@ -907,6 +914,7 @@ pub(crate) fn bake_named_slices(
         name: name.to_string(),
         atlas_sha256: file_sha256(&png)?,
         manifest_sha256: file_sha256(&manifest)?,
+        master: None,
         bake: BakeParameters {
             frame_size,
             fps: spec.fps,
@@ -1369,6 +1377,13 @@ pub enum UnverifiedReason {
         /// What differs.
         message: String,
     },
+    /// The record's `master` citation is malformed ([`crate::masters::master_problem`]; plan
+    /// `2026-12-16-flipbook-media-memory.md` Amendment 2 §A2.6). The cited master itself is
+    /// checked by `verify-media`, which has the media repository.
+    MasterCitationInvalid {
+        /// What is wrong.
+        message: String,
+    },
     /// The atlas PNG's bytes differ from the recorded hash.
     AtlasHashMismatch {
         /// Recorded SHA-256.
@@ -1598,6 +1613,7 @@ impl std::fmt::Display for UnverifiedReason {
             Self::ProvenanceMissing => write!(f, "no provenance file"),
             Self::ProvenanceUnreadable { message } => write!(f, "provenance unreadable: {message}"),
             Self::ProvenanceMismatch { message } => write!(f, "provenance mismatch: {message}"),
+            Self::MasterCitationInvalid { message } => write!(f, "master citation: {message}"),
             Self::AtlasHashMismatch { .. } => write!(f, "atlas bytes differ from the record"),
             Self::ManifestHashMismatch { .. } => write!(f, "manifest bytes differ from the record"),
             Self::ClipNameInvalid { slot, clip } => {
@@ -2000,6 +2016,9 @@ fn style_problem(
 }
 
 fn check_identity(slug: &str, provenance: &MediaProvenance, reasons: &mut Vec<UnverifiedReason>) {
+    if let Some(message) = master_problem(provenance) {
+        reasons.push(UnverifiedReason::MasterCitationInvalid { message });
+    }
     if provenance.name != slug {
         reasons.push(UnverifiedReason::ProvenanceMismatch {
             message: format!("it is for '{}'", provenance.name),
@@ -2688,6 +2707,7 @@ mod tests {
             name: "probe".into(),
             atlas_sha256: "a".repeat(64),
             manifest_sha256: "b".repeat(64),
+            master: None,
             bake: BakeParameters {
                 frame_size: 8,
                 fps: 15,
@@ -2736,6 +2756,33 @@ mod tests {
         let path = dir.path().join("probe.provenance.ron");
         record.save(&path)?;
         assert_eq!(MediaProvenance::load(&path)?, record);
+        let unpinned = std::fs::read_to_string(&path)?;
+        assert!(!unpinned.contains("master"), "{unpinned}");
+
+        // A master citation (plan `2026-12-16-flipbook-media-memory.md` Amendment 2 §A2.6)
+        // round-trips, and the identity check refuses a malformed one.
+        let mut pinned = record;
+        pinned.master = Some(MasterReference {
+            commit: "0".repeat(40),
+            path: "masters/textures/probe.png".into(),
+        });
+        pinned.save(&path)?;
+        assert_eq!(MediaProvenance::load(&path)?, pinned);
+        let mut reasons = Vec::new();
+        check_identity("probe", &pinned, &mut reasons);
+        assert!(reasons.is_empty(), "{reasons:?}");
+        pinned.master = Some(MasterReference {
+            commit: "0".repeat(40),
+            path: "masters/textures/other.png".into(),
+        });
+        check_identity("probe", &pinned, &mut reasons);
+        assert!(
+            matches!(
+                &reasons[..],
+                [UnverifiedReason::MasterCitationInvalid { .. }]
+            ),
+            "{reasons:?}"
+        );
         Ok(())
     }
 
@@ -3026,6 +3073,7 @@ mod tests {
             name: "probe".into(),
             atlas_sha256: String::new(),
             manifest_sha256: String::new(),
+            master: None,
             bake: BakeParameters {
                 frame_size: 1,
                 fps: 1,

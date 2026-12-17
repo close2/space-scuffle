@@ -75,6 +75,10 @@ pub const T11_KEYWARD_TOLERANCE: f32 = 0.01;
 /// Why a matte check could not run.
 #[derive(Debug, thiserror::Error)]
 pub enum CheckError {
+    /// The atlas's PNG master could not be found or differs from its record (plan
+    /// `2026-12-16-flipbook-media-memory.md` Amendment 2 §A2.6).
+    #[error(transparent)]
+    Master(#[from] crate::masters::MasterError),
     /// A provenance record could not be read.
     #[error(transparent)]
     Provenance(#[from] ProvenanceError),
@@ -514,12 +518,17 @@ pub struct StateSource<'a> {
     pub style: &'a MediaStyle,
 }
 
-/// Decodes `atlas.png` of `textures_dir`.
+/// Decodes `atlas`'s PNG master: `<atlas>.png` of the textures directory, or the master in the
+/// store's media checkout ([`crate::masters::AtlasStore::master_png`]).
 ///
 /// # Errors
+/// [`CheckError::Master`] when the master cannot be found or differs from its record;
 /// [`CheckError::Image`].
-pub fn load_atlas(textures_dir: &Path, atlas: &str) -> Result<RgbaImage, CheckError> {
-    let path = textures_dir.join(format!("{atlas}.png"));
+pub fn load_atlas<'a>(
+    store: impl Into<crate::masters::AtlasStore<'a>>,
+    atlas: &str,
+) -> Result<RgbaImage, CheckError> {
+    let path = store.into().master_png(atlas)?;
     image::open(&path)
         .map(|image| image.to_rgba8())
         .map_err(|source| CheckError::Image { path, source })
@@ -1297,6 +1306,7 @@ mod tests {
             name: "unit".into(),
             atlas_sha256: String::new(),
             manifest_sha256: String::new(),
+            master: None,
             bake: BakeParameters {
                 frame_size: 64,
                 fps: 15,

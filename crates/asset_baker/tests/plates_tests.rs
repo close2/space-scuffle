@@ -33,7 +33,9 @@
 //! runs `audit-media --strict`. T-M1 bakes with `--media-source`; T-M2 lays the fixture out
 //! as a media repository checkout in a temporary directory, bakes from it and runs
 //! `verify-media --rebake`, then changes a copy's clip, `plates.ron` and atlas one byte at a
-//! time. The committed fixture is never changed.
+//! time. T-M3 (plan `2026-12-16-flipbook-media-memory.md` Amendment 2 §A2.6) bakes into that
+//! checkout with `--media-checkout`, pins the master with `masters pin` and verifies it with
+//! `verify-media --rebake --gpu-exact`. The committed fixture is never changed.
 
 #![allow(
     clippy::expect_used,
@@ -1726,7 +1728,19 @@ impl MediaCheckout {
 
     /// Bakes `work`'s unit from the checkout with `--media-source` and asserts success.
     fn bake(&self, work: &Work) {
-        let output = common::cli::baker_with_assets(&work.path)
+        let output = self.bake_with(work, &[], None);
+        assert!(output.status.success(), "{}", common::cli::text(&output));
+    }
+
+    /// Bakes `work`'s unit from the checkout with `--media-source`, then `flag` and `value` (for
+    /// example `--media-checkout <dir>`).
+    fn bake_with(&self, work: &Work, flag: &[&str], value: Option<&Path>) -> Output {
+        let mut command = common::cli::baker_with_assets(&work.path);
+        command.args(flag);
+        if let Some(value) = value {
+            command.arg(value);
+        }
+        command
             .args(["bake-unit-videos", "--unit", &work.slug, "--idle"])
             .arg(&self.clip)
             .arg("--videos-dir")
@@ -1741,8 +1755,7 @@ impl MediaCheckout {
             .arg(format!("{}={MEDIA_COMMIT}", self.root.display()))
             .args(["--size", &FRAME_SIZE.to_string(), "--fps", &FPS.to_string()])
             .output()
-            .expect("run baker");
-        assert!(output.status.success(), "{}", common::cli::text(&output));
+            .expect("run baker")
     }
 
     /// Runs `verify-media` over `work`'s textures with these checkouts.
@@ -1843,4 +1856,157 @@ fn t_m2_verify_media_rebakes_the_fixture_from_a_media_checkout_and_finds_each_ch
     });
     let again = media.verify(&work, &[]);
     assert!(again.status.success(), "{}", common::cli::text(&again));
+}
+
+/// T-M3 (plan `2026-12-16-flipbook-media-memory.md` Amendment 2 §A2.6, WP-M1): masters in the
+/// media repository. The fixture is baked from a media checkout with `--media-checkout`: the
+/// PNG master moves into the checkout's `masters/textures/`, the KTX2 and records stay in the
+/// textures directory. `encode-gpu --check --exact` finds no master without the checkout and
+/// passes with it; `masters pin` cites the master; `verify-media` then reads it at its commit,
+/// re-bakes it and re-encodes its KTX2 byte for byte, and names the commit and path when the
+/// master or the KTX2 changes; a re-bake that reproduces the master keeps its citation.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn t_m3_a_master_moves_to_the_media_checkout_is_pinned_and_verified() {
+    let work = Work::new(None);
+    let media = MediaCheckout::new(&work);
+    let master_path = format!("masters/textures/{}.png", work.slug);
+    let master = media.root.join(&master_path);
+    let ktx2 = work.textures().join(format!("{}.ktx2", work.slug));
+
+    let output = media.bake_with(&work, &["--media-checkout"], Some(&media.root));
+    assert!(output.status.success(), "{}", common::cli::text(&output));
+    assert!(
+        common::cli::text(&output).contains("PNG master: moved to"),
+        "{}",
+        common::cli::text(&output)
+    );
+    assert!(master.is_file(), "the master is in the checkout");
+    assert!(
+        !work.png().exists(),
+        "no PNG stays in the textures directory"
+    );
+    assert!(ktx2.is_file(), "the KTX2 is in the textures directory");
+    assert_eq!(sha256_file(&master), work.record().atlas_sha256);
+    assert_eq!(work.record().master, None, "unpinned until `masters pin`");
+
+    let encode_check = |checkout: Option<&Path>| {
+        let mut command = common::cli::baker_with_assets(&work.path);
+        command
+            .args([
+                "encode-gpu",
+                "--unit",
+                &work.slug,
+                "--check",
+                "--exact",
+                "--dir",
+            ])
+            .arg(work.textures());
+        if let Some(checkout) = checkout {
+            command.arg("--media-checkout").arg(checkout);
+        }
+        command.output().expect("run baker")
+    };
+    let missing = encode_check(None);
+    assert!(!missing.status.success(), "{}", common::cli::text(&missing));
+    assert!(
+        common::cli::text(&missing).contains("is missing"),
+        "{}",
+        common::cli::text(&missing)
+    );
+    let found = encode_check(Some(&media.root));
+    assert!(found.status.success(), "{}", common::cli::text(&found));
+
+    let pin = |commit: &str| {
+        common::cli::baker_with_assets(&work.path)
+            .args(["masters", "pin", "--commit", commit, "--textures-dir"])
+            .arg(work.textures())
+            .arg("--media-checkout")
+            .arg(&media.root)
+            .output()
+            .expect("run baker")
+    };
+    let refused = pin("not-a-commit");
+    assert!(!refused.status.success(), "{}", common::cli::text(&refused));
+    assert_eq!(work.record().master, None);
+    let pinned = pin(MEDIA_COMMIT);
+    assert!(pinned.status.success(), "{}", common::cli::text(&pinned));
+    assert_eq!(
+        work.record().master,
+        Some(asset_baker::masters::MasterReference {
+            commit: MEDIA_COMMIT.into(),
+            path: master_path.clone(),
+        })
+    );
+    let again = pin(MEDIA_COMMIT);
+    assert!(
+        common::cli::text(&again).contains("0 record(s) cite"),
+        "{}",
+        common::cli::text(&again)
+    );
+    let cited = encode_check(None);
+    assert!(
+        common::cli::text(&cited).contains(MEDIA_COMMIT)
+            && common::cli::text(&cited).contains("--media-checkout"),
+        "a cited master without a checkout names its commit: {}",
+        common::cli::text(&cited)
+    );
+
+    let paths = media.verify(&work, &["--print", "paths"]);
+    assert!(
+        String::from_utf8_lossy(&paths.stdout).contains(&format!("{MEDIA_COMMIT} {master_path}\n")),
+        "{}",
+        common::cli::text(&paths)
+    );
+    let passed = media.verify(&work, &["--rebake", "--gpu-exact"]);
+    let text = common::cli::text(&passed);
+    assert!(passed.status.success(), "{text}");
+    assert!(text.contains("re-baked byte for byte"), "{text}");
+    assert!(
+        text.contains("verified with its KTX2, re-encoded byte for byte"),
+        "{text}"
+    );
+
+    let fails = |what: &str, extra: &[&str], needles: &[&str]| {
+        let output = media.verify(&work, extra);
+        let text = common::cli::text(&output);
+        assert!(!output.status.success(), "{what}: {text}");
+        for needle in needles {
+            assert!(text.contains(needle), "{what}: {text}");
+        }
+    };
+    with_flipped_byte(&master, || {
+        fails(
+            "a changed master byte",
+            &[],
+            &[MEDIA_COMMIT, &master_path, "hashes"],
+        );
+    });
+    with_flipped_byte(&ktx2, || {
+        fails(
+            "a changed KTX2 byte",
+            &["--gpu-exact"],
+            &["encode-gpu --check"],
+        );
+    });
+
+    let rebake = common::cli::baker_with_assets(&work.path)
+        .arg("rebake")
+        .arg("--provenance-dir")
+        .arg(work.textures())
+        .arg("--output-dir")
+        .arg(work.textures())
+        .args(["--atlas", &work.slug])
+        .arg("--media-source")
+        .arg(format!("{}={MEDIA_COMMIT}", media.root.display()))
+        .arg("--media-checkout")
+        .arg(&media.root)
+        .output()
+        .expect("run baker");
+    let text = common::cli::text(&rebake);
+    assert!(rebake.status.success(), "{text}");
+    assert!(text.contains("its citation stays"), "{text}");
+    assert!(work.record().master.is_some(), "{text}");
+    assert!(!work.png().exists(), "the re-baked master moved too");
+    assert_eq!(sha256_file(&master), work.record().atlas_sha256);
 }

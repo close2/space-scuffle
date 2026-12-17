@@ -90,6 +90,7 @@ pub mod key_check;
 pub mod ledger;
 pub mod loop_metrics;
 pub mod manifest;
+pub mod masters;
 pub mod matte;
 pub mod matte_check;
 pub mod matte_reference;

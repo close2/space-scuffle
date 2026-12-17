@@ -318,7 +318,9 @@ jobs:
       fail-fast: false
       matrix:
         shard: ["1/4", "2/4", "3/4", "4/4"]
-    # About 30 min of re-baking per shard when everything is re-baked, plus the build and the fetch.
+    # About 30 min of re-baking per shard when everything is re-baked, plus the build and the fetch;
+    # the exact KTX2 re-encode of the cited masters (`--gpu-exact`) adds about 20 CPU-minutes per
+    # shard once every atlas cites its master.
     timeout-minutes: 90
 
     steps:
@@ -340,9 +342,10 @@ jobs:
       - name: Rust Cargo Cache
         uses: Swatinem/rust-cache@v2
 
-      # The blobless clone and the sparse checkouts (about 650 MB of clips when every atlas ships),
-      # keyed by the records, which name every pinned commit and path; an older cache is reused and
-      # topped up by the script.
+      # The blobless clone and the sparse checkouts (about 650 MB of clips when every atlas ships,
+      # plus the cited PNG masters under masters/textures/, plan 2026-12-16-flipbook-media-memory
+      # Amendment 2 §A2.6), keyed by the records, which name every pinned commit and path (clip,
+      # plate set and master); an older cache is reused and topped up by the script.
       - name: Media checkout cache
         uses: actions/cache@v4
         with:

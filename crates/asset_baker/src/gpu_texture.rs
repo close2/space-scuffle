@@ -5,8 +5,9 @@
 //!
 //! # Responsibility
 //! - [`encode_identity`] encodes every atlas of an identity (`<slug>` and its companions
-//!   `<slug>.<kind>`; [`identity_of`]): for each it reads `<atlas>.png` and
-//!   `<atlas>.flipbook.ron`, cuts the strip into frames, derives each frame's mip chain
+//!   `<slug>.<kind>`; [`identity_of`]): for each it reads `<atlas>.flipbook.ron` and the PNG
+//!   master where an [`AtlasStore`] says (`<atlas>.png` beside it, or in a media checkout,
+//!   Amendment 2 §A2.6), cuts the strip into frames, derives each frame's mip chain
 //!   ([`mips::mip_chain`]), encodes every level with BC7 ([`ENCODER`]), decodes it again and
 //!   measures it against the chain ([`perceptual`], D-7′; [`bars`], D-7), as information. The
 //!   files are BC7, unless the owner names the identity in `media_style.ron`'s
@@ -43,6 +44,7 @@ pub mod sampler;
 
 use crate::frame_budget::{AtlasFrameBudget, FrameBudgetError};
 use crate::manifest::FlipbookAtlasMeta;
+use crate::masters::{AtlasStore, MasterError};
 use bars::{decode_level, ErrorSums, FrameTerms, VisualReport};
 use image::RgbaImage;
 use ktx2_file::{Ktx2Error, Supercompression, TextureArray, TextureFormat};
@@ -93,6 +95,10 @@ pub const SUPERCOMPRESSION: Supercompression = Supercompression::Zstandard;
 /// Errors of encoding or checking an atlas's GPU texture.
 #[derive(Debug, thiserror::Error)]
 pub enum GpuTextureError {
+    /// The atlas's PNG master could not be found or differs from its record (plan Amendment 2
+    /// §A2.6: a master cited in the media repository is read from `--media-checkout`).
+    #[error(transparent)]
+    Master(#[from] MasterError),
     /// A file could not be read or written.
     #[error("I/O error on '{path}': {source}")]
     Io {
@@ -285,15 +291,16 @@ struct Master {
     digest: String,
 }
 
-/// Reads `<atlas>.png` and `<atlas>.flipbook.ron` from `dir` and cuts the strip into frames.
-fn load_master(dir: &Path, atlas: &str) -> Result<Master, GpuTextureError> {
+/// Reads `atlas`'s manifest from the textures directory and its PNG master where `store` says
+/// ([`AtlasStore::master_png`]), and cuts the strip into frames.
+fn load_master(store: AtlasStore<'_>, atlas: &str) -> Result<Master, GpuTextureError> {
     let invalid = |reason: String| GpuTextureError::Atlas {
         atlas: atlas.to_string(),
         reason,
     };
-    let meta = FlipbookAtlasMeta::load_from_ron(&dir.join(format!("{atlas}.flipbook.ron")))
+    let meta = FlipbookAtlasMeta::load_from_ron(&store.manifest(atlas))
         .map_err(|error| invalid(error.to_string()))?;
-    let png = dir.join(format!("{atlas}.png"));
+    let png = store.master_png(atlas)?;
     let bytes = std::fs::read(&png).map_err(|source| GpuTextureError::Io {
         path: png.clone(),
         source,
@@ -470,11 +477,11 @@ fn encode_and_measure_frame(
 
 /// Encodes the atlas `atlas` in `dir` in BC7 and measures it (D-7 and D-7′).
 fn encode_and_measure(
-    dir: &Path,
+    store: AtlasStore<'_>,
     atlas: &str,
     options: EncodeOptions,
 ) -> Result<AtlasEncoding, GpuTextureError> {
-    let master = load_master(dir, atlas)?;
+    let master = load_master(store, atlas)?;
     let size = master.meta.frame_width;
     let trim = mips::content_rect(&master.frames, size, options.trim_margin_mip);
     let (states, frames) = par_fold(
@@ -593,16 +600,17 @@ fn check_composed_layers(
 /// Encodes every atlas of `atlas`'s identity in `dir`: BC7, or all of them RGBA8 with
 /// `ss.fallback = "owner"` when `policy` names the identity (§A2.3).
 fn encode_identity_files(
-    dir: &Path,
+    store: AtlasStore<'_>,
     atlas: &str,
     options: EncodeOptions,
     policy: &GpuFormatPolicy,
 ) -> Result<Vec<IdentityFile>, GpuTextureError> {
+    let dir = store.textures;
     let members = identity_members(dir, atlas)?;
     check_composed_layers(dir, atlas, &members, options.max_composed_layers)?;
     let encodings = members
         .iter()
-        .map(|member| encode_and_measure(dir, member, options))
+        .map(|member| encode_and_measure(store, member, options))
         .collect::<Result<Vec<_>, _>>()?;
     let owner_rgba8 = policy.is_rgba8(atlas);
     encodings
@@ -662,13 +670,15 @@ fn encode_identity_files(
 /// it; [`GpuTextureError::Image`] for an undecodable PNG; [`GpuTextureError::Encode`] for an
 /// encoder refusal; [`GpuTextureError::Budget`] for an identity over the layer cap;
 /// [`GpuTextureError::Container`] or [`GpuTextureError::Io`] when a file cannot be written.
-pub fn encode_identity(
-    dir: &Path,
+pub fn encode_identity<'a>(
+    store: impl Into<AtlasStore<'a>>,
     atlas: &str,
     options: EncodeOptions,
     policy: &GpuFormatPolicy,
 ) -> Result<Vec<EncodeOutcome>, GpuTextureError> {
-    let files = encode_identity_files(dir, atlas, options, policy)?;
+    let store = store.into();
+    let dir = store.textures;
+    let files = encode_identity_files(store, atlas, options, policy)?;
     let io = |path: &Path| {
         let path = path.to_path_buf();
         move |source| GpuTextureError::Io { path, source }
@@ -690,13 +700,14 @@ pub fn encode_identity(
 ///
 /// # Errors
 /// As [`encode_identity`].
-pub fn encode_atlas(
-    dir: &Path,
+pub fn encode_atlas<'a>(
+    store: impl Into<AtlasStore<'a>>,
     atlas: &str,
     options: EncodeOptions,
     policy: &GpuFormatPolicy,
 ) -> Result<EncodeOutcome, GpuTextureError> {
-    encode_identity(dir, atlas, options, policy)?
+    let store = store.into();
+    encode_identity(store, atlas, options, policy)?
         .into_iter()
         .find(|outcome| outcome.atlas == atlas)
         .ok_or_else(|| GpuTextureError::Atlas {
@@ -710,12 +721,14 @@ pub fn encode_atlas(
 ///
 /// # Errors
 /// As [`encode_identity`], and [`GpuTextureError::Io`] when the file cannot be read.
-pub fn encode_atlas_bytes_match(
-    dir: &Path,
+pub fn encode_atlas_bytes_match<'a>(
+    store: impl Into<AtlasStore<'a>>,
     atlas: &str,
     options: EncodeOptions,
     policy: &GpuFormatPolicy,
 ) -> Result<bool, GpuTextureError> {
+    let store = store.into();
+    let dir = store.textures;
     let path = gpu_texture_path(dir, atlas);
     let shipped = std::fs::read(&path).map_err(|source| GpuTextureError::Io {
         path: path.clone(),
@@ -725,7 +738,7 @@ pub fn encode_atlas_bytes_match(
         measure: false,
         ..options
     };
-    Ok(encode_identity_files(dir, atlas, options, policy)?
+    Ok(encode_identity_files(store, atlas, options, policy)?
         .iter()
         .any(|file| file.outcome.atlas == atlas && file.bytes == shipped))
 }
@@ -888,12 +901,14 @@ fn measure_bc7(
 /// without `ss.fallback = "owner"` (or a BC7 file with it, or of a named identity), an identity
 /// of mixed formats, or RGBA8 levels that are not the master's; the errors of reading the
 /// master as [`encode_atlas`].
-pub fn check_atlas(
-    dir: &Path,
+pub fn check_atlas<'a>(
+    store: impl Into<AtlasStore<'a>>,
     atlas: &str,
     policy: &GpuFormatPolicy,
     measure: bool,
 ) -> Result<CheckOutcome, GpuTextureError> {
+    let store = store.into();
+    let dir = store.textures;
     let path = gpu_texture_path(dir, atlas);
     let bytes = std::fs::read(&path).map_err(|source| GpuTextureError::Io {
         path: path.clone(),
@@ -904,7 +919,7 @@ pub fn check_atlas(
         source,
     };
     let header = ktx2_file::read_header(&bytes).map_err(container)?;
-    let master = load_master(dir, atlas)?;
+    let master = load_master(store, atlas)?;
     if let Some(reason) = header_mismatch(&header, &master, policy.is_rgba8(atlas)) {
         return Err(GpuTextureError::Mismatch { path, reason });
     }
@@ -954,13 +969,15 @@ pub fn check_atlas(
 /// # Errors
 /// As [`check_atlas`] without bars, and [`GpuTextureError::Mismatch`] for a frame the atlas
 /// does not hold.
-pub fn frame_pair(
-    dir: &Path,
+pub fn frame_pair<'a>(
+    store: impl Into<AtlasStore<'a>>,
     atlas: &str,
     frame: Option<u32>,
     policy: &GpuFormatPolicy,
 ) -> Result<(RgbaImage, RgbaImage, u32), GpuTextureError> {
-    check_atlas(dir, atlas, policy, false)?;
+    let store = store.into();
+    let dir = store.textures;
+    check_atlas(store, atlas, policy, false)?;
     let path = gpu_texture_path(dir, atlas);
     let bytes = std::fs::read(&path).map_err(|source| GpuTextureError::Io {
         path: path.clone(),
@@ -970,7 +987,7 @@ pub fn frame_pair(
         path: path.clone(),
         source,
     })?;
-    let mut master = load_master(dir, atlas)?;
+    let mut master = load_master(store, atlas)?;
     let index = frame.unwrap_or(texture.layers / 2);
     if index >= texture.layers {
         return Err(GpuTextureError::Mismatch {
@@ -992,13 +1009,14 @@ pub type ChainPair = (Vec<RgbaImage>, Vec<RgbaImage>);
 ///
 /// # Errors
 /// As [`encode_atlas`]; [`GpuTextureError::Atlas`] for a frame the atlas does not hold.
-pub fn reference_and_bc7_chains(
-    dir: &Path,
+pub fn reference_and_bc7_chains<'a>(
+    store: impl Into<AtlasStore<'a>>,
     atlas: &str,
     frames: &[u32],
     threads: NonZeroUsize,
 ) -> Result<(FlipbookAtlasMeta, Vec<ChainPair>), GpuTextureError> {
-    let master = load_master(dir, atlas)?;
+    let store = store.into();
+    let master = load_master(store, atlas)?;
     if let Some(bad) = frames.iter().find(|f| **f >= master.meta.total_frames) {
         return Err(GpuTextureError::Atlas {
             atlas: atlas.to_string(),
@@ -1041,13 +1059,15 @@ pub fn reference_and_bc7_chains(
 /// # Errors
 /// As [`check_atlas`] without measuring; [`GpuTextureError::Atlas`] for a frame the atlas does
 /// not hold; [`GpuTextureError::Container`] for a level that cannot be decoded.
-pub fn reference_and_shipped_chains(
-    dir: &Path,
+pub fn reference_and_shipped_chains<'a>(
+    store: impl Into<AtlasStore<'a>>,
     atlas: &str,
     frames: &[u32],
     policy: &GpuFormatPolicy,
 ) -> Result<(FlipbookAtlasMeta, Vec<ChainPair>), GpuTextureError> {
-    check_atlas(dir, atlas, policy, false)?;
+    let store = store.into();
+    let dir = store.textures;
+    check_atlas(store, atlas, policy, false)?;
     let path = gpu_texture_path(dir, atlas);
     let container = |source| GpuTextureError::Container {
         path: path.clone(),
@@ -1058,7 +1078,7 @@ pub fn reference_and_shipped_chains(
         source,
     })?;
     let texture = ktx2_file::read(&bytes).map_err(container)?;
-    let master = load_master(dir, atlas)?;
+    let master = load_master(store, atlas)?;
     if let Some(bad) = frames.iter().find(|f| **f >= master.meta.total_frames) {
         return Err(GpuTextureError::Atlas {
             atlas: atlas.to_string(),
