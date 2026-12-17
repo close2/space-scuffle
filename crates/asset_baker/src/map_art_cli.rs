@@ -12,6 +12,11 @@
 //!   Free; nothing is requested.
 //! - `bake-decals --theme <slug> --media-source ROOT=COMMIT` bakes the theme's terrain decals
 //!   (D-7) from the media repository checkout ([`asset_baker::doodads::decal_bake`]). Free.
+//! - `bake-doodads --theme <slug> --media-source ROOT=COMMIT` bakes the theme's doodad sprites
+//!   (D-8, D-10) the same way ([`asset_baker::doodads::sprite_bake`]). Free.
+//! - `scatter-decor --map <file> --seed <n> [--rules <name>]` re-scatters a map's decoration
+//!   sidecar (D-9, [`asset_baker::doodads::scatter`]): its locked entries are kept, every other
+//!   entry is drawn anew, and the sidecar is written beside the map. Free.
 //! - `map-art --prompts <json> --element <name>…` sends one paid text-to-image request per named
 //!   element, with the prompt the JSON file holds for it, at the chosen size and aspect ratio,
 //!   through [`asset_baker::effects::image_client::run_image_job`] (so the request is written to
@@ -36,7 +41,11 @@
 use crate::effect_cli::image_transport;
 use asset_baker::budget::{check_spend, BudgetConfig, SpendRequest, BUDGET_FILE};
 use asset_baker::doodads::decal_bake::bake_decals;
-use asset_baker::doodads::DOODAD_CATALOG_FILE;
+use asset_baker::doodads::decor::{load_sidecar, sidecar_path};
+use asset_baker::doodads::scatter::{scatter, ScatterRequest};
+use asset_baker::doodads::site::DecorSite;
+use asset_baker::doodads::sprite_bake::bake_sprites;
+use asset_baker::doodads::{DoodadCatalog, DOODAD_CATALOG_FILE};
 use asset_baker::effects::image_client::{
     run_image_job, ImageClient, ImageJob, DEFAULT_IMAGE_LOCATION, DEFAULT_IMAGE_SIZE,
     GLOBAL_LOCATION,
@@ -155,6 +164,36 @@ pub enum MapArtCommand {
         #[arg(long)]
         catalog: Option<PathBuf>,
     },
+    /// Bakes a theme's doodad sprites (D-8, D-10) from their sources in a media-repository
+    /// checkout into `<atlas_dir>/sprites/` and writes their provenance record. Free.
+    #[command(name = "bake-doodads")]
+    BakeDoodads {
+        /// Terrain theme slug.
+        #[arg(long)]
+        theme: String,
+        /// A checkout of the media repository and the commit it holds, `ROOT=COMMIT`; it must
+        /// be the commit every sprite's `origin` pins (Q0245 default (a)).
+        #[arg(long = "media-source", value_name = "ROOT=COMMIT")]
+        media_source: String,
+        /// The doodad catalog (default: `<assets>/catalog/doodads.ron`).
+        #[arg(long)]
+        catalog: Option<PathBuf>,
+    },
+    /// Re-scatters a map's decoration sidecar (D-9): keeps its locked entries, draws every other
+    /// entry anew from the seed, validates the result and writes `<stem>.decor.ron` beside the
+    /// map. Free.
+    #[command(name = "scatter-decor")]
+    ScatterDecor {
+        /// The map file, `<stem>.scmap.ron`.
+        #[arg(long)]
+        map: PathBuf,
+        /// The scatter's seed.
+        #[arg(long)]
+        seed: u64,
+        /// The rule set of the theme's `scatter_rules`.
+        #[arg(long, default_value = "default")]
+        rules: String,
+    },
 }
 
 /// Runs one map-art subcommand.
@@ -166,6 +205,14 @@ pub fn run(assets: Option<&Path>, command: MapArtCommand) -> RunResult {
             media_source,
             catalog,
         } => run_bake_decals(assets, &theme, &media_source, catalog),
+        MapArtCommand::BakeDoodads {
+            theme,
+            media_source,
+            catalog,
+        } => run_bake_doodads(assets, &theme, &media_source, catalog),
+        MapArtCommand::ScatterDecor { map, seed, rules } => {
+            run_scatter_decor(assets, &map, seed, &rules)
+        }
         MapArtCommand::TextureCheck {
             image,
             size,
@@ -312,6 +359,51 @@ fn run_bake_decals(
     let media = MediaSource::parse(media_source)?;
     let report = bake_decals(&catalog, theme, &assets, &media)?;
     println!("==> Decals of theme '{theme}' baked:\n{report}");
+    Ok(())
+}
+
+/// `bake-doodads`: bakes one theme's sprite layers from the media checkout.
+fn run_bake_doodads(
+    assets: Option<&Path>,
+    theme: &str,
+    media_source: &str,
+    catalog: Option<PathBuf>,
+) -> RunResult {
+    let assets = asset_baker::resolve_assets_root(assets)?;
+    let catalog = catalog.unwrap_or_else(|| assets.join(DOODAD_CATALOG_FILE));
+    let media = MediaSource::parse(media_source)?;
+    let report = bake_sprites(&catalog, theme, &assets, &media)?;
+    println!("==> Doodad sprites of theme '{theme}' baked:\n{report}");
+    Ok(())
+}
+
+/// `scatter-decor`: re-scatters one map's sidecar and writes it.
+fn run_scatter_decor(assets: Option<&Path>, map: &Path, seed: u64, rules: &str) -> RunResult {
+    let assets = asset_baker::resolve_assets_root(assets)?;
+    let doc = sim_map::map_format::MapFile::load(map)?.decode()?;
+    let catalog = DoodadCatalog::load_from_assets(&assets)?;
+    let theme_slug = doc.metadata.theme.clone();
+    let theme = catalog.theme(&theme_slug)?;
+    let existing = load_sidecar(map)?;
+    let request = ScatterRequest {
+        theme_slug: &theme_slug,
+        rules,
+        seed,
+    };
+    let file = scatter(
+        existing.as_ref(),
+        &request,
+        theme,
+        &DecorSite::from_document(&doc),
+    )?;
+    let out = sidecar_path(map).ok_or("the map path does not end in .scmap.ron")?;
+    std::fs::write(&out, file.to_ron()?)?;
+    let locked = file.placements.iter().filter(|p| p.locked).count();
+    println!(
+        "==> {} placements ({locked} locked) written to {}",
+        file.placements.len(),
+        out.display()
+    );
     Ok(())
 }
 

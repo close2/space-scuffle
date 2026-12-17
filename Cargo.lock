@@ -350,6 +350,8 @@ dependencies = [
  "blake3",
  "clap",
  "image",
+ "rand 0.8.8",
+ "rand_chacha 0.3.1",
  "ron",
  "serde",
  "serde_json",

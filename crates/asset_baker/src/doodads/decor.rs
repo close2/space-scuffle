@@ -14,6 +14,12 @@
 //!   terrain kind the look allows; at most one decal anchor per cell; its scaled side is at most
 //!   [`DECAL_MAX_SIDE_UNITS`]; at most [`MAX_DECALS_PER_MAP`] decals; and at most
 //!   [`DECAL_SLOTS_PER_CELL`] decals reach any one cell.
+//! - **Sprites.** [`resolve_sprites`] checks every sprite placement ([`check_sprite`], shared
+//!   with the scatter) and turns it into a [`SpriteInstance`]: a `Tall` look only where ground
+//!   units cannot walk or cannot see through, `Small` and `GroundCover` looks outside the
+//!   clearances of resources, start locations, watchtowers and ramps ([`DecorSite`]), and at
+//!   most [`MAX_SPRITES_PER_MAP`] of them. [`validate`] runs both resolvers: the one check the
+//!   loader, the editor, the scatter and the tests share.
 //!
 //! # How it fits
 //! Only `asset_baker` and `client` read the sidecar; the simulation never sees it, so no map
@@ -27,9 +33,10 @@
 //! - A cell's slots list decal indices in ascending order (file order); the shader blends them
 //!   in that order, so overlaps compose the same on every run.
 
-use super::{DoodadTheme, LookKind, DECAL_MAX_SIDE_UNITS};
+use super::site::{DecorSite, KeepOutKind};
+use super::{DoodadTheme, LookKind, SpriteClass, DECAL_MAX_SIDE_UNITS, SPRITE_MAX_RADIUS_UNITS};
 use serde::{Deserialize, Serialize};
-use sim_map::{GameMap, TerrainKind};
+use sim_map::TerrainKind;
 use std::path::{Path, PathBuf};
 
 /// The `format_version` of a [`DecorFile`].
@@ -40,6 +47,9 @@ pub const POSITION_STEPS_PER_UNIT: i32 = 64;
 
 /// The most decals one map may hold (D-9, the instance and frame budget of §5).
 pub const MAX_DECALS_PER_MAP: usize = 1024;
+
+/// The most sprites one map may hold (D-9, the instance and frame budget of §5).
+pub const MAX_SPRITES_PER_MAP: usize = 3000;
 
 /// The most decals that may reach one map cell: the per-cell texture's four 16-bit channels.
 pub const DECAL_SLOTS_PER_CELL: usize = 4;
@@ -164,6 +174,54 @@ pub enum DecorError {
         /// The cell's row.
         y: u32,
     },
+    /// A sprite placement's scale is 0 or makes its radius larger than
+    /// [`SPRITE_MAX_RADIUS_UNITS`].
+    #[error("placement {index} ('{look}'): scale {scale_pct} % gives a radius of {radius} units, not in (0, {SPRITE_MAX_RADIUS_UNITS}]")]
+    SpriteScale {
+        /// The placement's index in the file.
+        index: usize,
+        /// The look.
+        look: String,
+        /// The scale in percent.
+        scale_pct: u16,
+        /// The resulting radius in world units.
+        radius: f32,
+    },
+    /// A `Tall` sprite stands on a cell that ground units walk on and see through (D-9, Q0233).
+    #[error("placement {index} ('{look}'): a Tall look may not stand on the open, walkable cell ({x}, {y})")]
+    TallOnOpenGround {
+        /// The placement's index in the file.
+        index: usize,
+        /// The look.
+        look: String,
+        /// The anchor cell's column.
+        x: u32,
+        /// The anchor cell's row.
+        y: u32,
+    },
+    /// A `Small` or `GroundCover` sprite stands inside the clearance of a resource, a start
+    /// location, a watchtower or a ramp (D-9).
+    #[error("placement {index} ('{look}'): the anchor lies within the clearance of a {what:?}")]
+    KeepOut {
+        /// The placement's index in the file.
+        index: usize,
+        /// The look.
+        look: String,
+        /// What it is too close to.
+        what: KeepOutKind,
+    },
+    /// A scatter names a rule set the theme's catalog does not have.
+    #[error("the theme has no scatter rule set '{name}'")]
+    UnknownRules {
+        /// The rule set named.
+        name: String,
+    },
+    /// The file holds more than [`MAX_SPRITES_PER_MAP`] sprites.
+    #[error("{count} sprites exceed the limit of {MAX_SPRITES_PER_MAP} per map")]
+    TooManySprites {
+        /// The number of sprite placements.
+        count: usize,
+    },
 }
 
 /// `assets/maps/<stem>.decor.ron`: a map's decorations.
@@ -270,6 +328,46 @@ impl DecalLayout {
     }
 }
 
+/// One validated sprite, in presentation units (world units, radians).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SpriteInstance {
+    /// The look's layer in the theme's sprite array.
+    pub layer: u32,
+    /// The look's class.
+    pub class: SpriteClass,
+    /// The anchor (the foot of the drawn object), world `(x, z)`.
+    pub anchor: [f32; 2],
+    /// The drawn object's height in world units (the look's height times the scale).
+    pub height: f32,
+    /// The visual radius in world units (the look's footprint times the scale).
+    pub radius: f32,
+    /// The look's sway, a share of the height.
+    pub sway: f32,
+    /// Brightness factor of the albedo, `1 ± tint_jitter`, a hash of the anchor.
+    pub tint: f32,
+    /// Drawn mirrored left to right (a yaw in `[180°, 360°)`): a billboard has no other use
+    /// for its yaw.
+    pub mirror: bool,
+    /// Sway phase in radians (the yaw).
+    pub phase: f32,
+}
+
+/// A map's validated sprites, in file order.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SpriteLayout {
+    /// The sprites.
+    pub sprites: Vec<SpriteInstance>,
+}
+
+/// A map's whole validated decoration: its decals and its sprites.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DecorLayout {
+    /// The decals, laid out per cell.
+    pub decals: DecalLayout,
+    /// The sprites.
+    pub sprites: SpriteLayout,
+}
+
 /// The sidecar path of the map file `map_path` (`<stem>.scmap.ron` → `<stem>.decor.ron`), or
 /// `None` for a path that is not a map file.
 #[must_use]
@@ -340,14 +438,9 @@ pub fn resolve_decals(
     file: &DecorFile,
     theme_slug: &str,
     theme: &DoodadTheme,
-    map: &GameMap,
+    map: &DecorSite,
 ) -> Result<DecalLayout, DecorError> {
-    if file.theme != theme_slug {
-        return Err(DecorError::Theme {
-            found: file.theme.clone(),
-            expected: theme_slug.to_string(),
-        });
-    }
+    check_theme(file, theme_slug)?;
     let layers = theme.decal_layers();
     let (width, height) = (map.width(), map.height());
     let cell_count = (width as usize) * (height as usize);
@@ -359,13 +452,16 @@ pub fn resolve_decals(
     };
     let mut anchors: Vec<Option<usize>> = vec![None; cell_count];
     for (index, placement) in file.placements.iter().enumerate() {
-        let layer = layers
-            .iter()
-            .find(|layer| layer.look.slug == placement.look)
-            .ok_or_else(|| DecorError::UnknownLook {
+        if theme.look(&placement.look).is_none() {
+            return Err(DecorError::UnknownLook {
                 index,
                 look: placement.look.clone(),
-            })?;
+            });
+        }
+        // A sprite placement is [`resolve_sprites`]'s.
+        let Some(layer) = layers.iter().find(|layer| layer.look.slug == placement.look) else {
+            continue;
+        };
         let (x, y) = anchor_cell(index, placement, map)?;
         check_surface(index, placement, layer.look, map, (x, y))?;
         let cell_index = (y as usize) * (width as usize) + x as usize;
@@ -398,26 +494,174 @@ fn decal_count(file: &DecorFile, theme: &DoodadTheme) -> usize {
         .count()
 }
 
+/// Validates every placement of `file` for the map `site`, drawn with the doodad theme `theme`
+/// whose slug is `theme_slug`: the decals as [`resolve_decals`] and the sprites as
+/// [`resolve_sprites`] (D-9). The one validation the loader, the editor, the scatter and the
+/// tests share.
+///
+/// # Errors
+/// The first [`DecorError`] of either, the decals' first.
+pub fn validate(
+    file: &DecorFile,
+    theme_slug: &str,
+    theme: &DoodadTheme,
+    site: &DecorSite,
+) -> Result<DecorLayout, DecorError> {
+    Ok(DecorLayout {
+        decals: resolve_decals(file, theme_slug, theme, site)?,
+        sprites: resolve_sprites(file, theme_slug, theme, site)?,
+    })
+}
+
+/// Validates the sprite placements of `file` for the map `site` and turns them into
+/// presentation instances (D-9, D-10). The rules, in order per placement: the look exists; the
+/// anchor lies inside the map on a cell whose terrain kind the look allows; its scaled radius is
+/// in `(0, SPRITE_MAX_RADIUS_UNITS]`; a `Tall` look stands only on a cell that is not ground
+/// pathable or blocks sight; a `Small` or `GroundCover` look keeps the clearances of
+/// [`DecorSite::keep_out_at`]; and the map holds at most [`MAX_SPRITES_PER_MAP`] sprites.
+///
+/// # Errors
+/// The first [`DecorError`] of those rules, in file order.
+pub fn resolve_sprites(
+    file: &DecorFile,
+    theme_slug: &str,
+    theme: &DoodadTheme,
+    site: &DecorSite,
+) -> Result<SpriteLayout, DecorError> {
+    check_theme(file, theme_slug)?;
+    let layers = theme.sprite_layers();
+    let mut layout = SpriteLayout::default();
+    for (index, placement) in file.placements.iter().enumerate() {
+        if theme.look(&placement.look).is_none() {
+            return Err(DecorError::UnknownLook {
+                index,
+                look: placement.look.clone(),
+            });
+        }
+        // A decal placement is [`resolve_decals`]'s.
+        let Some(layer) = layers.iter().find(|layer| layer.look.slug == placement.look) else {
+            continue;
+        };
+        let sprite = check_sprite(index, placement, layer, site)?;
+        if layout.sprites.len() == MAX_SPRITES_PER_MAP {
+            return Err(DecorError::TooManySprites {
+                count: file
+                    .placements
+                    .iter()
+                    .filter(|p| layers.iter().any(|l| l.look.slug == p.look))
+                    .count(),
+            });
+        }
+        layout.sprites.push(sprite);
+    }
+    Ok(layout)
+}
+
+/// Checks one sprite placement against every per-placement rule of [`resolve_sprites`] and
+/// returns its instance.
+///
+/// # Errors
+/// The first rule it breaks.
+pub fn check_sprite(
+    index: usize,
+    placement: &Placement,
+    layer: &super::SpriteLayer<'_>,
+    site: &DecorSite,
+) -> Result<SpriteInstance, DecorError> {
+    let (x, y) = anchor_cell(index, placement, site)?;
+    check_surface(index, placement, layer.look, site, (x, y))?;
+    let sprite = sprite_instance(placement, layer);
+    if !(sprite.radius > 0.0 && sprite.radius <= SPRITE_MAX_RADIUS_UNITS) {
+        return Err(DecorError::SpriteScale {
+            index,
+            look: placement.look.clone(),
+            scale_pct: placement.scale_pct,
+            radius: sprite.radius,
+        });
+    }
+    if layer.class == SpriteClass::Tall {
+        let open = site
+            .cell(x, y)
+            .is_some_and(|cell| cell.ground_pathable && !cell.los_blocker);
+        if open {
+            return Err(DecorError::TallOnOpenGround {
+                index,
+                look: placement.look.clone(),
+                x,
+                y,
+            });
+        }
+    } else if let Some(keep_out) = site.keep_out_at(placement.x_64ths, placement.z_64ths) {
+        return Err(DecorError::KeepOut {
+            index,
+            look: placement.look.clone(),
+            what: keep_out.kind,
+        });
+    }
+    Ok(sprite)
+}
+
+/// The presentation instance of a sprite placement (its scale is checked by the caller).
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "sidecar integers (1/64 unit, degrees, percent) and a 1001-step hash are far inside f32's exact range"
+)]
+fn sprite_instance(placement: &Placement, layer: &super::SpriteLayer<'_>) -> SpriteInstance {
+    let scale = f32::from(placement.scale_pct) / 100.0;
+    let steps = POSITION_STEPS_PER_UNIT as f32;
+    let yaw = i32::from(placement.yaw_deg).rem_euclid(360);
+    // A fixed integer hash of the anchor (FNV-1a over its eight bytes): the same jitter on
+    // every host and every load.
+    let mut hash: u32 = 0x811c_9dc5;
+    for byte in placement
+        .x_64ths
+        .to_le_bytes()
+        .into_iter()
+        .chain(placement.z_64ths.to_le_bytes())
+    {
+        hash = (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193);
+    }
+    let unit = (hash % 2001) as f32 / 1000.0 - 1.0;
+    SpriteInstance {
+        layer: layer.layer,
+        class: layer.class,
+        anchor: [
+            placement.x_64ths as f32 / steps,
+            placement.z_64ths as f32 / steps,
+        ],
+        height: layer.height_units * scale,
+        radius: layer.look.footprint_units * scale,
+        sway: layer.sway,
+        tint: 1.0 + layer.look.tint_jitter * unit,
+        mirror: yaw >= 180,
+        phase: (yaw as f32).to_radians(),
+    }
+}
+
+/// Refuses a sidecar of another theme than the map's.
+fn check_theme(file: &DecorFile, theme_slug: &str) -> Result<(), DecorError> {
+    if file.theme == theme_slug {
+        return Ok(());
+    }
+    Err(DecorError::Theme {
+        found: file.theme.clone(),
+        expected: theme_slug.to_string(),
+    })
+}
+
 /// The cell holding a placement's anchor.
 fn anchor_cell(
     index: usize,
     placement: &Placement,
-    map: &GameMap,
+    map: &DecorSite,
 ) -> Result<(u32, u32), DecorError> {
-    let outside = || DecorError::OutsideMap {
-        index,
-        look: placement.look.clone(),
-        x_64ths: placement.x_64ths,
-        z_64ths: placement.z_64ths,
-    };
-    let x = u32::try_from(placement.x_64ths.div_euclid(POSITION_STEPS_PER_UNIT))
-        .map_err(|_| outside())?;
-    let y = u32::try_from(placement.z_64ths.div_euclid(POSITION_STEPS_PER_UNIT))
-        .map_err(|_| outside())?;
-    if x >= map.width() || y >= map.height() {
-        return Err(outside());
-    }
-    Ok((x, y))
+    map.cell_of(placement.x_64ths, placement.z_64ths)
+        .ok_or_else(|| DecorError::OutsideMap {
+            index,
+            look: placement.look.clone(),
+            x_64ths: placement.x_64ths,
+            z_64ths: placement.z_64ths,
+        })
 }
 
 /// Refuses an anchor cell whose terrain kind the look may not lie on.
@@ -425,13 +669,10 @@ fn check_surface(
     index: usize,
     placement: &Placement,
     look: &super::DoodadLook,
-    map: &GameMap,
+    map: &DecorSite,
     (x, y): (u32, u32),
 ) -> Result<(), DecorError> {
-    let kind = map
-        .cells()
-        .get((y as usize) * (map.width() as usize) + x as usize)
-        .map_or(TerrainKind::Abyss, |cell| cell.terrain_kind);
+    let kind = map.cell(x, y).map_or(TerrainKind::Abyss, |cell| cell.kind);
     if look.surfaces.contains(surface_letter(kind)) {
         return Ok(());
     }
@@ -538,8 +779,8 @@ fn add_to_cells(
 mod tests {
     use super::super::{DoodadLook, DoodadTheme, LookKind};
     use super::*;
+    use super::super::site::SiteCell;
     use crate::terrain_theme::SourceOrigin;
-    use sim_map::{CliffLevel, MapCell};
 
     fn look(slug: &str, side: f32, surfaces: &str) -> DoodadLook {
         DoodadLook {
@@ -557,6 +798,7 @@ mod tests {
                 media_path: "raw/x/1.png".to_string(),
                 media_commit: "0123456789abcdef0123456789abcdef01234567".to_string(),
             },
+            tint_jitter: 0.0,
         }
     }
 
@@ -564,19 +806,32 @@ mod tests {
         DoodadTheme {
             atlas_dir: "textures/doodads/t".to_string(),
             looks: vec![look("small", 0.5, "GD"), look("big", 2.0, "GD")],
+            scatter_rules: std::collections::BTreeMap::new(),
         }
     }
 
-    /// An 8×8 grass map whose column 7 is abyss.
-    fn map() -> GameMap {
-        let mut map = GameMap::new(8, 8, MapCell::default_ground(CliffLevel(0)))
-            .expect("invariant: an 8x8 map is valid");
-        for y in 0..8 {
-            map.cell_mut(7, y)
-                .expect("invariant: in bounds")
-                .terrain_kind = TerrainKind::Abyss;
+    fn grass() -> SiteCell {
+        SiteCell {
+            kind: TerrainKind::Grass,
+            ground_pathable: true,
+            los_blocker: false,
+            ramp: false,
         }
-        map
+    }
+
+    /// An open grass site of `size`² cells.
+    fn grass_site(size: u32) -> DecorSite {
+        DecorSite::from_cells(size, size, vec![grass(); (size * size) as usize])
+            .expect("invariant: size² cells")
+    }
+
+    /// An 8×8 grass map whose column 7 is abyss.
+    fn map() -> DecorSite {
+        let mut cells = vec![grass(); 64];
+        for y in 0..8 {
+            cells[y * 8 + 7].kind = TerrainKind::Abyss;
+        }
+        DecorSite::from_cells(8, 8, cells).expect("invariant: 64 cells")
     }
 
     fn place(look: &str, x: f32, z: f32, yaw: i16, scale: u16) -> Placement {
@@ -732,11 +987,7 @@ mod tests {
 
     #[test]
     fn more_decals_than_the_limit_are_refused() {
-        let mut map = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0)))
-            .expect("invariant: a 64x64 map is valid");
-        map.cell_mut(0, 0)
-            .expect("invariant: in bounds")
-            .terrain_kind = TerrainKind::Dirt;
+        let map = grass_site(64);
         let placements: Vec<Placement> = (0..=MAX_DECALS_PER_MAP)
             .map(|i| {
                 place(
@@ -784,5 +1035,129 @@ mod tests {
             load_sidecar(&map_path),
             Err(DecorError::FormatVersion { found: 2 })
         ));
+    }
+
+    fn sprite(slug: &str, class: SpriteClass, height: f32, radius: f32) -> DoodadLook {
+        DoodadLook {
+            kind: LookKind::Sprite {
+                class,
+                height_units: height,
+                sway: 0.05,
+            },
+            tint_jitter: 0.1,
+            ..look(slug, radius, "GD")
+        }
+    }
+
+    fn sprite_theme() -> DoodadTheme {
+        DoodadTheme {
+            looks: vec![
+                look("small", 0.5, "GD"),
+                sprite("tree", SpriteClass::Tall, 2.5, 1.0),
+                sprite("rock", SpriteClass::Small, 0.4, 0.5),
+                sprite("pebble", SpriteClass::GroundCover, 0.1, 0.3),
+            ],
+            ..theme()
+        }
+    }
+
+    /// The 8×8 map of [`map`] with cell (2, 2) unwalkable, (4, 2) sight-blocking, (2, 6) a ramp
+    /// and a watchtower at (6, 6).
+    fn sprite_site() -> DecorSite {
+        let mut cells = vec![grass(); 64];
+        for y in 0..8 {
+            cells[y * 8 + 7].kind = TerrainKind::Abyss;
+        }
+        cells[2 * 8 + 2].ground_pathable = false;
+        cells[2 * 8 + 4].los_blocker = true;
+        cells[6 * 8 + 2].ramp = true;
+        let mut site = DecorSite::from_cells(8, 8, cells).expect("invariant: 64 cells");
+        site.add_keep_out(super::super::site::KeepOut::around_cells(
+            KeepOutKind::Watchtower,
+            (6, 6),
+            (1, 1),
+        ));
+        site
+    }
+
+    fn sprites(placements: Vec<Placement>) -> Result<SpriteLayout, DecorError> {
+        resolve_sprites(&file(placements), "t", &sprite_theme(), &sprite_site())
+    }
+
+    #[test]
+    fn sprites_resolve_with_their_class_size_and_a_stable_tint() {
+        let layout = sprites(vec![
+            place("tree", 2.5, 2.5, 200, 120),
+            place("small", 4.5, 4.5, 0, 100),
+            place("rock", 3.5, 4.5, 10, 100),
+        ])
+        .expect("invariant: valid");
+        assert_eq!(layout.sprites.len(), 2, "the decal is not a sprite");
+        let tree = layout.sprites[0];
+        assert_eq!((tree.layer, tree.class), (0, SpriteClass::Tall));
+        assert!((tree.height - 3.0).abs() < 1e-6 && (tree.radius - 1.2).abs() < 1e-6);
+        assert!(tree.mirror && !layout.sprites[1].mirror);
+        assert!((0.9..=1.1).contains(&tree.tint));
+        assert_eq!(layout.sprites[1].layer, 1);
+        let again = sprites(vec![place("tree", 2.5, 2.5, 20, 100)]).expect("invariant: valid");
+        assert!((again.sprites[0].tint - tree.tint).abs() < 1e-6, "tint is a hash of the anchor");
+        // The decal resolver skips the sprites.
+        let decals = resolve_decals(
+            &file(vec![place("tree", 2.5, 2.5, 0, 100), place("small", 4.5, 4.5, 0, 100)]),
+            "t",
+            &sprite_theme(),
+            &sprite_site(),
+        )
+        .expect("invariant: valid");
+        assert_eq!(decals.decals.len(), 1);
+    }
+
+    #[test]
+    fn every_sprite_rule_refuses_its_case() {
+        assert!(matches!(
+            sprites(vec![place("tree", 3.5, 3.5, 0, 100)]),
+            Err(DecorError::TallOnOpenGround { x: 3, y: 3, .. })
+        ));
+        sprites(vec![place("tree", 4.5, 2.5, 0, 100)]).expect("a sight-blocking cell takes a tree");
+        assert!(matches!(
+            sprites(vec![place("rock", 2.5, 5.2, 0, 100)]),
+            Err(DecorError::KeepOut { what: KeepOutKind::Ramp, .. })
+        ));
+        assert!(matches!(
+            sprites(vec![place("pebble", 5.5, 5.5, 0, 100)]),
+            Err(DecorError::KeepOut { what: KeepOutKind::Watchtower, .. })
+        ));
+        assert!(matches!(
+            sprites(vec![place("rock", 7.5, 1.5, 0, 100)]),
+            Err(DecorError::Surface { .. })
+        ));
+        assert!(matches!(
+            sprites(vec![place("rock", 1.5, 1.5, 0, 0)]),
+            Err(DecorError::SpriteScale { .. })
+        ));
+        assert!(matches!(
+            sprites(vec![place("tree", 2.5, 2.5, 0, 400)]),
+            Err(DecorError::SpriteScale { .. })
+        ));
+        assert!(matches!(
+            sprites(vec![place("nope", 1.5, 1.5, 0, 100)]),
+            Err(DecorError::UnknownLook { .. })
+        ));
+        assert!(matches!(
+            sprites(vec![place("rock", 1.5, -0.1, 0, 100)]),
+            Err(DecorError::OutsideMap { .. })
+        ));
+    }
+
+    #[test]
+    fn more_sprites_than_the_limit_are_refused() {
+        let site = grass_site(64);
+        let placements: Vec<Placement> = (0..=MAX_SPRITES_PER_MAP)
+            .map(|i| place("pebble", (i % 60) as f32 + 0.5, (i / 60) as f32 + 0.5, 0, 100))
+            .collect();
+        let result = resolve_sprites(&file(placements), "t", &sprite_theme(), &site);
+        assert!(
+            matches!(result, Err(DecorError::TooManySprites { count }) if count == MAX_SPRITES_PER_MAP + 1)
+        );
     }
 }

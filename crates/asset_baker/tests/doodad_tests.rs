@@ -16,18 +16,33 @@
 //!   recompilation (the C6 pattern), and a sidecar may place it.
 //! - Every shipped `*.decor.ron` validates against its map and the catalog; a sidecar placing
 //!   every shipped decal look on a shipped map validates and lays out.
+//! - WP5 (T-3): every sprite look's baked layer exists, decodes, is `SPRITE_TEXTURE_SIZE`², has
+//!   a real matte with coverage in [2 %, 85 %] and covered texels of more than one colour; the
+//!   sprite provenance vouches for every layer; an injected sprite look gets a layer and is
+//!   scattered without recompiling.
+//! - WP5 (T-7): the scatter is deterministic (the same seed gives byte-identical files, other
+//!   seeds differ), every result passes `validate`, the placements of one draw kind keep the
+//!   larger footprint of each pair apart, a re-scatter keeps every locked entry unchanged, and
+//!   every committed sidecar with a scatter record equals the scatter of its seed plus its
+//!   locked entries; on both shipped maps and three fixture maps.
 
 #![allow(clippy::expect_used, clippy::panic, clippy::doc_markdown)]
 
 use asset_baker::doodads::decal_bake::{coverage, verify_decal_provenance, DECAL_TEXTURE_SIZE};
 use asset_baker::doodads::decor::{
-    load_sidecar, resolve_decals, surface_letter, DecorFile, Placement, DECOR_FORMAT_VERSION,
+    load_sidecar, resolve_decals, surface_letter, validate, DecorFile, Placement,
+    DECOR_FORMAT_VERSION,
 };
-use asset_baker::doodads::{DoodadCatalog, DOODAD_CATALOG_FILE};
+use asset_baker::doodads::scatter::{scatter, ScatterRequest};
+use asset_baker::doodads::site::{DecorSite, KeepOut, KeepOutKind, SiteCell};
+use asset_baker::doodads::sprite_bake::{
+    alpha_bounds, verify_sprite_provenance, SPRITE_TEXTURE_SIZE,
+};
+use asset_baker::doodads::{DoodadCatalog, DoodadTheme, LookKind, DOODAD_CATALOG_FILE};
+use sim_map::TerrainKind;
 use asset_baker::ledger::read_ledger;
 use asset_baker::TerrainThemeCatalog;
 use sim_map::map_format::MapFile;
-use sim_map::GameMap;
 use std::path::{Path, PathBuf};
 
 /// The workspace's `assets/` directory, the bundle the binaries resolve.
@@ -45,10 +60,10 @@ fn shipped_catalog() -> DoodadCatalog {
     DoodadCatalog::load_from_assets(&assets_dir()).expect("the shipped doodad catalog loads")
 }
 
-fn load_map(path: &Path) -> GameMap {
+fn load_map(path: &Path) -> DecorSite {
     MapFile::load(path)
         .and_then(|file| file.decode())
-        .and_then(|doc| doc.to_game_map())
+        .map(|doc| DecorSite::from_document(&doc))
         .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
@@ -249,21 +264,330 @@ fn placement(look: &str, (x, y): (u32, u32)) -> Placement {
 }
 
 /// The first cell whose terrain letter is in `surfaces`.
-fn first_cell_of(map: &GameMap, surfaces: &str) -> Option<(u32, u32)> {
+fn first_cell_of(map: &DecorSite, surfaces: &str) -> Option<(u32, u32)> {
     free_cell(map, surfaces, &[])
 }
 
 /// The first cell whose terrain letter is in `surfaces` and that lies at least 3 cells away
 /// along some axis from every cell of `used`, so decals of up to 2 units centred in their
 /// cells never reach a common cell.
-fn free_cell(map: &GameMap, surfaces: &str, used: &[(u32, u32)]) -> Option<(u32, u32)> {
+fn free_cell(map: &DecorSite, surfaces: &str, used: &[(u32, u32)]) -> Option<(u32, u32)> {
     (1..map.height().saturating_sub(1))
         .flat_map(|y| (1..map.width().saturating_sub(1)).map(move |x| (x, y)))
         .find(|&(x, y)| {
-            let kind = map.cell(x, y).expect("in bounds").terrain_kind;
+            let kind = map.cell(x, y).expect("in bounds").kind;
             surfaces.contains(surface_letter(kind))
                 && used
                     .iter()
                     .all(|&(ux, uy)| ux.abs_diff(x) >= 3 || uy.abs_diff(y) >= 3)
         })
+}
+
+#[test]
+fn every_sprite_layer_is_baked_with_a_real_matte() {
+    let assets = assets_dir();
+    let mut sprites = 0;
+    for (slug, theme) in &shipped_catalog().themes {
+        for layer in theme.sprite_layers() {
+            sprites += 1;
+            let look = &layer.look.slug;
+            let path = theme.sprite_path(look);
+            let img = image::open(assets.join(&path))
+                .unwrap_or_else(|e| panic!("{slug}/{look}: {}: {e}", path.display()))
+                .to_rgba8();
+            assert_eq!(
+                img.dimensions(),
+                (SPRITE_TEXTURE_SIZE, SPRITE_TEXTURE_SIZE),
+                "{look}"
+            );
+            let (lo, hi) = img
+                .pixels()
+                .fold((u8::MAX, 0), |(lo, hi), p| (lo.min(p[3]), hi.max(p[3])));
+            assert!(lo == 0 && hi > 200, "{look}: alpha {lo}..{hi} is no matte");
+            let share = coverage(&img);
+            assert!(
+                (0.02..=0.85).contains(&share),
+                "{look}: coverage {share} outside [0.02, 0.85]"
+            );
+            let first = img.pixels().find(|p| p[3] > 128).map(|p| [p[0], p[1], p[2]]);
+            assert!(
+                img.pixels()
+                    .filter(|p| p[3] > 128)
+                    .any(|p| Some([p[0], p[1], p[2]]) != first),
+                "{look}: every covered texel is one colour"
+            );
+            let bounds = alpha_bounds(&img).expect("a matte with coverage has bounds");
+            assert!(
+                bounds.v1 < 1.0 && bounds.v0 > 0.0 && bounds.u0 > 0.0 && bounds.u1 < 1.0,
+                "{look}: the object touches the border ({bounds:?})"
+            );
+        }
+    }
+    assert!(sprites > 0, "the shipped catalog has no sprite look");
+}
+
+#[test]
+fn the_sprite_provenance_vouches_for_every_layer() {
+    let assets = assets_dir();
+    let ledger = assets.join("../docs/evidence/veo/ledger.jsonl");
+    let records = read_ledger(&ledger).expect("the ledger parses");
+    for (slug, theme) in &shipped_catalog().themes {
+        let problems = verify_sprite_provenance(slug, theme, &assets, &records);
+        assert!(problems.is_empty(), "{slug}: {problems:#?}");
+    }
+}
+
+#[test]
+fn a_sprite_look_injected_at_run_time_gets_a_layer_and_is_scattered() {
+    let text = std::fs::read_to_string(assets_dir().join(DOODAD_CATALOG_FILE)).expect("reads");
+    let mut catalog: DoodadCatalog = ron::from_str(&text).expect("parses");
+    let (theme_slug, theme) = catalog.themes.iter_mut().next().expect("a theme");
+    let theme_slug = theme_slug.clone();
+    let mut injected = theme
+        .looks
+        .iter()
+        .find(|l| matches!(l.kind, LookKind::Sprite { .. }))
+        .expect("the shipped theme has a sprite")
+        .clone();
+    injected.slug = "injected_test_sprite".to_string();
+    // The only look of its kind with a density, so the scatter must place it.
+    theme.looks.retain(|l| matches!(l.kind, LookKind::Decal { .. }));
+    theme.looks.push(injected);
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("doodads.ron");
+    std::fs::write(
+        &path,
+        ron::ser::to_string_pretty(&catalog, ron::ser::PrettyConfig::new()).expect("writes"),
+    )
+    .expect("temp dir is writable");
+    let reloaded = DoodadCatalog::load(&path).expect("the injected catalog loads");
+    let theme = reloaded.theme(&theme_slug).expect("theme kept");
+    let layers = theme.sprite_layers();
+    assert_eq!(layers.len(), 1);
+    assert_eq!(layers[0].look.slug, "injected_test_sprite");
+    assert_eq!(layers[0].layer, 0);
+    // The banded fixture has unwalkable and sight-blocking cells, where any class may stand.
+    let site = fixture_sites().remove(1).1;
+    let rules = theme.scatter_rules.keys().next().expect("a rule set").clone();
+    let file = scatter(
+        None,
+        &ScatterRequest {
+            theme_slug: &theme_slug,
+            rules: &rules,
+            seed: 5,
+        },
+        theme,
+        &site,
+    )
+    .expect("the injected look scatters");
+    let layout = validate(&file, &theme_slug, theme, &site).expect("valid");
+    assert!(
+        !layout.sprites.sprites.is_empty(),
+        "the injected sprite was never placed"
+    );
+}
+
+/// An open cell of `kind`.
+fn open_cell(kind: TerrainKind) -> SiteCell {
+    SiteCell {
+        kind,
+        ground_pathable: true,
+        los_blocker: false,
+        ramp: false,
+    }
+}
+
+/// Three fixture maps for the scatter (test fixtures, not assets): open grass and dirt with a
+/// resource and a start location; a dirt field crossed by an unwalkable band, a sight-blocking
+/// band and a ramp row; a plating strip inside an abyss frame.
+fn fixture_sites() -> Vec<(&'static str, DecorSite)> {
+    let mut mixed: Vec<SiteCell> = (0..32 * 32)
+        .map(|i| {
+            open_cell(if (i % 32) < 16 {
+                TerrainKind::Grass
+            } else {
+                TerrainKind::Dirt
+            })
+        })
+        .collect();
+    for cell in &mut mixed[..32] {
+        cell.ramp = true;
+    }
+    let mut open = DecorSite::from_cells(32, 32, mixed).expect("32x32");
+    open.add_keep_out(KeepOut::around_cells(KeepOutKind::Resource, (8, 8), (1, 1)));
+    open.add_keep_out(KeepOut::around_cells(
+        KeepOutKind::StartLocation,
+        (20, 20),
+        (5, 5),
+    ));
+
+    let mut banded: Vec<SiteCell> = (0..24 * 40).map(|_| open_cell(TerrainKind::Dirt)).collect();
+    for (i, cell) in banded.iter_mut().enumerate() {
+        let (x, y) = (i % 24, i / 24);
+        if (10..14).contains(&y) {
+            cell.ground_pathable = false;
+        }
+        if (20..23).contains(&x) {
+            cell.los_blocker = true;
+            cell.kind = TerrainKind::Grass;
+        }
+        if y == 30 {
+            cell.ramp = true;
+        }
+    }
+    let banded = DecorSite::from_cells(24, 40, banded).expect("24x40");
+
+    let framed: Vec<SiteCell> = (0..20 * 20)
+        .map(|i| {
+            let (x, y) = (i % 20, i / 20);
+            if (2..18).contains(&x) && (2..18).contains(&y) {
+                open_cell(TerrainKind::MetalPlate)
+            } else {
+                open_cell(TerrainKind::Abyss)
+            }
+        })
+        .collect();
+    let framed = DecorSite::from_cells(20, 20, framed).expect("20x20");
+    vec![("open", open), ("banded", banded), ("framed", framed)]
+}
+
+/// Every map the scatter is tested on: the shipped maps and the fixtures.
+fn scatter_sites() -> Vec<(String, DecorSite)> {
+    let mut sites: Vec<(String, DecorSite)> = shipped_maps()
+        .iter()
+        .map(|p| (p.display().to_string(), load_map(p)))
+        .collect();
+    sites.extend(
+        fixture_sites()
+            .into_iter()
+            .map(|(name, site)| (name.to_string(), site)),
+    );
+    sites
+}
+
+/// Asserts that placements of one draw kind keep the larger scaled footprint of each pair
+/// apart, for every pair with at least one unlocked entry.
+fn assert_spaced(name: &str, theme: &DoodadTheme, file: &DecorFile) {
+    let info: Vec<(bool, f32, f32, f32, bool)> = file
+        .placements
+        .iter()
+        .map(|p| {
+            let look = theme.look(&p.look).expect("validated");
+            (
+                matches!(look.kind, LookKind::Sprite { .. }),
+                p.x_64ths as f32 / 64.0,
+                p.z_64ths as f32 / 64.0,
+                look.footprint_units * f32::from(p.scale_pct) / 100.0,
+                p.locked,
+            )
+        })
+        .collect();
+    for (i, a) in info.iter().enumerate() {
+        for b in &info[i + 1..] {
+            if a.0 != b.0 || (a.4 && b.4) {
+                continue;
+            }
+            let d = ((a.1 - b.1).powi(2) + (a.2 - b.2).powi(2)).sqrt();
+            assert!(
+                d + 1e-4 >= a.3.max(b.3),
+                "{name}: placements at ({}, {}) and ({}, {}) are {d} apart, under {}",
+                a.1,
+                a.2,
+                b.1,
+                b.2,
+                a.3.max(b.3)
+            );
+        }
+    }
+}
+
+#[test]
+fn the_scatter_is_deterministic_valid_and_spaced_on_every_map() {
+    let catalog = shipped_catalog();
+    for (slug, theme) in &catalog.themes {
+        for rules in theme.scatter_rules.keys() {
+            for (name, site) in scatter_sites() {
+                for seed in [1_u64, 2, 17, 4_000_000_007] {
+                    let request = ScatterRequest {
+                        theme_slug: slug,
+                        rules,
+                        seed,
+                    };
+                    let a = scatter(None, &request, theme, &site)
+                        .unwrap_or_else(|e| panic!("{name} seed {seed}: {e}"));
+                    let b = scatter(None, &request, theme, &site).expect("as before");
+                    assert_eq!(
+                        a.to_ron().expect("serialises"),
+                        b.to_ron().expect("serialises"),
+                        "{name} seed {seed}: not byte-identical"
+                    );
+                    assert!(!a.placements.is_empty(), "{name} seed {seed}: empty");
+                    validate(&a, slug, theme, &site)
+                        .unwrap_or_else(|e| panic!("{name} seed {seed}: {e}"));
+                    assert_spaced(&name, theme, &a);
+                    let other = scatter(None, &ScatterRequest { seed: seed + 1, ..request }, theme, &site)
+                        .expect("scatters");
+                    assert_ne!(a, other, "{name}: seeds {seed} and {} agree", seed + 1);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_rescatter_keeps_every_locked_entry() {
+    let catalog = shipped_catalog();
+    let (slug, theme) = catalog.themes.iter().next().expect("a theme");
+    let rules = theme.scatter_rules.keys().next().expect("a rule set");
+    for (name, site) in scatter_sites() {
+        let request = ScatterRequest {
+            theme_slug: slug,
+            rules,
+            seed: 3,
+        };
+        let mut first = scatter(None, &request, theme, &site).expect("scatters");
+        // Lock every third entry, then re-scatter with another seed.
+        for (i, p) in first.placements.iter_mut().enumerate() {
+            p.locked = i % 3 == 0;
+        }
+        let locked: Vec<Placement> = first
+            .placements
+            .iter()
+            .filter(|p| p.locked)
+            .cloned()
+            .collect();
+        let again = scatter(Some(&first), &ScatterRequest { seed: 11, ..request }, theme, &site)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(&again.placements[..locked.len()], &locked[..], "{name}");
+        assert!(again.placements[locked.len()..].iter().all(|p| !p.locked));
+        validate(&again, slug, theme, &site).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_spaced(&name, theme, &again);
+    }
+}
+
+#[test]
+fn every_committed_sidecar_is_the_scatter_of_its_seed_plus_its_locked_entries() {
+    let catalog = shipped_catalog();
+    for map_path in shipped_maps() {
+        let Some(file) = load_sidecar(&map_path).expect("a sidecar reads") else {
+            continue;
+        };
+        let Some(record) = &file.scatter else {
+            continue;
+        };
+        let theme = catalog.theme(&file.theme).expect("the sidecar's theme");
+        let site = load_map(&map_path);
+        let again = scatter(
+            Some(&file),
+            &ScatterRequest {
+                theme_slug: &file.theme,
+                rules: &record.rules,
+                seed: record.seed,
+            },
+            theme,
+            &site,
+        )
+        .unwrap_or_else(|e| panic!("{}: {e}", map_path.display()));
+        assert_eq!(again, file, "{}", map_path.display());
+    }
 }

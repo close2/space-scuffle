@@ -140,6 +140,38 @@ fn bake_one(
     media: &MediaSource,
 ) -> Result<(DecalRecord, f32), DoodadError> {
     let look = layer.look;
+    let (bytes, premultiplied) = read_source(look, media, DECAL_TEXTURE_SIZE)?;
+    let albedo = straight_srgb(&premultiplied);
+    let normal = derive_normal(
+        &derive_height(&over_backdrop(&premultiplied)),
+        layer.normal_strength,
+    );
+    let paths = theme.decal_paths(&look.slug);
+    let mut baked = BTreeMap::new();
+    for (rel, img) in [(&paths.albedo, &albedo), (&paths.normal, &normal)] {
+        baked.insert(record_path(rel), write_png(&assets_dir.join(rel), img)?);
+    }
+    let record = DecalRecord {
+        look: look.slug.clone(),
+        origin: look.origin.clone(),
+        source_sha256: sha256_hex(&bytes),
+        baked,
+    };
+    Ok((record, coverage(&albedo)))
+}
+
+/// Reads look `look`'s source from the media checkout `media` (refusing a checkout of another
+/// commit than the catalog pins) and reduces it to `size`² in premultiplied linear light.
+/// Returns the source's bytes and the reduction.
+///
+/// # Errors
+/// [`DoodadError::Source`] for a commit mismatch or a source of the wrong shape,
+/// [`DoodadError::Io`] and [`DoodadError::Image`] for one that cannot be read or decoded.
+pub(super) fn read_source(
+    look: &super::DoodadLook,
+    media: &MediaSource,
+    size: u32,
+) -> Result<(Vec<u8>, Rgba32FImage), DoodadError> {
     if look.origin.media_commit != media.commit() {
         return Err(DoodadError::Source {
             look: look.slug.clone(),
@@ -161,29 +193,12 @@ fn bake_one(
             message: e.to_string(),
         })?
         .to_rgba8();
-    let premultiplied = reduce_premultiplied(&decoded, DECAL_TEXTURE_SIZE).map_err(|reason| {
-        DoodadError::Source {
+    let premultiplied =
+        reduce_premultiplied(&decoded, size).map_err(|reason| DoodadError::Source {
             look: look.slug.clone(),
             reason,
-        }
-    })?;
-    let albedo = straight_srgb(&premultiplied);
-    let normal = derive_normal(
-        &derive_height(&over_backdrop(&premultiplied)),
-        layer.normal_strength,
-    );
-    let paths = theme.decal_paths(&look.slug);
-    let mut baked = BTreeMap::new();
-    for (rel, img) in [(&paths.albedo, &albedo), (&paths.normal, &normal)] {
-        baked.insert(record_path(rel), write_png(&assets_dir.join(rel), img)?);
-    }
-    let record = DecalRecord {
-        look: look.slug.clone(),
-        origin: look.origin.clone(),
-        source_sha256: sha256_hex(&bytes),
-        baked,
-    };
-    Ok((record, coverage(&albedo)))
+        })?;
+    Ok((bytes, premultiplied))
 }
 
 /// Reduces a square source whose side is a multiple of `size` to `size`² by averaging each
@@ -192,7 +207,7 @@ fn bake_one(
 ///
 /// # Errors
 /// The reason, for a source that is not square or whose side is not a multiple of `size`.
-fn reduce_premultiplied(src: &Rgba8Image, size: u32) -> Result<Rgba32FImage, String> {
+pub(super) fn reduce_premultiplied(src: &Rgba8Image, size: u32) -> Result<Rgba32FImage, String> {
     let (width, height) = src.dimensions();
     if width != height || width < size || width % size != 0 {
         return Err(format!(
@@ -229,7 +244,7 @@ fn reduce_premultiplied(src: &Rgba8Image, size: u32) -> Result<Rgba32FImage, Str
     clippy::cast_sign_loss,
     reason = "values are clamped into 0..=255 before the cast"
 )]
-fn straight_srgb(premultiplied: &Rgba32FImage) -> Rgba8Image {
+pub(super) fn straight_srgb(premultiplied: &Rgba32FImage) -> Rgba8Image {
     let to_byte = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
     let mut out = Rgba8Image::new(premultiplied.width(), premultiplied.height());
     for (x, y, p) in premultiplied.enumerate_pixels() {
@@ -272,7 +287,7 @@ pub fn coverage(albedo: &Rgba8Image) -> f32 {
 }
 
 /// Writes `img` as a PNG at `path`, creating its directory, and returns the file's SHA-256.
-fn write_png(path: &Path, img: &Rgba8Image) -> Result<String, DoodadError> {
+pub(super) fn write_png(path: &Path, img: &Rgba8Image) -> Result<String, DoodadError> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|source| DoodadError::Io {
             path: dir.to_path_buf(),
@@ -287,7 +302,7 @@ fn write_png(path: &Path, img: &Rgba8Image) -> Result<String, DoodadError> {
 }
 
 /// SHA-256 of the file at `path`.
-fn hash_file(path: &Path) -> Result<String, DoodadError> {
+pub(super) fn hash_file(path: &Path) -> Result<String, DoodadError> {
     std::fs::read(path)
         .map(|bytes| sha256_hex(&bytes))
         .map_err(|source| DoodadError::Io {
@@ -297,7 +312,7 @@ fn hash_file(path: &Path) -> Result<String, DoodadError> {
 }
 
 /// Writes `value` as pretty RON with `\n` line ends.
-fn write_ron<T: Serialize>(path: &Path, value: &T) -> Result<(), DoodadError> {
+pub(super) fn write_ron<T: Serialize>(path: &Path, value: &T) -> Result<(), DoodadError> {
     let config = ron::ser::PrettyConfig::new().new_line("\n".to_string());
     let text = ron::ser::to_string_pretty(value, config).map_err(|e| DoodadError::Ron {
         path: path.to_path_buf(),
@@ -310,7 +325,7 @@ fn write_ron<T: Serialize>(path: &Path, value: &T) -> Result<(), DoodadError> {
 }
 
 /// A relative path as recorded: `/`-separated.
-fn record_path(path: &Path) -> String {
+pub(super) fn record_path(path: &Path) -> String {
     path.components()
         .map(|c| c.as_os_str().to_string_lossy().into_owned())
         .collect::<Vec<_>>()
@@ -359,25 +374,47 @@ pub fn verify_decal_provenance(
             record.format_version, record.theme
         ));
     }
-    let layers = theme.decal_layers();
-    if record.decals.len() != layers.len() {
+    let expected: Vec<(&super::DoodadLook, Vec<PathBuf>)> = theme
+        .decal_layers()
+        .iter()
+        .map(|layer| {
+            let paths = theme.decal_paths(&layer.look.slug);
+            (layer.look, vec![paths.albedo, paths.normal])
+        })
+        .collect();
+    problems.extend(verify_records(&expected, &record.decals, assets_dir, records));
+    problems
+}
+
+/// Every problem that keeps the provenance `recorded` from vouching for the baked files of the
+/// looks `expected` (each with its baked paths relative to `assets_dir`), given the ledger's
+/// `records`: a look missing from the record or recorded with another origin, a baked file
+/// whose hash differs from its record, and a source hash the ledger's `image_downloaded` line
+/// of the origin's request does not confirm.
+pub(super) fn verify_records(
+    expected: &[(&super::DoodadLook, Vec<PathBuf>)],
+    recorded: &[DecalRecord],
+    assets_dir: &Path,
+    records: &[LedgerRecord],
+) -> Vec<String> {
+    let mut problems = Vec::new();
+    if recorded.len() != expected.len() {
         problems.push(format!(
-            "record lists {} decals, the catalog {}",
-            record.decals.len(),
-            layers.len()
+            "record lists {} looks, the catalog {}",
+            recorded.len(),
+            expected.len()
         ));
     }
-    for layer in &layers {
-        let slug = &layer.look.slug;
-        let Some(found) = record.decals.iter().find(|d| d.look == *slug) else {
+    for (look, paths) in expected {
+        let slug = &look.slug;
+        let Some(found) = recorded.iter().find(|d| d.look == *slug) else {
             problems.push(format!("'{slug}' is not in the record"));
             continue;
         };
-        if found.origin != layer.look.origin {
+        if found.origin != look.origin {
             problems.push(format!("'{slug}': origin differs from the catalog"));
         }
-        let paths = theme.decal_paths(slug);
-        for rel in [&paths.albedo, &paths.normal] {
+        for rel in paths {
             let key = record_path(rel);
             match (found.baked.get(&key), hash_file(&assets_dir.join(rel))) {
                 (Some(recorded), Ok(sha)) if *recorded == sha => {}
@@ -391,7 +428,7 @@ pub fn verify_decal_provenance(
         let downloaded = records.iter().find_map(|r| match &r.event {
             LedgerEvent::ImageDownloaded {
                 request_id, sha256, ..
-            } if *request_id == layer.look.origin.ledger_request => Some(sha256),
+            } if *request_id == look.origin.ledger_request => Some(sha256),
             _ => None,
         });
         match downloaded {
@@ -401,7 +438,7 @@ pub fn verify_decal_provenance(
             )),
             None => problems.push(format!(
                 "'{slug}': the ledger has no image_downloaded line for request {}",
-                layer.look.origin.ledger_request
+                look.origin.ledger_request
             )),
         }
     }

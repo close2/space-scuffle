@@ -5,16 +5,17 @@
 //! # Responsibility
 //! - **Format.** [`DoodadCatalog`] is `assets/catalog/doodads.ron`: per theme slug a
 //!   [`DoodadTheme`] (the baked atlas directory and its looks). Each [`DoodadLook`] is data:
-//!   its slug, its [`LookKind`] (today a terrain decal; sprites are WP5's), the terrain kinds
-//!   it may lie on, its size, its prompt and where its generated source came from
-//!   ([`SourceOrigin`]).
+//!   its slug, its [`LookKind`] (a terrain decal or a billboarded sprite of a [`SpriteClass`]),
+//!   the terrain kinds it may lie on, its size, its prompt and where its generated source came
+//!   from ([`SourceOrigin`]). A theme may also name scatter rule sets ([`ScatterRules`]).
 //! - **Validation.** [`DoodadCatalog::validate`] refuses a catalog the renderer could not draw
 //!   faithfully: duplicate or malformed slugs, surfaces outside `G`, `M` and `D`, a decal wider
-//!   than [`DECAL_MAX_SIDE_UNITS`], material numbers outside `[0, 1]`, a missing prompt or a
-//!   malformed origin.
+//!   than [`DECAL_MAX_SIDE_UNITS`], material numbers outside `[0, 1]`, a sprite taller than its
+//!   class allows, a missing prompt, a malformed origin or a scatter rule set out of range.
 //! - **Layout of the baked files.** [`DoodadTheme::decal_layers`] numbers the decal looks in
 //!   catalog order; that number is the look's layer in the client's decal texture arrays, and
-//!   [`DoodadTheme::decal_paths`] names its two baked files.
+//!   [`DoodadTheme::decal_paths`] names its two baked files. [`DoodadTheme::sprite_layers`] and
+//!   [`DoodadTheme::sprite_path`] do the same for the sprite array.
 //!
 //! # How it fits
 //! No Rust code names a look: slugs are data, so adding, removing or retuning a look needs no
@@ -26,10 +27,14 @@
 //! # Invariants
 //! - Every path in the catalog is relative and stays inside the asset bundle or the media
 //!   repository it names.
-//! - A theme's decal layer numbers are dense, start at 0 and follow catalog order.
+//! - A theme's decal layer numbers are dense, start at 0 and follow catalog order; so are its
+//!   sprite layer numbers, counted separately.
 
 pub mod decal_bake;
 pub mod decor;
+pub mod scatter;
+pub mod site;
+pub mod sprite_bake;
 
 use crate::terrain_theme::SourceOrigin;
 use serde::{Deserialize, Serialize};
@@ -46,6 +51,18 @@ pub const DECAL_MAX_SIDE_UNITS: f32 = 2.0;
 /// The terrain-kind letters a look may name in `surfaces`, as in the map format's terrain rows
 /// (`G` grass, `M` metal plate, `D` dirt). The abyss (`A`) is never a surface.
 pub const SURFACE_LETTERS: &str = "GMD";
+
+/// The largest visual radius of a sprite look, in world units, after its placement's scale.
+pub const SPRITE_MAX_RADIUS_UNITS: f32 = 3.0;
+
+/// The tallest sprite look, in world units, at a scale of 100 %.
+pub const SPRITE_MAX_HEIGHT_UNITS: f32 = 6.0;
+
+/// The largest foliage sway, as a share of the sprite's height (D-10).
+pub const SPRITE_MAX_SWAY: f32 = 0.2;
+
+/// The largest per-placement brightness jitter of a look, as a share of its albedo.
+pub const MAX_TINT_JITTER: f32 = 0.3;
 
 /// Why the doodad catalog could not be used.
 #[derive(Debug, thiserror::Error)]
@@ -113,6 +130,9 @@ pub struct DoodadTheme {
     pub atlas_dir: String,
     /// The looks, in catalog order.
     pub looks: Vec<DoodadLook>,
+    /// Named scatter rule sets ([`ScatterRules`]); a sidecar's `scatter.rules` names one.
+    #[serde(default)]
+    pub scatter_rules: BTreeMap<String, ScatterRules>,
 }
 
 /// One decoration look.
@@ -133,6 +153,11 @@ pub struct DoodadLook {
     /// Where the generated source came from: the ledger request and its path and commit in the
     /// media repository, from which the bake reads it (Q0245 default (a)).
     pub origin: SourceOrigin,
+    /// For a sprite, the largest brightness change a placement may get, as a share of the
+    /// albedo, `[0, MAX_TINT_JITTER]`; a placement's own share is a hash of its position.
+    /// Decals ignore it.
+    #[serde(default)]
+    pub tint_jitter: f32,
 }
 
 /// What a look is and how it is drawn.
@@ -148,6 +173,111 @@ pub enum LookKind {
         /// (the scale of [`crate::derive_normal`]).
         normal_strength: f32,
     },
+    /// A billboarded, alpha-tested sprite standing on the ground (D-10).
+    Sprite {
+        /// Its presentation class, which bounds its height and decides where it may stand
+        /// (D-8, D-9).
+        class: SpriteClass,
+        /// The height of the drawn object (its matte's covered rows) at a scale of 100 %, in
+        /// world units.
+        height_units: f32,
+        /// How far the top bends in the wind, as a share of the height, `[0, SPRITE_MAX_SWAY]`.
+        sway: f32,
+    },
+}
+
+/// The presentation class of a sprite look: a closed set of sizes, not identities (D-8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum SpriteClass {
+    /// Flat litter at most [`SpriteClass::max_height_units`] tall: pebbles, low flowers.
+    GroundCover,
+    /// Tufts, small rocks and shrubs.
+    Small,
+    /// Trees, pillars and ruins: they may hide a unit, so they stand only where units cannot
+    /// walk or cannot see through (D-9, Q0233).
+    Tall,
+}
+
+impl SpriteClass {
+    /// Every class, in scatter order (the tallest first, so the rarer large looks claim their
+    /// space before the small ones fill in).
+    pub const ALL: [Self; 3] = [Self::Tall, Self::Small, Self::GroundCover];
+
+    /// The tallest a look of the class may be at 100 % scale, in world units (D-8).
+    #[must_use]
+    pub const fn max_height_units(self) -> f32 {
+        match self {
+            Self::GroundCover => 0.15,
+            Self::Small => 0.45,
+            Self::Tall => SPRITE_MAX_HEIGHT_UNITS,
+        }
+    }
+}
+
+/// One sprite look of a theme with its layer in the sprite texture array.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SpriteLayer<'a> {
+    /// Layer index in the sprite array: the look's place among the theme's sprites.
+    pub layer: u32,
+    /// The look.
+    pub look: &'a DoodadLook,
+    /// Its class.
+    pub class: SpriteClass,
+    /// See [`LookKind::Sprite::height_units`].
+    pub height_units: f32,
+    /// See [`LookKind::Sprite::sway`].
+    pub sway: f32,
+}
+
+/// A named scatter rule set of a theme: how densely [`scatter`] fills the map per class, and
+/// the range of scales it draws (D-9). Densities are placements per 100 cells on which at
+/// least one look of the class may stand.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScatterRules {
+    /// `Tall` sprites per 100 eligible cells.
+    pub tall_per_100_cells: f32,
+    /// `Small` sprites per 100 eligible cells.
+    pub small_per_100_cells: f32,
+    /// `GroundCover` sprites per 100 eligible cells.
+    pub ground_cover_per_100_cells: f32,
+    /// Decals per 100 eligible cells.
+    pub decals_per_100_cells: f32,
+    /// The smallest and largest scale drawn, in percent, both inclusive.
+    pub scale_pct: (u16, u16),
+}
+
+impl ScatterRules {
+    /// The density of sprite class `class`, per 100 eligible cells.
+    #[must_use]
+    pub const fn sprite_density(&self, class: SpriteClass) -> f32 {
+        match class {
+            SpriteClass::Tall => self.tall_per_100_cells,
+            SpriteClass::Small => self.small_per_100_cells,
+            SpriteClass::GroundCover => self.ground_cover_per_100_cells,
+        }
+    }
+
+    /// The first rule the set breaks.
+    fn validate(&self) -> Result<(), String> {
+        for (name, value) in [
+            ("tall_per_100_cells", self.tall_per_100_cells),
+            ("small_per_100_cells", self.small_per_100_cells),
+            ("ground_cover_per_100_cells", self.ground_cover_per_100_cells),
+            ("decals_per_100_cells", self.decals_per_100_cells),
+        ] {
+            if !(0.0..=100.0).contains(&value) {
+                return Err(format!("{name} {value} is not in [0, 100]"));
+            }
+        }
+        let (lo, hi) = self.scale_pct;
+        if lo == 0 || lo > hi || hi > 400 {
+            return Err(format!(
+                "scale_pct ({lo}, {hi}) is not an ordered range inside [1, 400]"
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// One decal look of a theme with its layer in the decal texture arrays.
@@ -236,7 +366,10 @@ impl DoodadTheme {
                 opacity,
                 roughness,
                 normal_strength,
-            } = look.kind;
+            } = look.kind
+            else {
+                continue;
+            };
             layers.push(DecalLayer {
                 layer: u32::try_from(layers.len()).unwrap_or(u32::MAX),
                 look,
@@ -246,6 +379,50 @@ impl DoodadTheme {
             });
         }
         layers
+    }
+
+    /// The theme's sprite looks in catalog order, each with its layer.
+    #[must_use]
+    pub fn sprite_layers(&self) -> Vec<SpriteLayer<'_>> {
+        let mut layers = Vec::new();
+        for look in &self.looks {
+            let LookKind::Sprite {
+                class,
+                height_units,
+                sway,
+            } = look.kind
+            else {
+                continue;
+            };
+            layers.push(SpriteLayer {
+                layer: u32::try_from(layers.len()).unwrap_or(u32::MAX),
+                look,
+                class,
+                height_units,
+                sway,
+            });
+        }
+        layers
+    }
+
+    /// The baked file of sprite look `slug`: `<atlas_dir>/sprites/<slug>.png`.
+    #[must_use]
+    pub fn sprite_path(&self, slug: &str) -> PathBuf {
+        Path::new(&self.atlas_dir)
+            .join("sprites")
+            .join(format!("{slug}.png"))
+    }
+
+    /// The sprite provenance record's path, `<atlas_dir>/sprites.provenance.ron`.
+    #[must_use]
+    pub fn sprite_provenance_path(&self) -> PathBuf {
+        Path::new(&self.atlas_dir).join("sprites.provenance.ron")
+    }
+
+    /// The scatter rule set `name`, if the theme has one.
+    #[must_use]
+    pub fn rules(&self, name: &str) -> Option<&ScatterRules> {
+        self.scatter_rules.get(name)
     }
 
     /// The look of slug `slug`, if the theme has one.
@@ -287,6 +464,11 @@ impl DoodadTheme {
             look.validate()
                 .map_err(|reason| format!("look '{}': {reason}", look.slug))?;
         }
+        for (name, rules) in &self.scatter_rules {
+            rules
+                .validate()
+                .map_err(|reason| format!("scatter rules '{name}': {reason}"))?;
+        }
         Ok(())
     }
 }
@@ -307,11 +489,48 @@ impl DoodadLook {
             return Err("the prompt is empty".to_string());
         }
         self.origin.check()?;
-        let LookKind::Decal {
-            opacity,
-            roughness,
-            normal_strength,
-        } = self.kind;
+        if !(0.0..=MAX_TINT_JITTER).contains(&self.tint_jitter) {
+            return Err(format!(
+                "tint_jitter {} is not in [0, {MAX_TINT_JITTER}]",
+                self.tint_jitter
+            ));
+        }
+        match self.kind {
+            LookKind::Decal {
+                opacity,
+                roughness,
+                normal_strength,
+            } => self.validate_decal(opacity, roughness, normal_strength),
+            LookKind::Sprite {
+                class,
+                height_units,
+                sway,
+            } => self.validate_sprite(class, height_units, sway),
+        }
+    }
+
+    /// The first rule of a sprite look it breaks.
+    fn validate_sprite(&self, class: SpriteClass, height: f32, sway: f32) -> Result<(), String> {
+        if !(self.footprint_units > 0.0 && self.footprint_units <= SPRITE_MAX_RADIUS_UNITS) {
+            return Err(format!(
+                "footprint_units {} is not in (0, {SPRITE_MAX_RADIUS_UNITS}]",
+                self.footprint_units
+            ));
+        }
+        let max = class.max_height_units();
+        if !(height > 0.0 && height <= max) {
+            return Err(format!(
+                "height_units {height} is not in (0, {max}] for class {class:?}"
+            ));
+        }
+        if !(0.0..=SPRITE_MAX_SWAY).contains(&sway) {
+            return Err(format!("sway {sway} is not in [0, {SPRITE_MAX_SWAY}]"));
+        }
+        Ok(())
+    }
+
+    /// The first rule of a decal look it breaks.
+    fn validate_decal(&self, opacity: f32, roughness: f32, normal_strength: f32) -> Result<(), String> {
         if !(self.footprint_units > 0.0 && self.footprint_units <= DECAL_MAX_SIDE_UNITS) {
             return Err(format!(
                 "footprint_units {} is not in (0, {DECAL_MAX_SIDE_UNITS}]",
@@ -391,6 +610,7 @@ mod tests {
             footprint_units: 1.5,
             prompt: "a test subject".to_string(),
             origin: origin(),
+            tint_jitter: 0.0,
         }
     }
 
@@ -398,6 +618,7 @@ mod tests {
         DoodadTheme {
             atlas_dir: "textures/doodads/t".to_string(),
             looks,
+            scatter_rules: BTreeMap::new(),
         }
     }
 
@@ -504,6 +725,7 @@ mod tests {
                 DoodadTheme {
                     atlas_dir: "../x".into(),
                     looks: vec![],
+                    scatter_rules: BTreeMap::new(),
                 },
                 "atlas_dir",
             ),
