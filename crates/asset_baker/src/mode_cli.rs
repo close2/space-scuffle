@@ -890,5 +890,5 @@ fn run_bake(
     for (morph, entry) in &record.morphs {
         crate::print_matte(morph.stem(), entry.matte.as_ref());
     }
-    crate::gpu_cli::write_gpu_texture(&dirs.output_dir, &record.name, &style.frame_budget)
+    crate::gpu_cli::write_gpu_texture(&dirs.output_dir, &record.name, &style)
 }

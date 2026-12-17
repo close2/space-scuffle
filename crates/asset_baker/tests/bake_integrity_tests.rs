@@ -822,21 +822,49 @@ fn write_fixture_atlas(
         .expect("fixture manifest");
 }
 
-/// Encode options for the tests: two threads, the shipped supercompression and trim margin.
+/// Encode options for the tests: two threads, the shipped supercompression, trim margin and
+/// layer cap, measuring.
 fn gpu_options() -> asset_baker::gpu_texture::EncodeOptions {
-    asset_baker::gpu_texture::EncodeOptions {
-        threads: std::num::NonZeroUsize::new(2).expect("invariant: 2 is not zero"),
-        supercompression: asset_baker::gpu_texture::SUPERCOMPRESSION,
-        trim_margin_mip: common::shipped_budget().trim_margin_mip,
+    asset_baker::gpu_texture::EncodeOptions::of_budget(
+        &common::shipped_budget(),
+        std::num::NonZeroUsize::new(2).expect("invariant: 2 is not zero"),
+    )
+}
+
+/// The shipped default: no identity named for RGBA8 (Amendment 2 §A2.3).
+fn bc7_everywhere() -> asset_baker::gpu_texture::GpuFormatPolicy {
+    asset_baker::gpu_texture::GpuFormatPolicy::default()
+}
+
+/// The owner names `atlases` for RGBA8.
+fn owner_names(atlases: &[&str]) -> asset_baker::gpu_texture::GpuFormatPolicy {
+    asset_baker::gpu_texture::GpuFormatPolicy {
+        rgba8: atlases.iter().map(ToString::to_string).collect(),
     }
 }
 
 #[test]
-fn encode_gpu_writes_a_ktx2_whose_decode_meets_the_visual_bars() {
-    use asset_baker::gpu_texture::{self, ktx2_file, perceptual::D7_PRIME_BARS};
+fn the_shipped_frame_budget_keeps_48_frames_with_a_companion_inside_the_cap() {
+    let budget = common::shipped_budget();
+    assert_eq!(budget.per_slice, 48, "Amendment 2 §A2.1, Q0237 (b)");
+    assert_eq!(budget.max_per_atlas, 256);
+    // 4 slices and a damaged companion: 5 × 48 = 240 layers.
+    assert_eq!(budget.composed_frames_per_state(4, 1), 48);
+    assert_eq!(budget.composed_layers(&[192, 48]), Ok(240));
+    // The shipped style names no identity for RGBA8.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let style = asset_baker::prompts::MediaStyle::load(&root).expect("shipped style");
+    assert_eq!(style.gpu_format, bc7_everywhere());
+}
+
+#[test]
+fn encode_gpu_writes_a_bc7_ktx2_keyed_by_the_masters_sha256() {
+    use asset_baker::gpu_texture::{self, ktx2_file};
     let dir = tempfile::tempdir().expect("tempdir");
     write_slab_atlas(dir.path(), "disc", 64, 3);
-    let outcome = gpu_texture::encode_atlas(dir.path(), "disc", gpu_options()).expect("encode");
+    let policy = bc7_everywhere();
+    let outcome =
+        gpu_texture::encode_atlas(dir.path(), "disc", gpu_options(), &policy).expect("encode");
     assert_eq!(outcome.layers, 3);
     assert_eq!(
         outcome.format,
@@ -847,27 +875,32 @@ fn encode_gpu_writes_a_ktx2_whose_decode_meets_the_visual_bars() {
     // Levels 64, 32, 16, 8, 4: 256 + 64 + 16 + 4 + 1 blocks of 16 bytes, 3 layers.
     assert_eq!(outcome.level_bytes, 341 * 16 * 3);
     // An opaque atlas has nothing to trim; a soft disc's union rectangle, grown by 8 px and
-    // rounded out to blocks, is a part of the frame (whatever its format).
+    // rounded out to blocks, is a part of the frame.
     assert_eq!(outcome.trim.width * outcome.trim.height, 64 * 64);
     write_disc_atlas(dir.path(), "soft", 64, 3);
-    let soft = gpu_texture::encode_atlas(dir.path(), "soft", gpu_options()).expect("encode");
+    let soft =
+        gpu_texture::encode_atlas(dir.path(), "soft", gpu_options(), &policy).expect("encode");
     assert!(
         soft.trim.width < 64 || soft.trim.height < 64,
         "{:?}",
         soft.trim
     );
-    let checked =
-        gpu_texture::check_atlas(dir.path(), "disc", Some(&D7_PRIME_BARS)).expect("check");
+    let checked = gpu_texture::check_atlas(dir.path(), "disc", &policy, true).expect("check");
     let report = checked
         .report
         .expect("measured")
         .perceptual
         .expect("BC7 is measured");
-    assert!(D7_PRIME_BARS.misses(&report).is_empty(), "{report:?}");
-    // Levels 0 to 4 of a 64-px frame, three backdrops each; P3 at its four sizes.
+    // Levels 0 to 4 of a 64-px frame, three backdrops each; P3 at its four sizes; one change
+    // per frame.
     assert_eq!(
-        (report.p1.len(), report.p2.len(), report.p3.len()),
-        (15, 15, 4)
+        (
+            report.p1.len(),
+            report.p2.len(),
+            report.p3.len(),
+            report.changes.len()
+        ),
+        (15, 15, 4, 3)
     );
     assert_eq!(report, outcome.perceptual, "encode and check measure alike");
 
@@ -907,12 +940,18 @@ fn encode_gpu_writes_a_ktx2_whose_decode_meets_the_visual_bars() {
         !keys.contains_key("ss.fallback"),
         "a BC7 file has no fallback key"
     );
-    let digest = blake3::hash(&std::fs::read(dir.path().join("disc.png")).expect("png"));
-    assert_eq!(keys["ss.source_png_blake3"], digest.to_hex().as_str());
+    // §A2.4: the key is the master's SHA-256, the provenance's `atlas_sha256`; no BLAKE3 key.
+    let png = std::fs::read(dir.path().join("disc.png")).expect("png");
+    assert_eq!(gpu_texture::KEY_SOURCE_PNG, "ss.source_png_sha256");
+    assert_eq!(
+        keys["ss.source_png_sha256"],
+        asset_baker::ledger::sha256_hex(&png)
+    );
+    assert!(!keys.contains_key("ss.source_png_blake3"));
 
     // The encoder is deterministic: a second encode gives the same bytes.
     assert!(
-        gpu_texture::encode_atlas_bytes_match(dir.path(), "disc", gpu_options())
+        gpu_texture::encode_atlas_bytes_match(dir.path(), "disc", gpu_options(), &policy)
             .expect("re-encode")
     );
 }
@@ -921,28 +960,29 @@ fn encode_gpu_writes_a_ktx2_whose_decode_meets_the_visual_bars() {
 fn encode_gpu_check_refuses_a_stale_digest_and_a_wrong_layer_count() {
     use asset_baker::gpu_texture::{self, GpuTextureError};
     let dir = tempfile::tempdir().expect("tempdir");
+    let policy = bc7_everywhere();
     write_disc_atlas(dir.path(), "disc", 32, 2);
-    gpu_texture::encode_atlas(dir.path(), "disc", gpu_options()).expect("encode");
+    gpu_texture::encode_atlas(dir.path(), "disc", gpu_options(), &policy).expect("encode");
     let ktx2 = std::fs::read(dir.path().join("disc.ktx2")).expect("ktx2");
 
-    // The PNG changes after encoding: the recorded digest is stale.
+    // The PNG changes after encoding: the recorded SHA-256 is stale.
     let png = dir.path().join("disc.png");
     let mut strip = image::open(&png).expect("png").to_rgba8();
     strip.put_pixel(0, 0, image::Rgba([1, 2, 3, 4]));
     strip.save(&png).expect("edited png");
-    let stale = gpu_texture::check_atlas(dir.path(), "disc", None);
+    let stale = gpu_texture::check_atlas(dir.path(), "disc", &policy, false);
     assert!(
-        matches!(&stale, Err(GpuTextureError::Mismatch { reason, .. }) if reason.contains("ss.source_png_blake3")),
+        matches!(&stale, Err(GpuTextureError::Mismatch { reason, .. }) if reason.contains("ss.source_png_sha256")),
         "{stale:?}"
     );
 
     // A file of another atlas with a different frame count is refused by its layer count.
     write_disc_atlas(dir.path(), "disc", 32, 3);
-    gpu_texture::encode_atlas(dir.path(), "disc", gpu_options()).expect("encode");
+    gpu_texture::encode_atlas(dir.path(), "disc", gpu_options(), &policy).expect("encode");
     write_disc_atlas(dir.path(), "disc", 32, 2);
     let digest_ok = std::fs::read(dir.path().join("disc.ktx2")).expect("ktx2");
     assert_ne!(digest_ok, ktx2);
-    let layers = gpu_texture::check_atlas(dir.path(), "disc", None);
+    let layers = gpu_texture::check_atlas(dir.path(), "disc", &policy, false);
     assert!(
         matches!(layers, Err(GpuTextureError::Mismatch { .. })),
         "{layers:?}"
@@ -950,7 +990,7 @@ fn encode_gpu_check_refuses_a_stale_digest_and_a_wrong_layer_count() {
 
     // A missing file is an error, never a pass.
     std::fs::remove_file(dir.path().join("disc.ktx2")).expect("remove");
-    assert!(gpu_texture::check_atlas(dir.path(), "disc", None).is_err());
+    assert!(gpu_texture::check_atlas(dir.path(), "disc", &policy, false).is_err());
 }
 
 /// Reads a KTX2 file's key/value data.
@@ -959,40 +999,6 @@ fn ktx2_keys(path: &Path) -> std::collections::BTreeMap<String, String> {
     asset_baker::gpu_texture::ktx2_file::read_header(&bytes)
         .expect("header")
         .key_values
-}
-
-#[test]
-fn a_hard_alpha_edge_over_saturated_colour_passes_d7_prime_or_falls_back() {
-    use asset_baker::gpu_texture::{self, ktx2_file::TextureFormat, perceptual::D7_PRIME_BARS};
-    let dir = tempfile::tempdir().expect("tempdir");
-    // A hard-edged square of saturated red and blue stripes moving one texel a frame.
-    write_fixture_atlas(dir.path(), "edge", 64, 4, |x, y, frame| {
-        let inside = (12 + frame..44 + frame).contains(&x) && (16..48).contains(&y);
-        match (inside, (x + y) / 3 % 2) {
-            (false, _) => image::Rgba([0, 0, 0, 0]),
-            (true, 0) => image::Rgba([255, 0, 0, 255]),
-            (true, _) => image::Rgba([0, 0, 255, 255]),
-        }
-    });
-    let outcome = gpu_texture::encode_atlas(dir.path(), "edge", gpu_options()).expect("encode");
-    let misses = D7_PRIME_BARS.misses(&outcome.perceptual);
-    let keys = ktx2_keys(&outcome.path);
-    match &outcome.fallback {
-        None => {
-            assert!(misses.is_empty(), "{misses:?}");
-            assert_eq!(outcome.format, TextureFormat::Bc7Srgb);
-            assert!(!keys.contains_key("ss.fallback"));
-        }
-        Some(reason) => {
-            assert_eq!(*reason, misses[0].label, "the first missed bar is recorded");
-            assert_eq!(outcome.format, TextureFormat::Rgba8Srgb);
-            assert_eq!(keys.get("ss.fallback"), Some(reason));
-        }
-    }
-    // Either way the file passes the check: BC7 within D-7′, RGBA8 the master's chain exactly.
-    let checked =
-        gpu_texture::check_atlas(dir.path(), "edge", Some(&D7_PRIME_BARS)).expect("check");
-    assert_eq!(checked.report.expect("measured").format, outcome.format);
 }
 
 /// A seeded pseudo-random byte stream (a 64-bit LCG's high byte), for a noise fixture.
@@ -1007,29 +1013,63 @@ fn noise_byte(x: u32, y: u32, frame: u32, channel: u32) -> u8 {
     state.to_be_bytes()[0]
 }
 
-#[test]
-fn an_identity_whose_companion_misses_falls_back_as_a_whole() {
-    use asset_baker::gpu_texture::{self, ktx2_file, perceptual::D7_PRIME_BARS, GpuTextureError};
-    let dir = tempfile::tempdir().expect("tempdir");
-    write_slab_atlas(dir.path(), "disc", 32, 2);
-    // The companion is texel noise of random colour and alpha, which no 4×4 block format keeps.
-    write_fixture_atlas(dir.path(), "disc.damaged", 32, 2, |x, y, f| {
+/// Writes a texel-noise atlas of random colour and alpha, which no 4×4 block format keeps (a
+/// temporary test fixture, never under `assets/`).
+fn write_noise_atlas(dir: &Path, name: &str, size: u32, frames: u32) {
+    write_fixture_atlas(dir, name, size, frames, |x, y, f| {
         image::Rgba(std::array::from_fn(|c| {
             noise_byte(x, y, f, u32::try_from(c).unwrap_or(0))
         }))
     });
+}
+
+#[test]
+fn an_unlisted_identity_is_bc7_whatever_d7_prime_says() {
+    use asset_baker::gpu_texture::{self, ktx2_file::TextureFormat, perceptual::D7_PRIME_BARS};
+    let dir = tempfile::tempdir().expect("tempdir");
+    write_noise_atlas(dir.path(), "noise", 32, 2);
+    // A hard-edged square of saturated stripes moving one texel a frame, too.
+    write_fixture_atlas(dir.path(), "edge", 64, 4, |x, y, frame| {
+        let inside = (12 + frame..44 + frame).contains(&x) && (16..48).contains(&y);
+        match (inside, (x + y) / 3 % 2) {
+            (false, _) => image::Rgba([0, 0, 0, 0]),
+            (true, 0) => image::Rgba([255, 0, 0, 255]),
+            (true, _) => image::Rgba([0, 0, 255, 255]),
+        }
+    });
+    let policy = bc7_everywhere();
+    for atlas in ["noise", "edge"] {
+        let outcome =
+            gpu_texture::encode_atlas(dir.path(), atlas, gpu_options(), &policy).expect("encode");
+        assert_eq!(outcome.format, TextureFormat::Bc7Srgb, "{atlas}");
+        assert_eq!(outcome.fallback, None);
+        assert!(!ktx2_keys(&outcome.path).contains_key("ss.fallback"));
+        // The check measures and reports, and fails on nothing it measured.
+        let checked = gpu_texture::check_atlas(dir.path(), atlas, &policy, true).expect("check");
+        let report = checked.report.expect("measured");
+        assert_eq!(report.format, TextureFormat::Bc7Srgb);
+        if atlas == "noise" {
+            let misses = D7_PRIME_BARS.misses(report.perceptual.as_ref().expect("BC7"));
+            assert!(!misses.is_empty(), "noise misses the retired bars");
+        }
+    }
+}
+
+#[test]
+fn an_owner_named_identity_is_rgba8_as_a_whole() {
+    use asset_baker::gpu_texture::{self, ktx2_file, GpuTextureError};
+    let dir = tempfile::tempdir().expect("tempdir");
+    write_slab_atlas(dir.path(), "disc", 32, 2);
+    write_noise_atlas(dir.path(), "disc.damaged", 32, 2);
     // A mode atlas is its own identity and is not touched.
     write_slab_atlas(dir.path(), "disc-siege", 32, 2);
-    let outcomes = gpu_texture::encode_identity(dir.path(), "disc", gpu_options()).expect("encode");
+    // The owner names the companion; the whole identity follows.
+    let policy = owner_names(&["disc.damaged"]);
+    let outcomes =
+        gpu_texture::encode_identity(dir.path(), "disc", gpu_options(), &policy).expect("encode");
     let names: Vec<&str> = outcomes.iter().map(|o| o.atlas.as_str()).collect();
     assert_eq!(names, ["disc", "disc.damaged"]);
     assert!(!dir.path().join("disc-siege.ktx2").exists());
-    assert!(
-        D7_PRIME_BARS.misses(&outcomes[0].perceptual).is_empty(),
-        "the disc alone passes"
-    );
-    let missed = D7_PRIME_BARS.misses(&outcomes[1].perceptual);
-    assert_ne!(missed, Vec::new());
     for outcome in &outcomes {
         assert_eq!(
             outcome.format,
@@ -1037,15 +1077,15 @@ fn an_identity_whose_companion_misses_falls_back_as_a_whole() {
             "{}",
             outcome.atlas
         );
-    }
-    assert_eq!(
-        outcomes[1].fallback.as_deref(),
-        Some(missed[0].label.as_str())
-    );
-    let own = format!("disc.damaged: {}", missed[0].label);
-    assert_eq!(ktx2_keys(&outcomes[0].path).get("ss.fallback"), Some(&own));
-    for atlas in ["disc", "disc.damaged"] {
-        gpu_texture::check_atlas(dir.path(), atlas, Some(&D7_PRIME_BARS)).expect("RGBA8 checks");
+        assert_eq!(outcome.fallback.as_deref(), Some("owner"));
+        assert_eq!(
+            ktx2_keys(&outcome.path)
+                .get("ss.fallback")
+                .map(String::as_str),
+            Some("owner")
+        );
+        gpu_texture::check_atlas(dir.path(), &outcome.atlas, &policy, true)
+            .expect("RGBA8 is the master's chain");
     }
     // The parser Bevy's loader uses reads the RGBA8 file as R8G8B8A8_SRGB with an RGBSDA
     // descriptor.
@@ -1060,13 +1100,33 @@ fn an_identity_whose_companion_misses_falls_back_as_a_whole() {
     assert_eq!(basic.color_model, Some(ktx2::ColorModel::RGBSDA));
     assert_eq!(basic.transfer_function, Some(ktx2::TransferFunction::SRGB));
     assert!(
-        gpu_texture::encode_atlas_bytes_match(dir.path(), "disc", gpu_options())
+        gpu_texture::encode_atlas_bytes_match(dir.path(), "disc", gpu_options(), &policy)
             .expect("re-encode"),
-        "the fallback decision is re-derived"
+        "the format is re-derived from the list"
     );
 
-    // Without the companion the disc is BC7 again; putting the companion's RGBA8 file back makes
-    // the identity mixed, which the check refuses.
+    // Once the owner takes the name off the list, the RGBA8 files are refused.
+    let unlisted = gpu_texture::check_atlas(dir.path(), "disc", &bc7_everywhere(), false);
+    assert!(
+        matches!(&unlisted, Err(GpuTextureError::Mismatch { reason, .. }) if reason.contains("does not name")),
+        "{unlisted:?}"
+    );
+    // A BC7 file of a named identity is refused as well.
+    gpu_texture::encode_atlas(dir.path(), "disc-siege", gpu_options(), &bc7_everywhere())
+        .expect("encode");
+    let named = gpu_texture::check_atlas(
+        dir.path(),
+        "disc-siege",
+        &owner_names(&["disc-siege"]),
+        false,
+    );
+    assert!(
+        matches!(&named, Err(GpuTextureError::Mismatch { reason, .. }) if reason.contains("names its identity")),
+        "{named:?}"
+    );
+
+    // Without the companion the unlisted disc is BC7; putting the companion's RGBA8 file back
+    // makes the identity mixed, which the check refuses.
     let keep: Vec<(std::path::PathBuf, Vec<u8>)> = ["png", "flipbook.ron", "ktx2"]
         .iter()
         .map(|ext| {
@@ -1076,12 +1136,13 @@ fn an_identity_whose_companion_misses_falls_back_as_a_whole() {
             (path, bytes)
         })
         .collect();
-    let alone = gpu_texture::encode_atlas(dir.path(), "disc", gpu_options()).expect("encode");
+    let alone = gpu_texture::encode_atlas(dir.path(), "disc", gpu_options(), &bc7_everywhere())
+        .expect("encode");
     assert_eq!(alone.format, ktx2_file::TextureFormat::Bc7Srgb);
     for (path, bytes) in keep {
         std::fs::write(path, bytes).expect("restore");
     }
-    let mixed = gpu_texture::check_atlas(dir.path(), "disc", None);
+    let mixed = gpu_texture::check_atlas(dir.path(), "disc", &bc7_everywhere(), false);
     assert!(
         matches!(&mixed, Err(GpuTextureError::Mismatch { reason, .. }) if reason.contains("mixes formats")),
         "{mixed:?}"
@@ -1089,17 +1150,16 @@ fn an_identity_whose_companion_misses_falls_back_as_a_whole() {
 }
 
 #[test]
-fn encode_gpu_check_refuses_an_rgba8_file_without_fallback_and_a_bc7_file_with_it() {
+fn encode_gpu_check_refuses_an_rgba8_file_without_the_owner_fallback_and_a_bc7_file_with_it() {
     use asset_baker::gpu_texture::{self, ktx2_file, GpuTextureError, SUPERCOMPRESSION};
     let dir = tempfile::tempdir().expect("tempdir");
-    write_fixture_atlas(dir.path(), "noise", 16, 1, |x, y, f| {
-        image::Rgba(std::array::from_fn(|c| {
-            noise_byte(x, y, f, u32::try_from(c).unwrap_or(0))
-        }))
-    });
-    let outcome = gpu_texture::encode_atlas(dir.path(), "noise", gpu_options()).expect("encode");
+    write_noise_atlas(dir.path(), "noise", 16, 1);
+    let named = owner_names(&["noise"]);
+    let outcome =
+        gpu_texture::encode_atlas(dir.path(), "noise", gpu_options(), &named).expect("encode");
     assert_eq!(outcome.format, ktx2_file::TextureFormat::Rgba8Srgb);
-    let rewrite = |edit: &dyn Fn(&mut ktx2_file::TextureArray)| {
+    let rewrite = |edit: &dyn Fn(&mut ktx2_file::TextureArray),
+                   policy: &gpu_texture::GpuFormatPolicy| {
         let bytes = std::fs::read(&outcome.path).expect("ktx2");
         let mut texture = ktx2_file::read(&bytes).expect("read");
         edit(&mut texture);
@@ -1109,28 +1169,80 @@ fn encode_gpu_check_refuses_an_rgba8_file_without_fallback_and_a_bc7_file_with_i
             ktx2_file::write(&texture, SUPERCOMPRESSION).expect("write"),
         )
         .expect("store");
-        gpu_texture::check_atlas(dir.path(), "noise", None)
+        gpu_texture::check_atlas(dir.path(), "noise", policy, false)
     };
-    let bare = rewrite(&|t| {
-        t.key_values.remove("ss.fallback");
-    });
+    let bare = rewrite(
+        &|t| {
+            t.key_values.remove("ss.fallback");
+        },
+        &named,
+    );
     assert!(
         matches!(&bare, Err(GpuTextureError::Mismatch { reason, .. }) if reason.contains("without ss.fallback")),
         "{bare:?}"
     );
+    // Amendment 1's bar labels are no longer a reason: only "owner" is.
+    let old_reason = rewrite(
+        &|t| {
+            t.key_values
+                .insert("ss.fallback".into(), "P1 l=0 B=0".into());
+        },
+        &named,
+    );
+    assert!(
+        matches!(&old_reason, Err(GpuTextureError::Mismatch { reason, .. }) if reason.contains("expected \"owner\"")),
+        "{old_reason:?}"
+    );
     // A BC7 file that claims a fallback is refused as well.
-    gpu_texture::encode_atlas(dir.path(), "noise", gpu_options()).expect("encode");
-    write_slab_atlas(dir.path(), "noise", 16, 1);
-    let bc7 = gpu_texture::encode_atlas(dir.path(), "noise", gpu_options()).expect("encode");
-    assert_eq!(bc7.format, ktx2_file::TextureFormat::Bc7Srgb);
-    let claimed = rewrite(&|t| {
-        t.key_values
-            .insert("ss.fallback".into(), "P1 l=0 B=0".into());
-    });
+    gpu_texture::encode_atlas(dir.path(), "noise", gpu_options(), &bc7_everywhere())
+        .expect("encode");
+    let claimed = rewrite(
+        &|t| {
+            t.key_values.insert("ss.fallback".into(), "owner".into());
+        },
+        &bc7_everywhere(),
+    );
+    // `rewrite` re-reads the first (RGBA8) outcome's path, now the BC7 file.
     assert!(
         matches!(&claimed, Err(GpuTextureError::Mismatch { reason, .. }) if reason.contains("BC7 file with")),
         "{claimed:?}"
     );
+}
+
+#[test]
+fn the_gpu_encode_refuses_an_identity_over_the_composed_layer_cap() {
+    use asset_baker::frame_budget::FrameBudgetError;
+    use asset_baker::gpu_texture::{self, GpuTextureError};
+    let dir = tempfile::tempdir().expect("tempdir");
+    let options = gpu_texture::EncodeOptions {
+        measure: false,
+        ..gpu_options()
+    };
+    // 4 slices of 48 frames and a 48-frame damaged companion: 240 layers, accepted.
+    write_slab_atlas(dir.path(), "cap", 8, 4 * 48);
+    write_slab_atlas(dir.path(), "cap.damaged", 8, 48);
+    let outcomes = gpu_texture::encode_identity(dir.path(), "cap", options, &bc7_everywhere())
+        .expect("240 layers fit");
+    assert_eq!(
+        outcomes.iter().map(|o| o.layers).sum::<u32>(),
+        240,
+        "{outcomes:?}"
+    );
+    // A companion of 72 frames makes 264 composed layers: refused, nothing written.
+    write_slab_atlas(dir.path(), "cap.damaged", 8, 72);
+    std::fs::remove_file(dir.path().join("cap.damaged.ktx2")).expect("remove");
+    let refused = gpu_texture::encode_identity(dir.path(), "cap", options, &bc7_everywhere());
+    assert!(
+        matches!(
+            &refused,
+            Err(GpuTextureError::Budget {
+                identity,
+                source: FrameBudgetError::ComposedLayers { layers: 264, max: 256 },
+            }) if identity == "cap"
+        ),
+        "{refused:?}"
+    );
+    assert!(!dir.path().join("cap.damaged.ktx2").exists());
 }
 
 #[test]

@@ -71,9 +71,10 @@ const FIXTURE_SET: &str = "400b43dc651d109b";
 /// SHA-256 of the atlas PNG the fixture bakes to at [`FRAME_SIZE`] and [`FPS`] (T-P9). It
 /// changes only when the bake's algorithm, the shipped `plates` parameters or the fixture
 /// change, and then by an amendment. Since plan `2026-12-16-flipbook-media-memory.md` WP1 the
-/// bake keeps `media_style.ron`'s `frame_budget.per_slice` (24) frames, not the strip limit's 32.
+/// bake keeps `media_style.ron`'s `frame_budget.per_slice` frames, not the strip limit's 32;
+/// Amendment 2 §A2.1 raised that budget from 24 to 48 (re-pinned on branch `media-memory-wp1`).
 const FIXTURE_ATLAS_SHA256: &str =
-    "4394c36b2f41b2663dceb17a951b527f994e21f1d211edf21e1135eea0fa242e";
+    "76bd76a40d4bd99f222c26aa708da9b552960f131505c43054f1adbcfb5cf5e8";
 
 /// Frame side of the test bakes, in pixels.
 const FRAME_SIZE: u32 = 128;

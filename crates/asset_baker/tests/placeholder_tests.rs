@@ -1131,7 +1131,7 @@ fn a_retained_mode_atlas_audits_as_interim_only_while_listed() -> TestResult {
 /// PNG; a placeholder whose donor has none keeps none.
 #[test]
 fn install_copies_the_donors_gpu_texture_when_it_has_one() -> TestResult {
-    use asset_baker::gpu_texture::{self, gpu_texture_path, EncodeOptions, SUPERCOMPRESSION};
+    use asset_baker::gpu_texture::{self, gpu_texture_path, EncodeOptions};
     let catalog = catalog()?;
     let pair = pair(&catalog)?;
     let bundle = Bundle::new(&[&pair.structure_donor, &pair.worker_donor])?;
@@ -1139,14 +1139,15 @@ fn install_copies_the_donors_gpu_texture_when_it_has_one() -> TestResult {
         (&pair.structure, &pair.structure_donor),
         (&pair.worker, &pair.worker_donor),
     ])?;
-    let options = EncodeOptions {
-        threads: std::thread::available_parallelism()?,
-        supercompression: SUPERCOMPRESSION,
-        trim_margin_mip: MediaStyle::load(bundle.root())?
-            .frame_budget
-            .trim_margin_mip,
-    };
-    gpu_texture::encode_atlas(&bundle.textures(), &pair.structure_donor, options)?;
+    let style = MediaStyle::load(bundle.root())?;
+    let options =
+        EncodeOptions::of_budget(&style.frame_budget, std::thread::available_parallelism()?);
+    gpu_texture::encode_atlas(
+        &bundle.textures(),
+        &pair.structure_donor,
+        options,
+        &style.gpu_format,
+    )?;
     let required = donors_required(&pair);
     let list = bundle.list(&catalog, &required)?;
     bundle.install(&catalog, &required, &list, &[])?;
@@ -1155,7 +1156,12 @@ fn install_copies_the_donors_gpu_texture_when_it_has_one() -> TestResult {
         bundle.file(&format!("{}.ktx2", pair.structure_donor))?,
         "a byte copy of the donor's GPU texture"
     );
-    gpu_texture::check_atlas(&bundle.textures(), &pair.structure, None)?;
+    gpu_texture::check_atlas(
+        &bundle.textures(),
+        &pair.structure,
+        &style.gpu_format,
+        false,
+    )?;
     assert!(
         !gpu_texture_path(&bundle.textures(), &pair.worker).exists(),
         "no GPU texture without the donor's"

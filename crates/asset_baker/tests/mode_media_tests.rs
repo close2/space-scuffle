@@ -212,10 +212,10 @@ fn a_cross_fade_beyond_a_quarter_of_the_mode_budget_is_refused() {
             idle..end,
             "Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 4))),",
         );
-        // 12 frames per slice: a quarter is 3, below the 4-frame cross-fade (the shipped 24
+        // 12 frames per slice: a quarter is 3, below the 4-frame cross-fade (the shipped 48
         // would allow it, plan 2026-12-16-flipbook-media-memory D-6).
         text.replacen(
-            "frame_budget: (per_slice: 24,",
+            "frame_budget: (per_slice: 48,",
             "frame_budget: (per_slice: 12,",
             1,
         )

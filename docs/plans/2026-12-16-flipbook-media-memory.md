@@ -1164,3 +1164,39 @@ records; audited `InterimPlaceholder`, labelled in the client).
   at 48 frames, and masters in the media repository.
 - **§12.** Q0237 is answered as above. Q0240 is closed by it, and Q0241 is open.
 - **§13 O-5** (reading the device's memory) is reopened as Q0241 (c) and stays out of scope by default.
+
+### A2.11 As built (branch `media-memory-wp1`, 2026-12-17): §A2.9 steps 1–5
+
+- **Merge (step 1):** `plan-media-memory-a2` merged with the three expected conflicts resolved as §A2.9 says (§A1.6
+  kept before Amendment 2; this branch's README row with WP1's as-built words appended; Q0240's open file deleted).
+- **Code (step 2):**
+  - `gpu_texture::GpuFormatPolicy` reads `media_style.ron`'s new `gpu_format: (rgba8: [])`; `encode_identity` writes an
+    identity RGBA8 with `ss.fallback = "owner"` exactly when the list names its own atlas or a companion, otherwise
+    BC7, whatever D-7′ says. `check_atlas(dir, atlas, policy, measure)` refuses an RGBA8 file the owner did not name,
+    a BC7 file of a named identity, and any `ss.fallback` other than `owner`; it no longer fails on D-7 or D-7′
+    (`GpuTextureError::Bars` is gone). An `--all` run refuses a list naming an atlas the directory does not hold.
+  - `ss.source_png_blake3` became `ss.source_png_sha256` (the provenance's `atlas_sha256`).
+  - `frame_budget.per_slice` is 48. `AtlasFrameBudget::composed_frames_per_state(slices, companion_slices)` and
+    `composed_layers(&[layers])` implement §A2.1; `encode_identity` refuses an identity whose atlases hold more than
+    `max_per_atlas` layers together (`GpuTextureError::Budget` with `FrameBudgetError::ComposedLayers`). The bakes keep
+    calling `frames_per_state(slices)` (no companion exists yet); the damaged-media bake (its WP2) passes its companion
+    slices to `composed_frames_per_state`. **Decision (scope):** the cap is enforced at the GPU encode every bake runs,
+    not inside the PNG bake, so a companion baked later than its identity is refused at the same step.
+  - `perceptual::AtlasSums` records each frame's change (the exact 99th percentile of ΔE₀₀ over the mip-0 footprint
+    over sRGB 128; `PerceptualReport::changes`), and `perceptual::most_changed` ranks frames, one per atlas, ties by
+    atlas name then frame. `--report` appends the full per-frame ranking.
+  - `encode-gpu --owner-sheet <dir>` (`gpu_sheet::write_owner_sheet`) renders §A2.3's sheet from the written KTX2s:
+    8 seeded identities (seed 237, two per faction, middle frame) and the 8 most-changed frames, each with columns
+    (1) checkerboard pair at 512 px, (2) mid-grey pair, (3) the play-scale pair at 262/58/19 px with 4× magnification,
+    (4) a ΔE₀₀ heat map on a fixed 0–10 scale with its legend; animations of the most-changed rows; `sheet.md`.
+    **Decision:** "the terrain's mid tone" is sRGB 128, as in run3's play-scale sheet.
+  - `encode-gpu --check --exact` re-encodes without measuring (`EncodeOptions::measure = false`).
+- **Tests (step 3):** `bake_integrity_tests.rs`: the shipped 48-frame default and the cap with a companion; the
+  SHA-256 key equal to the master's digest; a stale digest refused by the key's name; an unlisted noise atlas stays BC7
+  and its check reports the retired misses without failing; an owner-named companion makes its identity RGBA8 as a
+  whole (a mode atlas untouched), and unlisting, a named BC7 file, a bare or foreign `ss.fallback` and a mixed identity
+  are refused; 4 slices + companion = 240 layers accepted, 264 refused. Unit tests: the cap, the exact percentile, the
+  ranking's one-per-atlas and tie order, the per-frame change, the heat map's scale and footprint. The S-1′ tests
+  (fallback on a missed bar) are removed. `plates_tests`' fixture atlas pin is re-recorded: the fixture bake now keeps
+  48 frames per slice.
+- **Run (step 4) and evidence (step 5):** evidence §7.

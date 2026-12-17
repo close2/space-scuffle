@@ -21,7 +21,7 @@
 //!   manifest with only `name` changed, and a format-5 provenance record
 //!   ([`crate::provenance::PlaceholderRecord`]) under the placeholder's slug, and the donor's GPU
 //!   texture (`<donor>.ktx2`, plan `2026-12-16-flipbook-media-memory.md` WP1) byte for byte when
-//!   the donor has one (its `ss.source_png_blake3` names the same PNG bytes); a placeholder
+//!   the donor has one (its `ss.source_png_sha256` names the same PNG bytes); a placeholder
 //!   whose donor has none keeps none. It refuses, before
 //!   writing anything, when a donor does not audit `Verified`, lacks a state the placeholder
 //!   publishes, or when the slug already has a real atlas.

@@ -1,32 +1,37 @@
-//! GPU texture files of flipbook atlases: KTX2, BC7 sRGB or (per identity) RGBA8 sRGB, a full
-//! mip chain, derived from the PNG master (plan `docs/plans/2026-12-16-flipbook-media-memory.md`,
-//! D-2, D-3, §6.1, and Amendment 1: D-7′ and the fallback, §A1.2 and §A1.4).
+//! GPU texture files of flipbook atlases: KTX2, BC7 sRGB or (per owner-named identity) RGBA8
+//! sRGB, a full mip chain, derived from the PNG master (plan
+//! `docs/plans/2026-12-16-flipbook-media-memory.md`, D-2, D-3, §6.1; Amendment 1 §A1.2 and
+//! §A1.4; Amendment 2 §A2.1, §A2.3 and §A2.4).
 //!
 //! # Responsibility
 //! - [`encode_identity`] encodes every atlas of an identity (`<slug>` and its companions
 //!   `<slug>.<kind>`; [`identity_of`]): for each it reads `<atlas>.png` and
 //!   `<atlas>.flipbook.ron`, cuts the strip into frames, derives each frame's mip chain
 //!   ([`mips::mip_chain`]), encodes every level with BC7 ([`ENCODER`]), decodes it again and
-//!   measures it against the chain ([`perceptual`], D-7′; [`bars`], D-7 for continuity). When
-//!   every atlas of the identity meets D-7′ the files are BC7; otherwise all of them are written
-//!   as RGBA8 with the same chain and `ss.fallback` naming the first missed bar.
+//!   measures it against the chain ([`perceptual`], D-7′; [`bars`], D-7), as information. The
+//!   files are BC7, unless the owner names the identity in `media_style.ron`'s
+//!   `gpu_format.rgba8` ([`GpuFormatPolicy`]): then all of them are RGBA8 with the same chain
+//!   and `ss.fallback = "owner"`. An identity whose atlases together hold more layers than
+//!   one composed array may is refused ([`AtlasFrameBudget::composed_layers`]).
 //! - [`check_atlas`] reads a shipped `<atlas>.ktx2` and refuses one whose digest, layer count,
-//!   size, level count, format or key/value data do not match its master and manifest, an
-//!   RGBA8 file without `ss.fallback`, or an identity of mixed formats; with bars it measures a
-//!   BC7 file against D-7′ and requires an RGBA8 file to be exactly the master's chain.
+//!   size, level count, format or key/value data do not match its master, manifest and the
+//!   owner's list, or an identity of mixed formats; when asked to measure, it requires an RGBA8
+//!   file to be exactly the master's chain and reports a BC7 file's D-7 and D-7′ numbers.
 //! - [`encode_atlas_bytes_match`] re-encodes and compares bytes: the encoder ([`ENCODER`]) is
-//!   deterministic across machines, so `encode-gpu --check --exact` holds anywhere and
-//!   re-derives the fallback decision.
+//!   deterministic across machines, so `encode-gpu --check --exact` holds anywhere.
 //!
 //! # How it fits
 //! The `encode-gpu` command runs these over one atlas or every atlas of a directory;
 //! `bake-unit-videos`, `rebake` and the mode bake write the KTX2 after the PNG;
 //! `placeholders install` copies its donor's. The client reads the files (WP2) and admits one
-//! only when `ss.source_png_blake3` is the PNG's digest.
+//! only when `ss.source_png_sha256` is the provenance's `atlas_sha256` (§A2.4).
 //!
 //! # Invariants
 //! - The PNG master, manifest and provenance stay the audited truth; the KTX2 is derived and
 //!   checked by decoding, never edited.
+//! - `ss.source_png_sha256` is the SHA-256 of the master's bytes, the digest the provenance
+//!   records as `atlas_sha256`, so one digest links master, provenance and GPU file.
+//! - Nothing fails on D-7 or D-7′ (§A2.3): the owner's look at the sheet is the acceptance.
 //! - Until plan WP5 trims, `ss.content_rect` holds the whole frame; the rectangle D-3 computes
 //!   is reported ([`EncodeOutcome::trim`]) but not applied.
 
@@ -36,12 +41,15 @@ pub mod mips;
 pub mod perceptual;
 pub mod sampler;
 
+use crate::frame_budget::{AtlasFrameBudget, FrameBudgetError};
 use crate::manifest::FlipbookAtlasMeta;
 use bars::{decode_level, ErrorSums, FrameTerms, VisualReport};
 use image::RgbaImage;
 use ktx2_file::{Ktx2Error, Supercompression, TextureArray, TextureFormat};
 use mips::ContentRect;
-use perceptual::{AtlasSums, PerceptualBars, PerceptualReport, D7_PRIME_BARS};
+use perceptual::{AtlasSums, PerceptualReport, D7_PRIME_BARS};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -52,18 +60,20 @@ pub const GPU_TEXTURE_EXTENSION: &str = "ktx2";
 pub const GPU_FORMAT_VERSION: u32 = 1;
 /// Key of the layout version.
 pub const KEY_FORMAT: &str = "ss.format";
-/// Key of the BLAKE3 digest (hex) of the PNG master the file was derived from.
-pub const KEY_SOURCE_PNG: &str = "ss.source_png_blake3";
+/// Key of the SHA-256 digest (lowercase hex) of the PNG master the file was derived from: the
+/// provenance's `atlas_sha256` (Amendment 2 §A2.4).
+pub const KEY_SOURCE_PNG: &str = "ss.source_png_sha256";
 /// Key of the encoder: crate, version and profile.
 pub const KEY_ENCODER: &str = "ss.encoder";
 /// Key of the mip filter.
 pub const KEY_MIP_FILTER: &str = "ss.mip_filter";
 /// Key of the content rectangle, `x y width height` in frame pixels.
 pub const KEY_CONTENT_RECT: &str = "ss.content_rect";
-/// Key of the fallback reason, present exactly on RGBA8 files: the first D-7′ bar the identity
-/// missed, e.g. `P2 l=3 B=255`, prefixed by `<atlas>: ` when another atlas of the identity
-/// missed it (Amendment 1 §A1.4).
+/// Key of the fallback reason, present exactly on RGBA8 files: [`FALLBACK_OWNER`] (Amendment 2
+/// §A2.3; the client's rule of §A1.4 is unchanged).
 pub const KEY_FALLBACK: &str = "ss.fallback";
+/// The only `ss.fallback` value: the owner named the identity in `gpu_format.rgba8`.
+pub const FALLBACK_OWNER: &str = "owner";
 /// The KTX2 writer key the specification recommends.
 pub const KEY_WRITER: &str = "KTXwriter";
 /// The encoder this module runs: `texture-compressor`'s BC7 at its `Quality` preset with
@@ -131,16 +141,33 @@ pub enum GpuTextureError {
         /// The first difference found.
         reason: String,
     },
-    /// The decoded BC7 file misses a visual bar of D-7′.
-    #[error("'{path}' misses the visual bars: {}", misses.join("; "))]
-    Bars {
-        /// The KTX2 file.
-        path: PathBuf,
-        /// The bars missed.
-        misses: Vec<String>,
-        /// The measurement.
-        report: Box<PerceptualReport>,
+    /// The identity's atlases together hold more layers than one composed array may (§A2.1).
+    #[error("identity '{identity}': {source}")]
+    Budget {
+        /// The identity.
+        identity: String,
+        /// The budget's refusal.
+        source: FrameBudgetError,
     },
+}
+
+/// The `gpu_format` section of `media_style.ron` (Amendment 2 §A2.3): the atlases the owner
+/// names for RGBA8. Data, not code: empty by default.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GpuFormatPolicy {
+    /// Atlas names whose identity is written as RGBA8 with `ss.fallback = "owner"`.
+    pub rgba8: Vec<String>,
+}
+
+impl GpuFormatPolicy {
+    /// Whether the identity of `atlas` is RGBA8: the owner names the identity's own atlas or any
+    /// of its companions (an identity is one format, §A1.4).
+    #[must_use]
+    pub fn is_rgba8(&self, atlas: &str) -> bool {
+        let identity = identity_of(atlas);
+        self.rgba8.iter().any(|name| identity_of(name) == identity)
+    }
 }
 
 /// How [`encode_atlas`] encodes.
@@ -153,6 +180,27 @@ pub struct EncodeOptions {
     /// The trim margin exponent of the reported content rectangle (`media_style.ron`
     /// `frame_budget.trim_margin_mip`).
     pub trim_margin_mip: u32,
+    /// Most layers an identity's atlases may hold together (`frame_budget.max_per_atlas`,
+    /// §A2.1).
+    pub max_composed_layers: u32,
+    /// Whether to measure D-7 and D-7′ (information for the report and sheet); a byte check
+    /// does not need them.
+    pub measure: bool,
+}
+
+impl EncodeOptions {
+    /// The options of `budget` (trim margin and layer cap) with `threads` workers, the default
+    /// supercompression, and measurement on.
+    #[must_use]
+    pub fn of_budget(budget: &AtlasFrameBudget, threads: NonZeroUsize) -> Self {
+        Self {
+            threads,
+            supercompression: SUPERCOMPRESSION,
+            trim_margin_mip: budget.trim_margin_mip,
+            max_composed_layers: budget.max_per_atlas,
+            measure: true,
+        }
+    }
 }
 
 /// What [`encode_identity`] wrote for one atlas.
@@ -176,9 +224,9 @@ pub struct EncodeOutcome {
     pub format: TextureFormat,
     /// The `ss.fallback` value, for an RGBA8 file.
     pub fallback: Option<String>,
-    /// D-7's measures of the BC7 encoding (reported for continuity).
+    /// D-7's measures of the BC7 encoding (information; default when not measured).
     pub d7: VisualReport,
-    /// D-7′'s measures of the BC7 encoding.
+    /// D-7′'s measures of the BC7 encoding (information; empty when not measured).
     pub perceptual: PerceptualReport,
 }
 
@@ -187,7 +235,7 @@ pub struct EncodeOutcome {
 pub struct CheckOutcome {
     /// The KTX2 file.
     pub path: PathBuf,
-    /// The measurement against the master, when bars were asked for.
+    /// The measurement against the master, when it was asked for.
     pub report: Option<CheckReport>,
 }
 
@@ -230,7 +278,7 @@ pub fn atlas_names(dir: &Path) -> Result<Vec<String>, GpuTextureError> {
     Ok(names)
 }
 
-/// A master read from disk: manifest, frames and the PNG's digest.
+/// A master read from disk: manifest, frames and the PNG's SHA-256 (lowercase hex).
 struct Master {
     meta: FlipbookAtlasMeta,
     frames: Vec<RgbaImage>,
@@ -250,7 +298,7 @@ fn load_master(dir: &Path, atlas: &str) -> Result<Master, GpuTextureError> {
         path: png.clone(),
         source,
     })?;
-    let digest = blake3::hash(&bytes).to_hex().to_string();
+    let digest = format!("{:x}", Sha256::digest(&bytes));
     let strip = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
         .map_err(|source| GpuTextureError::Image {
             path: png.clone(),
@@ -387,11 +435,12 @@ struct AtlasEncoding {
 /// One frame encoded: its levels' BC7 blocks and its D-7 terms.
 type EncodedFrame = Result<(Vec<Vec<u8>>, FrameTerms), GpuTextureError>;
 
-/// Encodes one frame's chain in BC7, decodes it, and adds the frame to `sums` (D-7′).
+/// Encodes one frame's chain in BC7 and, when `measure`, decodes it and adds the frame to
+/// `sums` (D-7′) and returns its D-7 terms (else default terms).
 fn encode_and_measure_frame(
     atlas: &str,
     frame: &RgbaImage,
-    index: usize,
+    (index, measure): (usize, bool),
     sums: &mut AtlasSums,
 ) -> EncodedFrame {
     let chain = mips::mip_chain(frame);
@@ -403,6 +452,9 @@ fn encode_and_measure_frame(
             atlas: atlas.to_string(),
             source,
         })?;
+    if !measure {
+        return Ok((blocks, FrameTerms::default()));
+    }
     let decoded = chain
         .iter()
         .zip(&blocks)
@@ -429,7 +481,7 @@ fn encode_and_measure(
         master.frames.len(),
         options.threads,
         AtlasSums::default,
-        |sums, i| encode_and_measure_frame(atlas, &master.frames[i], i, sums),
+        |sums, i| encode_and_measure_frame(atlas, &master.frames[i], (i, options.measure), sums),
     );
     let mut sums = AtlasSums::default();
     for state in &states {
@@ -507,34 +559,56 @@ struct IdentityFile {
     outcome: EncodeOutcome,
 }
 
-/// Encodes every atlas of `atlas`'s identity in `dir` (§A1.4): BC7 when every one meets D-7′,
-/// else all of them RGBA8 with `ss.fallback` naming the first missed bar (prefixed by the atlas
-/// that missed it when that is another member).
+/// Refuses an identity whose members' layers together exceed `max` (§A2.1).
+fn check_composed_layers(
+    dir: &Path,
+    atlas: &str,
+    members: &[String],
+    max: u32,
+) -> Result<(), GpuTextureError> {
+    let invalid = |member: &str, reason: String| GpuTextureError::Atlas {
+        atlas: member.to_string(),
+        reason,
+    };
+    let layers = members
+        .iter()
+        .map(|member| {
+            FlipbookAtlasMeta::load_from_ron(&dir.join(format!("{member}.flipbook.ron")))
+                .map(|meta| meta.total_frames)
+                .map_err(|error| invalid(member, error.to_string()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let cap = AtlasFrameBudget {
+        max_per_atlas: max,
+        ..AtlasFrameBudget::LAYER_LIMIT_ONLY
+    };
+    cap.composed_layers(&layers)
+        .map(|_| ())
+        .map_err(|source| GpuTextureError::Budget {
+            identity: identity_of(atlas).to_string(),
+            source,
+        })
+}
+
+/// Encodes every atlas of `atlas`'s identity in `dir`: BC7, or all of them RGBA8 with
+/// `ss.fallback = "owner"` when `policy` names the identity (§A2.3).
 fn encode_identity_files(
     dir: &Path,
     atlas: &str,
     options: EncodeOptions,
+    policy: &GpuFormatPolicy,
 ) -> Result<Vec<IdentityFile>, GpuTextureError> {
-    let encodings = identity_members(dir, atlas)?
+    let members = identity_members(dir, atlas)?;
+    check_composed_layers(dir, atlas, &members, options.max_composed_layers)?;
+    let encodings = members
         .iter()
         .map(|member| encode_and_measure(dir, member, options))
         .collect::<Result<Vec<_>, _>>()?;
-    let failed = encodings.iter().find_map(|e| {
-        D7_PRIME_BARS
-            .misses(&e.perceptual)
-            .first()
-            .map(|miss| (e.atlas.clone(), miss.label.clone()))
-    });
+    let owner_rgba8 = policy.is_rgba8(atlas);
     encodings
         .into_iter()
         .map(|e| {
-            let fallback = failed.as_ref().map(|(member, label)| {
-                if *member == e.atlas {
-                    label.clone()
-                } else {
-                    format!("{member}: {label}")
-                }
-            });
+            let fallback = owner_rgba8.then(|| FALLBACK_OWNER.to_string());
             let size = e.master.meta.frame_width;
             let (format, levels) = if fallback.is_some() {
                 let levels = rgba8_levels(&e.master.frames, options.threads);
@@ -586,14 +660,15 @@ fn encode_identity_files(
 /// # Errors
 /// [`GpuTextureError::Atlas`] for a missing or invalid manifest or a strip that does not match
 /// it; [`GpuTextureError::Image`] for an undecodable PNG; [`GpuTextureError::Encode`] for an
-/// encoder refusal; [`GpuTextureError::Container`] or [`GpuTextureError::Io`] when a file cannot
-/// be written.
+/// encoder refusal; [`GpuTextureError::Budget`] for an identity over the layer cap;
+/// [`GpuTextureError::Container`] or [`GpuTextureError::Io`] when a file cannot be written.
 pub fn encode_identity(
     dir: &Path,
     atlas: &str,
     options: EncodeOptions,
+    policy: &GpuFormatPolicy,
 ) -> Result<Vec<EncodeOutcome>, GpuTextureError> {
-    let files = encode_identity_files(dir, atlas, options)?;
+    let files = encode_identity_files(dir, atlas, options, policy)?;
     let io = |path: &Path| {
         let path = path.to_path_buf();
         move |source| GpuTextureError::Io { path, source }
@@ -619,8 +694,9 @@ pub fn encode_atlas(
     dir: &Path,
     atlas: &str,
     options: EncodeOptions,
+    policy: &GpuFormatPolicy,
 ) -> Result<EncodeOutcome, GpuTextureError> {
-    encode_identity(dir, atlas, options)?
+    encode_identity(dir, atlas, options, policy)?
         .into_iter()
         .find(|outcome| outcome.atlas == atlas)
         .ok_or_else(|| GpuTextureError::Atlas {
@@ -630,7 +706,7 @@ pub fn encode_atlas(
 }
 
 /// Whether re-encoding `atlas`'s identity now gives exactly the bytes of `atlas`'s file: the
-/// byte check of `encode-gpu --check --exact`, which re-derives the fallback decision too.
+/// byte check of `encode-gpu --check --exact`, which re-derives the format from `policy` too.
 ///
 /// # Errors
 /// As [`encode_identity`], and [`GpuTextureError::Io`] when the file cannot be read.
@@ -638,20 +714,26 @@ pub fn encode_atlas_bytes_match(
     dir: &Path,
     atlas: &str,
     options: EncodeOptions,
+    policy: &GpuFormatPolicy,
 ) -> Result<bool, GpuTextureError> {
     let path = gpu_texture_path(dir, atlas);
     let shipped = std::fs::read(&path).map_err(|source| GpuTextureError::Io {
         path: path.clone(),
         source,
     })?;
-    Ok(encode_identity_files(dir, atlas, options)?
+    let options = EncodeOptions {
+        measure: false,
+        ..options
+    };
+    Ok(encode_identity_files(dir, atlas, options, policy)?
         .iter()
         .any(|file| file.outcome.atlas == atlas && file.bytes == shipped))
 }
 
 /// The first difference between a file's header and key/value data and its master, if any;
-/// also the format rule of §A1.4 (`ss.fallback` exactly on RGBA8 files).
-fn header_mismatch(header: &ktx2_file::Ktx2Header, master: &Master) -> Option<String> {
+/// also the format rule of §A2.3 (RGBA8 with `ss.fallback = "owner"` exactly when `rgba8`, the
+/// owner naming the identity; else BC7 without it).
+fn header_mismatch(header: &ktx2_file::Ktx2Header, master: &Master, rgba8: bool) -> Option<String> {
     let size = master.meta.frame_width;
     let expected = [
         (KEY_FORMAT, GPU_FORMAT_VERSION.to_string()),
@@ -669,16 +751,29 @@ fn header_mismatch(header: &ktx2_file::Ktx2Header, master: &Master) -> Option<St
             header.key_values.get(*key)
         ));
     }
-    let fallback = header
-        .key_values
-        .get(KEY_FALLBACK)
-        .is_some_and(|v| !v.is_empty());
+    let fallback = header.key_values.get(KEY_FALLBACK).map(String::as_str);
     match (header.format, fallback) {
-        (TextureFormat::Rgba8Srgb, false) => {
+        (TextureFormat::Rgba8Srgb, None) => {
             return Some(format!("an RGBA8 file without {KEY_FALLBACK}"));
         }
-        (TextureFormat::Bc7Srgb, true) => {
+        (TextureFormat::Rgba8Srgb, Some(value)) if value != FALLBACK_OWNER => {
+            return Some(format!(
+                "{KEY_FALLBACK} is {value:?}, expected {FALLBACK_OWNER:?}"
+            ));
+        }
+        (TextureFormat::Bc7Srgb, Some(_)) => {
             return Some(format!("a BC7 file with {KEY_FALLBACK}"));
+        }
+        _ => {}
+    }
+    match (header.format, rgba8) {
+        (TextureFormat::Bc7Srgb, true) => {
+            return Some("BC7, but the owner names its identity in gpu_format.rgba8".into());
+        }
+        (TextureFormat::Rgba8Srgb, false) => {
+            return Some(
+                "RGBA8, but the owner does not name its identity in gpu_format.rgba8".into(),
+            );
         }
         _ => {}
     }
@@ -781,21 +876,23 @@ fn measure_bc7(
     Ok((d7.report(), sums.report(&D7_PRIME_BARS)))
 }
 
-/// Checks `<dir>/<atlas>.ktx2` against its master and manifest (digest, layers, size, levels,
-/// keys, the format rule, a uniform identity), and with `bars` measures it: a BC7 file against
-/// D-7′ (every level, every frame), an RGBA8 file for being exactly the master's mip chain.
+/// Checks `<dir>/<atlas>.ktx2` against its master, manifest and `policy` (digest, layers, size,
+/// levels, keys, the format rule, a uniform identity), and with `measure` decodes it: an RGBA8
+/// file must be exactly the master's chain, and a BC7 file's D-7 and D-7′ numbers are reported
+/// (every level, every frame) as information, never as a failure (§A2.3).
 ///
 /// # Errors
 /// [`GpuTextureError::Io`] for a missing file; [`GpuTextureError::Container`] for a malformed
 /// one; [`GpuTextureError::Mismatch`] for a stale digest (a PNG changed after encoding), a
-/// layer count, size, level count or key that differs, an RGBA8 file without `ss.fallback` (or a
-/// BC7 file with it), an identity of mixed formats, or RGBA8 levels that are not the master's;
-/// [`GpuTextureError::Bars`] for a missed bar; the errors of reading the master as
-/// [`encode_atlas`].
+/// layer count, size, level count or key that differs, an RGBA8 file the owner did not name or
+/// without `ss.fallback = "owner"` (or a BC7 file with it, or of a named identity), an identity
+/// of mixed formats, or RGBA8 levels that are not the master's; the errors of reading the
+/// master as [`encode_atlas`].
 pub fn check_atlas(
     dir: &Path,
     atlas: &str,
-    bars: Option<&PerceptualBars>,
+    policy: &GpuFormatPolicy,
+    measure: bool,
 ) -> Result<CheckOutcome, GpuTextureError> {
     let path = gpu_texture_path(dir, atlas);
     let bytes = std::fs::read(&path).map_err(|source| GpuTextureError::Io {
@@ -808,16 +905,16 @@ pub fn check_atlas(
     };
     let header = ktx2_file::read_header(&bytes).map_err(container)?;
     let master = load_master(dir, atlas)?;
-    if let Some(reason) = header_mismatch(&header, &master) {
+    if let Some(reason) = header_mismatch(&header, &master, policy.is_rgba8(atlas)) {
         return Err(GpuTextureError::Mismatch { path, reason });
     }
     if let Some(reason) = identity_mismatch(dir, atlas, header.format)? {
         return Err(GpuTextureError::Mismatch { path, reason });
     }
     let fallback = header.key_values.get(KEY_FALLBACK).cloned();
-    let Some(bars) = bars else {
+    if !measure {
         return Ok(CheckOutcome { path, report: None });
-    };
+    }
     let texture = ktx2_file::read(&bytes).map_err(container)?;
     if texture.format == TextureFormat::Rgba8Srgb {
         if rgba8_levels(&master.frames, check_threads()) != texture.levels {
@@ -838,18 +935,6 @@ pub fn check_atlas(
         });
     }
     let (d7, perceptual) = measure_bc7(&texture, &master).map_err(container)?;
-    let misses: Vec<String> = bars
-        .misses(&perceptual)
-        .into_iter()
-        .map(|m| format!("{} = {:.3} > {:.3}", m.label, m.value, m.limit))
-        .collect();
-    if !misses.is_empty() {
-        return Err(GpuTextureError::Bars {
-            path,
-            misses,
-            report: Box::new(perceptual),
-        });
-    }
     let report = CheckReport {
         format: texture.format,
         fallback,
@@ -873,8 +958,9 @@ pub fn frame_pair(
     dir: &Path,
     atlas: &str,
     frame: Option<u32>,
+    policy: &GpuFormatPolicy,
 ) -> Result<(RgbaImage, RgbaImage, u32), GpuTextureError> {
-    check_atlas(dir, atlas, None)?;
+    check_atlas(dir, atlas, policy, false)?;
     let path = gpu_texture_path(dir, atlas);
     let bytes = std::fs::read(&path).map_err(|source| GpuTextureError::Io {
         path: path.clone(),
@@ -944,5 +1030,50 @@ pub fn reference_and_bc7_chains(
         },
     );
     let chains = chains.into_iter().collect::<Result<Vec<_>, _>>()?;
+    Ok((master.meta, chains))
+}
+
+/// The reference chain (from the PNG master) and the shipped chain (every level of the given
+/// layers decoded from `<dir>/<atlas>.ktx2`, checked against `policy` first) of the given frames
+/// of `atlas`, with the atlas's manifest: what the owner's sheet draws (Amendment 2 §A2.3), so
+/// the sheet shows exactly the encode that would be committed.
+///
+/// # Errors
+/// As [`check_atlas`] without measuring; [`GpuTextureError::Atlas`] for a frame the atlas does
+/// not hold; [`GpuTextureError::Container`] for a level that cannot be decoded.
+pub fn reference_and_shipped_chains(
+    dir: &Path,
+    atlas: &str,
+    frames: &[u32],
+    policy: &GpuFormatPolicy,
+) -> Result<(FlipbookAtlasMeta, Vec<ChainPair>), GpuTextureError> {
+    check_atlas(dir, atlas, policy, false)?;
+    let path = gpu_texture_path(dir, atlas);
+    let container = |source| GpuTextureError::Container {
+        path: path.clone(),
+        source,
+    };
+    let bytes = std::fs::read(&path).map_err(|source| GpuTextureError::Io {
+        path: path.clone(),
+        source,
+    })?;
+    let texture = ktx2_file::read(&bytes).map_err(container)?;
+    let master = load_master(dir, atlas)?;
+    if let Some(bad) = frames.iter().find(|f| **f >= master.meta.total_frames) {
+        return Err(GpuTextureError::Atlas {
+            atlas: atlas.to_string(),
+            reason: format!("no frame {bad}"),
+        });
+    }
+    let chains = frames
+        .iter()
+        .map(|frame| {
+            let shipped = (0..texture.levels.len())
+                .map(|level| decode_layer(&texture, level, *frame as usize))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(container)?;
+            Ok((mips::mip_chain(&master.frames[*frame as usize]), shipped))
+        })
+        .collect::<Result<Vec<_>, GpuTextureError>>()?;
     Ok((master.meta, chains))
 }
