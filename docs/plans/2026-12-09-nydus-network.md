@@ -300,7 +300,7 @@ pub initial_unload_delay_ticks: u16,
 - **Re-link before the reap.** A new pass `relink_hold_cargo` runs in `reap_transport_groups` before
   `release_cargo_of_dead_carriers`. For each dead hold exit in ascending id, its passengers (living and dead awaiting
   reap) are re-linked to the hold's **successor**: the live exit of the same owner and hold with the lowest
-  `EntityId`, completed exits first, then incomplete ones (an emerging Worm, Q0205 U-15). `boarding_seq` is kept, so
+  `EntityId`, completed exits first, then incomplete ones (an emerging Worm, Q0205 U-15; **superseded by Amendment 4: only a completed exit is a successor**). `boarding_seq` is kept, so
   the load order is unchanged.
 - **The last exit.** If no live exit remains, the passengers stay linked to the dead exit and join its death group:
   `cargo_death: true` (N1) kills them, as today's reap does for a Medivac. Their supply is released by the group.
@@ -494,7 +494,7 @@ rule; values are read back from the spec, never typed into the test.
 | P-7 | **Capacity.** With a scratch hold of `max_cargo_count` 3 and `cargo_space` 4 on both exits, a fourth passenger, or a 2-slot one after three 1-slot ones, is refused `CarrierFull` whichever exit it enters by; the shipped rows' 255/1020 are pinned by P-19 |
 | P-8 | **Exit death.** Kill A with 10 aboard through A while B lives: all 10 are re-linked to B, alive, `boarding_seq` unchanged; kill B too: all die, their supply is released, their death is recorded once |
 | P-9 | **Same-tick death** of every exit kills the cargo once; of all but one keeps it |
-| P-10 | **Emerging exit keeps the hold** (Q0205 U-15 default): kill the Network while a Worm emerges: the cargo is re-linked to the Worm, survives, and can be unloaded once the Worm completes; the Worm refuses Load and Unload All while emerging (`IncompleteEntity`) |
+| P-10 | ~~**Emerging exit keeps the hold** (Q0205 U-15 default): kill the Network while a Worm emerges: the cargo is re-linked to the Worm, survives, and can be unloaded once the Worm completes; the Worm refuses Load and Unload All while emerging (`IncompleteEntity`)~~ **superseded by P-10′ (Amendment 4)**: an emerging Worm never keeps the hold; with only emerging Worms left the cargo dies, with a completed exit also present it goes there; the Worm still refuses Load and Unload All while emerging |
 | P-11 | **Summon.** The Network casts the summon at a visible point anywhere on the map: 75/75 paid, a foundation at full life (300) with armour 3, completing after 357 updates with armour 1; a second cast is refused until 357 ticks after the first; a fogged site, an obstructed site and an unaffordable cast are refused with their typed errors and cost nothing; `CancelConstruction` on the Worm is refused `NotCancelable` |
 | P-12 | **Not invulnerable.** An enemy unit in range attacks and damages the emerging Worm; it dies under enough damage before completing |
 | P-13 | **Alert.** On completion the opponent's view lists one `StructureAlertView` at the Worm's position for that tick; the owner's lists none; the opponent gains no vision of it |
@@ -643,8 +643,8 @@ No movement file and no shader, video or flipbook is in the list.
 
 - **[Q0205](../questions/open/0205-nydus-engine-details.md): six engine details of the Nydus hold that no data field
   states** (U-15 to U-20). Blocking: no; each default is one rule with its own test.
-  - U-15: when an exit dies, its cargo moves to another exit, completed exits first, and an emerging Worm keeps the
-    hold alive (default).
+  - U-15: ~~when an exit dies, its cargo moves to another exit, completed exits first, and an emerging Worm keeps the
+    hold alive (default).~~ **Answered (b) 2026-12-16, see Amendment 4**: only a completed exit keeps the hold.
   - U-16: several exits may unload the hold at once, each at its own pace (default).
   - U-17: loading through any exit never ends an exit's Unload All (default).
   - U-18: units leaving an exit with a rally follow the rally as a produced unit would (default; the wiki says
@@ -818,3 +818,24 @@ release and debug and `wasm32-wasip1`; C7's `catalog.rs` allowance is 122. `carg
 
 Fixed: B-309 (its last transports), B-347, B-349. Open: B-346 (F-N5), B-348 (movement; plan
 `2026-12-11-melee-reach-to-small-structures` on branch `plan-b348`), B-337 (the Bunker's rally, F-B2).
+
+## Amendment 4 (orchestrator, 2026-12-17): Q0205 U-15 answered (b) — only completed exits keep the hold
+
+The owner answered [Q0205](../questions/closed/0205-nydus-engine-details.md) U-15 with option (b) (2026-12-16). The
+rule, replacing the default of D-6 and §2.2:
+
+- When a Nydus Network or Worm analogue dies with units in the shared hold, the cargo moves only to another
+  **completed** exit (the live completed exit with the lowest `EntityId`). An emerging (incomplete) Worm no longer
+  keeps the hold alive. If only emerging Worms remain, no successor exists: the passengers stay linked to the dead
+  exit and die with its death group (`cargo_death`, N1), exactly as when no exit remains at all, with the same death
+  and kill attribution and one release of their supply.
+- **P-10 is replaced by P-10′** (history kept above, marked superseded): (1) kill the Network while the only other
+  exit is an emerging Worm: the cargo dies once and its supply is released once; the Worm still refuses Load and
+  Unload All while it emerges (`IncompleteEntity`). (2) With a completed exit and a lower-id emerging Worm both left,
+  the cargo goes to the completed exit, keeps its load order and can be unloaded there.
+- No state layout changes and no checksum schema bump: only the choice made by `hold_successor` changes (it filters
+  on `is_completed` instead of ordering by it). No float, no hashed collection.
+- **Tests:** `nydus_tests.rs`: `an_emerging_exit_does_not_keep_the_hold` and
+  `a_completed_exit_is_chosen_before_an_emerging_one` (both also under the P-22 rotation sweep); the unit test
+  `the_successor_is_completed_first_then_lowest_id` in `transport/hold.rs` asserts `None` when only an emerging exit
+  is left. Golden replays are checked by the package gate; any change would be recorded in the branch's STATE.md.
