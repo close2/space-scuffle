@@ -4607,3 +4607,74 @@ registration, and no `enemy-press` figure of that range existed before this roun
   3 scenes of the 200 and 4 of the 38 have walkers still walking their attack-move or unclassified at the bound.
 - **Process.** The sweep and traces ran unlocked at 3–4 threads per arm (load average 60–100 from other agents;
   the gate lock was held by another agent's quick gate); about 75 minutes of wall time in all. No process remains.
+
+### 10.73 Amendment 57 (diagnosis: B-265, battle 27's engagement gap decomposed; plan §61)
+
+Branch `b265-trace` from `main` `facc46ab`. Battle `27_100_lings_vs_8_ultralisks`, the 24 development seeds as
+`horizon_guard_tests` plays them; no held-out or XD seed. Scratch `~/scratch/b265-trace/`: the method was
+pre-registered in `STATE.md` before any run; probe `b265_probe.rs` (sha256 `39e63f105662b3e6…`) and the Phase 4 arm
+switch `probe.diff` (sha256 `a6ef2632b15cb422…`, environment variable, never committed); per-arm CSVs
+`arm-{horizon,solver}-{0,1,2}.csv`, `x-*.csv`; `agg.py`, `shap.py`, outputs `agg.txt`, `shap.txt`, `precise.txt`.
+One run per arm; nothing tuned.
+
+**Arms.** H and S: `main` under `Horizon` and `Solver`. The arms Ua and Uc change Phase 4 only for an archetype whose
+tie-break is `LeastTurning`, under an automatic attack whose target is out of reach from where it stands. Ua
+("in-reach first") re-sorts among the candidates in weapon reach from where the unit stands, when there are any.
+Uc is Ua plus 5.0.14's keep: with no candidate in reach, a valid held target that has not left the reach it was in
+is kept.
+
+| Arm | engaged share | strikes / 1,000 | ticks | ultralisk far picks¹ | ultralisk moving share | fill standing / moving² | zergling blocked | ultralisk travel, ticks 100–200³ |
+|---|---|---|---|---|---|---|---|---|
+| H | 0.1800 | 17.81 | 331.1 | 0.181 | 0.638 | 3.202 / 0.248 | 0.015 | 43.1 |
+| S | 0.2112 | 19.64 | 325.5 | 0.197 | 0.598 | 3.359 / 0.455 | 0.118 | 34.1 |
+| H+Ua | 0.0705 | 7.55 | 194.8 | 0.005 | 0.576 | 1.416 / 0.012 | 0.004 | 25.0 |
+| S+Ua | 0.1131 | 11.17 | 213.8 | 0.007 | 0.583 | 1.923 / 0.243 | 0.016 | 20.8 |
+| H+Uc | 0.0643 | 7.02 | 182.8 | 0.003 | 0.556 | 1.289 / 0.017 | 0.004 | 18.8 |
+| S+Uc | 0.1042 | 10.42 | 219.7 | 0.006 | 0.600 | 1.695 / 0.278 | 0.020 | 22.4 |
+
+¹ Share of live ultralisk-ticks in which the ultralisk moves, its target is out of reach (2.375 centre to centre)
+and a zergling is in reach. ² Zerglings in band (1.475), each counted once against its nearest ultralisk, per
+ultralisk-tick, split by whether the ultralisk moved more than 10 % of its top speed that tick. ³ Summed over the
+ultralisks, mean per run. The zerglings lose every run in every arm.
+
+**Today's gap.** S − H = 0.0312 engaged share and 1.83 strikes. The row's figures (0.177 / 17.6 against 0.223 / 20.8)
+were H14e's; the guard's floors (0.1768 / 17.54) hold.
+
+**Step 1: the ultralisks' target picks (causal arms).** This step explains 0 % of the gap. The far picks happen
+about equally often under both pipelines (0.181 and 0.197). Removing them, by 5.0.14's reading (Uc), lowers both
+pipelines' zergling engagement: H falls by 0.116 and S by 0.107. It also widens the gap to 0.0399 (Ua: 0.0426). The
+fight ends about 136 ticks sooner on H (331 → 183–195), because ultralisks that strike the zerglings beside them kill
+the ring that the engaged share counts. The candidate named in B-265 therefore does not cause `Horizon`'s shortfall.
+It is a fidelity defect of its own (step 4).
+
+**Step 2: what remains, by exact Shapley over the identity E = ρ · Σ p(m) f(m)** (H → S, `shap.txt`):
+
+| Factor | Contribution | Share of the gap |
+|---|---|---|
+| ρ, live ultralisk-ticks per live zergling-tick (kill dynamics) | −0.0126 | −40 % (favours `Horizon`) |
+| p, the ultralisks' moving share (`Horizon`'s move more) | +0.0154 | +49 % |
+| f, fill on a moving ultralisk | +0.0170 | +55 % |
+| f, fill on a standing ultralisk (slotting and surround) | +0.0079 | +25 % |
+| Engaged by the trace's `Activity` but in no ultralisk's band at the sample | +0.0036 | +12 % |
+
+The split of f between standing and moving holds p at the mean of the two arms, so the five rows sum to 101 %.
+Under the faithful ultralisks (H+Uc → S+Uc) the fill difference carries 94 % of a gap of 0.0399.
+
+**Step 3: the contact rules, as registered.** The registered test finds 0 % here. No zergling stands closer than 0.95
+of the contact distance to its ultralisk in either pipeline, and fill above the ring capacity (11) is 0.002 on H and
+0 on S. **Exploratory, not registered:** S's ultralisks stand pinned on 13.9 % of their live ticks (target out of
+reach, not moving) against H's 6.5 % (`x-*.csv`). S's zerglings are blocked on 11.8 % of their ticks against H's
+1.5 %. Both numbers fit the owner's contact rules: `Solver`'s pressed mass holds the ultralisks in place and keeps
+zerglings on them, so the moving components (p and moving fill, about 104 %) would be the rules' consequence. This
+method attributes that by association, not by cause.
+
+**Step 4: SC2 fidelity of the ultralisks' choice.** `KaiserBlades` sets `AcquirePrioritization ByAngle` and
+`Options Melee` (`liberty` WeaponData.xml:430–439), so the `LeastTurning` tie-break itself is faithful. What is not
+faithful is the candidate set. Phase 4 re-sorts an out-of-reach melee chase every tick over all of its scan
+candidates and never prefers one inside weapon reach. A moving ultralisk therefore walks past zerglings it could
+strike (reach 2.375) towards one up to the scan's edge that lies ahead of it: 18 % of its live ticks on H. 5.0.14
+says otherwise. No unit weapon sets `ContinuousScan`. A chase switches when a candidate enters weapon range
+(Liquipedia *Automatic Targeting*, §31.5). The sorts govern the units *outside* weapon range (sc2mapster mirror
+`Data__Weapons__Legacy.wikitext` 41–43, paraphrased). In 5.0.14, then, the ultralisk attacks a zergling inside its
+reach. Basis flagged as in §31.5: the switch rule is the wikis' account of the editor. The defect belongs to Phase 4,
+which every pipeline shares; it is not specific to `Horizon`.
