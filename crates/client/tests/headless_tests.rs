@@ -109,7 +109,11 @@ fn test_bubble_uniform_packing() -> Result<(), Box<dyn std::error::Error>> {
 
     // The flipbook lanes are packed verbatim and read back unchanged.
     let span = client::flipbook_clock::FlipbookSpan::new(24, 10, 4096)?;
-    let lanes = client::flipbook_clock::FlipbookLanes::looping(span, 1000, true);
+    let lanes = client::flipbook_clock::FlipbookLanes::looping(
+        span,
+        1000,
+        client::flipbook_clock::LoopBlend::Wrap,
+    );
     let packed = BubbleUniformGpu::from_instance(
         &instance,
         definition.palette.resolve(instance.owner)?,
