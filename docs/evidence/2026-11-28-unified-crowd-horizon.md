@@ -4535,3 +4535,64 @@ HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016); XD was not played; no harness fami
     B-294 cause 1 open; a draft owner question is in plan §55.10 for the orchestrator to number and file.
   - `wt/` (the detached worktree of `a86c5f97`) may now be removed.
 - **The next evidence block** is the orchestrator's (parallel rounds hold §10.65–§10.66 and §10.68+).
+
+### 10.70 Amendment 54 (`WP104`, trial Q: the probe's per-arm rows, verdict and traces; plan §56.9–§56.13, §58)
+
+Phase-3 reading agent, 2026-12-17, branch `hz-wp104`. Scratch (never committed): `~/scratch/hz-wp104/` (`PREREG.md`,
+`o/`, `logs/`, `tr/`).
+
+**Discipline.**
+- **No held-out set was played, traced, replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016).
+  XD, C-0, the bench and the goldens were not run (`WP105`'s).
+- Registered `PREREG.md` sha256 `75196974b9507c38…` (first hash equal; no addendum beyond §7's smoke records);
+  `mkruleQ.py` `fb14e3f586e84994…`, `mkdbgQ.py` `a6bfac66a7afa49d…`, `RUN.sh` `84d02ef042d96e55…`, `build-HBQ.diff`
+  `677c94514605e444…`; `sha256sum -c PREREG.sha256` OK (scripts, readers, binaries) before reading.
+- One run, nothing tuned (Q0162, S-H153). `RUN.done` `done`; `grep '^FAIL' logs/RUN.log` empty.
+- The pre-rewrite repository history (2026-12-17 rewrite) changed hashes only: `git diff 27a14f66 origin/main --
+  crates/sim_types crates/sim_map crates/sim_core crates/sim_fixtures Cargo.toml Cargo.lock` is empty (BASE
+  `27a14f66`; `origin/main` `394f62b0`). Differences are `assets/` and non-simulation crates.
+
+**Instruments.** 0 differing traced single-scene rows; no census "DIFFER" line; `A52M instrument disagreements: 0` on
+HBd and HBQd.
+
+**S-H152.** HB census (`o/premise.txt`): `Horizon` give-ups 2,651 (W 100, O 2,551), `cross` 22 (W 18, O 4),
+`enemy-press` 1,277 (W 40), `surround-moving` 1,242 (W 15), `hold-line` 100 (W 24), `gap` 6 (W 2), `lanes` 4 (W 1);
+`Solver` 12,316 (W 91; `hold-line` 26, `gap` 16, `lanes` 44); `Legacy` 20,772 (W 3; classes H 17,511). Showcase #7:
+`A52X 0 1219 7 w 0`. Tests: `red-HB-int.log` and `tests-HB-int.log` agree (17 both and 19 red, 18 both green).
+
+**Q1.** HBQ (`logs/tests-HBQ-int.log`): 17 `Horizon` green; 17 `Solver` red (`#11 given up: [(11, 344)]`); 19 red
+(`[(5, 292), (6, 298)]`, own step above `STANDING_DRIFT` on [226, 202] of 400 ticks, three friends still on Hold
+Position); 18 (both) green; `unit exit 0` (20 and 21 green). Class W: `Horizon` 100 → 55, `Solver` 91 → 101 (`hold-line`
+26 → 40, `enemy-press` 2 → 1), `Legacy` 3 → 3. `cross` give-ups 22 → 5, deadlocks + give-ups 44 → 10. `A52X … cl 1` on
+HBQd 0 (HBd 6,945). Showcase #7: HB t1,219, HBQ t1,268; 49 `A52Q` ticks; 0 on a queued tick; stall count held on all.
+Solver `gap` 175: `A52X 175 344 11 w 0` on both arms (`o/{HBd,HBQd}/census/solver/gap.a52.gz`).
+
+**Q2.** `py/q2rock.py`: 2,615 moved scenes and runs, 0 missing traces; new windows ≥ 100 ticks 356 (`Legacy` `hold-line`
+278, `Solver` `hold-line` 67, `Solver` `enemy-press` 7, `Legacy` `deep-queue` 2, `cross` 1, `corridor` 1; `Horizon` 0);
+shorter new 6,766; HB windows lengthened 2,358. Largest: `Legacy` `hold-line` 11 #33 t457–834 (377), 138 #26 t615–916
+(301), 192 #10 t521–814 (293). T1 (HBQ): `gap` 0.5247 / 0.1233, `arc` 0 / 0, `cross` 0.1561 / 0.0174, `corner` 0.2463 /
+0.0492. `Solver` `hold-line` 36 #11: HBQ window t414–640 (max walked 0.91, min net 0.0), `A52D` t636, give-up t637 on
+a non-closing tick; HB: one `A52D`, give-up t855 on a closing tick.
+
+**Q3.** `rows.py`: `Horizon` `hold-line` `fo_move_max` 0.1854 → 0.3023 (WORSE); `Legacy` `corridor` `fo_move_max`
+0.9878 → 0.9912; `Solver` none; yrows none; `answers` no family fewer (e.g. `cross` 990 → 997, `hold-line` 952 → 967).
+S-H89: 0 moved without a print in every family and matrix. Moved `Horizon` families: `gap` 4, `cross` 10, `hold-line`
+31, `enemy-press` 192, `surround-moving` 80, `lanes` 3, `mirror` 61 (predicted identical by §56.10; each from an
+`A52Q` print, first scene 4 t209); `arc`, `corner`, `corridor`, `deep-queue`, `hallway`, `stutter`, `wedge` 0.
+
+**Q4.** `hold_moved_clean_ticks` 0 = 0 in every harness family; matrix C1 432 = 432 (three matrices).
+`attack_left_band_ticks`: `Solver` `enemy-press` 27,022 → 27,104 (interval [24,956, 29,095]); `Legacy` `surround-moving`
+529 → 530; the rest equal. `shove_e`: `enemy-press` 200.866 → 200.38, `surround-moving` 234.442 → 231.439, `mirror`
+94.5791 → 92.4744; D-SHOVE-E 65.3867 / 441.778 / 72.0944 equal.
+
+**Q5.** `Horizon` matrix: 1,656 runs, moved battles 27 (seed 5), 31 (seed 21), 35 (eight seeds), first A52Q prints at
+t3, t51, t2; expectation misses 2 = 2, clock ends 187 = 187, no new; `Solver` and `Legacy` matrices 0 moved. Guards
+(`horizon_guard_tests` on HBQ): battle 26 engaged 0.33446 strikes 28.3964, `Solver` 0.35400 / 30.2086, 4/4 green.
+Stall flags 24 = 24, clash flags 0 = 0, clashes identical. `--permute 7` 0 of 14,000. `probe.txt` DIFFERS (#7).
+
+**Q6.** `o/q6.txt` deferral lengths per family and pipeline; `A52D`/`A52Q` per family in `o/bars.txt` Q6. `enemy-press`
+deadlocks (HB → HBQ): `Horizon` 3,233 → 3,163; `Solver` 5,432 → 5,398; `Legacy` 4,396 → 4,389.
+
+**Verdict.** Trial Q stops (S-H153 on Q1, Q2, Q3; S-H155 on Q4). `D-H26` not built; `WP105` does not run. Q0204 (b) and
+B-377 stay open. Tests 17–21 are kept at `refs/prereg/hz-wp104-testc` and `~/scratch/hz-wp104/tests/`.
+- **The next evidence block** is the orchestrator's (§10.71 and later).
