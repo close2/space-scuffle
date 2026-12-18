@@ -18,9 +18,10 @@
 //!
 //! # How it fits
 //! The battle loads the sprites with the decals ([`crate::runtime_battle::BattleDefinition`])
-//! and spawns them after the terrain, whose fog field handle they share. Everything is written
-//! once at map load: no system touches the doodads in the steady state. The simulation never
-//! sees any of it (D-9).
+//! and spawns them after the terrain, whose fog field handle they share. The mesh and the sprite
+//! array are written once at map load; afterwards only the cover changes, and only the cells of
+//! a structure footprint that appeared or vanished ([`cover::update_doodad_cover`]). The
+//! simulation never sees any of it (D-9).
 //!
 //! # Invariants
 //! - A quad's lowest covered texel row stands on its anchor, and the drawn object (not the
@@ -78,6 +79,7 @@ impl Plugin for DoodadPlugin {
             shadows_enabled: false,
             ..default()
         });
+        cover::build_cover(app);
     }
 }
 
@@ -341,7 +343,10 @@ pub fn spawn_doodads(
     ));
     let mut entity = commands.spawn((
         DoodadField,
-        cover::DoodadCover(cover),
+        cover::DoodadCover {
+            image: cover,
+            size: UVec2::new(width, height),
+        },
         Mesh3d(meshes.add(mesh)),
         MeshMaterial3d(material),
         Transform::IDENTITY,

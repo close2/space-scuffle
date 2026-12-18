@@ -19,7 +19,9 @@
 //!
 //! Decals (plan `docs/plans/2026-12-16-map-look.md` D-7): the map's decoration sidecar is drawn
 //! as a battle draws it; `--decor <file>` draws another sidecar's decals and `--no-decor` none.
-//! `--fog-level <byte>` shades the whole map as fogged ground at that fog-field level with the
+//! `--pose closeup --closeup-at X,Z` (repeatable) captures `closeup_<i>.png` in perspective,
+//! looking at the ground at each point from close by, overlays off: standing doodads are
+//! measured there (`fog_of_war_gpu_tests`, T-9). `--fog-level <byte>` shades the whole map as fogged ground at that fog-field level with the
 //! shipped fog-of-war look, its haze off so the fog's brightness can be measured. The decal GPU
 //! test (`terrain_decal_gpu_tests`) uses these. This
 //! binary only captures; the tiling measurement lives one layer up, in the diagnostics crate's
@@ -85,6 +87,9 @@ const TOPDOWN_PX_PER_UNIT: f32 = 8.0;
 /// Height of the top-down camera above the ground plane, in world units: above every plateau.
 const TOPDOWN_CAMERA_HEIGHT: f32 = 100.0;
 
+/// Distance of the close-up camera from its ground point, world units.
+const CLOSEUP_DISTANCE: f32 = 6.0;
+
 /// Why the preview could not start.
 #[derive(Debug, thiserror::Error)]
 enum PreviewError {
@@ -135,6 +140,11 @@ enum PoseSet {
     All,
     /// One orthographic top-down capture of the whole map, every overlay off.
     Topdown,
+    /// One perspective capture `closeup_<i>.png` per `--closeup-at` point, looking at the ground
+    /// there from [`CLOSEUP_DISTANCE`] at the canonical poses' pitch, every overlay off: the
+    /// view in which standing doodads are measured (their billboards lie in the view plane, so a
+    /// top-down capture would see them flat on the ground).
+    Closeup,
 }
 
 /// CLI command line options for `terrain_preview`.
@@ -161,6 +171,11 @@ struct CliArgs {
     /// (repeatable) instead of the whole map.
     #[arg(long = "topdown-at", value_parser = parse_point)]
     topdown_at: Vec<Vec2>,
+
+    /// Close-up pose only: capture `closeup_<i>.png` looking at each world point `X,Z`
+    /// (repeatable) on the ground.
+    #[arg(long = "closeup-at", value_parser = parse_point)]
+    closeup_at: Vec<Vec2>,
 
     /// Top-down scale in pixels per world unit.
     #[arg(long, default_value_t = TOPDOWN_PX_PER_UNIT)]
@@ -375,10 +390,12 @@ struct Shot {
     transform: Transform,
 }
 
-/// The top-down framing asked for: the scale and the points to centre on (none: the whole map).
+/// The framing asked for: the top-down scale and the points to centre on (none: the whole
+/// map), and the close-up ground points (world `x`, ground height, world `z`).
 struct TopDownFraming<'a> {
     px_per_unit: f32,
     at: &'a [Vec2],
+    closeup: Vec<Vec3>,
 }
 
 /// The shots of `set` for a `width`×`height` map.
@@ -409,6 +426,15 @@ fn shots(
                 transform: compute_pose_transform(pose),
             })
             .collect()),
+        PoseSet::Closeup => Ok(framing
+            .closeup
+            .iter()
+            .enumerate()
+            .map(|(i, &point)| Shot {
+                name: format!("closeup_{i}"),
+                transform: closeup_transform(point),
+            })
+            .collect()),
         PoseSet::Topdown if !framing.at.is_empty() => Ok(framing
             .at
             .iter()
@@ -436,7 +462,7 @@ fn shots(
 /// `px_per_unit` pixels per world unit.
 fn projection(set: PoseSet, px_per_unit: f32) -> Projection {
     match set {
-        PoseSet::All => Projection::default(),
+        PoseSet::All | PoseSet::Closeup => Projection::default(),
         PoseSet::Topdown => Projection::Orthographic(OrthographicProjection {
             scaling_mode: ScalingMode::WindowSize,
             scale: 1.0 / px_per_unit,
@@ -454,6 +480,14 @@ fn compute_pose_transform(pose: &CameraPose) -> Transform {
     let eye_pos = ground_center + offset;
     let look_at_pos = Vec3::new(pose.target.x, pose.look_at_y, pose.target.y);
     Transform::from_translation(eye_pos).looking_at(look_at_pos, Vec3::Y)
+}
+
+/// The close-up camera of ground point `point`: [`CLOSEUP_DISTANCE`] away at the canonical
+/// poses' pitch, looking at it.
+fn closeup_transform(point: Vec3) -> Transform {
+    let pitch_rad = 55.0 * (std::f32::consts::PI / 180.0);
+    let offset = Quat::from_rotation_x(-pitch_rad) * Vec3::new(0.0, 0.0, CLOSEUP_DISTANCE);
+    Transform::from_translation(point + offset).looking_at(point, Vec3::Y)
 }
 
 /// Pipeline creation synchronization between `RenderApp` and `MainApp`.
@@ -493,6 +527,17 @@ fn main() -> Result<AppExit, PreviewError> {
     let framing = TopDownFraming {
         px_per_unit: args.topdown_px_per_unit,
         at: &args.topdown_at,
+        closeup: args
+            .closeup_at
+            .iter()
+            .map(|p| {
+                Vec3::new(
+                    p.x,
+                    client::doodads::ground_height(&scene.map, p.x, p.y),
+                    p.y,
+                )
+            })
+            .collect(),
     };
     let shots = shots(args.pose, scene.map.width(), scene.map.height(), &framing)?;
 
@@ -561,9 +606,9 @@ fn setup_preview_scene(
     state: Res<'_, PreviewState>,
     mut exit_events: EventWriter<'_, AppExit>,
 ) {
-    // The top-down capture is measured, so it draws no overlay; the perspective poses keep the
-    // terrain's default overlays (the editor grid).
-    let overlay_flags = (state.pose_set == PoseSet::Topdown).then_some(0);
+    // The top-down and close-up captures are measured, so they draw no overlay; the canonical
+    // perspective poses keep the terrain's default overlays (the editor grid).
+    let overlay_flags = (state.pose_set != PoseSet::All).then_some(0);
     // Spawn terrain hierarchy, lighting, and void backdrop
     let fog_field = match spawn_terrain_owned(
         &mut commands,

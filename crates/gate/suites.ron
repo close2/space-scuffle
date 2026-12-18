@@ -194,6 +194,10 @@ SuiteCatalog(
         "client/fog_of_war_gpu_tests": (class: Gpu, test_threads: Some(1), triggers: [
             "crates/client/src/{fog_of_war/**,battle_pipeline/fog.rs,battle_pipeline/fog_field.rs,battle_hud/fog.rs,terrain/**,runtime_battle/scene.rs}",
             "assets/{shaders/fog_of_war.wgsl,shaders/terrain.wgsl,catalog/fog_of_war.ron}",
+            // T-9 (plan 2026-12-16-map-look): a doodad sprite drawn close up by terrain_preview.
+            "crates/client/src/{doodads/**,bin/terrain_preview.rs}",
+            "crates/asset_baker/src/{doodads.rs,doodads/**}",
+            "assets/{shaders/doodad.wgsl,catalog/doodads.ron,textures/doodads/**}",
         ]),
         // Creep on the ground and on the minimap (plan 2026-12-02-creep WP8, CR-13): three parents,
         // each a whole skirmish client in its window child (the shipped map, the second map and
@@ -346,6 +350,8 @@ SuiteCatalog(
         "client/sync_allocation_count_tests": (class: Valgrind, exclusive: true, test_threads: Some(1), shard: Some(2), triggers: [
             "crates/client/src/{battle_pipeline/**,presentation.rs,runtime_battle/**,player_presentation/**,effects/**,battle_hud/attack_snapshots.rs,minimap/**,fog_of_war/**,creep/**}",
             "crates/client/src/{scene_controller.rs,render_pool.rs,indicators.rs,bubble_shader.rs}",
+            // The doodad cover writer runs in the running live child (plan 2026-12-16-map-look T-5).
+            "crates/client/src/doodads/**",
         ]),
         // Valgrind: counts the effect engine's steady-state allocations (plan
         // 2026-11-10-spellcaster-mechanics D-18).
@@ -927,6 +933,8 @@ SuiteCatalog(
                 "client/runtime_assets_tests",
                 "client/runtime_battle_tests",
                 "client/terrain_decal_gpu_tests",
+                "client/fog_of_war_gpu_tests",
+                "client/sync_steady_state_tests",
             ],
         ),
         (
