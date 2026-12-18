@@ -4596,3 +4596,49 @@ deadlocks (HB → HBQ): `Horizon` 3,233 → 3,163; `Solver` 5,432 → 5,398; `Le
 **Verdict.** Trial Q stops (S-H153 on Q1, Q2, Q3; S-H155 on Q4). `D-H26` not built; `WP105` does not run. Q0204 (b) and
 B-377 stay open. Tests 17–21 are kept at `refs/prereg/hz-wp104-testc` and `~/scratch/hz-wp104/tests/`.
 - **The next evidence block** is the orchestrator's (§10.71 and later).
+
+### 10.72 Amendment 56 (measurement: B-242 re-measured under `Horizon`; plan §60)
+
+- **Tree.** `origin/main` at `facc46ab` (`contact.pipeline: Horizon`), branch `b242-horizon`, 2026-12-17. No production
+  code changed.
+- **Instrument.** The wall-grazing probe of [`2026-11-29-wall-grazing`](2026-11-29-wall-grazing.md) (its Instruments), ported
+  unchanged in its measurement to today's API (`PathRequestWithVision::class = TerrainClass::GROUND`; the mover type and
+  terrain radius read from `Entity::locomotion`): `~/scratch/b242-horizon/probe/`, outputs `~/scratch/b242-horizon/
+  {hz,sv}/{p0,s1..s8}/ticks.csv`. Classification by the original script, unchanged
+  (`~/scratch/wall-grazing/summ.py`): touching = clearance at the terrain radius below 0.005 on a moving unit-tick (step
+  above 0.005); **aim** (proposal into the wall), **push** (step deeper than the proposal), **ride** (neither); the
+  same four regions. The script reproduces the original figures on the original outputs; B-242's 3,026 is the sum over the ramps and the block, without Elsewhere.
+- **Runs.** `scenarios/showcase.ron`, 2,300 ticks, the default seed and seeds 1–8 (the original nine development seeds;
+  no held-out seed), once per arm: **H** = `main` as shipped (`Horizon`); **S** = the same tree with only
+  `pipeline: Solver` in a copy of `movement_rules.ron` (asset tree `~/scratch/b242-horizon/assets-solver/`, every other
+  file a link to the worktree's). Under H no match ends within 2,300 ticks; under S seven of nine end at ticks
+  1,857–2,230 (player 0). Moving ground unit-ticks are comparable (default seed: H 8,578, S 8,480, the original 8,992).
+
+| Region | H aim / push / ride | H longest run | S aim / push / ride | S longest run | Original (Solver, schema 61) |
+|---|---|---|---|---|---|
+| Ramp W channel | 9 / 540 / 1 | 18 (unit 13, t154) | 36 / 378 / 27 | 24 (13, t155) | 39 / 378 / 35, 24 |
+| Ramp E channel | 0 / 18 / 1 | 1 | 41 / 310 / 40 | 14 (5, t807) | 37 / 270 / 27, 14 |
+| Central block | 18 / 54 / 5 | 4 (8, t287) | 73 / 425 / 2,199 | 41 (5, t339) | 107 / 1,110 / 1,023, 77 |
+| Elsewhere | 9 / 9 / 9 | 3 | 36 / 9 / 36 | 3 | 42 / 9 / 58, 3 |
+| **Ramps and block (B-242's sum)** | **646** (ride 7) | | **3,529** (ride 2,266) | | **3,026** (ride 1,085) |
+
+- **Per seed, H is almost constant** (74–76 touching unit-ticks): every H contact falls in the first 300 ticks except
+  one ramp-E tick (unit 5, t842, seed 5), before any random draw separates the seeds.
+- **Default seed fractions.** Touching: H 75 of 8,578 moving unit-ticks (0.9 %), S 396 of 8,480 (4.7 %), original 276
+  of 8,992 (3.1 %). Within the 0.05 margin: H 271 (3.2 %), S 866 (10.2 %), original 1,016 (11 %).
+- **Mechanism (`an3.py`).** On touching unit-ticks the proposed step points away from the wall (normal component above
+  0.001) on 600 of 673 under H (all regions; 89 %, mean +0.0144 a tick) and on 1,092 of 3,610 under S (30 %, mean +0.0020): `Horizon`'s
+  polar horizon steering casts the nearby walls as shadows (`horizon.rs` `cast_wall_shadows`) and turns the proposal
+  off the wall, which is the lateral restoring term B-242 cause (iv) lacked; on the block's open corners `D-H8` (§24.5)
+  also widens the route margin to up to half the radius (cause (iii) there).
+- **The residue: ramp W's side wall, ticks 117–171, the same on every seed.** Rhino beetles 12 and 13 (terrain
+  radius 0.5) take the taut route along the side wall y = 12 at 0.05 clearance (their waypoint (29.06, 11.45)); the
+  column of pulse bots beside them (y 10.6–10.9, in contact at 0.868 against 0.875) holds them at y = 11.5. Their
+  proposal points 0.004–0.016 away from the wall each tick and the step's normal part is 0: they are **pushed**
+  (540 of 550 unit-ticks), not riding, and leave the wall at the corner (29, 12). Units 6, 7 and 10 graze the same
+  corner for 2–5 ticks. The original evidence counted the same ramp entry under `Solver` (452), and case B there
+  already recorded that a taut route through this ramp hugs the side wall as geometry that StarCraft II shares.
+- **Causes still in the code.** (iii) `CORNER_SAFETY_MARGIN` 0.05 where `D-H8` cannot widen (passages narrower than
+  4r + 0.1 beside the corner, the ramp channel); (v) `drop_passed_waypoints` still hands corners off with the disc at
+  zero clearance (`locomotion.rs`, unchanged). Neither shows as riding under H on these nine seeds.
+- **Scripts.** `~/scratch/b242-horizon/{an2.py,an3.py}` and the original `summ.py`; logs in `STATE.md` there.
