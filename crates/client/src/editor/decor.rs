@@ -355,10 +355,7 @@ pub fn drop_invalid_command(
     let mut trial = file.clone();
     let mut origin: Vec<usize> = (0..file.placements.len()).collect();
     let mut removed = Vec::new();
-    loop {
-        let Err(error) = ctx.check(&trial) else {
-            break;
-        };
+    while let Err(error) = ctx.check(&trial) {
         let Some(index) = error
             .placement_index()
             .filter(|&index| index < trial.placements.len())

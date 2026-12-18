@@ -301,15 +301,13 @@ fn run_decor_tool(
     let decor = &doc.decor;
     let state = &mut tool_state.decor;
     let result = match (state.mode, click.pressed) {
-        (DecorMode::Place, true) => match state.look.as_deref() {
-            Some(look) => {
-                place_decor_command(decor, &ctx, look, at, state.yaw_deg, state.scale_pct).map(Some)
-            }
-            None => {
+        (DecorMode::Place, true) => {
+            let Some(look) = state.look.as_deref() else {
                 tool_state.last_status_message = Some("Pick a look to place".into());
                 return;
-            }
-        },
+            };
+            place_decor_command(decor, &ctx, look, at, state.yaw_deg, state.scale_pct).map(Some)
+        }
         (DecorMode::Erase, true) => {
             brush_cells(tool_state, click.cell, doc.doc.width, doc.doc.height);
             Ok(erase_decor_command(decor, &tool_state.scratch_coords))
