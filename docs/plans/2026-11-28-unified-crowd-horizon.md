@@ -15113,6 +15113,115 @@ The next `Horizon` amendment number after this one is the orchestrator's (parall
 52+); this amendment takes Amendment 51 / §55, `WP102`–`WP103`, S-H147–S-H151, `D-H25` and evidence §10.67 as
 pre-assigned.
 
+## 58. Amendment 54 (measurement agent for the orchestrator, 2026-12-17) — `WP104`'s Verdict: Trial Q Stops (S-H153 on Q1, Q2 and Q3; S-H155 on Q4's Band); `D-H26` Turns Walkers Home and Cuts `cross` Give-ups 22 → 5 but Leaves Test 19 and the `Solver` Case Red, Adds 356 Rocking Windows in `Solver` and `Legacy`, and Is Not Built; `WP105` Does Not Run; Q0204 (b) and B-377 Stay Open
+
+- **Author:** the `WP104` phase-3 agent, for the orchestrator. Charter §6, short note: this amendment records a probe's
+  pre-registered verdict. It adds no rule, changes no bar and tunes nothing (S-H153, Q0162). **Arms:** HB (`main` at
+  `WP104`'s start, pre-rewrite `27a14f66`), HBQ (HB + `mkruleQ.py`, `D-H26`), print arms HBd and HBQd.
+  **Branch:** `hz-wp104`. Evidence §10.70, scratch `~/scratch/hz-wp104/`.
+- **Inputs:** §56.5 and §56.9–§56.13, applied as `WP104`'s `PREREG.md` registered them (`sha256sum -c PREREG.sha256` OK,
+  binaries included, before reading; first hashes kept). `RUN.done` is `done` and `logs/RUN.log` has no `FAIL` line.
+  Development seeds 1–1,000 and the tree's matrix fixture only; no held-out set and no XD was played or read.
+  The bars were read once, in PREREG §5's order.
+- **`main` since.** On 2026-12-17 the repository history was rewritten (owner task: `assets/videos` and old media
+  removed; hashes changed). The pre-rewrite base `27a14f66` is not an ancestor of `origin/main` (`394f62b0`). The
+  pre-rewrite test commit `4825cc05` is kept as `refs/prereg/hz-wp104-old`, the rewritten one as
+  `refs/prereg/hz-wp104-testc` (`03a101c8`). `git diff 27a14f66 origin/main -- crates/sim_types crates/sim_map
+  crates/sim_core crates/sim_fixtures Cargo.toml Cargo.lock` is **empty**: HB is still `main`'s simulation. The
+  differences are `assets/` (videos removed, textures) and non-simulation crates (`asset_baker`, `client`,
+  `client_diagnostics`, `gate`: the Vertex OAuth change and the media removal). `WP105` does not run, so S-H154's
+  re-measure does not arise.
+- **Trial Z″ and `D-H23`.** Trial Z″ (`WP98`) passed and `D-H23` is being built on `hz-wp99`, not yet on `main`
+  (§56.13). With trial Q stopped, nothing of `D-H26` lands, so §56.13's "whichever lands second re-measures HB" falls
+  on any later attempt at `D-H26` only.
+
+### 58.1 Verdict per bar (HBQ against HB)
+
+| Bar | Reading | Verdict |
+|---|---|---|
+| Instruments | Traced single-scene rows differing from batch rows: 0; census rows (three harness pipelines, three matrices) equal HBQ's and HB's; `A52M` disagreements 0 on both print arms | hold |
+| S-H152 (premise) | HB `Horizon` `cross`: 22 give-ups, class W 18 (floor 9; §56.2: 18); showcase #7 given up at t1,219; tests 17 (both cases) and 19 red and 18 (both cases) green on HB, debug and release; `mkruleQ.py` applies | holds |
+| Q1: tests | 17 `Horizon` `cross` 63 **green**; 18 both, 20, 21 **green**; **17 `Solver` `gap` 175 #11 red** (`#11 given up: [(11, 344)]`, as on HB); **19 red** (`given up while waiting behind the rank: [(5, 292), (6, 298)]`; own step above `STANDING_DRIFT` on 226 and 202 of 400 ticks; HB gave them up at t251, t251) | **miss** |
+| Q1: class W | `Horizon` 100 → 55 (below); **`Solver` 91 → 101** (`hold-line` 26 → 40; `enemy-press` 2 → 1; the rest equal); **`Legacy` 3 → 3** (positive and not strictly below) | **miss** |
+| Q1: `cross` | give-ups **22 → 5**; deadlocks + give-ups **44 → 10** | pass |
+| Q1: closing tick | `A52X … cl 1` on HBQd: 0 over all three pipelines, three matrices and the showcase (HBd's shadow: 6,945) | pass |
+| Q1: showcase #7 | given up at **t1,268** (HB t1,219): 49 `A52Q` ticks, 0 give-ups on a queued tick, stall count moved on none | pass (the walker is then still given up) |
+| Q2: `rock2.py` | 2,615 moved scenes and runs with an `A52` unit, 0 missing traces: **356 new windows of 100 ticks or more** (`Legacy` `hold-line` 278, `Solver` `hold-line` 67, `Solver` `enemy-press` 7, `Legacy` `deep-queue` 2, `cross` 1, `corridor` 1; `Horizon`: 0), 6,766 shorter, 2,358 HB windows lengthened | **miss** |
+| Q2: T1 | HBQ `gap` 0.5247 / 0.1233, `arc` 0 / 0, `cross` 0.1561 / 0.0174, `corner` 0.2463 / 0.0492 (bounds 1.0 / 0.25); no family's M1 or M1-hi worse than HB's interval in any pipeline | pass |
+| Q3: rows | `Horizon` `hold-line` `fo_move_max` **0.1854 → 0.3023** (done, deadlocks + give-ups 100 → 66, `answers` 952 → 967 better); `Legacy` `corridor` `fo_move_max` **0.9878 → 0.9912**; `Solver` none; yrows none | **miss** |
+| Q3: answers | no family has fewer in any pipeline | pass |
+| Q3 / S-H89 | moved without an `A52D`/`A52Q` print: 0 in every family of every pipeline and every matrix; each first moved scene parts at or after its first print | pass |
+| Q4 (owner's rules) | `hold_moved_clean_ticks` 0 = 0 (matrix 432 = 432 on all three); **`attack_left_band_ticks` `Solver` `enemy-press` 27,022 → 27,104; `Legacy` `surround-moving` 529 → 530** (the `Horizon` rows 0 = 0; matrices 0 = 0, 3,679 = 3,679, 96 = 96); enemy push inside HB's interval (`enemy-press` `shove_e` 200.866 → 200.38, `surround-moving` 234.442 → 231.439, `mirror` 94.5791 → 92.4744; matrix D-SHOVE-E 65.3867 / 441.778 / 72.0944 equal) | **S-H155** |
+| Q5: `Horizon` matrix | 1,656 runs, 3 battles moved (27, 31, 35; 10 runs), each attributed to an `A52Q` print at or before its parting (3, 51, 2); expectation misses 2 = 2; clock ends 187 = 187; `31_15_marauders_vs_15_stalkers` 21 ends t468 for t474. `Solver` and `Legacy` matrices: 0 moved | moved, attributed (a restatement would be `WP105`'s) |
+| Q5: guards and clashes | `horizon_guard_tests` 4/4 green on HBQ: battle 26 engaged 0.33446, strikes 28.3964 (equal to HB's); no new flagged run (stall 24 = 24, clash 0 = 0); `pulse_bot` and `razor_mantis` identical on all pipelines; `--permute 7` 0 of 14,000 | pass |
+| Q6 (information) | below | — |
+
+**Trial Q stops.** S-H153 fires on Q1 (test 19 red on HBQ; the `Solver` case of test 17 red; class W not below HB's in
+`Solver` and `Legacy`), on Q2 (356 new rocking windows of 100 ticks or more) and on Q3 (`fo_move_max` in `Horizon`
+`hold-line` and `Legacy` `corridor`). S-H155 fires on Q4 (two band ticks counts above HB's). What passes is what the
+rule was written for under `Horizon`: `cross` give-ups 22 → 5 and deadlocks + give-ups 44 → 10, class W 100 → 55, no
+give-up on a closing tick, nothing moved without a print, no `Horizon` rocking window, T1 held and the matrix
+verdicts unchanged. `D-H26` is not built and `WP105` does not run.
+
+### 58.2 What the traces show (§10.70)
+
+- **Test 19 and clause 1 (a).** Both attack-movers' own steps exceed `STANDING_DRIFT` on most waiting ticks (226 and
+  202 of 400), as on HB (197 and 166): they do not stand while they wait, so predicate (a) rarely holds and the walks
+  are not queued. The deferral is 41 and 47 ticks (give-ups at t292 and t298 for t251). This is §56.9's recorded
+  failure mode (Q1's, S-H153), as PREREG §6 predicted; the clause is not widened.
+- **The `Solver` case of test 17 and clause 2.** `gap` 175 #11 is given up at t344 on HB and on HBQ alike, and the
+  `A52X` line of that tick reads `cl 0` on both: the tick is not a closing tick, so clause 2 does not apply. Class W
+  (`classify.py`) labels the unit by its walk over the stalled run; clause 2 reads the one tick of the give-up. The
+  unit's last step before the give-up did not fall at the give-up's rate.
+- **Class W under `Solver` and `Legacy`.** `Solver` `hold-line`'s W rises 26 → 40 while its give-ups fall 10,370 →
+  10,329: give-ups that were class O on HB are deferred and taken later as W. `Legacy`'s three W give-ups
+  (`hold-line` 2, `enemy-press` 1) are unchanged; they are not on a closing tick.
+- **The new rocking windows** are all in `Solver` and `Legacy` families whose give-ups are mostly not class W:
+  `Legacy` `hold-line` 278 windows in 100+ ticks (e.g. 11 #33 t457–834, 377 ticks; 138 #26 t615–916), `Solver`
+  `hold-line` 67 (e.g. 36 #11 t414–640, max walked 0.91, min net 0.0; 287 #11 t600–869). Each moved scene has an `A52D`
+  print before its parting (e.g. `Solver` `hold-line` 1: t344). In 36 #11 the HBQ window ends with the give-up at t637
+  (the `A52D` at t636 deferred one tick; `A52X … cl 0`), where HB gives #11 up at t855 on a closing tick: the worlds part
+  before the window. The 356 windows were attributed to their first `A52D`, not traced one by one; `tr/rock/` keeps
+  every trace. The likely reading, not a traced fact: a walker pressing into a held rank has closing ticks as well
+  as non-closing ones, so clause 2 defers the give-up HB takes, and the deferred press shows as the window (§56.3 items
+  3–4 predicted "a non-closing tick within a few ticks"; the measured deferrals are 1–212 ticks, `Solver` `hold-line`
+  median 1, max 212).
+- **The band ticks.** `Solver` `enemy-press` +82 over 27,022 and `Legacy` `surround-moving` +1 over 529 are small, but
+  S-H155 reads any increase. Both families move from an `A52D` print; neither moved scene was traced for the cause of
+  the band tick beyond that.
+- **Showcase.** #7 is given up 49 ticks later (t1,268), exactly the queued ticks: clause 1 holds the count while #7
+  stands behind a non-yielding friend and the stall count does not move on a queued tick, but the walker is still given
+  up after the queue ends. Q0204's case is deferred, not solved.
+- **Q6 (information).** `A52D`/`A52Q` per family are in §10.70. Deferral lengths: `Horizon` `cross` give-up 3 (median
+  11, max 15), walked on 17 (median 26, max 122); `enemy-press` give-up 300 (median 2, max 110), walked on 25 (max 141);
+  `Solver` `hold-line` give-up 2,693 (median 1, max 212), walked on 431 (median 3). `enemy-press` deadlocks +
+  give-ups on HBQ against HB: `Horizon` 3,233 → 3,163 deadlocks, 167 → 165 give-ups; `Solver` 5,432 → 5,398; `Legacy`
+  4,396 → 4,389 (§56.8's risk did not appear). `Horizon` `mirror` moves in 61 scenes, each from an `A52Q` print (first: scene 4,
+  t209; PREREG §6 item 1 recorded that clause 1 can move it): §56.10 predicted `mirror` byte-identical, so this is
+  reported against that prediction; the moves are attributed.
+
+### 58.3 What follows
+
+- **Records.** `DESIGN.md` B-377 stays open, citing this amendment and §10.70. Q0204 (b) stays open; its file carries a
+  pointer here. B-312's rocking is untouched.
+- **Red tests.** `hz-wp104`'s tests 17–21 (§56.9) were to merge only with `WP105` (§56.14 file ownership). With `WP105`
+  not running, they leave the branch's tip by a revert; the tip's `crates/` tree equals `origin/main`. The tests stay in
+  the branch history, at `refs/prereg/hz-wp104-testc` (`03a101c8`; pre-rewrite `refs/prereg/hz-wp104-old`, `4825cc05`)
+  and in `~/scratch/hz-wp104/tests/` for any successor. On HB, 17 (both) and 19 are red; on HBQ 17's `Horizon` case, 18
+  (both), 20 and 21 are green and 19 and 17's `Solver` case red.
+- **Facts for a later attempt** (recorded, not a rule; no arm with them was run; S-H153 allows a successor only by a new
+  amendment, with the clauses split, each its own trial):
+  - clause 1 as worded cannot rescue test 19's scene: its walkers do not stand;
+  - clause 2 gives `Horizon` `cross` its fix (22 → 5, class W 100 → 55) but applied to every pipeline it defers
+    pressed walkers' give-ups in `Solver` and `Legacy` `hold-line` into rocking windows; a clause restricted to
+    `Horizon` is a different rule and needs its own trial.
+- **Owner question (proposed, not filed).** "Q0204 (b) and B-377 after trial Q: split clause 2 to `Horizon` and
+  `cross`-class walkers only, or leave the give-up as is?" Default: **leave as is** (both stay open).
+- **No other work starts from this trial.** Nothing is re-run with a change (S-H153).
+
+The next `Horizon` amendment is **Amendment 55** (§59), work packages from **`WP106`**, stop rules from **S-H157**, rule
+name **`D-H27`** (only if a plan requires one), evidence **§10.71**.
+
 ## 60. Amendment 56 (measurement agent for the orchestrator, 2026-12-17) — B-242 Re-measured Under `Horizon`: Wall Riding Is Gone (Ride Unit-Ticks 2,266 → 7 on the Nine Development Seeds); B-242 Is Closed as Fixed Under `Horizon`, `WP-W3` Is Withdrawn and No Rule Is Registered
 
 ### 60.1 Why
