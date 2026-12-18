@@ -930,6 +930,9 @@ SuiteCatalog(
             paths: ["assets/catalog/doodads.ron"],
             targets: [
                 "asset_baker/doodad_tests",
+                // The map editor's Decor tool reads the catalog's looks and scatter rules (WP6).
+                "client/editor_core_tests",
+                "client/editor_entity_placement_tests",
                 "client/runtime_assets_tests",
                 "client/runtime_battle_tests",
                 "client/terrain_decal_gpu_tests",
@@ -1102,6 +1105,8 @@ SuiteCatalog(
             "client/runtime_assets_tests",
             "client/lab_scene_tests",
             "client_diagnostics/palette_fixture_tests",
+            // The editor's Decor tool calls the baker's validation and region scatter (map-look WP6).
+            "client/editor_core_tests",
         ],
         // Its `gpu` targets run by their triggers.
         "client": [

@@ -14,7 +14,7 @@
 //!
 //! # How it fits
 //! `asset_baker scatter-decor` calls it and writes the sidecar; the map editor's "scatter in
-//! region" (WP6) reuses it. Every placement it keeps passes the shared per-placement checks of
+//! region" (WP6) calls [`scatter_region`], the same passes restricted to a [`ScatterRegion`]. Every placement it keeps passes the shared per-placement checks of
 //! [`super::decor`], and the whole result is validated by [`super::decor::validate`] before it
 //! is returned, so a scatter can never write a file the loader refuses.
 //!
@@ -95,7 +95,14 @@ pub fn scatter(
             .into_iter()
             .filter(|l| l.class == class)
             .collect();
-        scatter_sprites(&mut state, &mut rng, rules, class, &layers, &mut file);
+        scatter_sprites(
+            &mut state,
+            &mut rng,
+            rules,
+            (class, &layers),
+            &mut file,
+            None,
+        );
     }
     scatter_decals(
         &mut state,
@@ -103,9 +110,148 @@ pub fn scatter(
         rules,
         &theme.decal_layers(),
         &mut file,
+        None,
     );
     validate(&file, request.theme_slug, theme, site)?;
     Ok(file)
+}
+
+/// A set of map cells that a region scatter fills (the map editor's brush, plan WP6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScatterRegion {
+    /// The map's width in cells (the mask's row length).
+    width: u32,
+    /// The lowest column and row of the region.
+    min: (u32, u32),
+    /// The highest column and row of the region.
+    max: (u32, u32),
+    /// Per map cell, row-major: inside the region.
+    mask: Vec<bool>,
+}
+
+impl ScatterRegion {
+    /// The region of `cells` that lie inside the map `site`, or `None` when none does.
+    #[must_use]
+    pub fn from_cells(site: &DecorSite, cells: &[(u32, u32)]) -> Option<Self> {
+        let (width, height) = (site.width(), site.height());
+        let mut region = Self {
+            width,
+            min: (u32::MAX, u32::MAX),
+            max: (0, 0),
+            mask: vec![false; (width as usize) * (height as usize)],
+        };
+        for &(x, y) in cells.iter().filter(|&&(x, y)| x < width && y < height) {
+            region.mask[(y as usize) * (width as usize) + x as usize] = true;
+            region.min = (region.min.0.min(x), region.min.1.min(y));
+            region.max = (region.max.0.max(x), region.max.1.max(y));
+        }
+        (region.min.0 <= region.max.0).then_some(region)
+    }
+
+    /// True when cell `(x, y)` is in the region.
+    #[must_use]
+    pub fn contains_cell(&self, x: u32, y: u32) -> bool {
+        x < self.width
+            && self
+                .mask
+                .get((y as usize) * (self.width as usize) + x as usize)
+                .copied()
+                .unwrap_or(false)
+    }
+
+    /// True when the point `at` (1/64 unit) of `site` lies in a cell of the region.
+    fn contains_point(&self, site: &DecorSite, at: (i32, i32)) -> bool {
+        site.cell_of(at.0, at.1)
+            .is_some_and(|(x, y)| self.contains_cell(x, y))
+    }
+
+    /// The low corner and the size of the region's bounding rectangle, in 1/64 unit.
+    fn rect_64ths(&self) -> ((i64, i64), (i64, i64)) {
+        let step = i64::from(POSITION_STEPS_PER_UNIT);
+        let (x0, y0) = (i64::from(self.min.0), i64::from(self.min.1));
+        let (x1, y1) = (i64::from(self.max.0) + 1, i64::from(self.max.1) + 1);
+        ((x0 * step, y0 * step), ((x1 - x0) * step, (y1 - y0) * step))
+    }
+
+    /// The samples of one pass at spacing `r`: Bridson's over the region's bounding rectangle,
+    /// kept where they fall in the region.
+    fn samples(&self, site: &DecorSite, r: i64, rng: &mut ChaCha8Rng) -> Vec<(i32, i32)> {
+        let (origin, size) = self.rect_64ths();
+        let mut samples = bridson_rect(origin, size, r, rng);
+        samples.retain(|&at| self.contains_point(site, at));
+        samples
+    }
+
+    /// The number of `placements` anchored in the region whose look satisfies `of_pass`.
+    fn already_in(
+        &self,
+        site: &DecorSite,
+        placements: &[Placement],
+        of_pass: impl Fn(&str) -> bool,
+    ) -> usize {
+        placements
+            .iter()
+            .filter(|p| of_pass(&p.look) && self.contains_point(site, (p.x_64ths, p.z_64ths)))
+            .count()
+    }
+}
+
+/// Scatters the rule set and seed of `request` into `region` of the map `site`, around every
+/// placement of `existing` (the map editor's "scatter in brush region", plan WP6). The passes
+/// are [`scatter`]'s, restricted to the region: each class fills the region's eligible cells to
+/// its density, counting the placements already anchored there, and keeps its spacing from
+/// every existing placement. Returns only the new placements, every one `locked` (placed by the
+/// author's hand, so a whole-map re-scatter keeps them); `existing` followed by them passes
+/// [`validate`].
+///
+/// # Errors
+/// [`DecorError::UnknownRules`] for a rule set the theme lacks, and any [`DecorError`] that
+/// `existing` already breaks.
+pub fn scatter_region(
+    existing: &DecorFile,
+    request: &ScatterRequest<'_>,
+    theme: &DoodadTheme,
+    site: &DecorSite,
+    region: &ScatterRegion,
+) -> Result<Vec<Placement>, DecorError> {
+    let rules = theme
+        .rules(request.rules)
+        .ok_or_else(|| DecorError::UnknownRules {
+            name: request.rules.to_string(),
+        })?;
+    validate(existing, request.theme_slug, theme, site)?;
+    let mut file = existing.clone();
+    let mut state = ScatterState::new(&file, theme, site);
+    let mut rng = ChaCha8Rng::seed_from_u64(request.seed);
+    for class in SpriteClass::ALL {
+        let layers: Vec<SpriteLayer<'_>> = theme
+            .sprite_layers()
+            .into_iter()
+            .filter(|l| l.class == class)
+            .collect();
+        scatter_sprites(
+            &mut state,
+            &mut rng,
+            rules,
+            (class, &layers),
+            &mut file,
+            Some(region),
+        );
+    }
+    scatter_decals(
+        &mut state,
+        &mut rng,
+        rules,
+        &theme.decal_layers(),
+        &mut file,
+        Some(region),
+    );
+    let added = existing.placements.len();
+    for placement in &mut file.placements[added..] {
+        placement.locked = true;
+    }
+    validate(&file, request.theme_slug, theme, site)?;
+    Ok(file.placements.split_off(added))
 }
 
 /// What the passes have placed so far.
@@ -300,11 +446,22 @@ fn spacing_64ths(look: &DoodadLook, scale_pct: u16) -> i32 {
 /// Integer arithmetic throughout; samples in generation order.
 fn bridson(site: &DecorSite, spacing: i64, rng: &mut ChaCha8Rng) -> Vec<(i32, i32)> {
     let step = i64::from(POSITION_STEPS_PER_UNIT);
-    let (w, h) = (
+    let size = (
         i64::from(site.width()) * step,
         i64::from(site.height()) * step,
     );
-    if w == 0 || h == 0 {
+    bridson_rect((0, 0), size, spacing, rng)
+}
+
+/// [`bridson`] over the rectangle of `size` (1/64 unit) whose low corner is `origin`. With the
+/// origin at 0 and the map's size it draws exactly as [`bridson`] does.
+fn bridson_rect(
+    origin: (i64, i64),
+    (w, h): (i64, i64),
+    spacing: i64,
+    rng: &mut ChaCha8Rng,
+) -> Vec<(i32, i32)> {
+    if w <= 0 || h <= 0 {
         return Vec::new();
     }
     let r = spacing.max(1);
@@ -353,8 +510,8 @@ fn bridson(site: &DecorSite, spacing: i64, rng: &mut ChaCha8Rng) -> Vec<(i32, i3
         .into_iter()
         .map(|(x, z)| {
             (
-                i32::try_from(x).unwrap_or(i32::MAX),
-                i32::try_from(z).unwrap_or(i32::MAX),
+                i32::try_from(x + origin.0).unwrap_or(i32::MAX),
+                i32::try_from(z + origin.1).unwrap_or(i32::MAX),
             )
         })
         .collect()
@@ -446,9 +603,9 @@ fn scatter_sprites(
     state: &mut ScatterState<'_>,
     rng: &mut ChaCha8Rng,
     rules: &ScatterRules,
-    class: SpriteClass,
-    layers: &[SpriteLayer<'_>],
+    (class, layers): (SpriteClass, &[SpriteLayer<'_>]),
     file: &mut DecorFile,
+    region: Option<&ScatterRegion>,
 ) {
     let density = rules.sprite_density(class);
     if layers.is_empty() || density <= 0.0 {
@@ -457,18 +614,23 @@ fn scatter_sprites(
     let fits = |state: &ScatterState<'_>, layer: &SpriteLayer<'_>, p: &Placement| {
         check_sprite(0, p, layer, state.site).is_ok()
     };
-    let eligible = count_cells(state.site, |at| {
+    let eligible = count_cells(state.site, region, |at| {
         layers
             .iter()
             .any(|l| fits(state, l, &candidate(l.look, at, 100, 0)))
     });
-    let goal = target(density, eligible);
+    let present = region.map_or(0, |region| {
+        region.already_in(state.site, &file.placements, |look| {
+            layers.iter().any(|l| l.look.slug == look)
+        })
+    });
+    let goal = target(density, eligible).saturating_sub(present);
     let r = layers
         .iter()
         .map(|l| spacing_64ths(l.look, max_scale(rules)))
         .max()
         .unwrap_or(1);
-    let mut samples = bridson(state.site, i64::from(r), rng);
+    let mut samples = pass_samples(state.site, region, i64::from(r), rng);
     shuffle(&mut samples, rng);
     let mut placed = 0;
     for at in samples {
@@ -503,6 +665,7 @@ fn scatter_decals(
     rules: &ScatterRules,
     layers: &[DecalLayer<'_>],
     file: &mut DecorFile,
+    region: Option<&ScatterRegion>,
 ) {
     if layers.is_empty() || rules.decals_per_100_cells <= 0.0 {
         return;
@@ -516,14 +679,21 @@ fn scatter_decals(
                     .contains(super::decor::surface_letter(cell.kind))
             })
     };
-    let eligible = count_cells(site, |at| layers.iter().any(|l| surface_ok(l.look, at)));
-    let goal = target(rules.decals_per_100_cells, eligible);
+    let eligible = count_cells(site, region, |at| {
+        layers.iter().any(|l| surface_ok(l.look, at))
+    });
+    let present = region.map_or(0, |region| {
+        region.already_in(site, &file.placements, |look| {
+            layers.iter().any(|l| l.look.slug == look)
+        })
+    });
+    let goal = target(rules.decals_per_100_cells, eligible).saturating_sub(present);
     let r = layers
         .iter()
         .map(|l| spacing_64ths(l.look, max_scale(rules)))
         .max()
         .unwrap_or(1);
-    let mut samples = bridson(site, i64::from(r), rng);
+    let mut samples = pass_samples(site, region, i64::from(r), rng);
     shuffle(&mut samples, rng);
     let mut placed = 0;
     for at in samples {
@@ -558,11 +728,31 @@ fn scatter_decals(
     }
 }
 
-/// The number of cells whose centre satisfies `eligible`.
-fn count_cells(site: &DecorSite, mut eligible: impl FnMut((i32, i32)) -> bool) -> usize {
+/// One pass's samples at spacing `r`: over the whole map, or over `region` only.
+fn pass_samples(
+    site: &DecorSite,
+    region: Option<&ScatterRegion>,
+    r: i64,
+    rng: &mut ChaCha8Rng,
+) -> Vec<(i32, i32)> {
+    match region {
+        None => bridson(site, r, rng),
+        Some(region) => region.samples(site, r, rng),
+    }
+}
+
+/// The number of cells (of `region`, or of the whole map) whose centre satisfies `eligible`.
+fn count_cells(
+    site: &DecorSite,
+    region: Option<&ScatterRegion>,
+    mut eligible: impl FnMut((i32, i32)) -> bool,
+) -> usize {
     let mut count = 0;
     for y in 0..site.height() {
         for x in 0..site.width() {
+            if region.is_some_and(|region| !region.contains_cell(x, y)) {
+                continue;
+            }
             if eligible(cell_centre(x, y)) {
                 count += 1;
             }

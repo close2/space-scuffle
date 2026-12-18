@@ -224,6 +224,31 @@ pub enum DecorError {
     },
 }
 
+impl DecorError {
+    /// The index of the placement the error names, if it names one (the editor removes it).
+    #[must_use]
+    pub const fn placement_index(&self) -> Option<usize> {
+        match self {
+            Self::UnknownLook { index, .. }
+            | Self::OutsideMap { index, .. }
+            | Self::Surface { index, .. }
+            | Self::SecondAnchor { index, .. }
+            | Self::Scale { index, .. }
+            | Self::CellFull { index, .. }
+            | Self::SpriteScale { index, .. }
+            | Self::TallOnOpenGround { index, .. }
+            | Self::KeepOut { index, .. } => Some(*index),
+            Self::Io { .. }
+            | Self::Ron { .. }
+            | Self::FormatVersion { .. }
+            | Self::Theme { .. }
+            | Self::TooManyDecals { .. }
+            | Self::UnknownRules { .. }
+            | Self::TooManySprites { .. } => None,
+        }
+    }
+}
+
 /// `assets/maps/<stem>.decor.ron`: a map's decorations.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

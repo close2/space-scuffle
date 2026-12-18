@@ -11,6 +11,9 @@
 //!    entry; drags that change nothing until release are cancelled without an end cell.
 //! 3. **Renderer Follows the Document:** Every cell edit reaches [`TerrainState`], including the
 //!    mirrored half of a symmetric edit.
+//! 4. **Decor Works on Clicks Only:** the Decor tool reads the pointer only on a press or a
+//!    release; its edits go to the decoration sidecar, never to the map's cells, and ignore
+//!    symmetry (plan `2026-12-16-map-look` §16).
 
 use bevy::prelude::*;
 use bevy_egui::egui;
@@ -18,17 +21,25 @@ use sim_map::map_format::MapDocument;
 use sim_map::validation::CellRect;
 use sim_map::ResourceFootprints;
 
+use asset_baker::doodads::site::DecorSite;
+use asset_baker::doodads::DoodadCatalog;
+
 use super::{
-    find_entity_by_id, EditorTool, EditorToolState, EditorUiContext, EditorUiState,
+    find_entity_by_id, DecorMode, EditorTool, EditorToolState, EditorUiContext, EditorUiState,
     EditorUiTerrain, EntityDrag, RampToolMode,
 };
 use crate::editor::commands::{ChangeSet, History};
+use crate::editor::decor::{
+    anchor_64ths, erase_decor_command, move_decor_command, pick_placement, place_decor_command,
+    scatter_region_command, toggle_lock_command, DecorContext,
+};
 use crate::editor::document::EditorDocument;
 use crate::editor::symmetry::SymmetryMode;
 use crate::editor::tools::{
-    box_fill_command, check_ramp_placement, erase_cell_command, erase_entities_command, infer_ramp,
-    move_entity_command, paint_brush_stamp, pick_entity, place_entity_command, place_ramp_command,
-    resource_placement_refusal, BrushShape, EntityToolKind,
+    box_fill_command, brush_footprint, check_ramp_placement, erase_cell_command,
+    erase_entities_command, infer_ramp, move_entity_command, paint_brush_stamp, pick_entity,
+    place_entity_command, place_ramp_command, resource_placement_refusal, BrushShape,
+    EntityToolKind,
 };
 use crate::terrain::{pick_terrain, TerrainParamsState, TerrainState, OVERLAY_FLAG_BRUSH};
 
@@ -62,7 +73,10 @@ pub(super) fn update_viewport(
             &mut terrain.terrain_state,
             &mut terrain.terrain_params,
             now_secs,
-            terrain.unit_catalog.as_deref(),
+            (
+                terrain.unit_catalog.as_deref(),
+                terrain.doodads.as_deref().map(|c| &c.0),
+            ),
         );
     }
     finish_released_gestures(&input.mouse_buttons, history, tool_state);
@@ -91,6 +105,7 @@ fn finish_released_gestures(
     tool_state.box_start_cell = None;
     tool_state.ramp_start_cell = None;
     tool_state.entity_drag = None;
+    tool_state.decor.dragging = None;
 }
 
 /// Hides the brush outline, touching the parameters only if it is showing.
@@ -148,7 +163,7 @@ fn handle_viewport_tool_interaction(
     terrain: &mut ResMut<'_, TerrainState>,
     terrain_params: &mut ResMut<'_, TerrainParamsState>,
     now_secs: f64,
-    catalog: Option<&crate::CatalogResource>,
+    (catalog, doodads): (Option<&crate::CatalogResource>, Option<&DoodadCatalog>),
 ) {
     let Ok(window) = windows.get_single() else {
         return;
@@ -229,7 +244,126 @@ fn handle_viewport_tool_interaction(
             hit_cell,
             now_secs,
         ),
+        EditorTool::Decor => {
+            if let Some(point) = hit.as_ref().map(|h| h.point) {
+                let click = DecorClick {
+                    pressed: mouse_buttons.just_pressed(MouseButton::Left),
+                    released: mouse_buttons.just_released(MouseButton::Left),
+                    cell: hit_cell,
+                    point: (point.x, point.z),
+                };
+                run_decor_tool(&click, doc, history, tool_state, now_secs, doodads);
+            }
+        }
     }
+}
+
+/// One frame of pointer input for the Decor tool.
+struct DecorClick {
+    /// The left button went down this frame.
+    pressed: bool,
+    /// The left button came up this frame.
+    released: bool,
+    /// The cell under the pointer.
+    cell: (u32, u32),
+    /// The world point under the pointer, `(x, z)` in world units.
+    point: (f32, f32),
+}
+
+/// Runs the Decor tool's mode on a press or release (plan `2026-12-16-map-look` WP6). Hovering
+/// does nothing, so the tool does no work on frames without a click.
+fn run_decor_tool(
+    click: &DecorClick,
+    doc: &mut ResMut<'_, EditorDocument>,
+    history: &mut History,
+    tool_state: &mut EditorToolState,
+    now_secs: f64,
+    doodads: Option<&DoodadCatalog>,
+) {
+    if !click.pressed && !click.released {
+        return;
+    }
+    let Some(at) = anchor_64ths(click.point.0, click.point.1) else {
+        return;
+    };
+    let slug = doc.doc.metadata.theme.as_str();
+    let Some(theme) = doodads.and_then(|catalog| catalog.theme(slug).ok()) else {
+        tool_state.last_status_message =
+            Some(format!("Refused: the doodad catalog has no theme '{slug}'"));
+        return;
+    };
+    let site = DecorSite::from_document(&doc.doc);
+    let ctx = DecorContext {
+        theme_slug: slug,
+        theme,
+        site: &site,
+    };
+    let decor = &doc.decor;
+    let state = &mut tool_state.decor;
+    let result = match (state.mode, click.pressed) {
+        (DecorMode::Place, true) => match state.look.as_deref() {
+            Some(look) => {
+                place_decor_command(decor, &ctx, look, at, state.yaw_deg, state.scale_pct).map(Some)
+            }
+            None => {
+                tool_state.last_status_message = Some("Pick a look to place".into());
+                return;
+            }
+        },
+        (DecorMode::Erase, true) => {
+            brush_cells(tool_state, click.cell, doc.doc.width, doc.doc.height);
+            Ok(erase_decor_command(decor, &tool_state.scratch_coords))
+        }
+        (DecorMode::Move, true) => {
+            state.dragging = pick_placement(decor, theme, at);
+            Ok(None)
+        }
+        (DecorMode::Move, false) => match state.dragging.take() {
+            Some(index) => move_decor_command(decor, &ctx, index, at),
+            None => Ok(None),
+        },
+        (DecorMode::Lock, true) => {
+            Ok(pick_placement(decor, theme, at).and_then(|i| toggle_lock_command(decor, i)))
+        }
+        (DecorMode::Scatter, true) => {
+            let (rules, seed) = (state.rules.clone(), state.seed);
+            brush_cells(tool_state, click.cell, doc.doc.width, doc.doc.height);
+            let added =
+                scatter_region_command(decor, &ctx, &tool_state.scratch_coords, &rules, seed);
+            // Each stamp draws from its own seed; the panel shows the next one.
+            if matches!(added, Ok(Some(_))) {
+                tool_state.decor.seed = seed.wrapping_add(1);
+            }
+            added
+        }
+        (DecorMode::Place | DecorMode::Erase | DecorMode::Lock | DecorMode::Scatter, false) => {
+            Ok(None)
+        }
+    };
+    match result {
+        Ok(Some(command)) => {
+            let label = command.label();
+            let mut cs = ChangeSet::default();
+            let document = &mut **doc;
+            history.execute_decor(command, &mut document.decor, &mut cs);
+            doc.apply_changeset(&cs, now_secs);
+            tool_state.last_status_message = Some(label.into());
+        }
+        Ok(None) => {}
+        Err(error) => tool_state.last_status_message = Some(format!("Refused: {error}")),
+    }
+}
+
+/// Writes the brush footprint around `cell` into the tool's scratch buffer.
+fn brush_cells(tool_state: &mut EditorToolState, cell: (u32, u32), width: u32, height: u32) {
+    brush_footprint(
+        tool_state.brush_shape,
+        tool_state.brush_radius,
+        cell,
+        width,
+        height,
+        &mut tool_state.scratch_coords,
+    );
 }
 
 fn run_brush_tool(

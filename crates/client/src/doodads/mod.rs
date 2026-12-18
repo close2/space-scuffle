@@ -12,7 +12,8 @@
 //! - [`build_doodad_mesh`] writes one quad per sprite: four corners at the sprite's anchor, each
 //!   with its offset along the camera's axes, its texture coordinate and the sprite's layer,
 //!   tint and sway; `doodad.wgsl` turns the quads toward the camera.
-//! - [`spawn_doodads`] spawns the map's one [`DoodadField`] entity with the mesh and a
+//! - [`spawn_doodads`] (and [`spawn_doodad_field`], for a caller that keeps the sprite array, the
+//!   map editor) spawns the map's one [`DoodadField`] entity with the mesh and a
 //!   [`DoodadMaterial`] that shares the terrain's fog field, and a map-sized cover texture
 //!   ([`cover`]) that hides a sprite under a standing structure.
 //!
@@ -331,13 +332,37 @@ pub fn spawn_doodads(
     spawn: DoodadSpawn<'_>,
 ) -> Result<Entity, TerrainThemeError> {
     let (array, bounds) = load_sprite_array(&doodads.theme, spawn.assets_dir)?;
-    let (mesh, aabb) = build_doodad_mesh(&doodads.layout.sprites, &bounds, spawn.map);
+    let array = images.add(array);
+    Ok(spawn_doodad_field(
+        commands,
+        (meshes, materials, images),
+        (array, &bounds),
+        &doodads.layout.sprites,
+        spawn,
+    ))
+}
+
+/// Spawns the [`DoodadField`] of `sprites` drawn from the sprite array `array` whose layers
+/// cover `bounds` ([`load_sprite_array`]), and returns its entity. The map editor keeps one
+/// array per theme and calls this on every redraw of its decorations.
+pub fn spawn_doodad_field(
+    commands: &mut Commands<'_, '_>,
+    (meshes, materials, images): (
+        &mut Assets<Mesh>,
+        &mut Assets<DoodadMaterial>,
+        &mut Assets<Image>,
+    ),
+    (array, bounds): (Handle<Image>, &[AlphaBounds]),
+    sprites: &[SpriteInstance],
+    spawn: DoodadSpawn<'_>,
+) -> Entity {
+    let (mesh, aabb) = build_doodad_mesh(sprites, bounds, spawn.map);
     let (width, height) = (spawn.map.width(), spawn.map.height());
     let cover = images.add(cover::create_cover_image(width, height));
     let material = materials.add(DoodadMaterial::new(
         (width, height),
         spawn.fog_of_war,
-        images.add(array),
+        array,
         spawn.fog_field,
         cover.clone(),
     ));
@@ -357,7 +382,7 @@ pub fn spawn_doodads(
     if let Some(owner) = spawn.owner {
         entity.set_parent(owner);
     }
-    Ok(entity.id())
+    entity.id()
 }
 
 #[cfg(test)]

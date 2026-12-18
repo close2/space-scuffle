@@ -25,6 +25,10 @@
 //!   larger footprint of each pair apart, a re-scatter keeps every locked entry unchanged, and
 //!   every committed sidecar with a scatter record equals the scatter of its seed plus its
 //!   locked entries; on both shipped maps and three fixture maps.
+//! - WP6 (the editor's "scatter in brush region"): a region scatter is deterministic, adds only
+//!   locked placements anchored in its region, leaves every existing placement as it was, keeps
+//!   its new placements spaced from the old ones, and the combined file validates; a second
+//!   scatter of a filled region adds little.
 
 #![allow(
     clippy::expect_used,
@@ -38,7 +42,7 @@ use asset_baker::doodads::decor::{
     load_sidecar, resolve_decals, surface_letter, validate, DecorFile, Placement,
     DECOR_FORMAT_VERSION,
 };
-use asset_baker::doodads::scatter::{scatter, ScatterRequest};
+use asset_baker::doodads::scatter::{scatter, scatter_region, ScatterRegion, ScatterRequest};
 use asset_baker::doodads::site::{DecorSite, KeepOut, KeepOutKind, SiteCell};
 use asset_baker::doodads::sprite_bake::{
     alpha_bounds, verify_sprite_provenance, SPRITE_TEXTURE_SIZE,
@@ -623,4 +627,78 @@ fn every_committed_sidecar_is_the_scatter_of_its_seed_plus_its_locked_entries() 
         .unwrap_or_else(|e| panic!("{}: {e}", map_path.display()));
         assert_eq!(again, file, "{}", map_path.display());
     }
+}
+
+#[test]
+fn a_region_scatter_fills_only_its_region_around_the_existing_entries() {
+    let catalog = shipped_catalog();
+    let (slug, theme) = catalog.themes.iter().next().expect("a theme");
+    let rules = theme.scatter_rules.keys().next().expect("a rule set");
+    for (name, site) in scatter_sites() {
+        let request = ScatterRequest {
+            theme_slug: slug,
+            rules,
+            seed: 5,
+        };
+        // An existing file: the whole-map scatter of another seed with every entry inside the
+        // region's square removed, so the region has room.
+        let (w, h) = (site.width(), site.height());
+        let (cx, cy) = (w / 2, h / 2);
+        let cells: Vec<(u32, u32)> = (cy.saturating_sub(6)..(cy + 6).min(h))
+            .flat_map(|y| (cx.saturating_sub(6)..(cx + 6).min(w)).map(move |x| (x, y)))
+            .collect();
+        let region = ScatterRegion::from_cells(&site, &cells).expect("cells inside the map");
+        let mut existing =
+            scatter(None, &ScatterRequest { seed: 9, ..request }, theme, &site).expect("scatters");
+        existing.placements.retain(|p| {
+            !region.contains_cell(
+                u32::try_from(p.x_64ths / 64).expect("inside"),
+                u32::try_from(p.z_64ths / 64).expect("inside"),
+            )
+        });
+        let added = scatter_region(&existing, &request, theme, &site, &region)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let again = scatter_region(&existing, &request, theme, &site, &region).expect("as before");
+        assert_eq!(added, again, "{name}: not deterministic");
+        assert!(!added.is_empty(), "{name}: the region got nothing");
+        for p in &added {
+            assert!(p.locked, "{name}: a region placement must be locked");
+            let cell = site.cell_of(p.x_64ths, p.z_64ths).expect("inside the map");
+            assert!(
+                region.contains_cell(cell.0, cell.1),
+                "{name}: {p:?} left the region"
+            );
+        }
+        let mut combined = existing.clone();
+        combined.placements.extend(added.iter().cloned());
+        validate(&combined, slug, theme, &site).unwrap_or_else(|e| panic!("{name}: {e}"));
+        // Spacing between every pair of one draw kind (assert_spaced skips locked pairs).
+        let mut unlocked = combined.clone();
+        for p in &mut unlocked.placements {
+            p.locked = false;
+        }
+        assert_spaced(&name, theme, &unlocked);
+        // The region is filled: a second region scatter of another seed adds little.
+        let refill = scatter_region(
+            &combined,
+            &ScatterRequest { seed: 6, ..request },
+            theme,
+            &site,
+            &region,
+        )
+        .expect("scatters");
+        assert!(
+            refill.len() <= added.len() / 4,
+            "{name}: a full region took {} more after {}",
+            refill.len(),
+            added.len()
+        );
+    }
+}
+
+#[test]
+fn a_region_outside_the_map_is_none() {
+    let site = load_map(&shipped_maps()[0]);
+    assert!(ScatterRegion::from_cells(&site, &[(site.width(), 0), (0, site.height())]).is_none());
+    assert!(ScatterRegion::from_cells(&site, &[]).is_none());
 }
