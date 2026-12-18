@@ -25,3 +25,5 @@ point is still inside the leash). It was not seen in the test scenes.
 
 ## Answer
 
+(a) Change `Horizon` only; `Solver` stays byte-identical for the trial — agreed (2026-12-18).
+

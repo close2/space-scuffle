@@ -55,3 +55,7 @@ Default: **the player's setting**. Alternative: the game reads the driver's memo
 
 ## Answer
 
+- **(a)** Still open / unanswered: the owner can find neither `~/scratch/media-memory-wp1/run4/owner-sheet/` nor branch `media-memory-wp1` (`a0d9d61e`, not pushed to `origin`). Provide a reachable sheet/branch so the owner can review it.
+- **(b)** Rewrite history once the PNG move to the media repository lands.
+- **(c)** Player can choose (`--media-budget`), and autodetect via driver heuristics where available (2026-12-18).
+

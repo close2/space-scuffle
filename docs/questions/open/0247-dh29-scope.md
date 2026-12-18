@@ -30,3 +30,5 @@ now kill the zerglings beside them. They already lose every run. The guard's flo
 
 ## Answer
 
+(a) Every weapon, every automatic choice (first pick and chase), every pipeline — agreed (2026-12-18).
+
